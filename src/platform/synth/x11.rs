@@ -276,8 +276,8 @@ impl InputBackend for Backend {
             (self.t.XTestFakeMotionEvent)(
                 self.display,
                 -1,
-                to.x.round() as c_int,
-                to.y.round() as c_int,
+                crate::platform::x11_scale::pixels(to.x),
+                crate::platform::x11_scale::pixels(to.y),
                 0,
             );
             (self.x.XFlush)(self.display);

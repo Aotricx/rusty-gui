@@ -17,6 +17,9 @@ pub mod clipboard;
 pub mod code;
 pub mod collections;
 pub mod color;
+#[cfg(any(target_os = "linux", test))]
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+mod color_font;
 pub mod core;
 pub mod crypto;
 pub mod devtools;

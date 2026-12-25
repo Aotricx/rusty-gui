@@ -1414,6 +1414,9 @@ impl Widget for DiffView {
             } if self.dragging => {
                 self.dragging = false;
                 self.auto = None;
+                if let Some(text) = self.selected_text() {
+                    self.clipboard.borrow_mut().offer_selection(&text);
+                }
                 repaint
             }
             Event::Tick { .. } if self.dragging => {

@@ -1,12 +1,14 @@
 //! Interactive terminal widget backed by `crate::terminal`: selection, search, links, mouse
 //! reporting, IME, scrollback and damage-driven repainting.
 use crate::clipboard::{Clipboard, SystemClipboard};
+use crate::error::ClipboardError;
 use crate::font::{self, FontRole, FontStyle, FontWeight};
 use crate::input::CursorIcon;
 use crate::platform::portable::{InputSource, input_source, without_gesture};
 use crate::terminal::grid::clamp_size;
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::path::Path;
 
 use crate::terminal::{
     Cell, ClipboardAccess, CursorStyle, Link, Match, MouseMode, MouseReport, Pty, Selection,
@@ -466,6 +468,24 @@ impl Terminal {
         self.send(&bytes);
     }
 
+    /// Paste what is on the clipboard. Files copied in a file manager arrive as one line of quoted
+    /// paths, so a shell does not run the first of them as a command.
+    ///
+    /// # Errors
+    /// Returns an error when the clipboard cannot be read.
+    pub fn paste_clipboard(&mut self) -> Result<(), ClipboardError> {
+        let files = self.clipboard.read_files().unwrap_or_default();
+        let text = if files.is_empty() {
+            self.clipboard.read_text()?.unwrap_or_default()
+        } else {
+            files.iter().map(|path| argument(path) + " ").collect()
+        };
+        if !text.is_empty() {
+            self.paste(&text);
+        }
+        Ok(())
+    }
+
     /// Feed output while keeping a scrolled viewport anchored to its content.
     pub fn feed_bytes(&mut self, bytes: &[u8]) {
         self.ingest(bytes);
@@ -632,9 +652,7 @@ impl Terminal {
                     // Portable hosts send paste as its own event, so a typed Ctrl+V is ^V.
                     'v' if !m.meta && input_source() == InputSource::Key => (),
                     'v' => {
-                        if let Ok(Some(text)) = self.clipboard.read_text() {
-                            self.paste(&text);
-                        }
+                        let _ = self.paste_clipboard();
                         return true;
                     }
                     'a' if m.meta && !m.ctrl => {
@@ -724,6 +742,11 @@ impl Terminal {
                         release: false,
                     });
                     return r;
+                }
+                if *button == MouseButton::Middle {
+                    if let Some(text) = self.clipboard.read_selection() {
+                        self.paste(&text);
+                    }
                 }
                 if *button != MouseButton::Left {
                     return r;
@@ -838,6 +861,10 @@ impl Terminal {
                 self.extend(*pos);
                 self.drag = None;
                 self.drag_scroll = 0;
+                if self.selection.is_some() {
+                    let text = self.selected_text();
+                    self.clipboard.offer_selection(&text);
+                }
                 self.hovered = self.bounds.contains_half_open(*pos);
                 r.cursor = self.hovered.then_some(CursorIcon::Text);
             }
@@ -1365,6 +1392,17 @@ impl Widget for Terminal {
     }
     fn wants_tick(&self) -> bool {
         self.state.is_synchronized() || self.drag_scroll != 0 && self.drag.is_some()
+    }
+}
+
+/// `path` as one argument of a shell command.
+fn argument(path: &Path) -> String {
+    let path = path.to_string_lossy();
+    let plain = |c: char| c.is_alphanumeric() || "/._-+@%:,=".contains(c);
+    if path.chars().all(plain) {
+        path.into_owned()
+    } else {
+        format!("'{}'", path.replace('\'', r"'\''"))
     }
 }
 

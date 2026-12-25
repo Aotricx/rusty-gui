@@ -250,7 +250,9 @@ impl Widget for TitleBar {
                     let fill = if hot { semantic } else { ink };
                     c.fill_circle(center, CIRCLE_DIAMETER * 0.5, fill.with_alpha(0.7));
                     if hot {
-                        glyph(c, b.control, center, t.spacing.s1_5, p.bg, t.focus_width);
+                        // The sign stays inside the circle with some of its color around it.
+                        let half = CIRCLE_DIAMETER * 0.25;
+                        glyph(c, b.control, center, half, p.bg, t.focus_width * 0.75);
                     }
                 }
                 _ => {

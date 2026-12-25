@@ -221,6 +221,9 @@ pub struct TrayConfig {
     pub template: bool,
     /// The right-click menu.
     pub menu: Vec<NativeMenuItem>,
+    /// Linux only: without a tray host the icon waits for one instead of failing. A program that
+    /// starts with the session is often there before the panel.
+    pub wait_for_host: bool,
     unread_text: TooltipFn,
 }
 
@@ -234,6 +237,7 @@ impl TrayConfig {
             badge: BadgeStyle::default(),
             template: false,
             menu: Vec::new(),
+            wait_for_host: false,
             unread_text: Arc::new(|title, n| {
                 if n == 0 {
                     title.to_string()
@@ -255,6 +259,13 @@ impl TrayConfig {
     #[must_use]
     pub fn with_template(mut self, template: bool) -> Self {
         self.template = template;
+        self
+    }
+
+    /// Lets the icon wait for a tray host ([`TrayConfig::wait_for_host`]).
+    #[must_use]
+    pub fn waiting_for_host(mut self) -> Self {
+        self.wait_for_host = true;
         self
     }
 
@@ -361,7 +372,8 @@ impl Tray {
     /// tests, or a custom session). Unix only.
     ///
     /// # Errors
-    /// [`TrayError::Unavailable`] when no StatusNotifierWatcher answers.
+    /// [`TrayError::Unavailable`] when no StatusNotifierWatcher answers and the icon is not to
+    /// wait for one.
     #[cfg(unix)]
     pub fn spawn_on_bus(
         config: TrayConfig,

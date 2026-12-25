@@ -9,6 +9,7 @@ use crate::clipboard::x11::{X_ERROR, on_x_error};
 use crate::geometry::Rect;
 use crate::paint::Pixmap;
 use crate::platform::synth::dl::Library;
+use crate::platform::x11_scale;
 use std::ffi::{CStr, CString, c_char, c_int, c_long, c_uchar, c_uint, c_ulong, c_void};
 use std::ptr::{null, null_mut};
 use std::sync::atomic::Ordering;
@@ -309,7 +310,7 @@ fn convert(image: *mut XImage) -> Result<Pixmap, CaptureError> {
         shift_of(img.green_mask),
         shift_of(img.blue_mask),
     ];
-    let mut out = Pixmap::with_physical_size(w as u32, h as u32, 1.0);
+    let mut out = Pixmap::with_physical_size(w as u32, h as u32, x11_scale::scale());
     for y in 0..h {
         for x in 0..w {
             let at = y * stride + x * bytes_per_pixel;
@@ -331,7 +332,26 @@ fn convert(image: *mut XImage) -> Result<Pixmap, CaptureError> {
     Ok(out)
 }
 
+/// Pixels as points.
+fn points(r: Rect) -> Rect {
+    let (at, end) = (
+        x11_scale::point(r.x, r.y),
+        x11_scale::point(r.right(), r.bottom()),
+    );
+    Rect::new(at.x, at.y, end.x - at.x, end.y - at.y)
+}
+
 pub(super) fn displays() -> Result<Vec<DisplayInfo>, CaptureError> {
+    let mut displays = monitors()?;
+    for display in &mut displays {
+        display.bounds = points(display.bounds);
+        display.scale = x11_scale::scale();
+    }
+    Ok(displays)
+}
+
+/// The screens, in pixels.
+fn monitors() -> Result<Vec<DisplayInfo>, CaptureError> {
     let c = Connection::open()?;
     if let Some(randr) = Xrandr::load() {
         let mut count = 0;
@@ -398,7 +418,7 @@ pub(super) fn windows() -> Result<Vec<WindowInfo>, CaptureError> {
     Ok(ids
         .into_iter()
         .filter_map(|id| {
-            let bounds = c.geometry(id)?;
+            let bounds = points(c.geometry(id)?);
             let mut title = c.text(id, "_NET_WM_NAME");
             if title.is_empty() {
                 title = c.text(id, "WM_NAME");
@@ -429,7 +449,7 @@ pub(super) fn capture(target: &CaptureTarget) -> Result<Pixmap, CaptureError> {
     let c = Connection::open()?;
     match target {
         CaptureTarget::Display(id) => {
-            let d = displays()?
+            let d = monitors()?
                 .into_iter()
                 .find(|d| d.id == *id)
                 .ok_or(CaptureError::NotFound)?;
@@ -469,5 +489,19 @@ pub(super) fn capture(target: &CaptureTarget) -> Result<Pixmap, CaptureError> {
         _ => Err(CaptureError::Failed(
             "compose screens through capture_with".into(),
         )),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_screens_can_be_asked_for_again_and_again() {
+        // Needs a display, such as Xvfb. The first answer used to end the program.
+        for _ in 0..3 {
+            let Ok(screens) = displays() else { return };
+            assert!(screens.iter().any(|s| s.primary && s.bounds.width > 0.));
+        }
     }
 }

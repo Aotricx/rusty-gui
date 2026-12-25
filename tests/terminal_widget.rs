@@ -745,3 +745,27 @@ fn a_failed_clipboard_write_is_reported() {
     let error = h.widget.take_error().map(|e| e.to_string());
     assert!(error.is_some_and(|e| e.contains("too large")));
 }
+
+#[test]
+fn files_copied_in_a_file_manager_are_pasted_as_one_line_of_arguments() {
+    struct Copied;
+    impl Clipboard for Copied {
+        fn read_text(&mut self) -> Result<Option<String>, ClipboardError> {
+            Ok(Some("/tmp/a.txt\n/tmp/it's here.txt".into()))
+        }
+        fn write_text(&mut self, _: &str) -> Result<(), ClipboardError> {
+            Ok(())
+        }
+        fn read_files(&mut self) -> Result<Vec<std::path::PathBuf>, ClipboardError> {
+            Ok(vec!["/tmp/a.txt".into(), "/tmp/it's here.txt".into()])
+        }
+    }
+    let pty = Rec::default();
+    let term = Terminal::new().with_pty(pty.clone()).with_clipboard(Copied);
+    let mut h = HeadlessHost::new(term, Theme::default_dark(), 600, 240, 2., false);
+    h.layout();
+    h.focused = Some(h.widget.id());
+    assert!(h.widget.paste_clipboard().is_ok());
+    // A line break would run the first path as a command.
+    assert_eq!(pty.take(), r"/tmp/a.txt '/tmp/it'\''s here.txt' ");
+}

@@ -3,8 +3,8 @@
 use super::MicConfig;
 use super::MicError;
 use super::blocking::Reader;
-use crate::platform::synth::dl::Library;
-use std::ffi::{CStr, c_char, c_int, c_void};
+use crate::platform::{identity::app_identity, synth::dl::Library};
+use std::ffi::{CStr, CString, c_char, c_int, c_void};
 use std::ptr;
 
 /// Looks up `name`, whose C signature is `T`.
@@ -73,11 +73,13 @@ impl PulseReader {
             min_request: u32::MAX,
             fragment_size: (config.chunk_frames() * 2) as u32,
         };
+        // Volume controls and microphone signs show this name.
+        let name = CString::new(app_identity().id.as_str()).unwrap_or_default();
         let mut error: c_int = 0;
         let stream = unsafe {
             new(
                 ptr::null(),
-                c"rusty-gui".as_ptr(),
+                name.as_ptr(),
                 2, // PA_STREAM_RECORD
                 ptr::null(),
                 c"microphone".as_ptr(),

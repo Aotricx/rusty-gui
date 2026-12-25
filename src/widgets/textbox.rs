@@ -580,6 +580,14 @@ impl<const M: bool> TextField<M> {
         }
     }
 
+    /// Marked text can be pasted with a middle click where that is the habit.
+    fn offer_selection(&mut self) {
+        if !self.editor.selection.is_empty() {
+            let text = self.editor.selected_text();
+            self.clipboard.0.borrow_mut().offer_selection(text);
+        }
+    }
+
     fn stop_drag(&mut self) {
         self.drag = None;
         self.editor.pointer_up();
@@ -984,10 +992,38 @@ impl<const M: bool> Widget for TextField<M> {
                 self.drag = Some(*pos);
                 self.blink_ms = 0.;
                 self.reveal();
+                if count > 1 {
+                    self.offer_selection();
+                }
                 return EventResponse {
                     request_focus: true,
                     cursor: Some(CursorIcon::Text),
                     request_tick: self.wants_tick(true, ctx),
+                    ..EventResponse::HANDLED_REPAINT
+                };
+            }
+            Event::PointerDown {
+                pos,
+                button: MouseButton::Middle,
+                ..
+            } if self.bounds.contains(*pos) => {
+                let marked = self.clipboard.0.borrow_mut().read_selection();
+                let value = marked.map(|t| if M { t } else { sanitize_single_line(&t) });
+                let (Some(value), Some(layout)) = (value.filter(|v| !v.is_empty()), &self.layout)
+                else {
+                    return EventResponse::IGNORED;
+                };
+                let origin = self.origin(layout);
+                let at = Point::new(pos.x - origin.x, pos.y - origin.y);
+                self.editor.pointer_down(at, 1, false, layout);
+                self.editor.pointer_up();
+                self.editor.paste_text(&value);
+                self.reflow(super::copy_size(ctx));
+                self.blink_ms = 0.;
+                self.reveal();
+                return EventResponse {
+                    request_focus: true,
+                    request_tick: self.wants_blink(true, ctx),
                     ..EventResponse::HANDLED_REPAINT
                 };
             }
@@ -1049,6 +1085,7 @@ impl<const M: bool> Widget for TextField<M> {
                 ..
             } if self.is_pressed() => {
                 self.stop_drag();
+                self.offer_selection();
                 self.blink_ms = 0.;
                 self.hovered = self.bounds.contains(*pos);
                 return EventResponse {

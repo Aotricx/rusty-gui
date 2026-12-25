@@ -230,7 +230,7 @@ pub(in crate::platform) mod desktop {
             matches!(self.kind, crate::window::WindowKind::Panel(_))
         }
 
-        fn size(&self) -> Size {
+        pub(in crate::platform) fn size(&self) -> Size {
             let scale = self.scale();
             Size::new(
                 self.surface.pixmap.width as f32 / scale,
@@ -245,7 +245,6 @@ pub(in crate::platform) mod desktop {
 
         /// Draws the same points with `scale` pixels each. A new window calls it before its first
         /// frame.
-        #[cfg(any(test, windows))]
         pub(in crate::platform) fn set_scale(&mut self, scale: f32) -> Result<(), String> {
             let pixels = |points: f32| (points * scale).round().max(1.) as u32;
             let size = self.size();
@@ -329,7 +328,6 @@ pub(in crate::platform) mod desktop {
         }
 
         /// The chrome currently in effect.
-        #[cfg(target_os = "windows")]
         pub(in crate::platform) fn chrome(&self) -> crate::platform::WindowChrome {
             self.config.chrome
         }
@@ -1030,20 +1028,35 @@ pub fn clamp_surface(width: u32, height: u32) -> (u32, u32) {
 #[cfg(target_os = "linux")]
 pub use x11::{X11WindowExecutor, run_window, run_windows};
 
+#[cfg(any(target_os = "linux", test))]
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+#[path = "linux/frame.rs"]
+mod frame;
+
 #[cfg(target_os = "linux")]
 mod x11 {
+    // `tests/platform_backends.rs` reads this file from another folder, where rustfmt misses the
+    // module: format it by its name.
+    #[rustfmt::skip]
+    mod drop;
+
     use super::{
         clamp_surface,
         desktop::{Host, WHEEL_STEP},
-        detect_multiclick, is_keypad_keysym, translate_modifiers, x11_key,
+        detect_multiclick,
+        frame::{Edge, class_property, icon_words},
+        is_keypad_keysym, translate_modifiers, x11_key,
     };
     use crate::{
         Event, Key, MouseButton, Pixmap, Point, Widget, WindowConfig, WindowError, WindowId,
         input::{CursorIcon, PointerKind, committed_text},
         platform::{
             WindowContent, WindowControl,
+            dialogs::CLOSE_REQUESTED,
+            identity::app_identity,
             input_method::{Act, Press, Target, Typing},
             synth::dl::Library,
+            x11_scale,
         },
         scene::Scene,
         window::{PanelStyle, WindowAction, WindowCommandExecutor, WindowKind, WindowSettings},
@@ -1196,6 +1209,17 @@ mod x11 {
         data: [c_long; 5],
     }
 
+    // XSelectionEvent. The header's window is the one that asked.
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct Selection {
+        header: Header,
+        selection: Xid,
+        target: Xid,
+        property: Xid,
+        time: c_ulong,
+    }
+
     #[repr(C)]
     union XEvent {
         kind: i32,
@@ -1205,6 +1229,7 @@ mod x11 {
         configure: Configure,
         client: Client,
         property: Property,
+        selection: Selection,
         pad: [c_long; 24],
     }
 
@@ -1220,10 +1245,10 @@ mod x11 {
             impl Xlib {
                 fn load() -> Result<Self, String> {
                     let library = Library::open(&[c"libX11.so.6", c"libX11.so"])
-                        .ok_or("Cannot load libX11.so.6. Install the X11 runtime or use HeadlessHost.")?;
+                        .ok_or("The X11 libraries are missing. Install libX11 (libx11-6 on Debian and Ubuntu).")?;
                     Ok(Self {
                         $($name: {
-                            let missing = || format!("X11 lacks {}. Use HeadlessHost.", stringify!($name));
+                            let missing = || format!("The X11 libraries are too old: {} is missing.", stringify!($name));
                             let name = concat!(stringify!($name), "\0");
                             let name = std::ffi::CStr::from_bytes_with_nul(name.as_bytes())
                                 .map_err(|_| missing())?;
@@ -1239,6 +1264,7 @@ mod x11 {
     xlib! {
         XOpenDisplay(*const c_char) -> Handle;
         XGetSelectionOwner(Handle,Xid) -> Xid;
+        XConvertSelection(Handle,Xid,Xid,Xid,Xid,c_ulong) -> i32;
         XGrabServer(Handle) -> i32;
         XUngrabServer(Handle) -> i32;
         XGetWindowProperty(Handle,Xid,Xid,c_long,c_long,i32,Xid,*mut Xid,*mut i32,*mut c_ulong,*mut c_ulong,*mut *mut u8) -> i32;
@@ -1272,6 +1298,10 @@ mod x11 {
         XSendEvent(Handle, Xid, i32, c_long, *mut XEvent) -> i32;
         XUngrabPointer(Handle, c_ulong) -> i32;
         XIconifyWindow(Handle, Xid, i32) -> i32;
+        XWithdrawWindow(Handle, Xid, i32) -> i32;
+        XSetWMNormalHints(Handle, Xid, *mut SizeHints) -> ();
+        XDisplayWidth(Handle, i32) -> i32;
+        XDisplayHeight(Handle, i32) -> i32;
         XCreateWindow(Handle, Xid, i32, i32, u32, u32, u32, i32, u32, Handle, c_ulong, *mut SetWindowAttributes) -> Xid;
         XMatchVisualInfo(Handle, i32, i32, i32, *mut VisualInfo) -> i32;
         XCreateColormap(Handle, Xid, Handle, i32) -> Xid;
@@ -1362,7 +1392,27 @@ mod x11 {
         window_group: Xid,
     }
 
-    /// The Shape extension (libXext), used for the input region of click-through panels.
+    /// `XSizeHints`
+    #[repr(C)]
+    #[derive(Default)]
+    struct SizeHints {
+        flags: c_long,
+        x: i32,
+        y: i32,
+        width: i32,
+        height: i32,
+        min_width: i32,
+        min_height: i32,
+        max_width: i32,
+        max_height: i32,
+        increments: [i32; 2],
+        aspects: [i32; 4],
+        base: [i32; 2],
+        gravity: i32,
+    }
+
+    /// The Shape extension (libXext), used for the input region of click-through panels and for
+    /// their outline on a screen without a compositor.
     struct Xext {
         _library: Library,
         combine_rectangles:
@@ -1392,9 +1442,18 @@ mod x11 {
         protocols: Xid,
         delete: Xid,
         settings_selection: Xid,
+        /// Owned by the program that mixes transparent windows, if one runs.
+        compositor_selection: Xid,
         settings_property: Xid,
         manager_atom: Xid,
         manager: std::cell::Cell<Xid>,
+        ping: Xid,
+        /// Settings of the whole screen, the scale among them.
+        resources: Xid,
+        state: Xid,
+        maximized: [Xid; 2],
+        fullscreen: Xid,
+        drop: drop::Names,
     }
 
     impl Drop for Conn {
@@ -1462,20 +1521,43 @@ mod x11 {
             }
         }
 
+        /// Whether a program mixes transparent windows with those below them.
+        fn compositor(&self) -> bool {
+            unsafe { (self.x.XGetSelectionOwner)(self.display, self.compositor_selection) != 0 }
+        }
+
         fn open() -> Result<Rc<Self>, String> {
             let x = Xlib::load()?;
             unsafe {
                 let display = (x.XOpenDisplay)(null());
                 if display.is_null() {
-                    return Err("Cannot open X11 display. Check DISPLAY or use platform::headless::HeadlessHost.".into());
+                    return Err("There is no X11 display to open a window on. Start this on a graphical desktop; a Wayland desktop needs XWayland.".into());
                 }
                 (x.XSetErrorHandler)(Some(ignore_error));
                 let screen = (x.XDefaultScreen)(display);
                 let selection =
                     CString::new(format!("_XSETTINGS_S{screen}")).map_err(|e| e.to_string())?;
+                let compositor =
+                    CString::new(format!("_NET_WM_CM_S{screen}")).map_err(|e| e.to_string())?;
                 // Subscribe once per connection to ICCCM manager announcements.
-                (x.XSelectInput)(display, (x.XRootWindow)(display, screen), 1 << 17);
+                // Changes of the resource database are changes of a property.
+                (x.XSelectInput)(
+                    display,
+                    (x.XRootWindow)(display, screen),
+                    (1 << 17) | (1 << 22),
+                );
+                let atom = |name: &std::ffi::CStr| (x.XInternAtom)(display, name.as_ptr(), 0);
+                x11_scale::refresh();
                 Ok(Rc::new(Self {
+                    ping: atom(c"_NET_WM_PING"),
+                    resources: atom(c"RESOURCE_MANAGER"),
+                    state: atom(c"_NET_WM_STATE"),
+                    maximized: [
+                        atom(c"_NET_WM_STATE_MAXIMIZED_VERT"),
+                        atom(c"_NET_WM_STATE_MAXIMIZED_HORZ"),
+                    ],
+                    fullscreen: atom(c"_NET_WM_STATE_FULLSCREEN"),
+                    drop: drop::Names::new(atom),
                     xext: Xext::load(),
                     symbols: KeySymbols::load(),
                     protocols: (x.XInternAtom)(display, c"WM_PROTOCOLS".as_ptr(), 0),
@@ -1483,6 +1565,7 @@ mod x11 {
                     root: (x.XRootWindow)(display, screen),
                     screen,
                     settings_selection: (x.XInternAtom)(display, selection.as_ptr(), 0),
+                    compositor_selection: (x.XInternAtom)(display, compositor.as_ptr(), 0),
                     settings_property: (x.XInternAtom)(display, c"_XSETTINGS_SETTINGS".as_ptr(), 0),
                     manager_atom: (x.XInternAtom)(display, c"MANAGER".as_ptr(), 0),
                     manager: std::cell::Cell::new(0),
@@ -1490,6 +1573,31 @@ mod x11 {
                     x,
                 }))
             }
+        }
+    }
+
+    impl Conn {
+        /// Pixels of a window of `size` points. A normal one fits on the screen beside its panels.
+        fn fit(&self, size: (f32, f32), panel: bool) -> (u32, u32) {
+            let pixels = |points| x11_scale::pixels(points).max(1);
+            let (mut width, mut height) = (pixels(size.0), pixels(size.1));
+            if !panel {
+                // Left, top, width and height without the panels, for each desktop.
+                // SAFETY: plain calls on a live connection.
+                let area = unsafe {
+                    let name = (self.x.XInternAtom)(self.display, c"_NET_WORKAREA".as_ptr(), 0);
+                    match self.longs(self.root, name).get(2..4) {
+                        Some(&[w, h]) if w > 0 && h > 0 => (w as i32, h as i32),
+                        _ => (
+                            (self.x.XDisplayWidth)(self.display, self.screen),
+                            (self.x.XDisplayHeight)(self.display, self.screen),
+                        ),
+                    }
+                };
+                width = width.min(area.0.max(1));
+                height = height.min(area.1.max(1));
+            }
+            (width as u32, height as u32)
         }
     }
 
@@ -1501,6 +1609,45 @@ mod x11 {
         visual: Handle,
         depth: u32,
         colormap: Xid,
+        /// Whether the window is cut to what it draws ([`Window::cut_out`]).
+        cut: std::cell::Cell<bool>,
+    }
+
+    /// The parts of a picture that are more seen than seen through, as `XRectangle`s. Equal rows
+    /// below each other share theirs.
+    fn opaque_areas(pixels: &[u8], width: u32) -> Vec<[u16; 4]> {
+        let mut areas: Vec<[u16; 4]> = Vec::new();
+        let mut above = 0;
+        for (y, row) in pixels.chunks_exact(width.max(1) as usize * 4).enumerate() {
+            let start = areas.len();
+            let mut x = 0;
+            for run in row
+                .chunks_exact(4)
+                .map(|pixel| pixel[3] >= 128)
+                .collect::<Vec<_>>()
+                .chunk_by(|a, b| a == b)
+            {
+                if run.first() == Some(&true) {
+                    areas.push([x, y as u16, run.len() as u16, 1]);
+                }
+                x += run.len() as u16;
+            }
+            let (before, now) = areas.split_at_mut(start);
+            let last = &mut before[above..];
+            let same = !now.is_empty()
+                && last.len() == now.len()
+                && last
+                    .iter()
+                    .zip(now.iter())
+                    .all(|(a, b)| (a[0], a[2]) == (b[0], b[2]) && usize::from(a[1] + a[3]) == y);
+            if same {
+                last.iter_mut().for_each(|area| area[3] += 1);
+                areas.truncate(start);
+                continue;
+            }
+            above = start;
+        }
+        areas
     }
 
     impl Drop for Window {
@@ -1521,7 +1668,9 @@ mod x11 {
         }
     }
 
-    const INPUT_MASK: c_long = 0xf | (1 << 6) | (1 << 15) | (1 << 17) | (1 << 21);
+    // Keys, buttons, leaving, movement, exposure, structure, focus and properties.
+    const INPUT_MASK: c_long =
+        0xf | (1 << 5) | (1 << 6) | (1 << 15) | (1 << 17) | (1 << 21) | (1 << 22);
 
     impl Window {
         /// Opens a window. A panel gets a 32-bit ARGB visual so its transparent pixels show
@@ -1536,7 +1685,11 @@ mod x11 {
             };
             let at = settings
                 .position
-                .map_or((0, 0), |p| (p.x as i32, p.y as i32));
+                .map_or((0, 0), |p| (x11_scale::pixels(p.x), x11_scale::pixels(p.y)));
+            let (width, height) = c.fit(
+                (settings.width as f32, settings.height as f32),
+                panel.is_some(),
+            );
             unsafe {
                 let mut window = Self {
                     c: Rc::clone(c),
@@ -1545,6 +1698,7 @@ mod x11 {
                     visual: (x.XDefaultVisual)(display, c.screen),
                     depth: (x.XDefaultDepth)(display, c.screen) as u32,
                     colormap: 0,
+                    cut: std::cell::Cell::new(false),
                 };
                 let id = if panel.is_some() {
                     let mut info = std::mem::zeroed::<VisualInfo>();
@@ -1566,8 +1720,8 @@ mod x11 {
                         c.root,
                         at.0,
                         at.1,
-                        settings.width,
-                        settings.height,
+                        width,
+                        height,
                         0,
                         32,
                         1, // InputOutput
@@ -1576,25 +1730,18 @@ mod x11 {
                         &mut attributes,
                     )
                 } else {
-                    (x.XCreateSimpleWindow)(
-                        display,
-                        c.root,
-                        at.0,
-                        at.1,
-                        settings.width,
-                        settings.height,
-                        0,
-                        0,
-                        0,
-                    )
+                    (x.XCreateSimpleWindow)(display, c.root, at.0, at.1, width, height, 0, 0, 0)
                 };
                 if id == 0 {
                     return Err("Could not create X11 window".into());
                 }
                 window.id = id;
                 window.set_title(&settings.title);
-                let mut delete = c.delete;
-                (x.XSetWMProtocols)(display, id, &mut delete, 1);
+                window.identify();
+                window.set_sizes(settings);
+                let mut protocols = [c.delete, c.ping];
+                (x.XSetWMProtocols)(display, id, protocols.as_mut_ptr(), 2);
+                window.take_drops();
                 (x.XSelectInput)(display, id, INPUT_MASK);
                 window.gc = (x.XCreateGC)(display, id, 0, null_mut());
                 if window.gc.is_null() {
@@ -1606,7 +1753,10 @@ mod x11 {
                         window.set_panel_hints(&style);
                         window.set_click_through(style.click_through);
                     }
-                    None => window.decorate(settings.chrome.is_custom()),
+                    None => {
+                        window.decorate(settings.chrome.is_custom());
+                        window.set_input_hint(true);
+                    }
                 }
                 (x.XMapWindow)(display, id);
                 if settings.position.is_some() {
@@ -1637,6 +1787,138 @@ mod x11 {
                     title.as_ptr(),
                     title.len() as i32,
                 );
+            }
+        }
+
+        /// Says which program and process the window belongs to.
+        fn identify(&self) {
+            let identity = app_identity();
+            let class = class_property(&identity.id);
+            // SAFETY: Xlib copies the bytes, `len` of them.
+            let text = |property: Xid, bytes: &[u8]| unsafe {
+                (self.c.x.XChangeProperty)(
+                    self.c.display,
+                    self.id,
+                    property,
+                    31, // XA_STRING
+                    8,
+                    0,
+                    bytes.as_ptr(),
+                    bytes.len() as i32,
+                );
+            };
+            text(self.atom(c"WM_CLASS"), &class);
+            // A process number means something only with the name of its computer.
+            if let Ok(host) = std::fs::read_to_string("/proc/sys/kernel/hostname") {
+                text(self.atom(c"WM_CLIENT_MACHINE"), host.trim().as_bytes());
+                self.set_property(self.atom(c"_NET_WM_PID"), 6, &[std::process::id().into()]);
+            }
+            let icon = icon_words(&identity.icons);
+            if !icon.is_empty() {
+                self.set_property(self.atom(c"_NET_WM_ICON"), 6, &icon);
+            }
+        }
+
+        /// Tells the window manager the smallest size, and that a position was chosen.
+        fn set_sizes(&self, settings: &WindowSettings) {
+            const POSITION: c_long = 1 | (1 << 2); // by the person and by the program
+            const MIN: c_long = 1 << 4;
+            const MAX: c_long = 1 << 5;
+            let (width, height) = (settings.width as f32, settings.height as f32);
+            let mut hints = SizeHints::default();
+            if settings.position.is_some() {
+                hints.flags |= POSITION;
+            }
+            let min = settings
+                .min_size
+                .or_else(|| (!settings.resizable).then_some(crate::Size::new(width, height)));
+            if let Some(min) = min {
+                hints.flags |= MIN;
+                hints.min_width = x11_scale::pixels(min.width);
+                hints.min_height = x11_scale::pixels(min.height);
+            }
+            if !settings.resizable && !matches!(settings.kind, WindowKind::Panel(_)) {
+                hints.flags |= MAX;
+                hints.max_width = x11_scale::pixels(width);
+                hints.max_height = x11_scale::pixels(height);
+            }
+            // SAFETY: Xlib copies the hints.
+            unsafe { (self.c.x.XSetWMNormalHints)(self.c.display, self.id, &mut hints) };
+        }
+
+        /// Whether the window wants the keyboard.
+        fn set_input_hint(&self, input: bool) {
+            // InputHint (1) and StateHint (2, a normal window).
+            let mut hints = WmHints {
+                flags: 3,
+                input: i32::from(input),
+                initial_state: 1,
+                icon_pixmap: 0,
+                icon_window: 0,
+                icon_x: 0,
+                icon_y: 0,
+                icon_mask: 0,
+                window_group: 0,
+            };
+            // SAFETY: Xlib copies the hints.
+            unsafe { (self.c.x.XSetWMHints)(self.c.display, self.id, &mut hints) };
+        }
+
+        /// Whether the window is maximized and whether it fills the screen.
+        fn read_state(&self) -> (bool, bool) {
+            let state = self.c.longs(self.id, self.c.state);
+            (
+                self.c.maximized.iter().all(|atom| state.contains(atom)),
+                state.contains(&self.c.fullscreen),
+            )
+        }
+
+        /// Brings the window to the front, also a hidden or minimized one.
+        fn raise(&self) {
+            // SAFETY: plain calls on a live connection and window.
+            unsafe {
+                (self.c.x.XMapWindow)(self.c.display, self.id);
+                (self.c.x.XRaiseWindow)(self.c.display, self.id);
+            }
+            // Source 2 is a choice of the person. With 1 several desktops only mark the window
+            // in the task bar, since the click was in the tray or in a launcher.
+            self.client_message(self.c.root, c"_NET_ACTIVE_WINDOW", [2, 0, 0, 0, 0]);
+        }
+
+        /// Answers the window manager, which closes programs that do not.
+        fn pong(&self, data: [c_long; 5]) {
+            let mut event = XEvent {
+                client: Client {
+                    header: Header {
+                        kind: CLIENT_MESSAGE,
+                        serial: 0,
+                        sent: 1,
+                        display: self.c.display,
+                        window: self.c.root,
+                    },
+                    message_type: self.c.protocols,
+                    format: 32,
+                    data,
+                },
+            };
+            // SAFETY: the event lives for the call.
+            unsafe {
+                (self.c.x.XSendEvent)(
+                    self.c.display,
+                    self.c.root,
+                    0,
+                    (1 << 19) | (1 << 20),
+                    &mut event,
+                );
+                (self.c.x.XFlush)(self.c.display);
+            }
+        }
+
+        fn withdraw(&self) {
+            // SAFETY: as above.
+            unsafe {
+                (self.c.x.XWithdrawWindow)(self.c.display, self.id, self.c.screen);
+                (self.c.x.XFlush)(self.c.display);
             }
         }
 
@@ -1677,7 +1959,12 @@ mod x11 {
             };
             set_atoms(
                 c"_NET_WM_WINDOW_TYPE",
-                &atom_list(&[c"_NET_WM_WINDOW_TYPE_DOCK"]),
+                // Window managers neither focus a dock nor let the person resize it.
+                &atom_list(&[if style.focusable {
+                    c"_NET_WM_WINDOW_TYPE_UTILITY"
+                } else {
+                    c"_NET_WM_WINDOW_TYPE_DOCK"
+                }]),
             );
             let mut states = vec![
                 c"_NET_WM_STATE_ABOVE",
@@ -1688,35 +1975,27 @@ mod x11 {
                 states.push(c"_NET_WM_STATE_STICKY");
             }
             set_atoms(c"_NET_WM_STATE", &atom_list(&states));
-            if style.all_spaces {
-                // 0xFFFFFFFF: on every desktop.
-                let all: [c_long; 1] = [0xffff_ffff];
-                unsafe {
-                    (self.c.x.XChangeProperty)(
-                        self.c.display,
-                        self.id,
-                        self.atom(c"_NET_WM_DESKTOP"),
-                        6, // XA_CARDINAL
-                        32,
-                        0,
-                        all.as_ptr().cast(),
-                        1,
-                    );
-                }
-            }
-            // InputHint (1): `input` false keeps the panel from taking the keyboard focus.
-            let mut hints = WmHints {
-                flags: 1,
-                input: i32::from(style.focusable),
-                initial_state: 0,
-                icon_pixmap: 0,
-                icon_window: 0,
-                icon_x: 0,
-                icon_y: 0,
-                icon_mask: 0,
-                window_group: 0,
+            let set_numbers = |property: &std::ffi::CStr, numbers: &[c_long]| unsafe {
+                (self.c.x.XChangeProperty)(
+                    self.c.display,
+                    self.id,
+                    self.atom(property),
+                    6, // XA_CARDINAL
+                    32,
+                    0,
+                    numbers.as_ptr().cast(),
+                    numbers.len() as i32,
+                );
             };
-            unsafe { (self.c.x.XSetWMHints)(self.c.display, self.id, &mut hints) };
+            if style.all_spaces {
+                // On every desktop.
+                set_numbers(c"_NET_WM_DESKTOP", &[0xffff_ffff]);
+            }
+            // A panel draws its own edge. Without this, compositors put the shadow of a box
+            // around what can be a see-through window.
+            set_numbers(c"_GTK_FRAME_EXTENTS", &[0; 4]);
+            // Without it the panel never takes the keyboard.
+            self.set_input_hint(style.focusable);
         }
 
         /// Gives the window an empty input region (pointer events pass through to the windows
@@ -1792,21 +2071,31 @@ mod x11 {
             }
         }
 
-        /// Starts a window-manager move that follows the pointer (`_NET_WM_MOVERESIZE`).
-        fn begin_move(&self, root_x: i32, root_y: i32) {
+        /// Starts a move (8) or a resize (the number of the [`Edge`]) that follows the pointer.
+        fn follow_pointer(&self, (root_x, root_y): (i32, i32), direction: c_long) {
             unsafe {
                 (self.c.x.XUngrabPointer)(self.c.display, 0);
             }
-            // Direction 8 = move, button 1, source indication 1 = normal application.
+            // Button 1, source indication 1 = normal application.
             self.client_message(
                 self.c.root,
                 c"_NET_WM_MOVERESIZE",
-                [root_x as c_long, root_y as c_long, 8, 1, 1],
+                [root_x as c_long, root_y as c_long, direction, 1, 1],
             );
         }
 
-        /// Applies pending title, chrome and control requests. Returns `true` when the window
-        /// should close.
+        fn toggle_maximized(&self) {
+            let [vertical, horizontal] = self.c.maximized;
+            // _NET_WM_STATE_TOGGLE = 2.
+            self.client_message(
+                self.c.root,
+                c"_NET_WM_STATE",
+                [2, vertical as c_long, horizontal as c_long, 1, 0],
+            );
+        }
+
+        /// Applies pending title, chrome and control requests. Returns `true` when the person
+        /// asked to close the window.
         fn apply(&self, updates: crate::platform::WindowUpdates) -> bool {
             if let Some(title) = updates.title {
                 self.set_title(&title);
@@ -1821,30 +2110,57 @@ mod x11 {
                     WindowControl::Minimize => unsafe {
                         (self.c.x.XIconifyWindow)(self.c.display, self.id, self.c.screen);
                     },
-                    WindowControl::ToggleMaximize => {
-                        let vertical = self.atom(c"_NET_WM_STATE_MAXIMIZED_VERT");
-                        let horizontal = self.atom(c"_NET_WM_STATE_MAXIMIZED_HORZ");
-                        // _NET_WM_STATE_TOGGLE = 2.
-                        self.client_message(
-                            self.c.root,
-                            c"_NET_WM_STATE",
-                            [2, vertical as c_long, horizontal as c_long, 1, 0],
-                        );
-                    }
+                    WindowControl::ToggleMaximize => self.toggle_maximized(),
                 }
             }
             unsafe { (self.c.x.XFlush)(self.c.display) };
             close
         }
 
+        /// Cuts a panel to the pixels it draws while nothing on the screen mixes windows: its
+        /// transparent parts would be a black box over the windows below.
+        fn cut_out(&self, pixels: &[u8], width: u32) {
+            let Some(ext) = &self.c.xext else { return };
+            const SHAPE_BOUNDING: i32 = 0;
+            const SHAPE_SET: i32 = 0;
+            let mixed = self.c.compositor();
+            if mixed && !self.cut.replace(false) {
+                return;
+            }
+            unsafe {
+                if mixed {
+                    (ext.combine_mask)(self.c.display, self.id, SHAPE_BOUNDING, 0, 0, 0, SHAPE_SET);
+                } else {
+                    self.cut.set(true);
+                    let areas = opaque_areas(pixels, width);
+                    (ext.combine_rectangles)(
+                        self.c.display,
+                        self.id,
+                        SHAPE_BOUNDING,
+                        0,
+                        0,
+                        areas.as_ptr().cast(),
+                        areas.len() as i32,
+                        SHAPE_SET,
+                        0,
+                    );
+                }
+            }
+        }
+
         fn present(&self, host: &mut Host, exposed: &mut Vec<Expose>) -> Result<(), String> {
-            let mut rects = if host.dirty {
+            let painted = host.dirty;
+            let mut rects = if painted {
                 host.paint_damage().2
             } else {
                 Vec::new()
             };
             // Exposure loses server pixels, never the host backing store.
             let (w, h, pixels) = host.pixels();
+            // Only a panel has a colormap of its own.
+            if self.colormap != 0 && (painted || !exposed.is_empty()) {
+                self.cut_out(pixels, w);
+            }
             for e in exposed.drain(..) {
                 let x = e.x.max(0) as u32;
                 let y = e.y.max(0) as u32;
@@ -1885,9 +2201,7 @@ mod x11 {
                     || ((*image).red, (*image).green, (*image).blue) != (0xff0000, 0xff00, 0xff)
                 {
                     (self.c.x.XDestroyImage)(image);
-                    return Err(
-                        "X11 requires a 32-bit RGB ZPixmap visual. Use HeadlessHost.".into(),
-                    );
+                    return Err("This X11 display does not show 24-bit color.".into());
                 }
                 (*image).order = 0; // BGRA bytes encode 0xAARRGGBB least significant byte first.
                 (*image).data = pixels.as_mut_ptr().cast();
@@ -1914,7 +2228,7 @@ mod x11 {
         }
 
         fn cursor(&self, icon: CursorIcon) {
-            let shape = match icon {
+            self.cursor_shape(match icon {
                 CursorIcon::Default => 68, // XC_left_ptr
                 CursorIcon::Text => 152,
                 CursorIcon::Pointer => 60,
@@ -1924,7 +2238,11 @@ mod x11 {
                 CursorIcon::Grabbing => 52,
                 CursorIcon::NotAllowed => 88,
                 CursorIcon::Crosshair => 34,
-            };
+            });
+        }
+
+        /// Shows a shape of the cursor font, drawn by the person's cursor theme.
+        fn cursor_shape(&self, shape: u32) {
             unsafe {
                 let cursor = (self.c.x.XCreateFontCursor)(self.c.display, shape);
                 if cursor != 0 {
@@ -2013,23 +2331,54 @@ mod x11 {
     const FOCUS_OUT: i32 = 10;
     const EXPOSE: i32 = 12;
     const DESTROY: i32 = 17;
+    const UNMAP: i32 = 18;
+    const MAP: i32 = 19;
     const CONFIGURE: i32 = 22;
+    const LEAVE_NOTIFY: i32 = 8;
     const PROPERTY_NOTIFY: i32 = 28;
+    const SELECTION_NOTIFY: i32 = 31;
     const CLIENT_MESSAGE: i32 = 33;
+    /// Tells the widgets whether typing goes to their window. A window that leaves the screen under
+    /// the pointer hears that it has the focus because the pointer is there, just before it leaves
+    /// or just after. So leaving counts as losing the focus, and none comes until it is back.
+    fn follow_focus(host: &mut Host, off_screen: &mut bool, kind: i32) {
+        match kind {
+            UNMAP => *off_screen = true,
+            MAP => *off_screen = false,
+            _ => {}
+        }
+        match kind {
+            FOCUS_IN if !*off_screen => _ = host.dispatch(Event::FocusGained),
+            FOCUS_OUT | UNMAP if !host.input.blurred => _ = host.dispatch(Event::FocusLost),
+            _ => {}
+        }
+    }
+
     /// X server timestamp (milliseconds) widened to 64 bits.
     #[allow(clippy::unnecessary_cast)]
     fn server_ms(time: c_ulong) -> u64 {
         time as u64
     }
 
-    /// Dispatches a button event. Returns the root-window pointer position when an unhandled
-    /// left press landed in a custom title bar and the window should start moving.
+    /// What an unhandled left press on a custom title bar asks for.
+    enum TitleBar {
+        /// The window moves once the pointer does.
+        Press,
+        /// A double click.
+        ToggleMaximize,
+    }
+
+    fn position(input: &Input) -> Point {
+        x11_scale::point(input.x as f32, input.y as f32)
+    }
+
+    /// Dispatches a button event.
     fn button(
         host: &mut Host,
         input: Input,
         last: &mut Option<(u32, Point, MouseButton, u8)>,
-    ) -> Option<(i32, i32)> {
-        let pos = Point::new(input.x as f32, input.y as f32);
+    ) -> Option<TitleBar> {
+        let pos = position(&input);
         let modifiers = translate_modifiers(input.state);
         host.set_pointer(server_ms(input.time), PointerKind::Mouse);
         let pressed = input.header.kind == BUTTON_PRESS;
@@ -2072,8 +2421,12 @@ mod x11 {
             if button == MouseButton::Right {
                 host.dispatch(Event::ContextMenu { pos });
             }
-            if !handled && button == MouseButton::Left && count == 1 && host.is_title_bar(pos) {
-                return Some((input.root_x, input.root_y));
+            if !handled && button == MouseButton::Left && host.is_title_bar(pos) {
+                match count {
+                    1 => return Some(TitleBar::Press),
+                    2 => return Some(TitleBar::ToggleMaximize),
+                    _ => {}
+                }
             }
         } else {
             host.dispatch(Event::PointerUp {
@@ -2099,9 +2452,86 @@ mod x11 {
         exposed: Vec<Expose>,
         /// Where the window stands on the screen, until it moves.
         origin: Option<Point>,
+        resizable: bool,
+        maximized: bool,
+        fullscreen: bool,
+        /// The edge under the pointer. Its cursor replaces the one of the content.
+        edge: Option<Edge>,
+        /// Where on the screen the title bar was pressed. Moving starts from there.
+        grip: Option<(i32, i32)>,
+        drag: drop::Drag,
+        /// See [`X11WindowExecutor::set_close_guard`].
+        guarded: bool,
+        /// See [`X11WindowExecutor::set_hide_on_close`].
+        hide_on_close: bool,
+        /// Hidden instead of closed: whether it was maximized and where it stood.
+        hidden: Option<(bool, Point)>,
+        /// Minimized or hidden.
+        off_screen: bool,
     }
 
     impl Slot {
+        /// The edge to resize by at `pos`. The window manager's frame has its own.
+        fn edge_at(&self, pos: Point) -> Option<Edge> {
+            let frameless =
+                self.host.chrome().is_custom() || matches!(self.host.kind(), WindowKind::Panel(_));
+            (frameless && self.resizable && !self.maximized && !self.fullscreen)
+                .then(|| Edge::at(pos, self.host.size()))
+                .flatten()
+        }
+
+        /// The person asked to close the window.
+        fn close_asked(&mut self) {
+            if self.hide_on_close {
+                if self.hidden.is_none() {
+                    self.hidden = Some((self.maximized, self.window.origin()));
+                    self.window.withdraw();
+                }
+            } else if self.guarded {
+                self.host
+                    .dispatch(Event::MenuAction(CLOSE_REQUESTED.into()));
+            } else {
+                self.closing = true;
+            }
+        }
+
+        /// Brings the window to the front, also a hidden one.
+        fn show(&mut self) {
+            let back = self.hidden.take();
+            if let (Some((true, _)), c) = (back, &self.window.c) {
+                // The window manager forgot the state of a window that left the screen.
+                self.window.set_property(c.state, 4, &c.maximized);
+            }
+            self.window.raise();
+            if let (Some((false, at)), c) = (back, &self.window.c) {
+                if self.host.chrome().is_custom() {
+                    // SAFETY: plain call on a live connection and window.
+                    unsafe {
+                        (c.x.XMoveWindow)(c.display, self.window.id, at.x as i32, at.y as i32);
+                    }
+                }
+            }
+            // SAFETY: as above.
+            unsafe { (self.window.c.x.XFlush)(self.window.c.display) };
+        }
+
+        /// The person changed the scale of the desktop.
+        fn rescale(&mut self, scale: f32) -> Result<(), String> {
+            self.host.set_scale(scale)?;
+            let size = self.host.size();
+            let c = &self.window.c;
+            // SAFETY: as above.
+            unsafe {
+                (c.x.XResizeWindow)(
+                    c.display,
+                    self.window.id,
+                    x11_scale::pixels(size.width) as u32,
+                    x11_scale::pixels(size.height) as u32,
+                );
+            }
+            Ok(())
+        }
+
         /// Where typing goes, with the caret on the screen.
         fn target(&mut self) -> Target {
             match self.host.caret() {
@@ -2139,6 +2569,108 @@ mod x11 {
             }
         }
     }
+
+    impl Slot {
+        /// Handles what concerns the window rather than its content: its edges, its title bar in
+        /// motion, closing and things dragged onto it. Returns whether the event ends here.
+        fn frame_event(&mut self, event: &XEvent) -> bool {
+            // SAFETY: each member is read only for the kind of event that has it.
+            unsafe {
+                match event.kind {
+                    MOTION => {
+                        let input = event.input;
+                        // Button 1 is down.
+                        let held = input.state & (1 << 8) != 0;
+                        if !held {
+                            self.grip = None;
+                        }
+                        if let Some((x, y)) = self.grip {
+                            let far = (input.root_x - x).abs().max((input.root_y - y).abs());
+                            if far > x11_scale::pixels(3.) {
+                                self.grip = None;
+                                self.window.follow_pointer((x, y), 8);
+                            }
+                            return true;
+                        }
+                        // A drag that began inside goes on over the edge.
+                        let any = input.state & 0x1f00 != 0;
+                        let edge = (!any).then(|| self.edge_at(position(&input))).flatten();
+                        if edge != self.edge {
+                            self.edge = edge;
+                            match edge {
+                                Some(edge) => {
+                                    self.host.dispatch(Event::PointerMove(OUTSIDE));
+                                    self.window.cursor_shape(edge.cursor());
+                                }
+                                None => self.window.cursor(self.cursor),
+                            }
+                        }
+                        edge.is_some()
+                    }
+                    BUTTON_PRESS if event.input.detail == 1 => {
+                        let input = event.input;
+                        let Some(edge) = self.edge_at(position(&input)) else {
+                            return false;
+                        };
+                        self.window
+                            .follow_pointer((input.root_x, input.root_y), edge as c_long);
+                        true
+                    }
+                    BUTTON_RELEASE => {
+                        self.grip = None;
+                        false
+                    }
+                    LEAVE_NOTIFY => {
+                        // A button held down keeps the pointer with this window.
+                        if event.input.state & 0x1f00 == 0 {
+                            self.edge = None;
+                            self.window.cursor(self.cursor);
+                            self.host.dispatch(Event::PointerMove(OUTSIDE));
+                        }
+                        true
+                    }
+                    PROPERTY_NOTIFY => {
+                        if event.property.atom == self.window.c.state {
+                            (self.maximized, self.fullscreen) = self.window.read_state();
+                        } else {
+                            let host = &mut self.host;
+                            self.drag.part(&self.window, event.property.atom, |event| {
+                                host.dispatch(event)
+                            });
+                        }
+                        true
+                    }
+                    SELECTION_NOTIFY => {
+                        let host = &mut self.host;
+                        self.drag
+                            .answer(&self.window, &event.selection, |event| host.dispatch(event))
+                    }
+                    CLIENT_MESSAGE => {
+                        let message = event.client;
+                        let c = &self.window.c;
+                        if message.message_type != c.protocols || message.format != 32 {
+                            let host = &mut self.host;
+                            return self
+                                .drag
+                                .message(&self.window, &message, |event| host.dispatch(event));
+                        }
+                        let what = message.data[0] as Xid;
+                        if what == c.delete {
+                            self.close_asked();
+                        } else if what == c.ping {
+                            // The window manager asks whether the program still answers.
+                            self.window.pong(message.data);
+                        }
+                        true
+                    }
+                    _ => false,
+                }
+            }
+        }
+    }
+
+    /// Where the pointer is once it has left the content.
+    const OUTSIDE: Point = Point { x: -1., y: -1. };
 
     type Deferred = Box<dyn FnOnce(&mut X11WindowExecutor) + Send>;
 
@@ -2192,7 +2724,8 @@ mod x11 {
 
         /// IDs of the open windows, in opening order.
         pub fn ids(&self) -> Vec<WindowId> {
-            self.slots.iter().map(|s| s.id).collect()
+            let open = self.slots.iter().filter(|s| !s.closing);
+            open.map(|s| s.id).collect()
         }
 
         /// Opens a window showing `content`.
@@ -2211,10 +2744,19 @@ mod x11 {
                 ));
             }
             let id = settings.id.unwrap_or_else(WindowId::next);
+            let resizable = settings.resizable;
+            let shown = self.conn.fit(
+                (settings.width as f32, settings.height as f32),
+                matches!(settings.kind, WindowKind::Panel(_)),
+            );
             let window =
                 Window::open(&self.conn, &settings).map_err(WindowError::CreationFailed)?;
             let mut host =
                 Host::with_content(settings, content).map_err(WindowError::CreationFailed)?;
+            // A screen can be too small for the size asked for, and then no later event says so.
+            host.set_scale(x11_scale::scale())
+                .and_then(|()| host.resize(shown.0, shown.1))
+                .map_err(WindowError::CreationFailed)?;
             host.update_motion(self.conn.reduced_motion());
             if let Some(handle) = host.handle() {
                 let wake = Arc::clone(&self.wake);
@@ -2236,14 +2778,48 @@ mod x11 {
                 closing: false,
                 exposed: Vec::new(),
                 origin: None,
+                resizable,
+                maximized: false,
+                fullscreen: false,
+                edge: None,
+                grip: None,
+                drag: drop::Drag::default(),
+                guarded: false,
+                hide_on_close: false,
+                hidden: None,
+                off_screen: false,
             });
             Ok(id)
+        }
+
+        /// Asks before a user close ends this window: it receives [`Event::MenuAction`] with
+        /// [`CLOSE_REQUESTED`] and decides itself. Hide-on-close takes precedence. Explicit
+        /// [`WindowAction::Close`] still closes.
+        pub fn set_close_guard(&mut self, id: WindowId, enabled: bool) -> Result<(), WindowError> {
+            self.slot(id)?.guarded = enabled;
+            Ok(())
+        }
+
+        /// Keeps a window alive when the person closes it: it leaves the screen and the task bar
+        /// and still receives wakes. [`WindowAction::Focus`] brings it back, and so does turning
+        /// this off. An explicit [`WindowAction::Close`] still closes.
+        pub fn set_hide_on_close(
+            &mut self,
+            id: WindowId,
+            enabled: bool,
+        ) -> Result<(), WindowError> {
+            let slot = self.slot(id)?;
+            slot.hide_on_close = enabled;
+            if !enabled && slot.hidden.is_some() {
+                slot.show();
+            }
+            Ok(())
         }
 
         fn slot(&mut self, id: WindowId) -> Result<&mut Slot, WindowError> {
             self.slots
                 .iter_mut()
-                .find(|s| s.id == id)
+                .find(|s| s.id == id && !s.closing)
                 .ok_or(WindowError::UnknownWindow(id.0))
         }
 
@@ -2295,6 +2871,12 @@ mod x11 {
                             && event.client.format == 32
                             && event.client.data[1] as Xid == self.conn.settings_selection
                     }
+                    PROPERTY_NOTIFY
+                        if target == self.conn.root
+                            && event.property.atom == self.conn.resources =>
+                    {
+                        true
+                    }
                     PROPERTY_NOTIFY | DESTROY => {
                         target == self.conn.manager.get()
                             && (event.kind == DESTROY
@@ -2305,8 +2887,13 @@ mod x11 {
             };
             if settings_changed {
                 let reduced = self.conn.reduced_motion();
+                let before = x11_scale::scale();
+                let scale = x11_scale::refresh();
                 for slot in &mut self.slots {
                     slot.host.update_motion(reduced);
+                    if scale != before {
+                        slot.rescale(scale)?;
+                    }
                 }
                 return Ok(());
             }
@@ -2329,7 +2916,7 @@ mod x11 {
                     // The input method may have been started since.
                     self.typing.connect(0);
                 }
-                FOCUS_OUT => {
+                FOCUS_OUT | UNMAP => {
                     self.typing.leave(&mut acts);
                     self.typing.aim(Target::Nowhere, &mut acts);
                 }
@@ -2338,12 +2925,17 @@ mod x11 {
                 _ => {}
             }
             slot.window.perform(&mut slot.host, acts);
+            if slot.frame_event(event) {
+                return Ok(());
+            }
             let Slot {
                 window,
                 host,
                 last,
                 closing,
                 a11y,
+                grip,
+                off_screen,
                 ..
             } = slot;
             unsafe {
@@ -2359,32 +2951,23 @@ mod x11 {
                             adapter.set_window_origin(window.origin());
                         }
                     }
-                    FOCUS_IN => {
-                        host.dispatch(Event::FocusGained);
-                    }
-                    FOCUS_OUT => {
-                        *last = None;
-                        host.dispatch(Event::FocusLost);
+                    FOCUS_IN | FOCUS_OUT | MAP | UNMAP => {
+                        if matches!(event.kind, FOCUS_OUT | UNMAP) {
+                            *last = None;
+                        }
+                        follow_focus(host, off_screen, event.kind);
                     }
                     MOTION => {
                         host.set_pointer(server_ms(event.input.time), PointerKind::Mouse);
-                        host.dispatch(Event::PointerMove(Point::new(
-                            event.input.x as f32,
-                            event.input.y as f32,
-                        )));
+                        host.dispatch(Event::PointerMove(position(&event.input)));
                     }
-                    BUTTON_PRESS | BUTTON_RELEASE => {
-                        if let Some((x, y)) = button(host, event.input, last) {
-                            window.begin_move(x, y);
+                    BUTTON_PRESS | BUTTON_RELEASE => match button(host, event.input, last) {
+                        Some(TitleBar::Press) => {
+                            *grip = Some((event.input.root_x, event.input.root_y));
                         }
-                    }
-                    CLIENT_MESSAGE
-                        if event.client.message_type == window.c.protocols
-                            && event.client.format == 32
-                            && event.client.data[0] as Xid == window.c.delete =>
-                    {
-                        *closing = true;
-                    }
+                        Some(TitleBar::ToggleMaximize) => window.toggle_maximized(),
+                        None => {}
+                    },
                     DESTROY => {
                         window.id = 0;
                         *closing = true;
@@ -2407,7 +2990,7 @@ mod x11 {
                     adapter.set_title(title);
                 }
                 if !updates.is_empty() && slot.window.apply(updates) {
-                    slot.closing = true;
+                    slot.close_asked();
                 }
                 if slot
                     .host
@@ -2418,7 +3001,9 @@ mod x11 {
                 }
                 if slot.cursor != slot.host.input.cursor {
                     slot.cursor = slot.host.input.cursor;
-                    slot.window.cursor(slot.cursor);
+                    if slot.edge.is_none() {
+                        slot.window.cursor(slot.cursor);
+                    }
                 }
                 if let Some(adapter) = slot.a11y.as_mut() {
                     if slot.host.sync_accessibility(adapter).is_err() {
@@ -2584,7 +3169,12 @@ mod x11 {
             match action {
                 WindowAction::Close => slot.closing = true,
                 WindowAction::Resize(size) => unsafe {
-                    (c.x.XResizeWindow)(c.display, win, size.width as u32, size.height as u32);
+                    (c.x.XResizeWindow)(
+                        c.display,
+                        win,
+                        x11_scale::pixels(size.width).max(1) as u32,
+                        x11_scale::pixels(size.height).max(1) as u32,
+                    );
                     flush();
                 },
                 WindowAction::SetTitle(title) => {
@@ -2595,12 +3185,7 @@ mod x11 {
                     }
                     flush();
                 }
-                WindowAction::Focus => {
-                    unsafe { (c.x.XRaiseWindow)(c.display, win) };
-                    // _NET_ACTIVE_WINDOW, source indication 1 = normal application.
-                    slot.window
-                        .client_message(c.root, c"_NET_ACTIVE_WINDOW", [1, 0, 0, 0, 0]);
-                }
+                WindowAction::Focus => slot.show(),
                 WindowAction::RequestRedraw => slot.host.dirty = true,
                 WindowAction::SetFullscreen(on) => {
                     let fullscreen = slot.window.atom(c"_NET_WM_STATE_FULLSCREEN");
@@ -2629,7 +3214,12 @@ mod x11 {
                     );
                 }
                 WindowAction::MoveTo(point) => unsafe {
-                    (c.x.XMoveWindow)(c.display, win, point.x as i32, point.y as i32);
+                    (c.x.XMoveWindow)(
+                        c.display,
+                        win,
+                        x11_scale::pixels(point.x),
+                        x11_scale::pixels(point.y),
+                    );
                     flush();
                 },
                 WindowAction::SetClickThrough(through) => {
@@ -2682,6 +3272,42 @@ mod x11 {
         }
 
         #[test]
+        fn a_panel_is_cut_to_what_it_draws() {
+            let rows = [
+                [0, 200, 200, 0, 255],
+                [0, 200, 255, 0, 255],
+                [0, 0, 127, 0, 0],
+                [255; 5],
+            ];
+            let pixels: Vec<u8> = rows.iter().flatten().flat_map(|a| [0, 0, 0, *a]).collect();
+            assert_eq!(
+                opaque_areas(&pixels, 5),
+                [[1, 0, 2, 2], [4, 0, 1, 2], [0, 3, 5, 1]]
+            );
+        }
+
+        #[test]
+        fn a_window_that_left_the_screen_under_the_pointer_has_no_keyboard() {
+            let config = WindowConfig::desktop("Example", 320, 120, crate::Theme::default_dark());
+            let mut host = Host::new(config, crate::TextBox::new()).expect("host");
+            let mut off_screen = false;
+            for (events, blurred) in [
+                // Minimized, then back.
+                ([FOCUS_OUT, FOCUS_IN, UNMAP].as_slice(), true),
+                (&[MAP, FOCUS_IN], false),
+                // Hidden, then back.
+                (&[UNMAP, FOCUS_OUT, FOCUS_IN], true),
+                (&[MAP, FOCUS_IN], false),
+                (&[FOCUS_OUT], true),
+            ] {
+                for kind in events {
+                    follow_focus(&mut host, &mut off_screen, *kind);
+                }
+                assert_eq!(host.input.blurred, blurred, "{events:?}");
+            }
+        }
+
+        #[test]
         fn the_wake_pipe_stays_out_of_child_processes() {
             let pipe = WakePipe::new().expect("pipe");
             for fd in [pipe.read, pipe.write] {
@@ -2705,6 +3331,32 @@ mod x11 {
             ] {
                 assert_eq!(symbols.character(symbol), c, "{symbol:x}");
             }
+        }
+
+        /// Runs only where there is a display.
+        #[test]
+        fn a_window_told_to_close_is_not_listed_and_can_be_opened_again() {
+            if std::env::var_os("DISPLAY").is_none() {
+                return;
+            }
+            let mut windows = X11WindowExecutor::connect().expect("display");
+            let id = WindowId::next();
+            let open = |windows: &mut X11WindowExecutor| {
+                let settings = WindowSettings {
+                    id: Some(id),
+                    ..WindowSettings::default()
+                };
+                let content = WindowContent::Widget(Box::new(crate::TextBox::new()));
+                windows.open_content(settings, content).expect("window")
+            };
+            open(&mut windows);
+            assert_eq!(windows.ids(), [id]);
+            windows.apply(id, WindowAction::Close).expect("close");
+            assert!(windows.ids().is_empty());
+            assert!(windows.set_hide_on_close(id, true).is_err());
+            open(&mut windows);
+            windows.close_finished();
+            assert_eq!(windows.ids(), [id], "only the first one is gone");
         }
 
         #[test]
