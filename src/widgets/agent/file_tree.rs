@@ -4,7 +4,7 @@ use crate::{
     AccessAction, AccessActionKind, AccessRole, Canvas, Color, Constraints, CornerRadii, Event,
     EventResponse, FontWeight, Insets, Key, LayoutNode, MouseButton, Point, Rect, Semantics, Size,
     Theme, UiContext, Widget, WidgetId, WidgetRole, font,
-    widgets::{IconName, draw_icon, label},
+    widgets::{IconName, draw_icon, label, type_ahead::TypeAhead},
 };
 use std::collections::{HashSet, VecDeque};
 
@@ -160,6 +160,7 @@ pub struct FileTree {
     explorer: bool,
     reveal_on_layout: bool,
     disclosure_pressed: bool,
+    typed: TypeAhead,
 }
 impl FileTree {
     /// Creates a tree from top-level nodes. Nodes whose names are not single path
@@ -182,6 +183,7 @@ impl FileTree {
             explorer: false,
             reveal_on_layout: false,
             disclosure_pressed: false,
+            typed: TypeAhead::default(),
         };
         tree.rebuild();
         tree
@@ -779,6 +781,9 @@ impl Widget for FileTree {
     fn id(&self) -> WidgetId {
         self.id
     }
+    fn wants_tick(&self) -> bool {
+        self.typed.is_active()
+    }
     fn measure(&self, c: Constraints, ctx: &UiContext<'_>) -> Size {
         let (h, inset) = self.metrics(ctx);
         c.constrain(Size::new(
@@ -842,7 +847,34 @@ impl Widget for FileTree {
     fn handle_event(&mut self, e: &Event, ctx: &UiContext<'_>) -> EventResponse {
         let old = self.hover;
         let h = ctx.control_height();
+        // No file name has a star. It opens the folders beside this one.
+        let letter = self.typed.letter(e).filter(|ch| *ch != '*');
+        if let Some(ch) = letter.filter(|_| ctx.is_focused(self.id)) {
+            let going_on = self.typed.is_active();
+            let mut typed = std::mem::take(&mut self.typed);
+            let names: Vec<&str> = (self.flat.iter())
+                .map(|f| self.node(&f.path).map_or("", FileNode::name))
+                .collect();
+            let found = typed.find(ch, self.selected, names.len(), |i| names[i]);
+            self.typed = typed;
+            if let Some(i) = found {
+                self.selected = i;
+                self.pressed = None;
+                self.reveal(ctx);
+            }
+            let handled = going_on || found.is_some();
+            return EventResponse {
+                handled,
+                needs_repaint: handled,
+                request_tick: true,
+                ..EventResponse::IGNORED
+            };
+        }
+        if matches!(e, Event::KeyDown { .. } | Event::FocusLost) {
+            self.typed.clear();
+        }
         match e {
+            Event::Tick { dt_ms } => return self.typed.tick(*dt_ms),
             Event::PointerMove(pos) => self.hover = self.hit(*pos, ctx),
             Event::PointerDown {
                 pos,
@@ -950,21 +982,6 @@ impl Widget for FileTree {
                     }
                     Key::Enter | Key::Character(' ') => self.activate(self.selected),
                     Key::Character('*') => self.expand_siblings(),
-                    Key::Character(ch) if !modifiers.primary() && !modifiers.alt => {
-                        let ch = ch.to_ascii_lowercase();
-                        let n = self.flat.len();
-                        let hit = (1..=n).map(|k| (self.selected + k) % n).find(|&i| {
-                            self.flat
-                                .get(i)
-                                .and_then(|f| self.node(&f.path))
-                                .and_then(|node| node.name.chars().next())
-                                .is_some_and(|first| first.to_ascii_lowercase() == ch)
-                        });
-                        match hit {
-                            Some(i) => self.selected = i,
-                            None => return EventResponse::IGNORED,
-                        }
-                    }
                     _ => return EventResponse::IGNORED,
                 }
                 self.pressed = None;
@@ -975,6 +992,8 @@ impl Widget for FileTree {
         }
         EventResponse {
             needs_repaint: old != self.hover,
+            // Letting go of a key must not stop the clock that forgets the letters.
+            request_tick: self.typed.is_active(),
             ..EventResponse::IGNORED
         }
     }

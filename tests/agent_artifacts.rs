@@ -115,6 +115,26 @@ fn file_tree_probe_clean_in_all_configurations() {
 }
 
 #[test]
+fn file_tree_goes_to_the_name_that_is_typed() {
+    let mut h = host(tree(), true, false);
+    focus(&mut h);
+    for (typed, path) in [
+        ("l", "src/lib.rs"),
+        ("wid", "src/widgets"),
+        ("old", "old.txt"),
+    ] {
+        for ch in typed.chars() {
+            assert!(h.dispatch(&key(Key::Character(ch))).handled);
+            assert!(h.dispatch(&key_up(Key::Character(ch))).request_tick);
+        }
+        assert_eq!(h.widget.selected_path().as_deref(), Some(path));
+        h.dispatch(&Event::Tick { dt_ms: 1500. });
+    }
+    // A letter without a file is left to the shortcuts of the app.
+    assert!(!h.dispatch(&key(Key::Character('x'))).handled);
+}
+
+#[test]
 fn file_tree_arrow_keys_follow_aria_tree_model() {
     let mut h = host(tree(), true, false);
     focus(&mut h);

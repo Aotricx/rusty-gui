@@ -523,15 +523,20 @@ impl Widget for FileCollection {
             self.typed.clear();
         }
         if let Some(ch) = (self.typed.letter(event)).filter(|_| ctx.is_focused(self.id)) {
+            let going_on = self.typed.is_active();
             let from = self.selected.unwrap_or(self.items.len() - 1);
             let items = &self.items;
             let found = (self.typed).find(ch, from, items.len(), |i| &items[i].name);
             if found.is_some() {
                 self.select(found);
             }
+            // A letter without a file is left to the shortcuts of the app.
+            let handled = going_on || found.is_some();
             return EventResponse {
+                handled,
+                needs_repaint: handled,
                 request_tick: true,
-                ..EventResponse::HANDLED_REPAINT
+                ..EventResponse::IGNORED
             };
         }
         match event {
