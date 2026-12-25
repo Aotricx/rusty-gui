@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **A window on Linux opens although the display is busy.** An X server that is only just starting, or starts over, turns programs away for a moment. The program asks again for up to five seconds before it gives up. Without `DISPLAY` it still says at once that there is none.
 - **New Folder in the folder dialog on macOS.** `FileDialog::pick_folder` and its variants let a person make the folder on the spot, as on Windows.
 - **macOS in a virtual machine** shows every frame. After a click the old picture could stay until something else on the screen changed.
 - **Sharp on every monitor of a Plasma desktop.** Beside a monitor with a larger scale, Plasma shrinks the windows of X11 programs, and text got soft there. A window is now drawn for the monitor it lies on, in a way that KWin's shrinking gives those pixels again: exactly at half the scale, nearly at steps between. A window over two monitors is drawn as before.

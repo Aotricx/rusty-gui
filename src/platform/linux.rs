@@ -1639,10 +1639,11 @@ mod x11 {
         fn open() -> Result<Rc<Self>, String> {
             let x = Xlib::load()?;
             unsafe {
-                let display = (x.XOpenDisplay)(null());
-                if display.is_null() {
+                let ask = || Some((x.XOpenDisplay)(null())).filter(|d| !d.is_null());
+                let named = std::env::var_os("DISPLAY").is_some_and(|v| !v.is_empty());
+                let Some(display) = startup::until_answered(named, ask, std::thread::sleep) else {
                     return Err("There is no X11 display to open a window on. Start this on a graphical desktop; a Wayland desktop needs XWayland.".into());
-                }
+                };
                 (x.XSetErrorHandler)(Some(ignore_error));
                 let screen = (x.XDefaultScreen)(display);
                 let selection =
