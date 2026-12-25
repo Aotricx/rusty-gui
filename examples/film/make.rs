@@ -20,6 +20,8 @@ use std::{
 };
 
 pub type Fault = Box<dyn std::error::Error>;
+/// Actors always move this often a second, so that a film is the same at any frame rate.
+const STEPS: f32 = 60.;
 
 /// The sound of a film: what is heard, and the parts pictures follow.
 pub struct Score {
@@ -37,11 +39,11 @@ impl Ears<'_> {
         // A part that does not exist is a mistake in the episode, seen at the first frame.
         &self.heard[name]
     }
-    fn listen(&mut self, frame: usize, fps: f32) {
-        let at = |f: usize| (f as f32 / fps * RATE as f32) as usize;
+    fn listen(&mut self, step: usize) {
+        let at = |s: usize| (s as f32 / STEPS * RATE as f32) as usize;
         for (name, heard) in &mut self.heard {
             let all = &self.score.parts[name];
-            let (from, to) = (at(frame).min(all.len()), at(frame + 1).min(all.len()));
+            let (from, to) = (at(step).min(all.len()), at(step + 1).min(all.len()));
             if from < to {
                 heard.push(&all[from..to]);
             }
@@ -50,7 +52,7 @@ impl Ears<'_> {
 }
 /// A film: a cast of widgets, moved forward one frame at a time and laid into a stage.
 pub trait Film {
-    /// Moves everything `dt` seconds on, to `t`.
+    /// Moves everything `dt` seconds on, to `t`. Called for every step of the film.
     fn act(&mut self, t: f32, dt: f32, ears: &Ears<'_>);
     fn frame(&mut self, stage: &mut Stage);
 }
@@ -148,19 +150,19 @@ fn frames(
                     .map(|k| (*k, Spectrum::new(RATE)))
                     .collect();
                 let mut ears = Ears { score, heard };
-                let dt = 1. / format.fps;
                 let mut played = 0;
                 loop {
                     let index = next.fetch_add(1, Ordering::Relaxed);
                     let Some(frame) = wanted.get(index) else {
                         return;
                     };
-                    while played <= *frame {
-                        ears.listen(played, format.fps);
-                        film.act(played as f32 * dt, dt, &ears);
+                    let now = *frame as f32 / format.fps;
+                    while played <= (now * STEPS + 0.01) as usize {
+                        ears.listen(played);
+                        film.act(played as f32 / STEPS, 1. / STEPS, &ears);
                         played += 1;
                     }
-                    let mut stage = Stage::new(format, *frame as f32 * dt);
+                    let mut stage = Stage::new(format, now);
                     film.frame(&mut stage);
                     let picture = stage.render();
                     let mut done = shelf.done.lock().unwrap_or_else(|e| e.into_inner());

@@ -814,7 +814,8 @@ fn orb_at(route: &[Stop], t: f32) -> Stop {
 }
 /// Whether `moment` lies in the step that ends at `t`.
 fn now(t: f32, dt: f32, moment: f32) -> bool {
-    moment > t - dt * 0.5 && moment <= t + dt * 0.5
+    // Rounded the same way for every step, so a moment belongs to exactly one.
+    (moment / dt).round() == (t / dt).round()
 }
 
 impl Film for Friends {
@@ -1124,7 +1125,7 @@ impl Film for Friends {
                 continue;
             }
             let on = if i == 12 {
-                unit((t - DIAL.0) * 8.) * unit((DIAL.1 - t) * 8. + 1.)
+                unit((t - DIAL.0 + 0.1) * 10.) * unit((DIAL.1 - t) * 8. + 1.)
             } else {
                 0.
             };
