@@ -101,6 +101,20 @@ pub(crate) fn report(marks: Marks) {
     }
 }
 
+thread_local! {
+    static COLOR: Cell<Option<crate::Color>> = const { Cell::new(None) };
+}
+
+/// The colour that this frame wants for its handles.
+pub(crate) fn color() -> Option<crate::Color> {
+    COLOR.get()
+}
+
+/// Says which colour the handles of this frame have.
+pub(crate) fn set_color(color: Option<crate::Color>) {
+    COLOR.set(color);
+}
+
 /// Runs `paint` and returns the selection that was reported in it.
 pub(crate) fn collect<R>(paint: impl FnOnce() -> R) -> (R, Option<Marks>) {
     let before = FOUND.replace(Some(None));

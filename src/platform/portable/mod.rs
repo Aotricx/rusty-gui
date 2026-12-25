@@ -828,6 +828,7 @@ impl<W: Widget> PortableHost<W> {
             return self.flags();
         }
         self.surround();
+        crate::input::marks::set_color(None);
         let ((scene, changed), marks) = crate::input::marks::with_bars(self.touch.bars(), || {
             crate::input::marks::collect(|| self.host.record_with_changes())
         });

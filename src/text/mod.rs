@@ -17,7 +17,7 @@ pub use editor::{Composition, Edit, EditorState, Movement, Selection};
 pub use history::{DEFAULT_MAX_HISTORY, EditKind, History, Transaction};
 pub use layout::{Affinity, StyleRun, TextLayout, TextLine, TextPiece, TextPosition, WrapMode};
 pub use line_cache::{LineCacheStats, LineLayoutCache, with_shared_line_cache};
-pub use marks::mark_selection;
+pub use marks::{mark_color, mark_selection};
 pub use segmentation::{
     clamp_to_char_boundary, clamp_to_grapheme_boundary, is_grapheme_boundary, line_range_at,
     next_grapheme, next_word, prev_grapheme, prev_word, word_range_at,

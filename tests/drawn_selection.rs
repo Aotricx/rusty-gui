@@ -6,7 +6,7 @@ use rusty_gui::{
     clipboard::{Clipboard, SystemClipboard},
     input::CursorIcon,
     platform::{headless::HeadlessHost, portable::TouchFeel},
-    text::{Selection, TextLayout, WrapMode, mark_selection, word_range_at},
+    text::{Selection, TextLayout, WrapMode, mark_color, mark_selection, word_range_at},
     *,
 };
 
@@ -24,6 +24,7 @@ struct Letter {
     selection: Selection,
     dragging: bool,
     rects: bool,
+    ink: Option<Color>,
 }
 impl Letter {
     fn new(rects: bool) -> Self {
@@ -35,6 +36,7 @@ impl Letter {
             selection: Selection::caret(0),
             dragging: false,
             rects,
+            ink: None,
         }
     }
     fn origin(&self) -> Point {
@@ -82,6 +84,9 @@ impl Widget for Letter {
     }
     fn paint(&self, canvas: &mut Canvas<'_>, ctx: &UiContext<'_>) {
         let o = self.origin();
+        if let Some(ink) = self.ink {
+            mark_color(ink);
+        }
         canvas.fill_rect(self.bounds, ctx.theme.palette.bg);
         for r in self.text.selection_rects(self.selection) {
             let r = Rect::new(r.x + o.x, r.y + o.y, r.width, r.height);
@@ -194,6 +199,25 @@ fn a_held_word_of_drawn_text_gets_handles_and_a_menu_to_copy() {
         // Copy, as the menu asks for it.
         f.app.event(24, 0., 0., 0., 0., 0);
         assert_eq!(f.app.copied(), longer.as_bytes());
+    }
+}
+
+#[test]
+fn an_application_with_its_own_theme_colors_the_handles() {
+    let ink = Color::rgb(0xec, 0x48, 0x99);
+    let seen = |f: &Finger<Letter>| {
+        let argb = 0xffec_4899_u32.to_le_bytes();
+        f.app.data().windows(4).any(|word| word == argb)
+    };
+    for feel in [TouchFeel::Ios, TouchFeel::Android] {
+        let mut f = Finger::new(Letter::new(false), feel);
+        hold(&mut f, "harbour");
+        assert!(!seen(&f));
+        f.change(|letter, _| {
+            letter.ink = Some(ink);
+            EventResponse::default()
+        });
+        assert!(seen(&f), "{feel:?}");
     }
 }
 

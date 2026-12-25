@@ -1,7 +1,7 @@
 //! The selection of text that an application draws itself, on a touch screen.
 use crate::{
-    Rect,
-    input::marks::{Marks, report},
+    Color, Rect,
+    input::marks::{Marks, report, set_color},
 };
 
 /// Tells a touch screen where the selection of text that you draw yourself begins and ends, so that
@@ -30,4 +30,11 @@ pub fn mark_selection(anchor: Rect, head: Rect, clip: Rect, editable: bool) {
         clip,
         editable,
     });
+}
+
+/// Gives the handles of a selection a color, for every text of the window. Without it they have
+/// the accent of the host's theme. Call it while painting, in an application that wears another
+/// theme than its host. It counts for that frame.
+pub fn mark_color(color: Color) {
+    set_color(Some(color));
 }

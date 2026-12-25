@@ -170,7 +170,8 @@ device, since a phone app on a tablet may share the screen.
 Text that you draw yourself, such as a page of a document, can be selected with a finger like every
 other text. Select as for a mouse, with `CursorIcon::Text` over the text, a word for a double click
 and the shortcut to copy. Then say in `paint` where the selection stands, with `TextLayout::mark` or
-`text::mark_selection`. The phone adds the handles, the magnifier and the menu.
+`text::mark_selection`. The phone adds the handles, the magnifier and the menu. An application that
+paints with another theme than its host gives the handles their color with `text::mark_color`.
 
 For mobile packaging follow the [UIKit guide](../mobile/ios/README.md) and
 [Android guide](../mobile/android/README.md). Both use native views, local

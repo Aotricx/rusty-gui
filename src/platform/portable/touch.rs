@@ -152,6 +152,8 @@ pub(super) struct Touch {
     pinch: Option<(f32, f32, Point)>,
     /// The selection of the last frame.
     marks: Option<Marks>,
+    /// What the application wants its handles to look like.
+    color: Option<Color>,
     /// Whether a finger made it. Then it has handles.
     marked: bool,
     menu: bool,
@@ -201,6 +203,7 @@ impl Default for Touch {
             until: None,
             pinch: None,
             marks: None,
+            color: None,
             marked: false,
             menu: false,
             loupe: None,
@@ -435,7 +438,7 @@ impl Touch {
         }
         let mut builder = SceneBuilder::with_background(Color::TRANSPARENT);
         let mut c = Canvas::record_scaled(&mut builder, size.width, size.height, scale);
-        let color = theme.palette.accent;
+        let color = self.color.unwrap_or(theme.palette.accent);
         let collapsed = self.marks.is_some_and(|m| m.collapsed());
         for (i, (at, r, _)) in knobs.iter().enumerate() {
             // An end that is the only one to show still knows its side by where it stands.
@@ -721,6 +724,7 @@ impl<W: Widget> PortableHost<W> {
             t.menu = false;
         }
         t.marks = marks;
+        t.color = crate::input::marks::color();
     }
 
     /// Scrolls the place where a person types out from under the keyboard.
