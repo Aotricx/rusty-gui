@@ -376,12 +376,26 @@ fn idct(block: &[f32; 64], out: &mut [u8; 64]) {
         }
         t
     });
+    // Most blocks of a photo hold a few values near the start. The rest adds nothing.
+    let (mut rows, mut columns) = (0, 0);
+    for (i, v) in block.iter().enumerate() {
+        if *v != 0. {
+            rows = i / 8 + 1;
+            columns = columns.max(i % 8 + 1);
+        }
+    }
+    let pixel = |s: f32| (s + 128.).round().clamp(0., 255.) as u8;
+    if rows <= 1 && columns <= 1 {
+        out.fill(pixel(cos[0][0] * (cos[0][0] * block[0])));
+        return;
+    }
     let mut tmp = [0f32; 64];
-    for y in 0..8 {
+    for y in 0..rows {
+        let values = &block[y * 8..y * 8 + columns];
         for x in 0..8 {
             let mut s = 0.;
-            for u in 0..8 {
-                s += cos[x][u] * block[y * 8 + u];
+            for (c, v) in cos[x].iter().zip(values) {
+                s += c * v;
             }
             tmp[y * 8 + x] = s;
         }
@@ -389,10 +403,10 @@ fn idct(block: &[f32; 64], out: &mut [u8; 64]) {
     for x in 0..8 {
         for y in 0..8 {
             let mut s = 0.;
-            for v in 0..8 {
+            for v in 0..rows {
                 s += cos[y][v] * tmp[v * 8 + x];
             }
-            out[y * 8 + x] = (s + 128.).round().clamp(0., 255.) as u8;
+            out[y * 8 + x] = pixel(s);
         }
     }
 }
@@ -823,6 +837,51 @@ fn reconstruct(c: &Component) -> Result<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The transform as its definition reads, without leaving anything out.
+    fn plain_idct(block: &[f32; 64]) -> [u8; 64] {
+        let cos = |x: usize, u: usize| {
+            let c = if u == 0 {
+                std::f32::consts::FRAC_1_SQRT_2
+            } else {
+                1.
+            };
+            0.5 * c * ((2 * x + 1) as f32 * u as f32 * std::f32::consts::PI / 16.).cos()
+        };
+        let row = |y: usize, x: usize| (0..8).fold(0., |s, u| s + cos(x, u) * block[y * 8 + u]);
+        std::array::from_fn(|i| {
+            let s: f32 = (0..8).fold(0., |s, v| s + cos(i / 8, v) * row(v, i % 8));
+            (s + 128.).round().clamp(0., 255.) as u8
+        })
+    }
+
+    #[test]
+    fn blocks_with_few_values_decode_like_full_ones() {
+        // Where the last value of the block stands: none, the first one, along each edge, inside
+        // and at the far corner.
+        for last in [
+            None,
+            Some(0),
+            Some(3),
+            Some(24),
+            Some(18),
+            Some(7),
+            Some(56),
+            Some(63),
+        ] {
+            for seed in 1..40_i32 {
+                let mut block = [0.; 64];
+                for (i, v) in block.iter_mut().enumerate() {
+                    if last.is_some_and(|l| i % 8 <= l % 8 && i / 8 <= l / 8) {
+                        *v = ((i as i32 * 37 + seed * 101) % 211 - 105) as f32;
+                    }
+                }
+                let mut quick = [0; 64];
+                idct(&block, &mut quick);
+                assert_eq!(quick, plain_idct(&block), "last value at {last:?}");
+            }
+        }
+    }
 
     #[test]
     fn a_header_alone_reserves_no_coefficients() {
