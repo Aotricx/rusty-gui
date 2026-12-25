@@ -3,6 +3,17 @@
 ## Unreleased
 
 - **Pictures in animated backdrops.** `Canvas::backdrop_textured_scene` gives a Metal shader up to two pictures. Other hosts request the app’s software painting. Existing shaders keep their signatures.
+- **Screen readers on the web** get headings, lists, tables, dialogs, news and fields as such, go on to what lies below the edge of a scrolled view, and follow the keyboard into a screen that keeps its focus to itself. An open dialog with `with_focus_trap` is all there is to read, besides what tells news. On a phone or tablet a finger that explores the screen finds each control. A sentence with a link in it is read as words, link, words, and dictation that corrects a word leaves the caret at the end. **For your own style sheet:** take over the rules for `.rg-tree` from `web/gallery.css` once more, or a finger does not scroll.
+- **The control with the keyboard** is the one with the focus ring, for every screen reader. A widget that draws many controls itself needs nothing more than `Canvas::draw_focus_ring`, or `Canvas::mark_focus` where the focus shows in another way. Do not use the ring as an ornament. `Tabs`, `Segmented`, lists and pickers name the chosen part. `SegmentedControl::with_label` tells what is chosen there.
+- **VoiceOver on a Mac** gets news such as a toast from the window, the only place it listens to for them.
+- **Pressing a chosen button on Windows.** A button that is also selected, such as an entry of a sidebar, can be pressed by screen readers and voice control. It could only be selected.
+- **A screen reader puts the keyboard into a text field** also when the widgets around it only pass events on. The caret stays where it was. A group whose parts can be used is no longer announced as disabled.
+- **A screen reader started later on Linux** finds the windows that are already open. They stayed silent until the program was started again.
+- **A focus ring at the edge** of a window or bar moves inwards and shows all its sides. It was cut off there.
+- **Tab** goes into the page of a `Scrollable` and brings the control into view, and an `ActionStrip` passes it on after its last action.
+- **Zoom.** `platform::set_zoom` draws everything in all windows larger or smaller, from 0.5 to 3, as a browser zooms a page. Points stay the unit, so a window simply has fewer of them.
+- **More contrast.** `platform::more_contrast` tells whether the person asked the system for it, on every platform, and `Theme::with_more_contrast` is the look for it: strong words, clear lines and nothing to see through.
+- **`AccessRole::RadioGroup`** for a row of choices: **breaking** for exhaustive matches. `RichText` is named by its words.
 - **Closing a Windows window can ask first.** Call `Win32WindowExecutor::set_close_guard` to receive `CLOSE_REQUESTED` and close with `WindowAction::Close` after confirmation. Existing callers need no changes.
 - **Copy, paste and drag on Windows.** The clipboard carries pictures, formatted text and file lists. Windows and panels receive drag events for files, text and pictures, including files offered as streams.
 - **Typing and moving between screens on Windows.** Input methods show candidates at the caret. Normal windows redraw at the new monitor’s scale and report changes to the desktop.

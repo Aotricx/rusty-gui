@@ -1958,7 +1958,9 @@ impl MetalRenderer {
             msg_void_bool(transaction, sel("setDisableActions:"), YES);
             let layer = self.layer.0;
             send!(layer, "setFrame:", (), NSRect => rect);
-            send!(layer, "setContentsScale:", (), f64 => f64::from(scale));
+            // Pixels for a point of the screen, which a zoomed program divides differently.
+            let per_point = f64::from(w) / rect.size.width.max(1.0);
+            send!(layer, "setContentsScale:", (), f64 => per_point);
             send!(layer, "setDrawableSize:", (), NSSize => NSSize{width:f64::from(w), height:f64::from(h)});
             msg_void(transaction, sel("commit"));
         }

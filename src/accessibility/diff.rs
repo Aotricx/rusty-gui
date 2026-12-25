@@ -151,8 +151,12 @@ pub fn diff_trees(old: &AccessibilityTree, new: &AccessibilityTree) -> Vec<Acces
         if ids(before) != ids(node) {
             changes.push(NodeChange::Children);
         }
+        // A node that becomes a live region says itself, such as the chosen row of a list whose
+        // search field keeps the keyboard.
         if node.live != LivePoliteness::Off
-            && (changes.contains(&NodeChange::Value) || changes.contains(&NodeChange::Name))
+            && (before.live == LivePoliteness::Off
+                || changes.contains(&NodeChange::Value)
+                || changes.contains(&NodeChange::Name))
         {
             let text = announcement_text(node);
             if !text.is_empty() {

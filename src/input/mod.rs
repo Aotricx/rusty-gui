@@ -13,6 +13,7 @@ mod keystroke;
 pub(crate) mod marks;
 pub(crate) mod physical;
 mod pointer;
+pub(crate) mod ring;
 mod router;
 mod swipe;
 

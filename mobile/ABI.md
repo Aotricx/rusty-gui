@@ -30,7 +30,7 @@ The modifier mask uses Shift 1, Control 2, Alt 4, Meta 8 and keypad location 16 
 | 14, 15 | Focus lost, gained | |
 | 16, 17 | Accessible press, replace text | a = node ID, replacement in buffer |
 | 18, 19 | Context menu, multiple click | a = button, b = count |
-| 20 | Reduced motion | a = boolean |
+| 20 | Reduced motion, or another look of the system | a = boolean. Call `rg_contrast(boolean)` before it, and before `rg_init`, when the person asked the system for more contrast |
 | 21 | Accessible focus | a = node ID |
 | 22 | Magnify | a = relative delta |
 | 23–25 | Paste, copy, cut | Paste in buffer, output through rg_clip and rg_clip_size |
@@ -75,7 +75,7 @@ Open the keyboard only for 16, or scrolling would bring it back after a person c
 
 ## Semantics and input
 
-`rg_access_revision()` changes on a new JSON snapshot. Read `rg_access()` and `rg_access_size()` for a UTF-8 array with id, role, label, x, y, w, h, disabled, focused, value, interactive and optional checked and pressed (true, false or `"mixed"`), selected, expanded, description, and now, min and max for ranged values. A row with `hush` belongs to a control that says the same: it can be found by a test, and a screen reader skips it. Array order is reading order. Use the published IDs only with the corresponding snapshot.
+`rg_access_revision()` changes on a new JSON snapshot. Read `rg_access()` and `rg_access_size()` for a UTF-8 array with id, role, label, x, y, w, h, disabled, focused, value, interactive and optional checked and pressed (true, false or `"mixed"`), selected, expanded, description, and now, min and max for ranged values. A row with `hush` belongs to a control that says the same: it can be found by a test, and a screen reader skips it. Array order is reading order. Also optional are keys (a shortcut), hint (the placeholder), readonly, required, invalid, secret, sort (`ascending`, `descending`, `other`) and in, the id of the group, list or table around the row. A screen with a dialog open publishes the dialog and what tells news. `rg_access_beyond(1)` adds what lies up to one screen outside a scrolled view: those rows have off, and the view has its box as view. Scroll there with the wheel when a screen reader reaches one. Use the published IDs only with the corresponding snapshot.
 
 `rg_caret(0)`, `rg_caret(1)` and `rg_caret(2)` return the logical position and the height of the caret, or -1. `rg_editor_id()` is a session token. Reject old connections when it changes. Zero indicates no eligible text context. `rg_document_revision()` changes when the document or selection changes. `rg_document()` and `rg_document_size()` supply the committed text around the caret, up to 8 KiB, or all of it when it is shorter. All offsets count from the beginning of that part. `rg_selection(0)` and `rg_selection(1)` give UTF-16 code unit offsets, or -1 without context. Keep provisional composition separate.
 

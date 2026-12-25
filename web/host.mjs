@@ -1,6 +1,6 @@
 // Framework entry. A mount owns one isolated WASM instance, scene and event loop.
 import { renderer, paintings, font } from './scene.mjs';
-import { accessibility } from './access.mjs';
+import { accessibility, field } from './access.mjs';
 import { fileStore, fileRequests } from './files.mjs';
 import { mediaStore } from './media.mjs';
 
@@ -25,7 +25,6 @@ export async function mount(root,url,{route='',dark=false,compact,onActivity,onE
     help.id='rg-help-'+(++nextHelpId);
     help.textContent='Use Tab and Shift+Tab to move between controls. To leave the application, press Escape twice and then Tab or Shift+Tab.';
     canvas.setAttribute('aria-describedby',help.id);
-    editor.setAttribute('aria-describedby',help.id);
     unit.className='rg-unit';
     // Screen readers read what is added here. Both stand empty from the start, as they have to.
     const spoken=Object.fromEntries(['polite','assertive'].map(how=>{
@@ -127,8 +126,11 @@ export async function mount(root,url,{route='',dark=false,compact,onActivity,onE
     const coarse=matchMedia('(pointer: coarse)');
     let zoomX=1, zoomY=1, systemPalette;
     const motion=matchMedia('(prefers-reduced-motion: reduce)');
+    const contrast=matchMedia('(prefers-contrast: more), (forced-colors: active)');
+    api.rg_contrast?.(+contrast.matches);
     if(!write(route,api.rg_route)) throw Error('Route too long');
     api.rg_init(+dark,+motion.matches);
+    api.rg_access_beyond?.(1);
     const events=new AbortController();
     function fail(error){
         if(disposed)throw error;
@@ -139,7 +141,7 @@ export async function mount(root,url,{route='',dark=false,compact,onActivity,onE
     }
     const on=(target,name,f,opts={})=>target.addEventListener(name,e=>{
         if(disposed || (!trusted(e) &&
-            (target===canvas || target===editor || target===surface)))return;
+            (target===canvas || target===editor || target===surface || target===tree)))return;
         try{f(e);}catch(error){fail(error);}
     },{...opts,signal:events.signal});
     // A film takes the whole screen: 1 a wide one, 2 another, 0 when it is over. Where a browser has
@@ -155,7 +157,7 @@ export async function mount(root,url,{route='',dark=false,compact,onActivity,onE
         if(film&&!document.fullscreenElement){film=0;dispatch(35,0,0,3);}
     });
     let scheduled=0, resting=0, last=0, flags=0, scale=1, disposed=false, wheelEnd, revision=-1, nodes=[];
-    let click, escapeTab=false, escapes=0, chord=0;
+    let byKey=false, click, escapeTab=false, escapes=0, chord=0;
     let composition=false, editing=false, swap=false, drag, inertia=0;
     const cursors=['default','pointer','text','grab','grabbing','ew-resize','ns-resize','not-allowed','crosshair'];
     function request() {
@@ -207,27 +209,92 @@ export async function mount(root,url,{route='',dark=false,compact,onActivity,onE
         onActivity?.(api,send);
         return flags;
     }
-    const sync=accessibility(tree,send,trusted,say);
+    // Whether a screen reader is in use. The page is not told: it shows by acting on the elements
+    // that are only for it. From then on the editor holds the text of its field, to be read.
+    let reading=false, shared, stood, lent;
+    const sync=accessibility(tree,(...event)=>{
+        const result=send(...event);
+        // A phone opens its keyboard only inside of the press.
+        if(event[0]===16&&!disposed)draw();
+        return result;
+    },e=>trusted(e)&&!(e.type==='click'&&e.timeStamp-touched<700),say,()=>{reading=true;reachable(true);});
+    // A reader finds what is under an exploring finger as a touch would, and only the elements have
+    // words. So on a touch screen they lie over the picture for whoever has a reader, and for
+    // everybody until the first touch without one. A touch that meets them goes to the picture.
+    let touched=-Infinity;
+    function reachable(yes){tree.style.pointerEvents=yes&&coarse.matches?'auto':'';}
+    reachable(true);
+    /** Puts the editor where its field is and gives it the words and states of that. */
+    function lend(n){
+        const place=n&&sync.element(n.id);
+        editor.setAttribute('aria-label',n?.label||'Text input');
+        for(const [name,value] of [['description',n?.description],['placeholder',n?.hint],['invalid',n?.invalid],
+            ['required',n?.required],['readonly',n?.readonly]])
+            if(value)editor.setAttribute('aria-'+name,value);else editor.removeAttribute('aria-'+name);
+        if(!reading||!place)return;
+        // The field and the editor are one thing. Reading goes on from it to what follows.
+        lent=place;
+        place.setAttribute('aria-hidden','true');
+        if(place.nextSibling!==editor){swap=true;place.after(editor);swap=false;}
+        editor.dataset.stays=1;
+        Object.assign(editor.style,{left:place.style.left,top:place.style.top,width:place.style.width,height:place.style.height});
+        mirror();
+    }
+    /** Takes the editor out of the elements before they change under it. */
+    function giveBack(kept){
+        if(lent&&lent!==kept){lent.removeAttribute('aria-hidden');lent=null;}
+        if(kept||editor.parentNode===surface)return;
+        swap=true;surface.append(editor);swap=false;
+        for(const name of ['left','top','width','height'])editor.style[name]='';
+    }
+    /** The text of the field and what is selected in it, as a screen reader reads them. */
+    function mirror(){
+        if(!reading||composition||!api.rg_document)return;
+        const text=string(api.rg_document(),api.rg_document_size());
+        if(editor.value!==text)editor.value=text;
+        heard=shared=text;
+        const from=api.rg_selection(0), to=api.rg_selection(1);
+        if(from>=0&&(editor.selectionStart!==from||editor.selectionEnd!==to))editor.setSelectionRange(from,to);
+    }
+    // A page and the field in it both have the keyboard. The field comes later.
+    const here=()=>nodes.findLast(n=>n.focused);
     function draw(){
         flags=api.rg_frame();
+        const mine=surface.contains(document.activeElement);
         if(flags&2) {
             const ptr=api.rg_data(),len=api.rg_size();
             paint(api.memory.buffer,ptr,len,scale,api,systemPalette);
             const current=api.rg_access_revision();
             if(current!==revision){
                 nodes=JSON.parse(string(api.rg_access(),api.rg_access_size()));
+                const at=here(), place=at&&sync.element(at.id);
+                giveBack(lent&&lent===place?place:null);
+                sync.focused=at?.id;
                 sync(nodes);revision=current;
             }
             editing=!!(flags&8);
+            // Without a field it is an empty box that nobody can use.
+            if(editing)editor.removeAttribute('aria-hidden');else editor.setAttribute('aria-hidden','true');
             fingers?.follow();
+            const at=here();
             if(editing) {
                 keys(api.rg_editor_kind?.()??0);
                 editor.style.left=api.rg_caret(0)*zoomX+'px';editor.style.top=api.rg_caret(1)*zoomY+'px';
-                editor.setAttribute('aria-label',nodes.find(n=>n.focused&&/Box$/.test(n.role))?.label||'Text input');
+                lend(field.test(at?.role)||at?.role==='ComboBox'?at:null);
             }
-            if(surface.contains(document.activeElement) && !composition && !tree.contains(document.activeElement)){
-                const active=editing?editor:canvas;
-                if(document.activeElement!==active)active.focus({preventScroll:true});
+            if(mine&&!composition){
+                const active=document.activeElement, moved=at?.id!==stood;
+                stood=at?.id;
+                // With the keyboard on a control the browser stands on its element, so that a screen
+                // reader says which one it is. A finger or the mouse leaves it on the picture. Who
+                // went to another element stays there until the application itself goes on.
+                const element=(byKey||reading)&&at?.interactive?sync.element(at.id):null;
+                const stays=!editing&&active!==editor&&tree.contains(active)&&!moved;
+                const want=editing?editor:element??canvas;
+                if(active!==want&&!stays){
+                    if(want===element)sync.move(want);
+                    else want.focus({preventScroll:true});
+                }
             }
         }
         flags &= ~2;
@@ -302,6 +369,7 @@ export async function mount(root,url,{route='',dark=false,compact,onActivity,onE
     let heard='';
     const signs=s=>globalThis.Intl?.Segmenter?[...new Intl.Segmenter().segment(s)].map(l=>l.segment):[...s];
     function hear(){
+        if(reading&&shared!=null)return amend();
         const was=signs(heard), now=signs(editor.value);
         let same=0;
         while(same<was.length&&was[same]===now[same])same++;
@@ -309,7 +377,26 @@ export async function mount(root,url,{route='',dark=false,compact,onActivity,onE
         if(now.length>same)text(now.slice(same).join(''));
         heard=editor.value;
     }
-    function forget(){heard=editor.value='';}
+    /** The editor holds all of the text. Only what is different goes on, in its place. */
+    function amend(){
+        const was=shared, now=editor.value, most=Math.min(was.length,now.length);
+        let from=0, end=0;
+        while(from<most&&was[from]===now[from])from++;
+        while(end<most-from&&was[was.length-1-end]===now[now.length-1-end])end++;
+        send(34,from,was.length-end);
+        if(now.length-end>from)text(now.slice(from,now.length-end));
+        else if(was.length-end>from)key(7,'Backspace');
+        // Only a part of a word may have changed, and the caret stands behind all of it.
+        const {selectionStart:at,selectionEnd:to}=editor;
+        if(at!==now.length-end||to!==at)send(34,at,to);
+        heard=shared=now;
+    }
+    // The editor holds the text for a reader. What comes next is put into it, so it has to be right.
+    function catchUp(){if(reading&&editing&&!disposed)draw();}
+    function forget(){
+        if(reading&&editing)return;
+        heard=editor.value='';
+    }
     function stopInertia(){
         if(inertia) {cancelAnimationFrame(inertia);inertia=0;send(6);}
     }
@@ -319,7 +406,7 @@ export async function mount(root,url,{route='',dark=false,compact,onActivity,onE
         if(drag!==d||d.scroll)return false;
         return d.held??=!!(send(32,d.x,d.y)&1);
     }
-    const under=(x,y)=>nodes.filter(n=>x>=n.x&&x<n.x+n.w&&y>=n.y&&y<n.y+n.h);
+    const under=(x,y)=>nodes.filter(n=>!n.off&&x>=n.x&&x<n.x+n.w&&y>=n.y&&y<n.y+n.h);
     const fingers=!touchDrag&&api.rg_touch?touches({api,surface,canvas,apple,labels,point,
         zoom:()=>[zoomX,zoomY],
         accept:result=>settle(result,0),
@@ -336,7 +423,20 @@ export async function mount(root,url,{route='',dark=false,compact,onActivity,onE
     // A pen scrolls on a phone or tablet like a finger. Beside a mouse it draws and selects.
     const finger=e=>fingers&&(e.pointerType==='touch'||e.pointerType==='pen'&&coarse.matches&&
         (e.type==='pointerdown'||fingers.has(e)));
-    on(canvas,'pointerdown',e=>{
+    on(tree,'pointerdown',e=>{
+        touched=e.timeStamp;
+        // A reader that acts with a touch puts it in the very middle.
+        const at=e.target.getBoundingClientRect();
+        if(Math.hypot(e.clientX-(at.left+at.right)/2,e.clientY-(at.top+at.bottom)/2)<1)reading=true;
+        if(!reading)reachable(false);
+        canvas.setPointerCapture(e.pointerId);
+        press(e);
+    });
+    // Safari ends a short tap where it began, before the picture has the finger.
+    on(tree,'pointermove',e=>{if(e.pointerType==='mouse'&&!reading)reachable(false);move(e);});
+    on(tree,'pointerup',release);on(tree,'pointercancel',release);
+    on(canvas,'pointerdown',press);
+    function press(e){
         if(finger(e)){
             e.preventDefault();stopInertia();forget();
             // The frame around the application is for people who come here with a key.
@@ -350,7 +450,7 @@ export async function mount(root,url,{route='',dark=false,compact,onActivity,onE
         e.preventDefault();stopInertia();forget();
         const [x,y]=point(e);
         const touch=e.pointerType==='touch';
-        const hit=n=>x>=n.x&&x<n.x+n.w&&y>=n.y&&y<n.y+n.h;
+        const hit=n=>!n.off&&x>=n.x&&x<n.x+n.w&&y>=n.y&&y<n.y+n.h;
         const slide=touch && nodes.some(n=>n.role==='Slider'&&hit(n));
         // Editors retain deferred taps, so a swipe over text never moves the caret.
         const direct=touch && touchDrag && !slide && !nodes.some(n=>/^(MultilineTextBox|TextBox|SearchBox)$/.test(n.role)&&hit(n));
@@ -366,8 +466,9 @@ export async function mount(root,url,{route='',dark=false,compact,onActivity,onE
             click={x,y,button:e.button,at:e.timeStamp,count:repeat?click.count+1:1};
             if(click.count>1)send(19,x,y,e.button,click.count,mods(e));
         }
-    });
-    on(canvas,'pointermove',e=>{
+    }
+    on(canvas,'pointermove',move);
+    function move(e){
         if(finger(e))return void fingers.pass(e,1);
         if(!e.isPrimary)return;
         const [x,y]=point(e);
@@ -387,7 +488,7 @@ export async function mount(root,url,{route='',dark=false,compact,onActivity,onE
             else send(4,d.x,d.y,dx,dy);
             d.vx=dx/dt;d.vy=dy/dt;d.px=x;d.py=y;d.time=e.timeStamp;
         }else send(1,x,y);
-    });
+    }
     function release(e){
         if(finger(e)){
             fingers.pass(e,e.type==='pointerup'?2:3);
@@ -443,15 +544,15 @@ export async function mount(root,url,{route='',dark=false,compact,onActivity,onE
     // iOS sends a tap's mouse events after pointerup, to whatever is under the finger by then.
     // Their default action would take focus from the field the tap opened and close the keyboard.
     let pressed=false;
-    on(window,'pointerdown',e=>{pressed=e.target===canvas;},{capture:true});
+    on(window,'pointerdown',e=>{pressed=e.target===canvas||tree.contains(e.target);},{capture:true});
     on(window,'mousedown',e=>{if(pressed)e.preventDefault();},{capture:true});
     on(canvas,'pointerleave',e=>{if(!drag&&!finger(e))send(1,-1,-1);});
-    on(canvas,'contextmenu',e=>{
+    for(const under of [canvas,tree])on(under,'contextmenu',e=>{
         if(fingers&&(fingers.down()||finger(e)))return void e.preventDefault();
         if(drag?.wait){if(hold(drag))e.preventDefault();return;}
         if(drag?.direct || (touchDrag&&e.pointerType==='touch') || (send(18,...point(e))&1))e.preventDefault();
     });
-    on(canvas,'wheel',e=>{
+    for(const under of [canvas,tree])on(under,'wheel',e=>{
         if(e.ctrlKey)return; // preserve browser zoom
         const [x,y]=point(e), unit=e.deltaMode===1?16:e.deltaMode===2?surface.clientHeight/zoomY:1/zoomY;
         if(!wheelEnd)send(5,x,y);
@@ -461,8 +562,10 @@ export async function mount(root,url,{route='',dark=false,compact,onActivity,onE
         clearTimeout(wheelEnd);
         wheelEnd=setTimeout(()=>{wheelEnd=0;send(6,x,y);},110);
     },{passive:false});
+    on(surface,'pointerdown',()=>{byKey=false;},{capture:true});
     on(surface,'keydown',e=>{
         canvas.style.outline='';
+        byKey=true;
         if(e.isComposing||composition)return;
         forget();
         // Leave the browser's own clipboard shortcuts to raise clipboard events. On a Mac
@@ -486,7 +589,7 @@ export async function mount(root,url,{route='',dark=false,compact,onActivity,onE
             escapes=e.key==='Escape'?escapes+1:0;
             escapeTab=e.key==='Escape'&&(!(r&1)||escapes>1);
         }
-        if(r&1)e.preventDefault();
+        if(r&1){e.preventDefault();catchUp();}
         if(!editing && !e.ctrlKey && !e.metaKey && [...e.key].length===1 && !(r&1))text(e.key);
     });
     on(surface,'keyup',e=>{chord=0;if(!e.isComposing)key(8,e.key,e);});
@@ -504,6 +607,14 @@ export async function mount(root,url,{route='',dark=false,compact,onActivity,onE
             send(7,0,0,0,0,+(command==='Enter'&&kind===2&&covered>0),command);
         }
         else if(e.inputType==='insertText'&&signs(e.data??'').length===1){e.preventDefault();text(e.data);}
+        else return;
+        catchUp();
+    });
+    // A screen reader moves the caret in the editor.
+    on(document,'selectionchange',()=>{
+        if(!reading||composition||document.activeElement!==editor||editor.value!==shared||!api.rg_selection)return;
+        const from=editor.selectionStart, to=editor.selectionEnd;
+        if(from!==api.rg_selection(0)||to!==api.rg_selection(1))send(34,from,to);
     });
     on(editor,'input',e=>{if(!composition&&!e.isComposing)hear();});
     for(const op of ['copy','cut','paste'])on(surface,op,e=>{
@@ -570,12 +681,14 @@ export async function mount(root,url,{route='',dark=false,compact,onActivity,onE
         entry=false;
         send(35,0,0,3);
     });
+    // The next event draws with it.
+    on(contrast,'change',()=>{api.rg_contrast?.(+contrast.matches);send(20,0,0,+motion.matches);});
     on(motion,'change',()=>{
         if(motion.matches)stopInertia();
         send(20,0,0,+motion.matches);
     });
     on(forced,'change',resize);
-    on(coarse,'change',resize);
+    on(coarse,'change',()=>{reachable(true);resize();});
     const observer=new ResizeObserver(()=>{try{resize();}catch(error){fail(error);}});
     const previous=[...root.childNodes];
     root.replaceChildren(surface);

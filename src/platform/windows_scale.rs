@@ -84,22 +84,25 @@ pub(crate) fn scale() -> f32 {
             ReleaseDC(null_mut(), screen);
             dots
         };
-        factor(dots as f32)
+        super::zoom::window_scale(dots.max(0) as u32, 1., 1.)
     })
 }
 
-/// Pixels per point in `hwnd`.
-pub(crate) fn of(hwnd: Handle) -> f32 {
+/// Pixels per point before the application zooms, for the initial window size.
+pub(crate) fn physical(hwnd: Handle) -> f32 {
     // SAFETY: a plain call, zero for a window that is gone.
-    match unsafe { GetDpiForWindow(hwnd) } {
-        0 => scale(),
-        dots => factor(dots as f32),
-    }
+    super::zoom::window_scale(unsafe { GetDpiForWindow(hwnd) }, scale(), 1.)
 }
 
-/// Pixels per point of so many dots per inch.
-pub(crate) fn factor(dots: f32) -> f32 {
-    (dots / 96.).clamp(1., 5.)
+/// Drawing, input and UI Automation share this window's zoomed scale.
+pub(crate) fn of(hwnd: Handle) -> f32 {
+    // SAFETY: a plain call, zero for a window that is gone.
+    factor(unsafe { GetDpiForWindow(hwnd) })
+}
+
+/// Drawing scale supplied by a change of monitor.
+pub(crate) fn factor(dpi: u32) -> f32 {
+    super::zoom::window_scale(dpi, scale(), super::zoom())
 }
 
 /// Whole pixels of a length or place on the desktop in points.

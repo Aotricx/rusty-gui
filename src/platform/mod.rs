@@ -6,6 +6,10 @@ mod address;
 pub mod appearance;
 pub mod capture;
 pub mod chrome;
+mod contrast;
+pub use contrast::more_contrast;
+#[doc(hidden)]
+pub use contrast::page_asks_for_contrast;
 #[cfg(any(unix, windows))]
 pub mod daemon;
 pub mod dbus;
@@ -45,6 +49,8 @@ pub mod site;
 pub mod synth;
 pub mod tray;
 pub mod wake;
+mod zoom;
+pub use zoom::{ZOOM_RANGE, set_zoom, zoom};
 pub mod watch;
 #[cfg(windows)]
 pub(crate) mod win32;
@@ -315,7 +321,9 @@ impl HostInput {
     }
 
     /// The accessibility node with the keyboard: the text editor that would receive typing, else
-    /// what the window focused. A `layout` that hides the editor leaves the latter.
+    /// the control that shows it, else what the window focused. A screen that hands the keyboard on
+    /// to its controls draws a ring around the one that has it, so `widget` is asked to paint once
+    /// more, also after a click, when no ring shows.
     pub(crate) fn reading_focus(
         widget: &dyn Widget,
         layout: &crate::LayoutNode,
@@ -329,7 +337,34 @@ impl HostInput {
                 widget.ime_cursor_rect(ctx);
             })
         });
-        editor.filter(|&id| shows(layout, id)).or(ctx.focused)
+        let editor = editor.filter(|&id| shows(layout, id));
+        if editor.is_some() || ctx.focused.is_none() {
+            return editor;
+        }
+        let ctx = UiContext {
+            focus_visible: true,
+            ..*ctx
+        };
+        let ring = crate::input::ring::ask(|| {
+            let mut scene = crate::scene::SceneBuilder::new();
+            let size = layout.bounds;
+            let mut canvas = crate::Canvas::record_scaled(
+                &mut scene,
+                size.right(),
+                size.bottom(),
+                ctx.scale_factor,
+            );
+            widget.paint(&mut canvas, &ctx);
+        });
+        Self::ringed(layout, ring).or(ctx.focused)
+    }
+
+    /// The control in `layout` that `ring` is around.
+    pub(crate) fn ringed(
+        layout: &crate::LayoutNode,
+        ring: Option<crate::Rect>,
+    ) -> Option<WidgetId> {
+        crate::AccessibilityTree::from_layout(layout, None).ringed(ring?)
     }
 
     /// Routes a text edit to the editor `target` as typing. An editor that does not have the
@@ -473,6 +508,42 @@ impl HostInput {
         (resp, ctx.focused)
     }
 
+    /// Gives the keyboard to the text field `target` when nothing on the way to it implements
+    /// [`Widget::handle_accessibility_action`]. A click does that for a field, and the caret stays
+    /// where it was. Other controls are left alone, because a click would press them.
+    fn focus_field(
+        &mut self,
+        widget: &mut dyn Widget,
+        target: WidgetId,
+        bounds: crate::Rect,
+        mut ctx: UiContext<'_>,
+    ) -> (EventResponse, Option<WidgetId>) {
+        use crate::AccessRole::{MultilineTextBox, SearchBox, TextBox};
+        use crate::accessibility::text_edit::{TextEdit, deliver};
+        let layout = widget.layout(bounds, &ctx);
+        let tree = crate::AccessibilityTree::from_layout(&layout, None);
+        let field = tree.find(target).filter(|n| {
+            !n.states.disabled
+                && matches!(n.access_role, TextBox | MultilineTextBox | SearchBox)
+                && Self::reading_focus(widget, &layout, &ctx) != Some(target)
+        });
+        let Some(field) = field else {
+            return (EventResponse::IGNORED, ctx.focused);
+        };
+        let (mut resp, focus) = self.click(widget, target, true, bounds, ctx);
+        ctx.focused = focus;
+        if let Some(range) = field.text_selection.clone() {
+            let ((moved, _), _) = deliver(target, vec![TextEdit::Select(range)], |event| {
+                self.dispatch(widget, event, ctx)
+            });
+            resp = resp.merge(moved);
+        }
+        // The click hid the focus, which the person has to see now.
+        self.focus_visible = true;
+        resp.needs_repaint = true;
+        (resp, focus)
+    }
+
     fn perform_action_unblurred(
         &mut self,
         widget: &mut dyn Widget,
@@ -492,6 +563,12 @@ impl HostInput {
         if !resp.handled && !resp.needs_repaint && matches!(action, crate::AccessAction::Press) {
             let (clicked, focus) = self.click(widget, target, false, bounds, ctx);
             resp = resp.merge(clicked);
+            ctx.focused = focus;
+        }
+        let ignored = !resp.handled && !resp.needs_repaint && !resp.request_focus;
+        if ignored && matches!(action, crate::AccessAction::Focus) {
+            let (focused, focus) = self.focus_field(widget, target, bounds, ctx);
+            resp = resp.merge(focused);
             ctx.focused = focus;
         }
         if matches!(action, crate::AccessAction::Press) {

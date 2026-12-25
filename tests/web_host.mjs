@@ -51,6 +51,7 @@ function dom(t, platform='Linux x86_64') {
     global('devicePixelRatio',1);
     const media=new Node();
     global('matchMedia',()=>media);
+    global('getComputedStyle',()=>new Proxy({},{get:()=>'0px'}));
     global('ResizeObserver',class {observe(){} disconnect(){}});
     global('cancelAnimationFrame',()=>{});
     global('requestAnimationFrame',()=>1);
@@ -70,7 +71,7 @@ async function fixture(t, reply=()=>0, options={}, platform, extra={}, snapshot)
         rg_clip:()=>1<<21,rg_clip_size:()=>clip,
         rg_event(kind,x,y,a,b,mods){
             const text=new TextDecoder().decode(new Uint8Array(memory.buffer,8,length));
-            events.push({kind,mods,length,text});length=0;return reply(kind);
+            events.push({kind,mods,length,text});length=0;return reply(kind,x,y);
         },
         ...extra
     };
@@ -250,16 +251,78 @@ test('mirrored ranges, pressed state and terminals are described', t => {
     const tree=new Node(), sync=accessibility(tree,()=>{});
     sync([
         item(1,{role:'Slider',value:'20%',now:20,min:0,max:80}),
-        item(2,{pressed:'mixed',checked:'mixed'}),
+        item(2,{pressed:'mixed',selected:false}),
         item(3,{role:'Terminal',value:'$ ls'})
     ]);
     const [slider,toggle,terminal]=tree.childNodes;
     assert.deepEqual(['now','min','max','text'].map(n=>slider.getAttribute('aria-value'+n)),['20','0','80','20%']);
     assert.equal(toggle.getAttribute('aria-pressed'),'mixed');
-    assert.equal(toggle.getAttribute('aria-checked'),'mixed');
+    // A button has no such state on the web.
+    assert.equal(toggle.getAttribute('aria-selected'),null);
     assert.equal(terminal.getAttribute('aria-live'),'off');
     sync([item(4,{selected:true})]);
     assert.equal(tree.childNodes[0].getAttribute('aria-pressed'),'true');
+});
+
+// The elements as `role name` with what is inside of them.
+const shape=el=>el.childNodes.filter(n=>!n.dataset.stays).map(n=>{
+    const inside=shape(n), says=[n.getAttribute('role'),n.getAttribute('aria-label')??n.textContent].filter(Boolean).join(' ');
+    return inside.length?[says,inside]:says;
+});
+
+test('a screen reader finds what belongs together, and hears nothing twice', t => {
+    const {Node}=dom(t);
+    const tree=new Node(), sync=accessibility(tree,()=>{});
+    const inert=(id,role,label,more)=>item(id,{role,label,interactive:false,...more});
+    sync([
+        inert(1,'Group','',{}),
+        inert(2,'Heading(1)','Chats',{in:1}),
+        inert(3,'List','Active',{in:1}),
+        item(4,{role:'ListItem',label:'Fix the parser',in:3}),
+        inert(5,'StaticText','Fix the parser',{in:4,hush:true}),
+        // A browser hides what is inside of a button, so this one comes after it.
+        item(6,{label:'Archive',in:4}),
+        inert(7,'StaticText','2 min ago',{in:3}),
+        item(8,{role:'Tab',label:'More',selected:true}),
+        item(9,{role:'ListBoxOption',label:'Alone',selected:true}),
+        inert(10,'TextBox','Name',{value:'Ada',required:true,hint:'Your name',interactive:true})
+    ]);
+    assert.deepEqual(shape(tree),['heading Chats',['list Active',['button Fix the parser','button Archive','2 min ago']],
+        'tab More','button Alone','textbox Name']);
+    const [,,,alone,name]=tree.childNodes;
+    assert.equal(alone.getAttribute('aria-pressed'),'true');
+    assert.equal(name.getAttribute('aria-placeholder'),'Your name');
+    assert.equal(name.getAttribute('tabindex'),null,'standing on a field opens no keyboard');
+});
+
+test('a sentence with a link in it is read as words, link, words', t => {
+    const {Node}=dom(t);
+    const tree=new Node(), sync=accessibility(tree,()=>{});
+    const nodes=label=>[item(1,{role:'StaticText',label,interactive:false}),item(2,{role:'Link',label:'the notes',in:1})];
+    sync(nodes('See the notes, please.'));
+    const [text]=tree.childNodes, read=()=>text.childNodes.map(n=>(n.getAttribute('role')??'')+n.textContent+(n.getAttribute('aria-label')??''));
+    assert.deepEqual([text.getAttribute('role'),text.getAttribute('aria-label')],[null,null]);
+    assert.deepEqual(read(),['See ','linkthe notes',', please.']);
+    const link=text.childNodes[1];
+    sync(nodes('Read the notes'));
+    assert.deepEqual(read(),['Read ','linkthe notes']);
+    assert.equal(text.childNodes[1],link,'a reader keeps its place');
+});
+
+test('reading on past the edge of a list scrolls the application', t => {
+    const {Node}=dom(t), sent=[];
+    const tree=new Node(), sync=accessibility(tree,(...event)=>sent.push(event));
+    const view=[0,100,300,200], row=(id,y,off)=>item(id,{y,h:50,w:300,view,off});
+    sync([item(1),row(2,50,true),row(3,100),row(4,350,true)]);
+    const area=tree.childNodes[1];
+    assert.deepEqual(area.childNodes.filter(n=>!n.dataset.stays).map(n=>n.style.top),['0px','50px','300px']);
+    assert.equal(area.scrollTop,50,'what lies above can be scrolled to as well');
+    area.handlers.scroll();
+    assert.deepEqual(sent,[]);
+    area.scrollTop=150;
+    area.handlers.scroll();
+    assert.deepEqual(sent,[[5,150,200,0,0],[4,150,200,0,100],[6,150,200,0,0]]);
+    assert.equal(area.scrollTop,50);
 });
 
 test('news is said once, and what stands there from the start is not', t => {
@@ -284,6 +347,57 @@ test('the page has a place for news before there is any', async t => {
     assert.ok(places.every(n=>!n.childNodes.length));
 });
 
+test('the field somebody writes in goes by its own name', async t => {
+    const nodes=[item(1,{role:'Group',label:'Page',interactive:false,focused:true}),
+        item(2,{role:'TextBox',label:'City',focused:true,in:1})];
+    const snapshot=new TextEncoder().encode(JSON.stringify(nodes));
+    const f=await fixture(t,()=>0,{},undefined,{
+        rg_frame:()=>2|8,rg_data:()=>16,rg_size:()=>4,rg_access_revision:()=>0,rg_editor_kind:()=>0,rg_caret:()=>0,
+        rg_access:()=>1<<20,rg_access_size:()=>snapshot.length
+    },snapshot);
+    assert.equal(f.editor.getAttribute('aria-label'),'City');
+});
+
+test('a new line in a field that a screen reader reads stands there before the next key', async t => {
+    const words=new TextEncoder().encode('Hello\n');
+    const snapshot=new TextEncoder().encode(JSON.stringify([item(1,{role:'TextBox',label:'City',focused:true})]));
+    let typed=false;
+    const f=await fixture(t,kind=>{typed||=kind===7;return 0;},{},undefined,{
+        rg_frame:()=>2|8,rg_data:()=>16,rg_size:()=>4,rg_access_revision:()=>0,rg_editor_kind:()=>0,rg_caret:()=>0,
+        rg_access:()=>1<<20,rg_access_size:()=>snapshot.length,
+        rg_document:()=>1<<19,rg_document_size:()=>words.length-!typed,rg_selection:()=>-1
+    },snapshot);
+    new Uint8Array(f.memory.buffer,1<<19,words.length).set(words);
+    const el=f.tree.childNodes[0];
+    el.after=()=>{};
+    el.handlers.click({isTrusted:true,target:el});
+    assert.equal(f.editor.value,'Hello');
+    f.editor.handlers.beforeinput({isTrusted:true,inputType:'insertParagraph',cancelable:true,preventDefault(){}});
+    assert.equal(f.editor.value,'Hello\n');
+});
+
+test('dictation that corrects a word leaves the caret behind all of it, and a wheel over the elements scrolls', async t => {
+    const words=new TextEncoder().encode('add too tests');
+    const snapshot=new TextEncoder().encode(JSON.stringify([item(1,{role:'TextBox',label:'City',focused:true})]));
+    const sent=[];
+    const f=await fixture(t,(kind,x,y)=>{sent.push([kind,x,y]);return 0;},{},undefined,{
+        rg_frame:()=>2|8,rg_data:()=>16,rg_size:()=>4,rg_access_revision:()=>0,rg_editor_kind:()=>0,rg_caret:()=>0,
+        rg_access:()=>1<<20,rg_access_size:()=>snapshot.length,
+        rg_document:()=>1<<19,rg_document_size:()=>words.length,rg_selection:()=>-1
+    },snapshot);
+    new Uint8Array(f.memory.buffer,1<<19,words.length).set(words);
+    const el=f.tree.childNodes[0];
+    el.after=()=>{};
+    el.handlers.click({isTrusted:true,target:el});
+    Object.assign(f.editor,{value:'add two tests',selectionStart:13,selectionEnd:13});
+    sent.length=0;
+    f.editor.handlers.input({isTrusted:true});
+    assert.deepEqual(sent.map(([kind,x,y])=>kind===34?[kind,x,y]:[kind]),[[34,5,6],[9],[34,13,13]]);
+    sent.length=0;
+    f.tree.handlers.wheel({isTrusted:true,clientX:5,clientY:5,deltaX:0,deltaY:30,preventDefault(){}});
+    assert.ok(sent.some(([kind])=>kind===4));
+});
+
 test('trustedInput also covers synthetic events on mirrored nodes', async t => {
     const snapshot=new TextEncoder().encode(JSON.stringify([item(1)]));
     const f=await fixture(t,()=>0,{trustedInput:true},undefined,{
@@ -292,11 +406,11 @@ test('trustedInput also covers synthetic events on mirrored nodes', async t => {
     },snapshot);
     const el=f.tree.childNodes[0];
     f.events.length=0;
-    el.handlers.click({isTrusted:false});
-    el.handlers.focus({isTrusted:false});
-    el.handlers.keydown({isTrusted:false,key:'Enter'});
+    el.handlers.click({isTrusted:false,target:el});
+    el.handlers.focus({isTrusted:false,target:el});
+    el.handlers.keydown({isTrusted:false,target:el,key:'Enter'});
     assert.deepEqual(f.events,[]);
-    el.handlers.click({isTrusted:true});
+    el.handlers.click({isTrusted:true,target:el});
     assert.deepEqual(kinds(f.events),[16]);
 });
 
@@ -555,6 +669,43 @@ async function over(t,node,state){
     f.finger('pointerdown',20,30);f.finger('pointerup',20,30);
     return f.menu().childNodes.map(n=>n.textContent);
 }
+
+test('a finger that explores finds the elements, and an ordinary one the picture', async t => {
+    const snapshot=new TextEncoder().encode(JSON.stringify([item(1)]));
+    const f=await phone(t,{},{snapshot,rg_access_revision:()=>0,rg_access:()=>1<<20,rg_access_size:()=>snapshot.length});
+    f.canvas.setPointerCapture=()=>{};
+    assert.ok(!f.tree.style.pointerEvents,'a mouse works on the picture');
+    f.media.matches=true;f.media.handlers.change();
+    assert.equal(f.tree.style.pointerEvents,'auto');
+    const el=f.tree.childNodes[0];
+    el.getBoundingClientRect=()=>({left:0,top:0,right:80,bottom:40});
+    const touch=(x,y,timeStamp)=>f.tree.handlers.pointerdown({type:'pointerdown',isTrusted:true,target:el,
+        pointerType:'touch',pointerId:4,clientX:x,clientY:y,timeStamp,preventDefault(){}});
+    // VoiceOver acts with a touch in the very middle.
+    touch(40,20,1000);
+    assert.equal(f.tree.style.pointerEvents,'auto','the next one is found as well');
+    f.touched.length=0;f.events.length=0;
+    touch(12,9,3000);
+    assert.deepEqual(f.touched,[[5,0,12,9]],'the picture gets what met an element');
+    el.handlers.click({type:'click',isTrusted:true,target:el,timeStamp:3100});
+    assert.deepEqual(kinds(f.events),[],'one tap is one press');
+    el.handlers.click({type:'click',isTrusted:true,target:el,timeStamp:9000});
+    assert.deepEqual(kinds(f.events),[16]);
+});
+
+test('the elements are out of the way from the first ordinary touch on', async t => {
+    const f=await phone(t);
+    f.canvas.setPointerCapture=()=>{};
+    f.media.matches=true;f.media.handlers.change();
+    const target={getBoundingClientRect:()=>({left:0,top:0,right:80,bottom:40})};
+    f.tree.handlers.pointerdown({type:'pointerdown',isTrusted:true,target,pointerType:'touch',pointerId:4,
+        clientX:12,clientY:9,timeStamp:1000,preventDefault(){}});
+    // Safari ends a short tap on the element, though the picture asked for the finger.
+    f.tree.handlers.pointerup({type:'pointerup',isTrusted:true,target,pointerType:'touch',pointerId:4,
+        clientX:12,clientY:9,timeStamp:1060,preventDefault(){}});
+    assert.deepEqual(f.touched,[[5,0,12,9],[5,2,12,9]]);
+    assert.equal(f.tree.style.pointerEvents,'');
+});
 
 test('the menu over a terminal never sends the shell a shortcut', async t => {
     assert.deepEqual(await over(t,{role:'Terminal'},1|4|8),['Copy','Paste']);

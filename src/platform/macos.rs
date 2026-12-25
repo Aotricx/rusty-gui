@@ -474,18 +474,51 @@ fn key_from_keycode(keycode: u16, first_char: Option<char>) -> Key {
     }
 }
 
+/// Points of the screen for one point of the program in `view`. A panel has its place on the screen
+/// for a reason, so it stays as it is.
+pub(super) fn zoom_of(view: Id) -> f64 {
+    let zoom = f64::from(super::zoom());
+    if zoom == 1.0 {
+        return zoom;
+    }
+    // SAFETY: isKindOfClass: takes a class and reads only.
+    let panel = unsafe {
+        let is: unsafe extern "C" fn(Id, Sel, Class) -> Bool =
+            std::mem::transmute(objc_msgSend as *const c_void);
+        let window = msg_id(view, sel("window"));
+        !window.is_null() && is(window, sel("isKindOfClass:"), cls("NSPanel")) != NO
+    };
+    if panel { 1.0 } else { zoom }
+}
+
 unsafe fn event_point_in_view(view: Id, event: Id) -> Point {
     let win_pt = unsafe { msg_point(event, sel("locationInWindow")) };
     let local = unsafe {
         msg_point_from_view(view, sel("convertPoint:fromView:"), win_pt, ptr::null_mut())
     };
     let bounds = unsafe { msg_rect(view, sel("bounds")) };
-    Point::new(local.x as f32, (bounds.size.height - local.y) as f32)
+    let zoom = zoom_of(view);
+    Point::new(
+        (local.x / zoom) as f32,
+        ((bounds.size.height - local.y) / zoom) as f32,
+    )
 }
 
 fn workspace() -> Id {
     // SAFETY: +sharedWorkspace returns a singleton object.
     unsafe { msg_id(cls("NSWorkspace"), sel("sharedWorkspace")) }
+}
+
+pub(super) fn increase_contrast() -> bool {
+    // SAFETY: this property is a BOOL on both AppKit architectures.
+    unsafe {
+        let get: unsafe extern "C" fn(Id, Sel) -> Bool =
+            std::mem::transmute(objc_msgSend as *const c_void);
+        get(
+            workspace(),
+            sel("accessibilityDisplayShouldIncreaseContrast"),
+        ) != NO
+    }
 }
 
 fn reduce_motion() -> bool {
@@ -1411,15 +1444,17 @@ fn render_frame(this: Id, exposure: Option<NSRect>, update: Id) {
         1.0
     };
     // While the edge is being dragged every frame is a whole-window repaint, so the window
-    // draws at one pixel per point (a quarter of the pixels at 2x) and Core Animation scales
+    // draws at one pixel per point of the screen (a quarter of the pixels at 2x) and Core Animation scales
     // it. The sharp frame follows the moment the drag ends.
-    let scale = if backing > 1.0 && live_resize(window) {
-        1.0
-    } else {
-        backing
-    };
-    let logical_w = bounds.size.width.round().max(1.0) as u32;
-    let logical_h = bounds.size.height.round().max(1.0) as u32;
+    let zoom = zoom_of(this);
+    let scale = zoom as f32
+        * if backing > 1.0 && live_resize(window) {
+            1.0
+        } else {
+            backing
+        };
+    let logical_w = (bounds.size.width / zoom).round().max(1.0) as u32;
+    let logical_h = (bounds.size.height / zoom).round().max(1.0) as u32;
 
     let Some(live) = live(this) else {
         return;
@@ -1723,7 +1758,7 @@ fn render_frame(this: Id, exposure: Option<NSRect>, update: Id) {
     } else {
         drop(state);
         for r in rects {
-            invalidate_rect(this, quartz_rect(bounds, r, scale));
+            invalidate_rect(this, quartz_rect(bounds, r, scale / zoom as f32));
         }
         unsafe {
             msg_void(this, sel("displayIfNeeded"));
@@ -1749,6 +1784,7 @@ fn quartz_rect(bounds: NSRect, r: PixelRect, scale: f32) -> NSRect {
 }
 
 fn draw_quartz(view: Id, pixmap: &Pixmap, bounds: NSRect, dirty: NSRect) {
+    let scale = pixmap.scale_factor / zoom_of(view) as f32;
     // drawRect receives the bounding box. Ask for the actual invalid
     // rectangles while AppKit owns them, including any exposed regions.
     let mut rects: *const NSRect = ptr::null();
@@ -1764,16 +1800,17 @@ fn draw_quartz(view: Id, pixmap: &Pixmap, bounds: NSRect, dirty: NSRect) {
         );
         if !rects.is_null() && count > 0 {
             for &r in std::slice::from_raw_parts(rects, count as usize) {
-                draw_quartz_rect(pixmap, bounds, r);
+                draw_quartz_rect(pixmap, bounds, r, scale);
             }
             return;
         }
     }
-    draw_quartz_rect(pixmap, bounds, dirty);
+    draw_quartz_rect(pixmap, bounds, dirty, scale);
 }
 
-fn draw_quartz_rect(pixmap: &Pixmap, bounds: NSRect, dirty: NSRect) {
-    let scale = f64::from(pixmap.scale_factor);
+/// `per_point` counts the pixels for a point of the screen.
+fn draw_quartz_rect(pixmap: &Pixmap, bounds: NSRect, dirty: NSRect, per_point: f32) {
+    let scale = f64::from(per_point);
     let top = bounds.size.height - dirty.origin.y;
     let x = (dirty.origin.x * scale).floor() as u32;
     let y = ((top - dirty.size.height) * scale).floor() as u32;
@@ -1828,7 +1865,7 @@ fn draw_quartz_rect(pixmap: &Pixmap, bounds: NSRect, dirty: NSRect) {
         );
         if !image.is_null() {
             // Translucent panel pixels replace previous pixels in just this region.
-            let dest = quartz_rect(bounds, r, pixmap.scale_factor);
+            let dest = quartz_rect(bounds, r, per_point);
             CGContextClearRect(cg_ctx, dest);
             CGContextDrawImage(cg_ctx, dest, image);
             CGImageRelease(image);
@@ -2008,8 +2045,8 @@ fn view_scroll_inner(this: Id, event: Id) {
             this,
             &scroll_event(
                 pos,
-                msg_f64(event, sel("scrollingDeltaX")),
-                msg_f64(event, sel("scrollingDeltaY")),
+                msg_f64(event, sel("scrollingDeltaX")) / zoom_of(this),
+                msg_f64(event, sel("scrollingDeltaY")) / zoom_of(this),
                 precise(event, sel("hasPreciseScrollingDeltas")) != NO,
                 modifiers_from_flags(msg_usize(event, sel("modifierFlags"))),
             ),
@@ -2693,6 +2730,10 @@ fn open_window(
     let chrome = config.chrome;
     let kind = config.kind;
     let position = config.position;
+    let zoom = match kind {
+        WindowKind::Normal => super::zoom(),
+        WindowKind::Panel(_) => 1.0,
+    };
     let preference = MotionPreference::new(&config.theme);
     let mut state = WindowState::new(config);
     preference.apply(&mut state.theme, reduce_motion());
@@ -2716,13 +2757,13 @@ fn open_window(
     };
     unsafe {
         let origin = position.map_or(NSPoint { x: 120.0, y: 120.0 }, |at| {
-            super::macos_panel::cocoa_origin(at, f64::from(size.height))
+            super::macos_panel::cocoa_origin(at, f64::from(size.height * zoom))
         });
         let rect = NSRect {
             origin,
             size: NSSize {
-                width: f64::from(size.width),
-                height: f64::from(size.height),
+                width: f64::from(size.width * zoom),
+                height: f64::from(size.height * zoom),
             },
         };
         // Titled (1) | Closable (2) | Miniaturizable (4) | Resizable (8) = 15
@@ -2755,8 +2796,8 @@ fn open_window(
                 window,
                 sel("setContentMinSize:"),
                 NSSize {
-                    width: min.width.into(),
-                    height: min.height.into(),
+                    width: super::zoom::least(min.width, zoom).into(),
+                    height: super::zoom::least(min.height, zoom).into(),
                 },
             );
         }
@@ -3070,8 +3111,8 @@ impl WindowCommandExecutor for MacWindowExecutor {
                         window,
                         sel("setContentSize:"),
                         NSSize {
-                            width: size.width.into(),
-                            height: size.height.into(),
+                            width: f64::from(size.width) * zoom_of(view),
+                            height: f64::from(size.height) * zoom_of(view),
                         },
                     );
                     msg_void_bool(view, sel("setNeedsDisplay:"), YES);

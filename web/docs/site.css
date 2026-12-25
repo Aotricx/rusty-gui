@@ -698,7 +698,7 @@ td code { overflow-wrap: break-word; }
 
 /* Live demos */
 
-.rg-surface canvas:focus-visible, .rg-tree > :focus-visible { outline-color: var(--focus); }
+.rg-surface canvas:focus-visible { outline-color: var(--focus); }
 
 .demo {
   margin: var(--s6) 0;
