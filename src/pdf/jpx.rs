@@ -264,7 +264,8 @@ impl Stream {
                     fine.then_some(())?;
                     for c in body.get(36..36 + count * 3)?.chunks_exact(3) {
                         out.components.push(Component {
-                            bits: u32::from(c[0] & 127) + 1,
+                            // The format ends at 38.
+                            bits: Some(u32::from(c[0] & 127) + 1).filter(|n| *n <= 38)?,
                             signed: c[0] & 128 != 0,
                             dx: u32::from(c[1]).max(1),
                             dy: u32::from(c[2]).max(1),
