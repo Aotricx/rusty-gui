@@ -81,8 +81,9 @@ fn tags_that_nearly_fill_a_line_leave_no_empty_line_below() {
     let mut h = make(400);
     let (row, tag) = (at(&mut h, "People"), at(&mut h, "Remove ada@example.com"));
     // Behind the tag there is room for a cursor, but not for a word.
-    let mut tight = make(tag.right() as u32 + 40);
-    assert_eq!(at(&mut tight, "People").height, row.height);
+    let mut tight = make((row.x + tag.right()) as u32 + 40);
+    let now = at(&mut tight, "People");
+    assert_eq!(now.height, row.height);
 }
 
 #[test]

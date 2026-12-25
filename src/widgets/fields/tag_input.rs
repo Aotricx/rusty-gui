@@ -236,7 +236,7 @@ impl TagInput {
         }
         let words = font::measure_text(self.field.value(), size, FontWeight::Regular).width;
         // While nothing is written, a cursor behind the last tag needs little room.
-        let least = if words == 0. {
+        let least = if self.field.value().is_empty() {
             s.s6
         } else {
             (words + s.s8).max(s.s8 * 2.)
