@@ -889,6 +889,19 @@ impl<const M: bool> Widget for TextField<M> {
                         canvas.draw_text(text, at, size, weight, color);
                     }
                 }
+                // One that is too long ends with an ellipsis, not in the middle of a letter.
+                None if !M
+                    && font::measure_text(&self.placeholder, size, weight).width
+                        > self.text_rect.width =>
+                {
+                    let row = Rect::new(
+                        origin.x,
+                        origin.y,
+                        self.text_rect.width,
+                        font::line_height(size),
+                    );
+                    super::line_label(canvas, row, &self.placeholder, size, weight, color, false);
+                }
                 None => canvas.draw_text(&self.placeholder, origin, size, weight, color),
             }
         } else {

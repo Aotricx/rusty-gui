@@ -237,6 +237,8 @@ impl TagInput {
         if x + least > right && !self.tags.is_empty() {
             (x, y) = (r.x + pad, y + high + gap);
         }
+        // Text begins where the text of a tag would.
+        x += if x > r.x + pad { s.s1 } else { s.s2 };
         Rect::new(x, y - pad, (right - x).max(0.), high + pad * 2.)
     }
     fn close(place: Rect) -> Rect {
