@@ -339,7 +339,10 @@ impl Model {
 
     fn extents(&self, info: &Info<'_>, coord: u32) -> (i32, i32, i32, i32) {
         // The bus counts in pixels.
+        #[cfg(target_os = "linux")]
         let scale = super::x11_scale::scale();
+        #[cfg(not(target_os = "linux"))]
+        let scale = 1.;
         let pixels =
             |b: Rect| Rect::new(b.x * scale, b.y * scale, b.width * scale, b.height * scale);
         let b = pixels(info.bounds);
