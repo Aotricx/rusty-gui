@@ -1006,3 +1006,8 @@ fn compact_scroll_over(section: &str, label: &str) {
 fn compact_mail_scrolls_with_the_page() {
     compact_scroll_over("email", "MarkdownView");
 }
+
+#[test]
+fn compact_station_rows_scroll_with_the_page() {
+    compact_scroll_over("files", "Table");
+}
