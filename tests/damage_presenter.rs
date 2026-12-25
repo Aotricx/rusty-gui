@@ -27,85 +27,97 @@ fn full_render(scene: &Scene, size: PhysicalSize, scale: f32) -> CpuSurface {
     surface
 }
 
-#[test]
-fn partial_rerender_equals_full_render_over_edit_sequences() {
+fn partial_rerender_equals_full_render_over_edit_sequences(scale: f32) {
     let bg = Color::rgb(240, 240, 244);
-    for scale in [1.0f32, 2.0, 1.5] {
-        let size = PhysicalSize::new((SCENE_W * scale) as u32, (SCENE_H * scale) as u32);
-        for run in 0..6u64 {
-            let mut rng = Rng::new(1000 + run);
-            let mut seeds: Vec<u64> = (0..40).map(|_| rng.next_u64()).collect();
-            let image_seed = rng.next_u64();
-            let mut presenter =
-                DamagePresenter::new(size, scale).unwrap_or_else(|e| panic!("presenter: {e:?}"));
-            let mut skipped = 0;
-            let mut partial = 0;
-            for step in 0..14 {
-                match rng.below(6) {
-                    0 => {} // unchanged frame
-                    1 => {
-                        let i = rng.below(seeds.len() as u32) as usize;
+    let size = PhysicalSize::new((SCENE_W * scale) as u32, (SCENE_H * scale) as u32);
+    for run in 0..6u64 {
+        let mut rng = Rng::new(1000 + run);
+        let mut seeds: Vec<u64> = (0..40).map(|_| rng.next_u64()).collect();
+        let image_seed = rng.next_u64();
+        let mut presenter =
+            DamagePresenter::new(size, scale).unwrap_or_else(|e| panic!("presenter: {e:?}"));
+        let mut skipped = 0;
+        let mut partial = 0;
+        for step in 0..14 {
+            match rng.below(6) {
+                0 => {} // unchanged frame
+                1 => {
+                    let i = rng.below(seeds.len() as u32) as usize;
+                    seeds[i] = rng.next_u64();
+                }
+                2 => seeds.push(rng.next_u64()),
+                3 if seeds.len() > 5 => {
+                    let i = rng.below(seeds.len() as u32) as usize;
+                    seeds.remove(i);
+                }
+                4 => {
+                    let i = rng.below(seeds.len() as u32 + 1) as usize;
+                    seeds.insert(i, rng.next_u64());
+                }
+                _ => {
+                    let n = seeds.len();
+                    for _ in 0..3 {
+                        let i = rng.below(n as u32) as usize;
                         seeds[i] = rng.next_u64();
-                    }
-                    2 => seeds.push(rng.next_u64()),
-                    3 if seeds.len() > 5 => {
-                        let i = rng.below(seeds.len() as u32) as usize;
-                        seeds.remove(i);
-                    }
-                    4 => {
-                        let i = rng.below(seeds.len() as u32 + 1) as usize;
-                        seeds.insert(i, rng.next_u64());
-                    }
-                    _ => {
-                        let n = seeds.len();
-                        for _ in 0..3 {
-                            let i = rng.below(n as u32) as usize;
-                            seeds[i] = rng.next_u64();
-                        }
-                    }
-                }
-                let scene = build(&seeds, image_seed, bg);
-                let before = presenter.surface().pixmap.data.clone();
-                let frame = presenter
-                    .render(&scene)
-                    .unwrap_or_else(|e| panic!("frame: {e:?}"));
-                let expected = full_render(&scene, size, scale);
-                assert!(
-                    presenter.surface().pixmap.data == expected.pixmap.data,
-                    "scale {scale} run {run} step {step}: partial render differs from full"
-                );
-                match frame.damage {
-                    Damage::None => {
-                        skipped += 1;
-                        assert!(frame.rects.is_empty());
-                    }
-                    Damage::Regions(_) => partial += 1,
-                    Damage::Full => {}
-                }
-                // Every pixel that changed must be inside a reported rectangle.
-                if step > 0 {
-                    let w = size.width as usize;
-                    for (i, (a, b)) in before
-                        .chunks_exact(4)
-                        .zip(presenter.surface().pixmap.data.chunks_exact(4))
-                        .enumerate()
-                    {
-                        if a != b {
-                            let (x, y) = ((i % w) as u32, (i / w) as u32);
-                            assert!(
-                                frame.rects.iter().any(|r| x >= r.x
-                                    && x < r.x + r.width
-                                    && y >= r.y
-                                    && y < r.y + r.height),
-                                "scale {scale} run {run} step {step}: changed pixel ({x},{y}) outside rects"
-                            );
-                        }
                     }
                 }
             }
-            println!("scale {scale} run {run}: skipped={skipped} partial={partial}");
+            let scene = build(&seeds, image_seed, bg);
+            let before = presenter.surface().pixmap.data.clone();
+            let frame = presenter
+                .render(&scene)
+                .unwrap_or_else(|e| panic!("frame: {e:?}"));
+            let expected = full_render(&scene, size, scale);
+            assert!(
+                presenter.surface().pixmap.data == expected.pixmap.data,
+                "scale {scale} run {run} step {step}: partial render differs from full"
+            );
+            match frame.damage {
+                Damage::None => {
+                    skipped += 1;
+                    assert!(frame.rects.is_empty());
+                }
+                Damage::Regions(_) => partial += 1,
+                Damage::Full => {}
+            }
+            // Every pixel that changed must be inside a reported rectangle.
+            if step > 0 {
+                let w = size.width as usize;
+                for (i, (a, b)) in before
+                    .chunks_exact(4)
+                    .zip(presenter.surface().pixmap.data.chunks_exact(4))
+                    .enumerate()
+                {
+                    if a != b {
+                        let (x, y) = ((i % w) as u32, (i / w) as u32);
+                        assert!(
+                            frame.rects.iter().any(|r| x >= r.x
+                                && x < r.x + r.width
+                                && y >= r.y
+                                && y < r.y + r.height),
+                            "scale {scale} run {run} step {step}: changed pixel ({x},{y}) outside rects"
+                        );
+                    }
+                }
+            }
         }
+        println!("scale {scale} run {run}: skipped={skipped} partial={partial}");
     }
+}
+
+#[test]
+fn partial_rerender_equals_full_render_at_one_pixel_a_point() {
+    partial_rerender_equals_full_render_over_edit_sequences(1.);
+}
+
+#[test]
+fn partial_rerender_equals_full_render_at_two_pixels_a_point() {
+    partial_rerender_equals_full_render_over_edit_sequences(2.);
+}
+
+#[test]
+fn partial_rerender_equals_full_render_at_one_and_a_half_pixels_a_point() {
+    partial_rerender_equals_full_render_over_edit_sequences(1.5);
 }
 
 #[test]
