@@ -35,6 +35,8 @@ pub mod portable;
 pub mod power;
 pub mod process;
 pub mod proctable;
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+pub(crate) mod recode;
 #[cfg(any(unix, windows))]
 pub mod safe_open;
 pub mod signals;

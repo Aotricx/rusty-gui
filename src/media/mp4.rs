@@ -5,13 +5,21 @@ use super::{Decoders, MediaError, Output, Rewrapped};
 
 /// Where a name stands and what to write there.
 pub(super) type Patch = (u64, [u8; 4]);
+/// What has to be done to a file.
+#[derive(Debug, PartialEq)]
+pub(super) enum Need {
+    Nothing,
+    Names(Vec<Patch>),
+    /// The pictures in it have to be coded again.
+    Pictures,
+}
 
 /// Goes through the boxes of `[source.at(), end)` that lead to the descriptions of the tracks.
-pub(super) fn patches(source: &mut Source<'_>, can: Decoders) -> Result<Vec<Patch>, MediaError> {
+pub(super) fn needs(source: &mut Source<'_>, can: Decoders) -> Result<Need, MediaError> {
     let mut found = Vec::new();
     let mut lacking: Vec<String> = Vec::new();
-    // Set when a track has pictures that play.
-    let mut film = false;
+    // Set when a track has pictures that play, or that do when they are coded again.
+    let (mut film, mut other) = (false, false);
     // The ends of the boxes around this one are not needed: all that matters stands inside.
     while source.left() >= 8 {
         source.go_on()?;
@@ -31,18 +39,15 @@ pub(super) fn patches(source: &mut Source<'_>, can: Decoders) -> Result<Vec<Patc
             }
             b"hev1" => found.push((at + 4, *b"hvc1")),
             b"dvhe" => found.push((at + 4, *b"dvh1")),
+            b"vp08" if can.vp8 => other = true,
+            b"av01" if !can.av1 && can.av1_recoded => other = true,
             b"vp08" => lacking.push("VP8".into()),
             b"vp09" if !can.vp9 => lacking.push("VP9".into()),
             b"av01" if !can.av1 => lacking.push("AV1".into()),
             b"avc1" | b"avc3" | b"hvc1" | b"dvh1" | b"mp4v" | b"vp09" | b"av01" => film = true,
             b"mp4a" if size < 1 << 20 => {
                 let body = source.bytes(size.saturating_sub(8).min(source.left()))?;
-                // MP3 as MPEG-4 names it: the first descriptor of a decoder.
-                let kind = body
-                    .windows(4)
-                    .position(|w| w == b"esds")
-                    .and_then(|i| decoder(body.get(i + 8..)?));
-                if matches!(kind, Some(0x69 | 0x6b)) {
+                if is_mp3(&body) {
                     found.push((at + 4, *b".mp3"));
                 }
             }
@@ -53,10 +58,22 @@ pub(super) fn patches(source: &mut Source<'_>, can: Decoders) -> Result<Vec<Patc
         }
     }
     film |= !found.iter().all(|v| v.1 == *b".mp3");
-    if !film && !lacking.is_empty() {
-        return Err(MediaError::Undecodable(lacking));
-    }
-    Ok(found)
+    Ok(match (film, other) {
+        (false, true) => Need::Pictures,
+        (false, false) if !lacking.is_empty() => {
+            return Err(MediaError::Undecodable(lacking));
+        }
+        _ if found.is_empty() => Need::Nothing,
+        _ => Need::Names(found),
+    })
+}
+/// Whether this description of `mp4a` means MP3, by the first descriptor of its decoder.
+pub(super) fn is_mp3(body: &[u8]) -> bool {
+    let kind = body
+        .windows(4)
+        .position(|w| w == b"esds")
+        .and_then(|i| decoder(body.get(i + 8..)?));
+    matches!(kind, Some(0x69 | 0x6b))
 }
 /// The kind of stream in an `esds` box.
 fn decoder(mut b: &[u8]) -> Option<u8> {

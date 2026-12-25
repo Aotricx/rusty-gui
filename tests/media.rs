@@ -1,6 +1,8 @@
 //! Films and sounds in files the player of macOS refuses, put into one it takes. The new file is
 //! read back here by its tables. That the player really decodes it was tried on a Mac with a file
 //! of every kind the documentation names.
+#[cfg(target_os = "macos")]
+use rusty_gui::media::rewrap_telling;
 use rusty_gui::media::{Decoders, MediaError, Plan, Rewrapped, plan, rewrap};
 use std::io::Cursor;
 
@@ -9,7 +11,7 @@ macro_rules! file {
         include_bytes!(concat!("fixtures/media/", $name)).as_slice()
     };
 }
-const FILES: [(&str, &[u8]); 8] = [
+const FILES: [(&str, &[u8]); 10] = [
     ("h264-aac.mkv", file!("h264-aac.mkv")),
     ("h264-mp3.avi", file!("h264-mp3.avi")),
     ("h264-aac.flv", file!("h264-aac.flv")),
@@ -18,7 +20,15 @@ const FILES: [(&str, &[u8]); 8] = [
     ("hev1.mp4", file!("hev1.mp4")),
     ("xvid.avi", file!("xvid.avi")),
     ("vorbis.mka", file!("vorbis.mka")),
+    ("av1-aac.mp4", file!("av1-aac.mp4")),
+    ("av1-aac-parts.mp4", file!("av1-aac-parts.mp4")),
 ];
+/// What a Mac without a processor for AV1 has.
+fn older() -> Decoders {
+    let mut can = Decoders::ALL;
+    can.av1 = false;
+    can
+}
 
 fn convert(file: &[u8], can: Decoders) -> Result<(Vec<u8>, Rewrapped), MediaError> {
     let mut out = Cursor::new(Vec::new());
@@ -199,7 +209,8 @@ fn sound_after_a_hole_stays_with_its_picture() {
 fn a_person_is_told_which_codec_is_missing() {
     let none = Decoders::default();
     for (name, can, missing) in [
-        ("vp8-vorbis.webm", Decoders::ALL, "VP8"),
+        ("vp8-vorbis.webm", none, "VP8"),
+        ("av1-aac.mp4", none, "AV1"),
         ("xvid.avi", Decoders::ALL, "MPEG-4 with B-frames"),
         ("vp9-opus.webm", none, "VP9"),
     ] {
@@ -213,6 +224,45 @@ fn a_person_is_told_which_codec_is_missing() {
     assert_eq!(plan(&mut text, none).unwrap(), Plan::AsIs);
     let error = rewrap(&mut text, &mut Cursor::new(vec![]), none, &|| false);
     assert!(matches!(error, Err(MediaError::Unknown)));
+}
+
+/// Neither has a decoder in the player of an older Mac. Every picture, its time and the sound stay.
+#[cfg(target_os = "macos")]
+#[test]
+fn pictures_without_a_decoder_are_coded_again() {
+    for (name, can, sound, height, a_second) in [
+        ("vp8-vorbis.webm", Decoders::ALL, "vorb", 36, 10),
+        ("av1-aac.mp4", older(), "mp4a", 64, 25),
+        ("av1-aac-parts.mp4", older(), "mp4a", 64, 25),
+    ] {
+        let file = FILES.iter().find(|f| f.0 == name).unwrap().1;
+        assert_eq!(plan(&mut Cursor::new(file), can).unwrap(), Plan::Rewrap);
+        let far = std::cell::Cell::new(0.);
+        let mut out = Cursor::new(vec![]);
+        let tell = |done| {
+            assert!((0. ..=1.).contains(&done));
+            far.set(done);
+            true
+        };
+        let done = rewrap_telling(&mut Cursor::new(file), &mut out, can, &tell).unwrap();
+        assert!(done.left_out.is_empty() && done.sound && done.pictures);
+        assert!(far.get() > 0.5, "{name}: {}", far.get());
+        let made = out.into_inner();
+        let [pictures, sounds] = &tracks(&made)[..] else {
+            panic!("{name}");
+        };
+        assert_eq!((&pictures.codec[..], &sounds.codec[..]), ("avc1", sound));
+        assert_eq!(pictures.samples.len(), 10, "{name}");
+        let lasts = pictures.scale as i64 / a_second;
+        for (i, time) in pictures.times.iter().enumerate() {
+            assert!((time - i as i64 * lasts).abs() <= 1, "{name}: {time}");
+        }
+        // The size of a picture stands at the start of what describes it.
+        let path = [b"moov", b"trak", b"mdia", b"minf", b"stbl", b"stsd"];
+        let about = boxes(vec![&made], &path)[0];
+        assert_eq!(four(about, 40), 64 << 16 | height, "{name}");
+        assert!(sounds.samples.len() > 15, "{name}");
+    }
 }
 
 #[test]
@@ -247,7 +297,9 @@ fn a_damaged_file_never_takes_the_app_down() {
         (seed >> 33) as usize % most
     };
     for (name, file) in FILES {
-        for _ in 0..200 {
+        // Coding pictures again takes the system a moment each time.
+        let slow = ["vp8", "av1"].iter().any(|v| name.starts_with(v));
+        for _ in 0..if slow { 40 } else { 200 } {
             let mut bad = file.to_vec();
             for _ in 0..=random(8) {
                 // Most of what matters stands at the start.
@@ -259,8 +311,8 @@ fn a_damaged_file_never_takes_the_app_down() {
                 bad[random(within)] = [0, 0xff, 0x80, random(256) as u8][random(4)];
             }
             bad.truncate(bad.len() - random(3) * random(bad.len() / 3));
-            let _ = plan(&mut Cursor::new(&bad[..]), Decoders::ALL);
-            if let Ok((made, _)) = convert(&bad, Decoders::ALL) {
+            let _ = plan(&mut Cursor::new(&bad[..]), older());
+            if let Ok((made, _)) = convert(&bad, older()) {
                 // Descriptions and tables are of the size of what was read.
                 assert!(made.len() < file.len() * 40, "{name}: {}", made.len());
             }

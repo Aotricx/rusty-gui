@@ -258,6 +258,7 @@ impl Track {
             "V_MPEG4/ISO/AVC" if self.private.len() > 6 => Some(Pictures::Avc(private())),
             "V_MPEG4/ISO/AVC" => Some(Pictures::AnnexB(super::annexb::Reader::new(&[]))),
             "V_MPEGH/ISO/HEVC" if self.private.len() > 22 => Some(Pictures::Hevc(private())),
+            "V_VP8" => Some(Pictures::Vp8),
             "V_VP9" => Some(Pictures::Vp9),
             "V_AV1" if self.private.len() >= 4 => Some(Pictures::Av1(private())),
             "V_MPEG4/ISO/SP" | "V_MPEG4/ISO/ASP" | "V_MPEG4/ISO/AP" => {
@@ -337,7 +338,6 @@ impl Track {
 /// What a person calls the codec.
 fn name(id: &str) -> String {
     let known = [
-        ("V_VP8", "VP8"),
         ("V_THEORA", "Theora"),
         ("V_REAL", "RealVideo"),
         ("V_FFV1", "FFV1"),
