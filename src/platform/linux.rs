@@ -1054,6 +1054,7 @@ mod frame;
 
 #[cfg(target_os = "linux")]
 mod x11 {
+    use std::time::{Duration, Instant};
     // `tests/platform_backends.rs` reads this file from another folder, where rustfmt misses the
     // module: format it by its name.
     #[rustfmt::skip]
@@ -1367,6 +1368,7 @@ mod x11 {
         XMoveWindow(Handle, Xid, i32, i32) -> i32;
         XResizeWindow(Handle, Xid, u32, u32) -> i32;
         XRaiseWindow(Handle, Xid) -> i32;
+        XGetGeometry(Handle, Xid, *mut Xid, *mut i32, *mut i32, *mut u32, *mut u32, *mut u32, *mut u32) -> i32;
         XSetWMHints(Handle, Xid, *mut WmHints) -> i32;
         XTranslateCoordinates(Handle, Xid, Xid, i32, i32, *mut i32, *mut i32, *mut Xid) -> i32;
         XSetErrorHandler(Option<unsafe extern "C" fn(Handle, *mut c_void) -> c_int>) -> *mut c_void;
@@ -1667,6 +1669,47 @@ mod x11 {
         }
     }
 
+    /// How small and large a window can get, in points.
+    #[derive(Clone, Copy)]
+    struct Limits {
+        /// Whether the program says where the window opens.
+        placed: bool,
+        min: Option<crate::Size>,
+        max: Option<crate::Size>,
+    }
+
+    impl Limits {
+        fn of(settings: &WindowSettings) -> Self {
+            let size = crate::Size::new(settings.width as f32, settings.height as f32);
+            let fixed = (!settings.resizable).then_some(size);
+            Self {
+                placed: settings.position.is_some(),
+                min: settings.min_size.or(fixed),
+                max: fixed.filter(|_| !matches!(settings.kind, WindowKind::Panel(_))),
+            }
+        }
+
+        /// The same for the window manager, which counts in pixels.
+        fn hints(&self, pixels: impl Fn(f32) -> i32) -> SizeHints {
+            const POSITION: c_long = 1 | (1 << 2); // by the person and by the program
+            const MIN: c_long = 1 << 4;
+            const MAX: c_long = 1 << 5;
+            let mut hints = SizeHints::default();
+            if self.placed {
+                hints.flags |= POSITION;
+            }
+            if let Some(min) = self.min {
+                hints.flags |= MIN;
+                (hints.min_width, hints.min_height) = (pixels(min.width), pixels(min.height));
+            }
+            if let Some(max) = self.max {
+                hints.flags |= MAX;
+                (hints.max_width, hints.max_height) = (pixels(max.width), pixels(max.height));
+            }
+            hints
+        }
+    }
+
     /// One native window on the shared connection.
     struct Window {
         c: Rc<Conn>,
@@ -1677,6 +1720,7 @@ mod x11 {
         colormap: Xid,
         /// Whether the window is cut to what it draws ([`Window::cut_out`]).
         cut: std::cell::Cell<bool>,
+        limits: Limits,
         /// The shadow handed to the window manager while the window has no frame of its.
         shadow: RefCell<Option<shadow::Shadow>>,
     }
@@ -1768,6 +1812,7 @@ mod x11 {
                     depth: (x.XDefaultDepth)(display, c.screen) as u32,
                     colormap: 0,
                     cut: std::cell::Cell::new(false),
+                    limits: Limits::of(settings),
                     shadow: RefCell::new(None),
                 };
                 let id = if panel.is_some() {
@@ -1808,7 +1853,7 @@ mod x11 {
                 window.id = id;
                 window.set_title(&settings.title);
                 window.identify();
-                window.set_sizes(settings);
+                window.set_sizes();
                 let mut protocols = [c.delete, c.ping];
                 (x.XSetWMProtocols)(display, id, protocols.as_mut_ptr(), 2);
                 window.take_drops();
@@ -1894,30 +1939,31 @@ mod x11 {
         }
 
         /// Tells the window manager the smallest size, and that a position was chosen.
-        fn set_sizes(&self, settings: &WindowSettings) {
-            const POSITION: c_long = 1 | (1 << 2); // by the person and by the program
-            const MIN: c_long = 1 << 4;
-            const MAX: c_long = 1 << 5;
-            let (width, height) = (settings.width as f32, settings.height as f32);
-            let mut hints = SizeHints::default();
-            if settings.position.is_some() {
-                hints.flags |= POSITION;
-            }
-            let min = settings
-                .min_size
-                .or_else(|| (!settings.resizable).then_some(crate::Size::new(width, height)));
-            if let Some(min) = min {
-                hints.flags |= MIN;
-                hints.min_width = x11_scale::pixels(min.width);
-                hints.min_height = x11_scale::pixels(min.height);
-            }
-            if !settings.resizable && !matches!(settings.kind, WindowKind::Panel(_)) {
-                hints.flags |= MAX;
-                hints.max_width = x11_scale::pixels(width);
-                hints.max_height = x11_scale::pixels(height);
-            }
+        fn set_sizes(&self) {
+            let mut hints = self.limits.hints(x11_scale::pixels);
             // SAFETY: Xlib copies the hints.
             unsafe { (self.c.x.XSetWMNormalHints)(self.c.display, self.id, &mut hints) };
+        }
+
+        /// How many pixels the window really has.
+        fn real_size(&self) -> Option<(u32, u32)> {
+            let (mut root, mut x, mut y) = (0, 0, 0);
+            let (mut w, mut h, mut border, mut depth) = (0, 0, 0, 0);
+            // SAFETY: Xlib fills the results.
+            let known = unsafe {
+                (self.c.x.XGetGeometry)(
+                    self.c.display,
+                    self.id,
+                    &mut root,
+                    &mut x,
+                    &mut y,
+                    &mut w,
+                    &mut h,
+                    &mut border,
+                    &mut depth,
+                )
+            };
+            (known != 0).then_some((w, h))
         }
 
         /// Whether the window wants the keyboard.
@@ -2564,6 +2610,10 @@ mod x11 {
         origin: Option<Point>,
         /// How many pixels it had before its size last changed.
         before: (u32, u32),
+        /// The size the window manager last told without giving it.
+        told: Option<(u32, u32)>,
+        /// When the scale of the desktop last changed.
+        rescaled: Option<Instant>,
         resizable: bool,
         maximized: bool,
         fullscreen: bool,
@@ -2627,8 +2677,33 @@ mod x11 {
             unsafe { (self.window.c.x.XFlush)(self.window.c.display) };
         }
 
+        /// GNOME announces the size for a new scale to a window without its frame and does not
+        /// give it. Asking for that size changes nothing, since it takes it for done, so ask for
+        /// another one before.
+        fn take_told_size(&mut self) {
+            // The announcement can come before the news of the scale and wait here for it.
+            const FRESH: Duration = Duration::from_secs(2);
+            if self.rescaled.is_none_or(|at| at.elapsed() > FRESH) {
+                return;
+            }
+            let Some(told) = self.told.take() else { return };
+            if self.window.real_size().is_none_or(|real| real == told) {
+                return;
+            }
+            self.rescaled = None;
+            let c = &self.window.c;
+            for more in [1, 0] {
+                // SAFETY: a plain call on a live connection and window.
+                unsafe {
+                    (c.x.XResizeWindow)(c.display, self.window.id, told.0 + more, told.1 + more);
+                }
+            }
+        }
+
         /// The person changed the scale of the desktop.
         fn rescale(&mut self, scale: f32) -> Result<(), String> {
+            self.window.set_sizes();
+            self.rescaled = Some(Instant::now());
             // A Wayland desktop has resized its windows by now, and any desktop decides how
             // large a maximized one is. Doing it here too would scale them twice. Plasma resizes
             // panels as well, GNOME leaves them.
@@ -2902,6 +2977,8 @@ mod x11 {
                 origin: None,
                 resizable,
                 before: (0, 0),
+                told: None,
+                rescaled: None,
                 maximized: false,
                 fullscreen: false,
                 edge: None,
@@ -3077,6 +3154,7 @@ mod x11 {
                 grip,
                 off_screen,
                 before,
+                told,
                 ..
             } = slot;
             unsafe {
@@ -3091,6 +3169,7 @@ mod x11 {
                                 *before = old;
                             }
                             host.resize(w, h)?;
+                            *told = (e.header.sent != 0).then_some((w, h));
                         }
                         if let Some(adapter) = a11y {
                             adapter.set_window_origin(window.origin());
@@ -3212,6 +3291,7 @@ mod x11 {
                     self.route(&event)?;
                     stirred = true;
                 }
+                self.slots.iter_mut().for_each(Slot::take_told_size);
                 stirred |= self.hear();
                 // A new frame can move the caret too, as when a font finishes loading.
                 stirred |= self.service()?;
@@ -3454,6 +3534,19 @@ mod x11 {
                 }
                 assert_eq!(host.input.blurred, blurred, "{events:?}");
             }
+        }
+
+        #[test]
+        fn a_window_can_get_as_small_after_a_change_of_the_scale() {
+            let settings = WindowSettings {
+                min_size: Some(crate::Size::new(820., 480.)),
+                ..WindowSettings::default()
+            };
+            let limits = Limits::of(&settings);
+            let at = |scale: f32| limits.hints(|points| (points * scale) as i32);
+            assert_eq!((at(2.).min_width, at(2.).min_height), (1640, 960));
+            assert_eq!((at(1.).min_width, at(1.).min_height), (820, 480));
+            assert_eq!(at(1.).flags, 1 << 4, "it has no largest size");
         }
 
         #[test]
