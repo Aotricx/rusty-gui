@@ -1,12 +1,15 @@
 //! Shared text layout, wrapping, Unicode/word segmentation, selection, editing, and undo history.
 
+pub mod bidi;
 pub mod buffer;
 pub mod editor;
 pub mod history;
 pub mod layout;
 pub mod line_cache;
 pub mod segmentation;
+mod unicode_tables;
 
+pub use bidi::Direction;
 pub use buffer::TextBuffer;
 pub use editor::{Composition, Edit, EditorState, Movement, Selection};
 pub use history::{DEFAULT_MAX_HISTORY, EditKind, History, Transaction};
