@@ -299,6 +299,7 @@ pub mod dialog;
 pub mod diff_view;
 pub mod drag_list;
 pub mod email;
+pub mod fields;
 pub mod figures;
 pub mod file_browser;
 pub mod file_collection;
@@ -463,6 +464,9 @@ pub use transition::Transition;
 pub use vertical_slider::VerticalSlider;
 pub use virtual_list::VirtualList;
 // Sound made visible.
+pub use fields::{
+    CodeInput, CommandDial, DateRange, DateRangePicker, DialItem, RangeSlider, StarRating, TagInput,
+};
 pub use figures::{
     ActivityCalendar, AnimatedNumber, Gauge, GaugeZone, GlowFrame, NumberSize, ZoneTone,
 };

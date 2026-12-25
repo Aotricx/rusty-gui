@@ -293,7 +293,8 @@ impl Widget for AnimatedNumber {
         let mut buffer = [0; 4];
         for sign in self.text.chars() {
             // What a longer number brought along fades in.
-            let new = left > self.old_places && self.grown < 1.;
+            let digit = usize::from(sign.is_ascii_digit());
+            let new = left >= self.old_places + digit && self.grown < 1.;
             let ink = ink.with_alpha(if new { self.grown } else { 1. });
             let Some(_) = sign.to_digit(10) else {
                 let text = sign.encode_utf8(&mut buffer);

@@ -152,6 +152,9 @@ pub use crate::widgets::{
     CaptionWord, LiveCaptions, RecordButton, RecordEvent, RecordMode, SoundTrack, SoundTrackEvent,
     Waveform, WaveformStyle,
 };
+pub use crate::widgets::{
+    CodeInput, CommandDial, DateRange, DateRangePicker, DialItem, RangeSlider, StarRating, TagInput,
+};
 // Characters and reactions.
 pub use crate::widgets::{
     Celebration, Companion, CompanionBubble, CompanionCrew, CompanionPeek, CompanionSize,

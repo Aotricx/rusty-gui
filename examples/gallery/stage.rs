@@ -14,6 +14,10 @@ pub struct Stage<S> {
 pub trait Parts {
     fn all(&self) -> Vec<&dyn Widget>;
     fn all_mut(&mut self) -> Vec<&mut dyn Widget>;
+    /// The one that has something open above the others.
+    fn front(&self) -> Option<usize> {
+        None
+    }
 }
 impl<S: Parts> Stage<S> {
     pub fn new(parts: S, play: fn(&mut S, f32) -> bool, runs: fn(&S) -> bool) -> Self {
@@ -34,7 +38,8 @@ impl<S: Parts> Stage<S> {
     }
     fn child<'a>(&self, ctx: &UiContext<'a>) -> UiContext<'a> {
         let all = self.parts.all();
-        let focus = self.router.focused().and_then(|i| all.get(*i));
+        let front = self.parts.front();
+        let focus = (front.as_ref().or(self.router.focused())).and_then(|i| all.get(*i));
         self.router.paint_ctx(self.id, focus.map(|w| w.id()), ctx)
     }
     fn after(&mut self, mut r: EventResponse, dt: f32) -> EventResponse {
@@ -79,21 +84,31 @@ impl<S: Parts> Widget for Stage<S> {
     }
     fn paint(&self, c: &mut Canvas<'_>, ctx: &UiContext<'_>) {
         let child = self.child(ctx);
-        for w in self.parts.all() {
+        let all = self.parts.all();
+        for w in &all {
+            w.paint(c, &child);
+        }
+        if let Some(w) = self.parts.front().and_then(|i| all.get(i)) {
             w.paint(c, &child);
         }
     }
     fn handle_event(&mut self, e: &Event, ctx: &UiContext<'_>) -> EventResponse {
+        let dt = match e {
+            Event::Tick { dt_ms } => *dt_ms,
+            _ => 0.,
+        };
+        if let (Some(i), false) = (self.parts.front(), matches!(e, Event::Tick { .. })) {
+            let child = self.child(ctx);
+            let r = (self.parts.all_mut().into_iter().nth(i))
+                .map_or(EventResponse::IGNORED, |w| w.handle_event(e, &child));
+            return self.after(r, dt);
+        }
         let mut items: Vec<RouteItem<'_, usize>> = (self.parts.all_mut().into_iter())
             .zip(&self.rects)
             .enumerate()
             .map(|(i, (w, r))| RouteItem::leaf(i, *r, w))
             .collect();
         let r = self.router.route(self.id, &mut items, e, ctx);
-        let dt = match e {
-            Event::Tick { dt_ms } => *dt_ms,
-            _ => 0.,
-        };
         self.after(r, dt)
     }
     fn handle_accessibility_action(

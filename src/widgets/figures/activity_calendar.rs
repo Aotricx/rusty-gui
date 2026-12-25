@@ -4,7 +4,8 @@ use crate::widgets::{Control, line_label};
 use crate::{
     AccessRole, AccessValue, Canvas, Color, Constraints, CornerRadii, Event, EventResponse,
     FontWeight, Key, LayoutNode, MouseButton, Point, Rect, Semantics, SimpleDate, Size, Theme,
-    UiContext, Widget, WidgetId, WidgetRole, font, input::CursorIcon, locale,
+    UiContext, Widget, WidgetId, WidgetRole, civil::days_from_civil, font, input::CursorIcon,
+    locale,
 };
 
 const LEVELS: usize = 4;
@@ -112,8 +113,10 @@ impl ActivityCalendar {
     /// The count of a day, if the calendar has that day.
     #[must_use]
     pub fn count_on(&self, date: SimpleDate) -> Option<u32> {
-        let back = (0..self.counts.len()).find(|n| self.end.add_days(-(*n as i32)) == date)?;
-        Some(self.counts[self.counts.len() - 1 - back])
+        let day = |d: SimpleDate| days_from_civil(d.year, d.month, d.day);
+        let back = usize::try_from(day(self.end) - day(date)).ok()?;
+        let at = self.counts.len().checked_sub(back + 1)?;
+        Some(self.counts[at])
     }
     /// Sum of all days.
     #[must_use]
