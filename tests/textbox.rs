@@ -568,6 +568,24 @@ fn shift_navigation_word_edit_and_grapheme_replacement() {
 }
 
 #[test]
+fn pasted_lines_stay_apart_in_one_line() {
+    use rusty_gui::clipboard::{Clipboard, MemoryClipboard};
+    let mut lines = MemoryClipboard::new();
+    assert!(lines.write_text("Harbor road 4\r\nLisbon\n").is_ok());
+    let mut h = field("");
+    h.widget = h.widget.with_clipboard(lines);
+    h.dispatch(&modified(
+        Key::Character('v'),
+        Modifiers {
+            ctrl: true,
+            meta: true,
+            ..Default::default()
+        },
+    ));
+    assert_eq!(h.widget.value(), "Harbor road 4 Lisbon");
+}
+
+#[test]
 fn clipboard_shortcuts_and_history_round_trip() {
     for m in [
         Modifiers {

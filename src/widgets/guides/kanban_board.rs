@@ -1,5 +1,5 @@
 //! Cards in columns, to pull from one to the next.
-use super::Glide;
+use super::{Glide, Wrap};
 use crate::widgets::{icon::draw_icon, line_label};
 use crate::{
     AccessAction, AccessActionKind, AccessRole, Canvas, Constraints, CornerRadii, Event,
@@ -107,8 +107,8 @@ struct Slot {
     y: Glide,
     fresh: bool,
     height: f32,
-    /// The width the words are wrapped for, the title and the text.
-    words: Option<(f32, TextLayout, Option<TextLayout>)>,
+    /// What the words are wrapped for, the title and the text.
+    words: Option<(Wrap, TextLayout, Option<TextLayout>)>,
 }
 impl Slot {
     fn new(card: KanbanCard) -> Self {
@@ -226,9 +226,16 @@ impl KanbanBoard {
     }
     /// Puts a card below the others of a column. Whether there is such a column.
     pub fn push_card(&mut self, column: &str, card: KanbanCard) -> bool {
+        self.insert_card(column, usize::MAX, card)
+    }
+    /// Puts a card at a place of a column, or below the others when it has fewer. With
+    /// [`Self::remove_card`] it moves one, for example back when the person undoes a move.
+    /// Whether there is such a column.
+    pub fn insert_card(&mut self, column: &str, index: usize, card: KanbanCard) -> bool {
+        self.put_back();
         let lane = self.lanes.iter_mut().find(|l| l.id == column);
         lane.is_some_and(|l| {
-            l.cards.push(Slot::new(card));
+            l.cards.insert(index.min(l.cards.len()), Slot::new(card));
             true
         })
     }
@@ -282,12 +289,13 @@ impl KanbanBoard {
         let t = ctx.theme;
         let s = t.spacing;
         let room = (wide - s.s3 * 2.).max(1.);
-        if slot.words.as_ref().is_none_or(|w| w.0 != room) {
+        let key = Wrap::new(room, t);
+        if slot.words.as_ref().is_none_or(|w| w.0 != key) {
             let (copy, label) = (t.type_scale.copy, t.type_scale.label);
             let title = TextLayout::wrapped(&slot.card.title, copy, FontWeight::Medium, room);
             let text = (!slot.card.text.is_empty())
                 .then(|| TextLayout::wrapped(&slot.card.text, label, FontWeight::Regular, room));
-            slot.words = Some((room, title, text));
+            slot.words = Some((key, title, text));
         }
         slot.height = Self::tall(slot, ctx);
     }
@@ -586,22 +594,47 @@ impl KanbanBoard {
         let weight = FontWeight::Medium;
         let row = Rect::new(x, r.bottom() - s.s3 - font::line_height(size), room, 0.);
         let high = font::line_height(size);
-        let note = font::measure_text(&slot.card.note, size, weight).width;
+        let wide = |text: &str| font::measure_text(text, size, weight).width.ceil();
+        let tags = &slot.card.tags;
+        // The first tag and the note share the row, however long they are.
+        let more = |left: usize| {
+            if left > 0 {
+                format!("+{left}")
+            } else {
+                String::new()
+            }
+        };
+        let first = tags.first().map_or(0., |(tag, _)| {
+            let rest = wide(&more(tags.len() - 1));
+            s.s3 + wide(tag) + s.s2 + if rest > 0. { s.s3 + rest } else { 0. }
+        });
+        let note = wide(&slot.card.note).min((room - first).max(room * 0.5));
         let end = r.right() - s.s3 - note;
-        if note > 0. {
-            let at = Point::new(end, row.y);
-            c.draw_text(&slot.card.note, at, size, weight, p.muted);
-        }
+        let at = Rect::new(end, row.y, note + 1., high);
+        line_label(c, at, &slot.card.note, size, weight, p.muted, false);
+        let end = if note > 0. { end - s.s2 } else { end };
         let mut x = x;
-        for (tag, color) in &slot.card.tags {
-            let wide = font::measure_text(tag, size, weight).width;
-            if x + s.s3 + wide > end - s.s2 {
+        for (i, (tag, color)) in tags.iter().enumerate() {
+            let left = tags.len() - i - 1;
+            let rest = if left > 0 {
+                s.s3 + wide(&more(left))
+            } else {
+                0.
+            };
+            let room = end - x - s.s3 - rest;
+            let wide = wide(tag);
+            if wide > room && i > 0 {
+                // Those that have no place are counted.
+                let at = Point::new(x, row.y);
+                c.draw_text(&more(left + 1), at, size, weight, p.muted);
                 break;
             }
+            let wide = wide.min(room.max(0.));
             let dot = Point::new(x + s.s1, row.y + high * 0.5);
             c.fill_circle(dot, s.s1 * 0.875, crate::data_color(t, *color));
-            c.draw_text(tag, Point::new(x + s.s3, row.y), size, weight, p.text);
-            x += s.s3 + wide.ceil() + s.s3;
+            let place = Rect::new(x + s.s3, row.y, wide + 1., high);
+            line_label(c, place, tag, size, weight, p.text, false);
+            x += s.s3 + wide + s.s3;
         }
     }
     fn paint_lane(&self, i: usize, c: &mut Canvas<'_>, ctx: &UiContext<'_>) {
@@ -699,7 +732,9 @@ impl Widget for KanbanBoard {
                 let room = lane - gap * 2.;
                 high += gap
                     + match &slot.words {
-                        Some(w) if w.0 == room - s.s3 * 2. => Self::tall(slot, ctx),
+                        Some(w) if w.0 == Wrap::new((room - s.s3 * 2.).max(1.), ctx.theme) => {
+                            Self::tall(slot, ctx)
+                        }
                         _ => {
                             let mut copy = Slot::new(slot.card.clone());
                             Self::write(&mut copy, room, ctx);
@@ -782,7 +817,11 @@ impl Widget for KanbanBoard {
                         ),
                 );
             }
-            let name = format!("{}, {} cards", lane.title, lane.cards.len());
+            let count = match lane.cards.len() {
+                1 => "1 card".to_owned(),
+                n => format!("{n} cards"),
+            };
+            let name = format!("{}, {count}", lane.title);
             nodes.push(
                 LayoutNode::new(lane.node, "KanbanColumn", WidgetRole::Surface, seen)
                     .with_contrast(p.muted, p.surface_sunken, false)

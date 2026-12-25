@@ -160,8 +160,17 @@ impl ActivityCalendar {
     }
     fn summary(&self) -> String {
         let unit = &self.unit[usize::from(self.total != 1)];
-        let total = write_number(self.total as f64, 0, [',', '.']);
-        format!("{total} {unit} in {} days", self.counts.len())
+        let write = |n: f64| write_number(n, 0, [',', '.']);
+        let days = self.counts.len();
+        let day = if days == 1 { "day" } else { "days" };
+        if self.total == 0 {
+            return format!("No {unit}");
+        }
+        format!(
+            "{} {unit} in {} {day}",
+            write(self.total as f64),
+            write(days as f64)
+        )
     }
     fn small(t: &Theme) -> (f32, f32) {
         let size = t.type_scale.meta.max(12.);
@@ -345,9 +354,21 @@ impl Widget for ActivityCalendar {
         let key = (LEVELS + 1) as f32 * g.pitch;
         let (less, more) = (word("Less"), word("More"));
         let wide = less + more + key + s.s1_5 * 2.;
+        let (text, ink) = match chosen {
+            Some(i) => (self.words(i), p.text),
+            None => (self.summary(), p.muted),
+        };
+        let long = |text: &str| {
+            let words = font::measure_text(text, size, FontWeight::Medium)
+                .width
+                .ceil();
+            words + 1. + s.s3
+        };
         let mut room = r.width;
-        if r.width >= wide + s.s8 * 5. {
-            let mut x = r.right().min(g.rect.right()).max(r.x + wide + s.s8 * 5.) - wide;
+        // The key keeps its place, and makes room while the words of a day are longer.
+        let left = long(&self.summary()).max(s.s8 * 5.);
+        let mut x = r.right().min(g.rect.right()).max(r.x + left + wide) - wide;
+        if x + wide <= r.right() && x - r.x >= long(&text) {
             room = x - r.x - s.s3;
             write(c, x, y, "Less");
             x += less + s.s1_5;
@@ -358,10 +379,6 @@ impl Widget for ActivityCalendar {
             }
             write(c, x + s.s1_5, y, "More");
         }
-        let (text, ink) = match chosen {
-            Some(i) => (self.words(i), p.text),
-            None => (self.summary(), p.muted),
-        };
         let line = Rect::new(r.x, y, room, row);
         line_label(c, line, &text, size, FontWeight::Medium, ink, false);
         if self.active.is_none() {

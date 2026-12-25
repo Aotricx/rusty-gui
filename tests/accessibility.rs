@@ -220,6 +220,21 @@ fn diff_announces_live_region_text_only_when_it_changes() {
     assert!(announcements(&live("Saved"), &live("Saved")).is_empty());
 }
 
+#[test]
+fn news_brings_the_text_below_its_title() {
+    let tree = |nodes| AccessibilityTree::from_layout(&root(nodes), None);
+    let toast = Semantics::new(AccessRole::Status)
+        .named("Not sent")
+        .described("The server did not answer.")
+        .live(LivePoliteness::Polite);
+    let after = tree(vec![node(2, "Toast").with_semantics(toast)]);
+    let said = diff_trees(&tree(vec![]), &after).into_iter().any(|c| {
+        matches!(c, AccessibilityChange::Announcement { text, .. }
+            if text == "Not sent. The server did not answer.")
+    });
+    assert!(said);
+}
+
 // ---------- Action routing ----------
 
 #[test]

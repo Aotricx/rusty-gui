@@ -39,7 +39,7 @@ pub struct RangeSlider {
     step: f32,
     gap: f32,
     label: String,
-    format: fn(f32) -> String,
+    format: super::Own<dyn Fn(f32) -> String>,
     bars: Vec<f32>,
     texts: [String; 2],
     hold: Option<Hold>,
@@ -67,7 +67,7 @@ impl RangeSlider {
             step: 1.,
             gap: 0.,
             label: "Range".into(),
-            format: |v| format!("{}", (v * 100.).round() / 100.),
+            format: super::Own(Box::new(|v| format!("{}", (v * 100.).round() / 100.))),
             bars: Vec::new(),
             texts: Default::default(),
             hold: None,
@@ -106,8 +106,8 @@ impl RangeSlider {
     }
     /// Writes a value, below the track and for a screen reader.
     #[must_use]
-    pub fn with_format(mut self, format: fn(f32) -> String) -> Self {
-        self.format = format;
+    pub fn with_format(mut self, format: impl Fn(f32) -> String + 'static) -> Self {
+        self.format = super::Own(Box::new(format));
         self.write();
         self
     }
@@ -148,7 +148,7 @@ impl RangeSlider {
     }
     control_accessors!();
     fn write(&mut self) {
-        self.texts = [(self.format)(self.low), (self.format)(self.high)];
+        self.texts = [self.low, self.high].map(|v| (self.format.0)(v));
     }
     fn snap(&self, v: f32) -> f32 {
         let v = self.min + ((v - self.min) / self.step).round() * self.step;

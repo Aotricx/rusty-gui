@@ -345,6 +345,7 @@ pub mod title_bar;
 pub mod toggle;
 pub mod tooltip;
 pub mod transition;
+mod type_ahead;
 pub mod vertical_slider;
 pub mod virtual_list;
 pub mod voice;

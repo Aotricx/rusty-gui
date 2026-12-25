@@ -80,10 +80,16 @@ fn index<'a>(
     }
 }
 
-fn announcement_text(node: &AccessibilityNode) -> String {
-    match &node.value {
-        Some(v) => v.display(),
-        None => node.label.clone(),
+pub(crate) fn announcement_text(node: &AccessibilityNode) -> String {
+    // The text below the title of a message is news as well.
+    match (&node.value, &node.description) {
+        (Some(v), _) => v.display(),
+        (None, Some(more)) if !more.trim().is_empty() => match node.label.trim() {
+            "" => more.clone(),
+            label if label.ends_with(['.', '!', '?', ':', '…']) => format!("{label} {more}"),
+            label => format!("{label}. {more}"),
+        },
+        (None, _) => node.label.clone(),
     }
 }
 

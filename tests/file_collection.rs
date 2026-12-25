@@ -192,3 +192,92 @@ fn grid_list_theme_density_and_viewport_matrix() {
         }
     }
 }
+fn files(names: &[&str]) -> Vec<FileItem> {
+    let item = |name: &&str| FileItem {
+        name: (*name).to_owned(),
+        folder: false,
+        detail: "4 KB".into(),
+        modified: "Mar 21, 2026".into(),
+        thumbnail: None,
+    };
+    names.iter().map(item).collect()
+}
+fn hold(files: Vec<FileItem>) -> HeadlessHost<FileCollection> {
+    let theme = Theme::default_dark();
+    let mut h = HeadlessHost::new(FileCollection::new(files), theme, 640, 300, 1., false);
+    h.focused = Some(h.widget.id());
+    h.layout();
+    h
+}
+
+#[test]
+fn typing_the_beginning_of_a_name_goes_to_it() {
+    let mut h = hold(files(&[
+        "Budget.xlsx",
+        "Plan A.md",
+        "Plan B.md",
+        "Report.pdf",
+        "Résumé.pdf",
+    ]));
+    let mut typed = |text: &str| {
+        for ch in text.chars() {
+            h.dispatch(&key(Key::Character(ch)));
+        }
+        let at = h.widget.selected();
+        h.dispatch(&Event::Tick { dt_ms: 1500. });
+        (at, h.widget.take_opened())
+    };
+    // A space inside a name belongs to it. Alone it opens, as before.
+    assert_eq!(typed("plan b"), (Some(2), None));
+    assert_eq!(typed("rés"), (Some(4), None));
+    // The same letter goes from one to the next.
+    assert_eq!(typed("pp"), (Some(2), None));
+    assert_eq!(typed("x"), (Some(2), None));
+    assert_eq!(typed(" "), (Some(2), Some(2)));
+}
+
+#[test]
+fn a_mouse_pulls_the_scroll_bar_to_the_last_of_many_files() {
+    let mut h = hold(entries(5000));
+    let last = |h: &mut HeadlessHost<FileCollection>| {
+        let node = h.layout();
+        node.children.last().map(|n| n.label.clone())
+    };
+    let button = MouseButton::Left;
+    let modifiers = Modifiers::default();
+    let area = h.layout().bounds;
+    let pos = Point::new(area.right() - 4., area.y + 8.);
+    h.dispatch(&Event::PointerDown {
+        pos,
+        button,
+        modifiers,
+    });
+    // The pointer may leave the bar on the way.
+    let end = Point::new(pos.x - 200., pos.y + 600.);
+    h.dispatch(&Event::PointerMove(end));
+    assert!(last(&mut h).is_some_and(|name| name.contains(" 4999 ")));
+    h.dispatch(&Event::PointerUp {
+        pos: end,
+        button,
+        modifiers,
+    });
+    assert_eq!(h.widget.selected(), None);
+    h.dispatch(&Event::PointerMove(pos));
+    assert!(last(&mut h).is_some_and(|name| name.contains(" 4999 ")));
+}
+
+#[test]
+fn a_file_that_is_added_does_not_move_what_is_looked_at() {
+    let mut h = hold(entries(500));
+    h.widget.select(Some(300));
+    let seen = h.layout().children[0].bounds;
+    let mut more = entries(500);
+    more.push(files(&["Zebra.png"]).remove(0));
+    h.widget.update_items(more);
+    assert_eq!(h.layout().children[0].bounds, seen);
+    assert_eq!(h.widget.selected(), Some(300));
+    // Removed: nothing is selected instead of the wrong file.
+    h.widget.update_items(entries(200));
+    h.layout();
+    assert_eq!(h.widget.selected(), None);
+}

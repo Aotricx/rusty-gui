@@ -16,7 +16,7 @@ pub(crate) use macos::{observe, read};
 #[cfg(windows)]
 mod windows;
 #[cfg(windows)]
-pub(crate) use windows::{language, observe, read};
+pub(crate) use windows::{language, observe, read, today};
 
 #[cfg(not(any(target_os = "macos", windows)))]
 pub(crate) fn observe() {}

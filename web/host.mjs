@@ -27,7 +27,20 @@ export async function mount(root,url,{route='',dark=false,compact,onActivity,onE
     canvas.setAttribute('aria-describedby',help.id);
     editor.setAttribute('aria-describedby',help.id);
     unit.className='rg-unit';
-    surface.append(canvas,tree,editor,help,unit);
+    // Screen readers read what is added here. Both stand empty from the start, as they have to.
+    const spoken=Object.fromEntries(['polite','assertive'].map(how=>{
+        const el=document.createElement('div');
+        el.setAttribute('aria-live',how);
+        Object.assign(el.style,{position:'absolute',top:'0',left:'0',width:'1px',height:'1px',overflow:'hidden',
+            clipPath:'inset(50%)',pointerEvents:'none'});
+        return [how,el];
+    }));
+    function say(words,how){
+        const line=document.createElement('div');
+        line.textContent=words;
+        spoken[how].replaceChildren(line);
+    }
+    surface.append(canvas,tree,editor,help,unit,spoken.polite,spoken.assertive);
     const mac=/Mac|iP(hone|ad|od)/.test(globalThis.navigator?.platform||'');
     const trusted=e=>!(trustedInput&&e?.isTrusted===false);
     const ctx=canvas.getContext('2d',{alpha:false});
@@ -82,7 +95,8 @@ export async function mount(root,url,{route='',dark=false,compact,onActivity,onE
                 error=>answer(number,false,encoder.encode(error.message)));
         },
         rg_media:(id,what,value)=>media.act(id,what,value),
-        rg_epoch_days:()=>Math.floor(Date.now()/86400000),
+        // The day on the clock of the person.
+        rg_epoch_days:()=>Math.floor((Date.now()-new Date().getTimezoneOffset()*60000)/86400000),
         rg_epoch_ms:()=>Date.now(),
         rg_now_ms:()=>performance.now()
     }};
@@ -166,7 +180,7 @@ export async function mount(root,url,{route='',dark=false,compact,onActivity,onE
         onActivity?.(api,send);
         return flags;
     }
-    const sync=accessibility(tree,send,trusted);
+    const sync=accessibility(tree,send,trusted,say);
     function draw(){
         flags=api.rg_frame();
         if(flags&2) {

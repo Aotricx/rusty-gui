@@ -6,8 +6,8 @@ use super::{
     slider,
 };
 use crate::{
-    AccessRole, Canvas, CornerRadii, Event, EventResponse, IconName, Key, MouseButton, Point, Rect,
-    Semantics, UiContext,
+    AccessRole, AccessValue, Canvas, CornerRadii, Event, EventResponse, IconName, Key, MouseButton,
+    Point, Rect, Semantics, UiContext,
     files::PickedFile,
     image::ImageData,
     input::CursorIcon,
@@ -173,6 +173,23 @@ impl MediaPlayer {
             self.muted = false;
             self.tell_volume();
         }
+    }
+    /// Makes it silent, or as loud as before. A browser lets a film start by itself only when it is
+    /// silent.
+    pub fn set_muted(&mut self, muted: bool) {
+        self.muted = muted;
+        self.tell_volume();
+    }
+    /// How fast it plays, 1 as it was made. From a quarter to four times.
+    pub fn set_speed(&mut self, speed: f32) {
+        if speed.is_finite() {
+            self.set_rate(speed.clamp(0.25, 4.));
+        }
+    }
+    /// How fast it plays, also after the person changed it.
+    #[must_use]
+    pub fn speed(&self) -> f32 {
+        self.rate
     }
     /// The volume that is set, also while it is muted.
     #[must_use]
@@ -537,12 +554,15 @@ impl MediaPlayer {
             let percent = (part * 100.).round();
             doc.stop(
                 Stop::new(VOLUME, r, "Volume")
-                    .semantics(Semantics::new(AccessRole::Slider).with_range(
-                        f64::from(percent),
-                        0.,
-                        100.,
-                        5.,
-                    ))
+                    .semantics(
+                        Semantics::new(AccessRole::Slider).with_value(AccessValue::Number {
+                            now: f64::from(percent),
+                            min: 0.,
+                            max: 100.,
+                            step: 5.,
+                            text: Some(format!("{percent}%")),
+                        }),
+                    )
                     .disabled(!usable),
             );
             right -= gap;
@@ -570,13 +590,15 @@ impl MediaPlayer {
         let length = length.unwrap_or_default();
         doc.stop(
             Stop::new(TRACK, line, "Position")
-                .described(time.replace(" / ", " of "))
-                .semantics(Semantics::new(AccessRole::Slider).with_range(
-                    self.at().as_secs_f64().floor(),
-                    0.,
-                    length.as_secs_f64().floor().max(1.),
-                    HOP.as_secs_f64(),
-                ))
+                .semantics(
+                    Semantics::new(AccessRole::Slider).with_value(AccessValue::Number {
+                        now: self.at().as_secs_f64().floor(),
+                        min: 0.,
+                        max: length.as_secs_f64().floor().max(1.),
+                        step: HOP.as_secs_f64(),
+                        text: Some(time.replace(" / ", " of ")),
+                    }),
+                )
                 .disabled(!movable),
         );
     }

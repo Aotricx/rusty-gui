@@ -1,7 +1,7 @@
 //! Folder data and lazy content requests. Paths are logical slash-separated names.
 use super::{FileContent, FileItem, FileNode};
 use crate::widgets::agent::file_tree::unique_components;
-use std::sync::Arc;
+use std::{cmp::Ordering, sync::Arc};
 
 #[derive(Clone, Debug)]
 enum Source {
@@ -19,8 +19,57 @@ pub struct BrowserEntry {
     source: Source,
 }
 
+/// A name in the order people count: `Scan 9` before `Scan 10`, large letters like small ones.
+#[derive(PartialEq, Eq)]
+pub(super) struct Order(String);
+impl Order {
+    pub fn of(name: &str) -> Self {
+        Self(name.to_lowercase())
+    }
+}
+impl PartialOrd for Order {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+impl Ord for Order {
+    fn cmp(&self, other: &Self) -> Ordering {
+        fn number(s: &str) -> (&str, &str) {
+            let end = s.find(|c: char| !c.is_ascii_digit()).unwrap_or(s.len());
+            (s[..end].trim_start_matches('0'), &s[end..])
+        }
+        let digit = |s: &str| s.starts_with(|c: char| c.is_ascii_digit());
+        let (mut a, mut b) = (self.0.as_str(), other.0.as_str());
+        loop {
+            if digit(a) && digit(b) {
+                let ((x, rest_a), (y, rest_b)) = (number(a), number(b));
+                let order = x.len().cmp(&y.len()).then_with(|| x.cmp(y));
+                if order.is_ne() {
+                    return order;
+                }
+                (a, b) = (rest_a, rest_b);
+                continue;
+            }
+            let (mut x, mut y) = (a.chars(), b.chars());
+            match (x.next(), y.next()) {
+                (Some(p), Some(q)) if p == q => (a, b) = (x.as_str(), y.as_str()),
+                // Only the zeros before a number are different.
+                (None, None) => return self.0.cmp(&other.0),
+                (p, q) => return p.cmp(&q),
+            }
+        }
+    }
+}
+
 pub(super) fn count(n: usize) -> String {
     format!("{n} item{}", if n == 1 { "" } else { "s" })
+}
+
+/// The usable entries of a folder in the order the tree and the list show them.
+fn sorted(entries: Vec<BrowserEntry>) -> Vec<BrowserEntry> {
+    let mut entries = unique_components(entries, |e| &e.item.name);
+    entries.sort_by_cached_key(|e| (!e.item.folder, Order::of(&e.item.name)));
+    entries
 }
 
 impl BrowserEntry {
@@ -45,7 +94,7 @@ impl BrowserEntry {
     }
     /// A folder with known children.
     pub fn folder(name: impl Into<String>, children: Vec<Self>) -> Self {
-        let children = unique_components(children, |e| &e.item.name);
+        let children = sorted(children);
         Self::build(
             name.into(),
             count(children.len()),
@@ -124,7 +173,7 @@ impl BrowserEntry {
         if !matches!(parent.source, Source::Folder(None)) {
             return false;
         }
-        let entries = unique_components(entries, |e| &e.item.name);
+        let entries = sorted(entries);
         parent.item.detail = count(entries.len());
         parent.source = Source::Folder(Some(entries));
         true

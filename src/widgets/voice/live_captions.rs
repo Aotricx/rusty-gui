@@ -4,14 +4,22 @@ use crate::{
     AccessAction, AccessRole, AccessValue, Canvas, Color, Constraints, CornerRadii, Event,
     EventResponse, FontWeight, Key, LayoutNode, LivePoliteness, MouseButton, Point, Rect,
     Semantics, Size, UiContext, Widget, WidgetId, WidgetRole, font, input::CursorIcon,
-    overlay::is_visible, untrusted::display_text,
+    overlay::is_visible, text::TextLayout, untrusted::display_text,
 };
-use std::time::Duration;
+use std::{ops::Range, time::Duration};
 
 /// Words kept for one [`LiveCaptions`]. Older ones are dropped.
 const MOST_WORDS: usize = 4_000;
 
-/// A word and when it is said.
+/// A word, or a line of one that is wider than the captions, and where it is in the text.
+#[derive(Debug, Clone)]
+struct Piece {
+    word: usize,
+    text: Range<usize>,
+    place: Rect,
+}
+
+/// A word and when it is said. A whole phrase works too, for a source that tells no single words.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CaptionWord {
     /// The word, with the punctuation that belongs to it.
@@ -56,9 +64,9 @@ pub struct LiveCaptions {
     id: WidgetId,
     bounds: Rect,
     words: Vec<CaptionWord>,
-    /// Place of each word in the text, for the width it was made for.
-    places: Vec<Rect>,
-    made_for: Option<(f32, f32, usize)>,
+    /// Where everything is in the text, for the width it was made for.
+    pieces: Vec<Piece>,
+    made_for: Option<(f32, f32, u64)>,
     line: f32,
     lines: usize,
     at: Duration,
@@ -83,7 +91,7 @@ impl LiveCaptions {
             id: WidgetId::next(),
             bounds: Rect::ZERO,
             words: Vec::new(),
-            places: Vec::new(),
+            pieces: Vec::new(),
             made_for: None,
             line: 0.,
             lines: 3,
@@ -163,32 +171,80 @@ impl LiveCaptions {
         self.seek.take()
     }
     fn place_words(&mut self, width: f32, size: f32) {
-        let key = (width, size, self.words.len());
+        let key = (width, size, font::generation());
         if self.made_for == Some(key) {
             return;
         }
         self.made_for = Some(key);
         self.line = font::line_height(size) + size * 0.3;
         let gap = font::measure_text(" ", size, FontWeight::SemiBold).width;
-        self.places.clear();
+        self.pieces.clear();
         let (mut x, mut y) = (0., 0.);
-        for word in &self.words {
-            let w = font::measure_text(&word.text, size, FontWeight::SemiBold).width;
-            let w = w.min(width);
+        for (i, word) in self.words.iter().enumerate() {
+            let weight = FontWeight::SemiBold;
+            let w = font::measure_text(&word.text, size, weight).width;
             if x > 0. && x + w > width {
                 x = 0.;
                 y += self.line;
             }
-            self.places.push(Rect::new(x, y, w, self.line));
-            x += w + gap;
+            let mut put = |text: Range<usize>, x: f32, y: f32, w: f32| {
+                let place = Rect::new(x, y, w, self.line);
+                let word = i;
+                self.pieces.push(Piece { word, text, place });
+            };
+            if w <= width {
+                put(0..word.text.len(), x, y, w);
+                x += w + gap;
+                continue;
+            }
+            // A phrase, or a language without spaces, goes on in the next lines.
+            let lines = TextLayout::wrapped(&word.text, size, weight, width.max(1.)).lines;
+            let last = lines.len().saturating_sub(1);
+            for (k, line) in lines.into_iter().enumerate() {
+                let end = line.range.start + word.text[line.range.clone()].trim_end().len();
+                let text = line.range.start..end;
+                let w = font::measure_text(&word.text[text.clone()], size, weight).width;
+                put(text, 0., y, w.min(width));
+                if k < last {
+                    y += self.line;
+                } else {
+                    x = w + gap;
+                }
+            }
         }
+    }
+    /// The pieces of a word.
+    fn of(&self, word: usize) -> &[Piece] {
+        let from = self.pieces.partition_point(|p| p.word < word);
+        let to = self.pieces.partition_point(|p| p.word <= word);
+        &self.pieces[from..to]
+    }
+    /// How much of a word was said, from zero to one.
+    fn part(&self, word: usize) -> f32 {
+        let word = &self.words[word];
+        let long = word.end.saturating_sub(word.start).as_secs_f32();
+        (self.at.saturating_sub(word.start).as_secs_f32() / long.max(0.001)).clamp(0., 1.)
     }
     /// How far to move so that the line of `word` is in the middle.
     fn scroll_for(&self, word: Option<usize>) -> f32 {
-        let Some(place) = word.and_then(|w| self.places.get(w)) else {
+        let Some(word) = word.filter(|w| *w < self.words.len()) else {
             return 0.;
         };
-        let end = self.places.last().map_or(0., |p| p.bottom());
+        let pieces = self.of(word);
+        // In a long phrase the line that is being said.
+        let mut said = if self.cursor.is_some() {
+            0.
+        } else {
+            self.part(word) * pieces.iter().map(|p| p.place.width).sum::<f32>()
+        };
+        let now = pieces.iter().find(|p| {
+            said -= p.place.width;
+            said < 0.
+        });
+        let Some(place) = now.or(pieces.last()).map(|p| p.place) else {
+            return 0.;
+        };
+        let end = self.pieces.last().map_or(0., |p| p.place.bottom());
         let most = (end - self.bounds.height).max(0.);
         (place.y - (self.lines / 2) as f32 * self.line).clamp(0., most)
     }
@@ -204,9 +260,9 @@ impl LiveCaptions {
         if !self.bounds.contains_half_open(pos) {
             return None;
         }
-        self.places
-            .iter()
-            .position(|p| self.on_screen(*p).contains_half_open(pos))
+        (self.pieces.iter())
+            .find(|p| self.on_screen(p.place).contains_half_open(pos))
+            .map(|p| p.word)
     }
     fn go_to(&mut self, word: usize) {
         if let Some(word) = self.words.get(word) {
@@ -248,12 +304,13 @@ impl Widget for LiveCaptions {
         }
         let now = self.current();
         // The whole sentence so far, without the words that are not said yet.
-        let line = now.and_then(|n| self.places.get(n)).map_or(0., |p| p.y);
-        let said: Vec<&str> = (self.words.iter().zip(&self.places))
-            .take(now.map_or(0, |n| n + 1))
-            .filter(|(_, p)| p.y == line)
-            .map(|(w, _)| w.text.as_str())
-            .collect();
+        let line = |word: usize| self.of(word).first().map_or(0., |p| p.place.y);
+        let said: Vec<&str> = now.map_or_else(Vec::new, |now| {
+            let here = line(now);
+            let from = (0..now).rev().take_while(|w| line(*w) == here).last();
+            let words = &self.words[from.unwrap_or(now)..=now];
+            words.iter().map(|w| w.text.as_str()).collect()
+        });
         let p = &ctx.theme.palette;
         let word = self.cursor.and_then(|c| self.words.get(c));
         let text = match word {
@@ -296,13 +353,14 @@ impl Widget for LiveCaptions {
         c.push_clip(r);
         // Lines above and below what is seen cost nothing.
         let first = self
-            .places
-            .partition_point(|p| p.bottom() <= self.scroll + 0.5);
-        for (i, place) in self.places.iter().enumerate().skip(first) {
-            if place.y >= self.scroll + r.height {
+            .pieces
+            .partition_point(|p| p.place.bottom() <= self.scroll + 0.5);
+        for piece in &self.pieces[first..] {
+            if piece.place.y >= self.scroll + r.height {
                 break;
             }
-            let place = self.on_screen(*place);
+            let i = piece.word;
+            let place = self.on_screen(piece.place);
             let word = &self.words[i];
             let said = now.is_some_and(|n| i < n) || self.at >= word.end;
             let speaking = now == Some(i) && !said;
@@ -318,7 +376,7 @@ impl Widget for LiveCaptions {
             }
             c.push_clip(place);
             c.draw_text(
-                &word.text,
+                &word.text[piece.text.clone()],
                 Point::new(place.x, place.y + size * 0.05),
                 size,
                 FontWeight::SemiBold,
@@ -326,9 +384,19 @@ impl Widget for LiveCaptions {
             );
             c.pop_clip();
             if speaking {
-                let long = word.end.saturating_sub(word.start).as_secs_f32();
-                let part = self.at.saturating_sub(word.start).as_secs_f32() / long.max(0.001);
-                let part = if self.motion { part.clamp(0., 1.) } else { 1. };
+                let part = if self.motion {
+                    // The line goes through the lines of a long phrase, one after the other.
+                    let (mut all, mut before) = (0., 0.);
+                    for other in self.of(i) {
+                        if other.text.start < piece.text.start {
+                            before += other.place.width;
+                        }
+                        all += other.place.width;
+                    }
+                    ((self.part(i) * all - before) / place.width.max(1.)).clamp(0., 1.)
+                } else {
+                    1.
+                };
                 let h = t.focus_width * 1.25;
                 let y = place.y + font::line_height(size) + size * 0.02;
                 let line = Rect::new(place.x, y, place.width, h);
@@ -451,14 +519,16 @@ impl Widget for LiveCaptions {
 impl LiveCaptions {
     /// The word nearest above or below.
     fn beside(&self, at: usize, way: f32) -> usize {
-        let Some(from) = self.places.get(at) else {
+        let of = self.of(at);
+        let from = if way > 0. { of.last() } else { of.first() };
+        let Some(from) = from.map(|p| p.place) else {
             return at;
         };
         let line = from.y + way * self.line;
-        let near = |p: &Rect| (p.center().x - from.center().x).abs();
-        (self.places.iter().enumerate())
-            .filter(|(_, p)| (p.y - line).abs() < 1.)
-            .min_by(|a, b| near(a.1).total_cmp(&near(b.1)))
-            .map_or(at, |(i, _)| i)
+        let near = |p: &Piece| (p.place.center().x - from.center().x).abs();
+        (self.pieces.iter())
+            .filter(|p| (p.place.y - line).abs() < 1.)
+            .min_by(|a, b| near(a).total_cmp(&near(b)))
+            .map_or(at, |p| p.word)
     }
 }

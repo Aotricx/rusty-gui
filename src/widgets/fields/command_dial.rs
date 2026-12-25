@@ -14,6 +14,8 @@ use std::{cell::RefCell, f32::consts::TAU, rc::Rc};
 
 /// The most commands a circle has room for.
 const MOST: usize = 8;
+/// How far a hand moves without wanting to.
+const STILL: f32 = 8.;
 
 /// A command of a [`CommandDial`].
 #[derive(Debug, Clone, PartialEq)]
@@ -61,6 +63,8 @@ struct Opened {
     chosen: Option<usize>,
     /// Whether the button that opened it may still be held.
     held: bool,
+    /// Where it was asked for, which is not its middle at the edge of a window.
+    from: Point,
     entrance: Entrance,
 }
 
@@ -161,6 +165,7 @@ impl<W: Widget> CommandDial<W> {
                 center,
                 chosen: None,
                 held: false,
+                from: center,
                 entrance: Entrance::start(Pace::Fast),
             });
         }
@@ -449,6 +454,11 @@ impl<W: Widget> CommandDial<W> {
         let Some(open) = &mut self.opened else {
             return EventResponse::IGNORED;
         };
+        // At the edge of a window the circle is not around the pointer, and the press that
+        // opened it would already lie on a command.
+        let still = open.held
+            && point.is_some_and(|p| (p.x - open.from.x).hypot(p.y - open.from.y) < STILL);
+        let on = on.filter(|_| !still);
         match e {
             Event::PointerMove(_) => {
                 let old = open.chosen;

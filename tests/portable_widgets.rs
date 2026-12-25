@@ -81,6 +81,15 @@ fn protected_input_requests_keyboard_without_surrounding_text() {
 }
 
 #[test]
+fn a_browser_learns_what_to_read_out() {
+    let mut stack = ToastStack::new(Button::new("Send"));
+    stack.push(Toast::new("Not sent").with_text("No connection"));
+    let h = mount(stack, 300.);
+    let nodes = std::str::from_utf8(h.access()).unwrap();
+    assert!(nodes.contains(r#""live":"polite","news":"Not sent. No connection""#));
+}
+
+#[test]
 fn terminal_accepts_ime_and_clipboard_without_a_local_pty() {
     let mut view = Terminal::new();
     view.feed_bytes(b"ready> ");

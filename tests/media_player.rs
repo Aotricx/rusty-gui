@@ -174,6 +174,17 @@ fn a_press_on_the_button_or_the_picture_starts_and_stops() {
 }
 
 #[test]
+fn the_app_can_start_it_silent_and_at_the_speed_somebody_likes() {
+    let film = Fake::film();
+    let mut h = desktop(&film);
+    h.widget.set_muted(true);
+    h.widget.set_speed(1.5);
+    let told = [PlayerCommand::Volume(0.), PlayerCommand::Rate(1.5)];
+    assert_eq!(film.told(), told);
+    assert!(h.widget.is_muted() && h.widget.speed() == 1.5);
+}
+
+#[test]
 fn the_keyboard_does_everything() {
     let film = Fake::film();
     let mut h = desktop(&film);
@@ -268,15 +279,16 @@ fn a_screen_reader_hears_the_title_the_position_and_what_went_wrong() {
     film.set(|s| s.at = secs(75));
     h.dispatch(&Event::Tick { dt_ms: 16. });
     let root = h.layout();
-    let slider = root
-        .children
-        .iter()
-        .find(|n| n.label == "Position")
-        .unwrap();
-    let about = slider.semantics.clone().unwrap();
-    assert_eq!(about.role, Some(AccessRole::Slider));
-    assert_eq!(about.description.as_deref(), Some("1:15 of 3:20"));
-    let id = slider.id;
+    let slider = |name| root.children.iter().find(|n| n.label == name).unwrap();
+    for (name, value) in [("Position", "1:15 of 3:20"), ("Volume", "100%")] {
+        let about = slider(name).semantics.clone().unwrap();
+        assert_eq!(about.role, Some(AccessRole::Slider));
+        let Some(AccessValue::Number { text, .. }) = about.value else {
+            panic!("{name} has no number");
+        };
+        assert_eq!(text.as_deref(), Some(value));
+    }
+    let id = slider("Position").id;
     h.perform_accessibility_action(id, &AccessAction::Increment);
     assert_eq!(film.told(), [PlayerCommand::Seek(secs(80))]);
 

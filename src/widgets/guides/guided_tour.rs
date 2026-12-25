@@ -1,5 +1,5 @@
 //! A walk through a window: one thing after the other in the light, with a few words to each.
-use super::Glide;
+use super::{Glide, Wrap};
 use crate::widgets::{
     dialog::{Layer, place, surface},
     line_label,
@@ -8,7 +8,7 @@ use crate::{
     AccessAction, AccessRole, Button, ButtonVariant, Canvas, Constraints, CornerRadii, Event,
     EventResponse, FontWeight, Key, LayerKind, LayerStack, LayoutNode, LivePoliteness, Point, Rect,
     Semantics, Size, UiContext, Widget, WidgetId, WidgetRole, font, overlay::AnchorPlacement,
-    text::TextLayout,
+    text::TextLayout, untrusted::display_text,
 };
 use std::{cell::RefCell, f32::consts::TAU, rc::Rc};
 
@@ -51,7 +51,8 @@ impl TourStep {
         self.target = Target::Widget(id);
         self
     }
-    /// Lets the person use the widget in the light during this stop.
+    /// Lets the person use the widget in the light during this stop, with the pointer or with the
+    /// keyboard: Tab goes from the buttons to it and back.
     #[must_use]
     pub fn with_open_target(mut self, open: bool) -> Self {
         self.open = open;
@@ -71,6 +72,8 @@ pub enum TourEnd {
 const CLOSE: usize = 0;
 const BACK: usize = 1;
 const NEXT: usize = 2;
+/// The widget in the light, after the buttons.
+const LIT: usize = 3;
 
 /// Leads through a window: darkens it, keeps one widget in the light, and says a few words.
 ///
@@ -103,10 +106,17 @@ pub struct GuidedTour<W> {
     fresh: bool,
     seek: bool,
     size: Size,
-    words: Option<(usize, f32, TextLayout)>,
+    /// The title and the text, and the stop and the room they were wrapped for.
+    words: Option<((usize, Wrap), TextLayout, TextLayout)>,
     buttons: [Button; 3],
     places: [Rect; 3],
     focus: usize,
+    /// The widget in the light, when this stop is open to it.
+    lit: Option<WidgetId>,
+    /// Whether the keys go to that widget.
+    inside: bool,
+    /// Whether a press that began in the light still lasts.
+    held: bool,
     layer: Layer,
     ended: Option<TourEnd>,
 }
@@ -129,6 +139,9 @@ impl<W: Widget> GuidedTour<W> {
             buttons: Self::buttons(false),
             places: [Rect::ZERO; 3],
             focus: NEXT,
+            lit: None,
+            inside: false,
+            held: false,
             layer: Layer::new(),
             ended: None,
         }
@@ -184,10 +197,12 @@ impl<W: Widget> GuidedTour<W> {
         self.at = Some(at);
         self.seek = true;
         self.focus = NEXT;
+        (self.inside, self.held) = (false, false);
         self.buttons = Self::buttons(at + 1 == self.steps.len());
     }
     fn end(&mut self, end: TourEnd) {
         self.at = None;
+        (self.inside, self.held) = (false, false);
         self.ended = Some(end);
         self.layer.remove();
     }
@@ -223,7 +238,7 @@ impl<W: Widget> GuidedTour<W> {
     }
     fn child_ctx<'a>(&self, ctx: &UiContext<'a>) -> UiContext<'a> {
         UiContext {
-            focused: Some(self.buttons[self.focus].id()),
+            focused: (!self.inside).then(|| self.buttons[self.focus].id()),
             ..*ctx
         }
     }
@@ -238,16 +253,22 @@ impl<W: Widget> GuidedTour<W> {
         let s = t.spacing;
         let wide = self.wide(ctx);
         let pad = s.s4;
-        let size = t.type_scale.copy;
-        if (self.words.as_ref()).is_none_or(|w| (w.0, w.1) != (at, wide)) {
-            let (text, weight) = (&self.steps[at].text, FontWeight::Regular);
-            let words = TextLayout::wrapped(text, size, weight, (wide - pad * 2.).max(1.));
-            self.words = Some((at, wide, words));
+        let room = (wide - pad * 2.).max(1.);
+        let key = (at, Wrap::new(room, t));
+        if (self.words.as_ref()).is_none_or(|w| w.0 != key) {
+            let step = &self.steps[at];
+            let (big, copy) = (t.type_scale.copy_lg, t.type_scale.copy);
+            let title =
+                TextLayout::wrapped(&display_text(&step.title), big, FontWeight::SemiBold, room);
+            let text =
+                TextLayout::wrapped(&display_text(&step.text), copy, FontWeight::Regular, room);
+            self.words = Some((key, title, text));
         }
-        let lines = self.words.as_ref().map_or(0, |w| w.2.lines.len()) as f32;
-        let title = font::line_height(t.type_scale.copy_lg);
+        let high =
+            |words: &TextLayout| words.lines.len() as f32 * font::line_height(words.font_size);
+        let words = self.words.as_ref();
+        let (title, text) = words.map_or((0., 0.), |w| (high(&w.1), high(&w.2)));
         let row = ctx.control_height();
-        let text = lines * font::line_height(size);
         self.size = Size::new(wide, pad * 2. + title + s.s1 + text + s.s4 + row);
         let r = self.bounds;
         let scale = |v: f32| (v * 2.).round() * 0.5;
@@ -364,38 +385,33 @@ impl<W: Widget> GuidedTour<W> {
         let r = self.card_rect();
         surface(c, r, CornerRadii::all(t.radii.xl), 3, ctx);
         let pad = s.s4;
-        let (big, copy) = (t.type_scale.copy_lg, t.type_scale.copy);
-        let title = Rect::new(
-            r.x + pad,
-            r.y + pad,
-            r.width - pad * 2.,
-            font::line_height(big),
-        );
-        let weight = FontWeight::SemiBold;
-        line_label(c, title, &self.steps[at].title, big, weight, p.text, false);
-        if let Some((_, _, words)) = &self.words {
-            let y = title.bottom() + s.s1;
-            for i in 0..words.lines.len() {
-                let at = Point::new(title.x, y + i as f32 * font::line_height(copy));
-                c.draw_text(words.line_text(i), at, copy, words.weight, p.muted);
+        let mut spot = Point::new(r.x + pad, r.y + pad);
+        if let Some((_, title, text)) = &self.words {
+            for (words, ink) in [(title, p.text), (text, p.muted)] {
+                let size = words.font_size;
+                for i in 0..words.lines.len() {
+                    c.draw_text(words.line_text(i), spot, size, words.weight, ink);
+                    spot.y += font::line_height(size);
+                }
+                spot.y += s.s1;
             }
         }
         // Where the person is, as dots; as numbers where there are too many.
         let row = self.places[NEXT];
         let n = self.steps.len();
         let left = self.places.iter().filter(|r| !r.is_empty());
-        let free = left.fold(row.x, |x, r| x.min(r.x)) - title.x - s.s2;
+        let free = left.fold(row.x, |x, r| x.min(r.x)) - spot.x - s.s2;
         let step = s.s1_5 + s.s1;
         if n as f32 * step <= free {
             for i in 0..n {
-                let mid = Point::new(title.x + s.s1 + i as f32 * step, row.center().y);
+                let mid = Point::new(spot.x + s.s1 + i as f32 * step, row.center().y);
                 let now = i == at;
                 let ink = if now { p.accent } else { p.border_strong };
                 c.fill_circle(mid, if now { s.s1 } else { s.s0_5 * 1.25 }, ink);
             }
         } else {
             let text = format!("{}/{n}", at + 1);
-            let place = Rect::new(title.x, row.y, free.max(0.), row.height);
+            let place = Rect::new(spot.x, row.y, free.max(0.), row.height);
             let size = t.type_scale.label;
             line_label(c, place, &text, size, FontWeight::Medium, p.muted, false);
         }
@@ -440,9 +456,10 @@ impl<W: Widget> Widget for GuidedTour<W> {
                 node = self.child.layout(r, ctx);
             }
         }
-        let light = (self.find(&node, &target))
-            .map(|n| n.bounds)
-            .filter(|b| b.intersection(&r).is_some());
+        let found = (self.find(&node, &target)).filter(|n| n.bounds.intersection(&r).is_some());
+        let (light, id) = (found.map(|n| n.bounds), found.map(|n| n.id));
+        self.lit = id.filter(|_| self.steps[at].open);
+        self.inside &= self.lit.is_some();
         self.arrange(light, ctx);
         let card = self.card_rect();
         self.layer.register(LayerKind::Modal, vec![card], false);
@@ -477,7 +494,7 @@ impl<W: Widget> Widget for GuidedTour<W> {
         }
     }
     fn ime_cursor_rect(&self, ctx: &UiContext<'_>) -> Option<Rect> {
-        if self.at.is_some() {
+        if self.at.is_some() && !self.inside {
             None
         } else {
             self.child.ime_cursor_rect(ctx)
@@ -493,7 +510,7 @@ impl<W: Widget> Widget for GuidedTour<W> {
             if let Some(i) = self.buttons.iter().position(|b| b.id() == target) {
                 match action {
                     AccessAction::Press if self.has(i) => self.press(i),
-                    AccessAction::Focus => self.focus = i,
+                    AccessAction::Focus => (self.focus, self.inside) = (i, false),
                     _ => return EventResponse::IGNORED,
                 }
                 return EventResponse {
@@ -536,8 +553,19 @@ impl<W: Widget> Widget for GuidedTour<W> {
                 r.request_tick |= self.wants_tick();
                 r
             }
-            Event::PointerDown { pos, .. }
-            | Event::PointerMove(pos)
+            Event::PointerMove(_) if self.held => self.child.handle_event(e, ctx),
+            Event::PointerUp { .. } if self.held => {
+                // A handle or marked text may have been pulled out of the light.
+                self.held = false;
+                self.child.handle_event(e, ctx)
+            }
+            Event::PointerDown { pos, .. } if open(pos) => {
+                self.held = true;
+                let r = self.child.handle_event(e, ctx);
+                self.inside |= r.request_focus;
+                r
+            }
+            Event::PointerMove(pos)
             | Event::PointerUp { pos, .. }
             | Event::Scroll { pos, .. }
             | Event::MultiClick { pos, .. }
@@ -547,13 +575,18 @@ impl<W: Widget> Widget for GuidedTour<W> {
             }
             Event::PointerDown { .. } | Event::PointerMove(_) | Event::PointerUp { .. } => {
                 let mut r = calm;
+                if matches!(e, Event::PointerMove(_)) {
+                    // Nothing in the dark looks as if it could be pressed.
+                    let away = Event::PointerMove(Point::new(-1e6, -1e6));
+                    r.needs_repaint |= self.child.handle_event(&away, ctx).needs_repaint;
+                }
                 for i in [CLOSE, BACK, NEXT] {
                     if !self.has(i) {
                         continue;
                     }
                     let more = self.buttons[i].handle_event(e, &child);
                     if more.request_focus {
-                        self.focus = i;
+                        (self.focus, self.inside) = (i, false);
                     }
                     r = r.merge(EventResponse {
                         request_focus: false,
@@ -567,6 +600,12 @@ impl<W: Widget> Widget for GuidedTour<W> {
                 }
                 r
             }
+            Event::KeyDown { key, .. } if self.inside && !matches!(key, Key::Escape | Key::Tab) => {
+                self.child.handle_event(e, ctx)
+            }
+            Event::KeyUp { .. } | Event::TextInput(_) | Event::Ime(_) if self.inside => {
+                self.child.handle_event(e, ctx)
+            }
             Event::KeyDown { key, modifiers, .. } => {
                 match key {
                     Key::Escape => self.press(CLOSE),
@@ -574,13 +613,25 @@ impl<W: Widget> Widget for GuidedTour<W> {
                     Key::ArrowRight | Key::PageDown => self.press(NEXT),
                     Key::ArrowLeft | Key::PageUp => self.press(BACK),
                     Key::Tab => {
-                        let way = if modifiers.shift { 2 } else { 1 };
-                        let next = |i: usize| (i + way) % 3;
-                        let mut to = next(self.focus);
-                        while !self.has(to) {
-                            to = next(to);
+                        // The buttons in a circle, and between the last and the first the
+                        // widget in the light when it can be used.
+                        let way = if modifiers.shift { 3 } else { 1 };
+                        let mut to = if self.inside { LIT } else { self.focus };
+                        loop {
+                            to = (to + way) % 4;
+                            if to != LIT && self.has(to) {
+                                (self.focus, self.inside) = (to, false);
+                                break;
+                            }
+                            if let Some(id) = self.lit.filter(|_| to == LIT) {
+                                let focus = AccessAction::Focus;
+                                let r = self.child.handle_accessibility_action(id, &focus, ctx);
+                                if r.handled {
+                                    self.inside = true;
+                                    return r.merge(going);
+                                }
+                            }
                         }
-                        self.focus = to;
                     }
                     _ => return calm,
                 }

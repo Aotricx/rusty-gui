@@ -4,6 +4,7 @@ use kit::*;
 use rusty_gui::{
     CodeInput, CommandDial, DateRange, DateRangePicker, DialItem, RangeSlider, SimpleDate,
     StarRating, TagInput,
+    clipboard::{Clipboard, MemoryClipboard},
     locale::{self, Formats},
     prelude::*,
 };
@@ -69,6 +70,54 @@ fn tags_come_from_typing_pasting_and_the_offer() {
     assert_eq!(tags(&h), ["red", "green", "blue", "Grace"]);
     assert!(h.widget.take_changed());
     assert!(!h.widget.take_changed());
+}
+
+#[test]
+fn tags_that_nearly_fill_a_line_leave_no_empty_line_below() {
+    let make = |wide| {
+        let field = TagInput::new(["ada@example.com"]).with_label("People");
+        host(Column::new().push(field), wide, 200)
+    };
+    let mut h = make(400);
+    let (row, tag) = (at(&mut h, "People"), at(&mut h, "Remove ada@example.com"));
+    // Behind the tag there is room for a cursor, but not for a word.
+    let mut tight = make((row.x + tag.right()) as u32 + 40);
+    let now = at(&mut tight, "People");
+    assert_eq!(now.height, row.height);
+}
+
+#[test]
+fn checks_and_formats_may_bring_what_they_need() {
+    let (home, sign) = (String::from("@example.com"), String::from("€"));
+    let mut people = TagInput::new(["ada@example.com"]).with_check(move |t| t.ends_with(&home));
+    assert!(people.is_valid());
+    people.add("eve@elsewhere.com");
+    assert!(!people.is_valid());
+    people.clear();
+    assert!(people.is_valid() && people.tags().count() == 0);
+    let price = RangeSlider::new(0., 100., 10., 40.).with_format(move |v| format!("{v} {sign}"));
+    let tree = host(price.with_label("Price"), 300, 120).layout();
+    assert!(format!("{tree:?}").contains("40 €"));
+}
+
+#[test]
+fn a_pasted_column_becomes_one_tag_for_every_line() {
+    let mut column = MemoryClipboard::new();
+    assert!(
+        column
+            .write_text("ada@example.com\r\ngrace@example.com\r\n")
+            .is_ok()
+    );
+    let mut h = host(TagInput::new([""; 0]).with_clipboard(column), 400, 200);
+    tab(&mut h);
+    let command = Modifiers {
+        ctrl: true,
+        meta: true,
+        ..Modifiers::default()
+    };
+    h.dispatch(&chord(Key::Character('v'), command));
+    press(&mut h, Key::Enter);
+    assert_eq!(tags(&h), ["ada@example.com", "grace@example.com"]);
 }
 
 #[test]
@@ -161,6 +210,17 @@ fn a_code_can_be_corrected() {
     assert_eq!(h.widget.code(), "12");
     say(&mut h, "99");
     assert_eq!(h.widget.take_completed().as_deref(), Some("1299"));
+}
+
+#[test]
+fn an_error_longer_than_its_boxes_is_written_out() {
+    let mut code = CodeInput::new(4);
+    let error = "This is not the right code. Try it again.";
+    code.set_error(error);
+    let mut h = still(Column::new().push(code), 400, 200);
+    let place = at(&mut h, error);
+    assert!(place.height > 34., "{place:?}");
+    evidence(&mut h, "code-long-error");
 }
 
 #[test]
@@ -331,6 +391,39 @@ fn days_can_be_dragged_over_two_months() {
     drag(&mut h, from, to);
     let now = h.widget.range();
     assert_eq!(now, Some(DateRange::new(day(5, 26), day(6, 9))));
+}
+
+#[test]
+fn a_report_until_today_shows_the_month_before_and_not_the_next() {
+    let _here = locale::scoped(Formats::for_tag("en-US"));
+    let picker = DateRangePicker::new()
+        .with_today(day(5, 20))
+        .with_limits(Some(day(3, 10)), Some(day(5, 20)));
+    let mut h = host(picker, 720, 520);
+    at(&mut h, "Thursday, April 30, 2026");
+    let off = |h: &mut Host<DateRangePicker>, name: &str| {
+        let tree = h.layout();
+        let node = find(&tree, name).and_then(|n| n.semantics.as_ref());
+        node.is_some_and(|s| s.states.disabled)
+    };
+    assert!(off(&mut h, "Next month") && !off(&mut h, "Previous month"));
+    tap(&mut h, "Next month");
+    at(&mut h, "Thursday, April 30, 2026");
+    tap(&mut h, "Previous month");
+    at(&mut h, "Tuesday, March 10, 2026");
+    assert!(off(&mut h, "Previous month") && !off(&mut h, "Next month"));
+}
+
+#[test]
+fn today_is_the_day_on_the_clock_of_the_person() {
+    use rusty_gui::civil::{local_time_zone, unix_now};
+    let day = || {
+        let now = local_time_zone().civil(unix_now());
+        SimpleDate::new(now.year, now.month, now.day)
+    };
+    // Midnight may pass in the middle.
+    let (before, today, after) = (day(), Some(SimpleDate::today()), day());
+    assert!(cfg!(windows) || today == before || today == after);
 }
 
 #[test]
@@ -558,6 +651,22 @@ fn a_dial_has_room_for_eight_commands() {
             press(&mut h, Key::ArrowRight);
         }
         evidence(&mut h, &format!("dial-{dark}-{compact}"));
+    }
+}
+
+#[test]
+fn a_click_in_a_corner_opens_a_dial_and_chooses_nothing() {
+    // The circle moves away from the corner, so the pointer lies on one of its commands.
+    for corner in [(26., 26.), (454., 26.), (454., 394.), (26., 394.)] {
+        let mut h = Host::new(dial(), theme(true), 480, 420, 1., false);
+        let corner = Point::new(corner.0, corner.1);
+        h.dispatch(&nudge());
+        h.layout();
+        h.dispatch(&menu(corner));
+        h.dispatch(&Event::PointerMove(Point::new(corner.x + 2., corner.y)));
+        h.dispatch(&up(corner));
+        assert_eq!(h.widget.take_action(), None, "{corner:?}");
+        assert!(h.widget.is_open());
     }
 }
 

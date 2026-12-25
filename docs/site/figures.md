@@ -44,6 +44,8 @@ assert_eq!(share.text(), "0,4 %");
 ```
 
 - **Screen readers** hear the new value and never the digits on the way. `with_announcements(true)` reads each change out; leave it off for a number that changes every second.
+- **Losses.** The minus stands before the currency: −$1,204.
+- **Little room.** A number wider than its place gets smaller, so that no digit is cut off.
 - **Reduced motion.** The new number is simply there.
 
 ## ActivityCalendar
@@ -59,7 +61,7 @@ alt: A year of small squares in columns of weeks with the names of the months ab
 ```rust
 use rusty_gui::{ActivityCalendar, SimpleDate};
 
-let today = SimpleDate { year: 2026, month: 5, day: 20 };
+let today = SimpleDate { year: 2026, month: 5, day: 20 }; // or SimpleDate::today()
 let counts = (0..365).map(|day| day % 7); // the oldest day first, the last one is today
 let mut year = ActivityCalendar::new(today, counts)
     .with_label("Commits")
@@ -128,7 +130,7 @@ card.set_active(false); // and out again
 assert!(!card.is_active());
 ```
 
-- **For whom.** `with_status` tells a screen reader what the light tells the eyes.
+- **For whom.** `with_status` tells a screen reader what the light tells the eyes, and `set_status` what the work has come to.
 - **Shape.** The light follows the corners of a card. For another shape give `with_radius`.
 - **Colors.** `with_colors` takes the head and the tail of the light.
 - **Rest.** A frame that is not active draws nothing and asks for no frames. With reduced motion the whole edge shines and stands still.

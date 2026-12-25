@@ -6,6 +6,29 @@ unsafe extern "system" {
     fn GetLocaleInfoEx(name: *const u16, kind: u32, data: *mut u16, len: i32) -> i32;
 }
 
+#[repr(C)]
+#[derive(Default)]
+struct SystemTime {
+    year: u16,
+    month: u16,
+    weekday: u16,
+    day: u16,
+    clock: [u16; 4],
+}
+#[link(name = "kernel32")]
+unsafe extern "system" {
+    fn GetLocalTime(time: *mut SystemTime);
+}
+
+/// The day on the clock of the user.
+pub(crate) fn today() -> Option<crate::SimpleDate> {
+    let mut now = SystemTime::default();
+    // SAFETY: the call fills the structure, which has the layout of `SYSTEMTIME`.
+    unsafe { GetLocalTime(&mut now) };
+    let part = |n: u16| u8::try_from(n).ok();
+    crate::SimpleDate::new(i32::from(now.year), part(now.month)?, part(now.day)?)
+}
+
 const LOCALE_SSHORTDATE: u32 = 0x1f;
 const LOCALE_S1159: u32 = 0x28;
 const LOCALE_S2359: u32 = 0x29;

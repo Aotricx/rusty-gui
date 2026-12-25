@@ -46,9 +46,10 @@ pub struct TagInput {
     disabled: bool,
     limit: usize,
     label: String,
-    check: Option<fn(&str) -> bool>,
+    check: Option<Check>,
     changed: bool,
 }
+type Check = super::Own<dyn Fn(&str) -> bool>;
 impl TagInput {
     /// A field with some tags. Empty ones and doubles are left out.
     #[must_use]
@@ -69,6 +70,8 @@ impl TagInput {
             check: None,
             changed: false,
         };
+        // A column of a spreadsheet becomes one tag for every line.
+        input.field.joint = ',';
         for tag in tags {
             input.add(tag);
         }
@@ -101,11 +104,11 @@ impl TagInput {
     /// Marks tags that do not pass, such as an address without an @. They stay in the field so
     /// that they can be put right: ask [`Self::is_valid`] before going on.
     #[must_use]
-    pub fn with_check(mut self, check: fn(&str) -> bool) -> Self {
-        self.check = Some(check);
+    pub fn with_check(mut self, check: impl Fn(&str) -> bool + 'static) -> Self {
         for tag in &mut self.tags {
             tag.valid = check(&tag.text);
         }
+        self.check = Some(super::Own(Box::new(check)));
         self
     }
     /// Pastes from this clipboard instead of the one of the system.
@@ -143,7 +146,7 @@ impl TagInput {
         }
         self.tags.push(Tag {
             id: WidgetId::next(),
-            valid: self.check.is_none_or(|check| check(tag)),
+            valid: self.check.as_ref().is_none_or(|check| (check.0)(tag)),
             text: tag.into(),
             place: Rect::ZERO,
         });
@@ -156,6 +159,12 @@ impl TagInput {
         }
         (self.cursor, self.hover, self.pressed) = (None, None, None);
         Some(self.tags.remove(index).text)
+    }
+    /// Takes all tags away, and what is written and not a tag yet.
+    pub fn clear(&mut self) {
+        (self.cursor, self.hover, self.pressed) = (None, None, None);
+        self.tags.clear();
+        self.field.set_value("");
     }
     /// Whether the person added or removed tags since the last call.
     pub fn take_changed(&mut self) -> bool {
@@ -233,10 +242,19 @@ impl TagInput {
             x += wide + gap;
         }
         let words = font::measure_text(self.field.value(), size, FontWeight::Regular).width;
-        let least = (words + s.s8).max(s.s8 * 2.).min(right - r.x - pad);
+        // While nothing is written, a cursor behind the last tag needs little room: the
+        // smallest target after the indent below.
+        let least = if self.field.value().is_empty() {
+            s.s6 + s.s1
+        } else {
+            (words + s.s8).max(s.s8 * 2.)
+        };
+        let least = least.min(right - r.x - pad);
         if x + least > right && !self.tags.is_empty() {
             (x, y) = (r.x + pad, y + high + gap);
         }
+        // Text begins where the text of a tag would.
+        x += if x > r.x + pad { s.s1 } else { s.s2 };
         Rect::new(x, y - pad, (right - x).max(0.), high + pad * 2.)
     }
     fn close(place: Rect) -> Rect {

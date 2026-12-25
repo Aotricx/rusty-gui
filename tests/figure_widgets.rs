@@ -19,6 +19,34 @@ fn day(year: i32, month: u8, day: u8) -> SimpleDate {
 // ------------------------------------------------------------- AnimatedNumber
 
 #[test]
+fn a_loss_has_its_minus_before_the_currency() {
+    let mut profit = AnimatedNumber::new(12.).with_prefix("$");
+    profit.set_value(-1_204.);
+    assert_eq!(profit.text(), "\u{2212}$1,204");
+}
+
+#[test]
+fn a_number_wider_than_its_place_keeps_all_its_digits() {
+    let picture = |value| {
+        let number = AnimatedNumber::new(value).with_size(NumberSize::Hero);
+        still(Column::new().push(number), 200, 120).render().data
+    };
+    // Only the last digit is another one, and it would be the first to be cut off.
+    assert_ne!(picture(81_204_551.), picture(81_204_557.));
+}
+
+#[test]
+fn the_words_below_a_calendar_count_right() {
+    let says = |counts: Vec<u32>| {
+        let mut h = still(ActivityCalendar::new(day(2026, 5, 20), counts), 600, 200);
+        format!("{:?}", h.layout())
+    };
+    assert!(says(vec![3]).contains("3 events in 1 day\""));
+    assert!(says(vec![0, 0]).contains("No events\""));
+    assert!(says(vec![1; 1_200]).contains("1,200 events in 1,200 days"));
+}
+
+#[test]
 fn a_number_passes_the_probe_in_every_setting() {
     for size in [
         NumberSize::Copy,
@@ -238,6 +266,8 @@ fn a_glow_frame_shines_while_there_is_work() {
     let root = h.layout();
     let said = find(&root, "Summarizing").and_then(|n| n.semantics.as_ref());
     assert_eq!(said.map(|s| s.live), Some(LivePoliteness::Polite));
+    h.widget.set_status("Writing");
+    assert!(find(&h.layout(), "Writing").is_some());
     wait(&mut h, 500.);
     let one = h.render();
     wait(&mut h, 300.);

@@ -1042,7 +1042,7 @@ fn time_seed() -> u64 {
         .unwrap_or(0x2545_F491_4F6C_DD1D);
     // `SystemTime::now` panics on wasm32-unknown-unknown.
     #[cfg(target_arch = "wasm32")]
-    let n = crate::platform::portable::utc_days().wrapping_mul(0x2545_F491_4F6C_DD1D)
+    let n = (crate::platform::portable::local_days() as u64).wrapping_mul(0x2545_F491_4F6C_DD1D)
         ^ crate::platform::portable::now_ms().to_bits();
     (n ^ 0x9E37_79B9_7F4A_7C15).max(1)
 }

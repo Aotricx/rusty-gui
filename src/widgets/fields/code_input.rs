@@ -1,11 +1,12 @@
 //! One box for each character of a code that came by mail or from an app.
 use super::{FieldFrame, danger_text};
 use crate::clipboard::Clipboard;
-use crate::widgets::{TextBox, line_label};
+use crate::widgets::TextBox;
 use crate::{
     AccessAction, AccessActionKind, AccessRole, Canvas, Constraints, CornerRadii, Event,
     EventResponse, FontWeight, Key, LayoutNode, LivePoliteness, MouseButton, Point, Rect,
     Semantics, Size, UiContext, Widget, WidgetId, WidgetRole, font, input::CursorIcon,
+    text::TextLayout, untrusted::display_text,
 };
 
 /// Asks for a one-time code, a character in every box.
@@ -181,9 +182,21 @@ impl CodeInput {
         let high = ctx.control_height() + s.s3;
         Size::new(high - s.s1, high)
     }
-    fn error_h(&self, ctx: &UiContext<'_>) -> f32 {
+    fn words(&self, width: f32, ctx: &UiContext<'_>) -> TextLayout {
+        let size = ctx.theme.type_scale.label;
+        TextLayout::wrapped(
+            &display_text(&self.error),
+            size,
+            FontWeight::Medium,
+            width.max(1.),
+        )
+    }
+    /// The room below the boxes: for one line always, so that nothing jumps when an error comes,
+    /// and for more when it is longer than the boxes are wide.
+    fn error_h(&self, width: f32, ctx: &UiContext<'_>) -> f32 {
         let t = ctx.theme;
-        t.spacing.s1_5 + font::line_height(t.type_scale.label)
+        let lines = self.words(width, ctx).lines.len().max(1);
+        t.spacing.s1_5 + lines as f32 * font::line_height(t.type_scale.label)
     }
 }
 impl Widget for CodeInput {
@@ -201,8 +214,8 @@ impl Widget for CodeInput {
         let (gap, wide) = self.gaps(ctx);
         let n = self.cells.len() as f32;
         let w = n * cell.width + (n - 1.) * gap + self.breaks() as f32 * wide;
-        // The room for an error is always there, so that nothing jumps when it comes.
-        c.constrain(Size::new(w, cell.height + self.error_h(ctx)))
+        let w = w.min(c.max_width).max(c.min_width);
+        c.constrain(Size::new(w, cell.height + self.error_h(w, ctx)))
     }
     fn layout(&mut self, r: Rect, ctx: &UiContext<'_>) -> LayoutNode {
         self.bounds = r;
@@ -239,7 +252,7 @@ impl Widget for CodeInput {
                 r.x,
                 r.y + Self::cell(ctx).height,
                 r.width,
-                self.error_h(ctx),
+                self.error_h(r.width, ctx),
             );
             nodes.push(
                 LayoutNode::new(self.id.derived(1), "CodeError", WidgetRole::Text, row)
@@ -317,11 +330,18 @@ impl Widget for CodeInput {
             }
         }
         if !self.error.is_empty() {
-            let size = t.type_scale.label;
-            let y = self.boxes[0].bottom() + t.spacing.s1_5;
-            let row = Rect::new(self.bounds.x, y, self.bounds.width, font::line_height(size));
-            let weight = FontWeight::Medium;
-            line_label(c, row, &self.error, size, weight, danger_text(t), false);
+            let words = self.words(self.bounds.width, ctx);
+            let mut at = Point::new(self.bounds.x, self.boxes[0].bottom() + t.spacing.s1_5);
+            for i in 0..words.lines.len() {
+                c.draw_text(
+                    words.line_text(i),
+                    at,
+                    words.font_size,
+                    words.weight,
+                    danger_text(t),
+                );
+                at.y += font::line_height(words.font_size);
+            }
         }
     }
     fn ime_cursor_rect(&self, ctx: &UiContext<'_>) -> Option<Rect> {

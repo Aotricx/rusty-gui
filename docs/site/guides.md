@@ -19,7 +19,7 @@ caption: The gallery section, running here. Send a photo, start the tour and pul
 
 ## ToastStack
 
-Short messages above your window. New ones come in at the edge and push the older ones back. Pointing at them spreads them out and stops their time.
+Short messages above your window. New ones come in at the edge and push the older ones back. Pointing at them spreads them out and stops their time. A title may take two lines, and on a phone the button goes below a longer message.
 
 ```shot
 name: widget-toast-stack
@@ -49,8 +49,10 @@ while let Some(event) = window.take_event() {
 ```
 
 - **Time.** A message goes by itself after a few seconds. One that is working, or that you give `with_lifetime(None)`, stays.
-- **Close it** with its cross, by pulling it to the side, or with the keyboard: F8 goes to the messages, Delete closes one and Escape goes back.
+- **Your own widget** is behind `child()` and `child_mut()`.
+- **Close it** with its cross, by pulling it to the side with the mouse, a finger or two on a trackpad, or with the keyboard: F8 goes to the messages, Delete closes one and Escape goes back.
 - **Do not hide what matters.** A message may be gone before it is read. A fault that needs an answer belongs into the page.
+- **Screen readers** hear the title and the text as soon as it comes, and a failed one (`Tone::Danger`) at once.
 
 ## GuidedTour
 
@@ -62,7 +64,7 @@ frame: window
 alt: A dark window in which only the search field is bright. A card below it says Find anything and has three dots and the buttons Skip and Next
 ```
 
-Stops name their widgets by the label a screen reader reads, so the widgets need no change.
+Stops name their widgets by the label a screen reader reads, so the widgets need no change. A name in several places means the first one, and the title of a card is only its title: give `at_widget(card.id())` to light the whole card.
 
 ```rust
 use rusty_gui::{Button, GuidedTour, TourEnd, TourStep};
@@ -81,13 +83,13 @@ match window.take_ended() {
 }
 ```
 
-- **Finding the place.** A widget in a scrolled area is scrolled into view. One that is missing puts the words in the middle of the window. `at_widget(id)` points at a widget without a name.
-- **Trying it out.** `with_open_target(true)` lets the person use the widget in the light during that stop.
+- **Finding the place.** A widget in a scrolled area is scrolled into view. One that is missing puts the words in the middle of the window. `at_widget(id)` points at a widget that has none.
+- **Trying it out.** `with_open_target(true)` lets the person use the widget in the light during that stop, with the pointer or by typing. Tab goes from the buttons into the widget and back.
 - **Keyboard.** Enter or Right goes on, Left goes back and Escape ends the tour.
 
 ## Stepper
 
-What is done, where the person is and what follows, side by side or below each other. Where the names have no room, only the present one is written.
+What is done, where the person is and what follows, side by side or below each other. Where the names have no room, only the present one is written, and more steps than fit as circles become short bars.
 
 ```shot
 name: widget-stepper
@@ -152,6 +154,7 @@ if let Some(card) = board.take_opened() {
 
 - **Touch.** Hold a card until it lifts, then pull it. A finger that moves at once scrolls, and columns that do not fit scroll to the side.
 - **Keyboard.** The arrow keys go from card to card. Space lifts one, the arrow keys carry it, Space puts it down and Escape brings it back. Enter opens a card.
+- **From your side.** `remove_card` and `insert_card` move a card without the person, for example back when they undo it.
 - **Limit.** A column over its limit says so. It does not refuse the card.
 - **Screen readers** hear where a card went: "Choose the photos is in Done, 2 of 2".
 

@@ -19,7 +19,7 @@ The browser supplies two `env` imports for runtime scheduling.
 | `rg_now_ms() -> f64` | Monotonic milliseconds since the document's time origin |
 | `rg_wake_after(delay_ms: f64)` | Schedule a future event-loop turn after this delay. Keep the earliest outstanding wake and never call back into the module synchronously. |
 
-Code that asks for the date or time of day also imports `rg_epoch_days() -> f64` (whole days since the Unix epoch) or `rg_epoch_ms() -> f64` (milliseconds since it).
+Code that asks for the date or time of day also imports `rg_epoch_days() -> f64` (whole days since 1970-01-01 on the clock of the person) or `rg_epoch_ms() -> f64` (milliseconds since it).
 
 Code that uses `offscreen::Painting` also imports these three. The host keeps a canvas for each `id`.
 

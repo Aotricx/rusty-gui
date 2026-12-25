@@ -155,15 +155,18 @@ impl FileBrowser {
     pub fn supply_folder(&mut self, path: &str, entries: Vec<BrowserEntry>) {
         self.loading.remove(path);
         self.clear_notice(path);
-        let nodes = entries.iter().map(BrowserEntry::node).collect();
         if self.root.fill(path, entries) {
+            let filled = self.root.lookup(path).and_then(BrowserEntry::children);
+            let nodes = (filled.unwrap_or_default().iter())
+                .map(BrowserEntry::node)
+                .collect();
             self.tree.set_children(path, nodes);
             if self.path == path
                 || path
                     .rsplit_once('/')
                     .is_some_and(|(parent, _)| parent == self.path)
             {
-                self.refresh();
+                self.refresh(true);
             }
         }
     }
@@ -218,7 +221,8 @@ impl FileBrowser {
             self.notice = None;
         }
     }
-    fn refresh(&mut self) {
+    /// Lists the folder. `same` when a person may be reading in it, so that nothing moves.
+    fn refresh(&mut self, same: bool) {
         let selected = self.collection.selected().and_then(|i| self.names.get(i));
         let query = self.search.value().to_lowercase();
         let mut items: Vec<_> = self
@@ -230,7 +234,6 @@ impl FileBrowser {
             .filter(|e| query.is_empty() || e.item.name.to_lowercase().contains(&query))
             .map(|e| e.item.clone())
             .collect();
-        items.sort_by_cached_key(|item| (!item.folder, item.name.to_lowercase()));
         if self.reverse {
             let n = items.partition_point(|item| item.folder);
             items[..n].reverse();
@@ -238,13 +241,17 @@ impl FileBrowser {
         }
         let index = selected.and_then(|s| items.iter().position(|item| &item.name == s));
         self.names = items.iter().map(|item| item.name.clone()).collect();
-        self.collection.set_items(items);
-        self.collection.select(index);
+        if same {
+            self.collection.update_items(items);
+        } else {
+            self.collection.set_items(items);
+            self.collection.select(index);
+        }
     }
     fn refresh_path(&mut self) {
         self.search.set_value("");
         self.collection.select(None);
-        self.refresh();
+        self.refresh(false);
         let mut path = String::new();
         self.crumbs = self
             .path
@@ -276,8 +283,15 @@ impl FileBrowser {
         self.panel = false;
         self.focus = Files;
         self.notice = None;
-        self.path = path;
+        let from = std::mem::replace(&mut self.path, path);
         self.refresh_path();
+        // Whoever comes out of a folder stands where it is.
+        let inside = from.strip_prefix(&self.path);
+        if let Some(inside) = inside.and_then(|rest| rest.strip_prefix('/')) {
+            let left = inside.split('/').next();
+            let index = self.names.iter().position(|n| Some(n.as_str()) == left);
+            self.collection.select(index);
+        }
     }
     /// Navigates to a known directory or opens a file in an inline preview.
     /// Returns false for unknown paths.
@@ -319,7 +333,7 @@ impl FileBrowser {
             ));
             if !self.names.contains(&name) {
                 self.search.set_value("");
-                self.refresh();
+                self.refresh(false);
             }
             self.collection
                 .select(self.names.iter().position(|n| n == &name));
@@ -444,18 +458,13 @@ impl FileBrowser {
         self.parts.push((Mode, Rect::new(x, y, m, mode.height)));
         x += m + gap;
         if x >= b.right() {
+            // A line of its own has room for more letters.
             y += mode.height + gap;
             x = b.x;
+        } else {
+            x = x.max(b.right() - s.s8 * 8.);
         }
-        self.parts.push((
-            Search,
-            Rect::new(
-                x.max(b.right() - s.s8 * 8.),
-                y,
-                b.right() - x.max(b.right() - s.s8 * 8.),
-                h,
-            ),
-        ));
+        self.parts.push((Search, Rect::new(x, y, b.right() - x, h)));
         y += h.max(mode.height) + gap;
         let mut space = b.width;
         let mut shown = vec![];
@@ -538,13 +547,13 @@ impl FileBrowser {
                 IconButton::new(IconName::ArrowDown, "Sort descending")
             }
             .with_variant(ButtonVariant::Ghost);
-            self.refresh();
+            self.refresh(false);
         }
         if self.search.take_changed() {
             self.close_preview();
             self.panel = false;
             self.focus = Search;
-            self.refresh();
+            self.refresh(false);
         }
         if self.back.was_clicked() {
             self.back();
@@ -630,6 +639,10 @@ impl FileBrowser {
 impl Widget for FileBrowser {
     fn id(&self) -> WidgetId {
         self.id
+    }
+    fn wants_tick(&self) -> bool {
+        let mut shown = self.parts.iter().filter_map(|(part, _)| self.view(*part));
+        shown.any(Widget::wants_tick)
     }
     fn measure(&self, c: Constraints, ctx: &UiContext<'_>) -> Size {
         let unit = ctx.theme.control_heights.touch;

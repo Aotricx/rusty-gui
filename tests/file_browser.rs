@@ -274,3 +274,63 @@ fn word_movement_keys_in_search_keep_the_folder() {
         assert_eq!(h.widget.current_path(), "Workspace/Projects");
     }
 }
+#[test]
+fn files_are_listed_as_people_count_and_going_back_returns_to_the_folder() {
+    let mut names: Vec<BrowserEntry> = (1..=300)
+        .rev()
+        .map(|n| BrowserEntry::lazy_folder(format!("Week {n}")))
+        .collect();
+    names.push(BrowserEntry::lazy_file("scan 010.png", ""));
+    names.push(BrowserEntry::lazy_file("Scan 9.png", ""));
+    let mut h = HeadlessHost::new(
+        FileBrowser::new("Home", names),
+        Theme::default_dark(),
+        1000,
+        640,
+        1.,
+        false,
+    );
+    h.focused = Some(h.widget.id());
+    let shown = |h: &mut HeadlessHost<FileBrowser>| {
+        fn all(n: &LayoutNode, out: &mut Vec<(String, bool)>) {
+            if let Some(file) = &n.semantics {
+                if file.role == Some(AccessRole::ListBoxOption) {
+                    out.push((n.label.clone(), file.states.selected == Some(true)));
+                }
+            }
+            n.children.iter().for_each(|c| all(c, out));
+        }
+        let mut out = Vec::new();
+        all(&h.layout(), &mut out);
+        out
+    };
+    // The beginning of a name goes to it. The clock goes on after the key is let go.
+    key(&mut h, Key::Character('s'));
+    let up = h.dispatch(&Event::KeyUp {
+        key: Key::Character('s'),
+        modifiers: Modifiers::default(),
+    });
+    assert!(up.request_tick && h.widget.wants_tick());
+    h.dispatch(&Event::Tick { dt_ms: 1500. });
+    assert!(!h.widget.wants_tick());
+    assert!(shown(&mut h).contains(&("Scan 9.png".into(), true)));
+    key(&mut h, Key::Home);
+    let first: Vec<String> = shown(&mut h).into_iter().map(|x| x.0).take(3).collect();
+    assert_eq!(first, ["Week 1", "Week 2", "Week 3"]);
+    // The tree beside the list has the same order.
+    let tree = h.layout();
+    let y = |name| find(&tree, name).map(|n| n.bounds.y);
+    assert!(y("Week 1") < y("Week 2"), "{:?}", y("Week 2"));
+    key(&mut h, Key::End);
+    let end = shown(&mut h);
+    assert_eq!(end[end.len() - 2].0, "Scan 9.png");
+    assert_eq!(end[end.len() - 1].0, "scan 010.png");
+
+    assert!(h.widget.open("Home/Week 250"));
+    h.layout();
+    assert!(h.widget.back());
+    assert!(shown(&mut h).contains(&("Week 250".into(), true)));
+    // Its content arrives late. The list stays where it is.
+    h.widget.supply_folder("Home/Week 250", vec![]);
+    assert!(shown(&mut h).contains(&("Week 250".into(), true)));
+}

@@ -123,7 +123,7 @@ fn text_marked_anywhere_is_pasted_with_the_middle_button() {
 #[test]
 fn one_line_stays_one_line_and_nothing_marked_changes_nothing() {
     let mut clip = Desktop::default();
-    for (text, line, area) in [("", "ab", "ab"), ("x\ny", "xy", "x\ny")] {
+    for (text, line, area) in [("", "ab", "ab"), ("x\ny", "x y", "x\ny")] {
         clip.offer_selection(text);
         let start = if text.is_empty() { "ab" } else { "" };
         let field = paste(

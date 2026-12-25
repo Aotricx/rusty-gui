@@ -5,6 +5,7 @@ mod exports;
 mod scene;
 use super::headless::HeadlessHost;
 use crate::{
+    accessibility::announcement_text,
     ipc::{JsonValue, to_json_string},
     *,
 };
@@ -27,13 +28,14 @@ pub(crate) fn epoch_ms() -> f64 {
 }
 
 #[cfg(target_arch = "wasm32")]
-pub(crate) fn utc_days() -> u64 {
+/// Whole days since 1970 on the clock of the person.
+pub(crate) fn local_days() -> i64 {
     #[link(wasm_import_module = "env")]
     unsafe extern "C" {
         fn rg_epoch_days() -> f64;
     }
     // SAFETY: synchronous clock import, no pointers or callbacks.
-    unsafe { rg_epoch_days() as u64 }
+    unsafe { rg_epoch_days() as i64 }
 }
 
 /// Most bytes a paste sent in pieces may total.
@@ -676,6 +678,18 @@ impl<W: Widget> PortableHost<W> {
             );
             if let Some(description) = &n.description {
                 let _ = write!(s, ",\"description\":{}", quote(description.clone()));
+            }
+            let live = match n.live {
+                LivePoliteness::Off => None,
+                LivePoliteness::Polite => Some("polite"),
+                LivePoliteness::Assertive => Some("assertive"),
+            };
+            if let Some(live) = live {
+                let news = quote(announcement_text(n));
+                let _ = write!(s, ",\"live\":\"{live}\",\"news\":{news}");
+            }
+            if let Some(kind) = &n.role_description {
+                let _ = write!(s, ",\"kind\":{}", quote(kind.clone()));
             }
             for (key, value) in [("checked", n.states.checked), ("pressed", n.states.pressed)] {
                 if let Some(v) = value {

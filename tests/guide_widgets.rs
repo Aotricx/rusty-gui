@@ -1,6 +1,7 @@
 //! Messages, tours, steps, boards and compared pictures, as a person meets them.
 mod kit;
 use kit::*;
+use rusty_gui::accessibility::{AccessibilityChange, AccessibilityTree, diff_trees};
 use rusty_gui::{
     AccessAction, CompareSlider, GuidedTour, KanbanBoard, KanbanCard, KanbanColumn, KanbanMove,
     Step, Stepper, Toast, ToastEvent, ToastPlace, ToastStack, Tone, TourEnd, TourStep, prelude::*,
@@ -94,6 +95,23 @@ fn a_waiting_message_costs_one_wake_and_not_sixty_a_second() {
 }
 
 #[test]
+fn a_message_that_comes_back_from_behind_others_is_not_read_again() {
+    let tree = |h: &mut Host<Window>| AccessibilityTree::from_layout(&h.layout(), None);
+    let mut h = host(window(three()), 520, 420);
+    h.widget.push(Toast::new("Fourth").with_id("4"));
+    wait(&mut h, 600.);
+    let before = tree(&mut h);
+    h.widget.dismiss("4");
+    wait(&mut h, 600.);
+    let news = diff_trees(&before, &tree(&mut h));
+    assert!(
+        !news
+            .iter()
+            .any(|c| matches!(c, AccessibilityChange::Announcement { .. }))
+    );
+}
+
+#[test]
 fn pointing_at_messages_spreads_them_and_stops_the_time() {
     let mut h = host(window(three()), 520, 420);
     wait(&mut h, 600.);
@@ -151,6 +169,64 @@ fn messages_can_be_reached_from_the_keyboard() {
     press(&mut h, Key::Enter);
     h.dispatch(&key_up(Key::Enter));
     assert!(h.widget.child_mut().was_clicked());
+}
+
+#[test]
+fn a_long_title_goes_on_in_a_second_line() {
+    let high = |title: &str| {
+        let toast = Toast::new(title).with_action("Undo");
+        let mut h = still(window([toast]), 520, 420);
+        let high = at(&mut h, title).height;
+        evidence(&mut h, "toast-long-title");
+        high
+    };
+    let long = "Three conversations were moved to the archive";
+    assert!(high(long) >= high("Archived") + 16.);
+}
+
+#[test]
+fn on_a_phone_the_button_goes_below_a_long_message() {
+    let place = |title: &str| {
+        let mut theme = theme(true);
+        theme.motion.reduced = true;
+        let toast = Toast::new(title).with_action("Try it again");
+        let mut h = Host::new(window([toast]), theme, 320, 420, 2., true);
+        h.layout();
+        h.dispatch(&nudge());
+        let (all, button) = (at(&mut h, title), at(&mut h, "Try it again"));
+        assert!(all.contains(button.center()), "{all:?} {button:?}");
+        tap(&mut h, "Try it again");
+        assert!(matches!(h.widget.take_event(), Some(ToastEvent::Action(_))));
+        button.x - all.x
+    };
+    assert!(place("Not sent") > 100.);
+    assert!(place("The photo of the harbor was not sent") < 60.);
+}
+
+#[test]
+fn a_swipe_to_the_side_closes_a_message_and_a_short_one_does_not() {
+    let mut h = host(window([Toast::new("Saved").with_id("s")]), 520, 420);
+    wait(&mut h, 600.);
+    let place = at(&mut h, "Saved");
+    let pos = place.center();
+    let mut swipe = |far: f32| {
+        for part in 0..4 {
+            h.dispatch(&Event::Scroll {
+                pos,
+                delta_x: -far / 4.,
+                delta_y: (part % 2) as f32,
+                modifiers: Modifiers::default(),
+            });
+        }
+        let phase = ScrollPhase::Ended;
+        h.dispatch(&Event::ScrollPhase { pos, phase });
+        let event = h.widget.take_event();
+        wait(&mut h, 600.);
+        let left = find(&h.layout(), "Saved").map(|n| n.bounds);
+        (left, event)
+    };
+    assert_eq!(swipe(30.), (Some(place), None), "it goes back");
+    assert_eq!(swipe(90.), (None, Some(ToastEvent::Closed("s".into()))));
 }
 
 #[test]
@@ -257,6 +333,60 @@ fn a_tour_keeps_the_window_still_and_opens_only_what_it_shows() {
     assert!(clicked(&mut h, "Share"), "in the light, and open");
 }
 
+/// A window with a field and a slider, and a tour that lets the person try them.
+fn tried(at: &str) -> Host<GuidedTour<Column>> {
+    let window = Column::new()
+        .push(SearchField::new().with_placeholder("Search photos"))
+        .push(Slider::new(0., 100., 50.).with_label("Size"));
+    let step = TourStep::new("Try it", "Go on.")
+        .at(at)
+        .with_open_target(true);
+    let last = TourStep::new("That is all", "Close this.");
+    let mut h = still(GuidedTour::new(window, [step, last]), 520, 520);
+    h.widget.start();
+    h.layout();
+    h
+}
+fn value(h: &mut Host<GuidedTour<Column>>, name: &str) -> String {
+    let node = h.layout();
+    let node = find(&node, name).and_then(|n| n.semantics.clone());
+    format!("{:?}", node.map(|s| s.value))
+}
+
+#[test]
+fn a_field_in_the_light_can_be_typed_in() {
+    for keys in [false, true] {
+        let mut h = tried("Search");
+        if keys {
+            // From Next over Skip, or back from the first button.
+            press(&mut h, Key::Tab);
+        } else {
+            tap(&mut h, "Search");
+        }
+        h.dispatch(&Event::TextInput("lisbon".into()));
+        assert!(value(&mut h, "Search").contains("lisbon"), "{keys}");
+        assert_eq!(h.widget.step(), Some(0));
+        // Tab goes back to the buttons, where Enter goes on.
+        press(&mut h, Key::Tab);
+        press(&mut h, Key::Tab);
+        press(&mut h, Key::Enter);
+        assert_eq!(h.widget.step(), Some(1));
+    }
+}
+
+#[test]
+fn a_handle_can_be_pulled_out_of_the_light_and_let_go() {
+    let mut h = tried("Size");
+    let from = at(&mut h, "Size").center();
+    h.dispatch(&down(from));
+    h.dispatch(&Event::PointerMove(Point::new(from.x + 30., from.y + 200.)));
+    h.dispatch(&up(Point::new(from.x + 30., from.y + 200.)));
+    let moved = value(&mut h, "Size");
+    assert!(!moved.contains("50"), "{moved}");
+    h.dispatch(&Event::PointerMove(from));
+    assert_eq!(value(&mut h, "Size"), moved, "the handle was let go");
+}
+
 #[test]
 fn a_tour_scrolls_to_what_it_shows() {
     let mut page = Column::new();
@@ -309,6 +439,36 @@ fn steps_go_back_to_what_was_done_and_not_ahead() {
     let mut h = host(steps().with_free_order(true), 560, 120);
     tap(&mut h, "Payment, to do");
     assert_eq!(h.widget.current(), 2);
+}
+
+#[test]
+fn many_steps_on_a_phone_do_not_lie_on_each_other() {
+    let make = || Stepper::new((1..=14).map(|i| Step::new(format!("Part {i}")))).with_current(6);
+    audit(320, 120, make);
+    let mut h = Host::new(make(), theme(true), 320, 120, 2., true);
+    let steps = h.layout();
+    let (a, b) = (at(&mut h, "Part 9, to do"), at(&mut h, "Part 10, to do"));
+    h.render();
+    // Between two of them the ground shows, at the height of the bars.
+    let gap = Point::new((a.right() + b.x) * 0.5, a.y + 14.);
+    let ground = h.read_pixel(Point::new(steps.bounds.x + 2., steps.bounds.y + 1.));
+    assert_eq!(h.read_pixel(gap), ground);
+}
+
+#[test]
+fn a_long_text_of_a_step_is_written_out() {
+    let text =
+        "The server did not know the key. Make a new one in your settings, then add it here.";
+    let make = || {
+        let step = Step::new("Connect the repository").with_text(text);
+        Stepper::new([step, Step::new("First build")]).with_vertical(true)
+    };
+    audit(280, 300, make);
+    let mut h = still(make(), 280, 300);
+    let room = |wide| Constraints::loose(Size::new(wide, f32::INFINITY));
+    let high = |h: &Host<Stepper>, wide| h.widget.measure(room(wide), &h.context()).height;
+    assert!(high(&h, 240.) >= high(&h, 900.) + 28.);
+    evidence(&mut h, "steps-long-text");
 }
 
 #[test]
@@ -387,6 +547,17 @@ fn a_card_is_pulled_to_another_column() {
 }
 
 #[test]
+fn a_long_note_leaves_room_for_the_first_tag() {
+    let picture = |color| {
+        let card = KanbanCard::new("a", "Harbor").with_note("waits for an answer from Lisbon");
+        let card = card.with_tag("Design", color).with_tag("Text", 2);
+        let board = KanbanBoard::new([KanbanColumn::new("a", "To do").with_cards([card])]);
+        still(board, 260, 200).render().data
+    };
+    assert_ne!(picture(1), picture(3), "the dot of the tag is there");
+}
+
+#[test]
 fn a_press_opens_a_card() {
     let mut h = host(board(), 760, 420);
     tap(&mut h, "Card d");
@@ -435,6 +606,14 @@ fn a_held_finger_lifts_a_card_and_a_quick_one_scrolls() {
     h.dispatch(&Event::PointerMove(Point::new(from.x, from.y + 60.)));
     h.dispatch(&up(Point::new(from.x, from.y + 60.)));
     assert_eq!(ids(&h, "doing"), "ed");
+}
+
+#[test]
+fn an_app_can_put_a_card_back_where_it_was() {
+    let mut h = host(board(), 760, 420);
+    let card = h.widget.remove_card("b");
+    assert!(card.is_some_and(|card| h.widget.insert_card("todo", 1, card)));
+    assert_eq!(ids(&h, "todo"), "abc");
 }
 
 #[test]
