@@ -134,6 +134,20 @@ impl Row {
             pad: false,
         }
     }
+
+    /// Whether this is a whole line whose text fits into `cols` columns as it stands.
+    fn fits(&self, cols: usize) -> bool {
+        let fill = Cell::default();
+        let text = self.cells.iter().rposition(|c| *c != fill);
+        let text = &self.cells[..text.map_or(0, |last| last + 1)];
+        // One column holds a wide character in a single cell, and half of one is dropped.
+        let whole = |(n, c): (usize, &Cell)| match c.width {
+            0 => n > 0 && text[n - 1].width == 2,
+            2 => text.get(n + 1).is_some_and(|c| c.width == 0),
+            _ => true,
+        };
+        !self.wrapped && cols > 1 && text.len() <= cols && text.iter().enumerate().all(whole)
+    }
 }
 
 /// What DECSC saved. The default is what a fresh screen restores to.
@@ -437,13 +451,13 @@ impl TerminalState {
         }
         if let Some(primary) = self.primary.take() {
             let mut primary = primary;
-            self.reflow(&mut primary, cols, rows);
+            self.reflow(&mut primary, cols, rows, true);
             self.primary = Some(primary);
             let alt = &mut self.screen;
             Self::crop(alt, cols, rows);
         } else {
             let mut screen = std::mem::replace(&mut self.screen, Screen::new(1, 1));
-            self.reflow(&mut screen, cols, rows);
+            self.reflow(&mut screen, cols, rows, true);
             self.screen = screen;
         }
         self.frozen = None;
@@ -477,7 +491,8 @@ impl TerminalState {
     }
 
     /// Re-wrap history and screen of `screen` into `cols`×`rows`, keeping the cursor on its text.
-    fn reflow(&mut self, screen: &mut Screen, cols: usize, rows: usize) {
+    /// `keep` leaves lines alone that need no wrapping before or after, which most are.
+    fn reflow(&mut self, screen: &mut Screen, cols: usize, rows: usize, keep: bool) {
         let fill = Cell::default();
         let hist_len = self.history.len();
         let mut src: Vec<Row> = self.history.drain(..).collect();
@@ -497,6 +512,14 @@ impl TerminalState {
         let mut pending = false;
         let mut i = 0;
         while i < src.len() {
+            if keep && i != cursor_row && src[i].fits(cols) {
+                let mut row = std::mem::take(&mut src[i]);
+                row.cells.truncate(cols);
+                row.pad = false;
+                out.push(row);
+                i += 1;
+                continue;
+            }
             // Gather one logical line.
             let mut cells: Vec<Cell> = Vec::new();
             let mut cursor_idx = None;
@@ -582,7 +605,8 @@ impl TerminalState {
                     });
                 }
                 col += w;
-                if col == cols && idx < cells.len() {
+                // The second half of a wide character is no more text to come.
+                if col == cols && cells[idx..].iter().any(|c| c.width != 0) {
                     row.wrapped = true;
                     out.push(std::mem::replace(&mut row, Row::blank(0, fill)));
                     col = 0;
@@ -1479,6 +1503,53 @@ mod tests {
         assert_eq!(t.hyperlink(&cell), Some("https://example.com/69999"));
         t.feed_bytes(b"\x1bc");
         assert_eq!((t.clusters.bytes, t.links.bytes), (0, 0));
+    }
+
+    #[test]
+    fn a_line_that_ends_with_a_wide_character_at_the_edge_gets_no_empty_line_below() {
+        let mut t = TerminalState::new(10, 4);
+        t.feed_bytes("ab好\r\nnext".as_bytes());
+        t.resize(4, 4);
+        let shown = [t.line_text(0), t.line_text(1)];
+        assert_eq!(shown, ["ab好", "next"]);
+    }
+
+    /// Lines that keep their place while the width changes end up as if every one was wrapped anew.
+    #[test]
+    fn a_new_width_keeps_short_lines_and_wraps_the_same() {
+        let mut seed = 7_u64;
+        let mut next = |below: u64| {
+            seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+            (seed >> 33) % below
+        };
+        for round in 0..60 {
+            let (cols, rows) = (2 + next(40) as usize, 2 + next(8) as usize);
+            let mut text = String::new();
+            for _ in 0..80 {
+                for _ in 0..next(60) {
+                    let word = ["a", " ", "好", "e\u{301}", "\x1b[41m \x1b[0m", "\x1b[3C"];
+                    text.push_str(word[next(6) as usize]);
+                }
+                text.push_str("\r\n");
+            }
+            text.push_str(["$ ", "\x1b[2A", "好\x1b[D"][round % 3]);
+            let mut both = [cols; 2].map(|cols| TerminalState::new(cols, rows));
+            both.iter_mut().for_each(|t| t.feed_bytes(text.as_bytes()));
+            let [t, slow] = &mut both;
+            for _ in 0..4 {
+                let (cols, rows) = (1 + next(50) as usize, 1 + next(9) as usize);
+                if (cols, rows) == (t.cols(), t.rows()) {
+                    continue;
+                }
+                let mut screen = std::mem::replace(&mut slow.screen, Screen::new(1, 1));
+                slow.reflow(&mut screen, cols, rows, false);
+                slow.screen = screen;
+                t.resize(cols, rows);
+                assert_eq!(t.history, slow.history, "{cols} columns");
+                assert_eq!(t.screen.rows, slow.screen.rows, "{cols} columns");
+                assert_eq!(t.cursor(), slow.cursor(), "{cols} columns");
+            }
+        }
     }
 
     #[test]
