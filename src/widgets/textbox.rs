@@ -189,6 +189,15 @@ impl<const M: bool> TextField<M> {
         self
     }
 
+    /// Leaves out the fill, the border and the focus ring but keeps the room around the words, for
+    /// a field in a frame that its host draws around it and the buttons beside it. Contrast is
+    /// audited against `palette.surface`.
+    #[must_use]
+    pub fn with_shared_frame(mut self, shared: bool) -> Self {
+        self.embedded = shared;
+        self
+    }
+
     /// Switches between the framed and frameless presentation; see [`Self::with_frameless`].
     pub fn set_frameless(&mut self, frameless: bool) {
         self.frameless = frameless;

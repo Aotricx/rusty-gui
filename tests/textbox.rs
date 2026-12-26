@@ -173,6 +173,24 @@ fn a_field_with_a_symbol_reads_like_the_search_field() {
 }
 
 #[test]
+fn a_field_in_a_shared_frame_keeps_its_room_and_draws_no_edge() {
+    let edges = |shared| {
+        let field = TextBox::new().with_value("Hello").with_shared_frame(shared);
+        let mut host = HeadlessHost::new(field, Theme::default_dark(), 320, 100, 2.0, false);
+        let words = host.layout().content_bounds;
+        // Everything but the words and the clip around them belongs to the frame.
+        let scene = host.record_scene();
+        let edges = scene.commands.iter();
+        let edges = edges.filter(|c| matches!(c.primitive, Primitive::Quad(_)));
+        (words, edges.count())
+    };
+    let (framed, shared) = (edges(false), edges(true));
+    assert_eq!(framed.0, shared.0);
+    assert!(framed.1 > 0);
+    assert_eq!(shared.1, 0);
+}
+
+#[test]
 fn a_title_written_in_place_has_the_weight_of_a_title() {
     let title = |weight| {
         let field = TextBox::new().with_value("Quarterly planning");

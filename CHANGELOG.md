@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **`TextField::with_shared_frame`** leaves the frame of a field to its host, which draws one around the field and the buttons beside it.
 - **`TextField::with_weight`** sets the weight of the words, so a title that is written in place looks like one.
 - **`TextField::with_leading_icon`** draws a symbol before the words, as the magnifier of `SearchField`, for a field that searches but needs the caret, the clipboard and the menus of a `TextBox`.
 - **`input::focused_control`** says which control has the keyboard, so a program can give it a new place when that control is gone.
