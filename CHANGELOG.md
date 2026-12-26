@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **A `DiffView` as tall as it asks for shows all its lines.** `measure` left out the border, so the bottom of the last line was cut off and a scrollbar came for nothing.
 - **A process that stays keeps nothing open on a Mac.** What `spawn_group_leader`, a terminal or `helper` started could inherit a pipe that another thread was just making, and `Command::output` there waited for good. The window of an app that asked the system something while it opened never came. `platform::process::inherit_nothing` does the same for a process you start yourself: call it before every start of one that lives longer than a moment.
 - **`platform::helper::run` returns when the tool has ended**, also when something the tool left behind still holds its output.
 - **A number on the icon of the app.** `platform::badge::AppBadge` shows how much waits for the person: on the icon in the Dock, on the button in the Windows taskbar, and in the launchers of Linux that count (KDE Plasma, Ubuntu's Dock, Dash to Dock). Before, only the tray icon could carry a dot.

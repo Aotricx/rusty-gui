@@ -1253,7 +1253,8 @@ impl Widget for DiffView {
         let h = if c.max_height.is_finite() {
             c.max_height
         } else {
-            self.content_height().max(ctx.control_height())
+            // Its border goes around the lines. Without it the last line was cut off and a bar came.
+            (self.content_height() + ctx.theme.focus_width).max(ctx.control_height())
         };
         c.constrain(Size::new(w, h))
     }
