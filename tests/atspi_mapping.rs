@@ -1122,6 +1122,18 @@ fn opening_the_window_or_coming_back_starts_at_what_has_the_keyboard() {
     );
 }
 
+/// A panel that came on the screen beside the window took the reader away from it.
+#[test]
+fn a_window_that_opens_without_the_keyboard_does_not_call_the_reader() {
+    let mut h = Harness::new();
+    let on = Some(WidgetId::from_raw(2));
+    h.adapter.set_active(false).expect("bus");
+    h.adapter.update(&sample_layout(false), on).expect("update");
+    let opened = signals(&h.inbox());
+    assert_eq!(opened.len(), 1, "{opened:?}");
+    assert_eq!(opened[0].0, "Create");
+}
+
 /// Orca asks for the table around a cell, its place there and the name of its column.
 #[test]
 fn a_cell_says_its_place_and_the_name_of_its_column() {
