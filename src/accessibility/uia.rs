@@ -473,7 +473,7 @@ pub fn patterns_for(node: &AccessibilityNode) -> PatternSet {
         value: text_value,
         expand_collapse,
         selection_item,
-        scroll_item: node.supports(AccessActionKind::ScrollIntoView),
+        scroll_item: node.can_be_shown(),
         text: text_content(node).is_some(),
         table: role == AccessRole::Table,
         table_item: role == AccessRole::Cell,

@@ -1272,6 +1272,49 @@ fn pressing_a_scrolled_out_control_scrolls_to_it_and_presses_nothing_else() {
     }
 }
 
+/// A page that knows nothing of screen readers around something that scrolls.
+struct Plain(Scrollable<Column>);
+
+impl Widget for Plain {
+    fn id(&self) -> WidgetId {
+        self.0.id()
+    }
+    fn measure(&self, c: Constraints, ctx: &UiContext<'_>) -> Size {
+        self.0.measure(c, ctx)
+    }
+    fn layout(&mut self, r: Rect, ctx: &UiContext<'_>) -> LayoutNode {
+        self.0.layout(r, ctx)
+    }
+    fn paint(&self, canvas: &mut Canvas<'_>, ctx: &UiContext<'_>) {
+        self.0.paint(canvas, ctx);
+    }
+    fn handle_event(&mut self, e: &Event, ctx: &UiContext<'_>) -> EventResponse {
+        self.0.handle_event(e, ctx)
+    }
+}
+
+#[test]
+fn whatever_a_reader_goes_to_is_scrolled_into_view_as_a_whole() {
+    let mut column = Column::new();
+    for name in ["one", "two", "three", "four", "five", "six"] {
+        column = column.push(Clicked::new(name, 150.).0);
+    }
+    let mut h = host(Plain(Scrollable::new(column)), false);
+    for name in ["six", "two", "five", "one"] {
+        let tree = h.accessibility_tree();
+        let node = tree.find_by_name(name).expect(name);
+        assert!(node.can_be_shown());
+        h.perform_accessibility_action(node.id, &AccessAction::ScrollIntoView);
+        let tree = h.accessibility_tree();
+        let node = tree.find_by_name(name).expect(name);
+        let view = node.viewport.expect("it scrolls");
+        assert_eq!(node.bounds.intersection(&view), Some(node.bounds), "{name}");
+        // It stays there when it is asked for once more.
+        let again = h.perform_accessibility_action(node.id, &AccessAction::ScrollIntoView);
+        assert!(again.handled && !again.needs_repaint, "{name}");
+    }
+}
+
 /// A viewport that ignores the wheel, over a control that shares its point with a hidden row.
 struct Stuck(Clicked, WidgetId);
 

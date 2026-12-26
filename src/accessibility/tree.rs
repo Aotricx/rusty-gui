@@ -68,6 +68,12 @@ impl AccessibilityNode {
         self.actions.contains(&kind)
     }
 
+    /// Whether it can be scrolled into view, by itself or with the view around it.
+    #[must_use]
+    pub fn can_be_shown(&self) -> bool {
+        self.viewport.is_some() || self.supports(AccessActionKind::ScrollIntoView)
+    }
+
     /// The name to say before the value. A text that shows nothing but itself is named after its
     /// first words, and those come with the value anyway.
     #[must_use]
