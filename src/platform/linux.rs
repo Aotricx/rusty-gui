@@ -38,6 +38,8 @@ pub(in crate::platform) mod desktop {
         focus: Option<WidgetId>,
         pub(in crate::platform) input: HostInput,
         pub(in crate::platform) last_tick: Option<Instant>,
+        /// Minimized or hidden.
+        unseen: bool,
         pub(in crate::platform) dirty: bool,
         surface: CpuSurface,
         tracker: crate::scene::DamageTracker,
@@ -143,6 +145,7 @@ pub(in crate::platform) mod desktop {
                 expose: true,
                 input: HostInput::default(),
                 last_tick: None,
+                unseen: false,
                 dirty: true,
                 updates: Default::default(),
                 kind: crate::window::WindowKind::Normal,
@@ -356,9 +359,37 @@ pub(in crate::platform) mod desktop {
             self.config.chrome.in_title_bar(pos, self.size().width)
         }
 
+        /// Tells whether the window is minimized or hidden. Until it is back nothing is painted
+        /// and it ticks once a second: animations for nobody keep a processor busy, but a
+        /// terminal may read what its program writes on a tick.
+        pub(in crate::platform) fn set_unseen(&mut self, unseen: bool) {
+            self.dirty |= std::mem::replace(&mut self.unseen, unseen) && !unseen;
+        }
+
+        /// Nobody sees the window here, and nobody who takes its frames elsewhere.
+        fn rests(&self) -> bool {
+            self.unseen && !self.handle.as_ref().is_some_and(|h| h.frame_capture())
+        }
+
+        /// Whether there is something new to show and somebody to see it.
+        pub(in crate::platform) fn wants_frame(&self) -> bool {
+            self.dirty && !self.rests()
+        }
+
+        /// How long the next tick can wait, if there is one to come.
+        #[cfg(any(target_os = "linux", test))]
+        pub(in crate::platform) fn next_tick(&self) -> Option<std::time::Duration> {
+            Some(self.tick_period().saturating_sub(self.last_tick?.elapsed()))
+        }
+
         /// The time between ticks while frames are armed.
         pub(in crate::platform) fn tick_period(&self) -> std::time::Duration {
-            self.input.tick_period()
+            let period = self.input.tick_period();
+            if self.rests() {
+                period.max(std::time::Duration::from_secs(1))
+            } else {
+                period
+            }
         }
 
         pub(in crate::platform) fn tick(&mut self) {
@@ -870,6 +901,32 @@ pub(in crate::platform) mod desktop {
         let scene = crate::scene::Scene::empty(crate::Color::rgb(10, 20, 30));
         let mut normal = Host::with_content(settings, WindowContent::Scene(scene))?;
         assert!(normal.paint().2.chunks_exact(4).all(|p| p[3] == 255));
+        Ok(())
+    }
+
+    /// A chat waits in the tray with the caret in its message field.
+    #[test]
+    fn a_window_nobody_sees_paints_and_animates_only_for_who_takes_its_frames() -> Result<(), String>
+    {
+        let handle = crate::platform::WindowHandle::new();
+        let mut config =
+            crate::platform::WindowConfig::desktop("Example", 80, 60, crate::Theme::default_dark());
+        config.handle = Some(handle.clone());
+        let mut host = Host::new(config, crate::TextBox::new())?;
+        host.dispatch(Event::FocusGained);
+        host.paint();
+        let second = std::time::Duration::from_secs(1);
+        assert!(host.next_tick().is_some() && host.tick_period() < second);
+        host.set_unseen(true);
+        handle.request_redraw();
+        assert!(host.pump_wakes());
+        assert!(!host.wants_frame());
+        assert_eq!(host.tick_period(), second);
+        assert!(handle.set_frame_capture(true));
+        assert!(host.wants_frame() && host.tick_period() < second);
+        assert!(handle.set_frame_capture(false));
+        host.set_unseen(false);
+        assert!(host.wants_frame() && host.tick_period() < second);
         Ok(())
     }
 
@@ -1569,6 +1626,7 @@ mod x11 {
         state: Xid,
         maximized: [Xid; 2],
         fullscreen: Xid,
+        minimized: Xid,
         drop: drop::Names,
     }
 
@@ -1674,6 +1732,7 @@ mod x11 {
                         atom(c"_NET_WM_STATE_MAXIMIZED_HORZ"),
                     ],
                     fullscreen: atom(c"_NET_WM_STATE_FULLSCREEN"),
+                    minimized: atom(c"_NET_WM_STATE_HIDDEN"),
                     drop: drop::Names::new(atom),
                     xext: Xext::load(),
                     monitors: Monitors::watch(display, (x.XRootWindow)(display, screen)),
@@ -2064,12 +2123,14 @@ mod x11 {
             unsafe { (self.c.x.XSetWMHints)(self.c.display, self.id, &mut hints) };
         }
 
-        /// Whether the window is maximized and whether it fills the screen.
-        fn read_state(&self) -> (bool, bool) {
+        /// Whether the window is maximized, whether it fills the screen and whether it is minimized.
+        /// GNOME leaves a minimized window mapped and only says it here.
+        fn read_state(&self) -> (bool, bool, bool) {
             let state = self.c.longs(self.id, self.c.state);
             (
                 self.c.maximized.iter().all(|atom| state.contains(atom)),
                 state.contains(&self.c.fullscreen),
+                state.contains(&self.c.minimized),
             )
         }
 
@@ -2734,6 +2795,7 @@ mod x11 {
         resizable: bool,
         maximized: bool,
         fullscreen: bool,
+        minimized: bool,
         /// The edge under the pointer. Its cursor replaces the one of the content.
         edge: Option<Edge>,
         /// Where on the screen the title bar was pressed. Moving starts from there.
@@ -2745,7 +2807,7 @@ mod x11 {
         hide_on_close: bool,
         /// Hidden instead of closed: whether it was maximized and where it stood.
         hidden: Option<(bool, Point)>,
-        /// Minimized or hidden.
+        /// Taken off the screen, as most desktops do with a minimized or hidden window.
         off_screen: bool,
     }
 
@@ -3032,7 +3094,8 @@ mod x11 {
                     }
                     PROPERTY_NOTIFY => {
                         if event.property.atom == self.window.c.state {
-                            (self.maximized, self.fullscreen) = self.window.read_state();
+                            (self.maximized, self.fullscreen, self.minimized) =
+                                self.window.read_state();
                         } else {
                             let host = &mut self.host;
                             self.drag.part(&self.window, event.property.atom, |event| {
@@ -3192,6 +3255,7 @@ mod x11 {
                 rescaled: None,
                 maximized: false,
                 fullscreen: false,
+                minimized: false,
                 edge: None,
                 grip: None,
                 drag: drop::Drag::default(),
@@ -3435,6 +3499,7 @@ mod x11 {
         fn service(&mut self) -> Result<bool, String> {
             let mut painted = false;
             for slot in &mut self.slots {
+                slot.host.set_unseen(slot.off_screen || slot.minimized);
                 slot.host.pump_wakes();
                 slot.adopt_accessibility(&self.wake);
                 let updates = slot.host.take_updates();
@@ -3444,11 +3509,7 @@ mod x11 {
                 if !updates.is_empty() && slot.window.apply(updates) {
                     slot.close_asked();
                 }
-                if slot
-                    .host
-                    .last_tick
-                    .is_some_and(|t| t.elapsed() >= slot.host.tick_period())
-                {
+                if slot.host.next_tick().is_some_and(|left| left.is_zero()) {
                     slot.host.tick();
                 }
                 // The program zoomed: as many pixels as before, for fewer or more points.
@@ -3471,7 +3532,7 @@ mod x11 {
                 if !slot.closing {
                     slot.suit(&self.screens)?;
                 }
-                if (slot.host.dirty || !slot.exposed.is_empty()) && !slot.closing {
+                if (slot.host.wants_frame() || !slot.exposed.is_empty()) && !slot.closing {
                     slot.present()?;
                     painted = true;
                 }
@@ -3532,7 +3593,7 @@ mod x11 {
                 if stirred && self.typing.wants_target() {
                     self.aim();
                 }
-                if self.slots.iter().any(|slot| slot.host.dirty) {
+                if self.slots.iter().any(|slot| slot.host.wants_frame()) {
                     continue;
                 }
 
@@ -3543,18 +3604,9 @@ mod x11 {
                 let timeout = self
                     .slots
                     .iter()
-                    .filter_map(|s| s.host.last_tick.map(|last| (last, s.host.tick_period())))
-                    .map(|(last, period)| {
-                        period
-                            .saturating_sub(last.elapsed())
-                            .as_nanos()
-                            .div_ceil(1_000_000) as i32
-                    })
-                    .chain(
-                        self.typing
-                            .deadline()
-                            .map(|left| left.as_nanos().div_ceil(1_000_000) as i32),
-                    )
+                    .filter_map(|s| s.host.next_tick())
+                    .chain(self.typing.deadline())
+                    .map(|left| left.as_nanos().div_ceil(1_000_000) as i32)
                     .min()
                     .unwrap_or(-1);
                 if self.slots.is_empty() {

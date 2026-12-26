@@ -1103,10 +1103,15 @@ mod win32 {
                     self.error = Some(error);
                 }
             }
+            // SAFETY: plain questions about a window that lives as long as `self`.
+            let unseen = unsafe {
+                IsIconic(self.hwnd) != 0 || self.hide_on_close && IsWindowVisible(self.hwnd) == 0
+            };
+            self.host.set_unseen(unseen);
             unsafe {
                 // Layout can discover animation work and change the tick period.
-                let drawn = self.host.dirty;
-                if self.host.dirty {
+                let drawn = self.host.wants_frame();
+                if drawn {
                     self.refresh_accessibility(false);
                     if matches!(self.host.kind(), WindowKind::Panel(_)) {
                         self.present_layered();
