@@ -133,7 +133,7 @@ See [`examples/phone.rs`](../examples/phone.rs) for all of them in one app, and 
 |---|---|---|
 | Sparkline w/ scrub | `Sparkline` | `Sparkline::new(values).with_goal(v)` |
 | Stat KPI card | `StatTile` | `StatTile::new("Coverage", "84 km").with_delta(16.4)` |
-| Loads side by side, such as processor cores | `Bars` | `Bars::new(vec![0.4, 0.9]).with_label("Cores")`. Each value is a load from 0 to 1, colored when it gets high. For other numbers divide by the largest and give `with_thresholds(2.0, 2.0)` |
+| Loads side by side, such as processor cores | `Bars` | `Bars::new(vec![0.4, 0.9]).with_label("Cores")`. Each value is a load from 0 to 1, colored when it gets high. For numbers with names take `BarChart` |
 | Progress / segmented bar | `ProgressBar`, `Meter` | `ProgressBar::new(62.0, 100.0)`, `Meter::new(0.62).with_label("Compute").with_value("62%")` |
 | Ring / dual ring gauge | `RingGauge`, `DualRing`, `ProgressRing` | `RingGauge::new(0.72).with_readout("72%")`, `DualRing::new(0.88, 0.54)`, `ProgressRing::new(None)` |
 | Heatmap / Uptime / Timeline | `Heatmap`, `UptimeStrip`, `Timeline` | Keyboard-navigable, WCAG-verified |
@@ -190,6 +190,7 @@ Guide: [figures.md](site/figures.md). See `examples/figures.rs`.
 | Need | Widget | Key Constructors & Methods |
 |---|---|---|
 | A number that rolls to its new value | `AnimatedNumber` | `AnimatedNumber::new(1204.5).with_decimals(2).with_prefix("$")`, `set_value`, `with_announcements(true)` |
+| Bars with a name and a number each, also in groups and below zero | `BarChart` | `BarChart::new([("May", 1430), ("June", 1512)]).with_label("Loans")`, `BarChart::grouped(names, [("2025", vec![18.2, 24.5])])`, `with_format`, `set_bars`, `take_pressed()` |
 | Every day of a year by how busy it was | `ActivityCalendar` | `ActivityCalendar::new(last_day, counts)`, `with_unit("commit", "commits")`, `take_pressed()` |
 | A dial with zones and a goal | `Gauge` | `Gauge::new(min, max, value)`, `with_zones([GaugeZone::new(70., "Normal", ZoneTone::Good)])`, `with_goal` |
 | Light round whatever is being worked on | `GlowFrame::new(child)` | `set_active(true)`, `with_status("Summarizing")` |

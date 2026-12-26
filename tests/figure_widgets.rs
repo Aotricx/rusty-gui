@@ -2,8 +2,8 @@
 mod kit;
 use kit::*;
 use rusty_gui::{
-    ActivityCalendar, AnimatedNumber, Gauge, GaugeZone, GlowFrame, NumberSize, SimpleDate,
-    ZoneTone,
+    AccessAction, ActivityCalendar, AnimatedNumber, BarChart, BarDirection, Gauge, GaugeZone,
+    GlowFrame, NumberSize, SimpleDate, ZoneTone,
     accessibility::{AccessValue, LivePoliteness},
     locale::{self, Formats},
     prelude::*,
@@ -302,4 +302,144 @@ fn the_child_of_a_glow_frame_works_as_before() {
     let p = at(&mut h, "Go").center();
     click(&mut h, p);
     assert!(h.widget.child_mut().was_clicked());
+}
+
+// ------------------------------------------------------------------- BarChart
+
+fn loans() -> BarChart {
+    BarChart::new([("March", 120), ("April", 96), ("May", 143)]).with_label("Loans")
+}
+fn years() -> BarChart {
+    BarChart::grouped(
+        ["North", "South", "West"],
+        [
+            ("2025", vec![12.5, -3., 8.]),
+            ("2026", vec![14., f64::NAN, -9.25]),
+        ],
+    )
+}
+/// What a screen reader hears of the chart.
+fn heard<T: Widget>(h: &mut Host<T>) -> String {
+    let node = h.layout();
+    match node.semantics.and_then(|s| s.value) {
+        Some(
+            AccessValue::Number {
+                text: Some(text), ..
+            }
+            | AccessValue::Text(text),
+        ) => text,
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn a_bar_chart_passes_the_probe_in_every_setting() {
+    for width in [280, 390, 720] {
+        audit(width, 260, loans);
+        audit(width, 260, years);
+        audit(width, 260, || BarChart::new::<String, f64>([]));
+        audit(width, 260, || BarChart::new([("Nothing", 0)]));
+        audit(width, 260, || {
+            BarChart::new((0..365).map(|day| (format!("Day {day}"), day % 40 - 12)))
+        });
+    }
+}
+
+#[test]
+fn the_bar_under_the_pointer_and_the_pressed_one_are_told() {
+    let mut h = host(loans(), 420, 240);
+    let r = h.layout().bounds;
+    let place = |i: f32| Point::new(r.x + r.width * (i + 0.5) / 3., r.y + r.height * 0.3);
+    h.dispatch(&Event::PointerMove(place(1.)));
+    assert_eq!(h.widget.active(), Some((1, 0)));
+    assert_eq!(h.widget.take_pressed(), None);
+    click(&mut h, place(2.));
+    assert_eq!(h.widget.take_pressed(), Some((2, 0)));
+    assert_eq!(heard(&mut h), "May: 143");
+}
+
+#[test]
+fn arrow_keys_go_from_name_to_name_and_from_group_to_group() {
+    let mut h = host(years(), 420, 240);
+    tab(&mut h);
+    assert_eq!(
+        heard(&mut h),
+        "5 bars. Highest: North, 2026: 14.00. Lowest: West, 2026: \u{2212}9.25"
+    );
+    let steps = [
+        (Key::ArrowRight, "North, 2025: 12.50"),
+        (Key::ArrowRight, "South, 2025: \u{2212}3.00"),
+        (Key::ArrowDown, "South, 2026: No value"),
+        (Key::End, "West, 2026: \u{2212}9.25"),
+        (Key::Home, "North, 2026: 14.00"),
+        (Key::ArrowUp, "North, 2025: 12.50"),
+    ];
+    for (press, said) in steps {
+        h.dispatch(&key(press));
+        assert_eq!(heard(&mut h), said, "{press:?}");
+    }
+    h.dispatch(&key(Key::Enter));
+    assert_eq!(h.widget.take_pressed(), Some((0, 0)));
+    h.dispatch(&key(Key::Escape));
+    assert_eq!(h.widget.active(), None);
+    // A screen reader reaches every bar with one gesture.
+    let id = h.widget.id();
+    let mut all = Vec::new();
+    for _ in 0..6 {
+        h.perform_accessibility_action(id, &AccessAction::Increment);
+        all.push(h.widget.active());
+    }
+    let places = [(0, 0), (0, 1), (1, 0), (1, 1), (2, 0), (2, 1)];
+    assert_eq!(all, places.map(Some));
+}
+
+#[test]
+fn bars_lie_down_and_the_chart_grows_when_names_find_no_room() {
+    let subjects = || {
+        let names = [
+            "Novels and short stories",
+            "Children's books",
+            "Natural sciences",
+            "History and biographies",
+            "Cooking, garden and home",
+        ];
+        BarChart::new(names.into_iter().zip([4_210, 3_876, 702, 640, 512]))
+    };
+    let height = |chart: BarChart, width: f32| {
+        let theme = theme(true);
+        let ctx = UiContext {
+            theme: &theme,
+            compact: true,
+            scale_factor: 2.,
+            focused: None,
+            focus_visible: false,
+        };
+        chart
+            .measure(Constraints::loose(Size::new(width, f32::INFINITY)), &ctx)
+            .height
+    };
+    // Upright it always asks for the same height, lying for that of its bars.
+    let up = |width| height(subjects().with_direction(BarDirection::Up), width);
+    assert_eq!(up(360.), up(900.));
+    assert_eq!(height(subjects(), 900.), up(900.));
+    let narrow = height(subjects(), 360.);
+    assert!(narrow != up(360.) && narrow > 3. * 24., "{narrow}");
+    let mut h = still(subjects(), 260, 200);
+    tab(&mut h);
+    h.dispatch(&key(Key::ArrowDown));
+    h.dispatch(&key(Key::ArrowDown));
+    assert_eq!(heard(&mut h), "Children's books: 3,876");
+}
+
+#[test]
+fn new_bars_keep_the_chosen_place() {
+    let mut h = host(loans(), 420, 240);
+    tab(&mut h);
+    h.dispatch(&key(Key::End));
+    h.widget
+        .set_bars([("April", 96), ("May", 143), ("June", 151)]);
+    assert_eq!(heard(&mut h), "June: 151");
+    h.widget.set_bars([("July", 0.5)]);
+    assert_eq!(heard(&mut h), "July: 0.5");
+    assert_eq!(h.widget.value(0, 0), Some(0.5));
 }

@@ -30,7 +30,7 @@
 - [examples/gallery.rs](examples/gallery.rs): Live 20-section component gallery with interactive OKLCH `ThemeSelector` & HSB `ColorPicker`
 - [examples/companions.rs](examples/companions.rs): `Companion` characters in ten states and six species, `CompanionCrew`, `CompanionBubble`, `CompanionPeek`, `ReactionPicker`, `ReactionBurst`, `Celebration`, `MoodMeter` (`--view <name>`)
 - [examples/ai_workbench.rs](examples/ai_workbench.rs): Eleven widgets for working with AI models, fed by a script (`--widget <name>`)
-- [examples/voice.rs](examples/voice.rs), [figures.rs](examples/figures.rs), [fields.rs](examples/fields.rs), [guides.rs](examples/guides.rs): Twenty widgets for sound, numbers, input and guidance (`--widget <name>`)
+- [examples/voice.rs](examples/voice.rs), [figures.rs](examples/figures.rs), [fields.rs](examples/fields.rs), [guides.rs](examples/guides.rs): Widgets for sound, numbers, input and guidance (`--widget <name>`)
 - [examples/composable_workspace.rs](examples/composable_workspace.rs): 100k-row `VirtualList`, resizable `PaneGrid`, `Scrollable`, `ComboBox`, `Popover`, `Themer`, `VerticalSlider`
 - [examples/markdown.rs](examples/markdown.rs): Pure-Rust Markdown viewer + syntax-highlighted `CodeBlock`s + interactive task checklist
 - [examples/terminal.rs](examples/terminal.rs): Pure-Rust VT100/ANSI/TrueColor `Terminal` widget + POSIX PTY

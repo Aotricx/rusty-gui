@@ -1,4 +1,4 @@
-//! A rolling number, a dial, a year of activity and a frame of light around work in progress.
+//! A rolling number, bars with names, a dial, a year of activity and a frame of light around work in progress.
 //!
 //! Run live, all of them or one:
 //!   cargo run --release --example figures

@@ -112,7 +112,7 @@ Voice & Sound
 
 ## Living figures
 
-Numbers that roll, a year of days, a dial with zones and a light round work in progress. The guide to [living figures](figures.md) has an example for each.
+Numbers that roll, bars with names, a year of days, a dial with zones and a light round work in progress. The guide to [living figures](figures.md) has an example for each.
 
 ```demo
 route: figures

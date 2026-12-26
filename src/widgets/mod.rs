@@ -534,7 +534,8 @@ pub use fields::{
     CodeInput, CommandDial, DateRange, DateRangePicker, DialItem, RangeSlider, StarRating, TagInput,
 };
 pub use figures::{
-    ActivityCalendar, AnimatedNumber, Gauge, GaugeZone, GlowFrame, NumberSize, ZoneTone,
+    ActivityCalendar, AnimatedNumber, BarChart, BarDirection, Gauge, GaugeZone, GlowFrame,
+    NumberSize, ZoneTone,
 };
 pub use guides::{
     CompareSlider, GuidedTour, KanbanBoard, KanbanCard, KanbanColumn, KanbanMove, Step, Stepper,

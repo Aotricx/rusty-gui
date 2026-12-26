@@ -1,13 +1,15 @@
-//! Numbers that say how things are going: a number that rolls to its new value, a dial, a year of
-//! activity, and a frame of light around work in progress.
+//! Numbers that say how things are going: a number that rolls to its new value, bars with names, a
+//! dial, a year of activity, and a frame of light around work in progress.
 
 mod activity_calendar;
 mod animated_number;
+mod bar_chart;
 mod gauge;
 mod glow_frame;
 
 pub use activity_calendar::ActivityCalendar;
 pub use animated_number::{AnimatedNumber, NumberSize};
+pub use bar_chart::{BarChart, BarDirection};
 pub use gauge::{Gauge, GaugeZone, ZoneTone};
 pub use glow_frame::GlowFrame;
 

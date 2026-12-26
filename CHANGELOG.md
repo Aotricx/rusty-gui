@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **`BarChart`** draws a bar for each name, with the name below it and the number at it, also in groups and below zero. Long names take a second line, and on a phone the bars lie down below their names. The pointer, the arrow keys and a screen reader reach every bar. An application had to draw this itself.
+- **Long texts type at once.** A key in a paragraph of 200,000 characters laid out all of it again. Now only the lines around the change are, in `TextEditor`, `TextBox` and `RichTextEditor`, also with spell checking, with an input method and in a browser. In a build without optimization such a key took a fifth of a second to more than one and now takes 1 to 3 ms. One huge paragraph with letters from right to left is still laid out as a whole. `cargo run --release --example long_text` measures it.
 - **A reader scrolls to what it goes to.** VoiceOver, Orca and Narrator ask for an element past the edge of a view to be shown. That did nothing on the Mac, and elsewhere only in a `Scrollable`. Now everything in a view that scrolls comes into sight as a whole, in every widget that takes the wheel. A list that draws only what is seen has to lay out the next row on each side, or the reader does not know of it.
 - **A title is read before what is below it.** A reader followed the order in which a widget lays out its parts, so a heading or a search field could come after the whole page. Now what stands wholly above something in the same column comes first. Everything else keeps its order.
 - **`input::focused_control`** says which control has the keyboard, so a program can give it a new place when that control is gone.
