@@ -361,7 +361,7 @@ pub(in crate::platform) mod desktop {
 
         /// Whether a finger at `pos` holds the window itself: the title bar that the app draws,
         /// where it has nothing to press.
-        #[cfg(any(test, target_os = "windows"))]
+        #[cfg(any(target_os = "linux", target_os = "windows"))]
         pub(in crate::platform) fn is_window_at(&mut self, pos: Point) -> bool {
             if !self.is_title_bar(pos) {
                 return false;
@@ -1164,6 +1164,8 @@ mod x11 {
     #[rustfmt::skip]
     mod drop;
     #[rustfmt::skip]
+    mod fingers;
+    #[rustfmt::skip]
     mod shadow;
     #[rustfmt::skip]
     mod sharp;
@@ -1180,6 +1182,7 @@ mod x11 {
     };
     use crate::{
         Event, Key, MouseButton, Pixmap, Point, Widget, WindowConfig, WindowError, WindowId,
+        event::TouchPhase,
         input::{CursorIcon, PointerKind, committed_text},
         platform::{
             OUTSIDE, WindowContent, WindowControl,
@@ -1393,6 +1396,7 @@ mod x11 {
         client: Client,
         property: Property,
         selection: Selection,
+        cookie: fingers::Cookie,
         pad: [c_long; 24],
     }
 
@@ -1473,6 +1477,7 @@ mod x11 {
         XFreeColormap(Handle, Xid) -> i32;
         XMoveWindow(Handle, Xid, i32, i32) -> i32;
         XResizeWindow(Handle, Xid, u32, u32) -> i32;
+        XMoveResizeWindow(Handle, Xid, i32, i32, u32, u32) -> i32;
         XRaiseWindow(Handle, Xid) -> i32;
         XGetGeometry(Handle, Xid, *mut Xid, *mut i32, *mut i32, *mut u32, *mut u32, *mut u32, *mut u32) -> i32;
         XSetWMHints(Handle, Xid, *mut WmHints) -> i32;
@@ -1646,6 +1651,7 @@ mod x11 {
         x: Xlib,
         xext: Option<Xext>,
         monitors: Option<Monitors>,
+        fingers: Option<fingers::Fingers>,
         symbols: Option<KeySymbols>,
         display: Handle,
         screen: i32,
@@ -1775,6 +1781,7 @@ mod x11 {
                     drop: drop::Names::new(atom),
                     xext: Xext::load(),
                     monitors: Monitors::watch(display, (x.XRootWindow)(display, screen)),
+                    fingers: fingers::Fingers::open(display),
                     symbols: KeySymbols::load(),
                     protocols: (x.XInternAtom)(display, c"WM_PROTOCOLS".as_ptr(), 0),
                     delete: (x.XInternAtom)(display, c"WM_DELETE_WINDOW".as_ptr(), 0),
@@ -2036,6 +2043,9 @@ mod x11 {
                 (x.XSetWMProtocols)(display, id, protocols.as_mut_ptr(), 2);
                 window.take_drops();
                 (x.XSelectInput)(display, id, INPUT_MASK);
+                if let Some(fingers) = &c.fingers {
+                    fingers.watch(display, id);
+                }
                 window.gc = (x.XCreateGC)(display, id, 0, null_mut());
                 if window.gc.is_null() {
                     return Err("Could not create X11 graphics context".into());
@@ -2839,6 +2849,8 @@ mod x11 {
         edge: Option<Edge>,
         /// Where on the screen the title bar was pressed. Moving starts from there.
         grip: Option<(i32, i32)>,
+        /// The finger that moves or resizes the window.
+        held: Option<fingers::Held>,
         drag: drop::Drag,
         /// See [`X11WindowExecutor::set_close_guard`].
         guarded: bool,
@@ -3061,6 +3073,65 @@ mod x11 {
     }
 
     impl Slot {
+        /// A finger on the window: it holds the window by its frame, or is for the widgets.
+        fn touch(&mut self, finger: fingers::Finger) {
+            if let Some(held) = self.held.filter(|held| held.id == finger.id) {
+                return self.pull(held, finger);
+            }
+            let pos = x11_scale::point(finger.at.0, finger.at.1);
+            self.host
+                .set_pointer(server_ms(finger.time), PointerKind::Touch);
+            if finger.phase == TouchPhase::Started && self.held.is_none() {
+                let edge = self.edge_at(pos);
+                if edge.is_some() || self.host.is_window_at(pos) {
+                    let Point { x, y } = self.window.origin();
+                    self.held = Some(fingers::Held {
+                        id: finger.id,
+                        from: finger.root,
+                        origin: (x as i32, y as i32),
+                        size: (self.pixels.0 as i32, self.pixels.1 as i32),
+                        edge,
+                        moved: false,
+                    });
+                    let button = MouseButton::Left;
+                    let count = detect_multiclick(&mut self.last, finger.time as u32, pos, button);
+                    if edge.is_none() && count == 2 {
+                        self.window.toggle_maximized();
+                    }
+                    return;
+                }
+            }
+            self.host.dispatch(Event::Touch {
+                id: finger.id.into(),
+                phase: finger.phase,
+                pos,
+            });
+        }
+
+        /// Lets the window follow the finger that holds it.
+        fn pull(&mut self, mut held: fingers::Held, finger: fingers::Finger) {
+            let far = x11_scale::pixels(crate::input::finger_slop(false));
+            held.moved |= apart(held.from, finger.root) > far;
+            self.held = (finger.phase != TouchPhase::Ended).then_some(held);
+            // The window manager gives a maximized one its place.
+            if !held.moved || self.maximized || self.fullscreen {
+                return;
+            }
+            let min = self.window.limits.min.unwrap_or_default();
+            let pixels = |points: f32| x11_scale::pixels(points).max(1);
+            let min = (pixels(min.width), pixels(min.height));
+            let ((x, y), (width, height)) = held.place(finger.root, min);
+            let (c, id) = (&self.window.c, self.window.id);
+            // SAFETY: plain calls on a live connection.
+            unsafe {
+                if held.edge.is_some() {
+                    (c.x.XMoveResizeWindow)(c.display, id, x, y, width as u32, height as u32);
+                } else {
+                    (c.x.XMoveWindow)(c.display, id, x, y);
+                }
+            }
+        }
+
         /// Handles what concerns the window rather than its content: its edges, its title bar in
         /// motion, closing and things dragged onto it. Returns whether the event ends here.
         fn frame_event(&mut self, event: &XEvent) -> bool {
@@ -3297,6 +3368,7 @@ mod x11 {
                 minimized: false,
                 edge: None,
                 grip: None,
+                held: None,
                 drag: drop::Drag::default(),
                 guarded: false,
                 hide_on_close: false,
@@ -3371,6 +3443,20 @@ mod x11 {
             if let Some(slot) = self.slots.iter_mut().find(|s| s.window.id == typist) {
                 slot.window.perform(&mut slot.host, acts);
             }
+        }
+
+        /// Hands what a finger did to its window.
+        fn touch(&mut self, finger: fingers::Finger) {
+            let Some(slot) = (self.slots.iter_mut()).find(|s| s.window.id == finger.window) else {
+                return;
+            };
+            // As before a click.
+            if finger.phase == TouchPhase::Started {
+                let mut acts = Vec::new();
+                self.typing.leave(&mut acts);
+                slot.window.perform(&mut slot.host, acts);
+            }
+            slot.touch(finger);
         }
 
         /// Routes one X event to the window it belongs to.
@@ -3621,7 +3707,12 @@ mod x11 {
                         }
                         (self.conn.x.XNextEvent)(self.conn.display, &mut event);
                     }
-                    self.route(&event)?;
+                    let conn = &self.conn;
+                    let fingers = conn.fingers.as_ref();
+                    match fingers.and_then(|f| f.read(conn.display, &mut event)) {
+                        Some(finger) => self.touch(finger),
+                        None => self.route(&event)?,
+                    }
                     stirred = true;
                 }
                 self.slots.iter_mut().for_each(Slot::take_told_size);
