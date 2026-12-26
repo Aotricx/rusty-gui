@@ -7,6 +7,7 @@
 - **Tab reaches what is inside a pane.** `PaneGrid` kept Tab for itself, so a terminal or an editor in a pane never got it and only the first part of a pane could be reached. Now the pane gets it first. Ctrl+Tab always goes on to the next pane or divider.
 - **An open dialog keeps the page behind it still.** A wheel or a finger over `Dialog` and `Sheet`, or beside them, no longer scrolls what is below. An empty body still lets it through to content of your own.
 - **A selection dragged over the find bar** of `CodeEditor` goes on, scrolls, and ends where the button goes up.
+- **`Calendar` on the narrowest phones.** With less than 308 pixels of width, as on a page with a margin on a phone 320 wide, it drew nothing. The days now share the width there is, and `DatePicker` opens there too. `Heatmap` ends with a whole column instead of a cut one.
 - **A window with a blinking caret sleeps.** While ticks change nothing on the screen they come about 12 times a second on every system, as on phones before. `Widget::tick_interval_ms` still sets another pace, and is now read after each event too.
 - **What a phone draws over the window** is noticed later as well: `VirtualList`, `List`, `Table` and the lists of files and threads end above a home indicator that appears after the first layout, and so does what `Kept`, `Lazy` and `ApplicationHost` keep. These three also notice a new font or language.
 - **A stopped download leaves nothing in the browser.** Chrome can still hold the file when it is to be taken away. It is asked again for a few seconds.
