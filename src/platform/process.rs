@@ -137,6 +137,23 @@ pub enum GroupSignal {
     Kill,
 }
 
+/// Lets the process of `cmd` have its three standard streams and nothing else of this one. Call it
+/// before every start of a process that lives longer than a moment.
+///
+/// macOS cannot make a pipe that no child inherits in one step, so the standard library makes it and
+/// closes it to children right after. A process that another thread starts in between gets the
+/// writing end and keeps it as long as it lives, and `Command::output` on the first thread waits for
+/// the end of that pipe: for good, when the other process stays. The windows of programs that ask
+/// something of the system while they open never came. Here the new process closes what it was not
+/// meant to have. Other systems have no such gap, and nothing happens there.
+///
+/// [`spawn_group_leader`], the terminals, the daemons and `helper` do this themselves.
+pub fn inherit_nothing(cmd: &mut Command) -> &mut Command {
+    #[cfg(target_os = "macos")]
+    unix::inherit_nothing(cmd);
+    cmd
+}
+
 /// Starts `cmd` as the leader of a new process group, so that [`kill_process_group`] with
 /// the returned child's id ends it and all of its descendants. On Windows the child is
 /// placed in a new job object that is registered under its process id (descendants
@@ -211,6 +228,7 @@ mod unix {
     /// See [`super::spawn_group_leader`].
     pub(super) fn lead(cmd: &mut std::process::Command) {
         use std::os::unix::process::CommandExt;
+        super::inherit_nothing(cmd);
         if std::fs::File::open("/dev/tty").is_err() {
             cmd.process_group(0);
             return;
@@ -222,6 +240,33 @@ mod unix {
         unsafe {
             cmd.pre_exec(|| {
                 setsid();
+                Ok(())
+            });
+        }
+    }
+
+    /// See [`super::inherit_nothing`].
+    #[cfg(target_os = "macos")]
+    pub(super) fn inherit_nothing(cmd: &mut std::process::Command) {
+        use std::os::unix::process::CommandExt;
+        // The lowest free number is taken first, so what other threads open until the fork is not
+        // far above what is open now.
+        const MORE: c_int = 512;
+        let open = std::fs::read_dir("/dev/fd").map(|all| {
+            let names = all.flatten().map(|entry| entry.file_name());
+            names
+                .filter_map(|n| n.to_str()?.parse::<c_int>().ok())
+                .max()
+        });
+        let end = open.ok().flatten().unwrap_or(4096).saturating_add(MORE);
+        crate::terminal::pty::ready_to_fork();
+        // SAFETY: fcntl may be called between fork and exec. It changes only numbers of the child,
+        // which exec then closes, and fails without harm for one that is not open.
+        unsafe {
+            cmd.pre_exec(move || {
+                for fd in 3..end {
+                    fcntl(fd, F_SETFD, FD_CLOEXEC);
+                }
                 Ok(())
             });
         }

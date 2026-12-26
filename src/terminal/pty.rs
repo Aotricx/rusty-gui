@@ -630,9 +630,8 @@ mod unix {
                     check(ioctl(0, abi::SET_CTTY, 0 as c_int))
                 });
             }
-            // Otherwise the child could end before exec, leaving the master at EOF.
-            #[cfg(target_os = "macos")]
-            ready_to_fork();
+            // It also finishes what the child could end from before exec, leaving the master at EOF.
+            crate::platform::process::inherit_nothing(&mut command);
             let child = command.spawn()?;
             drop(command);
             let pid = child.id();

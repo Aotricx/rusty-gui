@@ -240,6 +240,11 @@ pub(super) fn wait_through_sleep(time: std::time::Duration) -> bool {
         data: isize,
         udata: *mut c_void,
     }
+    #[repr(C)]
+    struct Timespec {
+        sec: i64,
+        nsec: i64,
+    }
     unsafe extern "C" {
         fn kqueue() -> c_int;
         fn kevent(
@@ -248,7 +253,7 @@ pub(super) fn wait_through_sleep(time: std::time::Duration) -> bool {
             nchanges: c_int,
             events: *mut KEvent,
             nevents: c_int,
-            timeout: *const c_void,
+            timeout: *const Timespec,
         ) -> c_int;
     }
     const EVFILT_TIMER: i16 = -7;
