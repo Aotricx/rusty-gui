@@ -398,8 +398,11 @@ impl CodeEditor {
                 self.blink.restart();
             }
             _ if self.read_only => return false,
+            TextEdit::Insert(text) if text.is_empty() => {
+                self.edit(|m| m.insert_literal("", false));
+            }
             TextEdit::Insert(text) => {
-                self.edit(|m| m.insert_literal(&text, false));
+                self.edit(|m| m.insert(&text));
             }
             TextEdit::Replace(_) if !whole => return false,
             TextEdit::Replace(text) => {
