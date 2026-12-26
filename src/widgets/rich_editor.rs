@@ -22,7 +22,9 @@ use crate::richtext::{
 };
 use crate::scene::ImageData;
 use crate::spelling::{Passage, Spelling, Typed, underline};
-use crate::text::{Affinity, Direction, StyleRun, TextLayout, TextPosition, WrapMode, bidi};
+use crate::text::{
+    Affinity, Direction, StyleRun, TextLayout, TextPosition, WrapMode, bidi, common_ends,
+};
 use crate::widget::{LayerEntry, LayerKind, LayerStack};
 use crate::{
     AccessRole, Canvas, Color, Constraints, CornerRadii, Event, EventResponse, ImeEvent, Insets,
@@ -61,11 +63,59 @@ struct Geo {
     text: String,
     segs: Vec<Seg>,
     layout: Option<TextLayout>,
+    /// The width its lines were broken at.
+    text_w: f32,
     /// Number shown for a numbered item.
     number: usize,
     /// Whether the block runs from right to left, with its marker on the right.
     rtl: bool,
     image: Option<Rect>,
+}
+
+impl Geo {
+    /// Whether it was built from the text of `block`, with nothing being composed in it.
+    fn shows(&self, block: &Block) -> bool {
+        let runs = block.runs.iter().filter(|r| !r.text.is_empty());
+        let mut at = 0;
+        let same = self.segs.iter().zip(runs.clone()).all(|(seg, run)| {
+            at = seg.range.end;
+            !seg.preedit && seg.marks == run.marks && self.text[seg.range.clone()] == run.text
+        });
+        same && at == self.text.len() && self.segs.len() == runs.count()
+    }
+
+    /// The bytes that are not the same in `now`, by their letters or by how they look. Only the
+    /// part before and the part after are left out.
+    fn changed(&self, now: &Self) -> Range<usize> {
+        let (a, b) = (&self.text, &now.text);
+        let (mut head, mut tail) = common_ends(a, b);
+        for (x, y) in self.segs.iter().zip(&now.segs) {
+            if x.marks != y.marks || x.range != y.range {
+                let same = x.marks == y.marks && x.range.start == y.range.start;
+                let end = x.range.end.min(y.range.end);
+                let start = x.range.start.min(y.range.start);
+                head = head.min(if same { end } else { start });
+                break;
+            }
+        }
+        for (x, y) in self.segs.iter().rev().zip(now.segs.iter().rev()) {
+            let before = |r: &Range<usize>, text: &str| (text.len() - r.start, text.len() - r.end);
+            let (x, y) = (
+                (&x.marks, before(&x.range, a)),
+                (&y.marks, before(&y.range, b)),
+            );
+            if x != y {
+                let same = x.0 == y.0 && x.1.1 == y.1.1;
+                tail = tail.min(if same {
+                    x.1.0.min(y.1.0)
+                } else {
+                    x.1.1.min(y.1.1)
+                });
+                break;
+            }
+        }
+        head..a.len() - tail.min(a.len().min(b.len()) - head)
+    }
 }
 
 /// A link of a reader: its address and the boxes its text covers, in content coordinates.
@@ -119,6 +169,8 @@ pub struct RichTextEditor {
     pressed_link: Option<usize>,
     pasted_image: Option<Vec<u8>>,
     layout_rev: u64,
+    /// The geometry before [`Self::forget_layout`], of which most is still right.
+    old_geo: Vec<Geo>,
     spelling: Spelling,
     /// The revision whose words were checked.
     seen_words: u64,
@@ -169,6 +221,7 @@ impl RichTextEditor {
             pressed_link: None,
             pasted_image: None,
             layout_rev: 0,
+            old_geo: Vec::new(),
             spelling: Spelling::default(),
             seen_words: 0,
             checked: (String::new(), 0),
@@ -334,7 +387,9 @@ impl RichTextEditor {
     /// Drops block geometry that no longer describes the document; the next event or layout
     /// builds it again.
     fn forget_layout(&mut self) {
-        self.geo.clear();
+        if !self.geo.is_empty() {
+            self.old_geo = std::mem::take(&mut self.geo);
+        }
         self.reader_focus = None;
         self.pressed_link = None;
     }
@@ -342,7 +397,10 @@ impl RichTextEditor {
     /// What the block geometry was built from.
     fn geo_stamp(&self, ctx: &UiContext<'_>) -> (u64, u32, u32, bool, u64, u64) {
         let mut composed = DefaultHasher::new();
-        self.preedit.as_ref().map(|p| &p.0).hash(&mut composed);
+        if let Some((text, _)) = &self.preedit {
+            let at = self.editor.selection().head;
+            (text, at.block, at.offset).hash(&mut composed);
+        }
         (
             self.editor.revision(),
             self.content.width.round() as u32,
@@ -396,7 +454,19 @@ impl RichTextEditor {
         }
     }
 
+    /// Builds the geometry of the blocks. Those that did not change keep theirs, and of a changed
+    /// one only the lines around the change are laid out.
     fn build(&mut self, ctx: &UiContext<'_>) {
+        let stamp = self.geo_stamp(ctx);
+        let looks = |k: (u64, u32, u32, bool, u64, u64)| (k.1, k.2, k.3, k.4);
+        let mut old = std::mem::take(&mut self.old_geo);
+        if !self.geo.is_empty() {
+            old = std::mem::take(&mut self.geo);
+        }
+        if self.geo_key.map(looks) != Some(looks(stamp)) {
+            old.clear();
+        }
+        self.geo_key = Some(stamp);
         let t = ctx.theme;
         let s = &t.spacing;
         let width = self.content.width.max(1.);
@@ -410,6 +480,17 @@ impl RichTextEditor {
         let mut prev: Option<&Block> = None;
         let mut side = Direction::LeftToRight;
         let mut out = Vec::with_capacity(doc.blocks.len());
+        let composing = preedit.is_some().then_some(caret.block);
+        let (count, before) = (doc.blocks.len(), old.len());
+        let head = (0..count.min(before))
+            .take_while(|&i| composing != Some(i) && old[i].shows(&doc.blocks[i]))
+            .count();
+        let tail = (1..=count.min(before) - head)
+            .take_while(|&i| {
+                composing != Some(count - i) && old[before - i].shows(&doc.blocks[count - i])
+            })
+            .count();
+        let mut old: Vec<_> = old.into_iter().map(Some).collect();
         for (i, block) in doc.blocks.iter().enumerate() {
             if let Some(p) = prev {
                 y += if p.kind.is_list() && block.kind.is_list() {
@@ -460,81 +541,99 @@ impl RichTextEditor {
                 text: String::new(),
                 segs: Vec::new(),
                 layout: None,
+                text_w,
                 number: counters[block.indent as usize],
                 image: None,
                 rtl: false,
             };
             if block.kind.has_text() {
-                let mut at = 0;
-                let mut inserted = false;
-                for run in &block.runs {
-                    let end = at + run.text.len();
-                    let caret_in = i == caret.block
-                        && preedit.is_some()
-                        && !inserted
-                        && caret.offset >= at
-                        && caret.offset <= end;
-                    if caret_in {
-                        let cut = caret.offset - at;
-                        for (piece, pre) in [
-                            (&run.text[..cut], false),
-                            (preedit.as_deref().unwrap_or(""), true),
-                            (&run.text[cut..], false),
-                        ] {
-                            push_seg(&mut geo, piece, &run.marks, pre);
+                let same = i < head || i >= count - tail;
+                let known = if i >= count - tail {
+                    old[i + before - count].take()
+                } else if i < before - tail {
+                    old[i].take()
+                } else {
+                    None
+                };
+                let fits =
+                    |g: &Geo| (g.size, g.weight, g.mono, g.text_w) == (size, weight, mono, text_w);
+                let mut known = known.filter(fits);
+                if let Some(old) = known.as_mut().filter(|_| same) {
+                    geo.text = std::mem::take(&mut old.text);
+                    geo.segs = std::mem::take(&mut old.segs);
+                } else {
+                    let mut at = 0;
+                    let mut inserted = false;
+                    for run in &block.runs {
+                        let end = at + run.text.len();
+                        let caret_in = i == caret.block
+                            && preedit.is_some()
+                            && !inserted
+                            && caret.offset >= at
+                            && caret.offset <= end;
+                        if caret_in {
+                            let cut = caret.offset - at;
+                            for (piece, pre) in [
+                                (&run.text[..cut], false),
+                                (preedit.as_deref().unwrap_or(""), true),
+                                (&run.text[cut..], false),
+                            ] {
+                                push_seg(&mut geo, piece, &run.marks, pre);
+                            }
+                            inserted = true;
+                        } else {
+                            push_seg(&mut geo, &run.text, &run.marks, false);
                         }
-                        inserted = true;
-                    } else {
-                        push_seg(&mut geo, &run.text, &run.marks, false);
+                        at = end;
                     }
-                    at = end;
+                    if i == caret.block && preedit.is_some() && !inserted {
+                        push_seg(
+                            &mut geo,
+                            preedit.as_deref().unwrap_or(""),
+                            &Marks::default(),
+                            true,
+                        );
+                    }
                 }
-                if i == caret.block && preedit.is_some() && !inserted {
-                    push_seg(
-                        &mut geo,
-                        preedit.as_deref().unwrap_or(""),
-                        &Marks::default(),
-                        true,
-                    );
-                }
-                let styles: Vec<StyleRun> = geo
-                    .segs
-                    .iter()
-                    .map(|seg| {
-                        let w = if seg.marks.bold {
-                            FontWeight::Bold
-                        } else {
-                            weight
-                        };
-                        let role = if mono || seg.marks.code {
-                            FontRole::Mono
-                        } else {
-                            FontRole::Ui
-                        };
-                        let slant = if seg.marks.italic {
-                            FontStyle::Italic
-                        } else {
-                            FontStyle::Normal
-                        };
-                        StyleRun::new(seg.range.clone(), w)
-                            .with_font(role, slant)
-                            .with_padding(if seg.marks.code { s.s1 } else { 0. })
-                    })
-                    .collect();
-                let build = || {
-                    TextLayout::styled(
-                        &geo.text,
-                        size,
-                        weight,
-                        WrapMode::Word,
-                        Some(text_w),
-                        &styles,
-                    )
+                let style = |seg: &Seg| {
+                    let w = if seg.marks.bold {
+                        FontWeight::Bold
+                    } else {
+                        weight
+                    };
+                    let role = if mono || seg.marks.code {
+                        FontRole::Mono
+                    } else {
+                        FontRole::Ui
+                    };
+                    let slant = if seg.marks.italic {
+                        FontStyle::Italic
+                    } else {
+                        FontStyle::Normal
+                    };
+                    StyleRun::new(seg.range.clone(), w)
+                        .with_font(role, slant)
+                        .with_padding(if seg.marks.code { s.s1 } else { 0. })
+                };
+                let lay_out = || {
+                    let styles = || geo.segs.iter().map(style).collect::<Vec<_>>();
+                    if let Some(old) = known {
+                        let changed = (!same).then(|| old.changed(&geo));
+                        if let Some(mut layout) = old.layout {
+                            let done = changed
+                                .is_none_or(|part| layout.change(&geo.text, part, &styles()));
+                            if done {
+                                return layout;
+                            }
+                        }
+                    }
+                    let (wrap, styles) = (WrapMode::Word, styles());
+                    TextLayout::styled(&geo.text, size, weight, wrap, Some(text_w), &styles)
                 };
                 let mut layout = if mono {
-                    font::with_text_style(FontRole::Mono, FontStyle::Normal, build)
+                    font::with_text_style(FontRole::Mono, FontStyle::Normal, lay_out)
                 } else {
-                    build()
+                    lay_out()
                 };
                 // Code starts on the left. A block without letters goes on like the one before.
                 if !mono {
@@ -1105,7 +1204,6 @@ impl Widget for RichTextEditor {
         let stamp = self.geo_stamp(ctx);
         if self.geo_key != Some(stamp) || self.geo.is_empty() {
             self.build(ctx);
-            self.geo_key = Some(stamp);
         }
         // Also when only the height changed: a box that grew shows its text from the start.
         self.clamp_scroll();
@@ -2130,15 +2228,15 @@ impl RichTextEditor {
         true
     }
     fn after_edit(&mut self, edited: bool, ctx: &UiContext<'_>) {
-        self.layout_rev += 1;
-        self.build(ctx);
+        if self.geo_key != Some(self.geo_stamp(ctx)) || self.geo.is_empty() {
+            self.build(ctx);
+        }
         let head = self.editor.selection().head;
         let layout = self.geo.get(head.block).and_then(|g| g.layout.as_ref());
         if edited && layout.is_some_and(TextLayout::has_rtl) {
             // The caret stays with the letter that was typed.
             self.side = (head, Affinity::Upstream);
         }
-        self.geo_key = Some(self.geo_stamp(ctx));
         self.clamp_scroll();
         self.refresh_suggestions();
         self.place_popup(ctx);
@@ -2190,6 +2288,101 @@ mod tests {
         h.widget.geo[0].number = 99;
         h.layout();
         assert_eq!(h.widget.geo[0].number, 99);
+    }
+
+    #[test]
+    fn an_edit_gives_the_geometry_of_a_new_editor() {
+        let long = "Some **bold words** and `code in it` with *more* text. ".repeat(20);
+        let source = format!("# Head\n\n{long}\n\n1. one\n2. two\n\n```\nlet a;\n```\n\n{long}");
+        let field = RichTextEditor::new().with_markdown(&source);
+        let mut h = HeadlessHost::new(field, Theme::default_dark(), 240, 400, 1., false);
+        h.focused = Some(h.widget.id());
+        h.layout();
+        let ctrl = crate::Modifiers {
+            ctrl: true,
+            ..Default::default()
+        };
+        let key = |key, modifiers| Event::KeyDown {
+            key,
+            modifiers,
+            keypad: false,
+        };
+        let plain = crate::Modifiers::default();
+        let composed = |text: &str| {
+            Event::Ime(ImeEvent::Preedit {
+                text: text.into(),
+                selection: None,
+                replacement: None,
+            })
+        };
+        let events = [
+            Event::TextInput("word ".into()),
+            Event::TextInput("a".into()),
+            key(Key::Backspace, plain),
+            key(Key::Enter, plain),
+            key(Key::Backspace, plain),
+            composed("ka"),
+            composed("kan"),
+            composed(""),
+            key(Key::Character('b'), ctrl),
+            key(Key::Character('z'), ctrl),
+            key(Key::Delete, plain),
+        ];
+        let ends = [
+            (0, 2, 2),
+            (1, 0, 3),
+            (1, 200, 290),
+            (1, 640, 641),
+            (3, 1, 1),
+            (4, 3, 5),
+            (5, 11, 60),
+        ];
+        for (block, from, to) in ends {
+            for event in &events {
+                let to = if matches!(event, Event::Ime(_)) {
+                    from
+                } else {
+                    to
+                };
+                if h.widget.preedit.is_none() {
+                    h.widget.editor.set_selection(Selection {
+                        anchor: Pos::new(block, from),
+                        head: Pos::new(block, to),
+                    });
+                }
+                h.dispatch(event);
+                h.layout();
+                let ctx = UiContext {
+                    theme: &h.theme,
+                    focused: h.focused,
+                    scale_factor: 1.,
+                    compact: false,
+                    focus_visible: false,
+                };
+                let show = |field: &RichTextEditor| -> Vec<_> {
+                    let geo = field.geo.iter();
+                    geo.map(|g| {
+                        (
+                            g.y,
+                            g.height,
+                            g.number,
+                            g.text.clone(),
+                            g.layout.clone().map(|l| (l.lines, l.size)),
+                        )
+                    })
+                    .collect()
+                };
+                let kept = show(&h.widget);
+                h.widget.geo.clear();
+                h.widget.old_geo.clear();
+                h.widget.build(&ctx);
+                assert_eq!(
+                    kept,
+                    show(&h.widget),
+                    "{event:?} in block {block} at {from}"
+                );
+            }
+        }
     }
 
     /// Inline code used to be measured in the interface font and drawn in the fixed-pitch one,

@@ -323,6 +323,57 @@ fn find_safe_grapheme_anchor(text: &str, pos: usize) -> usize {
     0
 }
 
+/// How many bytes two texts have in common at their start and, of the rest, at their end. No
+/// character is cut in two.
+pub(crate) fn common_ends(a: &str, b: &str) -> (usize, usize) {
+    // Slices are compared in one piece by the machine, so the pieces grow until they differ.
+    fn common<'a>(a: &'a [u8], b: &'a [u8], end: bool) -> usize {
+        let most = a.len().min(b.len());
+        let part = |s: &'a [u8], from: usize, to: usize| {
+            if end {
+                &s[s.len() - to..s.len() - from]
+            } else {
+                &s[from..to]
+            }
+        };
+        let (mut same, mut step) = (0, 64);
+        while same < most {
+            let to = most.min(same + step);
+            if part(a, same, to) == part(b, same, to) {
+                same = to;
+                step *= 2;
+            } else if to - same <= 8 {
+                break;
+            } else {
+                step = (to - same) / 2;
+            }
+        }
+        while same < most && part(a, same, same + 1) == part(b, same, same + 1) {
+            same += 1;
+        }
+        same
+    }
+    let mut head = common(a.as_bytes(), b.as_bytes(), false);
+    while !a.is_char_boundary(head) || !b.is_char_boundary(head) {
+        head -= 1;
+    }
+    let mut tail = common(&a.as_bytes()[head..], &b.as_bytes()[head..], true);
+    while !a.is_char_boundary(a.len() - tail) || !b.is_char_boundary(b.len() - tail) {
+        tail -= 1;
+    }
+    (head, tail)
+}
+
+/// The first place in `text` where a letter begins whatever stands before `text`.
+pub(crate) fn first_break(text: &str) -> Option<usize> {
+    let mut chars = text.char_indices();
+    let (_, mut before) = chars.next()?;
+    chars.find_map(|(at, c)| {
+        let found = is_guaranteed_break(std::mem::replace(&mut before, c), c);
+        found.then_some(at)
+    })
+}
+
 /// Returns `true` when UAX #29 rules guarantee a grapheme boundary between `prev` and `curr`
 /// regardless of wider context.
 fn is_guaranteed_break(prev: char, curr: char) -> bool {

@@ -4,7 +4,8 @@
 use rusty_gui::font::FontWeight;
 use rusty_gui::text::{
     Edit, EditorState, History, Movement, Selection, TextBuffer, TextLayout, TextPosition,
-    clamp_to_char_boundary, clamp_to_grapheme_boundary, next_grapheme, prev_grapheme,
+    clamp_to_char_boundary, clamp_to_grapheme_boundary, next_grapheme, next_word, prev_grapheme,
+    prev_word,
 };
 
 #[test]
@@ -516,5 +517,32 @@ fn backspace_after_a_dangling_emoji_joiner_keeps_the_emoji() {
         let mut editor = EditorState::single_line(format!("👩🏽\u{200d}{ch}"));
         editor.apply(Edit::DeleteBackward, None);
         assert_eq!(editor.text(), "👩🏽\u{200d}");
+    }
+}
+
+#[test]
+fn one_line_of_any_length_is_edited_by_letters_and_words() {
+    // Flags pair up from the first one, so the place of a letter can hang on much text before it.
+    for part in ["ab cd-", "\u{1F1E6}\u{1F1FA}", "e\u{301}\u{302}", "x"] {
+        let text = part.repeat(700);
+        for at in [0, 1, 5, 1400, 2801, text.len()] {
+            let mut editor = EditorState::multiline(text.clone());
+            editor.selection = Selection::caret(at);
+            for (movement, find) in [
+                (Movement::Left, prev_grapheme as fn(&str, usize) -> usize),
+                (Movement::Right, next_grapheme),
+                (Movement::WordLeft, prev_word),
+                (Movement::WordRight, next_word),
+            ] {
+                let from = clamp_to_grapheme_boundary(&text, at);
+                editor.selection = Selection::caret(at);
+                editor.apply(Edit::Move(movement), None);
+                let want = find(&text, from);
+                assert_eq!(
+                    editor.selection.head, want,
+                    "{movement:?} from {at} in {part:?}"
+                );
+            }
+        }
     }
 }

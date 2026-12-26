@@ -164,6 +164,13 @@ fn breaks_after(c: char) -> bool {
     c.is_whitespace() && !matches!(c, '\u{A0}' | '\u{2007}' | '\u{202F}')
 }
 
+#[derive(Default)]
+struct NewLines {
+    lines: Vec<TextLine>,
+    stops: Vec<Vec<(usize, f32)>>,
+    mixed: Vec<Option<Box<MixedLine>>>,
+}
+
 struct Cluster {
     range: Range<usize>,
     advance: f32,
@@ -428,10 +435,14 @@ impl TextLayout {
             if let Some((base, removed)) = &buffer.change {
                 if self.version == Some(*base) {
                     let delta = buffer.len() as isize - self.text.len() as isize;
-                    let mut start = removed.start;
-                    // An insertion after a bare CR can form a CRLF pair.
-                    if start > 0 && self.text.as_bytes()[start - 1] == b'\r' {
-                        start -= 1;
+                    let start = self.before_line_end(removed.start);
+                    let inserted =
+                        buffer.slice(removed.start..removed.end.saturating_add_signed(delta));
+                    self.text.replace_range(removed.clone(), &inserted);
+                    self.version = Some(buffer.version);
+                    let rtl = bidi::has_rtl(&inserted);
+                    if let Some(count) = self.reflow(start..removed.end, delta, rtl, &[]) {
+                        return count;
                     }
                     let mut first = self.line_index_for_position(TextPosition::at(start));
                     while first > 0 && self.lines[first - 1].is_soft_wrapped {
@@ -445,10 +456,6 @@ impl TextLayout {
                         ..self.lines[last]
                             .end_with_newline
                             .saturating_add_signed(delta);
-                    let inserted =
-                        buffer.slice(removed.start..removed.end.saturating_add_signed(delta));
-                    self.text.replace_range(removed.clone(), &inserted);
-                    self.version = Some(buffer.version);
                     return self.splice(first..last + 1, affected, delta, &[]);
                 }
             }
@@ -463,6 +470,97 @@ impl TextLayout {
         self.lines.iter().filter(|l| !l.is_soft_wrapped).count()
     }
 
+    /// Takes over `text`, which differs from the text before only in the bytes `old`, also in its
+    /// `styles`. Returns `false` when it has to be laid out from the start.
+    pub(crate) fn change(&mut self, text: &str, old: Range<usize>, styles: &[StyleRun]) -> bool {
+        if self.is_outdated() {
+            return false;
+        }
+        let delta = text.len() as isize - self.text.len() as isize;
+        let start = self.before_line_end(old.start);
+        let new = &text[old.start..old.end.saturating_add_signed(delta)];
+        let rtl = bidi::has_rtl(new);
+        self.text.replace_range(old.clone(), new);
+        self.version = None;
+        self.reflow(start..old.end, delta, rtl, styles).is_some()
+    }
+
+    /// An insertion after a bare CR can form a CRLF pair.
+    fn before_line_end(&self, at: usize) -> usize {
+        at - usize::from(at > 0 && self.text.as_bytes()[at - 1] == b'\r')
+    }
+
+    /// Lays out only the lines around a change of `old` bytes, which is in `text` already, and
+    /// returns the number of paragraphs it touched. The lines behind it are kept from the first
+    /// one that begins where one began before. `None` where a direction has to be known from the
+    /// whole paragraph.
+    fn reflow(
+        &mut self,
+        old: Range<usize>,
+        delta: isize,
+        rtl: bool,
+        styles: &[StyleRun],
+    ) -> Option<usize> {
+        let mut first = self.line_index_for_position(TextPosition::at(old.start));
+        let until = self.line_index_for_position(TextPosition::at(old.end));
+        if rtl || self.mixed[first..=until].iter().any(Option::is_some) {
+            return None;
+        }
+        // The line before can take in a word that became shorter, and a word that is longer than
+        // its line reaches back one more.
+        for _ in 0..2 {
+            if first > 0 && self.lines[first - 1].is_soft_wrapped {
+                first -= 1;
+            }
+        }
+        let start = self.lines[first].range.start;
+        let changed = old.end.saturating_add_signed(delta);
+        let mut more = 4;
+        loop {
+            let mut last = until;
+            while self.lines[last].is_soft_wrapped && last < until + more {
+                last += 1;
+            }
+            let cut = self.lines[last].is_soft_wrapped;
+            let end = self.lines[last].end_with_newline;
+            let bytes = start..end.saturating_add_signed(delta);
+            let mut paragraphs = split_paragraphs(&self.text[bytes.clone()]);
+            if !cut && last + 1 < self.lines.len() {
+                paragraphs.pop();
+            }
+            let count = paragraphs.len();
+            let mut new = NewLines::default();
+            let mut clusters = Vec::new();
+            let mut kept = (!cut).then_some(last + 1);
+            for (i, para) in paragraphs.iter().enumerate() {
+                let text = start + para.range.start..start + para.range.end;
+                clusters.clear();
+                let open = (
+                    i == 0 && first > 0 && self.lines[first - 1].is_soft_wrapped,
+                    cut && i + 1 == count,
+                );
+                self.measure_plain(text.clone(), open, styles, &mut clusters);
+                let known = |at: usize| {
+                    let before = at.checked_add_signed(-delta).filter(|_| at > changed)?;
+                    let lines = &self.lines[first..=last];
+                    let found = lines.binary_search_by_key(&before, |l| l.range.start);
+                    found.ok().map(|found| first + found)
+                };
+                let newline = start + para.end_with_newline;
+                if let Some(at) = self.break_lines(&clusters, None, text, newline, &mut new, known)
+                {
+                    kept = Some(at);
+                    break;
+                }
+            }
+            if let Some(kept) = kept {
+                self.replace_lines(first..kept, new, delta);
+                return Some(count);
+            }
+            more *= 4;
+        }
+    }
+
     fn splice(
         &mut self,
         old: Range<usize>,
@@ -470,93 +568,112 @@ impl TextLayout {
         delta: isize,
         styles: &[StyleRun],
     ) -> usize {
-        let lh = font::line_height(self.font_size).max(1.);
-        let baseline = ((lh + self.font_size * 0.72) * 0.5).clamp(0., lh);
         let mut paragraphs = split_paragraphs(&self.text[bytes.clone()]);
         if old.end < self.lines.len() {
             paragraphs.pop();
         }
         let count = paragraphs.len();
-        let mut lines = vec![];
-        let mut stops = vec![];
-        let mut mixed = vec![];
+        let mut new = NewLines::default();
         let mut clusters = vec![];
         for para in paragraphs {
-            let start = para.range.start + bytes.start;
-            let end = para.range.end + bytes.start;
+            let text = para.range.start + bytes.start..para.range.end + bytes.start;
             clusters.clear();
-            let bidi = bidi::has_rtl(&self.text[start..end])
-                .then(|| Bidi::new(&self.text[start..end], None));
+            let bidi = bidi::has_rtl(&self.text[text.clone()])
+                .then(|| Bidi::new(&self.text[text.clone()], None));
             match &bidi {
-                Some(bidi) => self.measure_mixed(bidi, start..end, styles, &mut clusters),
-                None => self.measure_plain(start..end, styles, &mut clusters),
+                Some(bidi) => self.measure_mixed(bidi, text.clone(), styles, &mut clusters),
+                None => self.measure_plain(text.clone(), (false, false), styles, &mut clusters),
             }
-            let mut i = 0;
-            loop {
-                let mut j = i;
-                let mut width = 0.;
-                let mut word_break = i;
-                let mut row = vec![(0, 0.)];
-                let line_start = clusters.get(i).map_or(start, |c| c.range.start);
-                while let Some(c) = clusters.get(j) {
-                    let mut next = width
-                        + (if i == j {
-                            c.advance - c.kern
-                        } else {
-                            c.advance
-                        });
-                    // Spaces that do not fit hang at the end of the line they follow, so the
-                    // next line starts with a word.
-                    let hangs = self.wrap == WrapMode::Word && c.whitespace && j > i;
-                    if let (true, Some(max)) = (hangs, self.limit) {
-                        next = next.min(max.max(width));
-                    }
-                    if j > i
-                        && !hangs
-                        && self.wrap != WrapMode::None
-                        && self.limit.is_some_and(|max| next > max + HAIR)
-                    {
-                        if self.wrap == WrapMode::Word && word_break > i {
-                            j = word_break;
-                            row.truncate(j - i + 1);
-                            width = row[j - i].1;
-                        }
-                        break;
-                    }
-                    width = next;
-                    row.push((c.range.end - line_start, width));
-                    j += 1;
-                    if c.whitespace {
-                        word_break = j;
-                    }
-                }
-                let soft = j < clusters.len();
-                let line_end = clusters.get(j).map_or(end, |c| c.range.start);
-                let y = (old.start + lines.len()) as f32 * lh;
-                lines.push(TextLine {
-                    range: line_start..line_end,
-                    end_with_newline: if soft {
-                        line_end
+            let newline = bytes.start + para.end_with_newline;
+            self.break_lines(&clusters, bidi.as_ref(), text, newline, &mut new, |_| None);
+        }
+        self.replace_lines(old, new, delta);
+        count
+    }
+
+    /// Breaks the letters of the paragraph `text` into lines. It stops where a line begins that is
+    /// `known` from before, and returns that line.
+    fn break_lines(
+        &self,
+        clusters: &[Cluster],
+        bidi: Option<&Bidi>,
+        text: Range<usize>,
+        newline: usize,
+        new: &mut NewLines,
+        known: impl Fn(usize) -> Option<usize>,
+    ) -> Option<usize> {
+        let Range { start, end } = text;
+        let mut i = 0;
+        loop {
+            let mut j = i;
+            let mut width = 0.;
+            let mut word_break = i;
+            let mut row = vec![(0, 0.)];
+            let line_start = clusters.get(i).map_or(start, |c| c.range.start);
+            if let Some(line) = known(line_start) {
+                return Some(line);
+            }
+            while let Some(c) = clusters.get(j) {
+                let mut next = width
+                    + (if i == j {
+                        c.advance - c.kern
                     } else {
-                        bytes.start + para.end_with_newline
-                    },
-                    is_soft_wrapped: soft,
-                    bounds: Rect::new(0., y, width, lh),
-                    baseline: y + baseline,
-                });
-                mixed.push(bidi.as_ref().map(|bidi| {
-                    let line = line_start - start..line_end - start;
-                    let hangs = self.wrap == WrapMode::Word && self.limit.is_some();
-                    let text = &self.text[start..end];
-                    Box::new(MixedLine::new(bidi, text, line, &row, hangs))
-                }));
-                stops.push(row);
-                *self.widths.entry(width.to_bits()).or_default() += 1;
-                if !soft {
+                        c.advance
+                    });
+                // Spaces that do not fit hang at the end of the line they follow, so the
+                // next line starts with a word.
+                let hangs = self.wrap == WrapMode::Word && c.whitespace && j > i;
+                if let (true, Some(max)) = (hangs, self.limit) {
+                    next = next.min(max.max(width));
+                }
+                if j > i
+                    && !hangs
+                    && self.wrap != WrapMode::None
+                    && self.limit.is_some_and(|max| next > max + HAIR)
+                {
+                    if self.wrap == WrapMode::Word && word_break > i {
+                        j = word_break;
+                        row.truncate(j - i + 1);
+                        width = row[j - i].1;
+                    }
                     break;
                 }
-                i = j;
+                width = next;
+                row.push((c.range.end - line_start, width));
+                j += 1;
+                if c.whitespace {
+                    word_break = j;
+                }
             }
+            let soft = j < clusters.len();
+            let line_end = clusters.get(j).map_or(end, |c| c.range.start);
+            new.lines.push(TextLine {
+                range: line_start..line_end,
+                end_with_newline: if soft { line_end } else { newline },
+                is_soft_wrapped: soft,
+                bounds: Rect::new(0., 0., width, 0.),
+                baseline: 0.,
+            });
+            new.mixed.push(bidi.map(|bidi| {
+                let line = line_start - start..line_end - start;
+                let hangs = self.wrap == WrapMode::Word && self.limit.is_some();
+                let text = &self.text[start..end];
+                Box::new(MixedLine::new(bidi, text, line, &row, hangs))
+            }));
+            new.stops.push(row);
+            if !soft {
+                return None;
+            }
+            i = j;
+        }
+    }
+
+    /// Puts `new` in the place of the lines `old` and moves those behind them by `delta` bytes.
+    fn replace_lines(&mut self, old: Range<usize>, new: NewLines, delta: isize) {
+        let lh = font::line_height(self.font_size).max(1.);
+        let baseline = ((lh + self.font_size * 0.72) * 0.5).clamp(0., lh);
+        for line in &new.lines {
+            *self.widths.entry(line.bounds.width.to_bits()).or_default() += 1;
         }
         for line in &self.lines[old.clone()] {
             let key = line.bounds.width.to_bits();
@@ -567,20 +684,22 @@ impl TextLayout {
                 }
             }
         }
-        let suffix = old.start + lines.len();
+        let suffix = old.start + new.lines.len();
         let moved = suffix != old.end || delta != 0;
-        self.lines.splice(old.clone(), lines);
-        self.stops.splice(old.clone(), stops);
-        self.mixed.splice(old.clone(), mixed);
+        self.lines.splice(old.clone(), new.lines);
+        self.stops.splice(old.clone(), new.stops);
+        self.mixed.splice(old.clone(), new.mixed);
         self.place_lines(old.start..suffix);
-        if moved {
-            for (i, line) in self.lines[suffix..].iter_mut().enumerate() {
+        let below = if moved { self.lines.len() } else { suffix };
+        for (i, line) in self.lines[..below].iter_mut().enumerate().skip(old.start) {
+            if i >= suffix {
                 line.range.start = line.range.start.saturating_add_signed(delta);
                 line.range.end = line.range.end.saturating_add_signed(delta);
                 line.end_with_newline = line.end_with_newline.saturating_add_signed(delta);
-                line.bounds.y = (suffix + i) as f32 * lh;
-                line.baseline = line.bounds.y + baseline;
             }
+            line.bounds.y = i as f32 * lh;
+            line.bounds.height = lh;
+            line.baseline = line.bounds.y + baseline;
         }
         self.size = Size::new(
             self.widths
@@ -588,13 +707,14 @@ impl TextLayout {
                 .map_or(0., |(&w, _)| f32::from_bits(w)),
             self.lines.len() as f32 * lh,
         );
-        count
     }
 
-    /// The letters of a paragraph that has none from right to left.
+    /// The letters of a paragraph that has none from right to left. `open` says whether it goes on
+    /// before and behind the range.
     fn measure_plain(
         &self,
         Range { start, end }: Range<usize>,
+        open: (bool, bool),
         styles: &[StyleRun],
         clusters: &mut Vec<Cluster>,
     ) {
@@ -616,13 +736,16 @@ impl TextLayout {
             for group in run.glyphs.chunk_by(|a, b| a.cluster == b.cluster) {
                 let r = &group[0].cluster;
                 let range = at + r.start..at + r.end;
-                let padding = span.map_or(0., |s| s.padding);
                 let mut advance = group.iter().map(|g| g.advance).sum::<f32>();
-                if range.start == at {
-                    advance += padding;
-                }
-                if range.end == until {
-                    advance += padding;
+                if let Some(s) = span {
+                    let cut = open.0 && at == start && s.range.start < at;
+                    if range.start == at && !cut {
+                        advance += s.padding;
+                    }
+                    let cut = open.1 && until == end && s.range.end > until;
+                    if range.end == until && !cut {
+                        advance += s.padding;
+                    }
                 }
                 clusters.push(Cluster {
                     whitespace: self.text[range.clone()].starts_with(breaks_after),
