@@ -3,6 +3,7 @@
 ## Unreleased
 
 - **The icon in i3bar, polybar and other panels with the older tray of X11.** They showed nothing. A press on it arrives as `TrayEvent::Click`. These panels know no menus, so the menu stays with the newer ones. It needs `TrayConfig::waiting_for_host`.
+- **Windows on sway** that open together all appear. In a test with three, the third one was missing in most starts, because it sent its first picture before sway knew the window.
 - **Overlays on i3** stay where the program puts them. They became a bar across the whole screen.
 - **Programs started from a terminal** can start shells of their own: `spawn_group_leader` gives a child a session of its own then. A login shell stopped at the terminal and never answered.
 - **A tap goes to what the finger came down on.** When a list moves before the finger lifts, the row that was touched gets the tap where it is now, and also the menu of a held finger. When it is gone or covered, nothing is pressed. A widget that draws many rows under one id and changes their names tells them apart with `Semantics::with_identifier`.

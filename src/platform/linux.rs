@@ -1409,6 +1409,8 @@ mod x11 {
         XSetWMProtocols(Handle, Xid, *mut Xid, i32) -> i32;
         XSelectInput(Handle, Xid, c_long) -> i32;
         XMapWindow(Handle, Xid) -> i32;
+        XSetWindowBackground(Handle, Xid, c_ulong) -> i32;
+        XSetWindowBackgroundPixmap(Handle, Xid, Xid) -> i32;
         XCreateGC(Handle, Xid, c_ulong, Handle) -> Handle;
         XFreeGC(Handle, Handle) -> i32;
         XCreatePixmap(Handle, Xid, u32, u32, u32) -> Xid;
@@ -2053,6 +2055,7 @@ mod x11 {
                     }
                 }
                 let start = panel.is_none().then(|| window.take_start()).flatten();
+                window.bare();
                 (x.XMapWindow)(display, id);
                 if let Some(start) = start {
                     window.end_start(start);
@@ -2064,6 +2067,14 @@ mod x11 {
                 (x.XFlush)(display);
                 Ok(window)
             }
+        }
+
+        /// Leaves the window without a background until the server asks for its picture: sway
+        /// loses a first picture that comes before it knows the window, and the window then stays
+        /// invisible. `Slot::seen` gives the background back.
+        fn bare(&self) {
+            // SAFETY: a plain call on a live connection and window. No pixmap means none at all.
+            unsafe { (self.c.x.XSetWindowBackgroundPixmap)(self.c.display, self.id, 0) };
         }
 
         /// Sets both the legacy name and the UTF-8 `_NET_WM_NAME` that window managers read.
@@ -2818,6 +2829,8 @@ mod x11 {
         cursor: CursorIcon,
         closing: bool,
         exposed: Vec<Expose>,
+        /// The server has not asked for a picture since the window appeared.
+        awaited: bool,
         /// Where the window stands on the screen, until it moves.
         origin: Option<Point>,
         /// How many pixels it has.
@@ -2873,6 +2886,21 @@ mod x11 {
             } else {
                 self.closing = true;
             }
+        }
+
+        /// The window is on the screen and wants its picture.
+        fn seen(&mut self, part: Expose) {
+            if std::mem::take(&mut self.awaited) {
+                let c = &self.window.c;
+                // SAFETY: a plain call on a live connection and window.
+                unsafe { (c.x.XSetWindowBackground)(c.display, self.window.id, 0) };
+            }
+            self.exposed.push(part);
+        }
+
+        /// A hidden window is drawn too when somebody watches it from elsewhere.
+        fn wants_frame(&self) -> bool {
+            (self.off_screen || !self.awaited) && self.host.wants_frame()
         }
 
         /// Brings the window to the front, also a hidden one.
@@ -3284,6 +3312,7 @@ mod x11 {
                 cursor: CursorIcon::Default,
                 closing: false,
                 exposed: Vec::new(),
+                awaited: true,
                 origin: None,
                 pixels: shown,
                 fit: None,
@@ -3467,6 +3496,15 @@ mod x11 {
             if slot.frame_event(event) {
                 return Ok(());
             }
+            if kind == EXPOSE {
+                // SAFETY: the member of this kind of event.
+                slot.seen(unsafe { event.expose });
+                return Ok(());
+            }
+            if kind == UNMAP {
+                slot.awaited = true;
+                slot.window.bare();
+            }
             let Slot {
                 window,
                 host,
@@ -3483,7 +3521,6 @@ mod x11 {
             } = slot;
             unsafe {
                 match event.kind {
-                    EXPOSE => slot.exposed.push(event.expose),
                     CONFIGURE => {
                         let e = event.configure;
                         if e.width > 0 && e.height > 0 {
@@ -3571,7 +3608,7 @@ mod x11 {
                 if !slot.closing {
                     slot.suit(&self.screens)?;
                 }
-                if (slot.host.wants_frame() || !slot.exposed.is_empty()) && !slot.closing {
+                if (slot.wants_frame() || !slot.exposed.is_empty()) && !slot.closing {
                     slot.present()?;
                     painted = true;
                 }
@@ -3632,7 +3669,7 @@ mod x11 {
                 if stirred && self.typing.wants_target() {
                     self.aim();
                 }
-                if self.slots.iter().any(|slot| slot.host.wants_frame()) {
+                if self.slots.iter().any(Slot::wants_frame) {
                     continue;
                 }
 
