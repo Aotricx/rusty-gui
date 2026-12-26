@@ -2,7 +2,7 @@
 use super::touch::Over;
 use crate::{
     Color, CornerRadii, Point, Rect, Transform2D, font,
-    scene::{Primitive, Scene},
+    scene::{Primitive, Scene, reduce::Allowance},
     text::bidi::{Direction, direction},
 };
 
@@ -17,7 +17,7 @@ fn radii(r: CornerRadii) -> [f32; 4] {
 }
 
 /// Where the commands of a group land: a scale and an offset, and what fades and cuts them.
-struct Place {
+struct Place<'a> {
     scale: (f32, f32),
     /// What letters, lines and corners grow by.
     size: f32,
@@ -26,8 +26,9 @@ struct Place {
     clip: Rect,
     /// Pixels of the screen for a point.
     density: f32,
+    allowance: &'a Allowance,
 }
-impl Place {
+impl Place<'_> {
     fn point(&self, x: f32, y: f32) -> [f32; 2] {
         let (a, d) = self.scale;
         [x * a + self.offset.x, y * d + self.offset.y]
@@ -47,7 +48,7 @@ impl Place {
 }
 
 /// Packs `scene` into `out`. Images go into `textures` and are named, or whole into the stream
-/// without it.
+/// without it. Returns whether a picture wants another frame, as `pixels` were not enough for it.
 pub(super) fn encode(
     out: &mut Vec<u8>,
     scene: &Scene,
@@ -55,8 +56,9 @@ pub(super) fn encode(
     mut textures: Option<&mut super::Textures>,
     over: Option<&Over>,
     above: Option<&Scene>,
-    density: f32,
-) {
+    (density, pixels): (f32, usize),
+) -> bool {
+    let allowance = Allowance::new(pixels);
     if let Some(textures) = &mut textures {
         textures.clear();
     }
@@ -69,15 +71,17 @@ pub(super) fn encode(
         opacity: 1.,
         clip: view,
         density,
+        allowance: &allowance,
     };
     write(out, scene, view, &place, &mut textures, over);
     if let Some(above) = above {
         write(out, above, view, &place, &mut textures, None);
     }
+    allowance.waits()
 }
 
 /// Where the content of an area goes that is pulled past its end, and the clips of that content.
-fn pulled(scene: &Scene, over: &Over, density: f32) -> (Place, Vec<bool>) {
+fn pulled<'a>(scene: &Scene, over: &Over, still: &Place<'a>) -> (Place<'a>, Vec<bool>) {
     let mut inside = vec![false; scene.clips.len()];
     let mut shown = over.view;
     for (i, clip) in scene.clips.iter().enumerate() {
@@ -104,7 +108,7 @@ fn pulled(scene: &Scene, over: &Over, density: f32) -> (Place, Vec<bool>) {
         offset,
         opacity: 1.,
         clip: shown,
-        density,
+        ..*still
     };
     (place, inside)
 }
@@ -118,7 +122,7 @@ fn write(
     textures: &mut Option<&mut super::Textures>,
     over: Option<&Over>,
 ) {
-    let over = over.map(|over| (pulled(scene, over, place.density), over.view));
+    let over = over.map(|over| (pulled(scene, over, place), over.view));
     let still = place;
     for cmd in &scene.commands {
         let covers = |v: &Rect| {
@@ -158,7 +162,7 @@ fn write(
         let mut h = [0u32; 24];
         h[2..6].copy_from_slice(&rect(clip, Point::ZERO).map(f32::to_bits));
         let mut payload: &[u8] = &[];
-        let (layer, corners);
+        let (layer, corners, image);
         let (kind, bounds, radius, color) = match &cmd.primitive {
             Primitive::Quad(q) => {
                 h[15] = argb(place.color(q.border));
@@ -217,7 +221,8 @@ fn write(
             Primitive::Image(i) => {
                 let whole = place.rect(rect(i.mapped_rect(), p));
                 h[16..20].copy_from_slice(&whole.map(f32::to_bits));
-                let image = (i.data).sized(whole[2] * place.density, whole[3] * place.density);
+                let (w, tall) = (whole[2] * place.density, whole[3] * place.density);
+                image = i.data.sized_within(w, tall, place.allowance);
                 h[20] = (i.opacity * place.opacity).to_bits();
                 let id = image.texture_id().0;
                 // Integer texture tokens stay exact through a float32 scene slot.
@@ -255,7 +260,7 @@ fn write(
                     offset: Point::new(x, y),
                     opacity: g.opacity() * place.opacity,
                     clip,
-                    density: place.density,
+                    ..*place
                 };
                 write(out, g.scene(), g.source(), &inner, textures, None);
                 continue;

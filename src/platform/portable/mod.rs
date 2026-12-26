@@ -13,6 +13,7 @@ use crate::{
     },
     input::{TextKind, utf16_to_utf8},
     ipc::{JsonValue, to_json_string},
+    scene::reduce::Allowance,
     *,
 };
 pub use calls::{
@@ -174,7 +175,8 @@ pub(crate) fn stream(scene: &crate::scene::Scene, size: Size) -> Vec<u8> {
     let mut stream = Vec::new();
     let view = Rect::new(0.0, 0.0, size.width, size.height);
     // How large it will be shown is not known here, so pictures stay whole.
-    scene::encode(&mut stream, scene, view, None, None, None, f32::INFINITY);
+    let whole = (f32::INFINITY, usize::MAX);
+    scene::encode(&mut stream, scene, view, None, None, None, whole);
     stream
 }
 
@@ -276,6 +278,10 @@ pub struct PortableHost<W: Widget> {
     dirty: bool,
     stream: Vec<u8>,
     textures: Textures,
+    /// How much of large pictures each frame may read.
+    pixels: usize,
+    /// Whether a picture is shown roughly until the next frames.
+    unfinished: bool,
     previous_focus: Option<WidgetId>,
     document: Option<crate::input::EditorPart>,
     kind: Option<TextKind>,
@@ -322,6 +328,8 @@ impl<W: Widget> PortableHost<W> {
             dirty: true,
             stream: vec![],
             textures: HashMap::new(),
+            pixels: Allowance::of_a_frame(),
+            unfinished: false,
             previous_focus: None,
             document: None,
             kind: None,
@@ -533,7 +541,7 @@ impl<W: Widget> PortableHost<W> {
         self.caret
     }
     fn flags(&self) -> i32 {
-        let touch = self.touch.needs_tick();
+        let touch = self.touch.needs_tick() || self.unfinished;
         let tick = touch || self.host.is_tick_armed();
         (i32::from(self.dirty) * 2)
             | (i32::from(tick) * 4)
@@ -855,14 +863,14 @@ impl<W: Widget> PortableHost<W> {
         self.touch_marks(marks);
         let view = self.host.viewport();
         let above = (self.touch).paint(view.size(), self.host.scale_factor, &self.host.theme);
-        scene::encode(
+        self.unfinished = scene::encode(
             &mut self.stream,
             &scene,
             view,
             Some(&mut self.textures),
             self.touch.over().as_ref(),
             above.as_ref(),
-            self.host.scale_factor,
+            (self.host.scale_factor, self.pixels),
         );
         let previous_caret = self.caret;
         self.caret = None;
@@ -901,7 +909,7 @@ impl<W: Widget> PortableHost<W> {
             self.previous_focus = self.host.focused;
             self.access_dirty = false;
         }
-        self.dirty = false;
+        self.dirty = self.unfinished;
         self.flags() | 2
     }
     fn snapshot(&mut self) {
@@ -1137,4 +1145,29 @@ pub(crate) fn wake_after(delay_ms: f64) {
     }
     // SAFETY: schedules a later wake, never calls back synchronously.
     unsafe { rg_wake_after(delay_ms) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_large_photo_on_a_page_becomes_sharp_within_some_frames_and_then_rests() {
+        let photo = crate::scene::ImageData::from_solid(400, 300, Color::rgb(200, 100, 50));
+        let photo = std::sync::Arc::new(photo);
+        let mut host = PortableHost::new(Image::new(photo.clone()), Theme::default_light());
+        host.pixels = 40_000;
+        host.resize(100., 75., 1., false);
+        let mut drawn = 0;
+        while host.event(0, 0., 0., 16., 0., 0) & 2 != 0 {
+            assert!(host.frame() & 2 != 0);
+            assert!(host.textures.values().all(|image| image.width() <= 100));
+            drawn += 1;
+            assert!(drawn < 10, "it never rests");
+        }
+        assert_eq!(drawn, 3);
+        assert_eq!(host.flags() & 6, 0);
+        let shown: Vec<_> = host.textures.values().map(|i| i.texture_id()).collect();
+        assert_eq!(shown, [photo.sized(100., 75.).texture_id()]);
+    }
 }
