@@ -5,7 +5,9 @@ use crate::text::{Edit, Movement};
 use crate::{Key, Modifiers};
 
 /// Word-wrapped editor with vertical scrolling, selection and undo history.
-/// Use Tab to insert a tab, or Shift+Tab to move focus in a containing form.
+///
+/// Tab moves on to the next control, as in every form. For text that needs tab characters use
+/// [`with_tab_characters`](super::textbox::TextField::with_tab_characters).
 pub type TextEditor = super::textbox::TextField<true>;
 
 /// The older editing keys of Windows and Linux as the shortcut that does the same: `Shift+Insert`
@@ -67,7 +69,6 @@ pub(super) fn command(key: Key, m: Modifiers, multiline: bool, page: usize) -> O
         Key::ArrowUp => Up,
         Key::ArrowDown => Down,
         Key::Enter => return Some(Edit::Insert("\n".into())),
-        Key::Tab if !m.shift && !shortcut => return Some(Edit::Insert("\t".into())),
         _ => return None,
     };
     Some(if m.shift {
