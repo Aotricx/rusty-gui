@@ -2,15 +2,19 @@
 //!
 //! logind hands the lock out as a file descriptor over D-Bus, and the lock lives exactly as
 //! long as that descriptor stays open. `systemd-inhibit` owns the descriptor for the
-//! lifetime of the command it wraps, so the wrapped command is `tail --pid=<ours> -f
-//! /dev/null`: it blocks until this process exits, which also covers a crash.
+//! lifetime of the command it wraps, so the wrapped command ends in `tail --pid=<ours> -f
+//! /dev/null`: it blocks until this process exits, which also covers a crash. It first writes
+//! one line. Only then is the lock held: a refusal can take seconds on a busy machine.
 use super::{Mechanism, PowerError, Supply};
 use crate::platform::process::{kill_process_group, spawn_group_leader};
 use std::io::Read;
 use std::process::{Child, Command, Stdio};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 pub(super) const MECHANISM: Mechanism = Mechanism::SystemdInhibit;
+
+/// How long logind may take to grant or refuse a hold.
+const ANSWER: Duration = Duration::from_secs(5);
 
 fn find(names: &[&str]) -> Option<String> {
     ["/usr/bin", "/bin", "/usr/local/bin"]
@@ -42,9 +46,10 @@ impl Hold {
         })?;
         let tail =
             find(&["tail"]).ok_or_else(|| PowerError::Unavailable("tail was not found".into()))?;
+        let sh = find(&["sh"]).ok_or_else(|| PowerError::Unavailable("sh was not found".into()))?;
         let mut last = PowerError::Unavailable("no inhibitor tried".into());
         for what in kinds {
-            match Self::try_what(&inhibit, &tail, what, reason) {
+            match Self::try_what([&inhibit, &sh, &tail], what, reason) {
                 Ok(hold) => return Ok(hold),
                 Err(e) => last = e,
             }
@@ -52,43 +57,57 @@ impl Hold {
         Err(last)
     }
 
-    fn try_what(inhibit: &str, tail: &str, what: &str, reason: &str) -> Result<Self, PowerError> {
+    fn try_what(
+        [inhibit, sh, tail]: [&str; 3],
+        what: &str,
+        reason: &str,
+    ) -> Result<Self, PowerError> {
         let mut cmd = Command::new(inhibit);
         cmd.args([
             &format!("--what={what}"),
             "--who=Rusty GUI",
             &format!("--why={reason}"),
             "--mode=block",
+            sh,
+            "-c",
+            "echo; exec \"$0\" \"$@\" >/dev/null",
             tail,
             &format!("--pid={}", std::process::id()),
             "-f",
             "/dev/null",
         ])
         .stdin(Stdio::null())
-        .stdout(Stdio::null())
+        .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-        let mut child =
-            spawn_group_leader(&mut cmd).map_err(|e| PowerError::Failed(e.to_string()))?;
-        // `systemd-inhibit` exits at once when logind refuses; a live child after a short
-        // grace period means the lock is held.
-        let deadline = Instant::now() + Duration::from_millis(150);
-        while Instant::now() < deadline {
-            match child.try_wait() {
-                Ok(Some(status)) => {
-                    let mut why = String::new();
-                    if let Some(mut err) = child.stderr.take() {
-                        let _ = err.read_to_string(&mut why);
-                    }
-                    return Err(PowerError::Unavailable(format!(
-                        "systemd-inhibit exited with {status}: {}",
-                        why.trim()
-                    )));
+        let child = spawn_group_leader(&mut cmd).map_err(|e| PowerError::Failed(e.to_string()))?;
+        // From here on every way out ends the helper.
+        let mut hold = Self { child };
+        let (tell, told) = std::sync::mpsc::channel();
+        let out = hold.child.stdout.take();
+        std::thread::Builder::new()
+            .name("keep-awake".into())
+            .spawn(move || {
+                let held = out.is_some_and(|mut out| out.read_exact(&mut [0]).is_ok());
+                let _ = tell.send(held);
+            })
+            .map_err(|e| PowerError::Failed(e.to_string()))?;
+        match told.recv_timeout(ANSWER) {
+            Ok(true) => Ok(hold),
+            Ok(false) => {
+                let status = (hold.child.wait()).map_err(|e| PowerError::Failed(e.to_string()))?;
+                let mut why = String::new();
+                if let Some(mut err) = hold.child.stderr.take() {
+                    let _ = err.read_to_string(&mut why);
                 }
-                Ok(None) => std::thread::sleep(Duration::from_millis(10)),
-                Err(e) => return Err(PowerError::Failed(e.to_string())),
+                Err(PowerError::Unavailable(format!(
+                    "systemd-inhibit exited with {status}: {}",
+                    why.trim()
+                )))
             }
+            Err(_) => Err(PowerError::Unavailable(
+                "systemd-logind did not answer".into(),
+            )),
         }
-        Ok(Self { child })
     }
 }
 
