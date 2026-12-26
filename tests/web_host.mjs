@@ -758,6 +758,22 @@ test('a page can bring its own clipboard for a browser that refuses', async t =>
     assert.deepEqual([taken,f.written],[['a word'],[]]);
 });
 
+test('Cut in the menu takes the words away once the browser has them', async t => {
+    for(const [refused,sent] of [[false,[24,24,25]],[true,[24]]]){
+        const f=await phone(t,{writeClipboard:async()=>{if(refused)throw new Error('not allowed');}});
+        t.mock.method(console,'warn',()=>{});
+        f.reply=()=>1;
+        f.info[0]=1|4|8;f.finger('pointerdown',20,30);f.finger('pointerup',20,30);
+        f.setClip('a word');
+        f.events.length=0;
+        const key=f.menu().childNodes[0];
+        assert.equal(key.textContent,'Cut');
+        key.handlers.click();
+        await new Promise(done=>setTimeout(done,0));
+        assert.deepEqual(kinds(f.events),sent,refused?'they stay when it refuses':'');
+    }
+});
+
 async function over(t,node,state){
     const snapshot=new TextEncoder().encode(JSON.stringify([{id:1,label:'It',x:0,y:0,w:400,h:600,...node}]));
     const f=await phone(t,{readClipboard:async()=>''},{snapshot,rg_access_revision:()=>0,

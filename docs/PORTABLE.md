@@ -144,6 +144,9 @@ A browser may refuse the clipboard, for example in a frame of another site. Pass
 as with a field to paste into. It gives a promise of the text, or of nothing when the person changes
 their mind.
 
+Cut in the menu removes the words only after the browser accepted them, so `writeClipboard` should
+reject its promise when the copy did not happen.
+
 With `back: true` the back button or gesture of the phone closes a dialog or a page before it leaves
 the site. The host adds an entry to the history of the page for that, so leave it out when a router
 of your own does the same.

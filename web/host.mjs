@@ -203,11 +203,13 @@ export async function mount(root,url,{route='',dark=false,compact,onActivity,onE
         }
         return settle(api.rg_event(kind,x,y,a,b,mods),kind);
     }
-    function keep(){
+    /** Hands what was copied to the browser, and tells later whether the browser took it. */
+    async function keep(){
         const copied=string(api.rg_clip(),api.rg_clip_size());
         const board=globalThis.navigator?.clipboard;
-        if(copied)(writeClipboard?writeClipboard(copied):board?.writeText(copied))
-            ?.catch?.(error=>console.warn('Clipboard write refused',error));
+        if(!copied||!writeClipboard&&!board)return '';
+        try{await(writeClipboard?writeClipboard(copied):board.writeText(copied));return copied;}
+        catch(error){console.warn('Clipboard write refused',error);return '';}
     }
     function settle(result,kind){
         flags=result;
@@ -430,7 +432,12 @@ export async function mount(root,url,{route='',dark=false,compact,onActivity,onE
     const under=(x,y)=>nodes.filter(n=>!n.off&&x>=n.x&&x<n.x+n.w&&y>=n.y&&y<n.y+n.h);
     const clipboard={
         copy:()=>{if((send(24)&17)===1)keep();},
-        cut:()=>{if((send(25)&17)===1)keep();},
+        // The words go away only once the browser holds them, and only if they are still the
+        // marked ones: it may have asked for permission in between.
+        cut:async()=>{
+            const taken=(send(24)&17)===1&&await keep();
+            if(taken&&!disposed&&send(24)&1&&string(api.rg_clip(),api.rg_clip_size())===taken)send(25);
+        },
         paste:words=>send(23,0,0,0,0,0,words),
         read:readClipboard??(navigator.clipboard?.readText&&(()=>navigator.clipboard.readText())),
         writable:!!(writeClipboard||navigator.clipboard),
