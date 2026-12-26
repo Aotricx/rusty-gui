@@ -3,7 +3,7 @@ use super::button::{animate_hover, fast_animation, sample};
 use super::{
     Control,
     card::{child_ctx, focus, full, ink, text_node, width},
-    copy_size, label, paragraph_line,
+    copy_size, label, line_label, paragraph_line,
 };
 use crate::{
     AccessRole, Animated, Button, Canvas, Color, Constraints, CornerRadii, Event, EventResponse,
@@ -341,15 +341,45 @@ impl Widget for Chip {
 struct Message {
     title: String,
     body: String,
+    /// A banner between other rows speaks at their size. An empty screen has the room for more.
+    banner: bool,
     lines: Option<TextLayout>,
     title_rect: Rect,
     body_rect: Rect,
 }
 impl Message {
+    fn banner(title: impl Into<String>, body: impl Into<String>) -> Self {
+        Self {
+            banner: true,
+            ..Self::new(title, body)
+        }
+    }
+    fn title_size(&self, t: &Theme) -> f32 {
+        if self.banner {
+            t.type_scale.copy
+        } else {
+            t.type_scale.copy_lg
+        }
+    }
+    fn body_weight(&self) -> FontWeight {
+        if self.banner {
+            FontWeight::Regular
+        } else {
+            FontWeight::Medium
+        }
+    }
+    fn gap(&self, t: &Theme) -> f32 {
+        if self.banner {
+            t.spacing.s0_5
+        } else {
+            t.spacing.s1_5
+        }
+    }
     fn new(title: impl Into<String>, body: impl Into<String>) -> Self {
         Self {
             title: title.into(),
             body: body.into(),
+            banner: false,
             lines: None,
             title_rect: Rect::ZERO,
             body_rect: Rect::ZERO,
@@ -359,21 +389,21 @@ impl Message {
         TextLayout::wrapped(
             &display_text(&self.body),
             t.type_scale.copy,
-            FontWeight::Medium,
+            self.body_weight(),
             w.max(t.spacing.s1),
         )
     }
     fn height(&self, w: f32, t: &Theme) -> f32 {
-        font::line_height(t.type_scale.copy_lg) + t.spacing.s1_5 + self.wrap(w, t).size.height
+        font::line_height(self.title_size(t)) + self.gap(t) + self.wrap(w, t).size.height
     }
     fn layout(&mut self, n: &mut LayoutNode, r: Rect, bg: Color, t: &Theme) {
         self.title_rect = Rect::new(
             r.x,
             r.y,
             r.width,
-            font::line_height(t.type_scale.copy_lg).min(r.height),
+            font::line_height(self.title_size(t)).min(r.height),
         );
-        let y = (self.title_rect.bottom() + t.spacing.s1_5).min(r.bottom());
+        let y = (self.title_rect.bottom() + self.gap(t)).min(r.bottom());
         self.body_rect = Rect::new(r.x, y, r.width, r.bottom() - y);
         self.lines = Some(self.wrap(r.width, t));
         n.children.push(text_node(
@@ -392,11 +422,17 @@ impl Message {
         ));
     }
     fn paint(&self, c: &mut Canvas<'_>, t: &Theme, bg: Color, center: bool) {
-        label(
+        let weight = if self.banner {
+            FontWeight::SemiBold
+        } else {
+            FontWeight::Medium
+        };
+        line_label(
             c,
             self.title_rect,
             &self.title,
-            t.type_scale.copy_lg,
+            self.title_size(t),
+            weight,
             t.palette.text,
             center,
         );
@@ -411,7 +447,7 @@ impl Message {
                     label(c, row, text, size, ink, true);
                 } else {
                     let side = lines.line_direction(i);
-                    paragraph_line(c, row, text, size, FontWeight::Medium, ink, side);
+                    paragraph_line(c, row, text, size, self.body_weight(), ink, side);
                 }
             }
             c.pop_clip();
@@ -433,7 +469,7 @@ impl Notice {
         Self {
             id: WidgetId::next(),
             bounds: Rect::ZERO,
-            message: Message::new(title, message),
+            message: Message::banner(title, message),
             tone: Tone::Neutral,
         }
     }
