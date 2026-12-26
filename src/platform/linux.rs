@@ -1953,8 +1953,8 @@ mod x11 {
         fn of(focusable: bool, manager: &str) -> Self {
             match manager {
                 _ if focusable => Self::Utility,
-                // i3 stretches a dock over the whole width.
-                "i3" => Self::Free,
+                // i3 stretches a dock over the whole width, sway makes a tile of it.
+                "i3" | "wlroots wm" => Self::Free,
                 _ => Self::Dock,
             }
         }
@@ -3876,15 +3876,15 @@ mod x11 {
             );
         }
 
-        /// The overlay was a bar across the screen on i3.
+        /// The overlay was a bar across the screen on i3 and a tile on sway.
         #[test]
-        fn an_overlay_stays_where_it_is_put_on_i3() {
+        fn an_overlay_stays_where_it_is_put_on_i3_and_sway() {
             for (manager, hint) in [
                 ("GNOME Shell", PanelHint::Dock),
                 ("KWin", PanelHint::Dock),
                 ("", PanelHint::Dock),
                 ("i3", PanelHint::Free),
-                ("wlroots wm", PanelHint::Dock),
+                ("wlroots wm", PanelHint::Free),
             ] {
                 assert_eq!(PanelHint::of(false, manager), hint, "{manager}");
                 assert_eq!(PanelHint::of(true, manager), PanelHint::Utility);
