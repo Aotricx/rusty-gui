@@ -589,13 +589,20 @@ impl CodeEditor {
             return;
         }
         self.edit(|model| model.replace_ranges(&[m], &with));
-        self.find_step(true);
+        // after_edit already found the first match after the replacement.
+        if let Some(next) = self.finder.current_match() {
+            self.reveal_range(next);
+        }
     }
 
     fn replace_all(&mut self) {
         let with = self.bar.with.value().to_owned();
-        let ranges: Vec<Range<usize>> = self.finder.matches().to_vec();
-        if !ranges.is_empty() {
+        if self.finder.truncated() {
+            if let Some((span, text)) = self.finder.replace_span(self.model.doc(), &with) {
+                self.edit(|model| model.replace_ranges(&[span], &text));
+            }
+        } else {
+            let ranges = self.finder.matches().to_vec();
             self.edit(|model| model.replace_ranges(&ranges, &with));
         }
     }

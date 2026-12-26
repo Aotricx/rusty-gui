@@ -524,6 +524,8 @@ macOS decodes most codecs, and its player (AVFoundation) refuses many of the fil
 
 Cut leaves the selection in place if the clipboard reports a failed write. In the code editor, Cut with selected text leaves unselected text at other carets alone. With no selection it cuts the current line. Pasting a single bracket or quote inserts it literally. Undo removes the paste separately from the preceding typing.
 
+In the code editor, Enter in the replacement field replaces the current match and selects the next one. All replaces every match in one undo step, even when the counter shows `10000+`. The limit applies to highlights.
+
 ## Input methods
 
 A text widget of your own handles `Event::Ime` and returns the caret from `Widget::ime_cursor_rect`. Draw `ImeEvent::Preedit` in the line, not in the document, and put the caret at `selection.end` inside it, or at the end of the text without one: the candidate window opens there. When the person clicks elsewhere or the window loses the keyboard, the host sends the marked text as a `Commit` first, so nothing half typed is lost. Do the same on `Event::FocusLost`, which also comes when Tab goes on. Only `ImeEvent::Cancel` takes the text back. For a password, call `input::set_ime_secret()` before returning the caret, so no input method sees the keys. The same code runs with `NSTextInputClient` on macOS and with IBus, Fcitx, dead keys and Compose on Linux. Try it in the `typing` example.

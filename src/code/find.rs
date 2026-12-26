@@ -99,45 +99,9 @@ impl Finder {
         self.stamp = Some(doc.revision());
         self.matches.clear();
         self.truncated = false;
-        let q = self.query.as_bytes();
-        if !q.is_empty() {
-            let t = doc.text().as_bytes();
-            let fold = !self.options.case_sensitive;
-            let first = if fold {
-                q[0].to_ascii_lowercase()
-            } else {
-                q[0]
-            };
-            let mut i = 0;
-            while i + q.len() <= t.len() {
-                let head = if fold {
-                    t[i].to_ascii_lowercase()
-                } else {
-                    t[i]
-                };
-                if head == first
-                    && (if fold {
-                        t[i..i + q.len()].eq_ignore_ascii_case(q)
-                    } else {
-                        &t[i..i + q.len()] == q
-                    })
-                    && doc.text().is_char_boundary(i)
-                    && doc.text().is_char_boundary(i + q.len())
-                    && (!self.options.whole_word
-                        || ((i == 0 || !is_word(t[i - 1]))
-                            && (i + q.len() == t.len() || !is_word(t[i + q.len()]))))
-                {
-                    if self.matches.len() == MATCH_LIMIT {
-                        self.truncated = true;
-                        break;
-                    }
-                    self.matches.push(i..i + q.len());
-                    i += q.len();
-                } else {
-                    i += 1;
-                }
-            }
-        }
+        let mut found = matches(doc, &self.query, self.options);
+        self.matches.extend(found.by_ref().take(MATCH_LIMIT));
+        self.truncated = found.next().is_some();
         self.current = if self.matches.is_empty() {
             None
         } else {
@@ -148,6 +112,20 @@ impl Finder {
                     .unwrap_or(0),
             )
         };
+    }
+
+    /// When highlights were capped, build one undoable replacement instead of
+    /// allocating a selection and a history entry for every occurrence.
+    pub(crate) fn replace_span(&self, doc: &Document, with: &str) -> Option<(Range<usize>, String)> {
+        let mut found = matches(doc, &self.query, self.options);
+        let mut span = found.next()?;
+        let mut text = with.to_owned();
+        for next in found {
+            text.push_str(doc.slice(span.end..next.start));
+            text.push_str(with);
+            span.end = next.end;
+        }
+        Some((span, text))
     }
 
     /// Highlights the next match (wrapping) and returns it.
@@ -182,4 +160,37 @@ impl Finder {
             self.current = Some(0);
         }
     }
+}
+
+fn matches<'a>(
+    doc: &'a Document,
+    query: &'a str,
+    options: FindOptions,
+) -> impl Iterator<Item = Range<usize>> + 'a {
+    let t = doc.text().as_bytes();
+    let q = query.as_bytes();
+    let mut i = 0;
+    std::iter::from_fn(move || {
+        let first = *q.first()?;
+        while i + q.len() <= t.len() {
+            let start = i;
+            let end = start + q.len();
+            i += 1;
+            let same = if options.case_sensitive {
+                t[start] == first && &t[start..end] == q
+            } else {
+                t[start].eq_ignore_ascii_case(&first) && t[start..end].eq_ignore_ascii_case(q)
+            };
+            // A complete UTF-8 query can only match at character boundaries.
+            if same
+                && (!options.whole_word
+                    || ((start == 0 || !is_word(t[start - 1]))
+                        && (end == t.len() || !is_word(t[end]))))
+            {
+                i = end;
+                return Some(start..end);
+            }
+        }
+        None
+    })
 }

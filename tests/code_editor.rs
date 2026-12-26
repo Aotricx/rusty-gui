@@ -751,3 +751,39 @@ fn a_pasted_bracket_is_literal_and_undo_keeps_the_previous_typing() {
         assert_eq!(e.text(), "f");
     }
 }
+
+#[test]
+fn replace_advances_to_the_very_next_match() {
+    let (mut e, theme) = setup("foo foo foo", Lang::Plain);
+    let c = ctx(&theme, Some(e.id()), false);
+    e.open_find(true);
+    e.layout(R, &c);
+    typed(&mut e, &c, "foo");
+    e.handle_event(&key(Key::Tab), &c);
+    typed(&mut e, &c, "x");
+    e.handle_event(&key(Key::Enter), &c);
+    assert_eq!(e.model().primary().range(), 2..5);
+    e.handle_event(&key(Key::Enter), &c);
+    assert_eq!(e.text(), "x x foo");
+}
+
+#[test]
+fn replace_all_includes_matches_beyond_the_highlight_limit() {
+    let original = "Foo\n".repeat(10_001);
+    let (mut e, theme) = setup(&original, Lang::Plain);
+    let c = ctx(&theme, Some(e.id()), false);
+    e.open_find(true);
+    let n = e.layout(R, &c);
+    typed(&mut e, &c, "foo");
+    assert!(e.finder().truncated());
+    e.handle_event(&key(Key::Tab), &c);
+    typed(&mut e, &c, "food");
+    let button = n.children.iter().find(|n| n.label == "All").unwrap();
+    let p = button.bounds.center();
+    e.handle_event(&down(p, Modifiers::default()), &c);
+    e.handle_event(&up(p), &c);
+    assert_eq!(e.text().matches("food").count(), 10_001);
+    e.handle_event(&key(Key::Escape), &c);
+    e.handle_event(&chord('z'), &c);
+    assert_eq!(e.text(), original);
+}
