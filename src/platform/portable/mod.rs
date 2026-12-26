@@ -869,10 +869,15 @@ impl<W: Widget> PortableHost<W> {
         });
         self.kind = kind;
         let document = document.filter(|_| self.caret.is_some());
+        let other = self.document.as_ref().map(|d| d.id) != document.as_ref().map(|d| d.id);
+        if other {
+            // The keyboard drops what it composed when it sees the new session.
+            self.host.input.composing = None;
+        }
+        if std::mem::take(&mut self.host.input.outdated) || other {
+            self.editor_session = self.editor_session.wrapping_add(1).max(1);
+        }
         if self.document != document {
-            if self.document.as_ref().map(|d| d.id) != document.as_ref().map(|d| d.id) {
-                self.editor_session = self.editor_session.wrapping_add(1).max(1);
-            }
             self.doc_revision = self.doc_revision.wrapping_add(1);
             self.document = document;
         }

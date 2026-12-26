@@ -487,6 +487,14 @@ impl CodeEditor {
         mono(|| font::measure_text(text, self.m.size, FontWeight::Regular).width)
     }
 
+    /// Who goes elsewhere in the middle of a word keeps it.
+    fn settle_composition(&mut self) {
+        self.preedit_prior = None;
+        if let Some((text, _)) = self.preedit.take() {
+            self.edit(|m| m.insert(&text));
+        }
+    }
+
     /// Drops an uncommitted composition.
     fn end_composition(&mut self) {
         self.preedit = None;
@@ -1643,7 +1651,7 @@ impl CodeEditor {
                 modifiers,
             } if v.contains_half_open(*pos) => {
                 // The click chooses a new caret, so a later cancel must not move it back.
-                self.preedit_prior = None;
+                self.settle_composition();
                 self.bar.focus = FindFocus::None;
                 self.blink.restart();
                 let o = self.hit(*pos);
@@ -1739,9 +1747,9 @@ impl CodeEditor {
                 self.dragging = false;
                 self.pressed_code = false;
                 self.auto = None;
-                self.end_composition();
+                self.settle_composition();
                 if self.bar.open {
-                    // A composing find field has to drop its marked text too.
+                    // A find field keeps what is composed in it too.
                     let _ = self.forward(e, ctx, false);
                 }
                 repaint

@@ -58,6 +58,7 @@ final class TextInput: UITextView, UITextViewDelegate {
     func adopt() {
         let now = rg_editor_kind(), id = rg_editor_id()
         if now != kind || id != editorID {
+            // Rust kept what was shown, where it was typed.
             if composing { finish(nil) }
             kind = now
             editorID = id
@@ -257,7 +258,8 @@ final class TextInput: UITextView, UITextViewDelegate {
     override func endFloatingCursor() {}
 
     override func resignFirstResponder() -> Bool {
-        if composing { finish(nil) }
+        // Who goes elsewhere in the middle of a word keeps it.
+        if composing { unmarkText() }
         return super.resignFirstResponder()
     }
 

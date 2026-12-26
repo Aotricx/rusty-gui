@@ -372,7 +372,7 @@ fn input_method_preedit_stays_out_of_the_document_until_commit() {
         replacement: None,
     }));
     h.dispatch(&Event::FocusLost);
-    assert_eq!(h.widget.doc().plain_text(), "a日本b");
+    assert_eq!(h.widget.doc().plain_text(), "a日本yb");
 }
 
 #[test]

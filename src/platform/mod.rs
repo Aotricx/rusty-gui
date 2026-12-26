@@ -244,7 +244,12 @@ struct HostInput {
     still_ms: f32,
     /// The next tick comes late because nothing moved, see [`Self::since_last_tick`].
     rested: bool,
-    composing: bool,
+    /// The marked text of an input method, empty before its first letter.
+    composing: Option<String>,
+    /// The marked text was accepted here, and the system may still end its composition.
+    settled: bool,
+    /// The composition of the system is out of date, so a phone has to begin a new one.
+    outdated: bool,
     pointer_seen: bool,
     focus_visible: bool,
     /// Metadata for the next pointer event, supplied by the backend from the native event.
@@ -643,6 +648,56 @@ impl HostInput {
         (response, focused)
     }
 
+    /// Follows the composition of an input method. A press or a lost focus in the middle of it
+    /// accepts the text that is shown, in the field it was typed in, before the widgets learn of
+    /// where the person went. Returns whether `event` belongs to a composition that ended this way.
+    fn compose(&mut self, widget: &mut dyn Widget, event: &Event, ctx: &UiContext<'_>) -> bool {
+        use crate::ImeEvent::{Cancel, Commit, End, Preedit, Start};
+        match event {
+            Event::Ime(Start) => {
+                self.composing = Some(String::new());
+                self.settled = false;
+            }
+            Event::Ime(Preedit { .. }) if self.settled => return true,
+            Event::Ime(Preedit { text, .. }) => self.composing = Some(text.clone()),
+            Event::Ime(
+                Cancel
+                | End
+                | Commit {
+                    replacement: None, ..
+                },
+            ) if self.settled => {
+                self.settled = false;
+                return true;
+            }
+            Event::Ime(_) | Event::TextInput(_) => self.composing = None,
+            Event::FocusLost | Event::PointerDown { .. } | Event::MultiClick { .. } => {
+                // What a terminal or a secret field composes stays there after a press.
+                let shares = || {
+                    let query = || {
+                        widget.ime_cursor_rect(ctx);
+                    };
+                    crate::input::query_editor(0, query).0.is_some()
+                };
+                if self.composing.is_none() || !matches!(event, Event::FocusLost) && !shares() {
+                    return false;
+                }
+                let text = self.composing.take().unwrap_or_default();
+                if text.is_empty() {
+                    widget.handle_event(&Event::Ime(Cancel), ctx);
+                } else {
+                    let replacement = None;
+                    widget.handle_event(&Event::Ime(Commit { text, replacement }), ctx);
+                    widget.handle_event(&Event::Ime(End), ctx);
+                }
+                self.settled = true;
+                self.outdated = true;
+            }
+            _ => {}
+        }
+        false
+    }
+
     fn dispatch_inner(
         &mut self,
         widget: &mut dyn Widget,
@@ -681,7 +736,7 @@ impl HostInput {
             self.blurred = false;
         }
         let mut focus_vis_changed = false;
-        use crate::{ImeEvent, Key};
+        use crate::Key;
         match event {
             Event::PointerMove(_) | Event::PointerUp { .. } => self.pointer_seen = true,
             Event::PointerDown { .. } | Event::MultiClick { .. } => {
@@ -691,23 +746,16 @@ impl HostInput {
                     focus_vis_changed = true;
                 }
             }
-            Event::KeyDown { key: Key::Tab, .. } => {
-                if !self.focus_visible {
-                    self.focus_visible = true;
-                    focus_vis_changed = true;
-                }
-            }
-            Event::Ime(ImeEvent::Start | ImeEvent::Preedit { .. }) => self.composing = true,
-            Event::Ime(ImeEvent::Commit { .. } | ImeEvent::Cancel | ImeEvent::End) => {
-                self.composing = false
-            }
-            Event::FocusLost if self.composing => {
-                self.composing = false;
-                widget.handle_event(&Event::Ime(ImeEvent::Cancel), &ctx);
+            Event::KeyDown { key: Key::Tab, .. } if !self.focus_visible => {
+                self.focus_visible = true;
+                focus_vis_changed = true;
             }
             _ => {}
         }
         ctx.focus_visible = self.focus_visible;
+        if self.compose(widget, event, &ctx) {
+            return (EventResponse::HANDLED_REPAINT, ctx.focused);
+        }
         let mut resp = widget.handle_event(event, &ctx);
         if focus_vis_changed {
             resp.needs_repaint = true;

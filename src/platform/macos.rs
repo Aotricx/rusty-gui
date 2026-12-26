@@ -1376,7 +1376,7 @@ extern "C" fn window_resigned(view: Id, _cmd: Sel, _notice: Id) {
     with_stats(|_| {
         eprintln!("frame-stats: window lost key status (input is ignored until it returns)")
     });
-    macos_input::cancel(view);
+    macos_input::settle(view);
     dispatch_live_event(view, &Event::FocusLost);
 }
 extern "C" fn window_became_key(view: Id, _cmd: Sel, _notice: Id) {
@@ -1972,6 +1972,7 @@ fn secondary_press(pos: Point, modifiers: Modifiers) -> [Event; 2] {
 }
 
 fn view_mouse_down_inner(this: Id, event: Id) {
+    macos_input::settle(this);
     let pos = unsafe { event_point_in_view(this, event) };
     let mods = modifiers_from_flags(unsafe { msg_usize(event, sel("modifierFlags")) });
     let count = unsafe {
@@ -2221,6 +2222,7 @@ fn view_button_inner(this: Id, cmd: Sel, event: Id) {
         button = MouseButton::Right;
     }
     let e = if cmd == sel("rightMouseDown:") || cmd == sel("otherMouseDown:") {
+        macos_input::settle(this);
         Event::PointerDown {
             pos,
             button,

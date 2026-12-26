@@ -108,7 +108,7 @@ impl Composition {
             Vec::new()
         }
     }
-    /// Abandon an active composition once, including on focus loss.
+    /// Abandon an active composition once. Who goes elsewhere keeps the text: see [`Self::unmark`].
     pub fn cancel(&mut self) -> Vec<Event> {
         self.selection = None;
         if self.marked.take().is_some() {

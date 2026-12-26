@@ -8,7 +8,7 @@
 use super::macos::*;
 use crate::{
     Event, Modifiers, Rect, UiContext,
-    input::{committed_text, query_document, utf8_to_utf16, utf16_to_utf8},
+    input::{Composition, committed_text, query_document, utf8_to_utf16, utf16_to_utf8},
 };
 use std::{
     ffi::{CStr, c_char, c_void},
@@ -214,9 +214,17 @@ extern "C" fn mark(view: Id, _: Sel, value: Id, selection: NativeRange, range: N
 extern "C" fn unmark(view: Id, _: Sel) {
     update(view, |s| s.ime.unmark());
 }
+/// Accepts the marked text because the person goes elsewhere, with a click or to another window.
+/// Call it before the widgets learn of that, so the text stays where it was typed.
+pub(super) fn settle(view: Id) {
+    end(view, Composition::unmark);
+}
 pub(super) fn cancel(view: Id) {
+    end(view, Composition::cancel);
+}
+fn end(view: Id, how: impl FnOnce(&mut Composition) -> Vec<Event>) {
     if has_mark(view) {
-        update(view, |s| s.ime.cancel());
+        update(view, |s| how(&mut s.ime));
         unsafe {
             msg_void(msg_id(view, sel("inputContext")), sel("discardMarkedText"));
         }

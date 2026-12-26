@@ -742,7 +742,7 @@ fn ime_tracks_candidate_and_restores_selection_on_cancel_and_undo() {
     assert_eq!(h.widget.caret(), 3);
     h.dispatch(&preedit);
     h.dispatch(&Event::FocusLost);
-    assert_eq!(h.widget.value(), "abc");
+    assert_eq!(h.widget.value(), "aにほんc");
     let mut s = HeadlessHost::new(
         SearchField::new().with_value("abc"),
         Theme::default_light(),

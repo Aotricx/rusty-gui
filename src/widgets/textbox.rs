@@ -573,6 +573,16 @@ impl<const M: bool> TextField<M> {
         self.editor.composition.as_ref()
     }
 
+    /// Who goes elsewhere in the middle of a word keeps it.
+    fn settle_preedit(&mut self) {
+        if self.composition().is_some() {
+            self.editor.finish_preedit();
+            if let Some(l) = &self.layout {
+                self.reflow(l.font_size);
+            }
+        }
+    }
+
     fn cancel_preedit(&mut self) {
         if self.composition().is_some() {
             self.editor.cancel_composition();
@@ -1020,7 +1030,7 @@ impl<const M: bool> Widget for TextField<M> {
             } => {
                 if !self.bounds.contains(*pos) {
                     self.stop_drag();
-                    self.cancel_preedit();
+                    self.settle_preedit();
                     return EventResponse {
                         release_focus: focused,
                         needs_repaint: focused,
@@ -1209,7 +1219,7 @@ impl<const M: bool> Widget for TextField<M> {
             Event::FocusLost | Event::FocusGained => {
                 let lost = matches!(event, Event::FocusLost);
                 if lost {
-                    self.cancel_preedit();
+                    self.settle_preedit();
                 }
                 self.stop_drag();
                 self.blink.restart();

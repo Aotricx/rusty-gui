@@ -104,7 +104,7 @@ pub struct RichTextEditor {
     side: (Pos, Affinity),
     preedit: Option<(String, Option<Range<usize>>)>,
     /// The composition took the place of selected text, which comes back when it is given up.
-    composed_over: bool,
+    composed_over: Option<Selection>,
     suggest: Option<Suggest>,
     popup: Rect,
     suggest_dismissed: Option<(usize, usize)>,
@@ -151,7 +151,7 @@ impl RichTextEditor {
             goal_x: None,
             side: (Pos::default(), Affinity::Downstream),
             preedit: None,
-            composed_over: false,
+            composed_over: None,
             suggest: None,
             popup: Rect::ZERO,
             suggest_dismissed: None,
@@ -238,7 +238,7 @@ impl RichTextEditor {
         self.seen_revision = self.editor.revision();
         self.scroll_y = 0.;
         self.preedit = None;
-        self.composed_over = false;
+        self.composed_over = None;
         self.close_suggestions();
     }
     /// Replaces the document with an HTML fragment, clearing undo history.
@@ -263,7 +263,7 @@ impl RichTextEditor {
         self.seen_revision = self.editor.revision();
         self.scroll_y = 0.;
         self.preedit = None;
-        self.composed_over = false;
+        self.composed_over = None;
         self.close_suggestions();
     }
     /// The document as ProseMirror JSON text.
@@ -1549,7 +1549,7 @@ impl Widget for RichTextEditor {
                     return EventResponse::IGNORED;
                 }
                 response.request_focus = true;
-                self.cancel_preedit();
+                self.settle_preedit();
                 let local = Point::new(pos.x - self.origin().x, pos.y - self.origin().y);
                 self.side = self.place_at(local);
                 let at = self.side.0;
@@ -1633,7 +1633,7 @@ impl Widget for RichTextEditor {
                 let Some(text) = marked.filter(|t| t.len() <= MAX_PASTE) else {
                     return EventResponse::IGNORED;
                 };
-                self.cancel_preedit();
+                self.settle_preedit();
                 let local = Point::new(pos.x - self.origin().x, pos.y - self.origin().y);
                 let at = self.pos_at(local);
                 self.editor.move_to(at, false);
@@ -1677,34 +1677,46 @@ impl Widget for RichTextEditor {
                     return EventResponse::IGNORED;
                 }
                 self.preedit = None;
-                self.composed_over = false;
+                self.composed_over = None;
                 self.editor.insert_text(&clean);
                 self.goal_x = None;
             }
             Event::Ime(ime) if focused => match ime {
                 ImeEvent::Start => {
                     if !self.editor.selection().is_collapsed() {
+                        self.composed_over = Some(self.editor.selection());
                         self.editor.backspace();
-                        self.composed_over = true;
                     }
                 }
                 ImeEvent::Preedit {
-                    text, selection, ..
+                    text,
+                    selection,
+                    replacement,
                 } => {
+                    // The words it takes the place of are gone until the composition is given up.
+                    if let (Some(r), false) = (replacement, self.composed_over.is_some()) {
+                        let before = self.editor.selection();
+                        self.editor.replace_flat(r.clone(), "");
+                        if !self.editor.selection().is_collapsed() {
+                            self.composed_over = Some(before);
+                            self.editor.backspace();
+                        }
+                    }
                     self.preedit = (!text.is_empty()).then(|| (text.clone(), selection.clone()));
                 }
                 ImeEvent::Commit { text, replacement } => {
                     self.preedit = None;
-                    self.composed_over = false;
+                    self.composed_over = None;
                     match replacement {
                         Some(r) => self.editor.replace_flat(r.clone(), text),
                         None => self.editor.insert_text(text),
                     }
                 }
-                ImeEvent::End | ImeEvent::Cancel => self.cancel_preedit(),
+                ImeEvent::End => self.settle_preedit(),
+                ImeEvent::Cancel => self.cancel_preedit(),
             },
             Event::FocusLost => {
-                self.cancel_preedit();
+                self.settle_preedit();
                 self.dragging = false;
                 self.close_suggestions();
                 return EventResponse {
@@ -1929,10 +1941,18 @@ impl RichTextEditor {
     fn wants_blink(&self, focused: bool, ctx: &UiContext<'_>) -> bool {
         focused && !self.disabled && !ctx.theme.motion.reduced
     }
+    /// Who goes elsewhere in the middle of a word keeps it.
+    fn settle_preedit(&mut self) {
+        self.composed_over = None;
+        if let Some((text, _)) = self.preedit.take() {
+            self.editor.insert_text(&text);
+        }
+    }
     fn cancel_preedit(&mut self) {
         self.preedit = None;
-        if std::mem::take(&mut self.composed_over) {
+        if let Some(before) = self.composed_over.take() {
             self.editor.undo();
+            self.editor.set_selection(before);
         }
     }
     fn link_at(&self, pos: Pos) -> Option<String> {

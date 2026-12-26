@@ -666,7 +666,7 @@ fn an_ime_commit_replaces_the_range_it_names() {
 }
 
 #[test]
-fn blur_drops_a_composition_in_the_find_bar() {
+fn blur_keeps_a_composition_in_the_find_bar() {
     let (mut e, theme) = setup("abc", Lang::Plain);
     let c = ctx(&theme, Some(e.id()), false);
     e.open_find(false);
@@ -680,9 +680,10 @@ fn blur_drops_a_composition_in_the_find_bar() {
         }),
         &c,
     );
-    assert_ne!(e.ime_cursor_rect(&c), caret);
+    let composed = e.ime_cursor_rect(&c);
+    assert_ne!(composed, caret);
     e.handle_event(&Event::FocusLost, &c);
-    assert_eq!(e.ime_cursor_rect(&c), caret);
+    assert_eq!(e.ime_cursor_rect(&c), composed);
 }
 
 #[test]
