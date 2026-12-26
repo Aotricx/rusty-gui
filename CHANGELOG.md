@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- **A first window in twenty lines.** `Screen` is the root of a window: it paints the background, keeps the margin, moves the keyboard from control to control, gives a window as narrow as a phone larger targets, and shows dialogs that hold the keyboard and give it back. `shared` keeps a hold on a control that a container takes in, so its value can be asked later. Every application wrote this itself.
+- **A first window in twenty lines.** `WindowRoot` is the root of a window: it paints the background, keeps the margin, moves the keyboard from control to control, gives a window as narrow as a phone larger targets, and shows dialogs that hold the keyboard and give it back. `shared` keeps a hold on a control that a container takes in, so its value can be asked later. Every application wrote this itself.
 - **`Pages`** shows one of several pages, as under `Tabs`. The others keep their state and are not laid out.
 - **A project to copy.** The folder `template` has a list, a form, a dialog, remembered settings, tests and a build for browsers.
 - **An own app in a browser with Cargo alone.** `platform::web::main` in a second program of the package builds the module with its page, and `--serve` shows it. The package needs no `crate-type`, which kept it from linking for Windows with GNU tools.

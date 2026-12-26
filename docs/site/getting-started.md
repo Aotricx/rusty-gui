@@ -30,7 +30,7 @@ fn main() -> Result<(), String> {
         .push(status.clone());
 
     // What happens. This runs after every event.
-    let screen = Screen::new(page).on_event(move |_, _| {
+    let screen = WindowRoot::new(page).on_event(move |_, _| {
         if greet.borrow_mut().was_clicked() | name.borrow_mut().was_submitted() {
             let words = format!("Hello, {}!", name.borrow().value());
             status.borrow_mut().set_text(words);
@@ -54,7 +54,7 @@ Three things are the same in every application:
 
 - **Controls** keep what the person did until you ask: `was_clicked()`, `value()`, `is_checked()`, `selected_index()`. The [builder's guide](../AI-GUIDE.md) lists all of them by need.
 - **Containers** such as `Column`, `Row` and `Grid` take controls in and place them. Wrap a control in `shared(..)` and give the container a clone, and you can still ask and change it.
-- **`Screen`** is the root of the window. It paints the background, keeps a margin, moves the keyboard from control to control, turns to larger targets in a window as narrow as a phone, and shows dialogs.
+- **`WindowRoot`** is the root of the window. It paints the background, keeps a margin, moves the keyboard from control to control, turns to larger targets in a window as narrow as a phone, and shows dialogs.
 
 ## Start from an application
 
@@ -79,7 +79,7 @@ to: }
 | `cargo test` | Uses the application without a window |
 | `cargo run --bin web -- --serve` | Builds it for browsers and shows it on `http://127.0.0.1:8080` |
 
-`Screen::show("remove", dialog)` opens a dialog above the page, and `take_answer("remove")` returns once what the person chose. `platform::saved` keeps text until the next start, in the folder the system has for that or in the storage of the browser.
+`WindowRoot::show("remove", dialog)` opens a dialog above the page, and `take_answer("remove")` returns once what the person chose. `platform::saved` keeps text until the next start, in the folder the system has for that or in the storage of the browser.
 
 ## Run the gallery
 
@@ -106,7 +106,7 @@ cargo run --release --example gallery -- --section composers --light --compact
 
 ```source
 file: examples/hello.rs
-from: pub(crate) fn hello(dark: bool) -> Screen<Column> {
+from: pub(crate) fn hello(dark: bool) -> WindowRoot<Column> {
 to: }
 ```
 

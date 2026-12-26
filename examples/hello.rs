@@ -10,7 +10,7 @@
 use rusty_gui::{platform::headless::HeadlessHost, prelude::*};
 
 /// The whole window. `shared` keeps a hold on a control that the page takes in.
-pub(crate) fn hello(dark: bool) -> Screen<Column> {
+pub(crate) fn hello(dark: bool) -> WindowRoot<Column> {
     let name = shared(TextBox::new().with_placeholder("Ada Lovelace"));
     let lights = shared(Switch::new("").with_checked(dark));
     let greet = shared(Button::new("Say hello").with_variant(ButtonVariant::Primary));
@@ -25,7 +25,7 @@ pub(crate) fn hello(dark: bool) -> Screen<Column> {
         .push(status.clone());
 
     // Runs after every event: ask the controls what happened, and change what should change.
-    Screen::new(page)
+    WindowRoot::new(page)
         .with_theme(theme(dark))
         .on_event(move |screen, _| {
             if greet.borrow_mut().was_clicked() | name.borrow_mut().was_submitted() {

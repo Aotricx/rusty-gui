@@ -513,7 +513,7 @@ impl<W: Widget> Widget for Container<W> {
 /// let window = Column::new()
 ///     .push(tabs.clone())
 ///     .push_sized(pages.clone(), Sizing::fill());
-/// let _screen = Screen::new(window).on_event(move |_, _| {
+/// let _screen = WindowRoot::new(window).on_event(move |_, _| {
 ///     if tabs.borrow_mut().take_changed() {
 ///         pages.borrow_mut().show(tabs.borrow().selected().unwrap_or_default());
 ///     }

@@ -383,7 +383,6 @@ pub(crate) mod rail;
 pub mod rich_editor;
 pub mod rich_text;
 pub mod rule;
-mod screen;
 pub mod scrollable;
 pub mod search_field;
 pub mod segmented;
@@ -407,6 +406,7 @@ mod type_ahead;
 pub mod vertical_slider;
 pub mod virtual_list;
 pub mod voice;
+mod window_root;
 
 pub use activity::{
     ActivityRail, ActivityState, ActivityStep, AgentCard, ProgressRing, StatusDot, StatusPill,
@@ -505,7 +505,6 @@ pub use qr_code::{DataTooLong, ErrorCorrection, QrCode};
 pub use rich_editor::{Mention, RichTextEditor};
 pub use rich_text::{Highlight, HighlightKind, RichText, TextSpan};
 pub use rule::{Rule, Space};
-pub use screen::Screen;
 pub use scrollable::Scrollable;
 pub use search_field::SearchField;
 pub use segmented::{SegmentOption, SegmentedControl};
@@ -529,6 +528,7 @@ pub use tooltip::Tooltip;
 pub use transition::Transition;
 pub use vertical_slider::VerticalSlider;
 pub use virtual_list::VirtualList;
+pub use window_root::WindowRoot;
 // Sound made visible.
 pub use fields::{
     CodeInput, CommandDial, DateRange, DateRangePicker, DialItem, RangeSlider, StarRating, TagInput,

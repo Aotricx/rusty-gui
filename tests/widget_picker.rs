@@ -89,7 +89,8 @@ fn the_calls_in_the_widget_table_compile() {
     let _ = PaneGrid::new(child());
     let _ = SplitView::new(rows()).selected_index();
     let _ = Themer::new(child(), theme());
-    let _ = Screen::new(page()).on_event(|screen, _event| screen.set_theme(Theme::default_light()));
+    let _ =
+        WindowRoot::new(page()).on_event(|screen, _event| screen.set_theme(Theme::default_light()));
     let _ = Column::new()
         .push(child())
         .push_sized(child(), Sizing::fill());

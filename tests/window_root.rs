@@ -1,7 +1,7 @@
 //! A window built from containers alone, as somebody writes it on the first day.
 use rusty_gui::{AccessValue, platform::headless::HeadlessHost, prelude::*};
 
-type Host<W> = HeadlessHost<Screen<W>>;
+type Host<W> = HeadlessHost<WindowRoot<W>>;
 
 fn form() -> (Host<Column>, Shared<TextBox>, Shared<Text>) {
     let name = shared(TextBox::new());
@@ -12,7 +12,7 @@ fn form() -> (Host<Column>, Shared<TextBox>, Shared<Text>) {
         .push(greet.clone())
         .push(status.clone());
     let (field, line) = (name.clone(), status.clone());
-    let screen = Screen::new(page).on_event(move |screen, _| {
+    let screen = WindowRoot::new(page).on_event(move |screen, _| {
         if greet.borrow_mut().was_clicked() {
             line.borrow_mut()
                 .set_text(format!("Hello, {}", field.borrow().value()));
@@ -82,7 +82,7 @@ fn an_open_dialog_has_the_keyboard_and_gives_it_back() {
 #[test]
 fn a_dialog_dims_the_whole_window() {
     for theme in [Theme::default_dark(), Theme::default_light()] {
-        let mut screen = Screen::new(Column::new().push(Button::new("Save")));
+        let mut screen = WindowRoot::new(Column::new().push(Button::new("Save")));
         screen.set_theme(theme.clone());
         let mut host = HeadlessHost::new(screen, Theme::default_dark(), 900, 600, 1., false);
         let (corner, plain) = (Point::new(2., 2.), theme.palette.bg);
@@ -104,7 +104,7 @@ fn a_dialog_dims_the_whole_window() {
 #[test]
 fn a_narrow_window_gets_targets_for_a_finger() {
     for (width, finger) in [(900, false), (600, false), (390, true)] {
-        let screen = Screen::new(Column::new().push(Button::new("Save")));
+        let screen = WindowRoot::new(Column::new().push(Button::new("Save")));
         let mut host = HeadlessHost::new(screen, Theme::default_dark(), width, 640, 1., false);
         assert!(host.audit().is_empty());
         let tree = host.accessibility_tree();
@@ -117,7 +117,7 @@ fn a_narrow_window_gets_targets_for_a_finger() {
 fn news_from_another_thread_reach_the_screen() {
     let status = shared(Text::new("Loading"));
     let line = status.clone();
-    let screen = Screen::new(status).on_event(move |_, event| {
+    let screen = WindowRoot::new(status).on_event(move |_, event| {
         if let Event::User(news) = event {
             line.borrow_mut().set_text(news.data.clone());
         }
@@ -155,7 +155,7 @@ fn tabs_can_show_pages_that_keep_what_was_typed() {
         .push(tabs.clone())
         .push_sized(pages.clone(), Sizing::fill());
     let shown = pages.clone();
-    let screen = Screen::new(window).on_event(move |_, _| {
+    let screen = WindowRoot::new(window).on_event(move |_, _| {
         if tabs.borrow_mut().take_changed() {
             let tabs = tabs.borrow();
             pages.borrow_mut().show(tabs.selected().unwrap_or_default());

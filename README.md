@@ -209,7 +209,7 @@ fn main() -> Result<(), String> {
         .push(FormRow::new("Your name", name.clone()))
         .push(greet.clone())
         .push(status.clone());
-    let screen = Screen::new(page).on_event(move |_, _| {
+    let screen = WindowRoot::new(page).on_event(move |_, _| {
         if greet.borrow_mut().was_clicked() {
             let words = format!("Hello, {}!", name.borrow().value());
             status.borrow_mut().set_text(words);

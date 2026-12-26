@@ -14,7 +14,7 @@ Use [portable application hosts](PORTABLE.md) to share a root widget between the
 `rusty-gui` gives you **two complementary ways** to build UIs, both backed by the same OKLCH design system, TrueType/CoreText font engine, SDF 2D painter, Metal GPU / tiled CPU renderer, and automated geometry prober:
 
 1. **Direct Stateful `Widget` Composition** (what almost every app should use):
-   - Put built-in widgets into containers and the page into a `Screen`, the root that handles background, margin, focus, phone width and dialogs. Keep a hold on a control with `shared(..)`. [Recipe 1](#recipe-1-a-window-and-its-test) is a whole app, and the folder [`template`](../template/README.md) a project to copy.
+   - Put built-in widgets into containers and the page into a `WindowRoot`, the root that handles background, margin, focus, phone width and dialogs. Keep a hold on a control with `shared(..)`. [Recipe 1](#recipe-1-a-window-and-its-test) is a whole app, and the folder [`template`](../template/README.md) a project to copy.
    - Every control implements `rusty_gui::Widget` (`id`, `measure`, `layout`, `paint`, `handle_event`, optional `ime_cursor_rect`).
    - In a widget of your own, lay out children with `Rect` or `src/layout_engine/` (`solve_flex`, `solve_grid`, `solve_split`, `solve_scrollable`) or container widgets (`Row`, `Column`, `Container`, `Stack`, `Grid`, `Responsive`, `PaneGrid`, `Scrollable`).
    - Pass `&UiContext` everywhere. Read state directly from widgets (`btn.was_clicked()`, `input.value()`, `tabs.selected()`, `selector.take_changed()`).
@@ -88,7 +88,7 @@ When fitting picker rows, use local heights for the header, search field and lis
 | Master-detail split | `SplitView` | `SplitView::new(items)`, `set_items(items)`, `selected_index()`, responsive list/detail view |
 | Flex / Grid / Stack / Box | `Row`, `Column`, `Container`, `Stack`, `Grid`, `Responsive` | `Column::new().push(child).push_sized(child, Sizing::fill())`; `Grid::fitting(240.0)` picks the number of columns. They route events and move the focus. Wrap a child in `shared(..)` to ask it things later |
 | Dividers & spacers | `Rule`, `Space` | `Rule::horizontal()`, `Rule::vertical()`, `Space::new(w, h)` |
-| Root of a window | `Screen<W>` | `Screen::new(page).on_event(\|screen, event\| {})`: background, margin, Tab, phone width, `set_theme(theme)`, `show("ask", dialog)` and `take_answer("ask")` |
+| Root of a window | `WindowRoot<W>` | `WindowRoot::new(page).on_event(\|screen, event\| {})`: background, margin, Tab, phone width, `set_theme(theme)`, `show("ask", dialog)` and `take_answer("ask")` |
 | Subtree theme override | `Themer<W>` | `Themer::new(child, theme)` |
 | Pointer / hover / opaque | `MouseArea<W>`, `Hover<W>`, `Opaque<W>` | Custom pointer actions, cursor overrides, event absorption |
 | Animations & wrappers | `Fade<W>`, `Slide<W>`, `Collapse<W>`, `Crossfade<A, B>`, `Transition` | Calm 120–240ms bounce-free wrappers, analytical `Spring`, `Keyframe`/`AnimationTimeline`, `stagger_delay`, `motion.reduced` |
@@ -326,7 +326,7 @@ Use `Pace::Fast.duration(&t.motion)` for local feedback or the standard wrappers
 ```rust,no_run
 use rusty_gui::{platform::headless::HeadlessHost, prelude::*};
 
-fn hello() -> Screen<Column> {
+fn hello() -> WindowRoot<Column> {
     let name = shared(TextBox::new().with_placeholder("Ada Lovelace"));
     let greet = shared(Button::new("Say hello").with_variant(ButtonVariant::Primary));
     let status = shared(Text::new("Type your name and press Enter."));
@@ -335,7 +335,7 @@ fn hello() -> Screen<Column> {
         .push(greet.clone())
         .push(status.clone());
     // Runs after every event: ask the controls what happened, and change what should change.
-    Screen::new(page).on_event(move |_, _| {
+    WindowRoot::new(page).on_event(move |_, _| {
         if greet.borrow_mut().was_clicked() | name.borrow_mut().was_submitted() {
             let words = format!("Hello, {}!", name.borrow().value());
             status.borrow_mut().set_text(words);
@@ -366,7 +366,7 @@ fn it_greets() {
 use rusty_gui::prelude::*;
 
 let selector = shared(ThemeSelector::new());
-let _screen = Screen::new(selector.clone()).on_event(move |screen, _| {
+let _screen = WindowRoot::new(selector.clone()).on_event(move |screen, _| {
     if selector.borrow_mut().take_changed() {
         screen.set_theme(selector.borrow().active_theme());
     }
@@ -544,7 +544,7 @@ Install the two default bindings with `host.install_devtools_bindings()` (it ext
    ```rust
    use rusty_gui::{platform::headless::HeadlessHost, prelude::*};
 
-   let my_view = || Screen::new(Column::new().push(Button::new("Save")));
+   let my_view = || WindowRoot::new(Column::new().push(Button::new("Save")));
    for theme in [Theme::default_dark(), Theme::default_light()] {
        for (compact, width) in [(false, 960), (true, 320), (true, 390)] {
            let mut host = HeadlessHost::new(my_view(), theme.clone(), width, 640, 2.0, compact);

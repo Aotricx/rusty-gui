@@ -20,14 +20,14 @@ pub trait Widget {
 }
 ```
 
-Most applications write no widget of their own. Containers such as `Row`, `Column`, `Grid`, `Stack`, `Scrollable` and `PaneGrid` place what you give them, hand events on and move the focus. `Screen` is the root around them.
+Most applications write no widget of their own. Containers such as `Row`, `Column`, `Grid`, `Stack`, `Scrollable` and `PaneGrid` place what you give them, hand events on and move the focus. `WindowRoot` is the root around them.
 
 Widgets keep their own interaction state. After an event you ask them what happened. A container takes its children in, so keep a hold on those you want to ask with `shared`:
 
 ```rust
 use rusty_gui::prelude::*;
 
-fn page() -> Screen<Column> {
+fn page() -> WindowRoot<Column> {
     let name = shared(TextBox::new());
     let save = shared(Button::new("Save"));
     let status = shared(Text::new("Not saved yet"));
@@ -35,7 +35,7 @@ fn page() -> Screen<Column> {
         .push(FormRow::new("Name", name.clone()))
         .push(save.clone())
         .push(status.clone());
-    Screen::new(page).on_event(move |screen, _event| {
+    WindowRoot::new(page).on_event(move |screen, _event| {
         if save.borrow_mut().was_clicked() {
             screen.show("save", Dialog::new("Save under this name?"));
         }
@@ -113,7 +113,7 @@ impl Widget for Chart {
 
 A widget draws a focus ring only when `UiContext::is_focus_visible` returns `true` for its identifier. A mouse click never leaves an outline behind, while Tab always shows where you are. Text fields are the exception: they highlight their own border whenever they are focused.
 
-To give part of the tree another theme, wrap it: `Themer::new(child, theme)`. `Screen::set_theme` changes the whole window, such as from light to dark.
+To give part of the tree another theme, wrap it: `Themer::new(child, theme)`. `WindowRoot::set_theme` changes the whole window, such as from light to dark.
 
 ## Events and responses
 
@@ -127,7 +127,7 @@ Hosts translate native input into `Event` values: pointer, key, text, scroll, IM
 | `request_tick` | Keep sending `Event::Tick` frames, for a running transition. |
 | `cursor` | The pointer shape to show. |
 
-The focus of a window is one identifier. A root that holds several controls itself remembers which of them has the keyboard and passes it down in `focused`. `Screen` and the containers do that.
+The focus of a window is one identifier. A root that holds several controls itself remembers which of them has the keyboard and passes it down in `focused`. `WindowRoot` and the containers do that.
 
 Frames are driven by demand. An idle window paints nothing and wakes for nothing. A widget asks for ticks while a transition runs and stops asking when it settles.
 
@@ -185,7 +185,7 @@ let _inner = CornerRadii::all(theme.radii.lg).inner(theme.spacing.s2);
 
 ## Hosts
 
-The same widget runs under different hosts. They keep 24 px free around the root, less in a narrow window. `Screen` paints the background there too and sets that margin itself: `with_margin(0.0)` lets a list or a scroll area reach the edge.
+The same widget runs under different hosts. They keep 24 px free around the root, less in a narrow window. `WindowRoot` paints the background there too and sets that margin itself: `with_margin(0.0)` lets a list or a scroll area reach the edge.
 
 | Host | Use |
 | --- | --- |
@@ -208,7 +208,7 @@ use rusty_gui::{platform::WindowHandle, prelude::*};
 fn main() -> Result<(), String> {
     let status = shared(Text::new("Reading..."));
     let line = status.clone();
-    let screen = Screen::new(status).on_event(move |_, event| {
+    let screen = WindowRoot::new(status).on_event(move |_, event| {
         if let Event::User(news) = event {
             line.borrow_mut().set_text(news.data.clone());
         }

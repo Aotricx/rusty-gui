@@ -13,7 +13,7 @@ const BEYOND: f32 = 1000.;
 /// small window on a desktop keeps targets for a mouse.
 const PHONE: f32 = 500.;
 
-type React<W> = Box<dyn FnMut(&mut Screen<W>, &Event)>;
+type React<W> = Box<dyn FnMut(&mut WindowRoot<W>, &Event)>;
 
 /// The root of a window: put the content in, and say in one place what happens.
 ///
@@ -38,7 +38,7 @@ type React<W> = Box<dyn FnMut(&mut Screen<W>, &Event)>;
 ///         .push(FormRow::new("Your name", name.clone()))
 ///         .push(greet.clone())
 ///         .push(status.clone());
-///     let screen = Screen::new(page).on_event(move |_, _| {
+///     let screen = WindowRoot::new(page).on_event(move |_, _| {
 ///         if greet.borrow_mut().was_clicked() {
 ///             let words = format!("Hello, {}!", name.borrow().value());
 ///             status.borrow_mut().set_text(words);
@@ -51,7 +51,7 @@ type React<W> = Box<dyn FnMut(&mut Screen<W>, &Event)>;
 /// Use it once, as the root. For a part with a theme of its own there is
 /// [`Themer`](crate::Themer), and [`ToastStack`](crate::ToastStack) shows messages around the
 /// content.
-pub struct Screen<W> {
+pub struct WindowRoot<W> {
     /// The content.
     pub child: W,
     id: WidgetId,
@@ -66,7 +66,7 @@ pub struct Screen<W> {
     repaint: bool,
 }
 
-impl<W: Widget> Screen<W> {
+impl<W: Widget> WindowRoot<W> {
     /// Shows `child` in the theme of the window.
     pub fn new(child: W) -> Self {
         Self {
@@ -204,7 +204,7 @@ fn is_input(event: &Event) -> bool {
         )
 }
 
-impl<W: Widget> Widget for Screen<W> {
+impl<W: Widget> Widget for WindowRoot<W> {
     fn id(&self) -> WidgetId {
         self.id
     }

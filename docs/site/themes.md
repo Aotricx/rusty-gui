@@ -163,9 +163,9 @@ fn main() -> Result<(), String> {
     }
     .build_theme();
 
-    let survey = Screen::new(Text::new("How was your day?"));
+    let survey = WindowRoot::new(Text::new("How was your day?"));
     run_window(WindowConfig::desktop("Survey", 960, 640, theme), survey)
 }
 ```
 
-`Screen::set_theme` changes it while the window is open. `ThemeSelector` is a ready-made widget that lets people choose a preset, appearance, corner style, density and motion. The [design system](../UI-DESIGN.md) explains the rules behind these values.
+`WindowRoot::set_theme` changes it while the window is open. `ThemeSelector` is a ready-made widget that lets people choose a preset, appearance, corner style, density and motion. The [design system](../UI-DESIGN.md) explains the rules behind these values.

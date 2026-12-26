@@ -7,7 +7,7 @@ use std::io;
 const NAME: &str = "my-app";
 
 /// The widget at the root of the window.
-pub type App = Screen<Column>;
+pub type App = WindowRoot<Column>;
 
 /// The app as the person left it. `dark` counts until they choose for themselves.
 pub fn open(dark: bool) -> App {
@@ -40,7 +40,7 @@ pub fn app(
         .push(FormRow::new("Dark", lights.clone()));
 
     // What happens. This runs after every event.
-    Screen::new(page)
+    WindowRoot::new(page)
         .with_theme(theme(dark))
         .on_event(move |screen, _| {
             let say = |words: String| status.borrow_mut().set_text(words);
