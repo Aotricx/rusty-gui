@@ -50,6 +50,13 @@ pub(super) fn supply() -> Option<Supply> {
         .flatten()
 }
 
+pub(super) fn saving() -> bool {
+    let mut status = SystemPowerStatus::default();
+    // SAFETY: the struct has the documented layout and is written once during the call.
+    let known = unsafe { GetSystemPowerStatus(&mut status) } != 0;
+    known && status.system_flag == 1
+}
+
 pub(super) struct Hold {
     release: Option<mpsc::Sender<()>>,
     thread: Option<JoinHandle<()>>,

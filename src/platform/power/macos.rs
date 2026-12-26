@@ -1,6 +1,6 @@
 //! IOKit power assertions.
 use super::{Mechanism, PowerError, Supply};
-use std::ffi::c_void;
+use std::ffi::{c_char, c_void};
 
 pub(super) const MECHANISM: Mechanism = Mechanism::IoPmAssertion;
 
@@ -67,6 +67,32 @@ fn number(dictionary: Cf, key: &str) -> Option<i32> {
             && CFGetTypeID(value) == CFNumberGetTypeID()
             && CFNumberGetValue(value, NUMBER_SINT32, std::ptr::from_mut(&mut out).cast()) != 0)
             .then_some(out)
+    }
+}
+
+#[link(name = "Foundation", kind = "framework")]
+unsafe extern "C" {
+    fn objc_getClass(name: *const c_char) -> Cf;
+    fn sel_registerName(name: *const c_char) -> Cf;
+    fn class_respondsToSelector(class: Cf, selector: Cf) -> u8;
+    fn objc_msgSend();
+}
+
+pub(super) fn saving() -> bool {
+    // SAFETY: names are C strings. `processInfo` returns a shared object that lives as long as the
+    // process, and the second message goes out only where its class knows it (macOS 12).
+    unsafe {
+        let class = objc_getClass(c"NSProcessInfo".as_ptr());
+        let low = sel_registerName(c"isLowPowerModeEnabled".as_ptr());
+        if class.is_null() || class_respondsToSelector(class, low) == 0 {
+            return false;
+        }
+        let object: unsafe extern "C" fn(Cf, Cf) -> Cf =
+            std::mem::transmute(objc_msgSend as *const c_void);
+        let flag: unsafe extern "C" fn(Cf, Cf) -> u8 =
+            std::mem::transmute(objc_msgSend as *const c_void);
+        let info = object(class, sel_registerName(c"processInfo".as_ptr()));
+        !info.is_null() && flag(info, low) & 1 != 0
     }
 }
 

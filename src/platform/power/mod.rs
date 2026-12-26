@@ -11,6 +11,7 @@
 //! [`KeepAwake::acquire_lid`] is a hold of its own for a closed lid. Only logind offers one.
 //!
 //! [`supply`] tells what the computer runs on: mains or its battery, and how much is left.
+//! [`saving`] tells whether it is asked to save energy.
 //!
 //! The display may still dim and lock: only idle sleep of the system is prevented.
 //! Acquiring and releasing block briefly (a process start on Linux): keep them off the UI
@@ -133,4 +134,13 @@ pub struct Supply {
 #[must_use]
 pub fn supply() -> Option<Supply> {
     imp::supply()
+}
+
+/// Whether the person or the system asked the computer to save energy now: Low Power Mode of macOS,
+/// the battery saver of Windows, the `low-power` platform profile of Linux (what the power saver of
+/// GNOME and KDE sets where the firmware has one). Decoration that moves by itself should rest
+/// then. Takes microseconds. False where the system does not say.
+#[must_use]
+pub fn saving() -> bool {
+    imp::saving()
 }

@@ -123,6 +123,14 @@ pub(super) fn supply() -> Option<Supply> {
     read_supply(std::path::Path::new("/sys/class/power_supply"))
 }
 
+pub(super) fn saving() -> bool {
+    read_saving(std::path::Path::new("/sys/firmware/acpi/platform_profile"))
+}
+
+fn read_saving(profile: &std::path::Path) -> bool {
+    std::fs::read_to_string(profile).is_ok_and(|p| p.trim() == "low-power")
+}
+
 /// The kernel's list of power supplies: one folder each, with a file for each fact.
 fn read_supply(list: &std::path::Path) -> Option<Supply> {
     let mut mains = None;
@@ -199,5 +207,16 @@ mod tests {
         assert_eq!(seen(read_supply(&dir)), Some((true, Some(41), true)));
         std::fs::remove_dir_all(&dir).expect("clean");
         assert_eq!(read_supply(&dir), None);
+    }
+
+    #[test]
+    fn the_platform_profile_says_whether_energy_is_saved() {
+        let file = std::env::temp_dir().join(format!("rg-profile-{}", std::process::id()));
+        assert!(!read_saving(&file), "a computer without profiles");
+        for (profile, saves) in [("balanced\n", false), ("low-power\n", true)] {
+            std::fs::write(&file, profile).expect("profile");
+            assert_eq!(read_saving(&file), saves);
+        }
+        std::fs::remove_file(&file).expect("clean");
     }
 }

@@ -22,3 +22,7 @@ impl Hold {
 pub(super) fn supply() -> Option<super::Supply> {
     None
 }
+
+pub(super) fn saving() -> bool {
+    false
+}
