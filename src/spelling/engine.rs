@@ -85,7 +85,7 @@ pub(super) fn use_system() {
     SYSTEM.store(true, Relaxed);
 }
 /// A window of the system is about to open, with a loop that runs what the main thread has to do.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 pub(crate) fn start_with_window() {
     WINDOWED.store(true, Relaxed);
     use_system();
