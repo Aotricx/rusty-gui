@@ -108,6 +108,80 @@ struct Under {
     free: bool,
 }
 
+/// What a finger came down on, to find it again when a list has moved before the finger lifts.
+#[derive(Clone, Debug)]
+struct Landed {
+    id: WidgetId,
+    /// What the widget calls it for good, see [`Semantics::with_identifier`].
+    key: Option<String>,
+    role: WidgetRole,
+    name: String,
+    bounds: Rect,
+    /// Whether no other control had its id, as the rows of one widget often do.
+    alone: bool,
+}
+
+/// All controls, those behind before those in front.
+fn controls<'a>(node: &'a LayoutNode, all: &mut Vec<&'a LayoutNode>) {
+    if node.interactive {
+        all.push(node);
+    }
+    for child in &node.children {
+        controls(child, all);
+    }
+}
+fn key_of(node: &LayoutNode) -> Option<&str> {
+    node.semantics.as_ref()?.identifier.as_deref()
+}
+fn name_of(node: &LayoutNode) -> &str {
+    let own = node.semantics.as_ref().and_then(|s| s.name.as_deref());
+    own.unwrap_or(&node.label)
+}
+
+impl Landed {
+    fn on(layout: &LayoutNode, p: Point) -> Option<Self> {
+        let node = crate::runtime::hit(layout, p)?;
+        let mut all = vec![];
+        controls(layout, &mut all);
+        Some(Self {
+            id: node.id,
+            key: key_of(node).map(str::to_owned),
+            role: node.role,
+            name: name_of(node).to_owned(),
+            bounds: node.bounds,
+            alone: all.iter().filter(|n| n.id == node.id).count() == 1,
+        })
+    }
+    /// The same control now, wherever it is, or nothing when it is gone.
+    fn find<'a>(&self, layout: &'a LayoutNode) -> Option<&'a LayoutNode> {
+        let mut all = vec![];
+        controls(layout, &mut all);
+        let pick = |same: &dyn Fn(&LayoutNode) -> bool| {
+            let mut found = all.iter().copied().filter(|n| same(n));
+            let first = found.next()?;
+            let more = found.next().is_some();
+            // Of several that are called the same only the one that stayed is sure.
+            let still = || {
+                all.iter()
+                    .copied()
+                    .find(|n| same(n) && n.bounds == self.bounds)
+            };
+            if more { still() } else { Some(first) }
+        };
+        if self.key.is_some() {
+            return pick(&|n| n.id == self.id && key_of(n) == self.key.as_deref());
+        }
+        let named = |n: &LayoutNode| n.role == self.role && name_of(n) == self.name;
+        let stays = |n: &LayoutNode| n.bounds == self.bounds;
+        pick(&|n| n.id == self.id && named(n))
+            // Rows without a key are numbered, and the one that moved has another number now.
+            .or_else(|| pick(&|n| !self.name.is_empty() && self.alone && named(n)))
+            // It says something else now.
+            .or_else(|| pick(&|n| n.id == self.id && (self.alone || stays(n))))
+            .or_else(|| pick(&|n| named(n) && stays(n)))
+    }
+}
+
 #[derive(Debug)]
 pub(super) struct Touch {
     pub feel: TouchFeel,
@@ -127,6 +201,8 @@ pub(super) struct Touch {
     count: u8,
     tap: Option<(f64, Point, u8)>,
     aim: Point,
+    /// What is at `aim`. Nothing on the inside means that no control was there.
+    landed: Option<Option<Landed>>,
     under: Under,
     /// It came in from the edge that goes back.
     edge_in: bool,
@@ -145,7 +221,7 @@ pub(super) struct Touch {
     over: Point,
     over_speed: Point,
     edge: Option<Rect>,
-    release: Option<(f64, Point)>,
+    release: Option<f64>,
     hint: Option<(Rect, String)>,
     /// When what stayed after the finger goes: a name, or the handle of the caret.
     until: Option<f64>,
@@ -189,6 +265,7 @@ impl Default for Touch {
             count: 1,
             tap: None,
             aim: OUTSIDE,
+            landed: None,
             under: Under::default(),
             axes: (true, true),
             samples: VecDeque::new(),
@@ -933,8 +1010,9 @@ impl<W: Widget> PortableHost<W> {
         };
         let under = self.under(p);
         let aim = self.aimed(p);
+        let landed = self.host.current_layout().map(|l| Landed::on(l, aim));
         let t = &mut self.touch;
-        (t.count, t.aim, t.at) = (count, aim, p);
+        (t.count, t.aim, t.at, t.landed) = (count, aim, p, landed);
         t.mode = Mode::Pending;
         let wait = if under.scrolls.is_empty() {
             0.
@@ -955,6 +1033,47 @@ impl<W: Widget> PortableHost<W> {
         if wait == 0. {
             self.due();
         }
+    }
+
+    /// Moves the aim along with what the finger came down on. Says no when that is gone or covered,
+    /// so that nothing else takes the tap.
+    fn aim_again(&mut self) -> bool {
+        let Some(landed) = self.touch.landed.take() else {
+            return true;
+        };
+        let (aim, pressed) = (self.touch.aim, self.touch.pressed);
+        let layout = self.host.layout();
+        let Some(mut landed) = landed else {
+            self.touch.landed = Some(None);
+            return pressed || crate::runtime::hit(&layout, aim).is_none();
+        };
+        let Some(now) = landed.find(&layout) else {
+            self.touch.landed = Some(Some(landed));
+            return false;
+        };
+        let (from, to) = (landed.bounds, now.bounds);
+        let inside = |at: f32, long: f32| at.min(long - 0.5).max(0.);
+        let p = if from == to {
+            aim
+        } else {
+            Point::new(
+                to.x + inside(aim.x - from.x, to.width),
+                to.y + inside(aim.y - from.y, to.height),
+            )
+        };
+        // A press may open something over the control. Its end still belongs to the control.
+        let free = pressed || crate::runtime::hit(&layout, p).is_some_and(|n| std::ptr::eq(n, now));
+        landed.bounds = to;
+        self.touch.aim = p;
+        self.touch.landed = Some(Some(landed));
+        free
+    }
+    /// Where the finger that pressed lets go.
+    fn aim_of_release(&mut self) -> Point {
+        self.touch.pressed = true;
+        let there = self.aim_again();
+        self.touch.pressed = false;
+        if there { self.touch.aim } else { OUTSIDE }
     }
 
     /// Shows the press, and the second or third click of a row.
@@ -978,7 +1097,8 @@ impl<W: Widget> PortableHost<W> {
     }
     /// Ends the press of a quick tap that was still shown.
     fn let_go(&mut self) {
-        if let Some((_, at)) = self.touch.release.take() {
+        if self.touch.release.take().is_some() {
+            let at = self.aim_of_release();
             self.put(3, at, 0., 0.);
             self.put(1, OUTSIDE, 0., 0.);
         }
@@ -1288,7 +1408,8 @@ impl<W: Widget> PortableHost<W> {
                 if self.touch.hint.is_some() {
                     self.touch.until = Some(self.touch.clock + 1200.);
                 } else if self.touch.pressed {
-                    self.put(3, self.touch.aim, 0., 0.);
+                    let at = self.aim_of_release();
+                    self.put(3, at, 0., 0.);
                     self.put(1, OUTSIDE, 0., 0.);
                 }
             }
@@ -1313,9 +1434,13 @@ impl<W: Widget> PortableHost<W> {
     }
 
     fn tapped(&mut self) {
+        if !self.touch.pressed && !self.aim_again() {
+            self.cancel_press();
+            return;
+        }
         let t = &mut self.touch;
         t.tap = Some((t.clock, t.aim, t.count));
-        let (aim, editor, count) = (t.aim, t.under.editor, t.count);
+        let (editor, count) = (t.under.editor, t.count);
         t.typed = t.under.types;
         let into = std::mem::replace(&mut t.into, editor);
         let had = t.menu;
@@ -1329,10 +1454,11 @@ impl<W: Widget> PortableHost<W> {
         }
         self.touch.pressed = false;
         if editor || shown || AT_ONCE {
-            self.put(3, aim, 0., 0.);
+            let at = self.aim_of_release();
+            self.put(3, at, 0., 0.);
             self.put(1, OUTSIDE, 0., 0.);
         } else {
-            self.touch.release = Some((self.touch.clock + FLASH, aim));
+            self.touch.release = Some(self.touch.clock + FLASH);
         }
         if editor {
             self.show_caret_handle();
@@ -1446,7 +1572,7 @@ impl<W: Widget> PortableHost<W> {
     /// Does what the clock says is due.
     fn due(&mut self) {
         let now = self.touch.clock;
-        if self.touch.release.is_some_and(|(at, _)| at <= now) {
+        if self.touch.release.is_some_and(|at| at <= now) {
             self.let_go();
         }
         if self.touch.until.is_some_and(|at| at <= now) {
@@ -1455,6 +1581,13 @@ impl<W: Widget> PortableHost<W> {
             self.dirty = true;
         }
         if self.touch.mode != Mode::Pending {
+            return;
+        }
+        let is_due = |at: Option<f64>| at.is_some_and(|at| at <= now);
+        if (is_due(self.touch.press) || is_due(self.touch.hold)) && !self.aim_again() {
+            // The finger may still scroll, and does nothing else.
+            self.cancel_press();
+            self.touch.caught = true;
             return;
         }
         if self.touch.press.is_some_and(|at| at <= now) {

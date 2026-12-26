@@ -63,6 +63,8 @@ A host of a touch screen passes each finger on as it is. Rust knows what is unde
 | 7 | Put the caret here, as a finger on the space bar steers it |
 | 8 | A finger holds after `x` milliseconds. 500 when nothing is said. Android lets people choose it |
 
+A tap and a held finger belong to the control under the finger when it came down. If that has moved, it gets them at its new place. If it is gone or something covers it, nobody does.
+
 `rg_touch_feel(1)` scrolls and selects as Android does, `rg_touch_feel(0)` as iOS. The system keeps what only it can draw. Read `rg_touch_info(n)` after every frame and after every finger that left:
 
 | Number | Value |

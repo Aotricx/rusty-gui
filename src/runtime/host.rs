@@ -969,7 +969,12 @@ impl<A: Application> ApplicationHost<A> {
             Event::PointerDown { pos, .. } | Event::MultiClick { pos, .. } => {
                 self.focus_visible = false;
                 self.blurred_focus = None;
-                if let Some(id) = self.layout.as_ref().and_then(|l| hit(l, *pos)) {
+                if let Some(id) = self
+                    .layout
+                    .as_ref()
+                    .and_then(|l| hit(l, *pos))
+                    .map(|n| n.id)
+                {
                     self.focus.focus(id);
                 } else {
                     self.focus.blur();
@@ -1371,7 +1376,8 @@ pub(crate) fn touch_target(layout: &LayoutNode, pos: Point, min: f32) -> Option<
     nearest_target(layout, pos, min, &mut best);
     best.map(|(_, center)| center)
 }
-fn hit(node: &LayoutNode, pos: Point) -> Option<WidgetId> {
+/// The control in front at `pos`.
+pub(crate) fn hit(node: &LayoutNode, pos: Point) -> Option<&LayoutNode> {
     if !node.bounds.contains_half_open(pos) {
         return None;
     }
@@ -1379,7 +1385,7 @@ fn hit(node: &LayoutNode, pos: Point) -> Option<WidgetId> {
         .iter()
         .rev()
         .find_map(|child| hit(child, pos))
-        .or_else(|| node.interactive.then_some(node.id))
+        .or_else(|| node.interactive.then_some(node))
 }
 impl<A: Application> Widget for ApplicationHost<A> {
     fn id(&self) -> WidgetId {
