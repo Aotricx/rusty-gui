@@ -2005,6 +2005,9 @@ mod x11 {
     enum PanelHint {
         /// A small window next to the others, which can take the keyboard.
         Utility,
+        /// The same on Hyprland, which gives a utility no focus when it opens and ignores the
+        /// request for it: a menu never heard that the person went on.
+        Dialog,
         /// Window managers neither focus a dock nor let the person resize it.
         Dock,
         /// The window manager keeps out: the panel stays where the program puts it.
@@ -2016,12 +2019,14 @@ mod x11 {
 
     impl PanelHint {
         fn of(focusable: bool, manager: &str) -> Self {
+            let hyprland = manager.starts_with("Hyprland");
             match manager {
+                _ if focusable && hyprland => Self::Dialog,
                 _ if focusable => Self::Utility,
                 // i3 stretches a dock over the whole width, sway makes a tile of it and Hyprland
                 // puts it in a box with a border at a place of its own.
                 "i3" | "wlroots wm" => Self::Free,
-                name if name.starts_with("Hyprland") => Self::FreeDock,
+                _ if hyprland => Self::FreeDock,
                 _ => Self::Dock,
             }
         }
@@ -2033,6 +2038,7 @@ mod x11 {
         fn window_type(self) -> &'static std::ffi::CStr {
             match self {
                 Self::Dock | Self::FreeDock => c"_NET_WM_WINDOW_TYPE_DOCK",
+                Self::Dialog => c"_NET_WM_WINDOW_TYPE_DIALOG",
                 Self::Utility | Self::Free => c"_NET_WM_WINDOW_TYPE_UTILITY",
             }
         }
@@ -4094,23 +4100,28 @@ mod x11 {
         /// The overlay was a bar across the screen on i3, a tile on sway and a framed box on Hyprland.
         #[test]
         fn an_overlay_stays_where_it_is_put_on_tiling_desktops() {
-            for (manager, hint) in [
-                ("GNOME Shell", PanelHint::Dock),
-                ("KWin", PanelHint::Dock),
-                ("", PanelHint::Dock),
-                ("i3", PanelHint::Free),
-                ("wlroots wm", PanelHint::Free),
+            use PanelHint::{Dialog, Dock, Free, FreeDock, Utility};
+            for (manager, overlay, menu) in [
+                ("GNOME Shell", Dock, Utility),
+                ("KWin", Dock, Utility),
+                ("", Dock, Utility),
+                ("i3", Free, Utility),
+                ("wlroots wm", Free, Utility),
                 // Its own spelling, and one without the smile.
-                ("Hyprland :D", PanelHint::FreeDock),
-                ("Hyprland", PanelHint::FreeDock),
+                ("Hyprland :D", FreeDock, Dialog),
+                ("Hyprland", FreeDock, Dialog),
             ] {
-                assert_eq!(PanelHint::of(false, manager), hint, "{manager}");
-                assert_eq!(PanelHint::of(true, manager), PanelHint::Utility);
+                assert_eq!(PanelHint::of(false, manager), overlay, "{manager}");
+                assert_eq!(PanelHint::of(true, manager), menu, "{manager}");
             }
             // As a utility it stayed in place on Hyprland, and no press ever reached it.
             let hyprland = PanelHint::of(false, "Hyprland :D");
             assert!(hyprland.unmanaged());
             assert_eq!(hyprland.window_type(), c"_NET_WM_WINDOW_TYPE_DOCK");
+            // Its menu had no keyboard: Escape and a press elsewhere left it open.
+            let menu = PanelHint::of(true, "Hyprland :D");
+            assert!(!menu.unmanaged());
+            assert_eq!(menu.window_type(), c"_NET_WM_WINDOW_TYPE_DIALOG");
         }
 
         #[test]
