@@ -530,6 +530,7 @@ mod win32 {
     const WM_MBUTTONDOWN: u32 = 0x207;
     const WM_MBUTTONUP: u32 = 0x208;
     const WM_MBUTTONDBLCLK: u32 = 0x209;
+    const WM_XBUTTONUP: u32 = 0x20c;
     const WM_MOUSEWHEEL: u32 = 0x20a;
     const WM_MOUSEHWHEEL: u32 = 0x20e;
     const WM_DISPLAYCHANGE: u32 = 0x7e;
@@ -1433,6 +1434,13 @@ mod win32 {
                     }
                     self.button(id, self.point(l));
                 }
+                // The side buttons of a mouse. Handled here, no command of the app follows it.
+                WM_XBUTTONUP if matches!(w >> 16 & 0xffff, 1 | 2) => {
+                    let forward = w >> 16 & 0xffff == 2;
+                    let pos = self.point(l);
+                    self.host.dispatch(Event::Navigate { pos, forward });
+                    result = Some(1);
+                }
                 WM_MOUSEWHEEL | WM_MOUSEHWHEEL => {
                     let mut p = WinPoint {
                         x: l as i16 as i32,
@@ -1651,6 +1659,9 @@ mod win32 {
         } else {
             l
         };
+        if id == crate::platform::badge::windows::taskbar_button() {
+            crate::platform::badge::windows::again();
+        }
         if id == WM_DEFER {
             // Run commands with no window borrowed: they open, move and close windows.
             if WINDOWS.with(|slot| slot.try_borrow_mut().is_err()) {

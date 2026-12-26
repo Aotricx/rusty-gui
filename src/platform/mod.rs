@@ -4,6 +4,7 @@
 mod address;
 #[cfg(target_os = "linux")]
 pub mod appearance;
+pub mod badge;
 pub mod capture;
 pub mod chrome;
 mod contrast;

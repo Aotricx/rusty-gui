@@ -216,7 +216,7 @@ pub enum ImeEvent {
 
 impl Event {
     /// Logical window position carried by pointer-addressed events (move, press, release,
-    /// scroll and its phases, pinch, turn, held finger, multi-click, context menu and file drop),
+    /// scroll and its phases, pinch, turn, side buttons, held finger, multi-click, context menu and file drop),
     /// or `None` for the rest.
     #[must_use]
     pub fn pointer_position(&self) -> Option<Point> {
@@ -229,6 +229,7 @@ impl Event {
             | Self::Magnify { pos, .. }
             | Self::Rotate { pos, .. }
             | Self::SmartMagnify { pos }
+            | Self::Navigate { pos, .. }
             | Self::LongPress { pos }
             | Self::MultiClick { pos, .. }
             | Self::ContextMenu { pos }
@@ -334,6 +335,16 @@ pub enum Event {
     LongPress {
         /// Logical position of the held contact.
         pos: Point,
+    },
+    /// The Back or Forward button on the side of a mouse was clicked over `pos`. It arrives when
+    /// the button is released, on macOS, Windows and Linux, and never as a middle click. What is
+    /// under the pointer goes there, such as a page with a history of its own, else the window. In a
+    /// browser the browser itself goes back, see `docs/PORTABLE.md`.
+    Navigate {
+        /// Logical pointer position.
+        pos: Point,
+        /// Forward instead of back.
+        forward: bool,
     },
     /// Key pressed.
     KeyDown {
