@@ -5,6 +5,7 @@ use crate::{
     Event, EventResponse, FontWeight, Insets, Key, LayerEntry, LayerKind, LayerStack, LayoutNode,
     Pace, Point, Rect, Semantics, Size, SpringlessTransition, UiContext, Widget, WidgetId,
     WidgetRole, font,
+    input::CursorIcon,
     overlay::{
         AnchorPlacement, PlacementRequest, compute_placement, popup_area, safe_area,
         window_viewport,
@@ -1100,11 +1101,26 @@ impl Dialog {
             }
             Event::PointerMove(pos) => {
                 let (at, _) = along(pos)?;
-                let drag = self.drag.as_mut()?;
-                let by = (at - drag.from).max(0.);
-                drag.step = by - drag.by;
-                drag.by = by;
-                Some(EventResponse::HANDLED_REPAINT)
+                let head = self.head().contains_half_open(pos)
+                    && !self.action_bounds[2].contains_half_open(pos);
+                if let Some(drag) = self.drag.as_mut() {
+                    let by = (at - drag.from).max(0.);
+                    drag.step = by - drag.by;
+                    drag.by = by;
+                } else if !head {
+                    return None;
+                }
+                // The cursor tells a finger that starts here to pull the sheet and scroll nothing.
+                let finger = crate::input::pointer_info().kind.is_direct();
+                let cursor = if self.kind == Panel::Sheet(SheetSide::Right) {
+                    CursorIcon::ResizeEW
+                } else {
+                    CursorIcon::ResizeNS
+                };
+                (finger || self.drag.is_some()).then(|| EventResponse {
+                    cursor: finger.then_some(cursor),
+                    ..EventResponse::HANDLED_REPAINT
+                })
             }
             Event::PointerUp { pos, .. } => {
                 let drag = self.drag.take()?;

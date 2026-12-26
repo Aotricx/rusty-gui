@@ -324,6 +324,21 @@ fn a_sheet_is_pulled_down_by_its_head() {
     assert_eq!(sheet.take_result(), Some(DialogResult::Cancelled));
 }
 
+#[test]
+fn a_finger_on_the_head_of_a_sheet_does_not_scroll_the_page_behind() {
+    let mut sheet = Sheet::new("Share", SheetSide::Bottom);
+    sheet.open();
+    let page = long("page");
+    let mut f = Finger::new(Stack::new().push(page).push(sheet), TouchFeel::Ios);
+    f.settle();
+    let (title, line) = (y_of(&f, "Share").expect("the title"), y_of(&f, "page 1"));
+    f.down(150., title + 5.);
+    f.drag(0., -60., 10);
+    f.drag(0., 100., 10);
+    assert!(y_of(&f, "Share").expect("the title") > title + 25.);
+    assert_eq!(y_of(&f, "page 1"), line);
+}
+
 fn bar() -> TabBar {
     TabBar::new([
         TabBarItem::new("Chats", IconName::Chat),
