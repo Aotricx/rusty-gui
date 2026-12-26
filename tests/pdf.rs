@@ -326,3 +326,25 @@ fn dashes_far_from_the_page_come_to_an_end() {
         assert_eq!(at(&picture, 2, bottom), [255, 0, 0], "the rest is drawn");
     }
 }
+
+/// A letter that draws itself four times made each page take four thousand times as long.
+#[test]
+fn a_letter_that_draws_itself_ends_soon() {
+    let mut document = page(
+        "BT /L 20 Tf 10 10 Td (a) Tj ET 1 0 0 rg 0 0 9 9 re f",
+        "/Font<</L 8 0 R>>/Shading<</S<</ShadingType 2/ColorSpace/DeviceGray/Coords[0 0 1 1]/Extend[true true]/Function<</FunctionType 2/Domain[0 1]/N 1>>>>>>",
+        "",
+    );
+    let letter = "9 0 d0 /S sh /S sh BT /L 1 Tf (aaaaaaaa) Tj ET";
+    let font = format!(
+        "\n8 0 obj<</Type/Font/Subtype/Type3/FontBBox[0 0 9 9]/FontMatrix[.1 0 0 .1 0 0]/FirstChar 97/LastChar 97/Widths[9]/Encoding<</Differences[97/a]>>/CharProcs<</a 9 0 R>>>>endobj\n9 0 obj<</Length {}>>stream\n{letter}\nendstream\nendobj\n",
+        letter.len()
+    );
+    // Without a table every object is looked for.
+    let table = document.windows(4).position(|w| w == b"xref").unwrap();
+    document.splice(table.., font.into_bytes());
+    document.extend(b"trailer<</Root 1 0 R>>");
+    let picture = draw(&open(&document), 0, 1.);
+    let bottom = picture.height() - 2;
+    assert_eq!(at(&picture, 2, bottom), [255, 0, 0], "the rest is drawn");
+}

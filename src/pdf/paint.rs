@@ -187,7 +187,7 @@ fn upright(contours: &[Vec<Point>]) -> Option<Area> {
         y1: a.y.max(c.y).round() as i32,
     })
 }
-fn bounds(contours: &[Vec<Point>]) -> Area {
+pub(super) fn bounds(contours: &[Vec<Point>]) -> Area {
     let mut out = [f64::MAX, f64::MAX, f64::MIN, f64::MIN];
     for p in contours.iter().flatten() {
         let (x, y) = (f64::from(p.x), f64::from(p.y));

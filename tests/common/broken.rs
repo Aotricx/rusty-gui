@@ -6,6 +6,7 @@
 //! `RUSTY_GUI_BROKEN_KEEP=<directory>` writes each input there before it is read, which names the
 //! one that ended the whole process. `RUSTY_GUI_BROKEN_INPUT=<file>` reads only that one again.
 
+use std::io::Write as _;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
@@ -217,7 +218,11 @@ pub fn try_reader(reader: &Reader<'_>, meter: Option<Meter>) {
                 Ok(()) => {}
                 Err(mpsc::RecvTimeoutError::Disconnected) => return,
                 Err(mpsc::RecvTimeoutError::Timeout) => {
-                    eprintln!("{name}: seed {seed}: one input was read for more than {HANG:?}");
+                    // Not `eprintln!`: a test keeps that to itself, and it would be lost here.
+                    let _ = writeln!(
+                        std::io::stderr(),
+                        "{name}: seed {seed}: one input was read for more than {HANG:?}"
+                    );
                     std::process::abort();
                 }
             }
