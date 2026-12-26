@@ -494,7 +494,8 @@ impl<W: Widget> Widget for Container<W> {
 /// Several pages of which one is shown, as under a row of tabs or beside a list of places.
 ///
 /// A page that is not shown keeps its state and takes no part in layout, input or the tree for
-/// screen readers. Swiping from page to page is [`Pager`](crate::Pager), a page that opens over
+/// screen readers. The shown one gets all the room, so put controls into a `Column` to keep them at
+/// the top. Swiping from page to page is [`Pager`](crate::Pager), a page that opens over
 /// another one is [`PageStack`](crate::PageStack).
 ///
 /// ```
@@ -507,7 +508,7 @@ impl<W: Widget> Widget for Container<W> {
 /// let pages = shared(
 ///     Pages::new()
 ///         .push("books", Text::new("Every book"))
-///         .push("settings", FormRow::new("Dark", Switch::new(""))),
+///         .push("settings", Column::new().push(FormRow::new("Dark", Switch::new("")))),
 /// );
 /// let window = Column::new()
 ///     .push(tabs.clone())
