@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- **A first window in twenty lines.** `Screen` is the root of a window: it paints the background, keeps the margin, moves the keyboard from control to control, gives a window as narrow as a phone larger targets, and shows dialogs that hold the keyboard and give it back. `shared` keeps a hold on a control that a container takes in, so its value can be asked later. Every application wrote this itself.
+- **A project to copy.** The folder `template` has a list, a form, a dialog, remembered settings, tests and a build for browsers.
+- **An own app in a browser with Cargo alone.** `platform::web::main` in a second program of the package builds the module with its page, and `--serve` shows it. The package needs no `crate-type`, which kept it from linking for Windows with GNU tools.
+- **Remembered settings.** `platform::saved` reads and writes small texts, in the folder of the system or in the storage of the browser.
+- **New data in a widget that is there.** `List::set_items`, `SplitView::set_items` and `Table::set_rows` keep the chosen row, `Table` also its order. `Text::set_text`, `RichText::set_spans` and `Tabs::set_selected` are new too.
+- **Numbers in a `Table` sort as numbers.** 9 came after 10. Words are sorted as before and stand after the numbers.
+- **Forms.** `TextBox::was_submitted` tells that Enter was pressed. A click on the label of a `FormRow` reaches its text field, checkbox or switch.
+- **Tests that read as what a person does.** `HeadlessHost::click_on("Save")`, `press_key` and `type_text`.
+- **The guides are compiled.** The examples in getting started, core concepts, themes and the builder's guide run with the tests, and the widget table shows calls that exist.
 - **Narrator reads text by the letter, word and line**, hears where the cursor went and what was typed, finds and selects words, and goes through a table cell by cell with the name of the column. A text field, a terminal and a table on Windows only had a value or nothing.
 - **Orca reads a page of answers one answer at a time.** On the way into it, it read all the text there. It also says which button is the current one, as for the open screen in a sidebar.
 - **VoiceOver reads tables, trees, lists and long text.** A table and a tree were "empty", and nearly every control was "collapsed". Now a cell comes with the name of its column, a folder with its level and what is in it, a slider and a list with their kind in the language of the system, and the arrows read a long text and a terminal line by line.

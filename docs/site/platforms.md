@@ -42,11 +42,13 @@ cargo run --release --example typing
 
 The same application compiles to WebAssembly and draws to a canvas. A small host module forwards pointer, keyboard, IME and clipboard events, and mirrors the accessibility tree into the page so assistive technology can reach every control. The [live gallery](/gallery/) and the demos on this site are built this way.
 
+For an application of your own, a program of three lines writes the finished page, with nothing to install besides the Rust target:
+
 ```sh
-./scripts/web.sh
+cargo run --bin web -- --serve
 ```
 
-[One application on every platform](../PORTABLE.md) covers the build, embedding and delivery. [Browser scheduling](../PORTABLE-RUNTIME.md) explains how timers and frames are driven. For pages that should be ordinary HTML, [HTML sites](../SITES.md) describes the semantic page writer.
+[Mount an application](../PORTABLE.md#mount-an-application) shows it, and [`template`](../../template/README.md) is a project that has it. [One application on every platform](../PORTABLE.md) covers the build, embedding and delivery. [Browser scheduling](../PORTABLE-RUNTIME.md) explains how timers and frames are driven. For pages that should be ordinary HTML, [HTML sites](../SITES.md) describes the semantic page writer.
 
 ## Phones
 

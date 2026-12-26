@@ -41,7 +41,7 @@
 
 ## Browser and native mobile
 
-[Build and embed a web application](docs/PORTABLE.md) or [export HTML and CSS](docs/SITES.md).
+[Build and embed a web application](docs/PORTABLE.md#mount-an-application) or [export HTML and CSS](docs/SITES.md).
 Run `./scripts/web.sh` with the Rust WebAssembly target and Node installed to create the site and interactive gallery in `.private/www`.
 The same Rust gallery runs on [iOS](mobile/ios/README.md) and [Android](mobile/android/README.md).
 
@@ -191,6 +191,37 @@ The guides to [characters and reactions](docs/site/characters.md) and to [widget
 ## Quick Start
 
 Requires **Rust 1.85+** (no system package managers or C toolchains needed).
+
+```sh
+cargo new hello && cd hello
+cargo add rusty-gui --git https://github.com/Aotricx/rusty-gui
+```
+
+```rust,no_run
+// src/main.rs
+use rusty_gui::prelude::*;
+
+fn main() -> Result<(), String> {
+    let name = shared(TextBox::new());
+    let greet = shared(Button::new("Say hello"));
+    let status = shared(Text::new("Who is there?"));
+    let page = Column::new()
+        .push(FormRow::new("Your name", name.clone()))
+        .push(greet.clone())
+        .push(status.clone());
+    let screen = Screen::new(page).on_event(move |_, _| {
+        if greet.borrow_mut().was_clicked() {
+            let words = format!("Hello, {}!", name.borrow().value());
+            status.borrow_mut().set_text(words);
+        }
+    });
+    run_window(WindowConfig::desktop("Hello", 600, 320, Theme::default_dark()), screen)
+}
+```
+
+[Getting started](docs/site/getting-started.md) goes on from here. The folder [`template`](template/README.md) is a whole project to copy: a list, a form, a dialog, remembered settings, tests and a build for browsers.
+
+To look around in the library itself:
 
 ```sh
 git clone https://github.com/Aotricx/rusty-gui.git

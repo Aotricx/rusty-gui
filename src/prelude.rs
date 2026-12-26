@@ -1,5 +1,6 @@
 //! Convenient prelude re-exporting the most commonly used `rusty-gui` types and widgets.
 
+pub use crate::accessibility::{AccessRole, Semantics};
 pub use crate::animation::{
     Animated, AnimationTimeline, Easing, Interpolate, Keyframe, Pace, Spring, SpringlessTransition,
     stagger_delay,

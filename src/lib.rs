@@ -202,6 +202,18 @@ pub use window::{AccessibilityNode, AccessibilityTree, Role, WindowAction, Windo
 /// The examples of the guide pages, compiled and run with the documentation tests.
 #[cfg(doctest)]
 mod guide_pages {
+    #[doc = include_str!("../README.md")]
+    struct Readme;
+    #[doc = include_str!("../docs/site/getting-started.md")]
+    struct GettingStarted;
+    #[doc = include_str!("../docs/site/concepts.md")]
+    struct Concepts;
+    #[doc = include_str!("../docs/site/themes.md")]
+    struct Themes;
+    #[doc = include_str!("../docs/AI-GUIDE.md")]
+    struct BuildersGuide;
+    #[doc = include_str!("../docs/SITES.md")]
+    struct Sites;
     #[doc = include_str!("../docs/site/characters.md")]
     struct Characters;
     #[doc = include_str!("../docs/site/ai-widgets.md")]
