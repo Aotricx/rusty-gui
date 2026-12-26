@@ -889,11 +889,12 @@ impl<S: Surface> Hand<'_, S> {
                 Mode::Pending | Mode::Pan | Mode::Done | Mode::Claimed
             ) && self.touch.fingers.len() == 2
             {
-                self.cancel_press();
+                // Who took the first finger has no press to call off, and hears of fingers only.
                 if self.touch.mode == Mode::Claimed {
                     self.raw(id, TouchPhase::Started, p);
                     return;
                 }
+                self.cancel_press();
                 if self.touch.mode == Mode::Pan {
                     self.phase(ScrollPhase::Ended);
                 }
@@ -1142,7 +1143,10 @@ impl<S: Surface> Hand<'_, S> {
         match self.touch.mode {
             Mode::Pending => {
                 if self.raw(id, TouchPhase::Moved, p) {
-                    self.cancel_press();
+                    (self.touch.press, self.touch.hold) = (None, None);
+                    if self.touch.pressed {
+                        self.cancel_press();
+                    }
                     self.touch.mode = Mode::Claimed;
                     return;
                 }
@@ -1418,6 +1422,9 @@ impl<S: Surface> Hand<'_, S> {
         self.touch.hold = None;
         self.touch.mode = if self.touch.fingers.is_empty() {
             Mode::Idle
+        } else if mode == Mode::Claimed {
+            // The fingers that stay belong to who took them.
+            Mode::Claimed
         } else {
             Mode::Done
         };

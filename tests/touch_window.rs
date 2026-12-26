@@ -378,3 +378,64 @@ fn an_open_menu_covers_the_handles_and_gets_the_taps() {
     h.wait(30);
     assert_eq!(h.host.render().read_logical(knob), accent, "back again");
 }
+
+/// A game takes every finger, or one that goes sideways. It hears of its fingers and of nothing else: no
+/// pointer that leaves the window when a finger comes, is taken or is joined by a second.
+#[test]
+fn who_takes_the_fingers_hears_of_them_only() {
+    struct Game {
+        id: WidgetId,
+        at_once: bool,
+        heard: Vec<String>,
+    }
+    impl Widget for Game {
+        fn id(&self) -> WidgetId {
+            self.id
+        }
+        fn measure(&self, c: Constraints, _: &UiContext<'_>) -> Size {
+            c.constrain(Size::new(600., 400.))
+        }
+        fn layout(&mut self, r: Rect, _: &UiContext<'_>) -> LayoutNode {
+            LayoutNode::new(self.id(), "Game", WidgetRole::Control, r)
+        }
+        fn paint(&self, _: &mut Canvas<'_>, _: &UiContext<'_>) {}
+        fn handle_event(&mut self, e: &Event, _: &UiContext<'_>) -> EventResponse {
+            match e {
+                Event::Tick { .. } => EventResponse::IGNORED,
+                Event::Touch { id, phase, pos } => {
+                    self.heard.push(format!("{id} {phase:?}"));
+                    EventResponse {
+                        handled: self.at_once || pos.x > 220.,
+                        ..EventResponse::IGNORED
+                    }
+                }
+                other => {
+                    self.heard.push(format!("{other:?}"));
+                    EventResponse::IGNORED
+                }
+            }
+        }
+    }
+    for at_once in [true, false] {
+        let mut hand = Hand::new(Game {
+            id: WidgetId::next(),
+            at_once,
+            heard: vec![],
+        });
+        hand.down(Point::new(200., 100.));
+        hand.finger(1, TouchPhase::Moved, Point::new(230., 101.));
+        hand.finger(2, TouchPhase::Started, Point::new(300., 200.));
+        hand.finger(2, TouchPhase::Moved, Point::new(310., 200.));
+        hand.finger(1, TouchPhase::Ended, Point::new(230., 101.));
+        hand.finger(2, TouchPhase::Ended, Point::new(310., 200.));
+        let expected = [
+            "1 Started",
+            "1 Moved",
+            "2 Started",
+            "2 Moved",
+            "1 Ended",
+            "2 Ended",
+        ];
+        assert_eq!(hand.host.widget.heard, expected, "at once: {at_once}");
+    }
+}
