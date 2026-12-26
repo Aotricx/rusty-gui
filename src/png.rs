@@ -6,16 +6,156 @@ use std::path::Path;
 
 use crate::paint::Pixmap;
 
-/// Encodes an RGBA8 buffer into valid PNG bytes using stored DEFLATE blocks, IEEE CRC32, and Adler-32.
+/// Encodes an RGBA8 buffer into valid PNG bytes. Only what repeats the pixel beside it or above it
+/// is packed, which takes most of a drawn window away and is no slower than writing all of it.
 #[must_use]
 pub fn encode_png(width: u32, height: u32, rgba: &[u8]) -> Vec<u8> {
-    encode_with(width, height, rgba, stored)
+    let quick = encode_with(width, height, rgba, UP, repeats);
+    // Noise has no repeats, and is shorter as it is.
+    if quick.len() > rgba.len() + rgba.len() / 1024 + 128 {
+        return encode_with(width, height, rgba, NONE, stored);
+    }
+    quick
 }
 
-/// Like [`encode_png`], but compressed: a much smaller file that takes longer to write. For images
-/// a person keeps, not for every frame.
+/// Like [`encode_png`], but looks for everything that repeats: a smaller file that takes longer to
+/// write. For images a person keeps, not for every frame.
 pub(crate) fn encode_png_compressed(width: u32, height: u32, rgba: &[u8]) -> Vec<u8> {
-    encode_with(width, height, rgba, crate::crypto::zlib_encode)
+    encode_with(width, height, rgba, NONE, crate::crypto::zlib_encode)
+}
+
+/// The filters of PNG used here: the bytes as they are, or less those of the row above.
+const NONE: u8 = 0;
+const UP: u8 = 2;
+
+/// The bits of the fixed code of DEFLATE for one byte, first bit lowest, and how many they are.
+const LITERALS: [(u16, u8); 256] = {
+    let mut table = [(0, 0); 256];
+    let mut i = 0;
+    while i < 256 {
+        table[i] = if i < 144 {
+            ((0x30 + i as u16).reverse_bits() >> 8, 8)
+        } else {
+            ((0x190 + i as u16 - 144).reverse_bits() >> 7, 9)
+        };
+        i += 1;
+    }
+    table
+};
+
+/// Collects bits, lowest first.
+struct Bits {
+    out: Vec<u8>,
+    held: u64,
+    count: u32,
+}
+impl Bits {
+    fn put(&mut self, bits: u64, count: u32) {
+        self.held |= bits << self.count;
+        self.count += count;
+        if self.count >= 32 {
+            self.out
+                .extend_from_slice(&(self.held as u32).to_le_bytes());
+            self.held >>= 32;
+            self.count -= 32;
+        }
+    }
+
+    fn byte(&mut self, byte: u8) {
+        let (bits, count) = LITERALS[usize::from(byte)];
+        self.put(u64::from(bits), u32::from(count));
+    }
+
+    /// Repeats the pixel before this place for `len` bytes, 3 to 258 of them.
+    fn repeat(&mut self, len: usize) {
+        let (symbol, extra, count) = match len {
+            258 => (285, 0, 0),
+            3..=10 => (254 + len, 0, 0),
+            _ => {
+                // Four symbols share a number of extra bits, from 11 on.
+                let past = len - 3;
+                let count = past.ilog2() - 2;
+                (
+                    257 + 4 * count as usize + (past >> count),
+                    past & ((1 << count) - 1),
+                    count,
+                )
+            }
+        };
+        if symbol < 280 {
+            self.put(u64::from((symbol as u16 - 256).reverse_bits() >> 9), 7);
+        } else {
+            let code = 0xc0 + symbol as u16 - 280;
+            self.put(u64::from(code.reverse_bits() >> 8), 8);
+        }
+        self.put(extra as u64, count);
+        // Distance 4 is symbol 3 of five bits: 00011, highest bit first.
+        self.put(0b11000, 5);
+    }
+}
+
+/// How many bytes from `at` on equal the byte four places before them.
+fn repeated(raw: &[u8], at: usize) -> usize {
+    let (now, before) = (&raw[at..], &raw[at - 4..]);
+    let mut len = 0;
+    for (a, b) in now.chunks_exact(8).zip(before.chunks_exact(8)) {
+        let differ = a
+            .iter()
+            .zip(b)
+            .fold(0, |all, (a, b)| all << 8 | u64::from(a ^ b));
+        if differ != 0 {
+            return len + (differ.leading_zeros() / 8) as usize;
+        }
+        len += 8;
+    }
+    len + now[len..]
+        .iter()
+        .zip(&before[len..])
+        .take_while(|(a, b)| a == b)
+        .count()
+}
+
+/// Packs `raw` into a zlib stream that knows one kind of repeat: the pixel before.
+fn repeats(raw: &[u8]) -> Vec<u8> {
+    let mut bits = Bits {
+        out: Vec::with_capacity(raw.len() / 16 + 64),
+        held: 0,
+        count: 0,
+    };
+    bits.out.extend_from_slice(&[0x78, 0x01]);
+    // The only block, with the fixed code.
+    bits.put(0b011, 3);
+    let mut at = 0;
+    while at < raw.len() {
+        let mut run = if at < 4 { 0 } else { repeated(raw, at) };
+        if run < 4 {
+            // The byte that ended the run differs, so the search can go on behind it.
+            for &byte in &raw[at..(at + run + 1).min(raw.len())] {
+                bits.byte(byte);
+            }
+            at += run + 1;
+            continue;
+        }
+        at += run;
+        while run >= 258 {
+            bits.repeat(258);
+            run -= 258;
+        }
+        if run >= 3 {
+            bits.repeat(run);
+        } else {
+            for &byte in &raw[at - run..at] {
+                bits.byte(byte);
+            }
+        }
+    }
+    // The end of the block, and zeros up to a whole byte.
+    bits.put(0, 7);
+    let left = bits.held.to_le_bytes();
+    bits.out
+        .extend_from_slice(&left[..bits.count.div_ceil(8) as usize]);
+    bits.out.extend_from_slice(&adler32(raw).to_be_bytes());
+    bits.out
 }
 
 /// Wraps `raw` in a zlib stream with stored DEFLATE blocks.
@@ -44,14 +184,20 @@ fn stored(raw: &[u8]) -> Vec<u8> {
     zlib
 }
 
-fn encode_with(width: u32, height: u32, rgba: &[u8], pack: fn(&[u8]) -> Vec<u8>) -> Vec<u8> {
+fn encode_with(
+    width: u32,
+    height: u32,
+    rgba: &[u8],
+    filter: u8,
+    pack: fn(&[u8]) -> Vec<u8>,
+) -> Vec<u8> {
     let Some(len) = crate::scene::ImageData::byte_len(width, height) else {
         return Vec::new();
     };
     if len == 0 {
         return Vec::new();
     }
-    let mut out = Vec::with_capacity(len + 128);
+    let mut out = Vec::new();
     // PNG signature.
     out.extend_from_slice(&[137, 80, 78, 71, 13, 10, 26, 10]);
 
@@ -66,11 +212,12 @@ fn encode_with(width: u32, height: u32, rgba: &[u8], pack: fn(&[u8]) -> Vec<u8>)
     ihdr[12] = 0; // no interlace
     write_chunk(&mut out, b"IHDR", &ihdr);
 
-    // Raw scanlines prefixed with filter byte 0 (None).
+    // Raw scanlines, each behind the number of its filter.
     let row_bytes = (width as usize) * 4;
     let mut raw = Vec::with_capacity((row_bytes + 1) * (height as usize));
     for y in 0..(height as usize) {
-        raw.push(0);
+        raw.push(filter);
+        let from = raw.len();
         let start = y * row_bytes;
         let end = (start + row_bytes).min(rgba.len());
         if start < rgba.len() {
@@ -79,6 +226,13 @@ fn encode_with(width: u32, height: u32, rgba: &[u8], pack: fn(&[u8]) -> Vec<u8>)
             raw.resize(raw.len() + missing, 0);
         } else {
             raw.resize(raw.len() + row_bytes, 0);
+        }
+        if filter == UP && y > 0 {
+            // A row the caller left out counts as zeros.
+            let above = rgba.get(start - row_bytes..).unwrap_or_default();
+            for (byte, above) in raw[from..].iter_mut().zip(above) {
+                *byte = byte.wrapping_sub(*above);
+            }
         }
     }
 
@@ -199,6 +353,48 @@ mod tests {
             s2 = (s2 + s1) % 65521;
         }
         assert_eq!(u64::from(adler32(&long)), s2 << 16 | s1);
+    }
+
+    #[test]
+    fn what_repeats_is_packed_and_every_pixel_comes_back() {
+        let decode = |png: &[u8]| {
+            crate::decode_png(png)
+                .map(|image| image.rgba().to_vec())
+                .ok()
+        };
+        // Runs of every length around the limits of the format, between bytes of every size.
+        let mut seed = 7_u32;
+        let mut noise = || {
+            seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12345);
+            (seed >> 16) as u8
+        };
+        for width in (1..70).chain([127, 128, 129, 130, 193, 257, 258]) {
+            let mut rgba = Vec::new();
+            for run in 0..width as usize * 6 {
+                let pixel = [noise(), noise(), noise(), 255];
+                rgba.extend(pixel.repeat(1 + run % 67));
+            }
+            rgba.truncate(width as usize * 6 * 4);
+            assert_eq!(
+                decode(&encode_png(width, 6, &rgba)),
+                Some(rgba),
+                "{width} wide"
+            );
+        }
+        // One color with a line of text-like pixels, as most of a window is.
+        let (width, height) = (1_440, 900);
+        let mut window = [250, 250, 250, 255].repeat(width * height);
+        for byte in &mut window[width * 4 * 400..width * 4 * 410] {
+            *byte = noise();
+        }
+        let png = encode_png(width as u32, height as u32, &window);
+        assert!(png.len() * 20 < window.len(), "{} bytes", png.len());
+        assert_eq!(decode(&png), Some(window));
+        // Noise stays as it is, instead of growing.
+        let grain: Vec<u8> = (0..64 * 64 * 4).map(|_| noise()).collect();
+        let png = encode_png(64, 64, &grain);
+        assert!(png.len() < grain.len() + 200, "{} bytes", png.len());
+        assert_eq!(decode(&png), Some(grain));
     }
 
     #[test]
