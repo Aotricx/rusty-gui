@@ -161,6 +161,13 @@ fn controls<'a>(node: &'a LayoutNode, all: &mut Vec<&'a LayoutNode>) {
         controls(child, all);
     }
 }
+/// Whether a menu or a list of choices is open over `node`.
+pub(crate) fn has_list(node: &LayoutNode) -> bool {
+    let role = node.semantics.as_ref().and_then(|s| s.role);
+    (node.role == WidgetRole::Overlay
+        && matches!(role, Some(AccessRole::Menu | AccessRole::ListBox)))
+        || node.children.iter().any(has_list)
+}
 fn key_of(node: &LayoutNode) -> Option<&str> {
     node.semantics.as_ref()?.identifier.as_deref()
 }
@@ -270,6 +277,8 @@ pub(crate) struct Touch {
     pub color: Option<Color>,
     /// Whether a finger made it. Then it has handles.
     pub marked: bool,
+    /// Whether an open menu or a list of choices takes the place of the handles.
+    pub listed: bool,
     pub menu: bool,
     pub loupe: Option<Point>,
     /// The last touch was a tap on a field.
@@ -321,6 +330,7 @@ impl Default for Touch {
             marks: None,
             color: None,
             marked: false,
+            listed: false,
             menu: false,
             loupe: None,
             typed: false,
@@ -569,7 +579,7 @@ impl Touch {
     }
     /// The ends of the selection as handles: the middle of what the finger takes, and the caret.
     fn knobs(&self) -> Vec<(Point, Rect, bool)> {
-        let Some(mut m) = self.marks.filter(|_| self.marked) else {
+        let Some(mut m) = self.marks.filter(|_| self.marked && !self.listed) else {
             return vec![];
         };
         // They go along with a page that is pulled.

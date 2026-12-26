@@ -239,6 +239,7 @@ impl<W: Widget> PortableHost<W> {
     }
     /// Takes what a frame said about the selection, and draws what lies over the program.
     pub(super) fn touch_over(&mut self, marks: Option<Marks>) -> Option<Scene> {
+        self.touch.listed = self.host.input.listed;
         self.touch.take_marks(marks);
         if !self.touch.covers() {
             return None;

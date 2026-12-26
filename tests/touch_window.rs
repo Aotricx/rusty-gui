@@ -354,3 +354,27 @@ fn a_finger_pulls_a_sheet_out_by_its_head() {
     assert!(!h.host.widget.panel.is_open());
     assert!(log.borrow().is_empty(), "{:?}", log.borrow());
 }
+
+#[test]
+fn an_open_menu_covers_the_handles_and_gets_the_taps() {
+    let field = TextBox::new().with_value("The train leaves at half past nine");
+    let items = [
+        MenuItem::action("cut", "Cut"),
+        MenuItem::action("copy", "Copy"),
+    ];
+    let mut h = Hand::new(ContextMenu::new(field, items));
+    let area = h.host.layout().bounds;
+    h.down(p(area.x + 60., area.center().y));
+    h.wait(40);
+    h.up();
+    h.wait(30);
+    let context = h.host.context();
+    let caret = h.host.widget.ime_cursor_rect(&context).expect("a caret");
+    let knob = p(caret.x + 11., caret.bottom() + 11.);
+    let accent = Some(Theme::default_dark().palette.accent);
+    assert_ne!(h.host.render().read_logical(knob), accent, "over the menu");
+    h.tap(knob);
+    assert_eq!(h.host.widget.take_action().as_deref(), Some("cut"));
+    h.wait(30);
+    assert_eq!(h.host.render().read_logical(knob), accent, "back again");
+}

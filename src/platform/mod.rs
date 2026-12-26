@@ -260,6 +260,8 @@ struct HostInput {
     window: Option<crate::Rect>,
     /// Where the widget was laid out in it.
     bounds: Option<crate::Rect>,
+    /// Whether a menu or a list of choices was open at the last layout.
+    listed: bool,
     /// The fingers on the window, once there was one.
     touch: Option<touch::Touch>,
 }
@@ -293,7 +295,9 @@ impl HostInput {
         ctx: &UiContext<'_>,
     ) -> crate::LayoutNode {
         (self.window, self.bounds) = (Some(window), Some(bounds));
-        with_window_viewport(window, || widget.layout(bounds, ctx))
+        let layout = with_window_viewport(window, || widget.layout(bounds, ctx));
+        self.listed = touch::has_list(&layout);
+        layout
     }
 
     /// Runs `body` with the window of the last layout known to popups.

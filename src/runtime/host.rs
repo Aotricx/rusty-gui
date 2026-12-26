@@ -1347,15 +1347,21 @@ impl WidgetOperation for ScopeCollector {
         true
     }
 }
-/// Finds the interactive node whose bounds, grown to at least `min`×`min` around their
-/// center, contain `pos`, preferring the closest center.
-fn nearest_target(node: &LayoutNode, pos: Point, min: f32, best: &mut Option<(f32, Point)>) {
+/// Finds the interactive node whose part inside `view`, grown to at least `min`×`min` around its
+/// center, contains `pos`, preferring the closest center. What was scrolled out of sight is none.
+fn nearest_target(
+    node: &LayoutNode,
+    view: Rect,
+    pos: Point,
+    min: f32,
+    best: &mut Option<(f32, Point)>,
+) {
+    let Some(seen) = node.bounds.intersection(&view) else {
+        return;
+    };
     if node.interactive {
-        let center = node.bounds.center();
-        let (half_w, half_h) = (
-            node.bounds.width.max(min) / 2.,
-            node.bounds.height.max(min) / 2.,
-        );
+        let center = seen.center();
+        let (half_w, half_h) = (seen.width.max(min) / 2., seen.height.max(min) / 2.);
         if (pos.x - center.x).abs() < half_w && (pos.y - center.y).abs() < half_h {
             let d = (pos.x - center.x).hypot(pos.y - center.y);
             if best.is_none_or(|(b, _)| d < b) {
@@ -1364,7 +1370,7 @@ fn nearest_target(node: &LayoutNode, pos: Point, min: f32, best: &mut Option<(f3
         }
     }
     for child in &node.children {
-        nearest_target(child, pos, min, best);
+        nearest_target(child, seen, pos, min, best);
     }
 }
 /// The center of the control that a finger at `pos` means when it is on none: the closest one whose
@@ -1374,7 +1380,7 @@ pub(crate) fn touch_target(layout: &LayoutNode, pos: Point, min: f32) -> Option<
         return None;
     }
     let mut best = None;
-    nearest_target(layout, pos, min, &mut best);
+    nearest_target(layout, layout.bounds, pos, min, &mut best);
     best.map(|(_, center)| center)
 }
 /// The control in front at `pos`.

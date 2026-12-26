@@ -959,13 +959,29 @@ pub(in crate::platform) mod desktop {
     /// A finger moves the window by the title bar an app draws, but not by a button in it.
     #[test]
     fn a_finger_holds_the_window_where_the_title_bar_is_empty() -> Result<(), String> {
-        use crate::{Button, Point, Row, Theme, platform::WindowChrome};
+        use crate::{Button, Column, Point, Row, Scrollable, Theme, platform::WindowChrome};
         let mut config = WindowConfig::desktop("Example", 400, 300, Theme::default_dark());
         config.chrome = WindowChrome::custom(48.);
         let mut host = Host::new(config, Row::new().push(Button::new("Back")))?;
         assert!(!host.is_window_at(Point::new(20., 16.)), "the button");
         assert!(host.is_window_at(Point::new(300., 16.)), "beside it");
         assert!(!host.is_window_at(Point::new(300., 200.)), "the page");
+        // The rows of a list that was scrolled lie behind the title bar, where nobody sees them.
+        let mut page = Column::new();
+        for n in 0..40 {
+            page = page.push(Button::new(format!("A long name for row {n}")));
+        }
+        let head = Row::new().push(Button::new("Back"));
+        host.widget = Box::new(Column::new().push(head).push(Scrollable::new(page)));
+        host.paint();
+        host.dispatch(Event::Scroll {
+            pos: Point::new(100., 200.),
+            delta_x: 0.,
+            delta_y: 300.,
+            modifiers: Default::default(),
+        });
+        host.paint();
+        assert!(host.is_window_at(Point::new(100., 8.)), "over the list");
         Ok(())
     }
 

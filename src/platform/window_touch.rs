@@ -99,6 +99,7 @@ impl HostInput {
         if matches!(event, Event::Touch { phase, .. } if *phase != TouchPhase::Moved) {
             window.layout();
         }
+        touch.listed = window.input.listed;
         let mut hand = Hand {
             touch: &mut touch,
             on: &mut window,
@@ -131,10 +132,12 @@ impl HostInput {
         widget: &'a dyn Widget,
         window: Size,
     ) -> Option<WithHandles<'a>> {
+        let mut touch = self.touch.take()?;
+        touch.listed = self.listed;
         Some(WithHandles {
             widget,
             window,
-            touch: RefCell::new(self.touch.take()?),
+            touch: RefCell::new(touch),
         })
     }
 }
