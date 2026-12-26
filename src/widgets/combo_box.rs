@@ -18,6 +18,8 @@ pub struct ComboBox {
     matches: Vec<usize>,
     selected: Option<usize>,
     disabled: bool,
+    /// The button went down in the field, which hears of everything until it goes up.
+    selecting: bool,
     label: Option<String>,
 }
 impl ComboBox {
@@ -39,6 +41,7 @@ impl ComboBox {
             options,
             selected: None,
             disabled: false,
+            selecting: false,
             label: None,
         }
     }
@@ -100,6 +103,7 @@ impl ComboBox {
         self.disabled = disabled;
         self.field.set_disabled(disabled);
         if disabled {
+            self.selecting = false;
             self.popup.close();
         }
     }
@@ -213,11 +217,10 @@ impl Widget for ComboBox {
                     ..
                 } => true,
                 Event::PointerDown { pos, .. } => !self.bounds.contains_half_open(pos),
-                Event::PointerMove(pos) | Event::Scroll { pos, .. } => {
-                    popup.contains_half_open(pos)
-                }
+                Event::PointerMove(pos) => !self.selecting && popup.contains_half_open(pos),
+                Event::Scroll { pos, .. } => popup.contains_half_open(pos),
                 Event::PointerUp { pos, .. } => {
-                    popup.contains_half_open(pos) || !self.bounds.contains_half_open(pos)
+                    !self.selecting && !self.bounds.contains_half_open(pos)
                 }
                 Event::FocusLost => {
                     self.popup.close();
@@ -281,6 +284,10 @@ impl Widget for ComboBox {
             if !self.is_open() {
                 self.show(c);
             }
+            self.selecting = true;
+        }
+        if matches!(e, Event::PointerUp { .. } | Event::FocusLost) {
+            self.selecting = false;
         }
         let before = matches!(e, Event::Ime(_)).then(|| self.query().to_owned());
         let response = self.field.handle_event(e, c);
