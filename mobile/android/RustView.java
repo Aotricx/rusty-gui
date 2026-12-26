@@ -164,7 +164,10 @@ final class RustView extends View implements Choreographer.FrameCallback {
     private boolean accept(int flags) {
         schedule(flags);
         // A press or key made a widget copy.
-        if ((flags & COPIED) != 0) publishCopy();
+        if ((flags & COPIED) != 0) {
+            String copied = sides.copied();
+            if (!copied.isEmpty()) sides.write(copied);
+        }
         if (running && (flags & DIRTY) != 0) {
             pendingInput = true;
             invalidate();
@@ -293,11 +296,21 @@ final class RustView extends View implements Choreographer.FrameCallback {
     @Override public boolean dispatchKeyEvent(KeyEvent e) {
         return EditorConnection.handle(this, e) || super.dispatchKeyEvent(e);
     }
-    private void publishCopy() {
-        String copied = new String(Native.clipboard(), StandardCharsets.UTF_8);
-        if (!copied.isEmpty()) getContext().getSystemService(ClipboardManager.class)
-            .setPrimaryClip(ClipData.newPlainText(null, copied));
-    }
+    private final Copying.Sides sides = new Copying.Sides() {
+        @Override public boolean ask(boolean cut, int mods) { return send(cut ? CUT : COPY, 0, 0, 0, 0, mods, null); }
+        @Override public String copied() { return new String(Native.clipboard(), StandardCharsets.UTF_8); }
+        @Override public boolean write(String words) {
+            try {
+                getContext().getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText(null, words));
+                return true;
+            } catch (RuntimeException error) {
+                // The system takes about a megabyte.
+                android.widget.Toast.makeText(activity, "This is too much to copy.",
+                    android.widget.Toast.LENGTH_SHORT).show();
+                return false;
+            }
+        }
+    };
     boolean canPaste() {
         return getContext().getSystemService(ClipboardManager.class).hasPrimaryClip();
     }
@@ -311,8 +324,6 @@ final class RustView extends View implements Choreographer.FrameCallback {
             CharSequence s = clip.getItemAt(0).coerceToText(activity);
             return s != null && text(PASTE, s);
         }
-        if (!send(op, 0, 0, 0, 0, mods, null)) return false;
-        publishCopy();
-        return true;
+        return Copying.run(sides, op == CUT, mods);
     }
 }

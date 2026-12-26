@@ -21,6 +21,8 @@ Local builds use a disposable debug signing key under `.private/android`. Use a 
 
 ## Testing
 
+`mobile/android/test/unit.sh` runs without Android and needs only Java.
+
 Use an isolated emulator with the matching ABI. The test installs the APK, restarts the gallery and exercises both themes and all compact gallery pages. It pauses the demo agent, takes control, taps the simulated desktop and hands control back. It opens an unread thread, switches file layouts and zooms a preview. It also enters text, checks keyboard clearance, scrolls and records Android frame times. It records screenshots under `.private/android`. Specify the target explicitly and keep the device unlocked. Put SDK platform-tools on `PATH`.
 
 ```sh

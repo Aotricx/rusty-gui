@@ -46,7 +46,7 @@ The modifier mask uses Shift 1, Control 2, Alt 4, Meta 8 and keypad location 16 
 | 36 | Come back | The words of `rg_saved` in the buffer |
 | 37 | Go to a place | A route in the buffer, as from a link or a notification while the app is open |
 
-For kinds 24 and 25, pass the Control bit in `mods` when the person typed Ctrl+C or Ctrl+X, so a terminal receives the control byte when it has nothing to copy. Pass 0 for menu and Command copies, which never type into a program.
+For kinds 24 and 25, pass the Control bit in `mods` when the person typed Ctrl+C or Ctrl+X, so a terminal receives the control byte when it has nothing to copy. Pass 0 for menu and Command copies, which never type into a program. A system can refuse a copy, for example when it is too long. So for a cut send 24 first, write the clipboard, and send 25 only when that worked.
 
 ## Touch
 
