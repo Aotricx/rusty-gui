@@ -25,7 +25,6 @@ use std::{
     fmt::Write,
 };
 pub use touch::TouchFeel;
-pub(crate) use touch::layered;
 
 /// Wall-clock milliseconds since the Unix epoch.
 #[cfg(target_arch = "wasm32")]
@@ -308,7 +307,9 @@ pub struct PortableHost<W: Widget> {
     restore: Option<fn(&mut W, &str)>,
     route: Option<fn(&mut W, &str)>,
     saved: String,
-    touch: touch::Touch,
+    touch: crate::platform::touch::Touch,
+    /// What came of the events of the last finger: 1 taken, 16 copied.
+    given: i32,
     safe: Insets,
     keyboard: f32,
     whole: bool,
@@ -353,7 +354,8 @@ impl<W: Widget> PortableHost<W> {
             restore: None,
             route: None,
             saved: String::new(),
-            touch: touch::Touch::default(),
+            touch: Default::default(),
+            given: 0,
             safe: Insets::ZERO,
             keyboard: 0.,
             whole: false,
@@ -860,9 +862,8 @@ impl<W: Widget> PortableHost<W> {
                     crate::input::ring::of(|| self.host.record_with_changes())
                 })
             });
-        self.touch_marks(marks);
+        let above = self.touch_over(marks);
         let view = self.host.viewport();
-        let above = (self.touch).paint(view.size(), self.host.scale_factor, &self.host.theme);
         self.unfinished = scene::encode(
             &mut self.stream,
             &scene,

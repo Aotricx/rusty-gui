@@ -295,7 +295,7 @@ pub(in crate::platform) mod desktop {
         }
 
         pub(in crate::platform) fn dispatch(&mut self, event: Event) -> bool {
-            if event.is_pointer() {
+            if event.is_pointer() || matches!(event, Event::Touch { .. }) {
                 self.input.pointer = self.native_pointer;
             }
             let ctx = context(
@@ -357,6 +357,26 @@ pub(in crate::platform) mod desktop {
         /// Whether an unhandled press at `pos` should start a window move.
         pub(in crate::platform) fn is_title_bar(&self, pos: Point) -> bool {
             self.config.chrome.in_title_bar(pos, self.size().width)
+        }
+
+        /// Whether a finger at `pos` holds the window itself: the title bar that the app draws,
+        /// where it has nothing to press.
+        #[cfg(any(target_os = "linux", target_os = "windows"))]
+        pub(in crate::platform) fn is_window_at(&mut self, pos: Point) -> bool {
+            if !self.is_title_bar(pos) {
+                return false;
+            }
+            let bounds = self.content_bounds();
+            let scale = self.scale();
+            let ctx = context(&self.config, self.focus, self.input.focus_visible, scale);
+            let Size { width, height } = self.size();
+            let window = Rect::new(0., 0., width, height);
+            let layout = self
+                .input
+                .layout(self.widget.as_mut(), window, bounds, &ctx);
+            let reach = ctx.theme.control_heights.touch;
+            crate::runtime::hit(&layout, pos).is_none()
+                && crate::runtime::touch_target(&layout, pos, reach).is_none()
         }
 
         /// Tells whether the window is minimized or hidden. Until it is back nothing is painted
@@ -442,12 +462,16 @@ pub(in crate::platform) mod desktop {
             } else {
                 ctx.theme.palette.bg
             };
+            let handles = self.input.handles(self.widget.as_ref(), size);
+            let shown = handles
+                .as_ref()
+                .map_or(self.widget.as_ref(), |h| h as &dyn Widget);
             let mut damage = crate::paint::FrameDamage::Full;
             let mut layered = false;
             let recorded = if panel || self.scene.is_some() {
                 None
             } else {
-                crate::paint::record_native(self.widget.as_ref(), &ctx, bounds.size(), bg)
+                crate::paint::record_native(shown, &ctx, bounds.size(), bg)
             };
             let mut scene_rects = None;
             let recorded = recorded.map(std::sync::Arc::new);
@@ -481,10 +505,9 @@ pub(in crate::platform) mod desktop {
                 self.painter.invalidate();
                 let mut canvas = self.surface.pixmap.canvas();
                 canvas.clear(bg);
-                self.widget.paint(&mut canvas, &ctx);
+                shown.paint(&mut canvas, &ctx);
             } else {
                 self.tracker.reset();
-                let widget = &self.widget;
                 // A window with a backdrop section is split, so a new backdrop picture costs a
                 // composite, not a repaint of the widgets over it. Frame capture needs whole
                 // pixels, so it paints plain.
@@ -495,7 +518,7 @@ pub(in crate::platform) mod desktop {
                     self.painter.paint_layered(
                         &mut self.surface.pixmap,
                         &mut self.backdrop,
-                        |canvas| widget.paint(canvas, &ctx),
+                        |canvas| shown.paint(canvas, &ctx),
                     )
                 };
                 if let Some(frame) = split {
@@ -517,9 +540,12 @@ pub(in crate::platform) mod desktop {
                     }
                 } else {
                     damage = self.painter.paint(&mut self.surface.pixmap, bg, |canvas| {
-                        widget.paint(canvas, &ctx)
+                        shown.paint(canvas, &ctx)
                     });
                 }
+            }
+            if let Some(handles) = handles {
+                self.input.touch = Some(handles.done());
             }
 
             // Animations discovered during layout arm frames without another event.
@@ -930,6 +956,35 @@ pub(in crate::platform) mod desktop {
         Ok(())
     }
 
+    /// A finger moves the window by the title bar an app draws, but not by a button in it.
+    #[test]
+    fn a_finger_holds_the_window_where_the_title_bar_is_empty() -> Result<(), String> {
+        use crate::{Button, Column, Point, Row, Scrollable, Theme, platform::WindowChrome};
+        let mut config = WindowConfig::desktop("Example", 400, 300, Theme::default_dark());
+        config.chrome = WindowChrome::custom(48.);
+        let mut host = Host::new(config, Row::new().push(Button::new("Back")))?;
+        assert!(!host.is_window_at(Point::new(20., 16.)), "the button");
+        assert!(host.is_window_at(Point::new(300., 16.)), "beside it");
+        assert!(!host.is_window_at(Point::new(300., 200.)), "the page");
+        // The rows of a list that was scrolled lie behind the title bar, where nobody sees them.
+        let mut page = Column::new();
+        for n in 0..40 {
+            page = page.push(Button::new(format!("A long name for row {n}")));
+        }
+        let head = Row::new().push(Button::new("Back"));
+        host.widget = Box::new(Column::new().push(head).push(Scrollable::new(page)));
+        host.paint();
+        host.dispatch(Event::Scroll {
+            pos: Point::new(100., 200.),
+            delta_x: 0.,
+            delta_y: 300.,
+            modifiers: Default::default(),
+        });
+        host.paint();
+        assert!(host.is_window_at(Point::new(100., 8.)), "over the list");
+        Ok(())
+    }
+
     #[test]
     fn native_host_tracks_focus_capture_and_frame_requests() -> Result<(), String> {
         use crate::{Key, MouseButton, Point, TextBox, Theme, audit_tree};
@@ -1125,6 +1180,8 @@ mod x11 {
     #[rustfmt::skip]
     mod drop;
     #[rustfmt::skip]
+    mod fingers;
+    #[rustfmt::skip]
     mod shadow;
     #[rustfmt::skip]
     mod sharp;
@@ -1144,6 +1201,7 @@ mod x11 {
     };
     use crate::{
         Event, Key, MouseButton, Pixmap, Point, Widget, WindowConfig, WindowError, WindowId,
+        event::TouchPhase,
         input::{CursorIcon, PointerKind, committed_text},
         platform::{
             OUTSIDE, WindowContent, WindowControl,
@@ -1357,6 +1415,7 @@ mod x11 {
         client: Client,
         property: Property,
         selection: Selection,
+        cookie: fingers::Cookie,
         pad: [c_long; 24],
     }
 
@@ -1441,6 +1500,7 @@ mod x11 {
         XFreeColormap(Handle, Xid) -> i32;
         XMoveWindow(Handle, Xid, i32, i32) -> i32;
         XResizeWindow(Handle, Xid, u32, u32) -> i32;
+        XMoveResizeWindow(Handle, Xid, i32, i32, u32, u32) -> i32;
         XRaiseWindow(Handle, Xid) -> i32;
         XGetGeometry(Handle, Xid, *mut Xid, *mut i32, *mut i32, *mut u32, *mut u32, *mut u32, *mut u32) -> i32;
         XSetWMHints(Handle, Xid, *mut WmHints) -> i32;
@@ -1614,6 +1674,7 @@ mod x11 {
         x: Xlib,
         xext: Option<Xext>,
         monitors: Option<Monitors>,
+        fingers: Option<fingers::Fingers>,
         symbols: Option<KeySymbols>,
         display: Handle,
         screen: i32,
@@ -1754,6 +1815,7 @@ mod x11 {
                     drop: drop::Names::new(atom),
                     xext: Xext::load(),
                     monitors: Monitors::watch(display, (x.XRootWindow)(display, screen)),
+                    fingers: fingers::Fingers::open(display),
                     symbols: KeySymbols::load(),
                     protocols: (x.XInternAtom)(display, c"WM_PROTOCOLS".as_ptr(), 0),
                     delete: (x.XInternAtom)(display, c"WM_DELETE_WINDOW".as_ptr(), 0),
@@ -2039,6 +2101,9 @@ mod x11 {
                 (x.XSetWMProtocols)(display, id, protocols.as_mut_ptr(), 2);
                 window.take_drops();
                 (x.XSelectInput)(display, id, INPUT_MASK);
+                if let Some(fingers) = &c.fingers {
+                    fingers.watch(display, id);
+                }
                 window.gc = (x.XCreateGC)(display, id, 0, null_mut());
                 if window.gc.is_null() {
                     return Err("Could not create X11 graphics context".into());
@@ -2852,6 +2917,8 @@ mod x11 {
         edge: Option<Edge>,
         /// Where on the screen the title bar was pressed. Moving starts from there.
         grip: Option<(i32, i32)>,
+        /// The finger that moves or resizes the window.
+        held: Option<fingers::Held>,
         drag: drop::Drag,
         /// See [`X11WindowExecutor::set_close_guard`].
         guarded: bool,
@@ -3089,6 +3156,65 @@ mod x11 {
     }
 
     impl Slot {
+        /// A finger on the window: it holds the window by its frame, or is for the widgets.
+        fn touch(&mut self, finger: fingers::Finger) {
+            if let Some(held) = self.held.filter(|held| held.id == finger.id) {
+                return self.pull(held, finger);
+            }
+            let pos = x11_scale::point(finger.at.0, finger.at.1);
+            self.host
+                .set_pointer(server_ms(finger.time), PointerKind::Touch);
+            if finger.phase == TouchPhase::Started && self.held.is_none() {
+                let edge = self.edge_at(pos);
+                if edge.is_some() || self.host.is_window_at(pos) {
+                    let Point { x, y } = self.window.origin();
+                    self.held = Some(fingers::Held {
+                        id: finger.id,
+                        from: finger.root,
+                        origin: (x as i32, y as i32),
+                        size: (self.pixels.0 as i32, self.pixels.1 as i32),
+                        edge,
+                        moved: false,
+                    });
+                    let button = MouseButton::Left;
+                    let count = detect_multiclick(&mut self.last, finger.time as u32, pos, button);
+                    if edge.is_none() && count == 2 {
+                        self.window.toggle_maximized();
+                    }
+                    return;
+                }
+            }
+            self.host.dispatch(Event::Touch {
+                id: finger.id.into(),
+                phase: finger.phase,
+                pos,
+            });
+        }
+
+        /// Lets the window follow the finger that holds it.
+        fn pull(&mut self, mut held: fingers::Held, finger: fingers::Finger) {
+            let far = x11_scale::pixels(crate::input::finger_slop(false));
+            held.moved |= apart(held.from, finger.root) > far;
+            self.held = (finger.phase != TouchPhase::Ended).then_some(held);
+            // The window manager gives a maximized one its place.
+            if !held.moved || self.maximized || self.fullscreen {
+                return;
+            }
+            let min = self.window.limits.min.unwrap_or_default();
+            let pixels = |points: f32| x11_scale::pixels(points).max(1);
+            let min = (pixels(min.width), pixels(min.height));
+            let ((x, y), (width, height)) = held.place(finger.root, min);
+            let (c, id) = (&self.window.c, self.window.id);
+            // SAFETY: plain calls on a live connection.
+            unsafe {
+                if held.edge.is_some() {
+                    (c.x.XMoveResizeWindow)(c.display, id, x, y, width as u32, height as u32);
+                } else {
+                    (c.x.XMoveWindow)(c.display, id, x, y);
+                }
+            }
+        }
+
         /// Handles what concerns the window rather than its content: its edges, its title bar in
         /// motion, closing and things dragged onto it. Returns whether the event ends here.
         fn frame_event(&mut self, event: &XEvent) -> bool {
@@ -3326,6 +3452,7 @@ mod x11 {
                 minimized: false,
                 edge: None,
                 grip: None,
+                held: None,
                 drag: drop::Drag::default(),
                 guarded: false,
                 hide_on_close: false,
@@ -3400,6 +3527,20 @@ mod x11 {
             if let Some(slot) = self.slots.iter_mut().find(|s| s.window.id == typist) {
                 slot.window.perform(&mut slot.host, acts);
             }
+        }
+
+        /// Hands what a finger did to its window.
+        fn touch(&mut self, finger: fingers::Finger) {
+            let Some(slot) = (self.slots.iter_mut()).find(|s| s.window.id == finger.window) else {
+                return;
+            };
+            // As before a click.
+            if finger.phase == TouchPhase::Started {
+                let mut acts = Vec::new();
+                self.typing.leave(&mut acts);
+                slot.window.perform(&mut slot.host, acts);
+            }
+            slot.touch(finger);
         }
 
         /// Routes one X event to the window it belongs to.
@@ -3658,7 +3799,12 @@ mod x11 {
                         }
                         (self.conn.x.XNextEvent)(self.conn.display, &mut event);
                     }
-                    self.route(&event)?;
+                    let conn = &self.conn;
+                    let fingers = conn.fingers.as_ref();
+                    match fingers.and_then(|f| f.read(conn.display, &mut event)) {
+                        Some(finger) => self.touch(finger),
+                        None => self.route(&event)?,
+                    }
                     stirred = true;
                 }
                 self.slots.iter_mut().for_each(Slot::take_told_size);

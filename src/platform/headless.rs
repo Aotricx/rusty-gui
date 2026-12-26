@@ -323,10 +323,9 @@ impl<W: Widget> HeadlessHost<W> {
         self.layout();
         let mut pixmap = Pixmap::new(self.width, self.height, self.scale_factor);
         {
-            let ctx = self.context();
             let mut canvas = pixmap.canvas();
             canvas.clear(self.theme.palette.bg);
-            self.widget.paint(&mut canvas, &ctx);
+            self.draw(&mut canvas);
         }
         self.handle.publish_frame(&pixmap);
         self.last_frame = Some(pixmap.clone());
@@ -340,20 +339,38 @@ impl<W: Widget> HeadlessHost<W> {
         self.record_with_changes().0
     }
 
+    /// Paints the widget, and the handles of what a finger selected.
+    fn draw(&mut self, canvas: &mut Canvas<'_>) {
+        let ctx = UiContext {
+            theme: &self.theme,
+            focused: self.focused,
+            scale_factor: self.scale_factor,
+            compact: self.compact,
+            focus_visible: self.input.focus_visible,
+        };
+        let size = self.viewport().size();
+        match self.input.handles(&self.widget, size) {
+            Some(handles) => {
+                handles.paint(canvas, &ctx);
+                self.input.touch = Some(handles.done());
+            }
+            None => self.widget.paint(canvas, &ctx),
+        }
+    }
+
     pub(super) fn record_with_changes(&mut self) -> (Scene, bool) {
         let node = self.compute_layout();
         let changed = self.last_layout.as_ref() != Some(&node);
         self.last_layout = Some(node);
         let mut builder = SceneBuilder::with_background(self.theme.palette.bg);
         {
-            let ctx = self.context();
             let mut canvas = Canvas::record_scaled(
                 &mut builder,
                 self.width as f32,
                 self.height as f32,
-                ctx.scale_factor,
+                self.scale_factor,
             );
-            self.widget.paint(&mut canvas, &ctx);
+            self.draw(&mut canvas);
         }
         (builder.finish(), changed)
     }

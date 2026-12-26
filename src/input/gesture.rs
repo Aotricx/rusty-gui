@@ -12,6 +12,10 @@
 //! | one-finger drag past the slop | [`Event::Scroll`] deltas, then inertial scroll after release |
 //! | two-finger pinch / twist | [`Event::Magnify`] / [`Event::Rotate`] |
 //!
+//! For a host of your own. The windows of this crate, `HeadlessHost` and
+//! [`ApplicationHost`](crate::runtime::ApplicationHost) recognize fingers themselves and also keep a
+//! tap with the control that the finger came down on: give them [`Event::Touch`] and nothing else.
+//!
 //! The recognizer is a pure state machine over caller-supplied [`Instant`]s, so tests drive it
 //! with a [`FakeClock`](crate::runtime::FakeClock) timeline and hosts decide when to call
 //! [`GestureRecognizer::tick`] (see [`GestureRecognizer::needs_tick`]).

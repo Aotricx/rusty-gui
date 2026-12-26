@@ -47,8 +47,10 @@ pub mod signals;
 pub mod single_instance;
 pub mod site;
 pub mod synth;
+pub(crate) mod touch;
 pub mod tray;
 pub mod wake;
+mod window_touch;
 mod zoom;
 pub use zoom::{ZOOM_RANGE, set_zoom, zoom};
 pub mod watch;
@@ -256,6 +258,12 @@ struct HostInput {
     pointer: Option<PointerInfo>,
     /// The whole window at the last layout, which popups stay inside.
     window: Option<crate::Rect>,
+    /// Where the widget was laid out in it.
+    bounds: Option<crate::Rect>,
+    /// Whether a menu or a list of choices was open at the last layout.
+    listed: bool,
+    /// The fingers on the window, once there was one.
+    touch: Option<touch::Touch>,
 }
 
 /// One picture of an ordinary display.
@@ -286,8 +294,10 @@ impl HostInput {
         bounds: crate::Rect,
         ctx: &UiContext<'_>,
     ) -> crate::LayoutNode {
-        self.window = Some(window);
-        with_window_viewport(window, || widget.layout(bounds, ctx))
+        (self.window, self.bounds) = (Some(window), Some(bounds));
+        let layout = with_window_viewport(window, || widget.layout(bounds, ctx));
+        self.listed = touch::has_list(&layout);
+        layout
     }
 
     /// Runs `body` with the window of the last layout known to popups.
@@ -309,13 +319,18 @@ impl HostInput {
     /// Whether the next tick may come later than the next frame, as nothing moves. A widget that
     /// asked for a faster pace keeps it.
     fn rests(&self) -> bool {
-        self.still_ms >= STILL_MS && self.tick_ms.is_none_or(|ms| ms >= REST_MS)
+        !self.is_touched()
+            && self.still_ms >= STILL_MS
+            && self.tick_ms.is_none_or(|ms| ms >= REST_MS)
     }
 
     /// The period between ticks while armed.
     #[cfg(any(target_os = "macos", target_os = "linux", windows))]
     fn tick_period(&self) -> std::time::Duration {
         let own = if self.rests() { REST_MS } else { FRAME_MS };
+        if self.is_touched() {
+            return std::time::Duration::from_secs_f32(FRAME_MS / 1000.0);
+        }
         std::time::Duration::from_secs_f32(self.tick_ms.unwrap_or(own).max(FRAME_MS) / 1000.0)
     }
 
@@ -637,14 +652,26 @@ impl HostInput {
         &mut self,
         widget: &mut dyn Widget,
         event: &Event,
-        ctx: UiContext<'_>,
+        mut ctx: UiContext<'_>,
     ) -> (EventResponse, Option<WidgetId>) {
+        let before = self.by_finger(widget, event, ctx);
+        if let Some((response, focused)) = &before {
+            ctx.focused = *focused;
+            ctx.focus_visible = self.focus_visible;
+            if matches!(event, Event::Touch { .. }) {
+                return (*response, *focused);
+            }
+        }
         // Publish the native timestamp / device kind for the duration of this dispatch.
         let info = self.pointer.take().unwrap_or_default();
         let (response, focused) = with_pointer_info(info, || {
             self.in_window(|input| input.dispatch_inner(widget, event, ctx))
         });
         self.pace(widget, event, &response);
+        let mut response = response;
+        // Whoever took the end of a finger did not take this event.
+        response.needs_repaint |= before.is_some_and(|(r, _)| r.needs_repaint);
+        self.keep_time(&mut response);
         (response, focused)
     }
 

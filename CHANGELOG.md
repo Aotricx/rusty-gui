@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Fingers on a laptop with a touch screen.** A window on Windows or Linux treats a finger as a phone does: it scrolls and throws lists, a tap goes to what the finger came down on or to nothing when that is gone, a held finger opens the menu or selects a word with handles, which make way for an open menu, two fingers pinch, and sliders, dividers and scroll bars follow it. On Windows fingers did nothing in a window without an `ApplicationHost`, and with one a tap could press what had just moved under it. On Linux a finger was a mouse and could not scroll. A finger also moves the window by a title bar the app draws, and on Linux resizes it at its edges. A palm that Windows takes back presses nothing. A widget that handled the mouse needs no change. One that takes `Event::Touch` itself keeps the finger as before, and has to return it as handled. `input::GestureRecognizer` stays for a host of your own; windows, `HeadlessHost` and `ApplicationHost` no longer need it.
 - **The icon in i3bar, polybar and other panels with the older tray of X11.** They showed nothing. A press on it arrives as `TrayEvent::Click`. These panels know no menus, so the menu stays with the newer ones. It needs `TrayConfig::waiting_for_host`.
 - **Windows on sway** that open together all appear. In a test with three, the third one was missing in most starts, because it sent its first picture before sway knew the window.
 - **Overlays on i3 and sway** stay where the program puts them. On i3 they became a bar across the whole screen, on sway a tile between the windows.

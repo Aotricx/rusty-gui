@@ -316,6 +316,7 @@ src/
 │   ├── action.rs
 │   ├── keymap.rs
 │   ├── gesture.rs
+│   ├── swipe.rs
 │   └── drag_drop.rs
 │
 ├── layout/
@@ -1300,7 +1301,7 @@ Applications should also register custom actions and contextual shortcuts.
 - **Roving groups.** `with_focus_group(GroupOrientation)` makes a node a toolbar / radio group / tab list: Tab visits one member (the last focused), arrows on the axis (plus Home/End) move within it. The host applies the arrows only when the focused widget did not capture them.
 - **Traps.** `with_focus_trap()` confines Tab to the node's descendants; focus moves in when it appears and returns to the previous control when it disappears. `Dialog` additionally cycles its own buttons.
 - **Key bindings and text.** A key consumed by a binding (matched or pending) swallows the platform's following `TextInput`, and is still delivered to subscriptions flagged `KeyHandling::ConsumedByBinding` (`Subscription::keyboard_with_handling`). `secondary-` in a keystroke means `cmd` on macOS and `ctrl` elsewhere.
-- **Touch.** `Event::Touch` contacts are recognized by `GestureRecognizer` (tap → click, repeated taps → `MultiClick`, hold → `LongPress` falling back to `ContextMenu`; when a widget took it, the finger then carries it with `PointerMove` until `PointerUp`, drag → `Scroll` plus calm exponential inertia unless `theme.motion.reduced`, two fingers → `Magnify` / `Rotate`). Compact windows aim presses that miss a control at the nearest control inside its 44 px zone. Platforms: macOS trackpad magnify / rotate / smart-magnify and scroll phases; Windows `WM_POINTER*` finger contacts; Linux X11 has no touch path (XInput2 touch needs a runtime-loaded `libXi` and cannot be validated without a touch device).
+- **Touch.** One recognizer, `platform/touch.rs`, serves phones, the web, the windows of a computer and an `ApplicationHost` without a window. What it acts on is a `Surface`. A raw `Event::Touch` is offered to the widgets first; one that takes it keeps the finger. Otherwise: tap → click on what the finger came down on, also when that moved meanwhile, or nothing when it is gone; repeated taps → `MultiClick`; hold → `LongPress`, else `ContextMenu`, or in text the word with handles; drag → `Scroll` with momentum, or `PointerMove` for a control that follows the finger, such as a slider; two fingers → `Magnify` / `Rotate`. A press that misses a small control goes to the nearest one inside a 44 px zone. A window of a computer has no pull past the end of a list and no magnifier, and throws nothing with `theme.motion.reduced`. A mouse, a pen, a key or another window ends what a finger does. Platforms: Windows `WM_POINTER*`; macOS has trackpad magnify / rotate / smart-magnify and scroll phases. Linux X11 asks for touch events with XInput 2.2 from a runtime-loaded `libXi`; without it a finger is the mouse that the server makes of it. Window managers follow only a mouse, so a window held by its title bar or an edge there follows the finger itself. `GestureRecognizer` is for hosts outside this crate.
 
 ### 7.6 Cursor negotiation
 

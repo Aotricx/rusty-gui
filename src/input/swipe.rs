@@ -1,5 +1,5 @@
 //! Directional drag recognition for cards, rows and other bounded surfaces.
-use super::GestureConfig;
+use super::finger_slop;
 use crate::{Event, Key, MouseButton, Point, Rect, TouchPhase};
 
 /// Physical direction of a swipe.
@@ -134,11 +134,10 @@ impl Swipe {
                 self.contact = Some(Contact {
                     finger,
                     start: pos,
-                    slop: GestureConfig::new(
+                    slop: finger_slop(
                         finger.is_some()
                             || event.pointer_info().is_some_and(|p| p.kind.is_direct()),
-                    )
-                    .slop,
+                    ),
                     threshold: (bounds.width * 0.25).clamp(48., 120.),
                     claimed: false,
                     vertical: false,
