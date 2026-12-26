@@ -96,6 +96,10 @@ pub(super) struct Rows {
     pressed: Option<usize>,
 }
 impl Rows {
+    /// The rows are others now: nothing is hovered or pressed until the pointer says so again.
+    pub fn forget(&mut self) {
+        (self.hovered, self.pressed) = (None, None);
+    }
     pub fn extent(len: usize, h: f32, gap: f32) -> f32 {
         (len as f32 * (h + gap) - gap).max(0.)
     }
@@ -333,6 +337,18 @@ impl List {
     pub fn with_variant(mut self, v: ListVariant) -> Self {
         self.variant = v;
         self
+    }
+    /// Shows other rows, as when a file was read again. The selected row stays selected when its ID
+    /// is still there, and the list stays where it was scrolled to.
+    pub fn set_items(&mut self, items: Vec<ListRowItem>) {
+        let chosen = self.current().map(|row| row.id.clone());
+        self.selected = items
+            .iter()
+            .position(|row| !row.disabled && Some(&row.id) == chosen.as_ref())
+            .or_else(|| items.iter().position(|row| row.selected && !row.disabled));
+        self.descriptions = items.iter().any(|row| row.description.is_some());
+        self.items = items;
+        self.rows.forget();
     }
     /// Current selection.
     pub fn selected_index(&self) -> Option<usize> {
