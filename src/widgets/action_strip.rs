@@ -119,6 +119,20 @@ impl ActionStrip {
         self.parts[start..].reverse();
         x
     }
+    /// The parts as they are read and as Tab goes: what was placed one after the other in one row
+    /// goes from left to right, because a row often gets its buttons first and its name last.
+    fn read(&self) -> Vec<&Part> {
+        let mut parts: Vec<&Part> = self.parts.iter().collect();
+        let row = |a: &&Part, b: &&Part| {
+            let (one, other) = (a.rect.center().y, b.rect.center().y);
+            let within = |r: Rect, y: f32| y >= r.y && y < r.bottom();
+            a.rolls == b.rolls && within(a.rect, other) && within(b.rect, one)
+        };
+        for row in parts.chunk_by_mut(row) {
+            row.sort_by(|a, b| a.rect.x.total_cmp(&b.rect.x))
+        }
+        parts
+    }
     /// Interactive layout nodes for the current placement.
     pub fn nodes(&self) -> Vec<LayoutNode> {
         let mut nodes = self.nodes_of(false);
@@ -133,8 +147,8 @@ impl ActionStrip {
         nodes
     }
     fn nodes_of(&self, rolls: bool) -> Vec<LayoutNode> {
-        self.parts
-            .iter()
+        self.read()
+            .into_iter()
             .filter(|p| !p.key.is_empty() && p.rolls == rolls)
             .map(|p| {
                 let node = LayoutNode::new(
@@ -283,8 +297,8 @@ impl ActionStrip {
             } => {
                 self.keyboard = true;
                 let mut order = self
-                    .parts
-                    .iter()
+                    .read()
+                    .into_iter()
                     .map(|p| p.key.as_str())
                     .filter(|s| !s.is_empty())
                     .collect::<Vec<_>>();

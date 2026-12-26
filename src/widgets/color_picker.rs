@@ -556,7 +556,8 @@ impl Widget for ColorPicker {
             .with_interactive(true),
             LayoutNode::new(self.hue_id, "Hue", WidgetRole::Control, self.slider)
                 .with_semantics(Semantics::new(AccessRole::Slider).named("Hue").with_range(
-                    f64::from(self.hue),
+                    // Said aloud, so no fractions.
+                    f64::from(self.hue.round()),
                     0.,
                     360.,
                     1.,
