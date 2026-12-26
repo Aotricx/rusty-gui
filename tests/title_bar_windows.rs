@@ -1,0 +1,70 @@
+//! The title bar an app draws, in a real Windows window.
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+#![cfg(windows)]
+
+use rusty_gui::platform::{WindowChrome, WindowConfig, run_window};
+use rusty_gui::prelude::*;
+use std::sync::mpsc::{Sender, channel};
+
+#[link(name = "user32")]
+unsafe extern "system" {
+    fn FindWindowW(class: *const u16, title: *const u16) -> *mut std::ffi::c_void;
+    fn SendMessageW(window: *mut std::ffi::c_void, id: u32, w: usize, l: isize) -> isize;
+    fn IsZoomed(window: *mut std::ffi::c_void) -> i32;
+}
+
+const WM_CLOSE: u32 = 0x10;
+const WM_LBUTTONUP: u32 = 0x202;
+const WM_LBUTTONDBLCLK: u32 = 0x203;
+
+/// Tells when the window is on the screen.
+struct Shown(WidgetId, Sender<()>);
+
+impl Widget for Shown {
+    fn id(&self) -> WidgetId {
+        self.0
+    }
+    fn measure(&self, room: Constraints, _: &UiContext<'_>) -> Size {
+        room.constrain(Size::new(400., 300.))
+    }
+    fn layout(&mut self, bounds: Rect, _: &UiContext<'_>) -> LayoutNode {
+        LayoutNode::new(self.0, "Shown", WidgetRole::Container, bounds)
+    }
+    fn paint(&self, _: &mut Canvas<'_>, _: &UiContext<'_>) {
+        let _ = self.1.send(());
+    }
+    fn handle_event(&mut self, _: &Event, _: &UiContext<'_>) -> EventResponse {
+        EventResponse::IGNORED
+    }
+}
+
+/// Two quick presses, by a mouse or by a finger that Windows turns into one. Nothing happened.
+#[test]
+fn a_double_click_on_the_title_bar_maximizes_the_window_and_puts_it_back() {
+    let title = format!("title bar {}", std::process::id());
+    let (shown, wait) = channel();
+    let person = std::thread::spawn({
+        let title: Vec<u16> = title.encode_utf16().chain([0]).collect();
+        move || {
+            wait.recv().expect("the window opens");
+            // SAFETY: the title ends with a zero and the window lives until WM_CLOSE below.
+            unsafe {
+                let window = FindWindowW(std::ptr::null(), title.as_ptr());
+                let mut seen = Vec::new();
+                for y in [10, 10, 200] {
+                    let place = (y << 16) | 100;
+                    SendMessageW(window, WM_LBUTTONDBLCLK, 1, place);
+                    SendMessageW(window, WM_LBUTTONUP, 0, place);
+                    seen.push(IsZoomed(window) != 0);
+                }
+                SendMessageW(window, WM_CLOSE, 0, 0);
+                seen
+            }
+        }
+    });
+    let mut config = WindowConfig::desktop(&title, 400, 300, Theme::default_dark());
+    config.chrome = WindowChrome::custom(32.);
+    run_window(config, Shown(WidgetId::next(), shown)).expect("the window runs");
+    // Below the title bar a double click belongs to the app.
+    assert_eq!(person.join().expect("clicked"), [true, false, false]);
+}
