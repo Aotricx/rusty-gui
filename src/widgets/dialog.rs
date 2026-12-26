@@ -1101,24 +1101,25 @@ impl Dialog {
             }
             Event::PointerMove(pos) => {
                 let (at, _) = along(pos)?;
-                let head = self.head().contains_half_open(pos)
-                    && !self.action_bounds[2].contains_half_open(pos);
-                if let Some(drag) = self.drag.as_mut() {
-                    let by = (at - drag.from).max(0.);
-                    drag.step = by - drag.by;
-                    drag.by = by;
-                } else if !head {
-                    return None;
-                }
-                // The cursor tells a finger that starts here to pull the sheet and scroll nothing.
-                let finger = crate::input::pointer_info().kind.is_direct();
-                let cursor = if self.kind == Panel::Sheet(SheetSide::Right) {
-                    CursorIcon::ResizeEW
-                } else {
-                    CursorIcon::ResizeNS
+                // This tells a touch host that a finger moves the panel here and scrolls nothing.
+                let cursor = crate::input::marks::finger().then_some(match self.kind {
+                    Panel::Sheet(SheetSide::Right) => CursorIcon::ResizeEW,
+                    _ => CursorIcon::ResizeNS,
+                });
+                let Some(drag) = self.drag.as_mut() else {
+                    let held = self.head().contains_half_open(pos)
+                        && !self.action_bounds[2].contains_half_open(pos);
+                    return (held && cursor.is_some()).then_some(EventResponse {
+                        handled: true,
+                        cursor,
+                        ..EventResponse::IGNORED
+                    });
                 };
-                (finger || self.drag.is_some()).then(|| EventResponse {
-                    cursor: finger.then_some(cursor),
+                let by = (at - drag.from).max(0.);
+                drag.step = by - drag.by;
+                drag.by = by;
+                Some(EventResponse {
+                    cursor,
                     ..EventResponse::HANDLED_REPAINT
                 })
             }

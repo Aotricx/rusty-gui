@@ -300,7 +300,13 @@ fn the_back_gesture_of_android_closes_what_is_open_first() {
 
 #[test]
 fn a_sheet_is_pulled_down_by_its_head() {
-    let mut sheet = Sheet::new("Share", SheetSide::Bottom);
+    for body in ["", "One line.", &"Many lines of it.\n".repeat(80)] {
+        pulled_down(body);
+    }
+}
+
+fn pulled_down(body: &str) {
+    let mut sheet = Sheet::new("Share", SheetSide::Bottom).with_body(body);
     sheet.open();
     let mut f = Finger::new(sheet, TouchFeel::Ios);
     f.settle();
