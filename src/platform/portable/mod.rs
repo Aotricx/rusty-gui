@@ -50,7 +50,7 @@ pub(crate) fn local_days() -> i64 {
 
 /// Most bytes a paste sent in pieces may total.
 const PASTE_LIMIT: usize = 16 << 20;
-type Textures = HashMap<u32, std::sync::Arc<crate::scene::ImageData>>;
+type Textures = HashMap<u32, crate::scene::ImageData>;
 type Measure = fn(&str, f32, i32) -> f32;
 type Metrics = HashMap<(u32, i32), HashMap<String, f32>>;
 thread_local! {
@@ -173,7 +173,8 @@ pub(crate) fn width(text: &str, size: f32, w: FontWeight) -> Option<f32> {
 pub(crate) fn stream(scene: &crate::scene::Scene, size: Size) -> Vec<u8> {
     let mut stream = Vec::new();
     let view = Rect::new(0.0, 0.0, size.width, size.height);
-    scene::encode(&mut stream, scene, view, None, None, None);
+    // How large it will be shown is not known here, so pictures stay whole.
+    scene::encode(&mut stream, scene, view, None, None, None, f32::INFINITY);
     stream
 }
 
@@ -861,6 +862,7 @@ impl<W: Widget> PortableHost<W> {
             Some(&mut self.textures),
             self.touch.over().as_ref(),
             above.as_ref(),
+            self.host.scale_factor,
         );
         let previous_caret = self.caret;
         self.caret = None;

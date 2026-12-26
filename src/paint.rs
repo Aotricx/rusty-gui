@@ -684,6 +684,7 @@ impl<'a> Raster<'a> {
         let r_tr = (radii.top_right * scale).min(max_r);
         let r_br = (radii.bottom_right * scale).min(max_r);
         let r_bl = (radii.bottom_left * scale).min(max_r);
+        let data = data.sized(dst_w, dst_h);
         let src_w = data.width();
         let src_h = data.height();
         let rgba = data.rgba();
@@ -1632,7 +1633,7 @@ pub(crate) fn blend_rgba(px: &mut [u8], color: Color, coverage: f32) {
 const PARALLEL_BLIT_PIXELS: usize = 256 * 1024;
 
 /// Worker threads for large blits: the machine's parallelism, at most 8.
-fn blit_threads() -> usize {
+pub(crate) fn blit_threads() -> usize {
     static THREADS: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
     *THREADS.get_or_init(|| {
         std::thread::available_parallelism()

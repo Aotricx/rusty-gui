@@ -628,14 +628,21 @@ impl DrawList {
     }
 }
 
-/// Immutable image textures shared by every frame slot, keyed by the image allocation. The
-/// `Arc` is held so the key address cannot be reused by a different image while cached.
+/// A picture on the graphics card.
+struct Sent {
+    bytes: usize,
+    /// One of many that follow each other.
+    passing: bool,
+    texture: Owned,
+}
+
+/// Immutable image textures shared by every frame slot, by the number of the picture.
 #[derive(Default)]
 struct ImageCache {
-    entries: std::collections::HashMap<usize, (std::sync::Arc<crate::scene::ImageData>, Owned)>,
+    entries: std::collections::HashMap<u64, Sent>,
     bytes: usize,
     /// Keys of the animation pictures the frame being prepared shows.
-    passing: Vec<usize>,
+    passing: Vec<u64>,
     /// Rendered groups of the last frame. All frame slots share them: the queue runs the passes
     /// that write and read a texture in order.
     layers: Vec<LayerTexture>,
@@ -667,10 +674,10 @@ impl ImageCache {
     /// the next ones.
     fn drop_passed(&mut self) {
         let (shown, bytes) = (&self.passing, &mut self.bytes);
-        self.entries.retain(|key, (data, _)| {
-            let keep = !data.is_passing() || shown.contains(key);
+        self.entries.retain(|key, sent| {
+            let keep = !sent.passing || shown.contains(key);
             if !keep {
-                *bytes = bytes.saturating_sub(data.rgba().len());
+                *bytes = bytes.saturating_sub(sent.bytes);
             }
             keep
         });
@@ -678,23 +685,41 @@ impl ImageCache {
     }
     /// Lets go of every picture that `scene` does not show. Those it shows stay, however large
     /// they are together: sending a few photos to the card again takes longer than a frame.
-    fn keep_shown(&mut self, scene: &Scene) {
-        fn note(scene: &Scene, shown: &mut std::collections::HashSet<usize>) {
+    fn keep_shown(&mut self, scene: &Scene, scale: f32) {
+        fn note(scene: &Scene, scale: f32, shown: &mut std::collections::HashSet<u64>) {
             for cmd in &scene.commands {
                 match &cmd.primitive {
                     Primitive::Image(image) => {
-                        shown.insert(std::sync::Arc::as_ptr(&image.data) as usize);
+                        shown.insert(image.sized(scale).texture_id().0);
                     }
-                    Primitive::Composite(group) => note(group.scene(), shown),
+                    Primitive::Composite(group) => note(group.scene(), scale, shown),
                     _ => (),
                 }
             }
         }
         let mut shown = Default::default();
-        note(scene, &mut shown);
+        note(scene, scale, &mut shown);
         self.entries.retain(|key, _| shown.contains(key));
-        let sizes = self.entries.values().map(|(data, _)| data.rgba().len());
-        self.bytes = sizes.sum();
+        self.bytes = self.entries.values().map(|sent| sent.bytes).sum();
+    }
+    /// The texture of a picture, and whether the card had it already.
+    fn texture(&mut self, device: Id, data: &crate::scene::ImageData) -> Option<(Id, bool)> {
+        let key = data.texture_id().0;
+        if let Some(sent) = self.entries.get(&key) {
+            return Some((sent.texture.0, true));
+        }
+        let texture = image_texture(device, data)?;
+        let id = texture.0;
+        let bytes = data.size_bytes();
+        self.bytes += bytes;
+        let passing = data.is_passing();
+        let sent = Sent {
+            bytes,
+            passing,
+            texture,
+        };
+        self.entries.insert(key, sent);
+        Some((id, false))
     }
     /// The texture already showing `scene`, kept for the next frame.
     fn layer(&mut self, scene: &std::sync::Arc<Scene>, area: [f32; 4], scale: f32) -> Option<Id> {
@@ -863,7 +888,7 @@ impl Glyphs {
         let mut used = [None; MAX_PAGES];
         // Evict only between frames: encoded passes retain the textures they bind.
         if cache.bytes > IMAGE_CACHE_BYTES {
-            cache.keep_shown(scene);
+            cache.keep_shown(scene, scale);
         }
         cache.drop_passed();
         for layer in &mut cache.layers {
@@ -1004,13 +1029,13 @@ impl Glyphs {
                     Kind::Quad
                 }
                 Primitive::Image(image) => {
-                    let data = &image.data;
+                    let data = image.sized(scale);
                     if data.is_empty() {
                         continue;
                     }
                     // The same immutable image may appear hundreds of times in a scene and
                     // across frames: upload once, then reuse the texture.
-                    let key = std::sync::Arc::as_ptr(data) as usize;
+                    let key = data.texture_id().0;
                     if data.is_passing() {
                         cache.passing.push(key);
                     }
@@ -1021,17 +1046,9 @@ impl Glyphs {
                         if data.width() > MAX_SIDE || data.height() > MAX_SIDE {
                             return None;
                         }
-                        if let Some((_, texture)) = cache.entries.get(&key) {
-                            list.cache_hits += 1;
-                            list.images.push(texture.0);
-                        } else {
-                            let texture = image_texture(device, data)?;
-                            list.images.push(texture.0);
-                            cache.bytes += data.rgba().len();
-                            cache
-                                .entries
-                                .insert(key, (std::sync::Arc::clone(data), texture));
-                        }
+                        let (texture, known) = cache.texture(device, data)?;
+                        list.cache_hits += usize::from(known);
+                        list.images.push(texture);
                         images.insert(key, index);
                         index
                     };
@@ -1121,23 +1138,14 @@ impl Glyphs {
                                         )?;
                                     }
                                     font::FallbackPiece::Bitmap { rect, data } => {
-                                        let key = std::sync::Arc::as_ptr(&data) as usize;
+                                        let key = data.texture_id().0;
                                         let index = if let Some(&index) = images.get(&key) {
                                             index
                                         } else {
                                             let index = list.images.len();
-                                            if let Some((_, texture)) = cache.entries.get(&key) {
-                                                list.cache_hits += 1;
-                                                list.images.push(texture.0);
-                                            } else {
-                                                let texture = image_texture(device, &data)?;
-                                                list.images.push(texture.0);
-                                                cache.bytes += data.rgba().len();
-                                                cache.entries.insert(
-                                                    key,
-                                                    (std::sync::Arc::clone(&data), texture),
-                                                );
-                                            }
+                                            let (texture, known) = cache.texture(device, &data)?;
+                                            list.cache_hits += usize::from(known);
+                                            list.images.push(texture);
                                             images.insert(key, index);
                                             index
                                         };
@@ -2808,8 +2816,8 @@ mod tests {
         };
         let show = |photos: &[Arc<ImageData>]| {
             let mut scene = SceneBuilder::with_background(Color::WHITE);
-            for (i, data) in photos.iter().enumerate() {
-                let at = Rect::new(i as f32 * 20., 0., 16., 16.);
+            for data in photos {
+                let at = Rect::new(0., 0., data.width() as f32, data.height() as f32);
                 scene.image(ImagePrim::new(at, CornerRadii::ZERO, 1., Arc::clone(data)));
             }
             scene.finish()

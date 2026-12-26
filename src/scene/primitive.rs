@@ -7,6 +7,7 @@ use crate::color::Color;
 use crate::font::{self, FontRole, FontStyle, FontWeight};
 use crate::geometry::{CornerRadii, Point, Rect};
 use crate::scene::composite::CompositePrim;
+use crate::scene::reduce::{Reduced, reduce};
 use crate::theme::ThemeMode;
 
 static NEXT_TEXTURE_ID: AtomicU64 = AtomicU64::new(1);
@@ -32,7 +33,7 @@ pub struct ImageData {
     /// Image height in pixels.
     height: u32,
     /// Row-major RGBA8 pixel bytes (`width * height * 4`).
-    rgba: Vec<u8>,
+    rgba: Arc<Vec<u8>>,
     /// Every pixel has full alpha. Found once: the pixels never change.
     opaque: bool,
     /// The host's number of a painting that has the pixels, when they are not here.
@@ -40,6 +41,8 @@ pub struct ImageData {
     /// One picture of many that follow each other, such as a frame of an animation. A host keeps
     /// its texture only while it is shown.
     passing: bool,
+    /// Made when it is first shown that small.
+    reduced: Reduced,
 }
 
 impl PartialEq for ImageData {
@@ -96,10 +99,11 @@ impl ImageData {
             id: TextureId::next(),
             width,
             height,
-            rgba,
+            rgba: Arc::new(rgba),
             opaque,
             hosted: None,
             passing: false,
+            reduced: Reduced::default(),
         })
     }
     /// Returns a solid image or an empty no-op image if allocation is unsafe or fails.
@@ -116,20 +120,22 @@ impl ImageData {
                 id: TextureId::next(),
                 width,
                 height,
-                rgba,
+                rgba: Arc::new(rgba),
                 opaque: color.a == 255,
                 hosted: None,
                 passing: false,
+                reduced: Reduced::default(),
             }
         } else {
             Self {
                 id: TextureId::next(),
                 width: 0,
                 height: 0,
-                rgba,
+                rgba: Arc::default(),
                 opaque: true,
                 hosted: None,
                 passing: false,
+                reduced: Reduced::default(),
             }
         }
     }
@@ -139,10 +145,11 @@ impl ImageData {
             id: TextureId::next(),
             width,
             height,
-            rgba: Vec::new(),
+            rgba: Arc::default(),
             opaque: true,
             hosted: Some(painting),
             passing: false,
+            reduced: Reduced::default(),
         }
     }
     /// An empty picture for an animation that is painted again and again into the same memory.
@@ -157,7 +164,8 @@ impl ImageData {
     pub(crate) fn repaint(&mut self, opaque: bool) -> &mut [u8] {
         self.id = TextureId::next();
         self.opaque = opaque;
-        &mut self.rgba
+        self.reduced = Reduced::default();
+        Arc::<Vec<u8>>::make_mut(&mut self.rgba)
     }
     /// Whether a host should let go of its texture as soon as it is not shown.
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
@@ -171,7 +179,26 @@ impl ImageData {
     /// Its pixels, to paint on.
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn into_rgba(self) -> Vec<u8> {
-        self.rgba
+        Arc::unwrap_or_clone(self.rgba)
+    }
+    /// Its pixels with half the width and height, `halvings` times.
+    pub(super) fn reduced(&self, halvings: u32) -> Self {
+        let size = (self.width, self.height);
+        let (width, height, rgba) = reduce(&self.rgba, size, self.opaque, halvings);
+        Self {
+            id: TextureId::next(),
+            width,
+            height,
+            rgba: Arc::new(rgba),
+            opaque: self.opaque,
+            hosted: None,
+            passing: self.passing,
+            reduced: Reduced::default(),
+        }
+    }
+    /// What to draw when the whole picture covers `width` by `height` pixels of the screen.
+    pub(crate) fn sized(&self, width: f32, height: f32) -> &Self {
+        (self.reduced.version(self, (width, height))).map_or(self, |version| &**version)
     }
     /// Source width in pixels.
     pub const fn width(&self) -> u32 {
@@ -665,6 +692,12 @@ impl ImagePrim {
         self.mapping.unwrap_or(self.bounds)
     }
 
+    /// The picture to draw on a screen with `scale` pixels to a point.
+    pub(crate) fn sized(&self, scale: f32) -> &ImageData {
+        let whole = self.mapped_rect();
+        self.data.sized(whole.width * scale, whole.height * scale)
+    }
+
     /// Computes conservative logical visual bounds in local coordinates.
     #[must_use]
     pub fn visual_bounds(&self) -> Rect {
@@ -753,7 +786,7 @@ mod image_tests {
         let a = ImageData::from_solid(2, 2, Color::WHITE);
         let mut b = a.clone();
         // Impossible through the public API; shows the pixels are never looked at.
-        b.rgba[0] = 0;
+        b.rgba = Arc::new(vec![0; 16]);
         assert!(a == b);
         assert!(a != ImageData::from_solid(2, 2, Color::BLACK));
     }
