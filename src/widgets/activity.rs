@@ -392,6 +392,8 @@ pub struct ActivityRail {
     stop_id: WidgetId,
     stop: Option<Rect>,
     requested: bool,
+    /// What a phone draws over the lower end. The footer and the last row stay above it.
+    covered: f32,
 }
 impl ActivityRail {
     /// Groups adjacent successful steps and infers whether work is active.
@@ -407,6 +409,7 @@ impl ActivityRail {
             hover: None,
             pressed: None,
             scroll: 0.,
+            covered: 0.,
             elapsed: "00:00".into(),
             tokens: 0,
             cost: "$0.00".into(),
@@ -533,21 +536,16 @@ impl ActivityRail {
             self.rows[i].steps.len() as f32 * t.control_heights.xs
         })
     }
-    /// What a phone draws over the lower end. The footer and the last row stay above it.
-    fn covered(&self, ctx: &UiContext<'_>) -> f32 {
-        let all = self.content_height(ctx) + Self::pitch(ctx);
-        scrolled_height(all, self.control.bounds) - all
-    }
     fn body(&self, ctx: &UiContext<'_>) -> Rect {
         let r = self.control.bounds;
-        let height = r.height - Self::pitch(ctx) - self.covered(ctx);
+        let height = r.height - Self::pitch(ctx) - self.covered;
         Rect::new(r.x, r.y, r.width, height)
     }
     fn footer(&self, ctx: &UiContext<'_>) -> Rect {
         let r = self.control.bounds;
         Rect::new(
             r.x,
-            r.bottom() - ctx.control_height() - self.covered(ctx),
+            r.bottom() - ctx.control_height() - self.covered,
             r.width,
             ctx.control_height(),
         )
@@ -736,6 +734,8 @@ impl Widget for ActivityRail {
     }
     fn layout(&mut self, r: Rect, ctx: &UiContext<'_>) -> LayoutNode {
         self.control.bounds = r;
+        let all = self.content_height(ctx) + Self::pitch(ctx);
+        self.covered = scrolled_height(all, r) - all;
         self.clamp_scroll(ctx);
         let t = ctx.theme;
         let p = t.palette;

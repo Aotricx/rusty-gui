@@ -974,7 +974,7 @@ fn a_kept_page_makes_room_for_a_home_indicator_that_appears_later() {
 
 /// Where the words of the last line end in each picture after going there with `go`: with nothing in
 /// the way, then over a home indicator of 34, then without it again.
-fn words_end_over_a_home_indicator(reader: impl Widget, go: &Event) -> [f32; 3] {
+fn words_end_over_a_home_indicator(reader: impl Widget, go: &Event, word: &str) -> [f32; 3] {
     use rusty_gui::platform::portable::PortableHost;
     let mut app = PortableHost::new(reader, Theme::default_dark()).edge_to_edge();
     app.resize(390., 844., 3., true);
@@ -997,7 +997,7 @@ fn words_end_over_a_home_indicator(reader: impl Widget, go: &Event) -> [f32; 3] 
             .commands
             .iter()
             .filter_map(|c| match &c.primitive {
-                rusty_gui::scene::Primitive::TextRun(run) if run.text.contains("39") => {
+                rusty_gui::scene::Primitive::TextRun(run) if run.text.contains(word) => {
                     Some(run.origin.y + run.font_size)
                 }
                 _ => None,
@@ -1059,9 +1059,16 @@ fn the_last_line_of_a_reader_or_editor_stays_clear_of_a_home_indicator() {
     };
     let mut hidden = Vec::new();
     for (name, reader) in readers(&words) {
-        let [free, covered, last] = words_end_over_a_home_indicator(reader, &wheel);
+        let [free, covered, last] = words_end_over_a_home_indicator(reader, &wheel, "39");
         if covered > 810. || !(20.0..34.5).contains(&(free - covered)) || last != free {
             hidden.push((name, "scrolled", free, covered, last));
+        }
+    }
+    // What stands still at the lower end too.
+    for (name, rail) in readers(&words).into_iter().skip(6) {
+        let [free, covered, last] = words_end_over_a_home_indicator(rail, &wheel, "$0.00");
+        if free - covered != 34. {
+            hidden.push((name, "footer", free, covered, last));
         }
     }
     // The caret brings its line into view.
@@ -1069,7 +1076,7 @@ fn the_last_line_of_a_reader_or_editor_stays_clear_of_a_home_indicator() {
         .into_iter()
         .filter(|r| r.0.ends_with("Editor"))
     {
-        let [free, covered, last] = words_end_over_a_home_indicator(editor, &page_down);
+        let [free, covered, last] = words_end_over_a_home_indicator(editor, &page_down, "39");
         if free > 844. || covered.is_nan() || covered > 810. {
             hidden.push((name, "typed", free, covered, last));
         }
