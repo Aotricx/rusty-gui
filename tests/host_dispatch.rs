@@ -221,6 +221,68 @@ fn tick_stops_on_idle_release_blur_and_close() {
     assert!(b.captured().is_none());
 }
 
+/// Something that moves on its own and takes keys without changing how it looks.
+struct Moving {
+    id: WidgetId,
+    on: bool,
+}
+impl Widget for Moving {
+    fn id(&self) -> WidgetId {
+        self.id
+    }
+    fn measure(&self, _: Constraints, _: &UiContext) -> Size {
+        Size::ZERO
+    }
+    fn layout(&mut self, b: Rect, _: &UiContext) -> LayoutNode {
+        LayoutNode::new(self.id, "Moving", WidgetRole::Control, b)
+    }
+    fn paint(&self, _: &mut Canvas, _: &UiContext) {}
+    fn handle_event(&mut self, e: &Event, _: &UiContext) -> EventResponse {
+        match e {
+            Event::Tick { .. } => EventResponse {
+                needs_repaint: true,
+                request_tick: self.on,
+                ..EventResponse::IGNORED
+            },
+            Event::KeyDown { .. } => EventResponse {
+                handled: true,
+                ..EventResponse::IGNORED
+            },
+            _ => EventResponse::IGNORED,
+        }
+    }
+    fn wants_tick(&self) -> bool {
+        self.on
+    }
+}
+
+#[test]
+fn a_key_or_click_that_changes_nothing_does_not_stop_a_running_animation() {
+    let widget = Moving {
+        id: WidgetId::next(),
+        on: true,
+    };
+    let mut host = HeadlessHost::new(widget, Theme::default_dark(), 240, 120, 2., false);
+    host.layout();
+    assert!(host.is_tick_armed());
+    let modifiers = Modifiers::default();
+    host.dispatch(&Event::KeyDown {
+        key: Key::Character('c'),
+        keypad: false,
+        modifiers,
+    });
+    assert!(host.is_tick_armed(), "after a key");
+    host.dispatch(&Event::PointerUp {
+        pos: Point::new(40., 40.),
+        button: MouseButton::Left,
+        modifiers,
+    });
+    assert!(host.is_tick_armed(), "after a click");
+    host.widget.on = false;
+    host.step_tick(16.);
+    assert!(!host.is_tick_armed(), "when it is done");
+}
+
 #[test]
 fn blur_clears_real_field_hover_and_ignores_late_pointer_events() {
     let mut host = HeadlessHost::new(TextBox::new(), Theme::default_dark(), 300, 80, 2., false);

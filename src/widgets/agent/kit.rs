@@ -2,6 +2,7 @@
 use crate::{
     Canvas, Color, CornerRadii, Point, Rect, Theme, UiContext,
     clipboard::{Clipboard, SystemClipboard},
+    overlay::scrolled_height,
     widgets::{IconName, draw_icon, label},
 };
 use std::{cell::RefCell, ops::Range, rc::Rc};
@@ -85,7 +86,8 @@ impl RowList {
     }
 
     pub fn max_scroll(&self, count: usize, h: f32) -> f32 {
-        (Self::height(count, h, self.gap) - self.bounds.height).max(0.)
+        let content = Self::height(count, h, self.gap);
+        (scrolled_height(content, self.bounds) - self.bounds.height).max(0.)
     }
     pub fn clamp(&mut self, count: usize, h: f32) {
         self.scroll = self.scroll.clamp(0., self.max_scroll(count, h));

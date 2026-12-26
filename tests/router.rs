@@ -475,3 +475,74 @@ fn a_held_finger_reaches_only_what_is_under_it() {
     f.route(&hold, false, false, false);
     assert_eq!(f.take(), ["b:hold:-"]);
 }
+
+/// Three controls in a row that pass Tab on, as a form inside a form does.
+struct Trio {
+    id: WidgetId,
+    parts: [Probe; 3],
+    router: Router<usize>,
+}
+impl Trio {
+    fn new(names: [&'static str; 3], log: &Log) -> Self {
+        Self {
+            id: WidgetId::next(),
+            parts: names.map(|name| Probe::new(name, log)),
+            router: Router::new(),
+        }
+    }
+}
+impl Widget for Trio {
+    fn id(&self) -> WidgetId {
+        self.id
+    }
+    fn measure(&self, c: Constraints, _: &UiContext<'_>) -> Size {
+        c.constrain(Size::new(30., 10.))
+    }
+    fn layout(&mut self, r: Rect, _: &UiContext<'_>) -> LayoutNode {
+        LayoutNode::new(self.id, "Trio", WidgetRole::Container, r)
+    }
+    fn paint(&self, _: &mut Canvas<'_>, _: &UiContext<'_>) {}
+    fn handle_event(&mut self, e: &Event, ctx: &UiContext<'_>) -> EventResponse {
+        let mut items: Vec<_> = (self.parts.iter_mut().enumerate())
+            .map(|(i, w)| RouteItem::leaf(i, Rect::new(i as f32 * 10., 0., 10., 10.), w))
+            .collect();
+        self.router.route(self.id, &mut items, e, ctx)
+    }
+}
+
+#[test]
+fn tab_goes_through_forms_inside_a_form_and_out_at_the_end() {
+    let log: Log = Rc::default();
+    let theme = Theme::default_dark();
+    for back in [false, true] {
+        let mut first = Trio::new(["a", "b", "c"], &log);
+        let mut second = Trio::new(["d", "e", "f"], &log);
+        let own = WidgetId::next();
+        let ctx = UiContext {
+            theme: &theme,
+            focused: Some(own),
+            scale_factor: 1.,
+            compact: false,
+            focus_visible: true,
+        };
+        let mut router = Router::new();
+        let mut order = String::new();
+        loop {
+            let mut items = [
+                RouteItem::nested(0, Rect::new(0., 0., 30., 10.), &mut first),
+                RouteItem::nested(1, Rect::new(30., 0., 30., 10.), &mut second),
+            ];
+            let response = router.route(own, &mut items, &tab(back), &ctx);
+            if !response.handled {
+                assert!(response.release_focus, "it lets go at the end");
+                break;
+            }
+            // Typing arrives at the one control that has the keyboard.
+            log.borrow_mut().clear();
+            router.route(own, &mut items, &Event::TextInput("x".into()), &ctx);
+            order += &log.borrow()[0][..1];
+            assert!(order.len() < 10, "Tab goes round in circles: {order}");
+        }
+        assert_eq!(order, if back { "fedcba" } else { "abcdef" });
+    }
+}

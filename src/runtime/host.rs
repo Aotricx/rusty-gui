@@ -22,7 +22,9 @@ use crate::{
     theme::Theme,
     tree::{
         Tree, WidgetOperation,
-        reuse::{self, ModeGuard, ReuseMismatch, ReuseMode, ReuseStats, SubtreeTrace},
+        reuse::{
+            self, ModeGuard, ReuseMismatch, ReuseMode, ReuseStats, SubtreeTrace, Surroundings,
+        },
     },
     widget::{UiContext, Widget, WidgetId},
 };
@@ -46,6 +48,8 @@ pub struct ApplicationHost<A: Application> {
     bounds: Rect,
     scale: f32,
     compact: bool,
+    /// What the layout was made for, besides its size.
+    around: Option<Surroundings>,
     paint_pending: Cell<bool>,
     theme_override: Option<Theme>,
     inherited_reduction: bool,
@@ -92,6 +96,7 @@ impl<A: Application> ApplicationHost<A> {
             bounds: Rect::default(),
             scale: 1.,
             compact: false,
+            around: None,
             paint_pending: Cell::new(true),
             theme_override: None,
             inherited_reduction: false,
@@ -506,10 +511,10 @@ impl<A: Application> ApplicationHost<A> {
     }
     fn prepare_pass(&mut self, bounds: Rect, scale: f32, compact: bool) -> Result<(), Error> {
         let dirty = self.tree.invalidation();
+        let around = Surroundings::now(scale, compact);
         if self.layout.is_some()
             && bounds == self.bounds
-            && self.scale == scale
-            && self.compact == compact
+            && self.around == Some(around)
             && !dirty.view
             && !dirty.layout
         {
@@ -564,6 +569,7 @@ impl<A: Application> ApplicationHost<A> {
         self.bounds = bounds;
         self.scale = scale;
         self.compact = compact;
+        self.around = Some(around);
         self.layout = Some(layout);
         self.tree.clear_subtree();
         self.paint_pending.set(true);
@@ -1380,6 +1386,10 @@ impl<A: Application> Widget for ApplicationHost<A> {
         self.id
     }
 
+    fn tick_interval_ms(&self) -> Option<f32> {
+        // Queued messages must not wait while they change nothing on the screen.
+        self.driver.has_pending_work().then_some(1.)
+    }
     fn wants_tick(&self) -> bool {
         self.tree.needs_tick() || self.driver.has_pending_work() || self.keys_pending()
     }

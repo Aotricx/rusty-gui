@@ -11,6 +11,7 @@ use std::ops::Range;
 use std::rc::Rc;
 use std::sync::Arc;
 
+use super::{blink::Blink, card::ink};
 use crate::clipboard::{Clipboard, SystemClipboard};
 use crate::font::{self, FontRole, FontStyle, FontWeight};
 use crate::input::CursorIcon;
@@ -27,7 +28,6 @@ use crate::{
     WidgetRole,
 };
 
-const BLINK_MS: f32 = 530.;
 const MAX_SUGGESTIONS: usize = 6;
 /// Largest clipboard flavor, in bytes, that a paste reads.
 const MAX_PASTE: usize = 4 * 1024 * 1024;
@@ -96,7 +96,7 @@ pub struct RichTextEditor {
     content_h: f32,
     geo_key: Option<(u64, u32, u32, bool, u64, u64)>,
     scroll_y: f32,
-    blink_ms: f32,
+    blink: Blink,
     dragging: bool,
     goal_x: Option<f32>,
     /// Which letter the caret belongs to at a place where two directions meet.
@@ -145,7 +145,7 @@ impl RichTextEditor {
             content_h: 0.,
             geo_key: None,
             scroll_y: 0.,
-            blink_ms: 0.,
+            blink: Blink::default(),
             dragging: false,
             goal_x: None,
             side: (Pos::default(), Affinity::Downstream),
@@ -1064,16 +1064,6 @@ fn push_seg(g: &mut Geo, piece: &str, marks: &Marks, preedit: bool) {
     });
 }
 
-/// Fill of code and picture wells. Light themes share one tone between the editor and the raised
-/// surface, so they step up to the lightest surface to stay visible.
-fn ink(preferred: Color, bg: Color, t: &Theme) -> Color {
-    if preferred.contrast_ratio(bg) >= 4.5 {
-        preferred
-    } else {
-        t.palette.text
-    }
-}
-
 impl Widget for RichTextEditor {
     fn id(&self) -> WidgetId {
         self.id
@@ -1728,10 +1718,8 @@ impl Widget for RichTextEditor {
                 };
             }
             Event::Tick { dt_ms } if focused && self.wants_blink(true, ctx) => {
-                let was = self.blink_ms < BLINK_MS;
-                self.blink_ms = (self.blink_ms + dt_ms) % (BLINK_MS * 2.);
                 return EventResponse {
-                    needs_repaint: was != (self.blink_ms < BLINK_MS),
+                    needs_repaint: self.blink.advance(*dt_ms),
                     request_tick: true,
                     ..EventResponse::IGNORED
                 };
@@ -1751,7 +1739,7 @@ impl Widget for RichTextEditor {
         if after != before {
             self.after_edit(after.0 != before.0, ctx);
         }
-        self.blink_ms = 0.;
+        self.blink.restart();
         response.request_tick = self.wants_blink(focused || response.request_focus, ctx);
         response
     }
@@ -1934,7 +1922,7 @@ impl RichTextEditor {
         }
     }
     fn caret_visible(&self, ctx: &UiContext<'_>) -> bool {
-        ctx.theme.motion.reduced || self.blink_ms < BLINK_MS
+        ctx.theme.motion.reduced || self.blink.shown()
     }
     fn wants_blink(&self, focused: bool, ctx: &UiContext<'_>) -> bool {
         focused && !self.disabled && !ctx.theme.motion.reduced

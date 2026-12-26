@@ -4,6 +4,7 @@
 
 use super::{
     Button, ButtonVariant, IconButton, SearchField, TextBox,
+    blink::Blink,
     card::focus,
     code_surface::{
         LONG_ROW, Metrics, MixedRow, ScrollPane, metrics, mono, paint_runs, visible, visible_cells,
@@ -36,7 +37,6 @@ use std::{
     rc::Rc,
 };
 
-const BLINK_MS: f32 = 530.;
 const BRACKET_SCAN: usize = 20_000;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -107,7 +107,7 @@ pub struct CodeEditor {
     side: Option<(usize, Affinity)>,
     /// Lines already counted into `max_cols`, at one document revision.
     measured: RefCell<(u64, HashSet<usize>)>,
-    blink_ms: f32,
+    blink: Blink,
     ticking: bool,
     dragging: bool,
     origin: Option<Range<usize>>,
@@ -182,7 +182,7 @@ impl CodeEditor {
             max_cols: Cell::new(0),
             side: None,
             measured: RefCell::default(),
-            blink_ms: 0.,
+            blink: Blink::default(),
             ticking: false,
             dragging: false,
             origin: None,
@@ -395,7 +395,7 @@ impl CodeEditor {
                 let place = |at: usize| part.start.saturating_add(at).min(part.end);
                 self.model.select(place(range.start)..place(range.end));
                 self.reveal = true;
-                self.blink_ms = 0.;
+                self.blink.restart();
             }
             _ if self.read_only => return false,
             TextEdit::Insert(text) if text.is_empty() => {
@@ -448,7 +448,7 @@ impl CodeEditor {
         self.preedit = None;
         self.preedit_prior = None;
         self.reveal = true;
-        self.blink_ms = 0.;
+        self.blink.restart();
     }
 
     /// Shows `text` as the composition. A replacement range is selected rather than removed,
@@ -477,7 +477,7 @@ impl CodeEditor {
             .filter(|&at| text.is_char_boundary(at))
             .unwrap_or(text.len());
         self.preedit = Some((text.to_owned(), caret));
-        self.blink_ms = 0.;
+        self.blink.restart();
     }
 
     fn composed_width(&self, text: &str) -> f32 {
@@ -770,7 +770,7 @@ impl CodeEditor {
     fn caret_visible(&self, ctx: &UiContext<'_>) -> bool {
         ctx.is_focused(self.id)
             && self.bar.focus == FindFocus::None
-            && (ctx.theme.motion.reduced || self.blink_ms < BLINK_MS)
+            && (ctx.theme.motion.reduced || self.blink.shown())
     }
 
     fn needs_blink(&self, ctx: &UiContext<'_>) -> bool {
@@ -1636,7 +1636,7 @@ impl CodeEditor {
                 // The click chooses a new caret, so a later cancel must not move it back.
                 self.preedit_prior = None;
                 self.bar.focus = FindFocus::None;
-                self.blink_ms = 0.;
+                self.blink.restart();
                 let o = self.hit(*pos);
                 if pos.x < v.x + self.gutter && self.numbers {
                     self.model.select_line_at(o);
@@ -1717,17 +1717,13 @@ impl CodeEditor {
                         resp = repaint;
                     }
                 }
-                if self.needs_blink(ctx) && *dt_ms > 0. {
-                    let was = self.blink_ms < BLINK_MS;
-                    self.blink_ms = (self.blink_ms + dt_ms) % (BLINK_MS * 2.);
-                    if was != (self.blink_ms < BLINK_MS) {
-                        resp.needs_repaint = true;
-                    }
+                if self.needs_blink(ctx) {
+                    resp.needs_repaint |= self.blink.advance(*dt_ms);
                 }
                 resp
             }
             Event::FocusGained => {
-                self.blink_ms = 0.;
+                self.blink.restart();
                 repaint
             }
             Event::FocusLost => {
@@ -1745,7 +1741,7 @@ impl CodeEditor {
                 ..repaint
             },
             Event::KeyDown { key, modifiers, .. } if focused => {
-                self.blink_ms = 0.;
+                self.blink.restart();
                 if self.key(*key, *modifiers) {
                     repaint
                 } else {

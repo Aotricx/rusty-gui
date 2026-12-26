@@ -176,6 +176,7 @@ impl VirtualList {
         self.pressed = None;
         self.heights.retain(|k, _| seen.contains(k));
         self.reindex();
+        self.update_content_size();
         if let Some((key, dy)) = anchor {
             if let Some(i) = self.position(key) {
                 self.scroll.offset_y = self.start(i) + dy;
@@ -211,7 +212,6 @@ impl VirtualList {
                 .map(|i| Extent(self.extent_of(self.key(i))))
                 .collect()
         });
-        self.update_content_size();
         self.dirty = false;
     }
     /// Re-measures changed rows as `O(log n)` splices (or rebuilds when many changed).
@@ -231,8 +231,9 @@ impl VirtualList {
                 tree.splice(RowIndex(i)..RowIndex(i + 1), [extent]);
             }
         }
-        self.update_content_size();
     }
+    /// Room for all rows and for what a phone draws over the lower end, which changes when it is
+    /// turned and while its keyboard is open.
     fn update_content_size(&mut self) {
         self.scroll.content_size = Size::new(
             self.control.bounds.width,
@@ -385,7 +386,7 @@ impl Widget for VirtualList {
         } else if !self.pending.is_empty() {
             self.apply_pending();
         }
-        self.scroll.content_size.width = r.width;
+        self.update_content_size();
         self.smooth.advance(&mut self.scroll, 0., c);
         self.refresh();
         let nodes = self

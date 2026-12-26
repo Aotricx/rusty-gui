@@ -1347,6 +1347,11 @@ impl GalleryApp {
             .position(|&(id, _, _)| Some(id) == self.tabs.selected())
             .unwrap_or_default()
     }
+    /// The sample with the keyboard, and all that Tab visits with the place they are at.
+    #[allow(dead_code)]
+    pub(crate) fn stops(&self) -> (Option<WidgetId>, &[(WidgetId, Rect)]) {
+        (self.focus, &self.stops)
+    }
     fn focused(&self) -> Option<WidgetId> {
         if self.dialog.is_open() {
             Some(self.dialog.id())
@@ -2103,6 +2108,9 @@ impl Widget for GalleryApp {
             };
         }
         let popup = self.popup().map(Widget::id);
+        let tab = matches!(e, Event::KeyDown { key: Key::Tab, .. });
+        // A sample that Tab leaves lets go of the keyboard. The next stop is counted from it.
+        let left = self.focus;
         let mut response = EventResponse::IGNORED;
         let mut target = None;
         if self.prompt.is_open() {
@@ -2192,6 +2200,11 @@ impl Widget for GalleryApp {
                     }
                 }
                 let w = item.get_mut(&mut self.samples);
+                // Tab belongs to the control with the keyboard. Where none has it, the first
+                // stop of the page is chosen below.
+                if tab && !ctx.is_focused(w.id()) {
+                    continue;
+                }
                 if Some(w.id()) != popup {
                     response = response.merge(deliver(w, &routed));
                 }
@@ -2233,10 +2246,7 @@ impl Widget for GalleryApp {
         {
             if !response.handled {
                 let n = self.stops.len();
-                let i = self
-                    .stops
-                    .iter()
-                    .position(|&(id, _)| Some(id) == self.focus);
+                let i = self.stops.iter().position(|&(id, _)| Some(id) == left);
                 let next = if modifiers.shift {
                     (i.unwrap_or_default() + n - 1) % n
                 } else {
@@ -2261,6 +2271,7 @@ impl Widget for GalleryApp {
                     focused: Some(id),
                     ..*host
                 };
+                stage::enter(modifiers.shift);
                 let mut gained = EventResponse::IGNORED;
                 for item in self.pages[page]
                     .iter_mut()

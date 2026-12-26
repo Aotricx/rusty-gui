@@ -361,6 +361,7 @@ pub(in crate::platform) mod desktop {
                 let now = Instant::now();
                 let dt_ms = now.duration_since(last).as_secs_f32() * 1000.;
                 self.last_tick = Some(now);
+                let dt_ms = self.input.since_last_tick(dt_ms);
                 self.dispatch(Event::Tick { dt_ms });
             }
         }

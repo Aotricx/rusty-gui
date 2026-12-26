@@ -5,6 +5,7 @@ use super::{
     card::ink,
     copy_size,
     rail::{self, Bars, Drag, HANDLED, Press, Rail, Step},
+    scrollable::report_wheel,
 };
 use crate::{
     Canvas, Color, Event, EventResponse, FontWeight, Point, Rect, Size, UiContext,
@@ -157,9 +158,13 @@ impl ScrollPane {
             } else {
                 (delta_x, delta_y)
             };
-            return Some(EventResponse {
-                needs_repaint: self.state.apply_wheel(dx, dy, axes).consumed_any(),
-                ..HANDLED
+            // What is left over belongs to the page around, as everything does when all fits.
+            let out = self.state.apply_wheel(dx, dy, axes);
+            report_wheel(out);
+            return Some(if out.consumed_any() {
+                EventResponse::HANDLED_REPAINT
+            } else {
+                EventResponse::IGNORED
             });
         }
         if self.replaying {

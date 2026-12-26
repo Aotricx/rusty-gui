@@ -919,7 +919,8 @@ fn display_tick(view: Id, timer: Id, update: Id) {
             None
         } else {
             *last = now;
-            s.input.armed.then_some(elapsed.as_secs_f32() * 1000.)
+            let elapsed = s.input.since_last_tick(elapsed.as_secs_f32() * 1000.);
+            s.input.armed.then_some(elapsed)
         }
     };
     if let Some(dt_ms) = dt_ms {

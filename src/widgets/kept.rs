@@ -13,7 +13,7 @@ use crate::{
         ring,
     },
     scene::SceneFragment,
-    tree::reuse::{self, MismatchKind, ReuseMismatch, ReuseMode},
+    tree::reuse::{self, MismatchKind, ReuseMismatch, ReuseMode, Surroundings},
 };
 use std::cell::{Cell, Ref, RefCell};
 
@@ -21,7 +21,8 @@ use std::cell::{Cell, Ref, RefCell};
 ///
 /// Both are used again while all of this holds, and made anew otherwise:
 ///
-/// * its size, visible part, theme, scale, compact mode, focus, fonts and language are the same;
+/// * its size, visible part, theme, scale, compact mode, focus, fonts, language and what a
+///   phone draws over the window are the same;
 /// * it has no open overlay, whose place also depends on the window;
 /// * no event reached it, except ticks and pointer moves it left alone;
 /// * it is not animating ([`Widget::wants_tick`]), and was not in the frame before;
@@ -62,23 +63,17 @@ struct Seen {
 /// The part of [`Seen`] that costs nothing to collect.
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct Conditions {
-    scale: f32,
-    compact: bool,
+    around: Surroundings,
     focused: Option<WidgetId>,
     focus_visible: bool,
-    fonts: u64,
-    language: u64,
 }
 
 impl Conditions {
     fn of(ctx: &UiContext<'_>) -> Self {
         Self {
-            scale: ctx.scale_factor,
-            compact: ctx.compact,
+            around: Surroundings::of(ctx),
             focused: ctx.focused,
             focus_visible: ctx.focus_visible,
-            fonts: crate::font::generation(),
-            language: crate::locale::revision(),
         }
     }
 }
@@ -96,6 +91,8 @@ struct Laid {
     bounds: Rect,
     node: LayoutNode,
     visible: Rect,
+    /// How much of its lower end the system draws over, which also changes with its place.
+    covered: f32,
 }
 
 // Visibility is a layout input. A scroll area can change it without moving its
@@ -200,6 +197,7 @@ impl<W: Widget> Kept<W> {
                 && kept.bounds.width == bounds.width
                 && kept.bounds.height == bounds.height
                 && kept.visible == visible_part(bounds)
+                && kept.covered == crate::overlay::covered_below(bounds)
                 && kept.seen.is(ctx)
         }) && !self.inner.borrow().wants_tick()
     }
@@ -224,6 +222,7 @@ impl<W: Widget> Kept<W> {
                 bounds,
                 node: node.clone(),
                 visible: visible_part(bounds),
+                covered: crate::overlay::covered_below(bounds),
             });
         }
         node

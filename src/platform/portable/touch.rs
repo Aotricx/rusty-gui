@@ -595,7 +595,7 @@ impl<W: Widget> PortableHost<W> {
         if !x.is_finite() || !y.is_finite() || !time_ms.is_finite() {
             return self.flags();
         }
-        self.still = 0;
+        self.host.stir();
         self.touch.out = 0;
         self.touch.active = true;
         self.touch.clock = self.touch.clock.max(time_ms);

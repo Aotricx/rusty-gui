@@ -6,7 +6,7 @@ use super::{
 use crate::{
     AccessRole, Canvas, ClipPolicy, Color, Constraints, CornerRadii, Event, EventResponse, Insets,
     Key, LayoutNode, MouseButton, Point, Rect, Semantics, Size, Theme, UiContext, Widget, WidgetId,
-    WidgetRole, font,
+    WidgetRole, font, overlay::scrolled_height,
 };
 
 /// The data for a selectable list row.
@@ -106,7 +106,8 @@ impl Rows {
         self.scroll(0.);
     }
     fn scroll(&mut self, delta: f32) {
-        let max = (Self::extent(self.len, self.height, self.gap) - self.bounds.height).max(0.);
+        let content = Self::extent(self.len, self.height, self.gap);
+        let max = (scrolled_height(content, self.bounds) - self.bounds.height).max(0.);
         let old = self.offset;
         self.offset = (old + delta).clamp(0., max);
         if old != self.offset {
