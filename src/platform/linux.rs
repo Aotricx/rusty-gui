@@ -1108,7 +1108,7 @@ pub fn clamp_surface(width: u32, height: u32) -> (u32, u32) {
 }
 
 #[cfg(target_os = "linux")]
-pub(in crate::platform) use x11::parent_window;
+pub(in crate::platform) use x11::{Older, parent_window};
 #[cfg(target_os = "linux")]
 pub use x11::{X11WindowExecutor, finish_startup, run_window, run_windows};
 
@@ -1130,7 +1130,10 @@ mod x11 {
     mod sharp;
     #[rustfmt::skip]
     mod startup;
+    #[rustfmt::skip]
+    mod tray;
     pub use startup::finish_startup;
+    pub(in crate::platform) use tray::Older;
 
     use super::{
         clamp_surface,
@@ -1413,6 +1416,8 @@ mod x11 {
         XCreateImage(Handle, Handle, u32, i32, i32, *mut c_char, u32, u32, i32, i32) -> *mut Image;
         XPutImage(Handle, Xid, Handle, *mut Image, i32, i32, i32, i32, u32, u32) -> i32;
         XDestroyImage(*mut Image) -> i32;
+        XGetImage(Handle, Xid, i32, i32, u32, u32, c_ulong, i32) -> *mut Image;
+        XClearWindow(Handle, Xid) -> i32;
         XFlush(Handle) -> i32;
         XPending(Handle) -> i32;
         XNextEvent(Handle, *mut XEvent) -> i32;

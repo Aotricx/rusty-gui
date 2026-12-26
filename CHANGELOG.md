@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **The icon in i3bar, polybar and other panels with the older tray of X11.** They showed nothing. A press on it arrives as `TrayEvent::Click`. These panels know no menus, so the menu stays with the newer ones. It needs `TrayConfig::waiting_for_host`.
+- **Overlays on sway and i3** stay where the program puts them. Both desktops made a tile or a bar of them.
+- **Programs started from a terminal** can start shells of their own: `spawn_group_leader` gives a child a session of its own then. A login shell stopped at the terminal and never answered.
 - **Photos stand upright.** `decode_image` and `decode_jpeg` turn a JPEG the way the camera was held. Photos from a phone lay on their side. A program that turned them itself has to stop. A PNG with leftover bytes after its end, as some screenshot tools write them, opens too.
 - **Cut never loses text.** When the clipboard refuses, the selection stays, in `CodeEditor`, `RichTextEditor` and the menus of the web. On Android a text too long for the clipboard ended the app. Now a notice says so and the text stays. Extra carets without a selection no longer delete a letter that was not copied.
 - **Undo after a held key.** What a held Backspace or Delete removed comes back in one step. Each letter was a step of its own, and a long text no longer came back whole.

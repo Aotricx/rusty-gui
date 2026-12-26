@@ -2,7 +2,8 @@
 //!
 //! [`Tray::spawn`] puts an icon in the system tray: an `NSStatusItem` on macOS, a
 //! StatusNotifierItem over D-Bus on Linux (any SNI host: KDE, GNOME's AppIndicator
-//! extension, waybar, noctalia) and a `Shell_NotifyIcon` notification-area icon on
+//! extension, waybar, noctalia; panels such as i3bar that know only the older tray of X11 show
+//! the icon without its menu, when it may wait for a host) and a `Shell_NotifyIcon` notification-area icon on
 //! Windows. All three share one behaviour: a left click and each menu choice arrive as a
 //! [`TrayEvent`] on an [`EventSink`], and
 //! [`Tray::set_unread`] composites a badge dot, with a transparent ring so it stays legible
@@ -311,6 +312,15 @@ pub(crate) trait Backend: Send + Sync {
     fn name(&self) -> &'static str;
 }
 
+/// Another way into a panel, for while nobody shows StatusNotifierItems.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub(crate) trait OlderPanel: Send + Sync {
+    /// Whether the icon is needed there now.
+    fn needed(&self, needed: bool);
+    /// Shows this icon from now on.
+    fn show(&self, icon: &TrayIcon);
+}
+
 /// A system tray icon. Dropping it removes the icon.
 pub struct Tray {
     config: TrayConfig,
@@ -381,7 +391,7 @@ impl Tray {
         conn: crate::platform::dbus::Connection,
     ) -> Result<Self, TrayError> {
         Self::from_backend(config.clone(), |state| {
-            sni::spawn(conn, &config, state, sink)
+            sni::spawn(conn, &config, state, sink, None)
         })
     }
 
@@ -468,7 +478,11 @@ fn spawn_backend(
     {
         let conn = crate::platform::dbus::Connection::session()
             .map_err(|e| TrayError::Unavailable(e.to_string()))?;
-        sni::spawn(conn, config, state, sink)
+        #[cfg(target_os = "linux")]
+        let older = older_panel(config, state, &sink);
+        #[cfg(not(target_os = "linux"))]
+        let older = None;
+        sni::spawn(conn, config, state, sink, older)
     }
     #[cfg(windows)]
     {
@@ -481,6 +495,21 @@ fn spawn_backend(
             "no tray backend for this platform".into(),
         ))
     }
+}
+
+/// Panels such as i3bar and polybar know only the older tray of X11.
+#[cfg(target_os = "linux")]
+fn older_panel(
+    config: &TrayConfig,
+    state: &TraySnapshot,
+    sink: &EventSink<TrayEvent>,
+) -> Option<Arc<dyn OlderPanel>> {
+    if !config.wait_for_host {
+        return None;
+    }
+    let sink = sink.clone();
+    let pressed = move || sink(TrayEvent::Click);
+    Some(Arc::new(super::linux::Older::start(&state.icon, pressed)?))
 }
 
 // ----------------------------------------------------------------------------- fake

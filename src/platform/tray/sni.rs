@@ -4,7 +4,10 @@
 //! (`org.kde.StatusNotifierItem`) and `/MenuBar` (`com.canonical.dbusmenu`), then registers
 //! with `org.kde.StatusNotifierWatcher`. When the watcher restarts the item registers again.
 
-use super::{Backend, TrayConfig, TrayError, TrayEvent, TrayIcon, TraySnapshot, action_is_enabled};
+use super::{
+    Backend, OlderPanel, TrayConfig, TrayError, TrayEvent, TrayIcon, TraySnapshot,
+    action_is_enabled,
+};
 use crate::platform::dbus::{Connection, DbusError, Message, Reply, Value};
 use crate::platform::dialogs::NativeMenuItem;
 use crate::platform::events::EventSink;
@@ -445,6 +448,8 @@ fn introspection(path: &str) -> String {
 pub(super) struct SniBackend {
     conn: Arc<Connection>,
     shared: Arc<Mutex<Shared>>,
+    /// Shows the icon while no host for this kind of item runs.
+    older: Option<Arc<dyn OlderPanel>>,
 }
 
 static SEQ: AtomicU32 = AtomicU32::new(1);
@@ -466,6 +471,7 @@ pub(super) fn spawn(
     config: &TrayConfig,
     state: &TraySnapshot,
     sink: EventSink<TrayEvent>,
+    older: Option<Arc<dyn OlderPanel>>,
 ) -> Result<Box<dyn Backend>, TrayError> {
     let name = format!(
         "org.kde.StatusNotifierItem-{}-{}",
@@ -492,21 +498,28 @@ pub(super) fn spawn(
     // Re-register whenever a (new) watcher appears.
     let weak: Weak<Connection> = Arc::downgrade(&conn);
     let reg_name = name.clone();
-    conn.on_signal(Arc::new(move |m: &Message| {
-        let is_watcher = m.member.as_deref() == Some("NameOwnerChanged")
-            && m.body.first().and_then(Value::as_str) == Some(WATCHER)
-            && m.body
-                .get(2)
-                .and_then(Value::as_str)
-                .is_some_and(|o| !o.is_empty());
-        if is_watcher {
-            let (weak, name) = (weak.clone(), reg_name.clone());
-            std::thread::spawn(move || {
-                if let Some(conn) = weak.upgrade() {
-                    let _ = register(&conn, &name);
-                }
-            });
+    let panel = older.as_ref().map(Arc::downgrade);
+    let needed = move |needed| {
+        if let Some(older) = panel.as_ref().and_then(Weak::upgrade) {
+            older.needed(needed);
         }
+    };
+    conn.on_signal(Arc::new(move |m: &Message| {
+        if m.member.as_deref() != Some("NameOwnerChanged")
+            || m.body.first().and_then(Value::as_str) != Some(WATCHER)
+        {
+            return;
+        }
+        if m.body.get(2).and_then(Value::as_str).is_none_or(str::is_empty) {
+            needed(true);
+            return;
+        }
+        let (weak, name, needed) = (weak.clone(), reg_name.clone(), needed.clone());
+        std::thread::spawn(move || {
+            if let Some(conn) = weak.upgrade() {
+                needed(register(&conn, &name).is_err());
+            }
+        });
     }));
     let _ = conn.add_match(&format!(
         "type='signal',sender='org.freedesktop.DBus',interface='org.freedesktop.DBus',member='NameOwnerChanged',arg0='{WATCHER}'"
@@ -520,10 +533,17 @@ pub(super) fn spawn(
                 let why = "no StatusNotifierWatcher is running (no tray host)";
                 return Err(TrayError::Unavailable(why.into()));
             }
+            if let Some(older) = &older {
+                older.needed(true);
+            }
         }
         Err(other) => return Err(TrayError::Os(other.to_string())),
     }
-    Ok(Box::new(SniBackend { conn, shared }))
+    Ok(Box::new(SniBackend {
+        conn,
+        shared,
+        older,
+    }))
 }
 
 impl Backend for SniBackend {
@@ -546,6 +566,9 @@ impl Backend for SniBackend {
             let _ = self.conn.send(m);
         };
         if icon_changed {
+            if let Some(older) = &self.older {
+                older.show(&state.icon);
+            }
             send(Message::signal(ITEM_PATH, ITEM_IFACE, "NewIcon"));
         }
         if tip_changed {
@@ -561,5 +584,48 @@ impl Backend for SniBackend {
 
     fn name(&self) -> &'static str {
         "sni"
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::platform::dbus::fake::{FakeBus, FakeReply};
+    use crate::platform::events::channel_sink;
+    use std::sync::mpsc::{Sender, channel};
+
+    struct Panel(Mutex<Sender<bool>>);
+    impl OlderPanel for Panel {
+        fn needed(&self, needed: bool) {
+            let _ = lock(&self.0).send(needed);
+        }
+        fn show(&self, _: &TrayIcon) {}
+    }
+
+    #[test]
+    fn a_panel_with_the_older_tray_shows_the_icon_only_while_no_other_does() {
+        let bus = FakeBus::start().expect("bus"); // answers ServiceUnknown to everything
+        let conn = Connection::connect_address(&bus.address()).expect("conn");
+        let (sink, _events) = channel_sink::<TrayEvent>();
+        let (tell, told) = channel();
+        let icon = TrayIcon::from_rgba(1, 1, vec![255; 4]).expect("icon");
+        let config = TrayConfig::new("a", "A", icon).waiting_for_host();
+        let panel: Arc<dyn OlderPanel> = Arc::new(Panel(Mutex::new(tell)));
+        let _tray = super::super::Tray::from_backend(config.clone(), |state| {
+            spawn(conn, &config, state, sink, Some(panel))
+        });
+        let next = || told.recv_timeout(CALL).expect("the panel hears of it");
+        assert!(next(), "nobody shows it at the start");
+        let host = |now: &str| {
+            let names = [WATCHER, "", now].map(Value::str).to_vec();
+            let path = "/org/freedesktop/DBus";
+            let signal = Message::signal(path, "org.freedesktop.DBus", "NameOwnerChanged");
+            bus.emit(signal.with_body(names));
+        };
+        bus.set_handler(|_| FakeReply::Return(vec![]));
+        host(":1.99");
+        assert!(!next(), "a newer panel shows it");
+        host("");
+        assert!(next(), "the newer panel is gone");
     }
 }
