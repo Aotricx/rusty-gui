@@ -477,16 +477,23 @@ fn tab_goes_through_the_parts_of_a_pane_and_reaches_what_uses_it() {
 }
 /// The names that Tab, or Shift+Tab, comes to one after another in a container with columns inside:
 /// buttons A to F, of which B to E stand deeper, and two columns without anything to press.
+/// In a stack they lie on each other, so each has its own width whatever the font.
 fn stops(kind: &str, back: bool) -> String {
     use rusty_gui::layout_engine::Axis;
     let parts: Vec<Box<dyn Widget>> = vec![
-        Box::new(Button::new("A")),
-        Box::new(Column::new().push(Button::new("B")).push(Button::new("C"))),
+        Box::new(Button::new("A wide")),
+        Box::new(
+            Column::new()
+                .push(Button::new("B wide wide"))
+                .push(Button::new("C wide wide wide")),
+        ),
         Box::new(Column::new().push(Eyebrow::new("Only words"))),
-        Box::new(Column::new().push(Row::new().push(Button::new("D")))),
-        Box::new(Container::new(Grid::new(2).push(Button::new("E")))),
+        Box::new(Column::new().push(Row::new().push(Button::new("D wide wide wide wide")))),
+        Box::new(Container::new(
+            Grid::new(2).push(Button::new("E wide wide wide wide wide")),
+        )),
         Box::new(Column::new()),
-        Box::new(Button::new("F")),
+        Box::new(Button::new("F wide wide wide wide wide wide")),
     ];
     let mut parts = parts.into_iter();
     let whole: Box<dyn Widget> = match kind {
@@ -527,7 +534,7 @@ fn stops(kind: &str, back: bool) -> String {
         match at.label.as_str() {
             "Resize" => {}
             _ if at.id == root => seen.push('?'),
-            name => seen.push_str(name),
+            name => seen.extend(name.chars().next()),
         }
     }
     seen
