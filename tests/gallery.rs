@@ -1021,3 +1021,64 @@ fn compact_station_rows_scroll_with_the_page() {
 fn compact_grid_scrolls_with_the_short_page() {
     compact_scroll_over("browser", "FileCollection");
 }
+
+#[test]
+fn tab_reaches_every_sample_of_every_page_and_shows_it() {
+    fn name(node: &LayoutNode, id: WidgetId) -> Option<&str> {
+        if node.id == id {
+            return Some(&node.label);
+        }
+        node.children.iter().find_map(|n| name(n, id))
+    }
+    for compact in [false, true] {
+        for (route, _, _) in gallery::SECTIONS {
+            for shift in [false, true] {
+                let mut host = mount(route, ThemeMode::Dark, compact);
+                let mut seen = Vec::new();
+                for _ in 0..200 {
+                    let (focus, stops) = host.widget.stops();
+                    if focus.is_some() && focus == seen.first().copied() && seen.len() > 1 {
+                        break;
+                    }
+                    if stops.len() == seen.len() && !stops.is_empty() {
+                        break;
+                    }
+                    // Tab is a letter in a text editor. With Control it leaves that, too.
+                    let editor = focus.is_some_and(|id| {
+                        name(&host.layout(), id).is_some_and(|n| n.starts_with("TextEditor"))
+                    });
+                    host.dispatch(&Event::KeyDown {
+                        key: Key::Tab,
+                        keypad: false,
+                        modifiers: Modifiers {
+                            shift,
+                            ctrl: editor,
+                            ..Modifiers::default()
+                        },
+                    });
+                    host.layout();
+                    let (focus, stops) = host.widget.stops();
+                    let id = focus.unwrap_or_else(|| panic!("{route}: Tab went nowhere"));
+                    let at = stops.iter().find(|stop| stop.0 == id).map(|stop| stop.1);
+                    let at = at.unwrap_or_else(|| panic!("{route}: the focus is not on the page"));
+                    assert!(
+                        at.bottom() > 0. && at.y < 840.,
+                        "{route}, compact {compact}: {at:?} is out of sight"
+                    );
+                    if !seen.contains(&id) {
+                        seen.push(id);
+                    }
+                }
+                let root = host.layout();
+                let missed: Vec<_> = (host.widget.stops().1.iter())
+                    .filter(|stop| !seen.contains(&stop.0))
+                    .map(|stop| name(&root, stop.0))
+                    .collect();
+                assert!(
+                    missed.is_empty(),
+                    "{route}, compact {compact}, back {shift}: never at {missed:?}"
+                );
+            }
+        }
+    }
+}
