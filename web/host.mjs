@@ -134,6 +134,8 @@ export async function mount(root,url,{route='',dark=false,compact,onActivity,onE
     let zoomX=1, zoomY=1, systemPalette;
     const motion=matchMedia('(prefers-reduced-motion: reduce)');
     const contrast=matchMedia('(prefers-contrast: more), (forced-colors: active)');
+    const solid=matchMedia('(prefers-reduced-transparency: reduce)');
+    api.rg_reduced_transparency?.(+solid.matches);
     api.rg_contrast?.(+contrast.matches);
     if(!write(route,api.rg_route)) throw Error('Route too long');
     api.rg_init(+dark,+motion.matches);
@@ -695,6 +697,7 @@ export async function mount(root,url,{route='',dark=false,compact,onActivity,onE
         send(35,0,0,3);
     });
     // The next event draws with it.
+    on(solid,'change',()=>{api.rg_reduced_transparency?.(+solid.matches);send(20,0,0,+motion.matches);});
     on(contrast,'change',()=>{api.rg_contrast?.(+contrast.matches);send(20,0,0,+motion.matches);});
     on(motion,'change',()=>{
         if(motion.matches)stopInertia();

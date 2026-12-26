@@ -509,25 +509,25 @@ fn workspace() -> Id {
     unsafe { msg_id(cls("NSWorkspace"), sel("sharedWorkspace")) }
 }
 
-pub(super) fn increase_contrast() -> bool {
-    // SAFETY: this property is a BOOL on both AppKit architectures.
+fn display_option(property: Sel) -> bool {
+    // SAFETY: each of the workspace display options below returns a BOOL.
     unsafe {
         let get: unsafe extern "C" fn(Id, Sel) -> Bool =
             std::mem::transmute(objc_msgSend as *const c_void);
-        get(
-            workspace(),
-            sel("accessibilityDisplayShouldIncreaseContrast"),
-        ) != NO
+        get(workspace(), property) != NO
     }
 }
 
+pub(super) fn increase_contrast() -> bool {
+    display_option(sel("accessibilityDisplayShouldIncreaseContrast"))
+}
+
+pub(super) fn reduce_transparency() -> bool {
+    display_option(sel("accessibilityDisplayShouldReduceTransparency"))
+}
+
 fn reduce_motion() -> bool {
-    // SAFETY: this property is a BOOL on both AppKit architectures.
-    unsafe {
-        let get: unsafe extern "C" fn(Id, Sel) -> Bool =
-            std::mem::transmute(objc_msgSend as *const c_void);
-        get(workspace(), sel("accessibilityDisplayShouldReduceMotion")) != NO
-    }
+    display_option(sel("accessibilityDisplayShouldReduceMotion"))
 }
 
 fn observe_motion(delegate: Id, active: bool) {
@@ -574,19 +574,18 @@ extern "C" fn motion_changed(delegate: Id, selector: Sel, _notice: Id) {
     for address in views {
         let view = address as Id;
         let Some(state) = live(view) else { continue };
-        let changed = {
+        {
             let Ok(mut state) = state.try_borrow_mut() else {
                 continue;
             };
             let LiveState {
                 preference, window, ..
             } = &mut *state;
-            preference.apply(&mut window.theme, system)
-        };
-        if changed {
-            dispatch_live_event(view, &Event::Tick { dt_ms: 0. });
-            request_frame(view);
+            preference.apply(&mut window.theme, system);
         }
+        // A display notice can change transparency or contrast alone.
+        dispatch_live_event(view, &Event::Tick { dt_ms: 0. });
+        request_frame(view);
     }
 }
 

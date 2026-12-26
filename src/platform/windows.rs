@@ -126,9 +126,9 @@ mod shared;
 #[cfg(target_os = "windows")]
 pub use shared::rgba_to_bgra;
 #[cfg(target_os = "windows")]
-pub(super) use win32::high_contrast;
-#[cfg(target_os = "windows")]
 pub use win32::{Win32WindowExecutor, run_window, run_windows};
+#[cfg(target_os = "windows")]
+pub(super) use win32::{high_contrast, reduce_transparency};
 #[cfg(target_os = "windows")]
 #[path = "windows_dialogs.rs"]
 mod dialogs_impl;
@@ -473,6 +473,41 @@ mod win32 {
     const WM_SYSKEYUP: u32 = 0x105;
     const WM_SETTINGCHANGE: u32 = 0x1a;
     const WM_TIMER: u32 = 0x113;
+
+    /// Transparency effects under Settings > Accessibility > Visual effects.
+    pub(in crate::platform) fn reduce_transparency() -> bool {
+        #[link(name = "advapi32")]
+        unsafe extern "system" {
+            fn RegGetValueW(
+                key: isize,
+                sub: *const u16,
+                value: *const u16,
+                flags: u32,
+                kind: *mut u32,
+                data: *mut c_void,
+                size: *mut u32,
+            ) -> i32;
+        }
+        const HKCU: isize = 0x8000_0001u32 as i32 as isize;
+        const RRF_RT_REG_DWORD: u32 = 0x10;
+        let path = wide(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize");
+        let name = wide("EnableTransparency");
+        let mut effects = 1u32;
+        let mut size = size_of::<u32>() as u32;
+        // SAFETY: both wide strings are terminated and the DWORD output is four bytes.
+        let status = unsafe {
+            RegGetValueW(
+                HKCU,
+                path.as_ptr(),
+                name.as_ptr(),
+                RRF_RT_REG_DWORD,
+                null_mut(),
+                (&raw mut effects).cast(),
+                &mut size,
+            )
+        };
+        status == 0 && effects == 0
+    }
 
     /// Whether a contrast theme is on.
     pub(in crate::platform) fn high_contrast() -> bool {
@@ -1311,6 +1346,9 @@ mod win32 {
                     return Some(1);
                 }
                 WM_SETTINGCHANGE => {
+                    // Transparency effects can change independently of motion.
+                    self.host.dirty = true;
+                    self.host.dispatch(Event::Tick { dt_ms: 0. });
                     if let Some(reduced) = reduced_motion() {
                         self.host.update_motion(reduced);
                     }
