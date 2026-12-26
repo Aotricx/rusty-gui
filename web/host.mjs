@@ -167,7 +167,7 @@ export async function mount(root,url,{route='',dark=false,compact,onActivity,onE
     });
     let scheduled=0, resting=0, last=0, flags=0, scale=1, disposed=false, wheelEnd, revision=-1, nodes=[];
     let byKey=false, click, escapeTab=false, escapes=0, chord=0;
-    let composition=false, editing=false, swap=false, drag, inertia=0;
+    let composition=false, session=0, editing=false, swap=false, drag, inertia=0;
     const cursors=['default','pointer','text','grab','grabbing','ew-resize','ns-resize','not-allowed','crosshair'];
     function request() {
         if(resting&&(flags&38)!==36)rest();
@@ -265,6 +265,13 @@ export async function mount(root,url,{route='',dark=false,compact,onActivity,onE
         const from=api.rg_selection(0), to=api.rg_selection(1);
         if(from>=0&&(editor.selectionStart!==from||editor.selectionEnd!==to))editor.setSelectionRange(from,to);
     }
+    // A tap or the application ended the composition, and kept what was shown. The browser would go
+    // on with the same word, so it leaves the editor for a moment.
+    function drop(){
+        composition=false;
+        if(document.activeElement!==editor)return;
+        swap=true;editor.blur();editor.value='';editor.focus({preventScroll:true});swap=false;
+    }
     // A page and the field in it both have the keyboard. The field comes later.
     const here=()=>nodes.findLast(n=>n.focused);
     function draw(){
@@ -282,6 +289,9 @@ export async function mount(root,url,{route='',dark=false,compact,onActivity,onE
                 sync(nodes);revision=current;
             }
             editing=!!(flags&8);
+            const id=api.rg_editor_id?.()??0;
+            if(composition&&id!==session)drop();
+            session=id;
             // Without a field it is an empty box that nobody can use.
             if(editing)editor.removeAttribute('aria-hidden');else editor.setAttribute('aria-hidden','true');
             fingers?.follow();
@@ -376,7 +386,9 @@ export async function mount(root,url,{route='',dark=false,compact,onActivity,onE
     // it understands more. They stay there until a key, a finger or the focus ends it, and only
     // what is different goes on. In an emptied editor each change would come as new words.
     let heard='';
-    const signs=s=>globalThis.Intl?.Segmenter?[...new Intl.Segmenter().segment(s)].map(l=>l.segment):[...s];
+    // Backspace takes the vowels of Hebrew and Arabic from their letter one by one.
+    const signs=s=>globalThis.Intl?.Segmenter?[...new Intl.Segmenter().segment(s)].flatMap(({segment:l})=>
+        /[\u0590-\u08ff\ufb1d-\ufefc]/.test(l)?[...l]:l):[...s];
     function hear(){
         if(reading&&shared!=null)return amend();
         const was=signs(heard), now=signs(editor.value);
@@ -609,7 +621,7 @@ export async function mount(root,url,{route='',dark=false,compact,onActivity,onE
     });
     on(surface,'keyup',e=>{chord=0;if(!e.isComposing)key(8,keyName(e),e);});
     on(editor,'compositionstart',()=>{composition=true;heard='';send(10);});
-    on(editor,'compositionupdate',e=>send(11,0,0,0,0,0,e.data));
+    on(editor,'compositionupdate',e=>{if(composition)send(11,0,0,0,0,0,e.data);});
     on(editor,'compositionend',e=>{if(!composition)return;composition=false;send(e.data?12:13,0,0,0,0,0,e.data);editor.value='';});
     on(editor,'beforeinput',e=>{
         if(e.isComposing||composition||!e.cancelable)return;
@@ -671,7 +683,8 @@ export async function mount(root,url,{route='',dark=false,compact,onActivity,onE
     });
     on(surface,'focusin',e=>{if(!swap&&!surface.contains(e.relatedTarget))send(15);});
     on(surface,'focusout',e=>{if(!swap&&!surface.contains(e.relatedTarget)){
-        if(composition){composition=false;send(13);}
+        // Whoever goes elsewhere in the middle of a word keeps it, which event 14 sees to.
+        composition=false;
         forget();
         stopInertia();drag=null;send(14);
     }});

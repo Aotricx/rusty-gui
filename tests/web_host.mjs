@@ -1,6 +1,7 @@
 // No network or browser. A small fake DOM drives the browser host modules.
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import {readFileSync} from 'node:fs';
 import {setMaxListeners} from 'node:events';
 import {mount} from '../web/host.mjs';
 import {accessibility} from '../web/access.mjs';
@@ -128,6 +129,62 @@ test('a widget copy during a press reaches the system clipboard', async t => {
     f.setClip('from a button');
     f.press('Enter');
     assert.deepEqual(f.written,['from a button']);
+});
+
+// What the page sends for each step of a person. `editing_traces.rs` gives the same to every editor.
+test('the page sends what every editor is tried with', async t => {
+    const table=JSON.parse(readFileSync(new URL('./fixtures/editing.json',import.meta.url)));
+    for(const {name,web,send} of table.filter(trace=>trace.web))await t.test(name,async t=>{
+        const f=await fixture(t), {handlers}=f.editor;
+        const put=(inputType,data,whole)=>{
+            let kept=true;
+            handlers.beforeinput({inputType,data,cancelable:true,preventDefault(){kept=false;}});
+            if(kept){f.editor.value=whole;handlers.input({});}
+        };
+        const steps={
+            // The application knows the selection, so nothing is sent for it here.
+            select:(from,to)=>f.events.push({kind:34,text:'',place:[from,to]}),
+            type:letter=>put('insertText',letter,letter),
+            erase:()=>f.press('Backspace'),
+            key:key=>f.press(key,{shiftKey:true}),
+            hear:words=>put('insertReplacementText',words,words),
+            start:()=>handlers.compositionstart({}),
+            mark:data=>handlers.compositionupdate({data}),
+            end:data=>handlers.compositionend({data}),
+            leave:()=>f.surface.handlers.focusout({})
+        };
+        f.events.splice(0);
+        for(const [step,...rest] of web)steps[step](...rest);
+        const sent=f.events.map(e=>[e.kind,e.text,...e.place??[0,0],e.mods??0]);
+        assert.deepEqual(sent,send.map(([kind,text='',x=0,y=0,mods=0])=>[kind,text,x,y,mods]));
+    });
+});
+
+test('a word that a tap accepted does not come again from the browser', async t => {
+    const snapshot=new TextEncoder().encode(JSON.stringify([item(1,{role:'TextBox',label:'City',focused:true})]));
+    let session=1, frame;
+    const f=await fixture(t,()=>2,{},undefined,{
+        rg_frame:()=>2|8,rg_data:()=>16,rg_size:()=>4,rg_access_revision:()=>0,rg_editor_kind:()=>0,rg_caret:()=>0,
+        rg_access:()=>1<<20,rg_access_size:()=>snapshot.length,rg_editor_id:()=>session
+    },snapshot);
+    globalThis.requestAnimationFrame=fn=>{frame=fn;return 1;};
+    f.editor.blur=()=>{document.activeElement=null;f.editor.handlers.compositionend({data:'word'});};
+    f.editor.focus();
+    const {handlers}=f.editor;
+    handlers.compositionstart({});
+    handlers.compositionupdate({data:'word'});
+    f.events.splice(0);
+    // Rust accepted the word at the press, and says so with a new session.
+    session=2;
+    f.surface.handlers.focusin({relatedTarget:null});
+    frame(0);
+    assert.equal(document.activeElement,f.editor);
+    handlers.compositionupdate({data:'words'});
+    assert.deepEqual(kinds(f.events).filter(kind=>kind>8&&kind<14),[]);
+    handlers.compositionstart({});
+    handlers.compositionupdate({data:'x'});
+    handlers.compositionend({data:'xy'});
+    assert.deepEqual(f.events.map(e=>[e.kind,e.text]).filter(([kind])=>kind>8&&kind<14),[[10,''],[11,'x'],[12,'xy']]);
 });
 
 // Speech arrives as whole words, and a phone changes the last ones as it understands more.

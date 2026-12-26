@@ -219,7 +219,13 @@ final class EditorConnection extends BaseInputConnection {
         BreakIterator characters = BreakIterator.getCharacterInstance();
         characters.setText(document);
         int left = 0, right = 0;
-        for (int p = from; p > Math.max(0, from - before); left++) p = characters.preceding(p);
+        int stop = Math.max(0, from - before);
+        for (int p = from; p > stop;) {
+            int letter = characters.preceding(p);
+            // Backspace takes the vowels of Hebrew and Arabic from their letter one by one.
+            left += rightToLeft(letter, p) ? document.codePointCount(Math.max(letter, stop), p) : 1;
+            p = letter;
+        }
         for (int p = end; p < Math.min(document.length(), end + after); right++)
             p = characters.following(p);
         int selected = 0;
@@ -227,6 +233,14 @@ final class EditorConnection extends BaseInputConnection {
             for (int p = start; p < end; selected++) p = characters.following(p);
         changed = true;
         return erase(left, right, selected);
+    }
+    private boolean rightToLeft(int from, int to) {
+        for (int i = from; i < to; i++) {
+            byte way = Character.getDirectionality(document.charAt(i));
+            if (way == Character.DIRECTIONALITY_RIGHT_TO_LEFT || way == Character.DIRECTIONALITY_RIGHT_TO_LEFT_ARABIC)
+                return true;
+        }
+        return false;
     }
     // A selection is kept: step out of it, erase around it, then select it again.
     private boolean erase(int before, int after, int selected) {

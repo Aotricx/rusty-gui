@@ -105,6 +105,9 @@ public final class InputTest extends Instrumentation {
         require(fresh.commitText("a😀",1), "emoji commit failed");
         require(fresh.deleteSurroundingText(2,0), "delete failed");
         require("a".contentEquals(fresh.getTextBeforeCursor(10,0)), "deleted past the emoji");
+        // Backspace leaves an Arabic letter without its vowel first, and a keyboard may take both.
+        require(fresh.commitText("\u0628\u064e",1) && fresh.deleteSurroundingText(2,0), "delete failed");
+        require("a".contentEquals(fresh.getTextBeforeCursor(10,0)), "an Arabic letter stayed");
         // A word that stands there is taken up again, and left as it was or corrected.
         require(fresh.commitText(" helo world",1), "commit failed");
         require(fresh.setComposingRegion(2,6) && fresh.finishComposingText(), "word not taken up");
