@@ -526,6 +526,24 @@ Cut leaves the selection in place if the clipboard reports a failed write. In th
 
 Code editor clicks, vertical navigation and soft wraps keep accents and joined emoji together. Enter in the replacement field replaces the current match and selects the next one. All replaces every match in one undo step, even when the counter shows `10000+`. The limit applies to highlights.
 
+## Spelling (`rusty_gui::spelling`)
+
+A field for sentences underlines a misspelled word once the person has finished it. Say what a field is for, the rest is done by the widget and the window:
+
+| Field | Checked |
+| --- | --- |
+| `TextEditor`, `RichTextEditor` | Yes, without its code blocks, inline code, links and mentions |
+| `TextBox` | Only as `TextKind::Prose` (a title, a comment) or `TextKind::Message` |
+| `TextKind::Code`, `Plain`, `Email`, `Address`, `Secret`, `CodeEditor`, terminals | Never |
+
+In a checked field, paths, addresses, names of files and functions, words with digits and words in capitals are left alone. Checking starts when a field gets the keyboard, so a page of filled-in fields stays calm. The menu belongs to the window: a right click on a marked word never reaches your widget, one beside it does.
+
+- `set_enabled(false)` turns it off for every window. Offer that in your settings.
+- **macOS** and **Windows** use the checker, the languages and the learned words of the system. **Linux** uses Enchant or Hunspell when they are installed with a dictionary. Without one nothing is underlined, and `is_available()` is `Some(false)`, so that you can say how to get one.
+- **Web pages and phones** have no underline. A browser does not tell a page which words are wrong, and underlines only text that it draws itself. The keyboard of a phone corrects what is typed in a field for sentences.
+- Headless hosts check nothing, so a picture is the same everywhere. In a test give a checker of your own with `use_checker`, which answers at once. See `tests/spelling.rs`.
+- A text widget of your own reports its words with `Semantics::with_misspelled`, and the window adds the menu.
+
 ## Input methods
 
 A text widget of your own handles `Event::Ime` and returns the caret from `Widget::ime_cursor_rect`. Draw `ImeEvent::Preedit` in the line, not in the document, and put the caret at `selection.end` inside it, or at the end of the text without one: the candidate window opens there. When the person clicks elsewhere or the window loses the keyboard, the host sends the marked text as a `Commit` first, so nothing half typed is lost. Do the same on `Event::FocusLost`, which also comes when Tab goes on. Only `ImeEvent::Cancel` takes the text back. For a password, call `input::set_ime_secret()` before returning the caret, so no input method sees the keys. The same code runs with `NSTextInputClient` on macOS and with IBus, Fcitx, dead keys and Compose on Linux. Try it in the `typing` example.

@@ -201,8 +201,13 @@ impl<const M: bool> TextField<M> {
     /// [`TextKind::Prose`].
     #[must_use]
     pub fn with_kind(mut self, kind: TextKind) -> Self {
-        self.kind = kind;
+        self.set_kind(kind);
         self
+    }
+
+    /// Changes what is typed here, see [`with_kind`](Self::with_kind).
+    pub fn set_kind(&mut self, kind: TextKind) {
+        self.kind = kind;
     }
 
     /// Sets whether this field is disabled (ignores pointer and keyboard input).
