@@ -55,6 +55,8 @@ mod window_touch;
 mod zoom;
 pub use zoom::{ZOOM_RANGE, set_zoom, zoom};
 pub mod watch;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod web;
 #[cfg(windows)]
 pub(crate) mod win32;
 
