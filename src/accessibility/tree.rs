@@ -87,6 +87,7 @@ impl AccessibilityNode {
 
     /// Whether this is text to read and mark, but not to write in.
     #[must_use]
+    #[cfg_attr(not(unix), allow(dead_code))]
     pub(crate) fn is_reading_text(&self) -> bool {
         self.access_role == AccessRole::Document && matches!(self.value, Some(AccessValue::Text(_)))
     }

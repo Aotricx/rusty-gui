@@ -62,6 +62,8 @@ mod diff;
 mod model;
 mod quality;
 pub(crate) mod reach;
+// Only the accessibility code for macOS and Linux asks for it.
+#[cfg_attr(not(unix), allow(dead_code))]
 pub(crate) mod shape;
 pub(crate) mod text_edit;
 mod tree;
