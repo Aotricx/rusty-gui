@@ -5,7 +5,7 @@
 
 use rusty_gui::platform::process::{
     ExitWatch, GroupSignal, WaitOutcome, WatchStrategy, assign_to_kill_on_close_job, group_alive,
-    kill_process_group, signal_process, spawn_group_leader, terminate_process,
+    inherit_nothing, kill_process_group, signal_process, spawn_group_leader, terminate_process,
 };
 use std::io::{BufRead, BufReader};
 use std::os::unix::process::ExitStatusExt;
@@ -56,6 +56,53 @@ fn a_child_of_a_program_in_a_terminal_does_not_stop_at_the_terminal() {
     assert_eq!(ended.expect("wait"), WaitOutcome::Exited);
 }
 
+/// macOS makes a pipe first and closes it to children a moment later. A process that another thread
+/// started in between kept it, and the window of an app that waited for its end never came. Here
+/// the moment stands still.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_process_that_stays_keeps_no_pipe_of_another_thread_open() {
+    use rusty_gui::platform::helper::limited;
+    use rusty_gui::terminal::pty::{PosixPty, PtyCommand};
+    use std::io::Read;
+    use std::os::fd::{AsRawFd, OwnedFd};
+    unsafe extern "C" {
+        fn fcntl(fd: i32, cmd: i32, ...) -> i32;
+    }
+    let still_open = |start: &dyn Fn() -> u32| {
+        let (mut read, write) = std::os::unix::net::UnixStream::pair().expect("pair");
+        let write = OwnedFd::from(write);
+        // SAFETY: opens the number of a pipe of this test to children (F_SETFD).
+        assert_eq!(unsafe { fcntl(write.as_raw_fd(), 2, 0) }, 0);
+        let pid = start();
+        drop(write);
+        let (tell, end) = std::sync::mpsc::channel();
+        std::thread::spawn(move || tell.send(read.read(&mut [0; 1]).map_err(|e| e.kind())));
+        let open = end.recv_timeout(Duration::from_secs(5)).is_err();
+        assert!(alive(pid), "it still runs");
+        // SAFETY: ends the process this test started.
+        unsafe { kill(pid as i32, 9) };
+        open
+    };
+    let sleep = || {
+        let mut command = Command::new("/bin/sleep");
+        command.arg("30");
+        command
+    };
+    let id = |child: std::io::Result<std::process::Child>| child.expect("spawn").id();
+    assert!(still_open(&|| id(sleep().spawn())), "the fault is there");
+    assert!(!still_open(&|| id(inherit_nothing(&mut sleep()).spawn())));
+    assert!(!still_open(&|| id(spawn_group_leader(&mut sleep()))));
+    let long = Duration::from_secs(60);
+    assert!(!still_open(&|| id(limited(&mut sleep(), long).spawn())));
+    let terminal = std::cell::RefCell::new(None);
+    assert!(!still_open(&|| {
+        let command = PtyCommand::new("/bin/sleep").args(["30"]);
+        let pty = PosixPty::spawn_command(&command, None).expect("terminal");
+        terminal.borrow_mut().insert(pty).pid()
+    }));
+}
+
 #[test]
 fn killing_a_group_takes_the_leader_and_its_grandchildren() {
     let mut cmd = Command::new("sh");
@@ -93,6 +140,11 @@ fn killing_a_group_that_is_gone_reports_not_found() {
     let pgid = child.id();
     kill_process_group(pgid).expect("first kill");
     child.wait().expect("reap");
+    // macOS may take a moment longer to forget the group than to give the status.
+    let end = Instant::now() + Duration::from_secs(5);
+    while group_alive(pgid) && Instant::now() < end {
+        std::thread::sleep(Duration::from_millis(1));
+    }
     let err = kill_process_group(pgid).expect_err("gone");
     assert_eq!(err.kind(), std::io::ErrorKind::NotFound);
 }

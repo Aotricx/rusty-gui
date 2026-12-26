@@ -24,6 +24,17 @@ fn a_tool_that_answers_is_heard_and_one_that_waits_is_ended() {
     assert_eq!(waited.kind(), ErrorKind::TimedOut);
 }
 
+/// The tool is gone, but what it left behind holds its output open.
+#[test]
+fn what_a_tool_said_is_there_as_soon_as_it_has_ended() {
+    let began = std::time::Instant::now();
+    let heard = helper::run(&mut sh("sleep 20 & echo $!"), b"", LONG).unwrap();
+    assert!(began.elapsed() < Duration::from_secs(10));
+    let left = String::from_utf8(heard.stdout).unwrap();
+    let ended = Command::new("kill").arg(left.trim()).status().unwrap();
+    assert!(ended.success(), "it was still there: {left}");
+}
+
 const PART: &str = "HELPER_TEST_PART";
 
 /// The application in the test below, with a tool that waits. Only that test starts it.

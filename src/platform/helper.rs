@@ -4,9 +4,14 @@
 //! for an answer without end. Nobody may be there to give one, and the application may end
 //! meanwhile. [`run`] ends such a tool after a time, and with the application.
 
-use std::io::{self, Write};
+use std::io::{self, Read, Write};
 use std::process::{Command, Output, Stdio};
+use std::sync::mpsc::{Receiver, sync_channel};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
+
+/// How long the output of a tool may take to arrive once the tool has ended.
+const LATE: Duration = Duration::from_millis(500);
 
 /// Runs `command` with `input` and waits for its end, `limit` at the longest.
 ///
@@ -14,7 +19,9 @@ use std::time::Duration;
 /// When the application exits in the usual way, the tool ends at once. On Windows neither
 /// happens: there the call only waits.
 ///
-/// Set where its output goes before; what is piped comes back.
+/// Set where its output goes before; what is piped comes back. It is not waited for any longer once
+/// the tool has ended: a process the tool left behind, or one of the application that got hold of
+/// the pipe, may keep it open for good.
 ///
 /// # Errors
 /// [`io::ErrorKind::TimedOut`] after `limit`, or why the tool did not start.
@@ -27,12 +34,17 @@ pub fn run(command: &mut Command, input: &[u8], limit: Duration) -> io::Result<O
     });
     let mut child = command.spawn()?;
     let _known = running::Known::new(child.id());
-    // Such a tool reads all of it before it says much, so the pipes cannot fill up on each other.
+    let said = child.stdout.take().map(Said::listen);
+    let failed = child.stderr.take().map(Said::listen);
     let written = child
         .stdin
         .take()
         .map_or(Ok(()), |mut pipe| pipe.write_all(input));
-    let output = child.wait_with_output()?;
+    let output = Output {
+        status: child.wait()?,
+        stdout: said.map_or_else(Vec::new, Said::so_far),
+        stderr: failed.map_or_else(Vec::new, Said::so_far),
+    };
     if running::ran_out(output.status) {
         return Err(io::Error::new(
             io::ErrorKind::TimedOut,
@@ -41,6 +53,42 @@ pub fn run(command: &mut Command, input: &[u8], limit: Duration) -> io::Result<O
     }
     written?;
     Ok(output)
+}
+
+/// What comes out of a pipe, read on a thread of its own, which goes with the end of the pipe.
+struct Said(Arc<Mutex<Vec<u8>>>, Receiver<()>);
+
+impl Said {
+    fn listen(mut pipe: impl Read + Send + 'static) -> Self {
+        let (ended, end) = sync_channel(0);
+        let text = Arc::new(Mutex::new(Vec::new()));
+        let all = text.clone();
+        // Without a thread nothing is heard, as from a tool that says nothing.
+        let _ = std::thread::Builder::new()
+            .name("rusty-gui-helper".into())
+            .spawn(move || {
+                let _ended = ended;
+                let mut part = [0; 8192];
+                loop {
+                    match pipe.read(&mut part) {
+                        Ok(0) => break,
+                        Ok(n) => all
+                            .lock()
+                            .unwrap_or_else(PoisonError::into_inner)
+                            .extend_from_slice(&part[..n]),
+                        Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+                        Err(_) => break,
+                    }
+                }
+            });
+        Self(text, end)
+    }
+
+    /// Everything, or what came until shortly after the tool ended.
+    fn so_far(self) -> Vec<u8> {
+        let _ = self.1.recv_timeout(LATE);
+        std::mem::take(&mut *self.0.lock().unwrap_or_else(PoisonError::into_inner))
+    }
 }
 
 /// Makes the process of `command` end by itself after `limit`, whatever becomes of this one. For
@@ -75,8 +123,6 @@ mod running {
         fn signal(number: c_int, handler: usize) -> usize;
         fn kill(pid: c_int, signal: c_int) -> c_int;
         fn atexit(run: extern "C" fn()) -> c_int;
-        #[cfg(target_os = "macos")]
-        fn notify_is_valid_token(token: c_int) -> bool;
     }
 
     static RUNNING: Mutex<Vec<u32>> = Mutex::new(Vec::new());
@@ -125,13 +171,7 @@ mod running {
         let seconds = c_long::try_from(limit.as_secs()).unwrap_or(c_long::MAX);
         // Nothing at all would mean no limit.
         let micros = c_long::from(limit.subsec_micros().max(u32::from(seconds == 0)) as i32);
-        // A child of a fork aborts on macOS while another thread initializes libnotify; see the
-        // terminal's start.
-        // SAFETY: the lookup accepts any number and changes nothing.
-        #[cfg(target_os = "macos")]
-        unsafe {
-            notify_is_valid_token(0);
-        }
+        super::super::process::inherit_nothing(command);
         // SAFETY: only system calls that are allowed between fork and exec. A timer and the
         // default action of its signal survive exec.
         unsafe {
