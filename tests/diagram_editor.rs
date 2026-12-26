@@ -1519,6 +1519,8 @@ fn a_frame_takes_in_what_lies_in_it_and_carries_it_along() {
     assert_eq!(r.el("a").frame_id.as_deref(), Some(frame.as_str()));
     // A copy has its own frame and its own shapes.
     r.select(&[&frame]);
+    let whole = r.st().selection_with_contents();
+    assert_eq!(whole, [frame.clone(), "a".into()], "for an export of it");
     r.cmd('d');
     let copy = r.st().selection()[0].clone();
     assert_ne!(copy, frame);
@@ -1596,6 +1598,28 @@ fn text_is_found_from_match_to_match_and_shown() {
     r.key(Key::Escape);
     assert!(!r.h.widget.is_asking());
     assert_eq!(r.live().len(), 3, "nothing was changed");
+}
+
+#[test]
+fn a_dialog_around_the_editor_keeps_escape_until_nothing_is_open_in_it() {
+    let mut r = Rig::new(two_boxes());
+    r.focus();
+    assert!(!r.h.widget.takes_escape());
+    r.select(&["a"]);
+    r.cmd('f');
+    assert!(r.h.widget.takes_typing() && r.h.widget.takes_escape());
+    r.key(Key::Escape);
+    assert!(!r.h.widget.takes_typing());
+    assert!(r.h.widget.takes_escape(), "a shape is selected");
+    r.key(Key::Escape);
+    assert!(!r.h.widget.takes_escape());
+    r.key(Key::Tab);
+    assert!(r.h.widget.takes_escape(), "a button has the focus");
+    r.key(Key::Escape);
+    assert!(!r.h.widget.takes_escape());
+    r.key(Key::Tab);
+    r.h.widget.leave_buttons();
+    assert!(!r.h.widget.takes_escape());
 }
 
 #[test]

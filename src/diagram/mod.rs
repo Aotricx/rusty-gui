@@ -35,4 +35,6 @@ pub use scene::{
     AppState, Binding, Element, ElementKind, FileEntry, MAX_SCENE_BYTES, Roundness, Scene,
     SceneError,
 };
-pub use widget::{BACKGROUND_COLORS, DiagramEditor, STROKE_COLORS};
+pub use widget::{
+    BACKGROUND_COLORS, DiagramEditor, STROKE_COLORS, paint_link_address, paint_link_mark,
+};

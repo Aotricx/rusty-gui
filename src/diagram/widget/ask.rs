@@ -1,6 +1,6 @@
 //! The small field over the drawing: it finds text, takes a link and names a frame.
 
-use super::super::editor::Ask;
+use super::super::editor::{Ask, Tool};
 use super::DiagramEditor;
 use crate::widgets::draw_icon;
 use crate::{
@@ -47,6 +47,68 @@ impl Asking {
     }
 }
 
+fn moved(r: Rect, by: Rect) -> Rect {
+    Rect::new(r.x + by.x, r.y + by.y, r.width, r.height)
+}
+
+/// Draws the mark of a shape with a link, for a drawing outside of the editor.
+pub fn paint_link_mark(canvas: &mut Canvas<'_>, mark: Rect, ctx: &UiContext<'_>) {
+    let t = ctx.theme;
+    canvas.fill_rounded_rect(
+        mark,
+        CornerRadii::all(t.radii.sm),
+        t.palette.surface_overlay,
+    );
+    let icon = IconName::ExternalLink;
+    draw_icon(canvas, mark.inflate(-2.), icon, 1.8, t.palette.accent);
+}
+
+/// Says beside the mark under the pointer where it leads, inside of `within`. What lies in a
+/// drawing may come from anybody.
+pub fn paint_link_address(
+    canvas: &mut Canvas<'_>,
+    within: Rect,
+    mark: Rect,
+    to: &str,
+    ctx: &UiContext<'_>,
+) {
+    let t = ctx.theme;
+    let b = within;
+    let size = t.type_scale.label;
+    let room = (b.width - 4. * t.spacing.s2).clamp(0., 420.);
+    let shown = crate::untrusted::display_text(to);
+    let mut line = crate::Text::new(shown).with_font_size(size).ellipsis(true);
+    let wide = line
+        .measure(crate::Constraints::loose(crate::Size::new(room, 100.)), ctx)
+        .width
+        .min(room);
+    let (w, h) = (
+        wide + 2. * t.spacing.s2,
+        crate::font::line_height(size) + 2. * t.spacing.s1,
+    );
+    let x = (mark.right() - w / 2.).min(b.right() - t.spacing.s2 - w);
+    let x = x.max(b.x + t.spacing.s2);
+    let y = mark.y - t.spacing.s1 - h;
+    let y = if y < b.y {
+        mark.bottom() + t.spacing.s1
+    } else {
+        y
+    };
+    let r = Rect::new(x, y, w, h);
+    let radius = CornerRadii::all(t.radii.sm);
+    canvas.draw_elevation_shadow(r, radius, 2, t.mode);
+    canvas.fill_rounded_rect(r, radius, t.palette.surface_overlay);
+    canvas.stroke_rounded_rect(r, radius, 1., t.palette.border);
+    let inner = Rect::new(
+        r.x + t.spacing.s2,
+        r.y + t.spacing.s1,
+        wide,
+        h - 2. * t.spacing.s1,
+    );
+    line.layout(inner, ctx);
+    line.paint(canvas, ctx);
+}
+
 impl DiagramEditor {
     /// Opens the field to search the drawing, as Cmd or Ctrl and F do.
     pub fn open_search(&mut self) {
@@ -59,6 +121,26 @@ impl DiagramEditor {
     /// Whether the field for searching, a link or a name is open.
     pub fn is_asking(&self) -> bool {
         self.over.asking.is_some()
+    }
+    /// Whether what is typed belongs to an open field or the color picker, not to a shortcut.
+    pub fn takes_typing(&self) -> bool {
+        self.is_asking() || self.over.picking.is_some()
+    }
+    /// Whether Escape still ends something in here. A dialog around the editor closes on
+    /// Escape only when this is false.
+    pub fn takes_escape(&self) -> bool {
+        let state = self.state();
+        self.takes_typing()
+            || self.over.menu.is_some()
+            || self.focus.is_some()
+            || state.cropping().is_some()
+            || state.editing_text().is_some()
+            || state.tool() != Tool::Select
+            || !state.selection().is_empty()
+    }
+    /// Takes the keyboard from the buttons back to the drawing.
+    pub fn leave_buttons(&mut self) {
+        self.focus = None;
     }
     pub(super) fn ask(&mut self, what: Ask) {
         let st = self.state();
@@ -212,17 +294,8 @@ impl DiagramEditor {
     }
     /// The marks of the shapes with a link.
     pub(super) fn paint_links(&self, canvas: &mut Canvas<'_>, ctx: &UiContext<'_>) {
-        let t = ctx.theme;
         for (r, _) in self.state().links() {
-            let r = Rect::new(r.x + self.bounds.x, r.y + self.bounds.y, r.width, r.height);
-            canvas.fill_rounded_rect(r, CornerRadii::all(t.radii.sm), t.palette.surface_overlay);
-            draw_icon(
-                canvas,
-                r.inflate(-2.),
-                IconName::ExternalLink,
-                1.8,
-                t.palette.accent,
-            );
+            paint_link_mark(canvas, moved(r, self.bounds), ctx);
         }
     }
     /// Remembers the mark under the pointer. What lies in a drawing may come from anybody, so
@@ -245,41 +318,8 @@ impl DiagramEditor {
         let Some((mark, to)) = &self.over.link else {
             return;
         };
-        let t = ctx.theme;
-        let b = self.bounds;
-        let size = t.type_scale.label;
-        let room = (b.width - 4. * t.spacing.s2).clamp(0., 420.);
-        let shown = crate::untrusted::display_text(to);
-        let mut line = crate::Text::new(shown).with_font_size(size).ellipsis(true);
-        let wide = line
-            .measure(crate::Constraints::loose(crate::Size::new(room, 100.)), ctx)
-            .width
-            .min(room);
-        let (w, h) = (
-            wide + 2. * t.spacing.s2,
-            crate::font::line_height(size) + 2. * t.spacing.s1,
-        );
-        let x = (b.x + mark.right() - w / 2.).min(b.right() - t.spacing.s2 - w);
-        let x = x.max(b.x + t.spacing.s2);
-        let y = b.y + mark.y - t.spacing.s1 - h;
-        let y = if y < b.y {
-            b.y + mark.bottom() + t.spacing.s1
-        } else {
-            y
-        };
-        let r = Rect::new(x, y, w, h);
-        let radius = CornerRadii::all(t.radii.sm);
-        canvas.draw_elevation_shadow(r, radius, 2, t.mode);
-        canvas.fill_rounded_rect(r, radius, t.palette.surface_overlay);
-        canvas.stroke_rounded_rect(r, radius, 1., t.palette.border);
-        let inner = Rect::new(
-            r.x + t.spacing.s2,
-            r.y + t.spacing.s1,
-            wide,
-            h - 2. * t.spacing.s1,
-        );
-        line.layout(inner, ctx);
-        line.paint(canvas, ctx);
+        let mark = moved(*mark, self.bounds);
+        paint_link_address(canvas, self.bounds, mark, to, ctx);
     }
     pub(super) fn ask_caret(&self, ctx: &UiContext<'_>) -> Option<Rect> {
         let a = self.over.asking.as_ref()?;

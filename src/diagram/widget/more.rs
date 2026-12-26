@@ -65,12 +65,12 @@ pub(super) struct Picking {
 /// What lies over the drawing besides its panels.
 #[derive(Default)]
 pub(super) struct Over {
-    menu: Option<ContextMenu<Space>>,
+    pub(super) menu: Option<ContextMenu<Space>>,
     /// What the menu was opened on: shapes that are locked.
     locked: Option<Vec<String>>,
     /// Where it was opened.
     at: Point,
-    picking: Option<Picking>,
+    pub(super) picking: Option<Picking>,
     /// How long the pointer rested on a button.
     rested: f32,
     pub(super) asking: Option<super::ask::Asking>,

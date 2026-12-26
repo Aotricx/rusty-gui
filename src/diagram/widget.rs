@@ -20,6 +20,7 @@ use std::cell::RefCell;
 
 mod ask;
 mod more;
+pub use ask::{paint_link_address, paint_link_mark};
 use more::{Over, Paint, Sign};
 
 /// A line from one unit-square point to another.

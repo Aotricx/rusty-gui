@@ -42,6 +42,19 @@ impl Default for ExportOptions {
     }
 }
 
+impl ExportOptions {
+    /// The color the picture stands on, or `None` when it is see-through.
+    #[must_use]
+    pub fn page(&self) -> Option<Color> {
+        let color = self.background.as_ref()?;
+        Some(if self.dark && color.eq_ignore_ascii_case("#ffffff") {
+            Color::rgb(18, 18, 18)
+        } else {
+            themed(parse_color(color), self.dark)
+        })
+    }
+}
+
 /// Decodes the embedded images that image elements refer to. Decoded pixels are limited
 /// to [`MAX_IMAGE_BYTES`](crate::image::MAX_IMAGE_BYTES) in total; images past that are
 /// left out and draw as placeholders.
@@ -102,13 +115,7 @@ pub fn export_png(scene: &Scene, o: &ExportOptions) -> Option<Vec<u8>> {
     });
     let mut frame = Frame::new(size, scale);
     let canvas = canvas_color(o);
-    if let Some(bg) = &o.background {
-        let c = themed(parse_color(bg), o.dark);
-        let c = if o.dark && bg.eq_ignore_ascii_case("#ffffff") {
-            Color::rgb(18, 18, 18)
-        } else {
-            c
-        };
+    if let Some(c) = o.page() {
         frame.fill(
             &PathBuilder::new()
                 .rect(Rect::new(0., 0., size.width, size.height))
@@ -135,8 +142,7 @@ pub fn export_png(scene: &Scene, o: &ExportOptions) -> Option<Vec<u8>> {
 
 /// The color outlined arrowheads are filled with: the export background, or white.
 fn canvas_color(o: &ExportOptions) -> Color {
-    let c = o.background.as_deref().map_or(Color::WHITE, parse_color);
-    themed(c, o.dark)
+    o.page().unwrap_or_else(|| themed(Color::WHITE, o.dark))
 }
 
 fn esc(s: &str) -> String {

@@ -1284,6 +1284,11 @@ impl DiagramState {
         }
     }
 
+    /// The selection with the text in its shapes and all that lies in its frames: what a copy or
+    /// an export of the selection holds.
+    pub fn selection_with_contents(&self) -> Vec<String> {
+        self.with_bound_text(&self.selection)
+    }
     /// `ids` with the text in those shapes, and with all that lies in those frames.
     fn with_bound_text(&self, ids: &[String]) -> Vec<String> {
         let ids = self.with_contents(ids);
