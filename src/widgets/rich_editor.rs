@@ -816,16 +816,16 @@ impl RichTextEditor {
         if self.editor.selection().is_collapsed() {
             return;
         }
-        let fragment = if cut {
-            self.editor.cut()
-        } else {
-            self.editor.selected_doc()
-        };
+        let fragment = self.editor.selected_doc();
         let text = markdown::render(&fragment, ImageSyntax::Markdown);
-        let _ = self
+        let copied = self
             .clipboard
             .borrow_mut()
-            .write_rich(&text, &html::render(&fragment));
+            .write_rich(&text, &html::render(&fragment))
+            .is_ok();
+        if cut && copied {
+            self.editor.delete_forward();
+        }
     }
     fn paste(&mut self, plain: bool) {
         let (rich, text, image) = {

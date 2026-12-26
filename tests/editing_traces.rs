@@ -139,3 +139,43 @@ fn a_composition_in_place_of_a_letter_never_shows_both() {
     }
     assert!(wrong.is_empty(), "\n{}", wrong.join("\n"));
 }
+
+#[test]
+fn cut_keeps_the_selection_when_the_clipboard_is_busy() {
+    struct Busy;
+    impl clipboard::Clipboard for Busy {
+        fn read_text(&mut self) -> Result<Option<String>, ClipboardError> {
+            Ok(None)
+        }
+        fn write_text(&mut self, _: &str) -> Result<(), ClipboardError> {
+            Err(ClipboardError::Failed("busy".into()))
+        }
+    }
+    let fields: [Box<dyn Widget>; 2] = [
+        Box::new(CodeEditor::new("draft", syntax::Lang::Plain).with_clipboard(Busy)),
+        Box::new(RichTextEditor::new().with_markdown("draft").with_clipboard(Busy)),
+    ];
+    let mut values = Vec::new();
+    for field in fields {
+        let id = field.id();
+        let mut h = HeadlessHost::new(field, Theme::default_dark(), 320, 200, 2., true);
+        h.focused = Some(id);
+        h.layout();
+        for ch in ['a', 'x'] {
+            h.dispatch(&Event::KeyDown {
+                key: Key::Character(ch),
+                modifiers: Modifiers {
+                    meta: cfg!(target_os = "macos"),
+                    ctrl: !cfg!(target_os = "macos"),
+                    ..Default::default()
+                },
+                keypad: false,
+            });
+        }
+        let tree = h.accessibility_tree();
+        let node = tree.find(id).expect("the focused editor");
+        values.push((node.value.clone(), node.text_selection.clone()));
+    }
+    let draft = Some(AccessValue::Text("draft".into()));
+    assert_eq!(values, vec![(draft, Some(0..5)); 2]);
+}

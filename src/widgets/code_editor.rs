@@ -1811,16 +1811,14 @@ impl CodeEditor {
                 let c = ch.to_ascii_lowercase();
                 match c {
                     'a' => self.model.select_all(),
-                    'c' => {
+                    'c' | 'x' if c == 'c' || !self.read_only => {
                         if let Some(t) = self.model.copy_text() {
-                            let _ = self.clipboard.borrow_mut().write_text(&t);
+                            let copied = self.clipboard.borrow_mut().write_text(&t).is_ok();
+                            if copied && c == 'x' {
+                                self.model.remove_copied_text();
+                                self.after_edit(true);
+                            }
                         }
-                    }
-                    'x' if !self.read_only => {
-                        if let Some(t) = self.model.cut_text() {
-                            let _ = self.clipboard.borrow_mut().write_text(&t);
-                        }
-                        self.after_edit(true);
                     }
                     'v' if !self.read_only => {
                         if let Ok(Some(t)) = self.clipboard.borrow_mut().read_text() {

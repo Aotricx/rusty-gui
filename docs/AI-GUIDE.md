@@ -520,6 +520,10 @@ Install the two default bindings with `host.install_devtools_bindings()` (it ext
 
 macOS decodes most codecs, and its player (AVFoundation) refuses many of the files they come in. Before opening one, ask `media::plan(&mut file, Decoders::of_this_computer())`. On `Plan::Rewrap`, write a playable copy with `media::rewrap` on a worker thread, pass a `stop` closure that tells when the person closed the view, and delete the copy with the player. `MediaError` displays words for the person, such as "this computer has no decoder for Theora", and `Rewrapped::left_out` names tracks that are missing in the copy. VP8, and AV1 on a Mac without a processor for it, are decoded and coded again on the way. A minute of 720p takes a few seconds, so for a view that shows how far it is use `media::rewrap_telling`. The module documentation has the table of formats. `MediaPlayer` does all of this by itself.
 
+## Editing and the clipboard
+
+Cut leaves the selection in place if the clipboard reports a failed write. In the code editor, Cut with selected text leaves unselected text at other carets alone. With no selection it cuts the current line.
+
 ## Input methods
 
 A text widget of your own handles `Event::Ime` and returns the caret from `Widget::ime_cursor_rect`. Draw `ImeEvent::Preedit` in the line, not in the document, and put the caret at `selection.end` inside it, or at the end of the text without one: the candidate window opens there. When the person clicks elsewhere or the window loses the keyboard, the host sends the marked text as a `Commit` first, so nothing half typed is lost. Do the same on `Event::FocusLost`, which also comes when Tab goes on. Only `ImeEvent::Cancel` takes the text back. For a password, call `input::set_ime_secret()` before returning the caret, so no input method sees the keys. The same code runs with `NSTextInputClient` on macOS and with IBus, Fcitx, dead keys and Compose on Linux. Try it in the `typing` example.

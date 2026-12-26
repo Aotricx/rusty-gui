@@ -1128,6 +1128,12 @@ impl CodeModel {
     /// Removes what [`Self::copy_text`] returns (the line when nothing is selected).
     pub fn cut_text(&mut self) -> Option<String> {
         let text = self.copy_text()?;
+        self.remove_copied_text();
+        Some(text)
+    }
+
+    /// The widget calls this only after the clipboard accepts the copy.
+    pub(crate) fn remove_copied_text(&mut self) {
         if self.sel.iter().all(Selection::is_empty) {
             let l = self.doc.line_of(self.primary().head);
             let a = self.doc.line_start(l);
@@ -1139,9 +1145,10 @@ impl CodeModel {
             }
             self.apply(vec![(a2..b, String::new())], After::Carets(vec![0]), false);
         } else {
-            self.delete_with(true, false, false);
+            // Empty carets contributed nothing to the clipboard.
+            let ranges: Vec<_> = self.sel.iter().map(Selection::range).collect();
+            self.replace_ranges(&ranges, "");
         }
-        Some(text)
     }
 
     // ---- history --------------------------------------------------------

@@ -486,3 +486,14 @@ fn wrapped_rows_keep_tab_columns() {
         }
     }
 }
+
+#[test]
+fn cut_only_removes_what_was_copied_even_with_an_extra_caret() {
+    let mut m = model("first second");
+    m.select(0..5);
+    m.add_caret(12);
+    assert_eq!(m.cut_text().as_deref(), Some("first"));
+    assert_eq!(m.doc().text(), " second");
+    m.undo();
+    assert_eq!(m.doc().text(), "first second");
+}
