@@ -55,7 +55,7 @@ fn role_table_matches_atspi_enum() {
         (R::ScrollArea, 49, "scroll pane"),
         (R::Status, 54, "status bar"),
         (R::Terminal, 60, "terminal"),
-        (R::Document, 39, "panel"),
+        (R::Document, 49, "scroll pane"),
         (R::Separator, 50, "separator"),
         (R::Toolbar, 63, "tool bar"),
     ];
@@ -1180,4 +1180,60 @@ fn a_folded_list_says_what_is_chosen() {
         said.contains("valuetext") && said.contains("Bergen"),
         "{said}"
     );
+}
+
+/// Orca read a whole page of answers before the one the keyboard went to: it says all the text in
+/// a panel around the focus.
+#[test]
+fn a_page_of_answers_is_not_read_out_on_the_way_to_one() {
+    let part = |id, label: &str, role, children| {
+        leaf(id, label, Semantics::new(role), 0.).with_children(children)
+    };
+    let text = part(
+        13,
+        "The filter is in place.",
+        AccessRole::StaticText,
+        vec![],
+    );
+    let answer = part(12, "Agent", AccessRole::Group, vec![text]);
+    let page = part(11, "Transcript", AccessRole::Document, vec![answer]);
+    let pane = part(10, "Pagination", AccessRole::Group, vec![page]);
+    let shape = part(14, "Shape", AccessRole::Group, vec![]);
+    let mut h = Harness::new();
+    let window = part(1, "", AccessRole::Group, vec![pane, shape]);
+    h.adapter.update(&window, None).expect("update");
+    h.inbox();
+    let said = [10, 11, 12, 14].map(|id| {
+        let role = h.call(Harness::n(id), A, "GetRoleName", vec![]).body;
+        role[0].as_str().unwrap_or_default().to_owned()
+    });
+    assert_eq!(said, ["landmark", "scroll pane", "article", "panel"]);
+}
+
+/// "Chats, button" did not say that Chats is the screen that is open.
+#[test]
+fn the_button_of_the_open_screen_says_that_it_is_the_current_one() {
+    let mut h = Harness::new();
+    let button = |id, on| {
+        leaf(
+            id,
+            "Chats",
+            Semantics::new(AccessRole::Button).selected(on),
+            0.,
+        )
+    };
+    let bar = LayoutNode::new(
+        WidgetId::from_raw(1),
+        "",
+        WidgetRole::Container,
+        Rect::new(0., 0., 80., 40.),
+    )
+    .with_children(vec![button(2, true), button(3, false)]);
+    h.adapter.update(&bar, None).expect("update");
+    h.inbox();
+    let said = [2, 3].map(|id| {
+        let words = h.call(Harness::n(id), A, "GetAttributes", vec![]).body;
+        format!("{words:?}").contains("current")
+    });
+    assert_eq!(said, [true, false]);
 }

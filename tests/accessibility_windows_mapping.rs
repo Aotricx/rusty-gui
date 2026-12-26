@@ -317,3 +317,37 @@ fn place_and_level_are_handed_on() {
     let heading = property_value(node(&t, 3), property::HEADING_LEVEL);
     assert_eq!(heading, Some(PropValue::I4(80052)));
 }
+
+/// Narrator said nothing when the arrows moved the caret, and no column with a cell.
+#[test]
+fn text_and_tables_are_offered_piece_by_piece() {
+    let field = |text: &str, caret: usize| {
+        let field = leaf(1, AccessRole::MultilineTextBox, |s| {
+            s.with_text_value(text).with_text_selection(caret..caret)
+        });
+        tree_of(vec![field], Some(1))
+    };
+    let id = WidgetId::from_raw(1);
+    let moved = events_for(&field("Rain", 4), &field("Rain", 3));
+    assert_eq!(moved, [UiaEvent::TextSelectionChanged { id }]);
+    let typed = events_for(&field("Rain", 4), &field("Rains", 5));
+    assert!(typed.contains(&UiaEvent::TextChanged { id }));
+    for (role, pattern) in [
+        (AccessRole::Terminal, pattern::TEXT),
+        (AccessRole::Table, pattern::TABLE),
+        (AccessRole::Table, pattern::GRID),
+        (AccessRole::Cell, pattern::GRID_ITEM),
+    ] {
+        let node = tree_of(vec![leaf(2, role, |s| s)], None);
+        let offered = patterns_for(&node.root.children[0]);
+        assert!(offered.contains(pattern), "{role:?} {pattern}");
+    }
+    // The words of a secret are nobody's.
+    let secret = leaf(3, AccessRole::TextBox, |s| {
+        s.with_text_value("....")
+            .with_text_selection(4..4)
+            .protected(true)
+    });
+    let secret = tree_of(vec![secret], None);
+    assert!(!patterns_for(&secret.root.children[0]).contains(pattern::TEXT));
+}

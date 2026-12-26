@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Narrator reads text by the letter, word and line**, hears where the cursor went and what was typed, finds and selects words, and goes through a table cell by cell with the name of the column. A text field, a terminal and a table on Windows only had a value or nothing.
+- **Orca reads a page of answers one answer at a time.** On the way into it, it read all the text there. It also says which button is the current one, as for the open screen in a sidebar.
 - **VoiceOver reads tables, trees, lists and long text.** A table and a tree were "empty", and nearly every control was "collapsed". Now a cell comes with the name of its column, a folder with its level and what is in it, a slider and a list with their kind in the language of the system, and the arrows read a long text and a terminal line by line.
 - **A terminal says what a program prints.** VoiceOver, Narrator and the readers of browsers were silent after Return. Now they hear the lines that came in, gathered and once, for the terminal with the keyboard. A program that draws its whole screen again stays silent and is read with the arrows. Opened and closed folders say so, and a `PickList` is a pop-up button on the Mac, which says the new choice.
 - **Orca reads and edits text by the letter**, says the name of the column with a cell, and follows the cursor of a terminal. A text to read no longer turns on its mode for web pages, which kept the letters a person typed.

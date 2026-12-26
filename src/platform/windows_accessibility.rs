@@ -30,12 +30,17 @@ use crate::accessibility::uia::{
     self, NavigateDirection, NotificationProcessing, PROVIDER_OPTIONS, PropValue, StructureChange,
     UIA_ROOT_OBJECT_ID, UiaError, UiaEvent, events_for, pattern,
 };
-use crate::{AccessAction, AccessibilityNode, AccessibilityTree, LayoutNode, WidgetId};
+use crate::{
+    AccessAction, AccessActionKind, AccessibilityNode, AccessibilityTree, LayoutNode, WidgetId,
+};
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::ffi::c_void;
 use std::ptr::null_mut;
 use std::sync::atomic::{AtomicU32, Ordering};
+
+mod grid;
+mod text;
 
 type Handle = *mut c_void;
 type Hresult = i32;
@@ -134,6 +139,36 @@ const IID_SCROLL_ITEM: Guid = guid(
     0x4bf1,
     0x4b26,
     [0xba, 0x65, 0x9b, 0x21, 0x31, 0x61, 0x27, 0xeb],
+);
+const IID_TEXT: Guid = guid(
+    0x3589c92c,
+    0x63f3,
+    0x4367,
+    [0x99, 0xbb, 0xad, 0xa6, 0x53, 0xb7, 0x7c, 0xf2],
+);
+const IID_GRID: Guid = guid(
+    0xb17d6187,
+    0x0907,
+    0x464b,
+    [0xa1, 0x68, 0x0e, 0xf1, 0x7a, 0x15, 0x72, 0xb1],
+);
+const IID_GRID_ITEM: Guid = guid(
+    0xd02541f1,
+    0xfb81,
+    0x4d64,
+    [0xae, 0x32, 0xf5, 0x20, 0xf8, 0xa6, 0xdb, 0xd1],
+);
+const IID_TABLE: Guid = guid(
+    0x9c860395,
+    0x97b3,
+    0x490a,
+    [0xb5, 0x2a, 0x85, 0x8c, 0xc2, 0x2a, 0xf1, 0x66],
+);
+const IID_TABLE_ITEM: Guid = guid(
+    0xb9734fa6,
+    0x771f,
+    0x4d78,
+    [0x9c, 0x90, 0x25, 0x17, 0x99, 0x93, 0x49, 0xcd],
 );
 
 #[repr(C)]
@@ -271,6 +306,7 @@ unsafe extern "system" {
         display: *mut u16,
         activity: *mut u16,
     ) -> Hresult;
+    fn UiaGetReservedNotSupportedValue(unknown: *mut *mut c_void) -> Hresult;
     fn UiaDisconnectAllProviders() -> Hresult;
     fn UiaClientsAreListening() -> i32;
 }
@@ -378,10 +414,15 @@ const SLOT_VALUE: usize = 6;
 const SLOT_EXPAND: usize = 7;
 const SLOT_SELECTION: usize = 8;
 const SLOT_SCROLL: usize = 9;
-const SLOTS: usize = 10;
+const SLOT_TEXT: usize = 10;
+const SLOT_GRID: usize = 11;
+const SLOT_GRID_ITEM: usize = 12;
+const SLOT_TABLE: usize = 13;
+const SLOT_TABLE_ITEM: usize = 14;
+const SLOTS: usize = 15;
 
 /// Pattern id exposed by each pattern slot, indexed from [`SLOT_INVOKE`].
-const SLOT_PATTERNS: [i32; 7] = [
+const SLOT_PATTERNS: [i32; 12] = [
     pattern::INVOKE,
     pattern::TOGGLE,
     pattern::RANGE_VALUE,
@@ -389,6 +430,11 @@ const SLOT_PATTERNS: [i32; 7] = [
     pattern::EXPAND_COLLAPSE,
     pattern::SELECTION_ITEM,
     pattern::SCROLL_ITEM,
+    pattern::TEXT,
+    pattern::GRID,
+    pattern::GRID_ITEM,
+    pattern::TABLE,
+    pattern::TABLE_ITEM,
 ];
 
 #[repr(C)]
@@ -414,6 +460,11 @@ fn slot_for_iid(iid: &Guid) -> Option<usize> {
         (IID_EXPAND_COLLAPSE, SLOT_EXPAND),
         (IID_SELECTION_ITEM, SLOT_SELECTION),
         (IID_SCROLL_ITEM, SLOT_SCROLL),
+        (IID_TEXT, SLOT_TEXT),
+        (IID_GRID, SLOT_GRID),
+        (IID_GRID_ITEM, SLOT_GRID_ITEM),
+        (IID_TABLE, SLOT_TABLE),
+        (IID_TABLE_ITEM, SLOT_TABLE_ITEM),
     ];
     table.iter().find(|(g, _)| g == iid).map(|(_, s)| *s)
 }
@@ -521,6 +572,11 @@ fn new_provider(hwnd: Handle, id: WidgetId) -> *mut c_void {
         (&EXPAND_VTBL as *const ExpandVtbl).cast(),
         (&SELECTION_VTBL as *const SelectionVtbl).cast(),
         (&SCROLL_VTBL as *const ScrollVtbl).cast(),
+        (&raw const text::TEXT_VTBL).cast(),
+        (&raw const grid::GRID_VTBL).cast(),
+        (&raw const grid::GRID_ITEM_VTBL).cast(),
+        (&raw const grid::TABLE_VTBL).cast(),
+        (&raw const grid::TABLE_ITEM_VTBL).cast(),
     ];
     let raw = Box::into_raw(Box::new(Provider {
         slots,
@@ -785,10 +841,11 @@ fn client_origin(hwnd: Handle) -> (i32, i32) {
     (origin.x, origin.y)
 }
 
-/// Builds a one-dimensional `SAFEARRAY` of `i32`; null on allocation failure.
-fn int_safe_array(values: &[i32]) -> *mut c_void {
-    // Safety: creates a fresh vector of `values.len()` `VT_I4` elements.
-    let array = unsafe { SafeArrayCreateVector(VT_I4, 0, values.len() as u32) };
+/// Builds a one-dimensional `SAFEARRAY` of `values`, whose type is `vt`; null on allocation
+/// failure.
+fn safe_array<T: Copy>(vt: u16, values: &[T]) -> *mut c_void {
+    // Safety: creates a fresh vector of `values.len()` elements of type `vt`.
+    let array = unsafe { SafeArrayCreateVector(vt, 0, values.len() as u32) };
     if array.is_null() {
         return array;
     }
@@ -797,12 +854,18 @@ fn int_safe_array(values: &[i32]) -> *mut c_void {
     if unsafe { SafeArrayAccessData(array, &mut data) } < 0 || data.is_null() {
         return array;
     }
-    // Safety: the buffer holds exactly `values.len()` i32 elements and does not overlap `values`.
+    // Safety: every caller names the `vt` of its `T`, so the buffer holds exactly `values.len()`
+    // of them, and it does not overlap `values`.
     unsafe {
-        std::ptr::copy_nonoverlapping(values.as_ptr(), data.cast::<i32>(), values.len());
+        std::ptr::copy_nonoverlapping(values.as_ptr(), data.cast::<T>(), values.len());
         SafeArrayUnaccessData(array);
     }
     array
+}
+
+/// Builds a `SAFEARRAY` of interface pointers. It takes over the reference each of them holds.
+fn element_array(elements: Vec<*mut c_void>) -> *mut c_void {
+    safe_array(VT_UNKNOWN, &elements)
 }
 
 /// Provider pointer for `id`, or null when it is not in the current snapshot.
@@ -952,7 +1015,7 @@ unsafe extern "system" fn fragment_runtime_id(this: *mut c_void, out: *mut *mut 
         return UNAVAILABLE;
     }
     // Safety: `out` is writable; the caller owns (and destroys) the returned SAFEARRAY.
-    unsafe { write_provider(out, int_safe_array(&uia::runtime_id(provider.id))) };
+    unsafe { write_provider(out, safe_array(VT_I4, &uia::runtime_id(provider.id))) };
     S_OK
 }
 
@@ -1333,6 +1396,8 @@ fn raise(hwnd: Handle, event: &UiaEvent) {
         | UiaEvent::PropertyChanged { id, .. }
         | UiaEvent::StructureChanged { id, .. }
         | UiaEvent::Notification { id, .. }
+        | UiaEvent::TextChanged { id }
+        | UiaEvent::TextSelectionChanged { id }
         | UiaEvent::LiveRegionChanged { id } => *id,
     };
     let provider = new_provider(hwnd, id);
@@ -1341,6 +1406,12 @@ fn raise(hwnd: Handle, event: &UiaEvent) {
         match event {
             UiaEvent::FocusChanged { .. } => {
                 UiaRaiseAutomationEvent(provider, uia::event::FOCUS_CHANGED);
+            }
+            UiaEvent::TextChanged { .. } => {
+                UiaRaiseAutomationEvent(provider, uia::event::TEXT_CHANGED);
+            }
+            UiaEvent::TextSelectionChanged { .. } => {
+                UiaRaiseAutomationEvent(provider, uia::event::TEXT_SELECTION_CHANGED);
             }
             UiaEvent::LiveRegionChanged { .. } => {
                 UiaRaiseAutomationEvent(provider, uia::event::LIVE_REGION_CHANGED);
@@ -1422,5 +1493,59 @@ mod tests {
         shutdown(one);
         assert!(with_node(one, WidgetId::from_raw(1), |_, _| ()).is_err());
         assert!(with_node(two, WidgetId::from_raw(2), |_, _| ()).is_ok());
+    }
+
+    /// What Narrator does when an arrow moved the caret, and in a table.
+    #[test]
+    fn a_client_reads_the_letter_at_the_caret_and_the_name_of_a_column() {
+        use crate::{AccessRole, Semantics};
+        let window = 3 as Handle;
+        let id = WidgetId::from_raw;
+        let node = |at: u64, semantics: Semantics, children| {
+            LayoutNode::new(id(at), "", WidgetRole::Control, Rect::new(0., 0., 80., 40.))
+                .with_semantics(semantics)
+                .with_children(children)
+        };
+        let cell = |at, role, name: &str| node(at, Semantics::new(role).named(name), vec![]);
+        let rows = vec![
+            cell(4, AccessRole::ColumnHeader, "City"),
+            node(
+                5,
+                Semantics::new(AccessRole::Row).named("Bergen"),
+                vec![cell(6, AccessRole::Cell, "Bergen")],
+            ),
+        ];
+        let note = Semantics::new(AccessRole::MultilineTextBox)
+            .with_text_value("Rain ü.\nSun")
+            .with_text_selection(5..5);
+        let table = Semantics::new(AccessRole::Table).named("Weather");
+        let page = vec![node(2, note, vec![]), node(3, table, rows)];
+        let root = LayoutNode::new(id(1), "", WidgetRole::Container, Rect::ZERO);
+        store(
+            window,
+            AccessibilityTree::from_layout(&root.with_children(page), None),
+        );
+        // Safety: each pointer comes from the call before it, which answered `S_OK`, and is given
+        // back once.
+        unsafe {
+            let ask = |at: u64, pattern: i32| {
+                let element = new_provider(window, id(at));
+                let mut found = null_mut();
+                assert_eq!(
+                    simple_get_pattern_provider(element, pattern, &mut found),
+                    S_OK
+                );
+                assert!(!found.is_null());
+                release::<SLOT_SIMPLE>(element);
+                found
+            };
+            assert_eq!(
+                text::said_at_caret(ask(2, pattern::TEXT)),
+                ["ü", "ü", "Rain ü.\n"]
+            );
+            let cell = ask(6, pattern::GRID_ITEM);
+            assert_eq!(grid::place_of(cell), (0, 0));
+        }
+        shutdown(window);
     }
 }

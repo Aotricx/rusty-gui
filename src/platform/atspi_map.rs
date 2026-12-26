@@ -88,6 +88,10 @@ pub mod role {
     pub const LIST_BOX: u32 = 98;
     /// `ATSPI_ROLE_GROUPING`
     pub const GROUPING: u32 = 99;
+    /// `ATSPI_ROLE_ARTICLE`
+    pub const ARTICLE: u32 = 109;
+    /// `ATSPI_ROLE_LANDMARK`
+    pub const LANDMARK: u32 = 110;
 }
 
 /// `AtspiStateType` bit positions.
@@ -185,11 +189,42 @@ pub fn atspi_role(role: AccessRole) -> u32 {
         R::Status => self::role::STATUS_BAR,
         R::Terminal => self::role::TERMINAL,
         // Not a document frame: Orca takes that for a web page and keeps the letters a person
-        // types there for itself.
-        R::Document => self::role::PANEL,
+        // types there for itself. Of a panel it says the description twice.
+        R::Document => self::role::SCROLL_PANE,
         R::Separator => self::role::SEPARATOR,
         R::Toolbar => self::role::TOOL_BAR,
         _ => self::role::PANEL,
+    }
+}
+
+/// Whether `node` is a button for the place one is at, such as the open screen in a sidebar.
+pub(super) fn is_current(node: &AccessibilityNode) -> bool {
+    node.access_role == AccessRole::Button && node.states.selected == Some(true)
+}
+
+/// AT-SPI role for `node` below `parent`. Whenever the keyboard enters a panel, Orca reads all the
+/// text in it, which is right for a few settings and not for a page of answers. So the group around
+/// a document is a landmark and one inside of it an article: they say their name.
+#[must_use]
+pub fn node_role(node: &AccessibilityNode, parent: Option<AccessRole>) -> u32 {
+    fn holds_document(node: &AccessibilityNode) -> bool {
+        node.children.iter().any(|c| match c.access_role {
+            AccessRole::Document => true,
+            AccessRole::Group if !c.label.is_empty() => false,
+            _ => holds_document(c),
+        })
+    }
+    let named = node.access_role == AccessRole::Group && !node.label.is_empty();
+    if node.states.protected {
+        role::PASSWORD_TEXT
+    } else if node.is_reading_text() {
+        role::TEXT
+    } else if named && parent == Some(AccessRole::Document) {
+        role::ARTICLE
+    } else if named && parent.is_some() && holds_document(node) {
+        role::LANDMARK
+    } else {
+        atspi_role(node.access_role)
     }
 }
 
@@ -198,6 +233,8 @@ pub fn atspi_role(role: AccessRole) -> u32 {
 pub fn role_name(role: u32) -> &'static str {
     match role {
         self::role::ALERT => "alert",
+        self::role::ARTICLE => "article",
+        self::role::LANDMARK => "landmark",
         self::role::CHECK_BOX => "check box",
         self::role::COLUMN_HEADER => "column header",
         self::role::COMBO_BOX => "combo box",
@@ -331,6 +368,8 @@ pub fn state_bits(node: &AccessibilityNode) -> u64 {
         ),
     );
     set(state::HAS_POPUP, node.access_role == AccessRole::ComboBox);
+    // Orca says what is current only of what is active.
+    set(state::ACTIVE, is_current(node));
     bits
 }
 
