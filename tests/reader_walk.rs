@@ -237,3 +237,27 @@ fn a_terminal_says_what_came_in_once_a_command_was_sent() {
     said(&mut h, &bar(1));
     assert_eq!(said(&mut h, &bar(2)), "");
 }
+
+/// A program gives the keyboard a new place only when no control shows it any more.
+#[test]
+fn a_program_can_ask_which_control_has_the_keyboard() {
+    let page = Column::new()
+        .push(Button::new("Send"))
+        .push(TextBox::new().with_label("Name"));
+    let mut h = HeadlessHost::new(page, still(), 300, 200, 1., false);
+    let asked = |h: &mut HeadlessHost<Column>| {
+        let layout = h.layout();
+        let id = rusty_gui::input::focused_control(&h.widget, &layout, &h.context())?;
+        h.accessibility_tree().find(id).map(|n| n.label.clone())
+    };
+    h.focused = Some(h.widget.id());
+    assert_eq!(asked(&mut h), None);
+    press(&mut h, Key::Tab);
+    assert_eq!(asked(&mut h).as_deref(), Some("Send"));
+    press(&mut h, Key::Tab);
+    assert_eq!(asked(&mut h).as_deref(), Some("Name"));
+    // The page still has the keyboard, but nothing on it.
+    h.widget = Column::new().push(Text::new("Sent"));
+    h.focused = Some(h.widget.id());
+    assert_eq!(asked(&mut h), None);
+}

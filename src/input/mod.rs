@@ -46,3 +46,18 @@ pub use text::{
     set_ime_secret, utf8_to_utf16, utf16_to_utf8,
 };
 pub(crate) use text::{EditorPart, focused_editor, note_editor, query_editor, set_editor_document};
+
+/// The control in `widget` that has the keyboard, as screen readers are told: the field that is
+/// typed into, or the one with the focus ring in a frame drawn now. `None` when nobody could say
+/// where the keyboard is.
+///
+/// A program asks this after a press, to give the keyboard a place when the control that had it is
+/// gone. It draws a frame that nobody sees, so do not ask on every frame.
+#[must_use]
+pub fn focused_control(
+    widget: &dyn crate::Widget,
+    layout: &crate::LayoutNode,
+    ctx: &crate::UiContext<'_>,
+) -> Option<crate::WidgetId> {
+    crate::platform::HostInput::shown_focus(widget, layout, ctx)
+}
