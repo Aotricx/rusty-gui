@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **Photos stand upright.** `decode_image` and `decode_jpeg` turn a JPEG the way the camera was held. Photos from a phone lay on their side. A program that turned them itself has to stop. A PNG with leftover bytes after its end, as some screenshot tools write them, opens too.
+- **Cut never loses text.** When the clipboard refuses, the selection stays, in `CodeEditor`, `RichTextEditor` and the menus of the web. Extra carets without a selection no longer delete a letter that was not copied.
+- **Undo after a held key.** What a held Backspace or Delete removed comes back in one step. Each letter was a step of its own, and a long text no longer came back whole.
+- **Code editor.** A pasted bracket or quote stays single and is an undo step of its own. Replace goes to the very next match, and All replaces every match, also beyond the 10,000 that are marked. Wrapping, clicks and arrow keys keep an accent with its letter and a joined emoji whole.
+- **Accents in fixed-pitch text** stand over their letter. They took a cell of their own.
+- **Above the home indicator.** Tab in a `Scrollable` and End in a `VirtualList` stop where the target can be seen and pressed. The focus ring of a `VirtualList` lies over its rows.
 - **Pictures in animated backdrops.** `Canvas::backdrop_textured_scene` gives a Metal shader up to two pictures. Other hosts request the app’s software painting. Existing shaders keep their signatures.
 - **Screen readers on the web** get headings, lists, tables, dialogs, news and fields as such, go on to what lies below the edge of a scrolled view, and follow the keyboard into a screen that keeps its focus to itself. An open dialog with `with_focus_trap` is all there is to read, besides what tells news. On a phone or tablet a finger that explores the screen finds each control. A sentence with a link in it is read as words, link, words, and dictation that corrects a word leaves the caret at the end. **For your own style sheet:** take over the rules for `.rg-tree` from `web/gallery.css` once more, or a finger does not scroll.
 - **Controls inside a group on the web** lie where they are drawn for a screen reader and an exploring finger, and the group tells its value, such as how much a picture is enlarged. A group that only had words and then got controls stopped the page.

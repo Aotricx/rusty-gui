@@ -424,17 +424,59 @@ fn segment<'a>(bytes: &'a [u8], pos: &mut usize) -> Result<&'a [u8]> {
     Ok(body)
 }
 
-/// Decodes a baseline or progressive JPEG into opaque RGBA pixels.
+/// How the camera was held, from 1 (upright) to 8, as its note in the file says.
+fn held(bytes: &[u8]) -> u16 {
+    let note = |s: &[u8]| {
+        let tiff = s.strip_prefix(b"Exif\0\0")?;
+        let big = tiff.starts_with(b"MM");
+        let number = |at: usize, size: usize| {
+            let part = tiff.get(at..at.checked_add(size)?)?;
+            let add = |n: usize, b: &u8| n << 8 | usize::from(*b);
+            Some(if big {
+                part.iter().fold(0, add)
+            } else {
+                part.iter().rev().fold(0, add)
+            })
+        };
+        let list = number(4, 4)?;
+        (0..number(list, 2)?)
+            .map_while(|i| list.checked_add(2 + i * 12))
+            .find(|&at| number(at, 2) == Some(0x112))
+            .and_then(|at| number(at + 8, 2))
+    };
+    let mut pos = 2;
+    // The notes stand before the first scan.
+    while let Some(&[0xff, marker]) = bytes.get(pos..pos + 2) {
+        pos += 2;
+        if marker == 0xff {
+            pos -= 1;
+            continue;
+        }
+        let Ok(body) = segment(bytes, &mut pos) else {
+            break;
+        };
+        match (marker, note(body)) {
+            (0xda, _) => break,
+            (0xe1, Some(value @ 1..=8)) => return value as u16,
+            _ => (),
+        }
+    }
+    1
+}
+
+/// Decodes a baseline or progressive JPEG into opaque RGBA pixels, turned the way the camera was
+/// held.
 pub fn decode_jpeg(bytes: &[u8]) -> Result<ImageData> {
     let samples = decode_samples(bytes, None)?;
-    let size = length(samples.width as u32, samples.height as u32)?;
+    let (w, h) = (samples.width, samples.height);
+    let size = length(w as u32, h as u32)?;
     let mut rgba = buffer(size)?;
     crate::paint::fill_zero(&mut rgba, size);
     let pixels = samples.data.chunks_exact(samples.count);
     if pixels.len() != size / 4 {
         return Err(Invalid);
     }
-    for (to, p) in rgba.chunks_exact_mut(4).zip(pixels) {
+    let color = |p: &[u8]| {
         let rgb = match *p {
             [v] => [v; 3],
             [r, g, b] => [r, g, b],
@@ -445,9 +487,31 @@ pub fn decode_jpeg(bytes: &[u8]) -> Result<ImageData> {
             }),
             _ => return Err(Invalid),
         };
-        to.copy_from_slice(&[rgb[0], rgb[1], rgb[2], 255]);
+        Ok([rgb[0], rgb[1], rgb[2], 255])
+    };
+    let held = held(bytes);
+    if held == 1 {
+        for (to, p) in rgba.chunks_exact_mut(4).zip(pixels) {
+            to.copy_from_slice(&color(p)?);
+        }
+    } else {
+        for (i, p) in pixels.enumerate() {
+            let (x, y) = (i % w, i / w);
+            let (left, up) = (w - 1 - x, h - 1 - y);
+            let at = match held {
+                2 => y * w + left,
+                3 => up * w + left,
+                4 => up * w + x,
+                5 => x * h + y,
+                6 => x * h + up,
+                7 => left * h + up,
+                _ => left * h + y,
+            } * 4;
+            rgba[at..at + 4].copy_from_slice(&color(p)?);
+        }
     }
-    ImageData::new(samples.width as u32, samples.height as u32, rgba).ok_or(Invalid)
+    let (w, h) = if held < 5 { (w, h) } else { (h, w) };
+    ImageData::new(w as u32, h as u32, rgba).ok_or(Invalid)
 }
 
 /// The values of a picture as they are: gray, red green and blue, or four inks.

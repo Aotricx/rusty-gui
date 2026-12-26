@@ -166,7 +166,9 @@ pub fn decode_png(bytes: &[u8]) -> Result<ImageData> {
                 compressed.extend_from_slice(data);
             }
             b"IEND" => {
-                if !started || !data.is_empty() || !chunks.0.is_empty() {
+                // What follows is no part of the picture, such as the rest of a larger file that a
+                // screenshot was cut from.
+                if !started || !data.is_empty() {
                     return Err(Invalid);
                 }
                 break;

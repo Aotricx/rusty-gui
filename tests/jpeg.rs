@@ -159,6 +159,64 @@ fn edge_sizes_and_grayscale_keep_their_dimensions() {
     assert!(gray.rgba().chunks(4).all(|p| p[0] == p[1] && p[1] == p[2]));
 }
 
+/// A phone stores what its sensor saw and writes beside it how the person held it.
+#[test]
+fn a_photo_is_shown_the_way_the_phone_was_held() {
+    let file = include_bytes!("fixtures/progressive-37x21.jpg");
+    let stored = decode_jpeg(file).unwrap();
+    let (w, h) = (37, 21);
+    // The note of the camera, in both byte orders, before everything else in the file.
+    let held = |value: u8, big: bool| {
+        let mut note = b"Exif\0\0".to_vec();
+        note.extend(if big {
+            [
+                b"MM\0\x2a\0\0\0\x08\0\x01\x01\x12\0\x03\0\0\0\x01\0",
+                &[value, 0, 0][..],
+            ]
+            .concat()
+        } else {
+            [
+                b"II\x2a\0\x08\0\0\0\x01\0\x12\x01\x03\0\x01\0\0\0",
+                &[value, 0, 0, 0][..],
+            ]
+            .concat()
+        });
+        let length = (note.len() as u16 + 2).to_be_bytes();
+        let file = [&file[..2], &[0xff, 0xe1], &length, &note, &file[2..]].concat();
+        decode_image(&file).unwrap()
+    };
+    // Where the stored pixel at `x`, `y` is seen.
+    type Place = fn(usize, usize) -> (usize, usize);
+    let places: [Place; 8] = [
+        |x, y| (x, y),
+        |x, y| (36 - x, y),
+        |x, y| (36 - x, 20 - y),
+        |x, y| (x, 20 - y),
+        |x, y| (y, x),
+        |x, y| (20 - y, x),
+        |x, y| (20 - y, 36 - x),
+        |x, y| (y, 36 - x),
+    ];
+    for (value, place) in (1..).zip(places) {
+        for big in [false, true] {
+            let shown = held(value, big);
+            let size = if value < 5 { (w, h) } else { (h, w) };
+            assert_eq!(
+                (shown.width() as usize, shown.height() as usize),
+                size,
+                "{value}"
+            );
+            for (at, pixel) in stored.rgba().chunks(4).enumerate() {
+                let (x, y) = place(at % w, at / w);
+                let to = (y * size.0 + x) * 4;
+                assert_eq!(&shown.rgba()[to..to + 4], pixel, "{value} at {at}");
+            }
+        }
+    }
+    // A value that means nothing leaves the picture as it is.
+    assert_eq!(held(9, true).rgba(), stored.rgba());
+}
+
 #[test]
 fn truncated_progressive_streams_are_errors_not_panics() {
     let good = include_bytes!("fixtures/progressive-40x24.jpg");

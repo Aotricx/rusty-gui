@@ -36,6 +36,9 @@ fn png_roundtrip_and_integrity() {
     let decoded = decode_png(&bytes).unwrap();
     assert_eq!((decoded.width(), decoded.height()), (257, 130));
     assert_eq!(decoded.rgba(), rgba);
+    // The screenshot tool of some phones cuts a picture and leaves the end of the old file behind.
+    let cut = [&bytes[..], &[7; 300]].concat();
+    assert_eq!(decode_png(&cut).unwrap().rgba(), rgba);
     let mut small = png::encode_rgba(1, 1, &[1, 2, 3, 4]);
     for i in 0..small.len() {
         assert!(decode_png(&small[..i]).is_err());
