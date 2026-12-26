@@ -708,7 +708,7 @@ export async function mount(root,url,{route='',dark=false,compact,onActivity,onE
         if(from!==api.rg_selection(0)||to!==api.rg_selection(1))send(34,from,to);
     });
     on(editor,'input',e=>{if(!composition&&!e.isComposing)hear();});
-    for(const op of ['copy','cut','paste'])on(surface,op,e=>{
+    const transfer=(op,e)=>{
         if(!e.clipboardData)return;
         const typed=op==='paste'?0:chord;
         chord=0;
@@ -722,7 +722,16 @@ export async function mount(root,url,{route='',dark=false,compact,onActivity,onE
             }
             e.preventDefault();
         }
-    });
+    };
+    for(const op of ['copy','cut','paste']){
+        on(surface,op,e=>transfer(op,e));
+        // Firefox tells the page instead while the picture has the keyboard, since nothing on the page
+        // is marked. Left to itself it would copy nothing, or stray words of the page.
+        on(document,op,e=>{
+            const focus=document.activeElement;
+            if(e.target===document.body&&(focus===canvas||focus===editor))transfer(op,e);
+        });
+    }
     // A browser leaves the page to show a dropped file unless the page takes it.
     let dragged=false;
     function dragging(e,phase){
