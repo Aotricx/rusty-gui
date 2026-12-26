@@ -524,7 +524,7 @@ macOS decodes most codecs, and its player (AVFoundation) refuses many of the fil
 
 Cut leaves the selection in place if the clipboard reports a failed write. In the code editor, Cut with selected text leaves unselected text at other carets alone. With no selection it cuts the current line. Pasting a single bracket or quote inserts it literally. Undo removes the paste separately from the preceding typing.
 
-In the code editor, Enter in the replacement field replaces the current match and selects the next one. All replaces every match in one undo step, even when the counter shows `10000+`. The limit applies to highlights.
+Code editor clicks, vertical navigation and soft wraps keep accents and joined emoji together. Enter in the replacement field replaces the current match and selects the next one. All replaces every match in one undo step, even when the counter shows `10000+`. The limit applies to highlights.
 
 ## Input methods
 

@@ -787,3 +787,17 @@ fn replace_all_includes_matches_beyond_the_highlight_limit() {
     e.handle_event(&chord('z'), &c);
     assert_eq!(e.text(), original);
 }
+
+#[test]
+fn clicking_the_right_half_of_a_letter_keeps_its_accent_on_that_letter() {
+    let (mut e, theme) = setup("e\u{301}!", Lang::Plain);
+    let c = ctx(&theme, Some(e.id()), false);
+    e.layout(R, &c);
+    let left = e.point_of(0).unwrap();
+    let right = e.point_of("e\u{301}".len()).unwrap();
+    let p = Point::new(left.x + (right.x - left.x) * 0.75, left.y + 3.);
+    e.handle_event(&down(p, Modifiers::default()), &c);
+    e.handle_event(&up(p), &c);
+    typed(&mut e, &c, "x");
+    assert_eq!(e.text(), "e\u{301}x!");
+}

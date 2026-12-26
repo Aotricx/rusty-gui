@@ -3,6 +3,7 @@
 use super::document::{Document, Edited};
 use super::model::RowMap;
 use crate::terminal::width::char_width;
+use crate::text::{prev_grapheme, segmentation::grapheme_cluster_end};
 
 /// Terminal-style cell width of a character: 0 for combining marks and
 /// joiners, 2 for East Asian wide and emoji, else 1. The same table as the terminal's.
@@ -40,6 +41,25 @@ pub fn col_of_byte(line: &str, byte: usize, tab: usize) -> usize {
     cols_after(&line[..byte.min(line.len())], 0, tab)
 }
 
+/// Byte range and ending cell of each whole grapheme, in one forward pass.
+fn cells(
+    line: &str,
+    mut col: usize,
+    tab: usize,
+) -> impl Iterator<Item = (std::ops::Range<usize>, usize)> + '_ {
+    let mut start = 0;
+    std::iter::from_fn(move || {
+        if start == line.len() {
+            return None;
+        }
+        let end = grapheme_cluster_end(line, start);
+        let range = start..end;
+        col = cols_after(&line[range.clone()], col, tab);
+        start = end;
+        Some((range, col))
+    })
+}
+
 /// Byte offset of the character edge nearest cell position `col` (fractional).
 #[must_use]
 pub fn byte_at_col(line: &str, col: f32, tab: usize) -> usize {
@@ -50,11 +70,10 @@ pub fn byte_at_col(line: &str, col: f32, tab: usize) -> usize {
 /// line's first cell, as `start` does.
 pub(crate) fn byte_at_col_from(line: &str, start: usize, col: f32, tab: usize) -> usize {
     let mut at = start;
-    for (i, c) in line.char_indices() {
-        let next = advance(at, c, tab);
+    for (range, next) in cells(line, start, tab) {
         if col < next as f32 {
             let half = at as f32 + (next - at) as f32 * 0.5;
-            return if col < half { i } else { i + c.len_utf8() };
+            return if col < half { range.start } else { range.end };
         }
         at = next;
     }
@@ -100,8 +119,8 @@ pub(crate) fn row_starts(line: &str, cols: usize, tab: usize) -> Vec<(usize, usi
     let mut soft: Option<(usize, usize)> = None;
     // A break inside the indent would leave a row with nothing on it.
     let indent = line.len() - line.trim_start().len();
-    for (i, c) in line.char_indices() {
-        let next = advance(col, c, tab);
+    for (range, next) in cells(line, 0, tab) {
+        let i = range.start;
         if next - row_start_col > cols && i > row_start {
             let (at, at_col) = soft.filter(|&(b, _)| b > row_start).unwrap_or((i, col));
             breaks.push((at, at_col));
@@ -110,8 +129,8 @@ pub(crate) fn row_starts(line: &str, cols: usize, tab: usize) -> Vec<(usize, usi
             soft = None;
         }
         col = next;
-        if i >= indent && (c == ' ' || c == '-') {
-            soft = Some((i + c.len_utf8(), col));
+        if i >= indent && matches!(line.as_bytes()[i], b' ' | b'-') {
+            soft = Some((range.end, col));
         }
     }
     breaks
@@ -298,19 +317,21 @@ impl RowMap for WrapMap {
 
     fn offset_at(&self, doc: &Document, row: usize, col: usize) -> usize {
         let (line, sub) = self.line_at_row(row);
-        let s = doc.line(line);
+        self.hit(doc, line, sub, col as f32)
+    }
+}
+
+impl WrapMap {
+    /// Shared by pointer hits and vertical caret movement.
+    pub(crate) fn hit(&self, doc: &Document, line: usize, sub: usize, col: f32) -> usize {
         let span = self.row_span(doc, line, sub);
         let base = self.row_start_col(line, sub);
-        let row_text = &s[span.clone()];
-        let mut at = span.start + byte_at_col_from(row_text, base, (base + col) as f32, self.tab);
-        // A wrapped row's end is the next row's start; stay on this row.
-        if sub + 1 < self.rows_in(line) && at == span.end {
-            at = s[..at]
-                .char_indices()
-                .next_back()
-                .map_or(span.start, |(i, _)| i)
-                .max(span.start);
+        let text = &doc.line(line)[span.clone()];
+        let mut at = byte_at_col_from(text, base, base as f32 + col, self.tab);
+        // A wrapped row's end is the next row's start. Stay on this row.
+        if sub + 1 < self.rows_in(line) && at == text.len() {
+            at = prev_grapheme(text, at);
         }
-        doc.line_start(line) + at
+        doc.line_start(line) + span.start + at
     }
 }

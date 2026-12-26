@@ -497,3 +497,15 @@ fn cut_only_removes_what_was_copied_even_with_an_extra_caret() {
     m.undo();
     assert_eq!(m.doc().text(), "first second");
 }
+
+#[test]
+fn wrapping_and_vertical_navigation_keep_emoji_whole() {
+    let emoji = "👩‍💻";
+    let line = format!("a{emoji}b");
+    let breaks = wrap_breaks(&line, 3, 4);
+    assert_eq!(breaks, [1, 1 + emoji.len()]);
+    let doc = Document::new(&line);
+    let mut map = WrapMap::new(4);
+    map.rebuild(&doc, Some(3));
+    assert_eq!(map.offset_at(&doc, 1, 10), 1);
+}

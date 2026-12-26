@@ -18,10 +18,7 @@ use crate::{
     ImeEvent, Key, LayoutNode, Modifiers, MouseButton, Point, Rect, Semantics, Size, UiContext,
     Widget, WidgetId, WidgetRole,
     clipboard::{Clipboard, SystemClipboard},
-    code::{
-        CodeModel, Edited, Finder, Movement, RowMap, Selection, WrapMap, byte_at_col_from,
-        cols_after, line_cols,
-    },
+    code::{CodeModel, Edited, Finder, Movement, RowMap, Selection, WrapMap, cols_after, line_cols},
     event::is_shortcut,
     font,
     input::CursorIcon,
@@ -697,26 +694,12 @@ impl CodeEditor {
         let y = (pos.y - v.y + self.pane.offset().y).max(0.);
         let row = ((y / self.m.row) as usize).min(self.wrap_map.total_rows().saturating_sub(1));
         let (line, sub) = self.wrap_map.line_at_row(row);
-        let text = doc.line(line);
-        let span = self.wrap_map.row_span(doc, line, sub);
-        let base = self.wrap_map.row_start_col(line, sub);
         let x = pos.x - self.text_x + self.scroll_x();
         if let Some(mixed) = self.mixed_row(line, sub) {
             let (byte, side) = mixed.hit(x);
             return (doc.line_start(line) + byte, Some(side));
         }
-        let col = x / self.m.cw;
-        let tab = self.wrap_map.tab();
-        let row_text = &text[span.clone()];
-        let mut b = span.start + byte_at_col_from(row_text, base, base as f32 + col, tab);
-        if sub + 1 < self.wrap_map.rows_in(line) && b == span.end {
-            b = text[..b]
-                .char_indices()
-                .next_back()
-                .map_or(span.start, |(i, _)| i)
-                .max(span.start);
-        }
-        (doc.line_start(line) + b, None)
+        (self.wrap_map.hit(doc, line, sub, x / self.m.cw), None)
     }
 
     fn drag_to(&mut self, offset: usize) {
