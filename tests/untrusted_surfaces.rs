@@ -70,6 +70,10 @@ fn only_reviewed_files_listen_for_connections() {
                 "src/platform/single_instance.rs",
                 "owner-only socket, or loopback with a secret token",
             ),
+            (
+                "src/platform/web.rs",
+                "loopback preview a developer asks for with --serve: reads the built page, nothing else",
+            ),
         ],
     );
 }
@@ -121,6 +125,10 @@ fn only_reviewed_files_start_processes() {
             (
                 "src/platform/safe_open.rs",
                 "opens only what `decide` allows, reveals the rest",
+            ),
+            (
+                "src/platform/web.rs",
+                "Cargo and rustc for the developer's own project, arguments passed separately",
             ),
             (
                 "src/terminal/pty.rs",

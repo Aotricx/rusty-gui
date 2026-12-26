@@ -37,6 +37,7 @@ Outside means a network peer, a website, terminal output, a pasted or loaded fil
 | `platform::synth`, `platform::capture` | Desktop control and screenshots with bounded input and the system's own consent. **No authorization of their own.** |
 | `platform::safe_open` | Reveals a file that could run instead of opening it |
 | `platform::single_instance` | An owner-only socket, or a loopback port with a token |
+| `platform::web --serve` | A developer's preview: loopback only, reads the built page and nothing else |
 
 ## Damaged input
 

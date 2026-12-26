@@ -35,6 +35,8 @@ pub struct AccessibilityNode {
     pub value: Option<AccessValue>,
     /// Selected UTF-8 bytes of a text value, empty at the caret.
     pub text_selection: Option<std::ops::Range<usize>>,
+    /// The misspelled words of a text value, those in view.
+    pub misspelled: Vec<crate::spelling::Misspelling>,
     /// Element whose text names this one.
     pub labelled_by: Option<WidgetId>,
     /// States.
@@ -66,6 +68,12 @@ impl AccessibilityNode {
     #[must_use]
     pub fn supports(&self, kind: AccessActionKind) -> bool {
         self.actions.contains(&kind)
+    }
+
+    /// Whether it can be scrolled into view, by itself or with the view around it.
+    #[must_use]
+    pub fn can_be_shown(&self) -> bool {
+        self.viewport.is_some() || self.supports(AccessActionKind::ScrollIntoView)
     }
 
     /// The name to say before the value. A text that shows nothing but itself is named after its
@@ -145,6 +153,7 @@ impl AccessibilityNode {
             shortcut: sem.shortcut.clone(),
             value: sem.value.clone(),
             text_selection: sem.text_selection.clone(),
+            misspelled: sem.misspelled.clone(),
             labelled_by: sem.labelled_by,
             states,
             live: sem.live,
@@ -221,6 +230,57 @@ pub(super) struct Located {
     pub(super) viewports: Vec<Rect>,
 }
 
+/// Puts first what stands above, as eyes read: a widget lays out its parts in the order that suits
+/// it, and a title came after all that is below it.
+///
+/// Only what is wholly above another one in the same column goes before it. Everything else stays as
+/// the widget has it, so columns, rows and tiles keep their order, and a menu comes after the window.
+fn in_reading_order(
+    mut nodes: Vec<AccessibilityNode>,
+    above: &HashSet<WidgetId>,
+) -> Vec<AccessibilityNode> {
+    // What is scrolled out stands at the edge of its view for all that is not in the same one.
+    let seen = |n: &AccessibilityNode| match n.viewport {
+        Some(v) => {
+            let y = n.bounds.y.clamp(v.y, v.bottom().max(v.y));
+            let bottom = n.bounds.bottom().clamp(y, v.bottom().max(y));
+            Rect::new(n.bounds.x, y, n.bounds.width, bottom - y)
+        }
+        None => n.bounds,
+    };
+    let before = |a: &AccessibilityNode, b: &AccessibilityNode| {
+        let (a, b) = match a.viewport == b.viewport {
+            true => (a.bounds, b.bounds),
+            false => (seen(a), seen(b)),
+        };
+        a.y < b.y && a.bottom() <= b.y + 1. && a.x + 1. < b.right() && b.x + 1. < a.right()
+    };
+    let placed = |n: &AccessibilityNode| !n.bounds.is_empty() && !above.contains(&n.id);
+    // Nearly always there is nothing to do.
+    let mut lowest = f32::MIN;
+    let ordered = nodes.iter().enumerate().all(|(i, n)| {
+        if !placed(n) {
+            return true;
+        }
+        let shown = seen(n);
+        let late = n.bounds.bottom().min(shown.bottom()) <= lowest + 1.
+            && nodes[..i].iter().any(|m| placed(m) && before(n, m));
+        lowest = lowest.max(n.bounds.y).max(shown.y);
+        !late
+    });
+    if ordered {
+        return nodes;
+    }
+    let mut out = Vec::with_capacity(nodes.len());
+    while !nodes.is_empty() {
+        let free =
+            |n: &AccessibilityNode| !placed(n) || !nodes.iter().any(|m| placed(m) && before(m, n));
+        let next = nodes.iter().position(free).unwrap_or(0);
+        out.push(nodes.remove(next));
+    }
+    out
+}
+
 /// A window's accessible content at one layout pass.
 #[derive(Debug, Clone, PartialEq)]
 pub struct AccessibilityTree {
@@ -280,6 +340,8 @@ impl AccessibilityTree {
             /// Whether the walk came to it, and whether what it walks now can be used beside it.
             passed: bool,
             usable: bool,
+            /// Everything that is drawn above the window.
+            above: HashSet<WidgetId>,
         }
         fn visit(
             node: &LayoutNode,
@@ -358,10 +420,14 @@ impl AccessibilityTree {
                 walk.path = around;
             }
             walk.usable = usable;
+            if node.role == crate::WidgetRole::Overlay {
+                walk.above.extend(children.iter().map(|c| c.id));
+                walk.above.insert(resolved.id);
+            }
             if hidden {
                 out.append(&mut children);
             } else {
-                resolved.children = children;
+                resolved.children = in_reading_order(children, &walk.above);
                 out.push(resolved);
             }
         }
@@ -376,6 +442,7 @@ impl AccessibilityTree {
             modal: modal(root).map(std::ptr::from_ref),
             passed: false,
             usable: modal(root).is_none(),
+            above: HashSet::new(),
         };
         let mut top = Vec::new();
         visit(root, root, focused, &owners, &mut walk, &mut top);

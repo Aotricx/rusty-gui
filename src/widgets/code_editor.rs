@@ -507,7 +507,9 @@ impl CodeEditor {
 
     fn paste(&mut self, text: &str) {
         if !text.is_empty() {
-            self.edit(|m| m.insert_literal(&text.replace("\r\n", "\n"), false));
+            let text = text.replace("\r\n", "\n");
+            let text = text.replace('\n', self.model.doc().eol());
+            self.edit(|m| m.insert_literal(&text, false));
         }
     }
 

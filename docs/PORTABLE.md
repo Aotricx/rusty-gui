@@ -78,11 +78,55 @@ CSS text overrides do not reflow glyphs drawn into canvas.
 
 ### Mount an application
 
-The root can implement Widget directly or wrap a reactive application with
-ApplicationHost. Start with examples/portable.rs and substitute the factory.
-Use the same crate type declaration as the portable example in Cargo.toml.
-The build driver selects cdylib for WebAssembly and staticlib for the native
-mobile targets. Each browser mount has an independent module instance.
+An application of your own needs two small pieces and Cargo. The folder
+[`template`](../template/README.md) is a project that has both.
+
+The library of the package (`src/lib.rs`) exports the root widget. The factory
+gets whether the page is dark, whether motion is reduced and the route:
+
+```rust,ignore
+#[cfg(target_arch = "wasm32")]
+mod page {
+    use super::{App, open};
+    use rusty_gui::{Theme, platform::portable::PortableHost};
+
+    rusty_gui::export_portable!(App, create);
+
+    fn create(dark: bool, _still: bool, _route: &str) -> PortableHost<App> {
+        PortableHost::new(open(dark), Theme::default_dark())
+    }
+}
+```
+
+And a second program, `src/bin/web.rs`, builds the page:
+
+```rust,ignore
+fn main() -> Result<(), String> {
+    rusty_gui::platform::web::main(env!("CARGO_MANIFEST_DIR"), "My app")
+}
+```
+
+```sh
+rustup target add wasm32-unknown-unknown
+cargo run --bin web -- --serve
+```
+
+It writes a complete folder to `target/web` and shows it on
+`http://127.0.0.1:8080`. Any web server can deliver that folder. `--debug` builds
+faster and larger, `--out <folder>` writes elsewhere. Files in a folder `web` of
+the package are added and replace those of the same name, such as an
+`index.html` of your own. Give the package `default-run` so that `cargo run`
+still opens the window.
+
+Do not write `crate-type = ["cdylib"]` into Cargo.toml, as other guides to
+WebAssembly say. The program above asks for it when it needs it. In Cargo.toml it
+also applies to Windows, where GNU tools cannot link a library with this many
+names. For the native mobile targets build the library as a staticlib, see
+[iOS](../mobile/ios/README.md) and [Android](../mobile/android/README.md).
+
+The root can also wrap a reactive application with ApplicationHost, and
+[examples/portable.rs](../examples/portable.rs) shows a factory that follows the
+settings of the system. Each browser mount has an independent module instance.
 In a custom HTML page, import host.mjs, include the host styles from
 gallery.css, and give the containing element a definite size. The host styles
 start at the comment that names them. Keep the gallery's global page styles

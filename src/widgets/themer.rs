@@ -20,7 +20,7 @@ impl<W> Themer<W> {
 }
 // Keep the common path borrowed. An ancestor can suppress motion without
 // overwriting the subtree's preference when normal motion returns.
-fn effective<'a>(theme: &'a Theme, ctx: &UiContext<'_>) -> std::borrow::Cow<'a, Theme> {
+pub(super) fn effective<'a>(theme: &'a Theme, ctx: &UiContext<'_>) -> std::borrow::Cow<'a, Theme> {
     if ctx.theme.motion.reduced && !theme.motion.reduced {
         let mut quiet = theme.clone();
         quiet.motion.reduced = true;

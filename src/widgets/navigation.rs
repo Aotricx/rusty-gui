@@ -537,6 +537,11 @@ impl SplitView {
         self.list = self.list.with_label(label);
         self
     }
+    /// Shows other rows, see [`List::set_items`].
+    pub fn set_items(&mut self, items: Vec<ListRowItem>) {
+        self.list.set_items(items);
+        self.detail &= self.list.selected_index().is_some();
+    }
     /// Whether the compact detail page is open.
     pub fn showing_detail(&self) -> bool {
         self.detail

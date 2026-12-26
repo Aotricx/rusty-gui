@@ -25,7 +25,7 @@ use super::atspi_map::{
 };
 use crate::accessibility::shape::{TableShape, table_of};
 use crate::accessibility::uia::{self, UiaError};
-use crate::accessibility::words::{Piece, Words};
+use crate::accessibility::words::{Piece, Words, spelled};
 use crate::accessibility::{
     AccessAction, AccessActionKind, AccessRole, AccessValue, AccessibilityChange,
     AccessibilityNode, AccessibilityTree, LivePoliteness, NodeChange, diff_trees,
@@ -726,7 +726,7 @@ impl Model {
                 _ => ok(vec![Value::Bool(false)]),
             },
             (COMPONENT, "ScrollTo") => match (obj, node) {
-                (Obj::Node(id), Some(n)) if n.supports(AccessActionKind::ScrollIntoView) => {
+                (Obj::Node(id), Some(n)) if n.can_be_shown() => {
                     queued.push((id, AccessAction::ScrollIntoView));
                     ok(vec![Value::Bool(true)])
                 }
@@ -939,11 +939,16 @@ impl Model {
                 ok(vec![Value::Int32(start.unwrap_or(0) as i32)])
             }
             "GetAttributes" | "GetAttributeRun" => {
-                ok(vec![plain(), Value::Int32(0), Value::Int32(len as i32)])
+                let at = usize::try_from(int(0)).unwrap_or(0);
+                let (part, wrong) = spelled(&node_text(node), &node.misspelled, at);
+                let told = wrong.then(|| (Value::string("invalid"), Value::string("spelling")));
+                let told = Value::dict(Type::String, Type::String, told.into_iter().collect());
+                let (start, end) = (part.start as i32, part.end as i32);
+                ok(vec![told, Value::Int32(start), Value::Int32(end)])
             }
             "GetDefaultAttributes" | "GetDefaultAttributeSet" => ok(vec![plain()]),
             "ScrollSubstringTo" => {
-                let can = node.supports(AccessActionKind::ScrollIntoView);
+                let can = node.can_be_shown();
                 queued.extend(can.then_some((node.id, AccessAction::ScrollIntoView)));
                 ok(vec![Value::Bool(can)])
             }

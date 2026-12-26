@@ -1,9 +1,9 @@
 //! `FormRow`: a settings-style row whose visible label names the control beside it.
 use super::copy_size;
 use crate::{
-    AccessAction, Canvas, Color, Constraints, Event, EventResponse, FontWeight, LayoutNode, Point,
-    Rect, Size, UiContext, Widget, WidgetId, WidgetRole, font, text::TextLayout,
-    untrusted::display_text,
+    AccessAction, AccessRole, Canvas, Color, Constraints, Event, EventResponse, FontWeight,
+    LayoutNode, MouseButton, Point, Rect, Size, UiContext, Widget, WidgetId, WidgetRole, font,
+    text::TextLayout, untrusted::display_text,
 };
 
 /// A label with an optional description, and the control they belong to.
@@ -11,13 +11,16 @@ use crate::{
 /// The control sits at the trailing edge, or fills the line below in a narrow row. The label and
 /// the description are elements of their own for probes and assistive technology, and the label
 /// names the control, so the control needs no label of its own. The row passes input straight to
-/// the control and shares its id.
+/// the control and shares its id. A click on the label counts as one on its text field, checkbox or
+/// switch.
 pub struct FormRow<W> {
     /// The control the label names.
     pub control: W,
     id: WidgetId,
     label: Copy,
     description: Option<Copy>,
+    /// The label, and the middle of the control a click on it means.
+    link: Option<(Rect, Point)>,
 }
 
 /// A piece of wrapped text and where the last layout put it.
@@ -91,7 +94,25 @@ impl<W: Widget> FormRow<W> {
             id: WidgetId::next(),
             label: Copy::new(label.as_ref()),
             description: None,
+            link: None,
         }
+    }
+
+    /// `e` as the control gets it: what happens on the label happens on the control.
+    fn linked(&self, e: &Event) -> Option<Event> {
+        let (label, middle) = self.link?;
+        let mut e = e.clone();
+        match &mut e {
+            Event::PointerMove(pos)
+            | Event::PointerUp { pos, .. }
+            | Event::PointerDown {
+                pos,
+                button: MouseButton::Left,
+                ..
+            } if label.contains_half_open(*pos) => *pos = middle,
+            _ => return None,
+        }
+        Some(e)
     }
 
     /// Explains the setting under its label.
@@ -198,6 +219,7 @@ impl<W: Widget> Widget for FormRow<W> {
             .label
             .place(Self::label_style(ctx), at, plan.text_width, p.text, ctx);
         let below = label.bounds.bottom() + ctx.theme.spacing.s0_5;
+        let area = label.bounds;
         let mut children = vec![label];
         if let Some(text) = &mut self.description {
             let style = Self::description_style(ctx);
@@ -220,6 +242,14 @@ impl<W: Widget> Widget for FormRow<W> {
                 None => text.text.clone(),
             });
         }
+        self.link = control.labelled_part().and_then(|node| {
+            let role = node.semantics.as_ref()?.role?;
+            let one_place = matches!(
+                role,
+                AccessRole::Checkbox | AccessRole::Switch | AccessRole::TextBox
+            );
+            one_place.then(|| (area, node.bounds.center()))
+        });
         children.push(control);
         LayoutNode::new(self.id, "Form row", WidgetRole::Container, r).with_children(children)
     }
@@ -233,7 +263,13 @@ impl<W: Widget> Widget for FormRow<W> {
     }
 
     fn handle_event(&mut self, e: &Event, ctx: &UiContext<'_>) -> EventResponse {
-        self.control.handle_event(e, ctx)
+        match self.linked(e) {
+            Some(linked) => EventResponse {
+                cursor: None,
+                ..self.control.handle_event(&linked, ctx)
+            },
+            None => self.control.handle_event(e, ctx),
+        }
     }
 
     fn handle_accessibility_action(

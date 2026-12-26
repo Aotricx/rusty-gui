@@ -324,3 +324,46 @@ fn a_menu_in_a_scroll_area_has_a_single_shadow() {
     let (corner, below) = (at(-0.6), at(0.6));
     assert!(corner.abs_diff(below) <= 2, "{corner} beside {below}");
 }
+
+/// Clicks the label of the row, and says whether its control has the keyboard then.
+fn click_label<W: Widget>(host: &mut HeadlessHost<FormRow<W>>) -> bool {
+    let row = host.layout();
+    let label = find(&row, &|n| n.role == WidgetRole::Text).expect("a label");
+    let pos = label.bounds.center();
+    let (button, modifiers) = (MouseButton::Left, Modifiers::default());
+    for event in [
+        Event::PointerMove(pos),
+        Event::PointerDown {
+            pos,
+            button,
+            modifiers,
+        },
+        Event::PointerUp {
+            pos,
+            button,
+            modifiers,
+        },
+    ] {
+        host.dispatch(&event);
+    }
+    host.accessibility_tree().focused().is_some()
+}
+
+#[test]
+fn a_click_on_the_label_means_the_control() {
+    for (theme, compact) in modes() {
+        let mode = (theme, compact);
+        let mut switch = host(FormRow::new(LABEL, Switch::new("")), mode.clone(), 480);
+        assert!(click_label(&mut switch));
+        assert!(switch.widget.control.is_checked());
+
+        let mut field = host(FormRow::new(LABEL, TextBox::new()), mode.clone(), 480);
+        assert!(click_label(&mut field));
+        field.type_text("de");
+        assert_eq!(field.widget.control.value(), "de");
+
+        let mut button = host(FormRow::new(LABEL, Button::new("Delete all")), mode, 480);
+        click_label(&mut button);
+        assert!(!button.widget.control.was_clicked());
+    }
+}

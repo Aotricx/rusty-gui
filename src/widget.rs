@@ -1,5 +1,7 @@
 //! Core `Widget` trait, `UiContext`, stable `WidgetId`, and dismissable `LayerStack`.
 
+use std::cell::RefCell;
+use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::accessibility::text_edit::{self, TextEdit};
@@ -186,6 +188,66 @@ impl<W: Widget + ?Sized> Widget for Box<W> {
         ctx: &UiContext<'_>,
     ) -> EventResponse {
         (**self).handle_accessibility_action(target, action, ctx)
+    }
+}
+
+/// A widget that the application and a container hold together, see [`shared`].
+pub type Shared<W> = Rc<RefCell<W>>;
+
+/// Makes a widget that can go into a container and be read and changed from outside afterwards.
+///
+/// [`Column`](crate::widgets::Column) and the other containers take their children. Put a clone of
+/// the handle in and keep the other one:
+///
+/// ```
+/// use rusty_gui::prelude::*;
+///
+/// let name = shared(TextBox::new());
+/// let page = Column::new().push(FormRow::new("Name", name.clone()));
+/// name.borrow_mut().set_value("Ada");
+/// assert_eq!(name.borrow().value(), "Ada");
+/// ```
+///
+/// Borrow it only for as long as you need it. A borrow that is still there when the window lays
+/// out, paints or handles an event makes the program panic.
+pub fn shared<W: Widget>(widget: W) -> Shared<W> {
+    Rc::new(RefCell::new(widget))
+}
+
+/// Every call borrows the widget for as long as it takes.
+impl<W: Widget + ?Sized> Widget for Shared<W> {
+    fn id(&self) -> WidgetId {
+        self.borrow().id()
+    }
+    fn measure(&self, constraints: Constraints, ctx: &UiContext<'_>) -> Size {
+        self.borrow().measure(constraints, ctx)
+    }
+    fn layout(&mut self, bounds: Rect, ctx: &UiContext<'_>) -> LayoutNode {
+        self.borrow_mut().layout(bounds, ctx)
+    }
+    fn paint(&self, canvas: &mut Canvas<'_>, ctx: &UiContext<'_>) {
+        self.borrow().paint(canvas, ctx);
+    }
+    fn handle_event(&mut self, event: &Event, ctx: &UiContext<'_>) -> EventResponse {
+        self.borrow_mut().handle_event(event, ctx)
+    }
+    fn ime_cursor_rect(&self, ctx: &UiContext<'_>) -> Option<Rect> {
+        self.borrow().ime_cursor_rect(ctx)
+    }
+    fn wants_tick(&self) -> bool {
+        self.borrow().wants_tick()
+    }
+    fn tick_interval_ms(&self) -> Option<f32> {
+        self.borrow().tick_interval_ms()
+    }
+    fn handle_accessibility_action(
+        &mut self,
+        target: WidgetId,
+        action: &AccessAction,
+        ctx: &UiContext<'_>,
+    ) -> EventResponse {
+        self.borrow_mut()
+            .handle_accessibility_action(target, action, ctx)
     }
 }
 

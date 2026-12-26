@@ -58,6 +58,7 @@ pub mod richtext;
 pub mod runtime;
 pub mod scene;
 mod shaping;
+pub mod spelling;
 pub mod svg;
 pub mod syntax;
 pub mod terminal;
@@ -127,7 +128,7 @@ pub use theme::{
 pub use theme_presets::{
     BUILTIN_PRESETS, DATA_PALETTE_LEN, ThemePreset, ThemeSelection, data_color,
 };
-pub use widget::{LayerEntry, LayerKind, LayerStack, UiContext, Widget, WidgetId};
+pub use widget::{LayerEntry, LayerKind, LayerStack, Shared, UiContext, Widget, WidgetId, shared};
 pub use widgets::agent::workbench::{
     AnswerState, AnswerVote, CatalogTool, CompareEvent, ComparedAnswer, ComputerStep,
     ComputerSteps, ComputerStepsEvent, CostEvent, CostMeter, CostOutlook, EvalBoard, EvalCase,
@@ -159,22 +160,22 @@ pub use widgets::{
     MenuItem, Message, MessageAction, MessageActionEvent, MessageActions, MessageRole, Meter,
     MeterPart, ModelOption, ModelPicker, ModelRoute, ModelSelection, ModelSelector, MouseAction,
     MouseArea, Notice, Observation, Opaque, Orb, OrbSize, OrbState, OrbStyle, OrbTint, Overlay,
-    OverlayTone, PageHeader, PageStack, Pager, PaneGrid, PdfView, PdfViewEvent, PdfZoom, PickList,
-    Plan, PlanStep, PointerStyle, Popover, ProgressBar, ProgressRing, ProgressTone, PromptCard,
-    PromptInput, PullToRefresh, QrCode, Queue, QueueItem, QueueMove, QueueSection, Radio, Rating,
-    Reasoning, ReasoningEffort, Responsive, ReviewFile, ReviewLine, RichText, RichTextEditor,
-    RingGauge, RiskLevel, Row, Rsvp, Rule, Scrollable, SearchField, SectionTitle, SecureInput,
-    SegmentOption, SegmentedControl, Sensor, Sheet, SheetSide, SimpleDate, Skeleton, SkeletonText,
-    Slide, SlideDirection, Slider, SortDirection, Sources, Space, Sparkline, SplitView, Stack,
-    StackFrame, StackTrace, StatTile, StatusDot, StatusFilter, StatusPill, StreamingText, Subagent,
-    Submission, Suggestions, Svg, SvgTint, SwipeAction, SwipeActions, SwipeSide, SwipeTone, Switch,
-    TabBar, TabBarItem, TabItem, Table, TableColumn, TableRow, TableSort, Tabs, TabsVariant,
-    TalkMode, TaskItem, TaskList, Terminal, TestCase, TestFailure, TestResults, TestStatus,
-    TestSuite, Text, TextBox, TextEditor, TextResponse, TextSpan, ThemeSelector, Themer,
-    ThinkingKind, ThinkingState, ThreadEntry, ThreadGroup, ThreadSidebar, Tile, TileStrip,
-    Timeline, TimelineEvent, TitleBar, Tone, ToolCall, ToolState, Toolbar, Tooltip, Transition,
-    UptimeStatus, UptimeStrip, UsageLevel, VerticalSlider, VirtualList, VoiceCaption, VoiceEvent,
-    VoiceSession,
+    OverlayTone, PageHeader, PageStack, Pager, Pages, PaneGrid, PdfView, PdfViewEvent, PdfZoom,
+    PickList, Plan, PlanStep, PointerStyle, Popover, ProgressBar, ProgressRing, ProgressTone,
+    PromptCard, PromptInput, PullToRefresh, QrCode, Queue, QueueItem, QueueMove, QueueSection,
+    Radio, Rating, Reasoning, ReasoningEffort, Responsive, ReviewFile, ReviewLine, RichText,
+    RichTextEditor, RingGauge, RiskLevel, Row, Rsvp, Rule, Scrollable, SearchField, SectionTitle,
+    SecureInput, SegmentOption, SegmentedControl, Sensor, Sheet, SheetSide, SimpleDate, Skeleton,
+    SkeletonText, Slide, SlideDirection, Slider, SortDirection, Sources, Space, Sparkline,
+    SplitView, Stack, StackFrame, StackTrace, StatTile, StatusDot, StatusFilter, StatusPill,
+    StreamingText, Subagent, Submission, Suggestions, Svg, SvgTint, SwipeAction, SwipeActions,
+    SwipeSide, SwipeTone, Switch, TabBar, TabBarItem, TabItem, Table, TableColumn, TableRow,
+    TableSort, Tabs, TabsVariant, TalkMode, TaskItem, TaskList, Terminal, TestCase, TestFailure,
+    TestResults, TestStatus, TestSuite, Text, TextBox, TextEditor, TextResponse, TextSpan,
+    ThemeSelector, Themer, ThinkingKind, ThinkingState, ThreadEntry, ThreadGroup, ThreadSidebar,
+    Tile, TileStrip, Timeline, TimelineEvent, TitleBar, Tone, ToolCall, ToolState, Toolbar,
+    Tooltip, Transition, UptimeStatus, UptimeStrip, UsageLevel, VerticalSlider, VirtualList,
+    VoiceCaption, VoiceEvent, VoiceSession, WindowRoot,
 };
 // Sound made visible.
 pub use widgets::{
@@ -202,6 +203,18 @@ pub use window::{AccessibilityNode, AccessibilityTree, Role, WindowAction, Windo
 /// The examples of the guide pages, compiled and run with the documentation tests.
 #[cfg(doctest)]
 mod guide_pages {
+    #[doc = include_str!("../README.md")]
+    struct Readme;
+    #[doc = include_str!("../docs/site/getting-started.md")]
+    struct GettingStarted;
+    #[doc = include_str!("../docs/site/concepts.md")]
+    struct Concepts;
+    #[doc = include_str!("../docs/site/themes.md")]
+    struct Themes;
+    #[doc = include_str!("../docs/AI-GUIDE.md")]
+    struct BuildersGuide;
+    #[doc = include_str!("../docs/SITES.md")]
+    struct Sites;
     #[doc = include_str!("../docs/site/characters.md")]
     struct Characters;
     #[doc = include_str!("../docs/site/ai-widgets.md")]

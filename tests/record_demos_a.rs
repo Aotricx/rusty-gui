@@ -279,23 +279,17 @@ impl<W: Widget> Recorder<W> {
 #[test]
 #[ignore]
 fn hello() {
-    let mut r = Recorder::new(
-        "hello",
-        hello::HelloApp::new(Theme::default_dark()),
-        600,
-        288,
-    );
-    r.click("TextBox(Your name)");
+    let mut r = Recorder::new("hello", hello::hello(true), 600, 288);
+    r.click("Your name");
     r.wait(22);
     r.type_text("Ada");
     r.click("Say hello");
-    assert!(r.host.widget.greeting.starts_with("Hello, Ada!"));
-    // The example's badge is static. Show the greeting status only in this recording.
-    r.host.widget.badge = Badge::new("Greeted")
-        .with_dot(true)
-        .with_tone(Tone::Success);
     r.wait(15);
-    r.modes();
+    r.bounds("Hello, Ada!");
+    for _ in 0..2 {
+        r.click("Dark");
+        r.wait(14);
+    }
     r.finish();
 }
 

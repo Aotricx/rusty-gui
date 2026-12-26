@@ -169,6 +169,7 @@ fn highlighting_is_lossless_and_tracks_block_comments() {
     assert!(lines[1].iter().any(|s| s.kind == String));
     for (tag, lang, line, kind) in [
         ("rs", Language::Rust, "struct Point", Type),
+        ("rust,no_run", Language::Rust, "struct Point", Type),
         ("TS", Language::TypeScript, "let x: number", Type),
         ("js", Language::JavaScript, "f(42)", Function),
         ("py", Language::Python, "def λ(): # hi", Comment),

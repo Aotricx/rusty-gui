@@ -49,6 +49,8 @@ contrast
 Check a theme of your own the same way:
 
 ```rust
+use rusty_gui::prelude::*;
+
 let theme = Theme::generate(
     "Ember",
     "#ea580c",
@@ -77,8 +79,12 @@ radii
 ```
 
 ```rust
+use rusty_gui::prelude::*;
+
+let theme = Theme::default_dark();
 let card = CornerRadii::all(theme.radii.lg);
 let thumb = card.inner(theme.spacing.s2);
+assert!(thumb.top_left < card.top_left);
 ```
 
 ## Spacing
@@ -122,6 +128,8 @@ icons
 ```
 
 ```rust
+use rusty_gui::prelude::*;
+
 let add = IconButton::new(IconName::Plus, "Add project");
 ```
 
@@ -142,17 +150,22 @@ fn greet(name: &str, times: u32) -> String {
 
 ## Use a theme
 
-Pass a theme to a host and read it through the context:
+Pass a theme to the window. Widgets read it through the context:
 
-```rust
-let theme = ThemeSelection {
-    preset_index: 4, // Ember
-    mode: ThemeMode::Light,
-    ..Default::default()
+```rust,no_run
+use rusty_gui::prelude::*;
+
+fn main() -> Result<(), String> {
+    let theme = ThemeSelection {
+        preset_index: 4, // Ember
+        mode: ThemeMode::Light,
+        ..Default::default()
+    }
+    .build_theme();
+
+    let survey = WindowRoot::new(Text::new("How was your day?"));
+    run_window(WindowConfig::desktop("Survey", 960, 640, theme), survey)
 }
-.build_theme();
-
-run_window(WindowConfig::desktop("Survey", 960, 640, theme.clone()), app)?;
 ```
 
-`ThemeSelector` is a ready-made widget that lets people choose a preset, appearance, corner style, density and motion. The [design system](../UI-DESIGN.md) explains the rules behind these values.
+`WindowRoot::set_theme` changes it while the window is open. `ThemeSelector` is a ready-made widget that lets people choose a preset, appearance, corner style, density and motion. The [design system](../UI-DESIGN.md) explains the rules behind these values.

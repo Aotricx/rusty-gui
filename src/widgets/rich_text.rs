@@ -38,6 +38,12 @@ impl TextSpan {
             ..Self::default()
         }
     }
+    /// The same style on other words.
+    #[must_use]
+    pub fn with_text(mut self, text: impl Into<String>) -> Self {
+        self.text = text.into();
+        self
+    }
     /// Sets the typographic weight.
     #[must_use]
     pub fn weight(mut self, weight: FontWeight) -> Self {
@@ -183,6 +189,19 @@ impl RichText {
             by_start: vec![],
             center_single_line: false,
         }
+    }
+    /// Shows other words in the same widget. The selection and the highlights belonged to the old
+    /// ones and are let go.
+    pub fn set_spans(&mut self, spans: impl IntoIterator<Item = TextSpan>) {
+        let next = Self::new(spans);
+        self.spans = next.spans;
+        self.editor = next.editor;
+        self.layout = next.layout;
+        self.fragments = next.fragments;
+        self.highlights = next.highlights;
+        self.by_start = next.by_start;
+        (self.hover, self.active, self.pressed) = (None, None, None);
+        self.dragging = false;
     }
     /// Sets the line breaking strategy.
     #[must_use]

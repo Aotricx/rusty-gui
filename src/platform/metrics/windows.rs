@@ -1075,6 +1075,11 @@ fn os_version() -> Option<String> {
             "ProductName",
         )
         .unwrap_or_else(|| "Windows".into());
+        // The registry of Windows 11 still says "Windows 10 Pro". Its builds begin at 22000.
+        let name = match name.strip_prefix("Windows 10") {
+            Some(edition) if v.build >= 22000 => format!("Windows 11{edition}"),
+            _ => name,
+        };
         format!("{name} ({}.{}.{})", v.major, v.minor, v.build)
     })
 }

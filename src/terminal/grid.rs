@@ -347,6 +347,8 @@ pub struct TerminalState {
     pub(crate) feed_pos: usize,
     pub(crate) join_next: bool,
     pub(crate) kitty: Vec<u8>,
+    /// See [`TerminalState::set_windows_console`].
+    pub(crate) windows_console: bool,
 }
 
 /// Compatibility name for the emulator state.
@@ -389,6 +391,7 @@ impl TerminalState {
             feed_pos: 0,
             join_next: false,
             kitty: Vec::new(),
+            windows_console: false,
         }
     }
 
@@ -442,6 +445,15 @@ impl TerminalState {
     pub(crate) fn partial_input(&self) -> Vec<u8> {
         self.parser.pending()
     }
+    /// Says that the program writes through a Windows console (`ConPTY`). That console knows nothing
+    /// of the history and paints its own screen again after a new size. So a screen that grows gets
+    /// blank rows below. It takes no rows back from the history, or they would be painted over and
+    /// lost. A [`super::Snapshot`] keeps this, and a [`crate::Terminal`] with a pseudo-terminal of
+    /// this computer sets it by itself.
+    pub fn set_windows_console(&mut self, on: bool) {
+        self.windows_console = on;
+    }
+
     /// Resize the grid. Primary-screen content reflows to the new width; the alternate screen
     /// is cropped or padded.
     pub fn resize(&mut self, cols: usize, rows: usize) {
@@ -510,8 +522,13 @@ impl TerminalState {
         let mut out: Vec<Row> = Vec::new();
         let mut cursor = (0usize, 0usize);
         let mut pending = false;
+        // Where the first row of the old screen went.
+        let mut first_live = 0;
         let mut i = 0;
         while i < src.len() {
+            if i == hist_len {
+                first_live = out.len();
+            }
             if keep && i != cursor_row && src[i].fits(cols) {
                 let mut row = std::mem::take(&mut src[i]);
                 row.cells.truncate(cols);
@@ -531,6 +548,9 @@ impl TerminalState {
                 }
                 if i == cursor_row {
                     cursor_idx = Some(cells.len() + screen.x);
+                }
+                if i == hist_len {
+                    first_live = out.len() + cells.len() / cols;
                 }
                 cells.extend_from_slice(&row.cells[..n]);
                 i += 1;
@@ -625,7 +645,10 @@ impl TerminalState {
         for row in &mut out {
             row.cells.resize(cols, fill);
         }
-        let top = out.len().saturating_sub(rows);
+        let mut top = out.len().saturating_sub(rows);
+        if self.windows_console {
+            top = top.max(first_live);
+        }
         let top = top.min(cursor.1);
         let cursor_y = cursor.1 - top;
         let mut screen_rows: VecDeque<Row> = out.drain(top..).collect();
@@ -1512,6 +1535,31 @@ mod tests {
         t.resize(4, 4);
         let shown = [t.line_text(0), t.line_text(1)];
         assert_eq!(shown, ["ab好", "next"]);
+    }
+
+    #[test]
+    fn a_terminal_behind_a_windows_console_loses_no_line_when_it_grows() {
+        let all: Vec<_> = (1..=9).map(|n| format!("line {n}")).collect();
+        let mut t = TerminalState::new(12, 4);
+        t.set_windows_console(true);
+        t.feed_bytes(all.join("\r\n").as_bytes());
+        // A view that joins later knows it from the snapshot.
+        let mut view = TerminalState::restore(&t.serialize(), 100);
+        for t in [&mut t, &mut view] {
+            for (cols, rows, first) in [(12, 7, 6), (12, 2, 8), (20, 6, 8)] {
+                t.resize(cols, rows);
+                // What the console still knows, from the top of its screen.
+                let screen = all[first - 1..].join("\x1b[K\r\n");
+                t.feed_bytes(format!("\x1b[H{screen}\x1b[J").as_bytes());
+                let text: Vec<_> = t.history.iter().chain(&t.screen.rows).collect();
+                let text = text
+                    .iter()
+                    .map(|r| r.cells.iter().map(|c| c.ch).collect::<String>());
+                let text: Vec<_> = text.map(|l| l.trim_end().to_owned()).collect();
+                let written: Vec<_> = text.iter().filter(|l| !l.is_empty()).cloned().collect();
+                assert_eq!(written, all, "{cols}x{rows}");
+            }
+        }
     }
 
     /// Lines that keep their place while the width changes end up as if every one was wrapped anew.

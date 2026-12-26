@@ -71,7 +71,7 @@ jobs:
           components: clippy
           targets: wasm32-unknown-unknown
       - run: ./scripts/dev.sh cargo clippy --target wasm32-unknown-unknown --lib --example portable --example web_runtime -- -D warnings
-      - run: ./scripts/dev.sh cargo check --test portable_widgets --target wasm32-unknown-unknown
+      - run: ./scripts/dev.sh cargo check --test portable_widgets --test template --target wasm32-unknown-unknown
       - run: ./scripts/web.sh
       - run: ./scripts/dev.sh cargo build --target wasm32-unknown-unknown --example web_runtime --release
       - run: node tests/web_runtime.mjs

@@ -131,6 +131,26 @@ test('a typed Ctrl+C is marked on the copy event and empty copies keep the clipb
     assert.deepEqual(f.events.splice(0).map(e=>[e.kind,e.mods]),[[24,0]]);
 });
 
+// Firefox tells the body of a copy while the picture has the keyboard, since nothing on the page is
+// marked. Left to itself it copies stray words of the page.
+test('a copy that the browser tells the page about belongs to the application with the keyboard', async t => {
+    const f=await fixture(t,()=>1);
+    f.setClip('chosen');
+    const copy=()=>{
+        const seen={set:[],prevented:false};
+        globalThis.document.handlers.copy?.({isTrusted:true,target:globalThis.document.body,preventDefault(){seen.prevented=true;},
+            clipboardData:{setData:(type,value)=>seen.set.push(value)}});
+        return seen;
+    };
+    globalThis.document.activeElement=f.canvas;
+    assert.deepEqual(copy(),{set:['chosen'],prevented:true});
+    assert.deepEqual(kinds(f.events),[24]);
+    // What is marked beside the application is the page's.
+    globalThis.document.activeElement={};
+    assert.deepEqual(copy(),{set:[],prevented:false});
+    assert.deepEqual(kinds(f.events),[]);
+});
+
 test('a widget copy during a press reaches the system clipboard', async t => {
     const f=await fixture(t,kind=>kind===7?17:0);
     f.setClip('from a button');
@@ -1036,4 +1056,29 @@ test('larger text of a phone enlarges the screen and stays with the keyboard ope
     assert.deepEqual(size(402,350,20),[322,280],'the keyboard came');
     assert.deepEqual(size(402,800,40),[320,637],'never narrower than the smallest phone');
     assert.deepEqual(size(800,340,20),[753,320],'turned on its side');
+});
+
+test('one press of Enter in a field reaches the application once', async t => {
+    // The application does not say that it handled the key, so the browser goes on with it.
+    const f=await fixture(t);
+    for(const key of ['Enter','Unidentified']) { // a keyboard, and the one of an Android phone
+        for(let i=0;i<2;i++) {
+            f.press(key,{target:f.editor});
+            f.editor.handlers.beforeinput({inputType:'insertLineBreak',cancelable:true,preventDefault(){}});
+            const enters=f.events.splice(0).filter(e=>e.kind===7&&e.text==='Enter');
+            assert.equal(enters.length,1,key);
+        }
+    }
+});
+
+test('the frame around the application goes with a press of the mouse', async t => {
+    const f=await fixture(t);
+    f.press('Tab');
+    assert.equal(f.canvas.style.outline,'');
+    f.canvas.hasPointerCapture=()=>false;f.canvas.setPointerCapture=()=>{};
+    f.canvas.handlers.pointerdown({type:'pointerdown',isTrusted:true,target:f.canvas,isPrimary:true,
+        pointerId:1,pointerType:'mouse',button:0,clientX:20,clientY:30,timeStamp:1,preventDefault(){}});
+    assert.equal(f.canvas.style.outline,'none');
+    f.press('Tab');
+    assert.equal(f.canvas.style.outline,'');
 });

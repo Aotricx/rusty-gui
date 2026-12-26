@@ -788,7 +788,9 @@ impl LiveState {
         if matches!(self.window.kind, WindowKind::Panel(_)) {
             canvas.clear(crate::Color::TRANSPARENT);
         }
-        widget.paint(&mut canvas, &ctx);
+        self.input
+            .with_menu(widget.as_ref())
+            .paint(&mut canvas, &ctx);
         Ok(frame)
     }
 
@@ -1571,10 +1573,12 @@ fn render_frame(this: Id, exposure: Option<NSRect>, update: Id) {
     } else {
         window.theme.palette.bg
     };
-    if let Some(widget) = widget {
+    // A menu for a misspelled word is the window's own and lies over the widgets.
+    let shown = widget.as_ref().map(|w| input.with_menu(w.as_ref()));
+    if let Some(widget) = &shown {
         let capturing = handle.as_ref().is_some_and(|h| h.frame_capture());
         if !capturing && !panel && window.scene.is_none() {
-            recorded = crate::paint::record_native(widget.as_ref(), &ctx, size, bg);
+            recorded = crate::paint::record_native(widget, &ctx, size, bg);
         }
         if recorded.is_none() && window.scene.is_none() {
             if !capturing && !panel {
@@ -1724,7 +1728,7 @@ fn render_frame(this: Id, exposure: Option<NSRect>, update: Id) {
         }
         if backdrop_changed.is_some() {
             // A foreground alone is not a valid Quartz fallback.
-            if let Some(widget) = widget {
+            if let Some(widget) = &shown {
                 painter.paint(pixmap, bg, |canvas| widget.paint(canvas, &ctx));
                 damage = Damage::Full;
                 rects = damage_pixel_rects(&damage, scale, physical);

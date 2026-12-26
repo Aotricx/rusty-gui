@@ -384,6 +384,17 @@ impl Tabs {
         }
         self
     }
+    /// Turns to the page with this ID, as when a link in the app leads there. This is not a choice
+    /// of the person, so [`Self::take_changed`] does not tell of it. Returns whether there is such
+    /// a page.
+    pub fn set_selected(&mut self, id: &str) -> bool {
+        let place = self.items.iter().position(|item| item.id == id);
+        if let Some(i) = place {
+            self.active = i;
+            self.slide = slide_at(i);
+        }
+        place.is_some()
+    }
     /// Current page identifier.
     #[must_use]
     pub fn selected(&self) -> Option<&str> {

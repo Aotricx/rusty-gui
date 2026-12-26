@@ -13,11 +13,13 @@ Use [portable application hosts](PORTABLE.md) to share a root widget between the
 
 `rusty-gui` gives you **two complementary ways** to build UIs, both backed by the same OKLCH design system, TrueType/CoreText font engine, SDF 2D painter, Metal GPU / tiled CPU renderer, and automated geometry prober:
 
-1. **Direct Stateful `Widget` Composition** (best for dashboards, tools, editors, galleries, and custom controls):
+1. **Direct Stateful `Widget` Composition** (what almost every app should use):
+   - Put built-in widgets into containers and the page into a `WindowRoot`, the root that handles background, margin, focus, phone width and dialogs. Keep a hold on a control with `shared(..)`. [Recipe 1](#recipe-1-a-window-and-its-test) is a whole app, and the folder [`template`](../template/README.md) a project to copy.
    - Every control implements `rusty_gui::Widget` (`id`, `measure`, `layout`, `paint`, `handle_event`, optional `ime_cursor_rect`).
-   - Lay out children with `Rect` or `src/layout_engine/` (`solve_flex`, `solve_grid`, `solve_split`, `solve_scrollable`) or container widgets (`Row`, `Column`, `Container`, `Stack`, `Grid`, `Responsive`, `PaneGrid`, `Scrollable`).
+   - In a widget of your own, lay out children with `Rect` or `src/layout_engine/` (`solve_flex`, `solve_grid`, `solve_split`, `solve_scrollable`) or container widgets (`Row`, `Column`, `Container`, `Stack`, `Grid`, `Responsive`, `PaneGrid`, `Scrollable`).
    - Pass `&UiContext` everywhere. Read state directly from widgets (`btn.was_clicked()`, `input.value()`, `tabs.selected()`, `selector.take_changed()`).
-2. **Reactive Elm-Style `Application` + `ApplicationHost`** (best for async, message-driven apps):
+2. **Reactive Elm-Style `Application` + `ApplicationHost`** (for message-driven apps that draw their own controls):
+   - There are elements for transitions, cached and stateful parts, but none for the built-in controls: `examples/reactive.rs` writes its own for a button. Take the first way if you want the widgets below. Work on other threads reaches it through a [`WindowHandle`](site/concepts.md#async-work).
    - Implement `rusty_gui::Application` (`init`, `update -> Task<M>`, `view -> Element<'_, M>`, `subscription -> Subscription<M>`, `theme`, `title`).
    - Run through `ApplicationHost<A>` (which itself implements `Widget`, so it plugs straight into `run_window` and `HeadlessHost`!).
 
@@ -39,22 +41,22 @@ Pick the right built-in widget instead of hand-drawing chrome from scratch.
 | Standard button | `Button` | `Button::new("Save").with_variant(ButtonVariant::Primary \| Secondary \| Ghost \| Danger).with_size(ButtonSize::Sm \| Md \| Lg)`, `was_clicked()` |
 | Keyed toolbar | `ActionStrip` | Chain `.action("open", "Open", Some(IconName::File), false)`, consume `take_action()`. For custom layouts call `start()`, `add()` or `tools()`, and include `nodes()` in the parent. Rows that scroll go between `scroll_in(Some(view))` and `scroll_in(None)`. See `examples/action_strip.rs`. |
 | Icon-only button | `IconButton` | `IconButton::new(IconName::Plus, "Add").with_variant(...)`, `was_clicked()` |
-| Single-line text input | `TextBox` | `TextBox::new().with_placeholder("...").with_value("...").with_error(bool)`, `value()`, `set_value(...)`, blinking caret + selection + IME + undo/redo |
+| Single-line text input | `TextBox` | `TextBox::new().with_placeholder("...").with_value("...").with_error(true)`, `value()`, `set_value(...)`, `was_submitted()` for Enter, blinking caret + selection + IME + undo/redo |
 | Multi-line text editor | `TextEditor` | `TextEditor::new().with_value("...")`, word wrap, vertical scroll, line/word navigation, undo/redo, clipboard |
 | Source code editor, read-only file viewer | `CodeEditor` | `CodeEditor::new(text, Lang::Rust)`, `read_only(true)`, `wrapped(true)`, `find_for("x")`, `goto_line`, `take_changed`; multi-cursor (Alt+click, Primary+D), find/replace (Primary+F/H), syntax colours from theme tokens |
 | File diff (unified / side by side) | `DiffView` | `DiffView::new(DiffModel::from_texts(old, new, DiffOptions::default()))` or `DiffModel::from_patch(&parse_patch(text)[0])`, `with_layout`, `next_hunk`, folds expand on Enter or click. A diff that updates while it is read: `show(path, model)` keeps the line being read in place and remembers each file; a view that is rebuilt: `reading_position()` then `restore_position(&position)` |
 | Commit history with lanes | `CommitGraph` | `CommitGraph::new(Vec<Commit>).with_has_more(true)`, `selected_ids`, `take_activated`, `take_load_more`, `append`, `set_filter` |
-| Search input w/ clear | `SearchField` | `SearchField::new().with_placeholder("Search")`, `query()`, `take_changed()`, `clear_query()` |
+| Search input w/ clear | `SearchField` | `SearchField::new().with_placeholder("Search")`, `query()`, `take_changed()`, `clear_query()`; a `TextBox` that searches takes `with_leading_icon(IconName::Search)` |
 | Searchable dropdown | `ComboBox` | `ComboBox::new(options)`, `.with_placeholder("Find a teammate")`, live filtering, keyboard + pointer popup |
 | Provider, model and reasoning effort | `ModelPicker` | Build a catalog with `ModelRoute::new(provider_id, provider_name, model_id, model_name)`. Add `.effort(id, name, detail)` for each supported level and choose `.default_effort(id)` when applicable. See [Model and effort in the Composers gallery](../examples/gallery/workspace.rs). |
 | Dropdown select | `PickList` | `PickList::new(options).with_placeholder("Choose").with_layers(stack)`, `selected()`, `take_changed()`, `set_options(..)`; arrows, Home/End, Enter/Space, Escape, type-ahead, outside-press dismissal; the popup paints and hit-tests above later siblings in `Column`/`Row`/`Stack` and escapes `Scrollable` viewports |
 | Settings row: label, hint, control | [`FormRow`](../examples/settings_form.rs) | `FormRow::new("Interface language", control).with_description("...")`; the visible label names the control for probes and screen readers, so give the control no label (`Switch::new("")`). Stacks when narrow. Put page padding inside the `Scrollable` so focus rings are not cut off. In a form that lays itself out, add a `WidgetRole::Text` node per label and call `control_node.labelled_by(&label_node)` |
 | Date input + calendar | `DatePicker` | `DatePicker::new()` + `set_date(..)`, `date()`; the field and calendar follow `locale` |
 | Checkbox (tri-state) | `Checkbox` | `Checkbox::new("Alerts").with_checked(true)`, `is_checked()` |
-| Radio option | `Radio` | `Radio::new("Private", selected)`, `was_selected()` |
-| Toggle switch | `Switch` | `Switch::new("Auto-save").with_on(true)`, `is_on()` |
-| Horizontal slider | `Slider` | `Slider::new(0.0..=100.0, 50.0).with_step(1.0)`, `value()` |
-| Vertical slider | `VerticalSlider` | `VerticalSlider::new(0.0..=100.0, 68.0)`, `value()` |
+| Radio option | `Radio` | `Radio::new("Private").with_selected(true)`, `is_selected()`. Clear the others when one is chosen, or use `SegmentedControl` or `PickList`, which do it themselves |
+| Toggle switch | `Switch` | `Switch::new("Auto-save").with_checked(true)`, `is_checked()` |
+| Horizontal slider | `Slider` | `Slider::new(0.0, 100.0, 50.0).with_step(1.0)`, `value()` |
+| Vertical slider | `VerticalSlider` | `VerticalSlider::new(0.0, 100.0, 68.0)`, `value()` |
 | HSB color picker | `ColorPicker` | `ColorPicker::new(color)`, live 2D shade + hue slider + hex input |
 | Full theme switcher | `ThemeSelector` | `ThemeSelector::new().with_selection(sel)`, `take_changed()`, `active_theme()` |
 
@@ -67,13 +69,14 @@ When fitting picker rows, use local heights for the header, search field and lis
 | Need | Widget | Key Constructors & Methods |
 |---|---|---|
 | Segmented switch | `SegmentedControl` | `SegmentedControl::new(vec![SegmentOption::new("day", "Day"), ...])`, `selected()`, `take_changed()` |
-| Page tabs | `Tabs` | `Tabs::new(vec![TabItem::new("id", "Label")]).with_variant(TabsVariant::Underline \| Pill)`, `selected()`. Equal parts of the width; `with_natural_widths()` for a page's own tabs: each as wide as its words, from the left, in more rows when they do not fit |
+| Page tabs | `Tabs` | `Tabs::new(vec![TabItem::new("id", "Label")])`, `with_variant(TabsVariant::Pill)`, `selected()`, `set_selected("id")`, `take_changed()`. Equal parts of the width; `with_natural_widths()` for a page's own tabs: each as wide as its words, from the left, in more rows when they do not fit |
+| The page under the tabs | `Pages` | `Pages::new().push("books", page)`, `show("books")` when `tabs.take_changed()`, `shown()`. Hidden pages keep their state |
 | Closable document tabs | `DocumentTabs` | `DocumentTabs::new(vec![DocumentTab::new("id", "Index").with_dirty(true)])`, `open(...)`, `take_closed()`, `take_add_requested()`. Edges fade on overflow. Down or the chevron opens tab search. Use `with_layers(...)`, `set_viewport(...)`, and route events first and paint last while `is_open()`. |
-| Application menu bar | `MenuBar` | `MenuBar::new(vec![("File", items), ...])`, `take_action()` |
+| Application menu bar | `MenuBar` | `MenuBar::new([("File", vec![MenuItem::action("open", "Open")])])`, `take_action()` |
 | Right-click context menu | `ContextMenu<W>` | `ContextMenu::new(child, items)`, `take_action()` |
-| Dropdown menu button | `MenuButton` | `MenuButton::new("Actions", items)`, `take_action()` |
+| Dropdown menu button | `MenuButton` | `MenuButton::new("Actions", items)`, `take_activated()` |
 | Scrollable viewport | `Scrollable<W>` | `Scrollable::new(child)`, clipped viewport, scrollbars (a tap in their wide hit area goes to the control below, a drag scrolls), nested wheel remainder, `scroll_to_smooth` / `scroll_to_rect_smooth` |
-| 100k+ row virtual list | `VirtualList` | `VirtualList::new(count, row_height, renderer)`, O(visible + overscan), `scroll_to_row_smooth` |
+| 100k+ row virtual list | `VirtualList` | `VirtualList::new(100_000, \|row\| format!("Row {row}"))`, `set_row_height(key, height)`, `selected_key()`, `scroll_to_row_smooth`; lays out only what is visible |
 | Reorderable drag list | `DragList` | `DragList::new(vec![DragItem::new("id", "Title")])`, pointer + `Alt+Up/Down`, `take_reordered()` |
 | Folder navigation and preview | `FileBrowser::new(root, entries)` or `FileBrowser::lazy(root)`, `take_request()`, `supply_folder()`, `supply_preview()`. Compose separately with `FileTree::new(nodes).with_explorer_style(true)`, `FileCollection` and `FilePreview`. |
 | Code review across threads | `ThreadSidebar::new(groups)`, `take_opened()`, `ChangeReview::new(files)`, `take_event()` |
@@ -81,11 +84,12 @@ When fitting picker rows, use local heights for the header, search field and lis
 | OS file drop zone | `DropZone` | `DropZone::new("Drop files here")`, handles `Event::FileDrop`, `take_dropped()` |
 | Video and sound | `MediaPlayer` | `MediaPlayer::open("Reef", &file)` or `new(title, Player::open_address(url))`, `with_full_screen()`, `sound_only()`, `take_event()`. Decoders of the system or browser, pictures drawn as part of the widget |
 | PDF documents | `PdfView` | `PdfView::open(&file)`, `find()`, `go_to()`, `set_zoom()`, `take_event()` (`Address` for links outside: check, then open). For a document elsewhere implement `PdfSource`. Pages as pictures or text without a view: `pdf::PdfDocument` |
-| Recursive split panes | `PaneGrid` | `PaneGrid::new(...)`, drag-resizable dividers, split/close/maximize/restore |
-| Master-detail split | `SplitView` | `SplitView::new(items)`, responsive list/detail view |
-| Flex / Grid / Stack / Box | `Row`, `Column`, `Container`, `Stack`, `Grid`, `Responsive` | Backed by `layout_engine`, full focus & event routing |
+| Recursive split panes | `PaneGrid` | `PaneGrid::new(child)`, drag-resizable dividers, split/close/maximize/restore |
+| Master-detail split | `SplitView` | `SplitView::new(items)`, `set_items(items)`, `selected_index()`, responsive list/detail view |
+| Flex / Grid / Stack / Box | `Row`, `Column`, `Container`, `Stack`, `Grid`, `Responsive` | `Column::new().push(child).push_sized(child, Sizing::fill())`; `Grid::fitting(240.0)` picks the number of columns. They route events and move the focus. Wrap a child in `shared(..)` to ask it things later |
 | Dividers & spacers | `Rule`, `Space` | `Rule::horizontal()`, `Rule::vertical()`, `Space::new(w, h)` |
-| Subtree theme override | `Themer<W>` | `Themer::new(theme, child)` |
+| Root of a window | `WindowRoot<W>` | `WindowRoot::new(page).on_event(\|screen, event\| {})`: background, margin, Tab, phone width, `set_theme(theme)`, `show("ask", dialog)` and `take_answer("ask")` |
+| Subtree theme override | `Themer<W>` | `Themer::new(child, theme)` |
 | Pointer / hover / opaque | `MouseArea<W>`, `Hover<W>`, `Opaque<W>` | Custom pointer actions, cursor overrides, event absorption |
 | Animations & wrappers | `Fade<W>`, `Slide<W>`, `Collapse<W>`, `Crossfade<A, B>`, `Transition` | Calm 120–240ms bounce-free wrappers, analytical `Spring`, `Keyframe`/`AnimationTimeline`, `stagger_delay`, `motion.reduced` |
 | Viewport & memoization | `Sensor`, `Lazy`, `Kept<W>`, `Component` | Viewport observation, memoized subtrees, kept panels of a window you draw yourself, local component state |
@@ -105,16 +109,16 @@ See [`examples/phone.rs`](../examples/phone.rs) for all of them in one app, and 
 ### Content, Surfaces & Rich Media
 | Need | Widget | Key Constructors & Methods |
 |---|---|---|
-| Selectable text | `Text` | `Text::new("...")`, wrapping, ellipsis, drag select, `Cmd/Ctrl+C` |
+| Selectable text | `Text` | `Text::new("...")`, `set_text("...")`, wrapping, ellipsis, drag select, `Cmd/Ctrl+C` |
 | Formatted editing (notes, mail, messages) | `RichTextEditor` | `RichTextEditor::new().with_people(people)`, `set_markdown` / `set_html` / `set_prosemirror`, `markdown(ImageSyntax)` / `html()` / `prosemirror()`, `take_changed()`, `editor_mut()` for toolbar commands |
 | Excalidraw diagrams | `diagram::DiagramEditor` | `DiagramEditor::with_scene(Scene::parse(text)?)`, `state_mut()`, `scene.to_json_string()`, `export_png` / `export_svg` |
-| Styled text + links | `RichText` | `RichText::new(vec![TextSpan::new("...").bold(), TextSpan::link("id", "Docs")])`, `take_activated_link()` |
+| Styled text + links | `RichText` | `RichText::new([TextSpan::new("New: ").weight(FontWeight::Bold), TextSpan::new("Docs").link(7)])`, `take_activated()` returns the number of the link |
 | Full Markdown document | `MarkdownView` | `MarkdownView::new(markdown_str)`, headings, tables, nested lists, tasks and quotes, links and bare web addresses, embedded `CodeBlock`s. For a reply that arrives in chunks use `StreamingText`, which reads each line once |
 | Syntax-highlighted code | `CodeBlock` | `CodeBlock::new(Language::Rust, source)`, line numbers + Copy button |
 | Full terminal emulator | `Terminal` | `Terminal::new()` + `with_pty(pty)` / `with_clipboard`; alternate screen, scroll regions, wide/emoji/combining cells, SGR + truecolor, mouse 1000/1002/1003 (legacy, 1005, 1015, SGR 1006), bracketed paste, focus events, kitty keyboard flags, OSC 0/2/4/7/8/10-12/52 (52 denied unless `ClipboardAccess` allows it), DA/DSR/CPR/DECRQM/DECRQSS/XTVERSION replies, reflow resize, search, link detection, `serialize()`/`restore()` (including a held 2026 frame), keypad-aware `encode_key_at` (`KeyDown.keypad`). `FontRole::Mono` defaults to a fixed-pitch system face (`font::default_mono_family`); `font::set_family(FontRole::Mono, ..)` picks another. Custom painters draw box and block glyphs with `widgets::terminal::boxdraw::draw`. Headless-test via `TerminalState::feed_bytes` |
-| Card / Tiles | `Card`, `Tile`, `TileStrip` | `Card::new().with_title("...").with_subtitle("...").with_footer("...")` |
-| Structured list | `List` | `List::new(vec![ListRowItem::new("id", "Title")]).with_variant(ListVariant::Inset \| Default \| Dense)` |
-| Sortable data table | `Table` | `Table::new(columns, rows)`, column sort + keyboard nav |
+| Card / Tiles | `Card`, `Tile`, `TileStrip` | `Card::new().with_title("...").with_subtitle("...").with_footer_text("...")`. It holds text, not other widgets |
+| Structured list | `List` | `List::new(vec![ListRowItem::new("id", "Title")])`, `with_variant(ListVariant::Dense)`, `selected_index()`, `was_activated()`, `set_items(items)` keeps the selected row |
+| Sortable data table | `Table` | `Table::new(vec![TableColumn::new("pages", "Pages")], vec![TableRow::new("id", vec!["304".into()])])`, `selected_index()`, `set_rows(rows)` keeps sorting and the selected row. Numbers sort as numbers. Draws only visible rows, so 10,000 are fine |
 | Badges, chips, banners | `Badge`, `Dot`, `Chip`, `Notice`, `EmptyState` | Semantic `Tone::{Neutral, Accent, Info, Success, Warning, Danger}` |
 | User avatar + presence | `Avatar` | `Avatar::new("Ada Lovelace").with_size(AvatarSize::Md).with_status(AvatarStatus::Online)` |
 | Headers & key-values | `PageHeader`, `SectionTitle`, `Eyebrow`, `Toolbar`, `Details` | Clean typographic hierarchy |
@@ -129,8 +133,8 @@ See [`examples/phone.rs`](../examples/phone.rs) for all of them in one app, and 
 |---|---|---|
 | Sparkline w/ scrub | `Sparkline` | `Sparkline::new(values).with_goal(v)` |
 | Stat KPI card | `StatTile` | `StatTile::new("Coverage", "84 km").with_delta(16.4)` |
-| Bar chart | `Bars` | `Bars::new(values)` |
-| Progress / segmented bar | `ProgressBar`, `Meter` | `ProgressBar::new(0.62)`, `Meter::new(0.62).with_label("Compute").with_value("62%")` |
+| Loads side by side, such as processor cores | `Bars` | `Bars::new(vec![0.4, 0.9]).with_label("Cores")`. Each value is a load from 0 to 1, colored when it gets high. For other numbers divide by the largest and give `with_thresholds(2.0, 2.0)` |
+| Progress / segmented bar | `ProgressBar`, `Meter` | `ProgressBar::new(62.0, 100.0)`, `Meter::new(0.62).with_label("Compute").with_value("62%")` |
 | Ring / dual ring gauge | `RingGauge`, `DualRing`, `ProgressRing` | `RingGauge::new(0.72).with_readout("72%")`, `DualRing::new(0.88, 0.54)`, `ProgressRing::new(None)` |
 | Heatmap / Uptime / Timeline | `Heatmap`, `UptimeStrip`, `Timeline` | Keyboard-navigable, WCAG-verified |
 | Loading placeholders | `Skeleton`, `SkeletonText` | Calm shimmer respecting `motion.reduced` |
@@ -238,6 +242,8 @@ Guide: [guides.md](site/guides.md). See `examples/guides.rs`.
 | Process that outlives the app | `DaemonDir::new(dir)?.spawn("name", DaemonCommand::new(exe).inherit(fd), timeout)`; the daemon calls `daemon::publish_endpoint(&Endpoint::Unix(path))`; later `dir.find("name")` and `dir.connect("name")` |
 | Watch a folder tree | `Watcher::new(root, Duration::from_millis(150), window_sink(&handle))`; widgets decode `WatchEvent::from_event(&ev)`; `rescan` means re-read the tree |
 | Open the first window sooner | `rusty_gui::prepare_window()` as the first line of `main`, before the application loads its state (macOS compiles the Metal programs meanwhile) |
+| Remember settings until the next start | `platform::saved::read("my-app", "dark")`, `saved::write("my-app", "dark", "yes")?`, `saved::folder("my-app")` for files of your own. A file on a computer, `localStorage` in a browser |
+| Build an own app for browsers | `platform::web::main(env!("CARGO_MANIFEST_DIR"), "Title")` in `src/bin/web.rs`, then `cargo run --bin web -- --serve`. See [mount an application](PORTABLE.md#mount-an-application) |
 | Wake a window from any thread | `let h = WindowHandle::new(); run_window(config.with_handle(h.clone()), w)`; then `h.wake()`, `h.request_redraw()`, `h.post_user_event(tag, data)`, `h.post_event(ev)`, `h.waker()` (an `Arc<dyn Fn() + Send + Sync>`); widgets receive `Event::Wake` / `Event::User`. Headless: `host.handle()` + `host.pump_wakes()` |
 | Non-blocking file dialogs | `FileDialog::new().pick_file_async(&handle)` -> `DialogRequestId`; result arrives as `Event::FileDialog(FileDialogEvent { request, outcome })`; `pick_*_channel(Some(&handle))` returns a `Receiver` instead |
 | Animation discovered in layout | `fn wants_tick(&self) -> bool` on `Widget` (default `false`); hosts poll it after every layout pass; containers forward to children |
@@ -279,9 +285,15 @@ that path too. Stop the clock on loss of visibility and show a still for reduced
 Always pull colors, radii, spacing, heights, and type sizes from `ctx.theme`:
 
 ```rust
-let t = ctx.theme;
-let p = &t.palette;
-let s = t.spacing;
+use rusty_gui::prelude::*;
+
+fn paint_title(canvas: &mut Canvas<'_>, area: Rect, ctx: &UiContext<'_>) {
+    let t = ctx.theme;
+    let (p, s) = (&t.palette, t.spacing);
+    canvas.fill_rounded_rect(area, CornerRadii::all(t.radii.lg), p.surface);
+    let at = Point::new(area.x + s.s4, area.y + s.s3);
+    canvas.draw_text("Title", at, t.type_scale.heading, FontWeight::SemiBold, p.text);
+}
 ```
 
 ### Surfaces and ink
@@ -307,49 +319,58 @@ Use `Pace::Fast.duration(&t.motion)` for local feedback or the standard wrappers
 
 ## 4. Copy-Paste App Recipes
 
-### Recipe 1: Minimal Native Window + Headless Snapshot (see `examples/hello.rs`)
+### Recipe 1: A window and its test
 
-```rust
-use rusty_gui::platform::headless::HeadlessHost;
-use rusty_gui::prelude::*;
+[`examples/hello.rs`](../examples/hello.rs) is this app with a switch for the dark theme.
 
-struct HelloApp {
-    id: WidgetId,
-    bounds: Rect,
-    name: TextBox,
-    greet: Button,
-    status: String,
-    focused_child: Option<WidgetId>,
-}
+```rust,no_run
+use rusty_gui::{platform::headless::HeadlessHost, prelude::*};
 
-impl HelloApp {
-    fn new() -> Self {
-        Self {
-            id: WidgetId::next(),
-            bounds: Rect::ZERO,
-            name: TextBox::new().with_placeholder("Ada Lovelace"),
-            greet: Button::new("Say hello").with_variant(ButtonVariant::Primary),
-            status: "Enter a name and press Say hello.".into(),
-            focused_child: None,
+fn hello() -> WindowRoot<Column> {
+    let name = shared(TextBox::new().with_placeholder("Ada Lovelace"));
+    let greet = shared(Button::new("Say hello").with_variant(ButtonVariant::Primary));
+    let status = shared(Text::new("Type your name and press Enter."));
+    let page = Column::new()
+        .push(FormRow::new("Your name", name.clone()))
+        .push(greet.clone())
+        .push(status.clone());
+    // Runs after every event: ask the controls what happened, and change what should change.
+    WindowRoot::new(page).on_event(move |_, _| {
+        if greet.borrow_mut().was_clicked() | name.borrow_mut().was_submitted() {
+            let words = format!("Hello, {}!", name.borrow().value());
+            status.borrow_mut().set_text(words);
         }
-    }
+    })
 }
-// Implement Widget: measure -> layout -> paint -> handle_event
-// Run live: run_window(WindowConfig::desktop("Hello", 480, 260, Theme::default_dark()), HelloApp::new())
-// Or snapshot headlessly:
-//   let mut host = HeadlessHost::new(HelloApp::new(), Theme::default_dark(), 480, 260, 2.0, false);
-//   assert!(host.audit().is_empty());
-//   host.render_to_png(".private/evidence/hello.png")?;
+
+fn main() -> Result<(), String> {
+    let config = WindowConfig::desktop("Hello", 600, 320, Theme::default_dark());
+    run_window(config, hello())
+}
+
+#[test]
+fn it_greets() {
+    let mut host = HeadlessHost::new(hello(), Theme::default_dark(), 600, 320, 2.0, false);
+    host.click_on("Your name").unwrap();
+    host.type_text("Ada");
+    host.click_on("Say hello").unwrap();
+    assert!(host.accessibility_tree().find_by_name("Hello, Ada!").is_some());
+    assert!(host.audit().is_empty());
+    host.render_to_png("hello.png").unwrap(); // look at it
+}
 ```
 
-### Recipe 2: Multi-Theme Live Switcher
+### Recipe 2: Let people choose the theme
 
 ```rust
-// Inside your root widget:
-if self.selector.take_changed() {
-    self.theme = self.selector.active_theme();
-    // Pass &UiContext { theme: &self.theme, ..*ctx } to all children!
-}
+use rusty_gui::prelude::*;
+
+let selector = shared(ThemeSelector::new());
+let _screen = WindowRoot::new(selector.clone()).on_event(move |screen, _| {
+    if selector.borrow_mut().take_changed() {
+        screen.set_theme(selector.borrow().active_theme());
+    }
+});
 ```
 
 ### Recipe 3: Reactive Elm `Application` with Async `Task::perform` / `Task::then`
@@ -365,9 +386,12 @@ See [`examples/reactive.rs`](../examples/reactive.rs) and `src/runtime/applicati
 use rusty_gui::ipc::{HttpMethod, HttpRequest, http_request_tcp, parse_json};
 use std::time::Duration;
 
-let req = HttpRequest::new(HttpMethod::Get, "/health");
-let res = http_request_tcp("127.0.0.1:8080", &req, Duration::from_secs(5))?;
-let json = parse_json(res.body_str()?)?;
+fn health() -> Result<bool, Box<dyn std::error::Error>> {
+    let req = HttpRequest::new(HttpMethod::Get, "/health");
+    let res = http_request_tcp("127.0.0.1:8080", &req, Duration::from_secs(5))?;
+    let json = parse_json(res.body_str()?)?;
+    Ok(json.get("ready").is_some())
+}
 ```
 
 Also available: `WsConnection::connect_tcp` (RFC 6455 WebSocket), `http_request_unix` (Unix sockets), and `RpcClient` (NDJSON JSON-RPC integrated with `Task`).
@@ -377,11 +401,13 @@ Also available: `WsConnection::connect_tcp` (RFC 6455 WebSocket), `http_request_
 ```rust
 use rusty_gui::crypto::*;
 
-let mut rng = OsRandom; // unix and windows; use TestRandom in tests
-let key = P256SecretKey::generate(&mut rng)?;
-let sig = key.sign(b"message"); // RFC 6979, 64-byte r||s
-assert!(key.public_key().verify(b"message", &sig));
-let sealed = aes256_gcm_seal(&[0; 32], &[0; 12], b"aad", b"plaintext")?;
+fn sign_and_seal() -> Result<Vec<u8>, Box<dyn std::error::Error>> {
+    let mut rng = OsRandom; // unix and windows; use TestRandom in tests
+    let key = P256SecretKey::generate(&mut rng)?;
+    let sig = key.sign(b"message"); // RFC 6979, 64-byte r||s
+    assert!(key.public_key().verify(b"message", &sig));
+    Ok(aes256_gcm_seal(&[0; 32], &[0; 12], b"aad", b"plaintext")?)
+}
 ```
 
 Provides SHA-256/512, HMAC-SHA-256, HKDF, AES-256-GCM, P-256 (ECDSA, ECDH, SPKI/raw/JWK), Ed25519 verification, base64url, hex, DEFLATE/gzip/zlib and OS randomness. Secret-dependent paths are constant time by construction; see the module docs for the exact posture. `OsRandom` uses `/dev/urandom` on Unix and `BCryptGenRandom` on Windows. Never invent a protocol on top of these without review.
@@ -392,12 +418,21 @@ Provides SHA-256/512, HMAC-SHA-256, HKDF, AES-256-GCM, P-256 (ECDSA, ECDH, SPKI/
 use rusty_gui::net::{HttpsClient, RedirectPolicy, Request, SseStream, WsClientConfig, connect_ws};
 use rusty_gui::ipc::WsMessage;
 
-let client = HttpsClient::new().with_redirects(RedirectPolicy::Follow { max: 5, same_host_only: false });
-let res = client.send(&Request::get("https://api.example.com/v1/me")?.with_bearer(&token))?; // token never leaves that origin
-let mut events = SseStream::open(&client, Request::get("https://db.example.com/feed.json")?, None)?;
-while let Some(event) = events.next_event()? { /* event.event, event.data */ }
-let mut ws = connect_ws("wss://relay.example.com/v1/host", &WsClientConfig::default())?;
-ws.send(&WsMessage::Text("hello".into()))?;
+fn talk(token: &str) -> Result<(), Box<dyn std::error::Error>> {
+    let follow = RedirectPolicy::Follow { max: 5, same_host_only: false };
+    let client = HttpsClient::new().with_redirects(follow);
+    // The token never leaves that origin.
+    let me = Request::get("https://api.example.com/v1/me")?.with_bearer(token);
+    let _answer = client.send(&me)?;
+    let feed = Request::get("https://db.example.com/feed.json")?;
+    let mut events = SseStream::open(&client, feed, None)?;
+    while let Some(event) = events.next_event()? {
+        println!("{:?} {}", event.event, event.data);
+    }
+    let mut ws = connect_ws("wss://relay.example.com/v1/host", &WsClientConfig::default())?;
+    ws.send(&WsMessage::Text("hello".into()))?;
+    Ok(())
+}
 ```
 
 TLS comes from the operating system (Network.framework on macOS, SChannel on Windows, the system OpenSSL loaded with `dlopen` elsewhere), always verifies the chain and the host name, and fails with `TlsError::Unavailable` rather than falling back to plaintext. Everything blocks: run it on a worker. `TlsConfig::with_root_pem` adds a trust anchor for private PKI and local fakes. See `src/net/tls/mod.rs` for the backend table and failure semantics.
@@ -425,7 +460,8 @@ Rules of thumb:
 - **Catch silent appearance changes with verification mode.** `host.set_reuse_verification(true)` makes every `Lazy` recompute layout, paint, key scopes and focus registrations *and* compare them with what reuse would have served; differences are returned by `host.take_reuse_mismatches()` as `tree::reuse::ReuseMismatch { id, label, kind, detail }`. A mismatch means a widget changed appearance without `mark_dirty`, a tick request or a captured event. Run it in tests (see `tests/reuse_verify.rs`, which drives every gallery section); it costs a full frame, so keep it off in production.
 - Paint into a recording canvas with fills, not `Canvas::clear`: a group containing a surface clear cannot be captured as a reusable fragment.
 
-```rust
+```rust,ignore
+// A sketch. `tests/reuse_verify.rs` and `examples/reactive.rs` have whole ones.
 let expanded = Component::new(false);          // lives beside the model
 // in Application::view:
 let body = self.lazy.view((self.doc_rev, expanded.revision()), || build_body());
@@ -440,11 +476,21 @@ let body = expanded.view(body, |open, local| match local {
 `Lazy` needs a declarative tree. A host that owns its widgets and lays all of them out for every frame wraps the large ones in `Kept`:
 
 ```rust
-let mut panel = Kept::new(Box::new(panel) as Box<dyn Widget>);
-// for every frame:
-panel.set_revision(model.changes_of(chat));   // what the panel reads from outside
-let node = panel.layout(rect, ctx);           // the kept one, if nothing changed
-panel.paint(canvas, ctx);                     // the same drawing again, moved if it moved
+use rusty_gui::prelude::*;
+
+/// For every frame. `changes` counts what the panel reads from outside.
+fn frame(
+    panel: &mut Kept<Box<dyn Widget>>,
+    changes: u64,
+    place: Rect,
+    canvas: &mut Canvas<'_>,
+    ctx: &UiContext<'_>,
+) -> LayoutNode {
+    panel.set_revision(changes);
+    let node = panel.layout(place, ctx); // the kept one, if nothing changed
+    panel.paint(canvas, ctx); // the same drawing again, moved if it moved
+    node
+}
 ```
 
 - It notices theme, scale, compact mode, size, visibility, focus, fonts, language, what a phone draws over the window and animations itself. Every event makes the panel anew, except ticks and pointer moves that it answered without `needs_repaint`.
@@ -496,11 +542,12 @@ Install the two default bindings with `host.install_devtools_bindings()` (it ext
 2. **Audit all four input and theme combinations.** Adapt this loop to your widget. Add independent gap and content assertions for wrapped controls, intentional overlays and clipped scroll regions.
 
    ```rust
-   use rusty_gui::{Theme, platform::headless::HeadlessHost};
+   use rusty_gui::{platform::headless::HeadlessHost, prelude::*};
 
+   let my_view = || WindowRoot::new(Column::new().push(Button::new("Save")));
    for theme in [Theme::default_dark(), Theme::default_light()] {
        for (compact, width) in [(false, 960), (true, 320), (true, 390)] {
-           let mut host = HeadlessHost::new(MyView::new(), theme.clone(), width, 640, 2.0, compact);
+           let mut host = HeadlessHost::new(my_view(), theme.clone(), width, 640, 2.0, compact);
            let findings = host.audit();
            assert!(findings.is_empty(), "{width} compact={compact}: {findings:#?}");
        }
@@ -525,6 +572,24 @@ macOS decodes most codecs, and its player (AVFoundation) refuses many of the fil
 Cut leaves the selection in place if the clipboard reports a failed write. In the code editor, Cut with selected text leaves unselected text at other carets alone. With no selection it cuts the current line. Pasting a single bracket or quote inserts it literally. Undo removes the paste separately from the preceding typing. What a held Backspace or Delete removed comes back with one undo.
 
 Code editor clicks, vertical navigation and soft wraps keep accents and joined emoji together. Enter in the replacement field replaces the current match and selects the next one. All replaces every match in one undo step, even when the counter shows `10000+`. The limit applies to highlights.
+
+## Spelling (`rusty_gui::spelling`)
+
+A field for sentences underlines a misspelled word once the person has finished it. Say what a field is for, the rest is done by the widget and the window:
+
+| Field | Checked |
+| --- | --- |
+| `TextEditor`, `RichTextEditor` | Yes, without its code blocks, inline code, links and mentions |
+| `TextBox` | Only as `TextKind::Prose` (a title, a comment) or `TextKind::Message` |
+| `TextKind::Code`, `Plain`, `Email`, `Address`, `Secret`, `CodeEditor`, terminals | Never |
+
+In a checked field, paths, addresses, names of files and functions, words with digits and words in capitals are left alone. Checking starts when a field gets the keyboard, so a page of filled-in fields stays calm. The menu belongs to the window: a right click on a marked word never reaches your widget, one beside it does.
+
+- `set_enabled(false)` turns it off for every window. Offer that in your settings.
+- **macOS** and **Windows** use the checker, the languages and the learned words of the system. **Linux** uses Enchant or Hunspell when they are installed with a dictionary. Without one nothing is underlined, and `is_available()` is `Some(false)`, so that you can say how to get one.
+- **Web pages and phones** have no underline. A browser does not tell a page which words are wrong, and underlines only text that it draws itself. The keyboard of a phone corrects what is typed in a field for sentences.
+- Headless hosts check nothing, so a picture is the same everywhere. In a test give a checker of your own with `use_checker`, which answers at once. See `tests/spelling.rs`.
+- A text widget of your own reports its words with `Semantics::with_misspelled`, and the window adds the menu.
 
 ## Input methods
 
@@ -561,7 +626,9 @@ timer once everything is parked. Work that is parked with no timer left is repor
 `SchedulerError::Deadlock`; a runaway loop hits `StepLimit`.
 
 ```rust
-use rusty_gui::runtime::{with_scheduler, failing_seeds, TestScheduler};
+use rusty_gui::runtime::with_scheduler;
+use std::time::Duration;
+
 with_scheduler(|s| {                       // runs once per seed
     let s2 = s.clone();
     s.spawn(async move { s2.sleep(Duration::from_secs(5)).await; /* ... */ });

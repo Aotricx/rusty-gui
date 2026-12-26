@@ -753,6 +753,22 @@ fn a_pasted_bracket_is_literal_and_undo_keeps_the_previous_typing() {
 }
 
 #[test]
+fn pasted_lines_take_the_line_ends_of_the_file() {
+    for (file, end) in [("one\r\ntwo\r\n", "\r\n"), ("one\ntwo\n", "\n")] {
+        for clipboard in ["a\nb\n", "a\r\nb\r\n"] {
+            let mut clip = Shared::default();
+            let mut e = CodeEditor::new(file, Lang::Plain).with_clipboard(clip.clone());
+            let theme = Theme::default_dark();
+            let c = ctx(&theme, Some(e.id()), false);
+            e.layout(R, &c);
+            clip.write_text(clipboard).unwrap();
+            e.handle_event(&chord('v'), &c);
+            assert_eq!(e.text(), format!("a{end}b{end}{file}"));
+        }
+    }
+}
+
+#[test]
 fn replace_advances_to_the_very_next_match() {
     let (mut e, theme) = setup("foo foo foo", Lang::Plain);
     let c = ctx(&theme, Some(e.id()), false);

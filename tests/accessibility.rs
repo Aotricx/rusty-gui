@@ -152,6 +152,62 @@ fn root(children: Vec<LayoutNode>) -> LayoutNode {
 }
 
 #[test]
+fn what_stands_above_is_read_first_and_columns_stay_together() {
+    let at = |id: u64, name: &str, x: f32, y: f32, w: f32| {
+        let mut n = node(id, name);
+        n.bounds = Rect::new(x, y, w, 20.);
+        n
+    };
+    let mut menu = at(9, "menu", 50., 0., 100.);
+    menu.role = WidgetRole::Overlay;
+    let page = root(vec![
+        at(2, "side 1", 0., 0., 40.),
+        at(3, "side 2", 0., 60., 40.),
+        // The page was laid out from its rows to its title.
+        at(4, "row 1", 50., 60., 60.),
+        at(5, "end of row 1", 120., 60., 80.),
+        at(6, "row 2", 50., 90., 150.),
+        at(7, "words", 50., 30., 150.),
+        at(8, "title", 50., 0., 150.),
+        menu,
+    ]);
+    let tree = AccessibilityTree::from_layout(&page, None);
+    let read: Vec<_> = tree
+        .root
+        .children
+        .iter()
+        .map(|n| n.label.as_str())
+        .collect();
+    let expected = [
+        "side 1",
+        "side 2",
+        "title",
+        "words",
+        "row 1",
+        "end of row 1",
+        "row 2",
+        "menu",
+    ];
+    assert_eq!(read, expected);
+
+    // Rows that are scrolled out above stay below the title of their list.
+    let mut rows = at(3, "rows", 0., 40., 200.);
+    rows.bounds.height = 60.;
+    rows.clip_policy = rusty_gui::ClipPolicy::ScrollViewport;
+    let mut unseen = Semantics::new(AccessRole::Group);
+    unseen.states.hidden = true;
+    rows.semantics = Some(unseen);
+    let rows = rows.with_children(vec![
+        at(4, "gone", 0., -80., 200.),
+        at(5, "in", 0., 50., 200.),
+    ]);
+    let page = root(vec![at(2, "title", 0., 0., 200.), rows]);
+    let tree = AccessibilityTree::from_layout(&page, None);
+    let read: Vec<_> = tree.iter().map(|n| n.label.as_str()).collect();
+    assert_eq!(read, ["root", "title", "gone", "in"]);
+}
+
+#[test]
 fn diff_reports_created_removed_changed_and_focus() {
     let a = AccessibilityTree::from_layout(&root(vec![node(2, "A"), node(3, "B")]), None);
     let b = AccessibilityTree::from_layout(
@@ -1269,6 +1325,49 @@ fn pressing_a_scrolled_out_control_scrolls_to_it_and_presses_nothing_else() {
         let first = h.accessibility_tree().find_by_name("one").expect("one").id;
         h.perform_accessibility_action(first, &AccessAction::Press);
         assert_eq!(clicks[0].get(), 1);
+    }
+}
+
+/// A page that knows nothing of screen readers around something that scrolls.
+struct Plain(Scrollable<Column>);
+
+impl Widget for Plain {
+    fn id(&self) -> WidgetId {
+        self.0.id()
+    }
+    fn measure(&self, c: Constraints, ctx: &UiContext<'_>) -> Size {
+        self.0.measure(c, ctx)
+    }
+    fn layout(&mut self, r: Rect, ctx: &UiContext<'_>) -> LayoutNode {
+        self.0.layout(r, ctx)
+    }
+    fn paint(&self, canvas: &mut Canvas<'_>, ctx: &UiContext<'_>) {
+        self.0.paint(canvas, ctx);
+    }
+    fn handle_event(&mut self, e: &Event, ctx: &UiContext<'_>) -> EventResponse {
+        self.0.handle_event(e, ctx)
+    }
+}
+
+#[test]
+fn whatever_a_reader_goes_to_is_scrolled_into_view_as_a_whole() {
+    let mut column = Column::new();
+    for name in ["one", "two", "three", "four", "five", "six"] {
+        column = column.push(Clicked::new(name, 150.).0);
+    }
+    let mut h = host(Plain(Scrollable::new(column)), false);
+    for name in ["six", "two", "five", "one"] {
+        let tree = h.accessibility_tree();
+        let node = tree.find_by_name(name).expect(name);
+        assert!(node.can_be_shown());
+        h.perform_accessibility_action(node.id, &AccessAction::ScrollIntoView);
+        let tree = h.accessibility_tree();
+        let node = tree.find_by_name(name).expect(name);
+        let view = node.viewport.expect("it scrolls");
+        assert_eq!(node.bounds.intersection(&view), Some(node.bounds), "{name}");
+        // It stays there when it is asked for once more.
+        let again = h.perform_accessibility_action(node.id, &AccessAction::ScrollIntoView);
+        assert!(again.handled && !again.needs_repaint, "{name}");
     }
 }
 

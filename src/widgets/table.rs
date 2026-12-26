@@ -116,6 +116,29 @@ impl TableRow {
     }
 }
 
+/// The number a cell shows, also one with separators such as `1,204`.
+fn number(cell: &str) -> Option<f64> {
+    let grouped = || {
+        let mut parts = cell.split('.').next()?.split(',').skip(1).peekable();
+        parts.peek()?;
+        parts.all(|p| p.len() == 3).then(|| cell.replace(',', ""))
+    };
+    let value: f64 = match cell.parse() {
+        Ok(value) => value,
+        Err(_) => grouped()?.parse().ok()?,
+    };
+    value.is_finite().then_some(value)
+}
+/// Numbers by their value and before words, words by their letters.
+fn in_order(a: &str, b: &str) -> std::cmp::Ordering {
+    match (number(a), number(b)) {
+        (Some(x), Some(y)) => x.total_cmp(&y),
+        (Some(_), None) => std::cmp::Ordering::Less,
+        (None, Some(_)) => std::cmp::Ordering::Greater,
+        (None, None) => a.cmp(b),
+    }
+}
+
 /// Single-select table. Header navigation uses Left/Right and row navigation uses Up/Down.
 #[derive(Debug)]
 pub struct Table {
@@ -173,15 +196,32 @@ impl Table {
     pub fn selected_index(&self) -> Option<usize> {
         self.selected
     }
+    /// Shows other rows, as when a file was read again. The order the person chose stays, and so
+    /// does the selected row when its ID is still there.
+    pub fn set_rows(&mut self, rows: Vec<TableRow>) {
+        let chosen = self
+            .selected
+            .and_then(|i| self.rows.get(i))
+            .map(|row| row.id.clone());
+        self.selected = chosen.and_then(|id| rows.iter().position(|row| row.id == id));
+        self.source = (0..rows.len()).collect();
+        self.rows = rows;
+        self.body.forget();
+        self.arrange(false);
+    }
     fn cycle(&mut self, column: usize) {
         self.sort = next_table_sort(self.sort, column);
+        self.arrange(true);
+    }
+    /// Puts the rows into the chosen order. `reveal` scrolls to the selected one.
+    fn arrange(&mut self, reveal: bool) {
         let selected = self.selected.map(|i| self.source[i]);
         let mut paired: Vec<_> = self.source.drain(..).zip(self.rows.drain(..)).collect();
         // The source ordinal breaks ties even after switching columns or reversing.
         paired.sort_unstable_by(|(ia, a), (ib, b)| {
             let source = ia.cmp(ib);
             if let Some(sort) = self.sort {
-                let cmp = a.value(column).cmp(b.value(column));
+                let cmp = in_order(a.value(sort.column), b.value(sort.column));
                 return match sort.direction {
                     SortDirection::Asc => cmp,
                     SortDirection::Desc => cmp.reverse(),
@@ -197,7 +237,7 @@ impl Table {
             self.source.push(i);
             self.rows.push(row);
         }
-        if let Some(i) = self.selected {
+        if let Some(i) = self.selected.filter(|_| reveal) {
             self.body.reveal(i);
         }
     }

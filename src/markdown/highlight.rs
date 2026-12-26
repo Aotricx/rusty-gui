@@ -26,11 +26,12 @@ pub enum Language {
 }
 
 impl Language {
-    /// Maps a case-insensitive fence tag to a language.
+    /// Maps a case-insensitive fence tag to a language. What follows a comma, as in
+    /// `rust,no_run`, says something else.
     #[must_use]
     pub fn from_tag(tag: &str) -> Self {
         match tag
-            .split_whitespace()
+            .split(|c: char| c == ',' || c.is_whitespace())
             .next()
             .unwrap_or_default()
             .to_ascii_lowercase()

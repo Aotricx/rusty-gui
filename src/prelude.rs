@@ -1,5 +1,6 @@
 //! Convenient prelude re-exporting the most commonly used `rusty-gui` types and widgets.
 
+pub use crate::accessibility::{AccessRole, Semantics};
 pub use crate::animation::{
     Animated, AnimationTimeline, Easing, Interpolate, Keyframe, Pace, Spring, SpringlessTransition,
     stagger_delay,
@@ -95,7 +96,9 @@ pub use crate::theme_presets::{
 pub use crate::tree::{
     DeclarativeWidget, Element, EventStatus, MessageSink, ReconcileReport, Tree, WidgetOperation,
 };
-pub use crate::widget::{LayerEntry, LayerKind, LayerStack, UiContext, Widget, WidgetId};
+pub use crate::widget::{
+    LayerEntry, LayerKind, LayerStack, Shared, UiContext, Widget, WidgetId, shared,
+};
 pub use crate::widgets::agent::workbench::{
     AnswerState, AnswerVote, CatalogTool, CompareEvent, ComparedAnswer, ComputerStep,
     ComputerSteps, ComputerStepsEvent, CostEvent, CostMeter, CostOutlook, EvalBoard, EvalCase,
@@ -125,22 +128,22 @@ pub use crate::widgets::{
     MenuItem, Message, MessageAction, MessageActionEvent, MessageActions, MessageRole, Meter,
     MeterPart, ModelOption, ModelPicker, ModelRoute, ModelSelection, ModelSelector, MouseAction,
     MouseArea, Notice, Observation, Opaque, Orb, OrbSize, OrbState, OrbStyle, OrbTint, Overlay,
-    OverlayTone, PageHeader, PageStack, Pager, PaneGrid, PdfView, PdfViewEvent, PdfZoom, PickList,
-    Plan, PlanStep, PointerStyle, Popover, ProgressBar, ProgressRing, ProgressTone, PromptCard,
-    PromptInput, PullToRefresh, QrCode, Queue, QueueItem, QueueMove, QueueSection, Radio, Rating,
-    Reasoning, ReasoningEffort, Responsive, ReviewFile, ReviewLine, RichText, RichTextEditor,
-    RingGauge, RiskLevel, Row, Rsvp, Rule, Scrollable, SearchField, SectionTitle, SecureInput,
-    SegmentOption, SegmentedControl, Sensor, Sheet, SheetSide, SimpleDate, Skeleton, SkeletonText,
-    Slide, SlideDirection, Slider, SortDirection, Sources, Space, Sparkline, SplitView, Stack,
-    StackFrame, StackTrace, StatTile, StatusDot, StatusFilter, StatusPill, StreamingText, Subagent,
-    Submission, Suggestions, Svg, SvgTint, SwipeAction, SwipeActions, SwipeSide, SwipeTone, Switch,
-    TabBar, TabBarItem, TabItem, Table, TableColumn, TableRow, TableSort, Tabs, TabsVariant,
-    TalkMode, TaskItem, TaskList, Terminal, TestCase, TestFailure, TestResults, TestStatus,
-    TestSuite, Text, TextBox, TextEditor, TextResponse, TextSpan, ThemeSelector, Themer,
-    ThinkingKind, ThinkingState, ThreadEntry, ThreadGroup, ThreadSidebar, Tile, TileStrip,
-    Timeline, TimelineEvent, TitleBar, Tone, ToolCall, ToolState, Toolbar, Tooltip, Transition,
-    UptimeStatus, UptimeStrip, UsageLevel, VerticalSlider, VirtualList, VoiceCaption, VoiceEvent,
-    VoiceSession,
+    OverlayTone, PageHeader, PageStack, Pager, Pages, PaneGrid, PdfView, PdfViewEvent, PdfZoom,
+    PickList, Plan, PlanStep, PointerStyle, Popover, ProgressBar, ProgressRing, ProgressTone,
+    PromptCard, PromptInput, PullToRefresh, QrCode, Queue, QueueItem, QueueMove, QueueSection,
+    Radio, Rating, Reasoning, ReasoningEffort, Responsive, ReviewFile, ReviewLine, RichText,
+    RichTextEditor, RingGauge, RiskLevel, Row, Rsvp, Rule, Scrollable, SearchField, SectionTitle,
+    SecureInput, SegmentOption, SegmentedControl, Sensor, Sheet, SheetSide, SimpleDate, Skeleton,
+    SkeletonText, Slide, SlideDirection, Slider, SortDirection, Sources, Space, Sparkline,
+    SplitView, Stack, StackFrame, StackTrace, StatTile, StatusDot, StatusFilter, StatusPill,
+    StreamingText, Subagent, Submission, Suggestions, Svg, SvgTint, SwipeAction, SwipeActions,
+    SwipeSide, SwipeTone, Switch, TabBar, TabBarItem, TabItem, Table, TableColumn, TableRow,
+    TableSort, Tabs, TabsVariant, TalkMode, TaskItem, TaskList, Terminal, TestCase, TestFailure,
+    TestResults, TestStatus, TestSuite, Text, TextBox, TextEditor, TextResponse, TextSpan,
+    ThemeSelector, Themer, ThinkingKind, ThinkingState, ThreadEntry, ThreadGroup, ThreadSidebar,
+    Tile, TileStrip, Timeline, TimelineEvent, TitleBar, Tone, ToolCall, ToolState, Toolbar,
+    Tooltip, Transition, UptimeStatus, UptimeStrip, UsageLevel, VerticalSlider, VirtualList,
+    VoiceCaption, VoiceEvent, VoiceSession, WindowRoot,
 };
 pub use crate::widgets::{
     AgentRun, AgentRunAction, AgentRunStatus, AgentRunStep, AgentRuns, AgentRunsDemo,
