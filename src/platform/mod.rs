@@ -7,9 +7,9 @@ pub mod appearance;
 pub mod capture;
 pub mod chrome;
 mod contrast;
-pub use contrast::more_contrast;
+pub use contrast::{more_contrast, reduced_transparency};
 #[doc(hidden)]
-pub use contrast::page_asks_for_contrast;
+pub use contrast::{page_asks_for_contrast, page_asks_for_reduced_transparency};
 #[cfg(any(unix, windows))]
 pub mod daemon;
 pub mod dbus;

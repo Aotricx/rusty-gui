@@ -1506,3 +1506,13 @@ fn only_a_control_is_disabled_when_it_takes_no_input() {
         assert_eq!(tree.root.states.disabled, disabled, "{role:?}");
     }
 }
+
+#[test]
+fn a_page_can_request_solid_panels_and_restore_the_system_choice() {
+    let system = platform::reduced_transparency();
+    platform::page_asks_for_reduced_transparency(true);
+    let solid = platform::reduced_transparency();
+    platform::page_asks_for_reduced_transparency(false);
+    assert!(solid);
+    assert_eq!(platform::reduced_transparency(), system);
+}
