@@ -852,8 +852,6 @@ pub mod atspi;
 pub mod atspi_bus;
 #[cfg(unix)]
 pub mod atspi_map;
-#[cfg(unix)]
-mod atspi_text;
 #[cfg(target_os = "macos")]
 pub mod macos_accessibility;
 #[cfg(target_os = "macos")]

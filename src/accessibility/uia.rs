@@ -96,6 +96,16 @@ pub mod pattern {
     pub const RANGE_VALUE: i32 = 10003;
     /// `UIA_ExpandCollapsePatternId`.
     pub const EXPAND_COLLAPSE: i32 = 10005;
+    /// `UIA_GridPatternId`.
+    pub const GRID: i32 = 10006;
+    /// `UIA_GridItemPatternId`.
+    pub const GRID_ITEM: i32 = 10007;
+    /// `UIA_TablePatternId`.
+    pub const TABLE: i32 = 10012;
+    /// `UIA_TableItemPatternId`.
+    pub const TABLE_ITEM: i32 = 10013;
+    /// `UIA_TextPatternId`.
+    pub const TEXT: i32 = 10014;
     /// `UIA_SelectionItemPatternId`.
     pub const SELECTION_ITEM: i32 = 10010;
     /// `UIA_TogglePatternId`.
@@ -166,6 +176,10 @@ pub mod event {
     pub const STRUCTURE_CHANGED: i32 = 20002;
     /// `UIA_AutomationFocusChangedEventId`.
     pub const FOCUS_CHANGED: i32 = 20005;
+    /// `UIA_Text_TextSelectionChangedEventId`.
+    pub const TEXT_SELECTION_CHANGED: i32 = 20014;
+    /// `UIA_Text_TextChangedEventId`.
+    pub const TEXT_CHANGED: i32 = 20015;
     /// `UIA_LiveRegionChangedEventId`.
     pub const LIVE_REGION_CHANGED: i32 = 20024;
 }
@@ -359,6 +373,12 @@ pub struct PatternSet {
     pub selection_item: bool,
     /// `IScrollItemProvider`.
     pub scroll_item: bool,
+    /// `ITextProvider`: words that are read by the letter, word and line.
+    pub text: bool,
+    /// `IGridProvider` and `ITableProvider`.
+    pub table: bool,
+    /// `IGridItemProvider` and `ITableItemProvider`.
+    pub table_item: bool,
 }
 
 impl PatternSet {
@@ -373,6 +393,9 @@ impl PatternSet {
             pattern::EXPAND_COLLAPSE => self.expand_collapse,
             pattern::SELECTION_ITEM => self.selection_item,
             pattern::SCROLL_ITEM => self.scroll_item,
+            pattern::TEXT => self.text,
+            pattern::GRID | pattern::TABLE => self.table,
+            pattern::GRID_ITEM | pattern::TABLE_ITEM => self.table_item,
             _ => false,
         }
     }
@@ -388,6 +411,11 @@ impl PatternSet {
             pattern::SELECTION_ITEM,
             pattern::TOGGLE,
             pattern::SCROLL_ITEM,
+            pattern::TEXT,
+            pattern::GRID,
+            pattern::TABLE,
+            pattern::GRID_ITEM,
+            pattern::TABLE_ITEM,
         ]
         .into_iter()
         .filter(|id| self.contains(*id))
@@ -403,6 +431,19 @@ fn is_text_input(role: AccessRole) -> bool {
             | AccessRole::SearchBox
             | AccessRole::ComboBox
     )
+}
+
+/// The words of `node` when a reader can go through them by the letter, word and line. Those of a
+/// secret are told to nobody.
+pub(crate) fn text_content(node: &AccessibilityNode) -> Option<&str> {
+    let screen = node.access_role == AccessRole::Terminal || node.is_reading_text();
+    if node.states.protected || !(screen || node.text_selection.is_some()) {
+        return None;
+    }
+    match &node.value {
+        Some(AccessValue::Text(text)) => Some(text),
+        _ => Some(""),
+    }
 }
 
 /// The patterns `node` exposes, derived from its role, states, value and advertised actions.
@@ -433,6 +474,9 @@ pub fn patterns_for(node: &AccessibilityNode) -> PatternSet {
         expand_collapse,
         selection_item,
         scroll_item: node.supports(AccessActionKind::ScrollIntoView),
+        text: text_content(node).is_some(),
+        table: role == AccessRole::Table,
+        table_item: role == AccessRole::Cell,
     }
 }
 
@@ -936,6 +980,16 @@ pub enum UiaEvent {
         /// Kind of change.
         kind: StructureChange,
     },
+    /// `UIA_Text_TextChangedEventId`: other words in a text.
+    TextChanged {
+        /// Element with the text.
+        id: WidgetId,
+    },
+    /// `UIA_Text_TextSelectionChangedEventId`: the caret moved or other words are selected.
+    TextSelectionChanged {
+        /// Element with the text.
+        id: WidgetId,
+    },
     /// `UiaRaiseNotificationEvent` for a live-region announcement.
     Notification {
         /// Live region element.
@@ -1041,6 +1095,14 @@ pub fn events_for(old: &AccessibilityTree, new: &AccessibilityTree) -> Vec<UiaEv
                             property: property::VALUE_VALUE,
                             value: PropValue::Str(value_info(after).0),
                         });
+                    }
+                }
+                if patterns_for(after).text {
+                    if changes.contains(&NodeChange::Value) {
+                        out.push(UiaEvent::TextChanged { id });
+                    }
+                    if changes.contains(&NodeChange::TextSelection) {
+                        out.push(UiaEvent::TextSelectionChanged { id });
                     }
                 }
                 if changes.contains(&NodeChange::States) {

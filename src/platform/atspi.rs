@@ -20,11 +20,12 @@ use super::atspi_bus::{
     introspect_xml, session_bus_address,
 };
 use super::atspi_map::{
-    atspi_role, node_actions, role, role_name, state, state_bits, state_name, state_words,
+    is_current, node_actions, node_role, role, role_name, state, state_bits, state_name,
+    state_words,
 };
-use super::atspi_text::{Piece, Words};
 use crate::accessibility::shape::{TableShape, table_of};
 use crate::accessibility::uia::{self, UiaError};
+use crate::accessibility::words::{Piece, Words};
 use crate::accessibility::{
     AccessAction, AccessActionKind, AccessRole, AccessValue, AccessibilityChange,
     AccessibilityNode, AccessibilityTree, LivePoliteness, NodeChange, diff_trees,
@@ -354,6 +355,7 @@ impl Model {
                 let tree = self.tree.as_ref()?;
                 let loc = self.locs.get(&id)?;
                 let node = node_at(tree, &loc.path)?;
+                let above = loc.path.split_last().and_then(|(_, up)| node_at(tree, up));
                 let mut interfaces = vec![ACCESSIBLE, COMPONENT];
                 if !node_actions(node).is_empty() {
                     interfaces.push(ACTION);
@@ -386,13 +388,7 @@ impl Model {
                 };
                 Some(Info {
                     node: Some(node),
-                    role: if node.states.protected {
-                        role::PASSWORD_TEXT
-                    } else if node.is_reading_text() {
-                        role::TEXT
-                    } else {
-                        atspi_role(node.access_role)
-                    },
+                    role: node_role(node, above.map(|n| n.access_role)),
                     name: node.spoken_name().to_owned(),
                     description: node.description.clone().unwrap_or_default(),
                     parent: if id == tree.root.id {
@@ -497,6 +493,9 @@ impl Model {
             let level = n.level.map(|level| ("level", level));
             for (key, value) in place.into_iter().flatten().chain(level) {
                 e.push((Value::string(key), Value::string(value.to_string())));
+            }
+            if is_current(n) {
+                e.push((Value::string("current"), Value::string("true")));
             }
             if let Some(s) = &n.shortcut {
                 e.push((Value::string("keyshortcuts"), Value::string(s.clone())));
@@ -1721,7 +1720,7 @@ impl AtspiAdapter {
                                     "accessible-role",
                                     0,
                                     0,
-                                    Value::UInt32(atspi_role(n.access_role)),
+                                    Value::UInt32(self.model.info(obj).map_or(0, |i| i.role)),
                                 );
                             }
                             NodeChange::Value => self.emit_value(obj, o, n),

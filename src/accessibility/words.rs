@@ -1,19 +1,19 @@
-//! The words of a field, a label or a terminal the way AT-SPI counts them: in characters, with
-//! the piece around a place and the smallest change between two frames.
+//! The words of a field, a label or a terminal as a reader on Linux or Windows goes
+//! through them: counted in characters, with the piece around a place and the smallest change between two frames.
 use std::ops::Range;
 
 /// The words of one element with its caret and selection, all in characters.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub(super) struct Words {
-    pub(super) chars: Vec<char>,
-    pub(super) caret: usize,
+pub(crate) struct Words {
+    pub(crate) chars: Vec<char>,
+    pub(crate) caret: usize,
     /// Empty without a selection.
-    pub(super) selection: Range<usize>,
+    pub(crate) selection: Range<usize>,
 }
 
 /// The piece of text a client asks for around a place.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Piece {
+pub(crate) enum Piece {
     Char,
     Word,
     Sentence,
@@ -22,7 +22,7 @@ pub(super) enum Piece {
 
 impl Piece {
     /// `AtspiTextGranularity`.
-    pub(super) const fn from_granularity(raw: u32) -> Option<Self> {
+    pub(crate) const fn from_granularity(raw: u32) -> Option<Self> {
         match raw {
             0 => Some(Self::Char),
             1 => Some(Self::Word),
@@ -33,7 +33,7 @@ impl Piece {
         }
     }
     /// `AtspiTextBoundaryType`, the older way to ask for the same.
-    pub(super) const fn from_boundary(raw: u32) -> Option<Self> {
+    pub(crate) const fn from_boundary(raw: u32) -> Option<Self> {
         match raw {
             0 => Some(Self::Char),
             1 | 2 => Some(Self::Word),
@@ -46,7 +46,7 @@ impl Piece {
 
 impl Words {
     /// `text` with a selection in UTF-8 bytes. The caret stands at its start if `backwards`.
-    pub(super) fn new(text: &str, selected: Option<Range<usize>>, backwards: bool) -> Self {
+    pub(crate) fn new(text: &str, selected: Option<Range<usize>>, backwards: bool) -> Self {
         let count = |byte: usize| {
             text.char_indices()
                 .take_while(|(at, _)| *at < byte.min(text.len()))
@@ -66,21 +66,21 @@ impl Words {
     }
 
     /// The characters from `start` up to `end`, which is the end of the text when negative.
-    pub(super) fn part(&self, start: i32, end: i32) -> String {
+    pub(crate) fn part(&self, start: i32, end: i32) -> String {
         let end = usize::try_from(end).map_or(self.chars.len(), |e| e.min(self.chars.len()));
         let start = usize::try_from(start).unwrap_or(0).min(end);
         self.chars[start..end].iter().collect()
     }
 
     /// The byte of the character at `offset`.
-    pub(super) fn byte(&self, offset: usize) -> usize {
+    pub(crate) fn byte(&self, offset: usize) -> usize {
         self.chars.iter().take(offset).map(|c| c.len_utf8()).sum()
     }
 
     /// The `piece` around `offset`. It takes the spaces or the line break behind it along, so
     /// the pieces follow each other without a gap. Behind the last character there is none, but
     /// the last line is still the one the caret stands in.
-    pub(super) fn around(&self, offset: usize, piece: Piece) -> Range<usize> {
+    pub(crate) fn around(&self, offset: usize, piece: Piece) -> Range<usize> {
         let (c, len) = (&self.chars, self.chars.len());
         let at = offset.min(len);
         let begins = |i: usize| match piece {
@@ -120,7 +120,7 @@ impl Words {
     }
 
     /// The `piece` before or after the one around `offset`.
-    pub(super) fn beside(&self, offset: usize, piece: Piece, after: bool) -> Range<usize> {
+    pub(crate) fn beside(&self, offset: usize, piece: Piece, after: bool) -> Range<usize> {
         let here = self.around(offset, piece);
         if after {
             if here.end < self.chars.len() {
@@ -136,7 +136,7 @@ impl Words {
     }
 
     /// Which of how many lines `offset` is in.
-    pub(super) fn line(&self, offset: usize) -> (usize, usize) {
+    pub(crate) fn line(&self, offset: usize) -> (usize, usize) {
         let breaks = |c: &[char]| c.iter().filter(|c| **c == '\n').count();
         let before = breaks(&self.chars[..offset.min(self.chars.len())]);
         (before, breaks(&self.chars) + 1)
@@ -147,7 +147,7 @@ impl Words {
     ///
     /// On a `screen`, lines that leave at the top while others come in below are just that. Seen
     /// as one long text, everything between the first and the last line would be new.
-    pub(super) fn changes(&self, new: &Self, screen: bool) -> Vec<(bool, usize, String)> {
+    pub(crate) fn changes(&self, new: &Self, screen: bool) -> Vec<(bool, usize, String)> {
         let (old, new) = (&self.chars[..], &new.chars[..]);
         let mut out = Vec::new();
         let mut from = 0;

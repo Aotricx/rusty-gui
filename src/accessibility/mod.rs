@@ -68,6 +68,11 @@ pub(crate) mod shape;
 pub(crate) mod text_edit;
 mod tree;
 pub mod uia;
+#[cfg(any(windows, test))]
+pub(crate) mod uia_text;
+#[cfg(any(unix, windows, test))]
+#[cfg_attr(not(unix), allow(dead_code))]
+pub(crate) mod words;
 
 pub(crate) use diff::announcement_text;
 pub use diff::{AccessibilityChange, NodeChange, diff_trees};
