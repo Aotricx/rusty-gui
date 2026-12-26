@@ -634,8 +634,11 @@ impl HostInput {
             false
         } else if resp.request_tick {
             true
-        } else if resp.handled || matches!(event, Event::Tick { .. } | Event::PointerUp { .. }) {
+        } else if matches!(event, Event::Tick { .. }) {
             false
+        } else if resp.handled || matches!(event, Event::PointerUp { .. }) {
+            // The input may have ended what it had started, but not what moves on its own.
+            self.armed && widget.wants_tick()
         } else {
             self.armed
         };
