@@ -2,6 +2,7 @@
 use super::{
     HostInput,
     touch::{self, Hand, Surface, Touch},
+    word_menu::WithMenu,
 };
 use crate::{
     Canvas, Constraints, Event, EventResponse, LayoutNode, Rect, Size, TouchPhase, UiContext,
@@ -53,6 +54,9 @@ impl Surface for Window<'_> {
         };
         let part = crate::input::query_editor(0, query).0;
         part.is_some_and(|part| part.text.is_empty())
+    }
+    fn is_misspelled_at(&self, p: crate::Point) -> bool {
+        self.input.is_misspelled_at(p)
     }
     fn width(&self) -> f32 {
         self.bounds.width
@@ -135,7 +139,7 @@ impl HostInput {
         let mut touch = self.touch.take()?;
         touch.listed = self.listed;
         Some(WithHandles {
-            widget,
+            widget: self.with_menu(widget),
             window,
             touch: RefCell::new(touch),
         })
@@ -144,7 +148,7 @@ impl HostInput {
 
 /// A widget with the handles over it.
 pub(super) struct WithHandles<'a> {
-    widget: &'a dyn Widget,
+    widget: WithMenu<'a>,
     window: Size,
     touch: RefCell<Touch>,
 }

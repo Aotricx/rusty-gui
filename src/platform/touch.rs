@@ -22,6 +22,10 @@ pub(crate) trait Surface {
     fn caret(&self) -> Option<Rect>;
     /// Whether the field that is typed in has no text.
     fn is_empty_field(&mut self) -> bool;
+    /// Whether a held finger at `p` means a misspelled word, which has a menu of its own.
+    fn is_misspelled_at(&self, _: Point) -> bool {
+        false
+    }
     fn width(&self) -> f32;
     /// Whether the person wants less motion.
     fn reduced(&self) -> bool;
@@ -1623,7 +1627,8 @@ impl<S: Surface> Hand<'_, S> {
         let link = self.touch.under.link && self.on.cursor() == CursorIcon::Pointer;
         let text = link || self.touch.under.editor || words;
         let editor = self.touch.under.editor;
-        if !editor && self.put(18, aim, 0., 0.) {
+        let misspelled = editor && self.on.is_misspelled_at(aim);
+        if (!editor || misspelled) && self.put(18, aim, 0., 0.) {
             haptic(Haptic::Pickup);
             self.put(1, OUTSIDE, 0., 0.);
             return;

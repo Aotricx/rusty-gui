@@ -463,9 +463,8 @@ pub(in crate::platform) mod desktop {
                 ctx.theme.palette.bg
             };
             let handles = self.input.handles(self.widget.as_ref(), size);
-            let shown = handles
-                .as_ref()
-                .map_or(self.widget.as_ref(), |h| h as &dyn Widget);
+            let menu = self.input.with_menu(self.widget.as_ref());
+            let shown = handles.as_ref().map_or(&menu as &dyn Widget, |h| h);
             let mut damage = crate::paint::FrameDamage::Full;
             let mut layered = false;
             let recorded = if panel || self.scene.is_some() {
