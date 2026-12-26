@@ -103,13 +103,13 @@ fn a_dialog_dims_the_whole_window() {
 
 #[test]
 fn a_narrow_window_gets_targets_for_a_finger() {
-    for (width, least) in [(900, 24.), (390, 44.)] {
+    for (width, finger) in [(900, false), (600, false), (390, true)] {
         let screen = Screen::new(Column::new().push(Button::new("Save")));
         let mut host = HeadlessHost::new(screen, Theme::default_dark(), width, 640, 1., false);
         assert!(host.audit().is_empty());
         let tree = host.accessibility_tree();
         let height = tree.find_by_name("Save").unwrap().bounds.height;
-        assert!(height >= least, "{width}: {height}");
+        assert_eq!(height >= 44., finger, "{width}: {height}");
     }
 }
 

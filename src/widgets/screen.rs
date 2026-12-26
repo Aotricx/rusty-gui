@@ -3,13 +3,15 @@ use super::{dialog::Dialog, dialog::DialogResult, themer::effective};
 use crate::{
     AccessAction, Canvas, Constraints, Event, EventResponse, Insets, Key, LayoutNode, Point, Rect,
     Size, Theme, UiContext, Widget, WidgetId, WidgetRole,
-    layout_engine::Breakpoint,
     overlay::{safe_area, window_viewport},
 };
 use std::collections::VecDeque;
 
 /// Wider than anything a phone draws over a window.
 const BEYOND: f32 = 1000.;
+/// Narrower than this a window is laid out for a finger. The widest phones have 480 upright, and a
+/// small window on a desktop keeps targets for a mouse.
+const PHONE: f32 = 500.;
 
 type React<W> = Box<dyn FnMut(&mut Screen<W>, &Event)>;
 
@@ -139,7 +141,7 @@ impl<W: Widget> Screen<W> {
             theme,
             focused: None,
             scale_factor: c.scale_factor,
-            compact: c.compact || Breakpoint::from_width(self.window.width).is_compact(),
+            compact: c.compact || self.window.width < PHONE,
             focus_visible: c.focus_visible,
         }
     }
