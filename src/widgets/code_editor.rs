@@ -401,13 +401,8 @@ impl CodeEditor {
                 self.blink.restart();
             }
             _ if self.read_only => return false,
-            TextEdit::Insert(text) if text.is_empty() => {
-                if self.model.selections().iter().any(|s| !s.is_empty()) {
-                    self.edit(CodeModel::backspace);
-                }
-            }
             TextEdit::Insert(text) => {
-                self.edit(|m| m.insert(&text));
+                self.edit(|m| m.insert_literal(&text, false));
             }
             TextEdit::Replace(_) if !whole => return false,
             TextEdit::Replace(text) => {
@@ -491,7 +486,7 @@ impl CodeEditor {
     fn settle_composition(&mut self) {
         self.preedit_prior = None;
         if let Some((text, _)) = self.preedit.take() {
-            self.edit(|m| m.insert(&text));
+            self.edit(|m| m.insert_literal(&text, false));
         }
     }
 
@@ -500,6 +495,12 @@ impl CodeEditor {
         self.preedit = None;
         if let Some(prior) = self.preedit_prior.take() {
             self.model.set_selections(prior);
+        }
+    }
+
+    fn paste(&mut self, text: &str) {
+        if !text.is_empty() {
+            self.edit(|m| m.insert_literal(&text.replace("\r\n", "\n"), false));
         }
     }
 
@@ -1697,8 +1698,7 @@ impl CodeEditor {
                 };
                 let at = self.hit(*pos);
                 self.model.place(at, false);
-                self.model.insert(&text.replace("\r\n", "\n"));
-                self.after_edit(true);
+                self.paste(&text);
                 EventResponse {
                     request_focus: true,
                     ..repaint
@@ -1780,17 +1780,13 @@ impl CodeEditor {
                     ImeEvent::Commit { text, replacement } => {
                         self.preedit = None;
                         self.preedit_prior = None;
-                        if !self.read_only {
-                            self.edit(|m| match replacement {
+                        self.edit(|m| {
+                            if let Some(r) = replacement {
                                 // macOS press-and-hold swaps the letter just typed.
-                                Some(r) => {
-                                    m.select(r.start..r.end.max(r.start));
-                                    let r = m.primary().range();
-                                    m.replace_ranges(&[r], text)
-                                }
-                                None => m.insert(text),
-                            });
-                        }
+                                m.select(r.start..r.end.max(r.start));
+                            }
+                            m.insert_literal(text, false)
+                        });
                     }
                     ImeEvent::Cancel | ImeEvent::End | ImeEvent::Start => {
                         self.end_composition();
@@ -1821,10 +1817,10 @@ impl CodeEditor {
                         }
                     }
                     'v' if !self.read_only => {
-                        if let Ok(Some(t)) = self.clipboard.borrow_mut().read_text() {
-                            self.model.insert(&t.replace("\r\n", "\n"));
+                        let text = self.clipboard.borrow_mut().read_text();
+                        if let Ok(Some(t)) = text {
+                            self.paste(&t);
                         }
-                        self.after_edit(true);
                     }
                     'z' | 'y' if !self.read_only => {
                         if m.shift || c == 'y' {

@@ -734,3 +734,20 @@ fn an_ime_composition_replaces_the_range_it_names() {
     );
     assert_eq!(e.text(), "二 two");
 }
+
+#[test]
+fn a_pasted_bracket_is_literal_and_undo_keeps_the_previous_typing() {
+    let mut clip = Shared::default();
+    let mut e = CodeEditor::new("", Lang::Rust).with_clipboard(clip.clone());
+    let theme = Theme::default_dark();
+    let c = ctx(&theme, Some(e.id()), false);
+    e.layout(R, &c);
+    typed(&mut e, &c, "f");
+    for ch in ["(", "x"] {
+        clip.write_text(ch).unwrap();
+        e.handle_event(&chord('v'), &c);
+        assert_eq!(e.text(), format!("f{ch}"));
+        e.handle_event(&chord('z'), &c);
+        assert_eq!(e.text(), "f");
+    }
+}

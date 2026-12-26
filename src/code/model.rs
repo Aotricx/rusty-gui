@@ -754,7 +754,7 @@ impl CodeModel {
         &t[..t.len() - t.trim_start_matches([' ', '\t']).len()]
     }
 
-    /// Replaces each selection with `text` (typing or paste). With as many
+    /// Types `text` in place of each selection. With as many
     /// lines as carets, line *n* goes to caret *n*. Typing an opening bracket
     /// or quote closes it, surrounds a selection, and typing the closer steps
     /// over it. Returns `false` if nothing changed.
@@ -762,21 +762,26 @@ impl CodeModel {
         if text.is_empty() {
             return false;
         }
-        let single = text.chars().count() == 1;
+        let single = text.chars().nth(1).is_none();
         if let (true, Some(c)) = (single, text.chars().next()) {
             if let Some(done) = self.type_char(c) {
                 return done;
             }
         }
-        let lines: Vec<&str> = text.split('\n').collect();
-        let spread = self.sel.len() > 1 && lines.len() == self.sel.len();
+        self.insert_literal(text, single && text != "\n")
+    }
+
+    /// Paste and composition commits are literal and have their own undo step.
+    pub(crate) fn insert_literal(&mut self, text: &str, typing: bool) -> bool {
+        let mut lines = text.split('\n');
+        let spread =
+            self.sel.len() > 1 && lines.clone().take(self.sel.len() + 1).count() == self.sel.len();
         let edits: Vec<_> = self
             .sel
             .iter()
-            .enumerate()
-            .map(|(i, s)| {
+            .map(|s| {
                 let t = if spread {
-                    lines[i].trim_end_matches('\r')
+                    lines.next().unwrap_or_default().trim_end_matches('\r')
                 } else {
                     text
                 };
@@ -784,7 +789,7 @@ impl CodeModel {
             })
             .collect();
         let carets = edits.iter().map(|(_, t)| t.len()).collect();
-        self.apply(edits, After::Carets(carets), single && text != "\n")
+        self.apply(edits, After::Carets(carets), typing)
     }
 
     /// Bracket/quote handling for one typed character. `None` means ordinary insertion.
@@ -1146,8 +1151,7 @@ impl CodeModel {
             self.apply(vec![(a2..b, String::new())], After::Carets(vec![0]), false);
         } else {
             // Empty carets contributed nothing to the clipboard.
-            let ranges: Vec<_> = self.sel.iter().map(Selection::range).collect();
-            self.replace_ranges(&ranges, "");
+            self.insert_literal("", false);
         }
     }
 

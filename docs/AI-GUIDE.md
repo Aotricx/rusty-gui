@@ -522,7 +522,7 @@ macOS decodes most codecs, and its player (AVFoundation) refuses many of the fil
 
 ## Editing and the clipboard
 
-Cut leaves the selection in place if the clipboard reports a failed write. In the code editor, Cut with selected text leaves unselected text at other carets alone. With no selection it cuts the current line.
+Cut leaves the selection in place if the clipboard reports a failed write. In the code editor, Cut with selected text leaves unselected text at other carets alone. With no selection it cuts the current line. Pasting a single bracket or quote inserts it literally. Undo removes the paste separately from the preceding typing.
 
 ## Input methods
 
