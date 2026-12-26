@@ -926,6 +926,15 @@ fn ends_over_a_home_indicator(list: impl Widget) -> [f32; 3] {
 fn the_last_row_of_a_list_stays_clear_of_a_home_indicator_that_appears_later() {
     let rows = VirtualList::new(40, |n| format!("Row {n}"));
     assert_eq!(ends_over_a_home_indicator(rows), [844., 810., 844.]);
+    let rows = (0..40).map(|n| ListRowItem::new(n.to_string(), format!("Row {n}")));
+    let list = Box::new(List::new(rows.collect())) as Box<dyn Widget>;
+    let column = TableColumn::new("name", "Name");
+    let rows = (0..40).map(|n| TableRow::new(n.to_string(), vec![format!("Row {n}")]));
+    let table = Box::new(Table::new(vec![column], rows.collect()));
+    for rows in [list, table] {
+        let [first, covered, last] = ends_over_a_home_indicator(rows);
+        assert_eq!((first - covered, last), (34., first));
+    }
 }
 
 #[test]

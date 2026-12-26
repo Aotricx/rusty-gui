@@ -65,6 +65,17 @@ pub(crate) fn covered_below(bounds: Rect) -> f32 {
     })
 }
 
+/// How high the content of a list at `bounds` counts that scrolls by itself, so that its last row
+/// can leave the part the system draws over. A list that shows everything has nothing to scroll:
+/// the page around it does that.
+pub(crate) fn scrolled_height(content: f32, bounds: Rect) -> f32 {
+    if content > bounds.height {
+        content + covered_below(bounds)
+    } else {
+        content
+    }
+}
+
 /// Runs `body` as if no host was at work, so popups take all the room they want.
 pub(crate) fn without_window<R>(body: impl FnOnce() -> R) -> R {
     with(None, body)
