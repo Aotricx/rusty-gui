@@ -43,6 +43,7 @@ pub mod proctable;
 pub(crate) mod recode;
 #[cfg(any(unix, windows))]
 pub mod safe_open;
+pub mod saved;
 pub mod signals;
 pub mod single_instance;
 pub mod site;
@@ -56,6 +57,8 @@ mod word_menu;
 mod zoom;
 pub use zoom::{ZOOM_RANGE, set_zoom, zoom};
 pub mod watch;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod web;
 #[cfg(windows)]
 pub(crate) mod win32;
 

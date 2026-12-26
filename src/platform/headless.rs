@@ -264,6 +264,71 @@ impl<W: Widget> HeadlessHost<W> {
         resp
     }
 
+    /// Clicks the control that a screen reader calls `name`, as a person with a mouse does. Without
+    /// one the error lists the names there are.
+    ///
+    /// ```
+    /// use rusty_gui::{platform::headless::HeadlessHost, prelude::*};
+    ///
+    /// let save = Button::new("Save");
+    /// let mut host = HeadlessHost::new(save, Theme::default_dark(), 320, 120, 1.0, false);
+    /// host.click_on("Save").unwrap();
+    /// assert!(host.widget.was_clicked());
+    /// ```
+    pub fn click_on(&mut self, name: &str) -> Result<EventResponse, String> {
+        let tree = self.accessibility_tree();
+        let named = |n: &&crate::AccessibilityNode| n.label == name && !n.bounds.is_empty();
+        let Some(node) = tree
+            .iter()
+            .find(|n| named(n) && n.interactive)
+            .or_else(|| tree.iter().find(named))
+        else {
+            let mut names: Vec<_> = tree.iter().map(|n| n.label.as_str()).collect();
+            names.retain(|name| !name.is_empty());
+            return Err(format!("There is no {name:?} here, only {names:?}"));
+        };
+        let (pos, button, modifiers) = (
+            node.bounds.center(),
+            crate::MouseButton::Left,
+            crate::Modifiers::default(),
+        );
+        let mut response = self.dispatch(&Event::PointerMove(pos));
+        for event in [
+            Event::PointerDown {
+                pos,
+                button,
+                modifiers,
+            },
+            Event::PointerUp {
+                pos,
+                button,
+                modifiers,
+            },
+        ] {
+            response = response.merge(self.dispatch(&event));
+        }
+        self.layout();
+        Ok(response)
+    }
+    /// Presses a key without modifiers.
+    pub fn press_key(&mut self, key: crate::Key) -> EventResponse {
+        let modifiers = crate::Modifiers::default();
+        let response = self.dispatch(&Event::KeyDown {
+            key,
+            modifiers,
+            keypad: false,
+        });
+        self.layout();
+        response
+    }
+    /// Types into the field that has the keyboard, letter by letter.
+    pub fn type_text(&mut self, text: &str) {
+        for letter in text.chars() {
+            self.dispatch(&Event::TextInput(letter.into()));
+        }
+        self.layout();
+    }
+
     /// Whether a frame has been requested since the last dispatched event.
     pub fn is_tick_armed(&self) -> bool {
         self.input.armed

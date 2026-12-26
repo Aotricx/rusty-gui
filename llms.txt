@@ -3,6 +3,7 @@
 > A calm, accessible, zero-dependency UI library written in pure Rust (`std` only, MSRV 1.85). Designed to be effortless for both humans and AI coding agents to build studio-grade desktop UIs with built-in automated layout/contrast probes and headless 2x PNG snapshot verification.
 
 ## Start Here
+- [docs/site/getting-started.md](docs/site/getting-started.md): From `cargo new` to a window, a test and a web page. Build an app from `WindowRoot`, containers and `shared` controls. Write a `Widget` only for what no built-in one draws
 - [README.md](README.md): Overview, screenshots, quick start, complete widget & subsystem catalog, and platform matrix
 - [AGENTS.md](AGENTS.md): Core engineering rules (Rule 0 zero dependencies, MSRV 1.85, tokens-only, `:focus-visible`, TDD + probes + visual inspection)
 - [docs/AI-GUIDE.md](docs/AI-GUIDE.md): AI Builder's Handbook — 60+ widget picker table, design token cheatsheet, copy-paste app recipes, anti-patterns, and 4-step self-verification loop
@@ -23,7 +24,8 @@
 
 ## Starter & Showcase Examples
 - [examples/animations.rs](examples/animations.rs): Motion Studio showcasing `Spring`, `AnimationTimeline`, `Fade`, `Slide`, `Collapse`, `Crossfade`, `Transition`, and reduced-motion handling
-- [examples/hello.rs](examples/hello.rs): Minimal interactive starter app with `--snapshot` and live window support
+- [examples/hello.rs](examples/hello.rs): The shortest useful app: `WindowRoot`, `shared` controls in a `Column`, `on_event`, and `--snapshot`
+- [template](template/README.md): A project to copy: list, form, dialog, remembered settings, tests, desktop and web build
 - [examples/dashboard.rs](examples/dashboard.rs): Realistic multi-panel desktop dashboard combining KPIs, charts, agent activity, Markdown, and code blocks
 - [examples/gallery.rs](examples/gallery.rs): Live 20-section component gallery with interactive OKLCH `ThemeSelector` & HSB `ColorPicker`
 - [examples/companions.rs](examples/companions.rs): `Companion` characters in ten states and six species, `CompanionCrew`, `CompanionBubble`, `CompanionPeek`, `ReactionPicker`, `ReactionBurst`, `Celebration`, `MoodMeter` (`--view <name>`)

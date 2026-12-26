@@ -48,6 +48,7 @@ pub struct TextField<const MULTILINE: bool> {
     /// focused or edited.
     follows: bool,
     drag: Option<Point>,
+    submitted: bool,
     placeholder: String,
     label: Option<String>,
     kind: TextKind,
@@ -86,6 +87,7 @@ impl<const M: bool> TextField<M> {
             scroll_y: 0.,
             follows: false,
             drag: None,
+            submitted: false,
             placeholder: String::new(),
             label: None,
             kind: if M { TextKind::Prose } else { TextKind::Plain },
@@ -335,6 +337,13 @@ impl<const M: bool> TextField<M> {
             self.hovered = false;
             self.stop_drag();
         }
+    }
+
+    /// Whether the person pressed Enter in this one-line field since the last call. A form does
+    /// then what its button does.
+    #[must_use]
+    pub fn was_submitted(&mut self) -> bool {
+        std::mem::take(&mut self.submitted)
     }
 
     /// Returns `true` if the field is currently in its error state.
@@ -1300,6 +1309,8 @@ impl<const M: bool> Widget for TextField<M> {
                 };
             }
             Event::KeyDown { key, modifiers, .. } if focused => {
+                let enter = *key == Key::Enter && *modifiers == Modifiers::default();
+                self.submitted |= !M && enter && self.composition().is_none();
                 if !self.key(*key, *modifiers) {
                     return EventResponse {
                         request_tick: self.wants_tick(focused, ctx),

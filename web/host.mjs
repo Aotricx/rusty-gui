@@ -112,6 +112,18 @@ export async function mount(root,url,{route='',dark=false,compact,onActivity,onE
         // The day on the clock of the person.
         rg_epoch_days:()=>Math.floor((Date.now()-new Date().getTimezoneOffset()*60000)/86400000),
         rg_epoch_ms:()=>Date.now(),
+        // Settings of the application. A browser may keep nothing for the page, or have no room.
+        rg_saved_read(key,length,out,room) {
+            let text=null;
+            try { text=localStorage.getItem(string(key,length)); } catch {}
+            if(text===null)return -1;
+            const bytes=encoder.encode(text);
+            if(room>=bytes.length)new Uint8Array(api.memory.buffer,out,room).set(bytes);
+            return bytes.length;
+        },
+        rg_saved_write(key,length,ptr,len) {
+            try { localStorage.setItem(string(key,length),string(ptr,len));return 1; } catch { return 0; }
+        },
         rg_now_ms:()=>performance.now()
     }};
     // A compiled module is instantiated directly, so several mounts can share one compilation.
@@ -170,7 +182,7 @@ export async function mount(root,url,{route='',dark=false,compact,onActivity,onE
         if(film&&!document.fullscreenElement){film=0;dispatch(35,0,0,3);}
     });
     let scheduled=0, resting=0, last=0, flags=0, scale=1, disposed=false, wheelEnd, revision=-1, nodes=[];
-    let byKey=false, click, escapeTab=false, escapes=0, chord=0;
+    let byKey=false, click, escapeTab=false, escapes=0, chord=0, given='';
     let composition=false, session=0, editing=false, swap=false, drag, inertia=0;
     const cursors=['default','pointer','text','grab','grabbing','ew-resize','ns-resize','not-allowed','crosshair'];
     function request() {
@@ -510,10 +522,10 @@ export async function mount(root,url,{route='',dark=false,compact,onActivity,onE
     on(tree,'pointerup',release);on(tree,'pointercancel',release);
     on(canvas,'pointerdown',press);
     function press(e){
+        // The frame around the application is for people who come here with a key.
+        canvas.style.outline='none';
         if(finger(e)){
             e.preventDefault();stopInertia();forget();
-            // The frame around the application is for people who come here with a key.
-            canvas.style.outline='none';
             if(!surface.contains(document.activeElement))canvas.focus({preventScroll:true});
             // Every browser keeps a finger where it came down, but not a pen.
             if(e.pointerType==='pen')canvas.setPointerCapture(e.pointerId);
@@ -638,7 +650,7 @@ export async function mount(root,url,{route='',dark=false,compact,onActivity,onE
     on(surface,'pointerdown',()=>{byKey=false;},{capture:true});
     on(surface,'keydown',e=>{
         canvas.style.outline='';
-        byKey=true;
+        byKey=true;given='';
         if(e.isComposing||composition)return;
         // The phone takes back a letter itself, and with it a word it had corrected.
         if(prose&&!reading&&heard&&e.key==='Backspace'&&!e.metaKey&&!e.altKey&&!e.ctrlKey)return;
@@ -659,7 +671,8 @@ export async function mount(root,url,{route='',dark=false,compact,onActivity,onE
             return;
         }
         if(e.key==='Enter'&&kind===2&&covered>0&&editing)return;
-        const r=key(7,keyName(e),e);
+        given=keyName(e);
+        const r=key(7,given,e);
         if(!/^(Shift|Control|Alt|Meta)$/.test(e.key)){
             escapes=e.key==='Escape'?escapes+1:0;
             escapeTab=e.key==='Escape'&&(!(r&1)||escapes>1);
@@ -679,6 +692,8 @@ export async function mount(root,url,{route='',dark=false,compact,onActivity,onE
         if((heard||prose&&shared===''&&!command)&&command!=='Enter')return;
         if(command){
             forget();e.preventDefault();
+            // Rust had this key already and let the browser go on with it.
+            if(command===given){given='';return;}
             // Where Enter sends, the key of a phone for a new line has to be one.
             send(7,0,0,0,0,+(command==='Enter'&&kind===2&&covered>0),command);
         }

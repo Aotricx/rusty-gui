@@ -12,6 +12,11 @@ impl Text {
     pub fn new(text: impl Into<String>) -> Self {
         Self(RichText::new([TextSpan::new(text)]))
     }
+    /// Shows other words. What was selected in the old ones is let go.
+    pub fn set_text(&mut self, text: impl Into<String>) {
+        let span = self.0.spans[0].clone().with_text(text);
+        self.0.set_spans([span]);
+    }
     pub(super) fn center_single_line(mut self) -> Self {
         self.0.center_single_line = true;
         self

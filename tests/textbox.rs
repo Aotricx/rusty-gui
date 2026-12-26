@@ -1180,3 +1180,19 @@ fn a_rebuilt_field_keeps_its_selection_and_open_composition() {
     assert!(next.resume_from(&host.widget));
     assert!(next.composition().is_some());
 }
+
+#[test]
+fn enter_in_a_field_can_send_the_form() {
+    let mut host = HeadlessHost::new(TextBox::new(), Theme::default_dark(), 320, 80, 1., false);
+    host.dispatch(&key_down(Key::Enter));
+    assert!(!host.widget.was_submitted(), "the field had no keyboard");
+    let middle = host.layout().bounds.center();
+    host.dispatch(&pointer_down(middle));
+    host.dispatch(&pointer_up(middle));
+    host.dispatch(&Event::TextInput("Ada".into()));
+    assert!(!host.widget.was_submitted());
+    host.dispatch(&key_down(Key::Enter));
+    assert!(host.widget.was_submitted());
+    assert!(!host.widget.was_submitted(), "once");
+    assert_eq!(host.widget.value(), "Ada");
+}

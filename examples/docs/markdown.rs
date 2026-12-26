@@ -148,7 +148,7 @@ const fn token_class(kind: TokenKind) -> Option<&'static str> {
 /// A source listing colored by the same lexer as the `CodeBlock` widget.
 pub fn code_block(tag: &str, code: &str) -> String {
     let language = Language::from_tag(tag);
-    let label = tag.split_whitespace().next().unwrap_or_default();
+    let label = tag.split([',', ' ']).next().unwrap_or_default();
     let mut out = String::with_capacity(code.len() * 2 + 96);
     out.push_str("<div class=\"code\"");
     if !label.is_empty() {
