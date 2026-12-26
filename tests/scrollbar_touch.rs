@@ -7,7 +7,7 @@ use rusty_gui::{
     diff::{DiffModel, DiffOptions},
     event::TouchPhase,
     graph::Commit,
-    input::{CursorIcon, GestureConfig, GestureRecognizer, PointerInfo, PointerKind},
+    input::CursorIcon,
     layout_engine::ScrollbarGeometry,
     platform::headless::HeadlessHost,
     syntax::Lang,
@@ -60,20 +60,20 @@ fn host<T: Widget>(widget: T, compact: bool) -> HeadlessHost<T> {
     h.layout();
     h
 }
-/// Sends a finger's contact points as the platform would, `ms` apart.
+/// Sends a finger's contact points as the platform would, one a frame.
 fn finger<T: Widget>(h: &mut HeadlessHost<T>, points: &[Point]) {
-    let mut hand = GestureRecognizer::new(GestureConfig::new(h.compact));
-    let start = std::time::Instant::now();
     let last = points.len().saturating_sub(1);
     let steps = points.iter().enumerate().map(|(i, p)| match i {
         0 => (TouchPhase::Started, *p),
         _ => (TouchPhase::Moved, *p),
     });
-    for (i, (phase, pos)) in steps.chain([(TouchPhase::Ended, points[last])]).enumerate() {
-        let now = start + std::time::Duration::from_millis(i as u64 * 16);
-        for e in hand.touch(1, phase, pos, now) {
-            h.dispatch_pointer(&e, PointerInfo::new(i as u64 * 16, PointerKind::Touch));
-        }
+    for (phase, pos) in steps.chain([(TouchPhase::Ended, points[last])]) {
+        h.dispatch(&Event::Touch { id: 1, phase, pos });
+        h.dispatch(&Event::Tick { dt_ms: 16. });
+    }
+    // A quick tap shows for a moment.
+    for _ in 0..5 {
+        h.dispatch(&Event::Tick { dt_ms: 16. });
     }
 }
 fn tap<T: Widget>(h: &mut HeadlessHost<T>, by: By, pos: Point) {
@@ -205,11 +205,13 @@ fn the_painted_line_is_the_bar_for_a_mouse_and_an_empty_rail_still_jumps() {
     h.dispatch(&double(line));
     h.dispatch(&up(line));
     assert!(h.widget.child.clicked().is_empty());
-    // Where nothing lies under the hit area, a tap there moves to that place.
+    // Where nothing lies under the hit area, a click there moves to that place. A finger does not
+    // aim at a bar, so a tap beside the text leaves it where it is.
     every(|by, compact| {
         let mut h = host(Scrollable::new(Space::fixed(W as f32, 1000.)), compact);
         tap(&mut h, by, Point::new(W as f32 - 14., 180.));
-        assert!(h.widget.state().offset_y > 0., "{by:?} compact {compact}");
+        let jumps = h.widget.state().offset_y > 0.;
+        assert_eq!(jumps, matches!(by, By::Mouse), "{by:?} compact {compact}");
     });
 }
 

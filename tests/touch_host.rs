@@ -238,24 +238,17 @@ fn pinch_and_rotate_reach_the_widget_under_touch() {
 }
 
 #[test]
-fn compact_layouts_extend_the_hit_target_to_44px() {
+fn a_finger_beside_a_small_control_reaches_it() {
     // The 20px target's touch zone is 44px square around its center (10, 10).
-    let mut r = rig(true, None);
-    r.touch(1, TouchPhase::Started, 30., 10.);
-    r.wait(40);
-    r.touch(1, TouchPhase::Ended, 30., 10.);
-    assert_eq!(r.log(), ["click"]);
-    let mut r = rig(true, None);
-    r.touch(1, TouchPhase::Started, 40., 10.);
-    r.wait(40);
-    r.touch(1, TouchPhase::Ended, 40., 10.);
-    assert!(r.log().is_empty(), "outside the 44px zone");
-    // Desktop hosts keep exact geometry.
-    let mut r = rig(false, None);
-    r.touch(1, TouchPhase::Started, 30., 10.);
-    r.wait(40);
-    r.touch(1, TouchPhase::Ended, 30., 10.);
-    assert!(r.log().is_empty());
+    for compact in [true, false] {
+        for (x, log) in [(30., &["click"][..]), (40., &[])] {
+            let mut r = rig(compact, None);
+            r.touch(1, TouchPhase::Started, x, 10.);
+            r.wait(40);
+            r.touch(1, TouchPhase::Ended, x, 10.);
+            assert_eq!(r.log(), log, "{x}, compact {compact}");
+        }
+    }
 }
 
 #[test]

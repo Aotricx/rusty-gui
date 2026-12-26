@@ -9,7 +9,7 @@ use std::cell::Cell;
 
 use crate::{
     CornerRadii, Event, EventResponse, Insets, Modifiers, MouseButton, Point, Rect, UiContext,
-    input::GestureConfig, layout_engine::ScrollbarGeometry,
+    input::finger_slop, layout_engine::ScrollbarGeometry,
 };
 
 /// Taken, with nothing new to paint.
@@ -153,7 +153,7 @@ impl Rail {
         let direct = e.pointer_info().is_some_and(|p| p.kind.is_direct());
         // A mouse stays where it is pressed; a finger or a pen rolls.
         let slop = if direct {
-            GestureConfig::new(c.compact).slop
+            finger_slop(c.compact)
         } else {
             c.theme.spacing.s1
         };

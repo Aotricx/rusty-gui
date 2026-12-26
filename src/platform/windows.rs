@@ -571,6 +571,8 @@ mod win32 {
     const WM_POINTERCAPTURECHANGED: u32 = 0x24c;
     /// `POINTER_INPUT_TYPE` value of a finger contact.
     const PT_TOUCH: u32 = 2;
+    /// `POINTER_FLAG_CANCELED`: the system took the finger away, as for a resting palm.
+    const POINTER_CANCELED: u32 = 0x8000;
     const TIMER: usize = 1;
     /// `WS_POPUP`: no frame, caption or border.
     const STYLE_PANEL: u32 = 0x8000_0000;
@@ -898,6 +900,8 @@ mod win32 {
         /// A widget took the pointer. The system takes it too, while a person drags an edge of
         /// the window, and that is not ours to give back.
         holds_pointer: bool,
+        /// The finger that moves the window, which is the system's.
+        moving: Option<u64>,
         /// The widgets last heard that the pointer is inside.
         pointer_inside: bool,
         /// The system was asked for `WM_MOUSELEAVE`. It answers once.
@@ -1228,8 +1232,17 @@ mod win32 {
         /// them to the legacy `WM_MOUSE*` messages handled elsewhere. (`EnableMouseInPointer`
         /// is deliberately not called: it would route the mouse through this path too and
         /// change established mouse behavior.)
-        fn touch(&self, id: u32, w: usize) -> Option<Event> {
+        ///
+        /// A finger on the empty part of a title bar that the app draws is left to the system too.
+        /// As a mouse it then moves the window, snaps it to an edge and maximizes it.
+        fn touch(&mut self, id: u32, w: usize) -> Option<Event> {
             let pointer = u64::from((w & 0xffff) as u16);
+            if self.moving == Some(pointer) {
+                if matches!(id, WM_POINTERUP | WM_POINTERCAPTURECHANGED) {
+                    self.moving = None;
+                }
+                return None;
+            }
             if id == WM_POINTERCAPTURECHANGED {
                 // The pointer is already gone, so there is no position to query. Unknown
                 // identifiers (mouse, pen) are ignored by the gesture recognizer.
@@ -1250,15 +1263,23 @@ mod win32 {
             unsafe {
                 ScreenToClient(self.hwnd, &mut p);
             }
+            let pos = self.at(p.x, p.y);
             let phase = match id {
+                _ if info.flags & POINTER_CANCELED != 0 => TouchPhase::Cancelled,
                 WM_POINTERDOWN => TouchPhase::Started,
                 WM_POINTERUP => TouchPhase::Ended,
                 _ => TouchPhase::Moved,
             };
+            if phase == TouchPhase::Started && self.host.is_window_at(pos) {
+                self.moving = Some(pointer);
+                return None;
+            }
+            self.host
+                .set_pointer(u64::from(info.time), PointerKind::Touch);
             Some(Event::Touch {
                 id: pointer,
                 phase,
-                pos: self.at(p.x, p.y),
+                pos,
             })
         }
 
@@ -1869,6 +1890,7 @@ mod win32 {
                 hwnd,
                 host,
                 timer: 0,
+                moving: None,
                 zoom: 1.,
                 text: Utf16Input::default(),
                 typing: typing::Typing::default(),

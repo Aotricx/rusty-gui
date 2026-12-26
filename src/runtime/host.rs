@@ -12,11 +12,12 @@ use crate::{
     event::{Event, EventResponse, Key},
     geometry::{Constraints, Point, Rect, Size},
     input::{
-        ActionId, DispatchOutcome, FocusManager, FocusNode, FocusPath, FocusableEntry,
-        GestureConfig, GestureRecognizer, KeyBindings, KeyContext, KeyDispatcher, Keystroke,
+        ActionId, CursorIcon, DispatchOutcome, FocusManager, FocusNode, FocusPath, FocusableEntry,
+        KeyBindings, KeyContext, KeyDispatcher, Keystroke, PointerInfo, with_pointer_info,
     },
     layout::{LayoutNode, WidgetRole},
     paint::{Canvas, Pixmap},
+    platform::touch::{self, Hand, Surface, Touch},
     renderer::{CpuRenderer, CpuSurface, PhysicalSize, Renderer},
     scene::{Damage, Scene, SceneBuilder},
     theme::Theme,
@@ -59,7 +60,9 @@ pub struct ApplicationHost<A: Application> {
     held_text: Vec<(char, String)>,
     /// Focus to give back when the window is focused again.
     blurred_focus: Option<WidgetId>,
-    gestures: GestureRecognizer,
+    /// The fingers, when there is no window around this that knows them.
+    touch: Option<Touch>,
+    touch_epoch: Option<Instant>,
     trap_return: Option<WidgetId>,
     reuse_enabled: bool,
     bypass_reuse: Cell<bool>,
@@ -104,7 +107,8 @@ impl<A: Application> ApplicationHost<A> {
             swallow_text: None,
             held_text: Vec::new(),
             blurred_focus: None,
-            gestures: GestureRecognizer::default(),
+            touch: None,
+            touch_epoch: None,
             trap_return: None,
             reuse_enabled: true,
             bypass_reuse: Cell::new(false),
@@ -401,8 +405,6 @@ impl<A: Application> ApplicationHost<A> {
     fn inherit_motion(&mut self, ctx: &UiContext<'_>) {
         if self.inherited_reduction != ctx.theme.motion.reduced {
             self.inherited_reduction = ctx.theme.motion.reduced;
-            self.gestures
-                .set_reduced_motion(self.theme().motion.reduced);
             self.refresh();
         }
     }
@@ -445,7 +447,7 @@ impl<A: Application> ApplicationHost<A> {
             || self.paint_pending.get()
             || self.tree.invalidation().any()
             || self.tree.needs_tick()
-            || self.gestures.needs_tick()
+            || self.is_touched()
         {
             RedrawRequest::NextFrame
         } else {
@@ -485,7 +487,9 @@ impl<A: Application> ApplicationHost<A> {
         let n = self.driver.advance_time(delta);
         self.updated(n);
         self.flush_expired_keys();
-        self.gesture_tick();
+        if self.is_touched() {
+            self.by_finger(&Event::Tick { dt_ms: 0. });
+        }
         let elapsed = self.driver.now().saturating_duration_since(before);
         if self.tree.needs_tick() && !elapsed.is_zero() {
             self.dispatch(&Event::Tick {
@@ -807,21 +811,25 @@ impl<A: Application> ApplicationHost<A> {
         if let Some(response) = self.dispatch_inspector(event) {
             return response;
         }
-        match event {
-            // A phone has recognized the gesture already. This only offers it raw.
-            Event::Touch { .. } if crate::platform::portable::layered() => {
-                return self.dispatch_inner(event, true);
-            }
-            Event::Touch { id, phase, pos } => return self.touch(*id, *phase, *pos),
-            Event::Tick { .. } => {
-                self.flush_expired_keys();
-                let gestures = self.gesture_tick();
-                let mut response = self.dispatch_inner(event, true).merge(gestures);
-                response.request_tick |= self.gestures.needs_tick();
-                return response;
-            }
-            Event::FocusLost => self.gestures.cancel(),
-            _ => {}
+        if matches!(event, Event::Touch { .. }) {
+            // A window around this one has recognized the gesture. This only offers it raw.
+            return if touch::layered() {
+                self.dispatch_inner(event, true)
+            } else {
+                self.by_finger(event)
+            };
+        }
+        if let Event::Tick { .. } = event {
+            self.flush_expired_keys();
+        }
+        let mut hand = EventResponse::IGNORED;
+        if self.touch.as_ref().is_some_and(|t| t.minds(event)) {
+            hand = self.by_finger(event);
+        }
+        if let Event::Tick { .. } = event {
+            let mut response = self.dispatch_inner(event, true).merge(hand);
+            response.request_tick |= self.is_touched();
+            return response;
         }
         match event {
             Event::TextInput(text) => {
@@ -851,90 +859,41 @@ impl<A: Application> ApplicationHost<A> {
             None => self.dispatch_inner(event, true),
         }
     }
-    /// Feeds one raw touch contact through the gesture recognizer and dispatches whatever it
-    /// recognizes (clicks, multi-clicks, scrolls, long presses, magnify, rotate).
-    fn touch(&mut self, id: u64, phase: crate::event::TouchPhase, pos: Point) -> EventResponse {
-        self.gestures.set_config(GestureConfig::new(self.compact));
-        self.gestures
-            .set_reduced_motion(self.theme().motion.reduced);
-        let events = self.gestures.touch(id, phase, pos, self.driver.now());
-        let mut response = self.dispatch_gestures(events);
-        response.request_tick |= self.gestures.needs_tick();
-        response
-    }
-    /// Advances long-press and inertia timers. Reports `handled` when events were produced.
-    fn gesture_tick(&mut self) -> EventResponse {
-        if !self.gestures.needs_tick() {
-            return EventResponse::IGNORED;
-        }
-        let events = self.gestures.tick(self.driver.now());
-        let mut response = self.dispatch_gestures(events);
-        response.request_tick |= self.gestures.needs_tick();
-        response
-    }
-    fn dispatch_gestures(&mut self, events: Vec<Event>) -> EventResponse {
-        let mut response = EventResponse::IGNORED;
-        for event in events {
-            let event = self.snap_to_touch_target(event);
-            let result = self.dispatch(&event);
-            let claimed = result.handled;
-            response = response.merge(result);
-            // An unclaimed long press is the touch spelling of a secondary click.
-            if let (Event::LongPress { pos }, false) = (&event, claimed) {
-                response = response.merge(self.dispatch(&Event::ContextMenu { pos: *pos }));
-            }
-        }
-        response
-    }
-    /// In compact (touch-first) layouts a press that misses every control but lands inside the
-    /// 44px touch zone around one is aimed at that control's center.
-    fn snap_to_touch_target(&mut self, event: Event) -> Event {
-        let pos = match &event {
-            Event::PointerDown { pos, .. }
-            | Event::PointerUp { pos, .. }
-            | Event::MultiClick { pos, .. }
-            | Event::LongPress { pos } => *pos,
-            _ => return event,
-        };
-        let snapped = self.touch_target_center(pos);
-        match event {
-            Event::PointerDown {
-                button, modifiers, ..
-            } => Event::PointerDown {
-                pos: snapped,
-                button,
-                modifiers,
-            },
-            Event::PointerUp {
-                button, modifiers, ..
-            } => Event::PointerUp {
-                pos: snapped,
-                button,
-                modifiers,
-            },
-            Event::MultiClick {
-                button,
-                count,
-                modifiers,
-                ..
-            } => Event::MultiClick {
-                pos: snapped,
-                button,
-                count,
-                modifiers,
-            },
-            _ => Event::LongPress { pos: snapped },
-        }
-    }
-    fn touch_target_center(&mut self, pos: Point) -> Point {
-        if !self.compact {
-            return pos;
-        }
+    /// Does for the fingers what `event` means to them. A window around this one knows its fingers
+    /// itself, and sends only what they did.
+    fn by_finger(&mut self, event: &Event) -> EventResponse {
         self.refresh_layout();
-        let Some(layout) = self.layout.as_ref() else {
-            return pos;
+        let time = self.finger_time();
+        let mut touch = self.touch.take().unwrap_or_else(Touch::of_a_desk);
+        let mut bare = Bare {
+            host: self,
+            response: EventResponse::IGNORED,
         };
-        touch_target(layout, pos, self.theme().control_heights.touch).unwrap_or(pos)
+        let mut hand = Hand {
+            touch: &mut touch,
+            on: &mut bare,
+        };
+        match *event {
+            Event::Touch { id, phase, pos } => hand.finger(id, phase, pos, time),
+            Event::Tick { .. } => {
+                let since = time - hand.touch.clock;
+                hand.tick(since.max(0.) as f32);
+            }
+            _ => hand.interrupted(event),
+        }
+        let mut response = bare.response;
+        response.request_tick |= touch.needs_tick();
+        self.touch = Some(touch);
+        response
+    }
+    /// Milliseconds on the clock of the application.
+    fn finger_time(&mut self) -> f64 {
+        let now = self.driver.now();
+        let start = *self.touch_epoch.get_or_insert(now);
+        now.saturating_duration_since(start).as_secs_f64() * 1000.
+    }
+    fn is_touched(&self) -> bool {
+        self.touch.as_ref().is_some_and(Touch::needs_tick)
     }
     fn dispatch_inner(&mut self, event: &Event, notify: bool) -> EventResponse {
         if notify {
@@ -1316,6 +1275,48 @@ fn shift(node: &mut LayoutNode, x: f32, y: f32) {
     }
     for child in &mut node.children {
         shift(child, x, y);
+    }
+}
+/// An application without a window around it, while a finger does something.
+struct Bare<'a, A: Application> {
+    host: &'a mut ApplicationHost<A>,
+    response: EventResponse,
+}
+impl<A: Application> Surface for Bare<'_, A> {
+    fn send(&mut self, event: &Event, info: PointerInfo) -> bool {
+        let response = with_pointer_info(info, || self.host.dispatch(event));
+        self.response = self.response.merge(response);
+        response.handled
+    }
+    fn shown(&self) -> Option<&LayoutNode> {
+        self.host.layout.as_ref()
+    }
+    fn layout(&mut self) -> LayoutNode {
+        self.host.refresh_layout();
+        let empty = || LayoutNode::new(self.host.id, "", WidgetRole::Container, Rect::ZERO);
+        self.host.layout.clone().unwrap_or_else(empty)
+    }
+    fn cursor(&self) -> CursorIcon {
+        CursorIcon::Default
+    }
+    fn caret(&self) -> Option<Rect> {
+        None
+    }
+    fn is_empty_field(&mut self) -> bool {
+        false
+    }
+    fn width(&self) -> f32 {
+        self.host.bounds.width
+    }
+    fn reduced(&self) -> bool {
+        self.host.theme().motion.reduced
+    }
+    fn target(&self) -> f32 {
+        self.host.theme().control_heights.touch
+    }
+    fn repaint(&mut self) {
+        self.host.paint_pending.set(true);
+        self.response.needs_repaint = true;
     }
 }
 /// Collects layout ids from the root down to `target`; false (and unchanged) when absent.

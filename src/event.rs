@@ -296,9 +296,10 @@ pub enum Event {
         /// Which edge of the gesture this is.
         phase: ScrollPhase,
     },
-    /// Raw touch contact in logical window coordinates. [`ApplicationHost`](crate::runtime::ApplicationHost)
-    /// feeds these through a [`GestureRecognizer`](crate::input::GestureRecognizer), which turns
-    /// them into clicks, multi-clicks, scrolls, long presses, magnify and rotate events.
+    /// Raw touch contact in logical window coordinates. Every window offers it to its widgets
+    /// first. When none takes it, the window turns what the finger does into clicks, multi-clicks,
+    /// scrolls, long presses, magnify and rotate events, and an
+    /// [`ApplicationHost`](crate::runtime::ApplicationHost) without a window does the same.
     Touch {
         /// Stable identifier of the contact for its lifetime.
         id: u64,

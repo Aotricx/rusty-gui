@@ -38,6 +38,11 @@ impl PointerKind {
     }
 }
 
+/// How far a finger or a mouse may stray before a press becomes a drag. A finger strays further.
+pub(crate) const fn finger_slop(roomy: bool) -> f32 {
+    if roomy { 16. } else { 10. }
+}
+
 /// Timestamp and device kind of a pointer event.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PointerInfo {

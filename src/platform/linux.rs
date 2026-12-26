@@ -295,7 +295,7 @@ pub(in crate::platform) mod desktop {
         }
 
         pub(in crate::platform) fn dispatch(&mut self, event: Event) -> bool {
-            if event.is_pointer() {
+            if event.is_pointer() || matches!(event, Event::Touch { .. }) {
                 self.input.pointer = self.native_pointer;
             }
             let ctx = context(
@@ -357,6 +357,26 @@ pub(in crate::platform) mod desktop {
         /// Whether an unhandled press at `pos` should start a window move.
         pub(in crate::platform) fn is_title_bar(&self, pos: Point) -> bool {
             self.config.chrome.in_title_bar(pos, self.size().width)
+        }
+
+        /// Whether a finger at `pos` holds the window itself: the title bar that the app draws,
+        /// where it has nothing to press.
+        #[cfg(any(test, target_os = "windows"))]
+        pub(in crate::platform) fn is_window_at(&mut self, pos: Point) -> bool {
+            if !self.is_title_bar(pos) {
+                return false;
+            }
+            let bounds = self.content_bounds();
+            let scale = self.scale();
+            let ctx = context(&self.config, self.focus, self.input.focus_visible, scale);
+            let Size { width, height } = self.size();
+            let window = Rect::new(0., 0., width, height);
+            let layout = self
+                .input
+                .layout(self.widget.as_mut(), window, bounds, &ctx);
+            let reach = ctx.theme.control_heights.touch;
+            crate::runtime::hit(&layout, pos).is_none()
+                && crate::runtime::touch_target(&layout, pos, reach).is_none()
         }
 
         /// Tells whether the window is minimized or hidden. Until it is back nothing is painted
@@ -442,12 +462,16 @@ pub(in crate::platform) mod desktop {
             } else {
                 ctx.theme.palette.bg
             };
+            let handles = self.input.handles(self.widget.as_ref(), size);
+            let shown = handles
+                .as_ref()
+                .map_or(self.widget.as_ref(), |h| h as &dyn Widget);
             let mut damage = crate::paint::FrameDamage::Full;
             let mut layered = false;
             let recorded = if panel || self.scene.is_some() {
                 None
             } else {
-                crate::paint::record_native(self.widget.as_ref(), &ctx, bounds.size(), bg)
+                crate::paint::record_native(shown, &ctx, bounds.size(), bg)
             };
             let mut scene_rects = None;
             let recorded = recorded.map(std::sync::Arc::new);
@@ -481,10 +505,9 @@ pub(in crate::platform) mod desktop {
                 self.painter.invalidate();
                 let mut canvas = self.surface.pixmap.canvas();
                 canvas.clear(bg);
-                self.widget.paint(&mut canvas, &ctx);
+                shown.paint(&mut canvas, &ctx);
             } else {
                 self.tracker.reset();
-                let widget = &self.widget;
                 // A window with a backdrop section is split, so a new backdrop picture costs a
                 // composite, not a repaint of the widgets over it. Frame capture needs whole
                 // pixels, so it paints plain.
@@ -495,7 +518,7 @@ pub(in crate::platform) mod desktop {
                     self.painter.paint_layered(
                         &mut self.surface.pixmap,
                         &mut self.backdrop,
-                        |canvas| widget.paint(canvas, &ctx),
+                        |canvas| shown.paint(canvas, &ctx),
                     )
                 };
                 if let Some(frame) = split {
@@ -517,9 +540,12 @@ pub(in crate::platform) mod desktop {
                     }
                 } else {
                     damage = self.painter.paint(&mut self.surface.pixmap, bg, |canvas| {
-                        widget.paint(canvas, &ctx)
+                        shown.paint(canvas, &ctx)
                     });
                 }
+            }
+            if let Some(handles) = handles {
+                self.input.touch = Some(handles.done());
             }
 
             // Animations discovered during layout arm frames without another event.
@@ -927,6 +953,19 @@ pub(in crate::platform) mod desktop {
         assert!(handle.set_frame_capture(false));
         host.set_unseen(false);
         assert!(host.wants_frame() && host.tick_period() < second);
+        Ok(())
+    }
+
+    /// A finger moves the window by the title bar an app draws, but not by a button in it.
+    #[test]
+    fn a_finger_holds_the_window_where_the_title_bar_is_empty() -> Result<(), String> {
+        use crate::{Button, Point, Row, Theme, platform::WindowChrome};
+        let mut config = WindowConfig::desktop("Example", 400, 300, Theme::default_dark());
+        config.chrome = WindowChrome::custom(48.);
+        let mut host = Host::new(config, Row::new().push(Button::new("Back")))?;
+        assert!(!host.is_window_at(Point::new(20., 16.)), "the button");
+        assert!(host.is_window_at(Point::new(300., 16.)), "beside it");
+        assert!(!host.is_window_at(Point::new(300., 200.)), "the page");
         Ok(())
     }
 
