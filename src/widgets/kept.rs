@@ -8,9 +8,12 @@ use crate::{
     Canvas, Constraints, Event, EventResponse, LayoutNode, Point, Rect, Size, Theme, UiContext,
     Widget, WidgetId,
     accessibility::AccessAction,
-    input::marks::{self, Marks},
+    input::{
+        marks::{self, Marks},
+        ring,
+    },
     scene::SceneFragment,
-    tree::reuse::{self, MismatchKind, ReuseMismatch, ReuseMode},
+    tree::reuse::{self, MismatchKind, ReuseMismatch, ReuseMode, Surroundings},
 };
 use std::cell::{Cell, Ref, RefCell};
 
@@ -18,7 +21,9 @@ use std::cell::{Cell, Ref, RefCell};
 ///
 /// Both are used again while all of this holds, and made anew otherwise:
 ///
-/// * its rectangle, theme, scale, compact mode, focus, fonts and language are the same;
+/// * its size, visible part, theme, scale, compact mode, focus, fonts, language and what a
+///   phone draws over the window are the same;
+/// * it has no open overlay, whose place also depends on the window;
 /// * no event reached it, except ticks and pointer moves it left alone;
 /// * it is not animating ([`Widget::wants_tick`]), and was not in the frame before;
 /// * nobody called [`Self::invalidate`] or [`Self::edit`];
@@ -58,23 +63,17 @@ struct Seen {
 /// The part of [`Seen`] that costs nothing to collect.
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct Conditions {
-    scale: f32,
-    compact: bool,
+    around: Surroundings,
     focused: Option<WidgetId>,
     focus_visible: bool,
-    fonts: u64,
-    language: u64,
 }
 
 impl Conditions {
     fn of(ctx: &UiContext<'_>) -> Self {
         Self {
-            scale: ctx.scale_factor,
-            compact: ctx.compact,
+            around: Surroundings::of(ctx),
             focused: ctx.focused,
             focus_visible: ctx.focus_visible,
-            fonts: crate::font::generation(),
-            language: crate::locale::revision(),
         }
     }
 }
@@ -91,6 +90,19 @@ struct Laid {
     revision: u64,
     bounds: Rect,
     node: LayoutNode,
+    visible: Rect,
+    /// How much of its lower end the system draws over, which also changes with its place.
+    covered: f32,
+}
+
+// Visibility is a layout input. A scroll area can change it without moving its
+// child, and a panel can move under a stationary clip. Compare in panel space.
+fn visible_part(bounds: Rect) -> Rect {
+    let area = crate::overlay::visible_area().unwrap_or(bounds);
+    match bounds.intersection(&area) {
+        Some(r) => Rect::new(r.x - bounds.x, r.y - bounds.y, r.width, r.height),
+        None => Rect::ZERO,
+    }
 }
 
 #[derive(Debug)]
@@ -100,6 +112,7 @@ struct Drawn {
     bars: Option<f32>,
     fragment: SceneFragment,
     marks: Option<Marks>,
+    ring: Option<Rect>,
     /// Nothing was cut off, so that no part of it is missing elsewhere.
     whole: bool,
 }
@@ -183,6 +196,8 @@ impl<W: Widget> Kept<W> {
             kept.revision == self.revision
                 && kept.bounds.width == bounds.width
                 && kept.bounds.height == bounds.height
+                && kept.visible == visible_part(bounds)
+                && kept.covered == crate::overlay::covered_below(bounds)
                 && kept.seen.is(ctx)
         }) && !self.inner.borrow().wants_tick()
     }
@@ -195,7 +210,9 @@ impl<W: Widget> Kept<W> {
         let inner = self.inner.get_mut();
         let node = inner.layout(bounds, ctx);
         reuse::count(|s| s.layouts_computed += 1);
-        if mode.enabled && !inner.wants_tick() {
+        // A menu may need to flip even when the trigger stayed put. Its layer also
+        // needs the actual hit rectangles after a move, not a translated picture.
+        if mode.enabled && !inner.wants_tick() && !node.has_overlay(false) {
             self.laid = Some(Laid {
                 seen: Seen {
                     theme: ctx.theme.clone(),
@@ -204,6 +221,8 @@ impl<W: Widget> Kept<W> {
                 revision: self.revision,
                 bounds,
                 node: node.clone(),
+                visible: visible_part(bounds),
+                covered: crate::overlay::covered_below(bounds),
             });
         }
         node
@@ -274,6 +293,11 @@ impl<W: Widget> Widget for Kept<W> {
             .as_ref()
             .filter(|laid| mode.enabled && laid.revision == self.revision && laid.seen.is(ctx));
         let Some(laid) = laid else {
+            if ring::asking() {
+                self.place(ctx);
+                self.inner.borrow().paint(canvas, ctx);
+                return;
+            }
             reuse::count(|s| s.paints_recorded += 1);
             *self.drawn.borrow_mut() = None;
             self.place(ctx);
@@ -296,6 +320,9 @@ impl<W: Widget> Widget for Kept<W> {
                 if let Some(found) = drawn.marks {
                     marks::report(found.moved(delta));
                 }
+                if let Some(drawn) = drawn.ring {
+                    ring::note(moved(drawn, delta));
+                }
                 reuse::count(|s| {
                     s.paints_reused += 1;
                     s.commands_reused += drawn.fragment.len() as u64;
@@ -309,7 +336,8 @@ impl<W: Widget> Widget for Kept<W> {
         self.place(ctx);
         let whole = canvas.current_clip().intersection(&laid.bounds) == Some(laid.bounds);
         let start = canvas.begin_group();
-        let ((), found) = marks::nested(|| self.inner.borrow().paint(canvas, ctx));
+        let (((), found), ring) =
+            ring::nested(|| marks::nested(|| self.inner.borrow().paint(canvas, ctx)));
         reuse::count(|s| s.paints_recorded += 1);
         let Some(fragment) = start.and_then(|start| canvas.end_group(start)) else {
             return;
@@ -333,6 +361,7 @@ impl<W: Widget> Widget for Kept<W> {
             bars,
             fragment,
             marks: found,
+            ring,
             whole,
         });
     }
@@ -386,11 +415,14 @@ impl<W: Widget> Widget for Kept<W> {
     }
 }
 
+fn moved(r: Rect, step: Point) -> Rect {
+    Rect::new(r.x + step.x, r.y + step.y, r.width, r.height)
+}
+
 /// Moves a layout with everything in it.
 fn shift(node: &mut LayoutNode, step: Point) {
     for r in std::iter::once(&mut node.bounds).chain(&mut node.content_bounds) {
-        r.x += step.x;
-        r.y += step.y;
+        *r = moved(*r, step);
     }
     node.children
         .iter_mut()

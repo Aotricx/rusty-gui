@@ -244,6 +244,27 @@ fn the_caret_stays_put_when_a_container_has_to_be_clicked() {
 }
 
 #[test]
+fn a_screen_reader_puts_the_keyboard_into_a_field_and_presses_no_button() {
+    let field = TextBox::new().with_value("one two");
+    let id = field.id();
+    let mut h = host(Plain::new(field));
+    h.widget.child.set_caret(3);
+    h.layout();
+    for _ in 0..2 {
+        h.perform_accessibility_action(id, &AccessAction::Focus);
+        assert_eq!(h.accessibility_tree().focused().map(|n| n.id), Some(id));
+        assert_eq!(node(&mut h, id).text_selection, Some(3..3));
+    }
+    h.dispatch(&Event::TextInput("!".into()));
+    assert_eq!(text(&mut h, id), "one! two");
+
+    let mut h = host(Plain::new(rusty_gui::Button::new("Delete")));
+    let id = h.widget.child.id();
+    h.perform_accessibility_action(id, &AccessAction::Focus);
+    assert!(!h.widget.child.was_clicked());
+}
+
+#[test]
 fn a_window_in_the_background_takes_the_text() {
     let field = TextBox::new().with_value("one");
     let id = field.id();

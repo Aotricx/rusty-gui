@@ -293,10 +293,4 @@ pub(super) fn button_row(
 }
 
 /// Smallest gap between two targets.
-pub(super) fn target_gap(ctx: &UiContext<'_>) -> f32 {
-    if ctx.compact {
-        ctx.theme.spacing.touch_gap
-    } else {
-        ctx.theme.spacing.s1
-    }
-}
+pub(super) use crate::widgets::option_gap as target_gap;

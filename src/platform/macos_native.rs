@@ -548,11 +548,12 @@ pub unsafe fn show_context_menu(
         return Err("Unknown content view".into());
     }
     unsafe {
+        let zoom = super::macos::zoom_of(view);
         let popup: unsafe extern "C" fn(Id, Sel, Id, NSPoint, Id) -> Bool =
             std::mem::transmute(objc_msgSend as *const c_void);
         let p = NSPoint {
-            x: pos.x.into(),
-            y: msg_rect(view, sel("bounds")).size.height - f64::from(pos.y),
+            x: f64::from(pos.x) * zoom,
+            y: msg_rect(view, sel("bounds")).size.height - f64::from(pos.y) * zoom,
         };
         popup(
             build_menu(&menu.label, &menu.items),
@@ -709,9 +710,10 @@ fn drag(view: Id, info: Id, phase: DragPhase) -> bool {
             msg_point(info, sel("draggingLocation")),
             ptr::null_mut(),
         );
+        let zoom = super::macos::zoom_of(view);
         let pos = Point::new(
-            point.x as f32,
-            (msg_rect(view, sel("bounds")).size.height - point.y) as f32,
+            (point.x / zoom) as f32,
+            ((msg_rect(view, sel("bounds")).size.height - point.y) / zoom) as f32,
         );
         let payload = drag_payload(phase, || payload(msg_id(info, sel("draggingPasteboard"))));
         dispatch_live_event(

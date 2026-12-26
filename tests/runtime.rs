@@ -545,3 +545,19 @@ fn real_time_driver_handles_timers_worker_subscription_and_exit_request() {
     driver.step();
     assert!(driver.exit_requested());
 }
+
+#[test]
+fn closing_the_mailbox_releases_queued_and_late_worker_results() {
+    let mailbox = RuntimeMailbox::new();
+    mailbox.set_capacity(1);
+    let sender = mailbox.sender();
+    let payload = Arc::new(vec![0u8; 1024]);
+    sender.send(payload.clone());
+    let mut pending = std::pin::pin!(sender.send_when_ready(payload.clone()));
+    let mut cx = Context::from_waker(Waker::noop());
+    assert!(pending.as_mut().poll(&mut cx).is_pending());
+    drop(mailbox);
+    assert!(pending.as_mut().poll(&mut cx).is_ready());
+    sender.send(payload.clone());
+    assert_eq!(Arc::strong_count(&payload), 1);
+}

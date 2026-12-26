@@ -246,6 +246,18 @@ Guide: [guides.md](site/guides.md). See `examples/guides.rs`.
 | Own hit-testing and selection on styled text | `TextLayout::styled(text, size, weight, wrap, limit, &[StyleRun::new(range, weight)])`, `hit_test`, `caret_rect`, `selection_rects`, `selection_on_lines`, `pieces`. For the handles, magnifier and menu of a phone: `TextLayout::mark(selection, origin, clip, editable)` or `text::mark_selection(anchor, head, clip, editable)` while painting. See [scripts from right to left](#hebrew-arabic-and-other-scripts-from-the-right) |
 | Search highlights / external selection | `RichText::with_highlights([Highlight::new(range).active()])`, `set_selection(range)`, `plain_text()`, `text_layout()` |
 
+### Pictures in a backdrop shader
+
+Between `begin_backdrop` and `begin_foreground`, offer one scene with
+`canvas.backdrop_textured_scene(&scene, rect, seconds, &[&painting, &map])`.
+Use a stable id per program. Append one `texture2d<float>` after `time` in
+`scene_pixel` for each input, in order. RGBA is straight, row zero at the top.
+The window keeps the current inputs on Metal until replacement or resource release.
+Use the same immutable images each frame. At most two fit, each up to 8192 pixels per
+side and together up to 64 MiB. Test with `GpuScene::render_textured_rgba`.
+If the canvas returns false, draw the software image there. Browser recording takes
+that path too. Stop the clock on loss of visibility and show a still for reduced motion.
+
 ### Overlays & Native Desktop
 
 | Need | Widget / API | Notes |
@@ -289,7 +301,7 @@ let s = t.spacing;
 
 ### Motion and scheduling
 
-Use `Pace::Fast.duration(&t.motion)` for local feedback or the standard wrappers for 120/180/240ms transitions. Check `t.motion.is_lively()` before extra effects. Merge system and application reductions without overwriting a saved preference. Snap in-flight work to its destination for reduced motion. On reversal resume from the current sample, keep the target fixed and request ticks only for visible, unfinished work. Browser [task wakes](PORTABLE-RUNTIME.md) remain independent of animation frames.
+Use `Pace::Fast.duration(&t.motion)` for local feedback or the standard wrappers for 120/180/240ms transitions. Check `t.motion.is_lively()` before extra effects. Merge system and application reductions without overwriting a saved preference. Do the same for `platform::more_contrast()` with `theme.with_more_contrast()`. Snap in-flight work to its destination for reduced motion. On reversal resume from the current sample, keep the target fixed and request ticks only for visible, unfinished work. Browser [task wakes](PORTABLE-RUNTIME.md) remain independent of animation frames.
 
 ---
 
@@ -435,7 +447,8 @@ let node = panel.layout(rect, ctx);           // the kept one, if nothing change
 panel.paint(canvas, ctx);                     // the same drawing again, moved if it moved
 ```
 
-- It notices theme, scale, compact mode, size, focus, fonts, language and animations itself. Every event makes the panel anew, except ticks and pointer moves that it answered without `needs_repaint`.
+- It notices theme, scale, compact mode, size, visibility, focus, fonts, language, what a phone draws over the window and animations itself. Every event makes the panel anew, except ticks and pointer moves that it answered without `needs_repaint`.
+- While a panel has an open overlay it lays out and draws afresh so the popup follows its trigger and fits above the keyboard.
 - The revision must change with **everything the panel reads from outside**: a shared model, a channel, a clock. If you cannot name it all, let one number change with every unknown cause, so that the panel is made anew once too often and never too rarely.
 - Change the widget through `edit()`, which also makes the next frame anew.
 - Work that `layout` does on the side, such as reading a channel, does not happen while the layout is kept. Wake the panel with a new revision when there is something to read.

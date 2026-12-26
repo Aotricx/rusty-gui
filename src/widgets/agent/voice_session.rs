@@ -427,6 +427,9 @@ impl VoiceSession {
         } else {
             (t.border_width(), p.border)
         };
+        if look.focus {
+            c.mark_focus(r);
+        }
         c.stroke_rounded_rect(r, corners, w, color);
         let ink = if !enabled {
             p.muted

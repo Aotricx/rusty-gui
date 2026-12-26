@@ -51,6 +51,8 @@ pub struct AccessibilityNode {
     pub role_description: Option<String>,
     /// Column sort state.
     pub sort: Option<AccessSort>,
+    /// The scroll viewport that clips it. What lies outside of it can be scrolled to.
+    pub viewport: Option<Rect>,
     /// Descendants in document order.
     pub children: Vec<Self>,
 }
@@ -70,7 +72,9 @@ impl AccessibilityNode {
             .role
             .unwrap_or_else(|| AccessRole::from_widget_role(node.role));
         let mut states = sem.states;
-        if !node.interactive && node.role == crate::WidgetRole::Control {
+        // A group is only a frame around its parts, which say for themselves what they take.
+        let control = node.role == crate::WidgetRole::Control && access_role != AccessRole::Group;
+        if !node.interactive && control {
             states.disabled = true;
         }
         use AccessActionKind::{SetSelectedText, SetTextSelection, SetValue};
@@ -88,13 +92,19 @@ impl AccessibilityNode {
                 }
             }
         }
+        // What a scroll area is called in the layout says nothing about what scrolls in it.
+        let label = if access_role == AccessRole::ScrollArea {
+            ""
+        } else {
+            &node.label
+        };
         Self {
             id: node.id,
             label: shown(
                 sem.name
                     .as_deref()
                     .filter(|n| !n.trim().is_empty())
-                    .unwrap_or(&node.label),
+                    .unwrap_or(label),
             ),
             role: node.role,
             access_role,
@@ -113,6 +123,7 @@ impl AccessibilityNode {
             identifier: sem.identifier.clone(),
             role_description: sem.role_description.clone(),
             sort: sem.sort,
+            viewport: None,
             children: Vec::new(),
         }
     }
@@ -160,6 +171,15 @@ pub fn is_layout_only(node: &LayoutNode) -> bool {
         )
 }
 
+/// The dialog on top, if one is open: the last [focus trap](crate::FocusPolicy::trap) that shows.
+fn modal(node: &LayoutNode) -> Option<&LayoutNode> {
+    if node.passive {
+        return None;
+    }
+    let inner = node.children.iter().rev().find_map(modal);
+    inner.or_else(|| (node.focus.trap && !node.bounds.is_empty()).then_some(node))
+}
+
 /// One node's place in the layout.
 pub(super) struct Located {
     pub(super) bounds: Rect,
@@ -184,6 +204,9 @@ impl AccessibilityTree {
     /// occurrence keeps the real id so actions reach the widget; other occurrences receive
     /// [`WidgetId::derived`] ids so every element is unique. Nodes marked hidden are replaced by
     /// their children.
+    ///
+    /// While a dialog with a focus trap is open, only it, the menus above it and live regions are
+    /// in the tree: nothing behind it can be used.
     pub fn from_layout(root: &LayoutNode, focused: Option<WidgetId>) -> Self {
         Self::build(root, focused, None).0
     }
@@ -220,6 +243,11 @@ impl AccessibilityTree {
             /// Scroll viewports around the current node, and all of them.
             path: Vec<Rect>,
             viewports: Vec<Rect>,
+            /// The open dialog.
+            modal: Option<*const LayoutNode>,
+            /// Whether the walk came to it, and whether what it walks now can be used beside it.
+            passed: bool,
+            usable: bool,
         }
         fn visit(
             node: &LayoutNode,
@@ -229,9 +257,23 @@ impl AccessibilityTree {
             walk: &mut Walk,
             out: &mut Vec<AccessibilityNode>,
         ) {
-            let hidden = node.semantics.as_ref().is_some_and(|s| s.states.hidden)
-                || (is_layout_only(node) && !std::ptr::eq(node, root_ptr));
+            let usable = walk.usable;
+            if walk.modal.is_some_and(|m| std::ptr::eq(m, node)) {
+                walk.passed = true;
+                walk.usable = true;
+            } else if walk.passed && node.role == crate::WidgetRole::Overlay && !node.passive {
+                walk.usable = true;
+            }
             let mut resolved = AccessibilityNode::resolve(node, focused);
+            let root = std::ptr::eq(node, root_ptr);
+            let hidden = node.semantics.as_ref().is_some_and(|s| s.states.hidden)
+                || (is_layout_only(node) && !root)
+                || (resolved.access_role == AccessRole::ScrollArea && node.bounds.is_empty())
+                || !(walk.usable || root || resolved.live != LivePoliteness::Off);
+            resolved.viewport = match node.role {
+                crate::WidgetRole::Overlay => None,
+                _ => walk.path.last().copied(),
+            };
             let duplicated = owners.get(&node.id).is_some_and(|o| o.1 > 1);
             if duplicated {
                 let wants_real = owners
@@ -255,7 +297,7 @@ impl AccessibilityTree {
                         id = node.id.derived(index);
                     }
                     resolved.id = id;
-                    resolved.focused = false;
+                    resolved.focused = focused == Some(id);
                 }
             }
             // An overlay is drawn above everything, so no viewport around it clips it.
@@ -283,6 +325,7 @@ impl AccessibilityTree {
             if let Some(around) = around {
                 walk.path = around;
             }
+            walk.usable = usable;
             if hidden {
                 out.append(&mut children);
             } else {
@@ -298,6 +341,9 @@ impl AccessibilityTree {
             found: None,
             path: Vec::new(),
             viewports: Vec::new(),
+            modal: modal(root).map(std::ptr::from_ref),
+            passed: false,
+            usable: modal(root).is_none(),
         };
         let mut top = Vec::new();
         visit(root, root, focused, &owners, &mut walk, &mut top);
@@ -319,6 +365,23 @@ impl AccessibilityTree {
     #[must_use]
     pub fn find(&self, id: WidgetId) -> Option<&AccessibilityNode> {
         self.root.find(id)
+    }
+
+    /// The control a focus ring at `ring` belongs to: the innermost of those that fill most of it.
+    pub(crate) fn ringed(&self, ring: Rect) -> Option<WidgetId> {
+        let area = |r: Rect| r.width * r.height;
+        let mut best = None;
+        for node in self.iter() {
+            if node.access_role.is_structural() && !node.interactive {
+                continue;
+            }
+            let both = node.bounds.intersection(&ring).map_or(0., area);
+            let share = both / (area(node.bounds) + area(ring) - both).max(1.);
+            if share > 0.5 && best.is_none_or(|(_, most)| share > most - 0.01) {
+                best = Some((node.id, share));
+            }
+        }
+        best.map(|(id, _)| id)
     }
 
     /// Every node keyed by identity, for callers that look up many at once.

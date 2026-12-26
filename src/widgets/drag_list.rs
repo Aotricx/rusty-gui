@@ -357,10 +357,12 @@ impl Widget for DragList {
                 let Some(steps) = self.wheel.steps(*delta_x, *delta_y, ctx) else {
                     return EventResponse::IGNORED;
                 };
-                self.first = self
-                    .first
-                    .saturating_add_signed(steps)
-                    .min(self.items.len() - self.visible);
+                let end = self.items.len() - self.visible;
+                if self.first == if *delta_y < 0. { 0 } else { end } {
+                    // The page around it goes on from here.
+                    return EventResponse::IGNORED;
+                }
+                self.first = self.first.saturating_add_signed(steps).min(end);
                 self.hover = self.hit(*pos);
                 if let Some((from, _)) = self.drag {
                     self.drag = Some((from, self.hover.unwrap_or(from)));

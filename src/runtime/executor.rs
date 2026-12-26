@@ -633,7 +633,7 @@ impl Executor {
         }
     }
 
-    /// Signals all workers to stop, cancels queued tasks, and joins every worker thread cleanly.
+    /// Signals all workers to stop, cancels queued tasks, and joins the other workers.
     pub fn shutdown(&self) {
         self.inner.stopping.store(true, Ordering::SeqCst);
         let queued = {
@@ -660,7 +660,7 @@ impl Executor {
             std::mem::take(&mut *guard)
         };
         for handle in handles {
-            let _ = handle.join();
+            super::join_other_thread(handle);
         }
     }
 }

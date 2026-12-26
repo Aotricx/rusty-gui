@@ -7,7 +7,8 @@
 //! last reconciled against plus two independently validated entries:
 //!
 //! * **layout entry** – the `LayoutNode`, valid while the constraints, theme, scale, compact
-//!   flag and the subtree's *layout epoch* are unchanged and nothing in it is animating;
+//!   flag, fonts, language, what a phone draws over the window and the subtree's *layout epoch*
+//!   are unchanged and nothing in it is animating;
 //! * **paint entry** – the recorded `SceneFragment`, valid while additionally the layout node
 //!   handed to `draw`, the focus state *inside* the subtree (which of its widgets is focused
 //!   and whether it is `:focus-visible`), the subtree's *paint epoch* and the enclosing
@@ -34,13 +35,13 @@
 //! event shows up there.
 
 use crate::{
-    geometry::{Constraints, Point},
+    geometry::{Constraints, Insets, Point},
     input::{ActionId, KeyContext},
     layout::LayoutNode,
     scene::SceneFragment,
     theme::Theme,
     tree::WidgetOperation,
-    widget::WidgetId,
+    widget::{UiContext, WidgetId},
 };
 use std::{
     any::Any,
@@ -486,12 +487,41 @@ impl Drop for ModeGuard {
     }
 }
 
+/// Everything besides the theme, the size and the focus that a layout or a drawing may read
+/// without a widget saying so. What was kept for other surroundings is made anew.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct Surroundings {
+    scale: f32,
+    compact: bool,
+    fonts: u64,
+    language: u64,
+    /// What a phone draws over the edges of the window, and its keyboard.
+    safe_area: Insets,
+    keyboard: f32,
+}
+impl Surroundings {
+    /// What is so now, for a frame at `scale`.
+    pub fn now(scale: f32, compact: bool) -> Self {
+        Self {
+            scale,
+            compact,
+            fonts: crate::font::generation(),
+            language: crate::locale::revision(),
+            safe_area: crate::overlay::safe_area(),
+            keyboard: crate::overlay::keyboard_height(),
+        }
+    }
+    /// What is so now, for the frame of `ctx`.
+    pub fn of(ctx: &UiContext<'_>) -> Self {
+        Self::now(ctx.scale_factor, ctx.compact)
+    }
+}
+
 /// Cached layout of one `Lazy` subtree.
 pub(crate) struct LayoutEntry {
     pub constraints: Constraints,
     pub theme: Theme,
-    pub scale: f32,
-    pub compact: bool,
+    pub around: Surroundings,
     /// `(paint, layout)` subtree epochs. Paint-only invalidations (hover, press, animation
     /// settling) also relayout because layout nodes carry paint-derived data
     /// ([`LayoutNode::contrast`]) that probes read.
@@ -505,8 +535,7 @@ pub(crate) struct LayoutEntry {
 /// Recorded output of one `Lazy` subtree.
 pub(crate) struct PaintEntry {
     pub theme: Theme,
-    pub scale: f32,
-    pub compact: bool,
+    pub around: Surroundings,
     pub epoch: u64,
     pub layout: LayoutNode,
     /// Focused widget inside the subtree and its `:focus-visible` flag, if any.
@@ -516,6 +545,8 @@ pub(crate) struct PaintEntry {
     pub fragment: SceneFragment,
     /// The selection a widget inside reported, for the handles of a touch surface.
     pub marks: Option<crate::input::marks::Marks>,
+    /// The ring around what has the keyboard, for screen readers.
+    pub ring: Option<crate::Rect>,
 }
 
 /// Per-node cache slot (see the module documentation).

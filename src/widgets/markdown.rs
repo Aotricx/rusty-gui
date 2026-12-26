@@ -59,6 +59,16 @@ struct Setting {
     height: f32,
 }
 
+impl Setting {
+    fn matches(&self, width: f32, ctx: &UiContext<'_>, fonts: u64) -> bool {
+        self.width == width
+            && self.compact == ctx.compact
+            && self.scale == ctx.scale_factor
+            && self.fonts == fonts
+            && self.theme == *ctx.theme
+    }
+}
+
 #[derive(Default)]
 struct Page {
     /// Everything there is to read, as it is copied.
@@ -812,6 +822,19 @@ impl MarkdownView {
         self.limit + ctx.theme.spacing.s2 * 2.
     }
 
+    // Parents measuring a continuous page must leave selection and scroll intact.
+    // Only the first measure or a reflow needs a scratch layout.
+    pub(super) fn natural_height(&self, width: f32, ctx: &UiContext<'_>) -> f32 {
+        let pad = ctx.theme.spacing.s2 * 2.;
+        let inner = (width - pad).max(0.);
+        if let Some(s) = self.setting.as_ref() {
+            if s.matches(inner, ctx, font::generation()) {
+                return s.height + pad;
+            }
+        }
+        Self::from_document(self.document.clone()).content_height(width, ctx)
+    }
+
     /// Brings the page to the current bounds and offset and returns its layout nodes. The
     /// document is only set again when something that shapes it changed.
     fn compose(&mut self, ctx: &UiContext<'_>) -> Vec<LayoutNode> {
@@ -819,13 +842,10 @@ impl MarkdownView {
         let inner = self.bounds.inset(Insets::all(t.spacing.s2));
         let to = Point::new(inner.x, inner.y - self.offset);
         let fonts = font::generation();
-        let kept = self.setting.as_mut().filter(|s| {
-            s.width == inner.width
-                && s.compact == ctx.compact
-                && s.scale == ctx.scale_factor
-                && s.fonts == fonts
-                && s.theme == *t
-        });
+        let kept = self
+            .setting
+            .as_mut()
+            .filter(|s| s.matches(inner.width, ctx, fonts));
         let height = if let Some(setting) = kept {
             let (dx, dy) = (to.x - setting.origin.x, to.y - setting.origin.y);
             setting.origin = to;

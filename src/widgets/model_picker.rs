@@ -590,6 +590,7 @@ impl ModelPicker {
             c.fill_rounded_rect(r, radius, fill);
         }
         if current && ctx.is_focus_visible(self.id()) {
+            c.mark_focus(r);
             c.stroke_rounded_rect(r, radius, t.focus_width, p.focus);
         }
         let mut left = r.x + s.s2;

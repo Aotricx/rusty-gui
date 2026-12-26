@@ -28,7 +28,9 @@ use crate::accessibility::{
 };
 use crate::{LayoutNode, Point, Rect, WidgetId};
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc::{self, Receiver};
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 /// Path prefix of every exported object.
@@ -210,6 +212,48 @@ fn in_background<T: Send + 'static>(
             }
         });
     rx
+}
+
+/// How often the desktop said that it wants accessibility, or no longer does.
+static TOLD: AtomicU32 = AtomicU32::new(0);
+
+/// A number that grows whenever the desktop turns accessibility on or off, as when a person starts
+/// a screen reader. A window without an adapter tries [`AtspiAdapter::connect_in_background`]
+/// again then. It stays the same until [`watch`] was called.
+#[must_use]
+pub fn told() -> u32 {
+    TOLD.load(Ordering::Relaxed)
+}
+
+/// Listens for the rest of the program's life to whether the desktop wants accessibility, and
+/// calls `wake` from another thread after [`told`] grew. Only the first call does something.
+pub fn watch(wake: impl Fn() + Send + Sync + 'static) {
+    static BUS: OnceLock<Option<super::dbus::Connection>> = OnceLock::new();
+    if opted_out() || BUS.get().is_some() {
+        return;
+    }
+    // A slow bus must not hold up the first window.
+    let _ = std::thread::Builder::new()
+        .name("rusty-gui-atspi".into())
+        .spawn(move || {
+            BUS.get_or_init(|| {
+                let bus = super::dbus::Connection::session().ok()?;
+                bus.on_signal(Arc::new(move |said| {
+                    let of = said.body.first().and_then(super::dbus::Value::as_str);
+                    if said.member.as_deref() == Some("PropertiesChanged")
+                        && of == Some("org.a11y.Status")
+                    {
+                        TOLD.fetch_add(1, Ordering::Relaxed);
+                        wake();
+                    }
+                }));
+                let rule = "type='signal',path='/org/a11y/bus',\
+                            interface='org.freedesktop.DBus.Properties',\
+                            member='PropertiesChanged'";
+                bus.add_match(rule).ok()?;
+                Some(bus)
+            });
+        });
 }
 
 fn number_of(n: &AccessibilityNode) -> Option<(f64, f64, f64, f64)> {

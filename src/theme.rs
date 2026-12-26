@@ -542,6 +542,56 @@ impl Theme {
         self
     }
 
+    /// The same theme for a person who asked the system for more contrast: words in black or
+    /// white, quiet words and coloured ones easy to read, a line around everything that has an
+    /// edge, and a wider ring around what has the keyboard.
+    #[must_use]
+    pub fn with_more_contrast(mut self) -> Self {
+        const WORDS: f32 = 7.;
+        const LINES: f32 = 3.;
+        let p = &mut self.palette;
+        let ink = match self.mode {
+            ThemeMode::Dark => Color::WHITE,
+            ThemeMode::Light => Color::BLACK,
+        };
+        let grounds = [
+            p.bg.with_alpha(1.),
+            p.surface.with_alpha(1.),
+            p.surface_sunken,
+            p.surface_raised,
+            p.surface_control,
+            p.surface_overlay,
+        ];
+        let clear = |color: Color, least: f32| {
+            (0..=20)
+                .map(|step| color.mix(ink, step as f32 / 20.))
+                .find(|c| grounds.iter().all(|g| c.contrast_ratio(*g) >= least))
+                .unwrap_or(ink)
+        };
+        p.text = ink;
+        p.muted = clear(p.muted, WORDS);
+        for word in [
+            &mut p.accent_ink,
+            &mut p.success,
+            &mut p.warning,
+            &mut p.danger,
+            &mut p.info,
+        ] {
+            *word = clear(*word, WORDS);
+        }
+        for line in [
+            &mut p.border,
+            &mut p.border_subtle,
+            &mut p.border_strong,
+            &mut p.field_edge,
+            &mut p.focus,
+        ] {
+            *line = clear(line.with_alpha(1.), LINES);
+        }
+        self.focus_width = self.focus_width.max(3.);
+        self
+    }
+
     /// How much larger controls are for larger text, 1 without.
     pub(crate) fn growth(&self) -> f32 {
         (self.control_heights.xs / ControlHeights::default().xs).max(1.)

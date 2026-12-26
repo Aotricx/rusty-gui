@@ -454,3 +454,75 @@ fn focused_content_receives_typing_before_any_press() {
         assert_eq!(typed, focused);
     }
 }
+
+#[test]
+fn a_page_goes_on_scrolling_where_what_lies_in_it_ends() {
+    use rusty_gui::{
+        CodeEditor, Column, CommitGraph, Constraints, DiffView, DragItem, DragList, Event,
+        Modifiers, Scrollable, Text, UiContext, Widget,
+        diff::{DiffModel, DiffOptions},
+        graph::Commit,
+        layout_engine::Sizing,
+        syntax::Lang,
+    };
+    let lines = |n: usize| (0..n).map(|i| format!("line {i}\n")).collect::<String>();
+    let commit = |i: usize| Commit::new(format!("{i:040x}"), &[], format!("change {i}"));
+    let item = |i: usize| DragItem::new(i.to_string(), format!("Item {i}"));
+    let model = |n| DiffModel::from_texts(&lines(n), &lines(n + 1), DiffOptions::default());
+    // Each one with little and with more than fits in its box.
+    let boxes: Vec<(&str, Box<dyn Widget>)> = vec![
+        (
+            "short code",
+            Box::new(CodeEditor::new(lines(2), Lang::Rust)),
+        ),
+        (
+            "long code",
+            Box::new(CodeEditor::new(lines(90), Lang::Rust)),
+        ),
+        ("short diff", Box::new(DiffView::new(model(2)))),
+        ("long diff", Box::new(DiffView::new(model(90)))),
+        (
+            "few commits",
+            Box::new(CommitGraph::new((0..2).map(commit).collect())),
+        ),
+        (
+            "many commits",
+            Box::new(CommitGraph::new((0..90).map(commit).collect())),
+        ),
+        ("short order", Box::new(DragList::new((0..2).map(item)))),
+        ("long order", Box::new(DragList::new((0..40).map(item)))),
+    ];
+    let theme = Theme::default_dark();
+    let ctx = UiContext {
+        theme: &theme,
+        focused: None,
+        scale_factor: 1.,
+        compact: false,
+        focus_visible: false,
+    };
+    for (name, inside) in boxes {
+        let after = Text::new(lines(80));
+        let tall = after
+            .measure(Constraints::loose(Size::new(400., f32::INFINITY)), &ctx)
+            .height;
+        let mut page = Scrollable::new(
+            Column::new()
+                .push_sized(inside, Sizing::fixed(400., 300.))
+                .push_sized(after, Sizing::fixed(400., tall)),
+        );
+        page.layout(Rect::new(0., 0., 420., 320.), &ctx);
+        for _ in 0..100 {
+            page.handle_event(
+                &Event::Scroll {
+                    pos: Point::new(200., 150.),
+                    delta_x: 0.,
+                    delta_y: 60.,
+                    modifiers: Modifiers::default(),
+                },
+                &ctx,
+            );
+            page.layout(Rect::new(0., 0., 420., 320.), &ctx);
+        }
+        assert!(page.state().offset_y > 100., "{name} holds the page");
+    }
+}

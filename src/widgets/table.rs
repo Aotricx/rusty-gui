@@ -208,13 +208,6 @@ impl Table {
             ctx.theme.spacing.s2
         }
     }
-    fn row_gap(ctx: &UiContext<'_>) -> f32 {
-        if ctx.compact {
-            ctx.theme.spacing.touch_gap
-        } else {
-            0.
-        }
-    }
     fn stacked(&self, w: f32, ctx: &UiContext<'_>) -> bool {
         ctx.compact || self.per_line(w, ctx) < self.columns.len()
     }
@@ -348,7 +341,11 @@ impl Widget for Table {
         full(
             c,
             self.header_height(w, ctx)
-                + Rows::extent(self.rows.len(), self.row_height(w, ctx), Self::row_gap(ctx)),
+                + Rows::extent(
+                    self.rows.len(),
+                    self.row_height(w, ctx),
+                    super::row_gap(ctx),
+                ),
             ctx.theme,
         )
     }
@@ -400,7 +397,7 @@ impl Widget for Table {
             body,
             self.rows.len(),
             self.row_height(r.width, ctx),
-            Self::row_gap(ctx),
+            super::row_gap(ctx),
         );
         let mut viewport = self.body.node(self.id, "Rows");
         for i in self.body.visible() {

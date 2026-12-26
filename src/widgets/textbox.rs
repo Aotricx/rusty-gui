@@ -7,6 +7,7 @@ use crate::geometry::{Constraints, CornerRadii, Insets, Point, Rect, Size};
 use crate::layout::{LayoutNode, WidgetRole};
 use crate::paint::Canvas;
 use crate::widget::{UiContext, Widget, WidgetId, keyboard_action};
+use crate::widgets::blink::Blink;
 use crate::{AccessAction, AccessRole, Semantics};
 
 use crate::Modifiers;
@@ -20,9 +21,6 @@ use std::{cell::RefCell, fmt, ops::Range, rc::Rc};
 
 /// Single-line input with horizontal scrolling and grapheme-aware editing.
 pub type TextBox = TextField<false>;
-
-/// Standard caret blink half-period in milliseconds (530ms on, 530ms off).
-const CARET_BLINK_MS: f32 = 530.0;
 
 #[derive(Clone)]
 struct Backend(Rc<RefCell<dyn Clipboard>>);
@@ -41,7 +39,7 @@ pub struct TextField<const MULTILINE: bool> {
     layout: Option<TextLayout>,
     clipboard: Backend,
     caret_width: f32,
-    blink_ms: f32,
+    blink: Blink,
     scroll_x: f32,
     scroll_y: f32,
     /// Whether the view follows the caret. A field shows the start of its text until it is
@@ -78,7 +76,7 @@ impl<const M: bool> TextField<M> {
             layout: None,
             clipboard: Backend(Rc::new(RefCell::new(SystemClipboard::new()))),
             caret_width: 0.,
-            blink_ms: 0.,
+            blink: Blink::default(),
             scroll_x: 0.,
             scroll_y: 0.,
             follows: false,
@@ -128,7 +126,7 @@ impl<const M: bool> TextField<M> {
         self.scroll_x = 0.;
         self.scroll_y = 0.;
         self.follows = false;
-        self.blink_ms = 0.;
+        self.blink.restart();
         if let Some(layout) = &self.layout {
             self.reflow(layout.font_size);
         }
@@ -239,7 +237,7 @@ impl<const M: bool> TextField<M> {
         let same = self.value() == earlier.value();
         if same {
             self.editor = earlier.editor.clone();
-            self.blink_ms = earlier.blink_ms;
+            self.blink = earlier.blink;
             self.drag = earlier.drag;
         } else {
             self.reset_caret(earlier.caret());
@@ -582,7 +580,7 @@ impl<const M: bool> TextField<M> {
         !self.disabled
             && ctx.is_focused(self.id)
             && (self.editor.selection.is_empty() || self.composition().is_some())
-            && (ctx.theme.motion.reduced || self.blink_ms < CARET_BLINK_MS)
+            && (ctx.theme.motion.reduced || self.blink.shown())
     }
 
     fn wants_blink(&self, focused: bool, ctx: &UiContext<'_>) -> bool {
@@ -1036,7 +1034,7 @@ impl<const M: bool> Widget for TextField<M> {
                 }
                 self.hovered = true;
                 self.drag = Some(*pos);
-                self.blink_ms = 0.;
+                self.blink.restart();
                 self.reveal();
                 if count > 1 {
                     self.offer_selection();
@@ -1065,7 +1063,7 @@ impl<const M: bool> Widget for TextField<M> {
                 self.editor.pointer_up();
                 self.editor.paste_text(&value);
                 self.reflow(super::copy_size(ctx));
-                self.blink_ms = 0.;
+                self.blink.restart();
                 self.reveal();
                 return EventResponse {
                     request_focus: true,
@@ -1091,7 +1089,7 @@ impl<const M: bool> Widget for TextField<M> {
                     };
                 }
                 self.drag = Some(*pos);
-                self.blink_ms = 0.;
+                self.blink.restart();
                 self.extend_drag(*pos, ctx.theme.spacing.s4);
                 return EventResponse {
                     request_tick: self.wants_tick(focused, ctx),
@@ -1104,7 +1102,7 @@ impl<const M: bool> Widget for TextField<M> {
                 if let Some(pos) = self.drag {
                     if self.needs_drag_tick() && *dt_ms > 0. {
                         let before = (self.scroll_x, self.scroll_y, self.editor.selection);
-                        self.blink_ms = 0.;
+                        self.blink.restart();
                         self.extend_drag(
                             pos,
                             ctx.theme.spacing.s4
@@ -1114,10 +1112,7 @@ impl<const M: bool> Widget for TextField<M> {
                             before != (self.scroll_x, self.scroll_y, self.editor.selection);
                     }
                 } else if self.wants_blink(focused, ctx) && *dt_ms > 0. {
-                    let was_visible = self.blink_ms < CARET_BLINK_MS;
-                    self.blink_ms = (self.blink_ms + *dt_ms) % (CARET_BLINK_MS * 2.0);
-                    let is_visible = self.blink_ms < CARET_BLINK_MS;
-                    needs_repaint = was_visible != is_visible;
+                    needs_repaint = self.blink.advance(*dt_ms);
                 }
                 return EventResponse {
                     request_tick: self.wants_tick(focused, ctx),
@@ -1132,7 +1127,7 @@ impl<const M: bool> Widget for TextField<M> {
             } if self.is_pressed() => {
                 self.stop_drag();
                 self.offer_selection();
-                self.blink_ms = 0.;
+                self.blink.restart();
                 self.hovered = self.bounds.contains(*pos);
                 return EventResponse {
                     request_tick: self.wants_blink(focused, ctx),
@@ -1166,7 +1161,7 @@ impl<const M: bool> Widget for TextField<M> {
                 key: Key::Escape, ..
             } if focused => {
                 self.stop_drag();
-                self.blink_ms = 0.;
+                self.blink.restart();
                 let composing = self.composition().is_some();
                 self.cancel_preedit();
                 return EventResponse {
@@ -1211,7 +1206,7 @@ impl<const M: bool> Widget for TextField<M> {
                     self.cancel_preedit();
                 }
                 self.stop_drag();
-                self.blink_ms = 0.;
+                self.blink.restart();
                 return EventResponse {
                     needs_repaint: true,
                     request_tick: !lost && self.wants_blink(focused, ctx),
@@ -1228,7 +1223,7 @@ impl<const M: bool> Widget for TextField<M> {
         if revision != self.editor.buffer.revision() {
             self.reflow(super::copy_size(ctx));
         }
-        self.blink_ms = 0.;
+        self.blink.restart();
         self.reveal();
         EventResponse {
             request_tick: self.wants_blink(focused, ctx),

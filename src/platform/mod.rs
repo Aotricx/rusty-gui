@@ -6,6 +6,10 @@ mod address;
 pub mod appearance;
 pub mod capture;
 pub mod chrome;
+mod contrast;
+pub use contrast::{more_contrast, reduced_transparency};
+#[doc(hidden)]
+pub use contrast::{page_asks_for_contrast, page_asks_for_reduced_transparency};
 #[cfg(any(unix, windows))]
 pub mod daemon;
 pub mod dbus;
@@ -45,6 +49,8 @@ pub mod site;
 pub mod synth;
 pub mod tray;
 pub mod wake;
+mod zoom;
+pub use zoom::{ZOOM_RANGE, set_zoom, zoom};
 pub mod watch;
 #[cfg(windows)]
 pub(crate) mod win32;
@@ -234,6 +240,10 @@ struct HostInput {
     armed: bool,
     /// The tick period the widget asked for after the last layout; `None` is every frame.
     tick_ms: Option<f32>,
+    /// For how many milliseconds ticks have changed nothing on the screen.
+    still_ms: f32,
+    /// The next tick comes late because nothing moved, see [`Self::since_last_tick`].
+    rested: bool,
     composing: bool,
     pointer_seen: bool,
     focus_visible: bool,
@@ -242,6 +252,16 @@ struct HostInput {
     /// The whole window at the last layout, which popups stay inside.
     window: Option<crate::Rect>,
 }
+
+/// One picture of an ordinary display.
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+const FRAME_MS: f32 = 1000.0 / 60.0;
+/// Once ticks have changed nothing for this long, the next ones may come [`REST_MS`] apart. That is
+/// so while something only waits, as a caret does between two blinks. A moving picture with ten
+/// frames a second never gets there.
+const STILL_MS: f32 = 120.;
+/// The time between ticks while nothing moves. The phone hosts and the web page know it as well.
+const REST_MS: f32 = 80.;
 
 impl HostInput {
     /// Headless hosts default `focus_visible` to `true` so direct snapshot tests that assign
@@ -281,11 +301,40 @@ impl HostInput {
         self.tick_ms = widget.tick_interval_ms().filter(|ms| *ms > 0.0);
     }
 
+    /// Whether the next tick may come later than the next frame, as nothing moves. A widget that
+    /// asked for a faster pace keeps it.
+    fn rests(&self) -> bool {
+        self.still_ms >= STILL_MS && self.tick_ms.is_none_or(|ms| ms >= REST_MS)
+    }
+
     /// The period between ticks while armed.
     #[cfg(any(target_os = "macos", target_os = "linux", windows))]
     fn tick_period(&self) -> std::time::Duration {
-        const FRAME_MS: f32 = 1000.0 / 60.0;
-        std::time::Duration::from_secs_f32(self.tick_ms.unwrap_or(FRAME_MS).max(FRAME_MS) / 1000.0)
+        let own = if self.rests() { REST_MS } else { FRAME_MS };
+        std::time::Duration::from_secs_f32(self.tick_ms.unwrap_or(own).max(FRAME_MS) / 1000.0)
+    }
+
+    /// The time a tick reports when `elapsed_ms` went by since the last one. An animation that
+    /// began during a rest starts with one frame and does not jump over what it missed.
+    #[cfg(any(target_os = "macos", target_os = "linux", windows))]
+    fn since_last_tick(&self, elapsed_ms: f32) -> f32 {
+        if self.rested && !self.rests() {
+            elapsed_ms.min(FRAME_MS)
+        } else {
+            elapsed_ms
+        }
+    }
+
+    /// Notes what `event` did, for the pace of the ticks that follow.
+    fn pace(&mut self, widget: &dyn Widget, event: &Event, response: &EventResponse) {
+        self.tick_ms = widget.tick_interval_ms().filter(|ms| *ms > 0.0);
+        match event {
+            Event::Tick { dt_ms } if !response.needs_repaint => self.still_ms += dt_ms.max(0.),
+            _ => self.still_ms = 0.,
+        }
+        if matches!(event, Event::Tick { .. }) {
+            self.rested = self.rests();
+        }
     }
     /// Routes an assistive-technology action into `widget`, mirroring [`Self::dispatch`] focus
     /// bookkeeping. `bounds` is where the host lays `widget` out, for the click used when no
@@ -315,7 +364,9 @@ impl HostInput {
     }
 
     /// The accessibility node with the keyboard: the text editor that would receive typing, else
-    /// what the window focused. A `layout` that hides the editor leaves the latter.
+    /// the control that shows it, else what the window focused. A screen that hands the keyboard on
+    /// to its controls draws a ring around the one that has it, so `widget` is asked to paint once
+    /// more, also after a click, when no ring shows.
     pub(crate) fn reading_focus(
         widget: &dyn Widget,
         layout: &crate::LayoutNode,
@@ -329,7 +380,34 @@ impl HostInput {
                 widget.ime_cursor_rect(ctx);
             })
         });
-        editor.filter(|&id| shows(layout, id)).or(ctx.focused)
+        let editor = editor.filter(|&id| shows(layout, id));
+        if editor.is_some() || ctx.focused.is_none() {
+            return editor;
+        }
+        let ctx = UiContext {
+            focus_visible: true,
+            ..*ctx
+        };
+        let ring = crate::input::ring::ask(|| {
+            let mut scene = crate::scene::SceneBuilder::new();
+            let size = layout.bounds;
+            let mut canvas = crate::Canvas::record_scaled(
+                &mut scene,
+                size.right(),
+                size.bottom(),
+                ctx.scale_factor,
+            );
+            widget.paint(&mut canvas, &ctx);
+        });
+        Self::ringed(layout, ring).or(ctx.focused)
+    }
+
+    /// The control in `layout` that `ring` is around.
+    pub(crate) fn ringed(
+        layout: &crate::LayoutNode,
+        ring: Option<crate::Rect>,
+    ) -> Option<WidgetId> {
+        crate::AccessibilityTree::from_layout(layout, None).ringed(ring?)
     }
 
     /// Routes a text edit to the editor `target` as typing. An editor that does not have the
@@ -473,6 +551,42 @@ impl HostInput {
         (resp, ctx.focused)
     }
 
+    /// Gives the keyboard to the text field `target` when nothing on the way to it implements
+    /// [`Widget::handle_accessibility_action`]. A click does that for a field, and the caret stays
+    /// where it was. Other controls are left alone, because a click would press them.
+    fn focus_field(
+        &mut self,
+        widget: &mut dyn Widget,
+        target: WidgetId,
+        bounds: crate::Rect,
+        mut ctx: UiContext<'_>,
+    ) -> (EventResponse, Option<WidgetId>) {
+        use crate::AccessRole::{MultilineTextBox, SearchBox, TextBox};
+        use crate::accessibility::text_edit::{TextEdit, deliver};
+        let layout = widget.layout(bounds, &ctx);
+        let tree = crate::AccessibilityTree::from_layout(&layout, None);
+        let field = tree.find(target).filter(|n| {
+            !n.states.disabled
+                && matches!(n.access_role, TextBox | MultilineTextBox | SearchBox)
+                && Self::reading_focus(widget, &layout, &ctx) != Some(target)
+        });
+        let Some(field) = field else {
+            return (EventResponse::IGNORED, ctx.focused);
+        };
+        let (mut resp, focus) = self.click(widget, target, true, bounds, ctx);
+        ctx.focused = focus;
+        if let Some(range) = field.text_selection.clone() {
+            let ((moved, _), _) = deliver(target, vec![TextEdit::Select(range)], |event| {
+                self.dispatch(widget, event, ctx)
+            });
+            resp = resp.merge(moved);
+        }
+        // The click hid the focus, which the person has to see now.
+        self.focus_visible = true;
+        resp.needs_repaint = true;
+        (resp, focus)
+    }
+
     fn perform_action_unblurred(
         &mut self,
         widget: &mut dyn Widget,
@@ -494,6 +608,12 @@ impl HostInput {
             resp = resp.merge(clicked);
             ctx.focused = focus;
         }
+        let ignored = !resp.handled && !resp.needs_repaint && !resp.request_focus;
+        if ignored && matches!(action, crate::AccessAction::Focus) {
+            let (focused, focus) = self.focus_field(widget, target, bounds, ctx);
+            resp = resp.merge(focused);
+            ctx.focused = focus;
+        }
         if matches!(action, crate::AccessAction::Press) {
             // Assistive technology has no pointer. A press may be realized as a synthesized
             // click (here or inside the widget); move the virtual pointer away so no hover
@@ -504,6 +624,7 @@ impl HostInput {
             resp.request_tick |= exit.request_tick;
             self.armed |= exit.request_tick;
         }
+        self.still_ms = 0.;
         (resp, ctx.focused)
     }
 
@@ -515,9 +636,11 @@ impl HostInput {
     ) -> (EventResponse, Option<WidgetId>) {
         // Publish the native timestamp / device kind for the duration of this dispatch.
         let info = self.pointer.take().unwrap_or_default();
-        with_pointer_info(info, || {
+        let (response, focused) = with_pointer_info(info, || {
             self.in_window(|input| input.dispatch_inner(widget, event, ctx))
-        })
+        });
+        self.pace(widget, event, &response);
+        (response, focused)
     }
 
     fn dispatch_inner(
@@ -634,8 +757,11 @@ impl HostInput {
             false
         } else if resp.request_tick {
             true
-        } else if resp.handled || matches!(event, Event::Tick { .. } | Event::PointerUp { .. }) {
+        } else if matches!(event, Event::Tick { .. }) {
             false
+        } else if resp.handled || matches!(event, Event::PointerUp { .. }) {
+            // The input may have ended what it had started, but not what moves on its own.
+            self.armed && widget.wants_tick()
         } else {
             self.armed
         };
@@ -657,3 +783,46 @@ mod macos_chrome;
 mod macos_input;
 #[cfg(target_os = "macos")]
 pub mod macos_native;
+
+#[cfg(all(test, any(target_os = "macos", target_os = "linux", windows)))]
+mod pace_tests {
+    use super::*;
+    use crate::{Key, Modifiers, TextBox, Theme, platform::headless::HeadlessHost};
+
+    /// Runs `host` as a window does for `time` milliseconds. Returns its ticks and repaints.
+    fn run(host: &mut HeadlessHost<TextBox>, time: f32) -> (u32, u32) {
+        let (mut now, mut ticks, mut painted) = (0., 0, 0);
+        while now < time && host.input.armed {
+            let period = host.input.tick_period().as_secs_f32() * 1000.;
+            let dt_ms = host.input.since_last_tick(period);
+            painted += u32::from(host.dispatch(&Event::Tick { dt_ms }).needs_repaint);
+            host.layout();
+            now += period;
+            ticks += 1;
+        }
+        (ticks, painted)
+    }
+
+    #[test]
+    fn a_window_with_only_a_blinking_caret_sleeps_between_two_blinks() {
+        let field = TextBox::new();
+        let id = field.id();
+        let mut host = HeadlessHost::new(field, Theme::default_dark(), 240, 60, 2., false);
+        host.focused = Some(id);
+        host.dispatch(&Event::KeyDown {
+            key: Key::End,
+            keypad: false,
+            modifiers: Modifiers::default(),
+        });
+        host.layout();
+        let (ticks, painted) = run(&mut host, 5300.);
+        assert!(ticks < 150, "{ticks} of 318 pictures");
+        assert!((9..=11).contains(&painted), "it still blinks: {painted}");
+        // What a key starts does not jump over the rest before it.
+        run(&mut host, 300.);
+        assert_eq!(host.input.since_last_tick(80.), 80.);
+        host.dispatch(&Event::TextInput("a".into()));
+        assert!(host.input.tick_period().as_millis() < 17);
+        assert!(host.input.since_last_tick(80.) < 17.);
+    }
+}

@@ -64,6 +64,23 @@ fn word_wrapped_layout_splits_into_multiple_lines() {
 }
 
 #[test]
+fn a_box_made_for_its_text_keeps_the_last_word() {
+    for text in ["Plan it", "Fix the parser", "One more word"] {
+        let wide = TextLayout::single_line(text, 14., FontWeight::Regular)
+            .size
+            .width;
+        for step in 0..400 {
+            let place = 0.37 * step as f32;
+            let room = (place + wide) - place;
+            let lines = TextLayout::wrapped(text, 14., FontWeight::Regular, room)
+                .lines
+                .len();
+            assert_eq!(lines, 1, "{text} at {place}");
+        }
+    }
+}
+
+#[test]
 fn glyph_wrap_breaks_long_unbroken_word() {
     let text = "supercalifragilisticexpialidocious";
     let font_size = 14.0;
@@ -413,4 +430,22 @@ fn a_no_break_space_keeps_its_words_together() {
     let limit = TextLayout::wrapped(text, 14., FontWeight::Regular, 1_000.).x_for_byte(0, 11);
     let layout = TextLayout::wrapped(text, 14., FontWeight::Regular, limit);
     assert_eq!(&text[layout.lines[1].range.clone()], "10\u{A0}EUR");
+}
+
+#[test]
+fn highlights_cover_the_emoji_even_when_byte_offsets_split_it() {
+    let layout = TextLayout::single_line("a🌊b", 14., FontWeight::Regular);
+    let pieces = layout.pieces(0, 2..4);
+    assert_eq!(pieces[0].text, "🌊");
+    assert_eq!(pieces[0].range, 1..5);
+}
+
+#[test]
+fn selecting_after_deletion_ignores_lines_that_disappeared() {
+    let layout = TextLayout::single_line("a", 14., FontWeight::Regular);
+    let selection = Selection::new(0, 1);
+    assert_eq!(
+        layout.selection_on_lines(selection, 0..3),
+        layout.selection_rects(selection)
+    );
 }

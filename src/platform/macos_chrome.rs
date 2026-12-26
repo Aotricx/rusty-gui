@@ -150,7 +150,7 @@ pub(super) unsafe fn layout_controls(window: Id, chrome: &WindowChrome) {
         };
         if chrome.is_custom() && !hidden {
             let frame = msg_rect(window, sel("frame"));
-            let band = f64::from(chrome.title_bar_height);
+            let band = f64::from(chrome.title_bar_height * super::zoom());
             if !container.is_null() {
                 set_frame(
                     container,

@@ -263,11 +263,12 @@ fn it_opens_at_the_width_of_the_window_and_then_rests() {
     assert_eq!(events(&mut h), [PdfViewEvent::Opened]);
     assert_eq!(h.widget.title(), Some("A Day at the Lagoon"));
     assert!(!h.is_tick_armed(), "an open document takes no time");
-    // The page goes to the sides: the ground left of it, its colour a little further in.
+    // The page goes to the sides: the ground left of it, its colour a little further in. The ring
+    // of the keyboard has the outermost points.
     let p = h.render();
-    let (ground, paper) = (p.pixel(4, 300), p.pixel(60, 300));
+    let (ground, paper) = (p.pixel(12, 300), p.pixel(60, 300));
     assert_ne!(ground, paper);
-    assert_eq!(p.pixel(860 * 2 - 4, 300), ground);
+    assert_eq!(p.pixel(860 * 2 - 12, 300), ground);
     assert_ne!(p.pixel(860 * 2 - 60, 300), ground);
 }
 

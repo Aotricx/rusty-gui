@@ -3,13 +3,12 @@
 use super::chat_kit::{Targets, part_action, state_fill, text_in, text_w};
 use crate::accessibility::text_edit::{self, TextEdit};
 use crate::clipboard::{Clipboard, SystemClipboard};
+use crate::widgets::blink::Blink;
 use crate::{
     AccessAction, AccessRole, Canvas, Constraints, CornerRadii, Event, EventResponse, FontWeight,
     IconName, ImeEvent, Key, LayoutNode, MouseButton, OverlapPolicy, Rect, Semantics, Size,
     UiContext, Widget, WidgetId, WidgetRole, font, input::CursorIcon, widget::keyboard_action,
 };
-
-const BLINK_MS: f32 = 530.;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Part {
@@ -38,7 +37,7 @@ pub struct SecureInput {
     field: Rect,
     targets: Targets,
     kinds: Vec<Part>,
-    blink: f32,
+    blink: Blink,
     changed: bool,
     submitted: bool,
     clipboard: Box<dyn Clipboard>,
@@ -82,7 +81,7 @@ impl SecureInput {
             field: Rect::ZERO,
             targets: Targets::default(),
             kinds: Vec::new(),
-            blink: 0.,
+            blink: Blink::default(),
             changed: false,
             submitted: false,
             clipboard: Box::new(SystemClipboard::new()),
@@ -152,7 +151,7 @@ impl SecureInput {
         let before = self.value.len();
         self.value.extend(text.chars().filter(|c| !c.is_control()));
         self.changed |= self.value.len() != before;
-        self.blink = 0.;
+        self.blink.restart();
     }
     /// Applies an edit from assistive technology. The field has no caret to move, and a
     /// selection would tell how long the secret is.
@@ -372,7 +371,7 @@ impl Widget for SecureInput {
             );
             c.pop_clip();
         }
-        if ctx.theme.motion.reduced || self.blink < BLINK_MS {
+        if ctx.theme.motion.reduced || self.blink.shown() {
             if let Some(caret) = self.ime_cursor_rect(ctx) {
                 c.fill_rect(caret, p.text);
             }
@@ -456,7 +455,7 @@ impl Widget for SecureInput {
                 }
                 if self.bounds.contains_half_open(*pos) {
                     self.cur = Part::Field;
-                    self.blink = 0.;
+                    self.blink.restart();
                     return EventResponse {
                         request_focus: true,
                         ..repaint
@@ -492,10 +491,8 @@ impl Widget for SecureInput {
             Event::Tick { dt_ms }
                 if focused && self.cur == Part::Field && !ctx.theme.motion.reduced =>
             {
-                let before = self.blink < BLINK_MS;
-                self.blink = (self.blink + dt_ms.max(0.)) % (2. * BLINK_MS);
                 return EventResponse {
-                    needs_repaint: before != (self.blink < BLINK_MS),
+                    needs_repaint: self.blink.advance(*dt_ms),
                     request_tick: true,
                     ..EventResponse::IGNORED
                 };
@@ -560,7 +557,7 @@ impl Widget for SecureInput {
                     } else if self.value.pop().is_some() {
                         self.changed = true;
                     }
-                    self.blink = 0.;
+                    self.blink.restart();
                     repaint
                 }
                 Key::Character(ch) if modifiers.primary() => match ch.to_ascii_lowercase() {

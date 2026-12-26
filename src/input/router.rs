@@ -351,6 +351,8 @@ impl<K: Clone + PartialEq> Router<K> {
                         if r.handled {
                             return r;
                         }
+                        // A child that let go at its end is where the next one is counted from.
+                        self.focus = Some(items[at].key.clone());
                     }
                 }
                 self.traverse(container, items, modifiers.shift, ctx)

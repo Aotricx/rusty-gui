@@ -74,6 +74,16 @@ fn patterns_follow_semantics() {
 }
 
 #[test]
+fn an_entry_of_a_sidebar_can_be_pressed_whether_it_is_chosen_or_not() {
+    for on in [false, true] {
+        let entry = leaf(1, AccessRole::Button, |s| s.selected(on));
+        let t = tree_of(vec![entry], None);
+        assert!(patterns_for(node(&t, 1)).invoke && patterns_for(node(&t, 1)).selection_item);
+        assert_eq!(invoke_action(node(&t, 1)), Ok(AccessAction::Press));
+    }
+}
+
+#[test]
 fn properties() {
     let t = tree_of(
         vec![leaf(1, AccessRole::Checkbox, |s| {

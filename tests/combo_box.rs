@@ -169,3 +169,30 @@ fn escape_clears_a_closed_box_without_reopening_it() {
         assert!(!w.is_open());
     });
 }
+
+#[test]
+fn selecting_text_ends_where_the_button_goes_up_also_over_the_open_list() {
+    matrix(|c| {
+        for below in [30., 390.] {
+            let mut w = ComboBox::new(["Oak", "Spruce", "Birch"]);
+            let c = &UiContext {
+                focused: Some(w.id()),
+                ..*c
+            };
+            let r = Rect::new(24., 24., 240., c.control_height());
+            w.set_viewport(Rect::new(0., 0., 340., 400.));
+            w.layout(r, c);
+            w.handle_event(&Event::TextInput("Oak".into()), c);
+            w.layout(r, c);
+            let up = Point::new(r.x + 2., r.bottom() + below);
+            w.handle_event(&press(r.center()), c);
+            w.layout(r, c);
+            w.handle_event(&Event::PointerMove(Point::new(r.x + 2., r.center().y)), c);
+            w.handle_event(&release(up), c);
+            // Nothing is held any more, so passing over the field changes nothing.
+            w.handle_event(&Event::PointerMove(r.center()), c);
+            w.handle_event(&Event::TextInput("B".into()), c);
+            assert_eq!(w.query(), "B", "released {below} below");
+        }
+    });
+}

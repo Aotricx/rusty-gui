@@ -294,7 +294,16 @@ fn claimed(response: &crate::EventResponse) -> bool {
     response.handled || response.needs_repaint || response.request_focus
 }
 
-// Space between independently highlighted popup options.
+// Contiguous desktop rows still need separation for touch.
+fn row_gap(ctx: &UiContext<'_>) -> f32 {
+    if ctx.compact {
+        ctx.theme.spacing.touch_gap
+    } else {
+        0.
+    }
+}
+
+// Space between independently highlighted options and controls.
 fn option_gap(ctx: &UiContext<'_>) -> f32 {
     if ctx.compact {
         ctx.theme.spacing.touch_gap
@@ -322,6 +331,7 @@ pub mod animated_image;
 pub mod avatar;
 pub mod badge;
 pub mod balanced_grid;
+pub(crate) mod blink;
 pub mod button;
 pub mod card;
 pub mod change_review;

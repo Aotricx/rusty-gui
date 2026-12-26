@@ -117,6 +117,61 @@ fn a_tap_clicks_once_and_a_swipe_never_does() {
     }
 }
 
+/// One small button in an empty page.
+struct Dot {
+    id: WidgetId,
+    clicks: Rc<RefCell<u32>>,
+}
+impl Widget for Dot {
+    fn id(&self) -> WidgetId {
+        self.id
+    }
+    fn measure(&self, c: Constraints, _: &UiContext<'_>) -> Size {
+        c.constrain(Size::new(390., 600.))
+    }
+    fn layout(&mut self, r: Rect, _: &UiContext<'_>) -> LayoutNode {
+        let mut dot = LayoutNode::new(self.id, "Dot", WidgetRole::Container, DOT);
+        dot.interactive = true;
+        LayoutNode::new(WidgetId::next(), "Page", WidgetRole::Container, r).with_children(vec![dot])
+    }
+    fn paint(&self, _: &mut Canvas<'_>, _: &UiContext<'_>) {}
+    fn handle_event(&mut self, e: &Event, _: &UiContext<'_>) -> EventResponse {
+        match *e {
+            Event::PointerUp { pos, .. } if DOT.contains(pos) => {
+                *self.clicks.borrow_mut() += 1;
+                EventResponse::HANDLED_REPAINT
+            }
+            Event::PointerDown { pos, .. } if DOT.contains(pos) => EventResponse::HANDLED_REPAINT,
+            _ => EventResponse::IGNORED,
+        }
+    }
+}
+const DOT: Rect = Rect {
+    x: 100.,
+    y: 100.,
+    width: 24.,
+    height: 24.,
+};
+
+#[test]
+fn a_finger_reaches_a_small_button_on_a_phone_and_on_a_tablet() {
+    for (width, compact) in [(390., true), (1180., false)] {
+        let clicks = Rc::new(RefCell::new(0));
+        let dot = Dot {
+            id: WidgetId::next(),
+            clicks: clicks.clone(),
+        };
+        let mut f = Finger::new(dot, TouchFeel::Ios);
+        f.app.resize(width, 600., 2., compact);
+        f.tap(131., 112.);
+        f.settle();
+        assert_eq!(*clicks.borrow(), 1, "beside it, {width} wide");
+        f.tap(160., 112.);
+        f.settle();
+        assert_eq!(*clicks.borrow(), 1, "far from it, {width} wide");
+    }
+}
+
 #[test]
 fn a_thrown_list_goes_on_slows_down_and_a_touch_only_stops_it() {
     for feel in BOTH {

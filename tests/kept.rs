@@ -414,3 +414,137 @@ fn verification_names_a_widget_that_changed_without_a_word() {
     assert_eq!(found.len(), 2, "its layout and its drawing: {found:?}");
     assert!(found[0].detail.contains("News(0)"), "{found:?}");
 }
+
+/// Two controls that share one focus, as in a panel that hands the keyboard on by itself.
+struct Pair {
+    id: WidgetId,
+    controls: [WidgetId; 2],
+    bounds: Rect,
+}
+
+impl Pair {
+    fn place(&self, at: usize) -> Rect {
+        Rect::new(
+            self.bounds.x + 10. + 60. * at as f32,
+            self.bounds.y + 10.,
+            40.,
+            20.,
+        )
+    }
+}
+
+impl Widget for Pair {
+    fn id(&self) -> WidgetId {
+        self.id
+    }
+    fn measure(&self, c: Constraints, _: &UiContext<'_>) -> Size {
+        c.constrain(Size::new(200., 40.))
+    }
+    fn layout(&mut self, r: Rect, _: &UiContext<'_>) -> LayoutNode {
+        self.bounds = r;
+        let control = |at: usize| {
+            let (id, name) = (self.controls[at], ["Back", "Next"][at]);
+            LayoutNode::new(id, name, WidgetRole::Control, self.place(at)).with_interactive(true)
+        };
+        LayoutNode::new(self.id, "Pair", WidgetRole::Container, r)
+            .with_children(vec![control(0), control(1)])
+    }
+    fn paint(&self, canvas: &mut Canvas<'_>, ctx: &UiContext<'_>) {
+        if ctx.is_focus_visible(self.id) {
+            canvas.mark_focus(self.place(1));
+        }
+        canvas.fill_rect(self.place(1), ctx.theme.palette.accent);
+    }
+    fn handle_event(&mut self, _: &Event, _: &UiContext<'_>) -> EventResponse {
+        EventResponse::IGNORED
+    }
+}
+
+#[test]
+fn a_reader_still_knows_which_control_has_the_keyboard_when_the_drawing_is_kept() {
+    let pair = Pair {
+        id: WidgetId::next(),
+        controls: [WidgetId::next(), WidgetId::next()],
+        bounds: Rect::ZERO,
+    };
+    let next = pair.controls[1];
+    let panel = Kept::new(pair);
+    let id = panel.id();
+    let mut h =
+        platform::headless::HeadlessHost::new(panel, Theme::default_dark(), 300, 60, 1., false);
+    h.focused = Some(id);
+    // The ring shows from here on, so that the frames below are made from what was kept.
+    h.dispatch(&Event::KeyDown {
+        keypad: false,
+        key: Key::Tab,
+        modifiers: Modifiers::default(),
+    });
+    h.render();
+    for frame in 0..3 {
+        let tree = h.accessibility_tree();
+        assert_eq!(tree.focused().map(|n| n.id), Some(next), "frame {frame}");
+    }
+    assert!(h.widget.times_reused() > 0, "nothing was kept");
+}
+
+#[test]
+fn an_open_list_in_a_kept_panel_stays_in_the_window() {
+    for theme in [Theme::default_dark(), Theme::default_light()] {
+        for compact in [false, true] {
+            let mut panel = Kept::new(PickList::new(["One", "Two", "Three"]));
+            let ctx = UiContext {
+                theme: &theme,
+                focused: Some(panel.id()),
+                scale_factor: 2.,
+                compact,
+                focus_visible: true,
+            };
+            let trigger = Rect::new(24., 270., 210., ctx.control_height());
+            let large = Rect::new(0., 0., 390., 640.);
+            let small = Rect::new(0., 0., 390., 360.);
+            overlay::with_window_viewport(large, || {
+                panel.layout(trigger, &ctx);
+                panel.handle_event(
+                    &Event::KeyDown {
+                        key: Key::ArrowDown,
+                        keypad: false,
+                        modifiers: Modifiers::default(),
+                    },
+                    &ctx,
+                );
+                let open = panel.layout(trigger, &ctx);
+                assert!(open.children[0].bounds.y > trigger.bottom());
+            });
+            // A software keyboard leaves the trigger in place but covers the menu.
+            overlay::with_window_viewport(small, || {
+                let open = panel.layout(trigger, &ctx);
+                assert!(open.children[0].bounds.bottom() < trigger.y);
+                assert!(probe::audit_tree(&open, small, compact).is_empty());
+            });
+        }
+    }
+}
+
+#[test]
+fn revealing_a_kept_waveform_resumes_its_animation() {
+    let mut wave = Waveform::new();
+    wave.set_level(0.7);
+    let mut panel = Kept::new(wave);
+    let theme = Theme::default_dark();
+    let ctx = UiContext {
+        theme: &theme,
+        focused: None,
+        scale_factor: 2.,
+        compact: false,
+        focus_visible: false,
+    };
+    let bounds = Rect::new(20., 90., 200., 48.);
+    overlay::with_visible_area(Rect::new(0., 0., 320., 80.), || {
+        panel.layout(bounds, &ctx);
+        assert!(!panel.wants_tick());
+    });
+    overlay::with_visible_area(Rect::new(0., 0., 320., 200.), || {
+        panel.layout(bounds, &ctx);
+        assert!(panel.wants_tick());
+    });
+}

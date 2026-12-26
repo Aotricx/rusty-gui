@@ -1,5 +1,6 @@
 //! Interactive terminal widget backed by `crate::terminal`: selection, search, links, mouse
 //! reporting, IME, scrollback and damage-driven repainting.
+use super::blink::Blink;
 use crate::clipboard::{Clipboard, SystemClipboard};
 use crate::error::ClipboardError;
 use crate::font::{self, FontRole, FontStyle, FontWeight};
@@ -26,7 +27,6 @@ pub mod boxdraw;
 mod order;
 use order::RowOrder;
 
-const BLINK_MS: f32 = 530.;
 /// Output bytes consumed per event, bounding the time one frame spends parsing.
 const READ_BUDGET: usize = 1 << 20;
 /// Encoded input held for a host without a transport until it calls [`Terminal::take_input`].
@@ -152,7 +152,7 @@ pub struct Terminal {
     drag_scroll: isize,
     hovered: bool,
     disabled: bool,
-    blink: f32,
+    blink: Blink,
     search: Option<Search>,
     preedit: Option<String>,
     hover_link: Option<Link>,
@@ -226,7 +226,7 @@ impl Terminal {
             drag_scroll: 0,
             hovered: false,
             disabled: false,
-            blink: 0.,
+            blink: Blink::default(),
             search: None,
             preedit: None,
             hover_link: None,
@@ -639,7 +639,7 @@ impl Terminal {
         self.selection = None;
         self.offset = 0;
         self.wheel = 0.;
-        self.blink = 0.;
+        self.blink.restart();
         self.write(bytes);
     }
     fn reporting(&self, m: Modifiers) -> bool {
@@ -749,7 +749,7 @@ impl Terminal {
                         ..EventResponse::IGNORED
                     };
                 }
-                self.blink = 0.;
+                self.blink.restart();
                 self.hovered = true;
                 r.request_focus = true;
                 r.cursor = Some(CursorIcon::Text);
@@ -966,7 +966,7 @@ impl Terminal {
                 self.drag = None;
                 self.drag_scroll = 0;
                 self.button = None;
-                self.blink = 0.;
+                self.blink.restart();
                 self.preedit = None;
                 self.forget_hover();
                 if let Some(b) = self.state.encode_focus(false) {
@@ -974,7 +974,7 @@ impl Terminal {
                 }
             }
             Event::FocusGained => {
-                self.blink = 0.;
+                self.blink.restart();
                 if let Some(b) = self.state.encode_focus(true) {
                     self.write(&b);
                 }
@@ -1017,7 +1017,7 @@ impl Terminal {
             && !self.disabled
             && self.offset == 0
             && cursor_on
-            && (t.motion.reduced || !self.state.cursor_blink() || self.blink < BLINK_MS);
+            && (t.motion.reduced || !self.state.cursor_blink() || self.blink.shown());
         let cursor_style = self.state.cursor_style();
         let reverse = self.state.modes().reverse_video;
         let stroke = t.focus_width;
@@ -1492,9 +1492,7 @@ impl Widget for Terminal {
         {
             r.request_tick = true;
             if let Event::Tick { dt_ms } = event {
-                let old = self.blink < BLINK_MS;
-                self.blink = (self.blink + dt_ms) % (BLINK_MS * 2.);
-                r.needs_repaint |= old != (self.blink < BLINK_MS);
+                r.needs_repaint |= self.blink.advance(*dt_ms);
             }
         }
         r

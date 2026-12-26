@@ -5,6 +5,26 @@ use std::cell::Cell;
 thread_local! {
     /// The stage with something open that reaches over what is around it.
     static RAISED: Cell<Option<WidgetId>> = const { Cell::new(None) };
+    /// Whether the keyboard comes from below, with Shift+Tab.
+    static BACK: Cell<bool> = const { Cell::new(false) };
+}
+/// Says from which side the group that gains the focus next is entered.
+#[allow(dead_code)]
+pub fn enter(back: bool) {
+    BACK.set(back);
+}
+/// Gives the keyboard to the first or last part of a group that has just got it.
+#[allow(dead_code)]
+pub fn entered<K: Clone + PartialEq>(
+    router: &mut Router<K>,
+    group: WidgetId,
+    items: &mut [RouteItem<'_, K>],
+    e: &Event,
+    ctx: &UiContext<'_>,
+) {
+    if matches!(e, Event::FocusGained) && ctx.is_focused(group) && router.focused().is_none() {
+        router.traverse(group, items, BACK.get(), ctx);
+    }
 }
 /// The stage that must hear of everything first and be painted last, until it is closed.
 #[allow(dead_code)]
@@ -160,6 +180,7 @@ impl<S: Parts> Widget for Stage<S> {
             .enumerate()
             .map(|(i, (w, r))| RouteItem::leaf(i, *r, w))
             .collect();
+        entered(&mut self.router, self.id, &mut items, e, ctx);
         let r = self.router.route(self.id, &mut items, e, ctx);
         self.after(r, dt)
     }

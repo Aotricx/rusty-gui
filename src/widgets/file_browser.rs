@@ -425,31 +425,23 @@ impl FileBrowser {
         };
         UiContext { focused, ..*ctx }
     }
-    fn plan(&mut self, r: Rect, ctx: &UiContext<'_>) {
+    fn toolbar(&self, b: Rect, ctx: &UiContext<'_>, parts: &mut Vec<(Part, Rect)>) -> f32 {
         let t = ctx.theme;
         let s = t.spacing;
         let h = ctx.control_height();
         let gap = s.touch_gap;
-        let b = r.inflate(-s.s3);
         let mut y = b.y;
         let mut x = b.x;
         let wide = b.width >= t.control_heights.touch * 14.;
         let limits = Constraints::loose(Size::new(b.width, f32::INFINITY));
         let mode = self.mode.measure(limits, ctx);
-        self.parts.clear();
-        self.back
-            .set_disabled(self.previous.is_empty() && self.preview.is_none());
-        self.forward.set_disabled(self.future.is_empty());
-        self.up.set_disabled(self.crumbs.len() < 2);
-        self.open.set_disabled(self.collection.selected().is_none());
-        self.folders.set_pressed(self.panel);
         let controls = if wide {
             &[Back, Forward, Up, Sort][..]
         } else {
             &[Folders, Back, Forward, Up, Sort][..]
         };
         for &p in controls {
-            self.parts.push((p, Rect::new(x, y, h, h)));
+            parts.push((p, Rect::new(x, y, h, h)));
             x += h + gap;
         }
         if b.right() - x < mode.width + gap + h * 4. {
@@ -460,7 +452,7 @@ impl FileBrowser {
         if b.right() - x < m + gap + h * 3.35 {
             m = b.width;
         }
-        self.parts.push((Mode, Rect::new(x, y, m, mode.height)));
+        parts.push((Mode, Rect::new(x, y, m, mode.height)));
         x += m + gap;
         if x >= b.right() {
             // A line of its own has room for more letters.
@@ -469,7 +461,7 @@ impl FileBrowser {
         } else {
             x = x.max(b.right() - s.s8 * 8.);
         }
-        self.parts.push((Search, Rect::new(x, y, b.right() - x, h)));
+        parts.push((Search, Rect::new(x, y, b.right() - x, h)));
         y += h.max(mode.height) + gap;
         let mut space = b.width;
         let mut shown = vec![];
@@ -483,10 +475,31 @@ impl FileBrowser {
         }
         x = b.x;
         for (i, w) in shown.into_iter().rev() {
-            self.parts.push((Crumb(i), Rect::new(x, y, w, h)));
+            parts.push((Crumb(i), Rect::new(x, y, w, h)));
             x += w + s.s4 + gap;
         }
         y += h + s.s3;
+        y
+    }
+
+    fn plan(&mut self, r: Rect, ctx: &UiContext<'_>) {
+        let t = ctx.theme;
+        let s = t.spacing;
+        let h = ctx.control_height();
+        let gap = s.touch_gap;
+        let b = r.inflate(-s.s3);
+        let wide = b.width >= t.control_heights.touch * 14.;
+        let limits = Constraints::loose(Size::new(b.width, f32::INFINITY));
+        self.parts.clear();
+        self.back
+            .set_disabled(self.previous.is_empty() && self.preview.is_none());
+        self.forward.set_disabled(self.future.is_empty());
+        self.up.set_disabled(self.crumbs.len() < 2);
+        self.open.set_disabled(self.collection.selected().is_none());
+        self.folders.set_pressed(self.panel);
+        let mut parts = std::mem::take(&mut self.parts);
+        let y = self.toolbar(b, ctx, &mut parts);
+        self.parts = parts;
         let footer = b.bottom() - h;
         let area = Rect::new(b.x, y, b.width, (footer - s.s3 - y).max(0.));
         let mut body = area;
@@ -651,7 +664,23 @@ impl Widget for FileBrowser {
     }
     fn measure(&self, c: Constraints, ctx: &UiContext<'_>) -> Size {
         let unit = ctx.theme.control_heights.touch;
-        c.constrain(Size::new(unit * 26., unit * 15.))
+        let size = c.constrain(Size::new(unit * 26., unit * 15.));
+        if ctx.compact && !c.max_height.is_finite() {
+            let pad = ctx.theme.spacing.s3;
+            let b = Rect::new(0., 0., size.width, size.height).inflate(-pad);
+            let y = self.toolbar(b, ctx, &mut Vec::new());
+            let limits = Constraints::loose(Size::new(b.width, f32::INFINITY));
+            let body = if self.panel {
+                self.tree.measure(limits, ctx).height
+            } else if let Some((_, preview)) = &self.preview {
+                preview.measure(limits, ctx).height
+            } else {
+                self.collection.content_height(b.width, ctx)
+            };
+            let height = (y + body + 2. * pad + ctx.control_height()).ceil();
+            return Size::new(size.width, size.height.max(height));
+        }
+        size
     }
     fn layout(&mut self, b: Rect, ctx: &UiContext<'_>) -> LayoutNode {
         self.bounds = b;

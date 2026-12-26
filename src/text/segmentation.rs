@@ -460,11 +460,17 @@ fn consume_trailing_extend_and_zwj(text: &str, mut end: usize) -> usize {
             continue;
         }
         if next == '\u{200D}' {
-            // Consume ZWJ and the joined character following it (if not a line break).
+            // Keep the joiner with its base. A letter typed after an unfinished
+            // emoji sequence starts a new cluster, even outside ASCII.
             end += next.len_utf8();
             if let Some(joined) = text[end..].chars().next() {
-                // Beside an Arabic letter it only asks for the joined form.
-                if !joined.is_ascii() && !is_rtl_script(joined) {
+                // Preserve conjuncts in the Indic scripts handled by is_extend.
+                if matches!(joined as u32, 0x0900..=0x09FF)
+                    || (!joined.is_ascii()
+                        && !joined.is_alphanumeric()
+                        && !joined.is_whitespace()
+                        && !is_rtl_script(joined))
+                {
                     end += joined.len_utf8();
                     continue;
                 }

@@ -1,8 +1,13 @@
-//! Windows clipboard text through `OpenClipboard` and `CF_UNICODETEXT`.
+//! The Windows clipboard: text, HTML, pictures and files through `OpenClipboard`.
 
-use crate::clipboard::Clipboard;
+use crate::clipboard::windows_formats::{
+    dib_of_image, file_list, html_format, html_fragment, image_of_dib,
+};
+use crate::clipboard::{Clipboard, PNG_SIGNATURE};
 use crate::error::ClipboardError;
-use std::ffi::c_void;
+use std::ffi::{OsString, c_void};
+use std::os::windows::ffi::{OsStrExt, OsStringExt};
+use std::path::PathBuf;
 use std::time::Duration;
 
 type Handle = *mut c_void;
@@ -26,7 +31,14 @@ unsafe extern "system" {
     fn GlobalSize(mem: Handle) -> usize;
 }
 
+#[link(name = "shell32")]
+unsafe extern "system" {
+    fn DragQueryFileW(drop: Handle, index: u32, path: *mut u16, room: u32) -> u32;
+}
+
+const CF_DIB: u32 = 8;
 const CF_UNICODETEXT: u32 = 13;
+const CF_HDROP: u32 = 15;
 const GMEM_MOVEABLE: u32 = 2;
 
 /// The formats that keep a secret out of clipboard managers, the clipboard history and the
@@ -37,7 +49,7 @@ const SECRET_FORMATS: [&str; 3] = [
     "CanUploadToCloudClipboard",
 ];
 
-/// The Windows system clipboard (plain text).
+/// The Windows system clipboard.
 #[derive(Debug, Default)]
 pub struct WindowsClipboard;
 
@@ -94,32 +106,98 @@ fn secret_marks() -> Result<Vec<(u32, Block)>, ClipboardError> {
     SECRET_FORMATS
         .iter()
         .map(|name| {
-            let wide: Vec<u16> = name.encode_utf16().chain([0]).collect();
-            match unsafe { RegisterClipboardFormatW(wide.as_ptr()) } {
-                0 => Err(ClipboardError::Failed(
-                    "could not mark the clipboard content as secret".into(),
-                )),
-                format => Ok((format, Block::new(&0_u32.to_ne_bytes())?)),
-            }
+            let format = named_format(name).ok_or_else(|| {
+                ClipboardError::Failed("could not mark the clipboard content as secret".into())
+            })?;
+            Ok((format, Block::new(&0_u32.to_ne_bytes())?))
         })
         .collect()
 }
 
-/// Replaces the clipboard with `text`. The marks go first and the clipboard stays open
-/// throughout, so no program sees a secret without them.
-fn replace_text(text: &str, marks: Vec<(u32, Block)>) -> Result<(), ClipboardError> {
+/// The number of a format that has a name, the same in every program.
+pub(crate) fn named_format(name: &str) -> Option<u32> {
+    let wide: Vec<u16> = name.encode_utf16().chain([0]).collect();
+    // SAFETY: the name ends with a zero.
+    let format = unsafe { RegisterClipboardFormatW(wide.as_ptr()) };
+    (format != 0).then_some(format)
+}
+
+/// Replaces the clipboard with `blocks`, which stand for one thing in several forms. It stays open
+/// throughout, so no program sees a secret whose marks, which go first, are not there yet.
+fn replace(blocks: Vec<(u32, Block)>) -> Result<(), ClipboardError> {
+    let _open = Open::acquire()?;
+    unsafe { EmptyClipboard() };
+    blocks
+        .into_iter()
+        .try_for_each(|(format, block)| block.place(format))
+}
+
+fn text_block(text: &str) -> Result<(u32, Block), ClipboardError> {
     let bytes: Vec<u8> = text
         .encode_utf16()
         .chain([0])
         .flat_map(u16::to_ne_bytes)
         .collect();
-    let value = Block::new(&bytes)?;
-    let _open = Open::acquire()?;
-    unsafe { EmptyClipboard() };
-    for (format, mark) in marks {
-        mark.place(format)?;
+    Ok((CF_UNICODETEXT, Block::new(&bytes)?))
+}
+
+/// The bytes of a global block somebody else owns.
+pub(crate) fn copy_block(handle: Handle) -> Option<Vec<u8>> {
+    if handle.is_null() {
+        return None;
     }
-    value.place(CF_UNICODETEXT)
+    // SAFETY: the caller holds the clipboard or the medium the block belongs to, and the bytes are
+    // copied before it is unlocked.
+    unsafe {
+        let size = GlobalSize(handle);
+        let start = GlobalLock(handle).cast::<u8>();
+        if start.is_null() {
+            return None;
+        }
+        let bytes = std::slice::from_raw_parts(start, size).to_vec();
+        GlobalUnlock(handle);
+        Some(bytes)
+    }
+}
+
+/// UTF-16 up to its zero.
+pub(crate) fn text_of(bytes: &[u8]) -> String {
+    let units: Vec<u16> = bytes
+        .chunks_exact(2)
+        .map(|b| u16::from_ne_bytes([b[0], b[1]]))
+        .take_while(|unit| *unit != 0)
+        .collect();
+    String::from_utf16_lossy(&units)
+}
+
+/// The paths of an `HDROP`, which stays with its owner.
+pub(crate) fn files_of(drop: Handle) -> Vec<PathBuf> {
+    // SAFETY: every path is written into a buffer of the length the system asked for.
+    unsafe {
+        let count = DragQueryFileW(drop, u32::MAX, std::ptr::null_mut(), 0);
+        (0..count)
+            .filter_map(|index| {
+                let length = DragQueryFileW(drop, index, std::ptr::null_mut(), 0);
+                let mut path = vec![0_u16; length as usize + 1];
+                let read = DragQueryFileW(drop, index, path.as_mut_ptr(), length + 1);
+                (read > 0).then(|| OsString::from_wide(&path[..read as usize]).into())
+            })
+            .collect()
+    }
+}
+
+/// The picture of a format as PNG, and whether there was one. `take` gives the bytes of a format.
+pub(crate) fn picture(take: impl Fn(u32) -> Option<Vec<u8>>) -> Option<Vec<u8>> {
+    let png = named_format("PNG").and_then(&take);
+    if let Some(mut png) = png.filter(|png| png.starts_with(&PNG_SIGNATURE)) {
+        // The memory is a little larger than the picture.
+        if let Some(end) = png.windows(4).rposition(|w| w == b"IEND") {
+            png.truncate(end + 8);
+        }
+        return Some(png);
+    }
+    let image = image_of_dib(&take(CF_DIB)?)?;
+    crate::png::try_encode_png(image.width(), image.height(), image.rgba()).ok()
 }
 
 /// Holds the clipboard open; another process may have it, so opening retries briefly.
@@ -145,34 +223,77 @@ impl Drop for Open {
     }
 }
 
+/// The bytes of `format` on the open clipboard.
+fn take(format: u32) -> Option<Vec<u8>> {
+    copy_block(unsafe { GetClipboardData(format) })
+}
+
 impl Clipboard for WindowsClipboard {
     fn read_text(&mut self) -> Result<Option<String>, ClipboardError> {
         let _open = Open::acquire()?;
-        let handle = unsafe { GetClipboardData(CF_UNICODETEXT) };
-        if handle.is_null() {
-            return Ok(None);
-        }
-        let size = unsafe { GlobalSize(handle) } / 2;
-        let ptr = unsafe { GlobalLock(handle) }.cast::<u16>();
-        if ptr.is_null() {
-            return Err(ClipboardError::Failed(
-                "cannot lock the clipboard data".into(),
-            ));
-        }
-        // The block holds a NUL terminated UTF-16 string of at most `size` units.
-        let units = unsafe { std::slice::from_raw_parts(ptr, size) };
-        let end = units.iter().position(|u| *u == 0).unwrap_or(size);
-        let text = String::from_utf16_lossy(&units[..end]);
-        unsafe { GlobalUnlock(handle) };
-        Ok(Some(text))
+        Ok(take(CF_UNICODETEXT).map(|bytes| text_of(&bytes)))
     }
 
     fn write_text(&mut self, text: &str) -> Result<(), ClipboardError> {
-        replace_text(text, Vec::new())
+        replace(vec![text_block(text)?])
     }
 
     fn write_secret(&mut self, text: &str) -> Result<(), ClipboardError> {
-        replace_text(text, secret_marks()?)
+        let mut blocks = secret_marks()?;
+        blocks.push(text_block(text)?);
+        replace(blocks)
+    }
+
+    fn read_html(&mut self) -> Result<Option<String>, ClipboardError> {
+        let _open = Open::acquire()?;
+        let html = named_format("HTML Format").and_then(take);
+        Ok(html.and_then(|bytes| html_fragment(&bytes)))
+    }
+
+    fn write_rich(&mut self, text: &str, html: &str) -> Result<(), ClipboardError> {
+        let mut blocks = vec![text_block(text)?];
+        if let Some(format) = named_format("HTML Format") {
+            blocks.push((format, Block::new(&html_format(html))?));
+        }
+        replace(blocks)
+    }
+
+    fn read_image(&mut self) -> Result<Option<Vec<u8>>, ClipboardError> {
+        let _open = Open::acquire()?;
+        Ok(picture(take))
+    }
+
+    fn write_image(&mut self, png: &[u8]) -> Result<(), ClipboardError> {
+        let image = crate::image::decode_png(png)
+            .map_err(|_| ClipboardError::Failed("the picture cannot be read".into()))?;
+        let mut blocks = Vec::new();
+        if let Some(format) = named_format("PNG") {
+            blocks.push((format, Block::new(png)?));
+        }
+        blocks.push((CF_DIB, Block::new(&dib_of_image(&image))?));
+        replace(blocks)
+    }
+
+    fn read_files(&mut self) -> Result<Vec<PathBuf>, ClipboardError> {
+        let _open = Open::acquire()?;
+        let drop = unsafe { GetClipboardData(CF_HDROP) };
+        Ok(if drop.is_null() {
+            Vec::new()
+        } else {
+            files_of(drop)
+        })
+    }
+
+    fn write_files(&mut self, files: &[PathBuf]) -> Result<(), ClipboardError> {
+        let list = file_list(files, |path| path.as_os_str().encode_wide().collect());
+        let paths: Vec<_> = files.iter().map(|f| f.to_string_lossy()).collect();
+        let mut blocks = vec![(CF_HDROP, Block::new(&list)?)];
+        // Copied and not cut, so a file manager keeps the original.
+        if let Some(format) = named_format("Preferred DropEffect") {
+            blocks.push((format, Block::new(&1_u32.to_ne_bytes())?));
+        }
+        blocks.push(text_block(&paths.join("\r\n"))?);
+        replace(blocks)
     }
 }
 
@@ -193,5 +314,32 @@ mod tests {
             unsafe { GlobalUnlock(mark.0) };
             assert_eq!(value, 0);
         }
+    }
+
+    /// One picture, one page and one file, there and back.
+    #[test]
+    #[ignore = "replaces the clipboard of whoever runs it"]
+    fn everything_copied_comes_back() {
+        let mut clipboard = WindowsClipboard::new();
+        let image = crate::image::ImageData::new(2, 1, vec![255, 0, 0, 255, 0, 0, 255, 255])
+            .unwrap_or_else(|| panic!("a picture"));
+        let png = crate::png::encode_png(2, 1, image.rgba());
+        assert!(clipboard.write_image(&png).is_ok());
+        assert_eq!(clipboard.read_image().ok().flatten(), Some(png));
+        // As a program that knows no PNG copies it.
+        let dib = Block::new(&dib_of_image(&image)).and_then(|b| replace(vec![(CF_DIB, b)]));
+        assert!(dib.is_ok());
+        let back = clipboard.read_image().ok().flatten().unwrap_or_default();
+        let back = crate::image::decode_png(&back).ok();
+        assert_eq!(back.as_ref().map(|i| i.rgba()), Some(image.rgba()));
+
+        assert!(clipboard.write_rich("größer", "<b>größer</b>").is_ok());
+        assert_eq!(clipboard.read_text().ok().flatten(), Some("größer".into()));
+        let html = clipboard.read_html().ok().flatten();
+        assert_eq!(html, Some("<b>größer</b>".into()));
+
+        let files = vec![PathBuf::from("C:\\Übung 1\\ä b.txt")];
+        assert!(clipboard.write_files(&files).is_ok());
+        assert_eq!(clipboard.read_files().ok(), Some(files));
     }
 }

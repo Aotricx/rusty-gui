@@ -1087,14 +1087,26 @@ impl Panel {
                     let mut c = constraints;
                     // The selector has its own roving Tab stops and scrolls the
                     // active group into view when the complete grid cannot fit.
-                    if widget.id() == samples.selector.id() {
+                    // A finger scrolls the whole page. Keep the bounded viewport
+                    // for keyboard traversal, including the final Reset stop.
+                    if widget.id() == samples.selector.id()
+                        && (!ctx.compact || (ctx.focus_visible && ctx.focused.is_some()))
+                    {
                         c.max_height = (viewport_height - 2. * s.s5).max(ctx.control_height());
                     }
                     if matches!(item, Item::Browser(_)) || widget.id() == samples.media.paper.id() {
                         // The browser scrolls its own content. Keep the footer on screen
                         // whenever the toolbar and a usable preview will both fit.
-                        c.max_height =
-                            (viewport_height - 2. * s.s5).max(t.control_heights.touch * 12.);
+                        let available = viewport_height - 2. * s.s5;
+                        let minimum = t.control_heights.touch * 12.;
+                        // On shorter phones the header already has to scroll.
+                        // Give the file grid room to move with the page.
+                        if !ctx.compact
+                            || available + s.s5 >= minimum
+                            || !matches!(item, Item::Browser(_))
+                        {
+                            c.max_height = available.max(minimum);
+                        }
                     }
                     widget.measure(c, ctx)
                 })
@@ -1334,6 +1346,11 @@ impl GalleryApp {
             .iter()
             .position(|&(id, _, _)| Some(id) == self.tabs.selected())
             .unwrap_or_default()
+    }
+    /// The sample with the keyboard, and all that Tab visits with the place they are at.
+    #[allow(dead_code)]
+    pub(crate) fn stops(&self) -> (Option<WidgetId>, &[(WidgetId, Rect)]) {
+        (self.focus, &self.stops)
     }
     fn focused(&self) -> Option<WidgetId> {
         if self.dialog.is_open() {
@@ -2091,6 +2108,9 @@ impl Widget for GalleryApp {
             };
         }
         let popup = self.popup().map(Widget::id);
+        let tab = matches!(e, Event::KeyDown { key: Key::Tab, .. });
+        // A sample that Tab leaves lets go of the keyboard. The next stop is counted from it.
+        let left = self.focus;
         let mut response = EventResponse::IGNORED;
         let mut target = None;
         if self.prompt.is_open() {
@@ -2180,6 +2200,11 @@ impl Widget for GalleryApp {
                     }
                 }
                 let w = item.get_mut(&mut self.samples);
+                // Tab belongs to the control with the keyboard. Where none has it, the first
+                // stop of the page is chosen below.
+                if tab && !ctx.is_focused(w.id()) {
+                    continue;
+                }
                 if Some(w.id()) != popup {
                     response = response.merge(deliver(w, &routed));
                 }
@@ -2221,10 +2246,7 @@ impl Widget for GalleryApp {
         {
             if !response.handled {
                 let n = self.stops.len();
-                let i = self
-                    .stops
-                    .iter()
-                    .position(|&(id, _)| Some(id) == self.focus);
+                let i = self.stops.iter().position(|&(id, _)| Some(id) == left);
                 let next = if modifiers.shift {
                     (i.unwrap_or_default() + n - 1) % n
                 } else {
@@ -2249,6 +2271,7 @@ impl Widget for GalleryApp {
                     focused: Some(id),
                     ..*host
                 };
+                stage::enter(modifiers.shift);
                 let mut gained = EventResponse::IGNORED;
                 for item in self.pages[page]
                     .iter_mut()

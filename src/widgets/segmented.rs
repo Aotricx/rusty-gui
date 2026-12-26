@@ -2,9 +2,10 @@
 
 use super::{
     icon::IconName,
+    row_gap,
     tabs::{
-        Caption, FOCUS, animate_slide, focus, gap, indicator_slot, navigate, paint_thumb,
-        paint_track, row_slot, slide_at, target,
+        Caption, FOCUS, animate_slide, focus, indicator_slot, navigate, paint_thumb, paint_track,
+        row_slot, slide_at, target,
     },
 };
 use crate::{
@@ -62,6 +63,7 @@ impl SegmentOption {
 #[derive(Debug)]
 pub struct SegmentedControl {
     id: WidgetId,
+    label: Option<String>,
     options: Vec<SegmentOption>,
     ids: Vec<WidgetId>,
     active: Option<usize>,
@@ -86,6 +88,7 @@ impl SegmentedControl {
         let active = options.iter().position(|a| !a.disabled);
         Self {
             id: WidgetId::next(),
+            label: None,
             active,
             slide: slide_at(active.unwrap_or_default()),
             ids: options.iter().map(|_| WidgetId::next()).collect(),
@@ -96,6 +99,12 @@ impl SegmentedControl {
             bounds: Rect::ZERO,
             gap: 0.,
         }
+    }
+    /// Says what is chosen here, for a screen reader. The words stand nowhere on the control.
+    #[must_use]
+    pub fn with_label(mut self, label: impl Into<String>) -> Self {
+        self.label = Some(label.into());
+        self
     }
     /// Selects an enabled initial value if present.
     #[must_use]
@@ -201,13 +210,13 @@ impl Widget for SegmentedControl {
             .fold(target(ctx), f32::max);
         let count = self.options.len() as f32;
         c.constrain(Size::new(
-            width * count + gap(ctx) * (count - 1.),
+            width * count + row_gap(ctx) * (count - 1.),
             ctx.control_height() + 2. * Self::pad(ctx),
         ))
     }
     fn layout(&mut self, r: Rect, ctx: &UiContext<'_>) -> LayoutNode {
         self.bounds = r;
-        self.gap = gap(ctx);
+        self.gap = row_gap(ctx);
         let nodes = self
             .options
             .iter()
@@ -231,7 +240,12 @@ impl Widget for SegmentedControl {
                 .with_contrast(ink, bg, false)
             })
             .collect();
+        let mut group = Semantics::new(AccessRole::RadioGroup);
+        if let Some(label) = &self.label {
+            group = group.named(label);
+        }
         LayoutNode::new(self.id, "Segments", WidgetRole::Control, r)
+            .with_semantics(group)
             .with_interactive(self.active.is_some())
             .with_children(nodes)
     }
@@ -239,6 +253,10 @@ impl Widget for SegmentedControl {
         let radius = self.track_radii(ctx);
         if self.active.is_some() && ctx.is_focus_visible(self.id) {
             focus(c, self.bounds, radius, ctx);
+            if let Some(i) = self.active {
+                // The keyboard is on the chosen segment, as arrow keys move it.
+                c.mark_focus(self.segment_bounds(i));
+            }
         }
         paint_track(c, self.bounds, radius, ctx);
         let pad = Insets::all(Self::pad(ctx));

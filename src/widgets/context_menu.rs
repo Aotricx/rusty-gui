@@ -531,13 +531,6 @@ impl MenuBar {
         let w = font::measure_text(&h.name, copy_size(ctx), FontWeight::Medium).width;
         (w + ctx.theme.spacing.s6).max(ctx.control_height())
     }
-    fn gap(ctx: &UiContext<'_>) -> f32 {
-        if ctx.compact {
-            ctx.theme.spacing.touch_gap
-        } else {
-            ctx.theme.spacing.s1
-        }
-    }
 }
 impl Widget for MenuBar {
     fn id(&self) -> WidgetId {
@@ -545,13 +538,13 @@ impl Widget for MenuBar {
     }
     fn measure(&self, c: Constraints, ctx: &UiContext<'_>) -> Size {
         let w = self.menus.iter().map(|m| Self::width(m, ctx)).sum::<f32>()
-            + Self::gap(ctx) * self.menus.len().saturating_sub(1) as f32;
+            + super::option_gap(ctx) * self.menus.len().saturating_sub(1) as f32;
         c.constrain(Size::new(w, ctx.control_height()))
     }
     fn layout(&mut self, bounds: Rect, ctx: &UiContext<'_>) -> LayoutNode {
         let mut root = LayoutNode::new(self.id, "Menu bar", WidgetRole::Container, bounds)
             .with_semantics(Semantics::new(AccessRole::MenuBar).named("Menu bar"));
-        let gap = Self::gap(ctx);
+        let gap = super::option_gap(ctx);
         let mut x = bounds.x;
         let count = self.menus.len();
         for (i, h) in self.menus.iter_mut().enumerate() {

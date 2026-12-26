@@ -86,6 +86,7 @@ impl<A: Widget, B: Widget> Widget for Pair<A, B> {
             RouteItem::leaf(true, self.rects[0], &mut self.top),
             RouteItem::leaf(false, self.rects[1], &mut self.below),
         ];
+        super::stage::entered(&mut self.router, self.id, &mut items, e, ctx);
         let r = self.router.route(self.id, &mut items, e, ctx);
         self.settle(r)
     }

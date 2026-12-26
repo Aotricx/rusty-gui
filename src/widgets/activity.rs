@@ -525,15 +525,8 @@ impl ActivityRail {
     pub fn take_stop_requested(&mut self) -> bool {
         std::mem::take(&mut self.requested)
     }
-    fn gap(ctx: &UiContext<'_>) -> f32 {
-        if ctx.compact {
-            ctx.theme.spacing.touch_gap
-        } else {
-            ctx.theme.spacing.s1
-        }
-    }
     fn pitch(ctx: &UiContext<'_>) -> f32 {
-        ctx.control_height() + Self::gap(ctx)
+        ctx.control_height() + super::option_gap(ctx)
     }
     fn extra(&self, t: &Theme) -> f32 {
         self.expanded.map_or(0., |i| {
@@ -671,6 +664,7 @@ impl ActivityRail {
         );
         label(c, clock, time, size, p.muted, false);
         if selected {
+            c.mark_focus(row);
             c.fill_rounded_rect(
                 Rect::new(row.x, row.y + s.s2, t.focus_width, row.height - s.s4),
                 corners,
@@ -802,6 +796,9 @@ impl Widget for ActivityRail {
             let corners = CornerRadii::all(t.radii.md);
             c.fill_rounded_rect(stop, corners, self.fill(last, ctx));
             let selected = last == self.selected && ctx.is_focus_visible(self.id());
+            if selected {
+                c.mark_focus(stop);
+            }
             c.stroke_rounded_rect(
                 stop,
                 corners,

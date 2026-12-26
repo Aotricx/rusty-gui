@@ -291,9 +291,10 @@ extern "C" fn attributes(_: Id, _: Sel) -> Id {
 pub(super) fn screen_rect(view: Id, rect: Rect) -> NSRect {
     unsafe {
         let bounds = msg_rect(view, sel("bounds"));
+        let zoom = super::macos::zoom_of(view);
         let point = NSPoint {
-            x: f64::from(rect.x),
-            y: bounds.size.height - f64::from(rect.bottom()),
+            x: f64::from(rect.x) * zoom,
+            y: bounds.size.height - f64::from(rect.bottom()) * zoom,
         };
         let origin = msg_point_from_view(view, sel("convertPoint:toView:"), point, ptr::null_mut());
         let window = msg_id(view, sel("window"));
@@ -302,8 +303,8 @@ pub(super) fn screen_rect(view: Id, rect: Rect) -> NSRect {
         NSRect {
             origin: convert(window, sel("convertPointToScreen:"), origin),
             size: NSSize {
-                width: rect.width.into(),
-                height: rect.height.into(),
+                width: f64::from(rect.width) * zoom,
+                height: f64::from(rect.height) * zoom,
             },
         }
     }
