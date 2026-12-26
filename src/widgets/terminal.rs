@@ -256,6 +256,7 @@ impl Terminal {
     /// Attach an owned byte transport.
     pub fn with_pty(mut self, pty: impl Pty + 'static) -> Self {
         self.pty = Some(Box::new(pty));
+        self.state.set_windows_console(cfg!(windows));
         self.sync_size();
         self
     }
@@ -377,6 +378,9 @@ impl Terminal {
         let access = self.state.clipboard;
         self.state = TerminalState::restore(snapshot, limit);
         self.state.set_clipboard_access(access);
+        if self.pty.is_some() && cfg!(windows) {
+            self.state.set_windows_console(true);
+        }
         self.offset = 0;
         self.selection = None;
         self.drag = None;

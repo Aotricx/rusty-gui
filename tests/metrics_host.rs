@@ -123,3 +123,16 @@ fn macos_reports_hardware_sensors_where_the_machine_has_them() {
     assert!(!me.command.is_empty());
     assert!(s.processes().iter().any(|p| p.pid == std::process::id()));
 }
+
+#[cfg(windows)]
+#[test]
+fn windows_is_called_by_the_name_the_person_knows() {
+    let os = rusty_gui::platform::metrics::Sampler::new()
+        .machine()
+        .os_version
+        .expect("version");
+    let build = os.trim_end_matches(')').rsplit('.').next();
+    let build: u32 = build.and_then(|b| b.parse().ok()).expect("build");
+    let eleven = build >= 22000 && !os.contains("Server");
+    assert_eq!(os.starts_with("Windows 11"), eleven, "{os}");
+}

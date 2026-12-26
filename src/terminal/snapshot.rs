@@ -11,6 +11,9 @@ use super::modes::{Modes, MouseEncoding, MouseMode};
 use std::fmt::Write as _;
 use std::io;
 
+/// A private mode of ours: [`TerminalState::set_windows_console`]. Other terminals ignore it.
+pub(super) const WINDOWS_CONSOLE: u32 = 7740;
+
 /// Largest replay stream [`TerminalState::try_restore`] accepts.
 const MAX_SNAPSHOT_BYTES: usize = 64 << 20;
 
@@ -262,6 +265,9 @@ impl TerminalState {
     #[must_use]
     pub fn serialize(&self) -> Snapshot {
         let mut out = String::from("\x1bc");
+        if self.windows_console {
+            let _ = write!(out, "\x1b[?{WINDOWS_CONSOLE}h");
+        }
         // While a synchronized update is held, replay the held frame and then the output
         // that arrived since, so the restored terminal is mid-update in the same way.
         let held = self.frozen.as_deref();
