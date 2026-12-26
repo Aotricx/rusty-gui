@@ -13,7 +13,9 @@ use rusty_gui::diagram::{ExportOptions, Scene, export_png, export_svg};
 use rusty_gui::graphics::Frame;
 use rusty_gui::media::{Captions, Decoders, plan, rewrap};
 use rusty_gui::pdf::{PdfDocument, PdfPart};
-use rusty_gui::platform::{atspi_bus, dbus};
+#[cfg(unix)]
+use rusty_gui::platform::atspi_bus;
+use rusty_gui::platform::dbus;
 use rusty_gui::syntax::{Lang, State, tokenize_line};
 use rusty_gui::terminal::{Snapshot, TerminalState};
 use rusty_gui::ttf::TrueTypeFont;
@@ -70,13 +72,13 @@ fn meter(reset: bool) -> usize {
     MOST.get().max(0) as usize
 }
 
-fn no_mend(_: &mut Vec<u8>) {}
+fn no_mend(_: &mut [u8]) {}
 
 struct Try<'a> {
     openers: &'a [&'a str],
     rounds: usize,
     memory: usize,
-    mend: fn(&mut Vec<u8>),
+    mend: fn(&mut [u8]),
 }
 const TEXT: Try<'_> = Try {
     openers: &[],
@@ -134,7 +136,7 @@ fn png(chunks: &[(&[u8; 4], Vec<u8>)]) -> Vec<u8> {
     mend_png(&mut out);
     out
 }
-fn mend_png(data: &mut Vec<u8>) {
+fn mend_png(data: &mut [u8]) {
     let mut at = 8;
     while let Some(length) = data.get(at..).and_then(|d| d.first_chunk::<4>()) {
         let end = at + 8 + u32::from_be_bytes(*length) as usize;
@@ -382,6 +384,84 @@ fn documents() {
     .on("pdf", samples, draw_pdf);
 }
 
+/// One page that runs `content` with `resources`, beside the given objects.
+fn small_document(objects: &[&[u8]], resources: &str, content: &str) -> Vec<u8> {
+    let mut out = b"%PDF-1.7\n".to_vec();
+    for object in objects {
+        out.extend_from_slice(object);
+        out.push(b'\n');
+    }
+    let page = format!(
+        "90 0 obj<</Type/Catalog/Pages 91 0 R>>endobj\n91 0 obj<</Type/Pages/Kids[92 0 R]/Count 1>>endobj\n92 0 obj<</Type/Page/Parent 91 0 R/MediaBox[0 0 90 90]/Resources<<{resources}>>/Contents 93 0 R>>endobj\n93 0 obj<</Length {}>>stream\n{content}\nendstream\nendobj\ntrailer<</Root 90 0 R>>\n",
+        content.len()
+    );
+    out.extend(page.bytes());
+    out
+}
+
+/// Whether something is seen on the first page: damage to a sample that draws nothing finds nothing.
+fn draws(data: &[u8]) -> bool {
+    let doc = PdfDocument::open(data.to_vec()).unwrap();
+    let whole = PdfPart::whole(0, Size::new(90., 90.), 1.);
+    let picture = doc.draw(whole).unwrap();
+    picture.rgba().iter().any(|v| *v != 255)
+}
+
+/// Fax, JBIG2, JPEG 2000 and the other pictures, each in a small document of its own: in a large
+/// one hardly any damage reaches them.
+#[test]
+fn pictures_in_documents() {
+    let all = file!("pdf/pictures.pdf");
+    let find = |from: usize, what: &str| {
+        let mut places = all[from..].windows(what.len());
+        places.position(|w| w == what.as_bytes()).map(|n| n + from)
+    };
+    let object = |n: usize| {
+        let start = find(0, &format!("\n{n} 0 obj")).unwrap() + 1;
+        &all[start..find(start, "endstream").unwrap() + 16]
+    };
+    // The first six and the seventh, which needs the sixth, then the smaller ones of each kind.
+    let samples = [1, 2, 3, 4, 5, 7, 9, 11, 12, 18, 19, 22, 24, 27].map(|n| {
+        let shown = format!("/XObject<</X {n} 0 R>>");
+        small_document(&[object(6), object(n)], &shown, "90 0 0 90 0 0 cm /X Do")
+    });
+    for (n, sample) in samples.iter().enumerate() {
+        assert!(draws(sample), "picture {n}");
+    }
+    Try {
+        rounds: 100,
+        ..PICTURE
+    }
+    .on("pdf-pictures", samples.to_vec(), draw_pdf);
+}
+
+/// Runs of color, functions, patterns and letters that are drawings.
+#[test]
+fn drawings_in_documents() {
+    let run = "/Function<</FunctionType 3/Domain[0 1]/Bounds[.5]/Encode[0 1 1 0]/Functions[<</FunctionType 2/Domain[0 1]/C0[1 0 0]/C1[0 1 0]/N 2>><</FunctionType 2/Domain[0 1]/C0[0 0 1]/C1[0 1 0]/N 1>>]>>";
+    let resources = format!(
+        "/Shading<</A<</ShadingType 2/ColorSpace/DeviceRGB/Coords[0 0 90 90]/Extend[true true]{run}>>/R<</ShadingType 3/ColorSpace/DeviceRGB/Coords[20 20 0 40 40 30]/Extend[true false]{run}>>/F<</ShadingType 1/ColorSpace/DeviceRGB/Matrix[90 0 0 90 0 0]/Function 1 0 R>>/M 2 0 R/T 5 0 R>>/Pattern<</P 3 0 R>>/Font<</L 4 0 R>>/ExtGState<</G<</ca .5/BM/Luminosity>>>>/ColorSpace<</S[/Separation/Gold/DeviceRGB 6 0 R]>>"
+    );
+    let content = "/A sh /R sh /F sh /M sh /T sh /G gs /Pattern cs /P scn 5 5 60 60 re f [4 2] 1 d 3 w 1 J 1 j 0 0 m 10 80 80 10 90 90 c S /S cs .4 scn BT /L 20 Tf 3 Tr 10 10 Td (aa) Tj 0 Tr [(a)-200(a)] TJ ET 9 9 30 30 re W* n 0 0 90 90 re B*";
+    let objects: [&[u8]; 6] = [
+        b"1 0 obj<</FunctionType 4/Domain[0 1 0 1]/Range[0 1 0 1 0 1]/Length 60>>stream\n{2 copy mul sqrt 3 1 roll dup 0.5 gt {pop 1}{2 exp} ifelse}\nendstream\nendobj",
+        b"2 0 obj<</ShadingType 4/ColorSpace/DeviceRGB/BitsPerCoordinate 8/BitsPerComponent 8/BitsPerFlag 8/Decode[0 90 0 90 0 1 0 1 0 1]/Length 24>>stream\n\x00\x00\x00\xff\x00\x00\x00\xff\x00\x00\xff\x00\x00\x80\xff\x00\x00\xff\x01\xff\xff\xff\xff\x00\nendstream\nendobj",
+        b"3 0 obj<</PatternType 1/PaintType 1/TilingType 1/BBox[0 0 8 8]/XStep 9/YStep 7/Matrix[1 .2 0 1 0 0]/Resources<<>>/Length 26>>stream\n1 0 0 rg 1 1 5 5 re f 0 0 m\nendstream\nendobj",
+        b"4 0 obj<</Type/Font/Subtype/Type3/FontBBox[0 0 9 9]/FontMatrix[.1 0 0 .1 0 0]/FirstChar 97/LastChar 97/Widths[9]/Encoding<</Differences[97/a]>>/CharProcs<</a 7 0 R>>>>endobj\n7 0 obj<</Length 30>>stream\n9 0 0 0 9 9 d1 0 0 7 7 re f   \nendstream\nendobj",
+        b"5 0 obj<</ShadingType 6/ColorSpace/DeviceGray/BitsPerCoordinate 8/BitsPerComponent 8/BitsPerFlag 8/Decode[0 90 0 90 0 1]/Length 29>>stream\n\x00\x10\x10\x10\x30\x10\x60\x10\x90\x30\x90\x60\x99\x90\x90\x90\x60\x99\x30\x90\x10\x60\x10\x30\x01\x00\x40\x80\xff\nendstream\nendobj",
+        b"6 0 obj<</FunctionType 0/Domain[0 1]/Range[0 1 0 1 0 1]/Size[3]/BitsPerSample 8/Length 9>>stream\n\x00\x10\x20\x80\x90\xa0\xff\xff\x00\nendstream\nendobj",
+    ];
+    let sample = small_document(&objects, &resources, content);
+    assert!(draws(&sample));
+    let openers = &["/A sh ", "q /P gs ", "BT ", "0 0 m 9 9 l S ", "W n "][..];
+    Try {
+        openers,
+        rounds: 30,
+        ..PICTURE
+    }
+    .on("pdf-drawings", vec![sample], draw_pdf);
+}
+
 /// The fonts inside a document, which a stranger wrote as well.
 #[test]
 fn fonts() {
@@ -417,7 +497,7 @@ fn fonts() {
 
 #[test]
 fn packed_data() {
-    let plain: Vec<u8> = (0..3000u32).map(|i| (i * i >> 5) as u8 & 0x3f).collect();
+    let plain: Vec<u8> = (0..3000u32).map(|i| ((i * i) >> 5) as u8 & 0x3f).collect();
     let samples = vec![
         crypto::zlib_encode(&plain),
         crypto::gzip_encode(&plain),
@@ -563,10 +643,9 @@ fn addresses_and_codes() {
         }
         let base = rusty_gui::net::Url::parse("https://example.com/a/b").unwrap();
         let _ = base.join(text);
-        let _ = (
-            dbus::parse_address(text),
-            atspi_bus::parse_address_list(text),
-        );
+        let _ = dbus::parse_address(text);
+        #[cfg(unix)]
+        let _ = atspi_bus::parse_address_list(text);
         let _ = (crypto::TotpSecret::parse(text), crypto::base32_decode(text));
         let _ = (
             ipc::base64_decode(text),
@@ -825,12 +904,12 @@ fn messages_on_the_desktop_bus() {
     let samples = vec![message.encode().unwrap()];
     TEXT.on("bus", samples, |data| {
         let _ = (dbus::Message::frame_len(data), dbus::Message::decode(data));
-        let _ = (
-            atspi_bus::Message::frame_len(data),
-            atspi_bus::Message::decode(data),
-        );
-        let text = String::from_utf8_lossy(data);
-        let _ = atspi_bus::parse_signature(&text);
+        #[cfg(unix)]
+        {
+            let _ = atspi_bus::Message::frame_len(data);
+            let _ = atspi_bus::Message::decode(data);
+            let _ = atspi_bus::parse_signature(&String::from_utf8_lossy(data));
+        }
         let _ = rusty_gui::civil::TimeZone::parse_tzif(data);
     });
 }

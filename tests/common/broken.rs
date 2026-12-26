@@ -4,7 +4,7 @@
 //! A longer search than the normal check does, for example a minute for each reader:
 //! `RUSTY_GUI_BROKEN_SECONDS=60 RUSTY_GUI_BROKEN_SEED=7 cargo test --test broken_input`.
 //! `RUSTY_GUI_BROKEN_KEEP=<directory>` writes each input there before it is read, which names the
-//! one that ended the whole process.
+//! one that ended the whole process. `RUSTY_GUI_BROKEN_INPUT=<file>` reads only that one again.
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::mpsc;
@@ -25,7 +25,7 @@ pub struct Reader<'a> {
     /// Most memory one input may take, in MiB.
     pub memory: usize,
     /// Repairs a checksum, so that damage reaches what stands behind it.
-    pub mend: fn(&mut Vec<u8>),
+    pub mend: fn(&mut [u8]),
     pub read: &'a (dyn Fn(&[u8]) + Sync),
 }
 
@@ -204,13 +204,23 @@ pub fn try_reader(reader: &Reader<'_>, meter: Option<Meter>) {
     let slow = Duration::from_millis(if seconds.is_some() { 1000 } else { 20_000 });
     println!("{}: seed {seed}", reader.name);
 
+    if let Some(file) = setting("RUSTY_GUI_BROKEN_INPUT") {
+        return (reader.read)(&std::fs::read(file).unwrap_or_default());
+    }
+
     // Panics are part of the search, and thousands of messages would hide the one that counts.
     let (tell, told) = mpsc::channel::<()>();
     let name = reader.name.to_owned();
     std::thread::spawn(move || {
-        while let Err(mpsc::RecvTimeoutError::Timeout) = told.recv_timeout(HANG) {
-            eprintln!("{name}: seed {seed}: one input was read for more than {HANG:?}");
-            std::process::abort();
+        loop {
+            match told.recv_timeout(HANG) {
+                Ok(()) => {}
+                Err(mpsc::RecvTimeoutError::Disconnected) => return,
+                Err(mpsc::RecvTimeoutError::Timeout) => {
+                    eprintln!("{name}: seed {seed}: one input was read for more than {HANG:?}");
+                    std::process::abort();
+                }
+            }
         }
     });
 
@@ -234,6 +244,7 @@ pub fn try_reader(reader: &Reader<'_>, meter: Option<Meter>) {
         };
         if !found.iter().any(|(other, _)| same(other)) {
             let small = smallest(data, |d| {
+                let _ = tell.send(());
                 fault(reader, meter, slow, d).is_some_and(|w| same(&w))
             });
             found.push((why, small));

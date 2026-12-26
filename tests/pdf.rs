@@ -300,3 +300,29 @@ fn a_document_that_means_harm_ends_soon() {
             .is_none()
     );
 }
+
+/// A fax has lines of its own width, and only that one was held to the limit: the program ended.
+#[test]
+fn a_fax_that_claims_to_be_endlessly_wide_is_left_out() {
+    for width in ["9223372036854775807", "1281120854910"] {
+        let fax = format!(
+            "BI /W {width} /H 1 /IM true /F /CCF /DP <</Columns 8/K -1>> ID \x01 EI 1 0 0 rg 0 0 9 9 re f"
+        );
+        let picture = draw(&open(&page(&fax, "", "")), 0, 1.);
+        let bottom = picture.height() - 2;
+        assert_eq!(at(&picture, 2, bottom), [255, 0, 0], "the rest is drawn");
+    }
+}
+
+/// Both once added dashes for ever, until the memory was full.
+#[test]
+fn dashes_far_from_the_page_come_to_an_end() {
+    let map = "1 0 0 1 -1e7 0 cm [.1] 0 d 10000010 50 m 10000090 50 l S";
+    let nowhere = format!("[4 2] 1 d 0 0 m 10 80 80 10 90 9{} c S", "9".repeat(320));
+    for content in [map, &nowhere] {
+        let content = format!("q {content} Q 1 0 0 rg 0 0 9 9 re f");
+        let picture = draw(&open(&page(&content, "", "")), 0, 1.);
+        let bottom = picture.height() - 2;
+        assert_eq!(at(&picture, 2, bottom), [255, 0, 0], "the rest is drawn");
+    }
+}

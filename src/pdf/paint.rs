@@ -332,23 +332,33 @@ fn dashed(lines: Vec<Polyline>, dash: &[f64], phase: f64) -> Vec<Polyline> {
             line.points.extend(line.points.first().copied());
         }
         let length: f32 = line.points.windows(2).map(|w| apart(w[0], w[1])).sum();
-        if length / whole * dash.len() as f32 > MAX_DASHES as f32 {
+        // Also when a place is so far away that the length is no number.
+        let few = length / whole * dash.len() as f32 <= MAX_DASHES as f32;
+        if !few || first_left.is_nan() {
             out.push(line);
             continue;
         }
         let (mut n, mut left) = (first, first_left);
         let mut now: Vec<Point> = line.points.first().copied().into_iter().collect();
         for pair in line.points.windows(2) {
-            let (mut from, to) = (pair[0], pair[1]);
+            let (start, to) = (pair[0], pair[1]);
+            let whole = apart(start, to);
+            // Counted from the start: far from the corner of the page a short dash is less than
+            // the smallest step between two numbers, and going from dash to dash stood still.
+            let mut done = 0.;
             loop {
-                let far = apart(from, to);
+                let far = whole - done;
                 if far <= left {
                     left -= far;
                     now.push(to);
                     break;
                 }
-                let t = left / far;
-                from = Point::new(from.x + (to.x - from.x) * t, from.y + (to.y - from.y) * t);
+                done += left;
+                let t = done / whole;
+                let from = Point::new(
+                    start.x + (to.x - start.x) * t,
+                    start.y + (to.y - start.y) * t,
+                );
                 now.push(from);
                 if n % 2 == 0 {
                     out.push(Polyline {
