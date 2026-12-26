@@ -1,10 +1,10 @@
 //! Block nesting, inline code runs, bare links and hostile input in the Markdown parser.
 use rusty_gui::{
-    Event, Key, LayoutNode, Modifiers, Rect, Theme,
+    Event, Key, LayoutNode, Modifiers, Rect, Size, Theme, Widget,
     markdown::{Block, Inline, parse},
     platform::headless::HeadlessHost,
-    scene::Primitive,
-    widgets::MarkdownView,
+    scene::{DrawCommand, Primitive},
+    widgets::{MarkdownView, Scrollable},
 };
 use std::time::{Duration, Instant};
 
@@ -600,5 +600,43 @@ fn a_screen_reader_hears_the_words_of_a_link_and_of_a_task() {
             ("Send", Some(false.into())),
         ];
         assert_eq!(said, expected.map(|(name, on)| (name.to_owned(), on)));
+    }
+}
+
+/// An assistant wrote a long file, or a long text, and the person scrolls to its end.
+#[test]
+fn a_long_answer_draws_only_what_is_in_sight() {
+    let lines = |n: usize| -> String { (0..n).map(|i| format!("let line{i} = {i};\n")).collect() };
+    let code = format!("```rust\n{}```", lines(1_000));
+    let prose = lines(1_000).replace('\n', "\n\n");
+    for text in [&code, &prose] {
+        let mut own = HeadlessHost::new(
+            MarkdownView::new(text),
+            Theme::default_dark(),
+            390,
+            600,
+            2.,
+            false,
+        );
+        own.focused = Some(own.widget.id());
+        own.layout();
+        own.dispatch(&Event::KeyDown {
+            key: Key::End,
+            modifiers: Modifiers::default(),
+            keypad: false,
+        });
+        own.layout();
+        // A page that scrolls itself gives the text its whole height.
+        let tall = Size::new(390., 60_000.);
+        let page = Scrollable::new(MarkdownView::new(text)).with_content_size(tall);
+        let mut page = HeadlessHost::new(page, Theme::default_dark(), 390, 600, 2., false);
+        page.layout();
+        let scenes = [(own.record_scene(), "999"), (page.record_scene(), "0")];
+        for (scene, seen) in scenes {
+            let shown = |c: &&DrawCommand| matches!(&c.primitive, Primitive::TextRun(r) if r.text.contains(seen));
+            assert!(scene.commands.iter().any(|c| shown(&c)), "{seen}");
+            let drawn = scene.commands.len();
+            assert!(drawn < 600, "{drawn}");
+        }
     }
 }

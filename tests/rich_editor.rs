@@ -796,3 +796,22 @@ fn command_backspace_clears_the_line_in_a_browser_too() {
         assert_eq!(md(&h), "");
     }
 }
+
+/// A log pasted between fences, and typing goes on at its end.
+#[test]
+fn a_long_block_draws_only_the_lines_in_sight() {
+    let log: String = (0..3_000).map(|i| format!("line {i}\n")).collect();
+    let editor = RichTextEditor::new().with_markdown(&format!("```\n{log}```"));
+    let mut h = focused(host(editor, Theme::default_dark(), false));
+    let end = Modifiers {
+        ctrl: true,
+        meta: cfg!(target_os = "macos"),
+        ..Default::default()
+    };
+    h.dispatch(&key(Key::End, end));
+    h.layout();
+    let scene = h.record_scene();
+    let last = |c: &scene::DrawCommand| matches!(&c.primitive, scene::Primitive::TextRun(r) if r.text.contains("2999"));
+    assert!(scene.commands.iter().any(last));
+    assert!(scene.commands.len() < 300, "{}", scene.commands.len());
+}

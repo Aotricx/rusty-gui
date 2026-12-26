@@ -1256,13 +1256,13 @@ impl Widget for MarkdownView {
             focus(c, self.bounds, CornerRadii::all(t.radii.md), t)
         }
         c.push_clip(self.bounds);
+        // A page can show a part of the text only.
+        let seen = c.current_clip();
         for &(rect, color) in &self.page.fills {
             c.fill_rect(rect, color)
         }
         for &(r, a) in &self.page.hits {
-            if r.intersection(&self.bounds).is_none()
-                || matches!(self.page.actions[a], Action::Copy(_))
-            {
+            if r.intersection(&seen).is_none() || matches!(self.page.actions[a], Action::Copy(_)) {
                 continue;
             }
             if self.pressed == Some(a) || self.hover == Some(a) {
@@ -1303,7 +1303,7 @@ impl Widget for MarkdownView {
         }
         // Code in a line has a ground of its own, below what is chosen.
         for f in self.page.fragments.iter().filter(|f| f.style.code) {
-            if f.rect.intersection(&self.bounds).is_some() {
+            if f.rect.intersection(&seen).is_some() {
                 let h = font::measure_text(&f.text, f.size, f.style.weight).height;
                 let y = f.rect.center().y - h * 0.5;
                 let ground = Rect::new(f.rect.x, y, f.rect.width, h);
@@ -1314,7 +1314,7 @@ impl Widget for MarkdownView {
             self.paint_chosen(c, ctx);
         }
         for f in &self.page.fragments {
-            if f.rect.intersection(&self.bounds).is_none() {
+            if f.rect.intersection(&seen).is_none() {
                 continue;
             }
             let m = font::measure_text(&f.text, f.size, f.style.weight);
@@ -1365,7 +1365,7 @@ impl Widget for MarkdownView {
             }
         }
         for (i, child) in self.code.iter().enumerate() {
-            if child.bounds().intersection(&self.bounds).is_some() {
+            if child.bounds().intersection(&seen).is_some() {
                 let focused = (visible && self.focused_code() == Some(i)).then_some(child.id());
                 child.paint(c, &UiContext { focused, ..*ctx });
             }

@@ -456,9 +456,12 @@ impl Widget for CodeBlock {
             let mut colors = HashMap::new();
             let widths = self.widths(size);
             let text_height = font::measure_text("M", size, FontWeight::Regular).height;
-            let first = (self.offset.y / row) as usize;
-            let end = ((self.offset.y + body.height) / row).ceil() as usize;
             c.push_clip(Rect::new(r.x, body.y, r.width, body.height));
+            // A page can show a part of the block only.
+            let seen = c.current_clip();
+            let top = body.y - self.offset.y;
+            let first = ((seen.y - top) / row) as usize;
+            let end = ((seen.bottom() - top) / row).ceil() as usize;
             for i in first..end.min(self.lines.len()) {
                 let y = body.y + row * i as f32 - self.offset.y;
                 if self.numbers {

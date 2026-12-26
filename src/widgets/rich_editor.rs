@@ -1165,6 +1165,7 @@ impl Widget for RichTextEditor {
             c.stroke_rounded_rect(self.bounds, radii, bw, border);
         }
         c.push_clip(self.content);
+        let seen = c.current_clip();
         let o = self.origin();
         let sel = self.editor.selection();
         let (sa, sb) = (sel.start(), sel.end());
@@ -1377,6 +1378,10 @@ impl Widget for RichTextEditor {
                 )
             };
             for (li, line) in layout.lines.iter().enumerate() {
+                let y = origin.y + line.bounds.y;
+                if y > seen.bottom() || y + line.bounds.height < seen.y {
+                    continue;
+                }
                 for seg in &g.segs {
                     let (s, e) = (
                         seg.range.start.max(line.range.start),
