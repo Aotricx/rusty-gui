@@ -1007,6 +1007,12 @@ impl Dialog {
                 self.scroll_by(delta_y);
                 return EventResponse::HANDLED_REPAINT;
             }
+            // The page behind keeps still. A body without words is where the app has its own.
+            let own = self.body.is_empty() && self.body_box.contains_half_open(pos);
+            return EventResponse {
+                handled: modal && !own,
+                ..EventResponse::IGNORED
+            };
         }
         let count = self.count();
         if let Event::KeyDown { key, modifiers, .. } = e {

@@ -852,6 +852,29 @@ fn a_prompt_shows_the_whole_command_by_wrapping_and_scrolling() {
 }
 
 #[test]
+fn a_wheel_over_an_open_dialog_does_not_reach_the_page_behind() {
+    let theme = Theme::default_dark();
+    let c = context(&theme, false);
+    let v = viewport(false);
+    let wheel = |pos| Event::Scroll {
+        pos,
+        delta_x: 0.,
+        delta_y: 40.,
+        modifiers: Modifiers::default(),
+    };
+    for (body, its_own) in [("This cannot be undone.", false), ("", true)] {
+        let mut dialog = Dialog::new("Delete the project?").with_body(body);
+        dialog.open();
+        dialog.layout(v, &c);
+        let beside = Point::new(v.x + 4., v.y + 4.);
+        assert!(dialog.handle_event(&wheel(beside), &c).handled);
+        // An empty body is where an app shows a list of its own.
+        let inside = wheel(dialog.body_bounds().center());
+        assert_eq!(dialog.handle_event(&inside, &c).handled, !its_own);
+    }
+}
+
+#[test]
 fn a_menu_opens_clear_of_what_a_phone_draws_over() {
     use rusty_gui::platform::portable::PortableHost;
     let options: Vec<String> = (0..30).map(|n| format!("Choice {n}")).collect();
