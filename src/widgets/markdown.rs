@@ -58,6 +58,26 @@ struct Setting {
     origin: Point,
     /// Height of the whole document.
     height: f32,
+    /// How many of the first blocks still stand as they were set.
+    stands: usize,
+    /// Whether that is the whole document.
+    whole: bool,
+    /// What the page had before each block, and at its end.
+    marks: Vec<Mark>,
+}
+
+/// How far a page was set.
+#[derive(Clone, Copy)]
+struct Mark {
+    /// Below the first block.
+    y: f32,
+    text: usize,
+    code: usize,
+    fills: usize,
+    fragments: usize,
+    actions: usize,
+    hits: usize,
+    tasks: usize,
 }
 
 impl Setting {
@@ -102,6 +122,29 @@ fn target(ctx: &UiContext<'_>) -> f32 {
 }
 
 impl Page {
+    fn mark(&self, y: f32, tasks: usize) -> Mark {
+        Mark {
+            y,
+            text: self.text.len(),
+            code: self.code.len(),
+            fills: self.fills.len(),
+            fragments: self.fragments.len(),
+            actions: self.actions.len(),
+            hits: self.hits.len(),
+            tasks,
+        }
+    }
+    /// Takes away what was set after `mark`.
+    fn return_to(&mut self, mark: &Mark) {
+        self.text.truncate(mark.text);
+        self.code.truncate(mark.code);
+        self.fills.truncate(mark.fills);
+        self.fragments.truncate(mark.fragments);
+        self.actions.truncate(mark.actions);
+        self.names.truncate(mark.actions);
+        self.hits.truncate(mark.hits);
+        self.first_line = None;
+    }
     fn action(&mut self, a: Action) -> usize {
         self.actions.push(a);
         self.names.push(String::new());
@@ -386,6 +429,7 @@ pub struct MarkdownView {
     /// Where each code block sits on the page.
     code_rects: Vec<Rect>,
     #[cfg(test)]
+    /// How many blocks were set so far.
     typeset_count: usize,
     code: Vec<CodeBlock>,
     tasks: Vec<bool>,
@@ -767,7 +811,13 @@ impl MarkdownView {
             }
         }
         self.tasks = tasks;
-        self.setting = None;
+        // An answer that grows changes at its end.
+        let blocks = old.blocks.iter().zip(&self.document.blocks);
+        let same = blocks.take_while(|(old, new)| old == new).count();
+        if let Some(setting) = &mut self.setting {
+            setting.stands = setting.stands.min(same);
+            setting.whole = false;
+        }
     }
     /// The mounted document.
     #[cfg(test)]
@@ -829,7 +879,7 @@ impl MarkdownView {
         let pad = ctx.theme.spacing.s2 * 2.;
         let inner = (width - pad).max(0.);
         if let Some(s) = self.setting.as_ref() {
-            if s.matches(inner, ctx, font::generation()) {
+            if s.whole && s.matches(inner, ctx, font::generation()) {
                 return s.height + pad;
             }
         }
@@ -846,7 +896,7 @@ impl MarkdownView {
         let kept = self
             .setting
             .as_mut()
-            .filter(|s| s.matches(inner.width, ctx, fonts));
+            .filter(|s| s.whole && s.matches(inner.width, ctx, fonts));
         let height = if let Some(setting) = kept {
             let (dx, dy) = (to.x - setting.origin.x, to.y - setting.origin.y);
             setting.origin = to;
@@ -854,7 +904,7 @@ impl MarkdownView {
             self.shift(dx, dy);
             height
         } else {
-            let height = self.typeset(to, inner.width, ctx);
+            let (height, marks) = self.typeset(to, inner.width, ctx);
             self.setting = Some(Setting {
                 theme: t.clone(),
                 width: inner.width,
@@ -863,6 +913,9 @@ impl MarkdownView {
                 fonts,
                 origin: to,
                 height,
+                stands: self.document.blocks.len(),
+                whole: true,
+                marks,
             });
             height
         };
@@ -927,32 +980,56 @@ impl MarkdownView {
         }
     }
 
-    /// Sets the document with its first block at `origin` and returns its height.
-    fn typeset(&mut self, origin: Point, width: f32, ctx: &UiContext<'_>) -> f32 {
+    /// Sets the document with its first block at `origin`, except for the blocks that stand from
+    /// the last time. Returns its height and what the page had before each block.
+    fn typeset(&mut self, origin: Point, width: f32, ctx: &UiContext<'_>) -> (f32, Vec<Mark>) {
+        let kept = self
+            .setting
+            .take()
+            .filter(|s| s.matches(width, ctx, font::generation()));
+        let (mut marks, stands) = kept.map_or((Vec::new(), 0), |s| {
+            self.shift(origin.x - s.origin.x, origin.y - s.origin.y);
+            (s.marks, s.stands)
+        });
+        let from = marks.get(stands).copied();
+        let from = from.unwrap_or_else(|| Page::default().mark(0., 0));
+        let before = self.page.text.clone();
+        let gone = self.page.actions.split_off(from.actions);
+        self.page.return_to(&from);
+        self.code_rects.truncate(from.code);
+        marks.truncate(stands);
         #[cfg(test)]
         {
-            self.typeset_count += 1;
+            self.typeset_count += self.document.blocks.len() - stands;
         }
         let mut setter = Setter {
-            page: Page::default(),
+            page: std::mem::take(&mut self.page),
             code: &mut self.code,
-            code_rects: Vec::new(),
-            tasks: 0,
+            code_rects: std::mem::take(&mut self.code_rects),
+            tasks: from.tasks,
             lists: 0,
             ctx,
         };
-        let gap = ctx.theme.spacing.s3;
-        let height = setter.blocks(&self.document.blocks, origin.x, origin.y, width, gap);
-        let (mut page, code_rects) = (setter.page, setter.code_rects);
-        page.name(0, None);
+        let mut y = from.y;
+        for (i, block) in self.document.blocks.iter().enumerate().skip(stands) {
+            marks.push(setter.page.mark(y, setter.tasks));
+            if i > 0 {
+                y += ctx.theme.spacing.s3;
+                setter.page.between("\n\n");
+            }
+            y += setter.block(block, origin.x, origin.y + y, width);
+        }
+        marks.push(setter.page.mark(y, setter.tasks));
+        (self.page, self.code_rects) = (setter.page, setter.code_rects);
+        self.page.name(from.fragments, None);
         // An action that is no longer the same one must not receive the press or focus.
         for held in [&mut self.active, &mut self.hover, &mut self.pressed] {
-            *held = held.filter(|&i| self.page.actions.get(i) == page.actions.get(i));
+            *held = held.filter(|&i| {
+                i < from.actions || gone.get(i - from.actions) == self.page.actions.get(i)
+            });
         }
-        let before = std::mem::replace(&mut self.page, page).text;
-        self.code_rects = code_rects;
         self.keep_chosen(&before);
-        height
+        (y, marks)
     }
 
     pub(super) fn scroll(&mut self, to: f32, ctx: &UiContext<'_>) -> bool {
@@ -1452,6 +1529,79 @@ mod tests {
         h.widget
             .set_document(parse("short and a [link](https://example.com)"));
         assert_eq!(h.layout().children.len(), 1, "the new link is on the page");
+    }
+
+    /// Every state of an answer that grows, at a width that also changes, looks as if it had been
+    /// set at once.
+    #[test]
+    fn a_growing_answer_stands_as_if_it_was_set_at_once() {
+        const ANSWER: &str = "# Title\n\nSome **bold** words and a [link](https://example.com/a), \
+            שלום.\n\n- one\n- [ ] two\n  - [x] three\n\n```rust\nlet a = 1;\n\nlet b = 2;\n```\n\n\
+            > a quote\n> - with a list\n\n| a | b |\n|---|---|\n| 1 | [2](https://example.com/b) |\n\n\
+            1. last\n2. words\n\n---\n\nThe end";
+        let theme = Theme::default_dark();
+        let ctx = UiContext {
+            theme: &theme,
+            focused: None,
+            scale_factor: 2.,
+            compact: false,
+            focus_visible: false,
+        };
+        let state = |view: &mut MarkdownView, width: f32, y: f32| {
+            let nodes = view.layout(Rect::new(8., y, width, 4_000.), &ctx).children;
+            let page = &view.page;
+            let hits: Vec<_> = nodes.iter().map(|n| (n.bounds, n.label.clone())).collect();
+            let words: Vec<_> = (page.fragments.iter())
+                .map(|f| (f.rect, f.text.clone(), f.bytes.clone()))
+                .collect();
+            let names = page.names.clone();
+            (
+                hits,
+                words,
+                names,
+                page.text.clone(),
+                page.fills.clone(),
+                view.tasks.clone(),
+            )
+        };
+        let mut grown = MarkdownView::new("");
+        for (i, at) in (0..=ANSWER.len())
+            .filter(|&i| ANSWER.is_char_boundary(i))
+            .enumerate()
+        {
+            let width = if i % 40 < 30 { 420. } else { 260. };
+            grown.set_document(parse(&ANSWER[..at]));
+            let y = (i % 3) as f32 * 16.;
+            let mut fresh = MarkdownView::new(&ANSWER[..at]);
+            let (a, b) = (state(&mut grown, width, y), state(&mut fresh, width, y));
+            assert_eq!(a, b, "{:?}", &ANSWER[..at]);
+        }
+        // It shrinks when somebody edits the question.
+        grown.set_document(parse("# Title"));
+        let mut fresh = MarkdownView::new("# Title");
+        assert_eq!(state(&mut grown, 420., 0.), state(&mut fresh, 420., 0.));
+    }
+
+    #[test]
+    fn a_word_added_to_a_long_answer_sets_only_its_last_block() {
+        let mut answer = "Some words\n\n```\nlet a = 1;\n```\n\n".repeat(200);
+        answer += "The end";
+        let mut h = HeadlessHost::new(
+            MarkdownView::new(answer.as_str()),
+            Theme::default_dark(),
+            360,
+            240,
+            1.,
+            false,
+        );
+        h.layout();
+        let count = h.widget.typeset_count;
+        for _ in 0..10 {
+            answer += " word";
+            h.widget.set_document(parse(&answer));
+            h.layout();
+        }
+        assert_eq!(h.widget.typeset_count, count + 10);
     }
 
     #[test]
