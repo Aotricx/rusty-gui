@@ -2005,20 +2005,73 @@ mod x11 {
     enum PanelHint {
         /// A small window next to the others, which can take the keyboard.
         Utility,
+        /// The same on Hyprland, which gives a utility no focus when it opens and ignores the
+        /// request for it: a menu never heard that the person went on.
+        Dialog,
         /// Window managers neither focus a dock nor let the person resize it.
         Dock,
         /// The window manager keeps out: the panel stays where the program puts it.
         Free,
+        /// The same as a dock. Hyprland gives a press on any other free panel to the program
+        /// that has the keyboard, and lets a free window of the normal type take the keyboard.
+        FreeDock,
     }
 
     impl PanelHint {
         fn of(focusable: bool, manager: &str) -> Self {
+            let hyprland = manager.starts_with("Hyprland");
             match manager {
+                _ if focusable && hyprland => Self::Dialog,
                 _ if focusable => Self::Utility,
-                // i3 stretches a dock over the whole width, sway makes a tile of it.
+                // i3 stretches a dock over the whole width, sway makes a tile of it and Hyprland
+                // puts it in a box with a border at a place of its own.
                 "i3" | "wlroots wm" => Self::Free,
+                _ if hyprland => Self::FreeDock,
                 _ => Self::Dock,
             }
+        }
+
+        fn unmanaged(self) -> bool {
+            matches!(self, Self::Free | Self::FreeDock)
+        }
+
+        fn window_type(self) -> &'static std::ffi::CStr {
+            match self {
+                Self::Dock | Self::FreeDock => c"_NET_WM_WINDOW_TYPE_DOCK",
+                Self::Dialog => c"_NET_WM_WINDOW_TYPE_DIALOG",
+                Self::Utility | Self::Free => c"_NET_WM_WINDOW_TYPE_UTILITY",
+            }
+        }
+    }
+
+    /// The button held on a panel and where the pointer was last seen with it. sway stops telling
+    /// about the pointer when it leaves a window it does not manage, also about the release, and
+    /// the panel would follow the pointer with no button down.
+    #[derive(Default)]
+    struct Grasp(Option<(MouseButton, Point)>);
+
+    impl Grasp {
+        /// Notes an event of the pointer. Returns the release that got lost, if one did.
+        fn note(&mut self, kind: i32, state: u32, button: u32, pos: Point) -> Option<Event> {
+            match kind {
+                BUTTON_PRESS if button == 1 => self.0 = Some((MouseButton::Left, pos)),
+                BUTTON_RELEASE if button == 1 => self.0 = None,
+                // Button 1 is still down.
+                MOTION if state & (1 << 8) != 0 => {
+                    if let Some((_, at)) = &mut self.0 {
+                        *at = pos;
+                    }
+                }
+                MOTION => {
+                    return self.0.take().map(|(button, pos)| Event::PointerUp {
+                        pos,
+                        button,
+                        modifiers: crate::Modifiers::default(),
+                    });
+                }
+                _ => {}
+            }
+            None
         }
     }
 
@@ -2071,7 +2124,7 @@ mod x11 {
                     let mut attributes = std::mem::zeroed::<SetWindowAttributes>();
                     attributes.colormap = window.colormap;
                     attributes.event_mask = INPUT_MASK;
-                    attributes.override_redirect = (hint == Some(PanelHint::Free)).into();
+                    attributes.override_redirect = hint.is_some_and(PanelHint::unmanaged).into();
                     // CWBackPixel | CWBorderPixel | CWOverrideRedirect | CWEventMask | CWColormap
                     (x.XCreateWindow)(
                         display,
@@ -2334,14 +2387,7 @@ mod x11 {
                     atoms.len() as i32,
                 );
             };
-            set_atoms(
-                c"_NET_WM_WINDOW_TYPE",
-                &atom_list(&[if hint == PanelHint::Dock {
-                    c"_NET_WM_WINDOW_TYPE_DOCK"
-                } else {
-                    c"_NET_WM_WINDOW_TYPE_UTILITY"
-                }]),
-            );
+            set_atoms(c"_NET_WM_WINDOW_TYPE", &atom_list(&[hint.window_type()]));
             let mut states = vec![
                 c"_NET_WM_STATE_ABOVE",
                 c"_NET_WM_STATE_SKIP_TASKBAR",
@@ -2894,6 +2940,7 @@ mod x11 {
         cursor: CursorIcon,
         closing: bool,
         exposed: Vec<Expose>,
+        grasp: Grasp,
         /// The server has not asked for a picture since the window appeared.
         awaited: bool,
         /// Where the window stands on the screen, until it moves.
@@ -3439,6 +3486,7 @@ mod x11 {
                 closing: false,
                 exposed: Vec::new(),
                 awaited: true,
+                grasp: Grasp::default(),
                 origin: None,
                 pixels: shown,
                 fit: None,
@@ -3658,6 +3706,7 @@ mod x11 {
                 told,
                 pixels,
                 fit,
+                grasp,
                 ..
             } = slot;
             unsafe {
@@ -3692,15 +3741,23 @@ mod x11 {
                     }
                     MOTION => {
                         host.set_pointer(server_ms(event.input.time), PointerKind::Mouse);
+                        let pos = position(&event.input);
+                        if let Some(up) = grasp.note(MOTION, event.input.state, 0, pos) {
+                            host.dispatch(up);
+                        }
                         host.dispatch(Event::PointerMove(position(&event.input)));
                     }
-                    BUTTON_PRESS | BUTTON_RELEASE => match button(host, event.input, last) {
-                        Some(TitleBar::Press) => {
-                            *grip = Some((event.input.root_x, event.input.root_y));
+                    BUTTON_PRESS | BUTTON_RELEASE => {
+                        let input = event.input;
+                        if host.is_panel() {
+                            grasp.note(event.kind, input.state, input.detail, position(&input));
                         }
-                        Some(TitleBar::ToggleMaximize) => window.toggle_maximized(),
-                        None => {}
-                    },
+                        match button(host, input, last) {
+                            Some(TitleBar::Press) => *grip = Some((input.root_x, input.root_y)),
+                            Some(TitleBar::ToggleMaximize) => window.toggle_maximized(),
+                            None => {}
+                        }
+                    }
                     DESTROY => {
                         window.id = 0;
                         *closing = true;
@@ -4022,19 +4079,49 @@ mod x11 {
             );
         }
 
-        /// The overlay was a bar across the screen on i3 and a tile on sway.
+        /// On sway the jar stuck to the pointer after a quick drag.
         #[test]
-        fn an_overlay_stays_where_it_is_put_on_i3_and_sway() {
-            for (manager, hint) in [
-                ("GNOME Shell", PanelHint::Dock),
-                ("KWin", PanelHint::Dock),
-                ("", PanelHint::Dock),
-                ("i3", PanelHint::Free),
-                ("wlroots wm", PanelHint::Free),
-            ] {
-                assert_eq!(PanelHint::of(false, manager), hint, "{manager}");
-                assert_eq!(PanelHint::of(true, manager), PanelHint::Utility);
+        fn a_panel_is_let_go_when_the_release_got_lost() {
+            let (from, to) = (Point::new(9., 9.), Point::new(40., 9.));
+            let mut held = Grasp::default();
+            for (kind, state, pos) in [(BUTTON_PRESS, 0, from), (MOTION, 1 << 8, to)] {
+                assert!(held.note(kind, state, 1, pos).is_none());
             }
+            // Back over the panel with no button down: it stays where it was dragged to.
+            let up = held.note(MOTION, 0, 0, Point::new(3., 3.));
+            assert!(matches!(up, Some(Event::PointerUp { pos, .. }) if pos == to));
+            assert!(held.note(MOTION, 0, 0, from).is_none());
+            // One that arrived is not made up again.
+            held.note(BUTTON_PRESS, 0, 1, from);
+            held.note(BUTTON_RELEASE, 1 << 8, 1, from);
+            assert!(held.note(MOTION, 0, 0, from).is_none());
+        }
+
+        /// The overlay was a bar across the screen on i3, a tile on sway and a framed box on Hyprland.
+        #[test]
+        fn an_overlay_stays_where_it_is_put_on_tiling_desktops() {
+            use PanelHint::{Dialog, Dock, Free, FreeDock, Utility};
+            for (manager, overlay, menu) in [
+                ("GNOME Shell", Dock, Utility),
+                ("KWin", Dock, Utility),
+                ("", Dock, Utility),
+                ("i3", Free, Utility),
+                ("wlroots wm", Free, Utility),
+                // Its own spelling, and one without the smile.
+                ("Hyprland :D", FreeDock, Dialog),
+                ("Hyprland", FreeDock, Dialog),
+            ] {
+                assert_eq!(PanelHint::of(false, manager), overlay, "{manager}");
+                assert_eq!(PanelHint::of(true, manager), menu, "{manager}");
+            }
+            // As a utility it stayed in place on Hyprland, and no press ever reached it.
+            let hyprland = PanelHint::of(false, "Hyprland :D");
+            assert!(hyprland.unmanaged());
+            assert_eq!(hyprland.window_type(), c"_NET_WM_WINDOW_TYPE_DOCK");
+            // Its menu had no keyboard: Escape and a press elsewhere left it open.
+            let menu = PanelHint::of(true, "Hyprland :D");
+            assert!(!menu.unmanaged());
+            assert_eq!(menu.window_type(), c"_NET_WM_WINDOW_TYPE_DIALOG");
         }
 
         #[test]
