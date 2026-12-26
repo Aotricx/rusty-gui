@@ -628,6 +628,12 @@ impl DrawList {
     }
 }
 
+/// The picture to draw on a screen with `scale` pixels to a point.
+fn sized(image: &crate::scene::ImagePrim, scale: f32) -> &crate::scene::ImageData {
+    let whole = image.mapped_rect();
+    (image.data).sized(whole.width * scale, whole.height * scale)
+}
+
 /// A picture on the graphics card.
 struct Sent {
     bytes: usize,
@@ -690,7 +696,7 @@ impl ImageCache {
             for cmd in &scene.commands {
                 match &cmd.primitive {
                     Primitive::Image(image) => {
-                        shown.insert(image.sized(scale).texture_id().0);
+                        shown.insert(sized(image, scale).texture_id().0);
                     }
                     Primitive::Composite(group) => note(group.scene(), scale, shown),
                     _ => (),
@@ -1029,7 +1035,7 @@ impl Glyphs {
                     Kind::Quad
                 }
                 Primitive::Image(image) => {
-                    let data = image.sized(scale);
+                    let data = sized(image, scale);
                     if data.is_empty() {
                         continue;
                     }

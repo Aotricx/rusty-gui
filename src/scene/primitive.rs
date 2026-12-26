@@ -692,12 +692,6 @@ impl ImagePrim {
         self.mapping.unwrap_or(self.bounds)
     }
 
-    /// The picture to draw on a screen with `scale` pixels to a point.
-    pub(crate) fn sized(&self, scale: f32) -> &ImageData {
-        let whole = self.mapped_rect();
-        self.data.sized(whole.width * scale, whole.height * scale)
-    }
-
     /// Computes conservative logical visual bounds in local coordinates.
     #[must_use]
     pub fn visual_bounds(&self) -> Rect {
