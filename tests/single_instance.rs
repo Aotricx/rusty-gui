@@ -138,12 +138,39 @@ fn closing_the_first_instance_cleans_up_so_the_next_becomes_first() {
             .expect("dir")
             .filter_map(Result::ok)
             .map(|e| e.file_name().to_string_lossy().into_owned())
-            .filter(|n| n.ends_with(".sock") || n.ends_with(".port"))
+            // Windows removes no file that is open, so the lock stays there.
+            .filter(|n| cfg!(unix) || !n.ends_with(".lock"))
             .collect();
         assert!(leftovers.is_empty(), "{leftovers:?}");
         drop(primary(&cfg));
         let _ = std::fs::remove_dir_all(dir);
     }
+}
+
+/// The lock file goes with the first instance. Who opened it just before must not take the lock of
+/// a file that is gone, or two would run.
+#[test]
+fn while_instances_come_and_go_only_one_is_the_first() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let dir = scratch("handover");
+    let cfg = config(&dir, "app", Transport::Loopback);
+    let running = AtomicUsize::new(0);
+    std::thread::scope(|s| {
+        for _ in 0..8 {
+            s.spawn(|| {
+                for _ in 0..50 {
+                    // One that ends while it is asked is no answer, and that is fine here.
+                    if let Ok(Launch::Primary(first)) = acquire(&cfg, &[]) {
+                        assert_eq!(running.fetch_add(1, Ordering::SeqCst), 0, "two at once");
+                        std::thread::yield_now();
+                        running.fetch_sub(1, Ordering::SeqCst);
+                        drop(first);
+                    }
+                }
+            });
+        }
+    });
+    let _ = std::fs::remove_dir_all(dir);
 }
 
 #[test]

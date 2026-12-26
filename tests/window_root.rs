@@ -121,6 +121,20 @@ fn names_of_tabs_are_whole_on_a_phone() {
 }
 
 #[test]
+fn a_short_name_in_a_narrow_strip_stays_wide_enough_to_press() {
+    let names = ["Chats", "Assistant", "Tasks", "Calendar", "More"];
+    for width in [300, 330, 360] {
+        let items = names.map(|name| TabItem::new(name, name)).to_vec();
+        let tabs = shared(Tabs::new(items).with_variant(TabsVariant::Pill));
+        let screen = WindowRoot::new(Column::new().push(tabs.clone()));
+        let mut host = HeadlessHost::new(screen, Theme::default_dark(), width, 400, 1., true);
+        assert!(host.audit().is_empty(), "{width}: {:?}", host.audit());
+        let last = tabs.borrow().tab_bounds(names.len() - 1);
+        assert!(last.right() <= width as f32 + 0.5, "{width}: {last:?}");
+    }
+}
+
+#[test]
 fn a_dialog_is_as_high_as_what_it_says() {
     let height = |dialog: Dialog| {
         let page = WindowRoot::new(Column::new().push(Button::new("Close")));
