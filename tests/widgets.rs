@@ -181,6 +181,7 @@ fn editor_drag_word_line_and_clipboard_history() {
     let mut h = host(
         TextEditor::new()
             .with_value("one two\nthree")
+            .with_tab_characters(true)
             .with_clipboard(rusty_gui::clipboard::MemoryClipboard::new()),
     );
     let r = h.widget.text_rect();
@@ -219,6 +220,11 @@ fn editor_drag_word_line_and_clipboard_history() {
     assert!(!h.widget.value().contains('\t'));
     h.dispatch(&cmd('z', true));
     assert!(h.widget.value().contains('\t'));
+    // Otherwise Tab goes on through the form.
+    let mut plain = host(TextEditor::new().with_value("words"));
+    plain.focused = Some(plain.widget.id());
+    assert!(!plain.dispatch(&key(Key::Tab)).handled);
+    assert_eq!(plain.widget.value(), "words");
 }
 
 #[test]
@@ -437,7 +443,8 @@ fn tab_goes_through_the_parts_of_a_pane_and_reaches_what_uses_it() {
     let names = Column::new().push(TextBox::new()).push(TextBox::new());
     let mut grid = PaneGrid::new(names);
     let left = grid.first_pane();
-    let right = grid.split(left, Axis::Horizontal, TextEditor::new());
+    let editor = TextEditor::new().with_tab_characters(true);
+    let right = grid.split(left, Axis::Horizontal, editor);
     let c = &UiContext {
         theme: &theme,
         focused: Some(grid.id()),

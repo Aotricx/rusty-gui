@@ -25,7 +25,7 @@ pub struct RouteItem<'a, K> {
     pub focusable: bool,
     /// The child is itself a container: when Tab enters it, it receives that Tab (with
     /// itself focused) so it can select its first or last control. Leaf children (for
-    /// example text editors, which insert a tab character) never receive the entry Tab.
+    /// example an editor that types tabs) never receive the entry Tab.
     pub nested: bool,
     /// The child.
     pub widget: &'a mut dyn Widget,

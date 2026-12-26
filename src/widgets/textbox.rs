@@ -55,6 +55,8 @@ pub struct TextField<const MULTILINE: bool> {
     frameless: bool,
     hovered: bool,
     pub(super) embedded: bool,
+    /// Whether Tab types a tab instead of moving on.
+    tabs: bool,
     /// What stands for a line break of pasted text in one line.
     pub(super) joint: char,
     bounds: Rect,
@@ -90,6 +92,7 @@ impl<const M: bool> TextField<M> {
             frameless: false,
             hovered: false,
             embedded: false,
+            tabs: false,
             joint: ' ',
             bounds: Rect::ZERO,
             text_rect: Rect::ZERO,
@@ -100,6 +103,14 @@ impl<const M: bool> TextField<M> {
     #[must_use]
     pub fn with_id(mut self, id: WidgetId) -> Self {
         self.id = id;
+        self
+    }
+
+    /// Lets Tab type a tab character instead of moving on. Shift+Tab still leaves the field, which
+    /// people who use only the keyboard have to know, so say it beside the field.
+    #[must_use]
+    pub fn with_tab_characters(mut self, tabs: bool) -> Self {
+        self.tabs = tabs;
         self
     }
 
@@ -700,7 +711,12 @@ impl<const M: bool> TextField<M> {
         let page = self.layout.as_ref().map_or(1, |l| {
             (self.text_rect.height / font::line_height(l.font_size)) as usize
         });
-        let Some(edit) = super::text_editor::command(key, m, M, page) else {
+        let edit = if key == Key::Tab && M && self.tabs && !(m.shift || m.ctrl || m.meta) {
+            Some(Edit::Insert("\t".into()))
+        } else {
+            super::text_editor::command(key, m, M, page)
+        };
+        let Some(edit) = edit else {
             return false;
         };
         self.editor.apply(edit, self.layout.as_ref());
