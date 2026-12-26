@@ -6,9 +6,9 @@ use super::{
     phone::{Leaf, turned},
 };
 use crate::{
-    AccessRole, Canvas, Constraints, CornerRadii, Event, EventResponse, Insets, Key, LayerKind,
-    LayerStack, LayoutNode, LivePoliteness, Point, Rect, Semantics, Size, TextBox, UiContext,
-    Widget, WidgetId, WidgetRole, locale,
+    AccessRole, Canvas, Color, Constraints, CornerRadii, Event, EventResponse, Insets, Key,
+    LayerKind, LayerStack, LayoutNode, LivePoliteness, Point, Rect, Semantics, Size, TextBox,
+    UiContext, Widget, WidgetId, WidgetRole, locale,
     overlay::{AnchorPlacement, without_window},
 };
 use std::{cell::RefCell, rc::Rc};
@@ -179,6 +179,7 @@ pub struct DatePicker {
     weekdays: [Rect; 7],
     header: Rect,
     marked: Vec<SimpleDate>,
+    bare: bool,
     chosen: Option<SimpleDate>,
     leaf: Leaf,
     /// Where the month stands.
@@ -215,6 +216,7 @@ impl DatePicker {
             weekdays: [Rect::ZERO; 7],
             header: Rect::ZERO,
             marked: vec![],
+            bare: false,
             chosen: None,
             leaf: Leaf::default(),
             month: Rect::ZERO,
@@ -762,9 +764,11 @@ impl DatePicker {
         if self.is_open() {
             surface(c, popup, CornerRadii::all(t.radii.lg), 3, ctx)
         } else {
-            let corners = CornerRadii::all(t.radii.lg);
-            c.fill_rounded_rect(popup, corners, p.surface_overlay);
-            c.stroke_rounded_rect(popup, corners, t.border_width(), p.border);
+            if !self.bare {
+                let corners = CornerRadii::all(t.radii.lg);
+                c.fill_rounded_rect(popup, corners, p.surface_overlay);
+                c.stroke_rounded_rect(popup, corners, t.border_width(), p.border);
+            }
         }
         for (button, sign) in [(&self.prev, -1.), (&self.next, 1.)] {
             Self::paint_button(c, button, ctx);
@@ -808,6 +812,8 @@ impl DatePicker {
                 p.press
             } else if day.hovered {
                 p.hover
+            } else if self.bare {
+                Color::TRANSPARENT
             } else {
                 p.surface_overlay
             };
@@ -845,6 +851,12 @@ impl Calendar {
             grid,
             bounds: Rect::ZERO,
         }
+    }
+    /// Leaves out the panel behind the month, for a column that is a surface already.
+    #[must_use]
+    pub fn without_frame(mut self) -> Self {
+        self.grid.bare = true;
+        self
     }
     /// Indicate days containing events without changing the selection.
     #[must_use]

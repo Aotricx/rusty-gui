@@ -266,6 +266,8 @@ impl TabItem {
 #[derive(Debug)]
 pub struct Tabs {
     columns: usize,
+    /// Places by the width of their words, when the strip is laid out that way.
+    natural: Option<Vec<Rect>>,
     id: WidgetId,
     items: Vec<TabItem>,
     ids: Vec<WidgetId>,
@@ -286,6 +288,7 @@ impl Tabs {
         Self {
             id: WidgetId::next(),
             columns: usize::MAX,
+            natural: None,
             ids: items.iter().map(|_| WidgetId::next()).collect(),
             items,
             variant: TabsVariant::default(),
@@ -304,6 +307,54 @@ impl Tabs {
     pub fn with_columns(mut self, columns: usize) -> Self {
         self.columns = columns.max(1);
         self
+    }
+    /// Makes every underline tab as wide as its words and lines them up from the left, on as
+    /// many rows as they need. A page keeps its left edge, and few tabs do not drift apart.
+    #[must_use]
+    pub fn with_natural_widths(mut self) -> Self {
+        self.natural = Some(Vec::new());
+        self
+    }
+    /// Places inside `width` by the width of the words, from the origin of `at`.
+    fn flow(&self, at: Point, width: f32, ctx: &UiContext<'_>) -> Vec<Rect> {
+        let (gap, h) = (super::option_gap(ctx), ctx.control_height());
+        let (mut x, mut y) = (0., 0.);
+        self.items
+            .iter()
+            .map(|item| {
+                let w = item.caption().width(ctx).max(target(ctx)).min(width);
+                if x > 0. && x + w > width + 0.5 {
+                    x = 0.;
+                    y += h + gap;
+                }
+                let slot = Rect::new(at.x + x, at.y + y, w, h);
+                x += w + gap;
+                slot
+            })
+            .collect()
+    }
+    fn is_natural(&self) -> bool {
+        self.natural.is_some() && self.variant != TabsVariant::Pill
+    }
+    /// The marker on its way between two tabs of different width.
+    fn natural_marker(&self, ctx: &UiContext<'_>) -> Rect {
+        let to = self.tab_bounds(self.active);
+        let at = super::button::sample(&self.slide, self.active as f32, ctx.theme);
+        let (a, b) = (
+            self.tab_bounds(at.floor().max(0.) as usize),
+            self.tab_bounds(at.ceil().max(0.) as usize),
+        );
+        // Between two rows there is no way along the line.
+        if a.y != to.y || b.y != to.y || a.is_empty() || b.is_empty() {
+            return to;
+        }
+        let f = at - at.floor();
+        Rect::new(
+            a.x + (b.x - a.x) * f,
+            to.y,
+            a.width + (b.width - a.width) * f,
+            to.height,
+        )
     }
     fn columns(&self) -> usize {
         if self.variant == TabsVariant::Pill {
@@ -347,6 +398,10 @@ impl Tabs {
     pub fn tab_bounds(&self, i: usize) -> Rect {
         if i >= self.items.len() {
             return Rect::ZERO;
+        }
+        if self.is_natural() {
+            let slots = self.natural.as_ref();
+            return slots.and_then(|s| s.get(i)).copied().unwrap_or(Rect::ZERO);
         }
         let cols = self.columns();
         let rows = self.items.len().div_ceil(cols);
@@ -395,6 +450,14 @@ impl Widget for Tabs {
         self.id
     }
     fn measure(&self, c: Constraints, ctx: &UiContext<'_>) -> Size {
+        if self.is_natural() {
+            let slots = self.flow(Point::ZERO, c.max_width, ctx);
+            let far = |f: fn(&Rect) -> f32| slots.iter().map(f).fold(0., f32::max);
+            return c.constrain(Size::new(
+                far(Rect::right),
+                far(Rect::bottom).max(ctx.control_height()),
+            ));
+        }
         let width = self
             .items
             .iter()
@@ -411,6 +474,9 @@ impl Widget for Tabs {
     fn layout(&mut self, r: Rect, ctx: &UiContext<'_>) -> LayoutNode {
         self.bounds = r;
         self.gap = super::option_gap(ctx);
+        if self.is_natural() {
+            self.natural = Some(self.flow(Point::new(r.x, r.y), r.width, ctx));
+        }
         let nodes = self
             .items
             .iter()
@@ -462,13 +528,17 @@ impl Widget for Tabs {
         if self.items.is_empty() {
             return;
         }
-        let r = indicator_slot(
-            self.tab_bounds(self.active),
-            self.gap,
-            &self.slide,
-            self.active,
-            ctx,
-        );
+        let r = if self.is_natural() {
+            self.natural_marker(ctx)
+        } else {
+            indicator_slot(
+                self.tab_bounds(self.active),
+                self.gap,
+                &self.slide,
+                self.active,
+                ctx,
+            )
+        };
         if pill {
             paint_thumb(c, r.inset(Insets::all(pad)), radius.inner(pad), ctx);
         }
