@@ -7,7 +7,7 @@ trap 'rm -rf -- "$scratch"' EXIT
 root="$scratch/test workspace"
 real="$scratch/real home"
 mkdir -p "$root/scripts" "$scratch/bin" "$real"
-cp "$(dirname "$0")"/{dev,check-all,check-steps,test-programs}.sh "$root/scripts/"
+cp "$(dirname "$0")"/{dev,check-all,check-steps,test-programs,run-folder}.sh "$root/scripts/"
 printf 'rust-version = "1.85"\n' > "$root/Cargo.toml"
 cat > "$scratch/bin/cargo" <<'SH2'
 #!/usr/bin/env bash
@@ -52,7 +52,7 @@ for cmd in "cargo tree" check "test --test one" clippy fmt build check-all "snap
   has env GIT_CONFIG_GLOBAL=/dev/null
   has env GIT_CONFIG_NOSYSTEM=1
   home="$(value HOME env)" tmp="$(value TMPDIR env)"
-  [[ "$home" == /tmp/rusty-gui-dev.*/home && "$tmp" == "${home%home}tmp" ]] || fail "$cmd used HOME=$home TMPDIR=$tmp"
+  [[ "$home" == */tmp/sb.*/home && "$tmp" == "${home%home}tmp" ]] || fail "$cmd used HOME=$home TMPDIR=$tmp"
   [[ ! -e "${home%/home}" ]] || fail "$cmd left ${home%/home}"
 done
 [[ -z "$(ls -A "$real")" ]] || fail "a run wrote to the real home"
@@ -62,6 +62,46 @@ rc=0
 FAIL_WITH=42 ./scripts/dev.sh test >/dev/null || rc=$?
 [[ "$rc" == 42 ]] || fail "exit code $rc instead of 42"
 [[ ! -e "$(value HOME env)" ]] || fail "a failed run left its temporary home"
+
+# A stopped run takes its folder along. The next run removes what a killed one left, once nothing
+# uses it any more, and never a folder of a living run or of something else.
+cat > "$scratch/bin/waiting" <<'SH2'
+#!/usr/bin/env bash
+touch "$TMPDIR/held"
+dirname "$TMPDIR" > "$WHERE"
+exec tail -f "$TMPDIR/held"
+SH2
+chmod +x "$scratch/bin/waiting"
+begin() {
+  rm -f "$scratch/$1"
+  WHERE="$scratch/$1" CARGO_HOME=/toolchain/cargo bash -c '. scripts/run-folder.sh; mkdir "$run_folder/tmp"; export TMPDIR="$run_folder/tmp"; waiting & echo $! > "$WHERE.pid"; wait' &
+  shell=$!
+  for _ in {1..300}; do if [[ -s "$scratch/$1" ]]; then break; fi; sleep 0.1; done
+  folder="$(cat "$scratch/$1")"
+}
+begin stopped
+kill -TERM "$shell"
+wait "$shell" 2>/dev/null || true
+[[ ! -e "$folder" ]] || fail "a stopped run left $folder"
+kill "$(cat "$scratch/stopped.pid")"
+begin living
+living="$folder" living_shell="$shell"
+begin killed
+mkdir "$folder/locked"; touch "$folder/locked/file"; chmod 500 "$folder/locked"
+kill -KILL "$shell"
+wait "$shell" 2>/dev/null || true
+other="$(mktemp -d "$(dirname "$folder")/sb.XXXXXX")"
+./scripts/dev.sh check >/dev/null
+[[ -e "$folder" ]] || fail "a run removed a folder that a program still uses"
+kill "$(cat "$scratch/killed.pid")"
+for _ in {1..100}; do if ! kill -0 "$(cat "$scratch/killed.pid")" 2>/dev/null; then break; fi; sleep 0.1; done
+./scripts/dev.sh check >/dev/null
+[[ ! -e "$folder" ]] || fail "what a killed run left is still there: $folder"
+[[ -e "$living" ]] || fail "a run removed the folder of another one that runs"
+[[ -e "$other" ]] || fail "a run removed a folder that belongs to no run"
+rmdir "$other"
+kill -TERM "$living_shell" "$(cat "$scratch/living.pid")"
+wait "$living_shell" 2>/dev/null || true
 
 # Existing toolchain folders win, and the opt-out keeps only HOME and TMPDIR.
 CARGO_HOME=/toolchain/cargo RUSTUP_HOME=/toolchain/rustup ./scripts/dev.sh test >/dev/null
@@ -92,6 +132,7 @@ for run in "4 check-all" "4 cargo tree" "4 snapshot gallery" "4 test"; do
   # shellcheck disable=SC2086
   CARGO_BUILD_JOBS=${run%% *} ./scripts/dev.sh ${run#* } >/dev/null
   grep -q 'export CARGO_BUILD_JOBS=4; cd' remote || fail "$run did not forward the job limit"
+  grep -q '&& . scripts/run-folder.sh && export TMPDIR="$run_folder" &&' remote || fail "$run has no temporary folder of its own on the remote host"
   lacks remote 'SYMBIOTES_|secret-token'
   lacks ssh-env '^SYMBIOTES_|secret-token'
 done

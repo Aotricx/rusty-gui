@@ -110,11 +110,10 @@ run_local() {
     export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
     if [[ "${RUSTY_GUI_REAL_HOME:-0}" != "1" ]]; then
       export RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup}" CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}"
-      # Short, because tests put Unix sockets below it.
-      sandbox="$(mktemp -d /tmp/rusty-gui-dev.XXXXXXXX)"
-      trap 'rm -rf -- "$sandbox" 2>/dev/null || true' EXIT
-      mkdir "$sandbox/home" "$sandbox/tmp"
-      export HOME="$sandbox/home" TMPDIR="$sandbox/tmp"
+      # shellcheck source=scripts/run-folder.sh
+      . scripts/run-folder.sh
+      mkdir "$run_folder/home" "$run_folder/tmp"
+      export HOME="$run_folder/home" TMPDIR="$run_folder/tmp"
       # These lead back to the real home.
       for name in ${!CLAUDE_@} ${!XDG_@} CODEX_HOME; do unset "$name"; done
     fi
@@ -133,7 +132,7 @@ run_remote() {
     jobs="export CARGO_BUILD_JOBS=$CARGO_BUILD_JOBS; "
   fi
   ssh -o BatchMode=yes -o ConnectTimeout=8 "$REMOTE_HOST" \
-    "export PATH=\"\$HOME/.cargo/bin:\$PATH\"; ${jobs}cd \"\$HOME/${remote_rel}\" && ${cmd_str}"
+    "export PATH=\"\$HOME/.cargo/bin:\$PATH\"; ${jobs}cd \"\$HOME/${remote_rel}\" && run_far=1 && . scripts/run-folder.sh && export TMPDIR=\"\$run_folder\" && ${cmd_str}"
 }
 
 sync_evidence_from_remote() {
