@@ -570,7 +570,6 @@ impl CodeModel {
             .doc
             .text()
             .match_indices(&needle)
-            .take(10_000)
             .map(|(i, m)| Selection {
                 anchor: i,
                 head: i + m.len(),

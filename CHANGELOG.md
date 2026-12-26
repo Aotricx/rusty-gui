@@ -3,9 +3,11 @@
 ## Unreleased
 
 - **Photos stand upright.** `decode_image` and `decode_jpeg` turn a JPEG the way the camera was held. Photos from a phone lay on their side. A program that turned them itself has to stop. A PNG with leftover bytes after its end, as some screenshot tools write them, opens too.
-- **Cut never loses text.** When the clipboard refuses, the selection stays, in `CodeEditor`, `RichTextEditor` and the menus of the web. Extra carets without a selection no longer delete a letter that was not copied.
+- **Cut never loses text.** When the clipboard refuses, the selection stays, in `CodeEditor`, `RichTextEditor` and the menus of the web. On Android a text too long for the clipboard ended the app. Now a notice says so and the text stays. Extra carets without a selection no longer delete a letter that was not copied.
 - **Undo after a held key.** What a held Backspace or Delete removed comes back in one step. Each letter was a step of its own, and a long text no longer came back whole.
-- **Code editor.** A pasted bracket or quote stays single and is an undo step of its own. Replace goes to the very next match, and All replaces every match, also beyond the 10,000 that are marked. Wrapping, clicks and arrow keys keep an accent with its letter and a joined emoji whole.
+- **Code editor.** A pasted bracket or quote stays single and is an undo step of its own. Replace goes to the very next match, and All replaces every match, also beyond the 10,000 that are marked. Select all occurrences takes them all, where it stopped at 10,000 without a word. Wrapping, clicks and arrow keys keep an accent with its letter and a joined emoji whole.
+- **Many photos on a Mac.** More than 128 MB of photos in view went to the graphics card again for every frame, one screenshot longer than 8,192 pixels made the whole window draw with the processor, and of a very long line every letter was sent, also those out of sight.
+- **A minimized or hidden window on Linux and Windows** paints nothing and ticks once a second, so an animation in it no longer keeps a processor busy. `WindowHandle::set_frame_capture` still gets every frame.
 - **Accents in fixed-pitch text** stand over their letter. They took a cell of their own.
 - **Above the home indicator.** Tab in a `Scrollable` and End in a `VirtualList` stop where the target can be seen and pressed. The focus ring of a `VirtualList` lies over its rows.
 - **Pictures in animated backdrops.** `Canvas::backdrop_textured_scene` gives a Metal shader up to two pictures. Other hosts request the app’s software painting. Existing shaders keep their signatures.

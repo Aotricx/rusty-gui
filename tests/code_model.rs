@@ -267,6 +267,12 @@ fn multi_cursor_commands() {
     let mut m = model("a b a b a");
     at(&mut m, &[0]);
     assert_eq!(m.select_all_occurrences(), 3);
+    // Whoever renames a word in a long log or table wants none of them left behind.
+    let mut m = model(&"foo bar\n".repeat(10_001));
+    at(&mut m, &[1]);
+    assert_eq!(m.select_all_occurrences(), 10_001);
+    m.insert("X");
+    assert_eq!(m.text(), "X bar\n".repeat(10_001));
     let mut m = model("ab\ncd\nef");
     let mut w = WrapMap::new(4);
     w.rebuild(m.doc(), None);
