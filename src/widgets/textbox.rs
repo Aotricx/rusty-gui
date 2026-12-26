@@ -9,6 +9,7 @@ use crate::overlay::{scrolled_height, uncovered};
 use crate::paint::Canvas;
 use crate::widget::{UiContext, Widget, WidgetId, keyboard_action};
 use crate::widgets::blink::Blink;
+use crate::widgets::icon::{IconName, square, symbol};
 use crate::{AccessAction, AccessRole, Semantics};
 
 use crate::Modifiers;
@@ -59,6 +60,7 @@ pub struct TextField<const MULTILINE: bool> {
     tabs: bool,
     /// What stands for a line break of pasted text in one line.
     pub(super) joint: char,
+    icon: Option<IconName>,
     bounds: Rect,
     text_rect: Rect,
 }
@@ -94,6 +96,7 @@ impl<const M: bool> TextField<M> {
             embedded: false,
             tabs: false,
             joint: ' ',
+            icon: None,
             bounds: Rect::ZERO,
             text_rect: Rect::ZERO,
         }
@@ -148,6 +151,15 @@ impl<const M: bool> TextField<M> {
     #[must_use]
     pub fn with_placeholder(mut self, placeholder: impl Into<String>) -> Self {
         self.placeholder = sanitize_single_line(&placeholder.into());
+        self
+    }
+
+    /// Draws a quiet symbol before the words, inside the frame: the magnifier of a field that
+    /// searches. It stands where the one of [`SearchField`](super::SearchField) does. A frameless
+    /// field shows none.
+    #[must_use]
+    pub fn with_leading_icon(mut self, icon: IconName) -> Self {
+        self.icon = Some(icon);
         self
     }
 
@@ -429,7 +441,10 @@ impl<const M: bool> TextField<M> {
             top: pad_v,
             right: pad_right,
             bottom: pad_v,
-            left: s.s3,
+            left: match self.icon {
+                Some(_) => s.s1 + (ctx.control_height() + s.s4) * 0.5 + s.s2,
+                None => s.s3,
+            },
         }
     }
 
@@ -925,6 +940,11 @@ impl<const M: bool> Widget for TextField<M> {
 
         if !self.frameless && self.show_error_indicator() {
             self.paint_error_indicator(canvas, ctx);
+        }
+        if let Some(icon) = self.icon.filter(|_| !self.frameless) {
+            let (side, s) = (ctx.control_height(), t.spacing);
+            let place = Rect::new(self.bounds.x + s.s1, self.bounds.y, side, side);
+            symbol(canvas, square(place, s.s4), icon, t.palette.muted, ctx);
         }
 
         let Some(layout) = &self.layout else { return };

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **`TextField::with_leading_icon`** draws a symbol before the words, as the magnifier of `SearchField`, for a field that searches but needs the caret, the clipboard and the menus of a `TextBox`.
 - **`input::focused_control`** says which control has the keyboard, so a program can give it a new place when that control is gone.
 - **The text size of Windows.** Settings, Accessibility, Text size made nothing larger in a window. Now everything in it grows as with `set_zoom`, also while the program runs, as it already did with the text size of a Linux desktop.
 - **Narrator reads text by the letter, word and line**, hears where the cursor went and what was typed, finds and selects words, and goes through a table cell by cell with the name of the column. A text field, a terminal and a table on Windows only had a value or nothing.
