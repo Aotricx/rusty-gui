@@ -112,6 +112,18 @@ export async function mount(root,url,{route='',dark=false,compact,onActivity,onE
         // The day on the clock of the person.
         rg_epoch_days:()=>Math.floor((Date.now()-new Date().getTimezoneOffset()*60000)/86400000),
         rg_epoch_ms:()=>Date.now(),
+        // Settings of the application. A browser may keep nothing for the page, or have no room.
+        rg_saved_read(key,length,out,room) {
+            let text=null;
+            try { text=localStorage.getItem(string(key,length)); } catch {}
+            if(text===null)return -1;
+            const bytes=encoder.encode(text);
+            if(room>=bytes.length)new Uint8Array(api.memory.buffer,out,room).set(bytes);
+            return bytes.length;
+        },
+        rg_saved_write(key,length,ptr,len) {
+            try { localStorage.setItem(string(key,length),string(ptr,len));return 1; } catch { return 0; }
+        },
         rg_now_ms:()=>performance.now()
     }};
     // A compiled module is instantiated directly, so several mounts can share one compilation.

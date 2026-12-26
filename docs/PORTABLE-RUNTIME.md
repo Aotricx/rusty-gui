@@ -21,6 +21,13 @@ The browser supplies two `env` imports for runtime scheduling.
 
 Code that asks for the date or time of day also imports `rg_epoch_days() -> f64` (whole days since 1970-01-01 on the clock of the person) or `rg_epoch_ms() -> f64` (milliseconds since it).
 
+Code that uses `platform::saved` also imports these two. Keys and texts are UTF-8.
+
+| Import | Contract |
+| --- | --- |
+| `rg_saved_read(key, key_len, out, room) -> i32` | Return how many bytes the text saved under the key has, or -1 without one. Write it to `out` when `room` is enough |
+| `rg_saved_write(key, key_len, ptr, len) -> i32` | Keep the text until the next visit and return 1, or 0 when the browser does not |
+
 Code that uses `offscreen::Painting` also imports these three. The host keeps a canvas for each `id`.
 
 | Import | Contract |
