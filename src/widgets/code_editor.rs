@@ -858,11 +858,15 @@ impl Widget for CodeEditor {
             b.count = place(&mut x, &mut y, count_w);
             for (btn_w, which) in [(btn("Aa"), 0), (btn("Word"), 1)] {
                 let rc = place(&mut x, &mut y, btn_w);
-                nodes.push(if which == 0 {
-                    b.case.layout(rc, ctx)
+                let options = self.finder.options();
+                let (mut node, name, on) = if which == 0 {
+                    let node = b.case.layout(rc, ctx);
+                    (node, "Match case", options.case_sensitive)
                 } else {
-                    b.word.layout(rc, ctx)
-                });
+                    (b.word.layout(rc, ctx), "Whole word", options.whole_word)
+                };
+                node.semantics = node.semantics.map(|s| s.named(name).pressed(on));
+                nodes.push(node);
             }
             for which in 0..3 {
                 let rc = place(&mut x, &mut y, h);

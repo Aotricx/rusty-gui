@@ -191,3 +191,31 @@ fn rows_that_scroll_are_drawn_and_pressed_inside_their_view_only() {
         }
     }
 }
+
+#[test]
+fn a_row_goes_from_left_to_right_whatever_was_placed_first() {
+    let theme = Theme::default_dark();
+    let c = UiContext {
+        theme: &theme,
+        focused: None,
+        scale_factor: 1.,
+        compact: false,
+        focus_visible: true,
+    };
+    let mut strip = ActionStrip::new();
+    strip.layout(Rect::new(0., 0., 320., 80.), &c);
+    strip.start();
+    for y in [0., 40.] {
+        // The buttons take the end of the row, and the name gets what is left.
+        let row = Rect::new(0., y, 320., 32.);
+        let end = strip.tools(row, &[(&format!("add {y}"), "Add", IconName::Plus)]);
+        let name = Rect::new(0., y, end, 32.);
+        strip.add(&format!("name {y}"), "Name", name, None, false);
+    }
+    let read: Vec<_> = strip.nodes().iter().map(|n| n.label.clone()).collect();
+    assert_eq!(read, ["Name", "Add", "Name", "Add"]);
+    for key in ["name 0", "add 0", "name 40", "add 40"] {
+        strip.event(&self::key(Key::Tab), &[]);
+        assert_eq!(strip.focus, key);
+    }
+}

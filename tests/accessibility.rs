@@ -152,6 +152,14 @@ fn root(children: Vec<LayoutNode>) -> LayoutNode {
 }
 
 #[test]
+fn a_text_to_read_is_not_dimmed() {
+    let mut text = node(2, "answer").with_interactive(false);
+    text.semantics = Some(Semantics::new(AccessRole::Document).read_only(true));
+    let tree = AccessibilityTree::from_layout(&root(vec![text]), None);
+    assert!(!tree.root.children[0].states.disabled);
+}
+
+#[test]
 fn what_stands_above_is_read_first_and_columns_stay_together() {
     let at = |id: u64, name: &str, x: f32, y: f32, w: f32| {
         let mut n = node(id, name);
@@ -160,6 +168,10 @@ fn what_stands_above_is_read_first_and_columns_stay_together() {
     };
     let mut menu = at(9, "menu", 50., 0., 100.);
     menu.role = WidgetRole::Overlay;
+    menu.children = vec![
+        at(10, "entry", 50., 30., 90.),
+        at(11, "about", 50., 5., 90.),
+    ];
     let page = root(vec![
         at(2, "side 1", 0., 0., 40.),
         at(3, "side 2", 0., 60., 40.),
@@ -189,6 +201,13 @@ fn what_stands_above_is_read_first_and_columns_stay_together() {
         "menu",
     ];
     assert_eq!(read, expected);
+    let menu = tree.find_by_name("menu").map(|n| n.children.iter());
+    let read: Vec<_> = menu
+        .into_iter()
+        .flatten()
+        .map(|n| n.label.as_str())
+        .collect();
+    assert_eq!(read, ["about", "entry"]);
 
     // Rows that are scrolled out above stay below the title of their list.
     let mut rows = at(3, "rows", 0., 40., 200.);
@@ -197,14 +216,17 @@ fn what_stands_above_is_read_first_and_columns_stay_together() {
     let mut unseen = Semantics::new(AccessRole::Group);
     unseen.states.hidden = true;
     rows.semantics = Some(unseen);
+    // A button that floats over them does not come between the row in view and the next one.
     let rows = rows.with_children(vec![
         at(4, "gone", 0., -80., 200.),
-        at(5, "in", 0., 50., 200.),
+        at(5, "in", 0., 60., 200.),
+        at(6, "next", 0., 120., 200.),
+        at(7, "to the end", 80., 70., 40.),
     ]);
     let page = root(vec![at(2, "title", 0., 0., 200.), rows]);
     let tree = AccessibilityTree::from_layout(&page, None);
     let read: Vec<_> = tree.iter().map(|n| n.label.as_str()).collect();
-    assert_eq!(read, ["root", "title", "gone", "in"]);
+    assert_eq!(read, ["root", "title", "gone", "in", "next", "to the end"]);
 }
 
 #[test]
