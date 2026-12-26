@@ -70,3 +70,31 @@ fn numbers_in_a_table_sort_as_numbers() {
     let order: Vec<_> = host.widget.rows().iter().map(|r| r.id.as_str()).collect();
     assert_eq!(order, ["-3", "2.5", "9", "10", "100", "1,204", "none"]);
 }
+
+#[test]
+fn a_table_sorts_short_figures_by_their_worth_and_starts_in_a_chosen_order() {
+    let rows = || {
+        let rows = [
+            ("a", "900", 900),
+            ("b", "1.2M", 1_200_000),
+            ("c", "34.5k", 34_500),
+        ];
+        rows.map(|(id, shown, worth)| TableRow::new(id, vec![shown.into()]).with_order(vec![worth]))
+            .to_vec()
+    };
+    let columns = || vec![TableColumn::new("tokens", "Tokens").with_sortable(true)];
+    let ids = |table: &Table| {
+        table
+            .rows()
+            .iter()
+            .map(|r| r.id.clone())
+            .collect::<String>()
+    };
+    let mut host = host(Table::new(columns(), rows()));
+    host.click_on("Tokens").unwrap();
+    assert_eq!(ids(&host.widget), "acb");
+    host.click_on("Tokens").unwrap();
+    assert_eq!(ids(&host.widget), "bca");
+    let again = Table::new(columns(), rows()).with_sort(host.widget.sort());
+    assert_eq!(ids(&again), "bca");
+}
