@@ -78,7 +78,14 @@ impl History {
     }
 
     /// Records a new edit transaction, clearing any redo history.
-    pub fn push(&mut self, tx: Transaction) {
+    pub fn push(&mut self, mut tx: Transaction) {
+        // A Hebrew or Arabic letter that only loses its last mark was written anew without it.
+        // Only the mark is gone, and it joins what a held key removed before and after it.
+        if tx.kind == EditKind::Delete && tx.removed.starts_with(&tx.inserted) {
+            tx.offset += tx.inserted.len();
+            tx.removed.drain(..tx.inserted.len());
+            tx.inserted.clear();
+        }
         self.redo_stack.clear();
         if self.max_entries == 0 {
             self.coalescing_open = false;
