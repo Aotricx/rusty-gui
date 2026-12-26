@@ -174,8 +174,12 @@ impl Landed {
         let named = |n: &LayoutNode| n.role == self.role && name_of(n) == self.name;
         let stays = |n: &LayoutNode| n.bounds == self.bounds;
         pick(&|n| n.id == self.id && named(n))
-            // Rows without a key are numbered, and the one that moved has another number now.
-            .or_else(|| pick(&|n| !self.name.is_empty() && self.alone && named(n)))
+            // Rows without a key are numbered, and the one that moved has another number now. When
+            // its own number is gone, a control of that name elsewhere is not the one that was meant.
+            .or_else(|| {
+                let numbered = self.alone && all.iter().any(|n| n.id == self.id);
+                pick(&|n| numbered && !self.name.is_empty() && named(n))
+            })
             // It says something else now.
             .or_else(|| pick(&|n| n.id == self.id && (self.alone || stays(n))))
             .or_else(|| pick(&|n| named(n) && stays(n)))
