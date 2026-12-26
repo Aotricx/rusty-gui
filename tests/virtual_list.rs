@@ -224,3 +224,25 @@ fn stress_measured_rows_scroll_remeasure_and_reorder() {
     assert_eq!(list.selected_key(), Some(0));
     println!("stress elapsed: {:?}", started.elapsed());
 }
+
+#[test]
+fn end_reveals_the_selected_row_above_the_phone_home_indicator() {
+    use rusty_gui::platform::portable::PortableHost;
+    let rows = VirtualList::new(100_000, |i| format!("Row {i}"));
+    let mut app = PortableHost::new(rows, Theme::default_light()).edge_to_edge();
+    app.resize(320., 640., 2., true);
+    app.host.focused = Some(app.host.widget.id());
+    app.insets(
+        Insets {
+            bottom: 34.,
+            ..Insets::ZERO
+        },
+        0.,
+    );
+    app.frame();
+    app.host.dispatch(&key(Key::End));
+    let layout = app.host.layout();
+    let last = layout.children.last().unwrap();
+    assert_eq!(last.label, "Row 99999");
+    assert_eq!(last.bounds.bottom(), 606.);
+}

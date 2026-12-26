@@ -156,6 +156,8 @@ Check the first tap in iOS Safari itself, because desktop WebKit does not do thi
 
 ### Build for a phone
 
+On an edge-to-edge screen, Tab in a scrollable page and keyboard selection in a virtual list bring the focused control or row above the home indicator. Pass the system insets to the host whenever they change.
+
 `PortableHost` takes a few callbacks that only a phone needs. Each is optional.
 
 | Call | For |

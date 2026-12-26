@@ -327,6 +327,8 @@ impl VirtualList {
         let mut r = self.rect(i);
         r.y = self.start(i);
         r.x = 0.;
+        // Leave room below the row for the same system inset used in content_size.
+        r.height += crate::overlay::covered_below(self.control.bounds);
         target.scroll_to_rect(r, 0.);
         target
     }

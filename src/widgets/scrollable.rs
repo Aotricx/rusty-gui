@@ -448,8 +448,8 @@ impl<W: Widget> Scrollable<W> {
     /// Scrolls the control inside that has the keyboard into view, as its focus ring tells.
     fn reveal_focus(&mut self, c: &UiContext<'_>) -> bool {
         self.arrange(c);
-        let view = self.bounds;
-        let window = Size::new(view.right(), view.bottom());
+        let view = crate::overlay::uncovered(self.bounds);
+        let window = Size::new(self.bounds.right(), self.bounds.bottom());
         let ring = crate::input::ring::within(&self.child, window, c);
         let Some(ring) = ring.filter(|r| r.height <= view.height && r.width <= view.width) else {
             return false;

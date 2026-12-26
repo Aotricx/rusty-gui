@@ -526,3 +526,32 @@ fn a_page_goes_on_scrolling_where_what_lies_in_it_ends() {
         assert!(page.state().offset_y > 100., "{name} holds the page");
     }
 }
+
+#[test]
+fn tab_reveals_the_whole_button_above_the_home_indicator() {
+    use rusty_gui::{platform::portable::PortableHost, *};
+    let buttons = (0..10).fold(Column::new(), |page, i| {
+        page.push(Button::new(format!("Button {i}")))
+    });
+    let mut app = PortableHost::new(Scrollable::new(buttons), Theme::default_dark()).edge_to_edge();
+    app.resize(390., 360., 2., true);
+    app.insets(
+        Insets {
+            bottom: 34.,
+            ..Insets::ZERO
+        },
+        0.,
+    );
+    app.host.focused = Some(app.host.widget.id());
+    app.frame();
+    for i in 0..10 {
+        app.host.dispatch(&Event::KeyDown {
+            key: Key::Tab,
+            modifiers: Modifiers::default(),
+            keypad: false,
+        });
+        let layout = app.host.layout();
+        let button = &layout.children[0].children[i];
+        assert!(button.bounds.bottom() <= 326., "{i}: {:?}", button.bounds);
+    }
+}
