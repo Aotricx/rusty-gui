@@ -1188,6 +1188,8 @@ mod x11 {
     #[rustfmt::skip]
     mod startup;
     #[rustfmt::skip]
+    mod sway;
+    #[rustfmt::skip]
     mod tray;
     pub use startup::finish_startup;
     pub(in crate::platform) use tray::Older;
@@ -1942,6 +1944,8 @@ mod x11 {
         limits: Limits,
         /// The shadow handed to the window manager while the window has no frame of its.
         shadow: RefCell<Option<shadow::Shadow>>,
+        /// Where it belongs on sway, which would leave it in the middle of the screen.
+        berth: Option<sway::Berth>,
     }
 
     /// The parts of a picture that are more seen than seen through, as `XRectangle`s. Equal rows
@@ -2090,7 +2094,8 @@ mod x11 {
                 WindowKind::Panel(style) => Some(style),
                 WindowKind::Normal => None,
             };
-            let hint = panel.map(|style| PanelHint::of(style.focusable, &c.manager_name()));
+            let manager = panel.map(|_| c.manager_name()).unwrap_or_default();
+            let hint = panel.map(|style| PanelHint::of(style.focusable, &manager));
             let at = settings
                 .position
                 .map_or((0, 0), |p| (x11_scale::pixels(p.x), x11_scale::pixels(p.y)));
@@ -2109,6 +2114,9 @@ mod x11 {
                     cut: std::cell::Cell::new(false),
                     limits: Limits::of(settings),
                     shadow: RefCell::new(None),
+                    berth: hint
+                        .filter(|hint| !hint.unmanaged() && settings.position.is_some())
+                        .and_then(|_| sway::Berth::new(&manager, at)),
                 };
                 let id = if panel.is_some() {
                     let mut info = std::mem::zeroed::<VisualInfo>();
@@ -3678,7 +3686,14 @@ mod x11 {
                     self.typing.aim(Target::Nowhere, &mut acts);
                 }
                 BUTTON_PRESS if unsafe { event.input.detail } <= 3 => self.typing.leave(&mut acts),
-                CONFIGURE => slot.origin = None,
+                CONFIGURE => {
+                    slot.origin = None;
+                    if let Some(berth) = &slot.window.berth {
+                        // SAFETY: the member of this kind of event.
+                        let now = unsafe { (event.configure.x, event.configure.y) };
+                        berth.placed(slot.window.id, now);
+                    }
+                }
                 _ => {}
             }
             slot.window.perform(&mut slot.host, acts);
@@ -4006,15 +4021,17 @@ mod x11 {
                         [1, vertical as c_long, horizontal as c_long, 1, 0],
                     );
                 }
-                WindowAction::MoveTo(point) => unsafe {
-                    (c.x.XMoveWindow)(
-                        c.display,
-                        win,
-                        x11_scale::pixels(point.x),
-                        x11_scale::pixels(point.y),
-                    );
-                    flush();
-                },
+                WindowAction::MoveTo(point) => {
+                    let at = (x11_scale::pixels(point.x), x11_scale::pixels(point.y));
+                    match &slot.window.berth {
+                        Some(berth) => berth.go(win, at),
+                        // SAFETY: a plain call on a live connection and window.
+                        None => unsafe {
+                            (c.x.XMoveWindow)(c.display, win, at.0, at.1);
+                            flush();
+                        },
+                    }
+                }
                 WindowAction::SetClickThrough(through) => {
                     let WindowKind::Panel(mut style) = slot.host.kind() else {
                         return Err(WindowError::CreationFailed(
