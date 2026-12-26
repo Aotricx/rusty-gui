@@ -84,7 +84,9 @@ impl AccessibilityNode {
             implied.retain(|kind| editable || !matches!(kind, SetValue | SetSelectedText));
             implied
         });
-        if sem.text_selection.is_some() && !states.disabled {
+        // The caret of a terminal belongs to the program in it.
+        let own = access_role != AccessRole::Terminal;
+        if sem.text_selection.is_some() && !states.disabled && own {
             let kinds = [Some(SetTextSelection), editable.then_some(SetSelectedText)];
             for kind in kinds.into_iter().flatten() {
                 if !actions.contains(&kind) {

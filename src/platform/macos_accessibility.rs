@@ -844,7 +844,19 @@ extern "C" fn el_selector_allowed(this: Id, _: Sel, selector: Sel) -> Bool {
     if selector_action(name).is_none() && name != "accessibilitySelectedText" {
         return YES;
     }
-    to_bool(with_node(this, |_, n, _| selector_allowed(name, &n.actions)).unwrap_or(false))
+    // What a program prints can be read by the letter, though nobody can select in it from here.
+    let reads = !name.starts_with("set") && selector_action(name).is_none_or(is_text_read);
+    to_bool(
+        with_node(this, |_, n, _| {
+            reads && text_and_selection(n).is_some() || selector_allowed(name, &n.actions)
+        })
+        .unwrap_or(false),
+    )
+}
+
+/// Whether the getters behind `kind` only read text.
+fn is_text_read(kind: AccessActionKind) -> bool {
+    kind == AccessActionKind::SetTextSelection
 }
 
 /// The setter behind an attribute that not every element lets a client change.

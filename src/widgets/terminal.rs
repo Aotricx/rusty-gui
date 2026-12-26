@@ -627,6 +627,35 @@ impl Terminal {
         let order = self.order(self.state.scrollback_len() - self.offset + row);
         self.cell_rect(order.map_or(col, |o| o.place_of(col)), row)
     }
+    /// What a screen reader reads: the lines in view, and in bytes where the program's cursor is.
+    /// While older lines are shown, that is the start of them.
+    fn spoken(&self) -> (String, std::ops::Range<usize>) {
+        let top = self.state.scrollback_len() - self.offset;
+        let (x, y) = self.state.cursor();
+        let (mut out, mut caret, mut end) = (String::new(), 0, 0);
+        for row in 0..self.state.rows() {
+            let cells = self.state.view_row(top + row);
+            if row > 0 {
+                out.push('\n');
+            }
+            let start = out.len();
+            out.push_str(self.state.cells_text(cells, true).trim_end());
+            if self.offset == 0 && row == y {
+                let before = self.state.cells_text(&cells[..x.min(cells.len())], false);
+                // The space behind a prompt is where the person types.
+                if start + before.len() > out.len() {
+                    out.truncate(start);
+                    out.push_str(&before);
+                }
+                caret = start + before.len();
+                end = out.len();
+            } else if out.len() > start {
+                end = out.len();
+            }
+        }
+        out.truncate(end);
+        (out, caret..caret)
+    }
     fn extend(&mut self, p: Point) {
         if let Some(mut drag) = self.drag {
             drag.head = self.hit(p);
@@ -1371,15 +1400,13 @@ impl Widget for Terminal {
                 self.sync_size();
                 self.refresh_search();
             }
-            let screen = (0..self.state.rows())
-                .map(|row| self.state.line_text(row).trim_end().to_owned())
-                .collect::<Vec<_>>()
-                .join("\n");
+            let (screen, caret) = self.spoken();
             LayoutNode::new(self.id, "Terminal", WidgetRole::Control, bounds)
                 .with_semantics(
                     Semantics::new(AccessRole::Terminal)
                         .named("Terminal")
-                        .with_text_value(screen.trim_end().to_owned())
+                        .with_text_value(screen)
+                        .with_text_selection(caret)
                         .disabled(self.disabled),
                 )
                 .with_padding(padding)

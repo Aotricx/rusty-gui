@@ -769,3 +769,39 @@ fn files_copied_in_a_file_manager_are_pasted_as_one_line_of_arguments() {
     // A line break would run the first path as a command.
     assert_eq!(pty.take(), r"/tmp/a.txt '/tmp/it'\''s here.txt' ");
 }
+
+/// Someone who listens types at the cursor and scrolls back to read what went by.
+#[test]
+fn a_reader_finds_the_cursor_and_the_lines_that_are_scrolled_into_view() {
+    let (mut h, pty, _) = host(Theme::default_dark(), false);
+    output(&mut h, &pty, "日本 done\r\n$ ".as_bytes());
+    let said = |h: &mut HeadlessHost<Terminal>| {
+        let tree = h.accessibility_tree();
+        let node = tree.find(h.widget.id()).cloned();
+        let node = node.unwrap_or_else(|| panic!("no terminal"));
+        let text = node.value.map(|v| v.display()).unwrap_or_default();
+        (text, node.text_selection.map(|s| s.end))
+    };
+    assert_eq!(said(&mut h), ("日本 done\n$ ".into(), Some(14)));
+    output(&mut h, &pty, b"ls -l\x1b[2D");
+    assert_eq!(said(&mut h), ("日本 done\n$ ls -l".into(), Some(17)));
+    for line in 0..60 {
+        output(&mut h, &pty, format!("\r\nline {line}").as_bytes());
+    }
+    let (text, at) = said(&mut h);
+    assert!(text.ends_with("line 59") && at == Some(text.len()));
+    let top = |text: &str| text.lines().next().unwrap_or_default().to_owned();
+    let first = top(&text);
+    let modifiers = Modifiers {
+        shift: true,
+        ..NONE
+    };
+    h.dispatch(&Event::KeyDown {
+        key: Key::PageUp,
+        modifiers,
+        keypad: false,
+    });
+    let (text, at) = said(&mut h);
+    assert!(!text.contains(&first) && text.contains("line"), "{text}");
+    assert_eq!(at, Some(0));
+}

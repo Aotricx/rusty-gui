@@ -689,6 +689,7 @@ pub(in crate::platform) mod desktop {
             adapter: &mut crate::platform::atspi::AtspiAdapter,
         ) -> Result<(), crate::platform::atspi_bus::Error> {
             let actions = adapter.pump()?;
+            adapter.set_active(!self.input.blurred)?;
             let acted = !actions.is_empty();
             if acted {
                 let bounds = self.content_bounds();
