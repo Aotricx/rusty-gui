@@ -1050,3 +1050,15 @@ test('one press of Enter in a field reaches the application once', async t => {
         }
     }
 });
+
+test('the frame around the application goes with a press of the mouse', async t => {
+    const f=await fixture(t);
+    f.press('Tab');
+    assert.equal(f.canvas.style.outline,'');
+    f.canvas.hasPointerCapture=()=>false;f.canvas.setPointerCapture=()=>{};
+    f.canvas.handlers.pointerdown({type:'pointerdown',isTrusted:true,target:f.canvas,isPrimary:true,
+        pointerId:1,pointerType:'mouse',button:0,clientX:20,clientY:30,timeStamp:1,preventDefault(){}});
+    assert.equal(f.canvas.style.outline,'none');
+    f.press('Tab');
+    assert.equal(f.canvas.style.outline,'');
+});

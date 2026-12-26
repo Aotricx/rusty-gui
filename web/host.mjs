@@ -522,10 +522,10 @@ export async function mount(root,url,{route='',dark=false,compact,onActivity,onE
     on(tree,'pointerup',release);on(tree,'pointercancel',release);
     on(canvas,'pointerdown',press);
     function press(e){
+        // The frame around the application is for people who come here with a key.
+        canvas.style.outline='none';
         if(finger(e)){
             e.preventDefault();stopInertia();forget();
-            // The frame around the application is for people who come here with a key.
-            canvas.style.outline='none';
             if(!surface.contains(document.activeElement))canvas.focus({preventScroll:true});
             // Every browser keeps a finger where it came down, but not a pen.
             if(e.pointerType==='pen')canvas.setPointerCapture(e.pointerId);

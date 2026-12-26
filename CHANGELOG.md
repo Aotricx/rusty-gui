@@ -10,6 +10,7 @@
 - **New data in a widget that is there.** `List::set_items`, `SplitView::set_items` and `Table::set_rows` keep the chosen row, `Table` also its order. `Text::set_text`, `RichText::set_spans` and `Tabs::set_selected` are new too.
 - **Numbers in a `Table` sort as numbers.** 9 came after 10. Words are sorted as before and stand after the numbers.
 - **Forms.** `TextBox::was_submitted` tells that Enter was pressed. A click on the label of a `FormRow` reaches its text field, checkbox or switch.
+- **The frame around an application in a browser** goes with a press of the mouse, as it did with a finger.
 - **One press of Enter in a browser** reaches the application once. It came twice when a field did not use it itself, so a form was sent and then sent again, empty. A page of your own takes the new `web/host.mjs`.
 - **Tests that read as what a person does.** `HeadlessHost::click_on("Save")`, `press_key` and `type_text`.
 - **The guides are compiled.** The examples in getting started, core concepts, themes and the builder's guide run with the tests, and the widget table shows calls that exist.
