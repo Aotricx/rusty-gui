@@ -11,7 +11,7 @@ use crate::{
     Theme, UiContext, Widget, WidgetId, WidgetRole,
     clipboard::Clipboard,
     font,
-    input::CursorIcon,
+    input::{CursorIcon, StillPress},
     markdown::{Alignment, Block, Document, Inline, Language, ListItem, parse},
     overlay::scrolled_height,
     text::{Direction, WrapMode, bidi, layout::StyleRun},
@@ -444,6 +444,7 @@ pub struct MarkdownView {
     /// What the person chose to copy, and whether the pointer still moves its end.
     chosen: Option<select::Chosen>,
     choosing: bool,
+    still: StillPress,
 }
 
 /// The direction of the first letter in `block`. Code has none.
@@ -780,6 +781,7 @@ impl MarkdownView {
             clipboard: None,
             chosen: None,
             choosing: false,
+            still: StillPress::default(),
         }
     }
     /// Swaps in a newer version of the document, keeping the reader's focus, press, scroll
@@ -1119,6 +1121,9 @@ impl MarkdownView {
             }
             Event::PointerMove(pos) => {
                 if let Some(chosen) = self.chosen.filter(|_| self.choosing) {
+                    if !self.still.moved(pos) {
+                        return repaint;
+                    }
                     // Beyond an edge the page follows.
                     let edge = pos.y - pos.y.clamp(self.bounds.y, self.bounds.bottom());
                     self.scroll(self.offset + edge.clamp(-24., 24.), ctx);
@@ -1177,6 +1182,7 @@ impl MarkdownView {
                 let words = self.over_text(pos);
                 let from = self.chosen.filter(|_| modifiers.shift).map(|c| c.anchor);
                 self.choosing = words || from.is_some() && self.bounds.contains_half_open(pos);
+                self.still = StillPress::at(pos);
                 if self.choosing {
                     let head = self.byte_at(pos, ctx);
                     self.choose(from.unwrap_or(head), head);

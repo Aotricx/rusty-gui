@@ -30,7 +30,7 @@ pub use hit_test::{HitBehavior, HitTestIndex, Hitbox};
 pub use key_context::{ContextPredicate, KeyContext, Os};
 pub use keymap::{KeyChord, Keymap};
 pub use keystroke::{Keystroke, format_keystrokes, parse_keystrokes, parse_keystrokes_for};
-pub(crate) use pointer::finger_slop;
+pub(crate) use pointer::{StillPress, finger_slop};
 pub use pointer::{PointerInfo, PointerKind, pointer_info, with_pointer_info};
 pub use router::{RouteItem, Router};
 pub use swipe::{Swipe, SwipeDirection, SwipeEvent};

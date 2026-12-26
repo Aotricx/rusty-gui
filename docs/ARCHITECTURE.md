@@ -2225,7 +2225,7 @@ Support:
 - Word navigation.
 - Double-click word selection.
 - Triple-click line selection.
-- Drag selection with edge autoscroll.
+- Drag selection with edge autoscroll. A selection follows the pointer once it is 3 px from its press, so text that moves under a press that rests is not marked. A finger is not held back.
 - Select all.
 - Cut, copy and paste.
 - Undo and redo.
