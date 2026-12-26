@@ -10,7 +10,7 @@
 //! root. Every other node is `/org/a11y/atspi/accessible/<WidgetId raw>`.
 //!
 //! Implemented interfaces: `Accessible`, `Application` (root), `Component`, `Action`, `Value`,
-//! `Text`, `EditableText`, `Selection`, plus `org.freedesktop.DBus.Properties`, `Introspectable`
+//! `Text`, `EditableText`, `Selection`, `Table`, `TableCell`, plus `org.freedesktop.DBus.Properties`, `Introspectable`
 //! and `Peer`. Emitted events: `Object:StateChanged`, `PropertyChange`, `ChildrenChanged`,
 //! `TextChanged`, `TextCaretMoved`, `TextSelectionChanged`, `Announcement`, and
 //! `Window:Create/Activate/Deactivate`.
@@ -23,6 +23,7 @@ use super::atspi_map::{
     atspi_role, node_actions, role, role_name, state, state_bits, state_name, state_words,
 };
 use super::atspi_text::{Piece, Words};
+use crate::accessibility::shape::{TableShape, table_of};
 use crate::accessibility::uia::{self, UiaError};
 use crate::accessibility::{
     AccessAction, AccessActionKind, AccessRole, AccessValue, AccessibilityChange,
@@ -48,6 +49,8 @@ const VALUE: &str = "org.a11y.atspi.Value";
 const TEXT: &str = "org.a11y.atspi.Text";
 const EDITABLE_TEXT: &str = "org.a11y.atspi.EditableText";
 const SELECTION: &str = "org.a11y.atspi.Selection";
+const TABLE: &str = "org.a11y.atspi.Table";
+const TABLE_CELL: &str = "org.a11y.atspi.TableCell";
 const EVENT_OBJECT: &str = "org.a11y.atspi.Event.Object";
 const EVENT_WINDOW: &str = "org.a11y.atspi.Event.Window";
 const START_TIMEOUT: Duration = Duration::from_millis(400);
@@ -155,11 +158,11 @@ fn is_text_role(r: AccessRole) -> bool {
 
 /// Whether the words of `n` can be read by the letter, word and line, not only as a whole.
 fn has_text(n: &AccessibilityNode) -> bool {
-    use AccessRole::{Document, Heading, StaticText, Terminal};
+    use AccessRole::{Heading, StaticText, Terminal};
     is_text_role(n.access_role)
         || n.text_selection.is_some()
         || matches!(n.access_role, Terminal | StaticText | Heading(_))
-        || n.access_role == Document && matches!(n.value, Some(AccessValue::Text(_)))
+        || n.is_reading_text()
 }
 
 fn selectable_container(n: &AccessibilityNode) -> bool {
@@ -367,6 +370,15 @@ impl Model {
                 if selectable_container(node) {
                     interfaces.push(SELECTION);
                 }
+                match node.access_role {
+                    AccessRole::Table => interfaces.push(TABLE),
+                    AccessRole::Cell | AccessRole::ColumnHeader
+                        if table_of(&tree.root, id).is_some() =>
+                    {
+                        interfaces.push(TABLE_CELL);
+                    }
+                    _ => {}
+                }
                 let parent = if loc.parent == Obj::Root {
                     Obj::Window
                 } else {
@@ -376,10 +388,12 @@ impl Model {
                     node: Some(node),
                     role: if node.states.protected {
                         role::PASSWORD_TEXT
+                    } else if node.is_reading_text() {
+                        role::TEXT
                     } else {
                         atspi_role(node.access_role)
                     },
-                    name: node.label.clone(),
+                    name: node.spoken_name().to_owned(),
                     description: node.description.clone().unwrap_or_default(),
                     parent: if id == tree.root.id {
                         Obj::Window
@@ -475,6 +489,15 @@ impl Model {
             if let AccessRole::Heading(level) = n.access_role {
                 e.push((Value::string("level"), Value::string(level.to_string())));
             }
+            // What is chosen in a list that is folded away is in no element of its own.
+            if n.access_role == AccessRole::ComboBox && !node_text(n).is_empty() {
+                e.push((Value::string("valuetext"), Value::string(node_text(n))));
+            }
+            let place = n.place.map(|(at, of)| [("posinset", at), ("setsize", of)]);
+            let level = n.level.map(|level| ("level", level));
+            for (key, value) in place.into_iter().flatten().chain(level) {
+                e.push((Value::string(key), Value::string(value.to_string())));
+            }
             if let Some(s) = &n.shortcut {
                 e.push((Value::string("keyshortcuts"), Value::string(s.clone())));
             }
@@ -540,6 +563,31 @@ impl Model {
             }
             (TEXT, "CharacterCount") => Value::Int32(node_text(node?).chars().count() as i32),
             (TEXT, "CaretOffset") => Value::Int32(self.words(node?).caret as i32),
+            (TABLE, _) => {
+                let shape = TableShape::of(node?);
+                let chosen = shape.lines().filter(|line| line_chosen(line)).count();
+                match name {
+                    "NRows" => Value::Int32(shape.lines().count() as i32),
+                    "NColumns" => Value::Int32(shape.columns() as i32),
+                    "NSelectedRows" => Value::Int32(chosen as i32),
+                    "NSelectedColumns" => Value::Int32(0),
+                    "Caption" | "Summary" => null_ref(),
+                    _ => return None,
+                }
+            }
+            (TABLE_CELL, _) => {
+                let node = node?;
+                let table = table_of(&self.tree.as_ref()?.root, node.id)?;
+                match name {
+                    "ColumnSpan" | "RowSpan" => Value::Int32(1),
+                    "Position" => {
+                        let (row, column) = TableShape::of(table).place(node.id)?;
+                        Value::Struct(vec![Value::Int32(row as i32), Value::Int32(column as i32)])
+                    }
+                    "Table" => self.obj_ref(Obj::Node(table.id)),
+                    _ => return None,
+                }
+            }
             (SELECTION, "NSelectedChildren") => Value::Int32(
                 node?
                     .children
@@ -572,6 +620,15 @@ impl Model {
             ],
             TEXT => &["CharacterCount", "CaretOffset"],
             SELECTION => &["NSelectedChildren"],
+            TABLE => &[
+                "NRows",
+                "NColumns",
+                "Caption",
+                "Summary",
+                "NSelectedRows",
+                "NSelectedColumns",
+            ],
+            TABLE_CELL => &["ColumnSpan", "Position", "RowSpan", "Table"],
             _ => &[],
         }
     }
@@ -735,6 +792,38 @@ impl Model {
             }
             (EDITABLE_TEXT, "CopyText" | "CutText" | "PasteText") => ok(vec![Value::Bool(false)]),
             (SELECTION, _) => self.selection_call(msg, node, &member, queued),
+            (TABLE, _) => self.table_call(msg, node, &member, queued),
+            (TABLE_CELL, "GetColumnHeaderCells" | "GetRowHeaderCells") => {
+                let table = node
+                    .zip(self.tree.as_ref())
+                    .and_then(|(n, tree)| Some((n.id, table_of(&tree.root, n.id)?)));
+                let head = table.and_then(|(id, table)| {
+                    let shape = TableShape::of(table);
+                    let (_, column) = shape.place(id)?;
+                    shape
+                        .headers
+                        .get(column)
+                        .filter(|h| h.id != id)
+                        .map(|h| h.id)
+                });
+                let head = head.filter(|_| member == "GetColumnHeaderCells");
+                ok(vec![Value::Array(
+                    Type::Struct(vec![Type::String, Type::ObjectPath]),
+                    head.map(|id| self.obj_ref(Obj::Node(id)))
+                        .into_iter()
+                        .collect(),
+                )])
+            }
+            (TABLE_CELL, "GetRowColumnSpan") => {
+                let place = node
+                    .zip(self.tree.as_ref())
+                    .and_then(|(n, tree)| TableShape::of(table_of(&tree.root, n.id)?).place(n.id));
+                let (row, column) = place.unwrap_or_default();
+                let numbers = [row as i32, column as i32, 1, 1].map(Value::Int32);
+                let mut body = vec![Value::Bool(place.is_some())];
+                body.extend(numbers);
+                ok(body)
+            }
             _ => fail(errors::UNKNOWN_METHOD, &member),
         }
     }
@@ -919,6 +1008,91 @@ impl Model {
         }
     }
 
+    /// The rows and columns in view. The names of the columns are the first row.
+    fn table_call(
+        &self,
+        msg: &Message,
+        node: Option<&AccessibilityNode>,
+        member: &str,
+        queued: &mut Vec<(WidgetId, AccessAction)>,
+    ) -> Message {
+        let Some(table) = node else {
+            return Message::error(msg, errors::UNKNOWN_METHOD, member);
+        };
+        let shape = TableShape::of(table);
+        let columns = shape.columns().max(1);
+        let int = |i: usize| msg.body.get(i).and_then(Value::as_i32).unwrap_or(-1);
+        let at = |i: usize| usize::try_from(int(i)).ok();
+        let ok = |body: Vec<Value>| Message::method_return(msg, body);
+        let number = |n: Option<usize>| ok(vec![Value::Int32(n.map_or(-1, |n| n as i32))]);
+        let cell = |row: Option<usize>, column: Option<usize>| {
+            shape.lines().nth(row?)?.get(column?).copied()
+        };
+        let object = |found: Option<&AccessibilityNode>| {
+            ok(vec![
+                found.map_or_else(null_ref, |n| self.obj_ref(Obj::Node(n.id))),
+            ])
+        };
+        let row_chosen = |row: Option<usize>| {
+            row.and_then(|r| shape.lines().nth(r))
+                .is_some_and(line_chosen)
+        };
+        match member {
+            "GetAccessibleAt" => object(cell(at(0), at(1))),
+            "GetIndexAt" => {
+                let found = cell(at(0), at(1)).and(at(0).zip(at(1)));
+                number(found.map(|(row, column)| row * columns + column))
+            }
+            "GetRowAtIndex" => number(at(0).map(|i| i / columns)),
+            "GetColumnAtIndex" => number(at(0).map(|i| i % columns)),
+            "GetRowExtentAt" | "GetColumnExtentAt" => number(Some(1)),
+            "GetColumnHeader" => object(at(0).and_then(|c| shape.headers.get(c)).copied()),
+            "GetRowHeader" => object(None),
+            "GetColumnDescription" => {
+                let head = at(0).and_then(|c| shape.headers.get(c));
+                ok(vec![Value::string(head.map_or("", |h| h.label.as_str()))])
+            }
+            "GetRowDescription" => ok(vec![Value::string("")]),
+            "GetSelectedRows" | "GetSelectedColumns" => {
+                let rows = shape
+                    .lines()
+                    .enumerate()
+                    .filter(|(_, line)| line_chosen(line));
+                let rows = rows.map(|(i, _)| Value::Int32(i as i32));
+                let rows = rows.filter(|_| member == "GetSelectedRows").collect();
+                ok(vec![Value::Array(Type::Int32, rows)])
+            }
+            "IsRowSelected" | "IsSelected" => ok(vec![Value::Bool(row_chosen(at(0)))]),
+            "IsColumnSelected" => ok(vec![Value::Bool(false)]),
+            "AddRowSelection" => {
+                let row = at(0).and_then(|r| {
+                    shape
+                        .rows
+                        .get(r.checked_sub(shape.lines().count() - shape.rows.len())?)
+                });
+                let row = row.filter(|(row, _)| row.supports(AccessActionKind::Press));
+                queued.extend(row.map(|(row, _)| (row.id, AccessAction::Press)));
+                ok(vec![Value::Bool(row.is_some())])
+            }
+            "AddColumnSelection" | "RemoveRowSelection" | "RemoveColumnSelection" => {
+                ok(vec![Value::Bool(false)])
+            }
+            "GetRowColumnExtentsAtIndex" => {
+                let (row, column) = at(0).map_or((0, 0), |i| (i / columns, i % columns));
+                let found = cell(Some(row), Some(column)).is_some();
+                ok(vec![
+                    Value::Bool(found),
+                    Value::Int32(row as i32),
+                    Value::Int32(column as i32),
+                    Value::Int32(1),
+                    Value::Int32(1),
+                    Value::Bool(row_chosen(Some(row))),
+                ])
+            }
+            _ => Message::error(msg, errors::UNKNOWN_METHOD, member),
+        }
+    }
+
     fn selection_call(
         &self,
         msg: &Message,
@@ -983,6 +1157,11 @@ fn grown_to_the_front(
     front.then_some(node.id)
 }
 
+/// Whether the row that `line` holds the cells of is chosen.
+fn line_chosen(line: &[&AccessibilityNode]) -> bool {
+    line.iter().any(|cell| cell.states.selected == Some(true))
+}
+
 fn interface_static(name: &str) -> Option<&'static str> {
     [
         ACCESSIBLE,
@@ -993,6 +1172,8 @@ fn interface_static(name: &str) -> Option<&'static str> {
         TEXT,
         EDITABLE_TEXT,
         SELECTION,
+        TABLE,
+        TABLE_CELL,
     ]
     .into_iter()
     .find(|i| *i == name)
@@ -1128,6 +1309,31 @@ fn interface_infos() -> Vec<InterfaceInfo> {
             SELECTION,
             &["GetSelectedChild", "SelectChild", "IsChildSelected"],
             &["NSelectedChildren"],
+        ),
+        iface(
+            TABLE,
+            &[
+                "GetAccessibleAt",
+                "GetIndexAt",
+                "GetRowAtIndex",
+                "GetColumnAtIndex",
+                "GetColumnHeader",
+                "GetColumnDescription",
+                "GetSelectedRows",
+                "IsRowSelected",
+                "AddRowSelection",
+                "GetRowColumnExtentsAtIndex",
+            ],
+            Model::prop_names(TABLE),
+        ),
+        iface(
+            TABLE_CELL,
+            &[
+                "GetColumnHeaderCells",
+                "GetRowHeaderCells",
+                "GetRowColumnSpan",
+            ],
+            Model::prop_names(TABLE_CELL),
         ),
     ]
 }
@@ -1547,6 +1753,11 @@ impl AtspiAdapter {
                     text,
                     politeness,
                 } => {
+                    let node = new_nodes.get(&id);
+                    if node.is_some_and(|n| n.access_role == AccessRole::Terminal) {
+                        // A reader on Linux takes it from the `TextChanged` signal of the screen.
+                        continue;
+                    }
                     let level = if politeness == LivePoliteness::Assertive {
                         2
                     } else {

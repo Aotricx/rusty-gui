@@ -610,6 +610,11 @@ impl Sparkline {
         response
     }
 }
+/// A reading as it is said, without digits nobody needs.
+fn plain(value: f32) -> String {
+    let text = format!("{value:.2}");
+    text.trim_end_matches('0').trim_end_matches('.').to_owned()
+}
 impl Widget for Sparkline {
     fn id(&self) -> WidgetId {
         self.control.id
@@ -625,6 +630,13 @@ impl Widget for Sparkline {
                 format!("{} points, from {first:.0} to {last:.0}", finite.len())
             }
             _ => "No data".to_owned(),
+        };
+        // The point the arrows are on is what the person asked for.
+        let summary = match (self.active, self.scrub_value()) {
+            (Some(i), Some(value)) => {
+                format!("{}, point {} of {}", plain(value), i + 1, self.values.len())
+            }
+            _ => summary,
         };
         LayoutNode::new(self.id(), "Sparkline", WidgetRole::Control, r)
             .with_semantics(
@@ -1231,11 +1243,21 @@ impl Widget for Heatmap {
     fn layout(&mut self, r: Rect, ctx: &UiContext<'_>) -> LayoutNode {
         self.control.bounds = r;
         self.reveal(ctx.theme);
+        let said = match self.active {
+            Some((row, col)) => {
+                let value = self.rows.get(row).and_then(|r| *r.get(col)?);
+                let value = value
+                    .filter(|v| v.is_finite())
+                    .map_or_else(|| "No data".to_owned(), plain);
+                format!("{value}, row {}, column {}", row + 1, col + 1)
+            }
+            None => format!("{} rows by {} columns", self.rows.len(), self.cols),
+        };
         LayoutNode::new(self.id(), "Heatmap", WidgetRole::Control, r)
             .with_semantics(
                 crate::Semantics::new(crate::AccessRole::Image)
                     .named(self.label.as_deref().unwrap_or("Density grid"))
-                    .with_text_value(format!("{} rows by {} columns", self.rows.len(), self.cols)),
+                    .with_text_value(said),
             )
             .with_contrast(ctx.theme.palette.info, ctx.theme.palette.surface, true)
     }

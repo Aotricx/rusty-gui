@@ -471,6 +471,7 @@ impl Widget for List {
                     Semantics::new(AccessRole::ListBoxOption)
                         .named(&item.title)
                         .selected(self.selected == Some(i))
+                        .with_place(i + 1, self.items.len())
                         .disabled(item.disabled),
                 )
                 .with_interactive(!item.disabled);

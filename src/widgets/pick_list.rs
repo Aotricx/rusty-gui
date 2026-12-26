@@ -427,6 +427,7 @@ impl PickList {
                 c.fill_rounded_rect(row, radius, self.row_color(i, ctx));
                 if !self.empty_feedback && self.active == i {
                     c.stroke_rounded_rect(row, radius, t.border_width(), p.muted);
+                    c.mark_focus(row);
                 }
                 if self.selected == Some(i) {
                     c.fill_circle(Point::new(row.x + s.s3, row.center().y), s.s1, p.accent_ink);
@@ -482,6 +483,16 @@ impl Widget for PickList {
                 .rows(ctx)
                 .map(|(i, row)| {
                     let (id, text) = &self.options[i];
+                    let mut row_semantics = Semantics::new(if self.empty_feedback {
+                        AccessRole::StaticText
+                    } else {
+                        AccessRole::ListBoxOption
+                    })
+                    .named(text.to_string())
+                    .selected(self.selected == Some(i));
+                    if !self.empty_feedback {
+                        row_semantics = row_semantics.with_place(i + 1, self.options.len());
+                    }
                     LayoutNode::new(
                         *id,
                         &**text,
@@ -492,15 +503,7 @@ impl Widget for PickList {
                         },
                         row,
                     )
-                    .with_semantics(
-                        Semantics::new(if self.empty_feedback {
-                            AccessRole::StaticText
-                        } else {
-                            AccessRole::ListBoxOption
-                        })
-                        .named(text.to_string())
-                        .selected(self.selected == Some(i)),
-                    )
+                    .with_semantics(row_semantics)
                     .with_contrast(
                         ctx.theme.palette.text,
                         self.row_color(i, ctx),

@@ -103,6 +103,12 @@ export function accessibility(tree,send,trusted=()=>true,say=()=>{},met=()=>{}) 
                 said.set(n.id,n.news);
                 if(news&&n.news&&news.get(n.id)!==n.news)fresh.set(n.live,[...fresh.get(n.live)??[],n.news]);
             }
+            if(n.printed!=null) {
+                // What a program wrote since the last time, below what the person typed.
+                said.set(n.id,n.printed);
+                const more=n.printed-(news?.get(n.id)??n.printed);
+                if(more>0)fresh.set('polite',[...fresh.get('polite')??[],n.news.split('\n').slice(-more).join('\n')]);
+            }
             // What only repeats the control it is in, and frames that say nothing.
             const holds=holders.test(n.role)||(full.has(n.id)&&/^(StaticText|Heading)/.test(n.role)&&!n.interactive&&!n.hush);
             const plain=n.hush&&(!holds||/^(Group|ScrollArea)$/.test(n.role)||!full.has(n.id));
@@ -135,7 +141,11 @@ export function accessibility(tree,send,trusted=()=>true,say=()=>{},met=()=>{}) 
             row.told=row.parts.length&&(!role||heading)&&!renamed?words:'';
             attr(el,'aria-label',own||row.told?null:(role&&!heading)||renamed||row.parts.length?n.label||null:null);
             if(!role&&!heading&&el.hasAttribute('aria-label'))attr(el,'role','group');
-            attr(el,'aria-level',heading?n.role.match(/\d+/)?.[0]:null);
+            attr(el,'aria-level',heading?n.role.match(/\d+/)?.[0]:role==='treeitem'?n.level:null);
+            const counted=/^(treeitem|option|listitem|menuitem|tab|radio)$/.test(role??'')&&n.place;
+            attr(el,'aria-posinset',counted?n.place[0]:null);
+            attr(el,'aria-setsize',counted?n.place[1]:null);
+            attr(el,'aria-rowindex',role==='row'&&n.place?n.place[0]:null);
             // What holds others shows them, not its value, such as how much a picture is enlarged.
             const beside=row.parts.length&&role&&!heading&&role!=='document'&&renamed;
             attr(el,'aria-description',n.description||(beside?n.value:null));

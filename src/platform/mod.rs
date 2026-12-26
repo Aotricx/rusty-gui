@@ -419,7 +419,9 @@ impl HostInput {
             );
             widget.paint(&mut canvas, &ctx);
         });
-        Self::ringed(layout, ring).or(ctx.focused)
+        let at = Self::ringed(layout, ring).or(ctx.focused)?;
+        // A list with one ring around all of it has the keyboard in the row that is chosen.
+        Some(crate::AccessibilityTree::from_layout(layout, None).current(at))
     }
 
     /// The control in `layout` that `ring` is around.

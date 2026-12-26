@@ -379,6 +379,16 @@ test('a group tells its value beside the controls in it', t => {
     }
 });
 
+test('a row of a long list says its place, and one of a tree its level',t=>{
+    const {Node}=dom(t);
+    const tree=new Node(), sync=accessibility(tree,()=>0);
+    const row=(id,role,more)=>({id,role,label:`Row ${id}`,interactive:true,in:1,...more});
+    sync([{id:1,role:'Tree',label:'Files'},row(2,'TreeItem',{level:2,place:[3,5000]}),row(3,'TreeItem',{})]);
+    const said=id=>['level','posinset','setsize'].map(k=>sync.element(id).getAttribute('aria-'+k));
+    assert.deepEqual(said(2),['2','3','5000']);
+    assert.deepEqual(said(3),[null,null,null]);
+});
+
 test('a group that only had words can get controls', t => {
     const {Node}=dom(t);
     const tree=new Node(), sync=accessibility(tree,()=>0);
@@ -435,6 +445,19 @@ test('news is said once, and what stands there from the start is not', t => {
     sync([status(1,'Total',{news:'12',live:'assertive'}),item(3)]);
     assert.deepEqual(heard,[['12','assertive']]);
     assert.equal(tree.childNodes[0].getAttribute('aria-live'),'off');
+});
+
+test('what a program prints is said once, and also when snapshots were left out', t => {
+    const {Node}=dom(t), heard=[];
+    const tree=new Node(), sync=accessibility(tree,()=>{},undefined,(...news)=>heard.push(news));
+    const shell=(printed,news)=>sync([item(1,{role:'Terminal',printed,news})]);
+    shell(3,'a\nb\n$');
+    assert.deepEqual(heard,[]);
+    shell(5,'a\nb\n$\nhi\n$');
+    shell(5,'a\nb\n$\nhi\n$');
+    // The same words again are news as well.
+    shell(9,'hi\n$\nhi\n$\nhi\n$');
+    assert.deepEqual(heard,[['hi\n$','polite'],['hi\n$\nhi\n$','polite']]);
 });
 
 test('the page has a place for news before there is any', async t => {

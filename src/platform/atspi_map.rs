@@ -184,7 +184,9 @@ pub fn atspi_role(role: AccessRole) -> u32 {
         R::ScrollArea => self::role::SCROLL_PANE,
         R::Status => self::role::STATUS_BAR,
         R::Terminal => self::role::TERMINAL,
-        R::Document => self::role::DOCUMENT_FRAME,
+        // Not a document frame: Orca takes that for a web page and keeps the letters a person
+        // types there for itself.
+        R::Document => self::role::PANEL,
         R::Separator => self::role::SEPARATOR,
         R::Toolbar => self::role::TOOL_BAR,
         _ => self::role::PANEL,

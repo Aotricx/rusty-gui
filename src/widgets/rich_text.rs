@@ -8,6 +8,7 @@ use crate::{
     AccessRole, Canvas, Constraints, CornerRadii, Event, EventResponse, FontWeight, Key,
     LayoutNode, MouseButton, Point, Rect, Semantics, Size, Tone, UiContext, Widget, WidgetId,
     WidgetRole,
+    accessibility::text_edit::{self, TextEdit},
     clipboard::{Clipboard, SystemClipboard},
     font,
     input::CursorIcon,
@@ -596,6 +597,7 @@ impl Widget for RichText {
                 Semantics::new(AccessRole::Document)
                     .named(opening(&text))
                     .with_text_value(text)
+                    .with_text_selection(self.editor.selection.range())
                     .read_only(true),
             )
             .with_interactive(true)
@@ -702,6 +704,18 @@ impl Widget for RichText {
     fn handle_event(&mut self, event: &Event, ctx: &UiContext<'_>) -> EventResponse {
         let handled = EventResponse::HANDLED_REPAINT;
         let ignored = EventResponse::IGNORED;
+        // A screen reader moves the caret or marks a part. Nothing can be written here.
+        let read = text_edit::receive(self.id, event, |edit| {
+            let TextEdit::Select(range) = edit else {
+                return false;
+            };
+            let place = |at| clamp_to_grapheme_boundary(self.editor.text(), at);
+            self.editor.selection = Selection::new(place(range.start), place(range.end));
+            true
+        });
+        if read.is_some() {
+            return handled;
+        }
         match *event {
             Event::PointerDown {
                 pos,

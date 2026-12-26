@@ -8,7 +8,7 @@ mod touch;
 use super::headless::HeadlessHost;
 use crate::{
     accessibility::{
-        AccessibilityNode, announcement_text,
+        AccessibilityNode, announcement_text, terminal_news,
         text_edit::{self, TextEdit},
     },
     input::{TextKind, utf16_to_utf8},
@@ -296,6 +296,8 @@ pub struct PortableHost<W: Widget> {
     paste: Vec<u8>,
     paste_refused: bool,
     semantics: String,
+    /// The terminal with the keyboard as it was last told, and what came into it.
+    terminal: Option<(AccessibilityNode, Vec<String>, usize)>,
     ids: HashMap<WidgetId, u32>,
     next: u32,
     caret: Option<Rect>,
@@ -344,6 +346,7 @@ impl<W: Widget> PortableHost<W> {
             paste: vec![],
             paste_refused: false,
             semantics: String::new(),
+            terminal: None,
             ids: HashMap::new(),
             next: 1,
             caret: None,
@@ -1019,6 +1022,12 @@ impl<W: Widget> PortableHost<W> {
             if let Some(sort) = sort {
                 let _ = write!(s, ",\"sort\":\"{sort}\"");
             }
+            if let Some(level) = n.level {
+                let _ = write!(s, ",\"level\":{level}");
+            }
+            if let Some((place, count)) = n.place {
+                let _ = write!(s, ",\"place\":[{place},{count}]");
+            }
             let live = match n.live {
                 LivePoliteness::Off => None,
                 LivePoliteness::Polite => Some("polite"),
@@ -1027,6 +1036,21 @@ impl<W: Widget> PortableHost<W> {
             if let Some(live) = live {
                 let news = quote(announcement_text(n));
                 let _ = write!(s, ",\"live\":\"{live}\",\"news\":{news}");
+            }
+            if n.access_role == AccessRole::Terminal && n.focused {
+                let before = self.terminal.take().filter(|(old, ..)| old.id == n.id);
+                let (mut lines, mut count) = (Vec::new(), 0);
+                if let Some((old, told, so_far)) = before {
+                    (lines, count) = (told, so_far);
+                    let news = terminal_news(&old, n).unwrap_or_default();
+                    lines.extend(news.lines().map(str::to_owned));
+                    count += news.lines().count();
+                    lines.drain(..lines.len().saturating_sub(NEWS_LINES));
+                }
+                // A page takes the last snapshot only, so it counts which lines it had.
+                let news = quote(lines.join("\n"));
+                let _ = write!(s, ",\"printed\":{count},\"news\":{news}");
+                self.terminal = Some((n.clone(), lines, count));
             }
             if hushed.contains(&n.id) {
                 s.push_str(",\"hush\":true");
@@ -1062,6 +1086,9 @@ impl<W: Widget> PortableHost<W> {
         s.push(']');
     }
 }
+
+/// How many lines of a program's output a page is told at most, the newest ones.
+const NEWS_LINES: usize = 20;
 
 /// Whether a text says more than the links and other parts in it.
 fn tells(node: &AccessibilityNode) -> bool {

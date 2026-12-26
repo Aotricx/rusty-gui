@@ -1516,3 +1516,72 @@ fn a_page_can_request_solid_panels_and_restore_the_system_choice() {
     assert!(solid);
     assert_eq!(platform::reduced_transparency(), system);
 }
+
+/// VoiceOver read every field and button as "collapsed", because each answered that it was not
+/// open, and tables and trees as empty, because nothing told their rows.
+#[cfg(target_os = "macos")]
+#[test]
+fn macos_offers_only_what_a_node_has() {
+    use rusty_gui::platform::macos_accessibility::selector_applies;
+    let node = |semantics: Semantics| {
+        let mut root = LayoutNode::new(
+            WidgetId::next(),
+            "node",
+            WidgetRole::Control,
+            Rect::new(0., 0., 40., 40.),
+        );
+        root = root.with_semantics(semantics);
+        AccessibilityTree::from_layout(&root, None).root
+    };
+    let open = "isAccessibilityExpanded";
+    let shown = "isAccessibilityDisclosed";
+    let button = node(Semantics::new(AccessRole::Button).named("Save"));
+    let menu = node(
+        Semantics::new(AccessRole::Button)
+            .named("More")
+            .expanded(false),
+    );
+    let file = node(Semantics::new(AccessRole::TreeItem).named("main.rs"));
+    let folder = node(
+        Semantics::new(AccessRole::TreeItem)
+            .named("src")
+            .expanded(false),
+    );
+    let table = node(Semantics::new(AccessRole::Table).named("Weather"));
+    for (node, selector, applies) in [
+        (&button, open, false),
+        (&menu, open, true),
+        (&file, shown, false),
+        (&folder, shown, true),
+        (&folder, open, false),
+        (&button, "accessibilityRows", false),
+        (&table, "accessibilityRows", true),
+        (&table, "accessibilityColumns", true),
+        (&button, "accessibilityMaxValue", false),
+        (&button, "accessibilityLabel", true),
+    ] {
+        assert_eq!(
+            selector_applies(selector, node),
+            applies,
+            "{selector} of {}",
+            node.label
+        );
+    }
+}
+
+/// VoiceOver said the option from before after another was chosen in a pick list, as it asks a
+/// combo box for a text field.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_pick_list_is_a_pop_up_button_on_the_mac() {
+    use rusty_gui::platform::macos_accessibility::node_role;
+    let role = |semantics: Semantics| {
+        let bounds = Rect::new(0., 0., 40., 40.);
+        let node = LayoutNode::new(WidgetId::next(), "node", WidgetRole::Control, bounds)
+            .with_semantics(semantics);
+        node_role(&AccessibilityTree::from_layout(&node, None).root)
+    };
+    let place = || Semantics::new(AccessRole::ComboBox).with_text_value("Bergen");
+    assert_eq!(role(place()), "AXPopUpButton");
+    assert_eq!(role(place().with_text_selection(0..6)), "AXComboBox");
+}

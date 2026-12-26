@@ -55,7 +55,7 @@ fn role_table_matches_atspi_enum() {
         (R::ScrollArea, 49, "scroll pane"),
         (R::Status, 54, "status bar"),
         (R::Terminal, 60, "terminal"),
-        (R::Document, 82, "document frame"),
+        (R::Document, 39, "panel"),
         (R::Separator, 50, "separator"),
         (R::Toolbar, 63, "tool bar"),
     ];
@@ -1012,7 +1012,7 @@ fn a_person_writes_and_corrects_a_message_by_ear() {
         layout
     };
     let field = Some(WidgetId::from_raw(4));
-    let mut show = |h: &mut Harness, text: &str, caret| {
+    let show = |h: &mut Harness, text: &str, caret| {
         h.adapter
             .update(&typed(text, caret), field)
             .expect("update");
@@ -1115,5 +1115,69 @@ fn coming_back_to_the_window_starts_at_what_has_the_keyboard() {
     assert!(
         back.iter().any(|s| s.1 == button && s.2 == "focused"),
         "{back:?}"
+    );
+}
+
+/// Orca asks for the table around a cell, its place there and the name of its column.
+#[test]
+fn a_cell_says_its_place_and_the_name_of_its_column() {
+    use AccessRole as R;
+    let part = |id, label: &str, role, y, children| {
+        leaf(id, label, Semantics::new(role), y).with_children(children)
+    };
+    let row = |id: u64, name: &str, cells: [&str; 2], y| {
+        let cells = cells.iter().zip(1..);
+        let cells = cells.map(|(text, n)| part(id + n, text, R::Cell, y, vec![]));
+        part(id, name, R::Row, y, cells.collect())
+    };
+    let table = part(
+        10,
+        "Weather",
+        R::Table,
+        0.,
+        vec![
+            part(11, "City", R::ColumnHeader, 0., vec![]),
+            part(12, "Rain", R::ColumnHeader, 0., vec![]),
+            row(20, "Bergen", ["Bergen", "2250 mm"], 20.),
+            row(30, "Seville", ["Seville", "530 mm"], 40.),
+        ],
+    );
+    let mut h = Harness::new();
+    h.adapter.update(&table, None).expect("update");
+    h.inbox();
+    let table = "org.a11y.atspi.Table";
+    let ask =
+        |h: &mut Harness, member: &str, body| h.call(Harness::n(10), table, member, body).body;
+    let element = |id| vec![Value::object_ref(":1.0", Harness::n(id).path())];
+    let at = |row, column| vec![Value::Int32(row), Value::Int32(column)];
+    assert_eq!(ask(&mut h, "GetAccessibleAt", at(2, 1)), element(32));
+    let header = ask(&mut h, "GetColumnHeader", vec![Value::Int32(1)]);
+    assert_eq!(header, element(12));
+    let place = h.call(
+        Harness::n(32),
+        "org.freedesktop.DBus.Properties",
+        "Get",
+        vec![
+            Value::string("org.a11y.atspi.TableCell"),
+            Value::string("Position"),
+        ],
+    );
+    let place = place.body;
+    assert_eq!(place, vec![Value::variant(Value::Struct(at(2, 1)))]);
+}
+
+/// Orca said only "Place combo box", and not which one is chosen.
+#[test]
+fn a_folded_list_says_what_is_chosen() {
+    let semantics = Semantics::new(AccessRole::ComboBox).with_text_value("Bergen");
+    let mut h = Harness::new();
+    let list = leaf(10, "Place", semantics, 0.);
+    h.adapter.update(&list, None).expect("update");
+    h.inbox();
+    let said = h.call(Harness::n(10), A, "GetAttributes", vec![]).body;
+    let said = format!("{said:?}");
+    assert!(
+        said.contains("valuetext") && said.contains("Bergen"),
+        "{said}"
     );
 }

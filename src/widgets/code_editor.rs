@@ -113,6 +113,8 @@ pub struct CodeEditor {
     pressed_code: bool,
     origin: Option<Range<usize>>,
     auto: Option<f32>,
+    /// Escape was pressed, so the next Tab leaves instead of indenting.
+    leaving: bool,
     last_pointer: Point,
     /// The text being composed and its caret in bytes.
     preedit: Option<(String, usize)>,
@@ -189,6 +191,7 @@ impl CodeEditor {
             pressed_code: false,
             origin: None,
             auto: None,
+            leaving: false,
             last_pointer: Point::ZERO,
             preedit: None,
             preedit_prior: None,
@@ -939,6 +942,9 @@ impl Widget for CodeEditor {
             .with_text_value(self.model.doc().slice(part.clone()))
             .read_only(self.read_only)
             .with_actions(&actions);
+        if !self.read_only {
+            semantics = semantics.described("Escape, then Tab, leaves the editor");
+        }
         // The caret can be out of the part that is handed over.
         if part.start <= selected.start && selected.end <= part.end {
             semantics = semantics
@@ -1755,6 +1761,12 @@ impl CodeEditor {
             },
             Event::KeyDown { key, modifiers, .. } if focused => {
                 self.blink.restart();
+                // Whoever has no mouse gets out with Escape, then Tab.
+                let leaves = self.leaving && *key == Key::Tab;
+                self.leaving = false;
+                if leaves {
+                    return EventResponse::IGNORED;
+                }
                 if self.key(*key, *modifiers) {
                     repaint
                 } else {
@@ -1894,6 +1906,7 @@ impl CodeEditor {
                     let p = self.model.primary();
                     self.model.set_selections(vec![Selection::caret(p.head)]);
                 } else {
+                    self.leaving = true;
                     return false;
                 }
             }

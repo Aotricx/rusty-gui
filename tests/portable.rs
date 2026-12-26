@@ -694,3 +694,46 @@ fn a_phone_rests_between_two_blinks_and_not_while_something_moves() {
     assert!(ticks >= 331, "{ticks} in {time} ms");
     assert_eq!(painted, ticks);
 }
+
+/// In a browser a command printed its answer in silence.
+#[test]
+fn a_page_is_told_what_a_program_printed() {
+    use rusty_gui::{terminal::Pty, widgets::terminal::Terminal};
+    use std::{cell::RefCell, io, rc::Rc};
+    struct Shell(Rc<RefCell<Vec<u8>>>);
+    impl Pty for Shell {
+        fn try_read(&mut self) -> Vec<u8> {
+            self.0.take()
+        }
+        fn write_all(&mut self, _: &[u8]) -> io::Result<()> {
+            Ok(())
+        }
+        fn resize(&mut self, _: usize, _: usize) -> io::Result<()> {
+            Ok(())
+        }
+        fn is_alive(&mut self) -> bool {
+            true
+        }
+    }
+    let output = Rc::new(RefCell::new(b"$ ls".to_vec()));
+    let terminal = Terminal::new().with_pty(Shell(output.clone()));
+    let mut host = PortableHost::new(terminal, Theme::default_light());
+    host.resize(390., 300., 1., false);
+    host.frame();
+    for kind in [2, 3] {
+        host.event(kind, 60., 60., 0., 0., 0);
+    }
+    let mut told = |bytes: &[u8]| {
+        output.borrow_mut().extend(bytes);
+        host.event(0, 0., 0., 16., 0., 0);
+        host.frame();
+        let json = ipc::parse_json(std::str::from_utf8(host.access()).unwrap()).unwrap();
+        let node = json.as_array().unwrap()[0].clone();
+        let count = node.get("printed").and_then(|n| n.as_f64());
+        let news = node.get("news").and_then(|n| n.as_str());
+        (count, news.map(str::to_owned))
+    };
+    assert_eq!(told(b""), (Some(0.), Some(String::new())));
+    assert_eq!(told(b"\r\nsrc\r\n$ "), (Some(2.), Some("src\n$".into())));
+    assert_eq!(told(b"p"), (Some(2.), Some("src\n$".into())));
+}

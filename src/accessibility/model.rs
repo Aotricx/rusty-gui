@@ -377,6 +377,11 @@ pub struct Semantics {
     pub role_description: Option<String>,
     /// Sort state for column headers.
     pub sort: Option<AccessSort>,
+    /// How deep an item of a tree is, 1 at the outside.
+    pub level: Option<usize>,
+    /// Which one of how many an item is, counted from 1. A list that has only the rows in view in
+    /// the tree sets it, or a reader counts those.
+    pub place: Option<(usize, usize)>,
     /// Supported actions. `None` derives them from the role.
     pub actions: Option<Vec<AccessActionKind>>,
 }
@@ -522,6 +527,18 @@ impl Semantics {
     #[must_use]
     pub fn sorted(mut self, sort: AccessSort) -> Self {
         self.sort = Some(sort);
+        self
+    }
+    /// Sets how deep an item of a tree is, 1 at the outside.
+    #[must_use]
+    pub fn with_level(mut self, level: usize) -> Self {
+        self.level = Some(level);
+        self
+    }
+    /// Says that this is item `place` of `count`, counted from 1.
+    #[must_use]
+    pub fn with_place(mut self, place: usize, count: usize) -> Self {
+        self.place = Some((place, count));
         self
     }
     /// Adds `kind` to the declared actions, deriving the role defaults first when none were
