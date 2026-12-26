@@ -1261,6 +1261,7 @@ extern "C" fn el_selector_allowed(this: Id, _: Sel, selector: Sel) -> Bool {
                 | "accessibilityFrame"
                 | "accessibilityParent"
                 | "accessibilityChildren"
+                | "accessibilityChildrenInNavigationOrder"
                 | "accessibilityRows"
                 | "accessibilityVisibleRows"
                 | "accessibilityHeader"
@@ -1465,6 +1466,13 @@ fn register_element_class() {
                 el_children as *const c_void,
                 c"@@:",
             ),
+            // Without it VoiceOver goes by what is higher up, from a sidebar into the page beside
+            // it and back with every step.
+            (
+                "accessibilityChildrenInNavigationOrder",
+                el_children as *const c_void,
+                c"@@:",
+            ),
             (
                 "accessibilityPerformPress",
                 el_press as *const c_void,
@@ -1589,6 +1597,12 @@ pub(super) fn register(view: Id) {
         class_addMethod(
             view,
             sel("accessibilityChildren"),
+            view_children as *const c_void,
+            c"@@:".as_ptr(),
+        );
+        class_addMethod(
+            view,
+            sel("accessibilityChildrenInNavigationOrder"),
             view_children as *const c_void,
             c"@@:".as_ptr(),
         );
