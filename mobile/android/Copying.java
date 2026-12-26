@@ -7,6 +7,8 @@ final class Copying {
     interface Sides {
         /** Asks the widget with the focus. Whether it did anything. */
         boolean ask(boolean cut, int mods);
+        /** Copies what a cut would take away, which is nothing in a terminal. */
+        boolean before();
         /** What the last request copied. */
         String copied();
         /** Gives words to the system. Whether it took them. */
@@ -18,8 +20,7 @@ final class Copying {
      * letters. So a cut copies first, and takes the words away only once they are safe.
      */
     static boolean run(Sides sides, boolean cut, int mods) {
-        // Without the keys that were pressed, so that a program in a terminal hears of one cut.
-        boolean asked = sides.ask(false, cut ? 0 : mods);
+        boolean asked = cut ? sides.before() : sides.ask(false, mods);
         String words = asked ? sides.copied() : "";
         if (!words.isEmpty() && !sides.write(words)) return false;
         return cut ? sides.ask(true, mods) : asked;

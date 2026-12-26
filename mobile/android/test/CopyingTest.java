@@ -15,15 +15,16 @@ public final class CopyingTest {
         @Override public boolean ask(boolean cut, int mods) {
             copied = "";
             if (shell) {
-                // A menu that has nothing to copy never types into a program.
-                if (mods == 0) return false;
-                keys.add(cut ? "x" : "c");
+                // The marked words of a terminal can only be copied.
+                if (!cut && !text.isEmpty()) copied = text;
+                else keys.add(cut ? "x" : "c");
                 return true;
             }
             copied = text;
             if (cut) text = "";
             return true;
         }
+        @Override public boolean before() { return !shell && ask(false, 0); }
         @Override public String copied() { return copied; }
         @Override public boolean write(String words) {
             if (words.length() > room) return false;
@@ -52,9 +53,12 @@ public final class CopyingTest {
             same("before", field.board, "clipboard");
         }
         // The program in a terminal gets one key for one press.
-        field = new Field("", 100, true);
-        same(true, Copying.run(field, true, 2), "typed into a terminal");
-        same(List.of("x"), field.keys, "keys");
+        for (String marked : new String[] {"", "a line"}) {
+            field = new Field(marked, 100, true);
+            same(true, Copying.run(field, true, 2), "typed into a terminal");
+            same(List.of("x"), field.keys, "keys");
+            same("before", field.board, "clipboard");
+        }
         System.out.println("copying: passed");
     }
 }

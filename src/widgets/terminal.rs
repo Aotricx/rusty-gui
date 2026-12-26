@@ -668,6 +668,8 @@ impl Terminal {
             // something of its own with Ctrl+V.
             if m.meta || (m.ctrl && !cfg!(target_os = "macos")) {
                 match c.to_ascii_lowercase() {
+                    // The program gets the cut that follows, and the clipboard stays as it is.
+                    'c' if input_source() == InputSource::BeforeCut => return false,
                     'c' if self.selection.is_some() => {
                         let text = self.selected_text();
                         self.copy_out(&text);

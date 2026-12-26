@@ -298,6 +298,7 @@ final class RustView extends View implements Choreographer.FrameCallback {
     }
     private final Copying.Sides sides = new Copying.Sides() {
         @Override public boolean ask(boolean cut, int mods) { return send(cut ? CUT : COPY, 0, 0, 0, 0, mods, null); }
+        @Override public boolean before() { return send(COPY, 0, 0, 1, 0, 0, null); }
         @Override public String copied() { return new String(Native.clipboard(), StandardCharsets.UTF_8); }
         @Override public boolean write(String words) {
             try {

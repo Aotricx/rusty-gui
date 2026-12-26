@@ -71,6 +71,8 @@ pub(crate) enum InputSource {
     Key,
     /// A clipboard request from a menu or a Cmd shortcut, never a control byte.
     Command,
+    /// The copy that comes before a cut. A terminal has nothing that can be cut.
+    BeforeCut,
 }
 pub(crate) fn input_source() -> InputSource {
     SOURCE.get()
@@ -635,6 +637,7 @@ impl<W: Widget> PortableHost<W> {
         let typed = mods & 2 != 0 && mods & 9 == 0;
         let source = match kind {
             7 => InputSource::Key,
+            24 if a > 0. => InputSource::BeforeCut,
             24 | 25 if typed => InputSource::Key,
             23..=25 => InputSource::Command,
             _ => InputSource::Other,
@@ -799,7 +802,7 @@ impl<W: Widget> PortableHost<W> {
                             modifiers: Modifiers {
                                 ctrl: true,
                                 // A typed chord is Control alone, on every build target.
-                                meta: cfg!(target_os = "macos") && source == InputSource::Command,
+                                meta: cfg!(target_os = "macos") && source != InputSource::Key,
                                 ..Default::default()
                             },
                         }

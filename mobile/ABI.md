@@ -33,7 +33,7 @@ The modifier mask uses Shift 1, Control 2, Alt 4, Meta 8 and keypad location 16 
 | 20 | Reduced motion, or another look of the system | a = boolean. Call `rg_contrast(boolean)` before it, and before `rg_init`, when the person asked the system for more contrast |
 | 21 | Accessible focus | a = node ID |
 | 22 | Magnify | a = relative delta |
-| 23–25 | Paste, copy, cut | Paste in buffer, output through rg_clip and rg_clip_size |
+| 23–25 | Paste, copy, cut | Paste in buffer, output through rg_clip and rg_clip_size. For a copy a = 1 when a cut follows |
 | 26, 27 | Accessible increment, decrement | a = node ID |
 | 28 | Runtime wake | Dispatch even if display ticks are idle |
 | 29 | Piece of a large paste | UTF-8 bytes in buffer, split anywhere. The next kind 23 appends its own buffer and pastes the whole. Over 16 MiB in pieces, the paste is dropped, so refuse it first |
@@ -46,7 +46,7 @@ The modifier mask uses Shift 1, Control 2, Alt 4, Meta 8 and keypad location 16 
 | 36 | Come back | The words of `rg_saved` in the buffer |
 | 37 | Go to a place | A route in the buffer, as from a link or a notification while the app is open |
 
-For kinds 24 and 25, pass the Control bit in `mods` when the person typed Ctrl+C or Ctrl+X, so a terminal receives the control byte when it has nothing to copy. Pass 0 for menu and Command copies, which never type into a program. A system can refuse a copy, for example when it is too long. So for a cut send 24 first, write the clipboard, and send 25 only when that worked.
+For kinds 24 and 25, pass the Control bit in `mods` when the person typed Ctrl+C or Ctrl+X, so a terminal receives the control byte when it has nothing to copy. Pass 0 for menu and Command copies, which never type into a program. A system can refuse a copy, for example when it is too long. So for a cut send 24 with a = 1 first, write the clipboard when something was copied, and send 25 only when that worked.
 
 ## Touch
 
