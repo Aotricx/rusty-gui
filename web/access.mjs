@@ -231,13 +231,15 @@ export function accessibility(tree,send,trusted=()=>true,say=()=>{},met=()=>{}) 
                 const [,,w,h]=there.el.view;
                 Object.assign(there.el.floor.style,{left:there.before+w-1+'px',top:there.above+h-1+'px'});
                 there.el.base=[there.before,there.above];
-                rest(there.el);
             }
             // A text has words in it, not elements.
             if(row.parts.length||row.el.firstElementChild||row===top)fill(row.el,row.told?woven(row,list):list);
         }
         const before=document.activeElement;
         build(top);
+        // A detached view ignores scrollTop. Place the whole tree first so a
+        // reader returning to a list starts on the row the application shows.
+        for(const id of used)rest(views.get(id));
         news=said;
         for(const [how,words] of fresh)say(words.join('. '),how);
         const kept=new Set([...rows.values()].map(row=>row?.n?.id));

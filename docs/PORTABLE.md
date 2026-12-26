@@ -22,7 +22,11 @@ Serve the output directory over HTTP or HTTPS. Open site.html for the responsive
 HTML pages and index.html for the interactive gallery. Query parameters include
 `?section=calendar&dark`, `?section=controls&light` and `?section=email`.
 The gallery's standard theme follows the browser preference at mount. A
-screen reader can inspect the accompanying DOM. When a widget cycles keyboard
+screen reader can inspect the accompanying DOM. When a list opens again, check
+that the reader and the canvas show the same rows. Set scroll offsets only after
+the browser has attached the list and all its parents.
+
+When a widget cycles keyboard
 focus internally, dismiss popovers and use Escape then Tab to leave the surface.
 A widget that takes Escape itself, such as a terminal, cannot hold the keyboard:
 press Escape twice, then Tab or Shift+Tab.

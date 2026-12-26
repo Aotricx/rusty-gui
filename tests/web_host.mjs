@@ -16,6 +16,9 @@ function dom(t, platform='Linux x86_64') {
     class Node {
         style={}; dataset={}; attributes={}; childNodes=[]; handlers={};
         clientWidth=740; clientHeight=500; textContent='';
+        // A detached element has no scrolling box. A browser ignores these writes.
+        get scrollTop(){return this.top??0;}
+        set scrollTop(y){if(this.parentNode)this.top=y;}
         append(...nodes){for(const n of nodes)this.insertBefore(n,null);}
         insertBefore(n,at){
             n.remove();n.parentNode=this;
