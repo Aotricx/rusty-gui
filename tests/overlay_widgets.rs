@@ -886,3 +886,44 @@ fn a_menu_opens_clear_of_what_a_phone_draws_over() {
         assert!(b.y >= 59. && b.bottom() <= 810., "{b:?}");
     }
 }
+
+/// Where the last thing named "Row 39" ends when `list` is scrolled down as far as it goes, first
+/// with nothing in the way, then over a home indicator, then without it again.
+fn ends_over_a_home_indicator(list: impl Widget) -> [f32; 3] {
+    use rusty_gui::platform::portable::PortableHost;
+    fn find(node: &LayoutNode) -> Option<Rect> {
+        if node.label == "Row 39" {
+            return Some(node.bounds);
+        }
+        node.children.iter().find_map(find)
+    }
+    let mut app = PortableHost::new(list, Theme::default_dark()).edge_to_edge();
+    app.resize(390., 844., 3., true);
+    [0., 34., 0.].map(|bottom| {
+        app.insets(
+            Insets {
+                bottom,
+                ..Insets::ZERO
+            },
+            0.,
+        );
+        app.frame();
+        app.host.dispatch(&Event::Scroll {
+            pos: Point::new(195., 400.),
+            delta_x: 0.,
+            delta_y: 1e5,
+            modifiers: Modifiers::default(),
+        });
+        for _ in 0..40 {
+            app.event(0, 0., 0., 16., 0., 0);
+            app.frame();
+        }
+        find(&app.host.layout()).map_or(f32::NAN, |row| row.bottom())
+    })
+}
+
+#[test]
+fn the_last_row_of_a_list_stays_clear_of_a_home_indicator_that_appears_later() {
+    let rows = VirtualList::new(40, |n| format!("Row {n}"));
+    assert_eq!(ends_over_a_home_indicator(rows), [844., 810., 844.]);
+}
