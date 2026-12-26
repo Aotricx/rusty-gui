@@ -21,7 +21,8 @@ pub mod shape;
 mod widget;
 
 pub use editor::{
-    DiagramMessage, DiagramProgram, DiagramState, Guide, Handle, Style, StyleProp, Tool, ZOrder,
+    Align, ArrowKind, DiagramMessage, DiagramProgram, DiagramState, Guide, Handle, Style,
+    StyleProp, Tool, ZOrder,
 };
 pub use export::{ExportOptions, decode_images, export_png, export_svg};
 pub use fonts::{DiagramFont, prepare_fonts};

@@ -4,6 +4,7 @@ use rusty_gui::clipboard::{Clipboard, MemoryClipboard};
 use rusty_gui::diagram::{
     DiagramEditor, DiagramMessage, DiagramState, Element, ElementKind, Scene, Tool, ZOrder,
 };
+use rusty_gui::ipc::JsonValue;
 use rusty_gui::platform::headless::HeadlessHost;
 use rusty_gui::*;
 use std::{cell::RefCell, rc::Rc};
@@ -184,6 +185,89 @@ impl Rig {
             .widget
             .state_mut()
             .set_selection(ids.iter().map(|s| (*s).to_owned()).collect());
+    }
+    /// Presses the button with this label, scrolling the panel to it first.
+    fn press_button(&mut self, label: &str) {
+        self.focus();
+        let compact = self.h.compact;
+        let find = |r: &Self| {
+            let theme = Theme::default_light();
+            let ctx = UiContext {
+                theme: &theme,
+                focused: None,
+                scale_factor: 1.,
+                compact,
+                focus_visible: false,
+            };
+            let at = r.h.widget.button_rect(&ctx, label);
+            (at, r.h.widget.button_rect(&ctx, "Stroke red"))
+        };
+        let (mut at, over) = find(self);
+        for _ in 0..80 {
+            if at.is_some() {
+                break;
+            }
+            self.h.dispatch(&Event::Scroll {
+                pos: over.expect("the panel is open").center(),
+                delta_x: 0.,
+                delta_y: 20.,
+                modifiers: Modifiers::default(),
+            });
+            at = find(self).0;
+        }
+        let pos = at.unwrap_or_else(|| panic!("no button {label}")).center();
+        self.pull(pos, pos, pos);
+        self.h.layout();
+    }
+    /// Presses at `from`, moves by `mid` and lets go at `to`, all in the window.
+    fn pull(&mut self, from: Point, mid: Point, to: Point) {
+        self.h.dispatch(&Event::PointerDown {
+            pos: from,
+            button: MouseButton::Left,
+            modifiers: self.mods,
+        });
+        self.h.dispatch(&Event::PointerMove(mid));
+        self.h.dispatch(&Event::PointerMove(to));
+        self.h.dispatch(&Event::PointerUp {
+            pos: to,
+            button: MouseButton::Left,
+            modifiers: self.mods,
+        });
+    }
+    /// What the layout shows under this name.
+    fn node(&mut self, name: &str) -> Option<LayoutNode> {
+        fn find(n: &LayoutNode, name: &str) -> Option<LayoutNode> {
+            if n.label == name {
+                return Some(n.clone());
+            }
+            n.children.iter().find_map(|c| find(c, name))
+        }
+        find(&self.h.layout(), name)
+    }
+    fn menu_at(&mut self, p: P) {
+        let pos = self.at(p);
+        self.h.dispatch(&Event::ContextMenu { pos });
+        assert!(self.h.audit().is_empty(), "{:?}", self.h.audit());
+    }
+    fn menu_rows(&mut self) -> Vec<LayoutNode> {
+        let tree = self.h.layout();
+        let named = |n: &&LayoutNode| {
+            let said = n.semantics.as_ref().and_then(|s| s.name.as_deref());
+            said == Some("Context menu")
+        };
+        let menu = tree.children.iter().find(named);
+        menu.map(|m| m.children.clone()).unwrap_or_default()
+    }
+    fn menu_labels(&mut self) -> Vec<String> {
+        self.menu_rows().iter().map(|n| n.label.clone()).collect()
+    }
+    fn choose(&mut self, label: &str) {
+        let rows = self.menu_rows();
+        let row = rows.iter().find(|n| n.label.contains(label));
+        let names: Vec<_> = rows.iter().map(|n| &n.label).collect();
+        let pos = row.unwrap_or_else(|| panic!("{label}: {names:?}")).bounds;
+        self.pull(pos.center(), pos.center(), pos.center());
+        self.h.layout();
     }
     fn messages(&mut self) -> Vec<DiagramMessage> {
         self.h.widget.take_messages()
@@ -1223,4 +1307,190 @@ fn editing_text_only_repaints_when_the_caret_toggles() {
         assert!(!response.needs_repaint);
     }
     assert!(r.h.step_tick(530.).expect("armed").needs_repaint);
+}
+
+fn number(v: Option<&(String, JsonValue)>) -> Option<Vec<f64>> {
+    match v {
+        Some((_, JsonValue::Array(a))) => a.iter().map(JsonValue::as_f64).collect(),
+        _ => None,
+    }
+}
+
+#[test]
+fn an_elbow_arrow_runs_level_and_upright_and_follows_its_shapes() {
+    let mut r = Rig::new(two_boxes());
+    r.tool(Tool::Arrow);
+    r.press_button("Elbow arrow");
+    r.press_button("Ends with triangle");
+    r.press_button("Starts with circle");
+    // From the right side of the first box to the left side of the second one.
+    r.drag((522., 240.), (638., 370.));
+    let level = |e: &Element| {
+        let ways = e.points.windows(2);
+        assert!(e.points.len() > 2, "{:?}", e.points);
+        for w in ways {
+            assert!(w[0].0 == w[1].0 || w[0].1 == w[1].1, "{:?}", e.points);
+        }
+    };
+    let arrow = |r: &Rig| {
+        let all = r.live().into_iter();
+        let mut arrows = all.filter(|e| e.kind == ElementKind::Arrow);
+        arrows.next().cloned().expect("an arrow")
+    };
+    let a = arrow(&r);
+    level(&a);
+    assert_eq!(a.end_arrowhead.as_deref(), Some("triangle"));
+    assert_eq!(a.start_arrowhead.as_deref(), Some("circle"));
+    let end = a.end_binding.as_ref().expect("bound");
+    let held = number(end.extras.iter().find(|(k, _)| k == "fixedPoint"));
+    assert_eq!(held, Some(vec![0., 0.5]), "the middle of the left side");
+    // The second box moves below the first one: the arrow finds another way.
+    r.tool(Tool::Select);
+    r.drag((690., 370.), (450., 480.));
+    let b = arrow(&r);
+    level(&b);
+    assert!(b.points != a.points);
+    let (bx, last) = (r.el("b"), b.points.last().expect("an end"));
+    let tip = (b.x + last.0, b.y + last.1);
+    assert!((tip.1 - (bx.y + bx.height / 2.)).abs() < 0.1 && tip.0 < bx.x);
+    // The scene says so to Excalidraw, and reads the same again.
+    let again = Scene::parse(&r.st().to_json()).expect("a scene");
+    let same = again.element(&b.id).expect("the arrow");
+    assert!(same.elbowed && same.points == b.points);
+    // Straight again, it has no corners.
+    r.select(&[&b.id]);
+    r.press_button("Straight arrow");
+    assert_eq!(arrow(&r).points.len(), 2);
+}
+
+#[test]
+fn shapes_line_up_spread_and_flip_with_their_writing() {
+    let mut scene = two_boxes();
+    let mut c = scene.element("a").expect("a box").clone();
+    c.id = "c".into();
+    (c.x, c.y) = (800., 100.);
+    scene.elements.push(c);
+    let mut r = Rig::new(scene);
+    r.select(&["a", "b", "c"]);
+    let xs = |r: &Rig| ["a", "b", "c"].map(|id| r.el(id).x);
+    r.press_button("Line up at the top");
+    assert_eq!(["a", "b", "c"].map(|id| r.el(id).y), [100.; 3]);
+    r.press_button("Same room side by side");
+    let [a, b, c] = xs(&r);
+    assert_eq!((a, c), (400., 800.), "the outer two stay");
+    assert!((b - (a + 120.) - (c - (b + 100.))).abs() < 0.01);
+    r.press_button("Flip left to right");
+    assert_eq!(xs(&r), [800., 610., 400.]);
+    r.cmd('z');
+    assert_eq!(xs(&r), [a, b, c], "one step back");
+    // One alone has nothing to line up with.
+    r.select(&["a"]);
+    assert!(labels_on_screen(&r, &["Line up at the top"]).is_empty());
+}
+
+#[test]
+fn the_menu_acts_on_what_is_under_the_pointer() {
+    let mut r = Rig::new(two_boxes());
+    r.focus();
+    r.menu_at((460., 240.));
+    assert_eq!(r.st().selection(), ["a"]);
+    r.choose("Copy look");
+    r.menu_at((690., 370.));
+    r.choose("Paste look");
+    assert_eq!(r.el("b").background_color, "#ffc9c9");
+    r.menu_at((690., 370.));
+    r.choose("Lock");
+    assert!(r.el("b").locked && r.st().selection().is_empty());
+    r.click((690., 370.));
+    assert!(r.st().selection().is_empty(), "locked shapes stay alone");
+    r.menu_at((690., 370.));
+    r.choose("Unlock");
+    assert_eq!(r.st().selection(), ["b"]);
+    // Nowhere in particular: the canvas.
+    r.menu_at((300., 560.));
+    assert!(r.menu_labels().contains(&"Canvas color…".to_owned()));
+    r.key(Key::Escape);
+    assert!(r.menu_labels().is_empty());
+    r.menu_at((300., 560.));
+    r.choose("Clear the canvas");
+    assert!(r.live().is_empty());
+    r.cmd('z');
+    assert_eq!(r.live().len(), 2);
+}
+
+#[test]
+fn any_color_can_be_chosen_and_taken_back_in_one_step() {
+    for compact in [false, true] {
+        let mut r = Rig::themed(two_boxes(), Theme::default_dark(), compact);
+        r.select(&["a"]);
+        if compact {
+            r.press_button("Properties");
+        }
+        let before = r.el("a").background_color.clone();
+        r.press_button("Another background color");
+        assert!(r.h.audit().is_empty(), "{:?}", r.h.audit());
+        let shade = r
+            .node("Saturation and brightness")
+            .expect("a field of colors")
+            .bounds;
+        let from = Point::new(shade.x + 4., shade.y + 4.);
+        let to = Point::new(shade.right() - 4., shade.y + 10.);
+        r.pull(from, shade.center(), to);
+        let now = r.el("a").background_color.clone();
+        assert!(
+            now != before && now.starts_with('#') && now.len() == 7,
+            "{now}"
+        );
+        r.key(Key::Escape);
+        assert!(r.node("Saturation and brightness").is_none());
+        r.cmd('z');
+        assert_eq!(r.el("a").background_color, before, "one pull is one step");
+    }
+}
+
+#[test]
+fn letters_and_the_place_of_text_can_be_chosen() {
+    let mut r = Rig::new(two_boxes());
+    r.double_click((460., 240.));
+    r.h.dispatch(&Event::TextInput("plan".into()));
+    r.key(Key::Escape);
+    r.select(&["a"]);
+    r.key(Key::Escape);
+    let before = r.h.render().data;
+    r.select(&["a"]);
+    r.press_button("Code letters");
+    r.key(Key::Escape);
+    let seen = r.h.render().data;
+    assert!(seen != before, "the letters look different");
+    r.select(&["a"]);
+    r.press_button("Text at the right");
+    r.press_button("Text at the bottom");
+    let t = r.live().into_iter().find(|e| e.kind == ElementKind::Text);
+    let t = t.expect("the label").clone();
+    let a = r.el("a").clone();
+    assert_eq!(t.font_family, 8);
+    assert!(t.x + t.width > a.x + a.width - 12. && t.y + t.height > a.y + a.height - 12.);
+    // The next text has these letters too.
+    r.click((300., 520.));
+    r.tool(Tool::Text);
+    r.click((700., 500.));
+    r.h.dispatch(&Event::TextInput("next".into()));
+    r.key(Key::Escape);
+    let next = r.live().into_iter().find(|e| e.text == "next");
+    assert_eq!(next.expect("the text").font_family, 8);
+}
+
+#[test]
+fn a_resting_pointer_shows_the_name_of_a_button() {
+    let mut r = Rig::new(two_boxes());
+    let button = r.node("Zoom in").expect("a button").bounds;
+    r.h.dispatch(&Event::PointerMove(button.center()));
+    let before = r.h.render().data;
+    r.h.layout();
+    for _ in 0..4 {
+        r.h.step_tick(100.);
+    }
+    assert!(r.h.render().data == before, "not at once");
+    r.h.step_tick(100.);
+    assert!(r.h.render().data != before);
 }

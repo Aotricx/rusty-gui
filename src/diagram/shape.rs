@@ -490,6 +490,37 @@ pub fn shape_sets(e: &Element) -> Vec<ShapeSet> {
     }
 }
 
+/// The way of an elbow arrow, its corners rounded as Excalidraw rounds them.
+fn elbow_path(points: &[P]) -> String {
+    use std::fmt::Write;
+    let far = |a: P, b: P| (a.0 - b.0).hypot(a.1 - b.1);
+    let mut d = format!("M {} {}", points[0].0, points[0].1);
+    for w in points.windows(3) {
+        let (before, corner, after) = (w[0], w[1], w[2]);
+        let r = 16f64
+            .min(far(corner, after) / 2.)
+            .min(far(corner, before) / 2.);
+        let near = |to: P| {
+            let l = far(corner, to).max(1e-9);
+            (
+                corner.0 + (to.0 - corner.0) / l * r,
+                corner.1 + (to.1 - corner.1) / l * r,
+            )
+        };
+        let (a, b) = (near(before), near(after));
+        // Writing to a text cannot fail.
+        let _ = write!(
+            d,
+            " L {} {} Q {} {}, {} {}",
+            a.0, a.1, corner.0, corner.1, b.0, b.1
+        );
+    }
+    if let Some(l) = points.last() {
+        let _ = write!(d, " L {} {}", l.0, l.1);
+    }
+    d
+}
+
 fn linear_sets(e: &Element) -> Vec<ShapeSet> {
     let o = options_for(e, false);
     let t = element_tagging(e, &o, true);
@@ -499,7 +530,9 @@ fn linear_sets(e: &Element) -> Vec<ShapeSet> {
         e.points.clone()
     };
     let mut g = Rough::new(o.clone());
-    let main = if e.roundness.is_some() {
+    let main = if e.elbowed && points.len() > 1 {
+        g.path(&elbow_path(&points))
+    } else if e.roundness.is_some() {
         g.curve(&points)
     } else if o.fill {
         g.polygon(&points)

@@ -276,6 +276,7 @@ fn same_shape(a: &Element, b: &Element) -> bool {
         && a.simulate_pressure == b.simulate_pressure
         && a.start_arrowhead == b.start_arrowhead
         && a.end_arrowhead == b.end_arrowhead
+        && a.elbowed == b.elbowed
         && a.points == b.points
         && a.pressures == b.pressures
 }

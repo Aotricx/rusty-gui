@@ -69,13 +69,12 @@ impl Command {
             Draw::Text(t) => {
                 let [a, b, c, d, _, _] = map.0;
                 if clips.is_empty() && a == 1. && d == 1. && b == 0. && c == 0. {
-                    target.canvas().draw_text(
-                        &t.text,
-                        map.transform_point(t.origin),
-                        t.font_size,
-                        t.weight,
-                        t.color,
-                    );
+                    let at = map.transform_point(t.origin);
+                    t.with_style(|| {
+                        target
+                            .canvas()
+                            .draw_text(&t.text, at, t.font_size, t.weight, t.color);
+                    });
                     return;
                 }
                 self.text(target, t);
@@ -144,13 +143,12 @@ impl Command {
             (t.origin.x - line.x) * magnify,
             (t.origin.y - line.y) * magnify,
         );
-        pixels.canvas_at(corner).draw_text(
-            &t.text,
-            origin,
-            t.font_size * magnify,
-            t.weight,
-            t.color,
-        );
+        let size = t.font_size * magnify;
+        t.with_style(|| {
+            pixels
+                .canvas_at(corner)
+                .draw_text(&t.text, origin, size, t.weight, t.color);
+        });
         self.blit(
             target,
             Rect::new(

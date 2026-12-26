@@ -2,6 +2,7 @@
 //! bindings, undo, clipboard and drawing of the overlay. [`DiagramProgram`] plugs it
 //! into [`crate::graphics::VectorCanvas`].
 
+use super::fonts::DiagramFont;
 use super::geom::{self, hit, local_box, pivot, raw_bounds, rot, union_bounds};
 use super::history::{History, Snapshot};
 use super::images::{self, Loaded};
@@ -24,7 +25,10 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
+mod arrange;
+mod elbow;
 mod text;
+pub use arrange::Align;
 use text::TextEdit;
 
 use crate::{
@@ -164,6 +168,18 @@ pub struct Style {
     pub rounded: bool,
     /// Text size.
     pub font_size: f64,
+    /// Letters of text.
+    pub font: DiagramFont,
+    /// `left`, `center` or `right`.
+    pub text_align: String,
+    /// Where text sits in a shape: `top`, `middle` or `bottom`.
+    pub vertical_align: String,
+    /// How arrows run.
+    pub arrow: ArrowKind,
+    /// What an arrow starts with.
+    pub start_arrowhead: Option<String>,
+    /// What an arrow ends with.
+    pub end_arrowhead: Option<String>,
 }
 impl Default for Style {
     fn default() -> Self {
@@ -177,7 +193,41 @@ impl Default for Style {
             opacity: 100.,
             rounded: true,
             font_size: 20.,
+            font: DiagramFont::Hand,
+            text_align: "left".into(),
+            vertical_align: "middle".into(),
+            arrow: ArrowKind::Round,
+            start_arrowhead: None,
+            end_arrowhead: Some("arrow".into()),
         }
+    }
+}
+
+/// How an arrow runs from one point to the next.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ArrowKind {
+    /// Straight, with sharp corners.
+    Sharp,
+    /// In a curve.
+    Round,
+    /// Level and upright only, around the shapes it joins.
+    Elbow,
+}
+impl ArrowKind {
+    /// How `e` runs.
+    pub fn of(e: &Element) -> Self {
+        match (e.elbowed, e.roundness.is_some()) {
+            (true, _) => Self::Elbow,
+            (_, true) => Self::Round,
+            _ => Self::Sharp,
+        }
+    }
+    fn wear(self, e: &mut Element) {
+        e.elbowed = self == Self::Elbow;
+        e.roundness = (self == Self::Round).then_some(Roundness {
+            kind: 2,
+            value: None,
+        });
     }
 }
 
@@ -202,6 +252,18 @@ pub enum StyleProp {
     Rounded(bool),
     /// Text size.
     FontSize(f64),
+    /// Letters of text.
+    Font(DiagramFont),
+    /// `left`, `center` or `right`.
+    TextAlign(String),
+    /// `top`, `middle` or `bottom` in a shape.
+    VerticalAlign(String),
+    /// How arrows run.
+    Arrow(ArrowKind),
+    /// What arrows start with: `arrow`, `triangle`, `circle`, `bar`, `diamond`, or nothing.
+    StartArrowhead(Option<String>),
+    /// What arrows end with.
+    EndArrowhead(Option<String>),
 }
 
 /// Stacking command.
@@ -387,6 +449,7 @@ pub struct DiagramState {
     hover: Option<String>,
     revision: u64,
     drag_mods: Modifiers,
+    copied_style: Option<Style>,
 }
 impl Default for DiagramState {
     fn default() -> Self {
@@ -422,6 +485,7 @@ impl Default for DiagramState {
             hover: None,
             revision: 0,
             drag_mods: Modifiers::default(),
+            copied_style: None,
         }
     }
 }
@@ -713,6 +777,10 @@ impl DiagramState {
     pub fn set_snap_to_objects(&mut self, on: bool) {
         self.snap_objects = on;
     }
+    /// Whether moved shapes snap to the edges and middles of others.
+    pub fn snaps_to_objects(&self) -> bool {
+        self.snap_objects
+    }
 
     /// Applies a style change to the selection and to the defaults for new elements.
     pub fn apply_style(&mut self, prop: StyleProp) {
@@ -726,17 +794,25 @@ impl DiagramState {
             StyleProp::Opacity(o) => self.style.opacity = *o,
             StyleProp::Rounded(r) => self.style.rounded = *r,
             StyleProp::FontSize(s) => self.style.font_size = *s,
+            StyleProp::Font(f) => self.style.font = *f,
+            StyleProp::TextAlign(a) => self.style.text_align.clone_from(a),
+            StyleProp::VerticalAlign(a) => self.style.vertical_align.clone_from(a),
+            StyleProp::Arrow(a) => self.style.arrow = *a,
+            StyleProp::StartArrowhead(h) => self.style.start_arrowhead.clone_from(h),
+            StyleProp::EndArrowhead(h) => self.style.end_arrowhead.clone_from(h),
         }
         if self.selection.is_empty() {
             return;
         }
         let ids = self.with_bound_text(&self.selection.clone());
         self.edit(|s| {
+            let mut turned = Vec::new();
             for id in &ids {
                 let Some(e) = s.scene.element_mut(id) else {
                     continue;
                 };
                 let text = e.kind == ElementKind::Text;
+                let arrow = e.kind == ElementKind::Arrow;
                 match &prop {
                     StyleProp::StrokeColor(c) => e.stroke_color = c.clone(),
                     StyleProp::Background(c) if !text => e.background_color = c.clone(),
@@ -745,7 +821,7 @@ impl DiagramState {
                     StyleProp::StrokeStyle(v) if !text => e.stroke_style = v.clone(),
                     StyleProp::Roughness(r) if !text => e.roughness = *r,
                     StyleProp::Opacity(o) => e.opacity = *o,
-                    StyleProp::Rounded(r) if !text => {
+                    StyleProp::Rounded(r) if !text && !arrow => {
                         e.roundness = if *r {
                             Some(Roundness {
                                 kind: if e.kind.is_linear() { 2 } else { 3 },
@@ -756,9 +832,33 @@ impl DiagramState {
                         };
                     }
                     StyleProp::FontSize(v) if text => e.font_size = *v,
+                    StyleProp::Font(f) if text => e.font_family = f.family(),
+                    StyleProp::TextAlign(a) if text => e.text_align.clone_from(a),
+                    // Text of its own has no room around it.
+                    StyleProp::VerticalAlign(a) if text && e.container_id.is_some() => {
+                        e.vertical_align.clone_from(a);
+                    }
+                    StyleProp::Arrow(kind) if arrow => {
+                        if ArrowKind::of(e) == *kind {
+                            continue;
+                        }
+                        let was = e.elbowed;
+                        kind.wear(e);
+                        // The corners an elbow arrow found belong to nobody.
+                        if was && e.points.len() > 2 {
+                            e.points = vec![e.points[0], e.points[e.points.len() - 1]];
+                            e.fit_to_points();
+                        }
+                        turned.push(id.clone());
+                    }
+                    StyleProp::StartArrowhead(h) if arrow => e.start_arrowhead.clone_from(h),
+                    StyleProp::EndArrowhead(h) if arrow => e.end_arrowhead.clone_from(h),
                     _ => continue,
                 }
                 e.touch();
+            }
+            for id in &turned {
+                s.run_anew(id);
             }
             for id in &ids {
                 s.refit_text(id);
@@ -951,6 +1051,8 @@ impl DiagramState {
             "image/png"
         } else if bytes.starts_with(&[0xff, 0xd8]) {
             "image/jpeg"
+        } else if bytes.starts_with(b"GIF8") {
+            "image/gif"
         } else if bytes.starts_with(b"BM") {
             "image/bmp"
         } else {
@@ -1210,6 +1312,8 @@ impl DiagramState {
             e.roughness = st.roughness;
         } else {
             e.font_size = st.font_size;
+            e.font_family = st.font.family();
+            e.text_align = st.text_align;
         }
         if st.rounded {
             e.roundness = match kind {
@@ -1217,7 +1321,7 @@ impl DiagramState {
                     kind: 3,
                     value: None,
                 }),
-                ElementKind::Arrow | ElementKind::Line => Some(Roundness {
+                ElementKind::Line => Some(Roundness {
                     kind: 2,
                     value: None,
                 }),
@@ -1225,7 +1329,9 @@ impl DiagramState {
             };
         }
         if kind == ElementKind::Arrow {
-            e.end_arrowhead = Some("arrow".into());
+            st.arrow.wear(&mut e);
+            e.start_arrowhead = st.start_arrowhead;
+            e.end_arrowhead = st.end_arrowhead;
         }
         if kind.is_linear() {
             e.points = vec![(0., 0.)];
@@ -1344,6 +1450,10 @@ impl DiagramState {
         let Some(arrow) = self.scene.element(id).cloned() else {
             return;
         };
+        if arrow.elbowed {
+            self.reroute(id);
+            return;
+        }
         let mut abs: Vec<P> = arrow
             .points
             .iter()
@@ -1413,7 +1523,29 @@ impl DiagramState {
             if let Some(s) = self.scene.element_mut(&t) {
                 s.bound_elements.push((arrow_id.to_owned(), "arrow".into()));
             }
+            self.hold(arrow_id, is_end, p);
             self.retarget_arrow(arrow_id, std::slice::from_ref(&t));
+        }
+    }
+    /// An arrow that runs another way now meets its shapes anew.
+    fn run_anew(&mut self, id: &str) {
+        let Some(e) = self.scene.element(id) else {
+            return;
+        };
+        let abs: Vec<P> = e.points.iter().map(|p| (e.x + p.0, e.y + p.1)).collect();
+        let shapes: Vec<String> = [&e.start_binding, &e.end_binding]
+            .into_iter()
+            .flatten()
+            .map(|b| b.element_id.clone())
+            .collect();
+        if let (Some(&a), Some(&b)) = (abs.first(), abs.last()) {
+            self.hold(id, false, a);
+            self.hold(id, true, b);
+        }
+        if shapes.is_empty() {
+            self.reroute(id);
+        } else {
+            self.retarget_arrow(id, &shapes);
         }
     }
 
@@ -1450,6 +1582,11 @@ impl DiagramState {
             }
         }
     }
+}
+
+/// Whether point `i` of a line can be moved. An elbow arrow finds its corners itself.
+fn is_handle(e: &Element, i: usize) -> bool {
+    !e.elbowed || i == 0 || i + 1 == e.points.len()
 }
 
 /// Stores absolute points on a linear element, moving its origin to the first point.
@@ -1526,6 +1663,9 @@ impl DiagramState {
         let r = if self.touch { 14. } else { 8. };
         let c = pivot(e);
         for (i, &(px, py)) in e.points.iter().enumerate().rev() {
+            if !is_handle(e, i) {
+                continue;
+            }
             let s = self.to_screen(rot((e.x + px, e.y + py), c, e.angle));
             if (s.x - pos.x).abs() <= r && (s.y - pos.y).abs() <= r {
                 return Some((e.id.clone(), i));
@@ -1538,7 +1678,7 @@ impl DiagramState {
     fn bends(&self) -> Vec<(usize, P)> {
         let sel = self.selected_elements();
         let [e] = sel.as_slice() else { return vec![] };
-        if !e.kind.is_linear() || e.kind == ElementKind::Freedraw {
+        if !e.kind.is_linear() || e.kind == ElementKind::Freedraw || e.elbowed {
             return vec![];
         }
         // The label of a straight arrow is there already.
@@ -2030,6 +2170,7 @@ impl DiagramState {
                     }
                     set_linear_points(e, &abs);
                 }
+                self.reroute(&id);
                 // A label stays in the middle.
                 self.update_bindings(std::slice::from_ref(&id));
                 HANDLED
@@ -2063,6 +2204,12 @@ impl DiagramState {
                 let a = (dy.atan2(dx) / (PI15)).round() * PI15;
                 dx = len * a.cos();
                 dy = len * a.sin();
+            }
+            if e.elbowed {
+                // Its start may have moved to the side of a shape.
+                e.points = vec![(0., 0.), (to.0 - e.x, to.1 - e.y)];
+                self.reroute(id);
+                return;
             }
             e.points = vec![(0., 0.), (dx, dy)];
             e.fit_to_points();
@@ -2141,6 +2288,14 @@ impl DiagramState {
                 .and_then(|e| e.points.last().map(|&(x, y)| (e.x + x, e.y + y)));
             if let Some(end) = end {
                 self.bind_endpoint(id, true, end);
+            }
+            // Only now is it known where the start points to.
+            let start = self
+                .scene
+                .element(id)
+                .and_then(|e| e.start_binding.as_ref());
+            if let Some(shape) = start.map(|b| b.element_id.clone()) {
+                self.retarget_arrow(id, &[shape]);
             }
         }
         self.set_selection(vec![id.to_owned()]);
@@ -2463,7 +2618,7 @@ const PI15: f64 = std::f64::consts::PI / 12.;
 // Keyboard, clipboard, files and event dispatch
 // ---------------------------------------------------------------------------------------
 impl DiagramState {
-    fn copy_selection(&mut self) -> bool {
+    pub(super) fn copy_selection(&mut self) -> bool {
         let ids = self.with_bound_text(&self.selection.clone());
         if ids.is_empty() {
             return false;
@@ -2489,7 +2644,7 @@ impl DiagramState {
         };
         self.clipboard.write_text(&doc.to_json_string()).is_ok()
     }
-    fn paste(&mut self) {
+    pub(super) fn paste(&mut self) {
         let at = self.to_scene(self.pointer);
         let center = self.to_scene(Point::new(self.view.width / 2., self.view.height / 2.));
         if let Ok(Some(text)) = self.clipboard.read_text() {
@@ -2549,6 +2704,16 @@ impl DiagramState {
                 }
             }
             Key::Delete | Key::Backspace => self.delete_selection(),
+            Key::ArrowLeft | Key::ArrowRight | Key::ArrowUp | Key::ArrowDown
+                if cmd && m.shift && self.selection.len() > 1 =>
+            {
+                self.align(match key {
+                    Key::ArrowLeft => Align::Left,
+                    Key::ArrowRight => Align::Right,
+                    Key::ArrowUp => Align::Top,
+                    _ => Align::Bottom,
+                });
+            }
             Key::ArrowLeft | Key::ArrowRight | Key::ArrowUp | Key::ArrowDown => {
                 if self.selection.is_empty() {
                     return IGNORED;
@@ -2569,6 +2734,9 @@ impl DiagramState {
                 'y' => self.redo(),
                 'a' => self.select_all(),
                 'd' => self.duplicate(),
+                'c' if m.alt => self.copy_style(),
+                'v' if m.alt => self.paste_style(),
+                'l' if m.shift => self.lock_selection(),
                 'g' if m.shift => self.ungroup(),
                 'g' => self.group(),
                 'c' => {
@@ -2596,6 +2764,8 @@ impl DiagramState {
                 }),
                 _ => return IGNORED,
             },
+            Key::Character('h' | 'H') if m.shift && !self.selection.is_empty() => self.flip(true),
+            Key::Character('v' | 'V') if m.shift && !self.selection.is_empty() => self.flip(false),
             Key::Character(c) if m.shift && (c == '!' || c == '1') => self.zoom_to_fit_all(),
             Key::Character(c) if m.shift && (c == '@' || c == '2') => self.zoom_to_fit(),
             Key::Character(c) if m.alt => {
@@ -2614,7 +2784,7 @@ impl DiagramState {
         HANDLED
     }
 
-    fn zoom_to_fit_all(&mut self) {
+    pub(super) fn zoom_to_fit_all(&mut self) {
         let keep = std::mem::take(&mut self.selection);
         self.zoom_to_fit();
         self.selection = keep;
@@ -3042,7 +3212,10 @@ impl DiagramState {
                         .build();
                     frame.fill(&path, Fill::new(accent.with_alpha(0.45)));
                 }
-                for &(px, py) in &e.points {
+                for (i, &(px, py)) in e.points.iter().enumerate() {
+                    if !is_handle(e, i) {
+                        continue;
+                    }
                     let s = self.to_screen(rot((e.x + px, e.y + py), c, e.angle));
                     let path = PathBuilder::new().circle(s, r).build();
                     frame.fill(&path, Fill::new(theme.palette.surface));
