@@ -1361,16 +1361,6 @@ pub(crate) struct RasterPlacement {
     pub picture: u64,
 }
 
-#[cfg(target_os = "macos")]
-pub(crate) fn shape_truetype_line(
-    text: &str,
-    font_size: f32,
-    scale_factor: f32,
-    weight: FontWeight,
-) -> Option<Vec<RasterPlacement>> {
-    shape_truetype_span(text, font_size, scale_factor, weight, f32::MIN..f32::MAX)
-}
-
 /// Rasterizes only the glyphs that start before `visible.end` and end after `visible.start`,
 /// in physical pixels from the line's left edge: a long line of large text would otherwise
 /// hold a bitmap for every character it has.
@@ -1448,7 +1438,7 @@ fn place_glyphs(
             baseline_y_px: baseline + g.offset.y * scale_factor,
             raster,
             #[cfg(target_os = "macos")]
-            picture: (key.face as u64) << 16 | u64::from(key.glyph_id),
+            picture: ((key.face as u64) << 8 | key.weight as u64) << 16 | u64::from(key.glyph_id),
         });
         pen += g.advance;
     }

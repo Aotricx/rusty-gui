@@ -788,56 +788,28 @@ impl Default for Glyphs {
 }
 
 impl Glyphs {
-    /// Appends atlas glyph instances for one TrueType span whose line box starts at `origin`
-    /// (physical position derived with `scale`). `None` asks the caller to use the CPU path.
+    /// Appends the letters of one TrueType span whose line box starts at `origin` (physical
+    /// position derived with `scale`), as far as the clip shows them: a long line holds many more.
+    /// `None` asks the caller to use the CPU path.
     #[allow(clippy::too_many_arguments)]
     fn glyphs(
         &mut self,
         list: &mut DrawList,
         used: &mut [Option<u64>; MAX_PAGES],
-        mut i: Instance,
+        i: Instance,
         text: &str,
         origin: Point,
         run: &crate::scene::TextRun,
         scale: f32,
     ) -> Option<()> {
-        let shaped = font::shape_truetype_line(text, run.font_size, scale, run.weight)?;
-        if crate::text::bidi::has_rtl(text) {
-            return self.placed(list, used, i, &shaped, origin, run, scale);
-        }
-        for (ch, sg) in text.chars().zip(shaped) {
-            let g = &sg.raster;
-            if g.width == 0 || g.height == 0 {
-                continue;
-            }
-            let key = GlyphKey {
-                // The families behind a role change with the settings.
-                face: font::tracking_key(),
-                glyph: ch as u32,
-                physical_size: ((run.font_size * scale).max(1.) * 10.).round() as u32,
-                weight: run.weight,
-                subpixel_bin: 0,
-            };
-            let region = self.atlas.insert(key, g.width, g.height, &g.coverage)?;
-            // A single scene larger than the budget must replay on the CPU,
-            // never draw earlier instances with a recycled page.
-            let generation = used[region.page].get_or_insert(region.generation);
-            if *generation != region.generation {
-                return None;
-            }
-            i.bounds = [
-                (origin.x * scale + sg.x_px).round() + g.offset_x as f32,
-                (origin.y * scale + sg.baseline_y_px).round() + g.offset_y as f32,
-                g.width as f32,
-                g.height as f32,
-            ];
-            i.uv = region.uv;
-            list.push(Kind::Glyph(region.page), i);
-        }
-        Some(())
+        // No glyph reaches two ems beyond its advance.
+        let (left, margin) = (origin.x * scale, run.font_size * scale * 2.);
+        let visible = i.clip[0] - left - margin..i.clip[2] - left + margin;
+        let shaped = font::shape_truetype_span(text, run.font_size, scale, run.weight, visible)?;
+        self.placed(list, used, i, &shaped, origin, run, scale)
     }
 
-    /// [`Self::glyphs`] for glyphs that do not stand for one letter each.
+    /// [`Self::glyphs`] for glyphs that have their places.
     #[allow(clippy::too_many_arguments)]
     fn placed(
         &mut self,
@@ -856,8 +828,8 @@ impl Glyphs {
             }
             let key = GlyphKey {
                 face: sg.picture,
-                // No letter has this number.
-                glyph: u32::MAX,
+                // `picture` names the glyph too.
+                glyph: 0,
                 physical_size: ((run.font_size * scale).max(1.) * 10.).round() as u32,
                 weight: run.weight,
                 subpixel_bin: 0,
@@ -2858,6 +2830,45 @@ mod tests {
         // What went out of sight makes room.
         assert_eq!(hits(&photos[3..]), Some(1));
         assert_eq!(hits(&photos), Some(1));
+        Ok(())
+    }
+
+    /// A key or a picture written as letters, pasted into a field of one line.
+    #[test]
+    fn only_the_visible_part_of_a_long_line_goes_to_the_graphics_card() -> Result<(), &'static str>
+    {
+        use crate::{
+            FontWeight,
+            scene::{SceneBuilder, TextRun},
+        };
+        // SAFETY: a new pool, and the default device or nil.
+        let (_pool, device) = unsafe {
+            (
+                Owned::new(msg_id(cls("NSAutoreleasePool"), sel("new"))).ok_or("pool")?,
+                Owned::new(MTLCreateSystemDefaultDevice()),
+            )
+        };
+        let Some(device) = device else {
+            return Ok(());
+        };
+        let text = "aGVsbG8gd29ybGQh".repeat(12_500);
+        let mut scene = SceneBuilder::with_background(Color::WHITE);
+        scene.push_clip(Rect::new(20., 0., 300., 40.));
+        scene.text(TextRun::new(
+            text,
+            Point::new(-5000., 10.),
+            13.,
+            FontWeight::Regular,
+            Color::BLACK,
+        ));
+        let scene = scene.finish();
+        let (mut frame, mut cache) = (Glyphs::default(), ImageCache::default());
+        let list = frame.prepare(device.0, &mut cache, &scene, 2., [800., 80.], &[]);
+        let list = list.ok_or("drawn by the processor")?;
+        let shown: Vec<_> = list.batches.iter().flat_map(|b| &b.instances).collect();
+        let seen = |i: &&&Instance| i.bounds[0] < 640. && i.bounds[0] + i.bounds[2] > 40.;
+        assert!(shown.iter().filter(seen).count() > 30);
+        assert!(shown.len() < 100, "{} letters", shown.len());
         Ok(())
     }
 
