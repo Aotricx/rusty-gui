@@ -337,6 +337,10 @@ impl<W: Widget> ContextMenu<W> {
     pub fn close(&mut self) {
         self.popup.close();
     }
+    /// Opens the menu beside `anchor` and leaves that in sight.
+    pub(crate) fn open_beside(&mut self, anchor: Rect, ctx: &UiContext<'_>) {
+        self.popup.open(anchor, Key::ArrowDown, ctx);
+    }
     /// The row of the open menu that the keyboard is on.
     pub(crate) fn current_row(&self) -> Option<WidgetId> {
         let active = self.popup.menu.active_index()?;

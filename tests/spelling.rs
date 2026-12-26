@@ -237,6 +237,21 @@ fn the_menu_works_with_the_keyboard_and_leaves_the_text_alone_when_it_closes() {
 }
 
 #[test]
+fn the_menu_from_the_keyboard_leaves_the_word_in_sight() {
+    // The box of a chat is at the lower edge of the window, so its menu goes up.
+    for lines in [0, 8] {
+        let text = "\n".repeat(lines) + "one twxo";
+        let mut h = host(TextEditor::new().with_value(text));
+        let (_, word) = marked(&mut h)[0].clone();
+        press(&mut h, Key::MENU, Modifiers::default());
+        let tree = h.accessibility_tree();
+        let menu = tree.iter().find(|n| n.access_role == AccessRole::Menu);
+        let menu = menu.expect("the menu is open").bounds;
+        assert!(!menu.contains_half_open(word), "{menu:?} covers {word:?}");
+    }
+}
+
+#[test]
 fn a_learned_and_an_ignored_word_are_right_from_then_on() {
     for choice in ["Learn word", "Ignore"] {
         let mut h = host(TextEditor::new().with_value("twxo and xxx and twxo"));

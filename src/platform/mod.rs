@@ -912,6 +912,8 @@ impl HostInput {
         } else {
             self.armed
         };
+        // The button is let go or the pointer moves on before the suggestions for a word are there.
+        self.armed |= self.awaits_suggestions();
         (resp, ctx.focused)
     }
 }
