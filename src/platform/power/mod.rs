@@ -11,13 +11,15 @@
 //! [`KeepAwake::acquire_lid`] is a hold of its own for a closed lid. Only logind offers one.
 //!
 //! [`supply`] tells what the computer runs on: mains or its battery, and how much is left.
-//! [`saving`] tells whether it is asked to save energy.
+//! [`saving`] tells whether it is asked to save energy. [`wait_through_sleep`] waits by the time
+//! that passes for the person, so a program can act as soon as the computer wakes.
 //!
 //! The display may still dim and lock: only idle sleep of the system is prevented.
 //! Acquiring and releasing block briefly (a process start on Linux): keep them off the UI
 //! thread.
 
 use std::fmt;
+use std::time::Duration;
 
 #[cfg(target_os = "macos")]
 mod macos;
@@ -143,4 +145,31 @@ pub fn supply() -> Option<Supply> {
 #[must_use]
 pub fn saving() -> bool {
     imp::saving()
+}
+
+/// Waits for `time`, and counts the time the computer sleeps. [`std::thread::sleep`], a `Condvar`
+/// and the timeout of a socket all stand still meanwhile: a wait of an hour that began before a
+/// night is not over in the morning. This one is over as soon as the computer wakes, when its time
+/// has passed. A thread that compares the wall clock before and after so learns of a sleep at once,
+/// for a few wakes a minute. It does not wake the computer.
+///
+/// Uses `CLOCK_BOOTTIME` on Linux and Android, a `kqueue` timer of continuous time on macOS and a
+/// waitable timer on Windows. Elsewhere, and where the system refuses one, it is an ordinary sleep.
+pub fn wait_through_sleep(time: Duration) {
+    if !imp::wait_through_sleep(time) {
+        std::thread::sleep(time);
+    }
+}
+
+#[cfg(all(test, any(target_os = "linux", target_os = "macos", windows)))]
+mod tests {
+    /// Falling back to the ordinary sleep would look the same until a computer sleeps.
+    #[test]
+    fn the_system_has_the_wait_that_counts_sleep() {
+        for ms in [0, 20] {
+            assert!(super::imp::wait_through_sleep(
+                super::Duration::from_millis(ms)
+            ));
+        }
+    }
 }

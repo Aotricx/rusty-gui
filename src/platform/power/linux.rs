@@ -220,3 +220,55 @@ mod tests {
         std::fs::remove_file(&file).expect("clean");
     }
 }
+
+#[cfg(any(target_os = "linux", target_os = "android"))]
+pub(super) fn wait_through_sleep(time: Duration) -> bool {
+    use std::ffi::{c_int, c_long};
+    const CLOCK_BOOTTIME: c_int = 7;
+    const TIMER_ABSTIME: c_int = 1;
+    const EINTR: c_int = 4;
+    #[repr(C)]
+    struct Timespec {
+        sec: c_long,
+        nsec: c_long,
+    }
+    unsafe extern "C" {
+        fn clock_gettime(clock: c_int, out: *mut Timespec) -> c_int;
+        fn clock_nanosleep(
+            clock: c_int,
+            flags: c_int,
+            until: *const Timespec,
+            left: *mut Timespec,
+        ) -> c_int;
+    }
+    let mut until = Timespec { sec: 0, nsec: 0 };
+    // SAFETY: `until` is a live timespec, written once during the call.
+    if unsafe { clock_gettime(CLOCK_BOOTTIME, &raw mut until) } != 0 {
+        return false;
+    }
+    let nsec = until.nsec + time.subsec_nanos() as c_long;
+    let sec = c_long::try_from(time.as_secs()).unwrap_or(c_long::MAX);
+    until.sec = until.sec.saturating_add(sec);
+    until.sec = until.sec.saturating_add(nsec / 1_000_000_000);
+    until.nsec = nsec % 1_000_000_000;
+    loop {
+        // SAFETY: `until` is a valid point in time. An absolute wait writes no rest.
+        match unsafe {
+            clock_nanosleep(
+                CLOCK_BOOTTIME,
+                TIMER_ABSTIME,
+                &raw const until,
+                std::ptr::null_mut(),
+            )
+        } {
+            0 => return true,
+            EINTR => {}
+            _ => return false,
+        }
+    }
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "android")))]
+pub(super) fn wait_through_sleep(_time: Duration) -> bool {
+    false
+}

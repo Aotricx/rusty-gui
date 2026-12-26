@@ -227,3 +227,63 @@ mod tests {
         assert_eq!(RELEASED.load(Ordering::SeqCst), 7);
     }
 }
+
+pub(super) fn wait_through_sleep(time: std::time::Duration) -> bool {
+    use std::ffi::c_int;
+    use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+    #[repr(C)]
+    struct KEvent {
+        ident: usize,
+        filter: i16,
+        flags: u16,
+        fflags: u32,
+        data: isize,
+        udata: *mut c_void,
+    }
+    unsafe extern "C" {
+        fn kqueue() -> c_int;
+        fn kevent(
+            kq: c_int,
+            changes: *const KEvent,
+            nchanges: c_int,
+            events: *mut KEvent,
+            nevents: c_int,
+            timeout: *const c_void,
+        ) -> c_int;
+    }
+    const EVFILT_TIMER: i16 = -7;
+    const EV_ADD_ONESHOT: u16 = 0x11;
+    const EV_ERROR: u16 = 0x4000;
+    const NOTE_NSECONDS: u32 = 4;
+    const NOTE_MACH_CONTINUOUS_TIME: u32 = 0x80;
+    // SAFETY: takes no arguments, and returns a new descriptor or -1.
+    let kq = unsafe { kqueue() };
+    if kq < 0 {
+        return false;
+    }
+    // SAFETY: a fresh descriptor that nobody else has.
+    let kq = unsafe { OwnedFd::from_raw_fd(kq) };
+    let mut event = KEvent {
+        ident: 1,
+        filter: EVFILT_TIMER,
+        flags: EV_ADD_ONESHOT,
+        fflags: NOTE_NSECONDS | NOTE_MACH_CONTINUOUS_TIME,
+        data: isize::try_from(time.as_nanos()).unwrap_or(isize::MAX),
+        udata: std::ptr::null_mut(),
+    };
+    let mut changes = 1;
+    loop {
+        let one = &raw mut event;
+        // SAFETY: one live event, read as the change and then written as the answer. Without a
+        // timeout the call ends with the timer.
+        let n = unsafe { kevent(kq.as_raw_fd(), one, changes, one, 1, std::ptr::null()) };
+        if n > 0 {
+            return event.flags & EV_ERROR == 0;
+        }
+        // A signal ends the call after the timer was set.
+        if n == 0 || std::io::Error::last_os_error().kind() != std::io::ErrorKind::Interrupted {
+            return false;
+        }
+        changes = 0;
+    }
+}

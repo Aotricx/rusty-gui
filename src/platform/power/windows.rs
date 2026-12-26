@@ -132,3 +132,51 @@ mod tests {
         assert_eq!(seen(status(255, 255, 255)), None);
     }
 }
+
+pub(super) fn wait_through_sleep(time: std::time::Duration) -> bool {
+    use std::ffi::c_void;
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetSystemTimeAsFileTime(out: *mut [u32; 2]);
+        fn CreateWaitableTimerW(
+            security: *const c_void,
+            manual: i32,
+            name: *const u16,
+        ) -> *mut c_void;
+        fn SetWaitableTimer(
+            timer: *mut c_void,
+            due: *const i64,
+            period: i32,
+            done: *const c_void,
+            argument: *const c_void,
+            wake_the_computer: i32,
+        ) -> i32;
+        fn WaitForSingleObject(handle: *mut c_void, ms: u32) -> u32;
+        fn CloseHandle(handle: *mut c_void) -> i32;
+    }
+    // A due time of the wall clock: since Windows 8 a relative one leaves out the sleep.
+    let mut now = [0u32; 2];
+    let hundred_ns = i64::try_from(time.as_nanos() / 100).unwrap_or(i64::MAX);
+    // SAFETY: the structs are live and have the documented layout, the timer is the one made here,
+    // and it is closed once.
+    unsafe {
+        GetSystemTimeAsFileTime(&raw mut now);
+        let now = (i64::from(now[1]) << 32) | i64::from(now[0]);
+        let due = now.saturating_add(hundred_ns);
+        let timer = CreateWaitableTimerW(std::ptr::null(), 1, std::ptr::null());
+        if timer.is_null() {
+            return false;
+        }
+        let set = SetWaitableTimer(
+            timer,
+            &raw const due,
+            0,
+            std::ptr::null(),
+            std::ptr::null(),
+            0,
+        );
+        let over = set != 0 && WaitForSingleObject(timer, u32::MAX) == 0;
+        CloseHandle(timer);
+        over
+    }
+}
