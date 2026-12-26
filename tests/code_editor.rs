@@ -230,6 +230,27 @@ fn drag_double_and_triple_click_select() {
 }
 
 #[test]
+fn a_selection_dragged_over_the_find_bar_ends_where_the_button_goes_up() {
+    let text = (0..200).map(|n| format!("line {n}\n")).collect::<String>();
+    let (mut e, theme) = setup(&text, Lang::Plain);
+    let c = ctx(&theme, Some(e.id()), false);
+    e.open_find(false);
+    e.layout(R, &c);
+    let start = e.point_of(40).unwrap();
+    let start = Point::new(start.x + 1., start.y + 3.);
+    let over_bar = Point::new(start.x, R.y + 6.);
+    e.handle_event(&down(start, Modifiers::default()), &c);
+    e.handle_event(&Event::PointerMove(over_bar), &c);
+    let chosen = e.model().primary().range();
+    assert_eq!(chosen.end, 40);
+    assert!(chosen.start < 7, "it reaches the first line: {chosen:?}");
+    e.handle_event(&up(over_bar), &c);
+    let below = Point::new(start.x, start.y + 60.);
+    e.handle_event(&Event::PointerMove(below), &c);
+    assert_eq!(e.model().primary().range(), chosen);
+}
+
+#[test]
 fn keyboard_movement_and_selection() {
     let (mut e, theme) = setup("ab cd\nef\n", Lang::Plain);
     let c = ctx(&theme, Some(e.id()), false);

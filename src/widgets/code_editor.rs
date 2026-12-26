@@ -110,6 +110,8 @@ pub struct CodeEditor {
     blink: Blink,
     ticking: bool,
     dragging: bool,
+    /// A button went down outside the find bar and has not come up yet.
+    pressed_code: bool,
     origin: Option<Range<usize>>,
     auto: Option<f32>,
     last_pointer: Point,
@@ -185,6 +187,7 @@ impl CodeEditor {
             blink: Blink::default(),
             ticking: false,
             dragging: false,
+            pressed_code: false,
             origin: None,
             auto: None,
             last_pointer: Point::ZERO,
@@ -1410,6 +1413,19 @@ impl CodeEditor {
         }
         let pointer = e.pointer_position();
         let in_bar = pointer.is_some_and(|p| self.bar.rect.contains_half_open(p));
+        // What begins on the code, a selection or a scroll bar, ends there too.
+        let theirs = match e {
+            Event::PointerDown { .. } => {
+                self.pressed_code = !in_bar;
+                false
+            }
+            Event::PointerMove(_) => self.pressed_code,
+            Event::PointerUp { .. } => std::mem::take(&mut self.pressed_code),
+            _ => false,
+        };
+        if theirs {
+            return None;
+        }
         let keyboard = focused
             && self.bar.focus != FindFocus::None
             && matches!(
@@ -1728,6 +1744,7 @@ impl CodeEditor {
             }
             Event::FocusLost => {
                 self.dragging = false;
+                self.pressed_code = false;
                 self.auto = None;
                 self.end_composition();
                 if self.bar.open {
