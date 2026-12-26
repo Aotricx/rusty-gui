@@ -1,5 +1,11 @@
 //! Native Metal scene renderer and compatibility pixmap presenter.
 
+// SAFETY, for each `unsafe` block here without a reason of its own: `objc_msgSend` is cast to the
+// signature the framework declares for the selector; a receiver is nil, which answers zero, or an
+// object that AppKit, an autorelease pool or an owner here keeps alive for the call; pointers
+// passed in outlive the call. The renderer lives on the main thread; only finished command buffers
+// and the drawable queue call from others, see `flights` and `legacy`.
+
 use super::macos::{
     Bool, Id, NO, NSRect, NSSize, Sel, YES, cls, msg_id, msg_void, msg_void_bool, msg_void_id,
     nsstring, objc_msgSend, sel,
@@ -1592,7 +1598,7 @@ struct Programs {
     pipelines: Pipelines,
 }
 
-// Metal documents devices and pipeline states as usable from any thread, and `Owned` only
+// SAFETY: Metal documents devices and pipeline states as usable from any thread, and `Owned` only
 // moves its reference.
 unsafe impl Send for Programs {}
 

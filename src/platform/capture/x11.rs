@@ -2,6 +2,11 @@
 //! windows other windows cover. Nothing is linked: without the libraries every call returns
 //! [`CaptureError::Unavailable`].
 
+// SAFETY, for each `unsafe` block here without a reason of its own: a function of Xlib, looked up
+// by its name with the signature of its header, is called with the open connection, on the thread
+// that has it; out pointers point to live variables, and what Xlib hands over is copied before it
+// is freed, once.
+
 use super::{CaptureError, CaptureTarget, DisplayInfo, WindowInfo};
 // The X error handler is process-wide, so it is shared with the clipboard: a failed request
 // sets `X_ERROR` (a window closed, a pixmap is not named).
@@ -180,6 +185,7 @@ impl Connection {
             32 => std::mem::size_of::<c_long>(),
             _ => 0,
         };
+        // SAFETY: Xlib returned `items` items of `format` bits at `data`, which isn't null here.
         let bytes = unsafe { std::slice::from_raw_parts(data, items as usize * width) }.to_vec();
         unsafe { (self.x.XFree)(data.cast()) };
         (width > 0).then_some((bytes, format, items))
@@ -304,6 +310,8 @@ fn convert(image: *mut XImage) -> Result<Pixmap, CaptureError> {
         img.height as usize,
         img.bytes_per_line as usize,
     );
+    // SAFETY: an XImage holds `height * bytes_per_line` bytes, and it lives until the caller
+    // destroys it.
     let data = unsafe { std::slice::from_raw_parts(img.data.cast::<u8>(), h * stride) };
     let channels = [
         shift_of(img.red_mask),
@@ -311,6 +319,9 @@ fn convert(image: *mut XImage) -> Result<Pixmap, CaptureError> {
         shift_of(img.blue_mask),
     ];
     let mut out = Pixmap::with_physical_size(w as u32, h as u32, x11_scale::scale());
+    if out.data.len() != w * h * 4 {
+        return Err(CaptureError::Failed("the picture is too large".into()));
+    }
     for y in 0..h {
         for x in 0..w {
             let at = y * stride + x * bytes_per_pixel;
@@ -420,6 +431,7 @@ fn monitors() -> Result<Vec<DisplayInfo>, CaptureError> {
         let mut count = 0;
         let monitors = unsafe { (randr.XRRGetMonitors)(c.display, c.root, 1, &raw mut count) };
         if !monitors.is_null() {
+            // SAFETY: XRandR returned `count` monitors, freed below after the last use.
             let list = unsafe { std::slice::from_raw_parts(monitors, count.max(0) as usize) };
             let mut out: Vec<DisplayInfo> = list
                 .iter()
@@ -429,6 +441,8 @@ fn monitors() -> Result<Vec<DisplayInfo>, CaptureError> {
                     let label = if name.is_null() {
                         format!("Display {}", n + 1)
                     } else {
+                        // SAFETY: a name of an atom ends with a zero byte. It is freed after the
+                        // copy.
                         let s = unsafe { CStr::from_ptr(name) }
                             .to_string_lossy()
                             .into_owned();

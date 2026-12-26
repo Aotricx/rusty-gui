@@ -50,6 +50,8 @@ pub(super) fn acquire(layer: Id, view: Id) -> Option<Pending> {
     extern "C" fn fetch(raw: Id) {
         // GCD runs this once. Only nextDrawable accesses the retained
         // layer here. All layer configuration stays on the main thread.
+        // SAFETY: `raw` is the box handed to the queue below, which calls this once. It retains the
+        // layer.
         unsafe {
             let request = Box::from_raw(raw.cast::<Request>());
             let _pool = Owned::new(msg_id(cls("NSAutoreleasePool"), sel("new")));
@@ -67,6 +69,7 @@ pub(super) fn acquire(layer: Id, view: Id) -> Option<Pending> {
             }
         }
     }
+    // SAFETY: the request retains the layer, and the queue takes the box over.
     unsafe {
         let (sender, receiver) = mpsc::channel();
         let late = Arc::new(AtomicBool::new(false));

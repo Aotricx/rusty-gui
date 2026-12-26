@@ -65,3 +65,22 @@ fn damaged_pictures_never_take_the_app_down() {
         }
     }
 }
+
+/// A film a stranger wrote. Three packets, so that damage also reaches what a picture takes from
+/// the ones before.
+#[test]
+fn a_damaged_film_is_harmless() {
+    let all = packets(FILM);
+    let join = |packets: &[Vec<u8>]| -> Vec<u8> {
+        let with_size = |p: &Vec<u8>| [&(p.len() as u16).to_be_bytes()[..], p].concat();
+        packets.iter().flat_map(with_size).collect()
+    };
+    crate::broken_input::check("vp8", 150, vec![join(&all[..3]), join(&all[..1])], |data| {
+        let (mut decoder, mut rest) = (Decoder::new(), data);
+        while let Some((size, more)) = rest.split_first_chunk::<2>() {
+            let size = usize::from(u16::from_be_bytes(*size)).min(more.len());
+            let _ = decoder.decode(&more[..size]);
+            rest = &more[size..];
+        }
+    });
+}

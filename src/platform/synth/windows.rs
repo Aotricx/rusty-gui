@@ -1,5 +1,10 @@
 //! Windows input injection with `SendInput`.
 
+// SAFETY, for each `unsafe` block here without a reason of its own: a Win32 function is called with
+// the signature of its header; handles are live or null, which it refuses with an error; out
+// pointers and structures are live variables with their size set, and buffers are passed with their
+// own length.
+
 use super::{InputBackend, KeyCode, Modifier, NamedKey, SynthError};
 use crate::event::MouseButton;
 use crate::geometry::Point;

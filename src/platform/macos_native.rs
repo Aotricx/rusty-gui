@@ -1,4 +1,10 @@
 //! AppKit desktop integration and CoreText rasterization via the system frameworks.
+
+// SAFETY, for each `unsafe` block here without a reason of its own: `objc_msgSend` is cast to the
+// signature the framework declares for the selector; a receiver is nil, which answers zero, or an
+// object that AppKit, an autorelease pool or an owner here keeps alive for the call; pointers
+// passed in outlive the call. All of it runs on the main thread.
+
 use super::{dialogs::*, macos::*};
 use crate::{DragPhase, DropPayload, Event, Point};
 use std::{
@@ -45,6 +51,7 @@ pub(super) unsafe fn string(value: Id) -> Option<String> {
         unsafe { std::mem::transmute(objc_msgSend as *const c_void) };
     // NSUTF8StringEncoding. Count bytes explicitly to preserve embedded NUL in drops.
     let n = unsafe { length(value, sel("lengthOfBytesUsingEncoding:"), 4) };
+    // SAFETY: `NSData` holds `n` bytes there, and its object is alive during the copy.
     Some(
         String::from_utf8_lossy(unsafe { std::slice::from_raw_parts(bytes.cast(), n) })
             .into_owned(),
@@ -55,6 +62,7 @@ unsafe fn path(url: Id) -> Option<PathBuf> {
     if p.is_null() {
         return None;
     }
+    // SAFETY: `p` isn't null and points to a text with a zero byte, owned by its living object.
     Some(OsStr::from_bytes(unsafe { CStr::from_ptr(p) }.to_bytes()).into())
 }
 fn title(text: &str) -> Id {
@@ -199,6 +207,7 @@ unsafe extern "C" {
 unsafe extern "C" fn panel_finished(block: *mut PanelBlock, response: isize) {
     // `context` was produced by Box::into_raw in `begin_panel` and AppKit invokes the
     // completion handler exactly once.
+    // SAFETY: AppKit runs the handler of a panel once, so the box is taken back once.
     let context = unsafe { Box::from_raw((*block).context) };
     let PanelContext { panel, kind, done } = *context;
     let result = if response == 1 {

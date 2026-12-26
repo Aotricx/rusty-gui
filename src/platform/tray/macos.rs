@@ -4,6 +4,11 @@
 //! from other threads are forwarded to the main queue (which needs the AppKit run loop to
 //! be running, as it is inside `run_window`).
 
+// SAFETY, for each `unsafe` block here without a reason of its own: `objc_msgSend` is cast to the
+// signature the framework declares for the selector; a receiver is nil, which answers zero, or an
+// object that AppKit, an autorelease pool or an owner here keeps alive for the call; pointers
+// passed in outlive the call. All of it runs on the main thread.
+
 use super::{Backend, TrayConfig, TrayError, TrayEvent, TrayIcon, TraySnapshot, action_is_enabled};
 use crate::platform::dialogs::NativeMenuItem;
 use crate::platform::events::EventSink;
@@ -129,6 +134,7 @@ unsafe fn string_of(s: Id) -> Option<String> {
     if p.is_null() {
         return None;
     }
+    // SAFETY: `UTF8String` ends with a zero byte and lives as long as `s`.
     Some(unsafe { CStr::from_ptr(p) }.to_string_lossy().into_owned())
 }
 

@@ -1,5 +1,9 @@
 //! ALSA capture on the `default` PCM, loaded at run time from `libasound`.
 
+// SAFETY, for each `unsafe` block here without a reason of its own: a function of `libasound` is
+// called with the signature of its header and the open PCM, which one thread uses and closes once;
+// buffers are passed with their own length in frames.
+
 use super::MicConfig;
 use super::MicError;
 use super::blocking::Reader;

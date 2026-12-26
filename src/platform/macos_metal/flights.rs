@@ -51,6 +51,8 @@ impl Flights {
             flights: Arc::into_raw(self.clone()),
             slot,
         };
+        // SAFETY: a live command buffer, which copies the block and with it the one strong
+        // reference that `completed` takes back.
         unsafe {
             send!(command,"addCompletedHandler:",(),*const Completion => &block);
         }
@@ -86,6 +88,8 @@ struct Completion {
 unsafe extern "C" fn completed(block: *const Completion, command: Id) {
     // The copied block owns a single strong reference, never the renderer
     // or the view. Don't call AppKit from the GPU completion thread.
+    // SAFETY: Metal keeps the copied block alive while its handler runs, and runs it once, so its
+    // one strong reference is taken back once.
     unsafe {
         let flights = Arc::from_raw((*block).flights);
         flights.complete((*block).slot, send!(command, "status", usize) != 4);

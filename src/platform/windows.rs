@@ -1,5 +1,10 @@
 //! Native Win32 window backend and platform-independent keyboard translation.
 
+// SAFETY, for each `unsafe` block here without a reason of its own: a Win32 function is called with
+// the signature of its header; handles are live or null, which it refuses with an error; out
+// pointers and structures are live variables with their size set, and buffers are passed with their
+// own length.
+
 use crate::Key;
 use crate::Modifiers;
 use crate::input::{shortcut_character, us_character};
@@ -1022,6 +1027,8 @@ mod win32 {
                 cy: h as i32,
             };
             let origin = WinPoint::default();
+            // SAFETY: both pictures have `w * h` pixels of four bytes, and the surface is memory of
+            // its own.
             unsafe {
                 std::ptr::copy_nonoverlapping(data.as_ptr(), surface.bits, (w * h * 4) as usize);
                 // ULW_ALPHA = 2; a null destination position keeps the window where it is.
@@ -1307,6 +1314,8 @@ mod win32 {
                 }
                 WM_GETMINMAXINFO if self.host.chrome().is_custom() => {
                     // Without a frame Windows would cover the task bar and push the edges out.
+                    // SAFETY: with this message Windows passes its own structure, live until we
+                    // return.
                     if let Some(info) = unsafe { (l as *mut MinMaxInfo).as_mut() } {
                         maximize_into_work_area(self.hwnd, info);
                     }
@@ -2237,6 +2246,7 @@ mod win32 {
             let surface = Surface::new(w, h).expect("a picture in memory");
             let parts = [(1, 1, 3, 2), (0, 5, 5, 2)];
             unsafe { blit(surface.dc, w, h, &frame, &parts) };
+            // SAFETY: the surface holds `w * h` pixels until it is dropped.
             let shown = unsafe { std::slice::from_raw_parts(surface.bits, (w * h * 4) as usize) };
             for y in 0..h {
                 for x in 0..w {

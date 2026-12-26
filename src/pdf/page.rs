@@ -7,7 +7,8 @@ use super::function::numbers;
 use super::image::{Kept, Picture, Sampler};
 use super::object::{Bytes, Dict, Lexer, Object, Stream, Token, is_space};
 use super::paint::{
-    Area, Blend, CLOSE, Clip, Layer, Matrix, Paint, Pen, Soft, Source, Surface, filled, stroked,
+    Area, Blend, CLOSE, Clip, Layer, Matrix, Paint, Pen, Soft, Source, Surface, bounds, filled,
+    stroked,
 };
 use super::shade::Shade;
 use crate::Point;
@@ -23,6 +24,12 @@ const MAX_SAVED: usize = 4096;
 /// Parts of one path, and everything one page may do. A page that does more was made to hang.
 const MAX_PATH: usize = 1 << 21;
 const MAX_WORK: usize = 40_000_000;
+/// Pixels that count as one of these: what is worked out for each pixel, and a plain color. A page
+/// gets hundreds of gradients over all of it, and a few seconds to a minute are the end.
+const MIXED: usize = 16;
+const PLAIN: usize = 64;
+/// Letters that are drawings may hold such letters, but not without end.
+const MAX_LETTERS: usize = 2;
 /// Pixels of one side of a repeated pattern.
 const MAX_CELL: f64 = 3000.;
 
@@ -172,6 +179,8 @@ pub(super) struct Job {
     cells: HashMap<(u32, Rgb), Option<Arc<Cell>>>,
     depth: usize,
     work: usize,
+    /// Letters that are drawings and are being drawn inside each other.
+    drawn: usize,
     area: Area,
 }
 
@@ -224,6 +233,7 @@ impl Job {
             cells: HashMap::new(),
             depth: 0,
             work: 0,
+            drawn: 0,
             area,
         }
     }
@@ -233,6 +243,7 @@ impl Job {
     }
     /// Adds something to go through, before what is there already.
     pub fn push(&mut self, data: Arc<[u8]>, resources: Arc<Dict>) {
+        self.spend(data.len(), PLAIN);
         self.frames.push(Frame {
             data,
             at: 0,
@@ -254,6 +265,10 @@ impl Job {
             Some(after) => after.map = map,
             None => self.state.map = map,
         }
+    }
+    /// Counts work that one operator causes, `each` parts as much as an operator.
+    fn spend(&mut self, parts: usize, each: usize) {
+        self.work = self.work.saturating_add(parts / each);
     }
     fn is_hidden(&self) -> bool {
         self.marked.iter().any(|m| m.0)
@@ -495,6 +510,7 @@ impl Job {
                     return None;
                 }
                 let area = self.state.clip.area;
+                self.spend(area.width() * area.height(), MIXED);
                 let shading = self.resource("Shading", &name);
                 let resources = self.resources()?;
                 let map = self.state.map;
@@ -721,6 +737,8 @@ impl Job {
         let mut job = Self::new(Arc::clone(&self.shared), map, area, Some(surface));
         job.depth = self.depth + 1;
         job.work = self.work;
+        job.drawn = self.drawn;
+        job.spend(area.width() * area.height(), MIXED);
         Some(job)
     }
     fn soft(&mut self, mask: &Dict) -> Option<Soft> {
@@ -812,6 +830,9 @@ impl Job {
         }
         let rgb = ink.rgb;
         let pattern = ink.pattern.clone();
+        let area = bounds(contours).cut(self.state.clip.area);
+        let each = if pattern.is_some() { MIXED } else { PLAIN };
+        self.spend(area.width() * area.height(), each);
         let alpha = if stroke {
             self.state.stroke_alpha
         } else {
@@ -1012,7 +1033,9 @@ impl Job {
             let apart = matches!(file.entry(group, "I"), Object::Bool(true));
             let plain = s.fill_alpha == 1. && s.blend == Blend::Normal && s.soft.is_none();
             if let (true, Some(surface)) = (!alone && (apart || !plain), &mut self.surface) {
-                surface.begin(self.state.clip.area, !apart);
+                let area = self.state.clip.area;
+                surface.begin(area, !apart);
+                self.spend(area.width() * area.height(), MIXED);
                 layer = true;
             }
             if layer || alone {
@@ -1028,6 +1051,7 @@ impl Job {
     }
 
     fn picture(&mut self, picture: &Picture) {
+        self.spend(picture.width.saturating_mul(picture.height), PLAIN);
         let mut place = self.state.map;
         let [a, b, c, d, ..] = place.0;
         // An upright picture covers whole pixels, so that one cut into strips has no gaps.
@@ -1197,6 +1221,9 @@ impl Job {
         if self.surface.is_none() || self.frames.len() >= MAX_FRAMES || self.state.mode == 3 {
             return;
         }
+        if self.drawn >= MAX_LETTERS {
+            return;
+        }
         let shared = Arc::clone(&self.shared);
         let file = &shared.file;
         let Some(stream) = pages.of(code).map(|o| file.get(o)) else {
@@ -1216,7 +1243,9 @@ impl Job {
         self.push(file.data_of(stream).into(), resources);
         self.state.map = Matrix(pages.matrix).then(own).then(self.state.map);
         self.state.stroke = self.state.fill.clone();
+        self.drawn += 1;
         self.run(count);
+        self.drawn -= 1;
         self.values = values;
         (self.text, self.line) = (text, line);
     }

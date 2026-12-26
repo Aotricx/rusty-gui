@@ -1,6 +1,11 @@
 //! IOKit and CoreFoundation helpers: registry properties, the System Management
 //! Controller (temperatures, fans), disk counters, GPU statistics and battery details.
 
+// SAFETY, for each `unsafe` block here without a reason of its own: a C function of a system
+// framework is called with the signature of its header; references are checked for null first and
+// released once, when they came from a `Create` or `Copy` function; out pointers and buffers are
+// live, with their own length.
+
 use std::ffi::{CString, c_char, c_void};
 
 pub(super) type Cf = *mut c_void;

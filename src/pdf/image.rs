@@ -307,7 +307,8 @@ impl Raw {
                 };
                 let (lines, _) = fax::lines(&data, &own);
                 let size = size.unwrap_or((columns, lines.len().max(1)));
-                fits((columns, size.1)).then_some(())?;
+                // The lines have a width of their own, which the picture need not repeat.
+                (fits(size) && fits((columns, size.1))).then_some(())?;
                 let pixels = fax::pixels(&lines, columns, size.1);
                 let black = matches!(get("BlackIs1"), Object::Bool(true));
                 Some(raw(size, 1, packed(&pixels, columns, black), None))

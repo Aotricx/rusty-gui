@@ -11,6 +11,8 @@
 
 pub mod accessibility;
 pub mod animation;
+#[cfg(test)]
+mod broken_input;
 mod cff;
 pub mod civil;
 pub mod clipboard;

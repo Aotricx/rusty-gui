@@ -3,6 +3,11 @@
 //!
 //! All functions run on the main thread with a live `NSWindow`.
 
+// SAFETY, for each `unsafe` block here without a reason of its own: `objc_msgSend` is cast to the
+// signature the framework declares for the selector; a receiver is nil, which answers zero, or an
+// object that AppKit, an autorelease pool or an owner here keeps alive for the call; pointers
+// passed in outlive the call. All of it runs on the main thread.
+
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::ffi::c_void;

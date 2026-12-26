@@ -1,5 +1,10 @@
 //! X11 backend. Xlib is resolved only when opening a live window.
 
+// SAFETY, for each `unsafe` block here without a reason of its own: a function of Xlib, looked up
+// by its name with the signature of its header, is called with the open connection, on the thread
+// that has it; out pointers point to live variables, and what Xlib hands over is copied before it
+// is freed, once. The window with Win32, which shares this file, brings its own functions.
+
 // Both desktop software backends use the same layout, input, and pixel pipeline.
 // Win32 includes this file by path, with the Xlib-specific parts compiled out.
 

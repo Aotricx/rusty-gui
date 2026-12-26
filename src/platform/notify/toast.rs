@@ -181,6 +181,7 @@ unsafe extern "system" fn query(
     out: *mut *mut c_void,
 ) -> Hresult {
     const NO_INTERFACE: Hresult = 0x8000_4002_u32 as i32;
+    // SAFETY: COM passes a live interface of this type, a valid id and an out pointer.
     unsafe {
         let known = [&UNKNOWN, &AGILE, &(*this).iid].contains(&&*iid);
         *out = if known { this.cast() } else { null_mut() };
@@ -193,9 +194,11 @@ unsafe extern "system" fn query(
     }
 }
 unsafe extern "system" fn add_ref(this: *mut Handler) -> u32 {
+    // SAFETY: COM only calls a live object.
     unsafe { (*this).refs.fetch_add(1, Ordering::Relaxed) + 1 }
 }
 unsafe extern "system" fn release(this: *mut Handler) -> u32 {
+    // SAFETY: COM gives back a reference it held; the last one frees the box that `into_raw` made.
     unsafe {
         let left = (*this).refs.fetch_sub(1, Ordering::Release) - 1;
         if left == 0 {
@@ -210,6 +213,7 @@ unsafe extern "system" fn invoke(
     _sender: *mut c_void,
     args: *mut c_void,
 ) -> Hresult {
+    // SAFETY: COM only calls a live object, with the arguments of the event it listens to.
     unsafe { ((*this).call)(args) };
     0
 }

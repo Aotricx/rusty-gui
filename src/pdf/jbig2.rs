@@ -1,11 +1,22 @@
 //! Black and white scans whose equal letters are stored once. Follows ITU-T T.88.
 use super::fax;
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::sync::{Arc, OnceLock};
 
 /// Pixels of one picture, and letters of one list.
 const MAX_PIXELS: usize = 1 << 28;
 const MAX_SYMBOLS: usize = 1 << 18;
+
+thread_local! {
+    /// Pixels the picture that is being read may still cost. A few bytes can ask for thousands of
+    /// parts as large as the page, or for a letter four thousand million times.
+    static LEFT: Cell<usize> = const { Cell::new(MAX_PIXELS) };
+}
+fn spend(pixels: usize) -> Option<()> {
+    LEFT.set(LEFT.get().checked_sub(pixels)?);
+    Some(())
+}
 
 /// Probability, what follows a likely and an unlikely bit, and whether the likely one turns.
 const STATES: [(u16, u8, u8, bool); 47] = {
@@ -201,6 +212,7 @@ struct Bitmap {
 impl Bitmap {
     fn new(width: usize, height: usize, fill: u8) -> Option<Self> {
         let size = width.checked_mul(height).filter(|s| *s <= MAX_PIXELS)?;
+        spend(size)?;
         Some(Self {
             width,
             height,
@@ -230,7 +242,8 @@ impl Bitmap {
         }
         Some(out)
     }
-    fn put(&mut self, other: &Self, x: i32, y: i32, how: u8) {
+    fn put(&mut self, other: &Self, x: i32, y: i32, how: u8) -> Option<()> {
+        spend(other.data.len() + 16)?;
         for row in 0..other.height as i32 {
             let to = y.saturating_add(row);
             if to < 0 || to as usize >= self.height {
@@ -252,6 +265,7 @@ impl Bitmap {
                 };
             }
         }
+        Some(())
     }
 }
 
@@ -923,12 +937,12 @@ fn text(from: &mut From<'_, '_>, p: &Text<'_>) -> Option<Bitmap> {
                 let x = number(from, Of::Rdx, 5)??;
                 let y = number(from, Of::Rdy, 6)??;
                 let part = Better {
-                    width: usize::try_from(own.width as i32 + w).ok()?,
-                    height: usize::try_from(own.height as i32 + h).ok()?,
+                    width: usize::try_from((own.width as i32).checked_add(w)?).ok()?,
+                    height: usize::try_from((own.height as i32).checked_add(h)?).ok()?,
                     template: p.template,
                     like: own,
-                    dx: (w >> 1) + x,
-                    dy: (h >> 1) + y,
+                    dx: (w >> 1).checked_add(x)?,
+                    dy: (h >> 1).checked_add(y)?,
                     same: false,
                     own: p.own,
                 };
@@ -951,18 +965,18 @@ fn text(from: &mut From<'_, '_>, p: &Text<'_>) -> Option<Bitmap> {
             let right = p.corner >= 2;
             let bottom = p.corner % 2 == 0;
             if !p.turned && right {
-                at += w - 1;
+                at = at.saturating_add(w - 1);
             } else if p.turned && bottom {
-                at += h - 1;
+                at = at.saturating_add(h - 1);
             }
             let (x, y) = if p.turned { (across, at) } else { (at, across) };
-            let x = if right { x - w + 1 } else { x };
-            let y = if bottom { y - h + 1 } else { y };
-            out.put(&symbol, x, y, p.how);
+            let x = if right { x.saturating_sub(w - 1) } else { x };
+            let y = if bottom { y.saturating_sub(h - 1) } else { y };
+            out.put(&symbol, x, y, p.how)?;
             if !p.turned && !right {
-                at += w - 1;
+                at = at.saturating_add(w - 1);
             } else if p.turned && !bottom {
-                at += h - 1;
+                at = at.saturating_add(h - 1);
             }
             done += 1;
             if done > p.count {
@@ -1039,6 +1053,9 @@ struct Page {
 
 /// A byte for each pixel, 1 for black.
 pub(super) fn decode(shared: &[u8], data: &[u8], width: usize, height: usize) -> Option<Vec<u8>> {
+    // A full page is read, mixed and sometimes refined once. Eight times as much is plenty.
+    let page = width.saturating_mul(height).saturating_mul(8);
+    LEFT.set(page.clamp(1 << 24, 1 << 30));
     let mut page = Page {
         out: Bitmap::new(width, height, 0)?,
         ..Page::default()
@@ -1098,7 +1115,7 @@ impl Page {
                 if matches!(s.kind, 4 | 20 | 36 | 40) {
                     self.parts.insert(s.number, part);
                 } else {
-                    self.out.put(&part, region.x, region.y, region.how);
+                    self.out.put(&part, region.x, region.y, region.how)?;
                 }
             }
             _ => {}
@@ -1535,7 +1552,7 @@ impl Page {
             for n in 0..wide {
                 let (x, y) = place(m, n);
                 let pattern = patterns.get(values[m * wide + n]).unwrap_or(first);
-                out.put(pattern, x, y, (flags >> 4 & 7) as u8);
+                out.put(pattern, x, y, (flags >> 4 & 7) as u8)?;
             }
         }
         Some(out)
@@ -1600,6 +1617,22 @@ mod tests {
                 assert_eq!(pair[0].0 + (1 << pair[0].2), pair[1].0, "table {}", n + 1);
             }
         }
+    }
+
+    /// Five hundred bytes once kept a page busy for seconds with a part far larger than itself.
+    #[test]
+    fn a_part_much_larger_than_the_page_is_left_out() {
+        let black = |side: u32| {
+            let mut data = vec![0, 0, 0, 0, 38, 0, 1, 0, 0, 0, 21];
+            for v in [side, side, 0, 0] {
+                data.extend(v.to_be_bytes());
+            }
+            // Eight black pixels in the first line, written as a fax.
+            data.extend([0, 1, 0x26, 0xa2, 0xc0]);
+            decode(&[], &data, 8, 8).is_some_and(|page| page[..8] == [1; 8])
+        };
+        assert!(black(8) && black(100));
+        assert!(!black(5000));
     }
 
     /// The test sequence of the standard, H.2.

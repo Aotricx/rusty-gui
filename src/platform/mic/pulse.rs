@@ -1,5 +1,9 @@
 //! PulseAudio "simple" API, loaded at run time from `libpulse-simple`.
 
+// SAFETY, for each `unsafe` block here without a reason of its own: a function of `libpulse-simple`
+// is called with the signature of its header and the open stream, which one thread uses and frees
+// once; buffers are passed with their own length in bytes.
+
 use super::MicConfig;
 use super::MicError;
 use super::blocking::Reader;

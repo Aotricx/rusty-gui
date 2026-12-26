@@ -2,6 +2,11 @@
 //! thread: COM is initialised for the calling thread. A dialog belongs to the window of this
 //! program the person is in, so it stays in front of it and gives the keyboard back.
 
+// SAFETY, for each `unsafe` block here without a reason of its own: a Win32 function is called with
+// the signature of its header; handles are live or null, which it refuses with an error; out
+// pointers and structures are live variables with their size set, and buffers are passed with their
+// own length.
+
 use crate::platform::dialogs::{DialogKind, DialogResult, FileDialog};
 use crate::platform::pictures::com::{Com, Guid, Hresult, create};
 use std::ffi::{OsString, c_void};

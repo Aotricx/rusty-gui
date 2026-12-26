@@ -300,3 +300,51 @@ fn a_document_that_means_harm_ends_soon() {
             .is_none()
     );
 }
+
+/// A fax has lines of its own width, and only that one was held to the limit: the program ended.
+#[test]
+fn a_fax_that_claims_to_be_endlessly_wide_is_left_out() {
+    for width in ["9223372036854775807", "1281120854910"] {
+        let fax = format!(
+            "BI /W {width} /H 1 /IM true /F /CCF /DP <</Columns 8/K -1>> ID \x01 EI 1 0 0 rg 0 0 9 9 re f"
+        );
+        let picture = draw(&open(&page(&fax, "", "")), 0, 1.);
+        let bottom = picture.height() - 2;
+        assert_eq!(at(&picture, 2, bottom), [255, 0, 0], "the rest is drawn");
+    }
+}
+
+/// Both once added dashes for ever, until the memory was full.
+#[test]
+fn dashes_far_from_the_page_come_to_an_end() {
+    let map = "1 0 0 1 -1e7 0 cm [.1] 0 d 10000010 50 m 10000090 50 l S";
+    let nowhere = format!("[4 2] 1 d 0 0 m 10 80 80 10 90 9{} c S", "9".repeat(320));
+    for content in [map, &nowhere] {
+        let content = format!("q {content} Q 1 0 0 rg 0 0 9 9 re f");
+        let picture = draw(&open(&page(&content, "", "")), 0, 1.);
+        let bottom = picture.height() - 2;
+        assert_eq!(at(&picture, 2, bottom), [255, 0, 0], "the rest is drawn");
+    }
+}
+
+/// A letter that draws itself four times made each page take four thousand times as long.
+#[test]
+fn a_letter_that_draws_itself_ends_soon() {
+    let mut document = page(
+        "BT /L 20 Tf 10 10 Td (a) Tj ET 1 0 0 rg 0 0 9 9 re f",
+        "/Font<</L 8 0 R>>/Shading<</S<</ShadingType 2/ColorSpace/DeviceGray/Coords[0 0 1 1]/Extend[true true]/Function<</FunctionType 2/Domain[0 1]/N 1>>>>>>",
+        "",
+    );
+    let letter = "9 0 d0 /S sh /S sh BT /L 1 Tf (aaaaaaaa) Tj ET";
+    let font = format!(
+        "\n8 0 obj<</Type/Font/Subtype/Type3/FontBBox[0 0 9 9]/FontMatrix[.1 0 0 .1 0 0]/FirstChar 97/LastChar 97/Widths[9]/Encoding<</Differences[97/a]>>/CharProcs<</a 9 0 R>>>>endobj\n9 0 obj<</Length {}>>stream\n{letter}\nendstream\nendobj\n",
+        letter.len()
+    );
+    // Without a table every object is looked for.
+    let table = document.windows(4).position(|w| w == b"xref").unwrap();
+    document.splice(table.., font.into_bytes());
+    document.extend(b"trailer<</Root 1 0 R>>");
+    let picture = draw(&open(&document), 0, 1.);
+    let bottom = picture.height() - 2;
+    assert_eq!(at(&picture, 2, bottom), [255, 0, 0], "the rest is drawn");
+}

@@ -1,5 +1,10 @@
 //! macOS capture through CoreGraphics images and the window server's window list.
 
+// SAFETY, for each `unsafe` block here without a reason of its own: a C function of a system
+// framework is called with the signature of its header; references are checked for null first and
+// released once, when they came from a `Create` or `Copy` function; out pointers and buffers are
+// live, with their own length.
+
 use super::{CaptureError, CaptureTarget, DisplayInfo, WindowInfo};
 use crate::geometry::Rect;
 use crate::paint::Pixmap;
@@ -329,6 +334,9 @@ fn pixmap_of(image: CfRef, scale: f32) -> Result<Pixmap, CaptureError> {
         }
     }
     let mut pixmap = Pixmap::with_physical_size(w as u32, h as u32, scale);
+    if pixmap.data.len() != data.len() {
+        return Err(CaptureError::Failed("the picture is too large".into()));
+    }
     pixmap.data = data;
     Ok(pixmap)
 }

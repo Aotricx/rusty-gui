@@ -739,7 +739,7 @@ pub fn show_context_menu(
     #[cfg(target_os = "macos")]
     {
         let view = super::macos::MacWindowExecutor::view(window).map_err(|e| e.to_string())?;
-        // The thread-local registry only contains live AppKit views. Retain
+        // SAFETY: the thread-local registry only contains live AppKit views. Retain
         // through nested menu tracking, where the window can be closed.
         unsafe {
             use super::macos::{msg_id, msg_void, sel};

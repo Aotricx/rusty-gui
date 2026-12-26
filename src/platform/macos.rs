@@ -5,6 +5,12 @@
 
 #![allow(non_snake_case)]
 
+// SAFETY, for each `unsafe` block here without a reason of its own: `objc_msgSend` is cast to the
+// signature the framework declares for the selector; a receiver is nil, which answers zero, or an
+// object that AppKit, an autorelease pool or an owner here keeps alive for the call; pointers
+// passed in outlive the call. All of it runs on the main thread. The functions marked as usable
+// from any thread only hand work to the main queue.
+
 use super::frame_stats::{self, Frame, FrameStats, Presenter};
 use super::motion::MotionPreference;
 use super::{HostInput, macos_accessibility, macos_input, macos_metal::MetalRenderer};
@@ -372,6 +378,16 @@ unsafe fn msg_bool_isize(obj: Id, s: Sel, a: isize) -> Bool {
 }
 
 pub(super) unsafe fn msg_rect(obj: Id, s: Sel) -> NSRect {
+    // A message to nil leaves an indirect result unwritten: a window on no screen has no screen.
+    if obj.is_null() {
+        return NSRect {
+            origin: NSPoint { x: 0., y: 0. },
+            size: NSSize {
+                width: 0.,
+                height: 0.,
+            },
+        };
+    }
     // x86_64 returns the 32-byte CGRect indirectly. The typed call inserts
     // the hidden result pointer. arm64 uses the ordinary message entry point.
     #[cfg(target_arch = "x86_64")]
@@ -412,8 +428,11 @@ pub(super) unsafe fn msg_usize(obj: Id, s: Sel) -> usize {
     unsafe { f(obj, s) }
 }
 
+/// An autoreleased `NSString`. Zero characters are left out: a C string would end at the first, and
+/// AppKit ends the program when it gets nil for a title or an address, which a stranger may write.
 pub(super) unsafe fn nsstring(s: &str) -> Id {
-    let Ok(cstr) = CString::new(s) else {
+    let bytes: Vec<u8> = s.bytes().filter(|b| *b != 0).collect();
+    let Ok(cstr) = CString::new(bytes) else {
         return ptr::null_mut();
     };
     let f: unsafe extern "C" fn(Class, Sel, *const c_char) -> Id =
@@ -1877,6 +1896,7 @@ fn draw_quartz_rect(pixmap: &Pixmap, bounds: NSRect, dirty: NSRect, per_point: f
 
 unsafe extern "C" fn release_pixels(_: Id, data: *const c_void, len: usize) {
     let slice = ptr::slice_from_raw_parts_mut(data.cast_mut().cast::<u8>(), len);
+    // SAFETY: CoreGraphics calls this once with the box given to the data provider and its length.
     unsafe {
         drop(Box::from_raw(slice));
     }
@@ -2551,6 +2571,7 @@ fn run_after<F: FnOnce() + 'static>(delay: std::time::Duration, callback: F) {
     }
     extern "C" fn invoke<F: FnOnce()>(context: Id) {
         // dispatch_after_f calls the work function exactly once, on the main queue.
+        // SAFETY: the box from `into_raw` below. The queue calls this function once.
         let f = unsafe { Box::from_raw(context.cast::<F>()) };
         f();
     }
@@ -2924,6 +2945,7 @@ impl MacWindowExecutor {
         }
         extern "C" fn invoke<F: FnOnce(&mut MacWindowExecutor)>(context: Id) {
             // dispatch_async_f calls the work function exactly once on the queue.
+            // SAFETY: the box from `into_raw` below. The queue calls this function once.
             let f = unsafe { Box::from_raw(context.cast::<F>()) };
             f(&mut MacWindowExecutor);
         }
@@ -3164,6 +3186,27 @@ impl WindowCommandExecutor for MacWindowExecutor {
 mod tests {
     use super::*;
     use crate::input::committed_text;
+
+    /// A title from a stranger may hold a zero character. AppKit got nil for it and ended the
+    /// program.
+    #[test]
+    fn a_text_with_a_zero_character_still_reaches_appkit() {
+        // SAFETY: plain Foundation objects, read before their pool is drained.
+        unsafe {
+            let pool = msg_id(cls("NSAutoreleasePool"), sel("new"));
+            let text = nsstring("a\0b\0");
+            assert!(!text.is_null());
+            assert_eq!(msg_usize(text, sel("length")), 2);
+            msg_void(pool, sel("drain"));
+        }
+    }
+
+    #[test]
+    fn a_window_on_no_screen_has_an_empty_one() {
+        // SAFETY: a message to nil.
+        let frame = unsafe { msg_rect(ptr::null_mut(), sel("frame")) };
+        assert_eq!((frame.origin.x, frame.size.width), (0., 0.));
+    }
 
     #[test]
     fn frame_clock_follows_the_display_rate_on_every_pacing_path() {

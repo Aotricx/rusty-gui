@@ -10,6 +10,11 @@
 //! thread the framework picks; they read immutable objects, call the sink (which is
 //! `Send + Sync`) and reach AppKit only through the main queue.
 
+// SAFETY, for each `unsafe` block here without a reason of its own: `objc_msgSend` is cast to the
+// signature the framework declares for the selector; a receiver is nil, which answers zero, or an
+// object that AppKit, an autorelease pool or an owner here keeps alive for the call; pointers
+// passed in outlive the call.
+
 use super::{MAX_BODY, MAX_TITLE, argument};
 use crate::platform::events::EventSink;
 use crate::platform::macos::{
@@ -242,6 +247,7 @@ impl<T: 'static> Block<T> {
     /// # Safety
     /// `block` must be a live block of this type, as it is while its handler runs.
     unsafe fn answer(block: *const Self, value: T) {
+        // SAFETY: the block is live, and holds a reference to the answer.
         let reply = unsafe { &*(*block).reply };
         *lock(&reply.0) = Some(value);
         reply.1.notify_all();
