@@ -5,6 +5,7 @@ use crate::{
     Event, EventResponse, FontWeight, Insets, Key, LayerEntry, LayerKind, LayerStack, LayoutNode,
     Pace, Point, Rect, Semantics, Size, SpringlessTransition, UiContext, Widget, WidgetId,
     WidgetRole, font,
+    input::CursorIcon,
     overlay::{
         AnchorPlacement, PlacementRequest, compute_placement, popup_area, safe_area,
         window_viewport,
@@ -1100,11 +1101,27 @@ impl Dialog {
             }
             Event::PointerMove(pos) => {
                 let (at, _) = along(pos)?;
-                let drag = self.drag.as_mut()?;
+                // This tells a touch host that a finger moves the panel here and scrolls nothing.
+                let cursor = crate::input::marks::finger().then_some(match self.kind {
+                    Panel::Sheet(SheetSide::Right) => CursorIcon::ResizeEW,
+                    _ => CursorIcon::ResizeNS,
+                });
+                let Some(drag) = self.drag.as_mut() else {
+                    let held = self.head().contains_half_open(pos)
+                        && !self.action_bounds[2].contains_half_open(pos);
+                    return (held && cursor.is_some()).then_some(EventResponse {
+                        handled: true,
+                        cursor,
+                        ..EventResponse::IGNORED
+                    });
+                };
                 let by = (at - drag.from).max(0.);
                 drag.step = by - drag.by;
                 drag.by = by;
-                Some(EventResponse::HANDLED_REPAINT)
+                Some(EventResponse {
+                    cursor,
+                    ..EventResponse::HANDLED_REPAINT
+                })
             }
             Event::PointerUp { pos, .. } => {
                 let drag = self.drag.take()?;
