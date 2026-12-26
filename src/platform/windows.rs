@@ -844,6 +844,8 @@ mod win32 {
         typing: typing::Typing,
         /// Period of the running frame timer in milliseconds; zero when none runs.
         timer: u32,
+        /// The zoom it was last drawn with.
+        zoom: f32,
         error: Option<String>,
         /// Present only for panels, which are layered windows updated with per-pixel alpha.
         layered: Option<Surface>,
@@ -1049,9 +1051,12 @@ mod win32 {
         }
 
         fn sync(&mut self) {
-            // The program zoomed: as many pixels as before, for fewer or more points.
-            let scale = windows_scale::of(self.hwnd);
-            if self.host.scale() != scale {
+            // The program zoomed: as many pixels as before, for fewer or more points. A screen with
+            // other pixels tells the window itself.
+            let zoom = crate::platform::zoom();
+            if self.zoom != zoom {
+                self.zoom = zoom;
+                let scale = windows_scale::of(self.hwnd);
                 if let Err(error) = self.host.set_scale_in_place(scale) {
                     self.error = Some(error);
                 }
@@ -1812,6 +1817,7 @@ mod win32 {
                 hwnd,
                 host,
                 timer: 0,
+                zoom: 1.,
                 text: Utf16Input::default(),
                 typing: typing::Typing::default(),
                 error: None,
