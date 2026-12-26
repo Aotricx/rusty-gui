@@ -248,9 +248,11 @@ fn cpu_accessible(desc: Id) {
     }
 }
 
+/// Pixels along a side of a texture that the graphics card of every Mac with Metal takes.
+const MAX_SIDE: u32 = 16384;
+
 fn texture(device: Id, format: usize, w: u32, h: u32) -> Option<Owned> {
-    // Stay within the baseline Metal texture limit even for malformed images.
-    if w == 0 || h == 0 || w > 8192 || h > 8192 {
+    if w == 0 || h == 0 || w > MAX_SIDE || h > MAX_SIDE {
         return None;
     }
     unsafe {
@@ -352,7 +354,7 @@ fn scene_pipeline(device: Id, msl: &str, count: usize) -> Option<Owned> {
 
 /// A GPU-private texture a scene renders into and the compositor samples.
 fn scene_texture(device: Id, w: u32, h: u32) -> Option<Owned> {
-    if w == 0 || h == 0 || w > 8192 || h > 8192 {
+    if w == 0 || h == 0 || w > MAX_SIDE || h > MAX_SIDE {
         return None;
     }
     unsafe {
@@ -420,7 +422,7 @@ pub(crate) fn render_scene_rgba(
     time: f32,
     images: &[&crate::scene::ImageData],
 ) -> Option<Vec<u8>> {
-    if w == 0 || h == 0 || w > 8192 || h > 8192 {
+    if w == 0 || h == 0 || w > MAX_SIDE || h > MAX_SIDE {
         return None;
     }
     unsafe {
@@ -674,6 +676,26 @@ impl ImageCache {
         });
         self.passing.clear();
     }
+    /// Lets go of every picture that `scene` does not show. Those it shows stay, however large
+    /// they are together: sending a few photos to the card again takes longer than a frame.
+    fn keep_shown(&mut self, scene: &Scene) {
+        fn note(scene: &Scene, shown: &mut std::collections::HashSet<usize>) {
+            for cmd in &scene.commands {
+                match &cmd.primitive {
+                    Primitive::Image(image) => {
+                        shown.insert(std::sync::Arc::as_ptr(&image.data) as usize);
+                    }
+                    Primitive::Composite(group) => note(group.scene(), shown),
+                    _ => (),
+                }
+            }
+        }
+        let mut shown = Default::default();
+        note(scene, &mut shown);
+        self.entries.retain(|key, _| shown.contains(key));
+        let sizes = self.entries.values().map(|(data, _)| data.rgba().len());
+        self.bytes = sizes.sum();
+    }
     /// The texture already showing `scene`, kept for the next frame.
     fn layer(&mut self, scene: &std::sync::Arc<Scene>, area: [f32; 4], scale: f32) -> Option<Id> {
         let found = self.layers.iter_mut().find(|l| {
@@ -869,8 +891,7 @@ impl Glyphs {
         let mut used = [None; MAX_PAGES];
         // Evict only between frames: encoded passes retain the textures they bind.
         if cache.bytes > IMAGE_CACHE_BYTES {
-            cache.entries.clear();
-            cache.bytes = 0;
+            cache.keep_shown(scene);
         }
         cache.drop_passed();
         for layer in &mut cache.layers {
@@ -1025,7 +1046,7 @@ impl Glyphs {
                         index
                     } else {
                         let index = list.images.len();
-                        if data.width() > 8192 || data.height() > 8192 {
+                        if data.width() > MAX_SIDE || data.height() > MAX_SIDE {
                             return None;
                         }
                         if let Some((_, texture)) = cache.entries.get(&key) {
@@ -2024,7 +2045,7 @@ impl MetalRenderer {
         self.times = PresentTimes::default();
         let start = (super::frame_stats::level() > 0).then(Instant::now);
         let (w, h) = (pixmap.width, pixmap.height);
-        if w == 0 || h == 0 || w > 8192 || h > 8192 {
+        if w == 0 || h == 0 || w > MAX_SIDE || h > MAX_SIDE {
             return None;
         }
         let size = [w as f32, h as f32];
@@ -2793,6 +2814,51 @@ mod tests {
             );
             Ok(())
         }
+    }
+
+    /// A few photos from a phone in one conversation, and a long screenshot.
+    #[test]
+    fn photos_stay_on_the_graphics_card_while_they_are_shown() -> Result<(), &'static str> {
+        use crate::scene::{ImageData, ImagePrim, SceneBuilder};
+        use std::sync::Arc;
+        // SAFETY: a new pool, and the default device or nil.
+        let (_pool, device) = unsafe {
+            (
+                Owned::new(msg_id(cls("NSAutoreleasePool"), sel("new"))).ok_or("pool")?,
+                Owned::new(MTLCreateSystemDefaultDevice()),
+            )
+        };
+        let Some(device) = device else {
+            return Ok(());
+        };
+        let photo = |w: u32, h: u32| {
+            ImageData::new(w, h, vec![255; w as usize * h as usize * 4]).map(Arc::new)
+        };
+        let show = |photos: &[Arc<ImageData>]| {
+            let mut scene = SceneBuilder::with_background(Color::WHITE);
+            for (i, data) in photos.iter().enumerate() {
+                let at = Rect::new(i as f32 * 20., 0., 16., 16.);
+                scene.image(ImagePrim::new(at, CornerRadii::ZERO, 1., Arc::clone(data)));
+            }
+            scene.finish()
+        };
+        let photos = (0..3)
+            .map(|_| photo(4032, 3024))
+            .chain([photo(300, 9000)])
+            .collect::<Option<Vec<_>>>()
+            .ok_or("photos")?;
+        let (mut frame, mut cache) = (Glyphs::default(), ImageCache::default());
+        let mut hits = |photos: &[Arc<ImageData>]| {
+            let scene = show(photos);
+            let list = frame.prepare(device.0, &mut cache, &scene, 1., [90., 90.], &[]);
+            list.map(|list| list.cache_hits)
+        };
+        assert_eq!(hits(&photos), Some(0));
+        assert_eq!(hits(&photos), Some(4), "sent to the card again");
+        // What went out of sight makes room.
+        assert_eq!(hits(&photos[3..]), Some(1));
+        assert_eq!(hits(&photos), Some(1));
+        Ok(())
     }
 
     #[test]
