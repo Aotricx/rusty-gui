@@ -682,13 +682,15 @@ pub(in crate::platform) mod desktop {
 
         /// Services the AT-SPI adapter: applies queued assistive-technology actions, then
         /// republishes the semantic tree when the UI changed. An error means the bus is gone
-        /// and the adapter should be dropped.
+        /// and the adapter should be dropped. `typed_in` says whether this is the window that
+        /// got the keyboard last: one that only came on the screen, such as a panel, did not.
         pub(in crate::platform) fn sync_accessibility(
             &mut self,
             adapter: &mut crate::platform::atspi::AtspiAdapter,
+            typed_in: bool,
         ) -> Result<(), crate::platform::atspi_bus::Error> {
             let actions = adapter.pump()?;
-            adapter.set_active(!self.input.blurred)?;
+            adapter.set_active(typed_in && !self.input.blurred)?;
             let acted = !actions.is_empty();
             if acted {
                 let bounds = self.content_bounds();
@@ -3820,7 +3822,8 @@ mod x11 {
                     }
                 }
                 if let Some(adapter) = slot.a11y.as_mut() {
-                    if slot.host.sync_accessibility(adapter).is_err() {
+                    let typed_in = TYPED_IN.load(Relaxed) == slot.window.id;
+                    if slot.host.sync_accessibility(adapter, typed_in).is_err() {
                         slot.a11y = None;
                     }
                 }

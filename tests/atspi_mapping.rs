@@ -1094,11 +1094,16 @@ fn a_line_of_a_label_can_be_spelled() {
 }
 
 #[test]
-fn coming_back_to_the_window_starts_at_what_has_the_keyboard() {
+fn opening_the_window_or_coming_back_starts_at_what_has_the_keyboard() {
     let mut h = Harness::new();
     let on = Some(WidgetId::from_raw(2));
+    let button = Harness::n(2).path();
     h.adapter.update(&sample_layout(false), on).expect("update");
-    h.inbox();
+    let opened = signals(&h.inbox());
+    assert!(
+        opened.iter().any(|s| s.1 == button && s.2 == "focused"),
+        "{opened:?}"
+    );
     let mut turn = |on: bool| {
         h.adapter.set_active(on).expect("bus");
         h.adapter
@@ -1111,11 +1116,22 @@ fn coming_back_to_the_window_starts_at_what_has_the_keyboard() {
     assert_eq!(away[0].0, "Deactivate");
     let back = turn(true);
     assert_eq!(back[0].0, "Activate");
-    let button = Harness::n(2).path();
     assert!(
         back.iter().any(|s| s.1 == button && s.2 == "focused"),
         "{back:?}"
     );
+}
+
+/// A panel that came on the screen beside the window took the reader away from it.
+#[test]
+fn a_window_that_opens_without_the_keyboard_does_not_call_the_reader() {
+    let mut h = Harness::new();
+    let on = Some(WidgetId::from_raw(2));
+    h.adapter.set_active(false).expect("bus");
+    h.adapter.update(&sample_layout(false), on).expect("update");
+    let opened = signals(&h.inbox());
+    assert_eq!(opened.len(), 1, "{opened:?}");
+    assert_eq!(opened[0].0, "Create");
 }
 
 /// Orca asks for the table around a cell, its place there and the name of its column.

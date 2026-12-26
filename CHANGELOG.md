@@ -15,8 +15,10 @@
 - **A reader scrolls to what it goes to.** VoiceOver, Orca and Narrator ask for an element past the edge of a view to be shown. That did nothing on the Mac, and elsewhere only in a `Scrollable`. Now everything in a view that scrolls comes into sight as a whole, in every widget that takes the wheel. A list that draws only what is seen has to lay out the next row on each side, or the reader does not know of it.
 - **A title is read before what is below it.** A reader followed the order in which a widget lays out its parts, so a heading or a search field could come after the whole page. Now what stands wholly above something in the same column comes first. Everything else keeps its order.
 - **A row of an `ActionStrip`** is read and gone through with Tab from its left to its right end. The buttons at its end came before its name when they were placed first. A `ColorPicker` says its hue without fractions.
+- **`ActionStrip::place_field`** says where a field beside the buttons is, so Tab comes to it where it stands. It came after all buttons. When a button goes away with what it did, Tab goes on from there and not from the start.
 - **A text to read is not "dimmed"** when it takes no keys. The find bar of a `CodeEditor` says "Match case" and "Whole word" and whether they are on.
 - **VoiceOver goes through a window in the order of its tree.** It went by what is higher up, so with every step it changed from a sidebar to the page beside it and back.
+- **A button is not a group.** VoiceOver said "New task, button, group" for a button that lays out its own words. Words its name says already are left out. An empty `Semantics::described` counts as none.
 - **`TextField::with_shared_frame`** leaves the frame of a field to its host, which draws one around the field and the buttons beside it.
 - **`TextField::with_weight`** sets the weight of the words, so a title that is written in place looks like one.
 - **`TextField::with_leading_icon`** draws a symbol before the words, as the magnifier of `SearchField`, for a field that searches but needs the caret, the clipboard and the menus of a `TextBox`.

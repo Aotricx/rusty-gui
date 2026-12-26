@@ -151,6 +151,24 @@ fn root(children: Vec<LayoutNode>) -> LayoutNode {
     .with_children(children)
 }
 
+/// VoiceOver said "New task, button, group".
+#[test]
+fn a_button_is_read_without_its_own_words_again() {
+    let words = |id, label: &str| {
+        let mut n = node(id, label).with_interactive(false);
+        n.semantics = Some(Semantics::new(AccessRole::StaticText));
+        n
+    };
+    let mut button = node(2, "New task");
+    button.semantics = Some(Semantics::new(AccessRole::Button).described(""));
+    button.children = vec![words(3, "New task"), words(4, "3 are open")];
+    let tree = AccessibilityTree::from_layout(&root(vec![button]), None);
+    let button = &tree.root.children[0];
+    let read: Vec<_> = button.children.iter().map(|n| n.label.as_str()).collect();
+    assert_eq!(read, ["3 are open"], "only what its name does not say");
+    assert_eq!(button.description, None, "an empty description is none");
+}
+
 #[test]
 fn a_text_to_read_is_not_dimmed() {
     let mut text = node(2, "answer").with_interactive(false);

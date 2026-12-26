@@ -441,6 +441,13 @@ impl AccessibilityTree {
             if hidden {
                 out.append(&mut children);
             } else {
+                if resolved.access_role == AccessRole::Button {
+                    // Its own words say nothing new, and VoiceOver calls what has parts a group.
+                    children.retain(|c| {
+                        let words = c.access_role == AccessRole::StaticText;
+                        !(words && c.children.is_empty() && resolved.label.contains(&c.label))
+                    });
+                }
                 resolved.children = in_reading_order(children, &walk.above);
                 out.push(resolved);
             }

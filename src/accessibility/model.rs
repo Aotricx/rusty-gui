@@ -409,10 +409,10 @@ impl Semantics {
         self.labelled_by = Some(label);
         self
     }
-    /// Sets the description.
+    /// Sets the description. An empty one says nothing and counts as none.
     #[must_use]
     pub fn described(mut self, text: impl Into<String>) -> Self {
-        self.description = Some(text.into());
+        self.description = Some(text.into()).filter(|text: &String| !text.is_empty());
         self
     }
     /// Sets the keyboard shortcut text.

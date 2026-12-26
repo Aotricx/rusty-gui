@@ -1602,6 +1602,7 @@ impl AtspiAdapter {
                 self.emit_window("Create");
                 if self.model.active {
                     self.emit_window("Activate");
+                    self.emit_focus();
                 }
             }
             Some(old) => {
@@ -1839,11 +1840,18 @@ impl AtspiAdapter {
         }
         self.emit_window(if active { "Activate" } else { "Deactivate" });
         self.emit_state(Obj::Window, state::ACTIVE, active);
-        let focused = self.model.tree.as_ref().and_then(|t| t.focused());
-        if let (true, Some(id)) = (active, focused.map(|n| n.id)) {
-            self.emit_state(Obj::Node(id), state::FOCUSED, true);
+        if active {
+            self.emit_focus();
         }
         self.flush_outbox()
+    }
+
+    /// Says which control has the keyboard. A reader does not ask when a window becomes active.
+    fn emit_focus(&mut self) {
+        let focused = self.model.tree.as_ref().and_then(|t| t.focused());
+        if let Some(id) = focused.map(|n| n.id) {
+            self.emit_state(Obj::Node(id), state::FOCUSED, true);
+        }
     }
 
     /// Messages queued for sending (exposed for tests that drive the adapter without a socket).
