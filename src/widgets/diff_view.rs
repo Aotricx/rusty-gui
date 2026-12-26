@@ -571,6 +571,8 @@ impl DiffView {
         let pad = ctx.theme.spacing.s2;
         let num = self.digits() as f32 * self.m.cw + pad * 2.;
         let marker = self.m.cw + pad;
+        // Code does not touch the edge of the numbers.
+        let air = ctx.theme.spacing.s1;
         self.effective = if self.pref == DiffLayout::SideBySide
             && v.width >= ctx.theme.spacing.s8 * SPLIT_MIN_STEPS
             && !ctx.compact
@@ -587,8 +589,8 @@ impl DiffView {
                     x,
                     w,
                     gutter: num + marker,
-                    code_x: x + num + marker,
-                    code_w: w - num - marker,
+                    code_x: x + num + marker + air,
+                    code_w: w - num - marker - air,
                 };
             }
         } else {
@@ -597,8 +599,8 @@ impl DiffView {
                 x: v.x,
                 w: v.width,
                 gutter: g,
-                code_x: v.x + g,
-                code_w: v.width - g,
+                code_x: v.x + g + air,
+                code_w: v.width - g - air,
             };
         }
     }
@@ -976,6 +978,8 @@ impl DiffView {
         let small = t.type_scale.label;
         let ink_g = ink(p.muted, gutter_bg, t);
         let mut nx = g.x + pad;
+        // The smaller numbers stand on the line of the code.
+        let number_y = (self.m.row - self.m.text_h) * 0.5 + (self.m.size - small).max(0.);
         mono(|| {
             let slots: &[Option<usize>] = if pane == Pane::Unified {
                 &[num_old, num_new]
@@ -990,7 +994,7 @@ impl DiffView {
                     let w = font::measure_text(&s, small, FontWeight::Regular).width;
                     c.draw_text(
                         &s,
-                        Point::new(nx + num_w - w, top + (self.m.row - self.m.text_h) * 0.5),
+                        Point::new(nx + num_w - w, top + number_y),
                         small,
                         FontWeight::Regular,
                         ink_g,
@@ -1007,7 +1011,7 @@ impl DiffView {
                 c.draw_text(
                     glyph,
                     Point::new(
-                        g.code_x - self.m.cw - pad * 0.5,
+                        g.x + g.gutter - self.m.cw - pad * 0.5,
                         top + (self.m.row - self.m.text_h) * 0.5,
                     ),
                     self.m.size,
