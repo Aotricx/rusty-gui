@@ -474,10 +474,10 @@ pub(crate) fn char_len(s: &str, i: usize) -> usize {
     s[i..].chars().next().map_or(1, char::len_utf8)
 }
 
-/// Byte index after the identifier starting at `i` (letters, digits, `_`, `$`).
+/// Byte index after the identifier starting at `i` (letters with their accents, digits, `_`, `$`).
 pub(crate) fn ident_end(s: &str, i: usize) -> usize {
     s[i..]
-        .find(|c: char| !(c.is_alphanumeric() || c == '_' || c == '$'))
+        .find(|c: char| !(c.is_alphanumeric() || c == '_' || c == '$' || crate::font::is_accent(c)))
         .map_or(s.len(), |n| i + n)
 }
 

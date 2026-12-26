@@ -415,7 +415,6 @@ impl Widget for VirtualList {
         let t = c.theme;
         let s = t.spacing;
         let p = &t.palette;
-        self.control.focus(canvas, c);
         canvas.push_clip(self.control.bounds);
         self.painted.set(0);
         for i in self.visible_range() {
@@ -438,6 +437,8 @@ impl Widget for VirtualList {
             self.painted.set(self.painted.get() + 1);
         }
         canvas.pop_clip();
+        // After the rows, which reach under it where the list fills the window.
+        self.control.focus(canvas, c);
     }
     fn handle_event(&mut self, e: &Event, c: &UiContext<'_>) -> EventResponse {
         let response = self.input(e, c);

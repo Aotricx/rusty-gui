@@ -801,3 +801,29 @@ fn clicking_the_right_half_of_a_letter_keeps_its_accent_on_that_letter() {
     typed(&mut e, &c, "x");
     assert_eq!(e.text(), "e\u{301}x!");
 }
+
+#[test]
+fn painted_highlight_keeps_an_accent_with_its_letter() {
+    let (editor, theme) = setup("e\u{301}(!", Lang::Rust);
+    let mut h = platform::headless::HeadlessHost::new(editor, theme, 320, 154, 2., true);
+    h.layout();
+    let scene = h.record_scene();
+    let runs: Vec<_> = scene
+        .commands
+        .iter()
+        .filter_map(|c| match &c.primitive {
+            scene::Primitive::TextRun(run) => Some(run.text.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert!(runs.iter().any(|s| s.contains("e\u{301}")), "{runs:?}");
+}
+
+#[test]
+fn painted_monospace_accent_does_not_push_the_next_letter_past_the_caret() {
+    use font::{FontRole, FontStyle, FontWeight, shape_run, with_text_style};
+    with_text_style(FontRole::Mono, FontStyle::Normal, || {
+        let width = |s| shape_run(s, 16., FontWeight::Regular).width;
+        assert!((width("e\u{301}x") - width("ex")).abs() < 0.1);
+    });
+}

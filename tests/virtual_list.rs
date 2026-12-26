@@ -246,3 +246,22 @@ fn end_reveals_the_selected_row_above_the_phone_home_indicator() {
     assert_eq!(last.label, "Row 99999");
     assert_eq!(last.bounds.bottom(), 606.);
 }
+
+#[test]
+fn painted_rows_leave_the_keyboard_focus_ring_visible_at_the_window_edge() {
+    matrix(|c| {
+        let mut list = VirtualList::new(100, |k| format!("Row {k}"));
+        let c = &UiContext {
+            focused: Some(list.id()),
+            ..*c
+        };
+        let layout = list.layout(Rect::new(0., 0., 320., 360.), c);
+        list.handle_event(&key(Key::Home), c);
+        let mut image = Pixmap::new(320, 360, 2.);
+        list.paint(&mut image.canvas(), c);
+        for row in layout.children.iter().take(3) {
+            let p = Point::new(c.theme.focus_width * 0.5, row.bounds.center().y);
+            assert_eq!(image.read_logical(p), Some(c.theme.palette.focus));
+        }
+    });
+}

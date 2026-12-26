@@ -1140,6 +1140,7 @@ fn shape_plain(text: &str, font_size: f32, weight: FontWeight) -> (ShapedRun, bo
                 continue;
             }
         }
+        let mut letter = 0.;
         for ch in text[start..end].chars() {
             let hidden = invisible(ch);
             let (index, id) = if hidden {
@@ -1166,11 +1167,19 @@ fn shape_plain(text: &str, font_size: f32, weight: FontWeight) -> (ShapedRun, bo
             } else {
                 fallback_glyph(ch).advance * unit_scale(font_size)
             };
+            // A font whose signs are all equally wide gives an accent a place of its own. It
+            // belongs over the middle of its letter, and the next letter right after that.
+            let (at, advance) = if letter > 0. && advance > 0. && is_accent(ch) {
+                (-(letter + advance) * 0.5, 0.)
+            } else {
+                (kern, advance)
+            };
+            letter += advance;
             glyphs.push(ShapedGlyph {
                 cluster: start..end,
                 face_index: index,
                 glyph_id: id,
-                offset: Point::new(kern, 0.),
+                offset: Point::new(at, 0.),
                 advance,
                 hidden,
                 native: false,
@@ -1609,6 +1618,12 @@ pub(crate) struct FallbackGlyph {
 #[inline]
 pub(crate) fn unit_scale(font_size: f32) -> f32 {
     font_size / 10.5
+}
+
+/// Whether `ch` is drawn over the letter before it, in any script.
+pub(crate) fn is_accent(ch: char) -> bool {
+    matches!(ch, '\u{300}'..='\u{36f}' | '\u{1ab0}'..='\u{1aff}' | '\u{1dc0}'..='\u{1dff}'
+        | '\u{20d0}'..='\u{20f0}' | '\u{fe20}'..='\u{fe2f}')
 }
 
 fn invisible(ch: char) -> bool {
