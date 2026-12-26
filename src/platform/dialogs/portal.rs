@@ -57,7 +57,7 @@ fn ask(
     )
     .with_body(vec![
         Value::str(crate::platform::linux::parent_window()),
-        Value::str(dialog.title.as_deref().unwrap_or_default()),
+        Value::str(title(kind, dialog)),
         options(kind, dialog, token),
     ]);
     // Starting the service on demand takes a while on a cold desktop.
@@ -92,6 +92,16 @@ fn ask(
             Err(_) => gone = owner(bus).is_ok_and(|now| now.is_none() || now != portal),
         }
     }
+}
+
+/// GTK's portal shows a window without any name when it gets none.
+fn title(kind: DialogKind, dialog: &FileDialog) -> &str {
+    dialog.title.as_deref().unwrap_or(match kind {
+        DialogKind::OpenFile => "Open File",
+        DialogKind::OpenFiles => "Open Files",
+        DialogKind::SaveFile => "Save File",
+        DialogKind::OpenFolder => "Choose Folder",
+    })
 }
 
 /// The program that is the portal at this moment, or none. An error when the bus did not say.
@@ -270,6 +280,7 @@ mod tests {
         let (result, call) = answered(DialogKind::SaveFile, &dialog, 1, &[]);
         assert_eq!(result, Some(Ok(None)));
         assert_eq!(call.member.as_deref(), Some("SaveFile"));
+        assert_eq!(call.body[1].as_str(), Some("Save File"));
         let (result, _) = answered(DialogKind::OpenFile, &dialog, 2, &[]);
         assert_eq!(result, None);
     }

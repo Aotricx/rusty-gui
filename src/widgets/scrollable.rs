@@ -329,7 +329,6 @@ impl<W: Widget> Widget for Scrollable<W> {
         LayoutNode::new(self.id, "Scrollable", WidgetRole::Container, r)
             .with_semantics(
                 Semantics::new(AccessRole::ScrollArea)
-                    .named("Scrollable")
                     .with_actions(&[AccessActionKind::ScrollIntoView]),
             )
             .with_clip_policy(ClipPolicy::ScrollViewport)
@@ -445,6 +444,45 @@ impl<W: Widget> Widget for Scrollable<W> {
 impl<W: Widget> Scrollable<W> {
     fn bars(&self) -> Bars {
         [self.vertical_scrollbar(), self.horizontal_scrollbar()]
+    }
+    /// Scrolls the control inside that has the keyboard into view, as its focus ring tells.
+    fn reveal_focus(&mut self, c: &UiContext<'_>) -> bool {
+        self.arrange(c);
+        let view = self.bounds;
+        let ctx = UiContext {
+            focused: Some(self.child.id()),
+            focus_visible: true,
+            ..*c
+        };
+        let ring = crate::input::ring::ask(|| {
+            let mut scene = crate::scene::SceneBuilder::new();
+            let (w, h) = (view.right(), view.bottom());
+            let mut canvas = Canvas::record_scaled(&mut scene, w, h, c.scale_factor);
+            self.child.paint(&mut canvas, &ctx);
+        });
+        let Some(ring) = ring.filter(|r| r.height <= view.height && r.width <= view.width) else {
+            return false;
+        };
+        let off = |near: f32, far: f32, from: f32, to: f32| {
+            if near < from {
+                near - from
+            } else {
+                (far - to).max(0.)
+            }
+        };
+        let room = c.theme.focus_offset + c.theme.focus_width;
+        let ring = ring.inflate(room);
+        let dx = off(ring.x, ring.right(), view.x, view.right());
+        let dy = off(ring.y, ring.bottom(), view.y, view.bottom());
+        if dx == 0. && dy == 0. {
+            return false;
+        }
+        self.smooth.cancel();
+        self.state
+            .set_offset(self.state.offset_x + dx, self.state.offset_y + dy);
+        self.state.clamp();
+        self.arrange(c);
+        true
     }
     fn input(&mut self, e: &Event, c: &UiContext<'_>) -> EventResponse {
         // An open layer covers the bars, so a press on it is never theirs.
@@ -598,7 +636,23 @@ impl<W: Widget> Scrollable<W> {
             }
             _ => {}
         }
+        // Tab goes on into the content. Until one of its controls takes the keyboard, the area
+        // itself has it and the content does not know.
+        let entering = matches!(*e, Event::KeyDown { key: Key::Tab, .. })
+            && c.is_focused(self.id)
+            && !self.child_focus;
+        let child_ctx = if entering {
+            UiContext {
+                focused: Some(self.child.id()),
+                ..child_ctx
+            }
+        } else {
+            child_ctx
+        };
         let mut response = self.child.handle_event(e, &child_ctx);
+        if entering && response.handled && !response.release_focus {
+            self.child_focus = true;
+        }
         if matches!(e, Event::PointerMove(_)) && self.captured && response.handled {
             self.child_drag = true;
         }
@@ -625,6 +679,13 @@ impl<W: Widget> Scrollable<W> {
             response = response.merge(EventResponse::HANDLED_REPAINT);
         }
         if let Event::KeyDown { key, .. } = *e {
+            let moves = matches!(
+                key,
+                Key::Tab | Key::ArrowUp | Key::ArrowDown | Key::ArrowLeft | Key::ArrowRight
+            );
+            if moves && response.handled && self.child_focus && self.reveal_focus(c) {
+                response = response.merge(EventResponse::HANDLED_REPAINT);
+            }
             if !response.handled && c.is_focused(self.id) {
                 let step = c.control_height();
                 let page = self.bounds.height;

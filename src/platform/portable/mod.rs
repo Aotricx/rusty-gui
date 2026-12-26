@@ -280,6 +280,10 @@ pub struct PortableHost<W: Widget> {
     editor_session: u32,
     revision: u32,
     access_dirty: bool,
+    /// Whether the snapshot also has what can be scrolled to.
+    beyond: bool,
+    /// The focus ring of the last frame.
+    ring: Option<Rect>,
     text: Vec<u8>,
     paste: Vec<u8>,
     paste_refused: bool,
@@ -322,6 +326,8 @@ impl<W: Widget> PortableHost<W> {
             editor_session: 0,
             revision: 0,
             access_dirty: true,
+            beyond: false,
+            ring: None,
             text: vec![],
             paste: vec![],
             paste_refused: false,
@@ -464,6 +470,13 @@ impl<W: Widget> PortableHost<W> {
     /// Last scene stream, in little-endian portable format v1.
     pub fn data(&self) -> &[u8] {
         &self.stream
+    }
+    /// Puts what a scroll away lies outside of its viewport into the snapshot too, marked with
+    /// `off`, so that a screen reader can go on to it. A host that asks for it scrolls there with
+    /// the wheel.
+    pub fn access_beyond(&mut self, on: bool) {
+        self.access_dirty |= self.beyond != on;
+        self.beyond = on;
     }
     /// UTF-8 accessibility snapshot for the last presented scene.
     pub fn access(&self) -> &[u8] {
@@ -829,9 +842,12 @@ impl<W: Widget> PortableHost<W> {
         }
         self.surround();
         crate::input::marks::set_color(None);
-        let ((scene, changed), marks) = crate::input::marks::with_bars(self.touch.bars(), || {
-            crate::input::marks::collect(|| self.host.record_with_changes())
-        });
+        let (((scene, changed), ring), marks) =
+            crate::input::marks::with_bars(self.touch.bars(), || {
+                crate::input::marks::collect(|| {
+                    crate::input::ring::of(|| self.host.record_with_changes())
+                })
+            });
         self.touch_marks(marks);
         let view = self.host.viewport();
         let above = (self.touch).paint(view.size(), self.host.scale_factor, &self.host.theme);
@@ -864,7 +880,9 @@ impl<W: Widget> PortableHost<W> {
             || self.access_dirty
             || self.previous_focus != self.host.focused
             || self.caret != previous_caret
+            || self.ring != ring
         {
+            self.ring = ring;
             let previous = std::mem::take(&mut self.semantics);
             self.snapshot();
             if previous != self.semantics {
@@ -880,26 +898,37 @@ impl<W: Widget> PortableHost<W> {
         let Some(layout) = self.host.current_layout() else {
             return;
         };
-        let tree = AccessibilityTree::from_layout(layout, self.host.focused);
+        let ringed = self.ring.filter(|_| self.caret.is_none());
+        let focused = super::HostInput::ringed(layout, ringed).or(self.host.focused);
+        let tree = AccessibilityTree::from_layout(layout, focused);
+        let view = self.host.viewport();
         let s = &mut self.semantics;
         s.clear();
         s.push('[');
         let old = std::mem::take(&mut self.ids);
         let mut hushed = HashSet::new();
         hush(&tree.root, &mut hushed);
-        for n in tree.iter() {
-            let Some(r) = n.bounds.intersection(&self.host.viewport()) else {
+        // Nodes in reading order, each with the published one around it.
+        let mut nodes = vec![(&tree.root, None)];
+        while let Some((n, parent)) = nodes.pop() {
+            let shown = n.viewport.map_or(Some(view), |v| v.intersection(&view));
+            let part = shown.and_then(|shown| n.bounds.intersection(&shown));
+            let place = part.or_else(|| {
+                let v = n.viewport.filter(|_| self.beyond)?;
+                let near = v.inflate(v.width.max(v.height));
+                n.bounds.overlaps(&near, 0.).then_some(n.bounds)
+            });
+            let Some(r) = place.filter(|_| !n.states.hidden) else {
+                nodes.extend(n.children.iter().rev().map(|c| (c, parent)));
                 continue;
             };
-            if n.states.hidden {
-                continue;
-            }
             let id = old.get(&n.id).copied().unwrap_or_else(|| {
                 let id = self.next;
                 self.next += 1;
                 id
             });
             self.ids.insert(n.id, id);
+            nodes.extend(n.children.iter().rev().map(|c| (c, Some(id))));
             let focused = n.focused
                 || self.caret.is_some_and(|c| {
                     n.bounds.contains(c.center())
@@ -934,8 +963,42 @@ impl<W: Widget> PortableHost<W> {
                         .unwrap_or_default()
                 )
             );
-            if let Some(description) = &n.description {
-                let _ = write!(s, ",\"description\":{}", quote(description.clone()));
+            if let Some(parent) = parent {
+                let _ = write!(s, ",\"in\":{parent}");
+            }
+            if part.is_none() {
+                s.push_str(",\"off\":true");
+            }
+            if let Some(v) = n.viewport.filter(|_| self.beyond) {
+                let _ = write!(s, ",\"view\":[{},{},{},{}]", v.x, v.y, v.width, v.height);
+            }
+            for (key, text) in [
+                ("description", &n.description),
+                ("keys", &n.shortcut),
+                ("hint", &n.placeholder),
+            ] {
+                if let Some(text) = text {
+                    let _ = write!(s, ",\"{key}\":{}", quote(text.clone()));
+                }
+            }
+            for (key, on) in [
+                ("readonly", n.states.read_only),
+                ("required", n.states.required),
+                ("invalid", n.states.invalid),
+                ("secret", n.states.protected),
+            ] {
+                if on {
+                    let _ = write!(s, ",\"{key}\":true");
+                }
+            }
+            let sort = n.sort.and_then(|sort| match sort {
+                AccessSort::None => None,
+                AccessSort::Ascending => Some("ascending"),
+                AccessSort::Descending => Some("descending"),
+                AccessSort::Other => Some("other"),
+            });
+            if let Some(sort) = sort {
+                let _ = write!(s, ",\"sort\":\"{sort}\"");
             }
             let live = match n.live {
                 LivePoliteness::Off => None,
@@ -981,6 +1044,19 @@ impl<W: Widget> PortableHost<W> {
     }
 }
 
+/// Whether a text says more than the links and other parts in it.
+fn tells(node: &AccessibilityNode) -> bool {
+    let text = matches!(
+        node.access_role,
+        AccessRole::StaticText | AccessRole::Heading(_)
+    );
+    let mut rest = node.label.clone();
+    for part in &node.children {
+        rest = rest.replacen(&part.label, "", 1);
+    }
+    text && rest.chars().any(char::is_alphanumeric)
+}
+
 /// Finds what a person who goes from one thing to the next would hear twice: what only holds other
 /// things, and words that repeat the name of what they are in.
 fn hush(node: &AccessibilityNode, hushed: &mut HashSet<WidgetId>) {
@@ -989,7 +1065,16 @@ fn hush(node: &AccessibilityNode, hushed: &mut HashSet<WidgetId>) {
         !n.interactive
             || matches!(
                 n.access_role,
-                TabList | ListBox | List | Menu | MenuBar | Tree | Table | Toolbar | ScrollArea
+                TabList
+                    | ListBox
+                    | List
+                    | Menu
+                    | MenuBar
+                    | RadioGroup
+                    | Tree
+                    | Table
+                    | Toolbar
+                    | ScrollArea
             )
     };
     let silent = |n: &AccessibilityNode| n.value.is_none() && n.description.is_none();
@@ -1001,7 +1086,7 @@ fn hush(node: &AccessibilityNode, hushed: &mut HashSet<WidgetId>) {
     };
     if node.children.iter().all(echo) {
         hushed.extend(node.children.iter().map(|c| c.id));
-    } else if holder(node) && silent(node) {
+    } else if holder(node) && silent(node) && !tells(node) {
         hushed.insert(node.id);
     }
     for child in &node.children {

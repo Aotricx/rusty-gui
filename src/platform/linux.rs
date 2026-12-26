@@ -263,7 +263,6 @@ pub(in crate::platform) mod desktop {
         }
 
         /// Draws with `scale` pixels for a point in the window as large as it is.
-        #[cfg(any(not(target_os = "windows"), test))]
         pub(in crate::platform) fn set_scale_in_place(&mut self, scale: f32) -> Result<(), String> {
             let (w, h) = (self.surface.pixmap.width, self.surface.pixmap.height);
             self.set_scale(scale)?;
@@ -566,6 +565,20 @@ pub(in crate::platform) mod desktop {
             (root, focused.filter(|_| !self.input.blurred))
         }
 
+        /// The caret of the focused text field in physical pixels, and whether the field holds a
+        /// secret.
+        #[cfg(any(target_os = "linux", target_os = "windows"))]
+        pub(in crate::platform) fn caret(&self) -> Option<(Rect, bool)> {
+            if self.input.blurred {
+                return None;
+            }
+            let scale = self.scale();
+            let ctx = context(&self.config, self.focus, self.input.focus_visible, scale);
+            let (r, secret) = crate::input::query_caret(|| self.widget.ime_cursor_rect(&ctx))?;
+            let r = Rect::new(r.x * scale, r.y * scale, r.width * scale, r.height * scale);
+            Some((r, secret))
+        }
+
         /// Performs an assistive-technology action exactly like the equivalent input.
         #[cfg(target_os = "windows")]
         pub(in crate::platform) fn perform_accessibility_action(
@@ -652,19 +665,6 @@ pub(in crate::platform) mod desktop {
                 adapter.update(&layout, focused)?;
             }
             Ok(())
-        }
-
-        /// The caret of the focused text field in physical pixels, and whether the field holds a
-        /// secret.
-        pub(in crate::platform) fn caret(&self) -> Option<(Rect, bool)> {
-            if self.input.blurred {
-                return None;
-            }
-            let scale = self.scale();
-            let ctx = context(&self.config, self.focus, self.input.focus_visible, scale);
-            let (r, secret) = crate::input::query_caret(|| self.widget.ime_cursor_rect(&ctx))?;
-            let r = Rect::new(r.x * scale, r.y * scale, r.width * scale, r.height * scale);
-            Some((r, secret))
         }
 
         fn accessibility_layout(&mut self) -> crate::LayoutNode {
@@ -2015,7 +2015,7 @@ mod x11 {
 
         /// Tells the window manager the smallest size, and that a position was chosen.
         fn set_sizes(&self) {
-            let mut hints = self.limits.hints(x11_scale::pixels);
+            let mut hints = self.limits.hints(x11_scale::least);
             // SAFETY: Xlib copies the hints.
             unsafe { (self.c.x.XSetWMNormalHints)(self.c.display, self.id, &mut hints) };
         }
@@ -2707,6 +2707,8 @@ mod x11 {
         a11y: Option<crate::platform::atspi::AtspiAdapter>,
         /// The adapter while it is still connecting on its own thread.
         a11y_pending: Option<Receiver<crate::platform::atspi::AtspiAdapter>>,
+        /// What `atspi::told` was when the adapter was last asked for.
+        a11y_told: u32,
         last: Option<(u32, Point, MouseButton, u8)>,
         cursor: CursorIcon,
         closing: bool,
@@ -2903,7 +2905,17 @@ mod x11 {
         }
 
         /// Takes over the accessibility adapter once its connection is up.
-        fn adopt_accessibility(&mut self) {
+        fn adopt_accessibility(&mut self, wake: &Arc<WakePipe>) {
+            use crate::platform::atspi::{AtspiAdapter, told};
+            // The person started a screen reader after the program.
+            if self.a11y.is_none() && self.a11y_pending.is_none() && self.a11y_told != told() {
+                self.a11y_told = told();
+                let ready = Arc::clone(wake);
+                let title = self.host.a11y_title();
+                self.a11y_pending = Some(AtspiAdapter::connect_in_background(&title, move || {
+                    ready.poke();
+                }));
+            }
             let Some(pending) = self.a11y_pending.as_ref() else {
                 return;
             };
@@ -3083,6 +3095,8 @@ mod x11 {
             let poke = Arc::clone(&wake);
             let mut typing = Typing::new(Arc::new(move || poke.poke()));
             typing.connect(0);
+            let poke = Arc::clone(&wake);
+            crate::platform::atspi::watch(move || poke.poke());
             Ok(Self {
                 screens: sharp::screens(&conn),
                 conn,
@@ -3147,6 +3161,7 @@ mod x11 {
                 handle.bind_native(Arc::new(move || wake.poke()));
             }
             let ready = Arc::clone(&self.wake);
+            let a11y_told = crate::platform::atspi::told();
             let a11y_pending = crate::platform::atspi::AtspiAdapter::connect_in_background(
                 &host.a11y_title(),
                 move || ready.poke(),
@@ -3156,6 +3171,7 @@ mod x11 {
                 window,
                 a11y: None,
                 a11y_pending: Some(a11y_pending),
+                a11y_told,
                 host,
                 last: None,
                 cursor: CursorIcon::Default,
@@ -3415,7 +3431,7 @@ mod x11 {
             let mut painted = false;
             for slot in &mut self.slots {
                 slot.host.pump_wakes();
-                slot.adopt_accessibility();
+                slot.adopt_accessibility(&self.wake);
                 let updates = slot.host.take_updates();
                 if let (Some(title), Some(adapter)) = (&updates.title, slot.a11y.as_mut()) {
                     adapter.set_title(title);
@@ -3429,6 +3445,12 @@ mod x11 {
                     .is_some_and(|t| t.elapsed() >= slot.host.tick_period())
                 {
                     slot.host.tick();
+                }
+                // The program zoomed: as many pixels as before, for fewer or more points.
+                let scale = x11_scale::scale();
+                if slot.host.scale() != scale {
+                    slot.window.set_sizes();
+                    slot.host.set_scale_in_place(scale)?;
                 }
                 if slot.cursor != slot.host.input.cursor {
                     slot.cursor = slot.host.input.cursor;

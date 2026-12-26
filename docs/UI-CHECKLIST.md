@@ -24,6 +24,8 @@ Use this for every widget, screen and visual change. The [design system](UI-DESI
 - [ ] Show press feedback on pointer down. Keep focus, selection and caret moves immediate. Show the 2px outer ring at 2px offset on keyboard focus. Check that a pointer-focused input retains its editing edge.
 - [ ] Verify Tab and Shift+Tab, arrow keys, Escape, outside presses and focus return. Check the first and last items in clipped panels. Confirm the active control is visible above overlays and the keyboard.
 - [ ] Reverse a transition midway. Check 120/180/240ms timing, bounded progress and exact completion. Verify that idle or hidden animations request no more frames.
+- [ ] Look at the screen at a zoom of 2 (`platform::set_zoom(2.)`) and in `theme.with_more_contrast()`.
+- [ ] Walk the screen with Tab and Shift+Tab to its end. Every stop shows a ring and has a name in `accessibility_tree()`, and the last one lets the keyboard go on.
 - [ ] Try Off, Standard and Lively. Change system reduced motion during a transition and with a modal open. Confirm immediate completion, steady carets, readable static progress and restoration of the application choice.
 
 ## Verification and evidence

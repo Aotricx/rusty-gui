@@ -290,15 +290,16 @@ impl ActionStrip {
                     .collect::<Vec<_>>();
                 order.extend_from_slice(fields);
                 if !order.is_empty() {
-                    let i = order.iter().position(|k| *k == self.focus).map_or(0, |i| {
-                        if modifiers.shift {
-                            (i + order.len() - 1) % order.len()
-                        } else {
-                            (i + 1) % order.len()
-                        }
-                    });
-                    self.focus = order[i].into();
-                    return Some(String::new());
+                    let next = match order.iter().position(|k| *k == self.focus) {
+                        None if modifiers.shift => order.last(),
+                        None => order.first(),
+                        Some(i) if modifiers.shift => i.checked_sub(1).and_then(|i| order.get(i)),
+                        Some(i) => order.get(i + 1),
+                    };
+                    let next = next.map(|k| (*k).to_owned());
+                    let goes_on = next.is_some();
+                    self.focus = next.unwrap_or_default();
+                    return goes_on.then(String::new);
                 }
             }
             Event::KeyDown {

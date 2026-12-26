@@ -199,6 +199,9 @@ pub(crate) fn command(
     } else {
         (t.border_width(), p.control_border(look.hover))
     };
+    if look.focus {
+        c.mark_focus(r);
+    }
     c.stroke_rounded_rect(r, corners, w, color);
     let size = t.type_scale.label;
     let tw = if text.is_empty() {
@@ -255,6 +258,7 @@ pub(crate) fn focus_ring(
 
 /// Inner focus indication for the roving-focus row or stop.
 pub(crate) fn row_focus(c: &mut Canvas<'_>, r: Rect, radii: CornerRadii, t: &Theme) {
+    c.mark_focus(r);
     c.stroke_rounded_rect(r, radii, t.focus_width, t.palette.focus);
 }
 

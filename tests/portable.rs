@@ -192,6 +192,43 @@ fn agent_status_reaches_portable_accessibility_clients() {
     );
 }
 
+/// A text that only repeats what is in it is passed over. One with more to say is not.
+#[test]
+fn a_sentence_with_a_link_in_it_is_told_to_a_screen_reader() {
+    struct Page([WidgetId; 4]);
+    impl Widget for Page {
+        fn id(&self) -> WidgetId {
+            self.0[0]
+        }
+        fn measure(&self, c: rusty_gui::Constraints, _: &UiContext<'_>) -> Size {
+            c.constrain(Size::new(200., 100.))
+        }
+        fn layout(&mut self, r: Rect, _: &UiContext<'_>) -> LayoutNode {
+            let link = |id| {
+                LayoutNode::new(id, "the notes", WidgetRole::Text, r)
+                    .with_semantics(Semantics::new(AccessRole::Link))
+            };
+            let text = |id, words: &str| LayoutNode::new(id, words, WidgetRole::Text, r);
+            let told =
+                text(self.0[1], "See the notes, please.").with_children(vec![link(self.0[2])]);
+            LayoutNode::new(self.0[0], "", WidgetRole::Container, r).with_children(vec![told])
+        }
+        fn paint(&self, _: &mut rusty_gui::Canvas<'_>, _: &UiContext<'_>) {}
+        fn handle_event(&mut self, _: &Event, _: &UiContext<'_>) -> EventResponse {
+            EventResponse::IGNORED
+        }
+    }
+    let ids = std::array::from_fn(|_| WidgetId::next());
+    let mut host = PortableHost::new(Page(ids), Theme::default_light());
+    host.resize(200., 100., 1., true);
+    host.frame();
+    let json = ipc::parse_json(std::str::from_utf8(host.access()).unwrap()).unwrap();
+    let told = json.as_array().unwrap().iter();
+    let mut told =
+        told.filter(|n| n.get("label").and_then(|s| s.as_str()) == Some("See the notes, please."));
+    assert!(told.next().unwrap().get("hush").is_none());
+}
+
 fn press_key(app: &mut PortableHost<Terminal>, kind: i32, name: &[u8], mods: i32) -> i32 {
     app.buffer(name.len()).copy_from_slice(name);
     app.event(kind, 0., 0., 0., 0., mods)

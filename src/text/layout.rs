@@ -13,6 +13,11 @@ use crate::text::bidi::{self, Direction, Paragraph as Bidi};
 use crate::text::editor::Selection;
 use std::collections::BTreeMap;
 
+/// A box made as wide as its text comes back a hair narrower from adding its padding and its place.
+/// Without this room a browser that measures in fine fractions, as Firefox does, sends the last
+/// word to a line nobody sees.
+const HAIR: f32 = 0.02;
+
 /// Line wrapping strategy for [`TextLayout`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum WrapMode {
@@ -509,7 +514,7 @@ impl TextLayout {
                     if j > i
                         && !hangs
                         && self.wrap != WrapMode::None
-                        && self.limit.is_some_and(|max| next > max)
+                        && self.limit.is_some_and(|max| next > max + HAIR)
                     {
                         if self.wrap == WrapMode::Word && word_break > i {
                             j = word_break;

@@ -452,6 +452,9 @@ impl Widget for Tabs {
         };
         if ctx.is_focus_visible(self.id) {
             focus(c, self.bounds, radius, ctx);
+            if !self.items.is_empty() {
+                c.mark_focus(self.tab_bounds(self.active));
+            }
         }
         if pill {
             paint_track(c, self.bounds, radius, ctx);

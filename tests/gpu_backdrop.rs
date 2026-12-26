@@ -26,6 +26,16 @@ impl BackdropSink for Sink {
     fn image(&mut self, _: &ImageData, _: Rect, _: Rect, _: CornerRadii, _: f32) {
         self.images += 1;
     }
+    fn textured_scene(
+        &mut self,
+        scene: &GpuScene,
+        rect: Rect,
+        time: f32,
+        images: &[&ImageData],
+    ) -> bool {
+        assert_eq!(images.len(), 2);
+        self.scene(scene, rect, time)
+    }
     fn scene(&mut self, scene: &GpuScene, rect: Rect, time: f32) -> bool {
         if self.takes_scenes {
             self.scenes.push((scene.id.to_string(), rect, time));
@@ -144,4 +154,79 @@ fn a_scene_renders_on_the_gpu_where_there_is_one() {
     assert_eq!(rgba[..4], [16, 223, 128, 255]);
     let bottom_right = &rgba[(3 * 8 + 7) * 4..][..4];
     assert_eq!(bottom_right, [239, 32, 128, 255]);
+}
+
+const WASH: GpuScene = GpuScene {
+    id: "wash",
+    msl: "float3 scene_pixel(float2 frag, float2 size, float time, texture2d<float> paint, texture2d<float> mask) {
+        constexpr sampler s(coord::normalized, filter::nearest);
+        return paint.sample(s,frag/size).rgb * mask.sample(s,frag/size).g;
+    }",
+};
+
+#[test]
+fn paint_and_mask_reach_metal_in_order() {
+    if SCENE.render_rgba(1, 1, 0.).is_none() {
+        return;
+    }
+    let paint = ImageData::new(1, 1, vec![120, 60, 20, 255]).expect("paint");
+    let mask = ImageData::new(1, 1, vec![0, 128, 0, 255]).expect("mask");
+    let pixel = WASH
+        .render_textured_rgba(1, 1, 0., &[&paint, &mask])
+        .expect("shader");
+    assert_eq!(pixel, [60, 30, 10, 255]);
+}
+
+#[test]
+fn a_changed_texture_repaints_just_the_scene_and_other_hosts_keep_the_fallback() {
+    let mut painter = FramePainter::new();
+    let mut sink = Sink {
+        takes_scenes: true,
+        ..Sink::default()
+    };
+    let mut fg = Pixmap::new(200, 100, 1.);
+    let all = Rect::new(0., 0., 200., 100.);
+    let a = picture();
+    let b = ImageData::new(1, 1, vec![255; 4]).expect("mask");
+    let mut draw = |images: &[&ImageData], taken: bool| {
+        painter
+            .paint_layered(&mut fg, &mut sink, |c| {
+                c.begin_backdrop();
+                assert_eq!(c.backdrop_textured_scene(&WASH, all, 0., images), taken);
+                c.begin_foreground();
+            })
+            .expect("layered")
+    };
+    assert!(draw(&[&a, &b], true).backdrop_changed);
+    assert!(!draw(&[&a, &b], true).backdrop_changed);
+    let changed = draw(&[&b, &a], true);
+    assert!(changed.backdrop_changed);
+    assert_eq!(changed.damage, FrameDamage::None);
+    draw(&[&a, &a, &a], false);
+    let large = ImageData::new(8193, 1, vec![255; 8193 * 4]).expect("wide");
+    draw(&[&large], false);
+    let mut c = fg.canvas();
+    c.begin_backdrop();
+    if !c.backdrop_textured_scene(&WASH, all, 0., &[&a, &b]) {
+        c.fill_rect(all, Color::rgb(120, 60, 20));
+    }
+    c.begin_foreground();
+    assert_eq!(
+        c.read_pixel(Point::new(1., 1.)),
+        Some(Color::rgb(120, 60, 20))
+    );
+}
+
+#[test]
+fn the_portable_recording_contains_the_painted_picture() {
+    let mut scene = rusty_gui::scene::SceneBuilder::new();
+    let mut canvas = Canvas::record(&mut scene, 200., 100.);
+    let r = Rect::new(0., 0., 200., 100.);
+    canvas.begin_backdrop();
+    let input = picture();
+    if !canvas.backdrop_textured_scene(&WASH, r, 1., &[&input, &input]) {
+        canvas.draw_image(&input, r, r, CornerRadii::ZERO, 1.);
+    }
+    canvas.begin_foreground();
+    assert_eq!(canvas.recorded_commands(), Some(1));
 }

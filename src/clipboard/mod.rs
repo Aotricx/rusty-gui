@@ -5,6 +5,8 @@ pub mod macos;
 pub mod memory;
 #[cfg(target_os = "windows")]
 pub mod windows;
+#[cfg(any(target_os = "windows", test))]
+pub(crate) mod windows_formats;
 #[cfg(all(
     unix,
     not(any(target_os = "macos", target_os = "ios", target_os = "android"))
@@ -52,7 +54,7 @@ pub trait Clipboard {
     }
 
     /// The files copied in a file manager. Empty when there are none and on backends that do not
-    /// read them: X11 does.
+    /// read them: X11 and Windows do.
     fn read_files(&mut self) -> Result<Vec<PathBuf>, ClipboardError> {
         Ok(Vec::new())
     }
@@ -92,7 +94,7 @@ pub(crate) const PNG_SIGNATURE: [u8; 8] = [0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0
 /// Default system clipboard for the current target platform.
 ///
 /// On macOS this delegates to AppKit's `NSPasteboard.generalPasteboard` via zero-dependency
-/// Objective-C FFI, on Windows `OpenClipboard` with `CF_UNICODETEXT`, and on desktop Unix the
+/// Objective-C FFI, on Windows `OpenClipboard`, and on desktop Unix the
 /// X11 `CLIPBOARD` selection (X11 needs a display, so use [`MemoryClipboard`] in
 /// headless tests). Other targets fall back to [`MemoryClipboard`].
 #[derive(Debug, Default)]

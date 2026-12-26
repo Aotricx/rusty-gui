@@ -35,8 +35,9 @@ pub(super) fn older_key(key: Key, m: Modifiers, os: Os) -> (Key, Modifiers) {
 pub(super) fn command(key: Key, m: Modifiers, multiline: bool, page: usize) -> Option<Edit> {
     use Movement::*;
     let shortcut = m.meta || m.ctrl;
-    // Words move with Option on macOS and with Control elsewhere (Alt too).
-    let by_word = m.alt || (!cfg!(target_os = "macos") && m.ctrl);
+    // Words move with Option on macOS and with Control elsewhere (Alt too). A page in a browser
+    // hears Command as both Control and Meta, and Command moves to the ends of the line.
+    let by_word = m.alt || (!cfg!(target_os = "macos") && m.ctrl && !m.meta);
     let movement = match key {
         Key::ArrowLeft if by_word => WordLeft,
         Key::ArrowRight if by_word => WordRight,
@@ -125,11 +126,18 @@ mod tests {
             edit(Key::ArrowLeft, alt),
             Some(Edit::Move(Movement::WordLeft))
         );
-        let meta = Modifiers { meta: true, ..none };
-        assert_eq!(
-            edit(Key::ArrowRight, meta),
-            Some(Edit::Move(Movement::LineRight))
-        );
+        // A browser on a Mac says Command with both.
+        for ctrl in [false, true] {
+            let meta = Modifiers {
+                meta: true,
+                ctrl,
+                ..none
+            };
+            assert_eq!(
+                edit(Key::ArrowRight, meta),
+                Some(Edit::Move(Movement::LineRight))
+            );
+        }
         assert_eq!(edit(Key::Home, ctrl), Some(Edit::Move(Movement::DocStart)));
     }
 }

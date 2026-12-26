@@ -8,7 +8,10 @@ use crate::{
     Canvas, Constraints, Event, EventResponse, LayoutNode, Point, Rect, Size, Theme, UiContext,
     Widget, WidgetId,
     accessibility::AccessAction,
-    input::marks::{self, Marks},
+    input::{
+        marks::{self, Marks},
+        ring,
+    },
     scene::SceneFragment,
     tree::reuse::{self, MismatchKind, ReuseMismatch, ReuseMode, Surroundings},
 };
@@ -109,6 +112,7 @@ struct Drawn {
     bars: Option<f32>,
     fragment: SceneFragment,
     marks: Option<Marks>,
+    ring: Option<Rect>,
     /// Nothing was cut off, so that no part of it is missing elsewhere.
     whole: bool,
 }
@@ -289,6 +293,11 @@ impl<W: Widget> Widget for Kept<W> {
             .as_ref()
             .filter(|laid| mode.enabled && laid.revision == self.revision && laid.seen.is(ctx));
         let Some(laid) = laid else {
+            if ring::asking() {
+                self.place(ctx);
+                self.inner.borrow().paint(canvas, ctx);
+                return;
+            }
             reuse::count(|s| s.paints_recorded += 1);
             *self.drawn.borrow_mut() = None;
             self.place(ctx);
@@ -311,6 +320,9 @@ impl<W: Widget> Widget for Kept<W> {
                 if let Some(found) = drawn.marks {
                     marks::report(found.moved(delta));
                 }
+                if let Some(drawn) = drawn.ring {
+                    ring::note(moved(drawn, delta));
+                }
                 reuse::count(|s| {
                     s.paints_reused += 1;
                     s.commands_reused += drawn.fragment.len() as u64;
@@ -324,7 +336,8 @@ impl<W: Widget> Widget for Kept<W> {
         self.place(ctx);
         let whole = canvas.current_clip().intersection(&laid.bounds) == Some(laid.bounds);
         let start = canvas.begin_group();
-        let ((), found) = marks::nested(|| self.inner.borrow().paint(canvas, ctx));
+        let (((), found), ring) =
+            ring::nested(|| marks::nested(|| self.inner.borrow().paint(canvas, ctx)));
         reuse::count(|s| s.paints_recorded += 1);
         let Some(fragment) = start.and_then(|start| canvas.end_group(start)) else {
             return;
@@ -348,6 +361,7 @@ impl<W: Widget> Widget for Kept<W> {
             bars,
             fragment,
             marks: found,
+            ring,
             whole,
         });
     }
@@ -401,11 +415,14 @@ impl<W: Widget> Widget for Kept<W> {
     }
 }
 
+fn moved(r: Rect, step: Point) -> Rect {
+    Rect::new(r.x + step.x, r.y + step.y, r.width, r.height)
+}
+
 /// Moves a layout with everything in it.
 fn shift(node: &mut LayoutNode, step: Point) {
     for r in std::iter::once(&mut node.bounds).chain(&mut node.content_bounds) {
-        r.x += step.x;
-        r.y += step.y;
+        *r = moved(*r, step);
     }
     node.children
         .iter_mut()

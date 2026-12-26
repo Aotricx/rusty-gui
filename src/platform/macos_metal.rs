@@ -305,25 +305,31 @@ fn rgba_texture(device: Id, w: u32, h: u32, bytes: &[u8]) -> Option<Owned> {
 
 /// The program of a shader scene: its source wrapped with a full-screen triangle and a fragment
 /// entry that calls the scene's `scene_pixel` and draws it opaque.
-fn scene_source(msl: &str) -> String {
+fn scene_source(msl: &str, count: usize) -> String {
+    let mut inputs = String::new();
+    let mut args = String::new();
+    for i in 0..count {
+        inputs.push_str(&format!(", texture2d<float> src{i} [[texture({i})]]"));
+        args.push_str(&format!(", src{i}"));
+    }
     format!(
         "#include <metal_stdlib>\nusing namespace metal;\n{msl}\n\
          struct SceneParams {{ float2 size; float time; float pad; }};\n\
          vertex float4 scene_vs(uint vid [[vertex_id]]) {{\n\
              return float4(vid==1u ? 3.0f : -1.0f, vid==2u ? 3.0f : -1.0f, 0.0f, 1.0f);\n\
          }}\n\
-         fragment float4 scene_fs(float4 pos [[position]], constant SceneParams &s [[buffer(0)]]) {{\n\
-             float3 c=scene_pixel(float2(pos.x, s.size.y-pos.y), s.size, s.time);\n\
+         fragment float4 scene_fs(float4 pos [[position]], constant SceneParams &s [[buffer(0)]]{inputs}) {{\n\
+             float3 c=scene_pixel(float2(pos.x, s.size.y-pos.y), s.size, s.time{args});\n\
              return float4(saturate(c), 1.0f);\n\
          }}\n"
     )
 }
 
 /// Compiles a shader scene to an opaque render pipeline, or `None` when Metal rejects it.
-fn scene_pipeline(device: Id, msl: &str) -> Option<Owned> {
+fn scene_pipeline(device: Id, msl: &str, count: usize) -> Option<Owned> {
     unsafe {
         let library = Owned::new(send!(device, "newLibraryWithSource:options:error:", Id,
-            Id => nsstring(&scene_source(msl)), Id => ptr::null_mut(), *mut Id => ptr::null_mut()))?;
+            Id => nsstring(&scene_source(msl,count)), Id => ptr::null_mut(), *mut Id => ptr::null_mut()))?;
         let vertex =
             Owned::new(send!(library.0, "newFunctionWithName:", Id, Id => nsstring("scene_vs")))?;
         let fragment =
@@ -354,7 +360,14 @@ fn scene_texture(device: Id, w: u32, h: u32) -> Option<Owned> {
 }
 
 /// Draws `pipeline` over all of `target` (`size` pixels) at `time` seconds.
-fn encode_scene(command: Id, pipeline: Id, target: Id, size: [f32; 2], time: f32) -> Option<()> {
+fn encode_scene(
+    command: Id,
+    pipeline: Id,
+    target: Id,
+    size: [f32; 2],
+    time: f32,
+    inputs: &[(u64, Owned)],
+) -> Option<()> {
     unsafe {
         let desc = msg_id(cls("MTLRenderPassDescriptor"), sel("renderPassDescriptor"));
         let color = attachment(desc);
@@ -364,6 +377,9 @@ fn encode_scene(command: Id, pipeline: Id, target: Id, size: [f32; 2], time: f32
         let encoder = send!(command, "renderCommandEncoderWithDescriptor:", Id, Id => desc);
         if encoder.is_null() {
             return None;
+        }
+        for (i, (_, tex)) in inputs.iter().enumerate() {
+            send!(encoder,"setFragmentTexture:atIndex:",(),Id => tex.0, usize => i);
         }
         let params = [size[0], size[1], time, 0.0];
         msg_void_id(encoder, sel("setRenderPipelineState:"), pipeline);
@@ -376,6 +392,18 @@ fn encode_scene(command: Id, pipeline: Id, target: Id, size: [f32; 2], time: f32
     Some(())
 }
 
+fn upload_inputs(device: Id, images: &[&crate::scene::ImageData]) -> Option<Vec<(u64, Owned)>> {
+    images
+        .iter()
+        .map(|img| {
+            Some((
+                img.texture_id().0,
+                rgba_texture(device, img.width(), img.height(), img.rgba())?,
+            ))
+        })
+        .collect()
+}
+
 /// Renders `scene` once at `w` by `h` pixels and `time` seconds on the system GPU and reads it
 /// back as RGBA8 (row 0 is the top). `None` without a Metal device or when the program is
 /// rejected.
@@ -384,6 +412,7 @@ pub(crate) fn render_scene_rgba(
     w: u32,
     h: u32,
     time: f32,
+    images: &[&crate::scene::ImageData],
 ) -> Option<Vec<u8>> {
     if w == 0 || h == 0 || w > 8192 || h > 8192 {
         return None;
@@ -392,7 +421,8 @@ pub(crate) fn render_scene_rgba(
         let pool = Owned::new(msg_id(cls("NSAutoreleasePool"), sel("new")))?;
         let result = (|| {
             let device = Owned::new(MTLCreateSystemDefaultDevice())?;
-            let program = scene_pipeline(device.0, scene.msl)?;
+            let program = scene_pipeline(device.0, scene.msl, images.len())?;
+            let inputs = upload_inputs(device.0, images)?;
             let queue = Owned::new(msg_id(device.0, sel("newCommandQueue")))?;
             let desc = send!(
                 cls("MTLTextureDescriptor"), "texture2DDescriptorWithPixelFormat:width:height:mipmapped:", Id,
@@ -401,7 +431,14 @@ pub(crate) fn render_scene_rgba(
             send!(desc, "setUsage:", (), usize => 5);
             let target = Owned::new(send!(device.0, "newTextureWithDescriptor:", Id, Id => desc))?;
             let command = msg_id(queue.0, sel("commandBuffer"));
-            encode_scene(command, program.0, target.0, [w as f32, h as f32], time)?;
+            encode_scene(
+                command,
+                program.0,
+                target.0,
+                [w as f32, h as f32],
+                time,
+                &inputs,
+            )?;
             if send!(target.0, "storageMode", usize) == 1 {
                 let blit = msg_id(command, sel("blitCommandEncoder"));
                 msg_void_id(blit, sel("synchronizeResource:"), target.0);
@@ -1637,9 +1674,11 @@ pub(super) struct MetalRenderer {
     /// Uploaded backdrop pictures by texture id, newest last.
     pictures: Vec<(u64, Owned)>,
     /// Compiled shader scenes by id; `None` is a program Metal rejected.
-    programs: Vec<(&'static str, Option<Owned>)>,
+    programs: Vec<(&'static str, usize, Option<Owned>)>,
     /// The last frame a shader scene rendered, redrawn only when its inputs change.
     scene_frame: Option<SceneFrame>,
+    // The window owns only the current set. Command buffers retain what is still in flight.
+    scene_inputs: Vec<(u64, Owned)>,
 }
 
 /// What the scene texture currently shows.
@@ -1715,15 +1754,44 @@ impl crate::paint::BackdropSink for MetalRenderer {
     }
 
     fn scene(&mut self, scene: &crate::paint::GpuScene, rect: Rect, time: f32) -> bool {
-        if !self.programs.iter().any(|(id, _)| *id == scene.id) {
-            let program = scene_pipeline(self.device.0, scene.msl);
-            self.programs.push((scene.id, program));
+        self.textured_scene(scene, rect, time, &[])
+    }
+
+    fn textured_scene(
+        &mut self,
+        scene: &crate::paint::GpuScene,
+        rect: Rect,
+        time: f32,
+        images: &[&crate::scene::ImageData],
+    ) -> bool {
+        if self
+            .backdrop
+            .iter()
+            .any(|op| matches!(op, Backdrop::Scene { .. }))
+        {
+            return false;
+        }
+        if !self.programs.iter().any(|(id, _, _)| *id == scene.id) {
+            let program = scene_pipeline(self.device.0, scene.msl, images.len());
+            self.programs.push((scene.id, images.len(), program));
         }
         let ready = self
             .programs
             .iter()
-            .any(|(id, p)| *id == scene.id && p.is_some());
+            .any(|(id, count, p)| *id == scene.id && *count == images.len() && p.is_some());
         if ready {
+            if !self
+                .scene_inputs
+                .iter()
+                .map(|e| e.0)
+                .eq(images.iter().map(|img| img.texture_id().0))
+            {
+                let Some(inputs) = upload_inputs(self.device.0, images) else {
+                    return false;
+                };
+                self.scene_inputs = inputs;
+                self.scene_frame = None;
+            }
             self.backdrop.push(Backdrop::Scene {
                 id: scene.id,
                 rect,
@@ -1795,6 +1863,7 @@ impl MetalRenderer {
                 pictures: Vec::new(),
                 programs: Vec::new(),
                 scene_frame: None,
+                scene_inputs: Vec::new(),
             })
         }
     }
@@ -1841,6 +1910,7 @@ impl MetalRenderer {
         self.acquired = None;
         self.backing = None;
         self.scene_frame = None;
+        self.scene_inputs.clear();
         self.images.layers.clear();
     }
 
@@ -1888,7 +1958,9 @@ impl MetalRenderer {
             msg_void_bool(transaction, sel("setDisableActions:"), YES);
             let layer = self.layer.0;
             send!(layer, "setFrame:", (), NSRect => rect);
-            send!(layer, "setContentsScale:", (), f64 => f64::from(scale));
+            // Pixels for a point of the screen, which a zoomed program divides differently.
+            let per_point = f64::from(w) / rect.size.width.max(1.0);
+            send!(layer, "setContentsScale:", (), f64 => per_point);
             send!(layer, "setDrawableSize:", (), NSSize => NSSize{width:f64::from(w), height:f64::from(h)});
             msg_void(transaction, sel("commit"));
         }
@@ -1975,6 +2047,17 @@ impl MetalRenderer {
         } else {
             rects
         };
+        if !self.scene_inputs.is_empty()
+            && (scene.is_some()
+                || backdrop_changed.is_none()
+                || !self
+                    .backdrop
+                    .iter()
+                    .any(|op| matches!(op, Backdrop::Scene { .. })))
+        {
+            self.scene_inputs.clear();
+            self.scene_frame = None;
+        }
         let slot = self.flights.available()?;
         unsafe {
             // A shader scene to render into its texture before the frame composites it.
@@ -2042,8 +2125,8 @@ impl MetalRenderer {
                                 let program = self
                                     .programs
                                     .iter()
-                                    .find(|(k, _)| k == id)
-                                    .and_then(|(_, p)| p.as_ref())
+                                    .find(|(k, _, _)| k == id)
+                                    .and_then(|(_, _, p)| p.as_ref())
                                     .map(|p| p.0)?;
                                 let current = matches!(
                                     &self.scene_frame,
@@ -2115,7 +2198,14 @@ impl MetalRenderer {
                 return None;
             }
             if let Some((program, target, target_size, time)) = scene_job {
-                encode_scene(command, program, target, target_size, time)?;
+                encode_scene(
+                    command,
+                    program,
+                    target,
+                    target_size,
+                    time,
+                    &self.scene_inputs,
+                )?;
             }
             self.pipelines.encode(
                 Pass {
@@ -2359,11 +2449,12 @@ mod tests {
                 eprintln!("Metal device unavailable, skipping GPU test");
                 return Ok(());
             };
-            assert!(scene_pipeline(device.0, "this is not metal").is_none());
+            assert!(scene_pipeline(device.0, "this is not metal", 0).is_none());
             let program = scene_pipeline(
                 device.0,
                 "float3 scene_pixel(float2 frag, float2 size, float time) \
                  { return float3(frag.x / size.x, frag.y / size.y, time); }",
+                0,
             )
             .ok_or("scene program")?;
             let queue = Owned::new(msg_id(device.0, sel("newCommandQueue"))).ok_or("queue")?;
@@ -2375,7 +2466,7 @@ mod tests {
             let target = Owned::new(send!(device.0, "newTextureWithDescriptor:", Id, Id => desc))
                 .ok_or("target")?;
             let command = msg_id(queue.0, sel("commandBuffer"));
-            encode_scene(command, program.0, target.0, [8., 4.], 0.5).ok_or("encode")?;
+            encode_scene(command, program.0, target.0, [8., 4.], 0.5, &[]).ok_or("encode")?;
             if send!(target.0, "storageMode", usize) == 1 {
                 let blit = msg_id(command, sel("blitCommandEncoder"));
                 msg_void_id(blit, sel("synchronizeResource:"), target.0);

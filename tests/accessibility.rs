@@ -1314,3 +1314,205 @@ fn a_control_that_cannot_be_reached_is_not_clicked_through_its_cover() {
     h.perform_accessibility_action(approve, &AccessAction::Press);
     assert_eq!(clicks.get(), 1);
 }
+
+/// A screen that keeps the focus of its two controls to itself, as the window sees only it.
+struct Screen {
+    id: WidgetId,
+    ids: [WidgetId; 2],
+    at: usize,
+    dialog: bool,
+    filled: bool,
+}
+
+impl Screen {
+    fn new() -> Self {
+        Self {
+            id: WidgetId::next(),
+            ids: [WidgetId::next(), WidgetId::next()],
+            at: 0,
+            dialog: false,
+            filled: false,
+        }
+    }
+    fn rect(i: usize) -> Rect {
+        Rect::new(20., 20. + 60. * i as f32, 120., 40.)
+    }
+}
+
+impl Widget for Screen {
+    fn id(&self) -> WidgetId {
+        self.id
+    }
+    fn measure(&self, c: Constraints, _: &UiContext<'_>) -> Size {
+        Size::new(c.max_width, c.max_height)
+    }
+    fn layout(&mut self, r: Rect, _: &UiContext<'_>) -> LayoutNode {
+        let button = |i: usize, name: &str| {
+            LayoutNode::new(self.ids[i], name, WidgetRole::Control, Self::rect(i))
+                .with_interactive(true)
+        };
+        let news = LayoutNode::new(WidgetId::from_raw(77), "news", WidgetRole::Text, r)
+            .with_semantics(
+                Semantics::new(AccessRole::Status)
+                    .named("Saved")
+                    .live(LivePoliteness::Polite),
+            );
+        let mut nodes = vec![button(0, "First"), button(1, "Second"), news];
+        if self.dialog {
+            let id = WidgetId::from_raw(78);
+            let yes = LayoutNode::new(WidgetId::from_raw(79), "Yes", WidgetRole::Control, r)
+                .with_interactive(true);
+            nodes.push(
+                LayoutNode::new(id, "Sure?", WidgetRole::Overlay, r)
+                    .with_semantics(Semantics::new(AccessRole::Dialog).named("Sure?"))
+                    .with_focus_trap()
+                    .with_children(vec![yes]),
+            );
+        }
+        LayoutNode::new(self.id, "Screen", WidgetRole::Container, r).with_children(nodes)
+    }
+    fn paint(&self, c: &mut Canvas<'_>, ctx: &UiContext<'_>) {
+        if !ctx.is_focus_visible(self.id) {
+            return;
+        }
+        let (r, t) = (Self::rect(self.at), ctx.theme);
+        if self.filled {
+            c.mark_focus(r);
+            c.fill_rect(r, t.palette.selected);
+        } else {
+            let radii = CornerRadii::all(4.);
+            c.draw_focus_ring(r, radii, t.focus_width, t.focus_offset, t.palette.focus);
+        }
+    }
+    fn handle_event(&mut self, _: &Event, _: &UiContext<'_>) -> EventResponse {
+        EventResponse::IGNORED
+    }
+}
+
+#[test]
+fn the_control_with_the_focus_ring_has_the_keyboard() {
+    let mut h = host(Screen::new(), false);
+    h.focused = Some(h.widget.id);
+    for filled in [false, true] {
+        for (at, name) in [(0, "First"), (1, "Second")] {
+            (h.widget.at, h.widget.filled) = (at, filled);
+            let tree = h.accessibility_tree();
+            assert_eq!(tree.focused().map(|n| n.label.as_str()), Some(name));
+        }
+    }
+}
+
+#[test]
+fn an_open_dialog_hides_what_lies_behind_it_but_not_the_news() {
+    let mut h = host(Screen::new(), false);
+    let names = |h: &mut HeadlessHost<Screen>| {
+        let tree = h.accessibility_tree();
+        let mut names: Vec<String> = tree.iter().skip(1).map(|n| n.label.clone()).collect();
+        names.sort();
+        names
+    };
+    assert_eq!(names(&mut h), ["First", "Saved", "Second"]);
+    h.widget.dialog = true;
+    assert_eq!(names(&mut h), ["Saved", "Sure?", "Yes"]);
+}
+
+#[test]
+fn a_node_that_becomes_live_is_announced() {
+    let tree = |live| {
+        let row = Semantics::new(AccessRole::Button).named("Open notes");
+        let row = if live {
+            row.live(LivePoliteness::Polite)
+        } else {
+            row
+        };
+        let node = LayoutNode::new(
+            WidgetId::from_raw(5),
+            "row",
+            WidgetRole::Control,
+            Rect::ZERO,
+        )
+        .with_semantics(row);
+        AccessibilityTree::from_layout(&node, None)
+    };
+    let said = |a, b| {
+        let changes = rusty_gui::accessibility::diff_trees(&tree(a), &tree(b));
+        changes
+            .iter()
+            .filter(|c| matches!(c, AccessibilityChange::Announcement { .. }))
+            .count()
+    };
+    assert_eq!((said(false, true), said(true, true)), (1, 0));
+}
+
+#[test]
+fn tab_goes_into_a_scrolled_page_and_brings_its_control_into_view() {
+    let mut column = Column::new();
+    for i in 0..12 {
+        column = column.push(Button::new(format!("Item {i}")));
+    }
+    let page = Scrollable::new(column);
+    let mut h = HeadlessHost::new(page, Theme::default_dark(), 300, 120, 1., false);
+    h.focused = Some(h.widget.id());
+    for i in 0..12 {
+        h.dispatch(&key(Key::Tab));
+        let tree = h.accessibility_tree();
+        let at = tree.focused().expect("a control has the keyboard");
+        assert_eq!(at.label, format!("Item {i}"));
+        let (top, end) = (at.bounds.y, at.bounds.bottom());
+        assert!(top >= 0. && end <= 120., "Item {i} is at {top}..{end}");
+    }
+}
+
+#[test]
+fn a_theme_for_more_contrast_has_clear_words_and_lines() {
+    for theme in [Theme::default_dark(), Theme::default_light()] {
+        let p = theme.with_more_contrast().palette;
+        for ground in [p.bg, p.surface, p.surface_raised, p.surface_overlay] {
+            for word in [p.text, p.muted, p.accent_ink, p.danger, p.warning] {
+                assert!(word.contrast_ratio(ground) >= 7.);
+            }
+            for line in [p.border, p.border_subtle, p.field_edge, p.focus] {
+                assert!(line.contrast_ratio(ground) >= 3.);
+            }
+        }
+    }
+}
+
+/// Two rows of the same choices, such as "Today, Week", sound alike without a name of their own.
+#[test]
+fn a_segmented_control_says_what_is_chosen_on_it() {
+    let options = vec![
+        SegmentOption::new("here", "Local"),
+        SegmentOption::new("there", "Remote"),
+    ];
+    let choice = SegmentedControl::new(options).with_label("Where it runs");
+    let tree = host(choice, false).accessibility_tree();
+    let group = tree
+        .iter()
+        .find(|n| n.access_role == AccessRole::RadioGroup);
+    assert_eq!(group.map(|n| n.label.as_str()), Some("Where it runs"));
+}
+
+#[test]
+fn only_a_control_is_disabled_when_it_takes_no_input() {
+    use rusty_gui::accessibility::AccessibilityTree;
+    use rusty_gui::{AccessRole, LayoutNode, Semantics, WidgetRole};
+    for (role, disabled) in [(AccessRole::Group, false), (AccessRole::Button, true)] {
+        let area = Rect::new(0., 0., 80., 40.);
+        let node = LayoutNode::new(WidgetId::next(), "Pages", WidgetRole::Control, area)
+            .with_semantics(Semantics::new(role))
+            .with_interactive(false);
+        let tree = AccessibilityTree::from_layout(&node, None);
+        assert_eq!(tree.root.states.disabled, disabled, "{role:?}");
+    }
+}
+
+#[test]
+fn a_page_can_request_solid_panels_and_restore_the_system_choice() {
+    let system = platform::reduced_transparency();
+    platform::page_asks_for_reduced_transparency(true);
+    let solid = platform::reduced_transparency();
+    platform::page_asks_for_reduced_transparency(false);
+    assert!(solid);
+    assert_eq!(platform::reduced_transparency(), system);
+}

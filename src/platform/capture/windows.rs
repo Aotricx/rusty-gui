@@ -150,8 +150,7 @@ fn monitors() -> Vec<(RectI, RectI, bool)> {
         }
         1
     }
-    // Before the first question about a place.
-    windows_scale::scale();
+    let _places = windows_scale::Places::desktop();
     let mut list = Vec::new();
     unsafe {
         EnumDisplayMonitors(0, std::ptr::null(), collect, (&raw mut list) as isize);
@@ -232,7 +231,7 @@ pub(super) fn windows() -> Result<Vec<WindowInfo>, CaptureError> {
         });
         1
     }
-    windows_scale::scale();
+    let _places = windows_scale::Places::desktop();
     let mut list: Vec<WindowInfo> = Vec::new();
     // EnumWindows walks the top-level windows in z-order, front first.
     unsafe { EnumWindows(collect, (&raw mut list) as isize) };
@@ -299,6 +298,7 @@ fn render(w: i32, h: i32, draw: impl FnOnce(Handle) -> bool) -> Result<Pixmap, C
 }
 
 pub(super) fn capture(target: &CaptureTarget) -> Result<Pixmap, CaptureError> {
+    let _places = windows_scale::Places::desktop();
     match target {
         CaptureTarget::Display(id) => {
             let d = displays()?
@@ -317,7 +317,6 @@ pub(super) fn capture(target: &CaptureTarget) -> Result<Pixmap, CaptureError> {
         CaptureTarget::Window(id) => {
             let hwnd = *id as Handle;
             let mut rect = RectI::default();
-            windows_scale::scale();
             if unsafe { GetWindowRect(hwnd, &raw mut rect) } == 0 {
                 return Err(CaptureError::NotFound);
             }
