@@ -78,15 +78,15 @@ export function accessibility(tree,send,trusted=()=>true,say=()=>{},met=()=>{}) 
         return el;
     }
     function rest(el){[el.scrollLeft,el.scrollTop]=el.base;}
-    /** Puts `list` into `el` in this order. */
+    /** Puts `list` into `el` in this order, in place of what it had, which may be only words. */
     function fill(el,list) {
-        const past=at=>{while(at?.dataset.stays)at=at.nextSibling;return at;};
+        const past=at=>{while(at?.dataset?.stays)at=at.nextSibling;return at;};
         let at=past(el.firstChild);
         for(const child of list) {
             if(child===at)at=past(child.nextSibling);
             else el.insertBefore(child,at);
         }
-        while(at){const next=at.nextSibling;if(!at.dataset.stays)at.remove();at=next;}
+        while(at){const next=at.nextSibling;if(!at.dataset?.stays)at.remove();at=next;}
     }
     function sync(nodes) {
         const rows=new Map(), top={el:tree,x:0,y:0,parts:[]};
@@ -136,7 +136,9 @@ export function accessibility(tree,send,trusted=()=>true,say=()=>{},met=()=>{}) 
             attr(el,'aria-label',own||row.told?null:(role&&!heading)||renamed||row.parts.length?n.label||null:null);
             if(!role&&!heading&&el.hasAttribute('aria-label'))attr(el,'role','group');
             attr(el,'aria-level',heading?n.role.match(/\d+/)?.[0]:null);
-            attr(el,'aria-description',n.description);
+            // What holds others shows them, not its value, such as how much a picture is enlarged.
+            const beside=row.parts.length&&role&&!heading&&role!=='document'&&renamed;
+            attr(el,'aria-description',n.description||(beside?n.value:null));
             attr(el,'aria-keyshortcuts',n.keys);
             attr(el,'aria-placeholder',field.test(n.role)?n.hint:null);
             attr(el,'aria-disabled',n.disabled||null);
@@ -205,30 +207,30 @@ export function accessibility(tree,send,trusted=()=>true,say=()=>{},met=()=>{}) 
                     if(!there) {
                         const id=(row.n?.id??0)+' '+areas.size;
                         used.add(id);
-                        there={el:area(id,view),x:view[0],y:view[1],list:[],up:0,left:0};
+                        there={el:area(id,view),x:view[0],y:view[1],list:[],above:0,before:0};
                         areas.set(key,there);
                         list.push(there.el);
                         place(there.el,view[0]-row.x,view[1]-row.y,view[2],view[3]);
                         there.el.style.overflow='hidden';
                     }
                     home=there;into=there.list;
-                    there.up=Math.max(there.up,view[1]-n.y);
-                    there.left=Math.max(there.left,view[0]-n.x);
+                    there.above=Math.max(there.above,view[1]-n.y);
+                    there.before=Math.max(there.before,view[0]-n.x);
                 }
                 part.view=key;part.home=home;
                 into.push(el);
             }
             for(const part of row.parts) {
                 const {n,el,home}=part;
-                place(el,n.x-home.x+(home.left??0),n.y-home.y+(home.up??0),n.w,n.h);
+                place(el,n.x-home.x+(home.before??0),n.y-home.y+(home.above??0),n.w,n.h);
                 describe(part,el);
                 build(part);
             }
             for(const there of areas.values()) {
                 fill(there.el,there.list);
                 const [,,w,h]=there.el.view;
-                Object.assign(there.el.floor.style,{left:there.left+w-1+'px',top:there.up+h-1+'px'});
-                there.el.base=[there.left,there.up];
+                Object.assign(there.el.floor.style,{left:there.before+w-1+'px',top:there.above+h-1+'px'});
+                there.el.base=[there.before,there.above];
                 rest(there.el);
             }
             // A text has words in it, not elements.

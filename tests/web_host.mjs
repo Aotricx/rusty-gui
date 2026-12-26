@@ -295,6 +295,43 @@ test('a screen reader finds what belongs together, and hears nothing twice', t =
     assert.equal(name.getAttribute('tabindex'),null,'standing on a field opens no keyboard');
 });
 
+test('a control lies in the same place on the page whatever it is in', t => {
+    dom(t);
+    const tree=document.createElement(), sync=accessibility(tree,()=>0);
+    sync([item(1,{role:'Toolbar',label:'Session',x:10,y:200,w:300,h:50}),item(2,{in:1,x:20,y:210,w:80,h:32}),
+        item(3,{role:'Tree',label:'Files',x:10,y:300,w:300,h:200,view:[0,100,400,300]}),
+        item(4,{role:'TreeItem',in:3,x:30,y:340,w:200,h:24,view:[0,100,400,300]})]);
+    const at=el=>{
+        let x=0,y=0;
+        for(;el&&el!==tree;el=el.parentNode){x+=parseFloat(el.style.left);y+=Number(el.style.top.replace('px',''));}
+        return [x,y];
+    };
+    assert.deepEqual([1,2,3,4].map(id=>at(sync.element(id))),[[10,200],[20,210],[10,300],[30,340]]);
+});
+
+test('a group tells its value beside the controls in it', t => {
+    dom(t);
+    const tree=document.createElement(), sync=accessibility(tree,()=>0);
+    const zoom=value=>sync([item(1,{role:'Toolbar',label:'Image zoom',value}),item(2,{in:1,label:'Zoom in'})]);
+    for(const value of ['1.0×','1.5×']){
+        zoom(value);
+        assert.equal(sync.element(1).getAttribute('aria-description'),value);
+    }
+});
+
+test('a group that only had words can get controls', t => {
+    const {Node}=dom(t);
+    const tree=new Node(), sync=accessibility(tree,()=>0);
+    const bar=item(1,{role:'Toolbar',label:'Session',value:'Stopped',interactive:false});
+    sync([bar]);
+    // A browser keeps the words as a node that is no element.
+    const words=new Node();
+    delete words.dataset;
+    sync.element(1).append(words);
+    sync([bar,item(2,{in:1,label:'Pause'})]);
+    assert.deepEqual(sync.element(1).childNodes,[sync.element(2)]);
+});
+
 test('a sentence with a link in it is read as words, link, words', t => {
     const {Node}=dom(t);
     const tree=new Node(), sync=accessibility(tree,()=>{});
