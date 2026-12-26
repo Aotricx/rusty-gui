@@ -726,7 +726,7 @@ impl Model {
                 _ => ok(vec![Value::Bool(false)]),
             },
             (COMPONENT, "ScrollTo") => match (obj, node) {
-                (Obj::Node(id), Some(n)) if n.supports(AccessActionKind::ScrollIntoView) => {
+                (Obj::Node(id), Some(n)) if n.can_be_shown() => {
                     queued.push((id, AccessAction::ScrollIntoView));
                     ok(vec![Value::Bool(true)])
                 }
@@ -943,7 +943,7 @@ impl Model {
             }
             "GetDefaultAttributes" | "GetDefaultAttributeSet" => ok(vec![plain()]),
             "ScrollSubstringTo" => {
-                let can = node.supports(AccessActionKind::ScrollIntoView);
+                let can = node.can_be_shown();
                 queued.extend(can.then_some((node.id, AccessAction::ScrollIntoView)));
                 ok(vec![Value::Bool(can)])
             }

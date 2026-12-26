@@ -23,11 +23,28 @@ enum Reach {
 /// The point to click for `target`. `step` applies an event, if given, and returns the layout.
 pub(crate) fn press_point(
     target: WidgetId,
+    step: impl FnMut(Option<&Event>) -> Option<LayoutNode>,
+) -> Option<Point> {
+    bring(target, ENOUGH, step)
+}
+
+/// Scrolls until all of `target` is seen, or as much of it as fits, its beginning first.
+pub(crate) fn reveal(
+    target: WidgetId,
+    step: impl FnMut(Option<&Event>) -> Option<LayoutNode>,
+) -> bool {
+    bring(target, f32::INFINITY, step).is_some()
+}
+
+/// Scrolls until `enough` of `target` is seen, and says where.
+fn bring(
+    target: WidgetId,
+    enough: f32,
     mut step: impl FnMut(Option<&Event>) -> Option<LayoutNode>,
 ) -> Option<Point> {
     let mut found = AccessibilityTree::locate(&step(None)?, target)?;
     for _ in 0..MAX_SCROLLS {
-        match reach(&found) {
+        match reach(&found, enough) {
             Reach::Click(at) => return Some(at),
             Reach::Hidden => return None,
             Reach::Scroll(event) => {
@@ -42,7 +59,7 @@ pub(crate) fn press_point(
     None
 }
 
-fn reach(found: &Located) -> Reach {
+fn reach(found: &Located, wanted: f32) -> Reach {
     let bounds = found.bounds;
     let Some(&outer) = found.path.first() else {
         return Reach::Click(bounds.center());
@@ -53,8 +70,11 @@ fn reach(found: &Located) -> Reach {
             return Reach::Hidden;
         };
         clip = seen;
+        // What fills the view shows as much as it can. Rounding is no reason to scroll.
+        let fits = |part: f32, all: f32, view: f32| part + 0.5 >= all.min(wanted).min(view);
         let enough = bounds.intersection(&clip).is_some_and(|part| {
-            part.width >= bounds.width.min(ENOUGH) && part.height >= bounds.height.min(ENOUGH)
+            fits(part.width, bounds.width, clip.width)
+                && fits(part.height, bounds.height, clip.height)
         });
         if !enough {
             // The wheel goes to the innermost viewport under it, so stay off the others.

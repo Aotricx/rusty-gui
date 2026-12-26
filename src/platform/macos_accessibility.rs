@@ -1085,6 +1085,24 @@ extern "C" fn el_decrement(this: Id, _: Sel) -> Bool {
 extern "C" fn el_show_menu(this: Id, _: Sel) -> Bool {
     perform(this, AccessAction::ShowMenu)
 }
+/// What VoiceOver does with an element it goes to, so that a person who sees a little follows it.
+const SCROLL_TO_VISIBLE: &str = "AXScrollToVisible";
+
+/// The newer way to offer actions, a method for each, has none for scrolling. AppKit adds the names
+/// of the older way to them when an element says that it has both.
+extern "C" fn el_yes(_: Id, _: Sel) -> Bool {
+    YES
+}
+extern "C" fn el_action_names(this: Id, _: Sel) -> Id {
+    let shows = with_node(this, |_, n, _| n.can_be_shown()).unwrap_or(false);
+    let shows = shows && column_of(this).is_none();
+    ns_array(shows.then(|| unsafe { nsstring(SCROLL_TO_VISIBLE) }))
+}
+extern "C" fn el_perform_action(this: Id, _: Sel, action: Id) {
+    if string(action) == SCROLL_TO_VISIBLE {
+        perform(this, AccessAction::ScrollIntoView);
+    }
+}
 extern "C" fn el_set_focused(this: Id, _: Sel, focused: Bool) {
     if focused != NO {
         perform(this, AccessAction::Focus);
@@ -1425,6 +1443,21 @@ fn register_element_class() {
                 "accessibilityPerformShowMenu",
                 el_show_menu as *const c_void,
                 BOOL_GETTER,
+            ),
+            (
+                "accessibilitySupportsOverriddenAttributes",
+                el_yes as *const c_void,
+                BOOL_GETTER,
+            ),
+            (
+                "accessibilityActionNames",
+                el_action_names as *const c_void,
+                c"@@:",
+            ),
+            (
+                "accessibilityPerformAction:",
+                el_perform_action as *const c_void,
+                c"v@:@",
             ),
             (
                 "setAccessibilityFocused:",

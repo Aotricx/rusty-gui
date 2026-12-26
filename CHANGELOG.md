@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **A reader scrolls to what it goes to.** VoiceOver, Orca and Narrator ask for an element past the edge of a view to be shown. That did nothing on the Mac, and elsewhere only in a `Scrollable`. Now everything in a view that scrolls comes into sight as a whole, in every widget that takes the wheel. A list that draws only what is seen has to lay out the next row on each side, or the reader does not know of it.
+- **A title is read before what is below it.** A reader followed the order in which a widget lays out its parts, so a heading or a search field could come after the whole page. Now what stands wholly above something in the same column comes first. Everything else keeps its order.
 - **`input::focused_control`** says which control has the keyboard, so a program can give it a new place when that control is gone.
 - **The text size of Windows.** Settings, Accessibility, Text size made nothing larger in a window. Now everything in it grows as with `set_zoom`, also while the program runs, as it already did with the text size of a Linux desktop.
 - **Narrator reads text by the letter, word and line**, hears where the cursor went and what was typed, finds and selects words, and goes through a table cell by cell with the name of the column. A text field, a terminal and a table on Windows only had a value or nothing.

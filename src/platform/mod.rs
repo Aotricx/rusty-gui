@@ -643,6 +643,17 @@ impl HostInput {
             ctx.focused = focus;
         }
         let ignored = !resp.handled && !resp.needs_repaint && !resp.request_focus;
+        if ignored && matches!(action, crate::AccessAction::ScrollIntoView) {
+            let there = crate::accessibility::reach::reveal(target, |scroll| {
+                if let Some(event) = scroll {
+                    let (r, focus) = self.dispatch(widget, event, ctx);
+                    ctx.focused = focus;
+                    resp = resp.merge(r);
+                }
+                Some(widget.layout(bounds, &ctx))
+            });
+            resp.handled |= there;
+        }
         if ignored && matches!(action, crate::AccessAction::Focus) {
             let (focused, focus) = self.focus_field(widget, target, bounds, ctx);
             resp = resp.merge(focused);
