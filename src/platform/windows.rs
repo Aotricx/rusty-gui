@@ -476,6 +476,9 @@ mod win32 {
     const WM_CHAR: u32 = 0x102;
     const WM_SYSKEYDOWN: u32 = 0x104;
     const WM_SYSKEYUP: u32 = 0x105;
+    const WM_SYSCOMMAND: u32 = 0x112;
+    /// The menu bar by the keyboard. The number is the letter, or none for Alt or F10 alone.
+    const SC_KEYMENU: usize = 0xf100;
     const WM_SETTINGCHANGE: u32 = 0x1a;
     const WM_TIMER: u32 = 0x113;
 
@@ -1337,6 +1340,8 @@ mod win32 {
                     self.host
                         .dispatch(Event::MenuAction(crate::CLOSE_REQUESTED.into()));
                 }
+                // No window has a menu bar, and Windows would keep the next letter or click for it.
+                WM_SYSCOMMAND if w & 0xfff0 == SC_KEYMENU && l == 0 => return Some(0),
                 WM_GETMINMAXINFO if self.host.chrome().is_custom() => {
                     // Without a frame Windows would cover the task bar and push the edges out.
                     // SAFETY: with this message Windows passes its own structure, live until we
