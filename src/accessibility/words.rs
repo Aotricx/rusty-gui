@@ -44,6 +44,29 @@ impl Piece {
     }
 }
 
+/// The part of `text` around the character `at` that is one misspelled word, or that has none, and
+/// which of both. All in characters.
+#[cfg_attr(target_os = "macos", allow(dead_code))]
+pub(crate) fn spelled(
+    text: &str,
+    wrong: &[crate::spelling::Misspelling],
+    at: usize,
+) -> (Range<usize>, bool) {
+    let count = |byte: usize| text.char_indices().take_while(|(i, _)| *i < byte).count();
+    let mut start = 0;
+    for word in wrong {
+        let word = count(word.range.start)..count(word.range.end);
+        if at < word.start {
+            return (start..word.start, false);
+        }
+        if at < word.end {
+            return (word, true);
+        }
+        start = word.end;
+    }
+    (start..text.chars().count(), false)
+}
+
 impl Words {
     /// `text` with a selection in UTF-8 bytes. The caret stands at its start if `backwards`.
     pub(crate) fn new(text: &str, selected: Option<Range<usize>>, backwards: bool) -> Self {

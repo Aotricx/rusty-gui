@@ -9,12 +9,13 @@ use crate::overlay::{scrolled_height, uncovered};
 use crate::paint::Canvas;
 use crate::widget::{UiContext, Widget, WidgetId, keyboard_action};
 use crate::widgets::blink::Blink;
-use crate::{AccessAction, AccessRole, Semantics};
+use crate::{AccessAction, AccessActionKind, AccessRole, Semantics};
 
 use crate::Modifiers;
 use crate::accessibility::text_edit::{self, TextEdit};
 use crate::clipboard::{Clipboard, SystemClipboard};
 use crate::input::{CursorIcon, Os, TextKind};
+use crate::spelling::{Passage, Spelling, Typed, fenced, underline};
 use crate::text::{
     Affinity, Edit, EditorState, Selection, TextLayout, WrapMode, bidi, clamp_to_grapheme_boundary,
 };
@@ -50,6 +51,7 @@ pub struct TextField<const MULTILINE: bool> {
     placeholder: String,
     label: Option<String>,
     kind: TextKind,
+    spelling: Spelling,
     disabled: bool,
     error: bool,
     frameless: bool,
@@ -87,6 +89,7 @@ impl<const M: bool> TextField<M> {
             placeholder: String::new(),
             label: None,
             kind: if M { TextKind::Prose } else { TextKind::Plain },
+            spelling: Spelling::default(),
             disabled: false,
             error: false,
             frameless: false,
@@ -198,8 +201,13 @@ impl<const M: bool> TextField<M> {
     /// [`TextKind::Prose`].
     #[must_use]
     pub fn with_kind(mut self, kind: TextKind) -> Self {
-        self.kind = kind;
+        self.set_kind(kind);
         self
+    }
+
+    /// Changes what is typed here, see [`with_kind`](Self::with_kind).
+    pub fn set_kind(&mut self, kind: TextKind) {
+        self.kind = kind;
     }
 
     /// Sets whether this field is disabled (ignores pointer and keyboard input).
@@ -251,6 +259,7 @@ impl<const M: bool> TextField<M> {
             self.editor = earlier.editor.clone();
             self.blink = earlier.blink;
             self.drag = earlier.drag;
+            self.spelling = earlier.spelling.clone();
         } else {
             self.reset_caret(earlier.caret());
         }
@@ -621,7 +630,67 @@ impl<const M: bool> TextField<M> {
     }
 
     fn wants_tick(&self, focused: bool, ctx: &UiContext<'_>) -> bool {
-        self.needs_drag_tick() || self.wants_blink(focused, ctx)
+        self.needs_drag_tick() || self.wants_blink(focused, ctx) || self.awaits_words(focused)
+    }
+
+    /// Whether the checker has not answered for the text that was typed.
+    fn awaits_words(&self, focused: bool) -> bool {
+        focused && self.checks_words() && self.spelling.waits(self.editor.buffer.version)
+    }
+
+    fn checks_words(&self) -> bool {
+        matches!(self.kind, TextKind::Prose | TextKind::Message) && !self.disabled
+    }
+
+    /// Lets the words in view be checked.
+    fn check_words(&mut self, focused: bool) {
+        if !self.checks_words() {
+            self.spelling = Spelling::default();
+            return;
+        }
+        let Some(layout) = &self.layout else { return };
+        let top = self.text_rect.y - self.origin(layout).y;
+        let seen = &layout.lines[layout.visible_lines(top, top + self.text_rect.height)];
+        let Some((first, last)) = seen.first().zip(seen.last()) else {
+            return;
+        };
+        let (first, last) = (first.range.start, last.range.end);
+        let buffer = &self.editor.buffer;
+        let selection = self.editor.selection;
+        let marked = self.composition().map(|c| c.range.end);
+        let now = Typed {
+            caret: marked.or(selection.is_empty().then_some(selection.head)),
+            view: first..last,
+            ..Typed::of(buffer)
+        };
+        let (from, to) = (buffer.row_of(first), buffer.row_of(last));
+        self.spelling.follow(self.id, focused, now, || {
+            let text = buffer.as_str();
+            let mut code = M && fenced(text, buffer.line_start(from));
+            let mut passages = Vec::new();
+            for row in from..=to {
+                let start = buffer.line_start(row);
+                let line = &text[start..buffer.line_end(row)];
+                if M && line.trim_start().starts_with("```") {
+                    code = !code;
+                } else if !code {
+                    let (text, skip) = (line.into(), Vec::new());
+                    passages.push(Passage { start, text, skip });
+                }
+            }
+            passages
+        });
+    }
+
+    /// Where `range` shows in the window, cut to the part in view.
+    fn places(&self, layout: &TextLayout, range: &Range<usize>) -> Vec<Rect> {
+        let origin = self.origin(layout);
+        let r = self.text_rect;
+        let visible = layout.visible_lines(r.y - origin.y, r.bottom() - origin.y);
+        let selection = Selection::new(range.start, range.end);
+        let rects = layout.selection_on_lines(selection, visible).into_iter();
+        let moved = rects.map(|b| Rect::new(origin.x + b.x, origin.y + b.y, b.width, b.height));
+        moved.filter_map(|b| b.intersection(&r)).collect()
     }
 
     fn needs_drag_tick(&self) -> bool {
@@ -869,6 +938,7 @@ impl<const M: bool> Widget for TextField<M> {
         if entered || (changed && self.follows) {
             self.reveal();
         }
+        self.check_words(ctx.is_focused(self.id));
         let kind = if M { "TextEditor" } else { "TextBox" };
         let node_label = self
             .label
@@ -890,7 +960,22 @@ impl<const M: bool> Widget for TextField<M> {
         .with_text_selection(self.selected_range())
         .disabled(self.disabled)
         .invalid(self.error);
-        let semantics = semantics.with_placeholder(self.placeholder.clone());
+        let words = self.layout.as_ref().map(|layout| {
+            let places = |range: &_| self.places(layout, range);
+            self.spelling
+                .told(Point::new(bounds.x, bounds.y), ctx.theme, places)
+        });
+        let semantics = semantics
+            .with_placeholder(self.placeholder.clone())
+            .with_misspelled(words.unwrap_or_default());
+        let selected = self.selected_range();
+        let here = |w: &Range<usize>| w.start <= selected.start && selected.end <= w.end;
+        let has_menu = !self.disabled && self.spelling.shown().any(here);
+        let semantics = if has_menu {
+            semantics.adding_action(AccessActionKind::ShowMenu, true)
+        } else {
+            semantics
+        };
         LayoutNode::new(self.id, node_label, WidgetRole::Control, bounds)
             .with_semantics(semantics)
             .with_padding(padding)
@@ -981,6 +1066,14 @@ impl<const M: bool> Widget for TextField<M> {
                 draw_line(canvas, layout, i, at, self.text_color(ctx));
             }
         }
+        if !self.disabled {
+            for range in self.spelling.shown() {
+                let word = Selection::new(range.start, range.end);
+                for rect in layout.selection_on_lines(word, visible.clone()) {
+                    underline(canvas, offset(rect), t);
+                }
+            }
+        }
         if let Some(mark) = self.composition() {
             for rect in
                 layout.selection_on_lines(Selection::new(mark.range.start, mark.range.end), visible)
@@ -999,6 +1092,10 @@ impl<const M: bool> Widget for TextField<M> {
             }
         }
         canvas.pop_clip();
+    }
+
+    fn wants_tick(&self) -> bool {
+        self.checks_words() && self.spelling.is_asking()
     }
 
     fn ime_cursor_rect(&self, ctx: &UiContext<'_>) -> Option<Rect> {
@@ -1112,7 +1209,7 @@ impl<const M: bool> Widget for TextField<M> {
                 if self.drag.is_none() {
                     return EventResponse {
                         needs_repaint: old != self.hovered,
-                        request_tick: self.wants_blink(focused, ctx),
+                        request_tick: self.wants_blink(focused, ctx) || self.awaits_words(focused),
                         cursor: if self.hovered {
                             Some(CursorIcon::Text)
                         } else if old {
@@ -1133,7 +1230,7 @@ impl<const M: bool> Widget for TextField<M> {
                 };
             }
             Event::Tick { dt_ms } => {
-                let mut needs_repaint = false;
+                let mut needs_repaint = self.checks_words() && self.spelling.has_news();
                 if let Some(pos) = self.drag {
                     if self.needs_drag_tick() && *dt_ms > 0. {
                         let before = (self.scroll_x, self.scroll_y, self.editor.selection);
@@ -1143,11 +1240,11 @@ impl<const M: bool> Widget for TextField<M> {
                             ctx.theme.spacing.s4
                                 * (dt_ms / ctx.theme.motion.fast_ms.max(1.)).clamp(0., 1.),
                         );
-                        needs_repaint =
+                        needs_repaint |=
                             before != (self.scroll_x, self.scroll_y, self.editor.selection);
                     }
                 } else if self.wants_blink(focused, ctx) && *dt_ms > 0. {
-                    needs_repaint = self.blink.advance(*dt_ms);
+                    needs_repaint |= self.blink.advance(*dt_ms);
                 }
                 return EventResponse {
                     request_tick: self.wants_tick(focused, ctx),
@@ -1165,7 +1262,7 @@ impl<const M: bool> Widget for TextField<M> {
                 self.blink.restart();
                 self.hovered = self.bounds.contains(*pos);
                 return EventResponse {
-                    request_tick: self.wants_blink(focused, ctx),
+                    request_tick: self.wants_blink(focused, ctx) || self.awaits_words(focused),
                     cursor: Some(if self.hovered {
                         CursorIcon::Text
                     } else {
@@ -1241,7 +1338,8 @@ impl<const M: bool> Widget for TextField<M> {
                 self.blink.restart();
                 return EventResponse {
                     needs_repaint: true,
-                    request_tick: !lost && self.wants_blink(focused, ctx),
+                    request_tick: !lost
+                        && (self.wants_blink(focused, ctx) || self.awaits_words(focused)),
                     ..EventResponse::IGNORED
                 };
             }
@@ -1258,7 +1356,7 @@ impl<const M: bool> Widget for TextField<M> {
         self.blink.restart();
         self.reveal();
         EventResponse {
-            request_tick: self.wants_blink(focused, ctx),
+            request_tick: self.wants_blink(focused, ctx) || self.awaits_words(focused),
             ..EventResponse::HANDLED_REPAINT
         }
     }

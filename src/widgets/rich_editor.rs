@@ -21,6 +21,7 @@ use crate::richtext::{
     prosemirror,
 };
 use crate::scene::ImageData;
+use crate::spelling::{Passage, Spelling, Typed, underline};
 use crate::text::{Affinity, Direction, StyleRun, TextLayout, TextPosition, WrapMode, bidi};
 use crate::widget::{LayerEntry, LayerKind, LayerStack};
 use crate::{
@@ -118,6 +119,11 @@ pub struct RichTextEditor {
     pressed_link: Option<usize>,
     pasted_image: Option<Vec<u8>>,
     layout_rev: u64,
+    spelling: Spelling,
+    /// The revision whose words were checked.
+    seen_words: u64,
+    /// The text that was checked last and its number.
+    checked: (String, u64),
 }
 
 impl Default for RichTextEditor {
@@ -163,6 +169,9 @@ impl RichTextEditor {
             pressed_link: None,
             pasted_image: None,
             layout_rev: 0,
+            spelling: Spelling::default(),
+            seen_words: 0,
+            checked: (String::new(), 0),
         }
     }
     /// Starts from Markdown (the attachment tag `[IMAGE:url]` is understood too).
@@ -1100,6 +1109,12 @@ impl Widget for RichTextEditor {
         }
         // Also when only the height changed: a box that grew shows its text from the start.
         self.clamp_scroll();
+        let text = self.editor.doc().plain_text();
+        self.check_words(&text, ctx.is_focused(self.id));
+        let corner = Point::new(bounds.x, bounds.y);
+        let words = self
+            .spelling
+            .told(corner, ctx.theme, |range| self.places(range));
         let fill = if self.reader {
             ctx.theme.palette.surface
         } else if self.disabled {
@@ -1123,8 +1138,9 @@ impl Widget for RichTextEditor {
             .with_semantics(
                 Semantics::new(role)
                     .named(name)
-                    .with_text_value(self.editor.doc().plain_text())
+                    .with_text_value(text)
                     .with_text_selection(self.selected_range())
+                    .with_misspelled(words)
                     .read_only(self.disabled),
             )
             .with_padding(self.pad_of(ctx))
@@ -1455,6 +1471,11 @@ impl Widget for RichTextEditor {
                 }
             }
         }
+        for range in self.spelling.shown() {
+            for rect in self.places(range) {
+                underline(c, rect, t);
+            }
+        }
         // Caret.
         if focused && self.caret_visible(ctx) {
             if let Some(r) = self.caret_rect(sel.head, t.focus_width * 0.75) {
@@ -1732,20 +1753,21 @@ impl Widget for RichTextEditor {
             Event::FocusGained => {
                 return EventResponse {
                     needs_repaint: true,
-                    request_tick: self.wants_blink(true, ctx),
+                    request_tick: self.wants_frames(true, ctx),
                     ..EventResponse::IGNORED
                 };
             }
-            Event::Tick { dt_ms } if focused && self.wants_blink(true, ctx) => {
+            Event::Tick { dt_ms } if focused && self.wants_frames(true, ctx) => {
+                let blinks = self.wants_blink(true, ctx) && self.blink.advance(*dt_ms);
                 return EventResponse {
-                    needs_repaint: self.blink.advance(*dt_ms),
-                    request_tick: true,
+                    needs_repaint: blinks || self.spelling.has_news(),
+                    request_tick: self.wants_frames(true, ctx),
                     ..EventResponse::IGNORED
                 };
             }
             _ => {
                 return EventResponse {
-                    request_tick: self.wants_blink(focused, ctx),
+                    request_tick: self.wants_frames(focused, ctx),
                     ..EventResponse::IGNORED
                 };
             }
@@ -1759,7 +1781,7 @@ impl Widget for RichTextEditor {
             self.after_edit(after.0 != before.0, ctx);
         }
         self.blink.restart();
-        response.request_tick = self.wants_blink(focused || response.request_focus, ctx);
+        response.request_tick = self.wants_frames(focused || response.request_focus, ctx);
         response
     }
 
@@ -1781,7 +1803,7 @@ impl Widget for RichTextEditor {
     }
 
     fn wants_tick(&self) -> bool {
-        false
+        self.spelling.is_asking()
     }
 }
 
@@ -1945,6 +1967,90 @@ impl RichTextEditor {
     }
     fn wants_blink(&self, focused: bool, ctx: &UiContext<'_>) -> bool {
         focused && !self.disabled && !ctx.theme.motion.reduced
+    }
+    /// Whether the caret blinks or the checker still has to answer.
+    fn wants_frames(&self, focused: bool, ctx: &UiContext<'_>) -> bool {
+        self.wants_blink(focused, ctx)
+            || focused && !self.disabled && (self.spelling.is_asking() || self.unchecked())
+    }
+    /// Whether the text changed since its words were checked.
+    fn unchecked(&self) -> bool {
+        self.seen_words != self.editor.revision() && self.spelling.waits(self.checked.1)
+    }
+    /// Lets the words in view be checked. `text` is the plain text of the document.
+    fn check_words(&mut self, text: &str, focused: bool) {
+        self.seen_words = self.editor.revision();
+        if self.reader || self.disabled {
+            self.spelling = Spelling::default();
+            return;
+        }
+        let version = self.checked.1;
+        let now = if self.checked.0 == text {
+            Typed {
+                version,
+                len: text.len(),
+                ..Typed::default()
+            }
+        } else {
+            let now = Typed::after(version, &self.checked.0, text);
+            self.checked = (text.to_owned(), now.version);
+            now
+        };
+        let (top, bottom) = (self.scroll_y, self.scroll_y + self.view_h());
+        let seen = |g: &Geo| g.y + g.height >= top && g.y <= bottom;
+        let first = self.geo.iter().position(seen).unwrap_or(0);
+        let last = self.geo.iter().rposition(seen).map_or(0, |at| at + 1);
+        let sel = self.editor.selection();
+        let doc = self.editor.doc();
+        let at = |block| doc.flat_offset(Pos::new(block, 0));
+        let now = Typed {
+            caret: sel.is_collapsed().then(|| doc.flat_offset(sel.head)),
+            view: at(first)..at(last),
+            ..now
+        };
+        self.spelling.follow(self.id, focused, now, || {
+            let mut passages = Vec::new();
+            for (i, block) in doc.blocks.iter().enumerate().take(last).skip(first) {
+                if matches!(block.kind, BlockKind::Code { .. }) {
+                    continue;
+                }
+                let mut skip = Vec::new();
+                let mut end = 0;
+                for run in &block.runs {
+                    let start = end;
+                    end += run.text.len();
+                    if run.marks.code || run.marks.link.is_some() || run.marks.mention.is_some() {
+                        skip.push(start..end);
+                    }
+                }
+                passages.push(Passage {
+                    start: at(i),
+                    text: block.text().into(),
+                    skip,
+                });
+            }
+            passages
+        });
+    }
+    /// Where bytes of the plain text show in the window, cut to the part in view.
+    fn places(&self, range: &Range<usize>) -> Vec<Rect> {
+        let doc = self.editor.doc();
+        let (start, end) = (doc.pos_at(range.start), doc.pos_at(range.end));
+        let Some(g) = self.geo.get(start.block) else {
+            return Vec::new();
+        };
+        let Some(layout) = g.layout.as_ref().filter(|_| start.block == end.block) else {
+            return Vec::new();
+        };
+        let place = |pos: Pos| self.disp(pos.block, pos.offset).min(layout.text().len());
+        let word = crate::text::Selection::new(place(start), place(end));
+        let o = self.origin();
+        let origin = Point::new(o.x + g.text_x, o.y + g.y + g.top);
+        let rects = layout.selection_rects(word).into_iter();
+        let moved = rects.map(|r| Rect::new(origin.x + r.x, origin.y + r.y, r.width, r.height));
+        moved
+            .filter_map(|r| r.intersection(&self.content))
+            .collect()
     }
     /// Who goes elsewhere in the middle of a word keeps it.
     fn settle_preedit(&mut self) {

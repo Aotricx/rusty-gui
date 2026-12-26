@@ -354,7 +354,7 @@ impl<W: Widget> HeadlessHost<W> {
                 handles.paint(canvas, &ctx);
                 self.input.touch = Some(handles.done());
             }
-            None => self.widget.paint(canvas, &ctx),
+            None => self.input.with_menu(&self.widget).paint(canvas, &ctx),
         }
     }
 

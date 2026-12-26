@@ -46,11 +46,13 @@ pub mod safe_open;
 pub mod signals;
 pub mod single_instance;
 pub mod site;
+pub(crate) mod spelling;
 pub mod synth;
 pub(crate) mod touch;
 pub mod tray;
 pub mod wake;
 mod window_touch;
+mod word_menu;
 mod zoom;
 pub use zoom::{ZOOM_RANGE, set_zoom, zoom};
 pub mod watch;
@@ -169,14 +171,17 @@ pub fn prepare_window() {
 pub fn run_window<W: Widget + 'static>(config: WindowConfig, widget: W) -> Result<(), String> {
     #[cfg(target_os = "macos")]
     {
+        crate::spelling::start_with_window();
         macos::run_window(config, widget)
     }
     #[cfg(target_os = "linux")]
     {
+        crate::spelling::start_with_window();
         linux::run_window(config, widget)
     }
     #[cfg(target_os = "windows")]
     {
+        crate::spelling::start_with_window();
         windows::run_window(config, widget)
     }
     #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
@@ -198,14 +203,17 @@ pub fn run_windows(
 ) -> Result<(), String> {
     #[cfg(target_os = "macos")]
     {
+        crate::spelling::start_with_window();
         macos::run_windows(windows)
     }
     #[cfg(target_os = "linux")]
     {
+        crate::spelling::start_with_window();
         linux::run_windows(windows)
     }
     #[cfg(target_os = "windows")]
     {
+        crate::spelling::start_with_window();
         windows::run_windows(windows)
     }
     #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
@@ -262,6 +270,9 @@ pub(crate) struct HostInput {
     bounds: Option<crate::Rect>,
     /// Whether a menu or a list of choices was open at the last layout.
     listed: bool,
+    /// The misspelled words of the last layout, and the menu for one of them.
+    marked: Vec<word_menu::Marked>,
+    word_menu: Option<word_menu::Shared>,
     /// The fingers on the window, once there was one.
     touch: Option<touch::Touch>,
 }
@@ -295,7 +306,9 @@ impl HostInput {
         ctx: &UiContext<'_>,
     ) -> crate::LayoutNode {
         (self.window, self.bounds) = (Some(window), Some(bounds));
-        let layout = with_window_viewport(window, || widget.layout(bounds, ctx));
+        crate::spelling::forget_marked();
+        let mut layout = with_window_viewport(window, || widget.layout(bounds, ctx));
+        self.in_window(|input| input.note_words(&mut layout, ctx));
         self.listed = touch::has_list(&layout);
         layout
     }
@@ -406,6 +419,9 @@ impl HostInput {
     ) -> Option<WidgetId> {
         fn shows(node: &crate::LayoutNode, id: WidgetId) -> bool {
             node.id == id || node.children.iter().any(|child| shows(child, id))
+        }
+        if let Some(row) = word_menu::current_row(layout) {
+            return Some(row);
         }
         let editor = ctx.focused.and_then(|_| {
             crate::input::focused_editor(|| {
@@ -633,6 +649,14 @@ impl HostInput {
             self.focus_visible = true;
         }
         ctx.focus_visible = self.focus_visible;
+        if let Some(answer) = self.act_on_menu(widget, target, action, ctx) {
+            return answer;
+        }
+        if matches!(action, crate::AccessAction::ShowMenu) {
+            if let Some(answer) = self.open_at_caret(widget, target, ctx) {
+                return answer;
+            }
+        }
         let mut resp = widget.handle_accessibility_action(target, action, &ctx);
         if resp.request_focus {
             ctx.focused = Some(widget.id());
@@ -679,6 +703,9 @@ impl HostInput {
         event: &Event,
         mut ctx: UiContext<'_>,
     ) -> (EventResponse, Option<WidgetId>) {
+        if let Some(answer) = self.in_window(|input| input.for_word_menu(widget, event, ctx)) {
+            return answer;
+        }
         let before = self.by_finger(widget, event, ctx);
         if let Some((response, focused)) = &before {
             ctx.focused = *focused;

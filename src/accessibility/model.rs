@@ -358,6 +358,8 @@ pub struct Semantics {
     /// Selected UTF-8 bytes of a text value, empty at the caret. Setting it lets assistive
     /// technology move the selection and type over it. Leave it out for secrets.
     pub text_selection: Option<std::ops::Range<usize>>,
+    /// The words of a text value that the spelling checker does not know, those in view.
+    pub misspelled: Vec<crate::spelling::Misspelling>,
     /// Element whose text names this one, as a visible label does. It has to be in the tree.
     /// Give the same text as [`Self::name`]; [`LayoutNode::labelled_by`](crate::LayoutNode::labelled_by) does both.
     pub labelled_by: Option<crate::WidgetId>,
@@ -434,6 +436,12 @@ impl Semantics {
     #[must_use]
     pub fn with_text_selection(mut self, range: std::ops::Range<usize>) -> Self {
         self.text_selection = Some(range);
+        self
+    }
+    /// Sets the misspelled words of the text value, see [`Self::misspelled`].
+    #[must_use]
+    pub fn with_misspelled(mut self, words: Vec<crate::spelling::Misspelling>) -> Self {
+        self.misspelled = words;
         self
     }
     /// Sets a numeric value with range.

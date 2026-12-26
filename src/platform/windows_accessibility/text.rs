@@ -1,7 +1,7 @@
 //! Text by the letter, word and line, with the caret and what is selected.
 use super::*;
 use crate::accessibility::uia_text::{Span, Unit};
-use crate::accessibility::words::{Piece, Words};
+use crate::accessibility::words::{Piece, Words, spelled};
 use std::cell::Cell;
 
 const IID_TEXT_RANGE: Guid = guid(
@@ -14,6 +14,11 @@ const IID_TEXT_RANGE: Guid = guid(
 const ONE_SELECTION: i32 = 1;
 /// `UIA_IsReadOnlyAttributeId`.
 const IS_READ_ONLY: i32 = 40015;
+/// `UIA_AnnotationTypesAttributeId`.
+const ANNOTATIONS: i32 = 40031;
+/// `AnnotationType_SpellingError`.
+const SPELLING_ERROR: i32 = 60001;
+const VT_ARRAY: u16 = 0x2000;
 
 #[repr(C)]
 struct UiaPoint {
@@ -372,6 +377,22 @@ unsafe extern "system" fn range_attribute(
             out,
             fixed.map(|on| Variant::from_prop(&PropValue::Bool(on))),
         );
+    }
+    if attribute == ANNOTATIONS {
+        let part = r.with(|words, span| (span, words.chars.iter().collect::<String>()));
+        let wrong = part.and_then(|(span, text)| {
+            let (part, wrong) = with_node(r.hwnd, r.id, |n, _| {
+                spelled(&text, &n.misspelled, span.start)
+            })?;
+            Ok(wrong && span.end <= part.end)
+        });
+        if wrong == Ok(true) {
+            let unknown = safe_array(VT_I4, &[SPELLING_ERROR]);
+            return put(
+                out,
+                Variant::typed(VT_ARRAY | VT_I4, VariantData { unknown }),
+            );
+        }
     }
     let mut unknown = null_mut();
     // Safety: `unknown` is a valid out pointer; the reference passes to the caller below.

@@ -477,7 +477,8 @@ pub fn selector_action(selector: &str) -> Option<AccessActionKind> {
         | "accessibilityInsertionPointLineNumber"
         | "accessibilityLineForIndex:"
         | "accessibilityRangeForLine:"
-        | "accessibilityStringForRange:" => Some(AccessActionKind::SetTextSelection),
+        | "accessibilityStringForRange:"
+        | "accessibilityAttributedStringForRange:" => Some(AccessActionKind::SetTextSelection),
         "setAccessibilityFocused:" => Some(AccessActionKind::Focus),
         _ => None,
     }
@@ -1202,6 +1203,46 @@ extern "C" fn el_string_for_range(this: Id, _: Sel, range: NativeRange) -> Id {
     }
 }
 
+/// The text of a range with its misspelled words marked, which a reader says.
+extern "C" fn el_attributed_string_for_range(this: Id, cmd: Sel, range: NativeRange) -> Id {
+    let text = el_string_for_range(this, cmd, range);
+    if text.is_null() {
+        return text;
+    }
+    let wrong = with_node(this, |_, n, _| {
+        let (text, _) = text_and_selection(n)?;
+        let asked = range.units()?;
+        let words = n.misspelled.iter().filter_map(|word| {
+            let units = crate::input::utf8_to_utf16(text, word.range.clone())?;
+            let (from, to) = (units.start.max(asked.start), units.end.min(asked.end));
+            (from < to).then(|| from - asked.start..to - asked.start)
+        });
+        Some(words.collect::<Vec<_>>())
+    });
+    // SAFETY: the types are those of the methods of `NSMutableAttributedString`.
+    unsafe {
+        let made = msg_id(cls("NSMutableAttributedString"), sel("alloc"));
+        let init: unsafe extern "C" fn(Id, Sel, Id) -> Id =
+            std::mem::transmute(objc_msgSend as *const c_void);
+        let made = init(made, sel("initWithString:"), text);
+        let made = msg_id(made, sel("autorelease"));
+        let mark: unsafe extern "C" fn(Id, Sel, Id, Id, NativeRange) =
+            std::mem::transmute(objc_msgSend as *const c_void);
+        let number: unsafe extern "C" fn(Id, Sel, Bool) -> Id =
+            std::mem::transmute(objc_msgSend as *const c_void);
+        let yes = number(cls("NSNumber"), sel("numberWithBool:"), YES);
+        for part in wrong.flatten().unwrap_or_default() {
+            // `NSAccessibilityMisspelledTextAttribute`, and that the person can see it.
+            for name in ["AXMisspelled", "AXMarkedMisspelled"] {
+                let name = nsstring(name);
+                let part = part.clone().into();
+                mark(made, sel("addAttribute:value:range:"), name, yes, part);
+            }
+        }
+        made
+    }
+}
+
 extern "C" fn el_selector_allowed(this: Id, _: Sel, selector: Sel) -> Bool {
     if selector.is_null() {
         return NO;
@@ -1517,6 +1558,11 @@ fn register_element_class() {
             (
                 "accessibilityStringForRange:",
                 el_string_for_range as *const c_void,
+                c"@@:{_NSRange=QQ}",
+            ),
+            (
+                "accessibilityAttributedStringForRange:",
+                el_attributed_string_for_range as *const c_void,
                 c"@@:{_NSRange=QQ}",
             ),
             (

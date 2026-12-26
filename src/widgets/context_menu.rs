@@ -337,6 +337,13 @@ impl<W: Widget> ContextMenu<W> {
     pub fn close(&mut self) {
         self.popup.close();
     }
+    /// The row of the open menu that the keyboard is on.
+    pub(crate) fn current_row(&self) -> Option<WidgetId> {
+        let active = self.popup.menu.active_index()?;
+        let rows = &self.popup.overlay.as_ref()?.children;
+        let index = |id| self.popup.indices.get(&id) == Some(&active);
+        rows.iter().map(|row| row.id).find(|&id| index(id))
+    }
 }
 impl<W: Widget> Widget for ContextMenu<W> {
     fn id(&self) -> WidgetId {

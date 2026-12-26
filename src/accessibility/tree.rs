@@ -35,6 +35,8 @@ pub struct AccessibilityNode {
     pub value: Option<AccessValue>,
     /// Selected UTF-8 bytes of a text value, empty at the caret.
     pub text_selection: Option<std::ops::Range<usize>>,
+    /// The misspelled words of a text value, those in view.
+    pub misspelled: Vec<crate::spelling::Misspelling>,
     /// Element whose text names this one.
     pub labelled_by: Option<WidgetId>,
     /// States.
@@ -151,6 +153,7 @@ impl AccessibilityNode {
             shortcut: sem.shortcut.clone(),
             value: sem.value.clone(),
             text_selection: sem.text_selection.clone(),
+            misspelled: sem.misspelled.clone(),
             labelled_by: sem.labelled_by,
             states,
             live: sem.live,
