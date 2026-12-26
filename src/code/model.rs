@@ -606,6 +606,7 @@ impl CodeModel {
         &mut self,
         mut edits: Vec<(Range<usize>, String)>,
         after: After,
+        // One key at a time, typing or deleting, which joins the undo step before.
         typing: bool,
     ) -> bool {
         if edits.iter().all(|(r, t)| r.is_empty() && t.is_empty()) {
@@ -711,8 +712,10 @@ impl CodeModel {
         self.redo.clear();
         let merge = typing
             && self.undo.last().is_some_and(|g| {
+                let deletes = |edits: &[Applied]| edits.iter().all(|a| a.inserted.is_empty());
                 g.typing
                     && g.after == before
+                    && g.applied.last().is_some_and(|b| deletes(b)) == deletes(&applied)
                     && !(g.applied.last().and_then(|b| b.first()).is_some_and(|a| {
                         a.inserted
                             .chars()
@@ -952,7 +955,8 @@ impl CodeModel {
             })
             .collect();
         let n = edits.len();
-        self.apply(edits, After::Carets(vec![0; n]), false)
+        let letter = !word && !to_line_edge && self.sel.iter().all(Selection::is_empty);
+        self.apply(edits, After::Carets(vec![0; n]), letter)
     }
 
     /// Deletes the selection, or the character before each caret.

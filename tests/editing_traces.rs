@@ -183,3 +183,40 @@ fn cut_keeps_the_selection_when_the_clipboard_is_busy() {
     let draft = Some(AccessValue::Text("draft".into()));
     assert_eq!(values, vec![(draft, Some(0..5)); 2]);
 }
+
+/// Whoever holds Backspace too long gets all of it back, and what was done before that too.
+#[test]
+fn undo_brings_back_everything_a_held_key_deleted() {
+    let command = if cfg!(target_os = "macos") { 8. } else { 2. };
+    let message = "a letter to Ada ".repeat(20);
+    let message = message.trim_end();
+    let mut wrong = vec![];
+    for key in ["Backspace", "Delete"] {
+        for (name, editor) in editors() {
+            let mut page = Page::new(editor);
+            let id = page.1;
+            page.send(9, message, [0.; 3]);
+            page.send(9, "!", [0.; 3]);
+            // Home would stop at the start of the wrapped line.
+            let back = if key == "Delete" {
+                message.len() + 1
+            } else {
+                0
+            };
+            for _ in 0..back {
+                page.send(7, "ArrowLeft", [0.; 3]);
+            }
+            for _ in 0..=message.len() {
+                page.send(7, key, [0.; 3]);
+            }
+            assert_eq!(page.text(id), "");
+            page.send(7, "z", [0., 0., command]);
+            let back = page.text(id);
+            // All of it, and not also what was typed before.
+            if back != format!("{message}!") {
+                wrong.push(format!("{name}, {key}: {} letters", back.len()));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "\n{}", wrong.join("\n"));
+}

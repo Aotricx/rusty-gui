@@ -90,7 +90,8 @@ pub struct Editor {
     pending: Option<Marks>,
     undo: Vec<Snapshot>,
     redo: Vec<Snapshot>,
-    typing_at: Option<Pos>,
+    /// Where typing goes on without a new undo step, or deleting when the first is true.
+    run: Option<(bool, Pos)>,
     revision: u64,
 }
 
@@ -103,7 +104,7 @@ impl Editor {
             pending: None,
             undo: Vec::new(),
             redo: Vec::new(),
-            typing_at: None,
+            run: None,
             revision: 0,
         }
     }
@@ -126,7 +127,7 @@ impl Editor {
         self.pending = None;
         self.undo.clear();
         self.redo.clear();
-        self.typing_at = None;
+        self.run = None;
         self.revision += 1;
     }
     /// Sets the selection, clamped to the document.
@@ -136,7 +137,7 @@ impl Editor {
             head: self.clamp(sel.head),
         };
         self.pending = None;
-        self.typing_at = None;
+        self.run = None;
     }
     /// Whether [`Self::undo`] has something to undo.
     pub fn can_undo(&self) -> bool {
@@ -158,9 +159,12 @@ impl Editor {
     }
 
     fn record(&mut self, typing: bool) {
+        self.record_run(typing.then_some(false));
+    }
+    /// `run` is what a held key may go on with: false for typing, true for deleting.
+    fn record_run(&mut self, run: Option<bool>) {
         self.revision += 1;
-        let coalesce = typing
-            && self.typing_at == Some(self.sel.head)
+        let coalesce = run.is_some_and(|deletes| self.run == Some((deletes, self.sel.head)))
             && self.sel.is_collapsed()
             && !self.undo.is_empty();
         if !coalesce {
@@ -171,10 +175,10 @@ impl Editor {
             }
         }
         self.redo.clear();
-        self.typing_at = None;
+        self.run = None;
     }
     fn finish(&mut self, typing: bool) {
-        self.typing_at = typing.then_some(self.sel.head);
+        self.run = typing.then_some((false, self.sel.head));
     }
     /// Undoes the last change; returns whether anything changed.
     pub fn undo(&mut self) -> bool {
@@ -186,7 +190,7 @@ impl Editor {
         self.doc = snap.doc();
         self.sel = snap.sel;
         self.pending = None;
-        self.typing_at = None;
+        self.run = None;
         self.revision += 1;
         true
     }
@@ -200,7 +204,7 @@ impl Editor {
         self.doc = snap.doc();
         self.sel = snap.sel;
         self.pending = None;
-        self.typing_at = None;
+        self.run = None;
         self.revision += 1;
         true
     }
@@ -298,7 +302,7 @@ impl Editor {
             head,
         };
         self.pending = None;
-        self.typing_at = None;
+        self.run = None;
     }
     /// Selects everything.
     pub fn select_all(&mut self) {
@@ -610,10 +614,10 @@ impl Editor {
                 }
                 at = end;
             }
-            self.record(false);
+            self.record_run((!word).then_some(true));
             self.doc.blocks[h.block].delete(from..h.offset);
             self.sel = Selection::caret(Pos::new(h.block, from));
-            self.finish(false);
+            self.run = (!word).then_some((true, self.sel.head));
             return;
         }
         let (has_text, plain) = (blk.kind.has_text(), blk.kind == BlockKind::Paragraph);
@@ -674,8 +678,10 @@ impl Editor {
             } else {
                 next_grapheme(&text, h.offset)
             };
-            self.record(false);
+            self.record_run((!word).then_some(true));
             self.doc.blocks[h.block].delete(h.offset..to);
+            self.run = (!word).then_some((true, h));
+            return;
         } else if h.block + 1 < self.doc.blocks.len() {
             let cur_text = blk.kind.has_text();
             self.record(false);

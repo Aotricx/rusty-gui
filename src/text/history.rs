@@ -4,6 +4,7 @@ use std::collections::VecDeque;
 
 use crate::text::buffer::TextBuffer;
 use crate::text::editor::Selection;
+use crate::text::segmentation::next_grapheme;
 
 /// Default maximum number of undo transactions retained by [`History`].
 pub const DEFAULT_MAX_HISTORY: usize = 256;
@@ -41,8 +42,9 @@ pub struct Transaction {
 /// Bounded undo/redo history stack storing [`Transaction`] entries.
 ///
 /// Ordinary sequential typing (`EditKind::Typing`) at contiguous caret positions is
-/// coalesced into a single undo entry, whereas paste, deletion, selection replacement,
-/// and edits separated by cursor movement remain distinct undo steps.
+/// coalesced into a single undo entry, and so are letters deleted one after another, as a
+/// held key does. Paste, larger deletions, selection replacement, and edits separated by
+/// cursor movement remain distinct undo steps.
 #[derive(Debug, Clone)]
 pub struct History {
     undo_stack: VecDeque<Transaction>,
@@ -90,13 +92,26 @@ impl History {
                     last.selection_after = tx.selection_after;
                     return;
                 }
+                if last.kind == EditKind::Delete && deletes_letter(&tx) {
+                    if tx.offset + tx.removed.len() == last.offset {
+                        last.offset = tx.offset;
+                        last.removed.insert_str(0, &tx.removed);
+                        last.selection_after = tx.selection_after;
+                        return;
+                    }
+                    if tx.offset == last.offset {
+                        last.removed.push_str(&tx.removed);
+                        return;
+                    }
+                }
             }
         }
 
-        let open_after = tx.kind == EditKind::Typing
-            && tx.removed.is_empty()
-            && !tx.inserted.contains('\n')
-            && !tx.inserted.contains('\r');
+        let open_after = deletes_letter(&tx)
+            || tx.kind == EditKind::Typing
+                && tx.removed.is_empty()
+                && !tx.inserted.contains('\n')
+                && !tx.inserted.contains('\r');
 
         if self.undo_stack.len() >= self.max_entries {
             self.undo_stack.pop_front();
@@ -176,6 +191,14 @@ impl History {
         self.redo_stack.clear();
         self.coalescing_open = false;
     }
+}
+
+/// Whether one press of Backspace or Delete at a caret made this edit.
+fn deletes_letter(tx: &Transaction) -> bool {
+    tx.kind == EditKind::Delete
+        && tx.inserted.is_empty()
+        && tx.selection_before.is_collapsed()
+        && next_grapheme(&tx.removed, 0) == tx.removed.len()
 }
 
 fn can_coalesce(last: &Transaction, next: &Transaction) -> bool {
