@@ -342,6 +342,8 @@ impl Pty for MemoryPty {
 
 #[cfg(unix)]
 pub use unix::PosixPty;
+#[cfg(target_os = "macos")]
+pub(crate) use unix::ready_to_fork;
 #[cfg(windows)]
 pub use windows_pty::ConPty;
 
@@ -441,6 +443,16 @@ mod unix {
             Err(io::Error::last_os_error())
         } else {
             Ok(())
+        }
+    }
+    /// On macOS, fork can snapshot libnotify's once guard while another thread initializes it.
+    /// _notify_fork_child then aborts before exec. This finishes the initialization in the parent.
+    #[cfg(target_os = "macos")]
+    pub(crate) fn ready_to_fork() {
+        // SAFETY: notify_is_valid_token accepts any integer. This lookup neither registers nor
+        // posts a notification.
+        unsafe {
+            notify_is_valid_token(0);
         }
     }
     /// Waits until `fd` has one of `events`, without waking up in between. False when `stop` ended
@@ -618,15 +630,9 @@ mod unix {
                     check(ioctl(0, abi::SET_CTTY, 0 as c_int))
                 });
             }
-            // On macOS, fork can snapshot libnotify's once guard while another
-            // thread initializes it. _notify_fork_child then aborts before exec,
-            // leaving the master at EOF. Finish initialization in the parent.
-            // SAFETY: notify_is_valid_token accepts any integer. This lookup
-            // neither registers nor posts a notification.
+            // Otherwise the child could end before exec, leaving the master at EOF.
             #[cfg(target_os = "macos")]
-            unsafe {
-                notify_is_valid_token(0);
-            }
+            ready_to_fork();
             let child = command.spawn()?;
             drop(command);
             let pid = child.id();

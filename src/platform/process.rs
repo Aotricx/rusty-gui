@@ -142,6 +142,10 @@ pub enum GroupSignal {
 /// placed in a new job object that is registered under its process id (descendants
 /// started before the assignment completes can escape; this window is a few microseconds).
 ///
+/// When this program was started from a terminal, the child gets a session of its own on Unix, as
+/// if the program had been started from a menu. Otherwise the system stops the child as soon as
+/// it reaches for the terminal, which every interactive shell does, and it never ends.
+///
 /// An executable that was just written (by an installer, an updater or another thread) can still
 /// be open for writing in a child forked elsewhere in the process until that child execs, and
 /// `exec` then fails with `ETXTBSY`. The window is short, so the start is retried briefly
@@ -152,8 +156,7 @@ pub enum GroupSignal {
 pub fn spawn_group_leader(cmd: &mut Command) -> io::Result<Child> {
     #[cfg(unix)]
     {
-        use std::os::unix::process::CommandExt;
-        cmd.process_group(0);
+        unix::lead(cmd);
         let mut attempt = 0u32;
         loop {
             match cmd.spawn() {
@@ -202,6 +205,26 @@ mod unix {
         fn fcntl(fd: c_int, cmd: c_int, ...) -> c_int;
         fn poll(fds: *mut std::ffi::c_void, n: NfdsT, timeout: c_int) -> c_int;
         fn waitid(idtype: c_int, id: u32, info: *mut u8, options: c_int) -> c_int;
+        fn setsid() -> c_int;
+    }
+
+    /// See [`super::spawn_group_leader`].
+    pub(super) fn lead(cmd: &mut std::process::Command) {
+        use std::os::unix::process::CommandExt;
+        if std::fs::File::open("/dev/tty").is_err() {
+            cmd.process_group(0);
+            return;
+        }
+        #[cfg(target_os = "macos")]
+        crate::terminal::pty::ready_to_fork();
+        // SAFETY: setsid may be called between fork and exec. It fails only for a child that has
+        // its session already, when the same command starts twice.
+        unsafe {
+            cmd.pre_exec(|| {
+                setsid();
+                Ok(())
+            });
+        }
     }
 
     #[cfg(any(target_os = "linux", target_os = "android"))]
