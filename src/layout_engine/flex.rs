@@ -366,14 +366,11 @@ pub fn solve_flex(
         }
 
         for &(i, frozen_len) in &newly_frozen {
+            flex_weights[i] = 0;
             main_sizes[i] = frozen_len as f32;
             remaining = (remaining - frozen_len).max(0.0);
         }
-        active.retain(|idx| {
-            !newly_frozen
-                .iter()
-                .any(|&(frozen_idx, _)| frozen_idx == *idx)
-        });
+        active.retain(|&i| flex_weights[i] > 0);
     }
 
     // Step 3: Position children along cumulative f64 main-axis boundaries to prevent drift.

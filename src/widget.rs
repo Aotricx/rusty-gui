@@ -309,7 +309,7 @@ impl LayerStack {
 
     /// Pushes or updates a layer at the top of the stack.
     pub fn push(&mut self, entry: LayerEntry) {
-        self.layers.retain(|l| l.id != entry.id);
+        self.remove(entry.id);
         self.layers.push(entry);
     }
 
@@ -318,14 +318,17 @@ impl LayerStack {
         self.layers.retain(|l| l.id != id);
     }
 
-    /// Returns the topmost non-passive layer ID, if any.
-    #[must_use]
-    pub fn top_interactive(&self) -> Option<WidgetId> {
+    fn interactive(&self) -> impl Iterator<Item = &LayerEntry> {
         self.layers
             .iter()
             .rev()
-            .find(|l| l.kind != LayerKind::Passive)
-            .map(|l| l.id)
+            .filter(|l| l.kind != LayerKind::Passive)
+    }
+
+    /// Returns the topmost non-passive layer ID, if any.
+    #[must_use]
+    pub fn top_interactive(&self) -> Option<WidgetId> {
+        self.interactive().next().map(|l| l.id)
     }
 
     /// Evaluates an Escape key press, returning the layer ID to dismiss (if any).
@@ -334,39 +337,22 @@ impl LayerStack {
     /// Escape from reaching layers beneath it.
     #[must_use]
     pub fn handle_escape(&self) -> Option<WidgetId> {
-        let top = self
-            .layers
-            .iter()
-            .rev()
-            .find(|l| l.kind != LayerKind::Passive)?;
-        if top.dismiss_on_escape {
-            Some(top.id)
-        } else {
-            None
-        }
+        let top = self.interactive().next()?;
+        top.dismiss_on_escape.then_some(top.id)
     }
 
     /// Evaluates a pointer-down at `pos`, returning `(dismissed_layer_id, consume_click)`.
     #[must_use]
     pub fn handle_pointer_down(&self, pos: Point) -> (Option<WidgetId>, bool) {
-        let interactive_count = self
-            .layers
-            .iter()
-            .filter(|l| l.kind != LayerKind::Passive)
-            .count();
-        let Some(top) = self
-            .layers
-            .iter()
-            .rev()
-            .find(|l| l.kind != LayerKind::Passive)
-        else {
+        let mut layers = self.interactive();
+        let Some(top) = layers.next() else {
             return (None, false);
         };
         if top.inside_rects.iter().any(|r| r.contains_half_open(pos)) {
             return (None, false);
         }
         if top.dismiss_on_outside {
-            let consume = top.kind == LayerKind::Modal || interactive_count > 1;
+            let consume = top.kind == LayerKind::Modal || layers.next().is_some();
             (Some(top.id), consume)
         } else {
             (None, top.kind == LayerKind::Modal)
