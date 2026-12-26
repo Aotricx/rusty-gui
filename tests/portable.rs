@@ -274,7 +274,9 @@ fn a_copy_command_never_interrupts_the_terminal_program() {
     app.event(25, 0., 0., 0., 0., 2);
     assert_eq!(app.host.widget.take_input(), [24]);
     app.host.widget.select_all();
-    app.event(24, 0., 0., 0., 0., 2);
+    // On a Mac, Cmd copies, and Control always belongs to the program.
+    let copy = if cfg!(target_os = "macos") { 0 } else { 2 };
+    app.event(24, 0., 0., 0., 0., copy);
     assert!(app.copied().starts_with(b"words"));
     // Paste still pastes.
     app.buffer(2).copy_from_slice(b"ls");

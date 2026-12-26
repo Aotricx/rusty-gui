@@ -24,6 +24,10 @@ On a Wayland desktop a program runs through XWayland. With monitors of different
 
 Because Linux loads X11 at run time, the crate compiles on machines with no X11 development packages installed, which is why continuous integration can build and test it on a plain container.
 
+### Touch screens
+
+On a Windows or Linux laptop with a touch screen, a finger scrolls and throws lists, holds for the menu, selects a word with handles, pinches, and moves what follows a pointer, such as sliders and dividers. Widgets need nothing for it. A window that Linux runs through XWayland gets fingers too. A pen works as a mouse. The on-screen keyboard is the one of the system, and the app is not told what it covers.
+
 ### Typing on Linux
 
 Chinese, Japanese and Korean input works in every text widget with IBus or Fcitx, versions 4 and 5. The text being composed stands in the line, and the candidate window opens at the caret. Nothing has to be set up in the app: it takes the framework that `XMODIFIERS`, `GTK_IM_MODULE` or `QT_IM_MODULE` names, or else the one that is running. When neither runs, dead keys and Compose sequences follow the table of the current language, and the person's own `~/.XCompose`. Older programs that speak only XIM, such as `uim` or `scim`, are not supported.

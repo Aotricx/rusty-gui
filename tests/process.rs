@@ -25,6 +25,37 @@ fn sleeper(seconds: &str) -> std::process::Child {
     spawn_group_leader(Command::new("sleep").arg(seconds)).expect("spawn sleep")
 }
 
+/// The system stops a program of another group that reads from the terminal. A login shell does,
+/// so an app started from a terminal waited for it in vain.
+#[test]
+fn a_child_of_a_program_in_a_terminal_does_not_stop_at_the_terminal() {
+    const INSIDE: &str = "RUSTY_GUI_TEST_IN_TERMINAL";
+    if std::env::var_os(INSIDE).is_none() {
+        let itself = std::env::current_exe().expect("this program");
+        let name = "a_child_of_a_program_in_a_terminal_does_not_stop_at_the_terminal";
+        let command = rusty_gui::terminal::pty::PtyCommand::new(itself.to_string_lossy())
+            .args(["--exact", name, "--nocapture"])
+            .env(INSIDE, "1");
+        let mut pty =
+            rusty_gui::terminal::pty::PosixPty::spawn_command(&command, None).expect("a terminal");
+        let end = Instant::now() + Duration::from_secs(20);
+        let mut said = String::new();
+        while !pty.output_closed() && Instant::now() < end {
+            said += &String::from_utf8_lossy(&pty.wait_output(Duration::from_millis(50)));
+        }
+        assert!(said.contains("1 passed"), "{said}");
+        return;
+    }
+    let mut command = Command::new("sh");
+    command.args(["-c", "read line < /dev/tty; exit 0"]);
+    let mut child = spawn_group_leader(&mut command).expect("spawn");
+    let (watch, _) = ExitWatch::new(child.id()).expect("watch");
+    let ended = watch.wait_timeout(Duration::from_secs(5));
+    let _ = kill_process_group(child.id());
+    let _ = child.wait();
+    assert_eq!(ended.expect("wait"), WaitOutcome::Exited);
+}
+
 #[test]
 fn killing_a_group_takes_the_leader_and_its_grandchildren() {
     let mut cmd = Command::new("sh");

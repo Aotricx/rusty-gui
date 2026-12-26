@@ -287,3 +287,70 @@ fn the_end_of_a_selection_has_a_handle_until_a_mouse_comes() {
     h.click(p(area.x + 20., area.center().y));
     assert!(!shown(&mut h));
 }
+
+/// A page with a panel over it.
+struct Over<T> {
+    page: Rows,
+    panel: T,
+}
+impl<T: Widget> Widget for Over<T> {
+    fn id(&self) -> WidgetId {
+        self.page.id
+    }
+    fn measure(&self, c: Constraints, _: &UiContext<'_>) -> Size {
+        c.constrain(Size::new(600., 400.))
+    }
+    fn layout(&mut self, r: Rect, ctx: &UiContext<'_>) -> LayoutNode {
+        let parts = vec![self.page.layout(r, ctx), self.panel.layout(r, ctx)];
+        LayoutNode::new(self.page.id, "Over", WidgetRole::Container, r).with_children(parts)
+    }
+    fn paint(&self, c: &mut Canvas<'_>, ctx: &UiContext<'_>) {
+        self.page.paint(c, ctx);
+        self.panel.paint(c, ctx);
+    }
+    fn handle_event(&mut self, e: &Event, ctx: &UiContext<'_>) -> EventResponse {
+        let response = self.panel.handle_event(e, ctx);
+        if response.handled {
+            return response;
+        }
+        response.merge(self.page.handle_event(e, ctx))
+    }
+}
+
+#[test]
+fn a_dialog_that_closes_under_the_finger_presses_nothing_below_it() {
+    let (page, log) = Rows::forty();
+    let mut panel = Dialog::new("Signing in").with_body("One moment.");
+    panel.open();
+    let mut h = Hand::new(Over { page, panel });
+    // The sign-in finishes while the finger is down.
+    for frames in [1, 12] {
+        h.host.widget.panel.open();
+        h.host.layout();
+        h.down(p(300., 200.));
+        h.wait(frames);
+        h.host.widget.panel.close();
+        h.host.layout();
+        h.up();
+        h.wait(6);
+        assert!(log.borrow().is_empty(), "{:?}", log.borrow());
+    }
+    // The next tap is for the page.
+    h.tap(p(300., 75.));
+    assert_eq!(*log.borrow(), ["click 1"]);
+}
+
+#[test]
+fn a_finger_pulls_a_sheet_out_by_its_head() {
+    let (page, log) = Rows::forty();
+    let mut panel = Sheet::new("Details", SheetSide::Bottom).with_body("Shared with Ada.");
+    panel.open();
+    let mut h = Hand::new(Over { page, panel });
+    let sheet = h.host.layout().children[1].bounds;
+    h.down(p(300., sheet.y + 12.));
+    h.drag(0., sheet.height * 0.7, 20);
+    h.up();
+    h.wait(60);
+    assert!(!h.host.widget.panel.is_open());
+    assert!(log.borrow().is_empty(), "{:?}", log.borrow());
+}

@@ -343,9 +343,19 @@ impl Conn {
         .unwrap_or_default()
     }
 
+    /// The text of a property.
+    pub(super) fn text(&self, window: Xid, property: Xid) -> String {
+        let (_, bytes) = self.bytes(window, property, false);
+        String::from_utf8_lossy(&bytes).into_owned()
+    }
+
     /// Takes a property away with its bytes and returns its type, 0 when there was none.
     fn take_property(&self, window: Xid, property: Xid) -> (Xid, Vec<u8>) {
-        self.property(window, property, true, |data, format, count| {
+        self.bytes(window, property, true)
+    }
+
+    fn bytes(&self, window: Xid, property: Xid, delete: bool) -> (Xid, Vec<u8>) {
+        self.property(window, property, delete, |data, format, count| {
             if format != 8 {
                 return Vec::new();
             }

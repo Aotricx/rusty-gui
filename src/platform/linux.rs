@@ -1147,7 +1147,7 @@ pub fn clamp_surface(width: u32, height: u32) -> (u32, u32) {
 }
 
 #[cfg(target_os = "linux")]
-pub(in crate::platform) use x11::parent_window;
+pub(in crate::platform) use x11::{Older, parent_window};
 #[cfg(target_os = "linux")]
 pub use x11::{X11WindowExecutor, finish_startup, run_window, run_windows};
 
@@ -1171,7 +1171,10 @@ mod x11 {
     mod sharp;
     #[rustfmt::skip]
     mod startup;
+    #[rustfmt::skip]
+    mod tray;
     pub use startup::finish_startup;
+    pub(in crate::platform) use tray::Older;
 
     use super::{
         clamp_surface,
@@ -1456,6 +1459,8 @@ mod x11 {
         XCreateImage(Handle, Handle, u32, i32, i32, *mut c_char, u32, u32, i32, i32) -> *mut Image;
         XPutImage(Handle, Xid, Handle, *mut Image, i32, i32, i32, i32, u32, u32) -> i32;
         XDestroyImage(*mut Image) -> i32;
+        XGetImage(Handle, Xid, i32, i32, u32, u32, c_ulong, i32) -> *mut Image;
+        XClearWindow(Handle, Xid) -> i32;
         XFlush(Handle) -> i32;
         XPending(Handle) -> i32;
         XNextEvent(Handle, *mut XEvent) -> i32;
@@ -1740,6 +1745,17 @@ mod x11 {
             }
         }
 
+        /// The name of the window manager, empty when none says it.
+        fn manager_name(&self) -> String {
+            let atom = |name: &std::ffi::CStr| unsafe {
+                (self.x.XInternAtom)(self.display, name.as_ptr(), 0)
+            };
+            let check = self.longs(self.root, atom(c"_NET_SUPPORTING_WM_CHECK"));
+            check.first().map_or_else(String::new, |window| {
+                self.text(*window as Xid, atom(c"_NET_WM_NAME"))
+            })
+        }
+
         /// Whether a program mixes transparent windows with those below them.
         fn compositor(&self) -> bool {
             unsafe { (self.x.XGetSelectionOwner)(self.display, self.compositor_selection) != 0 }
@@ -1966,21 +1982,44 @@ mod x11 {
         }
     }
 
+    /// What a panel says it is to the window manager.
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    enum PanelHint {
+        /// A small window next to the others, which can take the keyboard.
+        Utility,
+        /// Window managers neither focus a dock nor let the person resize it.
+        Dock,
+        /// The window manager keeps out: the panel stays where the program puts it.
+        Free,
+    }
+
+    impl PanelHint {
+        fn of(focusable: bool, manager: &str) -> Self {
+            match manager {
+                _ if focusable => Self::Utility,
+                // i3 stretches a dock over the whole width.
+                "i3" => Self::Free,
+                _ => Self::Dock,
+            }
+        }
+    }
+
     // Keys, buttons, leaving, movement, exposure, structure, focus and properties.
     const INPUT_MASK: c_long =
         0xf | (1 << 5) | (1 << 6) | (1 << 15) | (1 << 17) | (1 << 21) | (1 << 22);
 
     impl Window {
         /// Opens a window. A panel gets a 32-bit ARGB visual so its transparent pixels show
-        /// what is behind it (the desktop needs a compositing manager for that), the
-        /// `_NET_WM_WINDOW_TYPE_DOCK` type with always-on-top, skip-taskbar and sticky
-        /// states, and no decorations.
+        /// what is behind it (the desktop needs a compositing manager for that), the type of its
+        /// [`PanelHint`] with always-on-top, skip-taskbar and sticky states, and no
+        /// decorations.
         fn open(c: &Rc<Conn>, settings: &WindowSettings) -> Result<Self, String> {
             let (x, display) = (&c.x, c.display);
             let panel = match settings.kind {
                 WindowKind::Panel(style) => Some(style),
                 WindowKind::Normal => None,
             };
+            let hint = panel.map(|style| PanelHint::of(style.focusable, &c.manager_name()));
             let at = settings
                 .position
                 .map_or((0, 0), |p| (x11_scale::pixels(p.x), x11_scale::pixels(p.y)));
@@ -2014,7 +2053,8 @@ mod x11 {
                     let mut attributes = std::mem::zeroed::<SetWindowAttributes>();
                     attributes.colormap = window.colormap;
                     attributes.event_mask = INPUT_MASK;
-                    // CWBackPixel | CWBorderPixel | CWEventMask | CWColormap
+                    attributes.override_redirect = (hint == Some(PanelHint::Free)).into();
+                    // CWBackPixel | CWBorderPixel | CWOverrideRedirect | CWEventMask | CWColormap
                     (x.XCreateWindow)(
                         display,
                         c.root,
@@ -2026,7 +2066,7 @@ mod x11 {
                         32,
                         1, // InputOutput
                         info.visual,
-                        (1 << 1) | (1 << 3) | (1 << 11) | (1 << 13),
+                        (1 << 1) | (1 << 3) | (1 << 9) | (1 << 11) | (1 << 13),
                         &mut attributes,
                     )
                 } else {
@@ -2050,10 +2090,10 @@ mod x11 {
                 if window.gc.is_null() {
                     return Err("Could not create X11 graphics context".into());
                 }
-                match panel {
-                    Some(style) => {
+                match panel.zip(hint) {
+                    Some((style, hint)) => {
                         window.decorate(true);
-                        window.set_panel_hints(&style);
+                        window.set_panel_hints(&style, hint);
                         window.set_click_through(style.click_through);
                     }
                     None => {
@@ -2251,7 +2291,7 @@ mod x11 {
         }
 
         /// Window type, stacking and focus hints of an overlay panel.
-        fn set_panel_hints(&self, style: &PanelStyle) {
+        fn set_panel_hints(&self, style: &PanelStyle, hint: PanelHint) {
             let atom_list = |names: &[&std::ffi::CStr]| -> Vec<Xid> {
                 names.iter().map(|name| self.atom(name)).collect()
             };
@@ -2269,11 +2309,10 @@ mod x11 {
             };
             set_atoms(
                 c"_NET_WM_WINDOW_TYPE",
-                // Window managers neither focus a dock nor let the person resize it.
-                &atom_list(&[if style.focusable {
-                    c"_NET_WM_WINDOW_TYPE_UTILITY"
-                } else {
+                &atom_list(&[if hint == PanelHint::Dock {
                     c"_NET_WM_WINDOW_TYPE_DOCK"
+                } else {
+                    c"_NET_WM_WINDOW_TYPE_UTILITY"
                 }]),
             );
             let mut states = vec![
@@ -3928,6 +3967,21 @@ mod x11 {
                 opaque_areas(&pixels, 5),
                 [[1, 0, 2, 2], [4, 0, 1, 2], [0, 3, 5, 1]]
             );
+        }
+
+        /// The overlay was a bar across the screen on i3.
+        #[test]
+        fn an_overlay_stays_where_it_is_put_on_i3() {
+            for (manager, hint) in [
+                ("GNOME Shell", PanelHint::Dock),
+                ("KWin", PanelHint::Dock),
+                ("", PanelHint::Dock),
+                ("i3", PanelHint::Free),
+                ("wlroots wm", PanelHint::Dock),
+            ] {
+                assert_eq!(PanelHint::of(false, manager), hint, "{manager}");
+                assert_eq!(PanelHint::of(true, manager), PanelHint::Utility);
+            }
         }
 
         #[test]

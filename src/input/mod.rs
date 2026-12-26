@@ -5,6 +5,7 @@ mod bindings;
 mod capture;
 mod cursor;
 mod focus;
+mod gesture;
 mod hit_test;
 mod key_context;
 mod keymap;
@@ -24,6 +25,7 @@ pub use bindings::{
 pub use capture::CaptureManager;
 pub use cursor::CursorIcon;
 pub use focus::{FocusManager, FocusableEntry, GroupOrientation};
+pub use gesture::{GestureConfig, GestureRecognizer};
 pub use hit_test::{HitBehavior, HitTestIndex, Hitbox};
 pub use key_context::{ContextPredicate, KeyContext, Os};
 pub use keymap::{KeyChord, Keymap};
