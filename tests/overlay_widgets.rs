@@ -927,3 +927,13 @@ fn the_last_row_of_a_list_stays_clear_of_a_home_indicator_that_appears_later() {
     let rows = VirtualList::new(40, |n| format!("Row {n}"));
     assert_eq!(ends_over_a_home_indicator(rows), [844., 810., 844.]);
 }
+
+#[test]
+fn a_kept_page_makes_room_for_a_home_indicator_that_appears_later() {
+    let rows = (0..40).fold(Column::new(), |all, n| {
+        all.push(Button::new(format!("Row {n}")))
+    });
+    let page = Kept::new(Scrollable::new(rows));
+    let [first, covered, last] = ends_over_a_home_indicator(page);
+    assert_eq!((first - covered, last), (34., first));
+}

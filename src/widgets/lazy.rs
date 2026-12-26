@@ -18,7 +18,7 @@ use crate::{
         DeclarativeWidget, Element, EventStatus, MessageSink, ReconcileReport, Tree,
         WidgetOperation,
         reconcile::validate_sibling_keys,
-        reuse::{self, LayoutEntry, PaintEntry, ReuseSlot},
+        reuse::{self, LayoutEntry, PaintEntry, ReuseSlot, Surroundings},
     },
     widget::{UiContext, WidgetId},
 };
@@ -122,8 +122,7 @@ impl<M: 'static> LazyWidget<M> {
         slot.layout = Some(LayoutEntry {
             constraints,
             theme: ctx.theme.clone(),
-            scale: ctx.scale_factor,
-            compact: ctx.compact,
+            around: Surroundings::of(ctx),
             epochs,
             node: node.clone(),
             interactive: plain.then(|| interactive.into()),
@@ -210,8 +209,7 @@ impl<M: 'static> DeclarativeWidget<M> for LazyWidget<M> {
                 if let Some(hit) = slot.layout.as_ref().filter(|e| {
                     e.epochs == epochs
                         && e.constraints == constraints
-                        && e.scale == ctx.scale_factor
-                        && e.compact == ctx.compact
+                        && e.around == Surroundings::of(ctx)
                         && e.theme == *ctx.theme
                 }) {
                     cached = Some((hit.node.clone(), hit.interactive.clone()));
@@ -291,8 +289,7 @@ impl<M: 'static> DeclarativeWidget<M> for LazyWidget<M> {
                 .and_then(|s| s.paint.as_ref())
                 .filter(|e| {
                     e.epoch == epoch
-                        && e.scale == ctx.scale_factor
-                        && e.compact == ctx.compact
+                        && e.around == Surroundings::of(ctx)
                         && e.focus == focus_inside(ctx, &e.ids)
                         && e.theme == *ctx.theme
                 })
@@ -363,8 +360,7 @@ impl<M: 'static> DeclarativeWidget<M> for LazyWidget<M> {
         collect_layout_ids(layout, &mut ids);
         let entry = PaintEntry {
             theme: ctx.theme.clone(),
-            scale: ctx.scale_factor,
-            compact: ctx.compact,
+            around: Surroundings::of(ctx),
             epoch,
             layout: layout.clone(),
             focus: focus_inside(ctx, &ids),

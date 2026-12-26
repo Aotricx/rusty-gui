@@ -1596,3 +1596,95 @@ fn key_scope_discovery_is_replayed_from_the_subtree_cache() {
         }
     }
 }
+
+// ───────────────────────── what a phone draws over the window ─────────────────────────
+
+/// Says how much of the lower edge it has to keep clear of.
+struct Edge;
+impl DeclarativeWidget<()> for Edge {
+    fn tag(&self) -> TypeId {
+        TypeId::of::<Self>()
+    }
+    fn state(&self) -> Box<dyn Any> {
+        Box::new(())
+    }
+    fn size(&self) -> Size {
+        Size::new(100., 20.)
+    }
+    fn layout(
+        &self,
+        tree: &mut Tree,
+        c: Constraints,
+        _: &UiContext,
+    ) -> Result<LayoutNode, LayoutError> {
+        let clear = rusty_gui::overlay::safe_area().bottom;
+        let bounds = Rect::from_origin_size(Point::ZERO, c.constrain(Size::new(100., 20.)));
+        Ok(LayoutNode::new(
+            tree.id(),
+            format!("clear of {clear}"),
+            WidgetRole::Control,
+            bounds,
+        ))
+    }
+    fn event(
+        &self,
+        _: &mut Tree,
+        _: &LayoutNode,
+        _: &Event,
+        _: &UiContext,
+        _: &mut dyn MessageSink<()>,
+    ) -> EventStatus {
+        EventStatus::Ignored
+    }
+    fn draw(&self, _: &Tree, _: &LayoutNode, _: &mut Canvas, _: &UiContext) {}
+}
+#[derive(Default)]
+struct EdgeApp<const KEPT: bool> {
+    lazy: Lazy<u32, ()>,
+}
+impl<const KEPT: bool> ReactiveApp for EdgeApp<KEPT> {
+    type Message = ();
+    fn new() -> (Self, Task<()>) {
+        (Self::default(), Task::none())
+    }
+    fn update(&mut self, (): ()) -> Task<()> {
+        Task::none()
+    }
+}
+impl<const KEPT: bool> Application for EdgeApp<KEPT> {
+    fn view(&self, _: WindowId) -> Element<'_, ()> {
+        if KEPT {
+            self.lazy.view(1, || Element::new(Edge))
+        } else {
+            Element::new(Edge)
+        }
+    }
+}
+fn follows_the_edge<const KEPT: bool>() {
+    use rusty_gui::platform::portable::PortableHost;
+    let host = ApplicationHost::<EdgeApp<KEPT>>::with_driver(
+        WindowId(1),
+        RuntimeDriver::with_fake_clock(FakeClock::new()),
+    );
+    let mut app = PortableHost::new(host, Theme::default_dark()).edge_to_edge();
+    app.resize(390., 844., 3., true);
+    for bottom in [0., 34., 0.] {
+        let safe = rusty_gui::Insets {
+            bottom,
+            ..rusty_gui::Insets::ZERO
+        };
+        app.insets(safe, 0.);
+        app.frame();
+        assert_eq!(app.host.layout().label, format!("clear of {bottom}"));
+    }
+}
+
+#[test]
+fn an_app_lays_out_again_when_the_phone_covers_another_part_of_it() {
+    follows_the_edge::<false>();
+}
+
+#[test]
+fn a_lazy_part_lays_out_again_when_the_phone_covers_another_part_of_it() {
+    follows_the_edge::<true>();
+}
