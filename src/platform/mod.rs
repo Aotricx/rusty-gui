@@ -234,7 +234,7 @@ const OUTSIDE: crate::Point = crate::Point { x: -1., y: -1. };
 
 /// Per-window interaction state. Neither backend schedules frames independently of this state.
 #[derive(Default)]
-struct HostInput {
+pub(crate) struct HostInput {
     blurred: bool,
     restore: Option<WidgetId>,
     capture: CaptureManager,
@@ -392,6 +392,18 @@ impl HostInput {
         layout: &crate::LayoutNode,
         ctx: &UiContext<'_>,
     ) -> Option<WidgetId> {
+        Self::shown_focus(widget, layout, ctx).or_else(|| {
+            let at = ctx.focused?;
+            Some(crate::AccessibilityTree::from_layout(layout, None).current(at))
+        })
+    }
+
+    /// The same, or `None` when neither a text editor nor a ring shows where the keyboard is.
+    pub(crate) fn shown_focus(
+        widget: &dyn Widget,
+        layout: &crate::LayoutNode,
+        ctx: &UiContext<'_>,
+    ) -> Option<WidgetId> {
         fn shows(node: &crate::LayoutNode, id: WidgetId) -> bool {
             node.id == id || node.children.iter().any(|child| shows(child, id))
         }
@@ -419,7 +431,7 @@ impl HostInput {
             );
             widget.paint(&mut canvas, &ctx);
         });
-        let at = Self::ringed(layout, ring).or(ctx.focused)?;
+        let at = Self::ringed(layout, ring)?;
         // A list with one ring around all of it has the keyboard in the row that is chosen.
         Some(crate::AccessibilityTree::from_layout(layout, None).current(at))
     }

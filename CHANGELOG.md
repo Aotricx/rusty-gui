@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **`input::focused_control`** says which control has the keyboard, so a program can give it a new place when that control is gone.
+- **The text size of Windows.** Settings, Accessibility, Text size made nothing larger in a window. Now everything in it grows as with `set_zoom`, also while the program runs, as it already did with the text size of a Linux desktop.
 - **Narrator reads text by the letter, word and line**, hears where the cursor went and what was typed, finds and selects words, and goes through a table cell by cell with the name of the column. A text field, a terminal and a table on Windows only had a value or nothing.
 - **Orca reads a page of answers one answer at a time.** On the way into it, it read all the text there. It also says which button is the current one, as for the open screen in a sidebar.
 - **VoiceOver reads tables, trees, lists and long text.** A table and a tree were "empty", and nearly every control was "collapsed". Now a cell comes with the name of its column, a folder with its level and what is in it, a slider and a list with their kind in the language of the system, and the arrows read a long text and a terminal line by line.
