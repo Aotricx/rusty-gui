@@ -1,5 +1,6 @@
 //! Incremental change notifications between two accessibility snapshots.
-use super::model::LivePoliteness;
+use super::model::{AccessRole, LivePoliteness};
+use super::shape::terminal_news;
 use super::tree::{AccessibilityNode, AccessibilityTree};
 use crate::WidgetId;
 use std::collections::HashMap;
@@ -56,9 +57,10 @@ pub enum AccessibilityChange {
         /// Newly focused node.
         to: Option<WidgetId>,
     },
-    /// Live-region text that assistive technology should speak.
+    /// Text that assistive technology should speak: of a live region, or what a program wrote in
+    /// the terminal that has the keyboard.
     Announcement {
-        /// Live region node.
+        /// The live region or terminal.
         id: WidgetId,
         /// Text to announce.
         text: String,
@@ -138,7 +140,8 @@ pub fn diff_trees(old: &AccessibilityTree, new: &AccessibilityTree) -> Vec<Acces
         if before.text_selection != node.text_selection {
             changes.push(NodeChange::TextSelection);
         }
-        if before.states != node.states || before.sort != node.sort {
+        let told = |n: &AccessibilityNode| (n.sort, n.level, n.place);
+        if before.states != node.states || told(before) != told(node) {
             changes.push(NodeChange::States);
         }
         if before.actions != node.actions {
@@ -164,6 +167,16 @@ pub fn diff_trees(old: &AccessibilityTree, new: &AccessibilityTree) -> Vec<Acces
                     id: *id,
                     text,
                     politeness: node.live,
+                });
+            }
+        }
+        let typing = node.access_role == AccessRole::Terminal && node.focused;
+        if typing && changes.contains(&NodeChange::Value) {
+            if let Some(text) = terminal_news(before, node) {
+                out.push(AccessibilityChange::Announcement {
+                    id: *id,
+                    text,
+                    politeness: LivePoliteness::Polite,
                 });
             }
         }

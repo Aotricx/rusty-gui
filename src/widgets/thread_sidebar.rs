@@ -522,6 +522,8 @@ impl Widget for ThreadSidebar {
             let name = self.describe(row);
             let mut sem = Semantics::new(AccessRole::TreeItem)
                 .named(&name)
+                .with_level(1 + usize::from(row.entry.is_some()))
+                .with_place(i + 1, count)
                 .disabled(self.disabled)
                 .with_actions(&[AccessActionKind::Focus, AccessActionKind::Press]);
             if row.entry.is_none() {

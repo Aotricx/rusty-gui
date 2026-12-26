@@ -399,7 +399,8 @@ impl Widget for VirtualList {
                     .with_semantics(
                         Semantics::new(AccessRole::ListBoxOption)
                             .named(&row.text)
-                            .selected(self.selected == Some(i)),
+                            .selected(self.selected == Some(i))
+                            .with_place(i + 1, self.len),
                     )
                     .with_contrast(c.theme.palette.text, self.fill(i, c), false)
             })

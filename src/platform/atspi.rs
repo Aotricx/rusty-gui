@@ -10,9 +10,10 @@
 //! root. Every other node is `/org/a11y/atspi/accessible/<WidgetId raw>`.
 //!
 //! Implemented interfaces: `Accessible`, `Application` (root), `Component`, `Action`, `Value`,
-//! `Text`, `EditableText`, `Selection`, plus `org.freedesktop.DBus.Properties`, `Introspectable`
+//! `Text`, `EditableText`, `Selection`, `Table`, `TableCell`, plus `org.freedesktop.DBus.Properties`, `Introspectable`
 //! and `Peer`. Emitted events: `Object:StateChanged`, `PropertyChange`, `ChildrenChanged`,
-//! `TextChanged`, `Announcement`, and `Window:Create/Activate`.
+//! `TextChanged`, `TextCaretMoved`, `TextSelectionChanged`, `Announcement`, and
+//! `Window:Create/Activate/Deactivate`.
 use super::atspi_bus::{
     Connection, Error, InterfaceInfo, Message, MessageType, MethodInfo, PropertyInfo,
     PropertySource, Result, Type, Value, errors, handle_peer, handle_properties, introspect_call,
@@ -21,6 +22,8 @@ use super::atspi_bus::{
 use super::atspi_map::{
     atspi_role, node_actions, role, role_name, state, state_bits, state_name, state_words,
 };
+use super::atspi_text::{Piece, Words};
+use crate::accessibility::shape::{TableShape, table_of};
 use crate::accessibility::uia::{self, UiaError};
 use crate::accessibility::{
     AccessAction, AccessActionKind, AccessRole, AccessValue, AccessibilityChange,
@@ -46,6 +49,8 @@ const VALUE: &str = "org.a11y.atspi.Value";
 const TEXT: &str = "org.a11y.atspi.Text";
 const EDITABLE_TEXT: &str = "org.a11y.atspi.EditableText";
 const SELECTION: &str = "org.a11y.atspi.Selection";
+const TABLE: &str = "org.a11y.atspi.Table";
+const TABLE_CELL: &str = "org.a11y.atspi.TableCell";
 const EVENT_OBJECT: &str = "org.a11y.atspi.Event.Object";
 const EVENT_WINDOW: &str = "org.a11y.atspi.Event.Window";
 const START_TIMEOUT: Duration = Duration::from_millis(400);
@@ -104,6 +109,10 @@ struct Model {
     tree: Option<AccessibilityTree>,
     locs: HashMap<WidgetId, Loc>,
     pending: Vec<(WidgetId, AccessAction)>,
+    /// The field whose selection grows to the front, where its caret is.
+    backwards: Option<WidgetId>,
+    /// Whether the window has the keyboard.
+    active: bool,
 }
 
 fn node_at<'a>(tree: &'a AccessibilityTree, path: &[usize]) -> Option<&'a AccessibilityNode> {
@@ -145,6 +154,15 @@ fn is_text_role(r: AccessRole) -> bool {
         r,
         AccessRole::TextBox | AccessRole::MultilineTextBox | AccessRole::SearchBox
     )
+}
+
+/// Whether the words of `n` can be read by the letter, word and line, not only as a whole.
+fn has_text(n: &AccessibilityNode) -> bool {
+    use AccessRole::{Heading, StaticText, Terminal};
+    is_text_role(n.access_role)
+        || n.text_selection.is_some()
+        || matches!(n.access_role, Terminal | StaticText | Heading(_))
+        || n.is_reading_text()
 }
 
 fn selectable_container(n: &AccessibilityNode) -> bool {
@@ -327,7 +345,7 @@ impl Model {
                         | (1 << state::SENSITIVE)
                         | (1 << state::SHOWING)
                         | (1 << state::VISIBLE)
-                        | (1 << state::ACTIVE)
+                        | (u64::from(self.active) << state::ACTIVE)
                         | (1 << state::OPAQUE)
                         | (1 << state::FOCUSABLE),
                 })
@@ -343,14 +361,23 @@ impl Model {
                 if number_of(node).is_some() {
                     interfaces.push(VALUE);
                 }
-                if is_text_role(node.access_role) {
+                if has_text(node) {
                     interfaces.push(TEXT);
-                    if !node.states.read_only {
-                        interfaces.push(EDITABLE_TEXT);
-                    }
+                }
+                if is_text_role(node.access_role) && !node.states.read_only {
+                    interfaces.push(EDITABLE_TEXT);
                 }
                 if selectable_container(node) {
                     interfaces.push(SELECTION);
+                }
+                match node.access_role {
+                    AccessRole::Table => interfaces.push(TABLE),
+                    AccessRole::Cell | AccessRole::ColumnHeader
+                        if table_of(&tree.root, id).is_some() =>
+                    {
+                        interfaces.push(TABLE_CELL);
+                    }
+                    _ => {}
                 }
                 let parent = if loc.parent == Obj::Root {
                     Obj::Window
@@ -361,10 +388,12 @@ impl Model {
                     node: Some(node),
                     role: if node.states.protected {
                         role::PASSWORD_TEXT
+                    } else if node.is_reading_text() {
+                        role::TEXT
                     } else {
                         atspi_role(node.access_role)
                     },
-                    name: node.label.clone(),
+                    name: node.spoken_name().to_owned(),
                     description: node.description.clone().unwrap_or_default(),
                     parent: if id == tree.root.id {
                         Obj::Window
@@ -460,6 +489,15 @@ impl Model {
             if let AccessRole::Heading(level) = n.access_role {
                 e.push((Value::string("level"), Value::string(level.to_string())));
             }
+            // What is chosen in a list that is folded away is in no element of its own.
+            if n.access_role == AccessRole::ComboBox && !node_text(n).is_empty() {
+                e.push((Value::string("valuetext"), Value::string(node_text(n))));
+            }
+            let place = n.place.map(|(at, of)| [("posinset", at), ("setsize", of)]);
+            let level = n.level.map(|level| ("level", level));
+            for (key, value) in place.into_iter().flatten().chain(level) {
+                e.push((Value::string(key), Value::string(value.to_string())));
+            }
             if let Some(s) = &n.shortcut {
                 e.push((Value::string("keyshortcuts"), Value::string(s.clone())));
             }
@@ -524,7 +562,32 @@ impl Model {
                 }
             }
             (TEXT, "CharacterCount") => Value::Int32(node_text(node?).chars().count() as i32),
-            (TEXT, "CaretOffset") => Value::Int32(node_text(node?).chars().count() as i32),
+            (TEXT, "CaretOffset") => Value::Int32(self.words(node?).caret as i32),
+            (TABLE, _) => {
+                let shape = TableShape::of(node?);
+                let chosen = shape.lines().filter(|line| line_chosen(line)).count();
+                match name {
+                    "NRows" => Value::Int32(shape.lines().count() as i32),
+                    "NColumns" => Value::Int32(shape.columns() as i32),
+                    "NSelectedRows" => Value::Int32(chosen as i32),
+                    "NSelectedColumns" => Value::Int32(0),
+                    "Caption" | "Summary" => null_ref(),
+                    _ => return None,
+                }
+            }
+            (TABLE_CELL, _) => {
+                let node = node?;
+                let table = table_of(&self.tree.as_ref()?.root, node.id)?;
+                match name {
+                    "ColumnSpan" | "RowSpan" => Value::Int32(1),
+                    "Position" => {
+                        let (row, column) = TableShape::of(table).place(node.id)?;
+                        Value::Struct(vec![Value::Int32(row as i32), Value::Int32(column as i32)])
+                    }
+                    "Table" => self.obj_ref(Obj::Node(table.id)),
+                    _ => return None,
+                }
+            }
             (SELECTION, "NSelectedChildren") => Value::Int32(
                 node?
                     .children
@@ -557,6 +620,15 @@ impl Model {
             ],
             TEXT => &["CharacterCount", "CaretOffset"],
             SELECTION => &["NSelectedChildren"],
+            TABLE => &[
+                "NRows",
+                "NColumns",
+                "Caption",
+                "Summary",
+                "NSelectedRows",
+                "NSelectedColumns",
+            ],
+            TABLE_CELL => &["ColumnSpan", "Position", "RowSpan", "Table"],
             _ => &[],
         }
     }
@@ -654,36 +726,17 @@ impl Model {
                 }
                 _ => ok(vec![Value::Bool(false)]),
             },
+            (COMPONENT, "ScrollTo") => match (obj, node) {
+                (Obj::Node(id), Some(n)) if n.supports(AccessActionKind::ScrollIntoView) => {
+                    queued.push((id, AccessAction::ScrollIntoView));
+                    ok(vec![Value::Bool(true)])
+                }
+                _ => ok(vec![Value::Bool(false)]),
+            },
             (COMPONENT, "SetExtents" | "SetPosition" | "SetSize") => ok(vec![Value::Bool(false)]),
             (ACTION, _) => self.action_call(msg, obj, node, &member, queued),
             (VALUE, _) => fail(errors::UNKNOWN_METHOD, &member),
-            (TEXT, "GetText") => {
-                let text: Vec<char> = node.map(node_text).unwrap_or_default().chars().collect();
-                let start = int(0).unwrap_or(0).clamp(0, text.len() as i32) as usize;
-                let end = match int(1) {
-                    Some(e) if e >= 0 => (e as usize).min(text.len()),
-                    _ => text.len(),
-                };
-                ok(vec![Value::string(
-                    text[start.min(end)..end].iter().collect::<String>(),
-                )])
-            }
-            (TEXT, "GetCharacterCount") => ok(vec![Value::Int32(
-                node.map(node_text).unwrap_or_default().chars().count() as i32,
-            )]),
-            (TEXT, "GetCaretOffset") => ok(vec![Value::Int32(
-                node.map(node_text).unwrap_or_default().chars().count() as i32,
-            )]),
-            (TEXT, "GetNSelections") => ok(vec![Value::Int32(0)]),
-            (TEXT, "SetCaretOffset") => ok(vec![Value::Bool(false)]),
-            (TEXT, "GetCharacterAtOffset") => {
-                let c = node
-                    .map(node_text)
-                    .unwrap_or_default()
-                    .chars()
-                    .nth(int(0).unwrap_or(-1).max(0) as usize);
-                ok(vec![Value::Int32(c.map_or(0, |c| c as i32))])
-            }
+            (TEXT, _) => self.text_call(msg, &info, &member, queued),
             (EDITABLE_TEXT, "SetTextContents") => match (obj, args.first().and_then(Value::as_str))
             {
                 (Obj::Node(id), Some(t)) => {
@@ -739,7 +792,163 @@ impl Model {
             }
             (EDITABLE_TEXT, "CopyText" | "CutText" | "PasteText") => ok(vec![Value::Bool(false)]),
             (SELECTION, _) => self.selection_call(msg, node, &member, queued),
+            (TABLE, _) => self.table_call(msg, node, &member, queued),
+            (TABLE_CELL, "GetColumnHeaderCells" | "GetRowHeaderCells") => {
+                let table = node
+                    .zip(self.tree.as_ref())
+                    .and_then(|(n, tree)| Some((n.id, table_of(&tree.root, n.id)?)));
+                let head = table.and_then(|(id, table)| {
+                    let shape = TableShape::of(table);
+                    let (_, column) = shape.place(id)?;
+                    shape
+                        .headers
+                        .get(column)
+                        .filter(|h| h.id != id)
+                        .map(|h| h.id)
+                });
+                let head = head.filter(|_| member == "GetColumnHeaderCells");
+                ok(vec![Value::Array(
+                    Type::Struct(vec![Type::String, Type::ObjectPath]),
+                    head.map(|id| self.obj_ref(Obj::Node(id)))
+                        .into_iter()
+                        .collect(),
+                )])
+            }
+            (TABLE_CELL, "GetRowColumnSpan") => {
+                let place = node
+                    .zip(self.tree.as_ref())
+                    .and_then(|(n, tree)| TableShape::of(table_of(&tree.root, n.id)?).place(n.id));
+                let (row, column) = place.unwrap_or_default();
+                let numbers = [row as i32, column as i32, 1, 1].map(Value::Int32);
+                let mut body = vec![Value::Bool(place.is_some())];
+                body.extend(numbers);
+                ok(body)
+            }
             _ => fail(errors::UNKNOWN_METHOD, &member),
+        }
+    }
+
+    fn words(&self, node: &AccessibilityNode) -> Words {
+        let backwards = self.backwards == Some(node.id);
+        Words::new(&node_text(node), node.text_selection.clone(), backwards)
+    }
+
+    fn text_call(
+        &self,
+        msg: &Message,
+        info: &Info<'_>,
+        member: &str,
+        queued: &mut Vec<(WidgetId, AccessAction)>,
+    ) -> Message {
+        let Some(node) = info.node else {
+            return Message::error(msg, errors::UNKNOWN_METHOD, member);
+        };
+        let ok = |body: Vec<Value>| Message::method_return(msg, body);
+        let int = |i: usize| msg.body.get(i).and_then(Value::as_i32).unwrap_or(0);
+        let uint = |i: usize| msg.body.get(i).and_then(Value::as_u32).unwrap_or(0);
+        let words = self.words(node);
+        let len = words.chars.len();
+        let place = |i: usize| usize::try_from(int(i)).unwrap_or(0).min(len);
+        let piece = |found: std::ops::Range<usize>| {
+            ok(vec![
+                Value::string(words.chars[found.clone()].iter().collect::<String>()),
+                Value::Int32(found.start as i32),
+                Value::Int32(found.end as i32),
+            ])
+        };
+        let mut select = |range: std::ops::Range<usize>| {
+            let can = node.supports(AccessActionKind::SetTextSelection) && !node.states.disabled;
+            if can {
+                let bytes = words.byte(range.start)..words.byte(range.end);
+                queued.push((node.id, AccessAction::SetTextSelection(bytes)));
+            }
+            ok(vec![Value::Bool(can)])
+        };
+        let selected = !words.selection.is_empty();
+        let plain = || Value::dict(Type::String, Type::String, vec![]);
+        // Lines share the height of the text. For a terminal and for text that does not wrap this
+        // is where they are.
+        let span = |from: usize, to: usize| {
+            let ((first, lines), (last, _)) = (words.line(from), words.line(to));
+            let (x, y, w, h) =
+                self.extents(info, uint(if member == "GetRangeExtents" { 2 } else { 1 }));
+            let each = f64::from(h) / lines as f64;
+            let top = f64::from(y) + each * first as f64;
+            ok([
+                f64::from(x),
+                top,
+                f64::from(w),
+                each * (last - first + 1) as f64,
+            ]
+            .map(|v| Value::Int32(v.round() as i32))
+            .to_vec())
+        };
+        match member {
+            "GetText" => ok(vec![Value::string(words.part(int(0), int(1)))]),
+            "GetStringAtOffset" => match Piece::from_granularity(uint(1)) {
+                Some(kind) => piece(words.around(place(0), kind)),
+                None => Message::error(msg, errors::INVALID_ARGS, "unknown granularity"),
+            },
+            "GetTextAtOffset" | "GetTextBeforeOffset" | "GetTextAfterOffset" => {
+                match (Piece::from_boundary(uint(1)), member) {
+                    (None, _) => Message::error(msg, errors::INVALID_ARGS, "unknown boundary"),
+                    (Some(kind), "GetTextAtOffset") => piece(words.around(place(0), kind)),
+                    (Some(kind), _) => {
+                        piece(words.beside(place(0), kind, member == "GetTextAfterOffset"))
+                    }
+                }
+            }
+            "GetCharacterAtOffset" => {
+                let c = usize::try_from(int(0))
+                    .ok()
+                    .and_then(|i| words.chars.get(i));
+                ok(vec![Value::Int32(c.map_or(0, |c| *c as i32))])
+            }
+            "GetCharacterCount" => ok(vec![Value::Int32(len as i32)]),
+            "GetCaretOffset" => ok(vec![Value::Int32(words.caret as i32)]),
+            "SetCaretOffset" => select(place(0)..place(0)),
+            "GetNSelections" => ok(vec![Value::Int32(i32::from(selected))]),
+            "GetSelection" => {
+                let range = if selected && int(0) == 0 {
+                    words.selection.clone()
+                } else {
+                    0..0
+                };
+                ok(vec![
+                    Value::Int32(range.start as i32),
+                    Value::Int32(range.end as i32),
+                ])
+            }
+            "AddSelection" => select(place(0).min(place(1))..place(0).max(place(1))),
+            "SetSelection" => select(place(1).min(place(2))..place(1).max(place(2))),
+            "RemoveSelection" => select(words.caret..words.caret),
+            "GetCharacterExtents" => span(place(0), place(0)),
+            "GetRangeExtents" => {
+                let (from, to) = (place(0), place(1).max(place(0)));
+                // The line break at the end of a line does not reach into the next one.
+                span(from, to.saturating_sub(1).max(from))
+            }
+            "GetOffsetAtPoint" => {
+                let (_, y, _, h) = self.extents(info, uint(2));
+                let lines = words.line(len).1;
+                let line = f64::from(int(1) - y) / f64::from(h.max(1)) * lines as f64;
+                let line = (line.max(0.) as usize).min(lines - 1);
+                let start = words.chars.iter().enumerate().filter(|(_, c)| **c == '\n');
+                let start = line
+                    .checked_sub(1)
+                    .and_then(|n| start.map(|(i, _)| i + 1).nth(n));
+                ok(vec![Value::Int32(start.unwrap_or(0) as i32)])
+            }
+            "GetAttributes" | "GetAttributeRun" => {
+                ok(vec![plain(), Value::Int32(0), Value::Int32(len as i32)])
+            }
+            "GetDefaultAttributes" | "GetDefaultAttributeSet" => ok(vec![plain()]),
+            "ScrollSubstringTo" => {
+                let can = node.supports(AccessActionKind::ScrollIntoView);
+                queued.extend(can.then_some((node.id, AccessAction::ScrollIntoView)));
+                ok(vec![Value::Bool(can)])
+            }
+            _ => Message::error(msg, errors::UNKNOWN_METHOD, member),
         }
     }
 
@@ -799,6 +1008,91 @@ impl Model {
         }
     }
 
+    /// The rows and columns in view. The names of the columns are the first row.
+    fn table_call(
+        &self,
+        msg: &Message,
+        node: Option<&AccessibilityNode>,
+        member: &str,
+        queued: &mut Vec<(WidgetId, AccessAction)>,
+    ) -> Message {
+        let Some(table) = node else {
+            return Message::error(msg, errors::UNKNOWN_METHOD, member);
+        };
+        let shape = TableShape::of(table);
+        let columns = shape.columns().max(1);
+        let int = |i: usize| msg.body.get(i).and_then(Value::as_i32).unwrap_or(-1);
+        let at = |i: usize| usize::try_from(int(i)).ok();
+        let ok = |body: Vec<Value>| Message::method_return(msg, body);
+        let number = |n: Option<usize>| ok(vec![Value::Int32(n.map_or(-1, |n| n as i32))]);
+        let cell = |row: Option<usize>, column: Option<usize>| {
+            shape.lines().nth(row?)?.get(column?).copied()
+        };
+        let object = |found: Option<&AccessibilityNode>| {
+            ok(vec![
+                found.map_or_else(null_ref, |n| self.obj_ref(Obj::Node(n.id))),
+            ])
+        };
+        let row_chosen = |row: Option<usize>| {
+            row.and_then(|r| shape.lines().nth(r))
+                .is_some_and(line_chosen)
+        };
+        match member {
+            "GetAccessibleAt" => object(cell(at(0), at(1))),
+            "GetIndexAt" => {
+                let found = cell(at(0), at(1)).and(at(0).zip(at(1)));
+                number(found.map(|(row, column)| row * columns + column))
+            }
+            "GetRowAtIndex" => number(at(0).map(|i| i / columns)),
+            "GetColumnAtIndex" => number(at(0).map(|i| i % columns)),
+            "GetRowExtentAt" | "GetColumnExtentAt" => number(Some(1)),
+            "GetColumnHeader" => object(at(0).and_then(|c| shape.headers.get(c)).copied()),
+            "GetRowHeader" => object(None),
+            "GetColumnDescription" => {
+                let head = at(0).and_then(|c| shape.headers.get(c));
+                ok(vec![Value::string(head.map_or("", |h| h.label.as_str()))])
+            }
+            "GetRowDescription" => ok(vec![Value::string("")]),
+            "GetSelectedRows" | "GetSelectedColumns" => {
+                let rows = shape
+                    .lines()
+                    .enumerate()
+                    .filter(|(_, line)| line_chosen(line));
+                let rows = rows.map(|(i, _)| Value::Int32(i as i32));
+                let rows = rows.filter(|_| member == "GetSelectedRows").collect();
+                ok(vec![Value::Array(Type::Int32, rows)])
+            }
+            "IsRowSelected" | "IsSelected" => ok(vec![Value::Bool(row_chosen(at(0)))]),
+            "IsColumnSelected" => ok(vec![Value::Bool(false)]),
+            "AddRowSelection" => {
+                let row = at(0).and_then(|r| {
+                    shape
+                        .rows
+                        .get(r.checked_sub(shape.lines().count() - shape.rows.len())?)
+                });
+                let row = row.filter(|(row, _)| row.supports(AccessActionKind::Press));
+                queued.extend(row.map(|(row, _)| (row.id, AccessAction::Press)));
+                ok(vec![Value::Bool(row.is_some())])
+            }
+            "AddColumnSelection" | "RemoveRowSelection" | "RemoveColumnSelection" => {
+                ok(vec![Value::Bool(false)])
+            }
+            "GetRowColumnExtentsAtIndex" => {
+                let (row, column) = at(0).map_or((0, 0), |i| (i / columns, i % columns));
+                let found = cell(Some(row), Some(column)).is_some();
+                ok(vec![
+                    Value::Bool(found),
+                    Value::Int32(row as i32),
+                    Value::Int32(column as i32),
+                    Value::Int32(1),
+                    Value::Int32(1),
+                    Value::Bool(row_chosen(Some(row))),
+                ])
+            }
+            _ => Message::error(msg, errors::UNKNOWN_METHOD, member),
+        }
+    }
+
     fn selection_call(
         &self,
         msg: &Message,
@@ -846,6 +1140,28 @@ impl Model {
     }
 }
 
+/// The field in which the selection was last pulled to the front, so its caret is there.
+fn grown_to_the_front(
+    old: &AccessibilityTree,
+    new: &AccessibilityTree,
+    before: Option<WidgetId>,
+) -> Option<WidgetId> {
+    let node = new.focused()?;
+    let now = node.text_selection.clone().filter(|s| !s.is_empty())?;
+    let was = old.find(node.id)?.text_selection.clone()?;
+    let front = if was == now {
+        before == Some(node.id)
+    } else {
+        now.end == was.end && now.start != was.start
+    };
+    front.then_some(node.id)
+}
+
+/// Whether the row that `line` holds the cells of is chosen.
+fn line_chosen(line: &[&AccessibilityNode]) -> bool {
+    line.iter().any(|cell| cell.states.selected == Some(true))
+}
+
 fn interface_static(name: &str) -> Option<&'static str> {
     [
         ACCESSIBLE,
@@ -856,6 +1172,8 @@ fn interface_static(name: &str) -> Option<&'static str> {
         TEXT,
         EDITABLE_TEXT,
         SELECTION,
+        TABLE,
+        TABLE_CELL,
     ]
     .into_iter()
     .find(|i| *i == name)
@@ -946,6 +1264,7 @@ fn interface_infos() -> Vec<InterfaceInfo> {
                 "GetAccessibleAtPoint",
                 "GetExtents",
                 "GrabFocus",
+                "ScrollTo",
             ],
             &[],
         ),
@@ -955,7 +1274,32 @@ fn interface_infos() -> Vec<InterfaceInfo> {
             &["NActions"],
         ),
         iface(VALUE, &[], Model::prop_names(VALUE)),
-        iface(TEXT, &["GetText"], Model::prop_names(TEXT)),
+        iface(
+            TEXT,
+            &[
+                "GetText",
+                "GetStringAtOffset",
+                "GetTextAtOffset",
+                "GetTextBeforeOffset",
+                "GetTextAfterOffset",
+                "GetCharacterAtOffset",
+                "SetCaretOffset",
+                "GetNSelections",
+                "GetSelection",
+                "AddSelection",
+                "SetSelection",
+                "RemoveSelection",
+                "GetCharacterExtents",
+                "GetRangeExtents",
+                "GetOffsetAtPoint",
+                "GetAttributes",
+                "GetAttributeRun",
+                "GetDefaultAttributes",
+                "GetDefaultAttributeSet",
+                "ScrollSubstringTo",
+            ],
+            Model::prop_names(TEXT),
+        ),
         iface(
             EDITABLE_TEXT,
             &["SetTextContents", "InsertText", "DeleteText"],
@@ -965,6 +1309,31 @@ fn interface_infos() -> Vec<InterfaceInfo> {
             SELECTION,
             &["GetSelectedChild", "SelectChild", "IsChildSelected"],
             &["NSelectedChildren"],
+        ),
+        iface(
+            TABLE,
+            &[
+                "GetAccessibleAt",
+                "GetIndexAt",
+                "GetRowAtIndex",
+                "GetColumnAtIndex",
+                "GetColumnHeader",
+                "GetColumnDescription",
+                "GetSelectedRows",
+                "IsRowSelected",
+                "AddRowSelection",
+                "GetRowColumnExtentsAtIndex",
+            ],
+            Model::prop_names(TABLE),
+        ),
+        iface(
+            TABLE_CELL,
+            &[
+                "GetColumnHeaderCells",
+                "GetRowHeaderCells",
+                "GetRowColumnSpan",
+            ],
+            Model::prop_names(TABLE_CELL),
         ),
     ]
 }
@@ -1091,6 +1460,8 @@ impl AtspiAdapter {
                 tree: None,
                 locs: HashMap::new(),
                 pending: Vec::new(),
+                backwards: None,
+                active: true,
             },
             outbox: Vec::new(),
             embed_serial: Some(serial),
@@ -1218,11 +1589,16 @@ impl AtspiAdapter {
         let mut locs = HashMap::new();
         index_tree(&tree.root, Obj::Window, 0, &mut Vec::new(), &mut locs);
         self.model.locs = locs;
+        if let Some(old) = &old {
+            self.model.backwards = grown_to_the_front(old, &tree, self.model.backwards);
+        }
         self.model.tree = Some(tree);
         match old {
             None => {
                 self.emit_window("Create");
-                self.emit_window("Activate");
+                if self.model.active {
+                    self.emit_window("Activate");
+                }
             }
             Some(old) => {
                 let new = self.model.tree.clone();
@@ -1349,6 +1725,7 @@ impl AtspiAdapter {
                                 );
                             }
                             NodeChange::Value => self.emit_value(obj, o, n),
+                            NodeChange::TextSelection => self.emit_caret(obj, o, n),
                             NodeChange::States => {
                                 let diff =
                                     (state_bits(o) ^ state_bits(n)) & !(1u64 << state::FOCUSED);
@@ -1359,10 +1736,7 @@ impl AtspiAdapter {
                                     }
                                 }
                             }
-                            NodeChange::TextSelection
-                            | NodeChange::Actions
-                            | NodeChange::Bounds
-                            | NodeChange::Children => {}
+                            NodeChange::Actions | NodeChange::Bounds | NodeChange::Children => {}
                         }
                     }
                 }
@@ -1379,6 +1753,11 @@ impl AtspiAdapter {
                     text,
                     politeness,
                 } => {
+                    let node = new_nodes.get(&id);
+                    if node.is_some_and(|n| n.access_role == AccessRole::Terminal) {
+                        // A reader on Linux takes it from the `TextChanged` signal of the screen.
+                        continue;
+                    }
                     let level = if politeness == LivePoliteness::Assertive {
                         2
                     } else {
@@ -1407,29 +1786,60 @@ impl AtspiAdapter {
                 0,
                 Value::Double(now),
             );
-        } else if is_text_role(new.access_role) {
-            let (o, n) = (node_text(old), node_text(new));
-            if !o.is_empty() {
+        } else if has_text(new) {
+            let screen = new.access_role == AccessRole::Terminal;
+            let (before, now) = (self.model.words(old), self.model.words(new));
+            for (came, at, text) in before.changes(&now, screen) {
                 self.event(
                     (EVENT_OBJECT, "TextChanged"),
                     obj,
-                    "delete",
-                    0,
-                    o.chars().count() as i32,
-                    Value::string(o),
+                    if came { "insert" } else { "delete" },
+                    at as i32,
+                    text.chars().count() as i32,
+                    Value::string(text),
                 );
             }
-            if !n.is_empty() {
-                self.event(
-                    (EVENT_OBJECT, "TextChanged"),
-                    obj,
-                    "insert",
-                    0,
-                    n.chars().count() as i32,
-                    Value::string(n),
-                );
+            // Without this a reader takes what follows a deleted letter for the place before it.
+            if before.caret != now.caret && old.text_selection == new.text_selection {
+                self.emit_caret(obj, old, new);
             }
         }
+    }
+
+    fn emit_caret(&mut self, obj: Obj, old: &AccessibilityNode, new: &AccessibilityNode) {
+        let (before, now) = (self.model.words(old), self.model.words(new));
+        let caret = now.caret as i32;
+        let none = Value::Int32(0);
+        self.event(
+            (EVENT_OBJECT, "TextCaretMoved"),
+            obj,
+            "",
+            caret,
+            0,
+            none.clone(),
+        );
+        if !(before.selection.is_empty() && now.selection.is_empty()) {
+            self.event((EVENT_OBJECT, "TextSelectionChanged"), obj, "", 0, 0, none);
+        }
+    }
+
+    /// Says whether the window has the keyboard. A reader follows the active window and starts at
+    /// what has the focus there when the person comes back to it.
+    ///
+    /// # Errors
+    /// The bus is gone.
+    pub fn set_active(&mut self, active: bool) -> Result<()> {
+        if std::mem::replace(&mut self.model.active, active) == active || self.model.tree.is_none()
+        {
+            return Ok(());
+        }
+        self.emit_window(if active { "Activate" } else { "Deactivate" });
+        self.emit_state(Obj::Window, state::ACTIVE, active);
+        let focused = self.model.tree.as_ref().and_then(|t| t.focused());
+        if let (true, Some(id)) = (active, focused.map(|n| n.id)) {
+            self.emit_state(Obj::Node(id), state::FOCUSED, true);
+        }
+        self.flush_outbox()
     }
 
     /// Messages queued for sending (exposed for tests that drive the adapter without a socket).

@@ -55,7 +55,7 @@ fn role_table_matches_atspi_enum() {
         (R::ScrollArea, 49, "scroll pane"),
         (R::Status, 54, "status bar"),
         (R::Terminal, 60, "terminal"),
-        (R::Document, 82, "document frame"),
+        (R::Document, 39, "panel"),
         (R::Separator, 50, "separator"),
         (R::Toolbar, 63, "tool bar"),
     ];
@@ -996,4 +996,188 @@ fn a_visible_label_and_its_control_point_at_each_other() {
     assert_eq!(label.body, vec![link(1, Harness::n(3))]);
     let other = h.call(Harness::n(2), A, "GetRelationSet", vec![]);
     assert_eq!(other.body[0].as_array().map(<[Value]>::len), Some(0));
+}
+
+/// What Orca asks and hears while a person writes, deletes, moves by the letter and marks a word.
+#[test]
+fn a_person_writes_and_corrects_a_message_by_ear() {
+    let mut h = Harness::new();
+    let typed = |text: &str, caret: std::ops::Range<usize>| {
+        let mut layout = sample_layout(false);
+        layout.children[2].semantics = Some(
+            Semantics::new(AccessRole::MultilineTextBox)
+                .with_text_value(text)
+                .with_text_selection(caret),
+        );
+        layout
+    };
+    let field = Some(WidgetId::from_raw(4));
+    let show = |h: &mut Harness, text: &str, caret| {
+        h.adapter
+            .update(&typed(text, caret), field)
+            .expect("update");
+        let news = h.inbox();
+        let news = news
+            .iter()
+            .filter(|m| m.member.as_deref().is_some_and(|m| m.starts_with("Text")));
+        news.map(|m| {
+            let word = |i: usize| match &m.body[i] {
+                Value::Variant(v) => v.as_str().unwrap_or_default().to_owned(),
+                v => v
+                    .as_str()
+                    .map_or_else(|| format!("{:?}", v.as_i32().unwrap_or(-1)), str::to_owned),
+            };
+            let what = m.member.clone().unwrap_or_default();
+            format!("{what} {} {} {}", word(0), word(1), word(3))
+        })
+        .collect::<Vec<_>>()
+    };
+    show(&mut h, "Für", 4..4);
+    // One letter is one letter, not the whole message again.
+    assert_eq!(
+        show(&mut h, "Für d", 6..6),
+        ["TextChanged insert 3  d", "TextCaretMoved  5 "]
+    );
+    assert_eq!(
+        show(&mut h, "Für ", 5..5),
+        ["TextChanged delete 4 d", "TextCaretMoved  4 "]
+    );
+    assert_eq!(show(&mut h, "Für ", 1..1), ["TextCaretMoved  1 "]);
+    let text = "org.a11y.atspi.Text";
+    let ask = |h: &mut Harness, member: &str, body: Vec<Value>| {
+        h.call(Harness::n(4), text, member, body).body
+    };
+    let int = Value::Int32;
+    assert_eq!(
+        ask(&mut h, "GetStringAtOffset", vec![int(1), Value::UInt32(0)]),
+        [Value::string("ü"), int(1), int(2)]
+    );
+    assert_eq!(
+        ask(&mut h, "GetStringAtOffset", vec![int(1), Value::UInt32(1)]),
+        [Value::string("Für "), int(0), int(4)]
+    );
+    // Marked from the end to the front, the caret is at the front.
+    let marked = show(&mut h, "Für ", 0..1);
+    assert_eq!(marked, ["TextCaretMoved  0 ", "TextSelectionChanged  0 "]);
+    assert_eq!(ask(&mut h, "GetCaretOffset", vec![]), [int(0)]);
+    assert_eq!(ask(&mut h, "GetSelection", vec![int(0)]), [int(0), int(1)]);
+    h.actions.clear();
+    ask(&mut h, "SetCaretOffset", vec![int(2)]);
+    assert_eq!(
+        h.actions,
+        [(WidgetId::from_raw(4), AccessAction::SetTextSelection(3..3))]
+    );
+}
+
+/// A label is read by the word and the letter too, for a name or a command that has to be spelled.
+#[test]
+fn a_line_of_a_label_can_be_spelled() {
+    let mut h = Harness::new();
+    let mut layout = sample_layout(false);
+    let mut label = leaf(
+        20,
+        "",
+        Semantics::new(AccessRole::StaticText).named("cd src\nls"),
+        200.,
+    );
+    label.role = WidgetRole::Text;
+    layout.children.push(label);
+    h.adapter.update(&layout, None).expect("update");
+    h.inbox();
+    let text = "org.a11y.atspi.Text";
+    let body = vec![Value::Int32(8), Value::UInt32(3)];
+    let line = h.call(Harness::n(20), text, "GetStringAtOffset", body).body;
+    assert_eq!(line[0], Value::string("ls"));
+    let body = vec![Value::Int32(7), Value::Int32(9), Value::UInt32(1)];
+    let place = h.call(Harness::n(20), text, "GetRangeExtents", body).body;
+    assert_eq!(place, [10, 210, 100, 10].map(Value::Int32));
+}
+
+#[test]
+fn coming_back_to_the_window_starts_at_what_has_the_keyboard() {
+    let mut h = Harness::new();
+    let on = Some(WidgetId::from_raw(2));
+    h.adapter.update(&sample_layout(false), on).expect("update");
+    h.inbox();
+    let mut turn = |on: bool| {
+        h.adapter.set_active(on).expect("bus");
+        h.adapter
+            .update(&sample_layout(false), Some(WidgetId::from_raw(2)))
+            .expect("update");
+        signals(&h.inbox())
+    };
+    assert_eq!(turn(true), []);
+    let away = turn(false);
+    assert_eq!(away[0].0, "Deactivate");
+    let back = turn(true);
+    assert_eq!(back[0].0, "Activate");
+    let button = Harness::n(2).path();
+    assert!(
+        back.iter().any(|s| s.1 == button && s.2 == "focused"),
+        "{back:?}"
+    );
+}
+
+/// Orca asks for the table around a cell, its place there and the name of its column.
+#[test]
+fn a_cell_says_its_place_and_the_name_of_its_column() {
+    use AccessRole as R;
+    let part = |id, label: &str, role, y, children| {
+        leaf(id, label, Semantics::new(role), y).with_children(children)
+    };
+    let row = |id: u64, name: &str, cells: [&str; 2], y| {
+        let cells = cells.iter().zip(1..);
+        let cells = cells.map(|(text, n)| part(id + n, text, R::Cell, y, vec![]));
+        part(id, name, R::Row, y, cells.collect())
+    };
+    let table = part(
+        10,
+        "Weather",
+        R::Table,
+        0.,
+        vec![
+            part(11, "City", R::ColumnHeader, 0., vec![]),
+            part(12, "Rain", R::ColumnHeader, 0., vec![]),
+            row(20, "Bergen", ["Bergen", "2250 mm"], 20.),
+            row(30, "Seville", ["Seville", "530 mm"], 40.),
+        ],
+    );
+    let mut h = Harness::new();
+    h.adapter.update(&table, None).expect("update");
+    h.inbox();
+    let table = "org.a11y.atspi.Table";
+    let ask =
+        |h: &mut Harness, member: &str, body| h.call(Harness::n(10), table, member, body).body;
+    let element = |id| vec![Value::object_ref(":1.0", Harness::n(id).path())];
+    let at = |row, column| vec![Value::Int32(row), Value::Int32(column)];
+    assert_eq!(ask(&mut h, "GetAccessibleAt", at(2, 1)), element(32));
+    let header = ask(&mut h, "GetColumnHeader", vec![Value::Int32(1)]);
+    assert_eq!(header, element(12));
+    let place = h.call(
+        Harness::n(32),
+        "org.freedesktop.DBus.Properties",
+        "Get",
+        vec![
+            Value::string("org.a11y.atspi.TableCell"),
+            Value::string("Position"),
+        ],
+    );
+    let place = place.body;
+    assert_eq!(place, vec![Value::variant(Value::Struct(at(2, 1)))]);
+}
+
+/// Orca said only "Place combo box", and not which one is chosen.
+#[test]
+fn a_folded_list_says_what_is_chosen() {
+    let semantics = Semantics::new(AccessRole::ComboBox).with_text_value("Bergen");
+    let mut h = Harness::new();
+    let list = leaf(10, "Place", semantics, 0.);
+    h.adapter.update(&list, None).expect("update");
+    h.inbox();
+    let said = h.call(Harness::n(10), A, "GetAttributes", vec![]).body;
+    let said = format!("{said:?}");
+    assert!(
+        said.contains("valuetext") && said.contains("Bergen"),
+        "{said}"
+    );
 }

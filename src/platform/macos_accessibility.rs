@@ -23,9 +23,10 @@ use super::{
 use crate::accessibility::{
     AccessAction, AccessActionKind, AccessRole, AccessSort, AccessValue, AccessibilityChange,
     AccessibilityNode, AccessibilityTree, LivePoliteness, NodeChange, Toggled, diff_trees,
+    shape::{self, TableShape},
 };
 use crate::input::{utf8_to_utf16, utf16_to_utf8};
-use crate::{LayoutNode, WidgetId};
+use crate::{LayoutNode, Rect, WidgetId};
 use std::collections::HashMap;
 use std::ffi::{CStr, c_char, c_void};
 use std::sync::Once;
@@ -89,6 +90,20 @@ pub fn native_subrole(role: AccessRole) -> Option<&'static str> {
     }
 }
 
+/// `AXRole` for `node`. A combo box without a text field is a pop-up button on the Mac: VoiceOver
+/// asks a combo box for its field, and goes on saying the value from before without one.
+#[must_use]
+pub fn node_role(node: &AccessibilityNode) -> &'static str {
+    if node.is_reading_text() {
+        // A group without parts is empty for VoiceOver.
+        return "AXTextArea";
+    }
+    if node.access_role == AccessRole::ComboBox && node.text_selection.is_none() {
+        return "AXPopUpButton";
+    }
+    native_role(node.access_role)
+}
+
 /// `AXSubrole` for `node`. A secret is announced as a secure field, which screen readers do not
 /// echo and automation knows to leave alone.
 #[must_use]
@@ -99,6 +114,9 @@ pub fn node_subrole(node: &AccessibilityNode) -> Option<&'static str> {
     );
     if entry && node.states.protected {
         return Some("AXSecureTextField");
+    }
+    if node.is_reading_text() {
+        return None;
     }
     native_subrole(node.access_role)
 }
@@ -280,7 +298,13 @@ pub(super) struct AxState {
     tree: Option<AccessibilityTree>,
     registry: ElementRegistry,
     elements: Vec<Id>,
+    /// The columns of tables, which no node stands for.
+    columns: HashMap<(WidgetId, usize), Id>,
     pending: Vec<AccessibilityChange>,
+    /// Rows of trees that were opened or closed.
+    turned: Vec<(WidgetId, bool)>,
+    /// What came into the terminal and VoiceOver was not told yet.
+    news: Vec<String>,
     scheduled: bool,
     token: u64,
 }
@@ -290,7 +314,8 @@ impl Drop for AxState {
         if self.token != 0 {
             TOKENS.with_borrow_mut(|t| t.unregister(self.token));
         }
-        for element in self.elements.drain(..) {
+        let columns = self.columns.drain().map(|(_, element)| element);
+        for element in self.elements.drain(..).chain(columns) {
             if !element.is_null() {
                 unsafe { msg_void(element, sel("release")) };
             }
@@ -328,7 +353,20 @@ impl AxState {
             return false;
         }
         if let Some(old) = &self.tree {
-            self.pending.extend(diff_trees(old, &tree));
+            let changes = diff_trees(old, &tree);
+            for change in &changes {
+                if let AccessibilityChange::Changed { id, .. } = change {
+                    let open = |tree: &AccessibilityTree| {
+                        let row = tree.find(*id)?;
+                        let row = Some(row).filter(|n| n.access_role == AccessRole::TreeItem)?;
+                        row.states.expanded
+                    };
+                    let (was, is) = (open(old), open(&tree));
+                    self.turned
+                        .extend(is.filter(|_| was != is).map(|is| (*id, is)));
+                }
+            }
+            self.pending.extend(changes);
         }
         for slot in self.registry.rebuild(&tree) {
             if let Some(element) = self.elements.get_mut(slot) {
@@ -338,13 +376,30 @@ impl AxState {
                 }
             }
         }
+        let registry = &self.registry;
+        self.columns.retain(|(table, _), element| {
+            let kept = registry.slot(*table).is_some();
+            if !kept {
+                unsafe { msg_void(*element, sel("release")) };
+            }
+            kept
+        });
         self.tree = Some(tree);
         let schedule = !self.pending.is_empty() && !self.scheduled;
         self.scheduled |= schedule;
         schedule
     }
 
-    /// Center of `id`'s bounds in window coordinates.
+    /// The element for column `at` of `table`.
+    fn column(&mut self, table: WidgetId, at: usize) -> Id {
+        let Some(slot) = self.registry.slot(table) else {
+            return std::ptr::null_mut();
+        };
+        let token = self.token;
+        *(self.columns.entry((table, at))).or_insert_with(|| new_element(token, slot, at + 1))
+    }
+
+    /// The element for the node `id`.
     fn element(&mut self, view: Id, id: WidgetId) -> Id {
         if self.token == 0 {
             self.token = TOKENS.with_borrow_mut(|t| t.register(view as usize));
@@ -357,7 +412,7 @@ impl AxState {
                 .resize(self.registry.capacity(), std::ptr::null_mut());
         }
         if self.elements[slot].is_null() {
-            self.elements[slot] = new_element(self.token, slot);
+            self.elements[slot] = new_element(self.token, slot, 0);
         }
         self.elements[slot]
     }
@@ -388,11 +443,14 @@ unsafe extern "C" {
 #[link(name = "AppKit", kind = "framework")]
 unsafe extern "C" {
     fn NSAccessibilityPostNotification(element: Id, notification: Id);
+    fn NSAccessibilityRoleDescription(role: Id, subrole: Id) -> Id;
     fn NSAccessibilityPostNotificationWithUserInfo(element: Id, notification: Id, info: Id);
     static NSAccessibilityFocusedUIElementChangedNotification: Id;
     static NSAccessibilityValueChangedNotification: Id;
     static NSAccessibilitySelectedTextChangedNotification: Id;
     static NSAccessibilityLayoutChangedNotification: Id;
+    static NSAccessibilityRowExpandedNotification: Id;
+    static NSAccessibilityRowCollapsedNotification: Id;
     static NSAccessibilityAnnouncementRequestedNotification: Id;
     static NSAccessibilityAnnouncementKey: Id;
     static NSAccessibilityPriorityKey: Id;
@@ -416,6 +474,9 @@ pub fn selector_action(selector: &str) -> Option<AccessActionKind> {
         | "accessibilitySelectedTextRange"
         | "accessibilityNumberOfCharacters"
         | "accessibilityVisibleCharacterRange"
+        | "accessibilityInsertionPointLineNumber"
+        | "accessibilityLineForIndex:"
+        | "accessibilityRangeForLine:"
         | "accessibilityStringForRange:" => Some(AccessActionKind::SetTextSelection),
         "setAccessibilityFocused:" => Some(AccessActionKind::Focus),
         _ => None,
@@ -440,8 +501,45 @@ unsafe extern "C" {
     fn sel_getName(sel: Sel) -> *const c_char;
 }
 
+/// Whether `selector` is something `node` has. What it does not have it leaves out: a field that
+/// answers "not expanded" is read as "collapsed".
+#[must_use]
+pub fn selector_applies(selector: &str, node: &AccessibilityNode) -> bool {
+    use AccessRole as R;
+    let role = node.access_role;
+    match selector {
+        "isAccessibilityExpanded" => node.states.expanded.is_some() && role != R::TreeItem,
+        "isAccessibilityDisclosed" | "setAccessibilityDisclosed:" => {
+            role == R::TreeItem && node.states.expanded.is_some()
+        }
+        "accessibilityDisclosureLevel"
+        | "accessibilityDisclosedRows"
+        | "accessibilityDisclosedByRow" => role == R::TreeItem,
+        "accessibilityIndex" => matches!(role, R::TreeItem | R::Row),
+        "accessibilityRows"
+        | "accessibilityVisibleRows"
+        | "accessibilitySelectedRows"
+        | "accessibilityRowCount" => matches!(role, R::Tree | R::Table),
+        "accessibilityColumns" | "accessibilityVisibleColumns" | "accessibilityColumnCount" => {
+            role == R::Table
+        }
+        "accessibilityColumnHeaderUIElements" => matches!(role, R::Table | R::Cell),
+        "accessibilityRowIndexRange" | "accessibilityColumnIndexRange" => {
+            matches!(role, R::Cell | R::ColumnHeader)
+        }
+        "accessibilitySortDirection" => node.sort.is_some(),
+        "isAccessibilityRequired" => node.states.required,
+        "accessibilityMinValue" | "accessibilityMaxValue" => {
+            matches!(node.value, Some(AccessValue::Number { .. }))
+        }
+        _ => true,
+    }
+}
+
 const VIEW_IVAR: &CStr = c"rustyToken";
 const SLOT_IVAR: &CStr = c"rustySlot";
+/// 0 for the node in the slot itself, otherwise which column of that table, counted from 1.
+const COLUMN_IVAR: &CStr = c"rustyColumn";
 
 const BOOL_GETTER: &CStr = if cfg!(target_arch = "aarch64") {
     c"B@:"
@@ -510,7 +608,13 @@ fn element_parts(this: Id) -> Option<(Id, usize)> {
     (owned && !view.is_null()).then_some((view, slot))
 }
 
-fn new_element(token: u64, slot: usize) -> Id {
+/// Which column of its table `this` stands for.
+fn column_of(this: Id) -> Option<usize> {
+    let column = unsafe { object_getIvar(this, ivar(object_getClass(this), COLUMN_IVAR)) };
+    (column as usize).checked_sub(1)
+}
+
+fn new_element(token: u64, slot: usize, column: usize) -> Id {
     register_element_class();
     unsafe {
         let class = cls("RustyGuiAXElement");
@@ -523,6 +627,7 @@ fn new_element(token: u64, slot: usize) -> Id {
         }
         object_setIvar(element, ivar(class, VIEW_IVAR), token as usize as Id);
         object_setIvar(element, ivar(class, SLOT_IVAR), slot as Id);
+        object_setIvar(element, ivar(class, COLUMN_IVAR), column as Id);
         element
     }
 }
@@ -577,17 +682,28 @@ fn ns_array(items: impl IntoIterator<Item = Id>) -> Id {
 // --- Element getters --------------------------------------------------------------------------
 
 extern "C" fn el_role(this: Id, _: Sel) -> Id {
-    let role = with_node(this, |_, n, _| native_role(n.access_role)).unwrap_or("AXUnknown");
+    if column_of(this).is_some() {
+        return unsafe { nsstring("AXColumn") };
+    }
+    let role = with_node(this, |_, n, _| node_role(n)).unwrap_or("AXUnknown");
     unsafe { nsstring(role) }
 }
 extern "C" fn el_subrole(this: Id, _: Sel) -> Id {
+    if column_of(this).is_some() {
+        return std::ptr::null_mut();
+    }
     match with_node(this, |_, n, _| node_subrole(n)).flatten() {
         Some(s) => unsafe { nsstring(s) },
         None => std::ptr::null_mut(),
     }
 }
 extern "C" fn el_label(this: Id, _: Sel) -> Id {
-    let label = with_node(this, |_, n, _| n.label.clone()).unwrap_or_default();
+    let column = column_of(this);
+    let label = with_node(this, |_, n, _| match column {
+        Some(at) => (TableShape::of(n).headers.get(at)).map_or(String::new(), |h| h.label.clone()),
+        None => n.spoken_name().to_owned(),
+    });
+    let label = label.unwrap_or_default();
     unsafe { nsstring(&label.replace('\0', "")) }
 }
 /// The element showing the visible label, when it is in the tree.
@@ -651,14 +767,16 @@ extern "C" fn el_level(this: Id, _: Sel) -> Id {
 extern "C" fn el_sort_direction(this: Id, _: Sel) -> i64 {
     with_node(this, |_, n, _| n.sort.map_or(0, native_sort_direction)).unwrap_or(0)
 }
-extern "C" fn el_role_description(this: Id, _: Sel) -> Id {
+extern "C" fn el_role_description(this: Id, cmd: Sel) -> Id {
     let text = with_node(this, |_, n, _| {
         role_description(n.access_role, n.role_description.as_deref())
-    })
-    .flatten();
-    match text {
+    });
+    match text.flatten().filter(|_| column_of(this).is_none()) {
         Some(t) => unsafe { nsstring(&t.replace('\0', "")) },
-        None => std::ptr::null_mut(),
+        // The system's own word, in the person's language. Without one VoiceOver names no kind.
+        None => unsafe {
+            NSAccessibilityRoleDescription(el_role(this, cmd), el_subrole(this, cmd))
+        },
     }
 }
 extern "C" fn el_identifier(this: Id, _: Sel) -> Id {
@@ -709,7 +827,17 @@ extern "C" fn el_expanded(this: Id, _: Sel) -> Bool {
     to_bool(with_node(this, |_, n, _| n.states.expanded.unwrap_or(false)).unwrap_or(false))
 }
 extern "C" fn el_frame(this: Id, _: Sel) -> NSRect {
-    with_node(this, |view, n, _| screen_rect(view, n.bounds)).unwrap_or(NSRect {
+    let column = column_of(this);
+    with_node(this, |view, n, _| {
+        let bounds = column.map(|at| {
+            let shape = TableShape::of(n);
+            let cells = shape.lines().filter_map(|line| line.get(at));
+            let all = cells.map(|cell| cell.bounds).reduce(around);
+            all.unwrap_or(n.bounds)
+        });
+        screen_rect(view, bounds.unwrap_or(n.bounds))
+    })
+    .unwrap_or(NSRect {
         origin: NSPoint { x: 0., y: 0. },
         size: NSSize {
             width: 0.,
@@ -718,8 +846,12 @@ extern "C" fn el_frame(this: Id, _: Sel) -> NSRect {
     })
 }
 extern "C" fn el_parent(this: Id, _: Sel) -> Id {
-    let Some((view, parent)) = with_node(this, |view, n, tree| (view, parent_of(&tree.root, n.id)))
-    else {
+    let column = column_of(this).is_some();
+    let Some((view, parent)) = with_node(this, |view, n, tree| {
+        let part = shape::rows_of(&tree.root, n.id);
+        let parent = part.or_else(|| parent_of(&tree.root, n.id));
+        (view, if column { Some(n.id) } else { parent })
+    }) else {
         return std::ptr::null_mut();
     };
     match parent {
@@ -728,12 +860,205 @@ extern "C" fn el_parent(this: Id, _: Sel) -> Id {
     }
 }
 extern "C" fn el_children(this: Id, _: Sel) -> Id {
-    let Some((view, ids)) = with_node(this, |view, n, _| {
-        (view, n.children.iter().map(|c| c.id).collect::<Vec<_>>())
-    }) else {
+    let column = column_of(this);
+    let Some((view, ids)) = with_node(this, |view, n, _| (view, parts(n, column))) else {
         return ns_array([]);
     };
     ns_array(ids.into_iter().map(|id| element_for(view, id)))
+}
+
+/// The smallest rectangle around `a` and `b`.
+fn around(a: Rect, b: Rect) -> Rect {
+    let (x, y) = (a.x.min(b.x), a.y.min(b.y));
+    let (right, bottom) = (a.right().max(b.right()), a.bottom().max(b.bottom()));
+    Rect::new(x, y, right - x, bottom - y)
+}
+
+/// What stands inside `n`, or inside `column` of it. The rows of a table or a tree are its own,
+/// also when it keeps them in a scrolled part.
+fn parts(n: &AccessibilityNode, column: Option<usize>) -> Vec<WidgetId> {
+    let ids = |nodes: &[&AccessibilityNode]| nodes.iter().map(|n| n.id).collect::<Vec<_>>();
+    match (column, n.access_role) {
+        (Some(at), _) => TableShape::of(n)
+            .rows
+            .iter()
+            .filter_map(|(_, cells)| Some(cells.get(at)?.id))
+            .collect(),
+        (None, AccessRole::Table) => {
+            let shape = TableShape::of(n);
+            let rows = shape.rows.iter().map(|(row, _)| row.id);
+            ids(&shape.headers).into_iter().chain(rows).collect()
+        }
+        (None, AccessRole::Tree) if !shape::items(n).is_empty() => ids(&shape::items(n)),
+        _ => n.children.iter().map(|c| c.id).collect(),
+    }
+}
+
+// --- Tables and trees -------------------------------------------------------------------------
+
+fn elements(found: Option<(Id, Vec<WidgetId>)>) -> Id {
+    let (view, ids) = found.unwrap_or((std::ptr::null_mut(), Vec::new()));
+    ns_array(ids.into_iter().map(|id| element_for(view, id)))
+}
+
+fn rows(n: &AccessibilityNode) -> Vec<&AccessibilityNode> {
+    match n.access_role {
+        AccessRole::Table => TableShape::of(n).rows.iter().map(|(row, _)| *row).collect(),
+        _ => shape::items(n),
+    }
+}
+
+extern "C" fn el_rows(this: Id, _: Sel) -> Id {
+    elements(with_node(this, |view, n, _| {
+        (view, rows(n).iter().map(|row| row.id).collect())
+    }))
+}
+extern "C" fn el_selected_rows(this: Id, _: Sel) -> Id {
+    elements(with_node(this, |view, n, _| {
+        let mut rows = rows(n);
+        rows.retain(|row| row.states.selected == Some(true));
+        (view, rows.iter().map(|row| row.id).collect())
+    }))
+}
+extern "C" fn el_row_count(this: Id, _: Sel) -> isize {
+    let count = with_node(this, |_, n, _| {
+        let rows = rows(n);
+        let all = rows.first().and_then(|row| Some(row.place?.1));
+        all.unwrap_or(rows.len())
+    });
+    count.unwrap_or(0) as isize
+}
+extern "C" fn el_columns(this: Id, _: Sel) -> Id {
+    let Some((view, id, count)) =
+        with_node(this, |view, n, _| (view, n.id, TableShape::of(n).columns()))
+    else {
+        return ns_array([]);
+    };
+    let Some(live) = live(view) else {
+        return ns_array([]);
+    };
+    let Ok(mut state) = live.try_borrow_mut() else {
+        return ns_array([]);
+    };
+    ns_array(
+        (0..count)
+            .map(|at| state.ax.column(id, at))
+            .collect::<Vec<_>>(),
+    )
+}
+extern "C" fn el_column_count(this: Id, _: Sel) -> isize {
+    with_node(this, |_, n, _| TableShape::of(n).columns()).unwrap_or(0) as isize
+}
+/// The names of the columns, for a cell the one of its own.
+extern "C" fn el_headers(this: Id, _: Sel) -> Id {
+    elements(with_node(this, |view, n, tree| {
+        if n.access_role == AccessRole::Cell {
+            let header = shape::table_of(&tree.root, n.id).and_then(|table| {
+                let shape = TableShape::of(table);
+                let (_, at) = shape.place(n.id)?;
+                Some(shape.headers.get(at)?.id)
+            });
+            return (view, header.into_iter().collect());
+        }
+        (
+            view,
+            TableShape::of(n).headers.iter().map(|h| h.id).collect(),
+        )
+    }))
+}
+extern "C" fn el_header(this: Id, _: Sel) -> Id {
+    let Some(at) = column_of(this) else {
+        return std::ptr::null_mut();
+    };
+    let found = with_node(this, |view, n, _| {
+        let id = TableShape::of(n).headers.get(at)?.id;
+        Some((view, id))
+    });
+    (found.flatten()).map_or(std::ptr::null_mut(), |(view, id)| element_for(view, id))
+}
+extern "C" fn el_index(this: Id, _: Sel) -> isize {
+    let column = column_of(this);
+    let index = with_node(this, |_, n, tree| {
+        if let Some(at) = column {
+            return Some(at);
+        }
+        if let Some((place, _)) = n.place {
+            return place.checked_sub(1);
+        }
+        let list = tree.find(shape::rows_of(&tree.root, n.id)?)?;
+        rows(list).iter().position(|row| row.id == n.id)
+    });
+    index.flatten().unwrap_or(0) as isize
+}
+/// Row and column of a cell, without the names of the columns.
+fn cell_place(this: Id) -> Option<(usize, usize)> {
+    with_node(this, |_, n, tree| {
+        let table = TableShape::of(shape::table_of(&tree.root, n.id)?);
+        let at = |cells: &[&AccessibilityNode]| cells.iter().position(|c| c.id == n.id);
+        if let Some(column) = at(&table.headers) {
+            return Some((0, column));
+        }
+        let found = table.rows.iter().enumerate();
+        found.into_iter().find_map(|(y, (row, cells))| {
+            let y = row.place.map_or(y, |(place, _)| place.saturating_sub(1));
+            Some((y, at(cells)?))
+        })
+    })
+    .flatten()
+}
+extern "C" fn el_row_range(this: Id, _: Sel) -> NativeRange {
+    cell_place(this).map_or(NativeRange::NONE, |(row, _)| (row..row + 1).into())
+}
+extern "C" fn el_column_range(this: Id, _: Sel) -> NativeRange {
+    cell_place(this).map_or(NativeRange::NONE, |(_, column)| (column..column + 1).into())
+}
+extern "C" fn el_disclosure_level(this: Id, _: Sel) -> isize {
+    let level = with_node(this, |_, n, _| n.level.unwrap_or(1).saturating_sub(1));
+    level.unwrap_or(0) as isize
+}
+/// The rows right under this one, or the one it is under.
+fn related_rows(this: Id, below: bool) -> Option<(Id, Vec<WidgetId>)> {
+    with_node(this, |view, n, tree| {
+        let list = tree.find(shape::rows_of(&tree.root, n.id)?)?;
+        let rows = shape::items(list);
+        let at = rows.iter().position(|row| row.id == n.id)?;
+        let level = n.level?;
+        let deeper = |row: &&&AccessibilityNode| row.level > Some(level);
+        let found: Vec<_> = if below {
+            let inside = rows[at + 1..].iter().take_while(deeper);
+            let next = inside.filter(|row| row.level == Some(level + 1));
+            next.map(|row| row.id).collect()
+        } else {
+            let above = rows[..at].iter().rev();
+            let mut above = above.filter(|row| row.level < Some(level));
+            above.next().map(|row| row.id).into_iter().collect()
+        };
+        Some((view, found))
+    })
+    .flatten()
+}
+extern "C" fn el_disclosed_rows(this: Id, _: Sel) -> Id {
+    elements(related_rows(this, true))
+}
+extern "C" fn el_disclosed_by(this: Id, _: Sel) -> Id {
+    let found = related_rows(this, false).and_then(|(view, ids)| Some((view, *ids.first()?)));
+    found.map_or(std::ptr::null_mut(), |(view, id)| element_for(view, id))
+}
+extern "C" fn el_set_disclosed(this: Id, _: Sel, open: Bool) {
+    let open = open != NO;
+    if with_node(this, |_, n, _| n.states.expanded) == Some(Some(!open)) {
+        perform(
+            this,
+            if open {
+                AccessAction::Expand
+            } else {
+                AccessAction::Collapse
+            },
+        );
+    }
+}
+extern "C" fn el_required(this: Id, _: Sel) -> Bool {
+    to_bool(with_node(this, |_, n, _| n.states.required).unwrap_or(false))
 }
 
 // --- Element actions --------------------------------------------------------------------------
@@ -822,6 +1147,33 @@ extern "C" fn el_character_count(this: Id, _: Sel) -> isize {
 extern "C" fn el_visible_range(this: Id, cmd: Sel) -> NativeRange {
     (0..el_character_count(this, cmd).max(0) as usize).into()
 }
+/// The line `at` is in, counted from 0, and the UTF-16 units of line `line`. A line is what ends
+/// with a line break, so a wrapped one is read as a whole.
+fn line_of(text: &str, at: usize) -> usize {
+    text.encode_utf16().take(at).filter(|&u| u == 0x0A).count()
+}
+fn units_of_line(text: &str, line: usize) -> Option<std::ops::Range<usize>> {
+    let mut start = 0;
+    for (n, part) in text.split_inclusive('\n').enumerate() {
+        let end = start + part.encode_utf16().count();
+        if n == line {
+            return Some(start..end);
+        }
+        start = end;
+    }
+    (line == line_of(text, start)).then_some(start..start)
+}
+extern "C" fn el_caret_line(this: Id, _: Sel) -> isize {
+    with_text(this, |text, units| line_of(text, units.start)).unwrap_or(0) as isize
+}
+extern "C" fn el_line_for_index(this: Id, _: Sel, at: isize) -> isize {
+    with_text(this, |text, _| line_of(text, at.max(0) as usize)).unwrap_or(0) as isize
+}
+extern "C" fn el_range_for_line(this: Id, _: Sel, line: isize) -> NativeRange {
+    with_text(this, |text, _| units_of_line(text, line.max(0) as usize))
+        .flatten()
+        .map_or(NativeRange::NONE, Into::into)
+}
 extern "C" fn el_string_for_range(this: Id, _: Sel, range: NativeRange) -> Id {
     let part = with_text(this, |text, _| {
         Some(text[text_bytes(text, range.units()?)].to_owned())
@@ -841,10 +1193,40 @@ extern "C" fn el_selector_allowed(this: Id, _: Sel, selector: Sel) -> Bool {
     let Ok(name) = name.to_str() else {
         return YES;
     };
-    if selector_action(name).is_none() && name != "accessibilitySelectedText" {
-        return YES;
+    if column_of(this).is_some() {
+        return to_bool(matches!(
+            name,
+            "accessibilityRole"
+                | "accessibilityRoleDescription"
+                | "accessibilityLabel"
+                | "accessibilityFrame"
+                | "accessibilityParent"
+                | "accessibilityChildren"
+                | "accessibilityRows"
+                | "accessibilityVisibleRows"
+                | "accessibilityHeader"
+                | "accessibilityIndex"
+        ));
     }
-    to_bool(with_node(this, |_, n, _| selector_allowed(name, &n.actions)).unwrap_or(false))
+    if name == "accessibilityHeader" {
+        return NO;
+    }
+    if selector_action(name).is_none() && name != "accessibilitySelectedText" {
+        return to_bool(with_node(this, |_, n, _| selector_applies(name, n)).unwrap_or(true));
+    }
+    // What a program prints can be read by the letter, though nobody can select in it from here.
+    let reads = !name.starts_with("set") && selector_action(name).is_none_or(is_text_read);
+    to_bool(
+        with_node(this, |_, n, _| {
+            reads && text_and_selection(n).is_some() || selector_allowed(name, &n.actions)
+        })
+        .unwrap_or(false),
+    )
+}
+
+/// Whether the getters behind `kind` only read text.
+fn is_text_read(kind: AccessActionKind) -> bool {
+    kind == AccessActionKind::SetTextSelection
 }
 
 /// The setter behind an attribute that not every element lets a client change.
@@ -886,6 +1268,7 @@ fn register_element_class() {
         let pointer = std::mem::size_of::<*mut c_void>();
         class_addIvar(class, VIEW_IVAR.as_ptr(), pointer, 3, c"^v".as_ptr());
         class_addIvar(class, SLOT_IVAR.as_ptr(), pointer, 3, c"^v".as_ptr());
+        class_addIvar(class, COLUMN_IVAR.as_ptr(), pointer, 3, c"^v".as_ptr());
         let rect_getter = c"{CGRect={CGPoint=dd}{CGSize=dd}}@:";
         for (name, imp, types) in [
             ("accessibilityRole", el_role as *const c_void, c"@@:"),
@@ -944,6 +1327,76 @@ fn register_element_class() {
             (
                 "isAccessibilityExpanded",
                 el_expanded as *const c_void,
+                BOOL_GETTER,
+            ),
+            ("accessibilityRows", el_rows as *const c_void, c"@@:"),
+            ("accessibilityVisibleRows", el_rows as *const c_void, c"@@:"),
+            (
+                "accessibilitySelectedRows",
+                el_selected_rows as *const c_void,
+                c"@@:",
+            ),
+            (
+                "accessibilityRowCount",
+                el_row_count as *const c_void,
+                c"q@:",
+            ),
+            ("accessibilityColumns", el_columns as *const c_void, c"@@:"),
+            (
+                "accessibilityVisibleColumns",
+                el_columns as *const c_void,
+                c"@@:",
+            ),
+            (
+                "accessibilityColumnCount",
+                el_column_count as *const c_void,
+                c"q@:",
+            ),
+            (
+                "accessibilityColumnHeaderUIElements",
+                el_headers as *const c_void,
+                c"@@:",
+            ),
+            ("accessibilityHeader", el_header as *const c_void, c"@@:"),
+            ("accessibilityIndex", el_index as *const c_void, c"q@:"),
+            (
+                "accessibilityRowIndexRange",
+                el_row_range as *const c_void,
+                c"{_NSRange=QQ}@:",
+            ),
+            (
+                "accessibilityColumnIndexRange",
+                el_column_range as *const c_void,
+                c"{_NSRange=QQ}@:",
+            ),
+            (
+                "accessibilityDisclosureLevel",
+                el_disclosure_level as *const c_void,
+                c"q@:",
+            ),
+            (
+                "accessibilityDisclosedRows",
+                el_disclosed_rows as *const c_void,
+                c"@@:",
+            ),
+            (
+                "accessibilityDisclosedByRow",
+                el_disclosed_by as *const c_void,
+                c"@@:",
+            ),
+            (
+                "isAccessibilityDisclosed",
+                el_expanded as *const c_void,
+                BOOL_GETTER,
+            ),
+            (
+                "setAccessibilityDisclosed:",
+                el_set_disclosed as *const c_void,
+                BOOL_SETTER,
+            ),
+            (
+                "isAccessibilityRequired",
+                el_required as *const c_void,
                 BOOL_GETTER,
             ),
             ("accessibilityFrame", el_frame as *const c_void, rect_getter),
@@ -1014,6 +1467,21 @@ fn register_element_class() {
                 c"q@:",
             ),
             (
+                "accessibilityInsertionPointLineNumber",
+                el_caret_line as *const c_void,
+                c"q@:",
+            ),
+            (
+                "accessibilityLineForIndex:",
+                el_line_for_index as *const c_void,
+                c"q@:q",
+            ),
+            (
+                "accessibilityRangeForLine:",
+                el_range_for_line as *const c_void,
+                c"{_NSRange=QQ}@:q",
+            ),
+            (
                 "accessibilityStringForRange:",
                 el_string_for_range as *const c_void,
                 c"@@:{_NSRange=QQ}",
@@ -1055,6 +1523,12 @@ pub(super) fn register(view: Id) {
             view,
             sel("rustyAxFlush:"),
             flush as *const c_void,
+            c"v@:@".as_ptr(),
+        );
+        class_addMethod(
+            view,
+            sel("rustyAxNews:"),
+            tell_news as *const c_void,
             c"v@:@".as_ptr(),
         );
     }
@@ -1100,20 +1574,78 @@ extern "C" fn view_focused(view: Id, _: Sel) -> Id {
 
 /// Queues a call to [`flush`] on the next run-loop turn, after the caller's borrow is released.
 pub(super) fn schedule_flush(view: Id) {
+    call_later(view, "rustyAxFlush:", 0.);
+}
+
+fn call_later(view: Id, selector: &str, seconds: f64) {
     unsafe {
         let f: unsafe extern "C" fn(Id, Sel, Sel, Id, f64) =
             std::mem::transmute(objc_msgSend as *const c_void);
         f(
             view,
             sel("performSelector:withObject:afterDelay:"),
-            sel("rustyAxFlush:"),
+            sel(selector),
             std::ptr::null_mut(),
-            0.,
+            seconds,
+        );
+    }
+}
+
+/// How long the output of a program is gathered, in seconds. Told line by line, VoiceOver would
+/// start anew with each of them.
+const NEWS_PAUSE: f64 = 0.25;
+/// How many lines of it are read at most, the newest ones.
+const NEWS_LINES: usize = 20;
+
+extern "C" fn tell_news(view: Id, _: Sel, _: Id) {
+    let Some(live) = live(view) else { return };
+    let news = {
+        let Ok(mut state) = live.try_borrow_mut() else {
+            call_later(view, "rustyAxNews:", NEWS_PAUSE);
+            return;
+        };
+        std::mem::take(&mut state.ax.news).join("\n")
+    };
+    let lines: Vec<_> = news.lines().collect();
+    let newest = &lines[lines.len().saturating_sub(NEWS_LINES)..];
+    unsafe { announce(view, &newest.join("\n"), LivePoliteness::Polite) };
+}
+
+/// Lets VoiceOver say `text`. It takes that from a window, not from one of its elements.
+unsafe fn announce(view: Id, text: &str, politeness: LivePoliteness) {
+    unsafe {
+        let window = msg_id(view, sel("window"));
+        let info = msg_id(cls("NSMutableDictionary"), sel("dictionary"));
+        let set: unsafe extern "C" fn(Id, Sel, Id, Id) =
+            std::mem::transmute(objc_msgSend as *const c_void);
+        set(
+            info,
+            sel("setObject:forKey:"),
+            nsstring(&text.replace('\0', "")),
+            NSAccessibilityAnnouncementKey,
+        );
+        // NSAccessibilityPriorityHigh = 90, Medium = 50.
+        let priority = if politeness == LivePoliteness::Assertive {
+            90.
+        } else {
+            50.
+        };
+        set(
+            info,
+            sel("setObject:forKey:"),
+            number(priority),
+            NSAccessibilityPriorityKey,
+        );
+        NSAccessibilityPostNotificationWithUserInfo(
+            if window.is_null() { view } else { window },
+            NSAccessibilityAnnouncementRequestedNotification,
+            info,
         );
     }
 }
 
 enum Post {
+    Turned(Id, bool),
     Focus(Id),
     Value(Id),
     Selection(Id),
@@ -1160,13 +1692,32 @@ extern "C" fn flush(view: Id, _: Sel, _: Id) {
                     posts.push(Post::Focus(if element.is_null() { view } else { element }));
                 }
                 AccessibilityChange::Announcement {
-                    text, politeness, ..
-                } => posts.push(Post::Announce(text, politeness)),
+                    id,
+                    text,
+                    politeness,
+                } => {
+                    let node = state.ax.tree.as_ref().and_then(|tree| tree.find(id));
+                    if node.is_some_and(|n| n.access_role == AccessRole::Terminal) {
+                        if state.ax.news.is_empty() {
+                            call_later(view, "rustyAxNews:", NEWS_PAUSE);
+                        }
+                        state.ax.news.push(text);
+                    } else {
+                        posts.push(Post::Announce(text, politeness));
+                    }
+                }
             }
         }
         if layout {
             posts.push(Post::Layout);
         }
+        for (id, open) in std::mem::take(&mut state.ax.turned) {
+            let row = state.ax.element(view, id);
+            posts.extend((!row.is_null()).then_some(Post::Turned(row, open)));
+        }
+        // What VoiceOver hears of an element it is not at yet it takes for old news, and then says
+        // the value from before when the focus comes back.
+        posts.sort_by_key(|post| !matches!(post, Post::Focus(_)));
         posts
     };
     for post in posts {
@@ -1177,6 +1728,14 @@ extern "C" fn flush(view: Id, _: Sel, _: Id) {
                         el,
                         NSAccessibilityFocusedUIElementChangedNotification,
                     );
+                }
+                Post::Turned(row, open) => {
+                    let news = if open {
+                        NSAccessibilityRowExpandedNotification
+                    } else {
+                        NSAccessibilityRowCollapsedNotification
+                    };
+                    NSAccessibilityPostNotification(row, news);
                 }
                 Post::Value(el) => {
                     NSAccessibilityPostNotification(el, NSAccessibilityValueChangedNotification);
@@ -1190,36 +1749,7 @@ extern "C" fn flush(view: Id, _: Sel, _: Id) {
                 Post::Layout => {
                     NSAccessibilityPostNotification(view, NSAccessibilityLayoutChangedNotification);
                 }
-                Post::Announce(text, politeness) => {
-                    // VoiceOver takes announcements from a window, not from one of its elements.
-                    let window = msg_id(view, sel("window"));
-                    let info = msg_id(cls("NSMutableDictionary"), sel("dictionary"));
-                    let set: unsafe extern "C" fn(Id, Sel, Id, Id) =
-                        std::mem::transmute(objc_msgSend as *const c_void);
-                    set(
-                        info,
-                        sel("setObject:forKey:"),
-                        nsstring(&text.replace('\0', "")),
-                        NSAccessibilityAnnouncementKey,
-                    );
-                    // NSAccessibilityPriorityHigh = 90, Medium = 50.
-                    let priority = if politeness == LivePoliteness::Assertive {
-                        90.
-                    } else {
-                        50.
-                    };
-                    set(
-                        info,
-                        sel("setObject:forKey:"),
-                        number(priority),
-                        NSAccessibilityPriorityKey,
-                    );
-                    NSAccessibilityPostNotificationWithUserInfo(
-                        if window.is_null() { view } else { window },
-                        NSAccessibilityAnnouncementRequestedNotification,
-                        info,
-                    );
-                }
+                Post::Announce(text, politeness) => announce(view, &text, politeness),
             }
         }
     }

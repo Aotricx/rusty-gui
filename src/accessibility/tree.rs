@@ -51,6 +51,10 @@ pub struct AccessibilityNode {
     pub role_description: Option<String>,
     /// Column sort state.
     pub sort: Option<AccessSort>,
+    /// How deep an item of a tree is, 1 at the outside.
+    pub level: Option<usize>,
+    /// Which one of how many an item is, counted from 1.
+    pub place: Option<(usize, usize)>,
     /// The scroll viewport that clips it. What lies outside of it can be scrolled to.
     pub viewport: Option<Rect>,
     /// Descendants in document order.
@@ -62,6 +66,29 @@ impl AccessibilityNode {
     #[must_use]
     pub fn supports(&self, kind: AccessActionKind) -> bool {
         self.actions.contains(&kind)
+    }
+
+    /// The name to say before the value. A text that shows nothing but itself is named after its
+    /// first words, and those come with the value anyway.
+    #[must_use]
+    pub fn spoken_name(&self) -> &str {
+        match &self.value {
+            Some(AccessValue::Text(text))
+                if self.access_role == AccessRole::Document && {
+                    let text = text.trim_start();
+                    !text.is_empty() && text.starts_with(self.label.trim())
+                } =>
+            {
+                ""
+            }
+            _ => &self.label,
+        }
+    }
+
+    /// Whether this is text to read and mark, but not to write in.
+    #[must_use]
+    pub(crate) fn is_reading_text(&self) -> bool {
+        self.access_role == AccessRole::Document && matches!(self.value, Some(AccessValue::Text(_)))
     }
 
     /// Resolves one layout node (without children).
@@ -84,7 +111,9 @@ impl AccessibilityNode {
             implied.retain(|kind| editable || !matches!(kind, SetValue | SetSelectedText));
             implied
         });
-        if sem.text_selection.is_some() && !states.disabled {
+        // The caret of a terminal belongs to the program in it.
+        let own = access_role != AccessRole::Terminal;
+        if sem.text_selection.is_some() && !states.disabled && own {
             let kinds = [Some(SetTextSelection), editable.then_some(SetSelectedText)];
             for kind in kinds.into_iter().flatten() {
                 if !actions.contains(&kind) {
@@ -123,6 +152,8 @@ impl AccessibilityNode {
             identifier: sem.identifier.clone(),
             role_description: sem.role_description.clone(),
             sort: sem.sort,
+            level: sem.level,
+            place: sem.place,
             viewport: None,
             children: Vec::new(),
         }
@@ -367,21 +398,55 @@ impl AccessibilityTree {
         self.root.find(id)
     }
 
-    /// The control a focus ring at `ring` belongs to: the innermost of those that fill most of it.
+    /// The control a focus ring at `ring` belongs to: the innermost of those that fill most of it,
+    /// or else the smallest around it, as for one box of a code.
     pub(crate) fn ringed(&self, ring: Rect) -> Option<WidgetId> {
         let area = |r: Rect| r.width * r.height;
         let mut best = None;
+        let mut around: Option<(WidgetId, f32)> = None;
         for node in self.iter() {
             if node.access_role.is_structural() && !node.interactive {
                 continue;
             }
             let both = node.bounds.intersection(&ring).map_or(0., area);
-            let share = both / (area(node.bounds) + area(ring) - both).max(1.);
+            let own = area(node.bounds);
+            let inside = both > 0.9 * area(ring) && !node.access_role.is_structural();
+            if inside && node.interactive && around.is_none_or(|(_, least)| own <= least) {
+                around = Some((node.id, own));
+            }
+            let share = both / (own + area(ring) - both).max(1.);
             if share > 0.5 && best.is_none_or(|(_, most)| share > most - 0.01) {
                 best = Some((node.id, share));
             }
         }
-        best.map(|(id, _)| id)
+        best.or(around).map(|(id, _)| id)
+    }
+
+    /// The one chosen item of the list, table or tree `id`, or else `id` itself.
+    pub(crate) fn current(&self, id: WidgetId) -> WidgetId {
+        use AccessRole as R;
+        let Some(list) = self.find(id).filter(|n| {
+            matches!(
+                n.access_role,
+                R::Tree | R::Table | R::ListBox | R::List | R::Menu | R::RadioGroup | R::TabList
+            )
+        }) else {
+            return id;
+        };
+        fn chosen(node: &AccessibilityNode, out: &mut Vec<WidgetId>) {
+            for child in &node.children {
+                if child.states.selected == Some(true) {
+                    out.push(child.id);
+                }
+                chosen(child, out);
+            }
+        }
+        let mut found = Vec::new();
+        chosen(list, &mut found);
+        match found[..] {
+            [one] => one,
+            _ => id,
+        }
     }
 
     /// Every node keyed by identity, for callers that look up many at once.

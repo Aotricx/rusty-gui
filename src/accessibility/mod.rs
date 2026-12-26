@@ -62,6 +62,7 @@ mod diff;
 mod model;
 mod quality;
 pub(crate) mod reach;
+pub(crate) mod shape;
 pub(crate) mod text_edit;
 mod tree;
 pub mod uia;
@@ -73,4 +74,5 @@ pub use model::{
     LivePoliteness, Semantics, Toggled, keyboard_equivalent,
 };
 pub use quality::{NameIssue, looks_like_format_hint, name_issue};
+pub(crate) use shape::terminal_news;
 pub use tree::{AccessibilityNode, AccessibilityTree, Role, is_layout_only};

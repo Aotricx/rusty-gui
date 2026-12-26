@@ -810,6 +810,8 @@ impl Widget for FileTree {
             let open = self.expanded_at(i);
             let mut sem = Semantics::new(AccessRole::TreeItem)
                 .named(self.row_name(i))
+                .with_level(self.flat[i].depth + 1)
+                .with_place(i + 1, self.flat.len())
                 .selected(self.selected == i);
             if let Some(open) = open {
                 sem = sem.expanded(open).with_actions(&[

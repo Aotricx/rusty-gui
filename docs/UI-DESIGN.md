@@ -73,9 +73,9 @@ Measure the actual size and weight with `font::measure_text`. Center short label
 
 ## Focus and overlays
 
-Show press feedback immediately on `PointerDown`. Use `Canvas::draw_focus_ring` when `ctx.is_focus_visible(self.id())` is true. A pointer-focused editor keeps its active border and caret. Non-text pointer clicks leave the keyboard ring hidden. Screen readers take the control under the last ring of a frame for the one with the keyboard, so never draw a ring as an ornament, and call `Canvas::mark_focus` when focus shows in another way. Reveal focused controls above sticky headers and software keyboards. Aim to show the entire ring. See [focus not obscured](https://www.w3.org/WAI/WCAG22/Understanding/focus-not-obscured-minimum.html).
+Show press feedback immediately on `PointerDown`. Use `Canvas::draw_focus_ring` when `ctx.is_focus_visible(self.id())` is true. A pointer-focused editor keeps its active border and caret. Non-text pointer clicks leave the keyboard ring hidden. Screen readers take the control under the last ring of a frame for the one with the keyboard, so never draw a ring as an ornament, and call `Canvas::mark_focus` when focus shows in another way, as for the marked row of an open list. A list that lays out only the rows in view says which row of how many each is with `Semantics::with_place`, and a tree adds `with_level`. Reveal focused controls above sticky headers and software keyboards. Aim to show the entire ring. See [focus not obscured](https://www.w3.org/WAI/WCAG22/Understanding/focus-not-obscured-minimum.html).
 
-Provide keyboard and pointer access to every action. Keep field labels visible when values replace placeholders. Register overlays with `LayerStack`, handle Escape and outside presses at the topmost layer, and restore focus to its opener on dismissal.
+Provide keyboard and pointer access to every action. Tab always goes on. Only code may keep it to indent, and then Escape followed by Tab leaves and the description says so. Keep field labels visible when values replace placeholders. Register overlays with `LayerStack`, handle Escape and outside presses at the topmost layer, and restore focus to its opener on dismissal.
 
 ## Motion
 

@@ -150,6 +150,14 @@ pub mod property {
     pub const TOGGLE_STATE: i32 = 30086;
     /// `UIA_LiveSettingPropertyId`.
     pub const LIVE_SETTING: i32 = 30135;
+    /// `UIA_PositionInSetPropertyId`.
+    pub const POSITION_IN_SET: i32 = 30152;
+    /// `UIA_SizeOfSetPropertyId`.
+    pub const SIZE_OF_SET: i32 = 30153;
+    /// `UIA_LevelPropertyId`.
+    pub const LEVEL: i32 = 30154;
+    /// `UIA_HeadingLevelPropertyId`.
+    pub const HEADING_LEVEL: i32 = 30173;
 }
 
 /// `UIA_EventId` values.
@@ -551,6 +559,10 @@ pub enum PropValue {
     Str(String),
 }
 
+fn count(n: usize) -> i32 {
+    i32::try_from(n).unwrap_or(i32::MAX)
+}
+
 /// Value of UIA property `property_id` for `node`; `None` means "not supported" (`VT_EMPTY`).
 #[must_use]
 pub fn property_value(node: &AccessibilityNode, property_id: i32) -> Option<PropValue> {
@@ -560,7 +572,7 @@ pub fn property_value(node: &AccessibilityNode, property_id: i32) -> Option<Prop
         property::LOCALIZED_CONTROL_TYPE => {
             localized_control_type(node.access_role).map(|s| V::Str(s.to_owned()))
         }
-        property::NAME => Some(V::Str(node.label.clone())),
+        property::NAME => Some(V::Str(node.spoken_name().to_owned())),
         property::HELP_TEXT => node
             .description
             .as_ref()
@@ -593,6 +605,14 @@ pub fn property_value(node: &AccessibilityNode, property_id: i32) -> Option<Prop
         property::EXPAND_COLLAPSE_STATE if patterns_for(node).expand_collapse => Some(V::I4(
             expand_collapse_state(node.states.expanded.unwrap_or(false)),
         )),
+        property::LEVEL => node.level.map(|n| V::I4(count(n))),
+        property::POSITION_IN_SET => node.place.map(|(at, _)| V::I4(count(at))),
+        property::SIZE_OF_SET => node.place.map(|(_, of)| V::I4(count(of))),
+        property::HEADING_LEVEL => match node.access_role {
+            // `HeadingLevel1` is 80051, one after "none".
+            AccessRole::Heading(level) => Some(V::I4(80050 + i32::from(level.clamp(1, 9)))),
+            _ => None,
+        },
         property::RANGE_VALUE_VALUE => range_info(node).map(|r| V::R8(r.value)),
         property::VALUE_VALUE if patterns_for(node).value => Some(V::Str(value_info(node).0)),
         _ => None,
@@ -1037,11 +1057,18 @@ pub fn events_for(old: &AccessibilityTree, new: &AccessibilityTree) -> Vec<UiaEv
                 text,
                 politeness,
             } => {
-                out.push(UiaEvent::LiveRegionChanged { id });
+                let node = by_id_after.get(&id);
+                let printed = node.is_some_and(|n| n.access_role == AccessRole::Terminal);
+                if !printed {
+                    out.push(UiaEvent::LiveRegionChanged { id });
+                }
                 out.push(UiaEvent::Notification {
                     id,
                     text,
-                    processing: if politeness == LivePoliteness::Assertive {
+                    processing: if printed {
+                        // The next lines of a program do not replace those before.
+                        NotificationProcessing::All
+                    } else if politeness == LivePoliteness::Assertive {
                         NotificationProcessing::ImportantMostRecent
                     } else {
                         NotificationProcessing::MostRecent

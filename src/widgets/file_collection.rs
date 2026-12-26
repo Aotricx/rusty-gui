@@ -480,6 +480,7 @@ impl Widget for FileCollection {
                 .named(&f.name)
                 .described(format!("{kind}, {}, {}", f.detail, f.modified))
                 .selected(self.selected == Some(i))
+                .with_place(i + 1, self.items.len())
                 .disabled(self.disabled)
                 .with_actions(&[AccessActionKind::Focus, AccessActionKind::Press]);
             root.children.push(

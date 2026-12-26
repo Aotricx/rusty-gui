@@ -44,7 +44,11 @@ export async function mount(root,url,{route='',dark=false,compact,onActivity,onE
     function say(words,how){
         const line=document.createElement('div');
         line.textContent=words;
-        spoken[how].replaceChildren(line);
+        // News that follow at once must not take the place of what is not read yet.
+        const now=performance.now();
+        for(const old of [...spoken[how].children])if(now-old.said>2000)old.remove();
+        line.said=now;
+        spoken[how].append(line);
     }
     surface.append(canvas,tree,editor,help,unit,spoken.polite,spoken.assertive);
     const mac=/Mac|iP(hone|ad|od)/.test(globalThis.navigator?.platform||'');

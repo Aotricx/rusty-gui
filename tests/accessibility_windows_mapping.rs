@@ -272,3 +272,48 @@ fn changes_map_to_events() {
     );
     assert!(events_for(&after, &after).is_empty());
 }
+
+/// Narrator was silent about what a command printed. Lines that follow at once wait for the ones
+/// before, and the whole screen is not read again.
+#[test]
+fn a_terminal_tells_what_a_program_printed() {
+    let screen = |text: &str| {
+        let shown = leaf(1, AccessRole::Terminal, |s| {
+            s.with_text_value(text)
+                .with_text_selection(text.len()..text.len())
+        });
+        tree_of(vec![shown], Some(1))
+    };
+    let events = events_for(&screen("$ ls"), &screen("$ ls\nsrc\n$ "));
+    assert!(events.contains(&UiaEvent::Notification {
+        id: WidgetId::from_raw(1),
+        text: "src\n$".into(),
+        processing: NotificationProcessing::All,
+    }));
+    assert!(
+        !events
+            .iter()
+            .any(|e| matches!(e, UiaEvent::LiveRegionChanged { .. }))
+    );
+}
+
+/// Narrator says "3 of 5000", the level in a tree, and jumps between headings by their level.
+#[test]
+fn place_and_level_are_handed_on() {
+    let t = tree_of(
+        vec![
+            leaf(2, AccessRole::TreeItem, |s| {
+                s.with_level(2).with_place(3, 5000)
+            }),
+            leaf(3, AccessRole::Heading(2), |s| s),
+        ],
+        None,
+    );
+    let row = |id| property_value(node(&t, 2), id);
+    assert_eq!(row(property::LEVEL), Some(PropValue::I4(2)));
+    assert_eq!(row(property::POSITION_IN_SET), Some(PropValue::I4(3)));
+    assert_eq!(row(property::SIZE_OF_SET), Some(PropValue::I4(5000)));
+    assert_eq!(row(property::HEADING_LEVEL), None);
+    let heading = property_value(node(&t, 3), property::HEADING_LEVEL);
+    assert_eq!(heading, Some(PropValue::I4(80052)));
+}

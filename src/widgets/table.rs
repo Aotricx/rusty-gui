@@ -408,7 +408,8 @@ impl Widget for Table {
                 .with_semantics(
                     Semantics::new(AccessRole::Row)
                         .named(data.value(0).to_owned())
-                        .selected(self.selected == Some(i)),
+                        .selected(self.selected == Some(i))
+                        .with_place(i + 1, self.rows.len()),
                 );
             for (j, col) in self.columns.iter().enumerate() {
                 let (cell, field, value) = self.cell(r, j, ctx);
