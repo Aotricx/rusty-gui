@@ -1,0 +1,11 @@
+[package]
+name = "my-app"
+version = "0.1.0"
+edition = "2024"
+default-run = "my-app"
+
+[dependencies]
+rusty-gui = { git = "https://github.com/Aotricx/rusty-gui" }
+
+# So that this folder also builds where it lies in the repository of the library.
+[workspace]
