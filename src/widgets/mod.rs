@@ -461,7 +461,7 @@ pub use combo_box::ComboBox;
 pub use commit_graph::CommitGraph;
 pub use component::Component;
 pub use composer::{Composer, ComposerAction, ComposerSetting, ComposerStyle};
-pub use containers::{Column, Container, Grid, Responsive, Row, Stack};
+pub use containers::{Column, Container, Grid, Pages, Responsive, Row, Stack};
 pub use context_menu::{ContextMenu, MenuBar};
 pub use control_bar::{ControlAction, ControlBar, ControlState};
 pub use data_viz::{

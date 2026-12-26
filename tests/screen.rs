@@ -1,5 +1,5 @@
 //! A window built from containers alone, as somebody writes it on the first day.
-use rusty_gui::{platform::headless::HeadlessHost, prelude::*};
+use rusty_gui::{AccessValue, platform::headless::HeadlessHost, prelude::*};
 
 type Host<W> = HeadlessHost<Screen<W>>;
 
@@ -138,4 +138,44 @@ fn what_is_not_there_cannot_be_clicked() {
     let (mut host, ..) = form();
     let error = host.click_on("Say goodbye").unwrap_err();
     assert!(error.contains("Say hello"), "{error}");
+}
+
+#[test]
+fn tabs_can_show_pages_that_keep_what_was_typed() {
+    let tabs = shared(Tabs::new(vec![
+        TabItem::new("write", "Write"),
+        TabItem::new("read", "Read"),
+    ]));
+    let pages = shared(
+        Pages::new()
+            .push("write", FormRow::new("Title", TextBox::new()))
+            .push("read", Button::new("Print")),
+    );
+    let window = Column::new()
+        .push(tabs.clone())
+        .push_sized(pages.clone(), Sizing::fill());
+    let shown = pages.clone();
+    let screen = Screen::new(window).on_event(move |_, _| {
+        if tabs.borrow_mut().take_changed() {
+            let tabs = tabs.borrow();
+            pages.borrow_mut().show(tabs.selected().unwrap_or_default());
+        }
+    });
+    let mut host = HeadlessHost::new(screen, Theme::default_dark(), 640, 480, 1., false);
+    host.click_on("Title").unwrap();
+    host.type_text("Emma");
+
+    host.click_on("Read").unwrap();
+    assert_eq!(shown.borrow().shown(), Some("read"));
+    let tree = host.accessibility_tree();
+    assert!(tree.find_by_name("Print").is_some() && tree.find_by_name("Title").is_none());
+    assert_eq!(host.audit(), []);
+    host.press_key(Key::Tab);
+    assert_eq!(focus(&mut host), "Print");
+
+    host.click_on("Write").unwrap();
+    let tree = host.accessibility_tree();
+    let typed = Some(AccessValue::Text("Emma".into()));
+    assert!(tree.iter().any(|n| n.label == "Title" && n.value == typed));
+    assert!(!shown.borrow_mut().show("nowhere"));
 }

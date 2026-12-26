@@ -1,7 +1,7 @@
 //! Reusable layout container widgets (`Row`, `Column`, `Container`, `Stack`, `Grid`, `Responsive`).
 use crate::{
     AccessAction, Canvas, Constraints, Event, EventResponse, Insets, Key, LayoutNode,
-    OverlapPolicy, Rect, Size, UiContext, Widget, WidgetId, WidgetRole, input::ring,
+    OverlapPolicy, Point, Rect, Size, UiContext, Widget, WidgetId, WidgetRole, input::ring,
     layout_engine::*,
 };
 
@@ -489,6 +489,145 @@ impl<W: Widget> Widget for Container<W> {
     }
     fn ime_cursor_rect(&self, c: &UiContext<'_>) -> Option<Rect> {
         self.child.ime_cursor_rect(c)
+    }
+}
+/// Several pages of which one is shown, as under a row of tabs or beside a list of places.
+///
+/// A page that is not shown keeps its state and takes no part in layout, input or the tree for
+/// screen readers. Swiping from page to page is [`Pager`](crate::Pager), a page that opens over
+/// another one is [`PageStack`](crate::PageStack).
+///
+/// ```
+/// use rusty_gui::prelude::*;
+///
+/// let tabs = shared(Tabs::new(vec![
+///     TabItem::new("books", "Books"),
+///     TabItem::new("settings", "Settings"),
+/// ]));
+/// let pages = shared(
+///     Pages::new()
+///         .push("books", Text::new("Every book"))
+///         .push("settings", FormRow::new("Dark", Switch::new(""))),
+/// );
+/// let window = Column::new()
+///     .push(tabs.clone())
+///     .push_sized(pages.clone(), Sizing::fill());
+/// let _screen = Screen::new(window).on_event(move |_, _| {
+///     if tabs.borrow_mut().take_changed() {
+///         pages.borrow_mut().show(tabs.borrow().selected().unwrap_or_default());
+///     }
+/// });
+/// ```
+pub struct Pages {
+    id: WidgetId,
+    pages: Vec<(String, Box<dyn Widget>)>,
+    shown: usize,
+    /// The page that was shown last has to hear that the keyboard and the pointer left it.
+    left: Option<usize>,
+}
+impl Default for Pages {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+impl Pages {
+    /// Creates a place for pages. The first one is shown.
+    pub fn new() -> Self {
+        Self {
+            id: WidgetId::next(),
+            pages: vec![],
+            shown: 0,
+            left: None,
+        }
+    }
+    /// Adds a page under the name that [`Self::show`] takes.
+    #[must_use]
+    pub fn push(mut self, id: impl Into<String>, page: impl Widget + 'static) -> Self {
+        self.pages.push((id.into(), Box::new(page)));
+        self
+    }
+    /// Shows the page `id`. Returns `false` if there is none, and what was shown stays.
+    pub fn show(&mut self, id: &str) -> bool {
+        let Some(place) = self.pages.iter().position(|(of, _)| of == id) else {
+            return false;
+        };
+        if place != self.shown {
+            self.left.get_or_insert(self.shown);
+            self.shown = place;
+        }
+        true
+    }
+    /// The name of the page that is shown, or `None` without pages.
+    pub fn shown(&self) -> Option<&str> {
+        self.pages.get(self.shown).map(|(id, _)| id.as_str())
+    }
+    fn page(&self) -> Option<&dyn Widget> {
+        self.pages.get(self.shown).map(|(_, page)| &**page)
+    }
+    fn page_mut(&mut self) -> Option<&mut Box<dyn Widget>> {
+        self.pages.get_mut(self.shown).map(|(_, page)| page)
+    }
+    fn context<'a>(&self, c: &UiContext<'a>) -> UiContext<'a> {
+        let page = self.page().filter(|_| c.is_focused(self.id));
+        UiContext {
+            focused: page.map_or(c.focused, |page| Some(page.id())),
+            ..*c
+        }
+    }
+    fn leave(&mut self, c: &UiContext<'_>) {
+        let left = self.left.take().and_then(|at| self.pages.get_mut(at));
+        if let Some((_, page)) = left {
+            let away = Point::new(-1., -1.);
+            page.handle_event(&Event::FocusLost, c);
+            page.handle_event(&Event::PointerMove(away), c);
+        }
+    }
+}
+impl Widget for Pages {
+    fn id(&self) -> WidgetId {
+        self.id
+    }
+    fn wants_tick(&self) -> bool {
+        self.page().is_some_and(Widget::wants_tick)
+    }
+    fn tick_interval_ms(&self) -> Option<f32> {
+        self.page().and_then(Widget::tick_interval_ms)
+    }
+    fn measure(&self, l: Constraints, c: &UiContext<'_>) -> Size {
+        self.page()
+            .map_or(Size::ZERO, |page| page.measure(l, &self.context(c)))
+    }
+    fn layout(&mut self, r: Rect, c: &UiContext<'_>) -> LayoutNode {
+        self.leave(c);
+        let ctx = self.context(c);
+        let page = self.page_mut().map(|page| page.layout(r, &ctx));
+        LayoutNode::new(self.id, "Pages", WidgetRole::Container, r)
+            .with_children(page.into_iter().collect())
+    }
+    fn paint(&self, canvas: &mut Canvas<'_>, c: &UiContext<'_>) {
+        if let Some(page) = self.page() {
+            page.paint(canvas, &self.context(c));
+        }
+    }
+    fn handle_event(&mut self, e: &Event, c: &UiContext<'_>) -> EventResponse {
+        self.leave(c);
+        let ctx = self.context(c);
+        self.page_mut()
+            .map_or(EventResponse::IGNORED, |page| page.handle_event(e, &ctx))
+    }
+    fn handle_accessibility_action(
+        &mut self,
+        t: WidgetId,
+        a: &AccessAction,
+        c: &UiContext<'_>,
+    ) -> EventResponse {
+        let ctx = self.context(c);
+        self.page_mut().map_or(EventResponse::IGNORED, |page| {
+            page.handle_accessibility_action(t, a, &ctx)
+        })
+    }
+    fn ime_cursor_rect(&self, c: &UiContext<'_>) -> Option<Rect> {
+        self.page()?.ime_cursor_rect(&self.context(c))
     }
 }
 /// Switches between retained compact and wide subtrees at the layout breakpoint.
