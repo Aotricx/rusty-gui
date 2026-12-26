@@ -5,7 +5,7 @@
 
 use rusty_gui::platform::process::{
     ExitWatch, GroupSignal, WaitOutcome, WatchStrategy, assign_to_kill_on_close_job, group_alive,
-    inherit_nothing, kill_process_group, signal_process, spawn_group_leader, terminate_process,
+    kill_process_group, signal_process, spawn_group_leader, terminate_process,
 };
 use std::io::{BufRead, BufReader};
 use std::os::unix::process::ExitStatusExt;
@@ -63,6 +63,7 @@ fn a_child_of_a_program_in_a_terminal_does_not_stop_at_the_terminal() {
 #[test]
 fn a_process_that_stays_keeps_no_pipe_of_another_thread_open() {
     use rusty_gui::platform::helper::limited;
+    use rusty_gui::platform::process::inherit_nothing;
     use rusty_gui::terminal::pty::{PosixPty, PtyCommand};
     use std::io::Read;
     use std::os::fd::{AsRawFd, OwnedFd};
