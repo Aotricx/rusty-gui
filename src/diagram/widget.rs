@@ -18,6 +18,7 @@ use crate::{
 };
 use std::cell::RefCell;
 
+mod ask;
 mod more;
 use more::{Over, Paint, Sign};
 
@@ -199,7 +200,12 @@ fn build_chrome(
     let avail = bounds.width - 2. * m.margin - 2. * m.pad;
     let cols =
         (((avail + m.gap) / (m.size + m.gap)).floor() as usize).clamp(1, Tool::ALL.len() + 1);
-    let mut tools: Vec<Item> = Tool::ALL.iter().map(|&t| tool_item(t, st.tool())).collect();
+    // A phone has two rows for the tools. There, a frame is put around shapes from their menu.
+    let mut tools: Vec<Item> = Tool::ALL
+        .iter()
+        .filter(|&&t| t != Tool::Frame || !ctx.compact || st.tool() == Tool::Frame)
+        .map(|&t| tool_item(t, st.tool()))
+        .collect();
     tools.push(item(
         Action::Properties,
         "Properties",
@@ -272,7 +278,7 @@ fn build_chrome(
     // Property panel.
     let drawing = !matches!(
         st.tool(),
-        Tool::Select | Tool::Hand | Tool::Eraser | Tool::Image
+        Tool::Select | Tool::Hand | Tool::Eraser | Tool::Image | Tool::Frame
     );
     if panel_open && (!st.selection().is_empty() || drawing) {
         let style = current_style(st);
@@ -583,6 +589,18 @@ fn build_chrome(
                     ),
                 ],
             ));
+        }
+        // Nothing but these does something to a frame, and to a picture.
+        let only = |kind: ElementKind| !sel.is_empty() && sel.iter().all(|e| e.kind == kind);
+        if only(ElementKind::Frame) {
+            rows.retain(|(n, _)| matches!(n.as_str(), "Line up" | "Actions"));
+        } else if only(ElementKind::Image) {
+            rows.retain(|(n, _)| {
+                matches!(
+                    n.as_str(),
+                    "Opacity" | "Arrange" | "Line up" | "Flip" | "Actions"
+                )
+            });
         }
         let mut top = tb.bottom() + m.margin;
         let mut room = bar_top - m.margin - top - 2. * m.pad;
@@ -923,6 +941,9 @@ impl Widget for DiagramEditor {
                 canvas.pop_clip();
             }
         }
+        canvas.push_clip(self.bounds);
+        self.paint_links(canvas, ctx);
+        canvas.pop_clip();
         let panels = self.chrome(ctx);
         let focused = self.focused(&panels).map(|i| &i.action);
         // Buttons still looking the same are not drawn again. Whatever is left here goes.
@@ -1177,6 +1198,7 @@ impl Widget for DiagramEditor {
             self.blink_ms = 0.;
             self.caret_off = false;
         }
+        self.ask_next();
         let new = self.canvas.take_messages();
         for m in new {
             match (&m, &self.window) {
@@ -1196,12 +1218,15 @@ impl Widget for DiagramEditor {
         if self.blinking() || self.canvas.state().images_loading() {
             r.request_tick = true;
         }
-        if r.handled {
+        if r.handled || std::mem::take(&mut self.over.link_moved) {
             r.needs_repaint = true;
         }
         r
     }
-    fn ime_cursor_rect(&self, _ctx: &UiContext<'_>) -> Option<Rect> {
+    fn ime_cursor_rect(&self, ctx: &UiContext<'_>) -> Option<Rect> {
+        if self.is_asking() {
+            return self.ask_caret(ctx);
+        }
         self.canvas
             .state()
             .caret_screen_rect()
@@ -1709,6 +1734,12 @@ fn draw_tool(f: &mut Frame, tool: Tool, r: Rect, ink: Color, stroke: Stroke) {
                 &PathBuilder::new().circle(q(0.72, 0.28), 1.6).build(),
                 Fill::new(ink),
             );
+        }
+        Tool::Frame => {
+            for v in [0.2, 0.8] {
+                f.stroke(&line_path(&[(v, 0.), (v, 1.)], r, false), stroke);
+                f.stroke(&line_path(&[(0., v), (1., v)], r, false), stroke);
+            }
         }
         Tool::Eraser => {
             let c = r.center();

@@ -1,6 +1,8 @@
 //! Draws a scene into a [`Frame`] in the sketchy style, and measures elements.
 
+use super::crop::Crop;
 use super::fonts::Letters;
+use super::frame;
 use super::rough::{Op, SetKind};
 use super::scene::{Element, ElementKind, Scene};
 use super::shape::{Ink, ShapeSet, freedraw_ops, shape_sets};
@@ -68,6 +70,9 @@ pub fn element_bounds(e: &Element) -> (f64, f64, f64, f64) {
     let (x0, y0, x1, y1) = if e.kind.is_linear() && !e.points.is_empty() {
         let (a, b, c, d) = e.points_bounds();
         (e.x + a, e.y + b, e.x + c, e.y + d)
+    } else if e.kind == ElementKind::Frame {
+        let top = f64::from(frame::name_box(e).y);
+        (e.x, top, e.x + e.width, e.y + e.height)
     } else {
         (e.x, e.y, e.x + e.width, e.y + e.height)
     };
@@ -374,7 +379,8 @@ fn draw_text(frame: &mut Frame, e: &Element, dark: bool) {
 fn draw_image(frame: &mut Frame, e: &Element, images: &ImageCache, dark: bool) {
     let rect = Rect::new(e.x as f32, e.y as f32, e.width as f32, e.height as f32);
     let found = e.file_id.as_ref().and_then(|id| images.get(id));
-    match found {
+    let part = found.and_then(|data| Crop::of(e)?.cut(data)).map(Arc::new);
+    match part.as_ref().or(found) {
         Some(data) => {
             let (cx, cy) = e.center();
             let flip = Transform2D::translate(-(cx as f32), -(cy as f32))
@@ -434,6 +440,7 @@ pub(super) fn draw_element_cached(
     let draw = |f: &mut Frame| match e.kind {
         ElementKind::Text => draw_text(f, e, dark),
         ElementKind::Image => draw_image(f, e, images, dark),
+        ElementKind::Frame => frame::draw(f, e, dark),
         _ => {
             let shapes = match cache {
                 Some(cache) => cache.get(e),
@@ -477,7 +484,9 @@ pub fn draw_scene(
     canvas: Color,
 ) {
     for e in scene.visible() {
-        draw_label_gap(frame, scene, e, canvas);
-        draw_element(frame, e, images, dark, canvas);
+        frame::within(frame, scene, e, |f| {
+            draw_label_gap(f, scene, e, canvas);
+            draw_element(f, e, images, dark, canvas);
+        });
     }
 }

@@ -7,9 +7,11 @@
 //!   [`DiagramProgram`], plus a toolbar, a property panel and view controls.
 //! * [`export_png`] and [`export_svg`] export the drawing.
 
+mod crop;
 pub mod editor;
 pub mod export;
 mod fonts;
+mod frame;
 pub mod freehand;
 mod geom;
 pub mod history;
@@ -20,9 +22,10 @@ pub mod scene;
 pub mod shape;
 mod widget;
 
+pub use crop::Crop;
 pub use editor::{
     Align, ArrowKind, DiagramMessage, DiagramProgram, DiagramState, Guide, Handle, Style,
-    StyleProp, Tool, ZOrder,
+    StyleProp, Tool, ZOrder, link_marks,
 };
 pub use export::{ExportOptions, decode_images, export_png, export_svg};
 pub use fonts::{DiagramFont, prepare_fonts};

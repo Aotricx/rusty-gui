@@ -1,6 +1,6 @@
 //! What opens over the drawing: the menu, the color picker and the names of the buttons.
 
-use super::super::editor::{Align, ArrowKind, DiagramState, StyleProp, ZOrder};
+use super::super::editor::{Align, ArrowKind, Ask, DiagramState, StyleProp, ZOrder};
 use super::super::fonts::DiagramFont;
 use super::super::render::parse_color;
 use super::{Action, DiagramEditor, Item, line_path};
@@ -73,6 +73,10 @@ pub(super) struct Over {
     picking: Option<Picking>,
     /// How long the pointer rested on a button.
     rested: f32,
+    pub(super) asking: Option<super::ask::Asking>,
+    /// The mark under the pointer, with where it leads.
+    pub(super) link: Option<(Rect, String)>,
+    pub(super) link_moved: bool,
 }
 
 fn command(id: &str, label: &str, keys: &str, enabled: bool) -> MenuItem {
@@ -119,10 +123,12 @@ impl DiagramEditor {
             if st.has_locked() {
                 out.push(command("unlock", "Unlock everything", "", true));
             }
+            out.push(command("find", "Find text…", "Mod+F", any));
             out.push(MenuItem::Separator);
             out.push(command("clear", "Clear the canvas", "", any));
             return out;
         }
+        let frames = st.selection().iter().any(|id| st.frame_name(id).is_some());
         let grouped = st
             .selection()
             .iter()
@@ -143,15 +149,36 @@ impl DiagramEditor {
         if grouped {
             out.push(command("ungroup", "Ungroup", "Mod+Shift+G", true));
         }
+        if st.can_crop() {
+            out.push(command("crop", "Crop", "Enter", true));
+            if st.is_cropped() {
+                out.push(command("uncrop", "Show the whole picture", "", true));
+            }
+        }
+        if st.frames_selected() {
+            if st.selection().len() == 1 {
+                out.push(command("name", "Rename the frame…", "Enter", true));
+            }
+            out.push(command("unframe", "Take the frame away", "", true));
+        } else if !frames {
+            out.push(command("frame", "Put in a frame", "", true));
+        }
+        out.push(command("link", "Link…", "Mod+K", true));
+        if st.link().is_some() {
+            out.push(command("open-link", "Open the link", "", true));
+        }
+        out.push(MenuItem::Separator);
         out.push(command("front", "Bring to front", "", true));
         out.push(command("back", "Send to back", "", true));
-        out.push(command("mirror", "Flip left to right", "Shift+H", true));
-        out.push(command(
-            "mirror-down",
-            "Flip top to bottom",
-            "Shift+V",
-            true,
-        ));
+        if !st.frames_selected() {
+            out.push(command("mirror", "Flip left to right", "Shift+H", true));
+            out.push(command(
+                "mirror-down",
+                "Flip top to bottom",
+                "Shift+V",
+                true,
+            ));
+        }
         out.push(command("lock", "Lock", "Mod+Shift+L", true));
         out.push(MenuItem::Separator);
         out.push(command("delete", "Delete", "", true));
@@ -174,7 +201,13 @@ impl DiagramEditor {
         self.over.picking = None;
         let mut items = self.menu_items();
         if ctx.compact {
-            // A phone has no such keys.
+            // What the panel has too is left out, so the menu fits on a phone.
+            let panel = ["front", "back", "mirror", "mirror-down", "lock"];
+            items.retain(
+                |i| !matches!(i, MenuItem::Action { id, .. } if panel.contains(&id.as_str())),
+            );
+            items.dedup_by(|a, b| matches!((a, b), (MenuItem::Separator, MenuItem::Separator)));
+            // And it has no such keys.
             for item in &mut items {
                 if let MenuItem::Action { shortcut_hint, .. } = item {
                     *shortcut_hint = None;
@@ -205,7 +238,7 @@ impl DiagramEditor {
         }
     }
     /// Children over the drawing have the focus while they are open.
-    fn focused_on<'a>(&self, w: &dyn Widget, ctx: &UiContext<'a>) -> UiContext<'a> {
+    pub(super) fn focused_on<'a>(&self, w: &dyn Widget, ctx: &UiContext<'a>) -> UiContext<'a> {
         UiContext {
             focused: ctx.is_focused(self.id()).then_some(w.id()),
             ..*ctx
@@ -240,6 +273,20 @@ impl DiagramEditor {
             "back" => s.reorder(ZOrder::Back),
             "mirror" => s.flip(true),
             "mirror-down" => s.flip(false),
+            "crop" => {
+                s.begin_crop();
+            }
+            "uncrop" => s.uncrop(),
+            "frame" => s.frame_selection(),
+            "unframe" => s.remove_frames(),
+            "name" => {
+                if let Some(id) = s.selection().first().cloned() {
+                    self.ask(Ask::Name(id));
+                }
+            }
+            "link" => self.ask(Ask::Link),
+            "open-link" => s.open_link(),
+            "find" => self.ask(Ask::Find),
             "lock" => s.lock_selection(),
             "delete" => s.delete_selection(),
             _ => {}
@@ -299,7 +346,7 @@ impl DiagramEditor {
         Some((place, pad))
     }
     pub(super) fn layout_over(&mut self, ctx: &UiContext<'_>) -> Vec<LayoutNode> {
-        let mut out = Vec::new();
+        let mut out: Vec<LayoutNode> = self.layout_ask(ctx).into_iter().collect();
         if let Some((place, pad)) = self.picker_place(ctx) {
             let inner = Rect::new(
                 place.x + pad,
@@ -324,6 +371,8 @@ impl DiagramEditor {
     }
     pub(super) fn paint_over(&self, canvas: &mut Canvas<'_>, ctx: &UiContext<'_>) {
         let t = ctx.theme;
+        self.paint_address(canvas, ctx);
+        self.paint_ask(canvas, ctx);
         if let (Some(p), Some((place, _))) = (&self.over.picking, self.picker_place(ctx)) {
             let radius = CornerRadii::all(t.radii.lg);
             canvas.draw_elevation_shadow(place, radius, 2, t.mode);
@@ -413,6 +462,12 @@ impl DiagramEditor {
         if let Some(done) = self.picker_event(event, ctx) {
             return Some(done);
         }
+        if let Some(done) = self.ask_event(event, ctx) {
+            return Some(done);
+        }
+        if let Event::PointerMove(pos) = event {
+            self.rest_on_link(*pos, ctx);
+        }
         let place = match event {
             Event::ContextMenu { pos } if self.bounds.contains_half_open(*pos) => Some(*pos),
             Event::KeyDown { key, modifiers, .. }
@@ -495,7 +550,7 @@ impl DiagramEditor {
         r.request_focus |= matches!(event, Event::PointerDown { .. });
         Some(r)
     }
-    fn gather(&mut self) {
+    pub(super) fn gather(&mut self) {
         let told = self.canvas.state_mut().drain_messages();
         self.messages.extend(told);
     }

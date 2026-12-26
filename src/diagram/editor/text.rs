@@ -400,6 +400,7 @@ impl DiagramState {
             }
         } else if let Some(e) = self.scene.element(&t.id) {
             let target = e.container_id.clone().unwrap_or_else(|| t.id.clone());
+            self.settle_frames(std::slice::from_ref(&target));
             self.set_selection(vec![target]);
         }
         self.finish();

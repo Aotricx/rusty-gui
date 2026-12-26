@@ -1494,3 +1494,213 @@ fn a_resting_pointer_shows_the_name_of_a_button() {
     r.h.step_tick(100.);
     assert!(r.h.render().data != before);
 }
+
+// ---------------------------------------------------------------------------------------
+// Frames, cropped pictures, links and searching
+// ---------------------------------------------------------------------------------------
+
+#[test]
+fn a_frame_takes_in_what_lies_in_it_and_carries_it_along() {
+    let mut r = Rig::new(two_boxes());
+    r.tool(Tool::Frame);
+    r.drag((370., 170.), (560., 310.));
+    let frame = r.st().selection()[0].clone();
+    assert_eq!(r.el(&frame).kind, ElementKind::Frame);
+    assert_eq!(r.el("a").frame_id.as_deref(), Some(frame.as_str()));
+    assert_eq!(r.el("b").frame_id, None, "it lies outside");
+    // By its line, as it is empty in the middle.
+    r.drag((370., 200.), (340., 220.));
+    assert_eq!((r.el("a").x, r.el("a").y), (370., 220.));
+    assert_eq!((r.el("b").x, r.el("b").y), (640., 340.));
+    // Pulled out of the frame it belongs to nobody, pulled in it does again.
+    r.drag((430., 260.), (430., 500.));
+    assert_eq!(r.el("a").frame_id, None);
+    r.drag((430., 500.), (430., 260.));
+    assert_eq!(r.el("a").frame_id.as_deref(), Some(frame.as_str()));
+    // A copy has its own frame and its own shapes.
+    r.select(&[&frame]);
+    r.cmd('d');
+    let copy = r.st().selection()[0].clone();
+    assert_ne!(copy, frame);
+    let held = |r: &Rig, f: &str| {
+        let live = r.live();
+        let of = live.iter().filter(|e| e.frame_id.as_deref() == Some(f));
+        of.count()
+    };
+    assert_eq!((held(&r, &frame), held(&r, &copy)), (1, 1));
+    // Taken away, it leaves what it held.
+    r.h.widget.state_mut().remove_frames();
+    assert!(r.el(&copy).is_deleted);
+    assert_eq!((r.live().len(), held(&r, &copy)), (4, 0));
+    // Deleted, it takes everything along, and one step brings all of it back.
+    r.select(&[&frame]);
+    r.key(Key::Delete);
+    assert!(r.el("a").is_deleted && r.el(&frame).is_deleted);
+    r.cmd('z');
+    assert_eq!(r.live().len(), 4);
+}
+
+#[test]
+fn a_frame_gets_its_name_in_a_field_and_keeps_it_in_the_file() {
+    let mut r = Rig::new(two_boxes());
+    r.select(&["a"]);
+    r.h.widget.state_mut().frame_selection();
+    let frame = r.st().selection()[0].clone();
+    r.focus();
+    r.key(Key::Enter);
+    assert!(r.h.widget.is_asking());
+    r.h.dispatch(&Event::TextInput("Orchard".into()));
+    r.key(Key::Enter);
+    assert!(!r.h.widget.is_asking());
+    let saved = Scene::parse(&r.st().to_json()).unwrap();
+    let e = saved.element(&frame).unwrap();
+    let name = e.extras.iter().find(|(k, _)| k == "name");
+    assert_eq!(name.and_then(|(_, v)| v.as_str()), Some("Orchard"));
+    // What was typed went nowhere else.
+    assert_eq!(r.live().len(), 3);
+    assert!(saved.to_json_string().contains(r#""frameId":""#));
+}
+
+#[test]
+fn text_is_found_from_match_to_match_and_shown() {
+    let mut r = Rig::new(empty_scene());
+    for (at, text) in [
+        ((100., 100.), "Pear"),
+        ((4000., 3000.), "pear tree"),
+        ((200., 90.), "Plum"),
+    ] {
+        let st = r.h.widget.state_mut();
+        let json = format!(
+            r##"{{"type":"excalidraw","elements":[{{"id":"t","type":"text","x":0,"y":0,"width":90,"height":25,"text":"{text}","originalText":"{text}","fontSize":20}}]}}"##
+        );
+        assert!(st.paste_scene(&json, Some(at)));
+    }
+    r.focus();
+    r.cmd('f');
+    r.h.dispatch(&Event::TextInput("PEAR".into()));
+    assert!(r.node("1 of 2").is_some());
+    let shown = |r: &Rig| {
+        let e = r.el(&r.st().selection()[0]);
+        let p = r.st().to_screen((e.x, e.y));
+        assert!(
+            (0. ..1000.).contains(&p.x) && (0. ..640.).contains(&p.y),
+            "{p:?}"
+        );
+        e.text.clone()
+    };
+    assert_eq!(shown(&r), "Pear");
+    r.key(Key::Enter);
+    assert_eq!(shown(&r), "pear tree");
+    r.key(Key::Enter);
+    assert_eq!(shown(&r), "Pear", "it begins again");
+    r.key(Key::Escape);
+    assert!(!r.h.widget.is_asking());
+    assert_eq!(r.live().len(), 3, "nothing was changed");
+}
+
+#[test]
+fn a_shape_leads_to_a_page_and_to_nothing_that_runs() {
+    let mut r = Rig::new(two_boxes());
+    r.select(&["a"]);
+    r.focus();
+    r.cmd('k');
+    r.h.dispatch(&Event::TextInput("javascript:alert(1)".into()));
+    r.key(Key::Enter);
+    assert!(r.h.widget.is_asking(), "it stays open for another try");
+    assert_eq!(r.el("a").link, None);
+    r.cmd('a');
+    r.h.dispatch(&Event::TextInput("example.com/trees".into()));
+    r.key(Key::Enter);
+    assert_eq!(r.el("a").link.as_deref(), Some("https://example.com/trees"));
+    r.messages();
+    let (mark, _) = r.st().links()[0].clone();
+    let c = mark.center();
+    let at = r.win(c.x, c.y);
+    // It says where it leads before anybody presses it.
+    r.h.dispatch(&Event::PointerMove(r.win(300., 600.)));
+    let before = r.h.render().data;
+    r.h.dispatch(&Event::PointerMove(at));
+    assert!(r.h.render().data != before);
+    r.pull(at, at, at);
+    let opened = DiagramMessage::OpenLink("https://example.com/trees".into());
+    assert!(r.messages().contains(&opened));
+    // The mark is no part of the shape: pressing it moved and chose nothing.
+    assert_eq!((r.el("a").x, r.st().selection().len()), (400., 1));
+    // A drawing from somebody else is not trusted with other addresses.
+    for bad in [
+        "javascript:alert(1)",
+        "file:///etc/hosts",
+        "data:text/html,x",
+        "/etc/hosts",
+    ] {
+        let mut scene = two_boxes();
+        scene.elements[0].link = Some(bad.into());
+        assert!(Rig::new(scene.clone()).st().links().is_empty(), "{bad}");
+        let svg = rusty_gui::diagram::export_svg(&scene, &Default::default());
+        assert!(!svg.contains("<a "), "{bad}");
+    }
+}
+
+/// A picture of four colors, 40 by 20.
+fn four_colors() -> Vec<u8> {
+    let mut px = Vec::new();
+    for y in 0..20 {
+        for x in 0..40 {
+            px.extend(match (x < 20, y < 10) {
+                (true, true) => [255, 0, 0, 255],
+                (false, true) => [0, 255, 0, 255],
+                (true, false) => [0, 0, 255, 255],
+                (false, false) => [255, 255, 0, 255],
+            });
+        }
+    }
+    rusty_gui::png::encode_png(40, 20, &px)
+}
+
+#[test]
+fn a_picture_is_cut_by_its_edges_slides_behind_them_and_comes_back_whole() {
+    let mut r = Rig::new(empty_scene());
+    let st = r.h.widget.state_mut();
+    assert!(st.insert_image(&four_colors(), Some(Point::new(500., 300.))));
+    let id = st.selection()[0].clone();
+    // Ten times the size, so that a pixel is easy to hit.
+    r.h.widget.state_mut().set_selection(vec![id.clone()]);
+    let e = r.el(&id).clone();
+    assert_eq!((e.x, e.y, e.width, e.height), (480., 290., 40., 20.));
+    r.double_click((500., 300.));
+    assert_eq!(r.st().cropping(), Some(id.as_str()));
+    // The right edge to the middle: the two left colors stay.
+    r.drag((526., 300.), (506., 300.));
+    let e = r.el(&id).clone();
+    assert!(near(e.width, 20., 0.6) && near(e.x, 480., 0.1), "{e:?}");
+    let part = rusty_gui::diagram::Crop::of(&e).unwrap();
+    assert!(
+        near(part.width, 20., 0.6) && near(part.x, 0., 0.1),
+        "{part:?}"
+    );
+    assert_eq!((part.natural_width, part.natural_height), (40., 20.));
+    // Pulled to the left behind its edges, the right colors show, and no more than there is.
+    r.drag((490., 300.), (400., 300.));
+    let e = r.el(&id).clone();
+    let part = rusty_gui::diagram::Crop::of(&e).unwrap();
+    assert!(near(part.x, 20., 0.6) && near(e.x, 480., 0.1), "{part:?}");
+    let png = rusty_gui::diagram::export_png(r.scene(), &Default::default()).unwrap();
+    let image = rusty_gui::image::decode_png(&png).unwrap();
+    let (w, h) = (image.width(), image.height());
+    let at = |x: u32, y: u32| {
+        let i = ((y * w + x) * 4) as usize;
+        image.rgba()[i..i + 3].to_vec()
+    };
+    assert_eq!(at(w / 2, h / 2 - 4), [0, 255, 0]);
+    assert_eq!(at(w / 2, h / 2 + 4), [255, 255, 0]);
+    let svg = rusty_gui::diagram::export_svg(r.scene(), &Default::default());
+    assert!(svg.contains("<svg x=\"480\""), "the svg cuts it too");
+    // Enter ends it, and the handles resize again.
+    r.key(Key::Enter);
+    assert_eq!(r.st().cropping(), None);
+    r.menu_at((490., 300.));
+    r.choose("Show the whole picture");
+    let e = r.el(&id).clone();
+    assert_eq!(rusty_gui::diagram::Crop::of(&e), None);
+    assert!(near(e.width, 40., 0.1) && near(e.height, 20., 0.1), "{e:?}");
+}

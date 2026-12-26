@@ -26,9 +26,14 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 mod arrange;
+mod crop;
 mod elbow;
+mod find;
+mod holder;
 mod text;
 pub use arrange::Align;
+pub(super) use find::Ask;
+pub use find::link_marks;
 use text::TextEdit;
 
 use crate::{
@@ -59,12 +64,14 @@ pub enum Tool {
     Text,
     /// Insert an image (9).
     Image,
+    /// Named frame that holds shapes (F).
+    Frame,
     /// Eraser (E).
     Eraser,
 }
 impl Tool {
     /// Every tool in toolbar order.
-    pub const ALL: [Tool; 11] = [
+    pub const ALL: [Tool; 12] = [
         Tool::Select,
         Tool::Hand,
         Tool::Rectangle,
@@ -75,6 +82,7 @@ impl Tool {
         Tool::Freedraw,
         Tool::Text,
         Tool::Image,
+        Tool::Frame,
         Tool::Eraser,
     ];
     /// Human-readable name.
@@ -90,6 +98,7 @@ impl Tool {
             Tool::Freedraw => "Draw",
             Tool::Text => "Text",
             Tool::Image => "Image",
+            Tool::Frame => "Frame",
             Tool::Eraser => "Eraser",
         }
     }
@@ -106,6 +115,7 @@ impl Tool {
             Tool::Freedraw => 'p',
             Tool::Text => 't',
             Tool::Image => '9',
+            Tool::Frame => 'f',
             Tool::Eraser => 'e',
         }
     }
@@ -123,6 +133,7 @@ impl Tool {
             'p' | '7' => Tool::Freedraw,
             't' | '8' => Tool::Text,
             '9' => Tool::Image,
+            'f' => Tool::Frame,
             'e' | '0' => Tool::Eraser,
             _ => return None,
         })
@@ -138,6 +149,9 @@ pub enum DiagramMessage {
     SelectionChanged,
     /// The tool changed.
     ToolChanged(Tool),
+    /// A person wants to open the page or write to the address a shape leads to. It is an
+    /// `http`, `https` or `mailto` address.
+    OpenLink(String),
     /// The image tool was used at this scene point: pick a file and call
     /// [`DiagramState::insert_image`].
     ImageRequested(Point),
@@ -368,6 +382,14 @@ enum Interaction {
         center: P,
         start: f64,
     },
+    /// An edge of the part of a picture that shows is pulled, or the picture behind it.
+    Crop {
+        handle: Option<Handle>,
+        original: Box<Element>,
+        frame: OrientedBox,
+        pad: f64,
+        from: P,
+    },
     Create {
         id: String,
         from: P,
@@ -450,6 +472,10 @@ pub struct DiagramState {
     revision: u64,
     drag_mods: Modifiers,
     copied_style: Option<Style>,
+    /// The picture whose edges the handles move.
+    cropping: Option<String>,
+    /// What the widget is to ask next.
+    asks: Option<Ask>,
 }
 impl Default for DiagramState {
     fn default() -> Self {
@@ -486,6 +512,8 @@ impl Default for DiagramState {
             revision: 0,
             drag_mods: Modifiers::default(),
             copied_style: None,
+            cropping: None,
+            asks: None,
         }
     }
 }
@@ -518,6 +546,7 @@ impl DiagramState {
         self.interaction = Interaction::None;
         self.text = None;
         self.before = None;
+        self.cropping = None;
         // A new inbox drops whatever was still loading for the previous scene.
         self.images.clear();
         self.images_revision += 1;
@@ -697,6 +726,7 @@ impl DiagramState {
         if !same(&ids, &self.selection) {
             self.selection = ids;
             self.outbox.push(DiagramMessage::SelectionChanged);
+            self.cropping = None;
         }
     }
     /// Selects every visible element.
@@ -969,10 +999,13 @@ impl DiagramState {
         let copies = self.clone_elements(&sel, (10., 10.));
         let ids: Vec<String> = copies
             .iter()
-            .filter(|e| e.container_id.is_none())
+            .filter(|e| e.container_id.is_none() && e.frame_id.is_none())
             .map(|e| e.id.clone())
             .collect();
-        self.edit(|s| s.scene.elements.extend(copies));
+        self.edit(|s| {
+            s.scene.elements.extend(copies);
+            s.settle_frames(&ids);
+        });
         self.set_selection(ids);
     }
     /// Moves the selection by a scene offset (arrow keys).
@@ -990,6 +1023,7 @@ impl DiagramState {
                 }
             }
             s.update_bindings(&ids);
+            s.settle_frames(&ids);
         });
     }
 
@@ -1087,6 +1121,7 @@ impl DiagramState {
                     .push(FileEntry::from_bytes(file_id.clone(), mime, bytes));
             }
             s.scene.elements.push(e);
+            s.settle_frames(std::slice::from_ref(&id));
         });
         self.set_selection(vec![id]);
         self.tool = Tool::Select;
@@ -1126,7 +1161,7 @@ impl DiagramState {
         let files = scene.files;
         let sel: Vec<String> = copies
             .iter()
-            .filter(|e| e.container_id.is_none())
+            .filter(|e| e.container_id.is_none() && e.frame_id.is_none())
             .map(|e| e.id.clone())
             .collect();
         self.edit(|s| {
@@ -1136,6 +1171,7 @@ impl DiagramState {
                     s.scene.files.push(f);
                 }
             }
+            s.settle_frames(&sel);
         });
         self.set_selection(sel);
         true
@@ -1214,6 +1250,7 @@ impl DiagramState {
             .filter(|id| self.scene.element(id).is_some_and(|e| !e.is_deleted))
             .collect();
         self.text = None;
+        self.cropping = None;
         self.interaction = Interaction::None;
         self.revision += 1;
         self.outbox.push(DiagramMessage::Changed);
@@ -1247,8 +1284,10 @@ impl DiagramState {
         }
     }
 
+    /// `ids` with the text in those shapes, and with all that lies in those frames.
     fn with_bound_text(&self, ids: &[String]) -> Vec<String> {
-        let mut out: Vec<String> = ids.to_vec();
+        let ids = self.with_contents(ids);
+        let mut out = ids.clone();
         for e in self.scene.visible() {
             if e.kind == ElementKind::Text
                 && e.container_id.as_ref().is_some_and(|c| ids.contains(c))
@@ -1336,6 +1375,13 @@ impl DiagramState {
         if kind.is_linear() {
             e.points = vec![(0., 0.)];
         }
+        if kind == ElementKind::Frame {
+            // It looks the same whatever the next shape will look like.
+            e.stroke_color = "#bbb".into();
+            e.background_color = "transparent".into();
+            (e.stroke_width, e.roughness, e.opacity) = (2., 0., 100.);
+            e.stroke_style = "solid".into();
+        }
         e
     }
 
@@ -1378,7 +1424,7 @@ impl DiagramState {
                 .filter_map(|(b, t)| Some((remap(b)?, t.clone())))
                 .collect();
             e.container_id = e.container_id.as_deref().and_then(remap);
-            e.frame_id = None;
+            e.frame_id = e.frame_id.as_deref().and_then(remap);
             e.index = None;
             for slot in [&mut e.start_binding, &mut e.end_binding] {
                 *slot = slot.take().and_then(|mut b| {
@@ -1489,6 +1535,8 @@ impl DiagramState {
             .find(|e| {
                 !e.is_deleted
                     && e.kind.is_bindable()
+                    // An arrow in a frame meets what is in it, not the frame.
+                    && e.kind != ElementKind::Frame
                     && e.container_id.is_none()
                     && e.id != arrow_id
                     && geom::near_shape(e, p, tol)
@@ -1642,14 +1690,20 @@ impl DiagramState {
         };
         rot((b.center.0 + off.0, b.center.1 + off.1), b.center, b.angle)
     }
+    /// Whether the selection has a handle to turn it.
+    fn turns(&self) -> bool {
+        let sel = self.selected_elements();
+        self.cropping.is_none() && !sel.iter().any(|e| e.kind == ElementKind::Frame)
+    }
     fn hit_handle(&self, pos: Point) -> Option<Handle> {
         let b = self.selection_box()?;
         let r = if self.touch { 14. } else { 9. };
+        let edges = |h: &Handle| self.turns() || *h != Handle::Rotate;
         let near = |h: Handle| {
             let s = self.to_screen(self.handle_point(&b, h));
             (s.x - pos.x).abs() <= r && (s.y - pos.y).abs() <= r
         };
-        if near(Handle::Rotate) {
+        if edges(&Handle::Rotate) && near(Handle::Rotate) {
             return Some(Handle::Rotate);
         }
         Handle::RESIZE.into_iter().find(|&h| near(h))
@@ -1854,13 +1908,19 @@ impl DiagramState {
         match self.tool {
             Tool::Select => self.select_down(pos, p, m),
             Tool::Hand => {}
-            Tool::Rectangle | Tool::Diamond | Tool::Ellipse | Tool::Arrow | Tool::Line => {
+            Tool::Rectangle
+            | Tool::Diamond
+            | Tool::Ellipse
+            | Tool::Arrow
+            | Tool::Line
+            | Tool::Frame => {
                 self.checkpoint();
                 let kind = match self.tool {
                     Tool::Rectangle => ElementKind::Rectangle,
                     Tool::Diamond => ElementKind::Diamond,
                     Tool::Ellipse => ElementKind::Ellipse,
                     Tool::Arrow => ElementKind::Arrow,
+                    Tool::Frame => ElementKind::Frame,
                     _ => ElementKind::Line,
                 };
                 let at = self.snap(p, &[]);
@@ -1913,6 +1973,13 @@ impl DiagramState {
     }
 
     fn select_down(&mut self, pos: Point, p: P, m: Modifiers) {
+        if self.crop_down(pos, p) {
+            return;
+        }
+        if let Some(to) = self.hit_link(pos) {
+            self.outbox.push(DiagramMessage::OpenLink(to));
+            return;
+        }
         if let Some(h) = self.hit_handle(pos) {
             let Some(b) = self.selection_box() else {
                 return;
@@ -1972,7 +2039,7 @@ impl DiagramState {
                     let copies = self.clone_elements(&ids, (0., 0.));
                     let sel: Vec<String> = copies
                         .iter()
-                        .filter(|e| e.container_id.is_none())
+                        .filter(|e| e.container_id.is_none() && e.frame_id.is_none())
                         .map(|e| e.id.clone())
                         .collect();
                     self.scene.elements.extend(copies);
@@ -2104,6 +2171,19 @@ impl DiagramState {
                     moved: true,
                     toggle,
                 };
+                HANDLED
+            }
+            Interaction::Crop {
+                handle,
+                original,
+                frame,
+                pad,
+                from,
+            } => {
+                match handle {
+                    Some(h) => self.crop_to(h, &original, frame, pad, p),
+                    None => self.slide_picture(&original, (p.0 - from.0, p.1 - from.1)),
+                }
                 HANDLED
             }
             Interaction::Resize {
@@ -2298,7 +2378,9 @@ impl DiagramState {
                 self.retarget_arrow(id, &[shape]);
             }
         }
-        self.set_selection(vec![id.to_owned()]);
+        let id = id.to_owned();
+        self.settle_frames(std::slice::from_ref(&id));
+        self.set_selection(vec![id]);
         if !self.tool_locked {
             self.set_tool(Tool::Select);
         }
@@ -2333,10 +2415,21 @@ impl DiagramState {
                         self.selection.clear();
                         self.set_selection(rest);
                     }
+                } else {
+                    // What was pulled along in its frame stays there.
+                    self.settle_frames(&self.selection.clone());
                 }
                 self.finish();
             }
-            Interaction::Resize { .. } | Interaction::Rotate { .. } => self.finish(),
+            Interaction::Resize { .. } => {
+                let ids = self.selection.clone();
+                for id in &ids {
+                    self.fill_frame(id);
+                }
+                self.settle_frames(&ids);
+                self.finish();
+            }
+            Interaction::Rotate { .. } | Interaction::Crop { .. } => self.finish(),
             Interaction::Create { id, .. } => {
                 let (small, linear, kind) =
                     self.scene
@@ -2361,7 +2454,11 @@ impl DiagramState {
                 } else if linear {
                     self.finish_linear(&id);
                 } else {
-                    let _ = kind;
+                    if kind == ElementKind::Frame {
+                        self.fill_frame(&id);
+                    } else {
+                        self.settle_frames(std::slice::from_ref(&id));
+                    }
                     self.set_selection(vec![id.clone()]);
                     if !self.tool_locked {
                         self.set_tool(Tool::Select);
@@ -2374,6 +2471,7 @@ impl DiagramState {
                     e.fit_to_points();
                     e.touch();
                 }
+                self.settle_frames(std::slice::from_ref(&id));
                 self.finish();
             }
             Interaction::Vertex { id, index } => {
@@ -2552,6 +2650,43 @@ impl DiagramState {
         self.update_bindings(&ids);
     }
 
+    /// What a second press on a shape does, or Enter: a picture is cropped, a frame gets a
+    /// name, everything else text.
+    fn open_up(&mut self, e: &Element) {
+        match e.kind {
+            ElementKind::Image => {
+                self.begin_crop();
+            }
+            ElementKind::Frame => self.asks = Some(Ask::Name(e.id.clone())),
+            _ => {
+                self.label(e);
+            }
+        }
+    }
+    /// A press while a picture is cropped. `false` when it was beside the picture.
+    fn crop_down(&mut self, pos: Point, p: P) -> bool {
+        let Some(id) = self.cropping.clone() else {
+            return false;
+        };
+        let handle = self.hit_handle(pos);
+        let found = self.scene.element(&id).cloned();
+        if let (Some(e), Some(frame)) = (found, self.selection_box()) {
+            if handle.is_some() || hit(&e, p, 0.) {
+                self.checkpoint();
+                self.interaction = Interaction::Crop {
+                    handle,
+                    original: Box::new(e),
+                    frame,
+                    pad: HANDLE_PAD / self.zoom,
+                    from: p,
+                };
+                return true;
+            }
+        }
+        self.end_crop();
+        false
+    }
+
     fn double_click(&mut self, pos: Point) -> Handled {
         self.pointer = pos;
         let p = self.to_scene(pos);
@@ -2591,7 +2726,8 @@ impl DiagramState {
         {
             Some(e) if e.kind == ElementKind::Text => self.edit_text_of(&e.id),
             Some(e) => {
-                self.label(&e);
+                self.set_selection(vec![e.id.clone()]);
+                self.open_up(&e);
             }
             None => self.begin_text(p, None),
         }
@@ -2685,6 +2821,8 @@ impl DiagramState {
             Key::Escape => {
                 if matches!(self.interaction, Interaction::Multi { .. }) {
                     self.finish_multi();
+                } else if self.cropping.is_some() {
+                    self.end_crop();
                 } else if self.tool != Tool::Select {
                     self.set_tool(Tool::Select);
                 } else {
@@ -2696,10 +2834,12 @@ impl DiagramState {
                     self.finish_multi();
                 } else if let [e] = self.selected_elements().as_slice() {
                     let e = (*e).clone();
-                    if e.kind == ElementKind::Text {
+                    if self.cropping.is_some() {
+                        self.end_crop();
+                    } else if e.kind == ElementKind::Text {
                         self.edit_text_of(&e.id);
                     } else {
-                        self.label(&e);
+                        self.open_up(&e);
                     }
                 }
             }
@@ -2736,7 +2876,10 @@ impl DiagramState {
                 'd' => self.duplicate(),
                 'c' if m.alt => self.copy_style(),
                 'v' if m.alt => self.paste_style(),
-                'l' if m.shift => self.lock_selection(),
+                // Without a selection the key is free for the owner of the editor.
+                'l' if m.shift && !self.selection.is_empty() => self.lock_selection(),
+                'f' if !m.shift => self.asks = Some(Ask::Find),
+                'k' if !self.selection.is_empty() => self.asks = Some(Ask::Link),
                 'g' if m.shift => self.ungroup(),
                 'g' => self.group(),
                 'c' => {
@@ -2955,6 +3098,9 @@ impl DiagramState {
             if let Some((shown, _)) = composed.as_ref().filter(|(c, _)| c.id == e.id) {
                 e = shown.clone();
             }
+            if let Some(all) = self.behind_crop(&e) {
+                out.push(Cow::Owned(all));
+            }
             if in_view(&e, seen) {
                 out.push(e);
             }
@@ -2982,8 +3128,10 @@ impl DiagramState {
             frame.with_transform(view, |f| {
                 for e in elements {
                     let cache = Some(&mut *shapes);
-                    draw_label_gap(f, &self.scene, e, canvas);
-                    draw_element_cached(f, e, &self.images, dark, canvas, cache);
+                    super::frame::within(f, &self.scene, e, |f| {
+                        draw_label_gap(f, &self.scene, e, canvas);
+                        draw_element_cached(f, e, &self.images, dark, canvas, cache);
+                    });
                 }
             });
         });
@@ -3057,6 +3205,7 @@ impl DiagramState {
             surface: theme.palette.surface,
             radius: theme.radii.xs,
             marks: self.text_marks(),
+            cropping: self.cropping.is_some(),
         };
         if layers.overlay.as_ref().is_none_or(|(k, _)| *k != key) {
             let mut frame = Frame::new(local.size(), scale);
@@ -3183,7 +3332,8 @@ impl DiagramState {
                 .close();
             frame.stroke(&pb.build(), line);
             let size = if self.touch { 12. } else { 8. };
-            for h in Handle::RESIZE.into_iter().chain([Handle::Rotate]) {
+            let turns = self.turns().then_some(Handle::Rotate);
+            for h in Handle::RESIZE.into_iter().chain(turns) {
                 let s = self.to_screen(self.handle_point(&b, h));
                 if h == Handle::Rotate {
                     frame.fill(
@@ -3288,6 +3438,7 @@ struct OverlayKey {
     surface: Color,
     radius: f32,
     marks: Vec<[P; 4]>,
+    cropping: bool,
 }
 
 /// The rasterized layers of [`DiagramState::paint_layers`], with what each shows.
@@ -3339,7 +3490,10 @@ impl CanvasProgram<DiagramMessage> for DiagramProgram {
     fn cursor(&self, st: &DiagramState, point: Point) -> CursorIcon {
         match st.tool {
             Tool::Select => {
-                if st.hit_handle(point).is_some() || st.hover.is_some() {
+                if st.hit_handle(point).is_some()
+                    || st.hover.is_some()
+                    || st.hit_link(point).is_some()
+                {
                     CursorIcon::Pointer
                 } else {
                     CursorIcon::Default
