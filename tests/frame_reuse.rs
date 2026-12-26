@@ -375,7 +375,7 @@ impl W {
                 )
                 .with_content_size(Size::new(400., 300.)),
             ),
-            Kind::Text => Self::Text(Text::new(text)),
+            Kind::Text => Self::Text(Text::new(text).with_tab_stop(true)),
         }
     }
     fn widget(&mut self) -> &mut dyn Widget {
