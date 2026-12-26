@@ -75,6 +75,10 @@ alt: Tiles fill while a picture is drawn, a lighthouse appears coarse and become
 caption: `ai_workbench --widget image-generation` draws a picture in thirty steps.
 ```
 
+## Messages and tasks
+
+`message_driven` is a small app of ready controls whose state only `update` changes. It looks something up on another thread and shows the answer when it is there. [How it works](../AI-GUIDE.md#recipe-3-messages-tasks-and-ready-controls).
+
 ## Voice, figures, fields and boards
 
 Four examples show the widgets of one guide each, and the gallery has them all. `--widget <name>` opens a single one.

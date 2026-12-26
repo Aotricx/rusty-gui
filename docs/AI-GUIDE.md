@@ -11,15 +11,17 @@ Use [portable application hosts](PORTABLE.md) to share a root widget between the
 
 ## 1. The 30-Second Mental Model
 
-`rusty-gui` gives you **two complementary ways** to build UIs, both backed by the same OKLCH design system, TrueType/CoreText font engine, SDF 2D painter, Metal GPU / tiled CPU renderer, and automated geometry prober:
+`rusty-gui` gives you **three ways** to build UIs, all backed by the same OKLCH design system, TrueType/CoreText font engine, SDF 2D painter, Metal GPU / tiled CPU renderer, and automated geometry prober:
 
 1. **Direct Stateful `Widget` Composition** (what almost every app should use):
    - Put built-in widgets into containers and the page into a `WindowRoot`, the root that handles background, margin, focus, phone width and dialogs. Keep a hold on a control with `shared(..)`. [Recipe 1](#recipe-1-a-window-and-its-test) is a whole app, and the folder [`template`](../template/README.md) a project to copy.
    - Every control implements `rusty_gui::Widget` (`id`, `measure`, `layout`, `paint`, `handle_event`, optional `ime_cursor_rect`).
    - In a widget of your own, lay out children with `Rect` or `src/layout_engine/` (`solve_flex`, `solve_grid`, `solve_split`, `solve_scrollable`) or container widgets (`Row`, `Column`, `Container`, `Stack`, `Grid`, `Responsive`, `PaneGrid`, `Scrollable`).
    - Pass `&UiContext` everywhere. Read state directly from widgets (`btn.was_clicked()`, `input.value()`, `tabs.selected()`, `selector.take_changed()`).
-2. **Reactive Elm-Style `Application` + `ApplicationHost`** (for message-driven apps that draw their own controls):
-   - There are elements for transitions, cached and stateful parts, but none for the built-in controls: `examples/reactive.rs` writes its own for a button. Take the first way if you want the widgets below. Work on other threads reaches it through a [`WindowHandle`](site/concepts.md#async-work).
+2. **Messages over ready controls: `ReactiveApp` + `RuntimeDriver` in a `WindowRoot`** (for a state that only `update` changes, with async tasks and subscriptions):
+   - The window is the one of the first way. After every event it sends messages, drains the driver and shows the new state in the controls. [Recipe 3](#recipe-3-messages-tasks-and-ready-controls) and `examples/message_driven.rs` are whole apps.
+3. **`Application` + `ApplicationHost`** (for an interface you draw yourself from the state):
+   - There are elements for transitions, cached and stateful parts, but none for the built-in controls: `examples/reactive.rs` writes its own for a button. Take one of the other ways if you want the widgets below: focus, the keyboard of a phone, popups, dialogs and what a screen reader does are theirs. Work on other threads reaches the first one through a [`WindowHandle`](site/concepts.md#async-work).
    - Implement `rusty_gui::Application` (`init`, `update -> Task<M>`, `view -> Element<'_, M>`, `subscription -> Subscription<M>`, `theme`, `title`).
    - Run through `ApplicationHost<A>` (which itself implements `Widget`, so it plugs straight into `run_window` and `HeadlessHost`!).
 
@@ -243,7 +245,7 @@ Guide: [guides.md](site/guides.md). See `examples/guides.rs`.
 | Process that outlives the app | `DaemonDir::new(dir)?.spawn("name", DaemonCommand::new(exe).inherit(fd), timeout)`; the daemon calls `daemon::publish_endpoint(&Endpoint::Unix(path))`; later `dir.find("name")` and `dir.connect("name")` |
 | Watch a folder tree | `Watcher::new(root, Duration::from_millis(150), window_sink(&handle))`; widgets decode `WatchEvent::from_event(&ev)`; `rescan` means re-read the tree |
 | Open the first window sooner | `rusty_gui::prepare_window()` as the first line of `main`, before the application loads its state (macOS compiles the Metal programs meanwhile) |
-| Remember settings until the next start | `platform::saved::read("my-app", "dark")`, `saved::write("my-app", "dark", "yes")?`, `saved::folder("my-app")` for files of your own. A file on a computer, `localStorage` in a browser |
+| Remember settings until the next start | `platform::saved::read("my-app", "dark")`, `saved::write("my-app", "dark", "yes")?`, `saved::folder("my-app")` for files of your own. A file on a computer or phone, `localStorage` in a browser |
 | Build an own app for browsers | `platform::web::main(env!("CARGO_MANIFEST_DIR"), "Title")` in `src/bin/web.rs`, then `cargo run --bin web -- --serve`. See [mount an application](PORTABLE.md#mount-an-application) |
 | Wake a window from any thread | `let h = WindowHandle::new(); run_window(config.with_handle(h.clone()), w)`; then `h.wake()`, `h.request_redraw()`, `h.post_user_event(tag, data)`, `h.post_event(ev)`, `h.waker()` (an `Arc<dyn Fn() + Send + Sync>`); widgets receive `Event::Wake` / `Event::User`. Headless: `host.handle()` + `host.pump_wakes()` |
 | Non-blocking file dialogs | `FileDialog::new().pick_file_async(&handle)` -> `DialogRequestId`; result arrives as `Event::FileDialog(FileDialogEvent { request, outcome })`; `pick_*_channel(Some(&handle))` returns a `Receiver` instead |
@@ -374,9 +376,70 @@ let _screen = WindowRoot::new(selector.clone()).on_event(move |screen, _| {
 });
 ```
 
-### Recipe 3: Reactive Elm `Application` with Async `Task::perform` / `Task::then`
+### Recipe 3: Messages, tasks and ready controls
 
-See [`examples/reactive.rs`](../examples/reactive.rs) and `src/runtime/application.rs`:
+The controls send messages, `update` alone changes the state, and one function shows the state in the controls. It needs no widget of your own.
+
+```rust,no_run
+use rusty_gui::{platform::WindowHandle, prelude::*, runtime::{ReactiveApp, RuntimeDriver, Task}};
+
+struct Notes { text: String, busy: bool }
+enum Message { Load, Loaded(String) }
+
+impl ReactiveApp for Notes {
+    type Message = Message;
+    fn new() -> (Self, Task<Message>) {
+        (Self { text: "Nothing is open.".into(), busy: false }, Task::none())
+    }
+    fn update(&mut self, message: Message) -> Task<Message> {
+        match message {
+            Message::Load => {
+                self.busy = true;
+                // Runs on another thread. What it returns is the next message.
+                Task::blocking(|| {
+                    let text = std::fs::read_to_string("notes.txt");
+                    Message::Loaded(text.unwrap_or_else(|error| error.to_string()))
+                })
+            }
+            Message::Loaded(text) => {
+                *self = Self { text, busy: false };
+                Task::none()
+            }
+        }
+    }
+}
+
+fn main() -> Result<(), String> {
+    let load = shared(Button::new("Load"));
+    let text = shared(Text::new(""));
+    let page = Column::new().push(load.clone()).push(text.clone());
+
+    let button = load.clone();
+    let show = move |notes: &Notes| {
+        button.borrow_mut().set_disabled(notes.busy);
+        text.borrow_mut().set_text(notes.text.clone());
+    };
+    let mut app = RuntimeDriver::<Notes>::new();
+    show(app.app()); // the first picture
+
+    let handle = WindowHandle::new();
+    let waker = handle.waker();
+    app.mailbox().set_wake_hook(move || waker()); // a task that is done wakes the window
+    let screen = WindowRoot::new(page).on_event(move |_, event| {
+        if load.borrow_mut().was_clicked() {
+            app.send(Message::Load);
+        }
+        app.dispatch_event(event); // keys for `subscription`
+        if app.drain_until_idle(16) > 0 {
+            show(app.app());
+        }
+    });
+    let config = WindowConfig::desktop("Notes", 600, 320, Theme::default_dark());
+    run_window(config.with_handle(handle), screen)
+}
+```
+
+[`examples/message_driven.rs`](../examples/message_driven.rs) has a field, a list and tests that wait for nothing: `RuntimeDriver::deterministic_seeded(1)` runs the tasks in the thread of the test. For an interface drawn from the state see [`examples/reactive.rs`](../examples/reactive.rs) and `src/runtime/application.rs`. In both:
 - Return `Task::perform(future, Message::Loaded)` or chain sequential work with `Task::then`.
 - Subscribe to timers (`Subscription::every`) or background workers (`Subscription::worker`) with automatic cancellation when the subscription leaves `subscription()`.
 - Test async workflows deterministically with zero sleeps using `FakeClock` + `TestDriver`.

@@ -29,6 +29,7 @@ public final class GalleryActivity extends Activity {
         else getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
         boolean dark = (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
             == Configuration.UI_MODE_NIGHT_YES;
+        remember();
         // What the new program asks for is not for the view of an activity that is about to go.
         Native.host = null;
         instance = Native.init(dark, !ValueAnimator.areAnimatorsEnabled(), route(getIntent()));
@@ -53,6 +54,16 @@ public final class GalleryActivity extends Activity {
         setContentView(root);
         host.requestFocus();
         host.appear();
+    }
+
+    // Where `platform::saved` keeps things. It is said once, before Rust has threads that read it.
+    private void remember() {
+        String files = getFilesDir().getPath();
+        if (files.equals(android.system.Os.getenv("HOME"))) return;
+        try { android.system.Os.setenv("HOME", files, true); }
+        catch (android.system.ErrnoException none) {
+            android.util.Log.w("RustyGUI", "Settings are not remembered", none);
+        }
     }
 
     // The page moves with the keyboard, frame by frame.

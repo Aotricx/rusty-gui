@@ -71,7 +71,7 @@ if let Some((name, _)) = loans.take_pressed() {
 
 let profit = BarChart::grouped(
     ["Spring", "Summer", "Autumn"],
-    [("2025", [18.2, 24.5, -6.4]), ("2026", [21.7, 29.3, 9.9])],
+    [("2025", vec![18.2, 24.5, -6.4]), ("2026", vec![21.7, 29.3, 9.9])],
 )
 .with_format(|value| format!("{value:.1} k€"))
 .with_direction(BarDirection::Across);

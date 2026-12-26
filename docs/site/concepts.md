@@ -225,4 +225,4 @@ fn main() -> Result<(), String> {
 }
 ```
 
-In the message-driven style, `Application::update` returns a `Task` for work that finishes later, and `subscription` describes streams of events such as timers. Tests replace the clock with a fake one and step it by hand, so timing is deterministic. The [builder's guide](../AI-GUIDE.md#deterministic-async-tests-testscheduler) shows the pattern.
+When there is more of this than one line can take, let messages carry it. `ReactiveApp::update` is then the only place that changes the state, returns a `Task` for work that finishes later, and `subscription` describes streams of events such as timers. Tests replace the clock with a fake one and step it by hand, so timing is deterministic. [Messages, tasks and ready controls](../AI-GUIDE.md#recipe-3-messages-tasks-and-ready-controls) shows how a `WindowRoot` drives it. The [builder's guide](../AI-GUIDE.md#deterministic-async-tests-testscheduler) shows the pattern.

@@ -210,7 +210,7 @@ On an edge-to-edge screen, Tab in a scrollable page and keyboard selection in a 
 | Call | For |
 | --- | --- |
 | `on_appearance` | Light, dark, more contrast and the text size of the system. Answer with the theme, for example `theme.with_text_scale(look.text_scale)` |
-| `on_save` | Words that bring a person back to the same page with the same draft after the system ended the app. Leave out secrets, they are kept unencrypted |
+| `on_save` | Words that bring a person back to the same page with the same draft after the system ended the app. Leave out secrets, they are kept unencrypted. Settings that hold for every start belong into `platform::saved` |
 | `on_route` | A link or a notification while the app is open. Anybody can make a link, so show a place and never do what it says |
 | `edge_to_edge` | Draw under the status bar and to the lower edge. Keep text and controls inside `overlay::safe_area()`. Scroll areas, sheets, menus and the widgets for phones do it by themselves |
 
