@@ -36,8 +36,8 @@ fn a_child_of_a_program_in_a_terminal_does_not_stop_at_the_terminal() {
         let command = rusty_gui::terminal::pty::PtyCommand::new(itself.to_string_lossy())
             .args(["--exact", name, "--nocapture"])
             .env(INSIDE, "1");
-        let mut pty = rusty_gui::terminal::pty::PosixPty::spawn_command(&command, None)
-            .expect("a terminal");
+        let mut pty =
+            rusty_gui::terminal::pty::PosixPty::spawn_command(&command, None).expect("a terminal");
         let end = Instant::now() + Duration::from_secs(20);
         let mut said = String::new();
         while !pty.output_closed() && Instant::now() < end {

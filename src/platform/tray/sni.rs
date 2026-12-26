@@ -510,7 +510,11 @@ pub(super) fn spawn(
         {
             return;
         }
-        if m.body.get(2).and_then(Value::as_str).is_none_or(str::is_empty) {
+        if m.body
+            .get(2)
+            .and_then(Value::as_str)
+            .is_none_or(str::is_empty)
+        {
             needed(true);
             return;
         }
