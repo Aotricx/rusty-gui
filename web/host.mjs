@@ -182,7 +182,7 @@ export async function mount(root,url,{route='',dark=false,compact,onActivity,onE
         if(film&&!document.fullscreenElement){film=0;dispatch(35,0,0,3);}
     });
     let scheduled=0, resting=0, last=0, flags=0, scale=1, disposed=false, wheelEnd, revision=-1, nodes=[];
-    let byKey=false, click, escapeTab=false, escapes=0, chord=0;
+    let byKey=false, click, escapeTab=false, escapes=0, chord=0, given='';
     let composition=false, session=0, editing=false, swap=false, drag, inertia=0;
     const cursors=['default','pointer','text','grab','grabbing','ew-resize','ns-resize','not-allowed','crosshair'];
     function request() {
@@ -650,7 +650,7 @@ export async function mount(root,url,{route='',dark=false,compact,onActivity,onE
     on(surface,'pointerdown',()=>{byKey=false;},{capture:true});
     on(surface,'keydown',e=>{
         canvas.style.outline='';
-        byKey=true;
+        byKey=true;given='';
         if(e.isComposing||composition)return;
         // The phone takes back a letter itself, and with it a word it had corrected.
         if(prose&&!reading&&heard&&e.key==='Backspace'&&!e.metaKey&&!e.altKey&&!e.ctrlKey)return;
@@ -671,7 +671,8 @@ export async function mount(root,url,{route='',dark=false,compact,onActivity,onE
             return;
         }
         if(e.key==='Enter'&&kind===2&&covered>0&&editing)return;
-        const r=key(7,keyName(e),e);
+        given=keyName(e);
+        const r=key(7,given,e);
         if(!/^(Shift|Control|Alt|Meta)$/.test(e.key)){
             escapes=e.key==='Escape'?escapes+1:0;
             escapeTab=e.key==='Escape'&&(!(r&1)||escapes>1);
@@ -691,6 +692,8 @@ export async function mount(root,url,{route='',dark=false,compact,onActivity,onE
         if((heard||prose&&shared===''&&!command)&&command!=='Enter')return;
         if(command){
             forget();e.preventDefault();
+            // Rust had this key already and let the browser go on with it.
+            if(command===given){given='';return;}
             // Where Enter sends, the key of a phone for a new line has to be one.
             send(7,0,0,0,0,+(command==='Enter'&&kind===2&&covered>0),command);
         }

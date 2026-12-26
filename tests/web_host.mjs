@@ -1037,3 +1037,16 @@ test('larger text of a phone enlarges the screen and stays with the keyboard ope
     assert.deepEqual(size(402,800,40),[320,637],'never narrower than the smallest phone');
     assert.deepEqual(size(800,340,20),[753,320],'turned on its side');
 });
+
+test('one press of Enter in a field reaches the application once', async t => {
+    // The application does not say that it handled the key, so the browser goes on with it.
+    const f=await fixture(t);
+    for(const key of ['Enter','Unidentified']) { // a keyboard, and the one of an Android phone
+        for(let i=0;i<2;i++) {
+            f.press(key,{target:f.editor});
+            f.editor.handlers.beforeinput({inputType:'insertLineBreak',cancelable:true,preventDefault(){}});
+            const enters=f.events.splice(0).filter(e=>e.kind===7&&e.text==='Enter');
+            assert.equal(enters.length,1,key);
+        }
+    }
+});
