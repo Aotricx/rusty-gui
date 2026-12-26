@@ -18,7 +18,9 @@ use crate::{
     ImeEvent, Key, LayoutNode, Modifiers, MouseButton, Point, Rect, Semantics, Size, UiContext,
     Widget, WidgetId, WidgetRole,
     clipboard::{Clipboard, SystemClipboard},
-    code::{CodeModel, Edited, Finder, Movement, RowMap, Selection, WrapMap, cols_after, line_cols},
+    code::{
+        CodeModel, Edited, Finder, Movement, RowMap, Selection, WrapMap, cols_after, line_cols,
+    },
     event::is_shortcut,
     font,
     input::CursorIcon,

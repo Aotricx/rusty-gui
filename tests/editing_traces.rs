@@ -153,7 +153,11 @@ fn cut_keeps_the_selection_when_the_clipboard_is_busy() {
     }
     let fields: [Box<dyn Widget>; 2] = [
         Box::new(CodeEditor::new("draft", syntax::Lang::Plain).with_clipboard(Busy)),
-        Box::new(RichTextEditor::new().with_markdown("draft").with_clipboard(Busy)),
+        Box::new(
+            RichTextEditor::new()
+                .with_markdown("draft")
+                .with_clipboard(Busy),
+        ),
     ];
     let mut values = Vec::new();
     for field in fields {

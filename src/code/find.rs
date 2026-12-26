@@ -116,7 +116,11 @@ impl Finder {
 
     /// When highlights were capped, build one undoable replacement instead of
     /// allocating a selection and a history entry for every occurrence.
-    pub(crate) fn replace_span(&self, doc: &Document, with: &str) -> Option<(Range<usize>, String)> {
+    pub(crate) fn replace_span(
+        &self,
+        doc: &Document,
+        with: &str,
+    ) -> Option<(Range<usize>, String)> {
         let mut found = matches(doc, &self.query, self.options);
         let mut span = found.next()?;
         let mut text = with.to_owned();
