@@ -155,6 +155,57 @@ fn pointer_click_focuses_and_places_caret_via_hit_test() {
 }
 
 #[test]
+fn a_field_with_a_symbol_reads_like_the_search_field() {
+    let text_x = |node: &LayoutNode| node.content_bounds.map(|r| r.x);
+    let (theme, search) = (Theme::default_dark, rusty_gui::SearchField::new());
+    let mut search = HeadlessHost::new(search, theme(), 320, 100, 2.0, false);
+    let plain = TextBox::new().with_placeholder("Search");
+    let field = plain.with_leading_icon(rusty_gui::IconName::Search);
+    let mut field = HeadlessHost::new(field, theme(), 320, 100, 2.0, false);
+    let words = text_x(&search.layout().children[0]);
+    assert!(words.is_some());
+    let node = field.layout();
+    assert_eq!(text_x(&node), words);
+    // The symbol belongs to the field: a click on it begins to type.
+    let symbol = Point::new(node.bounds.x + 20., node.bounds.center().y);
+    field.dispatch(&pointer_down(symbol));
+    assert_eq!(field.focused, Some(field.widget.id()));
+}
+
+#[test]
+fn a_field_in_a_shared_frame_keeps_its_room_and_draws_no_edge() {
+    let edges = |shared| {
+        let field = TextBox::new().with_value("Hello").with_shared_frame(shared);
+        let mut host = HeadlessHost::new(field, Theme::default_dark(), 320, 100, 2.0, false);
+        let words = host.layout().content_bounds;
+        // Everything but the words and the clip around them belongs to the frame.
+        let scene = host.record_scene();
+        let edges = scene.commands.iter();
+        let edges = edges.filter(|c| matches!(c.primitive, Primitive::Quad(_)));
+        (words, edges.count())
+    };
+    let (framed, shared) = (edges(false), edges(true));
+    assert_eq!(framed.0, shared.0);
+    assert!(framed.1 > 0);
+    assert_eq!(shared.1, 0);
+}
+
+#[test]
+fn a_title_written_in_place_has_the_weight_of_a_title() {
+    let title = |weight| {
+        let field = TextBox::new().with_value("Quarterly planning");
+        let field = field.with_weight(weight);
+        let mut host = HeadlessHost::new(field, Theme::default_dark(), 320, 100, 2.0, false);
+        let node = host.layout();
+        host.dispatch(&pointer_down(node.bounds.center()));
+        host.dispatch(&key_down(Key::End));
+        let edge = host.widget.ime_cursor_rect(&host.context()).map(|r| r.x);
+        edge.expect("the caret stands after the words")
+    };
+    assert!(title(FontWeight::SemiBold) > title(FontWeight::Regular));
+}
+
+#[test]
 fn hover_state_tracks_pointer_move() {
     let mut host = HeadlessHost::new(
         TextBox::new().with_placeholder("Hover me"),

@@ -31,7 +31,7 @@ mod words;
 
 #[cfg(target_os = "macos")]
 pub(crate) use engine::has_window;
-#[cfg(not(any(target_arch = "wasm32", target_os = "android", target_os = "ios")))]
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 pub(crate) use engine::start_with_window;
 pub(crate) use engine::{Suggesting, ignore, learn, suggest};
 pub(crate) use field::{
