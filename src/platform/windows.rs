@@ -614,7 +614,27 @@ mod win32 {
             // SWP_NOSIZE | NOMOVE | NOZORDER | NOACTIVATE | FRAMECHANGED.
             SetWindowPos(hwnd, null_mut(), 0, 0, 0, 0, 0x37);
         }
+        round_corners(hwnd);
         tint_caption(hwnd, chrome);
+    }
+
+    /// Round corners with a thin edge and a shadow, as Windows 11 gives them to windows with its
+    /// own title bar. A window that draws its title bar has to ask, or it ends in nothing on a
+    /// background of its color. Windows drops them while it is maximized or snapped. Windows 10
+    /// ignores this.
+    fn round_corners(hwnd: Handle) {
+        // WS_THICKFRAME without WS_CAPTION. A full screen and panels have neither, and Windows
+        // adds bits of its own to a style.
+        const FRAME: u32 = 0x00c4_0000;
+        const RESIZABLE: u32 = 0x0004_0000;
+        // SAFETY: plain calls on a window of this thread, the value outlives the call.
+        unsafe {
+            let drawn = GetWindowLongPtrW(hwnd, GWL_STYLE) as u32 & FRAME == RESIZABLE;
+            // DWMWCP_ROUND or DWMWCP_DEFAULT.
+            let corners: u32 = if drawn { 2 } else { 0 };
+            // DWMWA_WINDOW_CORNER_PREFERENCE.
+            DwmSetWindowAttribute(hwnd, 33, (&raw const corners).cast(), 4);
+        }
     }
 
     /// Tints the system caption (`DWMWA_CAPTION_COLOR`, Windows 11). Older systems ignore it.
@@ -1923,6 +1943,7 @@ mod win32 {
                     }
                 }));
             }
+            round_corners(hwnd);
             tint_caption(hwnd, &chrome);
             LIVE.set(LIVE.get() + 1);
             dropping::take(hwnd, std::rc::Rc::new(dragged));
@@ -2187,6 +2208,7 @@ mod win32 {
                     })?;
                     if first {
                         SetWindowLongPtrW(hwnd, GWL_STYLE, (STYLE_PANEL | 0x1000_0000) as isize);
+                        round_corners(hwnd);
                         let m = info.monitor;
                         // SWP_FRAMECHANGED | SWP_NOZORDER | SWP_NOACTIVATE
                         SetWindowPos(
@@ -2202,6 +2224,7 @@ mod win32 {
                 } else if let Some((style, rect)) = Self::with(id, |window| window.windowed.take())?
                 {
                     SetWindowLongPtrW(hwnd, GWL_STYLE, style);
+                    round_corners(hwnd);
                     SetWindowPos(
                         hwnd,
                         null_mut(),

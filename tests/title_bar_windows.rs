@@ -13,6 +13,16 @@ unsafe extern "system" {
     fn IsZoomed(window: *mut std::ffi::c_void) -> i32;
 }
 
+#[link(name = "dwmapi")]
+unsafe extern "system" {
+    fn DwmGetWindowAttribute(
+        window: *mut std::ffi::c_void,
+        id: u32,
+        value: *mut std::ffi::c_void,
+        size: u32,
+    ) -> i32;
+}
+
 const WM_CLOSE: u32 = 0x10;
 const WM_LBUTTONUP: u32 = 0x202;
 const WM_LBUTTONDBLCLK: u32 = 0x203;
@@ -67,4 +77,32 @@ fn a_double_click_on_the_title_bar_maximizes_the_window_and_puts_it_back() {
     run_window(config, Shown(WidgetId::next(), shown)).expect("the window runs");
     // Below the title bar a double click belongs to the app.
     assert_eq!(person.join().expect("clicked"), [true, false, false]);
+}
+
+/// Without them a white window had no visible end on a white page behind it. Windows 10 knows no
+/// round corners and says so.
+#[test]
+fn a_window_with_its_own_title_bar_has_the_corners_and_shadow_of_windows_11() {
+    let title = format!("corners {}", std::process::id());
+    let (shown, wait) = channel();
+    let person = std::thread::spawn({
+        let title: Vec<u16> = title.encode_utf16().chain([0]).collect();
+        move || {
+            wait.recv().expect("the window opens");
+            let mut corners = 0_u32;
+            // SAFETY: the title ends with a zero, the window lives until WM_CLOSE, and
+            // DWMWA_WINDOW_CORNER_PREFERENCE writes four bytes.
+            unsafe {
+                let window = FindWindowW(std::ptr::null(), title.as_ptr());
+                let known = DwmGetWindowAttribute(window, 33, (&raw mut corners).cast(), 4) == 0;
+                SendMessageW(window, WM_CLOSE, 0, 0);
+                known.then_some(corners)
+            }
+        }
+    });
+    let mut config = WindowConfig::desktop(&title, 400, 300, Theme::default_light());
+    config.chrome = WindowChrome::custom(32.);
+    run_window(config, Shown(WidgetId::next(), shown)).expect("the window runs");
+    // DWMWCP_ROUND.
+    assert!(matches!(person.join().expect("asked"), None | Some(2)));
 }
