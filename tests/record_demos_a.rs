@@ -285,7 +285,8 @@ fn hello() {
     r.type_text("Ada");
     r.click("Say hello");
     r.wait(15);
-    r.bounds("Hello, Ada!");
+    let tree = r.host.accessibility_tree();
+    assert!(tree.find_by_name("Hello, Ada!").is_some());
     for _ in 0..2 {
         r.click("Dark");
         r.wait(14);

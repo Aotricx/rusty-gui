@@ -1,6 +1,6 @@
 //! What an application remembers until its next start: settings, the last page, a draft.
 //!
-//! On a computer each `name` is a file in the folder the system has for that, on an iPhone in the
+//! On a computer each `name` is a file in the folder the system has for that, on a phone in the
 //! folder of the app, and in a browser an entry of `localStorage`. The text is stored as it is, so
 //! passwords belong into [`keystore`](super::keystore).
 //!
@@ -14,8 +14,13 @@
 //!
 //! For more than a word use JSON: [`ipc::parse_json`](crate::ipc::parse_json) reads it.
 //!
-//! An Android app has no such folder, so `write` fails there. Its host keeps the text of
-//! [`PortableHost::on_save`](super::portable::PortableHost::on_save).
+//! Only Java can ask Android for the folder of the app. The activity in `mobile/android` hands it
+//! on as `HOME` before it starts Rust. An activity of your own does the same, or `write` says that
+//! there is no home folder:
+//!
+//! ```java
+//! android.system.Os.setenv("HOME", getFilesDir().getPath(), true);
+//! ```
 
 use std::io;
 #[cfg(not(target_arch = "wasm32"))]
@@ -55,8 +60,8 @@ pub fn write(app: &str, name: &str, text: &str) -> io::Result<()> {
 
 /// The folder `app` saves in, for files of its own. It may not exist yet.
 ///
-/// `~/.config/app` on Linux, `~/Library/Application Support/app` on macOS and iOS, and
-/// `%APPDATA%\app` on Windows.
+/// `~/.config/app` on Linux, `~/Library/Application Support/app` on macOS and iOS,
+/// `%APPDATA%\app` on Windows, and `app` in the files of the app on Android.
 #[cfg(not(target_arch = "wasm32"))]
 #[must_use]
 pub fn folder(app: &str) -> Option<PathBuf> {
@@ -68,6 +73,9 @@ pub fn folder(app: &str) -> Option<PathBuf> {
         from("APPDATA")?
     } else if cfg!(target_vendor = "apple") {
         from("HOME")?.join("Library/Application Support")
+    } else if cfg!(target_os = "android") {
+        // A shell has the root of the system there, where nobody may write.
+        from("HOME").filter(|home| home.parent().is_some())?
     } else {
         from("XDG_CONFIG_HOME").or_else(|| Some(from("HOME")?.join(".config")))?
     };

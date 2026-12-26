@@ -253,7 +253,7 @@ fn title_bar_keyboard_focus_and_activation() {
         modifiers: Modifiers::default(),
     };
     // Not focused: keys are ignored.
-    assert!(!host.dispatch(&key(Key::Tab)).handled);
+    assert!(!host.dispatch(&key(Key::Enter)).handled);
     host.focused = Some(host.widget.id());
     assert!(host.dispatch(&key(Key::Tab)).handled); // minimize
     assert!(host.dispatch(&key(Key::Tab)).handled); // maximize

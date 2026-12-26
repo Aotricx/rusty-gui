@@ -30,7 +30,7 @@
 - [examples/gallery.rs](examples/gallery.rs): Live 20-section component gallery with interactive OKLCH `ThemeSelector` & HSB `ColorPicker`
 - [examples/companions.rs](examples/companions.rs): `Companion` characters in ten states and six species, `CompanionCrew`, `CompanionBubble`, `CompanionPeek`, `ReactionPicker`, `ReactionBurst`, `Celebration`, `MoodMeter` (`--view <name>`)
 - [examples/ai_workbench.rs](examples/ai_workbench.rs): Eleven widgets for working with AI models, fed by a script (`--widget <name>`)
-- [examples/voice.rs](examples/voice.rs), [figures.rs](examples/figures.rs), [fields.rs](examples/fields.rs), [guides.rs](examples/guides.rs): Twenty widgets for sound, numbers, input and guidance (`--widget <name>`)
+- [examples/voice.rs](examples/voice.rs), [figures.rs](examples/figures.rs), [fields.rs](examples/fields.rs), [guides.rs](examples/guides.rs): Widgets for sound, numbers, input and guidance (`--widget <name>`)
 - [examples/composable_workspace.rs](examples/composable_workspace.rs): 100k-row `VirtualList`, resizable `PaneGrid`, `Scrollable`, `ComboBox`, `Popover`, `Themer`, `VerticalSlider`
 - [examples/markdown.rs](examples/markdown.rs): Pure-Rust Markdown viewer + syntax-highlighted `CodeBlock`s + interactive task checklist
 - [examples/terminal.rs](examples/terminal.rs): Pure-Rust VT100/ANSI/TrueColor `Terminal` widget + POSIX PTY
@@ -38,5 +38,6 @@
 - [examples/media_player.rs](examples/media_player.rs): `MediaPlayer` for video and sound with the decoders of the system or browser
 - [examples/pdf_view.rs](examples/pdf_view.rs): `PdfView` with search, selection, links and zoom, over a PDF reader in Rust
 - [examples/image.rs](examples/image.rs): Pure-Rust PNG/BMP/PPM decoders, `Image` content-fit modes, and `QrCode`
+- [examples/message_driven.rs](examples/message_driven.rs): Messages, `update` and `Task`s over ready controls in a `WindowRoot`, with tests
 - [examples/reactive.rs](examples/reactive.rs): Elm-style `Application` + `ApplicationHost` + `Transition` + async `Task`
 - [examples/canvas.rs](examples/canvas.rs): Retained 2D vector `VectorCanvas` with paths, fills, strokes, and transforms

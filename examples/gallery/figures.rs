@@ -1,8 +1,8 @@
 //! Numbers and dials, each with something to change.
 use super::stage::{Parts, Stage};
 use rusty_gui::{
-    ActivityCalendar, AnimatedNumber, Gauge, GaugeZone, GlowFrame, NumberSize, SimpleDate,
-    ZoneTone, prelude::*,
+    ActivityCalendar, AnimatedNumber, BarChart, Gauge, GaugeZone, GlowFrame, NumberSize,
+    SimpleDate, ZoneTone, prelude::*,
 };
 
 /// A number and what changes it.
@@ -117,6 +117,45 @@ pub fn year() -> Box<dyn Widget> {
     )
 }
 
+/// The loans of a library by month.
+pub fn loans() -> Box<dyn Widget> {
+    let months = ["January", "February", "March", "April", "May", "June"];
+    let chart = BarChart::new(
+        months
+            .into_iter()
+            .zip([1_204, 1_116, 1_389, 948, 1_430, 1_512]),
+    );
+    Box::new(chart.with_label("Loans"))
+}
+
+/// Two years side by side, with a loss.
+pub fn quarters() -> Box<dyn Widget> {
+    let chart = BarChart::grouped(
+        ["Spring", "Summer", "Autumn", "Winter"],
+        [
+            ("2025", vec![18.2, 24.5, 12.1, -6.4]),
+            ("2026", vec![21.7, 29.3, -3.8, 9.9]),
+        ],
+    );
+    Box::new(
+        chart
+            .with_label("Profit in thousand euros")
+            .with_format(|value| format!("{value:.0} k€").replace('-', "\u{2212}")),
+    )
+}
+
+/// Names that need a line of their own.
+pub fn subjects() -> Box<dyn Widget> {
+    let chart = BarChart::new([
+        ("Novels and short stories", 4_210),
+        ("Children's books", 3_876),
+        ("History and biographies", 1_954),
+        ("Cooking, garden and home", 1_388),
+        ("Natural sciences", 702),
+    ]);
+    Box::new(chart.with_label("Loans by subject"))
+}
+
 /// A card that works for a while.
 pub struct Work {
     pub card: GlowFrame<Card>,
@@ -167,10 +206,13 @@ pub fn work() -> Stage<Work> {
 
 /// Every sample by the name the example takes, in the order the gallery shows them.
 #[allow(clippy::type_complexity)]
-pub const SAMPLES: [(&str, fn() -> Box<dyn Widget>); 5] = [
+pub const SAMPLES: [(&str, fn() -> Box<dyn Widget>); 8] = [
     ("animated-number", || Box::new(sales())),
     ("glow-frame", || Box::new(work())),
     ("gauge", || Box::new(heat())),
     ("gauge-goal", pace),
+    ("bar-chart", loans),
+    ("bar-chart-groups", quarters),
+    ("bar-chart-names", subjects),
     ("activity-calendar", year),
 ];

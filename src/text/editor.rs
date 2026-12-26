@@ -12,8 +12,8 @@ use crate::text::buffer::TextBuffer;
 use crate::text::history::{EditKind, History, Transaction};
 use crate::text::layout::{Affinity, TextLayout, TextPosition};
 use crate::text::segmentation::{
-    backspace, clamp_to_grapheme_boundary, grapheme_count, line_range_at, next_grapheme, next_word,
-    prev_grapheme, prev_word, word_range_at,
+    backspace, clamp_to_grapheme_boundary, first_break, grapheme_count, line_range_at,
+    next_grapheme, next_word, prev_grapheme, prev_word, word_range_at,
 };
 
 /// Directional text selection represented by UTF-8 byte offsets.
@@ -385,7 +385,7 @@ impl EditorState {
                 self.history.break_coalescing();
                 self.preferred_x = None;
                 let range = if self.multiline {
-                    self.local_range(offset, line_range_at)
+                    self.line_at(offset)
                 } else {
                     0..self.buffer.len()
                 };
@@ -459,7 +459,7 @@ impl EditorState {
             }
             _ => {
                 let line = if self.multiline {
-                    self.local_range(pos.byte, line_range_at)
+                    self.line_at(pos.byte)
                 } else {
                     0..self.buffer.len()
                 };
@@ -502,7 +502,7 @@ impl EditorState {
                 anchor_end,
             } => {
                 let line = if self.multiline {
-                    self.local_range(pos.byte, line_range_at)
+                    self.line_at(pos.byte)
                 } else {
                     0..self.buffer.len()
                 };
@@ -795,7 +795,7 @@ impl EditorState {
         if !self.buffer.may_run_left() {
             return false;
         }
-        let line = self.local_range(offset, line_range_at);
+        let line = self.line_at(offset);
         bidi::direction(&self.buffer.slice(line)).is_rtl()
     }
 
@@ -805,7 +805,7 @@ impl EditorState {
         if !self.buffer.may_run_left() {
             return;
         }
-        let line = self.local_range(self.selection.head, line_range_at);
+        let line = self.line_at(self.selection.head);
         if bidi::has_rtl(&self.buffer.slice(line)) {
             self.affinity = Affinity::Upstream;
         }
@@ -892,7 +892,7 @@ impl EditorState {
     fn selection_edge(&self, right: bool, layout: Option<&TextLayout>) -> TextPosition {
         let range = self.selection.range();
         let mixed = self.buffer.may_run_left() && {
-            let line = self.local_range(range.start, line_range_at);
+            let line = self.line_at(range.start);
             bidi::has_rtl(&self.buffer.slice(line.start..line.end.max(range.end)))
         };
         if !mixed {
@@ -960,7 +960,7 @@ impl EditorState {
                     let start = layout.lines.get(line_idx).map_or(0, |l| l.range.start);
                     TextPosition::new(start, Affinity::Downstream)
                 } else {
-                    TextPosition::at(self.local_range(origin, line_range_at).start)
+                    TextPosition::at(self.line_at(origin).start)
                 }
             }
             Movement::LineEnd => {
@@ -978,7 +978,7 @@ impl EditorState {
                         TextPosition::at(len)
                     }
                 } else {
-                    TextPosition::at(self.local_range(origin, line_range_at).end)
+                    TextPosition::at(self.line_at(origin).end)
                 }
             }
             Movement::Up => self.move_vertical(origin, -1, layout),
@@ -1095,44 +1095,51 @@ impl EditorState {
         self.selection.head = self.local_point(self.selection.head, clamp_to_grapheme_boundary);
     }
 
-    /// Runs a segmentation function over a contiguous window of whole lines around
-    /// `offset`, widening the window until the result no longer touches a window edge
-    /// that is not a document edge. Cost is proportional to the surrounding lines,
-    /// not to the document.
-    fn local_range(&self, offset: usize, f: fn(&str, usize) -> Range<usize>) -> Range<usize> {
+    /// The logical line around `offset`, by [`line_range_at`].
+    fn line_at(&self, offset: usize) -> Range<usize> {
+        let offset = offset.min(self.buffer.len());
+        let row = self.buffer.row_of(offset);
+        let start = self.buffer.line_start(row);
+        // With the line feed, so that an offset between the two bytes of a line end is seen.
+        let end = self.buffer.line_end(row).max(offset) + 1;
+        let line = line_range_at(&self.buffer.slice(start..end), offset - start);
+        start + line.start..start + line.end
+    }
+
+    /// Runs a segmentation function over the text around `offset`, and over more of it as long as
+    /// the result touches an end that is not one of the document. The cost follows the words
+    /// there, not the document and not the line, which can be a whole file by itself.
+    fn local_range(&self, offset: usize, f: impl Fn(&str, usize) -> Range<usize>) -> Range<usize> {
         let len = self.buffer.len();
         let offset = offset.min(len);
-        let row = self.buffer.row_of(offset);
-        let mut reach = 1;
+        let mut reach = 64;
         loop {
-            let start = self.buffer.line_start(row.saturating_sub(reach));
-            let end = self.buffer.line_end(row.saturating_add(reach)).max(offset);
+            reach *= 4;
+            let start = self.buffer.clamp_offset(offset.saturating_sub(reach));
+            let end = self.buffer.clamp_offset(offset + reach);
             let window = self.buffer.slice(start..end);
-            let r = f(&window, offset - start);
+            // Not from the middle of a letter with its marks, or of a pair of flags.
+            let safe = if start == 0 {
+                Some(0)
+            } else {
+                first_break(&window).filter(|at| start + at <= offset)
+            };
+            let Some(safe) = safe else { continue };
+            let (start, window) = (start + safe, &window[safe..]);
+            let r = f(window, offset - start);
             let touches = (r.start == 0 && start > 0) || (r.end >= window.len() && end < len);
-            if !touches || (start == 0 && end >= len) {
+            if !touches {
                 return start + r.start..start + r.end;
             }
-            reach *= 4;
         }
     }
 
     fn local_point(&self, offset: usize, f: fn(&str, usize) -> usize) -> usize {
-        let len = self.buffer.len();
-        let offset = offset.min(len);
-        let row = self.buffer.row_of(offset);
-        let mut reach = 1;
-        loop {
-            let start = self.buffer.line_start(row.saturating_sub(reach));
-            let end = self.buffer.line_end(row.saturating_add(reach)).max(offset);
-            let window = self.buffer.slice(start..end);
-            let p = f(&window, offset - start);
-            let touches = (p == 0 && start > 0) || (p >= window.len() && end < len);
-            if !touches || (start == 0 && end >= len) {
-                return start + p;
-            }
-            reach *= 4;
-        }
+        let point = |text: &str, at| {
+            let found = f(text, at);
+            found..found
+        };
+        self.local_range(offset, point).start
     }
 }
 

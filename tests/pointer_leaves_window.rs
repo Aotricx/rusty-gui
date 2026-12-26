@@ -3,7 +3,7 @@
 use rusty_gui::platform::headless::HeadlessHost;
 use rusty_gui::widgets::{
     fields::{CommandDial, DialItem},
-    figures::ActivityCalendar,
+    figures::{ActivityCalendar, BarChart},
     tooltip::Tooltip,
 };
 use rusty_gui::*;
@@ -81,6 +81,7 @@ fn what_the_pointer_lit_goes_dark_when_it_leaves_the_window() {
     goes_dark("file grid", files);
     goes_dark("command dial", dial);
     goes_dark("chart", year);
+    goes_dark("bar chart", || BarChart::new([("May", 4), ("June", 7)]));
 }
 
 #[test]

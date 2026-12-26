@@ -519,7 +519,10 @@ fn random_events_leave_every_widget_sound_and_at_rest() {
             }
             h.dispatch(&Event::Tick { dt_ms: 60_000. });
             h.focused = None;
-            h.dispatch(&Event::Tick { dt_ms: 60_000. });
+            // What plays a few steps by itself shows one for each long frame.
+            for _ in 0..4 {
+                h.dispatch(&Event::Tick { dt_ms: 60_000. });
+            }
             h.layout();
             assert!(!h.widget.wants_tick(), "{name}, seed {seed} never rests");
         }

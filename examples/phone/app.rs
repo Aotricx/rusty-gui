@@ -236,7 +236,7 @@ impl PhoneApp {
                 Box::new(shell::computer()),
                 Box::new(watching),
                 Box::new(places::pictures(&post)),
-                Box::new(places::settings(&post)),
+                Box::new(places::settings(&post, plays)),
             ],
             beside: None,
             nothing: EmptyState::new("No chat open", "Choose one from the list."),

@@ -1,6 +1,6 @@
 //! Reusable layout container widgets (`Row`, `Column`, `Container`, `Stack`, `Grid`, `Responsive`).
 use crate::{
-    AccessAction, Canvas, Constraints, Event, EventResponse, Insets, Key, LayoutNode,
+    AccessAction, Canvas, ClipPolicy, Constraints, Event, EventResponse, Insets, Key, LayoutNode,
     OverlapPolicy, Point, Rect, Size, UiContext, Widget, WidgetId, WidgetRole, input::ring,
     layout_engine::*,
 };
@@ -48,8 +48,17 @@ struct Group {
     /// Tab ran off the end of a child that gave focus up, so the next Tab starts over.
     left: bool,
 }
+/// Whether Tab stops somewhere in `n`: at a control, or at an area whose words can only be read by
+/// scrolling it.
 fn focusable(n: &LayoutNode) -> bool {
-    n.interactive || n.children.iter().any(focusable)
+    let scrolls = || {
+        n.clip_policy == ClipPolicy::ScrollViewport
+            && n.children.iter().any(|content| {
+                content.bounds.width > n.bounds.width + 0.5
+                    || content.bounds.height > n.bounds.height + 0.5
+            })
+    };
+    n.interactive && n.focus.tab_index >= 0 || n.children.iter().any(focusable) || scrolls()
 }
 impl Group {
     fn new(flow: Flow) -> Self {

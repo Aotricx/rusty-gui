@@ -49,8 +49,92 @@ fn tab_reaches_every_control_and_comes_round_again() {
         host.press_key(Key::Tab);
         seen.push(focus(&mut host));
     }
-    // The text is a stop too: the keyboard can select and copy it.
-    assert_eq!(seen, ["Your name", "Say hello", "Nobody yet", "Your name"]);
+    // Nothing can be done at the text, so the keyboard passes it.
+    assert_eq!(seen, ["Your name", "Say hello", "Your name", "Say hello"]);
+}
+
+#[test]
+fn the_first_tab_in_a_window_reaches_a_control_without_a_window_root() {
+    let page = Column::new().push(Text::new("Settings")).push(
+        Row::new()
+            .push(Button::new("Save"))
+            .push(Button::new("Close")),
+    );
+    let mut host = HeadlessHost::new(page, Theme::default_dark(), 640, 480, 1., false);
+    let mut seen = vec![];
+    for shift in [false, false, true] {
+        let modifiers = Modifiers {
+            shift,
+            ..Modifiers::default()
+        };
+        host.dispatch(&Event::KeyDown {
+            keypad: false,
+            key: Key::Tab,
+            modifiers,
+        });
+        let tree = host.accessibility_tree();
+        seen.push(tree.focused().map_or(String::new(), |n| n.label.clone()));
+    }
+    assert_eq!(seen, ["Save", "Close", "Save"]);
+}
+
+#[test]
+fn text_is_a_stop_when_asked_and_a_long_page_of_it_scrolls_with_the_keys() {
+    let page = Column::new()
+        .push(Text::new("Your code is 4711").with_tab_stop(true))
+        .push(Button::new("Done"));
+    let screen = WindowRoot::new(page);
+    let mut host = HeadlessHost::new(screen, Theme::default_dark(), 400, 200, 1., false);
+    host.press_key(Key::Tab);
+    assert_eq!(focus(&mut host), "Your code is 4711");
+
+    let words = shared(Scrollable::new(Text::new("One line\n".repeat(200))));
+    let page = Column::new().push_sized(words.clone(), Sizing::fill());
+    let screen = WindowRoot::new(page.push(Button::new("Agree")));
+    let mut host = HeadlessHost::new(screen, Theme::default_dark(), 400, 200, 1., false);
+    host.press_key(Key::Tab);
+    host.press_key(Key::PageDown);
+    assert!(words.borrow().state().offset_y > 50.);
+    host.press_key(Key::Tab);
+    assert_eq!(focus(&mut host), "Agree");
+}
+
+#[test]
+fn names_of_tabs_are_whole_on_a_phone() {
+    let names = ["Books", "Loans", "Opening hours", "Settings"];
+    for variant in [TabsVariant::Underline, TabsVariant::Pill] {
+        let items = names.map(|name| TabItem::new(name, name)).to_vec();
+        let tabs = shared(Tabs::new(items).with_variant(variant));
+        let screen = WindowRoot::new(Column::new().push(tabs.clone()));
+        let mut host = HeadlessHost::new(screen, Theme::default_dark(), 390, 400, 1., true);
+        assert!(host.audit().is_empty(), "{:?}", host.audit());
+        let size = host.theme.type_scale.label;
+        let mut last = Rect::ZERO;
+        for (i, name) in names.iter().enumerate() {
+            let place = tabs.borrow().tab_bounds(i);
+            let words = rusty_gui::font::measure_text(name, size, FontWeight::Medium).width;
+            assert!(place.width >= words + 16., "{variant:?} {name} {place:?}");
+            assert!(place.x >= last.right() || place.y >= last.bottom());
+            last = place;
+        }
+    }
+}
+
+#[test]
+fn a_dialog_is_as_high_as_what_it_says() {
+    let height = |dialog: Dialog| {
+        let page = WindowRoot::new(Column::new().push(Button::new("Close")));
+        let mut host = HeadlessHost::new(page, Theme::default_dark(), 640, 480, 1., false);
+        host.widget.show("ask", dialog);
+        host.dispatch(&Event::Wake);
+        host.accessibility_tree()
+            .find_by_name("Sure?")
+            .map_or(0., |n| n.bounds.height)
+    };
+    let short = height(Dialog::new("Sure?"));
+    assert!(short > 80. && short < 150., "{short}");
+    assert!(height(Dialog::new("Sure?").with_body("Words\n".repeat(6))) > short + 60.);
+    assert!(height(Dialog::new("Sure?").with_body_height(128.)) > short + 100.);
 }
 
 #[test]

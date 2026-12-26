@@ -344,6 +344,53 @@ fn paragraph_reflow_is_local_and_matches_fresh_layout() {
 }
 
 #[test]
+fn an_edit_in_a_very_long_paragraph_gives_the_layout_of_the_whole() {
+    use rusty_gui::text::TextBuffer;
+    let words =
+        "AV To fi café 👨\u{200D}👩\u{200D}👧 e\u{301}t, an-other averyveryverylongword   \t end. ";
+    let edits = [
+        "a",
+        "",
+        " ",
+        "\u{301}",
+        "\n",
+        "",
+        "two words",
+        "👧",
+        "",
+        "longerlonger",
+        "\r",
+        "V",
+    ];
+    for (wrap, width) in [
+        (WrapMode::Word, 96.),
+        (WrapMode::Glyph, 96.),
+        (WrapMode::Word, 9.),
+    ] {
+        let mut buffer = TextBuffer::from_text(words.repeat(12));
+        let mut layout = TextLayout::single_line("", 13., FontWeight::Regular);
+        let mut seed = 7_usize;
+        for i in 0..260 {
+            seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12_345) % (1 << 31);
+            let at = buffer.clamp_offset((seed >> 8) % (buffer.len() + 1));
+            let end = buffer.clamp_offset((at + [0, 1, 0, 40, 9][i % 5]).min(buffer.len()));
+            if i > 0 {
+                buffer.replace_range(at..end.max(at), edits[(seed >> 5) % edits.len()]);
+            }
+            layout.update(&buffer, 13., FontWeight::Regular, wrap, Some(width));
+            let text = buffer.text();
+            let fresh = TextLayout::layout(text, 13., FontWeight::Regular, wrap, Some(width));
+            assert_eq!(layout.lines, fresh.lines, "edit {i} at {at} of {text:?}");
+            assert_eq!(layout.size, fresh.size);
+            for byte in [at, end.min(text.len())] {
+                let place = |l: &TextLayout| l.caret_rect(TextPosition::at(byte), 1.);
+                assert_eq!(place(&layout), place(&fresh));
+            }
+        }
+    }
+}
+
+#[test]
 fn incremental_and_fresh_layout_agree_across_line_endings_and_forked_edits() {
     use rusty_gui::text::TextBuffer;
     let mut buffer = TextBuffer::from_text("a\r\nb\nc\rd");

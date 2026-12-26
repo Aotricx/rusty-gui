@@ -53,7 +53,7 @@ fn page() -> WindowRoot<Column> {
 
 Write one when you want to draw something that no built-in widget draws. A widget that holds others measures them in `layout`, gives each a `Rect` and collects their nodes. In `paint` it draws itself and then its children, back to front. In `handle_event` it forwards the event and merges the responses, and it remembers which child asked for the focus, so that the keyboard reaches it. The containers do all of this already, so prefer to put your widget into one of them.
 
-This one draws a bar chart with a name under each bar:
+This one draws bars with a name under each, as small as such a widget can be. For your application take the ready [`BarChart`](figures.md#barchart):
 
 ```rust
 use rusty_gui::{font, prelude::*};
@@ -225,4 +225,4 @@ fn main() -> Result<(), String> {
 }
 ```
 
-In the message-driven style, `Application::update` returns a `Task` for work that finishes later, and `subscription` describes streams of events such as timers. Tests replace the clock with a fake one and step it by hand, so timing is deterministic. The [builder's guide](../AI-GUIDE.md#deterministic-async-tests-testscheduler) shows the pattern.
+When there is more of this than one line can take, let messages carry it. `ReactiveApp::update` is then the only place that changes the state, returns a `Task` for work that finishes later, and `subscription` describes streams of events such as timers. Tests replace the clock with a fake one and step it by hand, so timing is deterministic. [Messages, tasks and ready controls](../AI-GUIDE.md#recipe-3-messages-tasks-and-ready-controls) shows how a `WindowRoot` drives it. The [builder's guide](../AI-GUIDE.md#deterministic-async-tests-testscheduler) shows the pattern.

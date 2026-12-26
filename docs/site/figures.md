@@ -1,8 +1,8 @@
 # Living figures
 
-Four widgets that make numbers and progress worth looking at: a number that rolls to its new value, a year of days, a dial with zones, and a light that runs round whatever is being worked on.
+Five widgets that make numbers and progress worth looking at: a number that rolls to its new value, bars with names, a year of days, a dial with zones, and a light that runs round whatever is being worked on.
 
-For charts, meters and rings see [Widgets](/widgets/).
+For lines, meters and rings see [Widgets](/widgets/).
 
 ```demo
 route: figures
@@ -14,6 +14,7 @@ caption: The gallery section, running here. Press New order, drag the slider and
 | You want to | Use |
 | --- | --- |
 | Show a number that changes | [`AnimatedNumber`](#animatednumber) |
+| Compare numbers that have names | [`BarChart`](#barchart) |
 | Show how busy every day of a year was | [`ActivityCalendar`](#activitycalendar) |
 | Show whether a value is still good | [`Gauge`](#gauge) |
 | Show that something works on a card or field | [`GlowFrame`](#glowframe) |
@@ -47,6 +48,43 @@ assert_eq!(share.text(), "0,4 %");
 - **Losses.** The minus stands before the currency: −$1,204.
 - **Little room.** A number wider than its place gets smaller, so that no digit is cut off.
 - **Reduced motion.** The new number is simply there.
+
+## BarChart
+
+A bar for each name, with the name below it and the number at it. Several groups stand side by side with their colors named above.
+
+```shot
+name: widget-bar-chart
+frame: window
+alt: Six blue bars named January to June, each with its number above it
+```
+
+```rust
+use rusty_gui::{BarChart, BarDirection};
+
+let mut loans = BarChart::new([("January", 1_204), ("February", 1_116), ("March", 1_389)])
+    .with_label("Loans");
+loans.set_bars([("April", 948), ("May", 1_430)]); // new numbers in the same chart
+if let Some((name, _)) = loans.take_pressed() {
+    println!("show the loans of month {name}");
+}
+
+let profit = BarChart::grouped(
+    ["Spring", "Summer", "Autumn"],
+    [("2025", vec![18.2, 24.5, -6.4]), ("2026", vec![21.7, 29.3, 9.9])],
+)
+.with_format(|value| format!("{value:.1} k€"))
+.with_direction(BarDirection::Across);
+assert_eq!(profit.value(2, 0), Some(-6.4)); // Autumn 2025
+```
+
+- **Long names** take a second line. When that is not enough, as on a phone, the bars lie down with the names above them, and the chart gets as high as it needs. `with_direction` decides it yourself.
+- **Many names.** From 13 on the bars always stand, as days of a month do, and every few names are written.
+- **Many numbers.** When they do not fit at the bars, lines across the chart carry them, and the numbers of one name stand in a card beside it.
+- **Losses** go the other way from zero.
+- **Pointer and keyboard.** The bar under the pointer opens the card, and so do the arrow keys, Home and End. Enter or a press tells the program which bar it was, Escape closes the card.
+- **Screen readers** hear the name of the chart, how many bars it has and the largest and smallest, then each bar with its name, group and number.
+- **Missing numbers.** A group with fewer numbers than names, or a number that is not finite, leaves a gap.
 
 ## ActivityCalendar
 
@@ -144,7 +182,7 @@ Paint times of a release build on an Apple laptop, for one frame at 2× scale. A
 | Animated number, 8 digits | 0.004 ms | 0.12 ms |
 | Glow frame, 420 × 90 px | 0.01 ms | 2.1 ms |
 
-The other two only paint when something changes.
+The other three only paint when something changes.
 
 ## See it in an example
 

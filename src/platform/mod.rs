@@ -839,6 +839,23 @@ impl HostInput {
             return (EventResponse::HANDLED_REPAINT, ctx.focused);
         }
         let mut resp = widget.handle_event(event, &ctx);
+        if let Event::KeyDown {
+            key: Key::Tab,
+            modifiers: m,
+            ..
+        } = event
+        {
+            // The first Tab in a window: a root that is a plain container waits for the keyboard,
+            // and nobody else could give it to it.
+            let idle = !resp.handled && !resp.request_focus && !resp.release_focus;
+            if idle && ctx.focused.is_none() && !m.ctrl && !m.alt && !m.meta {
+                let anywhere = crate::Rect::new(0., 0., 1e5, 1e5);
+                if crate::input::ring::enter(widget, anywhere, m.shift, &ctx) {
+                    resp = resp.merge(EventResponse::HANDLED_REPAINT);
+                    resp.request_focus = true;
+                }
+            }
+        }
         if focus_vis_changed {
             resp.needs_repaint = true;
         }

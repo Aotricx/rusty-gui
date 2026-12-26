@@ -4,7 +4,8 @@ use super::{
     sample, sound,
 };
 use rusty_gui::{
-    AccessRole, Semantics, files::PickedFile, input::TextKind, media::Captions, prelude::*,
+    AccessRole, Semantics, files::PickedFile, input::TextKind, media::Captions, platform::saved,
+    prelude::*,
 };
 
 fn wide() -> Sizing {
@@ -231,8 +232,10 @@ pub fn album(first: usize, ctx: &UiContext<'_>) -> impl Widget + use<> {
     pager
 }
 
-pub fn settings(post: &Post) -> impl Widget + use<> {
+/// `keeps` is false in a test, which must not touch what a person chose.
+pub fn settings(post: &Post, keeps: bool) -> impl Widget + use<> {
     let post = post.clone();
+    let mut loud = !(keeps && saved::read("pocket", "sounds").as_deref() == Some("no"));
     let field = |label: &str, kind, hint: &str| {
         TextBox::new()
             .with_label(label)
@@ -263,7 +266,16 @@ pub fn settings(post: &Post) -> impl Widget + use<> {
             wide(),
         )
         .push_sized(
-            Switch::new("Sounds").with_trailing().with_checked(true),
+            watch(
+                Switch::new("Sounds").with_trailing().with_checked(loud),
+                move |switch, _, _| {
+                    if std::mem::replace(&mut loud, switch.is_checked()) != loud && keeps {
+                        // Without room for it the switch still works until the app ends.
+                        let _ = saved::write("pocket", "sounds", if loud { "yes" } else { "no" });
+                    }
+                    EventResponse::IGNORED
+                },
+            ),
             wide(),
         )
         .push_sized(Switch::new("Read receipts").with_trailing(), wide())

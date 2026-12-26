@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- **`BarChart`** draws a bar for each name, with the name below it and the number at it, also in groups and below zero. Long names take a second line, and on a phone the bars lie down below their names. The pointer, the arrow keys and a screen reader reach every bar. An application had to draw this itself.
+- **Message-driven apps of ready controls.** The guide and the new example `message_driven` show how a `WindowRoot` drives a `ReactiveApp`: messages, tasks and subscriptions with every built-in control and no widget of your own.
+- **Remembered settings on Android.** `platform::saved` works there too, in the folder of the app. An activity of your own needs one line for it, which the documentation of the module has.
+- **A `Dialog` is as high as what it says.** Without a body, or with a short one, 128 px stayed empty above its buttons. **Look at your dialogs:** content of your own at `body_bounds` needs `with_body_height`, also in a `Sheet`.
+- **Names in `Tabs` stay whole on a phone.** A long name gets more room, and underlined tabs take a second row before any name is cut, when there is height for it.
+- **Tab goes from control to control.** It stopped at every `Text`, where nothing can be done but copy it. `with_tab_stop(true)` makes a stop of one worth copying, such as a code. An area to scroll that holds nothing but text is a stop itself, so the arrows and Page Down read it.
+- **The first Tab in a window** reaches a control also when its root is a plain `Column` or `Row`.
+- **Long texts type at once.** A key in a paragraph of 200,000 characters laid out all of it again. Now only the lines around the change are, in `TextEditor`, `TextBox` and `RichTextEditor`, also with spell checking, with an input method and in a browser. In a build without optimization such a key took a fifth of a second to more than one and now takes 1 to 3 ms. One huge paragraph with letters from right to left is still laid out as a whole. `cargo run --release --example long_text` measures it.
 - **A reader scrolls to what it goes to.** VoiceOver, Orca and Narrator ask for an element past the edge of a view to be shown. That did nothing on the Mac, and elsewhere only in a `Scrollable`. Now everything in a view that scrolls comes into sight as a whole, in every widget that takes the wheel. A list that draws only what is seen has to lay out the next row on each side, or the reader does not know of it.
 - **A title is read before what is below it.** A reader followed the order in which a widget lays out its parts, so a heading or a search field could come after the whole page. Now what stands wholly above something in the same column comes first. Everything else keeps its order.
 - **`TextField::with_shared_frame`** leaves the frame of a field to its host, which draws one around the field and the buttons beside it.

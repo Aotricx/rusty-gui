@@ -1,6 +1,7 @@
 //! What a text field underlines.
 use super::{Misspelling, engine, words};
-use crate::{Canvas, Point, Rect, Theme, WidgetId, text::TextBuffer};
+use crate::text::{TextBuffer, common_ends};
+use crate::{Canvas, Point, Rect, Theme, WidgetId};
 use std::{
     borrow::Cow,
     cell::{Cell, RefCell},
@@ -44,11 +45,8 @@ impl Typed {
 impl Typed {
     /// What became of `before`, for an editor that does not keep its text in one piece.
     pub fn after(version: u64, before: &str, text: &str) -> Self {
-        let same = |(a, b): &(u8, u8)| a == b;
-        let start = before.bytes().zip(text.bytes()).take_while(same).count();
-        let tail = before.bytes().rev().zip(text.bytes().rev());
-        let room = before.len().min(text.len()) - start;
-        let end = before.len() - tail.take(room).take_while(same).count();
+        let (start, tail) = common_ends(before, text);
+        let end = before.len() - tail;
         Self {
             version: version + 1,
             change: Some((version, start..end)),
@@ -113,6 +111,11 @@ impl Spelling {
         let mut pieces = Vec::new();
         for passage in &passages {
             for piece in words::pieces(&passage.text) {
+                // Of a paragraph that is longer than the view only what shows, too.
+                let here = passage.start + piece.start..passage.start + piece.end;
+                if here.end < self.seen.view.start || here.start > self.seen.view.end {
+                    continue;
+                }
                 pieces.push(&passage.text[piece.clone()]);
                 places.push((passage, piece.start));
             }

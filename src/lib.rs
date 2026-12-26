@@ -179,7 +179,8 @@ pub use widgets::{
 };
 // Sound made visible.
 pub use widgets::{
-    ActivityCalendar, AnimatedNumber, Gauge, GaugeZone, GlowFrame, NumberSize, ZoneTone,
+    ActivityCalendar, AnimatedNumber, BarChart, BarDirection, Gauge, GaugeZone, GlowFrame,
+    NumberSize, ZoneTone,
 };
 pub use widgets::{
     CaptionWord, LiveCaptions, RecordButton, RecordEvent, RecordMode, SoundTrack, SoundTrackEvent,
