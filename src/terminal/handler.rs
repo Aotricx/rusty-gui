@@ -2,6 +2,7 @@
 use super::grid::{Cell, CursorStyle, TermColor, TermEvent, TerminalState};
 use super::modes::{ClipboardAccess, Modes, MouseEncoding, MouseMode};
 use super::parser::Params;
+use super::snapshot::WINDOWS_CONSOLE;
 
 impl TerminalState {
     /// C0 control characters.
@@ -519,6 +520,7 @@ impl TerminalState {
                 }
             }
             1007 => self.modes.alt_scroll = on,
+            WINDOWS_CONSOLE => self.windows_console = on,
             2004 => self.modes.bracketed_paste = on,
             2026 => self.begin_sync(on),
             _ => (),
