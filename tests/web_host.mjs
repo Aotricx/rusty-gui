@@ -131,6 +131,26 @@ test('a typed Ctrl+C is marked on the copy event and empty copies keep the clipb
     assert.deepEqual(f.events.splice(0).map(e=>[e.kind,e.mods]),[[24,0]]);
 });
 
+// Firefox tells the body of a copy while the picture has the keyboard, since nothing on the page is
+// marked. Left to itself it copies stray words of the page.
+test('a copy that the browser tells the page about belongs to the application with the keyboard', async t => {
+    const f=await fixture(t,()=>1);
+    f.setClip('chosen');
+    const copy=()=>{
+        const seen={set:[],prevented:false};
+        globalThis.document.handlers.copy?.({isTrusted:true,target:globalThis.document.body,preventDefault(){seen.prevented=true;},
+            clipboardData:{setData:(type,value)=>seen.set.push(value)}});
+        return seen;
+    };
+    globalThis.document.activeElement=f.canvas;
+    assert.deepEqual(copy(),{set:['chosen'],prevented:true});
+    assert.deepEqual(kinds(f.events),[24]);
+    // What is marked beside the application is the page's.
+    globalThis.document.activeElement={};
+    assert.deepEqual(copy(),{set:[],prevented:false});
+    assert.deepEqual(kinds(f.events),[]);
+});
+
 test('a widget copy during a press reaches the system clipboard', async t => {
     const f=await fixture(t,kind=>kind===7?17:0);
     f.setClip('from a button');
