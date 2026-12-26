@@ -2,7 +2,7 @@
 use super::touch::Over;
 use crate::{
     Color, CornerRadii, Point, Rect, Transform2D, font,
-    scene::{Primitive, Scene},
+    scene::{Primitive, Scene, reduce::Allowance},
     text::bidi::{Direction, direction},
 };
 
@@ -17,15 +17,18 @@ fn radii(r: CornerRadii) -> [f32; 4] {
 }
 
 /// Where the commands of a group land: a scale and an offset, and what fades and cuts them.
-struct Place {
+struct Place<'a> {
     scale: (f32, f32),
     /// What letters, lines and corners grow by.
     size: f32,
     offset: Point,
     opacity: f32,
     clip: Rect,
+    /// Pixels of the screen for a point.
+    density: f32,
+    allowance: &'a Allowance,
 }
-impl Place {
+impl Place<'_> {
     fn point(&self, x: f32, y: f32) -> [f32; 2] {
         let (a, d) = self.scale;
         [x * a + self.offset.x, y * d + self.offset.y]
@@ -45,7 +48,7 @@ impl Place {
 }
 
 /// Packs `scene` into `out`. Images go into `textures` and are named, or whole into the stream
-/// without it.
+/// without it. Returns whether a picture wants another frame, as `pixels` were not enough for it.
 pub(super) fn encode(
     out: &mut Vec<u8>,
     scene: &Scene,
@@ -53,7 +56,9 @@ pub(super) fn encode(
     mut textures: Option<&mut super::Textures>,
     over: Option<&Over>,
     above: Option<&Scene>,
-) {
+    (density, pixels): (f32, usize),
+) -> bool {
+    let allowance = Allowance::new(pixels);
     if let Some(textures) = &mut textures {
         textures.clear();
     }
@@ -65,15 +70,18 @@ pub(super) fn encode(
         offset: Point::ZERO,
         opacity: 1.,
         clip: view,
+        density,
+        allowance: &allowance,
     };
     write(out, scene, view, &place, &mut textures, over);
     if let Some(above) = above {
         write(out, above, view, &place, &mut textures, None);
     }
+    allowance.waits()
 }
 
 /// Where the content of an area goes that is pulled past its end, and the clips of that content.
-fn pulled(scene: &Scene, over: &Over) -> (Place, Vec<bool>) {
+fn pulled<'a>(scene: &Scene, over: &Over, still: &Place<'a>) -> (Place<'a>, Vec<bool>) {
     let mut inside = vec![false; scene.clips.len()];
     let mut shown = over.view;
     for (i, clip) in scene.clips.iter().enumerate() {
@@ -100,6 +108,7 @@ fn pulled(scene: &Scene, over: &Over) -> (Place, Vec<bool>) {
         offset,
         opacity: 1.,
         clip: shown,
+        ..*still
     };
     (place, inside)
 }
@@ -113,7 +122,7 @@ fn write(
     textures: &mut Option<&mut super::Textures>,
     over: Option<&Over>,
 ) {
-    let over = over.map(|over| (pulled(scene, over), over.view));
+    let over = over.map(|over| (pulled(scene, over, place), over.view));
     let still = place;
     for cmd in &scene.commands {
         let covers = |v: &Rect| {
@@ -153,7 +162,7 @@ fn write(
         let mut h = [0u32; 24];
         h[2..6].copy_from_slice(&rect(clip, Point::ZERO).map(f32::to_bits));
         let mut payload: &[u8] = &[];
-        let (layer, corners);
+        let (layer, corners, image);
         let (kind, bounds, radius, color) = match &cmd.primitive {
             Primitive::Quad(q) => {
                 h[15] = argb(place.color(q.border));
@@ -210,24 +219,27 @@ fn write(
                 (7, place.rect(rect(bounds, p)), [0.; 4], area.color)
             }
             Primitive::Image(i) => {
-                h[16..20].copy_from_slice(&place.rect(rect(i.mapped_rect(), p)).map(f32::to_bits));
+                let whole = place.rect(rect(i.mapped_rect(), p));
+                h[16..20].copy_from_slice(&whole.map(f32::to_bits));
+                let (w, tall) = (whole[2] * place.density, whole[3] * place.density);
+                image = i.data.sized_within(w, tall, place.allowance);
                 h[20] = (i.opacity * place.opacity).to_bits();
-                let id = i.data.texture_id().0;
+                let id = image.texture_id().0;
                 // Integer texture tokens stay exact through a float32 scene slot.
                 // After the exact range is exhausted, fall back to inline data.
                 if i.data.painting().is_some() {
                     // The host has the pixels.
                 } else if let Some(textures) = textures.as_mut().filter(|_| id <= 0xff_ffff) {
                     h[21] = (id as f32).to_bits();
-                    textures.entry(id as u32).or_insert_with(|| i.data.clone());
+                    textures.entry(id as u32).or_insert_with(|| image.clone());
                 } else {
-                    payload = i.data.rgba();
+                    payload = image.rgba();
                 }
                 let kind = if let Some(painting) = i.data.painting() {
                     h[22] = painting;
                     8
                 } else {
-                    (h[22], h[23]) = (i.data.width(), i.data.height());
+                    (h[22], h[23]) = (image.width(), image.height());
                     6
                 };
                 (
@@ -248,6 +260,7 @@ fn write(
                     offset: Point::new(x, y),
                     opacity: g.opacity() * place.opacity,
                     clip,
+                    ..*place
                 };
                 write(out, g.scene(), g.source(), &inner, textures, None);
                 continue;

@@ -293,6 +293,22 @@ fn backspace_takes_one_vowel_and_undo_brings_it_back() {
     assert_eq!(editor.text(), "");
 }
 
+/// Whoever holds Backspace too long gets a sentence of the Koran or of a school book back at once.
+#[test]
+fn one_undo_brings_back_a_voweled_word_that_a_held_backspace_removed() {
+    for text in ["مُحَمَّدٌ", "שָׁלוֹם", "قال مُحَمَّدٌ"] {
+        let mut editor = editing(text);
+        editor.apply(Edit::Move(Movement::DocEnd), None);
+        while !editor.text().is_empty() {
+            assert!(editor.apply(Edit::DeleteBackward, None));
+        }
+        editor.apply(Edit::Undo, None);
+        assert_eq!(editor.text(), text);
+        editor.apply(Edit::Redo, None);
+        assert_eq!(editor.text(), "");
+    }
+}
+
 #[test]
 fn bold_and_code_inside_a_sentence_keep_their_place() {
     let text = "קרא את README עכשיו";

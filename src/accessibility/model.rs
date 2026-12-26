@@ -504,6 +504,9 @@ impl Semantics {
         self
     }
     /// Sets the automation identifier.
+    ///
+    /// Rows that share the id of their widget are known by it when a list moves under a finger, also
+    /// when their names change. Without it they are known by their names.
     #[must_use]
     pub fn with_identifier(mut self, id: impl Into<String>) -> Self {
         self.identifier = Some(id.into());

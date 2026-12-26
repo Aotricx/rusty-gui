@@ -339,6 +339,204 @@ fn a_button_looks_as_before_once_the_finger_is_gone() {
     assert_eq!(f.app.data(), after);
 }
 
+/// "Ben" and "Ben, asks" are one and the same.
+fn person(name: &str) -> &str {
+    name.split(',').next().unwrap_or_default()
+}
+/// A list that other people change while a finger is on it.
+struct Queue {
+    id: WidgetId,
+    rows: Vec<&'static str>,
+    /// Whether each row says which one it is, so that it may change its words.
+    keyed: bool,
+    down: Option<&'static str>,
+    log: Log,
+}
+impl Queue {
+    fn at(&self, p: Point) -> Option<&'static str> {
+        let row = (p.x >= 0. && p.y >= 0.).then_some((p.y / 50.) as usize)?;
+        self.rows.get(row).copied()
+    }
+}
+impl Widget for Queue {
+    fn id(&self) -> WidgetId {
+        self.id
+    }
+    fn measure(&self, c: Constraints, _: &UiContext<'_>) -> Size {
+        c.constrain(Size::new(390., 2000.))
+    }
+    fn layout(&mut self, r: Rect, _: &UiContext<'_>) -> LayoutNode {
+        let row = |(n, name): (usize, &&str)| {
+            let at = Rect::new(r.x, r.y + n as f32 * 50., r.width, 50.);
+            let mut words = Semantics::new(AccessRole::Button).named(*name);
+            if self.keyed {
+                words = words.with_identifier(person(name));
+            }
+            LayoutNode::new(self.id, *name, WidgetRole::Control, at).with_semantics(words)
+        };
+        let rows = self.rows.iter().enumerate().map(row).collect();
+        LayoutNode::new(self.id, "Queue", WidgetRole::Container, r).with_children(rows)
+    }
+    fn paint(&self, _: &mut Canvas<'_>, _: &UiContext<'_>) {}
+    fn handle_event(&mut self, e: &Event, _: &UiContext<'_>) -> EventResponse {
+        match *e {
+            Event::PointerDown { pos, .. } => self.down = self.at(pos),
+            Event::PointerUp { pos, .. } => {
+                let down = self.down.take();
+                let up = self
+                    .at(pos)
+                    .filter(|up| down.map(person) == Some(person(up)));
+                if let Some(name) = up {
+                    self.log.borrow_mut().push(format!("click {name}"));
+                }
+            }
+            Event::ContextMenu { pos } => {
+                let name = self.at(pos).unwrap_or("nothing");
+                self.log.borrow_mut().push(format!("menu {name}"));
+            }
+            _ => return EventResponse::IGNORED,
+        }
+        EventResponse::HANDLED_REPAINT
+    }
+}
+/// A finger on "Ben", the second row, while the list becomes `then` after `before` frames.
+fn on_ben(
+    feel: TouchFeel,
+    keyed: bool,
+    before: u16,
+    then: &[&'static str],
+) -> (Finger<Scrollable<Queue>>, Log) {
+    let log = Log::default();
+    let queue = Queue {
+        id: WidgetId::next(),
+        rows: vec!["Ada", "Ben", "Cleo", "Dan"],
+        keyed,
+        down: None,
+        log: log.clone(),
+    };
+    let mut f = Finger::new(Scrollable::new(queue), feel);
+    f.down(100., 75.);
+    f.wait(before);
+    f.change(|list, _| {
+        list.child.rows = then.to_vec();
+        EventResponse::HANDLED_REPAINT
+    });
+    (f, log)
+}
+
+#[test]
+fn a_tap_goes_to_the_row_the_finger_came_down_on() {
+    let all: [(&str, bool, &[&'static str], &[&str]); 4] = [
+        (
+            "moved",
+            false,
+            &["Dan", "Ada", "Ben", "Cleo"],
+            &["click Ben"],
+        ),
+        ("gone", true, &["Ada", "Cleo", "Dan"], &[]),
+        (
+            "other words",
+            false,
+            &["Ada", "Ben, asks", "Cleo"],
+            &["click Ben, asks"],
+        ),
+        (
+            "moved, other words",
+            true,
+            &["Ben, asks", "Ada", "Cleo"],
+            &["click Ben, asks"],
+        ),
+    ];
+    for feel in BOTH {
+        // A quick tap, and one that rested until the press showed.
+        for before in [1, 12] {
+            for (what, keyed, then, clicks) in all {
+                let (mut f, log) = on_ben(feel, keyed, before, then);
+                f.up();
+                f.settle();
+                assert_eq!(*log.borrow(), clicks, "{what}, {feel:?}, after {before}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_held_finger_opens_the_menu_of_the_row_it_came_down_on() {
+    for (then, menu) in [
+        (&["Dan", "Ada", "Ben"][..], &["menu Ben"][..]),
+        (&["Ada", "Cleo", "Dan"], &[]),
+    ] {
+        let (mut f, log) = on_ben(TouchFeel::Ios, true, 1, then);
+        f.wait(40);
+        f.up();
+        f.settle();
+        assert_eq!(*log.borrow(), menu, "{then:?}");
+    }
+}
+
+/// One of two buttons that are called the same: that of a dialog, and that of the page behind it.
+struct Delete {
+    dialog: Option<WidgetId>,
+    page: WidgetId,
+    log: Log,
+}
+const IN_DIALOG: Rect = Rect {
+    x: 100.,
+    y: 300.,
+    width: 100.,
+    height: 44.,
+};
+const ON_PAGE: Rect = Rect {
+    x: 200.,
+    y: 50.,
+    width: 100.,
+    height: 44.,
+};
+impl Widget for Delete {
+    fn id(&self) -> WidgetId {
+        self.page
+    }
+    fn measure(&self, c: Constraints, _: &UiContext<'_>) -> Size {
+        c.constrain(Size::new(390., 2000.))
+    }
+    fn layout(&mut self, r: Rect, _: &UiContext<'_>) -> LayoutNode {
+        let (id, at) = self
+            .dialog
+            .map_or((self.page, ON_PAGE), |id| (id, IN_DIALOG));
+        let button = LayoutNode::new(id, "Delete", WidgetRole::Control, at);
+        LayoutNode::new(WidgetId::next(), "Page", WidgetRole::Container, r)
+            .with_children(vec![button])
+    }
+    fn paint(&self, _: &mut Canvas<'_>, _: &UiContext<'_>) {}
+    fn handle_event(&mut self, e: &Event, _: &UiContext<'_>) -> EventResponse {
+        let Event::PointerDown { pos, .. } = *e else {
+            return EventResponse::IGNORED;
+        };
+        self.log.borrow_mut().push(format!("{},{}", pos.x, pos.y));
+        EventResponse::HANDLED_REPAINT
+    }
+}
+
+#[test]
+fn a_tap_on_a_button_that_is_gone_presses_no_other_of_its_name() {
+    let log = Log::default();
+    let page = Delete {
+        dialog: Some(WidgetId::next()),
+        page: WidgetId::next(),
+        log: log.clone(),
+    };
+    let mut f = Finger::new(Scrollable::new(page), TouchFeel::Ios);
+    let at = IN_DIALOG.center();
+    f.down(at.x, at.y);
+    f.change(|page, _| {
+        page.child.dialog = None;
+        EventResponse::HANDLED_REPAINT
+    });
+    f.up();
+    f.settle();
+    assert!(log.borrow().is_empty(), "{:?}", log.borrow());
+}
+
 #[test]
 fn content_pulled_past_its_end_gives_way_and_comes_back() {
     for feel in BOTH {

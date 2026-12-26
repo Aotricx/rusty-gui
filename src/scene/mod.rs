@@ -6,6 +6,7 @@ pub mod damage;
 pub mod order;
 pub mod primitive;
 pub mod recorder;
+pub(crate) mod reduce;
 
 pub use batch::{Batch, BatchKey, BlendMode, PipelineKind, batch_key_for};
 pub use composite::CompositePrim;

@@ -265,6 +265,19 @@ fn a_copy_command_never_interrupts_the_terminal_program() {
     assert_eq!(app.host.widget.take_input(), [3]);
     press_key(&mut app, 7, b"v", 2);
     assert_eq!(app.host.widget.take_input(), [22]);
+    // With words marked, a host that copies before it cuts keeps its clipboard, and the program
+    // still gets its key.
+    app.host.widget.feed_bytes(b"words");
+    app.host.widget.select_all();
+    app.event(24, 0., 0., 1., 0., 0);
+    assert!(app.copied().is_empty() && app.host.widget.take_input().is_empty());
+    app.event(25, 0., 0., 0., 0., 2);
+    assert_eq!(app.host.widget.take_input(), [24]);
+    app.host.widget.select_all();
+    // On a Mac, Cmd copies, and Control always belongs to the program.
+    let copy = if cfg!(target_os = "macos") { 0 } else { 2 };
+    app.event(24, 0., 0., 0., 0., copy);
+    assert!(app.copied().starts_with(b"words"));
     // Paste still pastes.
     app.buffer(2).copy_from_slice(b"ls");
     app.event(23, 0., 0., 0., 0., 0);
