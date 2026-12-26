@@ -85,7 +85,7 @@ Combine the application's reduced-motion choice with the system preference. Keep
 
 ## Zoom and contrast
 
-`platform::set_zoom` draws all windows larger or smaller. A window has fewer points then, so a layout that works in a small window works at 200 percent. Offer it in the settings with the usual keys. When `platform::more_contrast()` is true, wear `theme.with_more_contrast()` and leave out pictures behind words. When `platform::reduced_transparency()` is true, keep panels solid and leave artwork in the gaps. Ask again when a window gets the focus, because the choice changes while a program runs.
+`platform::set_zoom` draws all windows larger or smaller. A window has fewer points then, so a layout that works in a small window works at 200 percent. Offer it in the settings with the usual keys. The text size a person set on Windows or a Linux desktop comes on top by itself, up to 300 percent together. When `platform::more_contrast()` is true, wear `theme.with_more_contrast()` and leave out pictures behind words. When `platform::reduced_transparency()` is true, keep panels solid and leave artwork in the gaps. Ask again when a window gets the focus, because the choice changes while a program runs.
 
 ## Browser and device checks
 

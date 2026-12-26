@@ -11,7 +11,14 @@
 #![allow(clashing_extern_declarations)]
 
 use crate::Point;
-use std::{ffi::c_void, ptr::null_mut, sync::OnceLock};
+use std::{
+    ffi::c_void,
+    ptr::null_mut,
+    sync::{
+        OnceLock,
+        atomic::{AtomicU32, Ordering},
+    },
+};
 
 type Handle = *mut c_void;
 
@@ -88,6 +95,26 @@ pub(crate) fn scale() -> f32 {
     })
 }
 
+/// Settings > Accessibility > Text size in percent, 0 before it was read.
+static TEXT_SIZE: AtomicU32 = AtomicU32::new(0);
+
+/// Reads the text size again, as after the person changed a setting.
+pub(crate) fn refresh_text_size() -> u32 {
+    let set = super::win32::person_setting(r"Software\Microsoft\Accessibility", "TextScaleFactor");
+    let percent = set.filter(|p| *p > 0).unwrap_or(100);
+    TEXT_SIZE.store(percent, Ordering::Relaxed);
+    percent
+}
+
+/// How large a window draws: what the program zooms, and the text size of the person.
+pub(crate) fn zoom() -> f32 {
+    let percent = match TEXT_SIZE.load(Ordering::Relaxed) {
+        0 => refresh_text_size(),
+        percent => percent,
+    };
+    super::zoom::with_text_size(super::zoom(), Some(percent))
+}
+
 /// Pixels per point before the application zooms, for the initial window size.
 pub(crate) fn physical(hwnd: Handle) -> f32 {
     // SAFETY: a plain call, zero for a window that is gone.
@@ -102,7 +129,7 @@ pub(crate) fn of(hwnd: Handle) -> f32 {
 
 /// Drawing scale supplied by a change of monitor.
 pub(crate) fn factor(dpi: u32) -> f32 {
-    super::zoom::window_scale(dpi, scale(), super::zoom())
+    super::zoom::window_scale(dpi, scale(), zoom())
 }
 
 /// Whole pixels of a length or place on the desktop in points.
