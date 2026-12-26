@@ -2009,6 +2009,9 @@ mod x11 {
         Dock,
         /// The window manager keeps out: the panel stays where the program puts it.
         Free,
+        /// The same as a dock. Hyprland gives a press on any other free panel to the program
+        /// that has the keyboard, and lets a free window of the normal type take the keyboard.
+        FreeDock,
     }
 
     impl PanelHint {
@@ -2018,8 +2021,19 @@ mod x11 {
                 // i3 stretches a dock over the whole width, sway makes a tile of it and Hyprland
                 // puts it in a box with a border at a place of its own.
                 "i3" | "wlroots wm" => Self::Free,
-                name if name.starts_with("Hyprland") => Self::Free,
+                name if name.starts_with("Hyprland") => Self::FreeDock,
                 _ => Self::Dock,
+            }
+        }
+
+        fn unmanaged(self) -> bool {
+            matches!(self, Self::Free | Self::FreeDock)
+        }
+
+        fn window_type(self) -> &'static std::ffi::CStr {
+            match self {
+                Self::Dock | Self::FreeDock => c"_NET_WM_WINDOW_TYPE_DOCK",
+                Self::Utility | Self::Free => c"_NET_WM_WINDOW_TYPE_UTILITY",
             }
         }
     }
@@ -2104,7 +2118,7 @@ mod x11 {
                     let mut attributes = std::mem::zeroed::<SetWindowAttributes>();
                     attributes.colormap = window.colormap;
                     attributes.event_mask = INPUT_MASK;
-                    attributes.override_redirect = (hint == Some(PanelHint::Free)).into();
+                    attributes.override_redirect = hint.is_some_and(PanelHint::unmanaged).into();
                     // CWBackPixel | CWBorderPixel | CWOverrideRedirect | CWEventMask | CWColormap
                     (x.XCreateWindow)(
                         display,
@@ -2367,14 +2381,7 @@ mod x11 {
                     atoms.len() as i32,
                 );
             };
-            set_atoms(
-                c"_NET_WM_WINDOW_TYPE",
-                &atom_list(&[if hint == PanelHint::Dock {
-                    c"_NET_WM_WINDOW_TYPE_DOCK"
-                } else {
-                    c"_NET_WM_WINDOW_TYPE_UTILITY"
-                }]),
-            );
+            set_atoms(c"_NET_WM_WINDOW_TYPE", &atom_list(&[hint.window_type()]));
             let mut states = vec![
                 c"_NET_WM_STATE_ABOVE",
                 c"_NET_WM_STATE_SKIP_TASKBAR",
@@ -4094,12 +4101,16 @@ mod x11 {
                 ("i3", PanelHint::Free),
                 ("wlroots wm", PanelHint::Free),
                 // Its own spelling, and one without the smile.
-                ("Hyprland :D", PanelHint::Free),
-                ("Hyprland", PanelHint::Free),
+                ("Hyprland :D", PanelHint::FreeDock),
+                ("Hyprland", PanelHint::FreeDock),
             ] {
                 assert_eq!(PanelHint::of(false, manager), hint, "{manager}");
                 assert_eq!(PanelHint::of(true, manager), PanelHint::Utility);
             }
+            // As a utility it stayed in place on Hyprland, and no press ever reached it.
+            let hyprland = PanelHint::of(false, "Hyprland :D");
+            assert!(hyprland.unmanaged());
+            assert_eq!(hyprland.window_type(), c"_NET_WM_WINDOW_TYPE_DOCK");
         }
 
         #[test]
