@@ -344,11 +344,18 @@ impl DatePicker {
             self.close()
         }
     }
-    /// The side of a day. With larger text seven of them may be too wide for a phone, and then they
-    /// take what there is, down to a full target.
+    /// The side of a day. Seven full ones may be too wide for a small phone or with larger text,
+    /// and then they take what there is, down to the smallest target of a desktop.
     fn day_side(width: f32, ctx: &UiContext<'_>) -> f32 {
         let full = ctx.control_height();
-        full.min((width / 7.).floor().max(full / ctx.theme.growth()))
+        full.min((width / 7.).floor().max(crate::probe::MIN_DESKTOP_TARGET))
+    }
+    fn full_target(ctx: &UiContext<'_>) -> f32 {
+        if ctx.compact {
+            crate::probe::MIN_COMPACT_TARGET
+        } else {
+            crate::probe::MIN_DESKTOP_TARGET
+        }
     }
     fn month_size(width: f32, ctx: &UiContext<'_>) -> Size {
         let s = ctx.theme.spacing;
@@ -381,9 +388,11 @@ impl DatePicker {
             return false;
         }
         let header = r.inset(Insets::all(pad));
-        self.prev.bounds = Rect::new(header.x, header.y, h, h);
-        self.next.bounds = Rect::new(header.right() - h, header.y, h, h);
-        self.header = Rect::new(header.x + h, header.y, header.width - 2. * h, h);
+        // There is room for these two on every phone.
+        let side = h.max(Self::full_target(ctx));
+        self.prev.bounds = Rect::new(header.x, header.y, side, side);
+        self.next.bounds = Rect::new(header.right() - side, header.y, side, side);
+        self.header = Rect::new(header.x + side, header.y, header.width - 2. * side, side);
         let first = locale::current().week_column(
             SimpleDate {
                 day: 1,
@@ -708,6 +717,12 @@ impl DatePicker {
         }
         let chosen = self.date();
         let formats = locale::current();
+        // Days narrower than a finger have no space left to grow into, as in `DateRangePicker`.
+        let role = if self.days[0].bounds.width < Self::full_target(ctx) {
+            WidgetRole::Text
+        } else {
+            WidgetRole::Control
+        };
         for (i, d) in self.days[..self.count()].iter().enumerate() {
             let day = i as u8 + 1;
             let selected = chosen == Some(SimpleDate { day, ..self.cursor });
@@ -717,7 +732,7 @@ impl DatePicker {
                 (p.text, p.surface_overlay)
             };
             calendar.children.push(
-                LayoutNode::new(d.id, day.to_string(), WidgetRole::Control, d.bounds)
+                LayoutNode::new(d.id, day.to_string(), role, d.bounds)
                     .with_semantics(
                         Semantics::new(AccessRole::Button)
                             .named(formats.full_date(SimpleDate { day, ..self.cursor }))
