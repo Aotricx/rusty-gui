@@ -428,6 +428,54 @@ fn split_workspace_resize_close_and_maximize() {
     }
 }
 #[test]
+fn tab_goes_through_the_parts_of_a_pane_and_reaches_what_uses_it() {
+    use rusty_gui::{
+        layout_engine::Axis,
+        widgets::{containers::Column, pane_grid::PaneGrid},
+    };
+    let theme = Theme::default_dark();
+    let names = Column::new().push(TextBox::new()).push(TextBox::new());
+    let mut grid = PaneGrid::new(names);
+    let left = grid.first_pane();
+    let right = grid.split(left, Axis::Horizontal, TextEditor::new());
+    let c = &UiContext {
+        theme: &theme,
+        focused: Some(grid.id()),
+        scale_factor: 2.,
+        compact: false,
+        focus_visible: true,
+    };
+    let r = Rect::new(0., 0., 480., 320.);
+    grid.layout(r, c);
+    let mut press = |ctrl| {
+        let tab = Event::KeyDown {
+            key: Key::Tab,
+            modifiers: Modifiers {
+                ctrl,
+                ..Modifiers::default()
+            },
+            keypad: false,
+        };
+        grid.handle_event(&tab, c);
+        grid.layout(r, c);
+        let bounds = grid.pane_bounds(right?)?;
+        let caret = grid.ime_cursor_rect(c)?;
+        Some((caret, bounds.contains(caret.center())))
+    };
+    let mut carets = (0..8).filter_map(|_| press(false));
+    let (first, _) = carets.next().unwrap();
+    let (second, _) = carets.next().unwrap();
+    let (editor, there) = carets.next().unwrap();
+    let (indented, _) = carets.next().unwrap();
+    drop(carets);
+    assert!(
+        second.y > first.y && there,
+        "{first:?} {second:?} {editor:?}"
+    );
+    assert!(indented.x > editor.x, "the editor gets the key");
+    assert_eq!(press(true), None, "control and Tab leave it");
+}
+#[test]
 fn vertical_slider_and_composition() {
     use rusty_gui::{
         input::CursorIcon,

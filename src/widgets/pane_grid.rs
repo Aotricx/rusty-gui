@@ -96,6 +96,8 @@ impl Handle {
     }
 }
 /// A recursive split workspace. Pane identifiers are the hosted widget IDs.
+/// Tab goes to the pane first, which may move inside or use the key, as an editor or a terminal
+/// does. Control and Tab always go on to the next pane or divider.
 /// Splits retain both widgets when maximized or restored.
 pub struct PaneGrid {
     id: WidgetId,
@@ -400,6 +402,17 @@ impl PaneGrid {
         if let Event::KeyDown { key, modifiers, .. } = *e {
             if c.is_focused(self.id) {
                 if key == Key::Tab {
+                    // The pane goes through its own parts first, and an editor or a terminal
+                    // uses the key. With control it always leaves the pane.
+                    let mut inner = EventResponse::IGNORED;
+                    if !modifiers.ctrl {
+                        if let Some(w) = self.focused.and_then(|id| self.widgets.get_mut(&id)) {
+                            inner = w.handle_event(e, &ctx);
+                            if inner.handled {
+                                return inner;
+                            }
+                        }
+                    }
                     let ids: Vec<_> = self
                         .panes
                         .iter()
@@ -416,9 +429,10 @@ impl PaneGrid {
                         ids.get(current.map_or(0, |i| i + 1)).copied()
                     };
                     return if self.focused.is_some() {
-                        EventResponse::HANDLED_REPAINT
+                        inner.release_focus = false;
+                        inner.merge(EventResponse::HANDLED_REPAINT)
                     } else {
-                        EventResponse::IGNORED
+                        inner
                     };
                 }
                 if let Some(h) = self
