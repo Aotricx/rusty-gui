@@ -9,6 +9,7 @@ use crate::{
     collections::{Bias, Dimension, Item, SumTree, Summary},
     font,
     input::CursorIcon,
+    overlay::{scrolled_height, uncovered},
 };
 
 #[derive(Clone)]
@@ -260,7 +261,7 @@ impl Conversation {
         changed
     }
     fn reveal(&mut self, i: usize, ctx: &UiContext<'_>) {
-        let vh = self.bounds.height;
+        let vh = uncovered(self.bounds).height;
         let pad = Self::pad(ctx);
         let top = self.start(i);
         let bottom = top + self.heights[i];
@@ -338,7 +339,7 @@ impl Widget for Conversation {
             self.max_offset = if n == 0 {
                 0.
             } else {
-                (total - gap + 2. * pad - r.height).max(0.)
+                (scrolled_height(total - gap + 2. * pad, r) - r.height).max(0.)
             };
             if self.stuck {
                 self.offset = self.max_offset;
@@ -398,7 +399,7 @@ impl Widget for Conversation {
             let sz = self.jump_size(ctx);
             Rect::new(
                 r.center().x - sz.width * 0.5,
-                r.bottom() - t.spacing.s3 - sz.height,
+                uncovered(r).bottom() - t.spacing.s3 - sz.height,
                 sz.width,
                 sz.height,
             )

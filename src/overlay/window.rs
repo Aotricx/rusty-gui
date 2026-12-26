@@ -65,11 +65,20 @@ pub(crate) fn covered_below(bounds: Rect) -> f32 {
     })
 }
 
-/// How high the content of a list at `bounds` counts that scrolls by itself, so that its last row
-/// can leave the part the system draws over. A list that shows everything has nothing to scroll:
-/// the page around it does that.
+/// The part of a scroll area at `bounds` that the system does not draw over. What gets the keyboard
+/// is brought into view here.
+pub(crate) fn uncovered(bounds: Rect) -> Rect {
+    Rect {
+        height: bounds.height - covered_below(bounds),
+        ..bounds
+    }
+}
+
+/// How high the content of a list or text at `bounds` counts that scrolls by itself, so that its
+/// last line can leave the part the system draws over. Inside of a page that scrolls, one that shows
+/// everything has nothing to scroll: the page does that.
 pub(crate) fn scrolled_height(content: f32, bounds: Rect) -> f32 {
-    if content > bounds.height {
+    if content > bounds.height || VISIBLE.get().is_none() {
         content + covered_below(bounds)
     } else {
         content

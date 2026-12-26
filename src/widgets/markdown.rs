@@ -13,6 +13,7 @@ use crate::{
     font,
     input::CursorIcon,
     markdown::{Alignment, Block, Document, Inline, Language, ListItem, parse},
+    overlay::scrolled_height,
     text::{Direction, WrapMode, bidi, layout::StyleRun},
     untrusted::is_safe_link,
 };
@@ -904,7 +905,7 @@ impl MarkdownView {
                 .with_semantics(semantics.named(said));
             children.push(node);
         }
-        self.limit = (height - inner.height).max(0.);
+        self.limit = (scrolled_height(height, inner) - inner.height).max(0.);
         children
     }
 

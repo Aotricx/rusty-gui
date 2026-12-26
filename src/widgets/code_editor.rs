@@ -508,14 +508,7 @@ impl CodeEditor {
         self.reveal = false;
         let (row, cx) = self.place_of(self.model.primary().head);
         let top = row as f32 * self.m.row;
-        let v = self.pane.viewport;
-        let (ox, oy) = (self.pane.offset().x, self.pane.offset().y);
-        let mut y = oy;
-        if top < oy {
-            y = top;
-        } else if top + self.m.row > oy + v.height {
-            y = top + self.m.row - v.height;
-        }
+        let ox = self.pane.offset().x;
         let mut x = ox;
         if !self.wrap {
             let margin = self.m.cw * 4.;
@@ -525,7 +518,7 @@ impl CodeEditor {
                 x = cx + self.m.cw + margin - self.text_w;
             }
         }
-        self.pane.set_offset(x, y);
+        self.pane.reveal_lines(x, top, top + self.m.row);
     }
 
     fn reveal_range(&mut self, r: Range<usize>) {

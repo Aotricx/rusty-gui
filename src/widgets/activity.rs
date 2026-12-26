@@ -7,7 +7,7 @@ use super::{
 use crate::{
     AccessRole, Canvas, Color, Constraints, CornerRadii, Event, EventResponse, Insets, Key,
     LayoutNode, MouseButton, Point, Rect, Semantics, Size, Theme, UiContext, Widget, WidgetId,
-    WidgetRole,
+    WidgetRole, overlay::scrolled_height,
 };
 use std::{collections::HashMap, ops::Range};
 
@@ -533,15 +533,21 @@ impl ActivityRail {
             self.rows[i].steps.len() as f32 * t.control_heights.xs
         })
     }
+    /// What a phone draws over the lower end. The footer and the last row stay above it.
+    fn covered(&self, ctx: &UiContext<'_>) -> f32 {
+        let all = self.content_height(ctx) + Self::pitch(ctx);
+        scrolled_height(all, self.control.bounds) - all
+    }
     fn body(&self, ctx: &UiContext<'_>) -> Rect {
         let r = self.control.bounds;
-        Rect::new(r.x, r.y, r.width, r.height - Self::pitch(ctx))
+        let height = r.height - Self::pitch(ctx) - self.covered(ctx);
+        Rect::new(r.x, r.y, r.width, height)
     }
     fn footer(&self, ctx: &UiContext<'_>) -> Rect {
         let r = self.control.bounds;
         Rect::new(
             r.x,
-            r.bottom() - ctx.control_height(),
+            r.bottom() - ctx.control_height() - self.covered(ctx),
             r.width,
             ctx.control_height(),
         )

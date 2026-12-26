@@ -321,13 +321,8 @@ impl CommitGraph {
 
     fn ensure_visible(&mut self, pos: usize) {
         let top = pos as f32 * self.row_h;
-        let o = self.pane.offset();
-        let h = self.pane.viewport.height;
-        if top < o.y {
-            self.pane.set_offset(o.x, top);
-        } else if top + self.row_h > o.y + h {
-            self.pane.set_offset(o.x, top + self.row_h - h);
-        }
+        let x = self.pane.offset().x;
+        self.pane.reveal_lines(x, top, top + self.row_h);
     }
 
     // ---- selection ----------------------------------------------------------

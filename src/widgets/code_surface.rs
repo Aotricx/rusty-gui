@@ -12,6 +12,7 @@ use crate::{
     code::{advance, cols_after, expand_tabs},
     font,
     layout_engine::{ScrollAxes, ScrollState, ScrollbarGeometry, ScrollbarSpec},
+    overlay::{scrolled_height, uncovered},
     syntax::{self, Kind, Token},
     text::{Affinity, StyleRun, TextLayout, TextPosition, WrapMode, bidi, with_shared_line_cache},
 };
@@ -84,7 +85,7 @@ impl ScrollPane {
         self.viewport = viewport;
         self.state.content_size = Size::new(
             content.width.max(viewport.width),
-            content.height.max(viewport.height),
+            scrolled_height(content.height, viewport).max(viewport.height),
         );
         self.state.viewport_size = viewport.size();
         self.state.clamp();
@@ -94,9 +95,15 @@ impl ScrollPane {
     pub(super) fn reshape(&mut self, content: Size) {
         self.state.content_size = Size::new(
             content.width.max(self.viewport.width),
-            content.height.max(self.viewport.height),
+            scrolled_height(content.height, self.viewport).max(self.viewport.height),
         );
         self.state.clamp();
+    }
+
+    /// Scrolls no further than it takes to show the lines from `top` to `bottom`.
+    pub(super) fn reveal_lines(&mut self, x: f32, top: f32, bottom: f32) {
+        let (y, height) = (self.state.offset_y, uncovered(self.viewport).height);
+        self.set_offset(x, if top < y { top } else { y.max(bottom - height) });
     }
 
     pub(super) fn offset(&self) -> Point {

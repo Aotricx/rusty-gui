@@ -5,6 +5,7 @@ use crate::event::{Event, EventResponse, Key, MouseButton, is_shortcut};
 use crate::font::{self, FontWeight};
 use crate::geometry::{Constraints, CornerRadii, Insets, Point, Rect, Size};
 use crate::layout::{LayoutNode, WidgetRole};
+use crate::overlay::{scrolled_height, uncovered};
 use crate::paint::Canvas;
 use crate::widget::{UiContext, Widget, WidgetId, keyboard_action};
 use crate::widgets::blink::Blink;
@@ -521,14 +522,22 @@ impl<const M: bool> TextField<M> {
         (hint.lines.len() > 1).then_some(hint)
     }
 
+    /// How far text of several lines scrolls.
+    fn room(&self, layout: &TextLayout) -> f32 {
+        let (text, r) = (layout.size.height, self.text_rect);
+        if self.frameless && text < r.height {
+            return 0.;
+        }
+        (scrolled_height(text, r) - r.height).max(0.)
+    }
+
     fn reveal(&mut self) {
         let Some(layout) = &self.layout else { return };
         self.follows = true;
         let caret = layout.caret_rect(self.editor.caret_position(), self.caret_width);
         let (start, extent, available, limits) = if M {
-            let available = self.text_rect.height;
-            let over = (layout.size.height - available).max(0.);
-            (caret.y, caret.height, available, (0., over))
+            let available = uncovered(self.text_rect).height;
+            (caret.y, caret.height, available, (0., self.room(layout)))
         } else {
             let limits = self.scroll_limits(layout);
             (caret.x, caret.width, self.text_rect.width, limits)
@@ -601,7 +610,7 @@ impl<const M: bool> TextField<M> {
         let r = self.text_rect;
         if M {
             (pos.y < r.y && self.scroll_y > 0.)
-                || (pos.y > r.bottom() && self.scroll_y < layout.size.height - r.height)
+                || (pos.y > r.bottom() && self.scroll_y < self.room(layout))
         } else {
             let (first, last) = self.scroll_limits(layout);
             (pos.x < r.x && self.scroll_x > first) || (pos.x > r.right() && self.scroll_x < last)
@@ -628,7 +637,7 @@ impl<const M: bool> TextField<M> {
         let r = self.text_rect;
         let limits = self.scroll_limits(layout);
         let (pointer, start, end, limits, offset) = if M {
-            let over = (layout.size.height - r.height).max(0.);
+            let over = self.room(layout);
             (pos.y, r.y, r.bottom(), (0., over), &mut self.scroll_y)
         } else {
             (pos.x, r.x, r.right(), limits, &mut self.scroll_x)
@@ -1140,10 +1149,7 @@ impl<const M: bool> Widget for TextField<M> {
                 };
             }
             Event::Scroll { pos, delta_y, .. } if M && self.bounds.contains(*pos) => {
-                let max = self
-                    .layout
-                    .as_ref()
-                    .map_or(0., |l| (l.size.height - self.text_rect.height).max(0.));
+                let max = self.layout.as_ref().map_or(0., |l| self.room(l));
                 let next = (self.scroll_y + delta_y).clamp(0., max);
                 if next == self.scroll_y {
                     return EventResponse {

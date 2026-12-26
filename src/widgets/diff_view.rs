@@ -882,14 +882,7 @@ impl DiffView {
     fn ensure_visible(&mut self, i: usize) {
         let top = self.row_top(i);
         let bottom = top + self.rows_of(i) as f32 * self.m.row;
-        let y = self.pane.offset().y;
-        let h = self.pane.viewport.height;
-        let x = self.pane.offset().x;
-        if top < y {
-            self.pane.set_offset(x, top);
-        } else if bottom > y + h {
-            self.pane.set_offset(x, bottom - h);
-        }
+        self.pane.reveal_lines(self.pane.offset().x, top, bottom);
     }
 
     fn move_current(&mut self, to: usize) {

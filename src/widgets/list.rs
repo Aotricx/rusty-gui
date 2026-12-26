@@ -6,7 +6,8 @@ use super::{
 use crate::{
     AccessRole, Canvas, ClipPolicy, Color, Constraints, CornerRadii, Event, EventResponse, Insets,
     Key, LayoutNode, MouseButton, Point, Rect, Semantics, Size, Theme, UiContext, Widget, WidgetId,
-    WidgetRole, font, overlay::scrolled_height,
+    WidgetRole, font,
+    overlay::{scrolled_height, uncovered},
 };
 
 /// The data for a selectable list row.
@@ -134,7 +135,7 @@ impl Rows {
         self.scroll(if r.y < self.bounds.y {
             r.y - self.bounds.y
         } else {
-            (r.bottom() - self.bounds.bottom()).max(0.)
+            (r.bottom() - uncovered(self.bounds).bottom()).max(0.)
         });
     }
     /// The row PageUp or PageDown selects: one viewport of rows away from `current`,

@@ -1,5 +1,7 @@
 //! Behavioral, layout and render coverage for the overlay controls.
 use rusty_gui::{
+    diff::{DiffModel, DiffOptions},
+    syntax::Lang,
     widgets::{date_picker::*, dialog::*, menu::*, tooltip::*},
     *,
 };
@@ -968,4 +970,109 @@ fn a_kept_page_makes_room_for_a_home_indicator_that_appears_later() {
     let page = Kept::new(Scrollable::new(rows));
     let [first, covered, last] = ends_over_a_home_indicator(page);
     assert_eq!((first - covered, last), (34., first));
+}
+
+/// Where the words of the last line end in each picture after going there with `go`: with nothing in
+/// the way, then over a home indicator of 34, then without it again.
+fn words_end_over_a_home_indicator(reader: impl Widget, go: &Event) -> [f32; 3] {
+    use rusty_gui::platform::portable::PortableHost;
+    let mut app = PortableHost::new(reader, Theme::default_dark()).edge_to_edge();
+    app.resize(390., 844., 3., true);
+    app.host.focused = Some(app.host.widget.id());
+    [0., 34., 0.].map(|bottom| {
+        app.insets(
+            Insets {
+                bottom,
+                ..Insets::ZERO
+            },
+            0.,
+        );
+        for _ in 0..4 {
+            app.frame();
+            app.host.dispatch(go);
+        }
+        app.frame();
+        app.host
+            .record_scene()
+            .commands
+            .iter()
+            .filter_map(|c| match &c.primitive {
+                rusty_gui::scene::Primitive::TextRun(run) if run.text.contains("39") => {
+                    Some(run.origin.y + run.font_size)
+                }
+                _ => None,
+            })
+            .fold(f32::NAN, f32::max)
+    })
+}
+
+type Reader = (&'static str, Box<dyn Widget>);
+
+/// Everything that shows long text or lines and scrolls by itself, each with 40 rows.
+fn readers(words: &dyn Fn(&str) -> String) -> [Reader; 7] {
+    let rich = RichTextEditor::new().with_markdown(&words("\n\n"));
+    let mut text = TextEditor::new();
+    text.set_value(words("\n"));
+    let diff = DiffModel::from_texts("", &words("\n"), DiffOptions::default());
+    let mut talk = Conversation::new();
+    for n in 0..40 {
+        talk.push(Message::user(format!("Row {n}")));
+    }
+    let steps = (0..40).map(|n| {
+        ActivityStep::new(
+            n,
+            format!("Verb{n}"),
+            format!("Row {n}"),
+            ActivityState::Done,
+        )
+    });
+    [
+        ("MarkdownView", Box::new(MarkdownView::new(words("\n\n")))),
+        ("DiffView", Box::new(DiffView::new(diff))),
+        (
+            "CodeEditor",
+            Box::new(CodeEditor::new(words("\n"), Lang::Rust)),
+        ),
+        ("TextEditor", Box::new(text)),
+        ("RichTextEditor", Box::new(rich)),
+        ("Conversation", Box::new(talk)),
+        ("ActivityRail", Box::new(ActivityRail::new(steps.collect()))),
+    ]
+}
+
+#[test]
+fn the_last_line_of_a_reader_or_editor_stays_clear_of_a_home_indicator() {
+    let words = |gap: &str| {
+        let lines: Vec<_> = (0..40).map(|n| format!("Row {n}")).collect();
+        lines.join(gap)
+    };
+    let wheel = Event::Scroll {
+        pos: Point::new(195., 400.),
+        delta_x: 0.,
+        delta_y: 1e5,
+        modifiers: Modifiers::default(),
+    };
+    let page_down = Event::KeyDown {
+        key: Key::PageDown,
+        keypad: false,
+        modifiers: Modifiers::default(),
+    };
+    let mut hidden = Vec::new();
+    for (name, reader) in readers(&words) {
+        let [free, covered, last] = words_end_over_a_home_indicator(reader, &wheel);
+        if covered > 810. || !(20.0..34.5).contains(&(free - covered)) || last != free {
+            hidden.push((name, "scrolled", free, covered, last));
+        }
+    }
+    // The caret brings its line into view.
+    for (name, editor) in readers(&words)
+        .into_iter()
+        .filter(|r| r.0.ends_with("Editor"))
+    {
+        let [free, covered, last] = words_end_over_a_home_indicator(editor, &page_down);
+        if free > 844. || covered.is_nan() || covered > 810. {
+            hidden.push((name, "typed", free, covered, last));
+        }
+    }
+    assert!(hidden.is_empty(), "{hidden:?}");
 }

@@ -15,6 +15,7 @@ use super::{blink::Blink, card::ink};
 use crate::clipboard::{Clipboard, SystemClipboard};
 use crate::font::{self, FontRole, FontStyle, FontWeight};
 use crate::input::CursorIcon;
+use crate::overlay::{scrolled_height, uncovered};
 use crate::richtext::{
     Block, BlockKind, Doc, Editor, ImageSyntax, Mark, Marks, Pos, Selection, html, markdown,
     prosemirror,
@@ -576,9 +577,10 @@ impl RichTextEditor {
         self.content.height
     }
     fn clamp_scroll(&mut self) {
-        self.scroll_y = self
-            .scroll_y
-            .clamp(0., (self.content_h - self.view_h()).max(0.));
+        self.scroll_y = self.scroll_y.clamp(
+            0.,
+            (scrolled_height(self.content_h, self.content) - self.view_h()).max(0.),
+        );
     }
     fn origin(&self) -> Point {
         Point::new(self.content.x, self.content.y - self.scroll_y)
@@ -721,7 +723,7 @@ impl RichTextEditor {
     fn reveal(&mut self, ctx: &UiContext<'_>) {
         let width = ctx.theme.focus_width * 0.75;
         if let Some(c) = self.caret_rect(self.editor.selection().head, width) {
-            let h = self.view_h();
+            let h = uncovered(self.content).height;
             if c.y < self.scroll_y {
                 self.scroll_y = c.y;
             } else if c.bottom() > self.scroll_y + h {

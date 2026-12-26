@@ -2,7 +2,7 @@
 use crate::{
     Canvas, Color, CornerRadii, Point, Rect, Theme, UiContext,
     clipboard::{Clipboard, SystemClipboard},
-    overlay::scrolled_height,
+    overlay::{scrolled_height, uncovered},
     widgets::{IconName, draw_icon, label},
 };
 use std::{cell::RefCell, ops::Range, rc::Rc};
@@ -119,10 +119,11 @@ impl RowList {
     }
     pub fn reveal(&mut self, i: usize, count: usize, h: f32) {
         let top = i as f32 * (h + self.gap);
+        let height = uncovered(self.bounds).height;
         if top < self.scroll {
             self.scroll = top;
-        } else if top + h > self.scroll + self.bounds.height {
-            self.scroll = top + h - self.bounds.height;
+        } else if top + h > self.scroll + height {
+            self.scroll = top + h - height;
         }
         self.clamp(count, h);
     }
