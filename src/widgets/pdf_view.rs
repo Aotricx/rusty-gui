@@ -15,7 +15,7 @@ use crate::{
     clipboard::Clipboard,
     files::PickedFile,
     image::ImageData,
-    input::CursorIcon,
+    input::{CursorIcon, StillPress},
     layout_engine::ScrollAxes,
     pdf::{
         PdfAsk, PdfHeading, PdfLink, PdfNews, PdfPart, PdfReader, PdfSource, PdfSummary, PdfTarget,
@@ -189,6 +189,7 @@ pub struct PdfView {
     select: Option<(Spot, Spot)>,
     unit: Unit,
     dragging: Option<Point>,
+    still: StillPress,
     /// A copy that waits for the letters of some pages.
     copying: bool,
     copier: Copier,
@@ -281,6 +282,7 @@ impl PdfView {
             select: None,
             unit: Unit::Letter,
             dragging: None,
+            still: StillPress::default(),
             copying: false,
             copier: Copier::new(),
             pressed_link: None,
@@ -1412,6 +1414,7 @@ impl PdfView {
                 self.pressed_link = self.link_at(pos, slop);
                 self.link = None;
                 self.unit = Unit::Letter;
+                self.still = StillPress::at(pos);
                 if !direct {
                     self.dragging = Some(pos);
                 }
@@ -1432,6 +1435,7 @@ impl PdfView {
             } if view.contains_half_open(pos) => {
                 self.choose(pos, if count == 2 { Unit::Word } else { Unit::Line });
                 self.dragging = (!direct).then_some(pos);
+                self.still = StillPress::at(pos);
                 self.pressed_link = None;
                 Some(EventResponse {
                     request_focus: true,
@@ -1445,7 +1449,9 @@ impl PdfView {
             }
             Event::PointerMove(pos) if self.dragging.is_some() => {
                 self.dragging = Some(pos);
-                self.drag_to(pos);
+                if self.still.moved(pos) {
+                    self.drag_to(pos);
+                }
                 Some(EventResponse {
                     cursor: Some(CursorIcon::Text),
                     ..waiting()
@@ -1782,7 +1788,7 @@ impl Model for PdfView {
         // Beyond the edge the pages come along with a selection.
         let view = self.pane.viewport;
         let mut moved = false;
-        if let Some(pos) = self.dragging {
+        if let Some(pos) = self.dragging.filter(|_| !self.still.rests()) {
             let past = (pos.y - view.bottom()).max(0.) + (pos.y - view.y).min(0.);
             if past != 0. && self.range().is_some() {
                 self.scroll(past.clamp(-view.height, view.height) * dt_ms / 100.);
@@ -1799,7 +1805,8 @@ impl Model for PdfView {
         }
     }
     fn animating(&self, _: &UiContext<'_>) -> bool {
-        let pulls = self.dragging.is_some_and(|pos| {
+        let dragged = self.dragging.filter(|_| !self.still.rests());
+        let pulls = dragged.is_some_and(|pos| {
             let view = self.pane.viewport;
             self.range().is_some() && (pos.y < view.y || pos.y > view.bottom())
         });

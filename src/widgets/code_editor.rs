@@ -23,7 +23,7 @@ use crate::{
     },
     event::is_shortcut,
     font,
-    input::CursorIcon,
+    input::{CursorIcon, StillPress},
     layout_engine::ScrollAxes,
     syntax::{Highlighter, Kind, Lang, LineSource},
     text::Affinity,
@@ -109,6 +109,7 @@ pub struct CodeEditor {
     blink: Blink,
     ticking: bool,
     dragging: bool,
+    still: StillPress,
     /// A button went down outside the find bar and has not come up yet.
     pressed_code: bool,
     origin: Option<Range<usize>>,
@@ -188,6 +189,7 @@ impl CodeEditor {
             blink: Blink::default(),
             ticking: false,
             dragging: false,
+            still: StillPress::default(),
             pressed_code: false,
             origin: None,
             auto: None,
@@ -1622,6 +1624,9 @@ impl CodeEditor {
             Event::PointerMove(pos) => {
                 self.last_pointer = *pos;
                 if self.dragging {
+                    if !self.still.moved(*pos) {
+                        return repaint;
+                    }
                     let outside = if pos.y < v.y {
                         pos.y - v.y
                     } else if pos.y >= v.bottom() {
@@ -1670,6 +1675,7 @@ impl CodeEditor {
                     self.origin = if modifiers.shift { None } else { Some(o..o) };
                 }
                 self.dragging = true;
+                self.still = StillPress::at(*pos);
                 self.reveal = true;
                 EventResponse {
                     request_focus: true,

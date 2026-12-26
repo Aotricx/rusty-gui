@@ -11,7 +11,7 @@ use crate::{
     accessibility::text_edit::{self, TextEdit},
     clipboard::{Clipboard, SystemClipboard},
     font,
-    input::CursorIcon,
+    input::{CursorIcon, StillPress},
     text::{
         Edit, EditorState, Selection, TextLayout, WrapMode, clamp_to_grapheme_boundary,
         layout::StyleRun, next_grapheme,
@@ -147,6 +147,7 @@ pub struct RichText {
     active: Option<usize>,
     pressed: Option<usize>,
     dragging: bool,
+    still: StillPress,
     activated: Option<u64>,
     pub(super) wrap: WrapMode,
     pub(super) ellipsis: bool,
@@ -179,6 +180,7 @@ impl RichText {
             active: None,
             pressed: None,
             dragging: false,
+            still: StillPress::default(),
             activated: None,
             wrap: WrapMode::Word,
             ellipsis: false,
@@ -762,6 +764,7 @@ impl Widget for RichText {
                 self.editor
                     .pointer_down(self.local(pos), 1, modifiers.shift, &self.layout);
                 self.dragging = true;
+                self.still = StillPress::at(pos);
                 self.pressed = self.link_at(pos);
                 self.active = self.pressed;
                 EventResponse {
@@ -778,6 +781,7 @@ impl Widget for RichText {
                 let at = self.local(pos);
                 (self.editor).pointer_down(at, count, modifiers.shift, &self.layout);
                 self.dragging = true;
+                self.still = StillPress::at(pos);
                 if let Some(i) = self.link_at(pos).filter(|_| ctx.compact && count == 2) {
                     // A finger that rests on a link means all of it.
                     let before = |n: usize| self.spans[..n].iter().map(|s| s.text.len()).sum();
@@ -795,7 +799,7 @@ impl Widget for RichText {
             Event::PointerMove(pos) => {
                 let old = self.hover;
                 self.hover = self.link_at(pos);
-                if self.dragging {
+                if self.dragging && self.still.moved(pos) {
                     self.editor.pointer_drag(self.local(pos), &self.layout);
                     if !self.editor.selection.is_empty() {
                         self.pressed = None;

@@ -4,7 +4,7 @@ use super::blink::Blink;
 use crate::clipboard::{Clipboard, SystemClipboard};
 use crate::error::ClipboardError;
 use crate::font::{self, FontRole, FontStyle, FontWeight};
-use crate::input::CursorIcon;
+use crate::input::{CursorIcon, StillPress};
 use crate::platform::portable::{InputSource, input_source, without_gesture};
 use crate::terminal::grid::clamp_size;
 use std::cell::RefCell;
@@ -149,6 +149,7 @@ pub struct Terminal {
     wheel: f32,
     selection: Option<Selection>,
     drag: Option<Selection>,
+    still: StillPress,
     drag_scroll: isize,
     hovered: bool,
     disabled: bool,
@@ -223,6 +224,7 @@ impl Terminal {
             wheel: 0.,
             selection: None,
             drag: None,
+            still: StillPress::default(),
             drag_scroll: 0,
             hovered: false,
             disabled: false,
@@ -830,6 +832,7 @@ impl Terminal {
                     SelectionKind::Simple
                 };
                 self.drag = Some(Selection::new(at, kind));
+                self.still = StillPress::at(*pos);
                 self.selection = None;
             }
             Event::Magnify { pos, delta } if self.bounds.contains_half_open(*pos) => {
@@ -849,6 +852,7 @@ impl Terminal {
                 let at = self.hit(*pos);
                 let sel = Selection::new(at, kind);
                 self.drag = Some(sel);
+                self.still = StillPress::at(*pos);
                 self.selection = Some(sel);
                 r.request_focus = true;
             }
@@ -878,8 +882,11 @@ impl Terminal {
                     r.cursor = Some(CursorIcon::Default);
                     return r;
                 }
-                self.extend(*pos);
-                self.drag_scroll = if self.drag.is_none() {
+                let moved = self.still.moved(*pos);
+                if moved {
+                    self.extend(*pos);
+                }
+                self.drag_scroll = if self.drag.is_none() || !moved {
                     0
                 } else if pos.y < self.content.y {
                     1
@@ -925,7 +932,9 @@ impl Terminal {
                     });
                     return r;
                 }
-                self.extend(*pos);
+                if self.still.moved(*pos) {
+                    self.extend(*pos);
+                }
                 self.drag = None;
                 self.drag_scroll = 0;
                 if self.selection.is_some() {

@@ -15,7 +15,7 @@ use crate::{AccessAction, AccessActionKind, AccessRole, Semantics};
 use crate::Modifiers;
 use crate::accessibility::text_edit::{self, TextEdit};
 use crate::clipboard::{Clipboard, SystemClipboard};
-use crate::input::{CursorIcon, Os, TextKind};
+use crate::input::{CursorIcon, Os, StillPress, TextKind};
 use crate::spelling::{Passage, Spelling, Typed, fenced, underline};
 use crate::text::{
     Affinity, Edit, EditorState, Selection, TextLayout, WrapMode, bidi, clamp_to_grapheme_boundary,
@@ -49,6 +49,7 @@ pub struct TextField<const MULTILINE: bool> {
     /// focused or edited.
     follows: bool,
     drag: Option<Point>,
+    still: StillPress,
     submitted: bool,
     placeholder: String,
     label: Option<String>,
@@ -90,6 +91,7 @@ impl<const M: bool> TextField<M> {
             scroll_y: 0.,
             follows: false,
             drag: None,
+            still: StillPress::default(),
             submitted: false,
             placeholder: String::new(),
             label: None,
@@ -291,7 +293,7 @@ impl<const M: bool> TextField<M> {
         if same {
             self.editor = earlier.editor.clone();
             self.blink = earlier.blink;
-            self.drag = earlier.drag;
+            (self.drag, self.still) = (earlier.drag, earlier.still);
             self.spelling = earlier.spelling.clone();
         } else {
             self.reset_caret(earlier.caret());
@@ -734,7 +736,7 @@ impl<const M: bool> TextField<M> {
     }
 
     fn needs_drag_tick(&self) -> bool {
-        let (Some(pos), Some(layout)) = (self.drag, &self.layout) else {
+        let (Some(pos), Some(layout), false) = (self.drag, &self.layout, self.still.rests()) else {
             return false;
         };
         let r = self.text_rect;
@@ -1213,6 +1215,7 @@ impl<const M: bool> Widget for TextField<M> {
                 }
                 self.hovered = true;
                 self.drag = Some(*pos);
+                self.still = StillPress::at(*pos);
                 self.blink.restart();
                 self.reveal();
                 if count > 1 {
@@ -1269,7 +1272,9 @@ impl<const M: bool> Widget for TextField<M> {
                 }
                 self.drag = Some(*pos);
                 self.blink.restart();
-                self.extend_drag(*pos, ctx.theme.spacing.s4);
+                if self.still.moved(*pos) {
+                    self.extend_drag(*pos, ctx.theme.spacing.s4);
+                }
                 return EventResponse {
                     request_tick: self.wants_tick(focused, ctx),
                     cursor: Some(CursorIcon::Text),

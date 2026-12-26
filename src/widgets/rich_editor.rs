@@ -14,7 +14,7 @@ use std::sync::Arc;
 use super::{blink::Blink, card::ink};
 use crate::clipboard::{Clipboard, SystemClipboard};
 use crate::font::{self, FontRole, FontStyle, FontWeight};
-use crate::input::CursorIcon;
+use crate::input::{CursorIcon, StillPress};
 use crate::overlay::{scrolled_height, uncovered};
 use crate::richtext::{
     Block, BlockKind, Doc, Editor, ImageSyntax, Mark, Marks, Pos, Selection, html, markdown,
@@ -150,6 +150,7 @@ pub struct RichTextEditor {
     scroll_y: f32,
     blink: Blink,
     dragging: bool,
+    still: StillPress,
     goal_x: Option<f32>,
     /// Which letter the caret belongs to at a place where two directions meet.
     side: (Pos, Affinity),
@@ -207,6 +208,7 @@ impl RichTextEditor {
             scroll_y: 0.,
             blink: Blink::default(),
             dragging: false,
+            still: StillPress::default(),
             goal_x: None,
             side: (Pos::default(), Affinity::Downstream),
             preedit: None,
@@ -1726,6 +1728,7 @@ impl Widget for RichTextEditor {
                 }
                 self.editor.move_to(at, modifiers.shift);
                 self.dragging = true;
+                self.still = StillPress::at(*pos);
                 self.goal_x = None;
             }
             Event::MultiClick {
@@ -1746,9 +1749,11 @@ impl Widget for RichTextEditor {
             Event::PointerMove(pos) => {
                 let local = Point::new(pos.x - self.origin().x, pos.y - self.origin().y);
                 if self.dragging {
-                    self.side = self.place_at(local);
-                    self.editor.move_to(self.side.0, true);
-                    self.reveal(ctx);
+                    if self.still.moved(*pos) {
+                        self.side = self.place_at(local);
+                        self.editor.move_to(self.side.0, true);
+                        self.reveal(ctx);
+                    }
                 } else {
                     let over = self.bounds.contains_half_open(*pos);
                     let link = over && self.link_at(self.pos_at(local)).is_some();

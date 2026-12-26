@@ -18,7 +18,7 @@ use crate::{
         marks_from, row_for, surviving,
     },
     font,
-    input::CursorIcon,
+    input::{CursorIcon, StillPress},
     layout_engine::ScrollAxes,
     syntax::{Highlighter, Kind, Lang, LineSource, Token},
     text::word_range_at,
@@ -114,6 +114,7 @@ pub struct DiffView {
     hunk: Option<usize>,
     sel: Option<Sel>,
     dragging: bool,
+    still: StillPress,
     auto: Option<f32>,
     last_pointer: Point,
     hovered_fold: Option<usize>,
@@ -169,6 +170,7 @@ impl DiffView {
             hunk: None,
             sel: None,
             dragging: false,
+            still: StillPress::default(),
             auto: None,
             last_pointer: Point::ZERO,
             hovered_fold: None,
@@ -1380,6 +1382,9 @@ impl Widget for DiffView {
                 self.last_pointer = pos;
                 let v = self.pane.viewport;
                 if self.dragging {
+                    if !self.still.moved(pos) {
+                        return repaint;
+                    }
                     let pane = self.sel.map(|s| s.pane);
                     let outside = if pos.y < v.y {
                         pos.y - v.y
@@ -1447,6 +1452,7 @@ impl Widget for DiffView {
                             head: (row, byte),
                         });
                         self.dragging = true;
+                        self.still = StillPress::at(pos);
                     }
                     None => self.sel = None,
                 }

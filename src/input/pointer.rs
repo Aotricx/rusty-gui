@@ -6,6 +6,7 @@
 //! [`pointer_info`]). Apps use it to compute swipe velocity from successive timestamps and to
 //! ignore mouse input for swipe gestures.
 
+use crate::Point;
 use crate::runtime::Instant;
 use std::cell::Cell;
 use std::sync::OnceLock;
@@ -41,6 +42,38 @@ impl PointerKind {
 /// How far a finger or a mouse may stray before a press becomes a drag. A finger strays further.
 pub(crate) const fn finger_slop(roomy: bool) -> f32 {
     if roomy { 16. } else { 10. }
+}
+
+/// How far the pointer goes from its press before it marks text.
+const STILL: f32 = 3.;
+
+/// A press on text that has not gone anywhere yet.
+///
+/// The text can move under a pointer that rests: a line is added above it, a notice opens. What is
+/// under the pointer then is not what the person pressed, so a selection follows the pointer only
+/// once it [`moved`](Self::moved). Points are in window coordinates, not in those of the text. A
+/// finger has rules of its own and is never held back.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub(crate) struct StillPress(Option<Point>);
+
+impl StillPress {
+    /// A press at `pos`.
+    #[must_use]
+    pub(crate) fn at(pos: Point) -> Self {
+        Self((!super::marks::finger()).then_some(pos))
+    }
+
+    /// Whether the pointer, now at `pos`, has left the place of the press. Once it has, it stays so.
+    pub(crate) fn moved(&mut self, pos: Point) -> bool {
+        self.0 = (self.0).filter(|from| (pos.x - from.x).hypot(pos.y - from.y) < STILL);
+        !self.rests()
+    }
+
+    /// Whether the pointer still is where it was pressed.
+    #[must_use]
+    pub(crate) const fn rests(&self) -> bool {
+        self.0.is_some()
+    }
 }
 
 /// Timestamp and device kind of a pointer event.

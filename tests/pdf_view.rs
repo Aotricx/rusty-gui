@@ -362,6 +362,27 @@ fn a_search_goes_from_place_to_place_and_around() {
 }
 
 #[test]
+fn pages_that_move_under_a_press_that_rests_are_not_marked() {
+    let (mut h, _) = desktop();
+    h.widget.go_to(2, Some(140.));
+    settle(&mut h);
+    let pos = place(&mut h, "Pages").center();
+    pointer(&mut h, pos, true);
+    h.dispatch(&Event::Scroll {
+        pos,
+        delta_x: 0.,
+        delta_y: 90.,
+        modifiers: Modifiers::default(),
+    });
+    h.layout();
+    let to = Point::new(pos.x + 1., pos.y);
+    h.dispatch(&Event::PointerMove(to));
+    pointer(&mut h, to, false);
+    settle(&mut h);
+    assert_eq!(h.widget.selected_text(), "");
+}
+
+#[test]
 fn a_drag_selects_letters_a_double_press_a_word_and_copy_takes_them() {
     let (mut h, board) = desktop();
     h.widget.go_to(2, Some(140.));
