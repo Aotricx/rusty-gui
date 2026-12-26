@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **A tap goes to what the finger came down on.** When a list moves before the finger lifts, the row that was touched gets the tap where it is now, and also the menu of a held finger. When it is gone or covered, nothing is pressed. A widget that draws many rows under one id and changes their names tells them apart with `Semantics::with_identifier`.
 - **Photos stand upright.** `decode_image` and `decode_jpeg` turn a JPEG the way the camera was held. Photos from a phone lay on their side. A program that turned them itself has to stop. A PNG with leftover bytes after its end, as some screenshot tools write them, opens too.
 - **Cut never loses text.** When the clipboard refuses, the selection stays, in `CodeEditor`, `RichTextEditor` and the menus of the web. On Android a text too long for the clipboard ended the app. Now a notice says so and the text stays. Ctrl+X in an Android terminal goes to the program and leaves the clipboard alone. **For a host of your own:** the copy before a cut has `a = 1`, see `mobile/ABI.md`. Extra carets without a selection no longer delete a letter that was not copied.
 - **Undo after a held key.** What a held Backspace or Delete removed comes back in one step. Each letter was a step of its own, and a long text no longer came back whole. Hebrew and Arabic with vowels do so in every field.
