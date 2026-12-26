@@ -1221,9 +1221,17 @@ mod win32 {
             if button == MouseButton::Right {
                 self.host.dispatch(Event::ContextMenu { pos });
             }
-            // An unhandled press in a custom title bar band moves the window (HTCAPTION).
-            if !handled && id == WM_LBUTTONDOWN && self.host.is_title_bar(pos) {
-                self.actions.push(NativeAction::MoveWindow);
+            // An unhandled press in a custom title bar band moves the window (HTCAPTION), a
+            // second one soon after maximizes it or puts it back.
+            if !handled && button == MouseButton::Left && self.host.is_title_bar(pos) {
+                self.actions.push(if id == WM_LBUTTONDBLCLK {
+                    NativeAction::Apply(WindowUpdates {
+                        controls: vec![WindowControl::ToggleMaximize],
+                        ..WindowUpdates::default()
+                    })
+                } else {
+                    NativeAction::MoveWindow
+                });
             }
         }
 
