@@ -1308,6 +1308,9 @@ impl Widget for DocumentTabs {
             } if self.bounds.contains_half_open(pos) && self.capacity < self.items.len() => {
                 let delta = if delta_x.abs() > delta_y.abs() {
                     delta_x
+                } else if ctx.compact {
+                    // A finger that goes up or down moves the page. A mouse wheel has only that way.
+                    return EventResponse::IGNORED;
                 } else {
                     delta_y
                 };

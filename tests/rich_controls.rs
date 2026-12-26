@@ -451,8 +451,8 @@ fn compact_document_titles_leave_room_for_dirty_dot_and_scroll() {
     assert!(w.take_closed().is_none());
     let scroll = Event::Scroll {
         pos: close.center(),
-        delta_x: 0.,
-        delta_y: -1.,
+        delta_x: -1.,
+        delta_y: 0.,
         modifiers: Modifiers::default(),
     };
     assert!(w.handle_event(&scroll, &ctx).handled);
@@ -855,6 +855,29 @@ fn inspect_document_edges() -> std::io::Result<()> {
         png::write_png(format!(".private/evidence/document-edges-{name}.png"), &img)?;
     }
     Ok(())
+}
+
+#[test]
+fn a_finger_going_up_over_document_tabs_moves_the_page_and_a_wheel_moves_the_tabs() {
+    let theme = Theme::default_dark();
+    for compact in [false, true] {
+        let c = context(&theme, compact);
+        let names = ["Index", "Map", "Notes", "Plan", "Tasks", "Brief", "Sketch"];
+        let mut strip = DocumentTabs::new(names.map(|name| DocumentTab::new(name, name)).to_vec());
+        let r = Rect::new(0., 0., 260., c.control_height());
+        strip.layout(r, &c);
+        let mut scroll = |delta_x, delta_y| {
+            let e = Event::Scroll {
+                pos: r.center(),
+                delta_x,
+                delta_y,
+                modifiers: Modifiers::default(),
+            };
+            strip.handle_event(&e, &c).handled
+        };
+        assert_eq!(scroll(3., 40.), !compact, "up, compact: {compact}");
+        assert!(scroll(40., 3.), "sideways, compact: {compact}");
+    }
 }
 
 #[test]
