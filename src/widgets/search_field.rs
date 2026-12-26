@@ -112,9 +112,19 @@ impl Widget for SearchField {
         let side = ctx.control_height();
         self.clear.bounds = Rect::new(r.right() - side, r.y, side, r.height);
         let enabled = !self.field.is_disabled();
-        let mut field = self
-            .field
-            .layout(r.inset(Insets::symmetric(side, 0.)), &self.child(ctx));
+        // The words begin 8 px after the magnifier, as in every other control with an icon. The
+        // field below adds its own padding.
+        let s = ctx.theme.spacing;
+        let icon_end = s.s1 + (side + s.s4) * 0.5;
+        let left = (icon_end + s.s2 - s.s3).max(0.);
+        let mut field = self.field.layout(
+            r.inset(Insets {
+                left,
+                right: side,
+                ..Insets::ZERO
+            }),
+            &self.child(ctx),
+        );
         // The outer node is the search box; hide the wrapped text field from assistive tech.
         if let Some(sem) = field.semantics.as_mut() {
             sem.states.hidden = true;

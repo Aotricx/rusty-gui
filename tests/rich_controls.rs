@@ -924,3 +924,61 @@ fn choices_report_their_selection_and_picker_areas_are_sliders() {
     picker.handle_accessibility_action(hue, &AccessAction::Increment, &ctx);
     assert!(picker.take_changed());
 }
+
+#[test]
+fn natural_tabs_follow_their_words_from_the_left_and_wrap() {
+    let t = Theme::default_dark();
+    let ctx = context(&t, false);
+    let names = ["Account", "Required sign-ins", "Theme", "Typography"];
+    let item = |n: &&str| TabItem::new(*n, *n);
+    let strip = || Tabs::new(names.iter().map(item).collect()).with_natural_widths();
+    for (width, rows) in [(700., 1), (260., 2)] {
+        let mut w = strip();
+        let size = w.measure(Constraints::loose(Size::new(width, 400.)), &ctx);
+        assert!((size.height / ctx.control_height()).floor() as usize == rows);
+        let r = Rect::new(20., 10., width, size.height);
+        assert!(audit_tree(&w.layout(r, &ctx), r, false).is_empty());
+        let slots: Vec<_> = (0..4).map(|i| w.tab_bounds(i)).collect();
+        assert_eq!(slots[0].x, r.x, "the strip starts at the page's edge");
+        assert!(slots[1].width > slots[2].width + 20., "{slots:?}");
+        for s in &slots {
+            assert!(s.right() <= r.right() + 0.5 && s.bottom() <= r.bottom() + 0.5);
+        }
+        // The last one still answers the pointer where it is drawn.
+        let at = slots[3].center();
+        pointer(&mut w, &ctx, at, MouseButton::Left, true);
+        pointer(&mut w, &ctx, at, MouseButton::Left, false);
+        assert_eq!(w.selected(), Some("Typography"));
+    }
+}
+
+#[test]
+fn a_search_field_keeps_its_words_beside_the_magnifier() {
+    let t = Theme::default_dark();
+    for compact in [false, true] {
+        let ctx = context(&t, compact);
+        let mut w = SearchField::new().with_value("Hmmm");
+        let r = Rect::new(0., 0., 260., ctx.control_height());
+        w.layout(r, &ctx);
+        let mut pix = Pixmap::new(260, 48, 2.);
+        w.paint(&mut pix.canvas(), &ctx);
+        // The empty columns after the icon's own ink, on the middle line of the field.
+        let y0 = (r.height * 0.5 - 6.) as u32 * 2;
+        let ink = |x: u32| {
+            (y0..y0 + 24).any(|y| {
+                let c = pix.pixel(x, y);
+                let b = t.palette.surface_sunken;
+                c.r.abs_diff(b.r)
+                    .max(c.g.abs_diff(b.g))
+                    .max(c.b.abs_diff(b.b))
+                    > 50
+            })
+        };
+        let columns: Vec<u32> = (8..240).filter(|x| ink(*x)).collect();
+        let gap = columns.windows(2).map(|w| w[1] - w[0]).max().unwrap_or(0);
+        assert!(
+            (14..=26).contains(&gap),
+            "gap of {gap} device pixels, compact={compact}"
+        );
+    }
+}

@@ -249,18 +249,22 @@ impl Rail {
         let pad = t.focus_width * 0.5;
         for (vertical, bar) in [(true, bars[0]), (false, bars[1])] {
             let Some(b) = bar else { continue };
-            canvas.fill_rounded_rect(
-                line(b.track, vertical, thin),
-                radius,
-                t.palette.surface_sunken,
-            );
+            // A bar at rest is a hint, not a control to look at: no channel, and a quiet thumb.
+            let held = self.drag.is_some_and(|d| d.vertical == vertical);
+            if held {
+                canvas.fill_rounded_rect(
+                    line(b.track, vertical, thin),
+                    radius,
+                    t.palette.surface_sunken,
+                );
+            }
             canvas.fill_rounded_rect(
                 line(b.thumb, vertical, thin).inset(Insets::all(pad)),
                 radius.inner(pad),
-                if self.drag.is_some_and(|d| d.vertical == vertical) {
-                    t.palette.text
-                } else {
+                if held {
                     t.palette.muted
+                } else {
+                    t.palette.field_edge
                 },
             );
         }
