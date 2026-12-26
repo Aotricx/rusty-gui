@@ -573,6 +573,7 @@ mod unix_spawn {
         }
         let count = command.inherit.len();
         let high = lift(&command.inherit, 3 + count)?;
+        // SAFETY: a question without arguments.
         let limit = unsafe { getdtablesize() }.clamp(64, 65536);
         let sources: Vec<std::os::fd::RawFd> = high.iter().map(AsRawFd::as_raw_fd).collect();
         let mut cmd = Command::new(&command.program);

@@ -204,6 +204,7 @@ impl Backend {
         let size = screen_size()
             .ok_or_else(|| SynthError::Unavailable("cannot determine the screen size".into()))?;
         let fd = device.as_raw_fd();
+        // SAFETY: the device is open, and these requests take a plain number.
         let ioctl_ok = |request: c_ulong, arg: c_int| unsafe { ioctl(fd, request, arg) } >= 0;
         let mut ok = [EV_KEY, EV_REL, EV_ABS, EV_SYN]
             .into_iter()
@@ -233,6 +234,7 @@ impl Backend {
         device
             .write_all(&setup)
             .map_err(|e| SynthError::Failed(format!("cannot configure uinput: {e}")))?;
+        // SAFETY: as above, without an argument.
         if unsafe { ioctl(fd, UI_DEV_CREATE) } < 0 {
             return Err(SynthError::Failed(
                 "uinput refused to create the device".into(),
@@ -274,6 +276,7 @@ impl Backend {
 
 impl Drop for Backend {
     fn drop(&mut self) {
+        // SAFETY: the device is open until it is dropped after this.
         unsafe { ioctl(self.device.as_raw_fd(), UI_DEV_DESTROY) };
     }
 }

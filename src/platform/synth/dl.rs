@@ -23,6 +23,7 @@ impl Library {
     pub(crate) fn open(names: &[&CStr]) -> Option<Self> {
         names.iter().find_map(|name| {
             // RTLD_NOW = 2
+            // SAFETY: the name ends with a zero byte. These are libraries of the system.
             let handle = unsafe { dlopen(name.as_ptr(), 2) };
             (!handle.is_null()).then_some(Self(handle))
         })

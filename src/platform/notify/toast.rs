@@ -194,6 +194,7 @@ unsafe extern "system" fn query(
     }
 }
 unsafe extern "system" fn add_ref(this: *mut Handler) -> u32 {
+    // SAFETY: COM only calls a live object.
     unsafe { (*this).refs.fetch_add(1, Ordering::Relaxed) + 1 }
 }
 unsafe extern "system" fn release(this: *mut Handler) -> u32 {
@@ -212,6 +213,7 @@ unsafe extern "system" fn invoke(
     _sender: *mut c_void,
     args: *mut c_void,
 ) -> Hresult {
+    // SAFETY: COM only calls a live object, with the arguments of the event it listens to.
     unsafe { ((*this).call)(args) };
     0
 }

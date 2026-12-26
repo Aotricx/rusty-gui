@@ -6,6 +6,7 @@
 #![allow(clashing_extern_declarations)]
 
 use crate::clipboard::windows::{copy_block, files_of, named_format, picture, text_of};
+use crate::untrusted::safe_file_name;
 use crate::{DragPhase, DropPayload};
 use std::cell::Cell;
 use std::ffi::c_void;
@@ -420,28 +421,8 @@ fn described(bytes: &[u8]) -> Vec<String> {
         .unwrap_or_default()
         .chunks_exact(DESCRIPTOR)
         .take(count.min(MOST))
-        .map(|one| file_name(&text_of(&one[72..])))
+        .map(|one| safe_file_name(&text_of(&one[72..])))
         .collect()
-}
-
-fn file_name(name: &str) -> String {
-    let last = name.rsplit(['\\', '/']).next().unwrap_or_default();
-    let clean: String = last
-        .chars()
-        .map(|c| {
-            if c.is_control() || r#"<>:"|?*"#.contains(c) {
-                '_'
-            } else {
-                c
-            }
-        })
-        .collect();
-    let clean = clean.trim_matches([' ', '.']);
-    if clean.is_empty() {
-        "file".to_owned()
-    } else {
-        clean.to_owned()
-    }
 }
 
 fn new_folder() -> Option<PathBuf> {

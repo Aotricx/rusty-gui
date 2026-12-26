@@ -51,6 +51,8 @@ impl Flights {
             flights: Arc::into_raw(self.clone()),
             slot,
         };
+        // SAFETY: a live command buffer, which copies the block and with it the one strong
+        // reference that `completed` takes back.
         unsafe {
             send!(command,"addCompletedHandler:",(),*const Completion => &block);
         }
