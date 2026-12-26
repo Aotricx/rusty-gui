@@ -7,7 +7,8 @@ include!("../template/tests/app.rs");
 
 #[test]
 fn it_needs_nothing_but_this_library() {
-    let manifest = include_str!("../template/Cargo.toml");
+    // A checkout on Windows may end its lines with CRLF.
+    let manifest = include_str!("../template/Cargo.toml").replace("\r\n", "\n");
     let after = manifest.split("[dependencies]\n").nth(1).unwrap();
     let names: Vec<_> = after
         .lines()
