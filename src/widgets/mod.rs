@@ -331,6 +331,7 @@ pub mod animated_image;
 pub mod avatar;
 pub mod badge;
 pub mod balanced_grid;
+pub(crate) mod blink;
 pub mod button;
 pub mod card;
 pub mod change_review;

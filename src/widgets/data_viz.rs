@@ -5,9 +5,9 @@ use super::{
     label,
 };
 use crate::{
-    Animated, Canvas, Color, Constraints, CornerRadii, Easing, Event, EventResponse, FontWeight,
-    Insets, Key, LayoutNode, MouseButton, Pace, Point, Rect, Size, Theme, UiContext, Widget,
-    WidgetId, WidgetRole, font,
+    Animated, Canvas, Color, Constraints, CornerRadii, Easing, Event, EventResponse, Insets, Key,
+    LayoutNode, MouseButton, Pace, Point, Rect, Size, Theme, UiContext, Widget, WidgetId,
+    WidgetRole,
 };
 use std::f32::consts::TAU;
 
@@ -132,9 +132,7 @@ pub(super) trait DisplayWidget {
     }
 }
 
-pub(super) fn width(text: &str, size: f32) -> f32 {
-    font::measure_text(text, size, FontWeight::Medium).width
-}
+pub(super) use super::card::width;
 pub(super) fn split_right(r: Rect, w: f32, gap: f32) -> (Rect, Rect) {
     let w = w.min(r.width);
     (
