@@ -474,6 +474,69 @@ fn a_held_finger_opens_the_menu_of_the_row_it_came_down_on() {
     }
 }
 
+/// One of two buttons that are called the same: that of a dialog, and that of the page behind it.
+struct Delete {
+    dialog: Option<WidgetId>,
+    page: WidgetId,
+    log: Log,
+}
+const IN_DIALOG: Rect = Rect {
+    x: 100.,
+    y: 300.,
+    width: 100.,
+    height: 44.,
+};
+const ON_PAGE: Rect = Rect {
+    x: 200.,
+    y: 50.,
+    width: 100.,
+    height: 44.,
+};
+impl Widget for Delete {
+    fn id(&self) -> WidgetId {
+        self.page
+    }
+    fn measure(&self, c: Constraints, _: &UiContext<'_>) -> Size {
+        c.constrain(Size::new(390., 2000.))
+    }
+    fn layout(&mut self, r: Rect, _: &UiContext<'_>) -> LayoutNode {
+        let (id, at) = self
+            .dialog
+            .map_or((self.page, ON_PAGE), |id| (id, IN_DIALOG));
+        let button = LayoutNode::new(id, "Delete", WidgetRole::Control, at);
+        LayoutNode::new(WidgetId::next(), "Page", WidgetRole::Container, r)
+            .with_children(vec![button])
+    }
+    fn paint(&self, _: &mut Canvas<'_>, _: &UiContext<'_>) {}
+    fn handle_event(&mut self, e: &Event, _: &UiContext<'_>) -> EventResponse {
+        let Event::PointerDown { pos, .. } = *e else {
+            return EventResponse::IGNORED;
+        };
+        self.log.borrow_mut().push(format!("{},{}", pos.x, pos.y));
+        EventResponse::HANDLED_REPAINT
+    }
+}
+
+#[test]
+fn a_tap_on_a_button_that_is_gone_presses_no_other_of_its_name() {
+    let log = Log::default();
+    let page = Delete {
+        dialog: Some(WidgetId::next()),
+        page: WidgetId::next(),
+        log: log.clone(),
+    };
+    let mut f = Finger::new(Scrollable::new(page), TouchFeel::Ios);
+    let at = IN_DIALOG.center();
+    f.down(at.x, at.y);
+    f.change(|page, _| {
+        page.child.dialog = None;
+        EventResponse::HANDLED_REPAINT
+    });
+    f.up();
+    f.settle();
+    assert!(log.borrow().is_empty(), "{:?}", log.borrow());
+}
+
 #[test]
 fn content_pulled_past_its_end_gives_way_and_comes_back() {
     for feel in BOTH {
