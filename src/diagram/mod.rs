@@ -9,6 +9,7 @@
 
 pub mod editor;
 pub mod export;
+mod fonts;
 pub mod freehand;
 mod geom;
 pub mod history;
@@ -23,6 +24,7 @@ pub use editor::{
     DiagramMessage, DiagramProgram, DiagramState, Guide, Handle, Style, StyleProp, Tool, ZOrder,
 };
 pub use export::{ExportOptions, decode_images, export_png, export_svg};
+pub use fonts::{DiagramFont, prepare_fonts};
 pub use history::{History, Snapshot};
 pub use render::{ImageCache, draw_element, draw_scene, element_bounds, scene_bounds};
 pub use scene::{

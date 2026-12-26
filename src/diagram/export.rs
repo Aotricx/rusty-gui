@@ -1,7 +1,11 @@
 //! PNG and SVG export of a scene.
 
+use super::fonts::DiagramFont;
 use super::images;
-use super::render::{ImageCache, draw_element, element_bounds, parse_color, text_lines, themed};
+use super::render::{
+    ImageCache, draw_element, draw_label_gap, element_bounds, label_gap, parse_color, text_lines,
+    themed,
+};
 use super::rough::{Op, SetKind};
 use super::scene::{Element, ElementKind, Scene};
 use super::shape::{Ink, freedraw_ops, shape_sets};
@@ -113,6 +117,9 @@ pub fn export_png(scene: &Scene, o: &ExportOptions) -> Option<Vec<u8>> {
         Transform2D::translate(-(x0 as f32), -(y0 as f32)).then(Transform2D::scale(shrink, shrink));
     frame.with_transform(place, |f| {
         for e in &items {
+            if o.background.is_some() {
+                draw_label_gap(f, scene, e, canvas);
+            }
             draw_element(f, e, &images, o.dark, canvas);
         }
     });
@@ -214,7 +221,8 @@ fn svg_element(out: &mut String, e: &Element, scene: &Scene, dark: bool, canvas:
             };
             let _ = write!(
                 out,
-                "<text font-family=\"Excalifont, Virgil, sans-serif\" font-size=\"{}\" fill=\"{}\" text-anchor=\"{anchor}\" xml:space=\"preserve\">",
+                "<text font-family=\"{}\" font-size=\"{}\" fill=\"{}\" text-anchor=\"{anchor}\" xml:space=\"preserve\">",
+                DiagramFont::of(e.font_family).css(),
                 n(size),
                 stroke
             );
@@ -323,8 +331,8 @@ fn svg_element(out: &mut String, e: &Element, scene: &Scene, dark: bool, canvas:
     out.push_str("</g>");
 }
 
-/// Renders the scene to a standalone SVG document. Text uses the font stack
-/// `Excalifont, Virgil, sans-serif`; embedded images keep their data URLs.
+/// Renders the scene to a standalone SVG document. Text names Excalidraw's fonts and what comes
+/// closest to them; embedded images keep their data URLs.
 pub fn export_svg(scene: &Scene, o: &ExportOptions) -> String {
     let items = chosen(scene, o);
     let Some((x0, y0, x1, y1)) = area(&items, f64::from(o.padding)) else {
@@ -360,6 +368,16 @@ pub fn export_svg(scene: &Scene, o: &ExportOptions) -> String {
     }
     let canvas = hex(o.background.as_deref().unwrap_or("#ffffff"), o.dark);
     for e in items {
+        if let Some(gap) = label_gap(scene, e).filter(|_| o.background.is_some()) {
+            let _ = write!(
+                out,
+                "<rect x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" fill=\"{canvas}\"/>",
+                n(f64::from(gap.x)),
+                n(f64::from(gap.y)),
+                n(f64::from(gap.width)),
+                n(f64::from(gap.height)),
+            );
+        }
         svg_element(&mut out, e, scene, o.dark, &canvas);
     }
     out.push_str("</svg>");

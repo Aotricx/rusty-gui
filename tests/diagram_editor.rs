@@ -396,6 +396,108 @@ fn double_clicking_a_shape_edits_its_bound_label() {
 }
 
 #[test]
+fn a_label_breaks_its_lines_in_the_shape_and_the_shape_grows_with_it() {
+    let mut r = Rig::new(two_boxes());
+    r.focus();
+    r.double_click((460., 240.));
+    r.h.dispatch(&Event::TextInput(
+        "Pears and apples from the old orchard behind the mill".into(),
+    ));
+    let label = |r: &Rig| -> Element {
+        let mut texts = r.live().into_iter().filter(|e| e.kind == ElementKind::Text);
+        texts.next().expect("label").clone()
+    };
+    let text = label(&r);
+    assert!(text.text.contains('\n') && !text.original_text.contains('\n'));
+    assert!(text.width <= r.el("a").width);
+    let tall = r.el("a").height;
+    assert!(tall > 80. && text.height <= tall, "{tall}");
+    r.key(Key::Escape);
+    // A wider shape takes longer lines again.
+    let lines = label(&r).text.lines().count();
+    let (x, y) = (
+        r.el("a").x + r.el("a").width,
+        r.el("a").y + r.el("a").height,
+    );
+    r.drag((x + 6., y + 6.), (x + 246., y + 6.));
+    assert!(label(&r).text.lines().count() < lines);
+}
+
+#[test]
+fn an_arrow_has_a_label_in_its_middle_and_bends_where_its_middle_is_pulled() {
+    let mut r = Rig::new(empty_scene());
+    r.tool(Tool::Arrow);
+    r.drag((300., 200.), (700., 200.));
+    let arrow = r.live()[0].id.clone();
+    r.double_click((500., 200.));
+    r.h.dispatch(&Event::TextInput("carries".into()));
+    r.key(Key::Escape);
+    let label = r.live()[1].clone();
+    assert_eq!(label.container_id.as_deref(), Some(arrow.as_str()));
+    assert!(near(label.x + label.width / 2., 500., 1.));
+    assert!(near(label.y + label.height / 2., 200., 1.));
+    // It goes along, and stays when an end moves.
+    r.drag((350., 200.), (350., 260.));
+    let label = r.el(&label.id).clone();
+    assert!(near(label.y + label.height / 2., 260., 1.));
+    r.drag((700., 260.), (700., 460.));
+    let label = r.el(&label.id).clone();
+    assert!(near(label.y + label.height / 2., 360., 1.));
+
+    let mut r = Rig::new(empty_scene());
+    r.tool(Tool::Arrow);
+    r.drag((300., 200.), (700., 200.));
+    let arrow = r.live()[0].id.clone();
+    r.click((500., 200.));
+    assert_eq!(r.el(&arrow).points.len(), 2, "a press alone adds nothing");
+    r.drag((500., 200.), (500., 320.));
+    let bent = r.el(&arrow);
+    assert_eq!(bent.points.len(), 3);
+    assert!(near(bent.y + bent.points[1].1, 320., 9.));
+}
+
+#[test]
+fn text_is_selected_replaced_copied_and_taken_back_as_in_any_field() {
+    let mut r = Rig::new(empty_scene());
+    let clipboard = Shared::default();
+    r.h.widget
+        .state_mut()
+        .set_clipboard(Box::new(clipboard.clone()));
+    r.tool(Tool::Text);
+    r.click((420., 220.));
+    r.h.dispatch(&Event::TextInput("one two three".into()));
+    let text = |r: &Rig| r.live()[0].original_text.clone();
+    r.mods.alt = true;
+    r.mods.shift = true;
+    r.key(Key::ArrowLeft);
+    r.mods = Modifiers::default();
+    r.cmd('c');
+    let copied = clipboard.0.borrow_mut().read_text().expect("clipboard");
+    assert_eq!(copied.as_deref(), Some("three"));
+    r.h.dispatch(&Event::TextInput("four".into()));
+    assert_eq!(text(&r), "one two four");
+    r.cmd('z');
+    assert_eq!(text(&r), "one two three");
+    r.cmd('a');
+    r.cmd('x');
+    assert_eq!(text(&r), "");
+    r.cmd('v');
+    assert_eq!(text(&r), "one two three");
+    // The pointer puts the caret at the beginning and marks a word with two presses.
+    let e = r.live()[0].clone();
+    let (left, middle) = ((e.x + 1., e.y + e.height / 2.), e.center());
+    r.click(left);
+    r.h.dispatch(&Event::TextInput(">".into()));
+    assert_eq!(text(&r), ">one two three");
+    r.double_click(middle);
+    r.key(Key::Backspace);
+    assert_eq!(text(&r), ">one  three");
+    r.drag(left, (left.0 + 400., left.1));
+    r.key(Key::Delete);
+    assert_eq!(text(&r), "");
+}
+
+#[test]
 fn the_image_tool_asks_for_a_file_and_inserted_pictures_keep_their_bytes() {
     let mut r = Rig::new(empty_scene());
     r.tool(Tool::Image);

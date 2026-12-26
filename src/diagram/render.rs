@@ -1,5 +1,6 @@
 //! Draws a scene into a [`Frame`] in the sketchy style, and measures elements.
 
+use super::fonts::Letters;
 use super::rough::{Op, SetKind};
 use super::scene::{Element, ElementKind, Scene};
 use super::shape::{Ink, ShapeSet, freedraw_ops, shape_sets};
@@ -54,17 +55,12 @@ pub fn text_lines(e: &Element) -> Vec<&str> {
     e.text.split('\n').collect()
 }
 
-/// Width and height of a text block in scene units, in the UI font.
-pub fn measure_text_block(text: &str, font_size: f64, line_height: f64) -> (f64, f64) {
-    let mut w = 0f64;
-    let mut n = 0;
-    for line in text.split('\n') {
-        w = w.max(f64::from(
-            font::measure_text(line, font_size as f32, FontWeight::Regular).width,
-        ));
-        n += 1;
-    }
-    (w, n as f64 * font_size * line_height)
+/// Width and height of the text of `e` in scene units.
+pub fn measure_text_block(e: &Element) -> (f64, f64) {
+    let letters = Letters::of(e);
+    let lines = text_lines(e);
+    let w = lines.iter().map(|l| letters.width(l)).fold(0., f64::max);
+    (w, lines.len() as f64 * e.font_size * e.line_height)
 }
 
 /// Axis-aligned box `(x0, y0, x1, y1)` of the element after rotation, including stroke.
@@ -345,29 +341,33 @@ fn draw_local(frame: &mut Frame, e: &Element, shapes: &Shapes, canvas: Color, da
 }
 
 fn draw_text(frame: &mut Frame, e: &Element, dark: bool) {
-    let color = tint(&e.stroke_color, e.opacity, dark);
-    let size = e.font_size as f32;
-    let step = (e.font_size * e.line_height) as f32;
-    let slot = (step - font::line_height(size)) / 2.;
-    for (i, line) in text_lines(e).iter().enumerate() {
-        if line.is_empty() {
-            continue;
+    let letters = Letters::of(e);
+    letters.font.wear(|| {
+        let color = tint(&e.stroke_color, e.opacity, dark);
+        let size = letters.size;
+        let step = (e.font_size * e.line_height) as f32;
+        let slot = (step - font::line_height(size)) / 2.;
+        for (i, line) in text_lines(e).iter().enumerate() {
+            if line.is_empty() {
+                continue;
+            }
+            let w = font::measure_text(line, size, FontWeight::Regular).width;
+            let x = match e.text_align.as_str() {
+                "center" => e.x as f32 + (e.width as f32 - w) / 2.,
+                "right" => e.x as f32 + e.width as f32 - w,
+                _ => e.x as f32,
+            };
+            let y = e.y as f32 + i as f32 * step + slot;
+            let run = crate::graphics::CanvasText::new(
+                *line,
+                Point::new(x, y),
+                size,
+                FontWeight::Regular,
+                color,
+            );
+            frame.text(run.styled());
         }
-        let w = font::measure_text(line, size, FontWeight::Regular).width;
-        let x = match e.text_align.as_str() {
-            "center" => e.x as f32 + (e.width as f32 - w) / 2.,
-            "right" => e.x as f32 + e.width as f32 - w,
-            _ => e.x as f32,
-        };
-        let y = e.y as f32 + i as f32 * step + slot;
-        frame.text(crate::graphics::CanvasText::new(
-            *line,
-            Point::new(x, y),
-            size,
-            FontWeight::Regular,
-            color,
-        ));
-    }
+    });
 }
 
 fn draw_image(frame: &mut Frame, e: &Element, images: &ImageCache, dark: bool) {
@@ -448,6 +448,25 @@ pub(super) fn draw_element_cached(
     }
 }
 
+/// The room that the line of an arrow leaves for its label `e`.
+pub(super) fn label_gap(scene: &Scene, e: &Element) -> Option<Rect> {
+    let on = scene.element(e.container_id.as_ref()?)?;
+    (on.kind.is_linear() && !e.text.trim().is_empty()).then(|| {
+        Rect::new(
+            e.x as f32 - 4.,
+            e.y as f32,
+            e.width as f32 + 8.,
+            e.height as f32,
+        )
+    })
+}
+/// Covers the line of an arrow behind its label with `canvas`.
+pub(super) fn draw_label_gap(frame: &mut Frame, scene: &Scene, e: &Element, canvas: Color) {
+    if let Some(gap) = label_gap(scene, e) {
+        frame.fill(&PathBuilder::new().rect(gap).build(), Fill::new(canvas));
+    }
+}
+
 /// Draws all visible elements bottom to top over `canvas`.
 pub fn draw_scene(
     frame: &mut Frame,
@@ -457,6 +476,7 @@ pub fn draw_scene(
     canvas: Color,
 ) {
     for e in scene.visible() {
+        draw_label_gap(frame, scene, e, canvas);
         draw_element(frame, e, images, dark, canvas);
     }
 }
