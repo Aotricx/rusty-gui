@@ -16,7 +16,7 @@ use std::collections::BTreeMap;
 /// A box made as wide as its text comes back a hair narrower from adding its padding and its place.
 /// Without this room a browser that measures in fine fractions, as Firefox does, sends the last
 /// word to a line nobody sees.
-const HAIR: f32 = 0.02;
+pub(crate) const HAIR: f32 = 0.02;
 
 /// Line wrapping strategy for [`TextLayout`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]

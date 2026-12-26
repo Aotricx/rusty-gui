@@ -2330,6 +2330,9 @@ mod win32 {
                 {
                     return false;
                 }
+                // A window stays smaller than the screen, which is small where nobody looks at it.
+                let small = crate::Size::new(400., 300.);
+                ex.apply(id, WindowAction::Resize(small)).expect("a size");
                 let hwnd = Win32WindowExecutor::hwnd(id).expect("open");
                 let look = || {
                     Win32WindowExecutor::with(id, |w| (w.host.scale(), w.host.size()))

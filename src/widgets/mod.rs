@@ -216,7 +216,9 @@ fn label_line(
 ) {
     let mut measured = font::measure_text(text, size, weight);
     let mut short = String::new();
-    let display = if measured.width > r.width + f32::EPSILON * r.right().abs() {
+    // A paragraph may leave its lines this much wider than their box. They are whole all the same.
+    let hair = crate::text::layout::HAIR + f32::EPSILON * r.right().abs();
+    let display = if measured.width > r.width + hair {
         let mut start = 0;
         let mut end = text.len();
         while start < end {
