@@ -385,12 +385,34 @@ impl Tabs {
             let (icon, text, badge) = item.caption().metrics(ctx);
             (icon + badge + around, text)
         });
-        let parts: Vec<_> = parts.collect();
-        let sum = |f: fn(&(f32, f32)) -> f32| parts.iter().map(f).sum::<f32>();
-        let factor = ((room - sum(|p| p.0)) / sum(|p| p.1).max(1.)).clamp(0., 1.);
-        let wide = |p: &(f32, f32)| (p.0 + p.1 * factor).max(target(ctx));
-        let all: f32 = parts.iter().map(wide).sum();
-        parts.iter().map(|p| wide(p) * room / all).collect()
+        let parts: Vec<(f32, f32)> = parts.collect();
+        let least = target(ctx);
+        // A tab that would be too narrow to press keeps the least width, and the others share the
+        // rest. That makes them smaller, so more of them may get there.
+        let mut kept = vec![false; parts.len()];
+        loop {
+            let free = |f: fn(&(f32, f32)) -> f32| {
+                let others = parts.iter().zip(&kept).filter(|(_, kept)| !**kept);
+                others.map(|(p, _)| f(p)).sum::<f32>()
+            };
+            let held = least * kept.iter().filter(|kept| **kept).count() as f32;
+            let factor = ((room - held - free(|p| p.0)) / free(|p| p.1).max(1.)).clamp(0., 1.);
+            let wide = |p: &(f32, f32)| p.0 + p.1 * factor;
+            let mut more = false;
+            for (p, kept) in parts.iter().zip(&mut kept) {
+                let small = !*kept && wide(p) < least;
+                *kept |= small;
+                more |= small;
+            }
+            if !more {
+                let widths = parts.iter().zip(&kept);
+                let widths = widths.map(|(p, kept)| if *kept { least } else { wide(p) });
+                let widths: Vec<f32> = widths.collect();
+                // Only a row without room for the least widths makes them smaller.
+                let all: f32 = widths.iter().sum();
+                return widths.into_iter().map(|w| w * room / all).collect();
+            }
+        }
     }
     /// The marker on its way between two tabs of different width.
     fn natural_marker(&self, ctx: &UiContext<'_>) -> Rect {
