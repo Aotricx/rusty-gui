@@ -379,8 +379,8 @@ fn an_open_menu_covers_the_handles_and_gets_the_taps() {
     assert_eq!(h.host.render().read_logical(knob), accent, "back again");
 }
 
-/// A game takes every finger, or one that goes sideways. It hears of its fingers and of nothing else: no
-/// pointer that leaves the window when a finger comes, is taken or is joined by a second.
+/// A game takes every finger, or one that goes sideways. From then on it hears of its fingers, each to its
+/// end, and of no pointer when a second one joins.
 #[test]
 fn who_takes_the_fingers_hears_of_them_only() {
     struct Game {
@@ -428,7 +428,10 @@ fn who_takes_the_fingers_hears_of_them_only() {
         hand.finger(2, TouchPhase::Moved, Point::new(310., 200.));
         hand.finger(1, TouchPhase::Ended, Point::new(230., 101.));
         hand.finger(2, TouchPhase::Ended, Point::new(310., 200.));
-        let expected = [
+        let heard = &hand.host.widget.heard;
+        let (fingers, pointer): (Vec<_>, Vec<_>) =
+            (heard.iter()).partition(|e| e.starts_with(['1', '2']));
+        let all = [
             "1 Started",
             "1 Moved",
             "2 Started",
@@ -436,6 +439,10 @@ fn who_takes_the_fingers_hears_of_them_only() {
             "1 Ended",
             "2 Ended",
         ];
-        assert_eq!(hand.host.widget.heard, expected, "at once: {at_once}");
+        assert_eq!(fingers, all, "at once: {at_once}");
+        // Before it was taken, the finger was a press like any other, which is called off.
+        assert_eq!(pointer.is_empty(), at_once, "{heard:?}");
+        let joined = heard.iter().position(|e| e == "2 Started");
+        assert!(joined.is_some_and(|at| heard[at..].len() == 4), "{heard:?}");
     }
 }
