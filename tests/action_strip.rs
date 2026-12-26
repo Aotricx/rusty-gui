@@ -219,3 +219,57 @@ fn a_row_goes_from_left_to_right_whatever_was_placed_first() {
         assert_eq!(strip.focus, key);
     }
 }
+
+/// A person who had typed the message of a commit came to the button below it after everything else.
+#[test]
+fn tab_comes_to_a_field_where_it_stands() {
+    let mut strip = ActionStrip::new();
+    let place = |strip: &mut ActionStrip, commit: bool| {
+        strip.start();
+        strip.add(
+            "refresh",
+            "Refresh",
+            Rect::new(0., 0., 400., 20.),
+            None,
+            false,
+        );
+        strip.add("file", "a.txt", Rect::new(0., 60., 100., 20.), None, false);
+        if commit {
+            strip.add(
+                "commit",
+                "Commit",
+                Rect::new(0., 140., 60., 20.),
+                None,
+                false,
+            );
+        }
+        strip.add("undo", "Undo", Rect::new(70., 140., 30., 20.), None, false);
+        strip.add(
+            "split",
+            "Split",
+            Rect::new(200., 30., 50., 20.),
+            None,
+            false,
+        );
+        strip.place_field("message", Rect::new(0., 90., 100., 40.));
+        strip.place_field("diff", Rect::new(200., 60., 200., 100.));
+        strip.place_field("find", Rect::new(0., 30., 100., 20.));
+    };
+    let fields = ["message", "diff", "find", "lost"];
+    let tab = |strip: &mut ActionStrip| {
+        strip.event(&key(Key::Tab), &fields);
+        strip.focus.clone()
+    };
+    place(&mut strip, true);
+    let way: Vec<_> = (0..9).map(|_| tab(&mut strip)).collect();
+    let whole = [
+        "refresh", "find", "file", "message", "commit", "undo", "split", "diff", "lost",
+    ];
+    assert_eq!(way, whole);
+    // The button is gone with what it did. The one beside it would undo that.
+    strip.focus = "commit".into();
+    place(&mut strip, false);
+    place(&mut strip, false);
+    assert_eq!(tab(&mut strip), "message");
+    assert_eq!(tab(&mut strip), "undo");
+}

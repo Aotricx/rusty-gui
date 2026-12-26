@@ -31,6 +31,10 @@ pub struct ActionStrip {
     pub keyboard: bool,
     hover: String,
     pressed: String,
+    /// Where the fields beside the buttons are.
+    fields: Vec<(String, Rect)>,
+    /// Where the control with the keyboard was when it was last placed.
+    last: Rect,
 }
 impl Default for ActionStrip {
     fn default() -> Self {
@@ -53,6 +57,8 @@ impl ActionStrip {
             keyboard: false,
             pressed: String::new(),
             hover: String::new(),
+            fields: vec![],
+            last: Rect::ZERO,
         }
     }
     /// Append a labelled button. Keys must be unique. An empty key displays static text.
@@ -78,6 +84,15 @@ impl ActionStrip {
 
     /// Clear placement for a new layout pass, retaining stable control IDs.
     pub fn start(&mut self) {
+        let here = |(key, rect): (&String, &Rect)| (*key == self.focus).then_some(*rect);
+        let placed = self.parts.iter().map(|p| (&p.key, &p.rect));
+        let placed = placed.chain(self.fields.iter().map(|(key, rect)| (key, rect)));
+        if self.focus.is_empty() {
+            self.last = Rect::ZERO
+        } else if let Some(rect) = placed.into_iter().find_map(here) {
+            self.last = rect
+        }
+        self.fields.clear();
         self.parts.clear();
         self.view = Rect::ZERO;
         self.rolls = false;
@@ -103,6 +118,14 @@ impl ActionStrip {
             on,
             rolls: self.rolls,
         });
+    }
+    /// Say where the field `key` is that [`event`](Self::event) gets, so that Tab comes to it where
+    /// it stands: before what is below it and after what is above it. Without a place it comes after
+    /// all buttons.
+    pub fn place_field(&mut self, key: &str, rect: Rect) {
+        if !rect.is_empty() {
+            self.fields.push((key.into(), rect))
+        }
     }
     /// Place as many trailing icon buttons as fit and return the remaining right edge.
     pub fn tools(&mut self, r: Rect, actions: &[(&str, &str, IconName)]) -> f32 {
@@ -132,6 +155,66 @@ impl ActionStrip {
             row.sort_by(|a, b| a.rect.x.total_cmp(&b.rect.x))
         }
         parts
+    }
+    /// The keys in the order of Tab: the buttons as they are read, with the fields among them.
+    fn order<'a>(&'a self, fields: &[&'a str]) -> Vec<(&'a str, Rect)> {
+        let mut order: Vec<(&str, Rect)> = self
+            .read()
+            .into_iter()
+            .filter(|p| !p.key.is_empty())
+            .map(|p| {
+                // What is scrolled out stands at the edge of its list.
+                let (r, v) = (p.rect, self.view);
+                let y = if p.rolls && r.bottom() > v.bottom() {
+                    v.bottom() - r.height
+                } else {
+                    r.y
+                };
+                let y = if p.rolls { y.max(v.y) } else { y };
+                (p.key.as_str(), Rect { y, ..r })
+            })
+            .collect();
+        let above = |a: Rect, b: Rect| a.bottom() <= b.y + 1. && a.x < b.right() && b.x < a.right();
+        for key in fields {
+            let at = self.fields.iter().find(|(k, _)| k == key);
+            let rect = at.map_or(Rect::ZERO, |(_, rect)| *rect);
+            let place = if rect.is_empty() {
+                None
+            } else {
+                let below = order.iter().position(|(_, r)| above(rect, *r));
+                below.or_else(|| {
+                    let last = order.iter().rposition(|(_, r)| above(*r, rect));
+                    last.map(|i| i + 1)
+                })
+            };
+            order.insert(place.unwrap_or(order.len()), (key, rect));
+        }
+        order
+    }
+    /// Where Tab goes when the control with the keyboard is gone: to what took its place, or else to
+    /// the nearest one before it. The next one may undo what was just done.
+    fn beside(&self, order: &[(&str, Rect)]) -> Option<usize> {
+        let gone = self.last;
+        if self.focus.is_empty() || gone.is_empty() {
+            return None;
+        }
+        let there = |(_, r): &(&str, Rect)| r.contains_half_open(gone.center());
+        let apart = |r: Rect| {
+            let x = (r.x - gone.right()).max(gone.x - r.right()).max(0.);
+            let y = (r.y - gone.bottom()).max(gone.y - r.bottom()).max(0.);
+            x + y
+        };
+        let before = |r: Rect| r.y < gone.y - 1. || (r.y < gone.bottom() && r.x < gone.x);
+        let nearest = |all: &mut dyn Iterator<Item = (usize, Rect)>| {
+            all.min_by(|a, b| apart(a.1).total_cmp(&apart(b.1)))
+                .map(|(i, _)| i)
+        };
+        let places = || order.iter().map(|(_, r)| *r).enumerate();
+        order
+            .iter()
+            .position(there)
+            .or_else(|| nearest(&mut places().filter(|(_, r)| !r.is_empty() && before(*r))))
+            .or_else(|| nearest(&mut places().filter(|(_, r)| !r.is_empty())))
     }
     /// Interactive layout nodes for the current placement.
     pub fn nodes(&self) -> Vec<LayoutNode> {
@@ -250,7 +333,8 @@ impl ActionStrip {
             })
             .map_or_else(String::new, |p| p.key.clone())
     }
-    /// Route a composite event with optional external field keys after the buttons. An empty returned key requests a repaint.
+    /// Route a composite event with the keys of outside fields, which come after the buttons or where
+    /// [`place_field`](Self::place_field) put them. An empty returned key requests a repaint.
     pub fn event(&mut self, e: &Event, fields: &[&str]) -> Option<String> {
         match e {
             Event::KeyDown {
@@ -296,15 +380,12 @@ impl ActionStrip {
                 ..
             } => {
                 self.keyboard = true;
-                let mut order = self
-                    .read()
-                    .into_iter()
-                    .map(|p| p.key.as_str())
-                    .filter(|s| !s.is_empty())
-                    .collect::<Vec<_>>();
-                order.extend_from_slice(fields);
+                let places = self.order(fields);
+                let beside = self.beside(&places);
+                let order: Vec<&str> = places.iter().map(|(key, _)| *key).collect();
                 if !order.is_empty() {
                     let next = match order.iter().position(|k| *k == self.focus) {
+                        None if beside.is_some() => beside.and_then(|i| order.get(i)),
                         None if modifiers.shift => order.last(),
                         None => order.first(),
                         Some(i) if modifiers.shift => i.checked_sub(1).and_then(|i| order.get(i)),
