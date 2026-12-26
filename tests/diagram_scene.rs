@@ -114,12 +114,12 @@ fn png_export_decodes_to_the_scene_size_and_is_not_blank() {
     );
     let again = export_png(&s, &o).expect("png");
     assert_eq!(png, again, "export is deterministic");
-    let stored = rusty_gui::png::encode_png(img.width(), img.height(), img.rgba());
+    let pixels = img.rgba().len();
     assert!(
-        png.len() * 5 < stored.len(),
+        png.len() * 5 < pixels,
         "a sketch compresses well: {} of {} bytes",
         png.len(),
-        stored.len()
+        pixels
     );
 }
 

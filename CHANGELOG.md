@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Small pictures of screens.** `encode_png`, `write_png` and `HeadlessHost::render_to_png` pack every pixel that repeats the one beside or above it. A tall screen went from 56 MB to 1 MB, and is written in a third of the time. The pixels are the same.
 - **The icon in i3bar, polybar and other panels with the older tray of X11.** They showed nothing. A press on it arrives as `TrayEvent::Click`. These panels know no menus, so the menu stays with the newer ones. It needs `TrayConfig::waiting_for_host`.
 - **Overlays on i3** stay where the program puts them. They became a bar across the whole screen.
 - **Programs started from a terminal** can start shells of their own: `spawn_group_leader` gives a child a session of its own then. A login shell stopped at the terminal and never answered.
@@ -174,7 +175,7 @@
 - **Markdown.** Lists and quotes nest and hold paragraphs, code, tables and each other, up to 32 levels. Fences open and close inside list items and quotes, three backticks within a line are inline code, `1)` numbers a list, and bare `http://` and `https://` addresses are links that leave out the punctuation after them. `StreamingText` reads each line once, however long the open list or quote is. **Breaking:** `ListItem::content` is now `ListItem::blocks`, `Block::Quote` holds `Vec<Block>`, and `Block::List` gains `tight`. A blank line no longer splits a list, and a numbered line breaks into a paragraph only if it starts at 1. See `examples/markdown_blocks.rs`.
 - **Long values.** `TextBox` and `TextEditor` show the start of their text until they are focused or edited, instead of opening scrolled to the caret at its end. `Scrollable::focus_content` lets a page open with one of its controls focused. A long placeholder wraps in a `TextEditor` with room for more than one line.
 - **Diagrams.** `DiagramEditor` keeps its drawn tool buttons between frames, so a blinking caret or a moving pointer no longer draws them again, and shows text in a font that finished loading late.
-- **Smaller diagram pictures.** `diagram::export_png` compresses the file. `encode_png` still writes uncompressed pixels, which is faster.
+- **Smaller diagram pictures.** `diagram::export_png` compresses the file.
 - **Opening terminals.** On macOS, a terminal opened while others close no longer fails with "Unknown error: -6". A terminal takes Ctrl+C and hangups also when the application was started ignoring them.
 - **Total time limits on Windows.** A slow server could hold some new connections past `with_total_timeout`. The clock now shares the socket, so `NetStream::Plain` holds an `Arc<TcpStream>` (`stream.into()`).
 - **Clipboard.** `Clipboard::write_secret` copies a password, key or code marked so clipboard managers do not keep it, on macOS, Windows (also its clipboard history and cloud sync) and X11.
