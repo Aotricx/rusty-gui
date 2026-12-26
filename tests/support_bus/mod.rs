@@ -17,7 +17,7 @@ const CONFIG: &str = r#"<!DOCTYPE busconfig PUBLIC "-//freedesktop//DTD D-Bus Bu
  "http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd">
 <busconfig>
   <type>session</type>
-  <listen>unix:tmpdir=/tmp</listen>
+  <listen>unix:path=BUS</listen>
   <auth>EXTERNAL</auth>
   <policy context="default">
     <allow send_destination="*" eavesdrop="true"/>
@@ -39,7 +39,9 @@ impl PrivateBus {
         ));
         std::fs::create_dir_all(&dir).ok()?;
         let config = dir.join("bus.conf");
-        std::fs::write(&config, CONFIG).ok()?;
+        // A killed bus leaves its socket behind, so it belongs into the folder that goes.
+        let socket = dir.join("bus").display().to_string();
+        std::fs::write(&config, CONFIG.replace("BUS", &socket)).ok()?;
         let mut child = Command::new("dbus-daemon")
             .args(["--nofork", "--print-address=1", "--config-file"])
             .arg(&config)
