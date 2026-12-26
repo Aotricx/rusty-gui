@@ -497,6 +497,7 @@ impl<const M: bool> TextField<M> {
             if self.text_rect.width == available
                 && self.caret_width == caret
                 && layout.font_size == size
+                && !layout.is_outdated()
             {
                 return layout.size.height;
             }
@@ -908,16 +909,18 @@ impl<const M: bool> Widget for TextField<M> {
             } else {
                 desired_w
             };
-            let limit = M.then_some(width.max(1.));
-            let wrap = if M { WrapMode::Word } else { WrapMode::None };
-            let measured = TextLayout::layout(self.value(), size, FontWeight::Regular, wrap, limit);
+            let height = if M {
+                self.height_at_width(width, ctx)
+            } else {
+                font::line_height(size)
+            };
             // Never below the minimum pointer target (24px desktop, 44px compact).
             let target = if ctx.compact {
                 ctx.theme.control_heights.touch
             } else {
                 ctx.theme.control_heights.xs
             };
-            return constraints.constrain(Size::new(width, measured.size.height.max(target)));
+            return constraints.constrain(Size::new(width, height.max(target)));
         }
         let desired_h = if M {
             ctx.control_height() * 4.

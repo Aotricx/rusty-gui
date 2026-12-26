@@ -43,8 +43,14 @@ pub fn utf16_to_utf8(text: &str, range: Range<usize>) -> Option<Range<usize>> {
 /// Convert a valid UTF-8 byte range to UTF-16 code units.
 #[must_use]
 pub fn utf8_to_utf16(text: &str, range: Range<usize>) -> Option<Range<usize>> {
-    let start = text.get(..range.start)?.encode_utf16().count();
-    Some(start..start + text.get(range)?.encode_utf16().count())
+    // A whole document is counted at every key, so by its bytes: each character has one that does
+    // not continue another, and those of four bytes are pairs.
+    let units = |text: &str| -> usize {
+        let count = |b: &u8| usize::from(*b & 0xC0 != 0x80) + usize::from(*b >= 0xF0);
+        text.as_bytes().iter().map(count).sum()
+    };
+    let start = units(text.get(..range.start)?);
+    Some(start..start + units(text.get(range)?))
 }
 
 /// Marked text belonging to one input context. Only native insertion callbacks commit text.

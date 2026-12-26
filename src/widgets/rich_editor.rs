@@ -171,6 +171,7 @@ pub struct RichTextEditor {
     layout_rev: u64,
     /// The geometry before [`Self::forget_layout`], of which most is still right.
     old_geo: Vec<Geo>,
+    plain: RefCell<Option<(u64, Rc<str>)>>,
     spelling: Spelling,
     /// The revision whose words were checked.
     seen_words: u64,
@@ -222,6 +223,7 @@ impl RichTextEditor {
             pasted_image: None,
             layout_rev: 0,
             old_geo: Vec::new(),
+            plain: RefCell::default(),
             spelling: Spelling::default(),
             seen_words: 0,
             checked: (String::new(), 0),
@@ -390,8 +392,23 @@ impl RichTextEditor {
         if !self.geo.is_empty() {
             self.old_geo = std::mem::take(&mut self.geo);
         }
+        self.plain.take();
         self.reader_focus = None;
         self.pressed_link = None;
+    }
+
+    /// The text without its looks, made once for every change.
+    fn plain_text(&self) -> Rc<str> {
+        let now = self.editor.revision();
+        let mut known = self.plain.borrow_mut();
+        match &*known {
+            Some((revision, text)) if *revision == now => text.clone(),
+            _ => {
+                let text: Rc<str> = self.editor.doc().plain_text().into();
+                *known = Some((now, text.clone()));
+                text
+            }
+        }
     }
 
     /// What the block geometry was built from.
@@ -1207,7 +1224,7 @@ impl Widget for RichTextEditor {
         }
         // Also when only the height changed: a box that grew shows its text from the start.
         self.clamp_scroll();
-        let text = self.editor.doc().plain_text();
+        let text = self.plain_text();
         self.check_words(&text, ctx.is_focused(self.id));
         let corner = Point::new(bounds.x, bounds.y);
         let words = self
@@ -1236,7 +1253,7 @@ impl Widget for RichTextEditor {
             .with_semantics(
                 Semantics::new(role)
                     .named(name)
-                    .with_text_value(text)
+                    .with_text_value(&*text)
                     .with_text_selection(self.selected_range())
                     .with_misspelled(words)
                     .read_only(self.disabled),
@@ -1891,7 +1908,7 @@ impl Widget for RichTextEditor {
         let s = self.editor.selection();
         crate::input::set_editor_document(
             self.id,
-            &doc.plain_text(),
+            &self.plain_text(),
             doc.flat_offset(s.start())..doc.flat_offset(s.end()),
         );
         crate::input::set_ime_kind(crate::input::TextKind::Prose);
