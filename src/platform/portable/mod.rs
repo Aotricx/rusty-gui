@@ -299,11 +299,7 @@ pub struct PortableHost<W: Widget> {
     safe: Insets,
     keyboard: f32,
     whole: bool,
-    /// Ticks in a row that changed nothing on the screen.
-    still: u32,
 }
-/// After this many ticks that changed nothing, the next one may come later.
-const STILL: u32 = 4;
 impl<W: Widget> PortableHost<W> {
     /// Creates a pending surface. Set dimensions with [Self::resize] before presentation.
     ///
@@ -344,7 +340,6 @@ impl<W: Widget> PortableHost<W> {
             safe: Insets::ZERO,
             keyboard: 0.,
             whole: false,
-            still: 0,
         }
     }
     /// Propagates reduced motion into applications with their own themes.
@@ -527,7 +522,7 @@ impl<W: Widget> PortableHost<W> {
         (i32::from(self.dirty) * 2)
             | (i32::from(tick) * 4)
             | (i32::from(self.caret.is_some()) * 8)
-            | (i32::from(tick && !touch && self.still >= STILL) * 32)
+            | (i32::from(tick && !touch && self.host.rests()) * 32)
     }
     /// Updates dimensions without replacing the widget tree.
     pub fn resize(&mut self, width: f32, height: f32, scale: f32, compact: bool) -> i32 {
@@ -561,11 +556,9 @@ impl<W: Widget> PortableHost<W> {
     /// phone then sleeps in between.
     pub fn event(&mut self, kind: i32, x: f32, y: f32, a: f32, b: f32, mods: i32) -> i32 {
         let result = self.receive(kind, x, y, a, b, mods);
-        self.still = if kind != 0 || self.dirty {
-            0
-        } else {
-            self.still.saturating_add(1)
-        };
+        if kind != 0 || self.dirty {
+            self.host.stir();
+        }
         self.flags() | result & 17
     }
     fn receive(&mut self, kind: i32, x: f32, y: f32, a: f32, b: f32, mods: i32) -> i32 {

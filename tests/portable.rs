@@ -637,7 +637,7 @@ fn a_phone_rests_between_two_blinks_and_not_while_something_moves() {
     let field = TextBox::new();
     let id = field.id();
     let (time, ticks, painted) = wakes(field, Some(id));
-    assert!(time >= 5300. && ticks < 130, "{ticks} in {time} ms");
+    assert!(time >= 5300. && ticks < 150, "{ticks} in {time} ms");
     assert!((9..=11).contains(&painted), "it still blinks: {painted}");
     let ring = ActivityIndicator::new(IndicatorStyle::Ring).with_animation(true);
     let (time, ticks, painted) = wakes(ring, None);

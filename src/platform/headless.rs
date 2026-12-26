@@ -268,10 +268,18 @@ impl<W: Widget> HeadlessHost<W> {
     pub fn is_tick_armed(&self) -> bool {
         self.input.armed
     }
-    /// The tick period the widget asked for at the last layout, in milliseconds: `None` is every
+    /// The tick period the widget asked for last, in milliseconds: `None` is every
     /// frame, `Some` a slower cadence (see [`Widget::tick_interval_ms`]).
     pub fn tick_interval_ms(&self) -> Option<f32> {
         self.input.tick_ms
+    }
+    /// Whether nothing moves, so that the next tick may come later than the next picture.
+    pub(super) fn rests(&self) -> bool {
+        self.input.rests()
+    }
+    /// Something happened, so that the next tick must not wait.
+    pub(super) fn stir(&mut self) {
+        self.input.still_ms = 0.;
     }
     /// Deliver one elapsed interval only when requested. No frames accrue during idle time.
     pub fn step_tick(&mut self, dt_ms: f32) -> Option<EventResponse> {

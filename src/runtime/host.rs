@@ -1386,6 +1386,10 @@ impl<A: Application> Widget for ApplicationHost<A> {
         self.id
     }
 
+    fn tick_interval_ms(&self) -> Option<f32> {
+        // Queued messages must not wait while they change nothing on the screen.
+        self.driver.has_pending_work().then_some(1.)
+    }
     fn wants_tick(&self) -> bool {
         self.tree.needs_tick() || self.driver.has_pending_work() || self.keys_pending()
     }

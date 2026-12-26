@@ -122,11 +122,13 @@ pub trait Widget {
     }
 
     /// How often, in milliseconds, the ticks `wants_tick` asks for must arrive, when that is
-    /// slower than a display frame. `None` (the default) means every frame.
+    /// slower than a display frame. `None` (the default) means every frame while something
+    /// moves, and about 12 times a second once ticks have changed nothing for a while, as between two
+    /// blinks of a caret. A widget that must hear of every frame even then returns a small number.
     ///
     /// A window whose only animation is slow (a 12 fps backdrop) returns its period here so the
     /// host wakes at that rate instead of 60 times a second. Hosts read it from the root widget
-    /// after each layout, so a root that also hosts faster animations must return `None` while
+    /// after each layout and event, so a root that also hosts faster animations must return `None` while
     /// any of them runs.
     fn tick_interval_ms(&self) -> Option<f32> {
         None
