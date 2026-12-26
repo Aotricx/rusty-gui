@@ -2897,6 +2897,12 @@ mod x11 {
                 });
                 return None;
             }
+            // The side buttons of a mouse.
+            8 | 9 if !pressed => {
+                let forward = input.detail == 9;
+                host.dispatch(Event::Navigate { pos, forward });
+                return None;
+            }
             _ => return None,
         };
         if pressed {

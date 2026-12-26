@@ -2127,8 +2127,27 @@ extern "C" fn view_button(this: Id, cmd: Sel, event: Id) {
     with_native_pointer(info, || view_button_inner(this, cmd, event));
 }
 
-/// The button an `NSEvent.buttonNumber` stands for. Side buttons mean Back and Forward, which
-/// must not act as a middle click.
+/// Whether a side button, by its `NSEvent.buttonNumber`, means Forward (else Back).
+fn side_button(number: usize) -> Option<bool> {
+    match number {
+        3 => Some(false),
+        4 => Some(true),
+        _ => None,
+    }
+}
+
+/// Drivers of some mice send this for the side buttons, as a sweep with three fingers does.
+extern "C" fn view_swipe(this: Id, _cmd: Sel, event: Id) {
+    let across = unsafe { msg_f64(event, sel("deltaX")) };
+    if across != 0. {
+        let pos = unsafe { event_point_in_view(this, event) };
+        let forward = across < 0.;
+        dispatch_live_event(this, &Event::Navigate { pos, forward });
+    }
+}
+
+/// The button an `NSEvent.buttonNumber` stands for. [`side_button`] knows the ones after these,
+/// which must not act as a middle click.
 fn mouse_button(number: usize) -> Option<MouseButton> {
     match number {
         0 => Some(MouseButton::Left),
@@ -2218,7 +2237,11 @@ pub(super) fn recheck_pointer(view: Id) {
 fn view_button_inner(this: Id, cmd: Sel, event: Id) {
     let pos = unsafe { event_point_in_view(this, event) };
     let modifiers = modifiers_from_flags(unsafe { msg_usize(event, sel("modifierFlags")) });
-    let Some(mut button) = mouse_button(unsafe { msg_usize(event, sel("buttonNumber")) }) else {
+    let number = unsafe { msg_usize(event, sel("buttonNumber")) };
+    let Some(mut button) = mouse_button(number) else {
+        if let Some(forward) = side_button(number).filter(|_| cmd == sel("otherMouseUp:")) {
+            dispatch_live_event(this, &Event::Navigate { pos, forward });
+        }
         return;
     };
     // The release of a Control-click belongs to the secondary press it became.
@@ -2412,6 +2435,7 @@ pub(super) fn register_objc_classes() {
                 ("magnifyWithEvent:", view_magnify),
                 ("rotateWithEvent:", view_rotate),
                 ("smartMagnifyWithEvent:", view_smart_magnify),
+                ("swipeWithEvent:", view_swipe),
                 ("keyDown:", view_key_down),
                 ("keyUp:", view_key_up),
                 ("rightMouseDragged:", view_mouse_moved),
@@ -3284,6 +3308,10 @@ mod tests {
         for (number, button) in buttons.into_iter().enumerate() {
             assert_eq!(mouse_button(number), button, "button {number}");
         }
+        assert_eq!(
+            [2, 3, 4, 5].map(side_button),
+            [None, Some(false), Some(true), None]
+        );
         assert!(matches!(
             secondary_press(Point::ZERO, Modifiers::default()),
             [
