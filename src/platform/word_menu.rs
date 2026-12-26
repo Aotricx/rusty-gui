@@ -101,7 +101,8 @@ enum Stage {
 
 pub(super) struct WordMenu {
     word: Marked,
-    at: Point,
+    /// The place of the pointer, or the word for who opened it with the keyboard.
+    at: Rect,
     /// The look of the field, which an application may have chosen itself.
     theme: Theme,
     stage: Stage,
@@ -152,8 +153,8 @@ impl WordMenu {
         let id = WidgetId::next();
         let mut menu = Box::new(ContextMenu::new(Nowhere(id), Self::items(&found)));
         let ctx = Self::within(&self.theme, ctx, id);
-        menu.layout(Rect::new(self.at.x, self.at.y, 1., 1.), &ctx);
-        menu.handle_event(&Event::ContextMenu { pos: self.at }, &ctx);
+        menu.layout(self.at, &ctx);
+        menu.open_beside(self.at, &ctx);
         self.stage = Stage::Open(menu, found);
         true
     }
@@ -171,9 +172,7 @@ impl WordMenu {
             return None;
         };
         let ctx = Self::within(&self.theme, ctx, menu.id());
-        menu.layout(Rect::new(self.at.x, self.at.y, 1., 1.), &ctx)
-            .children
-            .pop()
+        menu.layout(self.at, &ctx).children.pop()
     }
 
     pub(super) fn paint(&self, canvas: &mut Canvas<'_>, ctx: &UiContext<'_>) {
@@ -233,7 +232,7 @@ impl HostInput {
             }
             Event::ContextMenu { pos } => {
                 let word = self.word_at(*pos)?;
-                Some(self.open_word_menu(widget, word, *pos, ctx))
+                Some(self.open_word_menu(widget, word, Rect::new(pos.x, pos.y, 0., 0.), ctx))
             }
             Event::KeyDown { key, modifiers, .. } if key.opens_context_menu(*modifiers) => {
                 let field = crate::input::focused_editor(|| {
@@ -254,8 +253,7 @@ impl HostInput {
     ) -> Option<Answer> {
         let here = |word: &&Marked| word.field == field && word.current;
         let word = self.marked.iter().find(here)?.clone();
-        let part = word.parts.first()?;
-        let at = Point::new(part.x, part.bottom());
+        let at = *word.parts.first()?;
         Some(self.open_word_menu(widget, word, at, ctx))
     }
 
@@ -264,7 +262,7 @@ impl HostInput {
         &mut self,
         widget: &mut dyn Widget,
         word: Marked,
-        at: Point,
+        at: Rect,
         ctx: UiContext<'_>,
     ) -> Answer {
         let bounds = self.bounds.unwrap_or(Rect::ZERO);
@@ -288,10 +286,15 @@ impl HostInput {
         (response, focused)
     }
 
+    /// Whether the menu waits for suggestions, with which a tick opens it.
+    pub(super) fn awaits_suggestions(&self) -> bool {
+        let menu = self.word_menu.as_ref();
+        menu.is_some_and(|m| matches!(m.borrow().stage, Stage::Asking(_)))
+    }
+
     /// Asks for frames until the suggestions are there.
     fn keep_asking(&mut self, response: &mut EventResponse) {
-        let menu = self.word_menu.as_ref();
-        if menu.is_some_and(|m| matches!(m.borrow().stage, Stage::Asking(_))) {
+        if self.awaits_suggestions() {
             response.request_tick = true;
             self.armed = true;
             self.still_ms = 0.;
@@ -493,5 +496,53 @@ impl Widget for WithMenu<'_> {
     }
     fn handle_event(&mut self, _: &Event, _: &UiContext<'_>) -> EventResponse {
         EventResponse::IGNORED
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Modifiers, TextEditor, platform::headless::HeadlessHost, spelling::Checker};
+
+    struct Two;
+    impl Checker for Two {
+        fn misspelled(&mut self, text: &str) -> Vec<Range<usize>> {
+            text.find("twxo").map(|at| at..at + 4).into_iter().collect()
+        }
+        fn suggestions(&mut self, _: &str, _: Range<usize>) -> Vec<String> {
+            vec!["two".into()]
+        }
+        fn learn(&mut self, _: &str) {}
+        fn ignore(&mut self, _: &str) {}
+    }
+
+    /// Windows needs longer for suggestions than a person for a click. The menu never came then.
+    #[test]
+    fn the_menu_opens_when_the_button_is_let_go_before_the_suggestions_come() {
+        spelling::use_checker(Two);
+        let widget = TextEditor::new().with_value("one twxo");
+        let id = widget.id();
+        let mut host = HeadlessHost::new(widget, Theme::default_light(), 360, 240, 1., false);
+        host.focused = Some(id);
+        host.layout();
+        let pos = host.input.marked[0].parts[0].center();
+        let (button, modifiers) = (MouseButton::Right, Modifiers::default());
+        host.dispatch(&Event::PointerDown {
+            pos,
+            button,
+            modifiers,
+        });
+        host.dispatch(&Event::ContextMenu { pos });
+        // The checker of a test answers at once, so ask it again.
+        let menu = host.input.word_menu.clone().expect("a menu");
+        menu.borrow_mut().stage = Stage::Asking(spelling::suggest("one twxo", 4..8));
+        host.dispatch(&Event::PointerUp {
+            pos,
+            button,
+            modifiers,
+        });
+        host.dispatch(&Event::PointerMove(Point::new(pos.x + 1., pos.y)));
+        host.step_tick(16.);
+        assert!(matches!(menu.borrow().stage, Stage::Open(..)));
     }
 }
