@@ -194,12 +194,19 @@ pub struct PrimaryInstance {
     token: Option<String>,
 }
 
-/// Removes the endpoint file when dropped.
-struct EndpointGuard(PathBuf);
+/// Removes the endpoint file when dropped, and then the lock file, while its lock is still held.
+struct EndpointGuard {
+    endpoint: PathBuf,
+    /// Windows removes no file that is open.
+    #[cfg_attr(not(unix), allow(dead_code))]
+    lock: PathBuf,
+}
 
 impl Drop for EndpointGuard {
     fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.0);
+        let _ = std::fs::remove_file(&self.endpoint);
+        #[cfg(unix)]
+        let _ = std::fs::remove_file(&self.lock);
     }
 }
 
@@ -240,7 +247,16 @@ fn lock_exclusive(path: &Path) -> io::Result<Option<File>> {
         // LOCK_EX | LOCK_NB
         // SAFETY: valid descriptor owned by `file`.
         if unsafe { flock(file.as_raw_fd(), 2 | 4) } == 0 {
-            Ok(Some(file))
+            // The instance before may have ended and taken the file away since it was opened.
+            // Whoever comes next would lock another one, so this lock is worth nothing.
+            use std::os::unix::fs::MetadataExt;
+            let id = |m: std::fs::Metadata| (m.dev(), m.ino());
+            let locked = id(file.metadata()?);
+            match std::fs::symlink_metadata(path).map(id) {
+                Ok(now) => Ok((now == locked).then_some(file)),
+                Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+                Err(e) => Err(e),
+            }
         } else {
             let err = io::Error::last_os_error();
             if err.kind() == io::ErrorKind::WouldBlock {
@@ -454,7 +470,10 @@ fn bind(paths: Paths, lock: File) -> io::Result<PrimaryInstance> {
         return Ok(PrimaryInstance {
             _lock: lock,
             listener: Listener::Tcp(listener),
-            guard: EndpointGuard(paths.endpoint),
+            guard: EndpointGuard {
+                endpoint: paths.endpoint,
+                lock: paths.lock,
+            },
             token: Some(token),
         });
     }
@@ -466,7 +485,10 @@ fn bind(paths: Paths, lock: File) -> io::Result<PrimaryInstance> {
         Ok(PrimaryInstance {
             _lock: lock,
             listener: Listener::Unix(listener),
-            guard: EndpointGuard(paths.endpoint),
+            guard: EndpointGuard {
+                endpoint: paths.endpoint,
+                lock: paths.lock,
+            },
             token: None,
         })
     }
@@ -599,7 +621,7 @@ impl PrimaryInstance {
         let stop = Arc::new(AtomicBool::new(false));
         let wake = match &self.listener {
             #[cfg(unix)]
-            Listener::Unix(_) => Wake::Unix(self.guard.0.clone()),
+            Listener::Unix(_) => Wake::Unix(self.guard.endpoint.clone()),
             Listener::Tcp(l) => Wake::Tcp(l.local_addr()?),
         };
         let PrimaryInstance {
