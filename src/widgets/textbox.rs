@@ -61,6 +61,7 @@ pub struct TextField<const MULTILINE: bool> {
     /// What stands for a line break of pasted text in one line.
     pub(super) joint: char,
     icon: Option<IconName>,
+    weight: FontWeight,
     bounds: Rect,
     text_rect: Rect,
 }
@@ -97,6 +98,7 @@ impl<const M: bool> TextField<M> {
             tabs: false,
             joint: ' ',
             icon: None,
+            weight: FontWeight::Regular,
             bounds: Rect::ZERO,
             text_rect: Rect::ZERO,
         }
@@ -151,6 +153,14 @@ impl<const M: bool> TextField<M> {
     #[must_use]
     pub fn with_placeholder(mut self, placeholder: impl Into<String>) -> Self {
         self.placeholder = sanitize_single_line(&placeholder.into());
+        self
+    }
+
+    /// Sets the weight of the words, as for a title written in place.
+    #[must_use]
+    pub fn with_weight(mut self, weight: FontWeight) -> Self {
+        self.weight = weight;
+        self.layout = None;
         self
     }
 
@@ -498,23 +508,19 @@ impl<const M: bool> TextField<M> {
                 return layout.size.height;
             }
         }
-        TextLayout::wrapped(
-            self.value(),
-            size,
-            FontWeight::Regular,
-            (available - caret).max(0.),
-        )
-        .size
-        .height
+        TextLayout::wrapped(self.value(), size, self.weight, (available - caret).max(0.))
+            .size
+            .height
     }
     fn reflow(&mut self, size: f32) {
         let width = self.line_width();
         let limit = M.then_some(width);
         let wrap = if M { WrapMode::Word } else { WrapMode::None };
+        let weight = self.weight;
         let layout = self
             .layout
-            .get_or_insert_with(|| TextLayout::single_line("", size, FontWeight::Regular));
-        layout.update(&self.editor.buffer, size, FontWeight::Regular, wrap, limit);
+            .get_or_insert_with(|| TextLayout::single_line("", size, weight));
+        layout.update(&self.editor.buffer, size, weight, wrap, limit);
         layout.begin_from(bidi::direction(&self.placeholder));
         layout.align_to(width);
     }
@@ -847,7 +853,7 @@ impl<const M: bool> Widget for TextField<M> {
             };
             let limit = M.then_some(width.max(1.));
             let wrap = if M { WrapMode::Word } else { WrapMode::None };
-            let measured = TextLayout::layout(self.value(), size, FontWeight::Regular, wrap, limit);
+            let measured = TextLayout::layout(self.value(), size, self.weight, wrap, limit);
             // Never below the minimum pointer target (24px desktop, 44px compact).
             let target = if ctx.compact {
                 ctx.theme.control_heights.touch

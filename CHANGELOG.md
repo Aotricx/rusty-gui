@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **`TextField::with_weight`** sets the weight of the words, so a title that is written in place looks like one.
 - **`TextField::with_leading_icon`** draws a symbol before the words, as the magnifier of `SearchField`, for a field that searches but needs the caret, the clipboard and the menus of a `TextBox`.
 - **`input::focused_control`** says which control has the keyboard, so a program can give it a new place when that control is gone.
 - **The text size of Windows.** Settings, Accessibility, Text size made nothing larger in a window. Now everything in it grows as with `set_zoom`, also while the program runs, as it already did with the text size of a Linux desktop.
