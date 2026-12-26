@@ -115,14 +115,15 @@ impl Languages {
         (!own.is_empty() || !others.is_empty()).then_some(Self { own, others, open })
     }
 
-    /// The other language that `words` are in, when the person's own have less than half of them.
+    /// The other language that `words` are in: it has half of them or more, and more than the
+    /// person's own have.
     fn other(&mut self, words: &[&str]) -> Option<&mut Loaded> {
         if words.len() < TELLING {
             return None;
         }
         let own = &mut self.own;
         let known = words.iter().filter(|w| own.iter_mut().any(|o| o.knows(w)));
-        let mut best = (known.count().max(words.len() / 2), None);
+        let mut best = (known.count().max((words.len() - 1) / 2), None);
         let script = script_of(words[0]);
         for (at, (tag, words_of)) in self.others.iter_mut().enumerate() {
             if script_for(tag) != script {
@@ -310,6 +311,10 @@ mod tests {
         assert_eq!(wrong(&mut english, text), ["buro", "Bonjour"]);
         let buro = text.find("buro").unwrap_or_default();
         assert_eq!(english.suggestions(text, buro..buro + 4), ["bureau"]);
+        // Also with a mistake in every second word.
+        let mut german = languages(&["de_DE"]);
+        let text = "We meat tomorrow inn the offis";
+        assert_eq!(wrong(&mut german, text), ["meat", "inn", "offis"]);
         // Letters that no dictionary of the person has are not theirs to judge.
         assert!(wrong(&mut english, "Привет 会議 good").is_empty());
         assert_eq!(wrong(&mut english, "до завтра в офисе привет"), ["привет"]);
