@@ -157,6 +157,7 @@ pub struct RichText {
     /// looks at the highlights near it.
     by_start: Vec<(usize, usize)>,
     pub(super) center_single_line: bool,
+    tab_stop: Option<bool>,
 }
 impl RichText {
     /// Builds one document from the supplied spans.
@@ -186,6 +187,7 @@ impl RichText {
             highlights: vec![],
             by_start: vec![],
             center_single_line: false,
+            tab_stop: None,
         }
     }
     /// Shows other words in the same widget. The selection and the highlights belonged to the old
@@ -214,6 +216,21 @@ impl RichText {
     pub fn with_font_size(mut self, size: f32) -> Self {
         self.font_size = (size.is_finite() && size > 0.0).then_some(size);
         self
+    }
+    /// Whether Tab stops here, so that the keyboard can select and copy the text. Without this it
+    /// stops at text with links only. A click or a screen reader always gets there.
+    #[must_use]
+    pub fn with_tab_stop(mut self, stops: bool) -> Self {
+        self.tab_stop = Some(stops);
+        self
+    }
+    fn tab_index(&self) -> i32 {
+        let links = || self.spans.iter().any(|s| s.link.is_some());
+        if self.tab_stop.unwrap_or_else(links) {
+            0
+        } else {
+            -1
+        }
     }
     /// Multiplies the effective font size (body copy unless [`Self::with_font_size`] is set).
     /// Non-finite or non-positive factors are ignored.
@@ -620,6 +637,7 @@ impl Widget for RichText {
                     .read_only(true),
             )
             .with_interactive(true)
+            .with_tab_index(self.tab_index())
             .with_children(children)
     }
 

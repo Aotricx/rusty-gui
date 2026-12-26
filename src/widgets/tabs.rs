@@ -266,8 +266,10 @@ impl TabItem {
 #[derive(Debug)]
 pub struct Tabs {
     columns: usize,
-    /// Places by the width of their words, when the strip is laid out that way.
-    natural: Option<Vec<Rect>>,
+    /// Every tab as wide as its words, in as many rows as they need.
+    natural: bool,
+    /// Where the tabs stand, unless they are equal parts of the width.
+    slots: Option<Vec<Rect>>,
     id: WidgetId,
     items: Vec<TabItem>,
     ids: Vec<WidgetId>,
@@ -288,7 +290,8 @@ impl Tabs {
         Self {
             id: WidgetId::next(),
             columns: usize::MAX,
-            natural: None,
+            natural: false,
+            slots: None,
             ids: items.iter().map(|_| WidgetId::next()).collect(),
             items,
             variant: TabsVariant::default(),
@@ -312,7 +315,7 @@ impl Tabs {
     /// many rows as they need. A page keeps its left edge, and few tabs do not drift apart.
     #[must_use]
     pub fn with_natural_widths(mut self) -> Self {
-        self.natural = Some(Vec::new());
+        self.natural = true;
         self
     }
     /// Places inside `width` by the width of the words, from the origin of `at`.
@@ -333,8 +336,61 @@ impl Tabs {
             })
             .collect()
     }
-    fn is_natural(&self) -> bool {
-        self.natural.is_some() && self.variant != TabsVariant::Pill
+    /// Places by the width of the words, or nothing when equal parts of the width hold them all.
+    /// A long name gets more room before any name is cut, and then underlined tabs take more rows
+    /// if `r` is high enough for them.
+    fn fit(&self, r: Rect, ctx: &UiContext<'_>) -> Option<Vec<Rect>> {
+        let (at, width) = (Point::new(r.x, r.y), r.width);
+        let pill = self.variant == TabsVariant::Pill;
+        if self.natural && !pill {
+            return Some(self.flow(at, width, ctx));
+        }
+        let count = self.items.len();
+        if count < 2 || self.columns() < count {
+            return None;
+        }
+        let gap = super::option_gap(ctx);
+        let room = width - gap * (count - 1) as f32;
+        let words = self.items.iter().map(|item| item.caption().width(ctx));
+        let words: Vec<f32> = words.map(|w| w.max(target(ctx))).collect();
+        let sum: f32 = words.iter().sum();
+        if words.iter().all(|w| *w <= room / count as f32 + 0.5) {
+            return None;
+        }
+        if sum > room + 0.5 && !pill {
+            let rows = self.flow(at, width, ctx);
+            if rows.iter().all(|slot| slot.bottom() <= r.bottom() + 0.5) {
+                return Some(rows);
+            }
+        }
+        let words = if sum <= room {
+            let spare = (room - sum) / count as f32;
+            words.into_iter().map(|w| w + spare).collect()
+        } else {
+            self.tight(room, ctx)
+        };
+        let mut x = at.x;
+        let place = |w: f32| {
+            let slot = Rect::new(x, at.y, w, ctx.control_height());
+            x = slot.right() + gap;
+            slot
+        };
+        Some(words.into_iter().map(place).collect())
+    }
+    /// Widths for one row that is too narrow for the names: less room around them, and all names
+    /// smaller by the same factor.
+    fn tight(&self, room: f32, ctx: &UiContext<'_>) -> Vec<f32> {
+        let around = ctx.theme.spacing.s1 * 4. + 1.;
+        let parts = self.items.iter().map(|item| {
+            let (icon, text, badge) = item.caption().metrics(ctx);
+            (icon + badge + around, text)
+        });
+        let parts: Vec<_> = parts.collect();
+        let sum = |f: fn(&(f32, f32)) -> f32| parts.iter().map(f).sum::<f32>();
+        let factor = ((room - sum(|p| p.0)) / sum(|p| p.1).max(1.)).clamp(0., 1.);
+        let wide = |p: &(f32, f32)| (p.0 + p.1 * factor).max(target(ctx));
+        let all: f32 = parts.iter().map(wide).sum();
+        parts.iter().map(|p| wide(p) * room / all).collect()
     }
     /// The marker on its way between two tabs of different width.
     fn natural_marker(&self, ctx: &UiContext<'_>) -> Rect {
@@ -410,9 +466,8 @@ impl Tabs {
         if i >= self.items.len() {
             return Rect::ZERO;
         }
-        if self.is_natural() {
-            let slots = self.natural.as_ref();
-            return slots.and_then(|s| s.get(i)).copied().unwrap_or(Rect::ZERO);
+        if let Some(slots) = &self.slots {
+            return slots.get(i).copied().unwrap_or(Rect::ZERO);
         }
         let cols = self.columns();
         let rows = self.items.len().div_ceil(cols);
@@ -461,23 +516,25 @@ impl Widget for Tabs {
         self.id
     }
     fn measure(&self, c: Constraints, ctx: &UiContext<'_>) -> Size {
-        if self.is_natural() {
-            let slots = self.flow(Point::ZERO, c.max_width, ctx);
-            let far = |f: fn(&Rect) -> f32| slots.iter().map(f).fold(0., f32::max);
-            return c.constrain(Size::new(
-                far(Rect::right),
-                far(Rect::bottom).max(ctx.control_height()),
-            ));
-        }
         let width = self
             .items
             .iter()
             .map(|a| a.caption().width(ctx))
             .fold(target(ctx), f32::max);
         let count = self.columns();
+        let equal = width * count as f32 + super::option_gap(ctx) * count.saturating_sub(1) as f32;
+        if self.natural || equal > c.max_width {
+            if let Some(slots) = self.fit(Rect::new(0., 0., c.max_width, c.max_height), ctx) {
+                let far = |f: fn(&Rect) -> f32| slots.iter().map(f).fold(0., f32::max);
+                return c.constrain(Size::new(
+                    far(Rect::right),
+                    far(Rect::bottom).max(ctx.control_height()),
+                ));
+            }
+        }
         let rows = self.items.len().div_ceil(count).max(1);
         c.constrain(Size::new(
-            width * count as f32 + super::option_gap(ctx) * count.saturating_sub(1) as f32,
+            equal,
             ctx.control_height() * rows as f32
                 + super::option_gap(ctx) * rows.saturating_sub(1) as f32,
         ))
@@ -485,8 +542,15 @@ impl Widget for Tabs {
     fn layout(&mut self, r: Rect, ctx: &UiContext<'_>) -> LayoutNode {
         self.bounds = r;
         self.gap = super::option_gap(ctx);
-        if self.is_natural() {
-            self.natural = Some(self.flow(Point::new(r.x, r.y), r.width, ctx));
+        self.slots = self.fit(r, ctx);
+        // A strip that got more height than it asked for uses it, as with equal parts.
+        if let Some(slots) = self.slots.as_mut().filter(|_| !self.natural) {
+            let far = slots.iter().map(Rect::bottom).fold(0., f32::max) - r.y;
+            let stretch = r.height / far.max(1.);
+            for slot in slots {
+                slot.y = r.y + (slot.y - r.y) * stretch;
+                slot.height *= stretch;
+            }
         }
         let nodes = self
             .items
@@ -539,7 +603,7 @@ impl Widget for Tabs {
         if self.items.is_empty() {
             return;
         }
-        let r = if self.is_natural() {
+        let r = if self.slots.is_some() {
             self.natural_marker(ctx)
         } else {
             indicator_slot(

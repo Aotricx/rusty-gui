@@ -71,7 +71,7 @@ When fitting picker rows, use local heights for the header, search field and lis
 | Need | Widget | Key Constructors & Methods |
 |---|---|---|
 | Segmented switch | `SegmentedControl` | `SegmentedControl::new(vec![SegmentOption::new("day", "Day"), ...])`, `selected()`, `take_changed()` |
-| Page tabs | `Tabs` | `Tabs::new(vec![TabItem::new("id", "Label")])`, `with_variant(TabsVariant::Pill)`, `selected()`, `set_selected("id")`, `take_changed()`. Equal parts of the width; `with_natural_widths()` for a page's own tabs: each as wide as its words, from the left, in more rows when they do not fit |
+| Page tabs | `Tabs` | `Tabs::new(vec![TabItem::new("id", "Label")])`, `with_variant(TabsVariant::Pill)`, `selected()`, `set_selected("id")`, `take_changed()`. Equal parts of the width, or more room for longer names and more rows when they do not fit. Many long names in a `Pill` get cut on a phone, so give it few. `with_natural_widths()` for a page's own tabs: each as wide as its words, from the left, in more rows when they do not fit |
 | The page under the tabs | `Pages` | `Pages::new().push("books", page)`, `show("books")` when `tabs.take_changed()`, `shown()`. Hidden pages keep their state |
 | Closable document tabs | `DocumentTabs` | `DocumentTabs::new(vec![DocumentTab::new("id", "Index").with_dirty(true)])`, `open(...)`, `take_closed()`, `take_add_requested()`. Edges fade on overflow. Down or the chevron opens tab search. Use `with_layers(...)`, `set_viewport(...)`, and route events first and paint last while `is_open()`. |
 | Application menu bar | `MenuBar` | `MenuBar::new([("File", vec![MenuItem::action("open", "Open")])])`, `take_action()` |
@@ -272,7 +272,7 @@ that path too. Stop the clock on loss of visibility and show a still for reduced
 | Need | Widget / API | Notes |
 |---|---|---|
 | Anchored popover | `Popover<T, C>` | Collision flipping/clamping + `LayerStack` |
-| Modal dialog / sheet | `Dialog`, `Sheet`, `PromptCard`, `Overlay` | Dirty-guard support, Escape/outside dismiss via `LayerStack`, smooth `open_animated(ctx)` entrances |
+| Modal dialog / sheet | `Dialog`, `Sheet`, `PromptCard`, `Overlay` | Dirty-guard support, Escape/outside dismiss via `LayerStack`, smooth `open_animated(ctx)` entrances. As high as its words; `with_body_height(128.0)` keeps room for content you draw at `body_bounds()` |
 | Passive tooltip | `Tooltip` | Desktop hover + `:focus-visible`, never blocks clicks |
 | Files in a desktop app and in a browser | `FileDialog::new().choose_files()` -> `Reply<Vec<PickedFile>>`, `PickedFile::read(offset, len)`, `DropPayload::into_files()`, `SaveFile::in_downloads(name, size)`, `Transfer` for parts at once, progress, cancel and another try after a lost connection |
 | Native file picker | `FileDialog::new().pick_file()` / `save_file()` | macOS `NSOpenPanel`/`NSSavePanel` FFI |

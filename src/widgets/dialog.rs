@@ -312,6 +312,8 @@ pub struct Dialog {
     title: String,
     description: String,
     body: String,
+    /// What the application asked to keep free for content of its own.
+    body_height: f32,
     open: bool,
     dirty: bool,
     guarding: bool,
@@ -357,6 +359,7 @@ impl Dialog {
             title: title.into(),
             description: String::new(),
             body: String::new(),
+            body_height: 0.,
             open: false,
             dirty: false,
             guarding: false,
@@ -433,10 +436,16 @@ impl Dialog {
         self.description = description.into();
         self
     }
-    /// Sets the body copy. Leave empty to render custom content in the body slot.
+    /// Sets the body copy. For content of your own see [`Self::with_body_height`].
     #[must_use]
     pub fn with_body(mut self, body: impl Into<String>) -> Self {
         self.body = body.into();
+        self
+    }
+    /// Keeps at least this much height free for content you draw at [`Self::body_bounds`].
+    #[must_use]
+    pub fn with_body_height(mut self, height: f32) -> Self {
+        self.body_height = height.max(0.);
         self
     }
     /// Attaches the host's dismissal stack.
@@ -549,7 +558,8 @@ impl Dialog {
     pub fn take_result(&mut self) -> Option<DialogResult> {
         self.result.take()
     }
-    /// Body content slot between the fixed header and footer.
+    /// Body content slot between the fixed header and footer, at least as high as
+    /// [`Self::with_body_height`] asked for unless the window is too low.
     #[must_use]
     pub fn body_bounds(&self) -> Rect {
         self.body_box
@@ -646,12 +656,8 @@ impl Dialog {
         self.description_text = description;
         self.body_text = text;
         let footer = if ctx.compact { 2. * h + s.touch_gap } else { h };
-        let body = if self.guarding || prompt {
-            s.s3
-        } else {
-            s.s8 * 4.
-        }
-        .max(text_height);
+        let own = if self.guarding { 0. } else { self.body_height };
+        let body = s.s3.max(text_height).max(own);
         let height = if right {
             v.height
         } else {
@@ -1162,6 +1168,12 @@ impl Sheet {
     pub fn with_body(mut self, body: impl Into<String>) -> Self {
         self.0.body = body.into();
         self
+    }
+    /// Keeps at least this much height free for content you draw at [`Self::body_bounds`]. A drawer
+    /// at the right edge has the height of the window anyway.
+    #[must_use]
+    pub fn with_body_height(self, height: f32) -> Self {
+        Self(self.0.with_body_height(height))
     }
     /// Puts own words on the buttons, see [`Dialog::with_actions`].
     #[must_use]

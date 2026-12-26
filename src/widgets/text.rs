@@ -51,6 +51,13 @@ impl Text {
         self.0 = self.0.with_font_size(size);
         self
     }
+    /// Lets Tab stop here, so that the keyboard can select and copy the text, such as a code or an
+    /// error that people pass on. A click or a screen reader always gets there.
+    #[must_use]
+    pub fn with_tab_stop(mut self, stops: bool) -> Self {
+        self.0 = self.0.with_tab_stop(stops);
+        self
+    }
     /// Multiplies the effective font size.
     #[must_use]
     pub fn with_scale(mut self, scale: f32) -> Self {
