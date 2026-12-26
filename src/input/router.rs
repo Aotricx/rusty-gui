@@ -10,7 +10,8 @@
 //! Children are addressed by a caller-chosen stable key (`K`), which keeps focus, capture
 //! and hover attached to the right child across reorders and rebuilds.
 
-use crate::event::{Event, EventResponse, Key, Modifiers};
+use super::ring;
+use crate::event::{Event, EventResponse, Key};
 use crate::geometry::{Point, Rect};
 use crate::widget::{UiContext, Widget, WidgetId};
 
@@ -204,12 +205,7 @@ impl<K: Clone + PartialEq> Router<K> {
         ctx: &UiContext<'_>,
     ) -> EventResponse {
         let current = self.focus.as_ref().and_then(|k| Self::index(items, k));
-        let next = match (current, back) {
-            (Some(i), false) => (i + 1..items.len()).find(|&j| items[j].focusable),
-            (Some(i), true) => (0..i).rev().find(|&j| items[j].focusable),
-            (None, false) => (0..items.len()).find(|&j| items[j].focusable),
-            (None, true) => (0..items.len()).rev().find(|&j| items[j].focusable),
-        };
+        let next = ring::next(items.len(), current, back, |i| items[i].focusable);
         let own = ctx.is_focused(container);
         let Some(next) = next else {
             self.focus = None;
@@ -221,20 +217,7 @@ impl<K: Clone + PartialEq> Router<K> {
         };
         self.focus = Some(items[next].key.clone());
         if items[next].nested {
-            // Let the child move focus into its first (or last) control.
-            let child_ctx = UiContext {
-                focused: Some(items[next].widget.id()),
-                ..*ctx
-            };
-            let tab = Event::KeyDown {
-                keypad: false,
-                key: Key::Tab,
-                modifiers: Modifiers {
-                    shift: back,
-                    ..Modifiers::default()
-                },
-            };
-            let _ = items[next].widget.handle_event(&tab, &child_ctx);
+            ring::hand_on(items[next].widget, back, ctx);
         }
         EventResponse {
             handled: true,

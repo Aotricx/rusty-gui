@@ -449,17 +449,8 @@ impl<W: Widget> Scrollable<W> {
     fn reveal_focus(&mut self, c: &UiContext<'_>) -> bool {
         self.arrange(c);
         let view = self.bounds;
-        let ctx = UiContext {
-            focused: Some(self.child.id()),
-            focus_visible: true,
-            ..*c
-        };
-        let ring = crate::input::ring::ask(|| {
-            let mut scene = crate::scene::SceneBuilder::new();
-            let (w, h) = (view.right(), view.bottom());
-            let mut canvas = Canvas::record_scaled(&mut scene, w, h, c.scale_factor);
-            self.child.paint(&mut canvas, &ctx);
-        });
+        let window = Size::new(view.right(), view.bottom());
+        let ring = crate::input::ring::within(&self.child, window, c);
         let Some(ring) = ring.filter(|r| r.height <= view.height && r.width <= view.width) else {
             return false;
         };

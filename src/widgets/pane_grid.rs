@@ -2,7 +2,7 @@
 use crate::{
     AccessAction, AccessRole, Canvas, Constraints, CornerRadii, Event, EventResponse, Key,
     LayoutNode, MouseButton, Point, Rect, Semantics, Size, UiContext, Widget, WidgetId, WidgetRole,
-    input::CursorIcon,
+    input::{CursorIcon, ring},
     layout_engine::{Axis, SplitSpec, solve_split_rects},
 };
 use std::collections::HashMap;
@@ -106,6 +106,8 @@ pub struct PaneGrid {
     minimum: Size,
     bounds: Rect,
     panes: Vec<(WidgetId, Rect)>,
+    /// The panes that hold controls and are none themselves.
+    nested: Vec<WidgetId>,
     handles: Vec<Handle>,
     maximized: Option<WidgetId>,
     focused: Option<WidgetId>,
@@ -126,6 +128,7 @@ impl PaneGrid {
             minimum: Size::ZERO,
             bounds: Rect::ZERO,
             panes: vec![],
+            nested: vec![],
             handles: vec![],
             maximized: None,
             focused: None,
@@ -264,6 +267,7 @@ impl Widget for PaneGrid {
     }
     fn layout(&mut self, r: Rect, c: &UiContext<'_>) -> LayoutNode {
         self.bounds = r;
+        self.nested.clear();
         self.panes.clear();
         self.handles.clear();
         let thickness = if c.compact {
@@ -287,7 +291,11 @@ impl Widget for PaneGrid {
         let mut root = LayoutNode::new(self.id, "PaneGrid", WidgetRole::Container, r);
         for &(id, bounds) in &self.panes {
             if let Some(w) = self.widgets.get_mut(&id) {
-                root.children.push(w.layout(bounds, &ctx));
+                let node = w.layout(bounds, &ctx);
+                if !node.interactive {
+                    self.nested.push(id);
+                }
+                root.children.push(node);
             }
         }
         for h in &self.handles {
@@ -332,6 +340,8 @@ impl Widget for PaneGrid {
                     t.focus_offset,
                     t.palette.focus,
                 );
+                // Only the grip gets a ring, but a screen reader looks for the whole divider.
+                ring::note(h.rect);
             }
         }
     }
@@ -378,6 +388,11 @@ impl PaneGrid {
                     response = response.merge(w.handle_event(e, &ctx));
                 }
             }
+            // The keyboard went to a neighbour. Tab comes back to the first pane.
+            let gone = c.focused.is_some_and(|id| id != self.id);
+            if gone && matches!(e, Event::FocusLost) {
+                self.focused = None;
+            }
             return response;
         }
         if let (
@@ -420,14 +435,16 @@ impl PaneGrid {
                         .chain(self.handles.iter().map(|h| h.id))
                         .collect();
                     let current = ids.iter().position(|&id| Some(id) == self.focused);
-                    self.focused = if modifiers.shift {
-                        current
-                            .unwrap_or(ids.len())
-                            .checked_sub(1)
-                            .and_then(|i| ids.get(i).copied())
-                    } else {
-                        ids.get(current.map_or(0, |i| i + 1)).copied()
-                    };
+                    let back = modifiers.shift;
+                    let next = ring::next(ids.len(), current, back, |i| {
+                        let Some(&(id, at)) = self.panes.get(i) else {
+                            return true;
+                        };
+                        let nested = self.nested.contains(&id);
+                        let pane = self.widgets.get_mut(&id).filter(|_| nested);
+                        pane.is_none_or(|w| ring::enter(w.as_mut(), at, back, c))
+                    });
+                    self.focused = next.map(|i| ids[i]);
                     return if self.focused.is_some() {
                         inner.release_focus = false;
                         inner.merge(EventResponse::HANDLED_REPAINT)

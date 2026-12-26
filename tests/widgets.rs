@@ -475,6 +475,107 @@ fn tab_goes_through_the_parts_of_a_pane_and_reaches_what_uses_it() {
     assert!(indented.x > editor.x, "the editor gets the key");
     assert_eq!(press(true), None, "control and Tab leave it");
 }
+/// The names that Tab, or Shift+Tab, comes to one after another in a container with columns inside:
+/// buttons A to F, of which B to E stand deeper, and two columns without anything to press.
+fn stops(kind: &str, back: bool) -> String {
+    use rusty_gui::layout_engine::Axis;
+    let parts: Vec<Box<dyn Widget>> = vec![
+        Box::new(Button::new("A")),
+        Box::new(Column::new().push(Button::new("B")).push(Button::new("C"))),
+        Box::new(Column::new().push(Eyebrow::new("Only words"))),
+        Box::new(Column::new().push(Row::new().push(Button::new("D")))),
+        Box::new(Container::new(Grid::new(2).push(Button::new("E")))),
+        Box::new(Column::new()),
+        Box::new(Button::new("F")),
+    ];
+    let mut parts = parts.into_iter();
+    let whole: Box<dyn Widget> = match kind {
+        "Column" => Box::new(parts.fold(Column::new(), Column::push)),
+        "Row" => Box::new(parts.fold(Row::new(), Row::push)),
+        "Grid" => Box::new(parts.fold(Grid::new(3), Grid::push)),
+        "Stack" => Box::new(parts.fold(Stack::new(), Stack::push)),
+        _ => {
+            let mut grid = PaneGrid::new(parts.next().unwrap());
+            let mut last = grid.first_pane();
+            for part in parts {
+                last = grid.split(last, Axis::Horizontal, part).unwrap();
+            }
+            Box::new(grid)
+        }
+    };
+    let mut h = HeadlessHost::new(whole, Theme::default_dark(), 1600, 400, 1., false);
+    let root = h.layout().id;
+    h.focused = Some(root);
+    let mut seen = String::new();
+    for _ in 0..40 {
+        let response = h.dispatch(&Event::KeyDown {
+            key: Key::Tab,
+            modifiers: Modifiers {
+                shift: back,
+                ..Modifiers::default()
+            },
+            keypad: false,
+        });
+        h.layout();
+        if !response.handled {
+            // Behind the last one. A website goes on from here.
+            break;
+        }
+        // What shows no focus is told as the container that has the keyboard.
+        let tree = h.accessibility_tree();
+        let at = tree.focused().expect("a stop");
+        match at.label.as_str() {
+            "Resize" => {}
+            _ if at.id == root => seen.push('?'),
+            name => seen.push_str(name),
+        }
+    }
+    seen
+}
+#[test]
+fn every_stop_of_tab_shows_where_the_keyboard_is() {
+    for kind in ["Column", "Row", "Grid", "Stack", "PaneGrid"] {
+        assert_eq!(stops(kind, false), "ABCDEF", "{kind}");
+        assert_eq!(stops(kind, true), "FEDCBA", "{kind} backwards");
+    }
+}
+#[test]
+fn tab_begins_at_the_start_of_a_column_that_was_used_before() {
+    let inside = Column::new().push(Button::new("B")).push(Button::new("C"));
+    let page = Column::new().push(Button::new("A")).push(inside);
+    let mut h = HeadlessHost::new(page, Theme::default_dark(), 400, 300, 1., false);
+    let at = |name: &str, h: &mut HeadlessHost<Column>| {
+        let bounds = h.accessibility_tree().find_by_name(name).unwrap().bounds;
+        for event in [down(bounds.center()), up(bounds.center())] {
+            h.dispatch(&event);
+            h.layout();
+        }
+    };
+    h.layout();
+    at("C", &mut h);
+    at("A", &mut h);
+    h.dispatch(&key(Key::Tab));
+    h.layout();
+    let tree = h.accessibility_tree();
+    assert_eq!(tree.focused().map(|n| n.label.as_str()), Some("B"));
+}
+#[test]
+fn an_editor_inside_a_column_gets_no_tab_when_tab_comes_to_it() {
+    let mut editor = TextEditor::new();
+    editor.set_value("words");
+    let page = Column::new()
+        .push(Button::new("A"))
+        .push(Column::new().push(editor));
+    let mut h = HeadlessHost::new(page, Theme::default_dark(), 400, 300, 1., false);
+    h.focused = Some(h.layout().id);
+    for _ in 0..2 {
+        h.dispatch(&key(Key::Tab));
+        h.layout();
+    }
+    let tree = h.accessibility_tree();
+    let at = tree.focused().unwrap();
+    assert_eq!(at.value, Some(rusty_gui::AccessValue::Text("words".into())));
+}
 #[test]
 fn vertical_slider_and_composition() {
     use rusty_gui::{

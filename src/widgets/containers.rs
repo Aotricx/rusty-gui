@@ -1,7 +1,8 @@
 //! Reusable layout container widgets (`Row`, `Column`, `Container`, `Stack`, `Grid`, `Responsive`).
 use crate::{
     AccessAction, Canvas, Constraints, Event, EventResponse, Insets, Key, LayoutNode,
-    OverlapPolicy, Rect, Size, UiContext, Widget, WidgetId, WidgetRole, layout_engine::*,
+    OverlapPolicy, Rect, Size, UiContext, Widget, WidgetId, WidgetRole, input::ring,
+    layout_engine::*,
 };
 
 struct Item {
@@ -13,6 +14,8 @@ struct Item {
     /// Takes all input while shown.
     modal: bool,
     focusable: bool,
+    /// Holds controls and is none itself.
+    nested: bool,
 }
 impl Item {
     fn new(child: impl Widget + 'static, sizing: Sizing) -> Self {
@@ -23,6 +26,7 @@ impl Item {
             overlay: false,
             modal: false,
             focusable: false,
+            nested: false,
         }
     }
 }
@@ -118,6 +122,13 @@ impl Group {
         result.needs_repaint |= response.needs_repaint;
         result.request_tick |= response.request_tick;
     }
+    /// The child after `from`, or before it, that shows the keyboard when Tab gives it to it.
+    fn next(&mut self, from: Option<usize>, back: bool, c: &UiContext<'_>) -> Option<usize> {
+        ring::next(self.items.len(), from, back, |i| {
+            let item = &mut self.items[i];
+            item.focusable && (!item.nested || ring::enter(item.child.as_mut(), item.rect, back, c))
+        })
+    }
     fn context<'a>(&self, c: &UiContext<'a>) -> UiContext<'a> {
         if c.is_focused(self.id) {
             UiContext {
@@ -190,6 +201,7 @@ impl Widget for Group {
             item.overlay = node.has_overlay(false);
             item.modal = node.has_overlay(true);
             item.focusable = focusable(&node);
+            item.nested = !node.interactive;
             root.children.push(node);
         }
         root
@@ -242,6 +254,11 @@ impl Widget for Group {
             }
             for item in &mut self.items {
                 result = result.merge(item.child.handle_event(e, &ctx));
+            }
+            // The keyboard went to a neighbour. Tab comes back to the first control.
+            let gone = c.focused.is_some_and(|id| id != self.id);
+            if gone && matches!(e, Event::FocusLost) {
+                self.focus = None;
             }
             return result;
         }
@@ -298,14 +315,7 @@ impl Widget for Group {
             let here = c.is_focused(self.id) || (self.left && c.focused.is_none());
             if !result.handled && here {
                 // A child that gave focus up has already cleared `self.focus`.
-                let mut indices = 0..self.items.len();
-                self.focus = if modifiers.shift {
-                    indices
-                        .rev()
-                        .find(|&i| self.items[i].focusable && previous.is_none_or(|f| i < f))
-                } else {
-                    indices.find(|&i| self.items[i].focusable && previous.is_none_or(|f| i > f))
-                };
+                self.focus = self.next(previous, modifiers.shift, c);
                 result.needs_repaint = true;
                 result.handled = self.focus.is_some();
                 result.request_focus = result.handled;
