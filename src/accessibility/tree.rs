@@ -110,7 +110,9 @@ impl AccessibilityNode {
         let mut states = sem.states;
         // A group is only a frame around its parts, which say for themselves what they take.
         let control = node.role == crate::WidgetRole::Control && access_role != AccessRole::Group;
-        if !node.interactive && control {
+        // A text to read takes no keys and is not dimmed for that.
+        let text = access_role == AccessRole::Document && states.read_only;
+        if !node.interactive && control && !text {
             states.disabled = true;
         }
         use AccessActionKind::{SetSelectedText, SetTextSelection, SetValue};

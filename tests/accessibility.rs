@@ -152,6 +152,14 @@ fn root(children: Vec<LayoutNode>) -> LayoutNode {
 }
 
 #[test]
+fn a_text_to_read_is_not_dimmed() {
+    let mut text = node(2, "answer").with_interactive(false);
+    text.semantics = Some(Semantics::new(AccessRole::Document).read_only(true));
+    let tree = AccessibilityTree::from_layout(&root(vec![text]), None);
+    assert!(!tree.root.children[0].states.disabled);
+}
+
+#[test]
 fn what_stands_above_is_read_first_and_columns_stay_together() {
     let at = |id: u64, name: &str, x: f32, y: f32, w: f32| {
         let mut n = node(id, name);
