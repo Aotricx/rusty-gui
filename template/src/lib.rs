@@ -114,9 +114,12 @@ fn theme(dark: bool) -> Theme {
 /// What the page in the browser starts.
 #[cfg(target_arch = "wasm32")]
 mod page {
+    use super::{App, open};
     use rusty_gui::{Theme, platform::portable::PortableHost};
-    rusty_gui::export_portable!(super::App, create);
-    fn create(dark: bool, _still: bool, _route: &str) -> PortableHost<super::App> {
-        PortableHost::new(super::open(dark), Theme::default_dark())
+
+    rusty_gui::export_portable!(App, create);
+
+    fn create(dark: bool, _still: bool, _route: &str) -> PortableHost<App> {
+        PortableHost::new(open(dark), Theme::default_dark())
     }
 }

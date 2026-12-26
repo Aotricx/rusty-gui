@@ -109,7 +109,26 @@ pub fn build(package: &Path, title: &str, out: &Path, debug: bool) -> Result<(),
     written.map_err(|e| format!("Cannot write to {}: {e}", out.display()))
 }
 
+/// Says what to install before Cargo fails for a reason that is hard to read.
+fn check_target() -> Result<(), String> {
+    let rustc = std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into());
+    let asked = Command::new(rustc)
+        .args(["--print", "target-libdir", "--target", TARGET])
+        .output();
+    let missing = asked.is_ok_and(|answer| {
+        let folder = String::from_utf8_lossy(&answer.stdout);
+        answer.status.success() && !Path::new(folder.trim()).is_dir()
+    });
+    if missing {
+        return Err(format!(
+            "Rust cannot build for browsers here yet. Install it once with: rustup target add {TARGET}"
+        ));
+    }
+    Ok(())
+}
+
 fn compile(package: &Path, debug: bool) -> Result<PathBuf, String> {
+    check_target()?;
     let mut cargo = Command::new(std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into()));
     cargo
         .current_dir(package)
@@ -130,9 +149,7 @@ fn compile(package: &Path, debug: bool) -> Result<PathBuf, String> {
         .output()
         .map_err(|e| format!("Cannot start Cargo: {e}"))?;
     if !output.status.success() {
-        return Err(format!(
-            "The build for browsers failed. If the target is missing: rustup target add {TARGET}"
-        ));
+        return Err("The build for browsers failed. Cargo said why above.".into());
     }
     module_in(&String::from_utf8_lossy(&output.stdout))
         .ok_or_else(|| "Cargo built no WebAssembly module. Has the package a library?".into())
