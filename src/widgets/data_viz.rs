@@ -1178,8 +1178,13 @@ impl Heatmap {
         let gap = t.spacing.s1_5 * 0.5;
         let pitch = d + gap;
         let r = self.control.bounds;
-        let w = (self.cols as f32 * pitch - gap).max(0.).min(r.width);
-        let h = (self.rows.len() as f32 * pitch - gap).max(0.).min(r.height);
+        // Only whole cells: what does not fit is scrolled to.
+        let whole = |cells: usize, room: f32| {
+            let fit = ((room + gap) / pitch).floor().max(1.);
+            ((cells as f32).min(fit) * pitch - gap).max(0.).min(room)
+        };
+        let w = whole(self.cols, r.width);
+        let h = whole(self.rows.len(), r.height);
         (
             Rect::new(r.center().x - w * 0.5, r.center().y - h * 0.5, w, h),
             pitch,
@@ -1189,7 +1194,7 @@ impl Heatmap {
     fn reveal(&mut self, t: &Theme) {
         let (r, pitch, d) = self.grid(t);
         let adjust = |offset: usize, at: Option<usize>, len: f32, total: usize| {
-            let visible = 1 + ((len - d) / pitch).floor() as usize;
+            let visible = 1 + ((len - d) / pitch + 0.01).floor() as usize;
             let start = offset.min(total.saturating_sub(visible));
             at.map_or(start, |i| start.min(i).max(i.saturating_sub(visible - 1)))
         };

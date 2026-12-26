@@ -569,6 +569,22 @@ fn heatmap_reveals_edges_and_resets_offset_after_resize() {
 }
 
 #[test]
+fn heatmap_shows_only_whole_columns() {
+    let t = Theme::default_dark();
+    let ctx = context(&t);
+    let mut g = Heatmap::new(vec![vec![Some(1.); 40]; 3]);
+    g.layout(Rect::new(0., 0., 257., 42.), &ctx);
+    let mut widths = std::collections::BTreeMap::new();
+    for x in 0..257 {
+        g.handle_event(&Event::PointerMove(Point::new(x as f32, 20.)), &ctx);
+        if let Some((_, column)) = g.active_cell() {
+            *widths.entry(column).or_insert(0) += 1;
+        }
+    }
+    assert!(widths.values().all(|&w| w >= 12), "{widths:?}");
+}
+
+#[test]
 fn large_rail_scroll_keeps_footer_and_exposes_collapsed_and_expanded_history() {
     let t = Theme::default_light();
     let mut ctx = context(&t);
