@@ -95,7 +95,9 @@ pub use crate::theme_presets::{
 pub use crate::tree::{
     DeclarativeWidget, Element, EventStatus, MessageSink, ReconcileReport, Tree, WidgetOperation,
 };
-pub use crate::widget::{LayerEntry, LayerKind, LayerStack, UiContext, Widget, WidgetId};
+pub use crate::widget::{
+    LayerEntry, LayerKind, LayerStack, Shared, UiContext, Widget, WidgetId, shared,
+};
 pub use crate::widgets::agent::workbench::{
     AnswerState, AnswerVote, CatalogTool, CompareEvent, ComparedAnswer, ComputerStep,
     ComputerSteps, ComputerStepsEvent, CostEvent, CostMeter, CostOutlook, EvalBoard, EvalCase,
@@ -129,18 +131,18 @@ pub use crate::widgets::{
     Plan, PlanStep, PointerStyle, Popover, ProgressBar, ProgressRing, ProgressTone, PromptCard,
     PromptInput, PullToRefresh, QrCode, Queue, QueueItem, QueueMove, QueueSection, Radio, Rating,
     Reasoning, ReasoningEffort, Responsive, ReviewFile, ReviewLine, RichText, RichTextEditor,
-    RingGauge, RiskLevel, Row, Rsvp, Rule, Scrollable, SearchField, SectionTitle, SecureInput,
-    SegmentOption, SegmentedControl, Sensor, Sheet, SheetSide, SimpleDate, Skeleton, SkeletonText,
-    Slide, SlideDirection, Slider, SortDirection, Sources, Space, Sparkline, SplitView, Stack,
-    StackFrame, StackTrace, StatTile, StatusDot, StatusFilter, StatusPill, StreamingText, Subagent,
-    Submission, Suggestions, Svg, SvgTint, SwipeAction, SwipeActions, SwipeSide, SwipeTone, Switch,
-    TabBar, TabBarItem, TabItem, Table, TableColumn, TableRow, TableSort, Tabs, TabsVariant,
-    TalkMode, TaskItem, TaskList, Terminal, TestCase, TestFailure, TestResults, TestStatus,
-    TestSuite, Text, TextBox, TextEditor, TextResponse, TextSpan, ThemeSelector, Themer,
-    ThinkingKind, ThinkingState, ThreadEntry, ThreadGroup, ThreadSidebar, Tile, TileStrip,
-    Timeline, TimelineEvent, TitleBar, Tone, ToolCall, ToolState, Toolbar, Tooltip, Transition,
-    UptimeStatus, UptimeStrip, UsageLevel, VerticalSlider, VirtualList, VoiceCaption, VoiceEvent,
-    VoiceSession,
+    RingGauge, RiskLevel, Row, Rsvp, Rule, Screen, Scrollable, SearchField, SectionTitle,
+    SecureInput, SegmentOption, SegmentedControl, Sensor, Sheet, SheetSide, SimpleDate, Skeleton,
+    SkeletonText, Slide, SlideDirection, Slider, SortDirection, Sources, Space, Sparkline,
+    SplitView, Stack, StackFrame, StackTrace, StatTile, StatusDot, StatusFilter, StatusPill,
+    StreamingText, Subagent, Submission, Suggestions, Svg, SvgTint, SwipeAction, SwipeActions,
+    SwipeSide, SwipeTone, Switch, TabBar, TabBarItem, TabItem, Table, TableColumn, TableRow,
+    TableSort, Tabs, TabsVariant, TalkMode, TaskItem, TaskList, Terminal, TestCase, TestFailure,
+    TestResults, TestStatus, TestSuite, Text, TextBox, TextEditor, TextResponse, TextSpan,
+    ThemeSelector, Themer, ThinkingKind, ThinkingState, ThreadEntry, ThreadGroup, ThreadSidebar,
+    Tile, TileStrip, Timeline, TimelineEvent, TitleBar, Tone, ToolCall, ToolState, Toolbar,
+    Tooltip, Transition, UptimeStatus, UptimeStrip, UsageLevel, VerticalSlider, VirtualList,
+    VoiceCaption, VoiceEvent, VoiceSession,
 };
 pub use crate::widgets::{
     AgentRun, AgentRunAction, AgentRunStatus, AgentRunStep, AgentRuns, AgentRunsDemo,
