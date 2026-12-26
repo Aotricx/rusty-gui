@@ -43,6 +43,7 @@ function dom(t, platform='Linux x86_64') {
         hasAttribute(name){return name in this.attributes;}
         removeAttribute(name){delete this.attributes[name];}
         contains(){return false;}
+        setSelectionRange(from,to){this.selectionStart=from;this.selectionEnd=to;}
         focus(){document.activeElement=this;}
         addEventListener(name,fn,options={}){
             if(options.signal)setMaxListeners(64,options.signal);
@@ -54,19 +55,22 @@ function dom(t, platform='Linux x86_64') {
     global('window',new Node());
     global('devicePixelRatio',1);
     const media=new Node();
+    // Only an iPhone is touched here.
+    media.matches=platform==='iPhone';
     global('matchMedia',()=>media);
     global('getComputedStyle',()=>new Proxy({},{get:()=>'0px'}));
     global('ResizeObserver',class {observe(){} disconnect(){}});
     global('cancelAnimationFrame',()=>{});
     global('requestAnimationFrame',()=>1);
-    global('navigator',{platform,clipboard:{writeText:async s=>{written.push(s);}}});
+    global('navigator',{platform,maxTouchPoints:platform==='iPhone'?5:0,clipboard:{writeText:async s=>{written.push(s);}}});
     return {Node,written,media};
 }
 
 // `reply(kind)` is what the fake module answers to each event.
-async function fixture(t, reply=()=>0, options={}, platform, extra={}, snapshot) {
+async function fixture(t, reply=()=>0, options={}, platform, extra={}, snapshot, made=()=>{}) {
     const {Node,written,media}=dom(t,platform);
     const events=[], memory={buffer:new ArrayBuffer(4<<20)};
+    made({events,memory});
     let clip=0, length=0;
     const api={
         memory,rg_route:()=>0,rg_init(){},rg_destroy(){},rg_frame:()=>0,rg_resize:()=>0,
@@ -236,6 +240,109 @@ test('the hidden editor never capitalises or corrects', async t => {
     assert.equal(f.editor.autocapitalize,'off');
     assert.equal(f.editor.getAttribute('autocorrect'),'off');
     assert.equal(f.editor.spellcheck,false);
+});
+
+// A phone with a field that has the focus. `write` is what the application did to its text.
+async function writes(t, kind, text='') {
+    const snapshot=new TextEncoder().encode(JSON.stringify([item(1,{role:'TextBox',label:'Message',focused:true})]));
+    let words=text, at=text.length, from=text.length, memory, f0;
+    const sent=[];
+    const f=await fixture(t,(k,x,y)=>{
+        const data=f0.events.at(-1).text;
+        sent.push(k===34?[k,x,y]:k===9?[k,data]:[k]);
+        if(k===34)[from,at]=[x,y];
+        if(k===9){words=words.slice(0,from)+data+words.slice(at);from=at=from+data.length;}
+        if(k===7&&data==='Backspace'){if(from===at)from--;words=words.slice(0,from)+words.slice(at);at=from;}
+        return 0;
+    },{},'iPhone',{
+        rg_frame:()=>2|8,rg_data:()=>16,rg_size:()=>4,rg_access_revision:()=>0,rg_editor_kind:()=>kind,rg_caret:()=>0,
+        rg_access:()=>1<<20,rg_access_size:()=>snapshot.length,rg_insets:(...room)=>{sent.push(['room',room[4]]);return 0;},
+        rg_document:()=>{new Uint8Array(memory.buffer,1<<19,words.length).set(new TextEncoder().encode(words));return 1<<19;},
+        rg_document_size:()=>words.length,rg_selection:end=>end?at:from
+    },snapshot,made=>{f0=made;memory=made.memory;});
+    f.editor.focus();
+    f.editor.handlers.focus({});
+    sent.length=0;
+    const native=(type,data,whole)=>{
+        let kept=true;
+        f.editor.handlers.beforeinput({inputType:type,data,cancelable:true,preventDefault(){kept=false;}});
+        if(!kept)return false;
+        Object.assign(f.editor,{value:whole,selectionStart:whole.length,selectionEnd:whole.length});
+        f.editor.handlers.input({});
+        return true;
+    };
+    return {...f,sent,native,words:()=>words,select(a,b){[from,at]=[a,b];}};
+}
+
+test('an iPhone corrects what is written in a message', async t => {
+    const f=await writes(t,2);
+    assert.equal(f.editor.autocapitalize,'sentences');
+    assert.equal(f.editor.getAttribute('autocorrect'),'on');
+    assert.ok(f.native('insertText','T','T'),'the phone writes itself, or it forgets the word');
+    assert.ok(f.native('insertText','eh','Teh'));
+    assert.ok(f.native('insertReplacementText','The','The'));
+    assert.ok(f.native('insertText',' ','The '));
+    assert.equal(f.words(),'The ');
+    // Backspace takes the corrected word back.
+    assert.equal(f.press('Backspace'),false);
+    assert.ok(f.native('deleteContentBackward',null,'The'));
+    assert.equal(f.words(),'The');
+    // The space bar moves the caret.
+    Object.assign(f.editor,{selectionStart:1,selectionEnd:1});
+    document.handlers.selectionchange({});
+    assert.deepEqual(f.sent.at(-1),[34,1,1]);
+});
+
+test('an iPhone changes no commands, and replaces marked words', async t => {
+    const code=await writes(t,3,'ls');
+    assert.equal(code.editor.autocapitalize,'off');
+    assert.equal(code.editor.getAttribute('autocorrect'),'off');
+    assert.equal(code.editor.value,'');
+    const f=await writes(t,1,'one two');
+    assert.equal(f.editor.value,'one two');
+    f.select(4,7);
+    f.editor.handlers.focus({});
+    assert.equal(f.editor.value,'');
+    assert.equal(f.native('insertText','x','x'),false);
+    assert.equal(f.words(),'one x');
+});
+
+test('the application ends above the keyboard of an iPhone however it is held', async t => {
+    const page={clientHeight:812,scrollHeight:812}, view=Object.assign(new EventTarget(),
+        {height:443,width:402,offsetTop:0,scale:1});
+    view.handlers={};
+    view.addEventListener=(name,fn)=>{view.handlers[name]=fn;};
+    Object.defineProperty(globalThis,'visualViewport',{value:view,configurable:true});
+    t.after(()=>delete globalThis.visualViewport);
+    const f=await writes(t,2);
+    document.documentElement=page;
+    let bottom=812;
+    f.surface.getBoundingClientRect=()=>({bottom,left:0,top:0,width:402});
+    const room=()=>{view.handlers.resize({});return f.sent.findLast(s=>s[0]==='room')?.[1];};
+    assert.equal(room(),369);
+    // Turned, it tells only of the bar above the keys, which hid the words.
+    Object.assign(page,{clientHeight:402,scrollHeight:402});
+    Object.assign(view,{height:334,width:874});
+    bottom=402;
+    assert.equal(room(),249);
+    // On the way back it is small both ways. Without room the field would go, and its keyboard too.
+    Object.assign(page,{clientHeight:402,scrollHeight:402});
+    Object.assign(view,{height:272,width:402});
+    assert.equal(room(),0);
+    Object.assign(page,{clientHeight:812,scrollHeight:812});
+    Object.assign(view,{height:744,width:402});
+    bottom=812;
+    assert.equal(room(),374);
+    // It moves the page to the field as well. Nothing else would bring it back.
+    let top;
+    window.scrollY=62;
+    window.scrollTo=(x,y)=>{top=y;};
+    window.handlers.scroll({});
+    assert.equal(top,0);
+    top=undefined;
+    page.scrollHeight=2000;
+    window.handlers.scroll({});
+    assert.equal(top,undefined,'a page to scroll stays where it is');
 });
 
 test('the mouse events iOS sends after a tap leave the focus alone', async t => {

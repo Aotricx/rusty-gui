@@ -223,6 +223,11 @@ export async function mount(root,url,{route='',dark=false,compact,onActivity,onE
     // Whether a screen reader is in use. The page is not told: it shows by acting on the elements
     // that are only for it. From then on the editor holds the text of its field, to be read.
     let reading=false, shared, stood, lent;
+    // An iPhone corrects words, begins sentences with a capital and offers the next word where the
+    // editor holds what was written. The keyboards of Android do that in a composition of their own,
+    // and would compose a word they find there a second time.
+    let prose=false;
+    const LONG=1<<16;
     const sync=accessibility(tree,(...event)=>{
         const result=send(...event);
         // A phone opens its keyboard only inside of the press.
@@ -242,6 +247,7 @@ export async function mount(root,url,{route='',dark=false,compact,onActivity,onE
         for(const [name,value] of [['description',n?.description],['placeholder',n?.hint],['invalid',n?.invalid],
             ['required',n?.required],['readonly',n?.readonly]])
             if(value)editor.setAttribute('aria-'+name,value);else editor.removeAttribute('aria-'+name);
+        if(!reading)mirror();
         if(!reading||!place)return;
         // The field and the editor are one thing. Reading goes on from it to what follows.
         lent=place;
@@ -258,12 +264,16 @@ export async function mount(root,url,{route='',dark=false,compact,onActivity,onE
         swap=true;surface.append(editor);swap=false;
         for(const name of ['left','top','width','height'])editor.style[name]='';
     }
-    /** The text of the field and what is selected in it, as a screen reader reads them. */
+    /** The text of the field and what is selected in it, as a screen reader or a phone reads them. */
     function mirror(){
-        if(!reading||composition||!api.rg_document)return;
+        if(!reading&&!prose||composition||!api.rg_document||!api.rg_selection)return;
+        // Marked words are replaced by what is typed, and a phone would draw its own marks.
+        if(!reading&&(api.rg_document_size()>LONG||api.rg_selection(0)!==api.rg_selection(1)))return empty();
         const text=string(api.rg_document(),api.rg_document_size());
         if(editor.value!==text)editor.value=text;
         heard=shared=text;
+        // Safari gives the focus to a field that is told its selection.
+        if(!reading&&document.activeElement!==editor)return;
         const from=api.rg_selection(0), to=api.rg_selection(1);
         if(from>=0&&(editor.selectionStart!==from||editor.selectionEnd!==to))editor.setSelectionRange(from,to);
     }
@@ -337,6 +347,11 @@ export async function mount(root,url,{route='',dark=false,compact,onActivity,onE
         if(now===kind)return;
         kind=now;stale=true;
         const words=now===1||now===2;
+        prose=words&&apple&&coarse.matches;
+        if(!prose&&!reading)empty();
+        editor.autocapitalize=prose?'sentences':'off';
+        editor.setAttribute('autocorrect',prose?'on':'off');
+        editor.spellcheck=prose;
         editor.inputMode={5:'email',6:'url',7:'decimal',8:'numeric'}[now]??'text';
         editor.enterKeyHint=words||now===3?'enter':'done';
         editor.autocomplete=now===8?'one-time-code':'off';
@@ -344,10 +359,24 @@ export async function mount(root,url,{route='',dark=false,compact,onActivity,onE
     // The keyboard of a phone lies over the page. The application ends above it.
     const view=globalThis.visualViewport;
     let covered=0;
+    // An iPhone moves the whole page to show the field, also when the application already ends above
+    // the keyboard, and leaves it there. A page with nothing to scroll belongs at its top.
+    function settled(){
+        const page=document.documentElement;
+        if(apple&&editing&&coarse.matches&&window.scrollY&&page.scrollHeight<=page.clientHeight+1)window.scrollTo(0,0);
+    }
     function keyboard(){
         const page=document.documentElement?.clientHeight??0;
-        const over=view&&editing&&coarse.matches&&view.scale<1.05?page-view.height:0;
-        const end=over>100?surface.getBoundingClientRect().bottom-view.offsetTop-view.height:0;
+        let over=view&&editing&&coarse.matches&&view.scale<1.05?page-view.height:0;
+        if(apple&&view){
+            // Small both ways it is being turned: with a keyboard taken off, the field would have no
+            // room for a moment, and its keyboard would close.
+            if(page<500&&view.width<500)over=0;
+            // Turned, or on its side, it often tells of nothing but the bar above its keyboard. The
+            // words would be behind the keys, so the usual height is taken instead.
+            else if(over>40&&over<=100&&Math.min(page,view.width)<500)over=page*(page<500?.62:.46);
+        }
+        const end=over>100?surface.getBoundingClientRect().bottom-view.offsetTop-page+over:0;
         const now=Math.round(Math.max(0,Math.min(over,end))/zoomY);
         if(now===covered||disposed||!api.rg_insets)return;
         covered=now;
@@ -379,6 +408,8 @@ export async function mount(root,url,{route='',dark=false,compact,onActivity,onE
         systemPalette=style?{ink:style.color,paper:style.backgroundColor}:null;
         flags=api.rg_resize(w,h,scale,+small);
         draw();
+        // Where the application ends has changed, and the keyboard is where it was.
+        keyboard();
     }
     const mods=e=>+e.shiftKey|(+e.ctrlKey<<1)|(+e.altKey<<2)|(+e.metaKey<<3)|((e.location===3)<<4);
     const point=e=>{const r=canvas.getBoundingClientRect();return [(e.clientX-r.left)/zoomX,(e.clientY-r.top)/zoomY];};
@@ -392,7 +423,7 @@ export async function mount(root,url,{route='',dark=false,compact,onActivity,onE
     const signs=s=>globalThis.Intl?.Segmenter?[...new Intl.Segmenter().segment(s)].flatMap(({segment:l})=>
         /[\u0590-\u08ff\ufb1d-\ufefc]/.test(l)?[...l]:l):[...s];
     function hear(){
-        if(reading&&shared!=null)return amend();
+        if((reading||prose)&&shared!=null)return amend();
         const was=signs(heard), now=signs(editor.value);
         let same=0;
         while(same<was.length&&was[same]===now[same])same++;
@@ -415,10 +446,14 @@ export async function mount(root,url,{route='',dark=false,compact,onActivity,onE
         heard=shared=now;
     }
     // The editor holds the text for a reader. What comes next is put into it, so it has to be right.
-    function catchUp(){if(reading&&editing&&!disposed)draw();}
+    function catchUp(){if((reading||prose)&&editing&&!disposed)draw();}
     function forget(){
-        if(reading&&editing)return;
+        if((reading||prose)&&editing)return;
+        empty();
+    }
+    function empty(){
         heard=editor.value='';
+        shared=undefined;
     }
     function stopInertia(){
         if(inertia) {cancelAnimationFrame(inertia);inertia=0;send(6);}
@@ -601,6 +636,8 @@ export async function mount(root,url,{route='',dark=false,compact,onActivity,onE
         canvas.style.outline='';
         byKey=true;
         if(e.isComposing||composition)return;
+        // The phone takes back a letter itself, and with it a word it had corrected.
+        if(prose&&!reading&&heard&&e.key==='Backspace'&&!e.metaKey&&!e.altKey&&!e.ctrlKey)return;
         forget();
         // Leave the browser's own clipboard shortcuts to raise clipboard events. On a Mac
         // those use Command, so Control+C, V and X are ordinary keys.
@@ -627,6 +664,7 @@ export async function mount(root,url,{route='',dark=false,compact,onActivity,onE
         if(!editing && !e.ctrlKey && !e.metaKey && [...e.key].length===1 && !(r&1))text(e.key);
     });
     on(surface,'keyup',e=>{chord=0;if(!e.isComposing)key(8,keyName(e),e);});
+    on(editor,'focus',()=>{if(prose&&!reading&&!disposed)mirror();});
     on(editor,'compositionstart',()=>{composition=true;heard='';send(10);});
     on(editor,'compositionupdate',e=>{if(composition)send(11,0,0,0,0,0,e.data);});
     on(editor,'compositionend',e=>{if(!composition)return;composition=false;send(e.data?12:13,0,0,0,0,0,e.data);editor.value='';});
@@ -634,7 +672,7 @@ export async function mount(root,url,{route='',dark=false,compact,onActivity,onE
         if(e.isComposing||composition||!e.cancelable)return;
         const command={deleteContentBackward:'Backspace',deleteContentForward:'Delete',insertLineBreak:'Enter',insertParagraph:'Enter'}[e.inputType];
         // What was heard is changed in the editor first.
-        if(heard&&command!=='Enter')return;
+        if((heard||prose&&shared===''&&!command)&&command!=='Enter')return;
         if(command){
             forget();e.preventDefault();
             // Where Enter sends, the key of a phone for a new line has to be one.
@@ -644,9 +682,9 @@ export async function mount(root,url,{route='',dark=false,compact,onActivity,onE
         else return;
         catchUp();
     });
-    // A screen reader moves the caret in the editor.
+    // A screen reader moves the caret in the editor, and so does a finger on the space bar.
     on(document,'selectionchange',()=>{
-        if(!reading||composition||document.activeElement!==editor||editor.value!==shared||!api.rg_selection)return;
+        if(!reading&&!prose||composition||document.activeElement!==editor||editor.value!==shared||!api.rg_selection)return;
         const from=editor.selectionStart, to=editor.selectionEnd;
         if(from!==api.rg_selection(0)||to!==api.rg_selection(1))send(34,from,to);
     });
@@ -701,6 +739,7 @@ export async function mount(root,url,{route='',dark=false,compact,onActivity,onE
     });
     on(window,'resize',resize);
     if(view)for(const name of ['resize','scroll'])on(view,name,keyboard);
+    on(window,'scroll',settled);
     // The button or gesture of a phone that goes back closes what is open before it leaves the page.
     // It needs an entry in the history of the page, so the page has to want it.
     let entry=false, dropped=false;
