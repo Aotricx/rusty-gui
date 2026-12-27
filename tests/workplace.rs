@@ -80,6 +80,8 @@ mod trash;
 mod updates;
 #[path = "workplace/usage.rs"]
 mod usage;
+#[path = "workplace/workspace.rs"]
+mod workspace;
 
 fn start(screen: &str, theme: Theme, compact: bool) -> (HeadlessHost<Root>, app::data::Store) {
     let App {

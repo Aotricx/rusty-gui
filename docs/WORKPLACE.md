@@ -354,3 +354,10 @@ threads. The menu beside the question changes one conversation at a time.
 In **Sessions**, choose **Import sessions** to inspect an invented archive in
 memory. Open a row to read the exchange. Import adds only conversations with
 new titles. Undo keeps any that you have since continued.
+
+## Work on a copy
+
+From **Sessions**, choose a note and write a question for visitors. **Prepare
+draft** shows the proposed addition in context. You can leave and return to
+the review, discard the draft or apply it with Undo. If the note has changed
+in the meantime, prepare a fresh draft against the latest text.

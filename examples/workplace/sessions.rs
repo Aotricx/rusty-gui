@@ -30,6 +30,7 @@ pub struct Sessions {
     filter: Shared<Tabs>,
     new: Shared<Button>,
     import: Shared<Button>,
+    workspace: Shared<Button>,
     results: Slot,
     list: Shared<List>,
     order: Vec<u64>,
@@ -61,6 +62,7 @@ impl Sessions {
         );
         let new = main_button("New session");
         let import = shared(Button::new("Import sessions"));
+        let workspace = shared(Button::new("Work on a copy"));
         let results = slot(Space::fill());
         let tools = Grid::fitting(300.)
             .with_gap(s.s3)
@@ -68,7 +70,13 @@ impl Sessions {
             .push(layout.clone());
         let body = Column::new()
             .with_gap(s.s4)
-            .push_sized(WrapRow::new().with_gap(s.s2).push(import.clone()), rest())
+            .push_sized(
+                WrapRow::new()
+                    .with_gap(s.s2)
+                    .push(import.clone())
+                    .push(workspace.clone()),
+                rest(),
+            )
             .push_sized(tools, rest())
             .push_sized(filter.clone(), rest())
             .push_sized(results.clone(), rest());
@@ -84,6 +92,7 @@ impl Sessions {
                 filter,
                 new,
                 import,
+                workspace,
                 results,
                 list: shared(
                     List::new(vec![])
@@ -104,6 +113,10 @@ impl Screen for Sessions {
     }
     fn react(&mut self, root: &mut Root, _: &Event) {
         if went_back(&self.columns, &self.desk) {
+            return;
+        }
+        if self.workspace.borrow_mut().was_clicked() {
+            self.desk.go(Target::Page("workspace", 0));
             return;
         }
         if self.import.borrow_mut().was_clicked() {
