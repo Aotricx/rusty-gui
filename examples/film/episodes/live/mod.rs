@@ -370,25 +370,25 @@ fn words(s: &mut Stage, look: Look) {
         } else {
             [0.004, 0.004, 0.006]
         };
-        // It reaches over the edge of the picture on its own side.
-        let (x, y, w, h, strong) = if middle {
-            (0., 0., 2. * look.rx + 500., tall + 300., 0.9)
+        // It reaches over the edge of the picture on its own side, is strong as far as the words
+        // go, and is gone a little behind them.
+        let (x, y, w, h, full) = if middle {
+            (0., 0., 2. * look.rx + 500., tall + 300., 0.45)
         } else if left {
-            (-look.rx, 0., 2. * (wide + edge + 230.), 9. * look.ry, 0.95)
+            let words = wide + edge;
+            let all = words + 150.;
+            (-look.rx, 0., 2. * all, 9. * look.ry, words / all)
         } else {
-            (
-                0.,
-                -look.ry,
-                9. * look.rx,
-                2. * (top + tall + look.ry + 120.),
-                0.95,
-            )
+            let words = top + tall + look.ry;
+            let all = words + 110.;
+            (0., -look.ry, 9. * look.rx, 2. * all, words / all)
         };
+        let strong = if middle { 0.9 } else { 0.95 };
         let mut veil = Veil {
             w,
             h,
             color: wall,
-            full: if middle { 0.45 } else { 0.66 },
+            full,
         };
         s.show_fixed(&mut veil, move |_| Pose::at(x, y, 1.).seen(strong * shown));
         let (mut n, mut y) = (0, top);
