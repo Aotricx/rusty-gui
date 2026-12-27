@@ -1,8 +1,8 @@
 //! A small, closed vocabulary of ordinary widgets for panels supplied as data.
 use super::{
-    Badge, Button, CodeBlock, Column, FormRow, Grid, Image, List, ListRowItem, PickList,
-    ProgressBar, SectionTitle, Svg, SvgTint, Switch, Table, TableColumn, TableRow, TagInput, Text,
-    TextBox, Tone, WrapRow,
+    Badge, Button, ButtonVariant, CodeBlock, Column, FormRow, Grid, Image, List, ListRowItem,
+    PickList, ProgressBar, SectionTitle, Svg, SvgTint, Switch, Table, TableColumn, TableRow,
+    TagInput, Text, TextBox, Tone, WrapRow,
 };
 use crate::{
     Shared, Size, SvgDocument, TextKind, Theme, Widget, WidgetId,
@@ -11,7 +11,7 @@ use crate::{
     markdown::Language,
     scene::ImageData,
     shared,
-    untrusted::display_text,
+    untrusted::{display_host, display_text},
 };
 use std::{collections::BTreeMap, sync::Arc};
 
@@ -25,6 +25,7 @@ enum Control {
     Tags(Shared<TagInput>),
     List(Shared<List>),
     Button(Shared<Button>),
+    Link(Shared<Button>, String),
 }
 
 struct Part {
@@ -49,7 +50,9 @@ impl DataPanel {
     /// `label`. A `badge` takes a `tone` (info, success, warning or danger).
     /// A `progress` value is a fraction from zero to one. A `table` has `columns`
     /// and rectangular `rows` of strings. A `code` part takes `source` and an
-    /// optional `language` tag.
+    /// optional `language` tag. Buttons accept `style` (main, plain, quiet,
+    /// danger) and `disabled`. A `link` displays its full web `url` and
+    /// reports it separately through [Self::take_link].
     /// Controls also require a unique `id`. Supported controls are
     /// `button`, `list` and `choice` (both with string `items`), `input`, `number`,
     /// `switch` and `tags`. Saved values override initial `value` fields.
@@ -117,6 +120,15 @@ impl DataPanel {
         None
     }
 
+    /// Consume a request to visit a displayed web address. The host must
+    /// decide whether to offer it and ask the person before opening it.
+    pub fn take_link(&mut self) -> Option<String> {
+        self.parts.values().find_map(|part| match &part.control {
+            Control::Link(button, url) if button.borrow_mut().was_clicked() => Some(url.clone()),
+            _ => None,
+        })
+    }
+
     /// Collect the form, committing unfinished tags. Numbers stay strings for
     /// validation. Choices and lists use zero-based indices, or null if unset.
     #[must_use]
@@ -125,7 +137,7 @@ impl DataPanel {
         let mut result = BTreeMap::new();
         for (id, part) in &self.parts {
             let value = match &part.control {
-                Control::Button(_) => continue,
+                Control::Button(_) | Control::Link(..) => continue,
                 Control::Input(input) => Value::String(input.borrow().value().to_owned()),
                 Control::Choice(pick) => index(pick.borrow().selected()),
                 Control::List(list) => index(list.borrow().selected_index()),
@@ -308,9 +320,42 @@ impl Reader<'_> {
         }
         let value = self.saved.get(id).or_else(|| node.get("value"));
         let (control, view): (Control, View) = match kind {
-            "button" => {
-                let b = shared(Button::new(&label));
-                (Control::Button(b.clone()), Box::new(b))
+            "button" | "link" => {
+                let disabled = match node.get("disabled") {
+                    Some(v) => v.as_bool()?,
+                    None => false,
+                };
+                if kind == "link" {
+                    let url = string("url")?;
+                    display_host(url)?;
+                    let button = shared(
+                        Button::new(&label)
+                            .with_variant(ButtonVariant::Ghost)
+                            .with_disabled(disabled),
+                    );
+                    let view = Column::new()
+                        .with_gap(s.s1)
+                        .push_sized(Text::new(display_text(url)), fill())
+                        .push_sized(button.clone(), fill());
+                    (Control::Link(button, url.to_owned()), Box::new(view))
+                } else {
+                    let variant = match node.get("style") {
+                        None => ButtonVariant::Secondary,
+                        Some(style) => match style.as_str()? {
+                            "main" => ButtonVariant::Primary,
+                            "plain" => ButtonVariant::Secondary,
+                            "quiet" => ButtonVariant::Ghost,
+                            "danger" => ButtonVariant::Danger,
+                            _ => return None,
+                        },
+                    };
+                    let b = shared(
+                        Button::new(&label)
+                            .with_variant(variant)
+                            .with_disabled(disabled),
+                    );
+                    (Control::Button(b.clone()), Box::new(b))
+                }
             }
             "input" | "number" => {
                 let text = match value {
@@ -379,7 +424,7 @@ impl Reader<'_> {
             }
             _ => return None,
         };
-        let (view, row): (View, _) = if matches!(kind, "button" | "list") {
+        let (view, row): (View, _) = if matches!(kind, "button" | "link" | "list") {
             (view, None)
         } else {
             let mut row = FormRow::new(label, view);

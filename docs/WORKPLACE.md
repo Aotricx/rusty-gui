@@ -299,3 +299,8 @@ such as a failed download without recording what you typed in the panel.
 
 Open **Quick polls** after retrying the extension. The last poll shows turnout,
 a table of votes and a copyable example of the result data.
+
+### Harbour guide
+
+In **Tide clock**, choose **Harbour guide** to review the address. Confirm to
+read a local guide, or cancel to keep working. No network request is made.

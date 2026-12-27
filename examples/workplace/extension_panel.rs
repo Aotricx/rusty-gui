@@ -12,18 +12,20 @@ const TIDES: &str = r#"[
  {"type":"heading","label":"Where will you be?"},
  {"type":"list","label":"Landing","id":"pier","items":["East pier","West pier"],"value":0},
  {"type":"input","label":"Reminder name","id":"name"},
- {"type":"button","id":"add","label":"Add reminder"}
+ {"type":"button","id":"add","style":"main","label":"Add reminder"},
+ {"type":"link","id":"guide","label":"Harbour guide","url":"https://example.com/harbour"}
 ]"#;
 
 const POLLS: &str = r#"[
  {"type":"text","label":"Prepare a question for a show of hands. It stays in this panel."},
  {"type":"input","id":"name","label":"Question"},
- {"type":"button","id":"create","label":"Create poll"},
+ {"type":"button","id":"create","style":"main","label":"Create poll"},
  {"type":"live-count"},
  {"type":"heading","label":"Last poll · Best day to meet"},
  {"type":"badge","tone":"success","label":"Closed"},
  {"type":"progress","label":"Turnout","value":0.75},
  {"type":"table","label":"Votes by day","columns":["Day","Votes"],"rows":[["Tuesday","7"],["Friday","5"]]},
+ {"type":"button","id":"close","label":"Close voting","style":"danger","disabled":true},
  {"type":"code","label":"Result data","language":"json","source":"{\n  \"Tuesday\": 7,\n  \"Friday\": 5\n}"}
 ]"#;
 
@@ -110,6 +112,23 @@ impl Screen for ExtensionPanel {
     }
     fn react(&mut self, root: &mut Root, _: &Event) {
         if went_back(&self.columns, &self.desk) {
+            return;
+        }
+        root.take_answer("harbour-guide");
+        if root.take_answer("visit-harbour") == Some(DialogResult::Confirmed) {
+            self.desk.ask("harbour-guide", Dialog::new("Guide to the harbour")
+                .with_body("East pier is beside the market. For the ferry, follow the waterfront to West pier."));
+        }
+        if let Some(url) = self.panel.take_link() {
+            // Only a local guide is available in this example.
+            if self.selected == Some("timer") && url == "https://example.com/harbour" {
+                self.desk.ask(
+                    "visit-harbour",
+                    Dialog::new("Open this address?")
+                        .with_body(url)
+                        .with_actions("Cancel", "Open guide"),
+                );
+            }
             return;
         }
         let (Some(id), Some(action)) = (self.selected, self.panel.take_action()) else {

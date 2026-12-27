@@ -133,3 +133,37 @@ fn panel_readings_are_labelled_and_a_broken_table_is_left_out() {
         }
     }
 }
+
+#[test]
+fn panel_buttons_and_addresses_have_separate_events() {
+    let theme = Theme::default_light();
+    let (mut panel, view) = DataPanel::read(
+        r#"[
+        {"type":"button","id":"save","label":"Save","style":"main"},
+        {"type":"button","id":"later","label":"Later","style":"plain"},
+        {"type":"button","id":"erase","label":"Erase","style":"danger","disabled":true},
+        {"type":"button","id":"bad","label":"Bad","disabled":"false"},
+        {"type":"link","id":"help","label":"Read more","url":"https://example.com/harbour/guide?location=east"},
+        {"type":"link","id":"local","label":"Local","url":"file:///folder"},
+        {"type":"link","id":"hidden","label":"Hidden","url":"https://example.com/\u202e"}
+    ]"#,
+        &theme,
+        &Default::default(),
+        &Default::default(),
+    );
+    assert_eq!(panel.skipped(), 3);
+    let mut host = HeadlessHost::new(view, theme, 320, 620, 2., true);
+    host.layout();
+    host.click_on("Save").unwrap();
+    assert_eq!(panel.take_action().as_deref(), Some("save"));
+    let _ = host.click_on("Erase");
+    assert_eq!(panel.take_action(), None);
+    assert_eq!(panel.take_link(), None);
+    let url = "https://example.com/harbour/guide?location=east";
+    assert!(host.accessibility_tree().find_by_name(url).is_some());
+    host.click_on("Read more").unwrap();
+    assert_eq!(panel.take_action(), None);
+    assert_eq!(panel.take_link().as_deref(), Some(url));
+    assert_eq!(panel.take_link(), None);
+    assert!(host.audit().is_empty(), "{:?}", host.audit());
+}

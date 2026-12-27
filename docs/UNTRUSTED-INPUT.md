@@ -99,3 +99,8 @@ Panel code uses the plain display text for highlighting and explicit copying.
 The language tag only selects colours. Table headers and cells use the same
 text checks, with at most 128 rows and 128 columns and one cell per column in every row.
 Badge tones are fixed and progress must be a fraction from zero to one.
+
+Panel links require a web address accepted by `display_host`. The whole address
+wraps above the control. A press reports the address separately from button IDs.
+The host decides what is allowed and confirms the exact destination in its own
+UI before opening anything. Button styling grants no privileges.

@@ -48,3 +48,16 @@ fn a_poll_shows_turnout_and_results_even_when_live_counts_are_missing() {
     assert!(there(&mut host, "Result data"));
     assert!(host.audit().is_empty(), "{:?}", host.audit());
 }
+
+#[test]
+fn the_host_asks_before_showing_the_harbour_guide() {
+    let (mut host, _) = wide("extension-panel");
+    press(&mut host, "Harbour guide");
+    assert!(there(&mut host, "https://example.com/harbour"));
+    press(&mut host, "Cancel");
+    assert!(!there(&mut host, "Guide to the harbour"));
+    press(&mut host, "Harbour guide");
+    press(&mut host, "Open guide");
+    assert!(there(&mut host, "Guide to the harbour"));
+    assert!(host.audit().is_empty(), "{:?}", host.audit());
+}
