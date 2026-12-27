@@ -94,11 +94,24 @@ pub const SAMPLES: &[(&str, fn() -> Box<dyn Widget>)] = &[
                     ["9A", "9B", "9C", "9D"],
                 ],
             )
-            .with_party_size(2);
+            .with_party_size(2)
+            .with_details((6..=9).flat_map(|row| {
+                ["A", "B", "C", "D"]
+                    .map(move |seat| (format!("{row}{seat}"), if row == 6 { "$24" } else { "$18" }))
+            }));
             coach.set_taken(["6A", "6D", "7C", "9A", "9B"]);
             coach.select(["8C", "8D"]);
             coach
         })
+    }),
+    ("score", || {
+        Box::new(Scoreboard::new([MatchScore::from_periods(
+            "Q3",
+            "Kites",
+            "Finches",
+            [("Q1", 21, 23), ("Q2", 28, 19), ("Q3", 23, 22)],
+        )
+        .with_time_left(std::time::Duration::from_secs(252))]))
     }),
 ];
 

@@ -657,3 +657,103 @@ fn no_seats_and_all_taken_leave_no_active_control() {
         );
     }
 }
+
+#[test]
+fn match_results_name_both_sides_and_ties() {
+    let games = [
+        MatchScore::new("Final", "Kites", 3, "Finches", 2),
+        MatchScore::new("Break", "Sails", 0, "Larks", 0),
+        MatchScore::new("Period 3", "Reeds", 51, "Fins", 63),
+    ];
+    assert_eq!(games[1].leader(), None);
+    assert_eq!(games[2].leader(), Some("Fins"));
+    exercise(games, ["Kites 3", "Larks 0", "Fins 63"]);
+}
+
+#[test]
+fn score_breakdown_keeps_the_match_in_view_when_results_change() {
+    let results = |last| {
+        MatchScore::from_periods(
+            "Final",
+            "Kites",
+            "Finches",
+            [("First", 20, 22), ("Second", 15, 13), ("Extra", last, 5)],
+        )
+    };
+    let mut scores = Scoreboard::new([results(3), results(5)]);
+    scores.select(1);
+    assert_eq!(scores.current().and_then(MatchScore::leader), None);
+    scores.set_pages([results(3), results(6)]);
+    let score = scores.current().unwrap_or_else(|| panic!("missing result"));
+    assert_eq!(score.leader(), Some("Kites"));
+    assert_eq!(score.totals(), [41, 40]);
+    assert!(score.description().contains("Extra 6 to 5"));
+    assert!(scores.take_changed().is_none());
+}
+
+#[test]
+fn one_live_game_reports_the_supplied_clock_and_needs_no_pager() {
+    let live = MatchScore::new("Q3", "Kites", 72, "Finches", 64)
+        .with_time_left(std::time::Duration::from_secs(252));
+    let mut host = HeadlessHost::new(
+        Scoreboard::new([live]),
+        Theme::default_light(),
+        320,
+        340,
+        2.,
+        true,
+    );
+    assert!(host.layout().children.is_empty());
+    assert!(host.audit().is_empty());
+    let tree = host.accessibility_tree();
+    assert!(tree.root.label.contains("4:12 left"));
+    assert!(!host.is_tick_armed());
+}
+
+#[test]
+fn together_keeps_a_chosen_seat_and_never_crosses_the_aisle() -> Result<(), String> {
+    for theme in [Theme::default_light(), Theme::default_dark()] {
+        for compact in [true, false] {
+            let mut coach =
+                SeatPicker::new("Fern", [["1A", "1B", "1C", "1D"], ["2A", "2B", "", "2D"]])
+                    .with_party_size(2)
+                    .with_details([("1C", "Plus"), ("2B", "$16")]);
+            coach.select(["2B"]);
+            let mut t = theme.clone();
+            t.motion.reduced = true;
+            let mut h =
+                HeadlessHost::new(coach, t, if compact { 320 } else { 560 }, 400, 2., compact);
+            let issues = h.audit();
+            assert!(issues.is_empty(), "{issues:?}");
+            let tree = h.accessibility_tree();
+            assert!(tree.find_by_name("2B, aisle, $16").is_some());
+            assert!(tree.find_by_name("1C, aisle, Plus").is_some());
+            let pair = tree
+                .find_by_name("Best 2 together")
+                .ok_or("Missing pair shortcut")?;
+            if compact {
+                assert!(pair.bounds.height >= 44.);
+                h.click_on("Best 2 together")?;
+            } else {
+                h.press_key(Key::Tab);
+                h.press_key(Key::Tab);
+                h.press_key(Key::Enter);
+            }
+            assert_eq!(h.widget.selected(), ["2B", "2A"]);
+            assert!(h.widget.take_changed().is_some());
+            h.widget.set_taken(["2A", "1A", "1D"]);
+            h.layout();
+            h.perform_accessibility_action(pair.id, &AccessAction::Press);
+            assert_eq!(h.widget.selected(), ["2B"]);
+            h.widget.set_taken(["2A", "1A"]);
+            h.layout();
+            assert!(
+                h.perform_accessibility_action(pair.id, &AccessAction::Press)
+                    .handled
+            );
+            assert_eq!(h.widget.selected(), ["1C", "1D"]);
+            assert!(!h.is_tick_armed());
+        }
+    }
+    Ok(())
+}

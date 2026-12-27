@@ -16,6 +16,8 @@ mod photo;
 pub use photo::*;
 mod seats;
 pub use seats::*;
+mod score;
+pub use score::*;
 mod weather;
 pub use weather::{Forecast, Sky, TemperatureUnit, WeatherPanel};
 
@@ -31,6 +33,10 @@ pub trait ScenePage {
     /// Accessible summary, including any information inside the drawing.
     fn description(&self) -> String {
         format!("{}, {}", self.heading(), self.detail())
+    }
+    /// Additional room below the illustration, for example for a score breakdown.
+    fn extra_height(&self, _width: f32, _theme: &Theme) -> f32 {
+        0.
     }
     /// Draws this reading in logical coordinates.
     fn draw(&self, c: &mut Canvas<'_>, r: Rect, t: &Theme);
@@ -212,7 +218,8 @@ impl<T: ScenePage> Widget for ScenePanel<T> {
         let art = if self.pages.is_empty() {
             0.
         } else {
-            t.type_scale.display * 6.
+            let width = (c.max_width.min(t.spacing.s8 * 16.) - t.spacing.s4 * 2.).max(0.);
+            t.type_scale.display * 6. + self.current().map_or(0., |p| p.extra_height(width, t))
         };
         c.constrain(Size::new(
             t.spacing.s8 * 16.,

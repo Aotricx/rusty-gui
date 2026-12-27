@@ -244,7 +244,8 @@ Guide: [scenes.md](site/scenes.md). See `examples/scenes.rs`.
 | Grow a habit garden from seven daily totals | `HabitGarden` | `HabitGarden::new`, `select`, `current`, `take_changed` |
 | Seek by chapter in a podcast or audiobook | `EpisodePlayer` | `SoundTrack::with_chapters`, `Chapter::new`, `follow`, `take_event` |
 | Choose a photo edit and compare it with the original | `PhotoPicker` | `PhotoPicker::new`, `select`, `current`, `take_changed` |
-| Choose train or bus seats together by the window or aisle | `SeatPicker` | `SeatPicker::new`, `select`, `selected`, `set_taken`, `take_changed` |
+| Choose train or bus seats together by the window or aisle | `SeatPicker` | `SeatPicker::new`, `with_party_size`, `with_details`, `select`, `selected`, `set_taken`, `take_changed` |
+| Follow live sports scores, the game clock and the lead | `Scoreboard` | `Scoreboard::new`, `select`, `current`, `take_changed` |
 
 ### Living Figures
 Guide: [figures.md](site/figures.md). See `examples/figures.rs`.
