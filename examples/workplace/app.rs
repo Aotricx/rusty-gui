@@ -272,7 +272,7 @@ impl Frame {
         if let Some(screen) = self.screen() {
             screen.react(root, event);
         }
-        search::react(&mut self.search, root, &self.desk, event);
+        search::react(&mut self.search, root, &self.desk);
         assistant::advance(&self.desk, root, event, &mut self.word_ms);
         while let Some(event) = root.child.take_event() {
             if let ToastEvent::Action(id) = event {

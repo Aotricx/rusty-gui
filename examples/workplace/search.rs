@@ -291,6 +291,7 @@ impl Search {
     pub fn open(root: &mut Root, desk: &Desk, query: &str) -> Self {
         let field = shared(
             SearchField::new()
+                .with_results(true)
                 .with_label("Search everywhere")
                 .with_placeholder("Search or run a command")
                 .with_value(query),
@@ -412,18 +413,14 @@ impl Search {
     }
 }
 
-pub fn react(search: &mut Option<Search>, root: &mut Root, desk: &Desk, event: &Event) {
+pub fn react(search: &mut Option<Search>, root: &mut Root, desk: &Desk) {
     let Some(open) = search else { return };
     if root.take_answer("search").is_some() || !root.is_dialog_open() {
         *search = None;
         return;
     }
-    if let Event::KeyDown { key, modifiers, .. } = event {
-        if *modifiers == Modifiers::default()
-            && matches!(key, Key::ArrowUp | Key::ArrowDown | Key::Enter)
-        {
-            open.list.borrow_mut().handle_key(*key);
-        }
+    if let Some(key) = open.field.borrow_mut().take_key() {
+        open.list.borrow_mut().handle_key(key);
     }
     let choice = open.list.borrow_mut().take_choice();
     if let Some(key) = choice {
