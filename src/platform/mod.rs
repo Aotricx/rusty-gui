@@ -33,6 +33,8 @@ pub mod metrics;
 pub mod mic;
 mod motion;
 pub mod notify;
+#[cfg(any(target_os = "macos", test))]
+mod pace;
 pub mod permissions;
 pub mod pictures;
 pub(crate) mod player;

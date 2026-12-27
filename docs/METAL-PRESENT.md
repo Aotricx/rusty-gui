@@ -9,6 +9,12 @@ RUSTY_GUI_FRAME_STATS=1 ./scripts/dev.sh preview frame_probe 1920 1080 --fullscr
 
 The probe warms up for one second, then drives hover, a button transition, text input and scrolling in a populated editor. The editor keeps scrolling measurable even if all gallery sections fit. Each scenario requests 100 frames. The tables include only submitted Metal frames (100 per phase except 92 for animation). Eight animation samples were unchanged in both runs. The four final unchanged frames also skipped submission. Setup, warmup and the separate readback checks are excluded.
 
+`scene_pace` shows one moving scene and nothing else, at a rate below that of the display. Its `fps` should be the number asked for, with `interval p95` close to `p50`:
+
+```sh
+RUSTY_GUI_FRAME_STATS=1 ./scripts/dev.sh preview scene_pace 30 6
+```
+
 ## What the counters measure
 
 - `total_us` measures CPU wall time from the start of rendering through submission. `present_us` excludes recording and CPU rasterization. It includes layer bookkeeping and telemetry overhead.

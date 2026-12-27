@@ -13,6 +13,7 @@
 
 use super::frame_stats::{self, Frame, FrameStats, Presenter};
 use super::motion::MotionPreference;
+use super::pace;
 use super::{HostInput, macos_accessibility, macos_input, macos_metal::MetalRenderer};
 use crate::input::{Composition, CursorIcon, PointerInfo, PointerKind, editing_shortcut};
 use crate::{
@@ -150,6 +151,8 @@ pub(super) struct LiveState {
     /// An instant the frame clock's ideal schedule passes through. A timer always fires a little
     /// late, and restarting from that would add the lateness up.
     phase: Option<Instant>,
+    /// Seconds by which the last tick of a slower animation came after its own time.
+    late: f64,
     occluded: bool,
     preference: MotionPreference,
     pub(super) ime: Composition,
@@ -825,10 +828,11 @@ impl LiveState {
             return;
         }
         // A new cadence (a slow backdrop gives way to a faster animation) replaces the timer.
-        let last = self
-            .timer
-            .as_ref()
-            .map_or_else(Instant::now, |(_, last, _)| *last);
+        let last = self.timer.as_ref().map(|(_, last, _)| *last);
+        if last.is_none() {
+            self.late = 0.;
+        }
+        let last = last.unwrap_or_else(Instant::now);
         self.stop_timer();
         // Animations run at the rate of the display, whichever clock drives them.
         let mut interval = period.as_secs_f64();
@@ -859,7 +863,7 @@ impl LiveState {
             }
             delay
         } else {
-            interval
+            pace::wait(interval, last.elapsed().as_secs_f64(), self.late)
         };
         unsafe {
             let date: unsafe extern "C" fn(Id, Sel, f64) -> Id =
@@ -928,6 +932,7 @@ fn display_tick(view: Id, timer: Id, update: Id) {
         {
             s.last_fire = Some(Instant::now());
         }
+        let late = s.late;
         let Some((current, last, period)) = &mut s.timer else {
             return;
         };
@@ -936,10 +941,21 @@ fn display_tick(view: Id, timer: Id, update: Id) {
         }
         let now = Instant::now();
         let elapsed = now.duration_since(*last);
-        if wanted > *period && elapsed < wanted {
+        let (every, since) = (wanted.as_secs_f64(), elapsed.as_secs_f64());
+        let too_soon = || {
+            let frame = 1. / f64::from(view_refresh_rate(view));
+            !pace::due(every, since, late, frame)
+        };
+        if wanted > *period && too_soon() {
             None
         } else {
             *last = now;
+            // The rate of the display needs no schedule of ours.
+            s.late = if every > 1. / 59. {
+                pace::lateness(every, since, late)
+            } else {
+                0.
+            };
             let elapsed = s.input.since_last_tick(elapsed.as_secs_f32() * 1000.);
             s.input.armed.then_some(elapsed)
         }
@@ -2920,6 +2936,7 @@ fn open_window(
                 timer: None,
                 last_fire: None,
                 phase: None,
+                late: 0.,
                 occluded: false,
                 ime: Default::default(),
                 anchor: None,
@@ -3361,6 +3378,7 @@ mod tests {
                     timer: None,
                     last_fire: None,
                     phase: None,
+                    late: 0.,
                     occluded: false,
                     ime: Default::default(),
                     anchor: None,
@@ -3427,6 +3445,7 @@ mod tests {
                     timer: None,
                     last_fire: None,
                     phase: None,
+                    late: 0.,
                     occluded: false,
                     ime: Default::default(),
                     anchor: None,
@@ -3494,6 +3513,7 @@ mod tests {
                 timer: None,
                 last_fire: None,
                 phase: None,
+                late: 0.,
                 occluded: false,
                 ime: Default::default(),
                 anchor: None,
