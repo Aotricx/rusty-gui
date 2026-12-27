@@ -212,22 +212,6 @@ impl Drop for Hold {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use std::sync::atomic::{AtomicU32, Ordering};
-
-    #[test]
-    fn a_failed_idle_assertion_releases_the_other_one() {
-        static RELEASED: AtomicU32 = AtomicU32::new(0);
-        fn release(id: u32) {
-            RELEASED.fetch_add(id, Ordering::SeqCst);
-        }
-        assert!(Hold::collect(Err(-1), Ok(7), release).is_err());
-        assert_eq!(RELEASED.load(Ordering::SeqCst), 7);
-    }
-}
-
 pub(super) fn wait_through_sleep(time: std::time::Duration) -> bool {
     use std::ffi::c_int;
     use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
@@ -290,5 +274,21 @@ pub(super) fn wait_through_sleep(time: std::time::Duration) -> bool {
             return false;
         }
         changes = 0;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicU32, Ordering};
+
+    #[test]
+    fn a_failed_idle_assertion_releases_the_other_one() {
+        static RELEASED: AtomicU32 = AtomicU32::new(0);
+        fn release(id: u32) {
+            RELEASED.fetch_add(id, Ordering::SeqCst);
+        }
+        assert!(Hold::collect(Err(-1), Ok(7), release).is_err());
+        assert_eq!(RELEASED.load(Ordering::SeqCst), 7);
     }
 }
