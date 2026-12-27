@@ -266,6 +266,16 @@ impl WindowHandle {
         std::mem::take(&mut self.lock().pending)
     }
 
+    /// Whether the window was asked to be maximized before it opened. A backend that can open it
+    /// that way takes the request here, so that nothing turns it around afterwards.
+    #[cfg(target_os = "linux")]
+    pub(in crate::platform) fn take_opens_maximized(&self) -> bool {
+        let controls = &mut self.lock().pending.controls;
+        let before = controls.len();
+        controls.retain(|control| *control != WindowControl::ToggleMaximize);
+        (before - controls.len()) % 2 == 1
+    }
+
     /// Turns frame capture on or off. While on, the backend keeps a copy of each presented
     /// frame for [`Self::last_frame`] (an eyedropper, screenshots). Enabling also requests a
     /// redraw so the first frame arrives promptly; disabling drops the retained frame.

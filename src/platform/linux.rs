@@ -2180,6 +2180,10 @@ mod x11 {
                     None => {
                         window.frame(settings.chrome.is_custom());
                         window.set_input_hint(true);
+                        let handle = settings.handle.as_ref();
+                        if handle.is_some_and(|handle| handle.take_opens_maximized()) {
+                            window.open_maximized();
+                        }
                     }
                 }
                 let start = panel.is_none().then(|| window.take_start()).flatten();
@@ -2523,6 +2527,23 @@ mod x11 {
                 c"_NET_WM_MOVERESIZE",
                 [root_x as c_long, root_y as c_long, direction, 1, 1],
             );
+        }
+
+        /// Says before the window is shown that it is maximized. Asking afterwards comes too late on
+        /// desktops that maximize a large window by themselves: it would turn that around.
+        fn open_maximized(&self) {
+            unsafe {
+                (self.c.x.XChangeProperty)(
+                    self.c.display,
+                    self.id,
+                    self.c.state,
+                    4, // XA_ATOM
+                    32,
+                    0,
+                    self.c.maximized.as_ptr().cast(),
+                    2,
+                );
+            }
         }
 
         fn toggle_maximized(&self) {
@@ -4323,6 +4344,29 @@ mod x11 {
             open(&mut windows);
             windows.close_finished();
             assert_eq!(windows.ids(), [id], "only the first one is gone");
+        }
+
+        /// Runs only where there is a display. The second start of an app asks for the maximized
+        /// window it had. Plasma had made it as high as the screen by then, and the request turned
+        /// that around: the window came back half as high.
+        #[test]
+        fn a_window_that_was_maximized_opens_that_way() {
+            if std::env::var_os("DISPLAY").is_none() {
+                return;
+            }
+            let mut windows = X11WindowExecutor::connect().expect("display");
+            let handle = crate::platform::WindowHandle::new();
+            handle.request_control(WindowControl::ToggleMaximize);
+            let settings = WindowSettings {
+                handle: Some(handle.clone()),
+                ..WindowSettings::default()
+            };
+            let content = WindowContent::Widget(Box::new(crate::TextBox::new()));
+            windows.open_content(settings, content).expect("window");
+            let window = &windows.slots[0].window;
+            let state = window.c.longs(window.id, window.c.state);
+            assert!(window.c.maximized.iter().all(|way| state.contains(way)));
+            assert!(handle.take_updates().is_empty(), "nothing asks once more");
         }
 
         /// Runs only where there is a display. A drag over the edge of the window was told that
