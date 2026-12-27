@@ -62,7 +62,8 @@ candle is melted down, a screen reader says so once, and the next timer takes it
 on the card. Your app decides about a sound or a notification.
 
 Lines on the wax stand for even steps of time, one to six of them on a new candle.
-`TimerWords` holds every word and how a length of time is written.
+`TimerWords` holds every word and how a length of time is written. A long
+time is written shorter where it is narrow, as 1 h 12 for 1:12:40, and is never cut.
 
 Small shows the timer that ends first, in front of two others. Medium and Large show up
 to five side by side, those that end first when there are more. A screen reader hears

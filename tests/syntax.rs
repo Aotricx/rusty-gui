@@ -264,6 +264,78 @@ fn html_css_go_swift_sql() {
 }
 
 #[test]
+fn dart_php_gradle_lua_and_r_have_colours() {
+    for (name, lang) in [
+        ("lib/main.dart", Lang::Dart),
+        ("web/index.php", Lang::Php),
+        ("app/build.gradle", Lang::Groovy),
+        ("init.lua", Lang::Lua),
+        ("plot.R", Lang::R),
+    ] {
+        assert_eq!(Lang::from_path(name), lang);
+    }
+    let dart = "final String name = 'Ada'; // note";
+    assert!(has(Lang::Dart, dart, "final", Kind::Keyword));
+    assert!(has(Lang::Dart, dart, "String", Kind::Type));
+    assert!(has(Lang::Dart, dart, "'Ada'", Kind::String));
+    assert!(has(Lang::Dart, "@override", "@override", Kind::Attribute));
+    let php = "<?php function hi($name) { # note";
+    assert!(has(Lang::Php, php, "<?php", Kind::Tag));
+    assert!(has(Lang::Php, php, "hi", Kind::Function));
+    assert!(has(Lang::Php, php, "$name", Kind::Variable));
+    assert!(has(Lang::Php, php, "# note", Kind::Comment));
+    let gradle = "implementation 'com.example:kit:1.2' // note";
+    assert!(has(
+        Lang::Groovy,
+        gradle,
+        "'com.example:kit:1.2'",
+        Kind::String
+    ));
+    let lua = "local function greet(name) return [[hi]] end -- note";
+    assert!(has(Lang::Lua, lua, "greet", Kind::Function));
+    assert!(has(Lang::Lua, lua, "[[hi]]", Kind::String));
+    assert!(has(Lang::Lua, lua, "-- note", Kind::Comment));
+    let r = "area <- function(x) x^2 # note";
+    assert!(has(Lang::R, r, "area", Kind::Function));
+    assert!(has(Lang::R, r, "# note", Kind::Comment));
+}
+
+#[test]
+fn text_over_several_lines_stays_text_in_dart_and_lua() {
+    let kinds = |lang, lines: &[&str]| {
+        let mut state = State::Normal;
+        lines
+            .iter()
+            .map(|line| {
+                let (tokens, next) = tokenize_line(lang, state, line);
+                state = next;
+                tokens.first().map(|t| t.kind)
+            })
+            .collect::<Vec<_>>()
+    };
+    let end = |last| {
+        [
+            Some(Kind::Plain),
+            Some(last),
+            Some(last),
+            Some(Kind::Keyword),
+        ]
+    };
+    assert_eq!(
+        kinds(Lang::Dart, &["a = '''one", "if two", "''';", "if"])[1..],
+        end(Kind::String)[1..]
+    );
+    assert_eq!(
+        kinds(Lang::Lua, &["a = [==[one", "if ]] two", "]==]", "if"])[1..],
+        end(Kind::String)[1..]
+    );
+    assert_eq!(
+        kinds(Lang::Lua, &["x() --[[ one", "if two", "]]", "if"])[1..],
+        end(Kind::Comment)[1..]
+    );
+}
+
+#[test]
 fn language_detection() {
     assert_eq!(Lang::from_path("src/main.rs"), Lang::Rust);
     assert_eq!(Lang::from_path("a/b/App.TSX"), Lang::TypeScript);
@@ -354,7 +426,7 @@ fn every_kind_meets_aa_on_both_code_surfaces() {
 
 #[test]
 fn non_ascii_text_never_splits_a_character() {
-    const LANGS: [Lang; 22] = [
+    const LANGS: [Lang; 27] = [
         Lang::Plain,
         Lang::Rust,
         Lang::TypeScript,
@@ -376,6 +448,11 @@ fn non_ascii_text_never_splits_a_character() {
         Lang::Kotlin,
         Lang::CSharp,
         Lang::Ruby,
+        Lang::Dart,
+        Lang::Php,
+        Lang::Groovy,
+        Lang::Lua,
+        Lang::R,
         Lang::Diff,
     ];
     // Each prefix leaves the lexer in one of the states that spans lines.

@@ -4,6 +4,7 @@ use super::document::{Document, Edited};
 use super::model::RowMap;
 use crate::terminal::width::char_width;
 use crate::text::{prev_grapheme, segmentation::grapheme_cluster_end};
+use std::ops::Range;
 
 /// Terminal-style cell width of a character: 0 for combining marks and
 /// joiners, 2 for East Asian wide and emoji, else 1. The same table as the terminal's.
@@ -146,6 +147,8 @@ pub struct WrapMap {
     breaks: Vec<Vec<(usize, usize)>>,
     prefix: Vec<usize>,
     lines: usize,
+    /// Lines a fold hides, in order and apart from each other.
+    hidden: Vec<Range<usize>>,
 }
 
 impl WrapMap {
@@ -158,6 +161,35 @@ impl WrapMap {
             breaks: Vec::new(),
             prefix: Vec::new(),
             lines: 1,
+            hidden: Vec::new(),
+        }
+    }
+
+    /// Whether rows are looked up. Without wrapping and folds, every line is its own row.
+    fn counted(&self) -> bool {
+        self.cols.is_some() || !self.hidden.is_empty()
+    }
+
+    /// Hides these lines, given in order and apart from each other, until the next call.
+    pub fn hide(&mut self, lines: Vec<Range<usize>>) {
+        if self.hidden != lines {
+            self.hidden = lines;
+            self.reprefix(0);
+        }
+    }
+
+    /// The lines that hide `line`, if any do.
+    #[must_use]
+    pub fn hidden_at(&self, line: usize) -> Option<Range<usize>> {
+        let next = self.hidden.partition_point(|r| r.end <= line);
+        self.hidden.get(next).filter(|r| r.contains(&line)).cloned()
+    }
+
+    /// `offset`, or the end of the line shown above the fold that hides it.
+    pub(crate) fn shown(&self, doc: &Document, offset: usize) -> usize {
+        match self.hidden_at(doc.line_of(offset)) {
+            Some(lines) => doc.line_range(lines.start.saturating_sub(1)).end,
+            None => offset,
         }
     }
 
@@ -185,9 +217,15 @@ impl WrapMap {
     }
 
     fn reprefix(&mut self, from: usize) {
-        self.prefix.resize(self.breaks.len() + 1, 0);
-        for i in from..self.breaks.len() {
-            self.prefix[i + 1] = self.prefix[i] + self.breaks[i].len() + 1;
+        if !self.counted() {
+            self.prefix.clear();
+            return;
+        }
+        // Rows counted before there were folds or a width are not there to go on from.
+        let from = if self.prefix.len() > from { from } else { 0 };
+        self.prefix.resize(self.lines + 1, 0);
+        for i in from..self.lines {
+            self.prefix[i + 1] = self.prefix[i] + self.rows_in(i);
         }
     }
 
@@ -195,13 +233,11 @@ impl WrapMap {
     pub fn rebuild(&mut self, doc: &Document, cols: Option<usize>) {
         self.cols = cols.map(|c| c.max(2));
         self.lines = doc.line_count();
-        if self.cols.is_none() {
-            self.breaks.clear();
-            self.prefix.clear();
-            return;
-        }
-        self.breaks = (0..self.lines).map(|l| self.starts_of(doc, l)).collect();
-        self.prefix = vec![0];
+        self.breaks = match self.cols {
+            Some(_) => (0..self.lines).map(|l| self.starts_of(doc, l)).collect(),
+            None => Vec::new(),
+        };
+        self.prefix.clear();
         self.reprefix(0);
     }
 
@@ -209,7 +245,7 @@ impl WrapMap {
     pub fn apply_edit(&mut self, doc: &Document, edit: Edited) {
         self.lines = doc.line_count();
         if self.cols.is_none() {
-            return;
+            return self.reprefix(edit.first_line);
         }
         let new: Vec<_> = (edit.first_line..edit.first_line + edit.new_lines)
             .map(|l| self.starts_of(doc, l))
@@ -222,7 +258,7 @@ impl WrapMap {
     /// Total visual rows.
     #[must_use]
     pub fn total_rows(&self) -> usize {
-        if self.cols.is_some() {
+        if self.counted() {
             self.prefix.last().copied().unwrap_or(0)
         } else {
             self.lines
@@ -232,7 +268,7 @@ impl WrapMap {
     /// First visual row of `line`.
     #[must_use]
     pub fn first_row(&self, line: usize) -> usize {
-        if self.cols.is_some() {
+        if self.counted() {
             self.prefix
                 .get(line)
                 .copied()
@@ -242,10 +278,12 @@ impl WrapMap {
         }
     }
 
-    /// Visual rows `line` occupies.
+    /// Visual rows `line` occupies, none where a fold hides it.
     #[must_use]
     pub fn rows_in(&self, line: usize) -> usize {
-        if self.cols.is_some() {
+        if self.hidden_at(line).is_some() {
+            0
+        } else if self.cols.is_some() {
             self.breaks.get(line).map_or(1, |b| b.len() + 1)
         } else {
             1
@@ -255,10 +293,10 @@ impl WrapMap {
     /// `(line, sub-row)` shown at visual `row`.
     #[must_use]
     pub fn line_at_row(&self, row: usize) -> (usize, usize) {
-        if self.cols.is_some() {
+        if self.counted() {
             let line = (self.prefix.partition_point(|&p| p <= row).max(1) - 1)
                 .min(self.lines.saturating_sub(1));
-            (line, row - self.prefix[line])
+            (line, row.saturating_sub(self.prefix[line]))
         } else {
             (row.min(self.lines.saturating_sub(1)), 0)
         }
@@ -299,6 +337,7 @@ impl RowMap for WrapMap {
     }
 
     fn row_col(&self, doc: &Document, offset: usize) -> (usize, usize) {
+        let offset = self.shown(doc, offset);
         let line = doc.line_of(offset);
         let start = doc.line_start(line);
         let s = doc.line(line);

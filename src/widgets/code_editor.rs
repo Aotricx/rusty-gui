@@ -27,7 +27,7 @@ use crate::{
     layout_engine::ScrollAxes,
     syntax::{Highlighter, Kind, Lang, LineSource},
     text::Affinity,
-    widgets::icon::{IconButtonVariant, IconName},
+    widgets::icon::{IconButtonVariant, IconName, draw_icon},
 };
 use std::{
     cell::{Cell, RefCell},
@@ -80,15 +80,22 @@ struct Bar {
 /// Shortcuts use the platform primary key (Cmd on macOS, Ctrl elsewhere):
 /// A, C, X, V, Z (Shift redoes), F find, H replace, G / Shift+G next and previous
 /// match, D add next occurrence, Shift+L select all occurrences, `/` toggle
-/// comment, `]` and `[` indent and outdent; Primary+Alt+Up/Down adds a cursor
-/// above or below; Alt+click adds a cursor; Alt+C and Alt+W toggle match case and
-/// whole word while the find bar has focus.
+/// comment, `]` and `[` indent and outdent, and with Alt or Shift unfold and fold;
+/// Primary+Alt+Up/Down adds a cursor above or below; Alt+click adds a cursor; Alt+C and
+/// Alt+W toggle match case and whole word while the find bar has focus.
+///
+/// Lines indented under another fold away with the arrow beside its number, on a phone with a
+/// tap anywhere on the number. What a fold hides stays in the text, and finding it opens the fold.
 pub struct CodeEditor {
     id: WidgetId,
     bounds: Rect,
     model: CodeModel,
     hl: RefCell<Highlighter>,
     wrap_map: WrapMap,
+    /// Lines the person folded away, each under the line before it. One can lie in another.
+    folds: Vec<Range<usize>>,
+    /// The pointer is over the line numbers, which shows what can be folded.
+    over_gutter: bool,
     wrap: bool,
     numbers: bool,
     read_only: bool,
@@ -141,6 +148,8 @@ impl CodeEditor {
             bounds: Rect::ZERO,
             hl: RefCell::new(Highlighter::new(lang)),
             wrap_map,
+            folds: Vec::new(),
+            over_gutter: false,
             model,
             wrap: false,
             numbers: true,
@@ -434,6 +443,10 @@ impl CodeEditor {
         if edits.is_empty() {
             return;
         }
+        for edit in &edits {
+            self.move_folds(*edit);
+        }
+        self.hide_folds();
         if edits.len() == 1 && self.wrap_map.cols().is_some() {
             self.wrap_map.apply_edit(self.model.doc(), edits[0]);
         } else {
@@ -524,6 +537,7 @@ impl CodeEditor {
 
     fn reveal_caret(&mut self) {
         self.reveal = false;
+        self.unfold_carets();
         let (row, cx) = self.place_of(self.model.primary().head);
         let top = row as f32 * self.m.row;
         let ox = self.pane.offset().x;
@@ -542,6 +556,201 @@ impl CodeEditor {
     fn reveal_range(&mut self, r: Range<usize>) {
         self.model.select(r);
         self.reveal_caret();
+    }
+
+    // ---- folding ------------------------------------------------------------
+
+    /// The cells `line` is indented by, `None` for one without text.
+    fn indent_of(&self, line: usize) -> Option<usize> {
+        let text = self.model.doc().line(line);
+        let body = text.trim_start();
+        let indent = &text[..text.len() - body.len()];
+        (!body.is_empty()).then(|| line_cols(indent, self.wrap_map.tab()))
+    }
+
+    /// Whether the lines after `line` are indented under it.
+    fn can_fold(&self, line: usize) -> bool {
+        let Some(own) = self.indent_of(line) else {
+            return false;
+        };
+        (line + 1..self.model.doc().line_count())
+            .find_map(|l| self.indent_of(l))
+            .is_some_and(|next| next > own)
+    }
+
+    /// The lines indented under `line`, without empty ones at their end.
+    fn under(&self, line: usize) -> Option<Range<usize>> {
+        let own = self.indent_of(line)?;
+        let mut end = line + 1;
+        for l in line + 1..self.model.doc().line_count() {
+            match self.indent_of(l) {
+                Some(indent) if indent <= own => break,
+                Some(_) => end = l + 1,
+                None => {}
+            }
+        }
+        (end > line + 1).then_some(line + 1..end)
+    }
+
+    /// Whether the lines under `line` are folded away. The first line is 1.
+    #[must_use]
+    pub fn is_folded(&self, line: usize) -> bool {
+        self.folds.iter().any(|f| f.start == line)
+    }
+
+    /// Folds away the lines indented under `line`, or shows them again. The first line is 1.
+    /// False where nothing is indented under it.
+    pub fn toggle_fold(&mut self, line: usize) -> bool {
+        let Some(line) = line.checked_sub(1) else {
+            return false;
+        };
+        let count = self.folds.len();
+        self.folds.retain(|f| f.start != line + 1);
+        if self.folds.len() == count {
+            let Some(lines) = self.under(line) else {
+                return false;
+            };
+            self.folds.push(lines);
+        }
+        self.folded();
+        true
+    }
+
+    /// Folds everything that is indented under a line at the left edge.
+    pub fn fold_all(&mut self) {
+        self.folds.clear();
+        let mut line = 0;
+        while line < self.model.doc().line_count() {
+            line = match self.under(line) {
+                Some(lines) => {
+                    let end = lines.end;
+                    self.folds.push(lines);
+                    end
+                }
+                None => line + 1,
+            };
+        }
+        self.folded();
+    }
+
+    /// Shows every line again.
+    pub fn unfold_all(&mut self) {
+        self.folds.clear();
+        self.folded();
+    }
+
+    /// After a fold changed: hides its lines and takes the caret out of them.
+    fn folded(&mut self) {
+        self.hide_folds();
+        let doc = self.model.doc();
+        let sels: Vec<Selection> = self
+            .model
+            .selections()
+            .iter()
+            .map(|s| Selection {
+                anchor: self.wrap_map.shown(doc, s.anchor),
+                head: self.wrap_map.shown(doc, s.head),
+            })
+            .collect();
+        if sels != self.model.selections() {
+            self.model.set_selections(sels);
+            self.reveal = true;
+        }
+    }
+
+    /// Folds or unfolds at the caret: its own line, or the nearest above that holds it.
+    fn fold_at_caret(&mut self, fold: bool) {
+        let caret = self.model.doc().line_of(self.model.primary().head);
+        let mut inner = usize::MAX;
+        for line in (0..=caret).rev() {
+            let Some(indent) = self.indent_of(line).filter(|&i| i < inner) else {
+                continue;
+            };
+            if self.can_fold(line) && self.is_folded(line + 1) != fold {
+                self.toggle_fold(line + 1);
+                return;
+            }
+            inner = indent;
+        }
+    }
+
+    fn hide_folds(&mut self) {
+        self.folds
+            .sort_by_key(|f| (f.start, std::cmp::Reverse(f.end)));
+        let mut hidden: Vec<Range<usize>> = Vec::new();
+        for fold in &self.folds {
+            match hidden.last_mut() {
+                Some(last) if fold.start < last.end => last.end = last.end.max(fold.end),
+                _ => hidden.push(fold.clone()),
+            }
+        }
+        self.wrap_map.hide(hidden);
+    }
+
+    /// Carries the folds along with an edit. One whose lines changed opens.
+    fn move_folds(&mut self, edit: Edited) {
+        let (first, end) = (edit.first_line, edit.first_line + edit.old_lines);
+        self.folds.retain_mut(|fold| {
+            let same = edit.old_lines == edit.new_lines;
+            if first >= fold.end || (same && end <= fold.start) {
+                return true;
+            }
+            if end >= fold.start {
+                return false;
+            }
+            fold.start = fold.start + edit.new_lines - edit.old_lines;
+            fold.end = fold.end + edit.new_lines - edit.old_lines;
+            true
+        });
+    }
+
+    /// Opens what hides a caret: a match, a line to go to, a change that was undone.
+    fn unfold_carets(&mut self) {
+        let doc = self.model.doc();
+        let heads = self.model.selections().iter().map(|s| doc.line_of(s.head));
+        let lines: Vec<usize> = heads
+            .filter(|&l| self.wrap_map.hidden_at(l).is_some())
+            .collect();
+        if !lines.is_empty() {
+            self.folds
+                .retain(|fold| !lines.iter().any(|l| fold.contains(l)));
+            self.hide_folds();
+        }
+    }
+
+    /// The mark after a folded line that stands for its hidden lines.
+    fn rest_mark(&self, line: usize) -> Rect {
+        let (row, x) = self.place_of(self.model.doc().line_range(line).end);
+        Rect::new(
+            self.text_x + x - self.scroll_x() + self.m.cw,
+            self.pane.viewport.y + row as f32 * self.m.row - self.pane.offset().y,
+            self.m.cw * 3.,
+            self.m.row,
+        )
+    }
+
+    /// The line a press at `pos` folds or unfolds.
+    fn fold_pressed(&self, pos: Point, ctx: &UiContext<'_>) -> Option<usize> {
+        let v = self.pane.viewport;
+        let row = ((pos.y - v.y + self.pane.offset().y).max(0.) / self.m.row) as usize;
+        if row >= self.wrap_map.total_rows() {
+            return None;
+        }
+        let (line, sub) = self.wrap_map.line_at_row(row);
+        let folded = self.is_folded(line + 1);
+        let gutter = v.x + self.gutter;
+        // A finger gets the number as well.
+        let from = if ctx.compact {
+            v.x
+        } else {
+            gutter - self.m.cw * 3.0
+        };
+        let beside = self.numbers
+            && (from..gutter).contains(&pos.x)
+            && sub == 0
+            && (folded || self.can_fold(line));
+        let rest = folded && pos.x >= gutter && self.rest_mark(line).contains_half_open(pos);
+        (beside || rest).then_some(line)
     }
 
     // ---- find -------------------------------------------------------------
@@ -621,6 +830,7 @@ impl CodeEditor {
     /// The row of byte `offset` and how far from its start a caret there stands.
     fn place_of(&self, offset: usize) -> (usize, f32) {
         let doc = self.model.doc();
+        let offset = self.wrap_map.shown(doc, offset);
         let (row, col) = self.wrap_map.row_col(doc, offset);
         let (line, sub) = self.wrap_map.line_at_row(row);
         let x = match self.mixed_row(line, sub) {
@@ -657,7 +867,8 @@ impl CodeEditor {
     /// the order of the text.
     fn step_mixed(&mut self, right: bool, extend: bool) -> bool {
         let caret = self.model.primary();
-        if self.model.selections().len() > 1 {
+        let line = self.model.doc().line_of(caret.head);
+        if self.model.selections().len() > 1 || self.wrap_map.hidden_at(line).is_some() {
             return false;
         }
         let doc = self.model.doc();
@@ -807,7 +1018,8 @@ impl Widget for CodeEditor {
         let h = if c.max_height.is_finite() {
             c.max_height
         } else {
-            self.m.row * self.model.doc().line_count().min(40) as f32
+            // As high as what folds leave of it, and its border.
+            metrics(ctx).row * self.wrap_map.total_rows().min(40) as f32 + ctx.theme.focus_width
         };
         c.constrain(Size::new(w, h.max(ctx.control_height() * 2.)))
     }
@@ -905,7 +1117,7 @@ impl Widget for CodeEditor {
         }
         let digits = self.model.doc().line_count().to_string().len().max(3);
         self.gutter = if self.numbers {
-            digits as f32 * self.m.cw + t.spacing.s3 * 2.
+            digits as f32 * self.m.cw + t.spacing.s3 * 2. + t.spacing.s2
         } else {
             t.spacing.s2
         };
@@ -1066,6 +1278,24 @@ impl Widget for CodeEditor {
                 if measured.1.insert(line) {
                     widest = widest.max(line_cols(text, tab));
                 }
+                let folded = self.is_folded(line + 1);
+                if self.numbers
+                    && (folded || ((self.over_gutter || ctx.compact) && self.can_fold(line)))
+                {
+                    let side = t.spacing.s3;
+                    let (icon, ink) = if folded {
+                        (IconName::ChevronRight, p.text)
+                    } else {
+                        (IconName::ChevronDown, p.muted)
+                    };
+                    let at = Rect::new(
+                        v.x + self.gutter - t.spacing.s1 - side,
+                        y + (self.m.row - side) * 0.5,
+                        side,
+                        side,
+                    );
+                    draw_icon(c, at, icon, t.focus_width * 0.6, ink);
+                }
                 if self.numbers {
                     let n = (line + 1).to_string();
                     mono(|| {
@@ -1074,7 +1304,7 @@ impl Widget for CodeEditor {
                         c.draw_text(
                             &n,
                             Point::new(
-                                v.x + self.gutter - t.spacing.s3 - w,
+                                v.x + self.gutter - t.spacing.s3 - t.spacing.s2 - w,
                                 y + (self.m.row - self.m.text_h) * 0.5,
                             ),
                             small,
@@ -1194,6 +1424,17 @@ impl Widget for CodeEditor {
                 }
                 None => x_of(byte),
             };
+            if sub + 1 == self.wrap_map.rows_in(line) && self.is_folded(line + 1) {
+                let mark = self.rest_mark(line);
+                let mark_fill = p.surface_sunken.mix(p.text, 0.12);
+                let shape = mark.inset(crate::Insets::all(t.spacing.s0_5));
+                c.fill_rounded_rect(shape, CornerRadii::all(t.radii.sm), mark_fill);
+                for i in -1..=1 {
+                    let x = shape.center().x + i as f32 * self.m.cw * 0.6;
+                    let dot = (self.m.cw * 0.16).max(1.);
+                    c.fill_circle(Point::new(x, shape.center().y), dot, p.muted);
+                }
+            }
             // Carets.
             if self.caret_visible(ctx) {
                 for s in sels {
@@ -1256,7 +1497,10 @@ impl Widget for CodeEditor {
             sub += 1;
             if sub >= self.wrap_map.rows_in(line) {
                 sub = 0;
-                line += 1;
+                line = match self.wrap_map.hidden_at(line + 1) {
+                    Some(hidden) => hidden.end,
+                    None => line + 1,
+                };
             }
         }
         self.max_cols.set(widest);
@@ -1650,11 +1894,18 @@ impl CodeEditor {
                         ..repaint
                     };
                 }
-                let over_code = v.contains_half_open(*pos)
-                    && pos.x >= v.x + self.gutter
-                    && !self.pane.on_bar(*pos, ctx);
+                let inside = v.contains_half_open(*pos) && !self.pane.on_bar(*pos, ctx);
+                let over_gutter = inside && self.numbers && pos.x < v.x + self.gutter;
+                let changed = self.over_gutter != over_gutter;
+                self.over_gutter = over_gutter;
+                let cursor = if inside && self.fold_pressed(*pos, ctx).is_some() {
+                    Some(CursorIcon::Pointer)
+                } else {
+                    (inside && pos.x >= v.x + self.gutter).then_some(CursorIcon::Text)
+                };
                 EventResponse {
-                    cursor: over_code.then_some(CursorIcon::Text),
+                    needs_repaint: changed,
+                    cursor,
                     ..EventResponse::IGNORED
                 }
             }
@@ -1667,6 +1918,14 @@ impl CodeEditor {
                 self.settle_composition();
                 self.bar.focus = FindFocus::None;
                 self.blink.restart();
+                if let Some(line) = self.fold_pressed(*pos, ctx) {
+                    self.toggle_fold(line + 1);
+                    return EventResponse {
+                        // Folding on a phone must not bring up its keyboard.
+                        request_focus: !ctx.compact,
+                        ..repaint
+                    };
+                }
                 let o = self.hit(*pos);
                 if pos.x < v.x + self.gutter && self.numbers {
                     self.model.select_line_at(o);
@@ -1821,6 +2080,13 @@ impl CodeEditor {
         let (key, m) = super::text_editor::older_key(key, m, crate::input::Os::current());
         let page = ((self.pane.viewport.height / self.m.row) as isize).max(1);
         let ext = m.shift;
+        // The option key of a Mac turns brackets into quotation marks.
+        if m.primary() && (m.alt || m.shift) {
+            if let Key::Character(c @ ('[' | '{' | '\u{201c}' | ']' | '}' | '\u{2018}')) = key {
+                self.fold_at_caret(matches!(c, '[' | '{' | '\u{201c}'));
+                return true;
+            }
+        }
         if m.primary() {
             if let (Key::Character(ch), true) = (key, is_shortcut(m)) {
                 let c = ch.to_ascii_lowercase();

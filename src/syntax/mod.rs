@@ -56,6 +56,16 @@ pub enum Lang {
     CSharp,
     /// Ruby.
     Ruby,
+    /// Dart.
+    Dart,
+    /// PHP.
+    Php,
+    /// Groovy and Gradle build files.
+    Groovy,
+    /// Lua.
+    Lua,
+    /// R.
+    R,
     /// Unified diff.
     Diff,
 }
@@ -110,6 +120,11 @@ impl Lang {
             "kt" | "kts" | "kotlin" => Self::Kotlin,
             "cs" | "csharp" | "c#" => Self::CSharp,
             "rb" | "ruby" | "rake" => Self::Ruby,
+            "dart" => Self::Dart,
+            "php" | "phtml" => Self::Php,
+            "gradle" | "groovy" => Self::Groovy,
+            "lua" => Self::Lua,
+            "r" => Self::R,
             "diff" | "patch" => Self::Diff,
             _ => Self::Plain,
         }
@@ -129,9 +144,14 @@ impl Lang {
             | Self::Cpp
             | Self::Java
             | Self::Kotlin
+            | Self::Dart
+            | Self::Php
+            | Self::Groovy
             | Self::CSharp => Some("//"),
-            Self::Python | Self::Shell | Self::Yaml | Self::Toml | Self::Ruby => Some("#"),
-            Self::Sql => Some("--"),
+            Self::Python | Self::Shell | Self::Yaml | Self::Toml | Self::Ruby | Self::R => {
+                Some("#")
+            }
+            Self::Sql | Self::Lua => Some("--"),
             Self::Markdown | Self::Html | Self::Css | Self::Diff | Self::Plain => None,
         }
     }
@@ -161,6 +181,11 @@ impl Lang {
             Self::Kotlin => "Kotlin",
             Self::CSharp => "C#",
             Self::Ruby => "Ruby",
+            Self::Dart => "Dart",
+            Self::Php => "PHP",
+            Self::Groovy => "Groovy",
+            Self::Lua => "Lua",
+            Self::R => "R",
             Self::Diff => "Diff",
         }
     }
@@ -326,8 +351,11 @@ pub fn tokenize_line(lang: Lang, state: State, line: &str) -> (Vec<Token>, State
         | Lang::Cpp
         | Lang::Java
         | Lang::Kotlin
+        | Lang::Dart
+        | Lang::Php
+        | Lang::Groovy
         | Lang::CSharp => clike::lex(lang, state, line, &mut out),
-        Lang::Python | Lang::Shell | Lang::Ruby | Lang::Sql => {
+        Lang::Python | Lang::Shell | Lang::Ruby | Lang::Sql | Lang::Lua | Lang::R => {
             script::lex(lang, state, line, &mut out)
         }
         Lang::Json | Lang::Yaml | Lang::Toml | Lang::Css => data::lex(lang, state, line, &mut out),
