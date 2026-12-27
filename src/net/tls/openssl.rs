@@ -30,6 +30,8 @@ const SSL_ERROR_SYSCALL: c_int = 5;
 const SSL_ERROR_ZERO_RETURN: c_int = 6;
 const TLS1_2_VERSION: c_long = 0x0303;
 const TLS1_3_VERSION: c_long = 0x0304;
+/// OpenSSL leaves its memory to the system when the program ends.
+const OPENSSL_INIT_NO_ATEXIT: u64 = 0x0008_0000;
 const LIBRARIES: [&str; 4] = ["libssl.so.3", "libssl.so.4", "libssl.so", "libssl.so.1.1"];
 
 #[link(name = "dl")]
@@ -63,6 +65,7 @@ macro_rules! api {
 }
 
 api! {
+    OPENSSL_init_crypto: fn(u64, *const c_void) -> c_int;
     TLS_client_method: fn() -> *const c_void;
     SSL_CTX_new: fn(*const c_void) -> *mut c_void;
     SSL_CTX_free: fn(*mut c_void);
@@ -109,7 +112,12 @@ fn api() -> Result<&'static Api, TlsError> {
                 }
                 continue;
             }
-            return Api::load(handle).map_err(|e| format!("{name}: {e}"));
+            let api = Api::load(handle).map_err(|e| format!("{name}: {e}"))?;
+            // By default OpenSSL cleans itself up when the program ends, while another thread may
+            // still use it, and the program crashed. Only the first call decides that. A version
+            // that does not know the choice goes on as before.
+            unsafe { (api.OPENSSL_init_crypto)(OPENSSL_INIT_NO_ATEXIT, null()) };
+            return Ok(api);
         }
         Err(format!(
             "no system OpenSSL found (tried {}): install libssl. {last}",
