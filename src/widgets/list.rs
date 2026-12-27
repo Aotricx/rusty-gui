@@ -92,7 +92,7 @@ pub(super) struct Rows {
     gap: f32,
     len: usize,
     offset: f32,
-    hovered: Option<usize>,
+    pub(super) hovered: Option<usize>,
     pressed: Option<usize>,
 }
 impl Rows {
