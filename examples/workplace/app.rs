@@ -12,6 +12,8 @@
 //! - `react` runs after every event while the screen is in front and asks the handles what
 //!   happened. `open` gets the place somebody wants to go to, as a note or a command such as
 //!   "note". `deep` says that a phone shows a page of its own, so the bar below goes.
+//! - `busy` says that something is still loading. `react` then runs again at each picture, and a
+//!   snapshot waits for it. For other work over time call `root.request_tick()` in `react`.
 //! - `desk.go`, `say` (with an undo token), `trouble`, `ask` and `close` reach the frame.
 //!
 //! Then five lines here: the module, the screen and its page in [`open`], its name in
@@ -30,6 +32,9 @@ pub mod mail;
 #[allow(dead_code)] // A screen takes from it what it needs.
 #[path = "parts.rs"]
 pub mod parts;
+#[allow(dead_code)]
+#[path = "pictures.rs"]
+pub mod pictures;
 #[path = "sample.rs"]
 pub mod sample;
 #[path = "search.rs"]
@@ -38,7 +43,11 @@ pub mod search;
 use data::*;
 use parts::*;
 use rusty_gui::{platform::headless::HeadlessHost, prelude::*};
-use std::{cell::RefCell, rc::Rc};
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+    time::{Duration, Instant},
+};
 
 /// The names `--snapshot` takes, and what each shows.
 pub const SCREENS: &[(&str, &str)] = &[
@@ -62,6 +71,7 @@ pub fn icon(place: &str) -> IconName {
         "files" => IconName::Folder,
         "assistant" => IconName::Sparkles,
         "extensions" => IconName::Grid,
+        "notifications" => IconName::Bell,
         _ => IconName::Settings,
     }
 }
@@ -72,11 +82,14 @@ pub struct App {
     pub store: Store,
     /// The place that is shown.
     pub place: Rc<RefCell<&'static str>>,
+    /// Whether the screen in front still loads something, see [`wait`].
+    pub busy: Rc<Cell<bool>>,
 }
 
 struct Frame {
     desk: Desk,
     place: Rc<RefCell<&'static str>>,
+    face: Slot,
     rail: Shared<NavStrip>,
     foot: Shared<NavStrip>,
     bar: Shared<TabBar>,
@@ -86,6 +99,7 @@ struct Frame {
     screens: Vec<(&'static str, Box<dyn Screen>)>,
     seen: u64,
     deep: Option<bool>,
+    busy: Rc<Cell<bool>>,
 }
 impl Frame {
     fn places(data: &Data) -> Vec<NavItem> {
@@ -146,6 +160,25 @@ impl Frame {
             screen.open(target);
         }
     }
+    /// Cmd or Ctrl with K searches, with 1 to 8 goes to a place of the rail and with a comma to the
+    /// settings. With Shift and a letter it gives a command.
+    fn shortcut(&self, key: Key, shift: bool) {
+        let Key::Character(c) = key else { return };
+        let c = c.to_ascii_uppercase();
+        let place = c.to_digit(10).and_then(|n| (n as usize).checked_sub(1));
+        let command = || COMMANDS.iter().find(|k| k.2.chars().eq([c]));
+        if shift {
+            if let Some(command) = command() {
+                self.desk.go(Target::Command(command.0));
+            }
+        } else if c == 'K' {
+            self.desk.go(Target::Command("search"));
+        } else if c == ',' {
+            self.desk.go(Target::Place("settings"));
+        } else if let Some(place) = place.and_then(|i| PLACES[..8].get(i)) {
+            self.desk.go(Target::Place(place.0));
+        }
+    }
     fn refresh(&mut self) {
         let store = self.desk.store.clone();
         let data = store.borrow();
@@ -153,6 +186,15 @@ impl Frame {
             return;
         }
         self.seen = data.revision;
+        let here = if data.online {
+            data.me().presence
+        } else {
+            Presence::Offline
+        };
+        put(
+            &self.face,
+            Avatar::new(data.me().name).with_status(chat::status(here)),
+        );
         self.rail.borrow_mut().set_items(Self::places(&data));
         let mut bar = self.bar.borrow_mut();
         bar.set_badge(1, data.unread_chats() as u32);
@@ -180,6 +222,11 @@ impl Frame {
         if self.more.borrow_mut().was_activated() {
             let row = self.more.borrow().selected_index().unwrap_or(0);
             self.desk.go(Target::Place(PLACES[BAR.len() + row].0));
+        }
+        if let Event::KeyDown { key, modifiers, .. } = event {
+            if modifiers.primary() && !modifiers.alt && !root.is_dialog_open() {
+                self.shortcut(*key, modifiers.shift);
+            }
         }
         if let Some(screen) = self.screen() {
             screen.react(root, event);
@@ -214,6 +261,11 @@ impl Frame {
                 root.repaint();
             }
             self.refresh();
+        }
+        let busy = self.screen().is_some_and(|s| s.busy());
+        self.busy.set(busy);
+        if busy {
+            root.request_tick();
         }
         let deep = self.screen().is_some_and(|s| s.deep());
         if self.deep != Some(deep) {
@@ -279,13 +331,10 @@ pub fn open(screen: &str) -> App {
         .chain([TabBarItem::new("More", IconName::Menu)]),
     ));
     let bar_slot = slot(bar.clone());
+    let face = slot(Space::fixed(0., 0.));
     let side = Column::new()
         .with_gap(s.s2)
-        .push(padded(
-            Avatar::new(store.borrow().me().name).with_status(AvatarStatus::Online),
-            0.,
-            s.s1,
-        ))
+        .push(padded(face.clone(), 0., s.s1))
         .push_sized(rail.clone(), Sizing::shrink().with_height(Length::Fill))
         .push(foot.clone());
     let wide = Row::new()
@@ -305,6 +354,7 @@ pub fn open(screen: &str) -> App {
     let mut frame = Frame {
         desk: desk.clone(),
         place: place.clone(),
+        face,
         rail,
         foot,
         bar,
@@ -319,9 +369,12 @@ pub fn open(screen: &str) -> App {
         ],
         seen: 0,
         deep: None,
+        busy: Rc::default(),
     };
-    let mut root: Root =
-        WindowRoot::new(ToastStack::new(Responsive::new(phone, wide))).with_margin(0.);
+    let busy = frame.busy.clone();
+    // Above, where they cover no button to send or to save.
+    let messages = ToastStack::new(Responsive::new(phone, wide)).with_place(ToastPlace::TopCenter);
+    let mut root: Root = WindowRoot::new(messages).with_margin(0.);
     match screen {
         "chat" => desk.go(Target::Chat("exhibition", None)),
         "message" => desk.go(Target::Mail(1)),
@@ -334,7 +387,24 @@ pub fn open(screen: &str) -> App {
     }
     frame.react(&mut root, &Event::Wake);
     let root = root.on_event(move |root, event| frame.react(root, event));
-    App { root, store, place }
+    App {
+        root,
+        store,
+        place,
+        busy,
+    }
+}
+
+/// Waits for what the screen in front loads in the background, as a page of a PDF.
+#[allow(dead_code)] // Only pictures and tests need it.
+pub fn wait(host: &mut HeadlessHost<Root>, busy: &Cell<bool>) {
+    let end = Instant::now() + Duration::from_secs(20);
+    while busy.get() && Instant::now() < end {
+        std::thread::sleep(Duration::from_millis(5));
+        host.dispatch(&Event::Tick { dt_ms: 5. });
+        host.layout();
+    }
+    settle(host);
 }
 
 /// Lets everything that moves come to rest.

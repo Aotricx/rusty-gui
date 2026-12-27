@@ -244,6 +244,14 @@ impl ActionList {
     pub fn take_row_action(&mut self) -> Option<(String, String)> {
         self.choice.take()
     }
+    /// [`List::ids_at`], and nothing on the buttons of a row or its open menu.
+    #[must_use]
+    pub fn ids_at(&self, pos: Point) -> Vec<String> {
+        if self.menu.is_some() || self.accessories.hover.is_some() {
+            return vec![];
+        }
+        self.list.ids_at(pos)
+    }
     fn layout_buttons(&mut self, root: &mut LayoutNode, ctx: &UiContext<'_>) {
         let mut anchored = false;
         for i in self.rows.visible() {

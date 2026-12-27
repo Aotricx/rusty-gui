@@ -19,6 +19,7 @@ fn draw(screen: &str, light: bool, compact: bool, path: &str) -> Result<(), Stri
     app.root.set_theme(theme.clone());
     let mut host = HeadlessHost::new(app.root, theme, w, h, 2., compact).with_padding(Insets::ZERO);
     app::settle(&mut host);
+    app::wait(&mut host, &app.busy);
     let findings = host.audit();
     if !findings.is_empty() {
         eprintln!("{screen}: {findings:#?}");
@@ -69,7 +70,9 @@ fn main() -> Result<(), String> {
     } else {
         Theme::default_dark()
     };
+    let mut root = app::open("home").root;
+    root.set_theme(theme.clone());
     let mut config = WindowConfig::desktop("Workplace", 1320, 860, theme);
     config.compact = compact;
-    run_window(config, app::open("home").root)
+    run_window(config, root)
 }

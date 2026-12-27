@@ -302,7 +302,12 @@ pub enum Verdict {
 }
 #[derive(Clone, Debug, PartialEq)]
 pub enum Turn {
-    Me(String),
+    Me {
+        text: String,
+        files: Vec<Attached>,
+        /// One of [`MODELS`].
+        model: &'static str,
+    },
     /// Words of the assistant, and whether they are still coming.
     Reply(String, bool),
     Thought(String, u32),
@@ -317,8 +322,16 @@ pub enum Turn {
         title: String,
         about: String,
         verdict: Verdict,
+        /// What goes out after a yes, word for word.
+        mail: Box<Draft>,
     },
 }
+/// The minds of the assistant: a key, a name and what each is good for.
+pub const MODELS: [(&str, &str, &str); 3] = [
+    ("swift", "Swift", "Short answers at once"),
+    ("steady", "Steady", "For most questions"),
+    ("deep", "Deep", "Thinks longer, for hard ones"),
+];
 #[derive(Clone, Debug)]
 pub struct Thread {
     pub id: u64,
@@ -328,6 +341,8 @@ pub struct Thread {
     /// What is still to be said, a word at a time.
     pub coming: Vec<String>,
     pub draft: String,
+    /// The model for the next question.
+    pub model: &'static str,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -472,7 +487,7 @@ impl Data {
         self.revision += 1;
     }
     /// Remembers how to take a change back, and returns the name of it for a message with "Undo".
-    fn undoable(&mut self, back: impl FnOnce(&mut Self) + 'static) -> u64 {
+    pub fn undoable(&mut self, back: impl FnOnce(&mut Self) + 'static) -> u64 {
         self.changed();
         let token = self.id();
         self.undo.push(Undo {
@@ -806,9 +821,15 @@ impl Data {
         note.source = source.into();
         note.changed = now();
         note.by = ME;
-        if let Some(title) = source.lines().find_map(|l| l.strip_prefix("# ")) {
-            note.title = title.trim().into();
-        }
+        let first = source.lines().find(|l| !l.trim().is_empty());
+        let title = source.lines().find_map(|l| l.strip_prefix("# "));
+        let title = title.or(first).unwrap_or_default();
+        let title = rusty_gui::markdown::parse(title).plain_text(60);
+        note.title = if title.trim().is_empty() {
+            "Untitled".into()
+        } else {
+            title.trim().into()
+        };
         self.changed();
     }
     pub fn delete_note(&mut self, id: u64) -> Option<u64> {
@@ -926,7 +947,9 @@ impl Data {
         let mut all = vec![];
         let shown = |e: &&Appointment| self.calendars.get(e.calendar).is_none_or(|c| c.shown);
         for event in self.events.iter().filter(shown) {
-            for day in first..=last {
+            // One that began on a day before may go on past midnight.
+            let days = At(event.to.0 - 1).day() - event.from.day();
+            for day in first - days.max(0)..=last {
                 if !falls_on(event, day) {
                     continue;
                 }
@@ -935,13 +958,6 @@ impl Data {
                 here.from = At(event.from.0 + shift);
                 here.to = At(event.to.0 + shift);
                 all.push(here);
-            }
-            // It began before the first day and is not over.
-            if event.repeats == Repeats::Never
-                && event.from.day() < first
-                && At(event.to.0 - 1).day() >= first
-            {
-                all.push(event.clone());
             }
         }
         all.sort_by_key(|e| (e.from, std::cmp::Reverse(e.to), e.id));
@@ -999,13 +1015,19 @@ impl Data {
             turns: vec![],
             coming: vec![],
             draft: String::new(),
+            model: MODELS[1].0,
         };
         self.threads.insert(0, thread);
         self.changed();
         id
     }
     /// A question for the assistant. What it answers comes word by word with [`Self::hear`].
+    /// "mail", "day" and "code" in it lead to different answers.
     pub fn ask(&mut self, id: u64, text: &str) -> bool {
+        self.ask_with(id, text, vec![])
+    }
+    /// A question with files, for the model that the thread is set to.
+    pub fn ask_with(&mut self, id: u64, text: &str, files: Vec<Attached>) -> bool {
         let text = text.trim();
         let Some(thread) = self.threads.iter_mut().find(|t| t.id == id) else {
             return false;
@@ -1016,19 +1038,31 @@ impl Data {
         if thread.turns.is_empty() {
             thread.title = text.chars().take(48).collect();
         }
-        thread.turns.push(Turn::Me(text.into()));
+        thread.turns.push(Turn::Me {
+            text: text.into(),
+            files,
+            model: thread.model,
+        });
         thread.draft.clear();
         thread.at = now();
         let lower = text.to_lowercase();
         let reply = if lower.contains("mail") || lower.contains("send") {
+            let words = "Could you confirm the delivery of the lamps for Thursday at 9:00? The \
+                         hall is free until noon.";
             thread.turns.push(Turn::Ask {
                 title: "Send this mail?".into(),
-                about: "To Radia Perlman: Could you confirm the delivery of the lamps for \
-                        Thursday at 9:00? The hall is free until noon."
-                    .into(),
+                about: format!("To Radia Perlman: “{words}”"),
                 verdict: Verdict::Waiting,
+                mail: Box::new(Draft {
+                    to: vec!["radia@example.com".into()],
+                    subject: "Delivery of the lamps".into(),
+                    body: words.into(),
+                    ..Draft::default()
+                }),
             });
             "I wrote the mail and wait for your answer before I send it."
+        } else if lower.contains("code") {
+            LONG_ANSWER
         } else if lower.contains("day") || lower.contains("calendar") || lower.contains("meet") {
             thread.turns.push(Turn::Tool {
                 name: "Read the calendar",
@@ -1081,7 +1115,7 @@ impl Data {
     }
     /// Answers the question at `turn`. A yes to the mail really sends it.
     pub fn decide(&mut self, id: u64, turn: usize, yes: bool) -> bool {
-        let Some(Turn::Ask { verdict, .. }) =
+        let Some(Turn::Ask { verdict, mail, .. }) =
             self.thread_mut(id).and_then(|t| t.turns.get_mut(turn))
         else {
             return false;
@@ -1089,20 +1123,13 @@ impl Data {
         if *verdict != Verdict::Waiting {
             return false;
         }
+        let draft = mail.as_ref().clone();
         *verdict = if yes {
             Verdict::Approved
         } else {
             Verdict::Denied
         };
         if yes {
-            let draft = Draft {
-                to: vec!["radia@example.com".into()],
-                subject: "Delivery of the lamps".into(),
-                body: "Could you confirm the delivery of the lamps for Thursday at 9:00? The hall \
-                       is free until noon."
-                    .into(),
-                ..Draft::default()
-            };
             self.send_mail(&draft);
         }
         self.changed();
@@ -1155,8 +1182,9 @@ impl Data {
         let commands = COMMANDS
             .iter()
             .filter(|c| matches(&words, &c.1.to_lowercase()))
-            .map(|c| hit(c.1, "", c.2.into(), Target::Command(c.0)));
-        add("Go to", places.chain(commands).collect(), 7);
+            .map(|c| hit(c.1, "", keys(true, c.2), Target::Command(c.0)));
+        add("Go to", places.collect(), PLACES.len());
+        add("Commands", commands.collect(), COMMANDS.len());
         if words.is_empty() {
             let recent = self.chats_in_order().into_iter().take(4).map(|c| {
                 let when = c.last().map_or_else(String::new, |s| s.at.short());
@@ -1170,6 +1198,11 @@ impl Data {
             .filter(|(_, p)| matches(&words, &format!("{} {}", p.name, p.role).to_lowercase()))
             .map(|(i, p)| hit(p.name, p.role, String::new(), Target::Person(i)));
         add("People", people.collect(), 4);
+        let chats = self.chats_in_order().into_iter();
+        let chats = chats
+            .filter(|c| matches(&words, &format!("{} {}", c.title, c.topic).to_lowercase()))
+            .map(|c| hit(&c.title, c.topic, String::new(), Target::Chat(c.id, None)));
+        add("Chats", chats.collect(), 4);
         let mut said: Vec<_> = self
             .chats
             .iter()
@@ -1194,22 +1227,21 @@ impl Data {
             .filter(|m| matches(&words, &mail_words(m)))
             .collect();
         mails.sort_by_key(|m| std::cmp::Reverse(m.at));
-        let mails = mails
-            .into_iter()
-            .map(|m| hit(&m.subject, &m.from.0, m.at.short(), Target::Mail(m.id)));
+        let mails = mails.into_iter().map(|m| {
+            // The line that has the words, or else the first ones.
+            let line = best_line(&words, &m.body);
+            let detail = format!("{}: {line}", m.from.0);
+            hit(&m.subject, &detail, m.at.short(), Target::Mail(m.id))
+        });
         add("Mail", mails.collect(), 5);
         let notes = self
             .notes
             .iter()
             .filter(|n| matches(&words, &format!("{} {}", n.title, n.source).to_lowercase()));
         let notes = notes.map(|n| {
-            let first = n.source.lines().find(|l| {
-                let line = l.to_lowercase();
-                words.iter().any(|w| line.contains(w)) && !l.starts_with('#')
-            });
             hit(
                 &n.title,
-                first.unwrap_or_default().trim_start_matches(['-', ' ']),
+                best_line(&words, &n.source),
                 n.changed.short(),
                 Target::Note(n.id),
             )
@@ -1239,12 +1271,25 @@ impl Data {
             hit(&e.title, &e.place, when, Target::Event(e.id))
         });
         add("Calendar", events.collect(), 4);
+        let threads = self.threads.iter().filter_map(|t| {
+            let said = t.turns.iter().filter_map(|turn| match turn {
+                Turn::Me { text, .. } | Turn::Reply(text, _) => Some(text.as_str()),
+                _ => None,
+            });
+            let said: Vec<_> = said.collect();
+            let all = format!("{}\n{}", t.title, said.join("\n"));
+            matches(&words, &all.to_lowercase()).then(|| {
+                let line = best_line(&words, all.split_once('\n').map_or("", |a| a.1));
+                hit(&t.title, line, t.at.short(), Target::Thread(t.id))
+            })
+        });
+        add("Assistant", threads.collect(), 4);
         found
     }
 }
 
 /// The places of the app: how they are called inside, and their names.
-pub const PLACES: [(&str, &str); 9] = [
+pub const PLACES: [(&str, &str); 10] = [
     ("home", "Home"),
     ("chat", "Chat"),
     ("mail", "Mail"),
@@ -1254,17 +1299,60 @@ pub const PLACES: [(&str, &str); 9] = [
     ("assistant", "Assistant"),
     ("extensions", "Extensions"),
     ("settings", "Settings"),
+    ("notifications", "Notifications"),
 ];
+/// The key, the name, and the letter that calls it together with Cmd or Ctrl and Shift.
 pub const COMMANDS: [(&str, &str, &str); 5] = [
-    ("compose", "Write a mail", "N"),
+    ("compose", "Write a mail", "M"),
     ("event", "Plan an event", "E"),
-    ("note", "Start a note", ""),
-    ("theme", "Change between light and dark", ""),
+    ("note", "Start a note", "N"),
+    ("theme", "Change between light and dark", "D"),
     ("offline", "Work without a connection", ""),
 ];
+/// How the keys of a command are written on this computer.
+pub fn keys(shift: bool, letter: &str) -> String {
+    match (letter, cfg!(target_os = "macos"), shift) {
+        ("", ..) => String::new(),
+        (_, true, true) => format!("⇧⌘{letter}"),
+        (_, true, false) => format!("⌘{letter}"),
+        (_, false, true) => format!("Ctrl+Shift+{letter}"),
+        (_, false, false) => format!("Ctrl+{letter}"),
+    }
+}
+
+/// An answer with everything an answer can have.
+pub const LONG_ANSWER: &str = "The sound of the storm should rise slowly, stay for a while and fall \
+again. This little program works out how loud it is at any second:\n\n```rust\n\
+/// How loud the storm is, from 0 to 1.\n\
+fn loudness(second: f32) -> f32 {\n    \
+    let rise = (second / 20.0).min(1.0);\n    \
+    let fall = ((90.0 - second) / 25.0).clamp(0.0, 1.0);\n    \
+    // Quiet at both ends, so nobody is startled.\n    \
+    (rise * fall).powi(2)\n\
+}\n```\n\n\
+With it the storm lasts 90 seconds:\n\n\
+| Second | Loudness | What a visitor hears |\n| ---: | ---: | --- |\n\
+| 0 | 0.00 | Only the room |\n| 10 | 0.25 | Wind far away |\n| 20 | 1.00 | The whole storm |\n\
+| 65 | 1.00 | The last wave |\n| 80 | 0.16 | Rain on the window |\n\n\
+### Before you use it\n\n\
+1. Try it in the empty room first. With people in it the sound is softer.\n\
+2. Keep a break of **four minutes** between two storms.\n\
+3. Put a sign at the door for those who do not like loud sounds.\n\n\
+> The bell in the next room should stay silent while the storm lasts.\n\n\
+Shall I put these points into the note about the storm?";
 
 fn matches(words: &[String], text: &str) -> bool {
     words.iter().all(|w| text.contains(w.as_str()))
+}
+/// The line with most of the words, without the marks of a list or a heading.
+fn best_line<'a>(words: &[String], text: &'a str) -> &'a str {
+    let lines = text.lines().filter(|l| !l.trim().is_empty());
+    let best = lines.rev().max_by_key(|l| {
+        let line = l.to_lowercase();
+        words.iter().filter(|w| line.contains(w.as_str())).count()
+    });
+    best.unwrap_or_default()
+        .trim_start_matches(['#', '-', '>', '|', ' '])
 }
 fn mail_words(m: &Mail) -> String {
     format!("{} {} {} {}", m.from.0, m.from.1, m.subject, m.body).to_lowercase()

@@ -550,8 +550,8 @@ impl Widget for RichText {
     }
     fn measure(&self, c: Constraints, ctx: &UiContext<'_>) -> Size {
         let (l, _) = self.shape(c.max_width, ctx);
-        // Only links are pressed. Words alone take the room of words.
-        let min = if self.spans.iter().any(|s| s.link.is_some()) {
+        // Only links and words worth copying are pressed. Others take the room of words.
+        let min = if self.tab_index() == 0 {
             Self::target(ctx)
         } else {
             0.

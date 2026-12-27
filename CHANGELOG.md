@@ -2,7 +2,14 @@
 
 ## Unreleased
 
+- **`DragArea`** holds two views and drags what one shows onto the places of the other, as mails onto folders. `List::ids_at` and `NavigationTree::drag_targets` say what and where, and `start_move` lets the keyboard choose.
+- **`LiveNote::select_bytes`** goes to a place a search found and marks it, while the keyboard stays in the search field. Tab reaches a note without links, also an empty one.
+- **`WindowRoot::request_tick`** has `on_event` run again at the next picture, for work over time such as an upload.
+- **`SegmentedControl::without_selection`** begins with nothing chosen, for a question nobody has answered.
+- **`List::is_choosing`** tells when to offer commands for several rows.
+- **`SuggestionList::set_query`** marks each search word in titles and details and brings a distant match into view.
 - **A whole workplace app as an example.** `cargo run --release --example workplace` opens home, chat and mail with a reader and an editor, in a wide window and as on a phone (`--compact`). Everything works in memory. More screens follow.
+- **`TimeGrid::set_gap`** marks the missing hour when clocks move forward. The cursor skips it, presses and drags cannot start there, and screen readers announce the skipped times.
 - **`PageColumns`** shows folders, a list and what was chosen in it side by side, and one at a time on a phone.
 - **`MarkdownView::with_natural_size`** makes formatted text as large as its words, for messages and cards.
 - **Rows with excerpts** keep status and time at the end of the title's line, also in a narrow list, where they took a line of their own.

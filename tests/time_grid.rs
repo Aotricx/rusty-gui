@@ -159,3 +159,93 @@ fn unbounded_phone_page_owns_the_only_vertical_scroll() {
     assert!(!response.handled);
     check(&mut host);
 }
+
+#[test]
+fn a_clock_change_skips_the_missing_hour_for_pointer_keyboard_and_reader() {
+    let day = SimpleDate::new(2026, 3, 8).unwrap();
+    let other = day.add_days(1);
+    for theme in [Theme::default_dark(), Theme::default_light()] {
+        for compact in [false, true] {
+            let mut grid = TimeGrid::new([day, other]);
+            grid.set_gap(day, 120..180);
+            grid.set_gap(other, 240..270);
+            grid.set_segments(vec![
+                DaySegment::new("shift", day, 105, 185)
+                    .unwrap()
+                    .with_editable(true),
+            ]);
+            grid.reveal(90);
+            let mut h = HeadlessHost::new(
+                grid,
+                theme.clone(),
+                if compact { 320 } else { 900 },
+                680,
+                2.,
+                compact,
+            );
+            let tree = h.accessibility_tree();
+            let gap = tree
+                .iter()
+                .find(|n| n.label.contains("Clock change"))
+                .unwrap();
+            assert_eq!(gap.access_role, AccessRole::StaticText);
+            assert!(gap.label.contains(&locale::current().time_range(120, 180)));
+            let p = Point::new(
+                gap.bounds.center().x,
+                gap.bounds.y + gap.bounds.height * 0.6,
+            );
+            check(&mut h);
+            tap(&mut h, p, compact);
+            assert!(h.widget.take_action().is_none());
+            let button = MouseButton::Left;
+            let modifiers = Modifiers::default();
+            h.dispatch(&Event::PointerDown {
+                pos: p,
+                button,
+                modifiers,
+            });
+            let after = Point::new(p.x, gap.bounds.bottom() + gap.bounds.height / 4.);
+            h.dispatch(&Event::PointerMove(after));
+            h.dispatch(&Event::PointerUp {
+                pos: after,
+                button,
+                modifiers,
+            });
+            assert!(h.widget.take_intent().is_none());
+            assert_eq!(
+                h.widget.hit(after),
+                Some(GridHit::Slot(TimeSlot::new(day, 180)))
+            );
+
+            let slot = tree
+                .iter()
+                .find(|n| n.label.starts_with("New event"))
+                .unwrap()
+                .id;
+            h.perform_accessibility_action(slot, &AccessAction::Focus);
+            key(&mut h, Key::ArrowDown);
+            assert_eq!(h.widget.cursor(), TimeSlot::new(day, 180));
+            key(&mut h, Key::ArrowUp);
+            assert_eq!(h.widget.cursor().minute, 90);
+            h.perform_accessibility_action(slot, &AccessAction::Increment);
+            h.perform_accessibility_action(slot, &AccessAction::Press);
+            assert_eq!(
+                h.widget.take_action(),
+                Some(GridHit::Slot(TimeSlot::new(day, 180)))
+            );
+            h.widget.set_segments(vec![]);
+            h.widget.set_gap(day, 0..0);
+            h.layout();
+            tap(&mut h, p, compact);
+            assert_eq!(
+                h.widget.take_action(),
+                Some(GridHit::Slot(TimeSlot::new(day, 150)))
+            );
+            h.widget.set_day(other);
+            h.widget.reveal(240);
+            h.layout();
+            assert_eq!(h.widget.cursor(), TimeSlot::new(other, 270));
+            check(&mut h);
+        }
+    }
+}

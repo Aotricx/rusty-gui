@@ -1,6 +1,7 @@
 //! Selectable lists and shared scrolling geometry for tabular rows.
 mod actions;
 mod multiple;
+mod query;
 pub mod suggestion_list;
 use super::{
     card::{focus, full, ink, navigate, text_node, width},
@@ -321,6 +322,7 @@ pub struct List {
     accessories: actions::Accessories,
     excerpts: bool,
     headings: Vec<usize>,
+    marks: query::Marks,
     reveal_selection: bool,
     descriptions: bool,
     label: Option<String>,
@@ -343,6 +345,7 @@ impl List {
             accessories: Default::default(),
             excerpts: false,
             headings: Vec::new(),
+            marks: Default::default(),
             reveal_selection: false,
             descriptions,
             label: None,
@@ -722,19 +725,25 @@ impl Widget for List {
                 Some(Leading::Avatar(face)) => face.paint(c, ctx),
                 None => {}
             }
-            super::line_label(
-                c,
-                title,
-                &item.title,
-                copy_size(ctx),
-                if unread {
-                    crate::FontWeight::Bold
-                } else {
-                    crate::FontWeight::Medium
-                },
-                if item.disabled { muted } else { p.text },
-                false,
-            );
+            let title_ink = if item.disabled { muted } else { p.text };
+            if self.marks.is_empty() {
+                super::line_label(
+                    c,
+                    title,
+                    &item.title,
+                    copy_size(ctx),
+                    if unread {
+                        crate::FontWeight::Bold
+                    } else {
+                        crate::FontWeight::Medium
+                    },
+                    title_ink,
+                    false,
+                );
+            } else {
+                self.marks
+                    .paint(c, title, &item.title, title_ink, ctx, false);
+            }
             if item.disabled {
                 let len = width(&item.title, copy_size(ctx)).min(title.width);
                 c.fill_rect(
@@ -744,7 +753,9 @@ impl Widget for List {
             }
             for (s, r) in [(&item.description, desc), (&item.meta, meta)] {
                 if let Some(v) = s {
-                    if self.excerpts && r == desc && r.width > 0. {
+                    if !self.marks.is_empty() && r == desc {
+                        self.marks.paint(c, r, v, muted, ctx, true);
+                    } else if self.excerpts && r == desc && r.width > 0. {
                         let size = t.type_scale.label;
                         let words = crate::text::TextLayout::wrapped(
                             v,
