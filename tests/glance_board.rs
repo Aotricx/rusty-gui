@@ -370,7 +370,11 @@ fn a_card_that_is_put_away_stands_below_and_comes_in_by_press_pull_and_key() {
     h.layout();
     pull(&mut h, hold, to);
     h.dispatch(&mouse(to, false));
-    assert!(now(&h).starts_with("small water, small speed"), "{}", now(&h));
+    assert!(
+        now(&h).starts_with("small water, small speed"),
+        "{}",
+        now(&h)
+    );
     assert!(h.widget.borrow_mut().undo());
     assert!(!now(&h).contains("water"));
 

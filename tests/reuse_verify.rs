@@ -248,12 +248,13 @@ fn assert_no_silent_change(section: &'static str) {
     );
 }
 
-/// The page of the glance cards opens on the first of its four shelves.
+/// The page of the glance cards opens on the first of its five shelves.
 #[test]
 fn the_other_shelves_of_glance() {
     assert_no_silent_change("glance-body");
     assert_no_silent_change("glance-home");
     assert_no_silent_change("glance-time");
+    assert_no_silent_change("glance-board");
 }
 
 /// One test for each section, so that they run beside each other.

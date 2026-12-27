@@ -1604,6 +1604,10 @@ impl GalleryApp {
                 panel("", vec![full(board)])
             };
             cards.extend(glance::SHELVES[at].2.iter().map(board));
+            if cards.is_empty() {
+                let own = Item::Ambient(Box::new(glance::board::Sample::new()), Rect::ZERO);
+                cards.push(panel("", vec![full(own)]));
+            }
         }
     }
     fn sync_motion(&mut self, host: &UiContext<'_>) {

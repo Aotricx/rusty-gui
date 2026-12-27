@@ -60,7 +60,7 @@ fn ringing(size: GlanceSize, state: GlanceState) -> Box<dyn Widget> {
 }
 
 /// A family and a team around the world, at 7:30 in the evening at home.
-fn places() -> WorldHours {
+pub fn places() -> WorldHours {
     let at = 1_772_994_600;
     let place = |name: &str, hours: i32| LocalClock::new(name, &TimeZone::fixed(hours * 3600), at);
     WorldHours::new(

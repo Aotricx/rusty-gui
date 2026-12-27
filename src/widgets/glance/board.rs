@@ -25,7 +25,8 @@ pub struct BoardCard {
     widget: Box<dyn Widget>,
 }
 impl BoardCard {
-    /// A medium card. The key stays the same for good, so that a saved arrangement finds it.
+    /// A medium card. The key stays the same for good, so that a saved arrangement finds it. Give
+    /// the widget no size of its own, so that it follows the place it gets.
     #[must_use]
     pub fn new(
         key: impl Into<String>,
@@ -205,7 +206,7 @@ struct Drag {
 /// Cards in three sizes on a grid that a person arranges.
 ///
 /// The board is as wide as its place and as tall as its cards need, so it stands in a page that
-/// scrolls. Two columns fit on a phone. The cards keep their order in every width.
+/// scrolls. Leave some room around it, as the round buttons hang over the corners of the cards. Two columns fit on a phone. The cards keep their order in every width.
 ///
 /// While it is being arranged, pull a card to another place, pull its corner to make it small,
 /// medium or large, and take it off with its button. The cards that are put away stand below, and
@@ -1168,8 +1169,9 @@ impl GlanceBoard {
         let t = ctx.theme;
         let (p, s, r) = (&t.palette, t.spacing, self.cells[i].rect);
         let half = if ctx.compact { s.s3 + s.s0_5 } else { s.s3 };
-        let o = Point::new(r.x + half, r.y + half);
-        let disc = Rect::new(r.x, r.y, half * 2., half * 2.);
+        // It hangs over the corner, so that it hides no word of the card.
+        let o = Point::new(r.x + half - s.s2, r.y + half - s.s2);
+        let disc = Rect::new(o.x - half, o.y - half, half * 2., half * 2.);
         let whole = CornerRadii::all(half);
         let fill = match () {
             () if self.pressed == Some(part) => p.press,
