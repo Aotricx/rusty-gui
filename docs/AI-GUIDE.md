@@ -233,6 +233,8 @@ They open no microphone and play nothing: feed them, and take what the person as
 | Captions word by word | `LiveCaptions` | `LiveCaptions::new([CaptionWord::new("Low", 0, 240)])`, `push`, `set_time`, `take_seek()` |
 
 ### Living Figures
+
+[Charts with accessible tables and paging](series-charts.md)
 Guide: [figures.md](site/figures.md). See `examples/figures.rs`.
 
 | Need | Widget | Key Constructors & Methods |

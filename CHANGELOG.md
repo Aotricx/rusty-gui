@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `BarChart::bullet` shows actual and target together on a shared scale. Give it a title and (name, actual, target) rows. Negative or nonfinite pairs are missing. The returned `SeriesChart` pages by touch or keyboard and exposes a table to screen readers.
 - **A `List` with rows that open.** `ListRowItem::branch` gives a row an arrow and `at_depth` sets those below it further in, as the messages of a conversation. Right and Left open, close and go in and out, and `List::take_toggle` tells the application which rows to add. `ListRowItem` has two new fields, `depth` and `expanded`: code that lists all of them needs `..Default::default()`.
 - **`List::with_letter_keys`** lets J and K move like the arrows.
 - **`WindowRoot::was_taken`** tells whether a control took the event, so that Delete in a search field deletes no mail behind it.
