@@ -37,6 +37,7 @@ fn every_card_passes_the_audit_in_every_size_state_and_theme() {
     for (name, make) in glance::samples().iter().chain(travel::MOMENTS) {
         // These samples show a state of their own instead.
         let own_state = matches!(*name, "missing" | "cooling" | "light" | "car");
+        let own_state = matches!(*name, "missing" | "cooling" | "light");
         for size in GlanceSize::ALL {
             for state in [
                 GlanceState::Live,
@@ -180,4 +181,44 @@ fn the_compass_turns_the_map_with_the_heading() {
     assert!(h.widget.heading_up());
     assert!(settle(&mut h) > 0);
     assert!(!h.is_tick_armed());
+}
+
+#[test]
+fn the_speed_glides_warns_above_the_limit_and_starts_a_new_trip() {
+    let mut h = large(travel::speed());
+    h.layout();
+    assert!(!h.widget.is_over() && !h.is_tick_armed());
+    h.widget.set_speed(58.);
+    assert!(h.widget.is_over());
+    h.layout();
+    assert!(settle(&mut h) > 0);
+    h.widget.set_speed(f32::NAN);
+    assert_eq!(h.widget.speed(), 0.);
+    h.layout();
+    h.click_on("New trip").expect("Large has the button");
+    assert!(h.widget.take_reset() && !h.widget.take_reset());
+    h.press_key(Key::Enter);
+    assert!(h.widget.take_reset());
+}
+
+#[test]
+fn a_flight_glides_tells_a_new_gate_and_keeps_the_bell() {
+    let mut h = large(travel::flight());
+    h.layout();
+    assert!(!h.is_tick_armed());
+    h.widget.set_progress(0.8);
+    h.widget.set_fact("Gate", "C4");
+    h.layout();
+    assert!(settle(&mut h) > 0);
+    let said = format!("{:?}", h.accessibility_tree());
+    assert!(said.contains("Gate C4") && !said.contains("B12"));
+    h.widget.set_progress(f32::NAN);
+    assert_eq!(h.widget.progress(), 0.);
+    h.layout();
+    h.click_on("Tell me before landing")
+        .expect("Large has the bell");
+    assert_eq!(h.widget.take_reminder(), Some(true));
+    h.press_key(Key::Enter);
+    assert_eq!(h.widget.take_reminder(), Some(false));
+    assert_eq!(h.widget.take_reminder(), None);
 }

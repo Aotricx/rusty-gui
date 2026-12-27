@@ -6,6 +6,31 @@
 use super::{draw_icon, line_label};
 use crate::{font, prelude::*};
 
+/// The size and state of a widget with a `card`.
+macro_rules! glance_accessors {
+    () => {
+        /// Chooses one of the three layouts. Without this the rectangle decides.
+        #[must_use]
+        pub fn with_size(mut self, size: GlanceSize) -> Self {
+            self.card.set_size(Some(size));
+            self
+        }
+        /// Changes the layout. The same shapes move to their new places.
+        pub fn set_size(&mut self, size: Option<GlanceSize>) {
+            self.card.set_size(size);
+        }
+        /// Says whether the readings are current, old, or not there yet.
+        #[must_use]
+        pub fn with_state(mut self, state: GlanceState) -> Self {
+            self.card.set_state(state);
+            self
+        }
+        /// Changes how far the readings can be trusted.
+        pub fn set_state(&mut self, state: GlanceState) {
+            self.card.set_state(state);
+        }
+    };
+}
 mod activity_rings;
 mod days;
 mod heart_rate;
@@ -17,14 +42,19 @@ pub use activity_rings::{ActivityDay, ActivityGoal, ActivityRings, ActivityWords
 pub use heart_rate::{HeartRate, HeartWords, HeartZone};
 pub use sleep::{SleepNight, SleepStage, SleepWords};
 
+mod flight;
 mod line;
 mod navigation;
+mod speed_trip;
 mod street_map;
+pub use flight::FlightCard;
 pub use navigation::{Navigation, RouteStep, RouteTurn, draw_turn};
 pub use street_map::{Ground, Street, StreetMap};
 
 mod car_charge;
 pub use car_charge::*;
+pub use speed_trip::SpeedTrip;
+pub use street_map::{MapGround, MapStreet, StreetMap};
 mod home_energy;
 pub use home_energy::*;
 mod home_parts;
@@ -558,4 +588,72 @@ impl GlanceCard {
         }
         line_label(c, row, words, size, FontWeight::Regular, ink, false);
     }
+}
+
+/// Paints a round button of `strip` with a symbol: `strong` for the main action of the card.
+fn paint_round(
+    c: &mut Canvas<'_>,
+    strip: &ActionStrip,
+    (key, place, icon): (&str, Rect, IconName),
+    strong: Option<Color>,
+    ctx: &UiContext<'_>,
+) {
+    let t = ctx.theme;
+    let p = &t.palette;
+    let side = place.width.min(place.height).min(t.control_heights.lg);
+    let r = Rect::new(
+        place.center().x - side * 0.5,
+        place.center().y - side * 0.5,
+        side,
+        side,
+    );
+    let round = CornerRadii::all(side * 0.5);
+    let (held, over) = (strip.pressed() == key, strip.hovered() == key);
+    let ink = if let Some(color) = strong {
+        let deep = if held { 0.2 } else { 0.1 };
+        let fill = if held || over {
+            color.mix(p.text, deep)
+        } else {
+            color
+        };
+        c.fill_rounded_rect(r, round, fill);
+        navigation::on_color(color, t)
+    } else {
+        c.fill_rounded_rect(r, round, p.surface_sunken);
+        if held || over {
+            c.fill_rounded_rect(r, round, if held { p.press } else { p.hover });
+        }
+        p.text
+    };
+    let size = t.spacing.s4;
+    let at = Rect::new(
+        r.center().x - size * 0.5,
+        r.center().y - size * 0.5,
+        size,
+        size,
+    );
+    draw_icon(c, at, icon, t.input_border_width(), ink);
+    if strip.keyboard && ctx.is_focused(strip.id()) && strip.focus == key {
+        c.draw_focus_ring(r, round, t.focus_width, t.focus_offset, p.focus);
+    }
+}
+
+/// One line at the right end of `row`.
+fn right_label(
+    c: &mut Canvas<'_>,
+    row: Rect,
+    text: &str,
+    (size, weight): (f32, FontWeight),
+    ink: Color,
+) {
+    let wide = font::measure_text(text, size, weight).width.ceil() + 1.;
+    let wide = wide.min(row.width);
+    let row = Rect::new(row.right() - wide, row.y, wide, row.height);
+    line_label(c, row, text, size, weight, ink, false);
+}
+
+/// The parts of a spoken description, without the empty ones.
+fn spoken<'a>(parts: impl IntoIterator<Item = &'a str>) -> String {
+    let parts: Vec<_> = parts.into_iter().filter(|p| !p.is_empty()).collect();
+    crate::untrusted::display_text(&parts.join(", ")).into_owned()
 }

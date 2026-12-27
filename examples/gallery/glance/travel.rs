@@ -2,9 +2,17 @@ use super::Make;
 use rusty_gui::prelude::*;
 
 /// Subject and card.
-pub const SAMPLES: &[(&str, Make)] = &[("navigation", |size, state| {
-    Box::new(navigation().with_size(size).with_state(state))
-})];
+pub const SAMPLES: &[(&str, Make)] = &[
+    ("navigation", |size, state| {
+        Box::new(navigation().with_size(size).with_state(state))
+    }),
+    ("speed", |size, state| {
+        Box::new(speed().with_size(size).with_state(state))
+    }),
+    ("flight", |size, state| {
+        Box::new(flight().with_size(size).with_state(state))
+    }),
+];
 
 /// Moments that a picture of the board does not show, for a look at them.
 #[allow(dead_code)]
@@ -18,10 +26,21 @@ pub const MOMENTS: &[(&str, Make)] = &[
         card.set_preview(Some(5));
         Box::new(card)
     }),
+    ("fast", |size, state| {
+        let card = speed().with_speed(58.);
+        Box::new(card.with_size(size).with_state(state))
+    }),
+    ("gate", |size, state| {
+        let card = flight()
+            .with_progress(0.)
+            .with_reminder("Tell me when boarding starts", true);
+        let card = card.with_headline("24 min", "until boarding");
+        Box::new(card.with_size(size).with_state(state))
+    }),
     ("arrived", |size, state| {
         let card = navigation().with_progress(5000.);
         let card = card
-            .with_summary("7 min", "1.6 km  ·  10:46")
+            .with_summary("Trip 7 min", "1.6 km  ·  until 10:46")
             .with_speed("0", "km/h");
         Box::new(card.with_size(size).with_state(state))
     }),
@@ -49,7 +68,7 @@ pub fn town() -> StreetMap {
         ("Harbor Street", 372.),
     ];
     for (name, x) in avenues {
-        streets.push(Street::new(name, points(&[(x, -620.), (x, 560.)])).with_width(22.));
+        streets.push(MapStreet::new(name, points(&[(x, -620.), (x, 560.)])).with_width(22.));
     }
     let across = [
         ("North Row", -480.),
@@ -63,7 +82,7 @@ pub fn town() -> StreetMap {
     ];
     for (name, y) in across {
         let width = if name == "Oak Avenue" { 26. } else { 20. };
-        streets.push(Street::new(name, points(&[(-520., y), (560., y)])).with_width(width));
+        streets.push(MapStreet::new(name, points(&[(-520., y), (560., y)])).with_width(width));
     }
     let mut map = StreetMap::new(streets);
     // Houses stand in the corners of the blocks, never twice the same way.
@@ -77,17 +96,17 @@ pub fn town() -> StreetMap {
                 points(&[(a, b), (c, b), (c, d), (a, d)])
             };
             match (i * 3 + j * 5) % 7 {
-                0 => map = map.with_ground(Ground::Park, block(0., 0., 1., 1.)),
+                0 => map = map.with_ground(MapGround::Park, block(0., 0., 1., 1.)),
                 1 | 4 => {
                     map = map
-                        .with_ground(Ground::Building, block(0.1, 0.1, 0.5, 0.86))
-                        .with_ground(Ground::Building, block(0.62, 0.1, 0.9, 0.46));
+                        .with_ground(MapGround::Building, block(0.1, 0.1, 0.5, 0.86))
+                        .with_ground(MapGround::Building, block(0.62, 0.1, 0.9, 0.46));
                 }
-                2 | 5 => map = map.with_ground(Ground::Building, block(0.12, 0.12, 0.88, 0.44)),
+                2 | 5 => map = map.with_ground(MapGround::Building, block(0.12, 0.12, 0.88, 0.44)),
                 _ => {
                     map = map
-                        .with_ground(Ground::Building, block(0.1, 0.54, 0.44, 0.9))
-                        .with_ground(Ground::Building, block(0.56, 0.12, 0.88, 0.9));
+                        .with_ground(MapGround::Building, block(0.1, 0.54, 0.44, 0.9))
+                        .with_ground(MapGround::Building, block(0.56, 0.12, 0.88, 0.9));
                 }
             }
         }
@@ -117,4 +136,26 @@ pub fn navigation() -> Navigation {
         .with_progress(610.)
         .with_speed("26", "km/h")
         .with_summary("4 min", "710 m  ·  10:42")
+}
+
+pub fn speed() -> SpeedTrip {
+    // A start, a wait at a crossing, and then the open road.
+    let trace = [
+        0., 4., 12., 21., 28., 31., 30., 26., 14., 3., 0., 0., 6., 17., 27., 34., 38., 41., 40.,
+        36., 33., 37., 43., 46., 44., 42.,
+    ];
+    SpeedTrip::new(120.)
+        .with_speed(42.)
+        .with_limit(50., "Limit 50")
+        .with_trace(trace)
+        .with_trip("12.4 km", "32 min  ·  average 23")
+}
+
+pub fn flight() -> FlightCard {
+    FlightCard::new(("Fern Bay", "14:05"), ("North Tor", "17:40"))
+        .with_title("Flight 218")
+        .with_headline("1 h 24 min", "until landing")
+        .with_facts([("Gate", "B12"), ("Seat", "14C"), ("Belt", "3")])
+        .with_progress(0.61)
+        .with_reminder("Tell me before landing", false)
 }

@@ -10,14 +10,14 @@ use std::{cell::RefCell, collections::HashMap, sync::Arc};
 
 /// A street of a [`StreetMap`]. Places are meters east and south of any fixed point.
 #[derive(Clone, Debug)]
-pub struct Street {
+pub struct MapStreet {
     name: String,
     line: Line,
     width: f32,
     /// Distances at which other streets meet it, for the places of its name.
     meets: Vec<f32>,
 }
-impl Street {
+impl MapStreet {
     /// A street along `points`, twelve meters wide. An empty name is not written.
     pub fn new(name: impl Into<String>, points: impl IntoIterator<Item = Point>) -> Self {
         Self {
@@ -38,7 +38,7 @@ impl Street {
 /// What covers a piece of land.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
-pub enum Ground {
+pub enum MapGround {
     /// A house or a hall.
     Building,
     /// Grass and trees.
@@ -60,13 +60,13 @@ struct Crossing {
 /// loaded from anywhere.
 #[derive(Clone, Debug, Default)]
 pub struct StreetMap {
-    streets: Vec<Street>,
-    ground: Vec<(Ground, Vec<Point>)>,
+    streets: Vec<MapStreet>,
+    ground: Vec<(MapGround, Vec<Point>)>,
     crossings: Vec<Crossing>,
 }
 impl StreetMap {
     /// A map of these streets.
-    pub fn new(streets: impl IntoIterator<Item = Street>) -> Self {
+    pub fn new(streets: impl IntoIterator<Item = MapStreet>) -> Self {
         let mut map = Self {
             streets: streets.into_iter().filter(|s| !s.line.is_empty()).collect(),
             ..Self::default()
@@ -76,7 +76,11 @@ impl StreetMap {
     }
     /// Adds the outline of a building, a park or water.
     #[must_use]
-    pub fn with_ground(mut self, kind: Ground, outline: impl IntoIterator<Item = Point>) -> Self {
+    pub fn with_ground(
+        mut self,
+        kind: MapGround,
+        outline: impl IntoIterator<Item = Point>,
+    ) -> Self {
         let outline: Vec<_> = outline
             .into_iter()
             .filter(|p| p.x.is_finite() && p.y.is_finite())
@@ -250,19 +254,19 @@ pub(super) fn paint_map(
     let land = p.surface_sunken;
     let road = road_color(t);
     c.fill_rect(view.window, land);
-    let shade = |kind: Ground| match kind {
-        Ground::Building => land.mix(
+    let shade = |kind: MapGround| match kind {
+        MapGround::Building => land.mix(
             p.border_subtle,
             if t.mode == ThemeMode::Dark { 0.55 } else { 0.4 },
         ),
-        Ground::Park => land.mix(state.tint(theme_presets::data_color(t, 5), t), 0.14),
-        Ground::Water => land.mix(state.tint(theme_presets::data_color(t, 0), t), 0.2),
+        MapGround::Park => land.mix(state.tint(theme_presets::data_color(t, 5), t), 0.14),
+        MapGround::Water => land.mix(state.tint(theme_presets::data_color(t, 0), t), 0.2),
     };
     for (kind, outline) in &map.ground {
         let outline: Vec<_> = outline.iter().map(|&q| view.show(q)).collect();
         if view.sees(&outline) {
             let soft = match kind {
-                Ground::Building => t.radii.xs,
+                MapGround::Building => t.radii.xs,
                 _ => t.radii.lg,
             };
             c.fill_polygon(&soft_shape(&outline, soft), shade(*kind));

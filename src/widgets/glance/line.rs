@@ -308,3 +308,78 @@ pub(super) fn turn_between(from: f32, to: f32) -> f32 {
     use std::f32::consts::{PI, TAU};
     (to - from + PI).rem_euclid(TAU) - PI
 }
+
+/// Points of a circle's edge between two directions of a clock face, clockwise.
+pub(super) fn arc(center: Point, radius: f32, from: f32, to: f32) -> Vec<Point> {
+    let steps = ((to - from).abs() * radius * 0.25).clamp(6., 160.) as usize;
+    (0..=steps)
+        .map(|i| {
+            let angle = from + (to - from) * i as f32 / steps as f32;
+            add(center, times(toward(angle), radius))
+        })
+        .collect()
+}
+
+/// A smooth line through all of `points`, which go from left to right. It never swings past them.
+pub(super) fn smooth(points: &[Point]) -> Vec<Point> {
+    let n = points.len();
+    if n < 3 {
+        return points.to_vec();
+    }
+    let slope = |i: usize| {
+        let d = sub(points[i + 1], points[i]);
+        d.y / d.x.max(1e-4)
+    };
+    let tangent = |i: usize| {
+        if i == 0 || i + 1 == n {
+            return 0.;
+        }
+        let (a, b) = (slope(i - 1), slope(i));
+        if a * b <= 0. {
+            0.
+        } else {
+            2. * a * b / (a + b)
+        }
+    };
+    let mut out = vec![points[0]];
+    for i in 0..n - 1 {
+        let (a, b) = (points[i], points[i + 1]);
+        let wide = b.x - a.x;
+        let (m, k) = (tangent(i) * wide, tangent(i + 1) * wide);
+        let steps = (wide / 2.).clamp(1., 12.) as usize;
+        for j in 1..=steps {
+            let t = j as f32 / steps as f32;
+            let (t2, t3) = (t * t, t * t * t);
+            let y = (2. * t3 - 3. * t2 + 1.) * a.y
+                + (t3 - 2. * t2 + t) * m
+                + (3. * t2 - 2. * t3) * b.y
+                + (t3 - t2) * k;
+            out.push(Point::new(a.x + wide * t, y));
+        }
+    }
+    out
+}
+
+/// Paints the area under `line` down to `floor`, stronger at the line than at the floor.
+pub(super) fn area(c: &mut Canvas<'_>, line: &[Point], floor: f32, color: Color) {
+    let (Some(first), Some(last)) = (line.first(), line.last()) else {
+        return;
+    };
+    let mut shape = line.to_vec();
+    shape.push(Point::new(last.x, floor));
+    shape.push(Point::new(first.x, floor));
+    let top = line.iter().fold(floor, |y, p| y.min(p.y));
+    // Strips end on whole device pixels, or each border would be painted twice.
+    let scale = c.scale_factor().max(1.);
+    let snap = |y: f32| (y * scale).round() / scale;
+    let steps = ((floor - top) / 2.).clamp(1., 64.) as usize;
+    for i in 0..steps {
+        let at = |i: usize| snap(top + (floor - top) * i as f32 / steps as f32);
+        let (y, end) = (at(i), at(i + 1));
+        let left = first.x.floor();
+        c.push_clip(Rect::new(left, y, last.x.ceil() - left, end - y));
+        let t = 1. - (i as f32 + 0.5) / steps as f32;
+        c.fill_polygon(&shape, color.with_opacity(0.03 + 0.27 * t));
+        c.pop_clip();
+    }
+}

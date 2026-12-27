@@ -12,6 +12,8 @@
 - **`ColorPicker`** Preview a color against a background and see whether it has enough contrast for ordinary or large text. [Studio](docs/site/studio.md)
 - **Glance cards** answer one question in a small, a medium and a large layout, and move their shapes when the size changes. `GlanceState` marks an old, lost or missing reading. `GlanceCard` is the frame for your own. [Glance cards for travel](docs/site/glance-travel.md)
 - **`Navigation`** gives directions turn by turn on a map drawn from your own streets. The arrow glides between positions, the map can turn with the heading, and a pressed step shows its place.
+- **`SpeedTrip`** shows the speed on a dial with the limit of the road, the last minutes as a line and the trip.
+- **`FlightCard`** shows how far a flight is on an arc over the globe, the time until the next thing, and the gate and seat. A new gate is read out.
 - **`Thermostat`** sets the temperature of a room on a dome you drag, and shows the plan of the day. **`RoomLight`** switches, dims and tints a lamp in the color it gives. [Glance cards for the home](docs/site/glance-home.md)
 - **`CarCharge`** shows how far a car is charged by filling the car itself. Start, stop and set the limit on the card. [Glance cards for the home](docs/site/glance-home.md#carcharge)
 - **`SleepNight`** draws a night as one line through the depths of sleep, in the colors of dusk. Point at a phase to see when it began and ended. [Body and health at a glance](docs/site/glance-body.md#sleepnight)

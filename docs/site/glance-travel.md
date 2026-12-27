@@ -3,6 +3,8 @@
 | You want to | Use |
 | --- | --- |
 | Give directions turn by turn | [`Navigation`](#navigation) |
+| Show the speed and the trip | [`SpeedTrip`](#speedtrip) |
+| Follow a flight | [`FlightCard`](#flightcard) |
 
 A glance card answers one question. It has three layouts of their own: small for one number
 or shape, medium with what belongs around it, and large with the whole story and its controls.
@@ -30,10 +32,10 @@ use rusty_gui::prelude::*;
 // Meters east and south of any fixed point.
 let at = |x: f32, y: f32| Point::new(x, y);
 let map = StreetMap::new([
-    Street::new("Elm Street", [at(0., -300.), at(0., 300.)]),
-    Street::new("Oak Avenue", [at(-300., -120.), at(400., -120.)]).with_width(16.),
+    MapStreet::new("Elm Street", [at(0., -300.), at(0., 300.)]),
+    MapStreet::new("Oak Avenue", [at(-300., -120.), at(400., -120.)]).with_width(16.),
 ])
-.with_ground(Ground::Park, [at(20., -90.), at(90., -90.), at(90., 0.), at(20., 0.)]);
+.with_ground(MapGround::Park, [at(20., -90.), at(90., -90.), at(90., 0.), at(20., 0.)]);
 
 let mut card = Navigation::new(map, [at(0., 200.), at(0., -120.), at(300., -120.)])
     .with_steps([
@@ -52,7 +54,8 @@ assert_eq!(card.route_length(), 620.);
 
 The arrow glides from one position to the next in the time you set with `with_fix_interval`,
 a second by default. The map goes out by itself until the next turn is in the picture.
-`with_distance_format` writes distances your way, for example in miles.
+At the end change the summary to one about the whole trip, such as "Trip 7 min", because it
+stands where the time left stood. `with_distance_format` writes distances your way, for example in miles.
 
 In the large size press a step to see its place on the map, and press it again to go back to the
 position. Up and Down walk through the steps, and Escape goes back. `take_preview` tells your app
@@ -61,3 +64,61 @@ changes and get the distance, the time and the speed as the description.
 
 The card knows no roads and looks for no way: pass the streets, the route and the steps of your
 own service. Do not use it as the only guide on the road.
+
+## SpeedTrip
+
+Show how fast it goes, the limit of the road, the last minutes and the trip so far.
+
+```shot
+name: widget-speed
+frame: window
+alt: A dial at 42 kilometers an hour below a limit of 50, small, medium and large, with the last minutes as a line
+```
+
+```rust
+use rusty_gui::prelude::*;
+
+let mut card = SpeedTrip::new(120.)
+    .with_limit(50., "Limit 50")
+    .with_trip("12.4 km", "32 min · average 23")
+    .with_trace([0., 12., 28., 31., 26., 3., 0., 17., 34., 41., 37., 42.]);
+card.set_speed(58.);
+assert!(card.is_over());
+```
+
+The number is the top of the dial in your unit; `with_unit` names it and `with_format` writes it.
+Call `set_speed` with each reading and `set_trace` with the last ones, evenly apart. Above the
+limit the end of the arc turns red and the words get a warning sign. Pass `None` to `set_limit`
+where no limit is known. The large size has a button for a new trip, by mouse, touch, Enter or
+Space: `take_reset` says when it was pressed, and your app clears the numbers.
+
+## FlightCard
+
+Show how long it is until the next thing, how far the flight is, and what to know on the way.
+
+```shot
+name: widget-flight
+frame: window
+alt: A plane on an arc between two coasts, one hour and 24 minutes until landing, small, medium and large, with times, gate and seat
+```
+
+```rust
+use rusty_gui::prelude::*;
+
+let mut card = FlightCard::new(("Fern Bay", "14:05"), ("North Tor", "17:40"))
+    .with_title("Flight 218")
+    .with_headline("24 min", "until boarding")
+    .with_facts([("Gate", "B12"), ("Seat", "14C"), ("Belt", "3")])
+    .with_reminder("Tell me when boarding starts", false);
+card.set_fact("Gate", "C4");
+card.set_headline("1 h 24 min", "until landing");
+card.set_progress(0.6);
+assert_eq!(card.progress(), 0.6);
+```
+
+Times and places are your words, so each can be in the time of its own place. `set_progress`
+takes the part of the way that is done, from 0 at the gate to 1 after landing, and the plane
+glides there. Put the most important fact first: medium shows two and large three. A changed fact
+is read out by screen readers. The bell of the large size works by mouse, touch, Enter or Space;
+`take_reminder` gives its new state, and your app sends the reminder. The globe is a drawing and
+does not show where the places really are.
