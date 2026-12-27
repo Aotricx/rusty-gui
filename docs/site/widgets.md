@@ -70,7 +70,7 @@ Use `LiveNote` for an editable Markdown file. Click a block to edit it,
 drag to select rendered words, or switch to `NoteMode::Raw` to see every
 byte. In `NoteMode::Reader` checkboxes stay fixed and links still report
 their destination. Give the note its own viewport and save `source()`
-directly to preserve line endings and unknown markup.
+directly to preserve line endings and unknown markup. Undo and redo restore the insertion point even when neighboring letters are identical.
 
 Use `PictureBlock` for an image that arrives later. Keep its `token()`
 with the request. Only a reply to that attempt can change the picture.

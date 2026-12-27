@@ -193,3 +193,18 @@ fn removing_a_heading_marker_does_not_duplicate_the_merged_paragraph() {
     assert!(tree.find_by_name("Introduction Second").is_none());
     assert!(tree.find_by_name("Last").is_some());
 }
+
+#[test]
+fn undo_and_redo_keep_the_insertion_point_among_repeated_letters() {
+    let mut h = host("book");
+    h.focused = Some(h.widget.id());
+    h.widget.activate_at(1);
+    h.layout();
+    h.type_text("o");
+    assert_eq!(h.widget.selection(), Some(2..2));
+    assert!(h.widget.undo());
+    assert_eq!(h.widget.selection(), Some(1..1));
+    assert!(h.widget.redo());
+    h.type_text("!");
+    assert_eq!(h.widget.source(), "bo!ook");
+}
