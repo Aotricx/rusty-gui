@@ -210,7 +210,7 @@ pub struct TestResults {
     suite_labels: Vec<String>,
     fonts: u64,
     // A parent can offer a different width during measure than during layout.
-    measured: std::cell::Cell<Option<(f32, u64, usize)>>,
+    measured: std::sync::Mutex<Option<(f32, u64, usize)>>,
     /// Visible rows and the text of their failure lines, rebuilt when either could change.
     shown: Vec<Row>,
     lines: Vec<String>,
@@ -334,7 +334,7 @@ impl TestResults {
             .unwrap_or(0)]
     }
     fn refresh(&mut self) {
-        self.measured.take();
+        self.measured = Default::default();
         self.fonts = font::tracking_key();
         (self.shown, self.lines) = self.rows_at(self.wrap);
     }
@@ -720,16 +720,16 @@ impl Widget for TestResults {
         let fonts = font::tracking_key();
         let count = if self.wrap == wrap && self.fonts == fonts {
             self.shown.len()
-        } else if let Some((_, _, n)) = self
-            .measured
-            .get()
-            .filter(|&(w, f, _)| (w, f) == (wrap, fonts))
-        {
-            n
         } else {
-            let n = self.rows_at(wrap).0.len();
-            self.measured.set(Some((wrap, fonts, n)));
-            n
+            let mut measured = self.measured.lock().unwrap_or_else(|e| e.into_inner());
+            match *measured {
+                Some((w, f, n)) if (w, f) == (wrap, fonts) => n,
+                _ => {
+                    let n = self.rows_at(wrap).0.len();
+                    *measured = Some((wrap, fonts, n));
+                    n
+                }
+            }
         };
         let rows = RowList::height(
             count.max(1),

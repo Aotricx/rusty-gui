@@ -9,9 +9,9 @@ use crate::{
     Semantics, Theme, UiContext, font, widgets::ButtonVariant,
 };
 use std::{
-    cell::{Cell, OnceCell},
     cmp::Ordering,
     collections::{HashMap, VecDeque},
+    sync::{Mutex, OnceLock},
 };
 
 /// Most models compared.
@@ -228,10 +228,10 @@ pub struct EvalBoard {
     models: Vec<String>,
     cases: Vec<EvalCase>,
     // Names survive score updates. Only a font change or new cases change their widths.
-    widest: Cell<Option<(u64, f32, f32)>>,
-    by_id: OnceCell<HashMap<String, usize>>,
-    order: OnceCell<Vec<usize>>,
-    means: [OnceCell<Option<EvalScore>>; MAX_MODELS],
+    widest: Mutex<Option<(u64, f32, f32)>>,
+    by_id: OnceLock<HashMap<String, usize>>,
+    order: OnceLock<Vec<usize>>,
+    means: [OnceLock<Option<EvalScore>>; MAX_MODELS],
     regressions: usize,
     running: usize,
     only_worse: bool,
@@ -256,9 +256,9 @@ impl EvalBoard {
                 .map(|(m, n)| named(m.as_ref(), &format!("Model {n}")))
                 .collect(),
             cases: Vec::new(),
-            widest: Cell::default(),
-            by_id: OnceCell::new(),
-            order: OnceCell::new(),
+            widest: Mutex::default(),
+            by_id: OnceLock::new(),
+            order: OnceLock::new(),
             means: Default::default(),
             regressions: 0,
             running: 0,
@@ -279,7 +279,7 @@ impl EvalBoard {
     #[must_use]
     pub fn with_cases(mut self, cases: Vec<EvalCase>) -> Self {
         self.cases = distinct(cases, |c| &c.id);
-        self.widest.take();
+        self.widest = Mutex::default();
         self.by_id.take();
         self.order.take();
         self.means = Default::default();
@@ -690,7 +690,8 @@ impl Model for EvalBoard {
         let least = (iw * 0.34).clamp(s.s8 * 4., s.s8 * 9.);
         let spare = iw - s.s2 - n as f32 * (s.s8 * 4. + col_gap);
         let fonts = font::tracking_key();
-        let longest = match self.widest.get() {
+        let mut widest = self.widest.lock().unwrap_or_else(|e| e.into_inner());
+        let longest = match *widest {
             Some((generation, size, width)) if (generation, size) == (fonts, m.copy) => width,
             _ => {
                 let width = self
@@ -698,10 +699,11 @@ impl Model for EvalBoard {
                     .iter()
                     .map(|c| width_of(&c.name, m.copy, FontWeight::Medium))
                     .fold(0., f32::max);
-                self.widest.set(Some((fonts, m.copy, width)));
+                *widest = Some((fonts, m.copy, width));
                 width
             }
         };
+        drop(widest);
         let name_w = (longest + m.icon + s.s2 * 3.).min(spare).max(least);
         let columns_w = iw - name_w - s.s2;
         let col_w = if n > 0 {

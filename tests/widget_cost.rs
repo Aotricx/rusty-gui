@@ -190,3 +190,30 @@ fn moving_over_a_trace_does_not_rebuild_the_frame_list() {
         work
     });
 }
+
+#[test]
+fn reading_daily_spend_reuses_the_grouped_breakdown() {
+    same_page(|n| {
+        let mut meter = CostMeter::new("June", 100.).with_days(vec![1., 2.], 30);
+        for i in 0..n {
+            meter = meter.with_part(format!("Tool {i}"), 1.);
+        }
+        let mut h = host(meter);
+        h.layout();
+        let work = bytes(|| h.layout());
+        assert_eq!(h.widget.spent(), 3.);
+        let others = format!("{} others", n - 5);
+        assert!(
+            h.accessibility_tree()
+                .iter()
+                .any(|row| row.label.starts_with(&others))
+        );
+        h.widget = h.widget.with_part("Latest", 12.);
+        assert!(
+            h.accessibility_tree()
+                .iter()
+                .any(|row| row.label.starts_with("Latest"))
+        );
+        work
+    });
+}

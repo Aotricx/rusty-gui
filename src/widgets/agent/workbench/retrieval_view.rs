@@ -12,8 +12,8 @@ use crate::{
     UiContext, font, widgets::ButtonVariant,
 };
 use std::{
-    cell::OnceCell,
     collections::{HashMap, HashSet, VecDeque},
+    sync::OnceLock,
 };
 
 /// Rows shown before "Show more".
@@ -144,8 +144,8 @@ pub struct RetrievalView {
     query: String,
     passages: Vec<Passage>,
     by_id: HashMap<String, usize>,
-    ranked: OnceCell<Vec<usize>>,
-    filtered: OnceCell<Vec<usize>>,
+    ranked: OnceLock<Vec<usize>>,
+    filtered: OnceLock<Vec<usize>>,
     reached: [usize; 3],
     filter: Option<PassageUse>,
     open: Option<String>,
@@ -165,8 +165,8 @@ impl RetrievalView {
             query: one_line(query.as_ref()),
             passages: Vec::with_capacity(passages.len()),
             by_id: HashMap::with_capacity(passages.len()),
-            ranked: OnceCell::new(),
-            filtered: OnceCell::new(),
+            ranked: OnceLock::new(),
+            filtered: OnceLock::new(),
             reached: [0; 3],
             filter: None,
             open: None,
