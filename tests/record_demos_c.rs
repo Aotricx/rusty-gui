@@ -620,3 +620,71 @@ fn home_energy() {
     r.wait(12);
     r.finish();
 }
+
+/// A hold opens a door, somebody walks through, and one press locks it again.
+#[test]
+#[ignore]
+fn door_lock() {
+    let card = DoorLock::new("Front door", LockState::Locked)
+        .with_since(1104)
+        .with_log([
+            LockEntry::new(1104, "Ada locked"),
+            LockEntry::new(1031, "Noor unlocked"),
+        ])
+        .with_size(GlanceSize::Large);
+    let mut r = Recorder::centered("door-lock", card, 480, 420);
+    let (button, modifiers) = (MouseButton::Left, Modifiers::default());
+    let at = r.bounds("Unlock").center();
+    r.wait(8);
+    r.approach(at);
+    let pos = r.cursor;
+    let (down, up) = (
+        Event::PointerDown {
+            pos,
+            button,
+            modifiers,
+        },
+        Event::PointerUp {
+            pos,
+            button,
+            modifiers,
+        },
+    );
+    r.pressed = true;
+    r.host.dispatch(&down);
+    r.wait(20);
+    assert_eq!(r.host.widget.take_change(), Some(LockChange::Unlock));
+    r.pressed = false;
+    r.host.dispatch(&up);
+    r.wait(14);
+    r.host.widget.set_lock(LockState::Unlocked);
+    r.host.widget.set_since(Some(1110));
+    let log = |minute, text| {
+        [
+            LockEntry::new(minute, text),
+            LockEntry::new(1110, "Noor unlocked"),
+        ]
+    };
+    let before = LockEntry::new(1104, "Ada locked");
+    r.host
+        .widget
+        .set_log([LockEntry::new(1110, "Noor unlocked"), before]);
+    r.wait(12);
+    r.host.widget.set_open(true);
+    r.wait(24);
+    r.host.widget.set_open(false);
+    r.wait(12);
+    r.pressed = true;
+    r.host.dispatch(&down);
+    r.wait(2);
+    r.pressed = false;
+    r.host.dispatch(&up);
+    assert_eq!(r.host.widget.take_change(), Some(LockChange::Lock));
+    r.wait(12);
+    r.host.widget.set_lock(LockState::Locked);
+    r.host.widget.set_since(Some(1111));
+    r.host.widget.set_log(log(1111, "Noor locked"));
+    r.leave();
+    r.wait(12);
+    r.finish();
+}

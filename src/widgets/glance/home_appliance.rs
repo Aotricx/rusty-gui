@@ -1,8 +1,8 @@
 //! A washing machine or an oven at work. The frame of its door is the time: strong for what is
 //! left and pale for what is done.
 use super::home_parts::{
-    Act, BUTTON, Controls, Deed, PICTURE, Story, Told, band, card_access, card_methods, cool,
-    ink_on, light, paper, shape, sign_disc, text, tick, warm, well, word_button, word_width,
+    Act, BUTTON, Controls, Deed, PICTURE, Story, Told, Wants, band, card_access, card_methods,
+    cool, ink_on, light, paper, shape, sign_disc, text, tick, warm, well, word_button, word_width,
 };
 use super::{GlanceCard, GlanceSize, GlanceState};
 use crate::{
@@ -368,7 +368,16 @@ impl Appliance {
         let beside = more
             .as_ref()
             .map_or(0., |words| word_width(false, words, t));
-        let p = Story::arrange(&mut self.card, r, ctx, [bar, beside]);
+        let p = Story::arrange(
+            &mut self.card,
+            r,
+            ctx,
+            Wants {
+                bar,
+                beside: Some(beside),
+                small_button: false,
+            },
+        );
         self.places = p;
         let usable = self.usable();
         self.controls.start();

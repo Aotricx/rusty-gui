@@ -1,7 +1,7 @@
 //! A car at its charger. The body of the car is the gauge: it is filled as far as the battery.
 use super::home_parts::{
-    Act, BUTTON, Controls, Deed, PICTURE, Sign, Story, Told, along, card_access, card_methods,
-    draw_sign, ink_on, light, paper, run_along, shape, sign_disc, tick, warm, well,
+    Act, BUTTON, Controls, Deed, PICTURE, Sign, Story, Told, Wants, along, card_access,
+    card_methods, draw_sign, ink_on, light, paper, run_along, shape, sign_disc, tick, warm, well,
 };
 use super::{GlanceCard, GlanceSize, GlanceState};
 use crate::{AccessAction, prelude::*, theme_presets::data_color};
@@ -340,7 +340,16 @@ impl CarCharge {
 
     fn arrange(&mut self, r: Rect, ctx: &UiContext<'_>) {
         let bar = self.limit.map_or(0., |_| ctx.control_height());
-        let p = Story::arrange(&mut self.card, r, ctx, [bar, 0.]);
+        let p = Story::arrange(
+            &mut self.card,
+            r,
+            ctx,
+            Wants {
+                bar,
+                beside: Some(0.),
+                small_button: false,
+            },
+        );
         self.places = p;
         let disc = p.button.height;
         let (usable, can) = (self.usable(), self.can_switch());

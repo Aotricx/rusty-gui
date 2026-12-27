@@ -219,6 +219,32 @@ fn oven(size: GlanceSize, state: GlanceState) -> Box<dyn Widget> {
     )
 }
 
+fn locked(size: GlanceSize, state: GlanceState) -> Box<dyn Widget> {
+    Box::new(
+        DoorLock::new("Front door", LockState::Locked)
+            .with_since(1362)
+            .with_log([
+                LockEntry::new(1362, "Ada locked"),
+                LockEntry::new(1104, "Noor unlocked"),
+            ])
+            .with_size(size)
+            .with_state(state),
+    )
+}
+fn unlocked(size: GlanceSize, state: GlanceState) -> Box<dyn Widget> {
+    // Beside the live ones: the door stands open.
+    Box::new(
+        DoorLock::new("Garden door", LockState::Unlocked)
+            .with_open(!state.is_live())
+            .with_since(1104)
+            .with_log([
+                LockEntry::new(1104, "Noor unlocked"),
+                LockEntry::new(455, "Ada locked"),
+            ])
+            .with_size(size),
+    )
+}
+
 /// Subject and card.
 pub const SAMPLES: &[(&str, Make)] = &[
     ("thermostat", thermostat),
@@ -232,4 +258,6 @@ pub const SAMPLES: &[(&str, Make)] = &[
     ("haze", haze),
     ("washer", washer),
     ("oven", oven),
+    ("locked", locked),
+    ("unlocked", unlocked),
 ];

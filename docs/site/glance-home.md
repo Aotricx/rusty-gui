@@ -8,6 +8,7 @@
 | Watch and steer how a car charges | [`CarCharge`](#carcharge) |
 | See how good the air is | [`AirQuality`](#airquality) |
 | See how long a washing machine or an oven takes | [`Appliance`](#appliance) |
+| See whether a door is locked, lock and unlock it | [`DoorLock`](#doorlock) |
 
 Every card has a small, a medium and a large layout. `with_size` fixes one. Without
 it the rectangle decides. All values come from your app, and the card reports what a
@@ -287,3 +288,44 @@ Space press them.
 
 `with_format` writes the minutes your way. The picture stands still with reduced motion
 and while the machine waits.
+
+## DoorLock
+
+See from close up whether the bolt is in the frame. One press locks the door. To unlock
+it a person holds the button for a moment, so that nothing in a pocket opens the door.
+
+```shot
+name: widget-locked
+frame: window
+alt: The green lock of a front door with its bolt in the frame, small, medium and large with the last two events and the button to hold
+```
+
+```rust
+use rusty_gui::{DoorLock, LockChange, LockEntry, LockState};
+
+let mut door = DoorLock::new("Front door", LockState::Locked)
+    .with_since(22 * 60 + 42)
+    .with_log([
+        LockEntry::new(22 * 60 + 42, "Ada locked"),
+        LockEntry::new(18 * 60 + 24, "Noor unlocked"),
+    ]);
+
+match door.take_change() {
+    Some(LockChange::Lock) => println!("lock it"),
+    Some(LockChange::Unlock) => println!("unlock it"),
+    None => {}
+}
+// Later, when the lock has answered:
+door.set_lock(LockState::Unlocked);
+```
+
+After an order the ring turns until your app calls `set_lock` with what the lock says.
+If it does not answer, call `set_lock` with the old state or `set_state` with why. The
+card never shows a door as locked because somebody asked for it.
+
+`with_open` tells that the door stands open. It cannot be locked then. `with_hold` sets
+how long the hold takes, 900 milliseconds without it. Enter and Space work the same way:
+hold to unlock, press to lock. A screen reader presses twice.
+
+Small and Medium have a round button that says how to unlock when it is let go too early.
+Large adds the last two events and a button that fills up while it is held.

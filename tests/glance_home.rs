@@ -499,3 +499,130 @@ fn a_machine_waits_goes_on_and_gets_more_time() {
     let _ = h.click_on("Continue");
     assert_eq!(h.widget.take_change(), None);
 }
+
+fn door(lock: LockState) -> DoorLock {
+    DoorLock::new("Front door", lock)
+        .with_since(1362)
+        .with_log([LockEntry::new(1362, "Ada locked")])
+}
+/// Lets time go by in small steps.
+fn pass(h: &mut HeadlessHost<DoorLock>, ms: u32) {
+    for _ in 0..ms / 20 {
+        h.dispatch(&Event::Tick { dt_ms: 20. });
+    }
+    h.layout();
+}
+
+#[test]
+fn a_lock_stands_right_in_every_size_and_state() {
+    for lock in [LockState::Locked, LockState::Unlocked, LockState::Jammed] {
+        everywhere(|size, state| door(lock).with_size(size).with_state(state));
+    }
+    for lock in [LockState::Locking, LockState::Unlocking] {
+        everywhere_moving(true, |size, state| {
+            door(lock).with_size(size).with_state(state)
+        });
+    }
+    everywhere(|size, state| {
+        let open = door(LockState::Unlocked).with_open(true);
+        open.with_size(size).with_state(state)
+    });
+}
+
+#[test]
+fn a_door_unlocks_only_after_a_whole_hold_by_hand_finger_or_key() {
+    let key = |key, down| {
+        let modifiers = Modifiers::default();
+        if down {
+            Event::KeyDown {
+                key,
+                modifiers,
+                keypad: false,
+            }
+        } else {
+            Event::KeyUp { key, modifiers }
+        }
+    };
+    let touch = |phase, pos| Event::Touch { id: 3, phase, pos };
+    for size in SIZES {
+        for way in ["hand", "finger", "key"] {
+            let mut h = host(door(LockState::Locked).with_size(size), size);
+            let tree = h.accessibility_tree();
+            let at = tree.find_by_name("Unlock").unwrap().bounds.center();
+            let (start, end) = match way {
+                "hand" => (down(at), up(at)),
+                "finger" => (touch(TouchPhase::Started, at), touch(TouchPhase::Ended, at)),
+                _ => {
+                    h.press_key(Key::Tab);
+                    (key(Key::Enter, true), key(Key::Enter, false))
+                }
+            };
+            h.dispatch(&start);
+            pass(&mut h, 600);
+            h.dispatch(&end);
+            pass(&mut h, 600);
+            assert_eq!(h.widget.take_change(), None, "{size:?} {way} let go early");
+            h.dispatch(&start);
+            pass(&mut h, 1000);
+            // The card waits for the lock, and what is still held does nothing more.
+            assert_eq!(h.widget.take_change(), Some(LockChange::Unlock), "{way}");
+            assert_eq!(h.widget.lock(), LockState::Unlocking);
+            h.widget.set_lock(LockState::Unlocked);
+            h.layout();
+            if way == "key" {
+                h.dispatch(&start);
+            }
+            pass(&mut h, 1200);
+            h.dispatch(&end);
+            assert_eq!(h.widget.take_change(), None, "{size:?} {way} went on");
+        }
+    }
+}
+
+#[test]
+fn one_press_locks_unless_the_door_stands_open() {
+    let size = GlanceSize::Medium;
+    let mut h = host(door(LockState::Unlocked).with_size(size), size);
+    h.click_on("Lock").unwrap();
+    assert_eq!(h.widget.take_change(), Some(LockChange::Lock));
+    assert_eq!(h.widget.lock(), LockState::Locking);
+    let _ = h.click_on("Lock");
+    assert_eq!(h.widget.take_change(), None, "asked twice");
+    let mut h = host(
+        door(LockState::Unlocked).with_open(true).with_size(size),
+        size,
+    );
+    let _ = h.click_on("Lock");
+    assert_eq!(h.widget.take_change(), None);
+}
+
+#[test]
+fn a_screen_reader_presses_twice_and_an_offline_lock_takes_nothing() {
+    let size = GlanceSize::Large;
+    let mut h = host(door(LockState::Locked).with_size(size), size);
+    for (name, asks) in [
+        ("Unlock", None),
+        ("Press again to unlock", Some(LockChange::Unlock)),
+    ] {
+        let id = h.accessibility_tree().find_by_name(name).unwrap().id;
+        h.perform_accessibility_action(id, &AccessAction::Press);
+        assert_eq!(h.widget.take_change(), asks, "{name}");
+    }
+    // The first press is forgotten after a while.
+    let mut h = host(door(LockState::Locked).with_size(size), size);
+    let id = h.accessibility_tree().find_by_name("Unlock").unwrap().id;
+    h.perform_accessibility_action(id, &AccessAction::Press);
+    pass(&mut h, 3000);
+    h.perform_accessibility_action(id, &AccessAction::Press);
+    assert_eq!(h.widget.take_change(), None);
+    let offline = GlanceState::Offline("Not connected".into());
+    let mut h = host(
+        door(LockState::Locked).with_size(size).with_state(offline),
+        size,
+    );
+    let tree = h.accessibility_tree();
+    let at = tree.find_by_name("Unlock").unwrap().bounds.center();
+    h.dispatch(&down(at));
+    pass(&mut h, 1200);
+    assert_eq!(h.widget.take_change(), None);
+}

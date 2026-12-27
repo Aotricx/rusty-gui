@@ -18,6 +18,7 @@
 - **`CarCharge`** shows how far a car is charged by filling the car itself. Start, stop and set the limit on the card. [Glance cards for the home](docs/site/glance-home.md#carcharge)
 - **`SleepNight`** draws a night as one line through the depths of sleep, in the colors of dusk. Point at a phase to see when it began and ended. [Body and health at a glance](docs/site/glance-body.md#sleepnight)
 - **`ActivityRings`** shows up to four goals of the day as open rings, and up to seven days to look back at. A reached goal ends in a check mark. [Body and health at a glance](docs/site/glance-body.md#activityrings)
+- **`DoorLock`** shows the bolt of a door from close up. One press locks, and only a hold unlocks, by pointer, finger or key. It never shows a state the lock has not reported. [Glance cards for the home](docs/site/glance-home.md#doorlock)
 - **`Appliance`** looks into a washing machine or an oven at work. The frame of its door is the time that is left. Make it wait, or ask for more time. [Glance cards for the home](docs/site/glance-home.md#appliance)
 - **`AirQuality`** shows the air as a view over hills that bad air swallows. The scale, its steps and their names are yours. [Glance cards for the home](docs/site/glance-home.md#airquality)
 - **`HomeEnergy`** shows a house with the power moving along its cables, from the sun, the battery and the grid. Drag through the day to see any hour of it. [Glance cards for the home](docs/site/glance-home.md#homeenergy)
