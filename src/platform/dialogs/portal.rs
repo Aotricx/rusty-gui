@@ -4,10 +4,12 @@ use crate::platform::dbus::{Connection, DbusError, Message, Value};
 use std::os::unix::ffi::OsStrExt;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const SERVICE: &str = "org.freedesktop.portal.Desktop";
 const REQUEST: &str = "org.freedesktop.portal.Request";
+/// A portal that cannot show its dialog says so at once. Nobody closes one this soon.
+const SHOWN: Duration = Duration::from_millis(500);
 
 /// Shows the dialog and waits for the person. `None` when this desktop has no portal for files.
 pub(super) fn run(bus: &Connection, kind: DialogKind, dialog: &FileDialog) -> Option<DialogResult> {
@@ -79,9 +81,12 @@ fn ask(
     let portal = reply.sender.filter(|name| name.starts_with(':'));
     let portal = portal.or_else(|| owner(bus).ok().flatten());
     let mut gone = false;
+    let since = Instant::now();
     loop {
         match answers.recv_timeout(Duration::from_secs(1)) {
-            Ok((path, body)) if path.as_deref() == Some(&handle) => return answer(&body),
+            Ok((path, body)) if path.as_deref() == Some(&handle) => {
+                return answer(&body, since.elapsed() >= SHOWN);
+            }
             Ok(_) => {}
             Err(_) if !bus.is_connected() => {
                 return Some(Err("the desktop closed the file dialog".into()));
@@ -184,11 +189,13 @@ fn any_case(extension: &str) -> String {
     out
 }
 
-/// `None` when the portal could not show its dialog, so another way is tried.
-fn answer(body: &[Value]) -> Option<DialogResult> {
+/// `None` when the portal could not show its dialog, so another way is tried. `shown` tells that
+/// the dialog was open for a while: GTK's portal answers Escape and its close button like a fault.
+fn answer(body: &[Value], shown: bool) -> Option<DialogResult> {
     match body.first().and_then(Value::as_u32) {
         Some(0) => {}
         Some(1) => return Some(Ok(None)),
+        Some(2) if shown => return Some(Ok(None)),
         _ => return None,
     }
     let uris = body
@@ -281,8 +288,12 @@ mod tests {
         assert_eq!(result, Some(Ok(None)));
         assert_eq!(call.member.as_deref(), Some("SaveFile"));
         assert_eq!(call.body[1].as_str(), Some("Save File"));
-        let (result, _) = answered(DialogKind::OpenFile, &dialog, 2, &[]);
-        assert_eq!(result, None);
+        assert_eq!(answer(&[Value::U32(2)], false), None);
+    }
+
+    #[test]
+    fn escape_in_gtks_dialog_cancels_and_never_says_that_there_is_no_dialog() {
+        assert_eq!(answer(&[Value::U32(2)], true), Some(Ok(None)));
     }
 
     #[test]
