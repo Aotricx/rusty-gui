@@ -133,6 +133,7 @@ pub use theme_presets::{
 };
 pub use widget::{LayerEntry, LayerKind, LayerStack, Shared, UiContext, Widget, WidgetId, shared};
 pub use widgets::ListAction;
+pub use widgets::MatrixView;
 pub use widgets::WidgetList;
 pub use widgets::agent::workbench::{
     AnswerState, AnswerVote, CatalogTool, CompareEvent, ComparedAnswer, ComputerStep,
