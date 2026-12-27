@@ -120,6 +120,14 @@ impl<K: Clone + Eq + Hash> RowPositions<K> {
         self.rebuild();
     }
 
+    pub(super) fn set_estimate(&mut self, height: f32) {
+        if self.estimate != height {
+            self.estimate = height;
+            self.heights.clear();
+            self.rebuild();
+        }
+    }
+
     fn rebuild(&mut self) {
         self.tree = self
             .order

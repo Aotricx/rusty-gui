@@ -407,6 +407,7 @@ mod type_ahead;
 pub mod vertical_slider;
 pub mod virtual_list;
 pub mod voice;
+pub mod widget_list;
 mod window_root;
 
 pub use activity::{
@@ -530,6 +531,7 @@ pub use tooltip::Tooltip;
 pub use transition::Transition;
 pub use vertical_slider::VerticalSlider;
 pub use virtual_list::VirtualList;
+pub use widget_list::WidgetList;
 pub use window_root::WindowRoot;
 // Sound made visible.
 pub use fields::{
