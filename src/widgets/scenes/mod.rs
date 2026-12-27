@@ -8,6 +8,8 @@ mod daylight;
 pub use daylight::*;
 mod tide;
 pub use tide::*;
+mod garden;
+pub use garden::*;
 mod weather;
 pub use weather::{Forecast, Sky, TemperatureUnit, WeatherPanel};
 

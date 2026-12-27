@@ -264,3 +264,18 @@ fn tide_turns_show_the_incoming_or_outgoing_water() {
     assert_eq!(readings[2].duration_minutes(), 389);
     exercise(readings, ["Rising", "−0.30 m", "2.18 m"]);
 }
+
+#[test]
+fn habits_grow_one_plant_per_day_and_count_the_streak() {
+    let week = HabitWeek::new("Stretch", [10, 0, 5, 0, 1, 10, 14], 10);
+    assert_eq!(week.streak(), 2);
+    assert_eq!(week.completed(), 3);
+    exercise(
+        [
+            week,
+            HabitWeek::new("Read", [0; 7], 15),
+            HabitWeek::new("Walk", [1; 7], 1),
+        ],
+        ["3 of 7", "0 of 7", "7 of 7"],
+    );
+}

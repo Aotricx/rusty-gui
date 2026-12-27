@@ -13,6 +13,7 @@ caption: Choose an hour to see the sky change over the valley.
 | Compare local dates and clock faces across time zones | [`WorldClock`](#worldclock) |
 | Check sunrise, sunset and the hours of daylight | [`DaylightPanel`](#daylightpanel) |
 | Compare high and low tide times and heights | [`TideChart`](#tidechart) |
+| Grow a habit garden from seven daily totals | [`HabitGarden`](#habitgarden) |
 
 Readings come from your app. Call `set_pages` and redraw when they change.
 The panel keeps the same index where possible. Use `select` for a particular
@@ -115,3 +116,23 @@ let tides = TideChart::new([TideLeg::new("Gull Sound", 430, 42, 815, 326)]);
 Tap the arrows or use Left and Right to visit consecutive tides.
 
 Supply observed or predicted turns in local minutes after midnight and centimetres above the same datum. The curve illustrates direction only. Use the original tables for navigation.
+
+## HabitGarden
+
+Grow a habit garden from seven daily totals.
+
+```shot
+name: widget-garden
+frame: window
+alt: Wildflowers for reading goals met and seedlings for shorter days
+```
+
+```rust
+use rusty_gui::prelude::*;
+
+let garden = HabitGarden::new([HabitWeek::new("Reading minutes", [24,9,0,16,7,21,28], 15)]);
+```
+
+Tap an arrow or press Left or Right to change habits. A sprout grows with progress and blooms when the goal is met.
+
+Pass totals oldest first. The streak counts consecutive successes ending on the last supplied day. Keep history in your app.
