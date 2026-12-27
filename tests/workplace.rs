@@ -191,7 +191,8 @@ fn settings_connection_sign_in_can_be_cancelled_then_completed() {
     press(&mut host, "Cancel");
     assert!(store.borrow().connections[1].problem.is_some());
     press(&mut host, "Sign in");
-    press(&mut host, "Continue");
+    host.dispatch(&Event::Tick { dt_ms: 2000. });
+    settle(&mut host);
     let data = store.borrow();
     assert_eq!(data.connections[1].state, Link::Connected);
     assert!(data.connections[1].problem.is_none());
@@ -356,4 +357,25 @@ fn settings_resuming_the_last_connection_keeps_it_in_view() {
             .any(|node| node.label == "Shared drive"
                 && host.viewport().contains(node.bounds.center()))
     );
+}
+
+#[test]
+fn settings_theme_shortcut_works_while_reading_mail() {
+    let (mut host, _) = wide("message");
+    host.dispatch(&Event::KeyDown {
+        key: Key::Character('d'),
+        modifiers: Modifiers {
+            ctrl: !cfg!(target_os = "macos"),
+            meta: cfg!(target_os = "macos"),
+            shift: true,
+            ..Modifiers::default()
+        },
+        keypad: false,
+    });
+    settle(&mut host);
+    assert_eq!(host.widget.theme().unwrap().mode, ThemeMode::Light);
+    assert!(there(&mut host, "Reply"));
+    press(&mut host, "Settings");
+    press(&mut host, "Shortcuts");
+    assert!(there(&mut host, &app::data::keys(true, "D")));
 }

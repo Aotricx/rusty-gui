@@ -1,7 +1,7 @@
 //! Settings share the window theme and the workplace's in-memory accounts.
 //! On a phone the index and each group are separate pages, each with one scroll owner.
 use super::{
-    data::{Data, Link, ME, Presence, Target},
+    data::{COMMANDS, Data, Link, ME, PLACES, Presence, Target, keys},
     parts::*,
 };
 use rusty_gui::{locale, prelude::*};
@@ -19,13 +19,20 @@ const GROUPS: [(&str, IconName, &str); 5] = [
 ];
 
 pub fn section(name: &str) -> Option<usize> {
-    let name = match name {
-        "sign-in" => "connections",
-        "settings-alerts" => "notifications",
-        "notifications" => return None,
-        _ => name,
+    let name = if name == "sign-in" {
+        "connections"
+    } else {
+        name
     };
-    GROUPS.iter().position(|g| g.0.eq_ignore_ascii_case(name))
+    [
+        "appearance",
+        "settings-alerts",
+        "connections",
+        "account",
+        "shortcuts",
+    ]
+    .iter()
+    .position(|&key| key == name)
 }
 
 fn choice(options: &[&str]) -> Shared<SegmentedControl> {
@@ -88,16 +95,17 @@ impl Appearance {
         };
         self.apply(root, mode);
     }
+    pub fn sync_mode(&self, root: &Root) {
+        let mut theme = self.theme.borrow_mut();
+        let current = usize::from(Self::mode(root) == ThemeMode::Dark);
+        if !theme.is_open() && theme.selected() != Some(current) {
+            theme.set_selected(current);
+        }
+    }
     fn react(&self, root: &mut Root, desk: &Desk) {
         let mode = Self::mode(root);
-        let mut theme = self.theme.borrow_mut();
-        if theme.take_changed().is_some() {
+        if self.theme.borrow_mut().take_changed().is_some() {
             desk.go(Target::Command("theme"));
-        } else if !theme.is_open() {
-            let current = usize::from(mode == ThemeMode::Dark);
-            if theme.selected() != Some(current) {
-                theme.set_selected(current);
-            }
         }
         let scaled = self.size.borrow_mut().take_changed();
         if scaled {
@@ -116,21 +124,20 @@ impl Appearance {
 
 /// The same names label the controls and make them searchable.
 struct Item {
+    title: String,
     words: String,
     view: Slot,
 }
 impl Item {
-    fn new(words: impl Into<String>, view: impl Widget + 'static) -> Self {
+    fn new(title: &str, view: impl Widget + 'static) -> Self {
         Self {
-            words: words.into(),
+            title: title.to_owned(),
+            words: String::new(),
             view: slot(view),
         }
     }
     fn field(name: &str, hint: &str, control: impl Widget + 'static) -> Self {
-        Self::new(
-            format!("{name} {hint}"),
-            FormRow::new(name, control).with_description(hint),
-        )
+        Self::new(name, FormRow::new(name, control).with_description(hint)).aliases(hint)
     }
     fn aliases(mut self, names: &str) -> Self {
         self.words.push(' ');
@@ -138,7 +145,7 @@ impl Item {
         self
     }
     fn matches(&self, group: usize, query: &str) -> bool {
-        let words = format!("{} {}", GROUPS[group].0, self.words).to_lowercase();
+        let words = format!("{} {} {}", GROUPS[group].0, self.title, self.words).to_lowercase();
         query.split_whitespace().all(|word| words.contains(word))
     }
 }
@@ -176,7 +183,7 @@ struct Service {
     account: &'static str,
     state: Link,
     action: Shared<Button>,
-    cancel: Option<Shared<Button>>,
+    elapsed_ms: f32,
 }
 
 pub struct Settings {
@@ -305,19 +312,20 @@ impl Settings {
                 Item::field("Sounds", "", alerts[4].clone()),
                 Item::field("Volume", "", volume.clone()),
                 Item::new("Quiet hours", SectionTitle::new("Quiet hours")),
-                Item::field("Quiet hours start", "", quiet[0].clone()),
-                Item::field(
+                Item::new(
+                    "Quiet hours start",
+                    FormRow::new("Quiet hours start", quiet[0].clone()).with_label_above(),
+                ),
+                Item::new(
                     "Quiet hours end",
-                    "Use the same time to turn quiet hours off.",
-                    quiet[1].clone(),
+                    FormRow::new("Quiet hours end", quiet[1].clone())
+                        .with_description("Use the same time to turn quiet hours off.")
+                        .with_label_above(),
                 ),
             ],
             vec![],
             vec![
-                Item::new(
-                    format!("profile {} {} {}", me.name, me.mail, me.role),
-                    profile,
-                ),
+                Item::new(me.name, profile).aliases(&format!("profile {} {}", me.mail, me.role)),
                 Item::field(
                     "Availability",
                     "The status people see in chat.",
@@ -375,7 +383,17 @@ impl Settings {
                 .iter()
                 .map(|&i| {
                     let (name, _, hint) = GROUPS[i];
-                    ListRowItem::new(name, name).with_description(hint)
+                    let description = if query.trim().is_empty() {
+                        hint.to_owned()
+                    } else {
+                        self.groups[i]
+                            .iter()
+                            .filter(|item| item.matches(i, &query))
+                            .map(|item| item.title.as_str())
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    };
+                    ListRowItem::new(name, name).with_description(description)
                 })
                 .collect(),
         );
@@ -454,10 +472,13 @@ impl Settings {
                 continue;
             }
             let (state, tone, label) = match service.state {
+                Link::Connected | Link::Connecting if !data.online => {
+                    ("Offline", Tone::Neutral, "")
+                }
                 Link::Connected => ("Connected", Tone::Success, "Pause"),
                 Link::Paused => ("Paused", Tone::Neutral, "Resume"),
                 Link::SignedOut => ("Signed out", Tone::Danger, "Sign in"),
-                Link::Connecting => ("Signing in", Tone::Accent, "Continue"),
+                Link::Connecting => ("Signing in", Tone::Accent, "Cancel"),
             };
             let access = service.gives.join(", ");
             let mut block = Column::new()
@@ -470,27 +491,23 @@ impl Settings {
                 )
                 .push(Text::new(service.account))
                 .push(Text::new(&access).tone(Tone::Neutral));
-            if service.state == Link::Connecting {
-                block = block.push(Text::new(
-                    "Continue with this sample account to restore access.",
-                ));
-            } else if let Some(problem) = service.problem {
+            if let Some(problem) = service
+                .problem
+                .filter(|_| service.state != Link::Connecting)
+            {
                 block = block.push(Text::new(problem).tone(Tone::Danger));
             }
             if data.online {
                 let action = shared(Button::new(label).with_variant(ButtonVariant::Secondary));
                 let mut buttons = Row::new().with_gap(s.s2).push(action.clone());
-                let mut cancel = None;
                 if service.state == Link::Connecting {
-                    let button = shared(Button::new("Cancel").with_variant(ButtonVariant::Ghost));
-                    buttons = buttons.push(button.clone());
-                    cancel = Some(button);
+                    buttons = buttons.push(ProgressRing::new(None).with_label("Signing in"));
                 }
                 let controls = Service {
                     account: service.account,
                     state: service.state,
                     action,
-                    cancel,
+                    elapsed_ms: 0.,
                 };
                 if same_list {
                     self.services[index] = controls;
@@ -500,8 +517,7 @@ impl Settings {
                 block = block.push(buttons);
             }
             let keywords = format!(
-                "{} {} {access} {state} {label} {}",
-                service.name,
+                "{} {access} {state} {label} {}",
                 service.account,
                 service.problem.unwrap_or_default()
             );
@@ -509,7 +525,7 @@ impl Settings {
                 items[index].words = keywords;
                 put(&items[index].view, block);
             } else {
-                items.push(Item::new(keywords, block));
+                items.push(Item::new(service.name, block).aliases(&keywords));
             }
         }
         !same_list
@@ -517,7 +533,7 @@ impl Settings {
 }
 
 impl Screen for Settings {
-    fn react(&mut self, root: &mut Root, _event: &Event) {
+    fn react(&mut self, root: &mut Root, event: &Event) {
         self.appearance.react(root, &self.desk);
         if self.search.borrow_mut().take_changed() {
             self.filter();
@@ -572,25 +588,32 @@ impl Screen for Settings {
             let online = !data.online;
             data.set_online(online);
         }
-        for (index, service) in self.services.iter().enumerate() {
-            let cancel = service
-                .cancel
-                .as_ref()
-                .is_some_and(|c| c.borrow_mut().was_clicked());
-            if !service.action.borrow_mut().was_clicked() && !cancel {
-                continue;
-            }
-            let link = &mut data.connections[index];
-            link.state = match link.state {
-                Link::Connected => Link::Paused,
-                Link::Paused => Link::Connected,
-                Link::SignedOut => Link::Connecting,
-                Link::Connecting if cancel => Link::SignedOut,
+        for (service, link) in self.services.iter_mut().zip(&mut data.connections) {
+            let clicked = service.action.borrow_mut().was_clicked();
+            let next = match link.state {
+                Link::Connected if clicked => Link::Paused,
+                Link::Paused if clicked => Link::Connected,
+                Link::SignedOut if clicked => Link::Connecting,
+                Link::Connecting if clicked => Link::SignedOut,
                 Link::Connecting => {
+                    // The sample service replies after two seconds of simulated time.
+                    if let Event::Tick { dt_ms } = event {
+                        service.elapsed_ms += dt_ms;
+                    }
+                    if service.elapsed_ms < 2000. {
+                        root.request_tick();
+                        continue;
+                    }
+                    root.repaint();
                     link.problem = None;
                     Link::Connected
                 }
+                _ => continue,
             };
+            if next == Link::Connecting {
+                root.request_tick();
+            }
+            link.state = next;
             changed = true;
         }
         if changed {
@@ -616,19 +639,39 @@ impl Screen for Settings {
 }
 
 fn shortcuts() -> Vec<Item> {
-    [
+    let shortcut = |name: &str, key: String| {
+        Item::new(
+            name,
+            Row::new()
+                .with_gap(space().s3)
+                .push_sized(Text::new(name), rest())
+                .push(Badge::new(&key)),
+        )
+        .aliases(&key)
+    };
+    let mut rows = vec![
+        shortcut("Search Workplace", keys(false, "K")),
+        shortcut("Open settings", keys(false, ",")),
+    ];
+    for (_, name, letter) in COMMANDS {
+        if !letter.is_empty() {
+            rows.push(shortcut(name, keys(true, letter)));
+        }
+    }
+    for (i, (_, name)) in PLACES[..8].iter().enumerate() {
+        rows.push(shortcut(
+            &format!("Go to {name}"),
+            keys(false, &(i + 1).to_string()),
+        ));
+    }
+    for (name, key) in [
         ("Next control", "Tab"),
         ("Previous control", "Shift + Tab"),
         ("Open selection", "Enter"),
         ("Toggle a switch", "Space"),
         ("Close a menu", "Esc"),
-    ]
-    .into_iter()
-    .map(|(name, keys)| {
-        Item::new(
-            format!("{name} {keys}"),
-            FormRow::new(name, Badge::new(keys)),
-        )
-    })
-    .collect()
+    ] {
+        rows.push(shortcut(name, key.into()));
+    }
+    rows
 }

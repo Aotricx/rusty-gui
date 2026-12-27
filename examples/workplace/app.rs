@@ -269,6 +269,7 @@ impl Frame {
             }
             self.refresh();
         }
+        self.appearance.sync_mode(root);
         let busy = self.screen().is_some_and(|s| s.busy());
         self.busy.set(busy);
         if busy {
