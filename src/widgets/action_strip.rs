@@ -88,6 +88,12 @@ impl ActionStrip {
     pub fn pressed(&self) -> &str {
         &self.pressed
     }
+    /// The key of the placed control that has this identity, for actions of a screen reader.
+    #[must_use]
+    pub fn key_of(&self, id: WidgetId) -> Option<String> {
+        let placed = |p: &&Part| !p.key.is_empty() && self.ids.get(&p.key) == Some(&id);
+        self.parts.iter().find(placed).map(|p| p.key.clone())
+    }
     /// Consume the most recent activation from standalone event dispatch.
     pub fn take_action(&mut self) -> Option<String> {
         self.pending.take()
