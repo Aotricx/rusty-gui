@@ -6,6 +6,9 @@ pub struct ShortcutRecorder {
     title: String,
     value: Option<Keystroke>,
     suggestions: Vec<Keystroke>,
+    conflict: Option<String>,
+    plain: bool,
+    rejected: bool,
     armed: bool,
     changed: bool,
 }
@@ -18,6 +21,9 @@ impl ShortcutRecorder {
             title: crate::untrusted::display_text(title.as_ref()).into_owned(),
             value,
             suggestions: Vec::new(),
+            conflict: None,
+            plain: false,
+            rejected: false,
             armed: false,
             changed: false,
         }
@@ -27,6 +33,26 @@ impl ShortcutRecorder {
     pub fn with_suggestions(mut self, suggestions: impl IntoIterator<Item = Keystroke>) -> Self {
         self.suggestions = suggestions.into_iter().collect();
         self
+    }
+    /// Allow printable keys without Control, Alt or Command, for example in a drawing tool.
+    #[must_use]
+    pub fn with_plain_keys(mut self, allow: bool) -> Self {
+        self.plain = allow;
+        self
+    }
+    /// Replace the assignment from the host, clearing warnings and pending changes.
+    pub fn set_value(&mut self, value: Option<Keystroke>) {
+        self.value = value;
+        self.armed = false;
+        self.changed = false;
+        self.conflict = None;
+        self.rejected = false;
+    }
+    /// Announce the host's conflict warning. A new assignment clears it.
+    pub fn set_conflict(&mut self, warning: Option<&str>) {
+        self.conflict = warning
+            .filter(|v| !v.is_empty())
+            .map(|v| crate::untrusted::display_text(v).into_owned());
     }
     /// The current assignment, or none after clearing it.
     #[must_use]
@@ -43,7 +69,27 @@ impl ShortcutRecorder {
         std::mem::take(&mut self.changed)
     }
     fn set(&mut self, value: Option<Keystroke>) {
-        self.changed |= self.value != value;
+        if let Some(k) = value {
+            let m = k.modifiers;
+            if !self.plain
+                && !m.ctrl
+                && !m.alt
+                && !m.meta
+                && matches!(k.key, Key::Character(_))
+                && k.key.function_number().is_none()
+                && !matches!(k.key, Key::INSERT | Key::MENU)
+            {
+                self.rejected = true;
+                self.armed = true;
+                self.shell.nav.focus_on(0);
+                return;
+            }
+        }
+        if self.value != value {
+            self.conflict = None;
+            self.changed = true;
+        }
+        self.rejected = false;
         self.value = value;
         self.armed = false;
     }
@@ -132,6 +178,37 @@ impl Model for ShortcutRecorder {
         }
         d.stop(Stop::new(2, face, label).passive(AccessRole::StaticText));
         y += face.height + s.s3;
+        let warning = if self.rejected && self.armed {
+            Some("Add Ctrl, Alt or Cmd")
+        } else {
+            self.conflict.as_deref()
+        };
+        if let Some(message) = warning {
+            let offset = m.icon + s.s2;
+            let h = d
+                .para(
+                    x + offset,
+                    y,
+                    (width - offset).max(0.),
+                    message,
+                    m.copy,
+                    p.text,
+                )
+                .max(m.icon);
+            d.icon(
+                Rect::new(x, y, m.icon, m.icon),
+                crate::IconName::Warning,
+                p.muted,
+            );
+            d.stop(
+                Stop::new(u64::MAX, Rect::new(x, y, width, h), message)
+                    .passive(AccessRole::Alert)
+                    .semantics(
+                        Semantics::new(AccessRole::Alert).live(crate::LivePoliteness::Assertive),
+                    ),
+            );
+            y += h + s.s3;
+        }
         let clear = (m.row * 2.).max(s.s8 * 2.);
         let record = if self.armed {
             "Cancel"
@@ -189,6 +266,7 @@ impl Model for ShortcutRecorder {
     }
     fn activate(&mut self, key: u64, _ctx: &UiContext<'_>) -> EventResponse {
         if key == 0 {
+            self.rejected = false;
             self.armed = !self.armed;
         } else if key == 1 {
             self.set(None);

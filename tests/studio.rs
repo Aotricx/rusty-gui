@@ -205,3 +205,69 @@ fn suggested_shortcuts_work_without_a_physical_keyboard() {
         },
     );
 }
+#[test]
+fn permission_changes_are_scoped_to_one_role_and_respect_locks() {
+    exercise(
+        || {
+            PermissionMatrix::new(["Reader", "Editor"], ["Read", "Edit", "Invite"])
+                .with_grant(0, 0, true)
+                .with_lock(0, 0)
+        },
+        |h, t| {
+            press(h, t, "Reader, Read");
+            assert_eq!(h.widget.granted(0, 0), Some(true));
+            press(h, t, "Editor, Edit");
+            assert_eq!(h.widget.granted(1, 1), Some(true));
+            h.press_key(Key::Enter);
+            assert_eq!(h.widget.granted(1, 1), Some(false));
+            assert_eq!(h.widget.granted(0, 1), Some(false));
+        },
+    );
+    exercise(
+        || PermissionMatrix::new(["Reader"], Vec::<String>::new()),
+        |h, _| assert_eq!(h.widget.granted(0, 0), None),
+    );
+}
+
+#[test]
+fn recorder_protects_typing_and_announces_host_conflicts() {
+    let default = input::Keystroke::parse("secondary-s").unwrap();
+    exercise(
+        || ShortcutRecorder::new("Save", None),
+        |h, t| {
+            h.widget.set_value(Some(default));
+            assert!(!h.widget.take_changed());
+            h.widget.set_conflict(Some("Used by Search"));
+            let tree = h.accessibility_tree();
+            assert_eq!(
+                tree.find_by_name("Used by Search").unwrap().live,
+                LivePoliteness::Assertive
+            );
+            press(h, t, "Record shortcut");
+            h.press_key(Key::Character('s'));
+            assert!(
+                h.accessibility_tree()
+                    .find_by_name("Add Ctrl, Alt or Cmd")
+                    .is_some()
+            );
+            assert_eq!(h.widget.value(), Some(default));
+            assert!(!h.widget.take_changed());
+            h.press_key(Key::function(6));
+            assert!(h.widget.take_changed());
+            assert_eq!(h.widget.value().unwrap().key, Key::function(6));
+            assert!(
+                h.accessibility_tree()
+                    .find_by_name("Used by Search")
+                    .is_none()
+            );
+        },
+    );
+    exercise(
+        || ShortcutRecorder::new("Tool", None).with_plain_keys(true),
+        |h, t| {
+            press(h, t, "Record shortcut");
+            h.press_key(Key::Character('v'));
+            assert_eq!(h.widget.value().unwrap().key, Key::Character('v'));
+        },
+    );
+}

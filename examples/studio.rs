@@ -6,6 +6,7 @@ use rusty_gui::{Availability, Meeting, SimpleDate, prelude::*};
 pub(crate) const SAMPLES: &[(&str, fn() -> Box<dyn Widget>)] = &[
     ("trim-range", trim),
     ("shortcut", shortcut),
+    ("permissions", permissions),
     ("group-schedule", meeting),
 ];
 fn meeting() -> Box<dyn Widget> {
@@ -91,15 +92,40 @@ fn trim() -> Box<dyn Widget> {
     )
 }
 fn shortcut() -> Box<dyn Widget> {
+    let mut recorder = ShortcutRecorder::new(
+        "Show outline for all open chapters",
+        rusty_gui::input::Keystroke::parse("secondary-shift-o").ok(),
+    )
+    .with_suggestions(
+        ["secondary-o", "alt-shift-o", "f6"]
+            .into_iter()
+            .filter_map(|k| rusty_gui::input::Keystroke::parse(k).ok()),
+    );
+    recorder.set_conflict(Some("Used by Open recent chapter"));
+    Box::new(recorder)
+}
+fn permissions() -> Box<dyn Widget> {
     Box::new(
-        ShortcutRecorder::new(
-            "Show outline for all open chapters",
-            rusty_gui::input::Keystroke::parse("secondary-shift-o").ok(),
+        PermissionMatrix::new(
+            ["Guest", "Editor", "Owner"],
+            [
+                "Read",
+                "Add notes",
+                "Edit shared chapters",
+                "Invite others",
+                "Delete",
+            ],
         )
-        .with_suggestions(
-            ["secondary-o", "alt-shift-o", "f6"]
-                .into_iter()
-                .filter_map(|k| rusty_gui::input::Keystroke::parse(k).ok()),
-        ),
+        .with_grant(0, 0, true)
+        .with_grant(1, 0, true)
+        .with_grant(1, 1, true)
+        .with_grant(1, 2, true)
+        .with_grant(2, 0, true)
+        .with_grant(2, 1, true)
+        .with_grant(2, 2, true)
+        .with_grant(2, 3, true)
+        .with_grant(2, 4, true)
+        .with_lock(2, 4)
+        .with_lock(0, 4),
     )
 }

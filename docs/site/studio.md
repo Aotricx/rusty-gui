@@ -14,6 +14,7 @@ caption: Try the controls in the live gallery. Changes stay in the sample.
 | Find time for a group | [`Availability`](#availability) |
 | Trim a clip at a marked time | [`RangeSlider`](#rangeslider) |
 | Record or clear a keyboard shortcut | [`ShortcutRecorder`](#shortcutrecorder) |
+| Review and edit permissions by role | [`PermissionMatrix`](#permissionmatrix) |
 
 ## Availability
 
@@ -80,3 +81,25 @@ assert!(!shortcut.recording());
 ```
 
 Choose Record shortcut by touch, click or Enter, then press a combination on a hardware keyboard. Escape, Tab, Cancel and loss of focus leave the old value intact. Supply `with_suggestions` for touch alone. Forward keys before application shortcuts while `recording()` is true. After `take_changed()`, check `value()` for conflicts before binding it. System shortcuts may never reach the app.
+
+Call `set_conflict(Some("Used by Search"))` to announce a collision or `set_conflict(None)` to clear it. A different shortcut clears the warning automatically. `set_value` restores a default without reporting an edit. Printable keys need Ctrl, Alt or Command unless you opt in with `with_plain_keys(true)`. Function keys work on their own.
+
+## PermissionMatrix
+
+Compare what each role can do and change individual grants without disturbing locked settings.
+
+```shot
+name: widget-permissions
+frame: window
+alt: Guest, editor and owner columns with checks, dashes and locks across five actions
+```
+
+```rust
+use rusty_gui::prelude::*;
+
+let draft = PermissionMatrix::new(["Guest", "Editor"], ["Read", "Edit"])
+    .with_grant(0, 0, true).with_lock(0, 1);
+assert_eq!(draft.granted(0, 0), Some(true));
+```
+
+Tap a cell or use Tab and Space to toggle a grant. A check means allowed, a dash means off and a lock keeps the current setting. Wide tables break into groups of columns. The indices in `granted(role, action)` start at zero. After `take_changed()` validate and authorize the draft in the host before saving it.

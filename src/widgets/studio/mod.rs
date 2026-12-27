@@ -5,3 +5,5 @@ use crate::{
 };
 mod shortcut;
 pub use shortcut::ShortcutRecorder;
+mod permissions;
+pub use permissions::PermissionMatrix;
