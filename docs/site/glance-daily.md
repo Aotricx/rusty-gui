@@ -1,6 +1,6 @@
 # Glance cards for daily life
 
-Twelve instruments for a day: how somebody sleeps and feels, their training, a small child or a pet, coffee, a shelf that shall hang straight, and music. Each has a small, a medium and a large layout, works by finger, mouse, keyboard and screen reader, and in light and dark.
+Twelve instruments for a day: how somebody sleeps and feels, their training, a small child or a pet, coffee, a shelf that should hang straight, and music. Each has a small, a medium and a large layout, works by finger, mouse, keyboard and screen reader, and in light and dark.
 
 ```demo
 route: glance-daily
