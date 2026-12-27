@@ -425,11 +425,37 @@ pub(in crate::widgets) fn title_button(story: &Story, words: &str, t: &Theme) ->
 pub(in crate::widgets) fn choice_height(ctx: &UiContext<'_>) -> f32 {
     ctx.control_height()
 }
-/// The place of each of `count` choices beside each other in `r`.
+/// How high up to eight choices are in a card of this width. Where they would be too narrow for a
+/// finger they take two rows.
+pub(in crate::widgets) fn choices_height(width: f32, count: usize, ctx: &UiContext<'_>) -> f32 {
+    let (high, s) = (ctx.control_height(), ctx.theme.spacing);
+    let room = Rect::new(0., 0., width - s.s8, high);
+    if ctx.compact && choice_place(room, count, 0, ctx.theme).width < high {
+        high * 2. + s.s2
+    } else {
+        high
+    }
+}
+/// The place of each of `count` choices in `r`: beside each other, or in two rows where
+/// [`choices_height`] made room for them.
 pub(in crate::widgets) fn choice_place(r: Rect, count: usize, i: usize, t: &Theme) -> Rect {
-    let gap = t.spacing.s1_5;
-    let wide = (r.width - gap * (count.max(1) - 1) as f32) / count.max(1) as f32;
-    Rect::new(r.x + (wide + gap) * i as f32, r.y, wide, r.height)
+    let touch = t.control_heights.touch;
+    let two = count > 4 && r.height >= touch * 2.;
+    let columns = if two { count.div_ceil(2) } else { count.max(1) };
+    let gap = if two { t.spacing.s2 } else { t.spacing.s1_5 };
+    let wide = (r.width - gap * (columns - 1) as f32) / columns as f32;
+    let high = if two {
+        (r.height - gap) * 0.5
+    } else {
+        r.height
+    };
+    let (column, row) = ((i % columns) as f32, (i / columns) as f32);
+    Rect::new(
+        r.x + (wide + gap) * column,
+        r.y + (high + gap) * row,
+        wide,
+        high,
+    )
 }
 /// Words beside each other of which one is chosen.
 pub(in crate::widgets) fn choices<'a>(

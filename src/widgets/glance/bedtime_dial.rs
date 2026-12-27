@@ -73,12 +73,12 @@ const UP: usize = 11;
 const NIGHT: usize = 12;
 /// A hand moves in steps of so many minutes.
 const STEP: u16 = 5;
-/// The shortest and the longest night.
-const ENDS: [u16; 2] = [60, 23 * 60];
+/// The shortest and the longest night: a finger finds both ends beside each other.
+const ENDS: [u16; 2] = [3 * 60, 21 * 60];
 
 impl BedtimeDial {
     const EASES: usize = 1;
-    /// A night between two minutes of the day.
+    /// A night between two minutes of the day, from 3 to 21 hours long.
     pub fn new(name: impl Into<String>, bed: u16, up: u16) -> Self {
         let mut dial = Self {
             id: WidgetId::next(),
@@ -178,9 +178,17 @@ impl BedtimeDial {
                 let night = self.night;
                 let (before, taken) = *self.before.get_or_insert((night, minute));
                 // An end comes to the hand, the band moves with it.
-                let from = if key == NIGHT { taken } else { start(key, before) };
+                let from = if key == NIGHT {
+                    taken
+                } else {
+                    start(key, before)
+                };
                 let by = i32::from(span(from, minute));
-                let by = if by > i32::from(DAY) / 2 { by - i32::from(DAY) } else { by };
+                let by = if by > i32::from(DAY) / 2 {
+                    by - i32::from(DAY)
+                } else {
+                    by
+                };
                 let whole = i32::from(start(key, before)) + by;
                 let step = i32::from(STEP);
                 let whole = (whole + step / 2).div_euclid(step) * step;
@@ -249,7 +257,10 @@ impl BedtimeDial {
         let far = reach - wide * 0.5;
         let usable = self.usable();
         let ends = self.words.ends.clone();
-        for (key, minute, name) in [(BED, self.night[0], &ends[0]), (UP, self.night[1], &ends[1])] {
+        for (key, minute, name) in [
+            (BED, self.night[0], &ends[0]),
+            (UP, self.night[1], &ends[1]),
+        ] {
             let at = on_ring(o, far, f32::from(minute) / f32::from(DAY));
             let value = [f64::from(minute), 0., f64::from(DAY - 1), f64::from(STEP)];
             let room = around(at, ctx.control_height().max(wide));
@@ -264,15 +275,26 @@ impl BedtimeDial {
         let deed = Deed::Turn(value, self.ends());
         let long = f32::from(self.length()) / f32::from(DAY);
         let middle = f32::from(self.night[0]) / f32::from(DAY) + long * 0.5;
-        let at = on_ring(o, far, middle);
-        self.controls
-            .add(NIGHT, around(at, ctx.control_height().max(wide)), name, deed, usable);
+        let (at, side) = (on_ring(o, far, middle), ctx.control_height().max(wide));
+        // A short night has no room for a third thing to take hold of.
+        let apart = |minute: u16| {
+            let end = on_ring(o, far, f32::from(minute) / f32::from(DAY));
+            (at.x - end.x).abs().max((at.y - end.y).abs()) > side
+        };
+        if self.night.into_iter().all(apart) {
+            self.controls
+                .add(NIGHT, around(at, side), name, deed, usable);
+        }
     }
     fn paint_parts(&self, c: &mut Canvas<'_>, ctx: &UiContext<'_>, seen: f32) {
         let t = ctx.theme;
         let picture = self.card.drawn(PICTURE);
         self.paint_dial(c, picture, ctx, seen);
-        let long = if self.known() { self.long() } else { "–".into() };
+        let long = if self.known() {
+            self.long()
+        } else {
+            "–".into()
+        };
         let ahead = self.ahead().map(|m| (self.words.ahead)(m));
         let mut told = Told {
             name: self.name.clone(),
@@ -330,8 +352,8 @@ impl BedtimeDial {
             let size = 0.5 + 0.8 * chance(i, 3);
             c.fill_circle(at, size, star.with_alpha(0.25 + 0.5 * chance(i, 4)));
         }
-        let [from, to] = [self.night[0], self.night[0] + self.length()]
-            .map(|m| f32::from(m) / f32::from(DAY));
+        let [from, to] =
+            [self.night[0], self.night[0] + self.length()].map(|m| f32::from(m) / f32::from(DAY));
         if self.known() {
             let glow = self.now()[0];
             let night = ink.of(6, [0.72, 0.76], 0.13).mix(star, 0.12 + 0.14 * glow);
@@ -346,7 +368,12 @@ impl BedtimeDial {
                 let gap = wide / (std::f32::consts::TAU * far) * 0.75;
                 if turn > from + gap && turn < to - gap {
                     let (a, b) = (wide * 0.16, wide * 0.16);
-                    c.draw_line(on_ring(o, far - a, turn), on_ring(o, far + b, turn), 1., line);
+                    c.draw_line(
+                        on_ring(o, far - a, turn),
+                        on_ring(o, far + b, turn),
+                        1.,
+                        line,
+                    );
                 }
             }
         }
@@ -373,7 +400,12 @@ impl BedtimeDial {
         if let Some(now) = self.now.filter(|_| self.card.state().is_live()) {
             let turn = f32::from(now) / f32::from(DAY);
             let color = ink.of(7, [0.58, 0.7], 0.19);
-            c.draw_line(on_ring(o, face - s.s2, turn), on_ring(o, reach, turn), 2., color);
+            c.draw_line(
+                on_ring(o, face - s.s2, turn),
+                on_ring(o, reach, turn),
+                2.,
+                color,
+            );
             c.fill_circle(on_ring(o, face - s.s2, turn), 3.5, color);
         }
         // What it comes to, or the moon where there is no room for words.
@@ -386,7 +418,9 @@ impl BedtimeDial {
             let moon = ink.of(3, [0.8, 0.86], 0.11);
             f.fill("M12 26A25 25 0 1 0 25 62A21 21 0 0 1 12 26Z", moon);
         }
-        for (i, (key, icon)) in [(BED, IconName::Moon), (UP, IconName::Sun)].into_iter().enumerate()
+        for (i, (key, icon)) in [(BED, IconName::Moon), (UP, IconName::Sun)]
+            .into_iter()
+            .enumerate()
         {
             if !self.known() {
                 continue;

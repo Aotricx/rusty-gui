@@ -34,7 +34,7 @@ async function launch(box, section, label, inline = true) {
     box.append(surface);
     try {
         const app = await mount(surface, module, {
-            route: `${fit ? 'fit/' : inline && /^(scenes|glance|parts|booking|craft|film)/.test(section) ? 'inline/' : ''}${section}@${root.dataset.preset}`,
+            route: `${fit ? 'fit/' : inline && /^(scenes|glance|parts|booking|craft|film|day)/.test(section) ? 'inline/' : ''}${section}@${root.dataset.preset}`,
             dark: root.dataset.mode === 'dark',
             fit,
         });

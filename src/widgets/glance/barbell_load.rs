@@ -5,7 +5,7 @@ use super::home_parts::{
     text, tick, well,
 };
 use super::live_parts::{
-    Beat, Tones, choice_height, choice_place, eases, is_small, live_card, paint_news,
+    Beat, Tones, choice_place, choices_height, eases, is_small, live_card, paint_news,
 };
 use super::time_parts::{fade, for_finger, oval};
 use super::{GlanceCard, GlanceSize, GlanceState};
@@ -117,7 +117,10 @@ impl BarbellLoad {
     #[must_use]
     pub fn with_bar(mut self, bar: f32, plates: impl IntoIterator<Item = f32>) -> Self {
         self.bar = sound(bar, 20.).clamp(0., HEAVY);
-        self.plates = plates.into_iter().filter(|p| *p > 0.05 && *p < HEAVY).collect();
+        self.plates = plates
+            .into_iter()
+            .filter(|p| *p > 0.05 && *p < HEAVY)
+            .collect();
         self.plates.sort_by(|a, b| b.total_cmp(a));
         self.set_weight(self.weight);
         self
@@ -192,7 +195,11 @@ impl BarbellLoad {
     }
     fn pass(&mut self, _: f32) {}
     fn aloud(&self) -> String {
-        if self.known() { self.total() } else { String::new() }
+        if self.known() {
+            self.total()
+        } else {
+            String::new()
+        }
     }
     fn act(&mut self, act: Act) {
         let Act::Press(key) = act else {
@@ -201,7 +208,11 @@ impl BarbellLoad {
         match key {
             LESS | MORE => {
                 let before = self.weight;
-                let by = if key == MORE { self.step() } else { -self.step() };
+                let by = if key == MORE {
+                    self.step()
+                } else {
+                    -self.step()
+                };
                 self.set_weight(before + by);
                 if self.weight != before {
                     self.events.push(BarbellEvent::Weight(self.weight));
@@ -276,7 +287,7 @@ impl BarbellLoad {
             bar: if self.sets.is_empty() {
                 0.
             } else {
-                choice_height(ctx)
+                choices_height(r.width, self.sets.len(), ctx)
             },
             ..Wants::default()
         };
@@ -311,7 +322,12 @@ impl BarbellLoad {
         } else {
             0.
         };
-        let place = Rect::new(picture.x, picture.y + head, picture.width, picture.height - head);
+        let place = Rect::new(
+            picture.x,
+            picture.y + head,
+            picture.width,
+            picture.height - head,
+        );
         let paint = |c: &mut Canvas<'_>, r: Rect| self.paint_bar(c, r, t);
         self.card.paint_picture(c, place, None, t, paint);
         if large {
@@ -361,7 +377,10 @@ impl BarbellLoad {
         let r = self.controls.rect(SETS + i);
         let round = CornerRadii::all(t.radii.control().min(r.height * 0.5));
         let next = self.sets.iter().position(|s| !s.1) == Some(i);
-        let tone = self.card.state().tint(crate::theme_presets::data_color(t, 5), t);
+        let tone = self
+            .card
+            .state()
+            .tint(crate::theme_presets::data_color(t, 5), t);
         let fill = match look {
             Look { press: true, .. } => p.press,
             Look { hover: true, .. } if !done => p.hover,
@@ -401,12 +420,20 @@ impl BarbellLoad {
         };
         let most = self.plates.first().copied().unwrap_or(1.).max(0.1);
         let k = (plate / most).clamp(0.02, 1.);
-        (color, (0.3 + 0.7 * k.powf(0.55)).min(1.), 0.34 + 0.66 * k.sqrt())
+        (
+            color,
+            (0.3 + 0.7 * k.powf(0.55)).min(1.),
+            0.34 + 0.66 * k.sqrt(),
+        )
     }
     fn paint_bar(&self, c: &mut Canvas<'_>, r: Rect, t: &Theme) {
         let ink = Tones::new(t, &self.card);
         let small = is_small(&self.card);
-        let side = if self.known() { self.side() } else { Vec::new() };
+        let side = if self.known() {
+            self.side()
+        } else {
+            Vec::new()
+        };
         let y = r.center().y;
         let tall = r.height * 0.47;
         let (bar, sleeve) = (r.height * 0.045, r.height * 0.075);
@@ -440,7 +467,13 @@ impl BarbellLoad {
         rod(c, start, end, sleeve);
         let tip = ink.steel(0.72);
         oval(c, Point::new(end, y), sleeve * 0.42, 1. / 0.42, tip);
-        oval(c, Point::new(end, y), sleeve * 0.2, 1. / 0.42, ink.steel(0.3));
+        oval(
+            c,
+            Point::new(end, y),
+            sleeve * 0.2,
+            1. / 0.42,
+            ink.steel(0.3),
+        );
         // The collar that the plates lean on.
         let collar = r.height * 0.12;
         let disc = |c: &mut Canvas<'_>, x: f32, wide: f32, half: f32, color: Color| {
@@ -467,7 +500,13 @@ impl BarbellLoad {
             let deep = color.mix(ink.night(), 0.3);
             if half > r.height * 0.18 {
                 oval(c, o, half * turn * 0.76, 1. / turn, deep);
-                oval(c, o, half * turn * 0.72, 1. / turn, color.mix(ink.white(), 0.04));
+                oval(
+                    c,
+                    o,
+                    half * turn * 0.72,
+                    1. / turn,
+                    color.mix(ink.white(), 0.04),
+                );
             }
             let hub = (sleeve * 1.9).min(half * 0.7);
             oval(c, o, hub * turn, 1. / turn, ink.steel(0.85));
@@ -476,7 +515,13 @@ impl BarbellLoad {
             // The sleeve goes on through the hole.
             rod(c, x + slide, end, sleeve);
             oval(c, Point::new(end, y), sleeve * 0.42, 1. / 0.42, tip);
-            oval(c, Point::new(end, y), sleeve * 0.2, 1. / 0.42, ink.steel(0.3));
+            oval(
+                c,
+                Point::new(end, y),
+                sleeve * 0.2,
+                1. / 0.42,
+                ink.steel(0.3),
+            );
         }
         if !shapes.is_empty() {
             // A clamp holds them.
@@ -485,7 +530,13 @@ impl BarbellLoad {
             disc(c, x, thick * 0.42, sleeve * 1.7, clamp);
             rod(c, x + thick * 0.42, end, sleeve);
             oval(c, Point::new(end, y), sleeve * 0.42, 1. / 0.42, tip);
-            oval(c, Point::new(end, y), sleeve * 0.2, 1. / 0.42, ink.steel(0.3));
+            oval(
+                c,
+                Point::new(end, y),
+                sleeve * 0.2,
+                1. / 0.42,
+                ink.steel(0.3),
+            );
         }
     }
 }

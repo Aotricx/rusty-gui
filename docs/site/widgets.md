@@ -196,6 +196,8 @@ Places & Scenes
 
 One subject, seen in a second, each in a small, a medium and a large layout. The guide to [glance cards](glance.md) shows how to choose a size and what a card says about an old reading.
 
+The [cards for daily life](glance-daily.md) make a whole app of their own.
+
 ```demo
 route: glance
 title: Glance cards

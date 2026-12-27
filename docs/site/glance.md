@@ -6,7 +6,7 @@ One subject and one answer, seen in a second. Every card has three layouts drawn
 route: glance
 title: Glance cards
 size: l
-caption: Choose Travel, Body, Home, Time, Free time, Work or Board. Press a step of the route, drag the dome of the thermostat or play the drums.
+caption: Choose Travel, Body, Home, Time, Free time, Work, Daily life or Board. Press a step of the route, drag the dome of the thermostat or play the drums.
 ```
 
 | Subjects | Guide |
@@ -17,6 +17,7 @@ caption: Choose Travel, Body, Home, Time, Free time, Work or Board. Press a step
 | Timers, the next alarm and meeting, the hours of other places, a price, a market with its orders, a budget, a day that matters and a match | [Time and money](glance-time.md) |
 | Plants, the sky tonight, a 3D print, drum pads, a sailing boat, an aquarium and a chess clock | [Free time](glance-free.md) |
 | A release that a person launches, and a rack of servers | [Work](glance-work.md) |
+| Bedtime, blood pressure, a cycle, moods, muscles, the day of a baby or a pet, a spirit level, coffee by hand, a barbell, a run, a metronome and a tuner | [Daily life](glance-daily.md) |
 | Cards on a grid that a person arranges | [A board people arrange](glance-board.md) |
 
 ## Choose a size

@@ -374,11 +374,19 @@ impl MuscleMap {
         let muscle = &self.words.muscles[self.shown];
         let large = self.card.size() == GlanceSize::Large;
         let mut told = Told {
-            name: if large && known { muscle.clone() } else { self.name.clone() },
+            name: if large && known {
+                muscle.clone()
+            } else {
+                self.name.clone()
+            },
             value: if known { muscle.clone() } else { "–".into() },
             short: self.load_words(self.shown).to_owned(),
             more: String::new(),
-            detail: if known { self.detail() } else { self.name.clone() },
+            detail: if known {
+                self.detail()
+            } else {
+                self.name.clone()
+            },
         };
         if known && self.card.size() == GlanceSize::Medium {
             told.name = self.load_words(self.shown).to_owned();
@@ -439,7 +447,11 @@ impl MuscleMap {
                     if let Some(first) = part.first().copied() {
                         part.push(first);
                     }
-                    let width = if look.focus { t.focus_width } else { t.input_border_width() };
+                    let width = if look.focus {
+                        t.focus_width
+                    } else {
+                        t.input_border_width()
+                    };
                     let color = if look.focus { p.focus } else { p.text };
                     crate::widgets::fields::draw_way(c, &part, width, color);
                 }

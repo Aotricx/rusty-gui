@@ -1,8 +1,7 @@
 //! A spirit level: a bubble under round glass, and one tube for each direction.
 use super::daily_parts::{around, sound};
 use super::home_parts::{
-    Act, Controls, Deed, PICTURE, Story, Told, Wants, card_access, card_methods, tick,
-    word_button,
+    Act, Controls, Deed, PICTURE, Story, Told, Wants, card_access, card_methods, tick, word_button,
 };
 use super::live_parts::{
     Beat, Tones, button_room, eases, is_small, live_card, paint_news, title_button,
@@ -27,8 +26,13 @@ impl Default for LevelWords {
     fn default() -> Self {
         Self {
             level: "Level".into(),
-            low: ["Right side low", "Left side low", "Near side low", "Far side low"]
-                .map(Into::into),
+            low: [
+                "Right side low",
+                "Left side low",
+                "Near side low",
+                "Far side low",
+            ]
+            .map(Into::into),
             ways: ["Side to side", "Front to back"].map(Into::into),
             zero: ["Set zero", "Reset"].map(Into::into),
         }
@@ -206,7 +210,14 @@ impl SpiritLevel {
                 low => format!("{}  ·  {low}", self.value()),
             },
         };
-        paint_news(c, &self.card, &self.places, (&mut told, self.low()), t, seen);
+        paint_news(
+            c,
+            &self.card,
+            &self.places,
+            (&mut told, self.low()),
+            t,
+            seen,
+        );
         if self.known() {
             let [side, front] = &self.words.ways;
             let facts = [(x, side.as_str()), (y, front.as_str())];
@@ -216,7 +227,15 @@ impl SpiritLevel {
             let look = self.controls.look(self.id, ZERO, ctx);
             let words = &self.words.zero[usize::from(self.zero.is_some())];
             let can = self.controls.enabled(ZERO);
-            word_button(c, self.places.button, (None, words), (look, None), can, t, seen);
+            word_button(
+                c,
+                self.places.button,
+                (None, words),
+                (look, None),
+                can,
+                t,
+                seen,
+            );
         }
     }
 
@@ -263,12 +282,31 @@ impl SpiritLevel {
         c.draw_elevation_shadow(r, round(r), 2, t.mode);
         // A ring of brushed metal, then the liquid.
         let rim = reach * 0.1;
-        fade(c, r, reach, &[(0., ink.steel(1.)), (0.5, ink.steel(0.62)), (1., ink.steel(0.3))]);
+        fade(
+            c,
+            r,
+            reach,
+            &[
+                (0., ink.steel(1.)),
+                (0.5, ink.steel(0.62)),
+                (1., ink.steel(0.3)),
+            ],
+        );
         let glass = around(o, (reach - rim) * 2.);
-        fade(c, glass, reach - rim, &[(0., ink.steel(0.15)), (1., ink.steel(0.7))]);
+        fade(
+            c,
+            glass,
+            reach - rim,
+            &[(0., ink.steel(0.15)), (1., ink.steel(0.7))],
+        );
         let pool = around(o, (reach - rim - 1.5) * 2.);
         let [lit, deep] = Self::liquid(ink, level);
-        fade(c, pool, pool.width * 0.5, &[(0., deep), (0.45, lit), (1., lit.mix(deep, 0.35))]);
+        fade(
+            c,
+            pool,
+            pool.width * 0.5,
+            &[(0., deep), (0.45, lit), (1., lit.mix(deep, 0.35))],
+        );
         let free = pool.width * 0.5;
         let bubble = free * 0.27;
         let line = ink.night().with_alpha(0.62);
@@ -308,7 +346,11 @@ impl SpiritLevel {
         let edge = lit.mix(night, 0.42);
         fade(c, r, corner, &[(0., edge), (1., lit.mix(night, 0.2))]);
         let inner = r.inset(Insets::all(1.4));
-        let stops = [(0., lit.mix(white, 0.42)), (0.5, lit.mix(white, 0.6)), (1., lit.mix(white, 0.9))];
+        let stops = [
+            (0., lit.mix(white, 0.42)),
+            (0.5, lit.mix(white, 0.6)),
+            (1., lit.mix(white, 0.9)),
+        ];
         fade(c, inner, corner - 1.4, &stops);
         let side = corner * 0.5;
         let spot = Rect::new(r.x + corner * 0.5, r.y + corner * 0.38, side, side * 0.72);
@@ -324,14 +366,28 @@ impl SpiritLevel {
         ink: &Tones<'_>,
     ) {
         let corner = r.width.min(r.height) * 0.5;
-        fade(c, r, corner, &[(0., ink.steel(0.35)), (1., ink.steel(0.85))]);
+        fade(
+            c,
+            r,
+            corner,
+            &[(0., ink.steel(0.35)), (1., ink.steel(0.85))],
+        );
         let pool = r.inset(Insets::all(2.));
         let [lit, deep] = Self::liquid(ink, level);
-        fade(c, pool, corner - 2., &[(0., deep), (0.5, lit), (1., lit.mix(deep, 0.4))]);
+        fade(
+            c,
+            pool,
+            corner - 2.,
+            &[(0., deep), (0.5, lit), (1., lit.mix(deep, 0.4))],
+        );
         let long = r.width.max(r.height);
         let (high, wide) = (corner * 2. - 7., long * 0.2);
         let free = (long - wide) * 0.5 - 4.;
-        let pull = if self.known() { pull.clamp(-1., 1.) } else { 0. };
+        let pull = if self.known() {
+            pull.clamp(-1., 1.)
+        } else {
+            0.
+        };
         let shift = pull * free;
         let o = r.center();
         let bubble = if lies {

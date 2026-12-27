@@ -272,7 +272,9 @@ impl PressureLog {
             let words = format!("{}, {}", reading.value(), reading.at);
             let deed = Deed::Turn([at, 1., all, 1.], words);
             let (name, place) = (&self.name, self.plot());
-            self.controls.add(CHART, place, name, deed, all > 1.);
+            if all > 1. {
+                self.controls.add(CHART, place, name, deed, true);
+            }
         }
     }
     fn paint_parts(&self, c: &mut Canvas<'_>, ctx: &UiContext<'_>, seen: f32) {
@@ -314,7 +316,12 @@ impl PressureLog {
         let (p, s) = (&t.palette, t.spacing);
         let ink = Tones::new(t, &self.card);
         let small = is_small(&self.card);
-        let plot = Rect::new(r.right() - self.plot().width, r.y, self.plot().width, r.height);
+        let plot = Rect::new(
+            r.right() - self.plot().width,
+            r.y,
+            self.plot().width,
+            r.height,
+        );
         // A scale that holds all readings and both ranges, with air for the two numbers.
         let (mut low, mut high) = (70_f32, 120_f32);
         let ranges = self.ranges.unwrap_or_default();
@@ -372,8 +379,20 @@ impl PressureLog {
                 let tone = self.card.state().ink(t).with_alpha(close * seen);
                 let gap = s.s2 + s.s0_5;
                 let x = x.min(r.right() - s.s3);
-                label(c, Point::new(x, top - gap), &format!("{:.0}", one.high), font, tone);
-                label(c, Point::new(x, bottom + gap), &format!("{:.0}", one.low), font, tone);
+                label(
+                    c,
+                    Point::new(x, top - gap),
+                    &format!("{:.0}", one.high),
+                    font,
+                    tone,
+                );
+                label(
+                    c,
+                    Point::new(x, bottom + gap),
+                    &format!("{:.0}", one.low),
+                    font,
+                    tone,
+                );
             }
         }
         if self.controls.look(self.id, CHART, ctx).focus {

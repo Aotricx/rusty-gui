@@ -4,7 +4,7 @@ use super::home_parts::{
     Act, Controls, Deed, PICTURE, Story, Told, Wants, card_access, card_methods, on_ring, tick,
 };
 use super::live_parts::{
-    Beat, Tones, choice_height, choice_place, choices, eases, is_small, live_card, paint_news,
+    Beat, Tones, choice_place, choices, choices_height, eases, is_small, live_card, paint_news,
 };
 use super::{GlanceCard, GlanceSize, GlanceState};
 use crate::{AccessAction, prelude::*};
@@ -182,7 +182,8 @@ impl PitchTuner {
             let pitch = self.pitch?;
             let off = |s: &TunerString| (pitch / s.hertz).log2().abs();
             let all = self.strings.iter().enumerate();
-            all.min_by(|a, b| off(a.1).total_cmp(&off(b.1))).map(|s| s.0)
+            all.min_by(|a, b| off(a.1).total_cmp(&off(b.1)))
+                .map(|s| s.0)
         })
     }
     /// The note that is meant: "A2", or empty while it is quiet.
@@ -270,7 +271,7 @@ impl PitchTuner {
         let bar = if self.strings.is_empty() {
             0.
         } else {
-            choice_height(ctx)
+            choices_height(r.width, self.strings.len(), ctx)
         };
         let wants = Wants {
             bar,
@@ -296,12 +297,16 @@ impl PitchTuner {
         let note = self.note();
         let mut told = Told {
             name: hint.to_owned(),
-            value: if note.is_empty() || !self.known() { "–".into() } else { note },
+            value: if note.is_empty() || !self.known() {
+                "–".into()
+            } else {
+                note
+            },
             short: hint.to_owned(),
             more: String::new(),
             detail: cents.unwrap_or_else(|| self.name.clone()),
         };
-                if self.card.size() == GlanceSize::Medium && self.known() {
+        if self.card.size() == GlanceSize::Medium && self.known() {
             // The note stands in the picture.
             told.value = hint.to_owned();
             told.name.clone_from(&told.detail);
@@ -375,10 +380,18 @@ impl PitchTuner {
             let long = if main { s.s2 } else { s.s1 };
             let far = reach - wide - s.s1;
             let color = if main { p.muted } else { p.border };
-            c.draw_line(on_ring(o, far, turn(cents)), on_ring(o, far - long, turn(cents)), 1.4, color);
+            c.draw_line(
+                on_ring(o, far, turn(cents)),
+                on_ring(o, far - long, turn(cents)),
+                1.4,
+                color,
+            );
         }
         let near = reach * if small { 0.62 } else { 0.66 };
-        let (a, b) = (on_ring(o, near, turn(cents)), on_ring(o, reach + 1., turn(cents)));
+        let (a, b) = (
+            on_ring(o, near, turn(cents)),
+            on_ring(o, reach + 1., turn(cents)),
+        );
         let needle = tone;
         c.draw_line(a, b, if small { 2.5 } else { 3.5 }, needle);
         c.fill_circle(b, if small { 3.5 } else { 5.5 }, needle);
@@ -387,11 +400,21 @@ impl PitchTuner {
             return;
         }
         let note = self.note();
-        let shown = if note.is_empty() || !self.known() { "–" } else { &note };
+        let shown = if note.is_empty() || !self.known() {
+            "–"
+        } else {
+            &note
+        };
         let size = t.type_scale.display * if large { 1.7 } else { 1.1 };
         let y = area.y + area.height * if large { 0.7 } else { 0.72 };
         let color = self.card.state().ink(t).mix(good, right).with_alpha(seen);
-        label(c, Point::new(o.x, y), shown, (size, FontWeight::SemiBold), color);
+        label(
+            c,
+            Point::new(o.x, y),
+            shown,
+            (size, FontWeight::SemiBold),
+            color,
+        );
         if large {
             // Flat and sharp, where the needle goes for them.
             let font = (t.type_scale.heading, FontWeight::Regular);

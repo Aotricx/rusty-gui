@@ -283,7 +283,11 @@ impl CareDay {
     /// Minutes since the last one of a kind.
     fn since(&self, kind: usize) -> Option<u32> {
         let last = self.entries.iter().rev().find(|e| e.kind == kind)?;
-        Some((self.now - last.to.unwrap_or(last.from)).max(0).unsigned_abs())
+        Some(
+            (self.now - last.to.unwrap_or(last.from))
+                .max(0)
+                .unsigned_abs(),
+        )
     }
     fn known(&self) -> bool {
         self.card.state().has_value()
@@ -296,7 +300,8 @@ impl CareDay {
     }
     fn pass(&mut self, _: f32) {}
     fn aloud(&self) -> String {
-        self.headline().map_or(String::new(), |(k, _)| self.kinds[k].name.clone())
+        self.headline()
+            .map_or(String::new(), |(k, _)| self.kinds[k].name.clone())
     }
     fn act(&mut self, act: Act) {
         if let Act::Press(key) = act {
@@ -310,7 +315,9 @@ impl CareDay {
             return Some((k, (self.now - self.entries[i].from).max(0).unsigned_abs()));
         }
         let last = |k: usize| self.since(k).map(|m| (k, m));
-        (0..self.kinds.len()).filter_map(last).min_by_key(|(_, m)| *m)
+        (0..self.kinds.len())
+            .filter_map(last)
+            .min_by_key(|(_, m)| *m)
     }
     /// The headline in one line.
     fn line(&self) -> String {
@@ -348,7 +355,8 @@ impl CareDay {
             } else {
                 Deed::Press
             };
-            self.controls.add(KINDS + i, place, &kind.name, deed, usable);
+            self.controls
+                .add(KINDS + i, place, &kind.name, deed, usable);
         }
     }
     fn paint_parts(&self, c: &mut Canvas<'_>, ctx: &UiContext<'_>, seen: f32) {
@@ -487,7 +495,9 @@ impl CareDay {
             let Some(kind) = self.kinds.get(entry.kind) else {
                 continue;
             };
-            let end = entry.to.unwrap_or(if kind.lasts { self.now } else { entry.from });
+            let end = entry
+                .to
+                .unwrap_or(if kind.lasts { self.now } else { entry.from });
             if end < from || entry.from > self.now {
                 continue;
             }
@@ -526,7 +536,10 @@ impl CareDay {
             let font = (t.type_scale.meta, FontWeight::SemiBold);
             let wide = font::measure_text(&words, font.0, font.1).width;
             let o = Point::new(area.right() - wide * 0.5, r.bottom() - foot * 0.5);
-            c.fill_rect(Rect::new(o.x - wide * 0.5 - s.s1, o.y - 8., wide + s.s2, 16.), p.surface);
+            c.fill_rect(
+                Rect::new(o.x - wide * 0.5 - s.s1, o.y - 8., wide + s.s2, 16.),
+                p.surface,
+            );
             label(c, o, &words, font, p.text.with_alpha(seen));
         }
     }

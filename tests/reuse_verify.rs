@@ -188,8 +188,12 @@ fn run_section(section: &'static str, dark: bool, compact: bool) -> (Vec<String>
         centers(l, &mut points);
     }
     // A strip that scrolls has tabs beyond the window, where nobody can press.
-    points.retain(|p| (0. ..w as f32).contains(&p.x));
-    points.truncate(40);
+    points.retain(|p| (0. ..w as f32).contains(&p.x) && (0. ..h as f32).contains(&p.y));
+    // Forty over the whole page. The first forty would nearly all be tabs of the gallery.
+    let all = points.len().max(40);
+    let points: Vec<_> = (0..40)
+        .filter_map(|i| points.get(i * all / 40).copied())
+        .collect();
     for p in points {
         host.dispatch(&Event::PointerMove(p));
         check(&mut host, &format!("hover {p:?}"));
@@ -248,7 +252,7 @@ fn assert_no_silent_change(section: &'static str) {
     );
 }
 
-/// The page of the glance cards opens on the first of its seven shelves.
+/// The page of the glance cards opens on the first of its eight shelves.
 #[test]
 fn the_other_shelves_of_glance() {
     assert_no_silent_change("glance-body");
@@ -256,6 +260,7 @@ fn the_other_shelves_of_glance() {
     assert_no_silent_change("glance-time");
     assert_no_silent_change("glance-free");
     assert_no_silent_change("glance-work");
+    assert_no_silent_change("glance-daily");
     assert_no_silent_change("glance-board");
 }
 
@@ -281,5 +286,5 @@ macro_rules! sections_free_of_silent_appearance_changes {
 sections_free_of_silent_appearance_changes! {
     themes controls surfaces data overlays composers files calendar email runs desktop code
     browser characters workbench media fields guides
-    studio agents charts scenes glance parts booking craft film
+    studio agents charts scenes glance parts booking craft film day
 }

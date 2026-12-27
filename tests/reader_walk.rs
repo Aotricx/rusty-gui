@@ -126,6 +126,7 @@ fn arrows_move_the_reader_with_the_picture() {
         "glance-time",
         "glance-free",
         "glance-work",
+        "glance-daily",
         "glance-board",
     ];
     let pages: Vec<_> = pages

@@ -349,7 +349,11 @@ impl PourOver {
         }
         let [what, until] = self.says();
         let known = self.known();
-        let time = if known { clock(self.gone) } else { "–".into() };
+        let time = if known {
+            clock(self.gone)
+        } else {
+            "–".into()
+        };
         let mut told = Told {
             name: what.clone(),
             value: time.clone(),
@@ -436,7 +440,14 @@ impl PourOver {
                 .map(|sec| at(sec, self.target(sec)))
                 .collect();
         }
-        let head = at(self.gone, if self.poured.is_some() { self.now()[1] } else { self.weight() });
+        let head = at(
+            self.gone,
+            if self.poured.is_some() {
+                self.now()[1]
+            } else {
+                self.weight()
+            },
+        );
         way.push(head);
         crate::widgets::fields::draw_way(c, &way, 3., coffee);
         c.fill_circle(head, 6., p.surface);
@@ -487,7 +498,11 @@ impl PourOver {
         }
         // Shine on the glass, and marks for the cups.
         let shine = ink.white().with_alpha(0.5);
-        f.ribbon(&[(-18.8, 72.), (-20.6, 78.), (-20.6, 85.), (-19., 89.)], [1.6, 1.2], shine);
+        f.ribbon(
+            &[(-18.8, 72.), (-20.6, 78.), (-20.6, 85.), (-19., 89.)],
+            [1.6, 1.2],
+            shine,
+        );
         for y in [72., 79., 86.] {
             f.line((6., y), (13., y), 0.7, ink.night().with_alpha(0.3));
         }
@@ -522,7 +537,10 @@ impl PourOver {
                 let foam = brew.mix(ink.white(), 0.4);
                 f.line((-half(level), level), (half(level), level), 1.4, foam);
             }
-            f.poly(&[(-half(top), top), (half(top), top), (3.6, 41.), (-3.6, 41.)], bed);
+            f.poly(
+                &[(-half(top), top), (half(top), top), (3.6, 41.), (-3.6, 41.)],
+                bed,
+            );
             for i in 0..14 {
                 let y = top + 1.5 + 10. * super::time_parts::chance(i, 5);
                 let x = (super::time_parts::chance(i, 6) * 2. - 1.) * (half(y) - 1.5);

@@ -164,7 +164,10 @@ impl CycleRing {
     /// Says that a note is on for a day.
     pub fn set_note(&mut self, day: u8, note: usize, on: bool) {
         let at = usize::from(day).checked_sub(1);
-        if let Some(bits) = at.and_then(|i| self.noted.get_mut(i)).filter(|_| note < MOST) {
+        if let Some(bits) = at
+            .and_then(|i| self.noted.get_mut(i))
+            .filter(|_| note < MOST)
+        {
             *bits = *bits & !(1 << note) | u8::from(on) << note;
         }
     }
@@ -298,7 +301,8 @@ impl CycleRing {
             words = format!("{words}, {phase}");
         }
         let deed = Deed::Turn(value, words);
-        let side = (far + bead) * 2.;
+        let r = self.places.place(PICTURE);
+        let side = ((far + bead) * 2.).min(r.width).min(r.height);
         self.controls
             .add(RING, around(o, side), &self.words.ring, deed, true);
         let near = (far - bead.max(ctx.control_height() * 0.6)).max(0.);
@@ -335,7 +339,12 @@ impl CycleRing {
         let facts: Vec<_> = self
             .phases
             .iter()
-            .map(|p| (format!("{}–{}", p.days.start(), p.days.end()), p.name.as_str()))
+            .map(|p| {
+                (
+                    format!("{}–{}", p.days.start(), p.days.end()),
+                    p.name.as_str(),
+                )
+            })
             .collect();
         self.places.paint_facts(c, &self.card, &facts, t, seen);
         if !self.places.bar.is_empty() {
@@ -407,7 +416,13 @@ impl CycleRing {
             let day = (self.words.day)(self.shown);
             label(c, Point::new(o.x, o.y - s.s2), &day, font, tone);
             let y = o.y - s.s2 - crate::font::line_height(a.display) * 0.5 - s.s2;
-            label(c, Point::new(o.x, y), &self.when(), (a.copy, FontWeight::Regular), muted);
+            label(
+                c,
+                Point::new(o.x, y),
+                &self.when(),
+                (a.copy, FontWeight::Regular),
+                muted,
+            );
             if let Some(words) = self.phase_words(self.shown) {
                 let y = o.y - s.s2 + crate::font::line_height(a.display) * 0.5 + s.s2;
                 let font = (a.copy, FontWeight::Medium);

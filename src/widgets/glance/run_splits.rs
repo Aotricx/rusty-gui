@@ -212,7 +212,12 @@ impl RunSplits {
             return super::spoken([self.name.as_str(), &self.words.empty]);
         }
         let time = clock(self.seconds());
-        super::spoken([self.name.as_str(), &self.way(), &time, &self.pace(self.average())])
+        super::spoken([
+            self.name.as_str(),
+            &self.way(),
+            &time,
+            &self.pace(self.average()),
+        ])
     }
     /// How high the ground is before a split.
     fn before(&self, i: usize) -> f32 {
@@ -236,7 +241,9 @@ impl RunSplits {
         let all = self.splits.len() as f64;
         let deed = Deed::Turn([self.shown as f64 + 1., 1., all, 1.], words);
         let place = self.places.place(PICTURE);
-        self.controls.add(SLABS, place, &self.name, deed, all > 1.);
+        if all > 1. {
+            self.controls.add(SLABS, place, &self.name, deed, true);
+        }
     }
     fn paint_parts(&self, c: &mut Canvas<'_>, ctx: &UiContext<'_>, seen: f32) {
         let t = ctx.theme;
@@ -360,19 +367,35 @@ impl RunSplits {
             let at = |x: f32, y: f32| Point::new(x, y);
             // The side in the shade, the front, and the top with the way on it.
             c.fill_polygon(
-                &[at(x1, y1), at(x1 + dx, y1 + dy), at(x1 + dx, foot + dy), at(x1, foot)],
+                &[
+                    at(x1, y1),
+                    at(x1 + dx, y1 + dy),
+                    at(x1 + dx, foot + dy),
+                    at(x1, foot),
+                ],
                 dark,
             );
             c.fill_polygon(&[at(x0, y0), at(x1, y1), at(x1, foot), at(x0, foot)], tone);
             c.fill_polygon(
-                &[at(x0, y0), at(x0 + dx, y0 + dy), at(x1 + dx, y1 + dy), at(x1, y1)],
+                &[
+                    at(x0, y0),
+                    at(x0 + dx, y0 + dy),
+                    at(x1 + dx, y1 + dy),
+                    at(x1, y1),
+                ],
                 lit,
             );
             let mid = |x: f32, y: f32| at(x + dx * 0.5, y + dy * 0.5);
             let way = ink.night().with_alpha(0.55);
             c.draw_line(mid(x0, y0), mid(x1, y1), if small { 1.4 } else { 2.2 }, way);
             if known && close > 0. {
-                let front = [at(x0, y0), at(x1, y1), at(x1, foot), at(x0, foot), at(x0, y0)];
+                let front = [
+                    at(x0, y0),
+                    at(x1, y1),
+                    at(x1, foot),
+                    at(x0, foot),
+                    at(x0, y0),
+                ];
                 let o = Point::new((x0 + x1 + dx) * 0.5, y0.min(y1) + dy - s.s3);
                 marks.push((front, clock(split.pace()), o, close));
             }
@@ -398,7 +421,11 @@ impl RunSplits {
             if (!here && ((i + 1) % each != 0 || hidden)) || splits[i].length < 0.35 {
                 continue;
             }
-            let weight = if here { FontWeight::SemiBold } else { FontWeight::Regular };
+            let weight = if here {
+                FontWeight::SemiBold
+            } else {
+                FontWeight::Regular
+            };
             let tone = if here { p.text } else { p.muted };
             let o = Point::new((x0 + x1) * 0.5, r.bottom() - foot * 0.5 + s.s0_5);
             let font = (t.type_scale.meta, weight);

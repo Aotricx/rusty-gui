@@ -39,6 +39,8 @@ pub(crate) mod agents;
 pub(crate) mod charts;
 #[path = "gallery/craft.rs"]
 pub(crate) mod craft;
+#[path = "gallery/day.rs"]
+pub(crate) mod day;
 #[path = "gallery/document.rs"]
 mod document;
 #[path = "gallery/fields.rs"]
@@ -1492,6 +1494,7 @@ impl GalleryApp {
                 [vec![], vec![]],
                 [vec![], vec![]],
                 [vec![], vec![]],
+                [vec![], vec![]],
             ],
             shelves: Default::default(),
             shelf: None,
@@ -1965,7 +1968,7 @@ impl Widget for GalleryApp {
             || window.width < 900.
             || matches!(
                 SECTIONS[self.page()].0,
-                "scenes" | "booking" | "craft" | "film"
+                "scenes" | "booking" | "craft" | "film" | "day"
             );
         let navigation = Navigation::fit(window.width, ctx);
         let tight = navigation == Navigation::Sideways || navigation.columns() < SECTIONS.len();
@@ -2076,13 +2079,14 @@ impl Widget for GalleryApp {
             "booking" => half(&parts::APP),
             "craft" => half(&craft::SAMPLES[..craft::MAIN]),
             "film" => half(&craft::APP),
+            "day" => half(&day::APP),
             _ => None,
         };
         if let Some((samples, first)) = samples.filter(|_| self.pages[page][0].is_empty()) {
             let extra = if page == 19 { messages::SAMPLES } else { &[] };
             for (i, (_, make)) in samples.iter().chain(extra).enumerate() {
                 let sample = make();
-                if matches!(SECTIONS[page].0, "booking" | "film") {
+                if matches!(SECTIONS[page].0, "booking" | "film" | "day") {
                     self.samples.whole = Some(sample.id());
                 }
                 let sample = Item::Ambient(sample, Rect::ZERO);

@@ -192,7 +192,11 @@ impl Metronome {
         // An app that never asks does not fill the memory.
         if self.beats.len() < 64 {
             let first = number == 0;
-            self.beats.push(MetronomeBeat { number, first, late });
+            self.beats.push(MetronomeBeat {
+                number,
+                first,
+                late,
+            });
         }
     }
     fn aims(&self) -> [f32; Self::EASES] {
@@ -312,7 +316,12 @@ impl Metronome {
             let place = self.places.place(PICTURE);
             let step = place.height / 100.;
             let y = place.y + Self::height(self.tempo) * step;
-            let grip = Rect::new(place.center().x - 13. * step, y - 7. * step, 26. * step, 14. * step);
+            let grip = Rect::new(
+                place.center().x - 13. * step,
+                y - 7. * step,
+                26. * step,
+                14. * step,
+            );
             // The whole front takes the finger, wherever the pendulum is.
             let high = WAY[1] - WAY[0] + 20.;
             let front = Rect::new(
@@ -397,7 +406,10 @@ impl Metronome {
         // The case: a pyramid with a side in the shade, on two feet.
         let base = f.area(-33., 91., 66., 5.);
         f.c.draw_elevation_shadow(base, CornerRadii::all(3.), 1, t.mode);
-        f.poly(&[(-17.5, 5.), (17.5, 5.), (30.5, 88.), (-30.5, 88.)], wood[1]);
+        f.poly(
+            &[(-17.5, 5.), (17.5, 5.), (30.5, 88.), (-30.5, 88.)],
+            wood[1],
+        );
         f.poly(&[(17.5, 5.), (21.5, 8.), (35., 85.), (30.5, 88.)], wood[2]);
         f.poly(&[(-17.5, 5.), (-13.5, 2.), (21., 2.), (17.5, 5.)], wood[0]);
         f.poly(&[(17.5, 5.), (21., 2.), (21.5, 8.)], wood[1]);
@@ -410,10 +422,15 @@ impl Metronome {
             f.line((k * 23. + bow, 48.), (k * 29.4, 87.), 0.35, line);
         }
         // The front plate with its scale.
-        let night = ink.night().mix(ink.steel(0.4), if ink.dark { 0.16 } else { 0.1 });
+        let night = ink
+            .night()
+            .mix(ink.steel(0.4), if ink.dark { 0.16 } else { 0.1 });
         f.poly(&[(-14., 9.), (14., 9.), (21., 73.), (-21., 73.)], night);
         let chalk = ink.white().with_alpha(0.75);
-        for (i, tempo) in [40, 50, 60, 72, 88, 108, 132, 160, 184, 208].into_iter().enumerate() {
+        for (i, tempo) in [40, 50, 60, 72, 88, 108, 132, 160, 184, 208]
+            .into_iter()
+            .enumerate()
+        {
             let y = Self::height(tempo);
             let half = 14. + (y - 9.) * 7. / 64. - 1.8;
             // A line at one side, and the number at the other.
@@ -452,7 +469,10 @@ impl Metronome {
                 let (x, y) = on(weight + along * grow, off * grow);
                 (x + dx, y + dx)
             };
-            f.poly(&[at(-5., -7.6), at(-5., 7.6), at(5., 5.), at(5., -5.)], color);
+            f.poly(
+                &[at(-5., -7.6), at(-5., 7.6), at(5., 5.), at(5., -5.)],
+                color,
+            );
         };
         let look = self.controls.look(self.id, WEIGHT, ctx);
         let grow = if look.press { 1.1 } else { 1. };
@@ -472,7 +492,12 @@ impl Metronome {
         }
         let hub = f.at(0., PIVOT);
         let hub = super::daily_parts::around(hub, 9. * f.scale);
-        fade(f.c, hub, hub.width * 0.5, &[(0., ink.steel(1.)), (1., ink.steel(0.35))]);
+        fade(
+            f.c,
+            hub,
+            hub.width * 0.5,
+            &[(0., ink.steel(1.)), (1., ink.steel(0.35))],
+        );
         if small {
             return;
         }

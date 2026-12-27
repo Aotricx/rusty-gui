@@ -86,6 +86,17 @@ size: l
 caption: Press Arrange. Then pull a card, or its corner.
 ```
 
+## A good day
+
+`good_day` is an app for body, training, home and music, made only from the [cards for daily life](glance-daily.md). What happens in one card reaches the others: a set of squats warms the legs of the body, and a new bedtime is on the first page at once.
+
+```demo
+route: day
+title: A good day
+size: l
+caption: Press a small card to open its place.
+```
+
 ## Messages and tasks
 
 `message_driven` is a small app of ready controls whose state only `update` changes. It looks something up on another thread and shows the answer when it is there. [How it works](../AI-GUIDE.md#recipe-3-messages-tasks-and-ready-controls).

@@ -255,7 +255,10 @@ impl MoodDay {
         self.line = Rect::new(bar.x, bar.y, bar.width, row);
         let usable = self.usable();
         let mood = f64::from(self.mood.unwrap_or(0.5));
-        let deed = Deed::Turn([(mood * 100.).round(), 0., 100., 5.], self.says().to_owned());
+        let deed = Deed::Turn(
+            [(mood * 100.).round(), 0., 100., 5.],
+            self.says().to_owned(),
+        );
         self.controls
             .add(LINE, self.line, &self.words.slider, deed, usable);
         self.controls.next_row();
@@ -310,20 +313,39 @@ impl MoodDay {
         let look = self.controls.look(self.id, LINE, ctx);
         let at = self.mood.unwrap_or(0.5);
         let tone = Self::tone(&ink, at);
-        slider(c, self.line, [0., at], (tone, self.mood.is_some()), (look, seen), t);
+        slider(
+            c,
+            self.line,
+            [0., at],
+            (tone, self.mood.is_some()),
+            (look, seen),
+            t,
+        );
         if !self.reasons.is_empty() {
             let high = choice_height(ctx);
             let bar = self.places.bar;
             let row = Rect::new(bar.x, bar.bottom() - high, bar.width, high);
             let reasons = self.reasons.iter().enumerate().map(|(i, (name, on))| {
-                (name.as_str(), *on, self.controls.look(self.id, REASONS + i, ctx))
+                (
+                    name.as_str(),
+                    *on,
+                    self.controls.look(self.id, REASONS + i, ctx),
+                )
             });
             choices(c, row, reasons, (self.usable(), seen), t);
         }
         let words = &self.words.save[usize::from(self.saved)];
         let look = self.controls.look(self.id, BUTTON, ctx);
         let can = self.controls.enabled(BUTTON);
-        word_button(c, self.places.button, (None, words), (look, None), can, t, seen);
+        word_button(
+            c,
+            self.places.button,
+            (None, words),
+            (look, None),
+            can,
+            t,
+            seen,
+        );
     }
 
     /// Blue for bad days, over green to a warm yellow.
@@ -413,7 +435,12 @@ impl MoodDay {
             // Eyes of a very good day are bows.
             let glad = ((feel - 0.55) / 0.3).clamp(0., 1.);
             if glad < 0.5 {
-                let r = [x + (side * 16. - 3.6) * k, y + (-9. - high) * k, 7.2 * k, high * 2. * k];
+                let r = [
+                    x + (side * 16. - 3.6) * k,
+                    y + (-9. - high) * k,
+                    7.2 * k,
+                    high * 2. * k,
+                ];
                 f.rect(r, 3.6 * k, line);
             } else {
                 let bow: Vec<_> = (0..=12)
@@ -427,7 +454,10 @@ impl MoodDay {
             // The brows rise in the middle when it is bad.
             let sad = (-feel).max(0.);
             if sad > 0.15 && big {
-                let (near, far) = (at(side * 9., -24. - 5. * sad), at(side * 23., -21. + 2. * sad));
+                let (near, far) = (
+                    at(side * 9., -24. - 5. * sad),
+                    at(side * 23., -21. + 2. * sad),
+                );
                 f.ribbon(&[near, far], [3.2 * k, 2.4 * k], line.with_alpha(0.7 * sad));
             }
         }
@@ -443,7 +473,10 @@ impl MoodDay {
             // It opens to a laugh: flat above, round below.
             let mut open = mouth.clone();
             let flat = |i: usize| {
-                let (a, b) = (lip(i, 0.), at((i as f32 / 12. - 1.) * wide, 14. - deep * 0.35));
+                let (a, b) = (
+                    lip(i, 0.),
+                    at((i as f32 / 12. - 1.) * wide, 14. - deep * 0.35),
+                );
                 (b.0, a.1 + (b.1 - a.1) * glad)
             };
             open.extend((0..=24).rev().map(flat));
@@ -451,7 +484,12 @@ impl MoodDay {
             if big {
                 let tongue = ink.of(7, [0.68, 0.68], 0.15).with_alpha(glad);
                 let (tx, ty) = at(0., 14. + deep * 0.42);
-                f.stamp("M-8 0C-6 -4.4 6 -4.4 8 0C5 3.2 -5 3.2 -8 0Z", (tx, ty), [0., k], tongue);
+                f.stamp(
+                    "M-8 0C-6 -4.4 6 -4.4 8 0C5 3.2 -5 3.2 -8 0Z",
+                    (tx, ty),
+                    [0., k],
+                    tongue,
+                );
             }
         }
         f.ribbon(&mouth, [4. * k, 4. * k], line);
@@ -461,7 +499,9 @@ impl MoodDay {
         }
         if big && !is_small(&self.card) {
             // Cheeks of a good day.
-            let warm = ink.of(1, [0.76, 0.76], 0.15).with_alpha(0.55 * feel.max(0.));
+            let warm = ink
+                .of(1, [0.76, 0.76], 0.15)
+                .with_alpha(0.55 * feel.max(0.));
             for side in [-1., 1.] {
                 let (x, y) = at(side * 29., 7.);
                 f.dot(x, y, 6. * k, warm);

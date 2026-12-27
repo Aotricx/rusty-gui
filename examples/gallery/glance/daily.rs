@@ -12,7 +12,6 @@ fn bedtime_sample(size: GlanceSize, state: GlanceState) -> Box<dyn Widget> {
     Box::new(bedtime().with_size(size).with_state(state))
 }
 
-
 /// Two weeks of readings, two in some days.
 pub fn pressure() -> PressureLog {
     let readings = [
@@ -118,13 +117,16 @@ fn level_sample(size: GlanceSize, state: GlanceState) -> Box<dyn Widget> {
     Box::new(level().with_size(size).with_state(state))
 }
 
-/// A cup in the middle of its second pour.
-pub fn pour() -> PourOver {
-    let steps = [
+/// A recipe with three pours.
+pub fn pours() -> [PourStep; 3] {
+    [
         PourStep::new("Bloom", 0., 12., 50.),
         PourStep::new("Second pour", 45., 70., 150.),
         PourStep::new("Last pour", 90., 115., 250.),
-    ];
+    ]
+}
+/// A cup in the middle of its second pour.
+pub fn pour() -> PourOver {
     // What a hand does: a bit late, a bit uneven.
     let trace = (0..=120).map(|i| {
         let sec = i as f32 * 0.5;
@@ -132,7 +134,7 @@ pub fn pour() -> PourOver {
         let second = 4.3 * (sec - 46.).max(0.) + (sec * 0.9).sin() * (sec - 46.).clamp(0., 1.5);
         (sec, first + second)
     });
-    PourOver::new("Morning cup", 165., steps)
+    PourOver::new("Morning cup", 165., pours())
         .with_trace(trace)
         .with_elapsed(60.)
 }
