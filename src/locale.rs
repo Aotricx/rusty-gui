@@ -81,6 +81,7 @@ impl From<SimpleDate> for CivilDateTime {
 /// How one region writes dates and times.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Formats {
+    pub(crate) separators: [char; 2],
     numeric: Pattern,
     month_day: Pattern,
     date: Pattern,
@@ -122,6 +123,7 @@ impl Formats {
         let [a, b, c, d, e, f, g, h] = spelled.map(part);
         Self {
             numeric: part(numeric),
+            separators: [',', '.'],
             month_day: a,
             date: b,
             long_month_day: c,

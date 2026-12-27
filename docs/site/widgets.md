@@ -28,6 +28,8 @@ Inputs & Actions
 
 Tabs and menus for moving around, containers for arranging children, and virtualized lists for long content. `VirtualList` lays out only the rows on screen, so a hundred thousand rows scroll smoothly.
 
+For many pages in a small window, use `Tabs::new(items).with_sideways_scroll()`. The strip uses one row with room for each label, icon and badge. A faded edge means more tabs follow. Swipe sideways or use a trackpad or mouse wheel to look around without opening a page. Tap to choose. Left, Right, Home and End choose a page and bring it into view. Use `set_selected` to follow a link. A single name wider than the strip is shortened to fit.
+
 Use [`WidgetList`](../../examples/widget_list.rs) for rows made of widgets. The factory receives a key. Keep drafts and other lasting state in the app, since a row far from the viewport is dropped. A row that changes height is measured again on layout. Call `invalidate(&key)` to build it again from the model. Give the list its own viewport on a phone.
 
 Tab and Shift+Tab travel through controls across row boundaries. Use `focus_key(&key)` to reveal a specific row and `focused_key()` to track it. To give the row itself an action, supply an accessible name with `with_row_action` and consume `take_activation()`. A button inside the row handles its own press first.

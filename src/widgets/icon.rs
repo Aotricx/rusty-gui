@@ -1,8 +1,8 @@
 //! 24-unit crisp vector icon set (`Icon`) and accessible `IconButton`.
 
 mod app;
-use super::Control;
 use super::button::{animate_hover, fast_animation, sample};
+use super::{Avatar, Control};
 use crate::{
     Animated, Canvas, Color, Constraints, CornerRadii, Event, EventResponse, LayoutNode, Point,
     Rect, Size, UiContext, Widget, WidgetId, WidgetRole,
@@ -654,6 +654,7 @@ pub struct IconButton {
     pressed: bool,
     clicked: bool,
     icon: Rect,
+    avatar: Option<Avatar>,
 }
 impl IconButton {
     /// Creates a medium neutral action with an accessible name.
@@ -670,9 +671,23 @@ impl IconButton {
             pressed: false,
             clicked: false,
             icon: Rect::ZERO,
+            avatar: None,
         }
     }
     control_accessors!();
+    /// Shows a face instead of the icon, for the menu of the person who uses the app. The button
+    /// is round then.
+    #[must_use]
+    pub fn with_avatar(mut self, avatar: Avatar) -> Self {
+        self.round = true;
+        self.avatar = Some(avatar);
+        self
+    }
+    /// Changes the face, as after a new photo or status. The keyboard stays where it is.
+    pub fn set_avatar(&mut self, avatar: Avatar) {
+        self.round = true;
+        self.avatar = Some(avatar);
+    }
     /// Sets the desktop target size.
     #[must_use]
     pub fn with_size(mut self, size: IconButtonSize) -> Self {
@@ -710,6 +725,11 @@ impl IconButton {
     #[must_use]
     pub fn label(&self) -> &str {
         &self.label
+    }
+    /// The whole target at the last layout, to put a menu or a dialog beside it.
+    #[must_use]
+    pub fn bounds(&self) -> Rect {
+        self.control.bounds
     }
     /// Last centered icon box.
     #[must_use]
@@ -789,11 +809,16 @@ impl Widget for IconButton {
             .with_interactive(!self.is_disabled())
             .with_content_bounds(self.icon)
             .with_contrast(ink, bg, true)
+            .with_children(self.avatar.iter_mut().map(|a| a.layout(r, ctx)).collect())
     }
     fn paint(&self, c: &mut Canvas<'_>, ctx: &UiContext<'_>) {
         let t = ctx.theme;
         let (ink, bg, border) = self.colors(ctx);
-        let r = self.control.visual(ctx);
+        let mut r = self.control.visual(ctx);
+        if let Some(avatar) = &self.avatar {
+            // The target may be wider than the face, as on a phone.
+            r = avatar.bounds();
+        }
         let radii = CornerRadii::all(if self.round {
             t.radii.pill
         } else {
@@ -812,6 +837,18 @@ impl Widget for IconButton {
                 t.border_width()
             };
             c.stroke_rounded_rect(r, radii, width, color);
+        }
+        if let Some(avatar) = &self.avatar {
+            avatar.paint(c, ctx);
+            if self.is_hovered() && !self.is_disabled() {
+                let width = if self.is_pressed() {
+                    t.focus_width
+                } else {
+                    t.border_width()
+                };
+                c.stroke_rounded_rect(r, radii, width, t.palette.control_border(true));
+            }
+            return;
         }
         let mut icon = self.icon;
         icon.y += r.y - self.control.bounds.y;

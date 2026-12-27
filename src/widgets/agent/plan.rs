@@ -33,6 +33,10 @@ pub struct Plan {
     shell: Shell,
     title: String,
     description: Option<String>,
+    revision: String,
+    added: Vec<bool>,
+    removed: Vec<String>,
+    show_all: bool,
     steps: Vec<PlanStep>,
     open: bool,
     streaming: bool,
@@ -47,6 +51,10 @@ impl Plan {
             shell: Shell::new(),
             title: title.into(),
             description: None,
+            revision: String::new(),
+            added: vec![],
+            removed: vec![],
+            show_all: false,
             steps: Vec::new(),
             open: true,
             streaming: false,
@@ -62,6 +70,9 @@ impl Plan {
     /// Sets the checklist.
     #[must_use]
     pub fn with_steps(mut self, steps: Vec<PlanStep>) -> Self {
+        self.added.clear();
+        self.removed.clear();
+        self.revision.clear();
         self.steps = steps;
         self
     }
@@ -80,6 +91,46 @@ impl Plan {
     /// Appends a step while the plan streams in.
     pub fn push_step(&mut self, step: PlanStep) {
         self.steps.push(step);
+    }
+    /// Replace the live checklist without changing its disclosure or streaming state.
+    /// Use the new order and keep each matching step’s state by exact text. Use [Self::set_step_state] for status
+    /// changes. An empty reason suppresses the change list and all New marks.
+    pub fn revise(&mut self, steps: Vec<PlanStep>, reason: impl AsRef<str>) {
+        self.revision =
+            super::workbench::bounded(reason.as_ref().trim(), super::workbench::MAX_NAME);
+        self.show_all = false;
+        self.added.clear();
+        self.removed.clear();
+        // Match repeated names once per occurrence without scanning the list for each step.
+        let mut previous = std::collections::HashMap::new();
+        for (i, step) in self.steps.iter().enumerate() {
+            previous
+                .entry(step.text.as_str())
+                .or_insert_with(std::collections::VecDeque::new)
+                .push_back(i);
+        }
+        let mut kept = vec![false; self.steps.len()];
+        let mut next = steps;
+        for step in &mut next {
+            let old = previous
+                .get_mut(step.text.as_str())
+                .and_then(|matches| matches.pop_front());
+            if let Some(i) = old {
+                kept[i] = true;
+                step.state = self.steps[i].state;
+            }
+            if !self.revision.is_empty() {
+                self.added.push(old.is_none());
+            }
+        }
+        let old = std::mem::replace(&mut self.steps, next);
+        if !self.revision.is_empty() {
+            self.removed = old
+                .into_iter()
+                .zip(kept)
+                .filter_map(|(step, kept)| (!kept).then_some(step.text))
+                .collect();
+        }
     }
     /// Updates one step.
     pub fn set_step_state(&mut self, index: usize, state: ActivityState) {
@@ -165,17 +216,41 @@ impl Model for Plan {
         if self.open {
             let tx = ix + s.s2 + m.icon + s.s2;
             let tw = (ix + iw - tx - s.s2).max(1.);
+            if !self.revision.is_empty() {
+                let start = y + s.s2;
+                y = start;
+                let line = font::line_height(m.label);
+                d.strong(Rect::new(tx, y, tw, line), "Plan changed", m.label, p.text);
+                y += line + s.s1;
+                y += d.para(tx, y, tw, &self.revision, m.copy, p.muted);
+                let rail = Rect::new(ix + s.s2 + m.icon * 0.5 - s.s0_5, start, s.s1, y - start);
+                d.rect(rail, s.s0_5, Some(p.muted), None);
+                super::workbench::announce(
+                    &mut d,
+                    1,
+                    Rect::new(tx, start, tw, y - start),
+                    &format!("Plan changed. {}", self.revision),
+                );
+                y += s.s3;
+            }
             if let Some(desc) = &self.description {
                 y += m.gap;
                 y += d.para(tx, y, tw, desc, m.copy, p.muted) + s.s2;
             }
             let lh = font::line_height(m.copy);
-            for step in &self.steps {
+            for (index, step) in self.steps.iter().enumerate() {
                 y += s.s1;
+                let new = self.added.get(index) == Some(&true);
+                let mut width = tw;
+                if new {
+                    let tag = super::workbench::tag_width("New", t);
+                    super::workbench::tag(&mut d, tx + tw - tag, y + lh * 0.5, "New", p.text, t);
+                    width = (tw - tag - s.s2).max(1.);
+                }
                 let h = d.para(
                     tx,
                     y,
-                    tw,
+                    width,
                     &step.text,
                     m.copy,
                     if matches!(step.state, ActivityState::Idle | ActivityState::Queued) {
@@ -187,9 +262,14 @@ impl Model for Plan {
                 let row = Rect::new(ix, y, iw, h.max(lh));
                 d.stop(
                     Stop::new(
-                        1000 + d.cmds.len() as u64,
+                        1000 + index as u64,
                         row,
-                        format!("{}, {}", step.text, step.state.label()),
+                        format!(
+                            "{}, {}{}",
+                            step.text,
+                            step.state.label(),
+                            if new { ", New" } else { "" }
+                        ),
                     )
                     .passive(AccessRole::ListItem),
                 );
@@ -198,6 +278,52 @@ impl Model for Plan {
                     step.state,
                 );
                 y += h.max(lh) + s.s1;
+            }
+            if !self.removed.is_empty() {
+                y += s.s2;
+                d.line(Point::new(tx, y), Point::new(tx + tw, y), p.border_subtle);
+                y += s.s2;
+                let heading = Rect::new(tx, y, tw, font::line_height(m.label));
+                d.strong(heading, "No longer planned", m.label, p.muted);
+                d.stop(Stop::new(2, heading, "No longer planned").passive(AccessRole::StaticText));
+                y = heading.bottom();
+                let shown = if self.show_all { self.removed.len() } else { 3 };
+                for (i, text) in self.removed.iter().take(shown).enumerate() {
+                    y += s.s1;
+                    let h = d.para(tx, y, tw, text, m.copy, p.muted).max(lh);
+                    let mid = y + lh * 0.5;
+                    d.line(
+                        Point::new(ix + s.s2, mid),
+                        Point::new(ix + s.s2 + m.icon, mid),
+                        p.muted,
+                    );
+                    d.stop(
+                        Stop::new(
+                            1000 + (self.steps.len() + i) as u64,
+                            Rect::new(tx, y, tw, h),
+                            text,
+                        )
+                        .passive(AccessRole::ListItem),
+                    );
+                    y += h;
+                    if i == 2 && self.removed.len() > 3 {
+                        y += m.gap;
+                        let label = if self.show_all {
+                            "Show fewer".into()
+                        } else {
+                            format!("Show {} more", self.removed.len() - 3)
+                        };
+                        let r = d.disclosure(
+                            Rect::new(ix, y, iw, m.row),
+                            3,
+                            &label,
+                            self.show_all,
+                            ctx,
+                        );
+                        d.text(r, &label, m.copy, p.text);
+                        y += m.row;
+                    }
+                }
             }
         }
         y += m.pad;
@@ -213,8 +339,12 @@ impl Model for Plan {
     fn node_name(&self) -> &'static str {
         "Plan"
     }
-    fn activate(&mut self, _key: u64, _ctx: &UiContext<'_>) -> EventResponse {
-        self.open = !self.open;
+    fn activate(&mut self, key: u64, _ctx: &UiContext<'_>) -> EventResponse {
+        if key == 3 {
+            self.show_all = !self.show_all;
+        } else {
+            self.open = !self.open;
+        }
         EventResponse::HANDLED_REPAINT
     }
     fn tick(&mut self, dt_ms: f32, ctx: &UiContext<'_>) -> EventResponse {

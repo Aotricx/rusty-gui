@@ -313,6 +313,8 @@ pub struct Dialog {
     action_bounds: [Rect; 3],
     kind: Panel,
     size: DialogSize,
+    /// The control it belongs to and stands next to.
+    beside: Option<Rect>,
     title: String,
     description: String,
     body: String,
@@ -362,6 +364,7 @@ impl Dialog {
             action_bounds: [Rect::ZERO; 3],
             kind: Panel::Dialog,
             size: DialogSize::Md,
+            beside: None,
             title: title.into(),
             description: String::new(),
             body: String::new(),
@@ -421,6 +424,18 @@ impl Dialog {
     pub fn with_size(mut self, size: DialogSize) -> Self {
         self.size = size;
         self
+    }
+    /// Opens next to a control, such as the picture of the person who uses the app, and leaves
+    /// the window behind it as bright as it was. On a phone it is a sheet like every dialog.
+    #[must_use]
+    pub fn beside(mut self, control: Rect) -> Self {
+        self.beside = Some(control);
+        self
+    }
+    /// The control it stands next to, unless it is a sheet.
+    fn anchor(&self) -> Option<Rect> {
+        self.beside
+            .filter(|r| self.kind == Panel::Dialog && self.handle.is_empty() && !r.is_empty())
     }
     /// Puts own words on the buttons, such as "Keep" and "Delete". The second one is the main
     /// button and gives [`DialogResult::Confirmed`].
@@ -694,13 +709,15 @@ impl Dialog {
             (_, true) => 2. * h + s.touch_gap,
             _ => h,
         };
+        let fitted = self.form.as_ref().is_some_and(|form| form.fitted);
         let own = match self.body_height {
             _ if self.guarding => 0.,
+            height if fitted => height,
             _ if bare && bottom => v.height,
             height if bare && height == 0. => s.s8 * 14.,
             height => height,
         };
-        let form_height = if self.guarding || bare {
+        let form_height = if self.guarding || (bare && !fitted) {
             0.
         } else {
             self.form
@@ -730,6 +747,15 @@ impl Dialog {
             width,
             height,
         );
+        self.handle = if grab > 0. {
+            Rect::new(r.center().x - s.s5, r.y + s.s3, s.s5 * 2., s.s1)
+        } else {
+            Rect::ZERO
+        };
+        let r = match self.anchor() {
+            Some(control) => place(control, r.size(), Some(v), AnchorPlacement::RightStart, ctx),
+            None => r,
+        };
         self.bounds = r;
         self.radii = CornerRadii::all(if prompt { t.radii.xl } else { t.radii.xxl });
         if bottom {
@@ -740,11 +766,6 @@ impl Dialog {
             self.radii.top_right = 0.;
             self.radii.bottom_right = 0.;
         }
-        self.handle = if grab > 0. {
-            Rect::new(r.center().x - s.s5, r.y + s.s3, s.s5 * 2., s.s1)
-        } else {
-            Rect::ZERO
-        };
         let inner = r.inset(sides);
         let header_y = inner.y + grab;
         let end = inner.bottom() - footer - if bare { 0. } else { s.s2 };
@@ -929,7 +950,7 @@ impl Widget for Dialog {
         let t = ctx.theme;
         let p = &t.palette;
         let prompt = self.kind == Panel::Prompt;
-        if !prompt {
+        if !prompt && self.anchor().is_none() {
             let scrim = p
                 .scrim
                 .with_alpha(0.)

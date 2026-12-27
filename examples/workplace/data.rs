@@ -3,8 +3,12 @@
 //!
 //! People, texts and addresses are made up.
 use super::participants::HELPER;
-use rusty_gui::civil::{CivilDateTime, civil_from_days, days_from_civil};
-use std::{cell::RefCell, rc::Rc};
+use rusty_gui::{
+    civil::{CivilDateTime, civil_from_days, days_from_civil},
+    prelude::ThemeMode,
+    scene::ImageData,
+};
+use std::{borrow::Cow, cell::RefCell, collections::BTreeSet, rc::Rc, sync::Arc};
 
 /// Everything is shared between the screens.
 pub type Store = Rc<RefCell<Data>>;
@@ -101,6 +105,7 @@ pub struct Person {
     pub role: &'static str,
     pub mail: &'static str,
     pub presence: Presence,
+    pub photo: Option<Arc<ImageData>>,
 }
 impl Person {
     pub fn first(&self) -> &'static str {
@@ -240,7 +245,7 @@ pub struct Note {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Stored {
     Folder,
-    Words(&'static str),
+    Words(Cow<'static, str>),
     Sheet(&'static [&'static [&'static str]]),
     Pdf,
     Picture(usize),
@@ -313,8 +318,8 @@ pub enum Turn {
     Me {
         text: String,
         files: Vec<Attached>,
-        /// One of [`MODELS`].
-        model: &'static str,
+        /// The model used when this question was sent.
+        model: String,
     },
     /// Words of the assistant, and whether they are still coming.
     Reply(String, bool),
@@ -335,10 +340,16 @@ pub enum Turn {
     },
 }
 /// The minds of the assistant: a key, a name and what each is good for.
-pub const MODELS: [(&str, &str, &str); 3] = [
+pub const MODELS: [(&str, &str, &str); 5] = [
     ("swift", "Swift", "Short answers at once"),
     ("steady", "Steady", "For most questions"),
     ("deep", "Deep", "Thinks longer, for hard ones"),
+    ("beam", "Beam", "Quick summaries and short replies"),
+    (
+        "beacon",
+        "Beacon",
+        "Compare documents and plan longer projects",
+    ),
 ];
 #[derive(Clone, Debug)]
 pub struct Thread {
@@ -350,7 +361,7 @@ pub struct Thread {
     pub coming: Vec<String>,
     pub draft: String,
     /// The model for the next question.
-    pub model: &'static str,
+    pub model: String,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -378,6 +389,7 @@ pub struct Extension {
     pub asks: &'static [&'static str],
     pub version: &'static str,
     pub newer: Option<&'static str>,
+    pub state: super::extensions::State,
     pub installed: bool,
     pub on: bool,
 }
@@ -391,7 +403,10 @@ pub struct Settings {
     pub quiet_while_open: bool,
     pub quiet_from: u16,
     pub quiet_to: u16,
+    pub favorite_themes: BTreeSet<String>,
     pub previews: bool,
+    pub chat_previews: bool,
+    pub note_previews: bool,
     pub group_mail: bool,
     pub remote_pictures: bool,
     /// Addresses whose mails may load pictures from outside.
@@ -448,7 +463,13 @@ pub struct Coming {
 }
 
 pub struct Data {
+    pub private: bool,
+    pub first_steps: Option<super::home::FirstSteps>,
     pub usage: super::usage::Meter,
+    pub tool_access: super::tool_access::Permissions,
+    pub navigation: super::navigation::Preferences,
+    pub models: super::models::Preferences,
+    pub console: super::console::Diagnostics,
     pub monitoring: super::monitoring::Readings,
     pub support: super::support::Requests,
     pub autopilot: super::autopilot::Work,
@@ -459,15 +480,29 @@ pub struct Data {
     pub help: super::help::Guide,
     pub extension_storage: super::extension_storage::Storage,
     pub background: super::background::Layers,
+    /// A theme to use from the next frame on: the preset, and light or dark.
+    pub wanted_look: Option<(usize, ThemeMode)>,
+    /// Whether the window is the one a person works in.
+    pub in_front: bool,
+    /// How long the first answer of the server still takes, in milliseconds.
+    pub starting: f32,
+    /// How often the server still refuses to save a note.
+    pub failing_saves: u8,
     pub people: Vec<Person>,
     pub chats: Vec<Chat>,
+    /// Groups that still hold file permissions after we leave. No messages.
+    pub former_groups: Vec<Chat>,
     pub folders: Vec<Folder>,
     pub mails: Vec<Mail>,
     pub other_draft: Option<Mail>,
     /// A message on the server, until somebody looks for new mail.
     pub waiting_mail: Option<Mail>,
+    pub older_mail: Vec<Mail>,
+    pub picture_cache: super::letter::PictureCache,
     pub notes: Vec<Note>,
     pub files: Vec<Entry>,
+    /// Attachments that are loaded already, so they also open without a connection.
+    pub looked_at: Vec<String>,
     /// What was deleted from the files and the notes.
     pub trash: super::trash::Bin,
     pub calendars: Vec<Calendar>,
@@ -498,7 +533,13 @@ pub struct Data {
 impl Data {
     pub(super) fn empty() -> Self {
         Self {
+            private: false,
+            first_steps: None,
             usage: Default::default(),
+            tool_access: Default::default(),
+            navigation: Default::default(),
+            models: Default::default(),
+            console: Default::default(),
             monitoring: Default::default(),
             support: Default::default(),
             autopilot: Default::default(),
@@ -509,14 +550,22 @@ impl Data {
             help: Default::default(),
             extension_storage: Default::default(),
             background: Default::default(),
+            wanted_look: None,
+            starting: 0.,
+            in_front: true,
+            failing_saves: 0,
             people: vec![],
             chats: vec![],
+            former_groups: vec![],
             folders: vec![],
             mails: vec![],
             other_draft: None,
             waiting_mail: None,
+            older_mail: Vec::new(),
+            picture_cache: Default::default(),
             notes: vec![],
             files: vec![],
+            looked_at: vec![],
             trash: Default::default(),
             calendars: vec![],
             events: vec![],
@@ -542,7 +591,10 @@ impl Data {
                 quiet_while_open: true,
                 quiet_from: 20 * 60,
                 quiet_to: 7 * 60,
+                favorite_themes: ["lagoon/dark".to_owned()].into(),
                 previews: true,
+                chat_previews: true,
+                note_previews: true,
                 group_mail: true,
                 remote_pictures: false,
                 pictures_from: vec![],
@@ -605,7 +657,10 @@ impl Data {
     // Chats
 
     pub fn chat(&self, id: &str) -> Option<&Chat> {
-        self.chats.iter().find(|c| c.id == id)
+        self.chats
+            .iter()
+            .chain(&self.former_groups)
+            .find(|c| c.id == id)
     }
     pub fn chat_mut(&mut self, id: &str) -> Option<&mut Chat> {
         self.chats.iter_mut().find(|c| c.id == id)
@@ -769,7 +824,7 @@ impl Data {
                 (names.join(", "), "")
             }
         };
-        // Chats are never removed, so their names may stay as long as the app.
+        // The key also identifies a group in file permissions after we leave it.
         let id: &'static str = format!("chat-{}", self.id()).leak();
         self.chats.push(Chat {
             id,
@@ -835,6 +890,10 @@ impl Data {
         }
     }
     /// With the connection back, what waited is sent.
+    /// Whether nothing has come from the server yet.
+    pub fn is_starting(&self) -> bool {
+        self.starting > 0.
+    }
     pub fn set_online(&mut self, online: bool) {
         self.online = online;
         if online {
@@ -951,6 +1010,10 @@ impl Data {
         id
     }
     pub fn send_mail(&mut self, draft: &Draft) -> Option<u64> {
+        self.record_sent(draft)
+    }
+    /// Filing a confirmed delivery is separate from asking the mail service to send.
+    pub fn record_sent(&mut self, draft: &Draft) -> Option<u64> {
         if draft.to.is_empty() {
             return None;
         }
@@ -1321,7 +1384,9 @@ impl Data {
     }
     pub fn new_thread(&mut self) -> u64 {
         // One that was never used is good enough.
-        if let Some(thread) = self.threads.iter().find(|t| t.turns.is_empty()) {
+        if let Some(thread) = self.threads.iter().find(|t| {
+            t.turns.is_empty() && t.draft.is_empty() && t.model == self.models.default_model()
+        }) {
             return thread.id;
         }
         let id = self.id();
@@ -1332,7 +1397,7 @@ impl Data {
             turns: vec![],
             coming: vec![],
             draft: String::new(),
-            model: MODELS[1].0,
+            model: self.models.default_model().to_owned(),
         };
         self.threads.insert(0, thread);
         self.changed();
@@ -1358,7 +1423,7 @@ impl Data {
         thread.turns.push(Turn::Me {
             text: text.into(),
             files,
-            model: thread.model,
+            model: thread.model.clone(),
         });
         thread.draft.clear();
         thread.at = now();
@@ -1446,6 +1511,7 @@ impl Data {
         } else {
             Verdict::Denied
         };
+        self.record_mail_decision(yes);
         if yes {
             self.send_mail(&draft);
         }

@@ -49,3 +49,7 @@ crate-type = ["staticlib"]
 [[example]]
 name = "portable_phone"
 crate-type = ["staticlib"]
+
+[[example]]
+name = "workplace_web"
+crate-type = ["cdylib"]

@@ -1,0 +1,66 @@
+use super::*;
+struct Pair {
+    a: f64,
+    b: f64,
+    scale: Scale,
+}
+impl SeriesChart {
+    /// Links the earlier (open) and later (solid) readings on the same axis.
+    pub fn periods<N: Into<String>>(
+        title: impl Into<String>,
+        [before, after]: [&str; 2],
+        rows: impl IntoIterator<Item = (N, f64, f64)>,
+    ) -> Self {
+        let rows: Vec<_> = rows.into_iter().collect();
+        let scale = Scale::new(
+            rows.iter()
+                .filter(|(_, a, b)| a.is_finite() && b.is_finite())
+                .flat_map(|(_, a, b)| [*a, *b]),
+        );
+        let rows = rows
+            .into_iter()
+            .map(|(name, a, b)| {
+                Row::new(
+                    name,
+                    (a.is_finite() && b.is_finite()).then_some(Pair { a, b, scale }),
+                )
+            })
+            .collect();
+        let mut chart = Self::new(
+            title,
+            format!("{before} (open)   →   {after} (solid)"),
+            rows,
+        );
+        chart.note_width = true;
+        chart
+    }
+}
+impl Mark for Pair {
+    fn summary(&self, f: &Numbers) -> String {
+        format!("{} → {}", f.value(self.a), f.value(self.b))
+    }
+    fn note(&self, f: &Numbers) -> String {
+        f.signed(self.b - self.a)
+    }
+    fn fields(&self, f: &Numbers) -> Vec<(&'static str, String)> {
+        vec![
+            ("Earlier", f.value(self.a)),
+            ("Later", f.value(self.b)),
+            ("Change", self.note(f)),
+        ]
+    }
+    fn draw(&self, c: &mut Canvas<'_>, p: Plot<'_>) {
+        let (a, b) = (self.scale.at(self.a), self.scale.at(self.b));
+        let s = p.t.spacing;
+        let start = Point::new(p.x(a), p.r.center().y);
+        let end = Point::new(p.x(b), p.r.center().y);
+        p.bar(c, 0., 1., p.t.border_width(), p.t.palette.border_subtle);
+        c.draw_line(start, end, s.s1, p.ink);
+        c.fill_circle(start, s.s1_5, p.t.palette.muted);
+        c.fill_circle(start, s.s1, p.t.palette.surface);
+        if (end.x - start.x).abs() < s.s3 && a != b {
+            c.fill_circle(end, s.s2, p.t.palette.surface);
+        }
+        c.fill_circle(end, if a == b { s.s0_5 } else { s.s1_5 }, p.ink);
+    }
+}

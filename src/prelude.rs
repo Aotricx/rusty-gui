@@ -105,12 +105,13 @@ pub use crate::widgets::MatrixView;
 pub use crate::widgets::agent::quota_window::{QuotaWindow, ResetState};
 pub use crate::widgets::agent::workbench::{
     AnswerState, AnswerVote, CatalogTool, CompareEvent, ComparedAnswer, ComputerStep,
-    ComputerSteps, ComputerStepsEvent, CostEvent, CostMeter, CostOutlook, EvalBoard, EvalCase,
-    EvalEvent, EvalScore, Handoff, HandoffAgent, HandoffGraph, HandoffState, ImageGeneration,
-    ImageGenerationEvent, ImageGenerationState, MemoryEntry, MemoryEvent, MemoryList, Passage,
-    PassageUse, PromptTemplate, PromptVariable, ResponseCompare, RetrievalEvent, RetrievalView,
-    ScoreChange, ScoredToken, StepAction, TokenEvent, TokenView, ToolCatalog, ToolCatalogEvent,
-    ToolEffect, ToolPermission, VariableKind,
+    ComputerSteps, ComputerStepsEvent, ContextMap, ContextPart, CostEvent, CostMeter, CostOutlook,
+    EvalBoard, EvalCase, EvalEvent, EvalScore, Handoff, HandoffAgent, HandoffCard, HandoffGraph,
+    HandoffRequest, HandoffState, ImageGeneration, ImageGenerationEvent, ImageGenerationState,
+    MemoryEntry, MemoryEvent, MemoryList, Passage, PassageUse, PromptTemplate, PromptVariable,
+    ResponseCompare, RetrievalEvent, RetrievalView, ScoreChange, ScoredToken, StepAction,
+    TokenEvent, TokenView, ToolCatalog, ToolCatalogEvent, ToolEffect, ToolPermission, ToolSpan,
+    ToolWaterfall, UsageStream, UsageTurn, VariableKind, VoiceTurn, VoiceTurns,
 };
 pub use crate::widgets::avatar::AvatarPair;
 pub use crate::widgets::busy_rows::{BusyRow, BusyRows, BusyStatus};
@@ -129,6 +130,7 @@ pub use crate::widgets::nav_strip::{NavIntent, NavItem, NavStrip};
 pub use crate::widgets::navigation_tree::{NavigationEvent, NavigationNode, NavigationTree};
 pub use crate::widgets::picture_block::{ImageState, PictureAction, PictureBlock, PictureToken};
 pub use crate::widgets::reveal_actions::{ActionPlacement, RevealActions};
+pub use crate::widgets::studio::*;
 pub use crate::widgets::textbox::EditError;
 pub use crate::widgets::time_field::TimeField;
 pub use crate::widgets::time_gesture::{ScheduleIntent, TimeGesture};
@@ -165,11 +167,11 @@ pub use crate::widgets::{
     StatusFilter, StatusPill, StreamingText, Subagent, Submission, Suggestions, Svg, SvgTint,
     SwipeAction, SwipeActions, SwipeSide, SwipeTone, Switch, TabBar, TabBarItem, TabItem, Table,
     TableColumn, TableRow, TableSort, Tabs, TabsVariant, TalkMode, TaskItem, TaskList, Terminal,
-    TestCase, TestFailure, TestResults, TestStatus, TestSuite, Text, TextBox, TextEditor,
-    TextResponse, TextSpan, ThemeSelector, Themer, ThinkingKind, ThinkingState, ThreadEntry,
-    ThreadGroup, ThreadSidebar, Tile, TileStrip, Timeline, TimelineEvent, TitleBar, Tone, ToolCall,
-    ToolState, Toolbar, Tooltip, Transition, UptimeStatus, UptimeStrip, UsageLevel, VerticalSlider,
-    VirtualList, VoiceCaption, VoiceEvent, VoiceSession, WindowRoot, WrapRow,
+    TerminalShell, TestCase, TestFailure, TestResults, TestStatus, TestSuite, Text, TextBox,
+    TextEditor, TextResponse, TextSpan, ThemeSelector, Themer, ThinkingKind, ThinkingState,
+    ThreadEntry, ThreadGroup, ThreadSidebar, Tile, TileStrip, Timeline, TimelineEvent, TitleBar,
+    Tone, ToolCall, ToolState, Toolbar, Tooltip, Transition, UptimeStatus, UptimeStrip, UsageLevel,
+    VerticalSlider, VirtualList, VoiceCaption, VoiceEvent, VoiceSession, WindowRoot, WrapRow,
 };
 pub use crate::widgets::{
     AgentRun, AgentRunAction, AgentRunStatus, AgentRunStep, AgentRuns, AgentRunsDemo,
@@ -189,7 +191,7 @@ pub use crate::widgets::{ThemeTile, ThemeTileAction};
 // Sound made visible.
 pub use crate::widgets::{
     ActivityCalendar, AnimatedNumber, BarChart, BarDirection, Gauge, GaugeZone, GlowFrame,
-    NumberSize, ZoneTone,
+    NumberSize, SeriesChart, SeriesState, ZoneTone,
 };
 pub use crate::widgets::{
     AttachmentAction, AttachmentEvent, AttachmentItem, AttachmentTray, file_size,

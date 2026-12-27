@@ -3,7 +3,7 @@
 //!
 //! `cargo run --release --example workplace` opens it. `--snapshot mail out.png` draws one screen
 //! without a window, `--light` in the light theme, `--compact` as on a phone, and
-//! `--snapshot all folder` draws all of them.
+//! `--snapshot all folder` draws all of them, `--snapshot mail,files folder` those two.
 #[path = "app.rs"]
 mod app;
 use rusty_gui::{platform::headless::HeadlessHost, prelude::*};
@@ -18,7 +18,7 @@ fn draw(screen: &str, light: bool, compact: bool, path: &str) -> Result<(), Stri
     let mut app = app::open(screen);
     app.root.set_theme(theme.clone());
     let mut host = HeadlessHost::new(app.root, theme, w, h, 2., compact).with_padding(Insets::ZERO);
-    app::settle(&mut host);
+    app::arrive(&mut host, screen);
     app::wait(&mut host, &app.busy);
     let findings = host.audit();
     if !findings.is_empty() {
@@ -37,7 +37,7 @@ fn main() -> Result<(), String> {
         let (Some(screen), Some(path)) = (args.get(i + 1), args.get(i + 2)) else {
             return Err("--snapshot needs a screen and a path".into());
         };
-        if screen != "all" {
+        if screen != "all" && !screen.contains(',') {
             return draw(screen, light, compact, path);
         }
         let kinds = [
@@ -49,7 +49,10 @@ fn main() -> Result<(), String> {
         return std::thread::scope(|scope| {
             let all = kinds.map(|(kind, compact, light)| {
                 scope.spawn(move || {
-                    app::SCREENS.iter().try_for_each(|(screen, _)| {
+                    let asked =
+                        |name: &str| screen == "all" || screen.split(',').any(|s| s == name);
+                    let mut screens = app::SCREENS.iter().filter(|(name, _)| asked(name));
+                    screens.try_for_each(|(screen, _)| {
                         draw(
                             screen,
                             light,

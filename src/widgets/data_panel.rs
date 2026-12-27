@@ -1,15 +1,18 @@
 //! A small, closed vocabulary of ordinary widgets for panels supplied as data.
 use super::{
-    Button, Column, FormRow, Grid, Image, List, ListRowItem, PickList, SectionTitle, Svg, SvgTint,
-    Switch, TagInput, Text, TextBox, Tone,
+    Badge, Button, ButtonVariant, CodeBlock, Column, Container, FormRow, Grid, ImageState,
+    ImageViewport, List, ListRowItem, PickList, PictureBlock, ProgressBar, SectionTitle,
+    SecureInput, Svg, SvgTint, Switch, Table, TableColumn, TableRow, TagInput, Text, TextBox,
+    TextEditor, Tone, WrapRow,
 };
 use crate::{
-    Shared, Size, SvgDocument, TextKind, Theme, Widget, WidgetId,
+    Insets, Shared, Size, SvgDocument, TextKind, Theme, Widget, WidgetId,
     ipc::{JsonValue as Value, parse_json},
-    layout_engine::{Length, Sizing},
+    layout_engine::{Alignment, Length, Sizing},
+    markdown::Language,
     scene::ImageData,
     shared,
-    untrusted::display_text,
+    untrusted::{display_host, display_text},
 };
 use std::{collections::BTreeMap, sync::Arc};
 
@@ -17,12 +20,15 @@ type View = Box<dyn Widget>;
 type Values = BTreeMap<String, Value>;
 
 enum Control {
-    Input(Shared<TextBox>),
-    Choice(Shared<PickList>),
+    Input(Shared<TextBox>, TextKind),
+    Multiline(Shared<TextEditor>),
+    Secret(Shared<SecureInput>),
+    Choice(Shared<PickList>, Vec<String>),
     Toggle(Shared<Switch>),
     Tags(Shared<TagInput>),
-    List(Shared<List>),
+    List(Shared<List>, Vec<String>),
     Button(Shared<Button>),
+    Link(Shared<Button>, String),
 }
 
 struct Part {
@@ -43,10 +49,17 @@ pub struct DataPanel {
 impl DataPanel {
     /// Read a description, using only images explicitly provided for this panel.
     /// Each node has a `type`. Use `grid` or `column` with `children`, or `text`,
-    /// `heading`, `picture` (a local `key`) and `svg` (inline `source`) with a
-    /// `label`. Controls also require a unique `id`. Supported controls are
-    /// `button`, `list` and `choice` (both with string `items`), `input`, `number`,
-    /// `switch` and `tags`. Saved values override initial `value` fields.
+    /// `heading`, `picture` (a local `key` and optional `caption`) and `svg` (inline `source`) with a
+    /// `label`. A `badge` takes a `tone` (info, success, warning or danger).
+    /// A `progress` value is a fraction from zero to one. A `table` has `columns`
+    /// and rectangular `rows` of strings. A `code` part takes `source` and an
+    /// optional `language` tag. Buttons accept `style` (main, plain, quiet,
+    /// danger) and `disabled`. A `link` displays its full web `url` and
+    /// reports it separately through [Self::take_link].
+    /// Controls also require a unique `id`. Supported controls are
+    /// `button`, `list` and `choice` (both with string `items`), `input`, `multiline` (grows with its text), `number`,
+    /// `switch`, `secret` and `tags`. Saved values override initial `value` fields.
+    /// Secrets start empty, ignore defaults and are excluded from [Self::values].
     ///
     /// Up to 64 KiB, 128 nodes, four nested groups and 128 entries per list.
     /// The host supplies its own saved values and bounds those separately.
@@ -59,12 +72,69 @@ impl DataPanel {
         saved: &BTreeMap<String, Value>,
     ) -> (Self, Column) {
         let mut panel = Self::default();
+        let view = panel.reread(source, theme, pictures, saved);
+        (panel, view)
+    }
+
+    /// Replace the column for the same panel. Matching IDs and field types
+    /// keep their edits. Selections follow the item text if the items move.
+    /// Use [Self::read] instead when changing owners or discarding edits.
+    #[must_use]
+    pub fn reread(
+        &mut self,
+        source: &str,
+        theme: &Theme,
+        pictures: &BTreeMap<String, Arc<ImageData>>,
+        saved: &BTreeMap<String, Value>,
+    ) -> Column {
+        self.build(
+            source,
+            theme,
+            &|key| pictures.get(key).cloned().map(ImageState::Ready),
+            saved,
+        )
+    }
+
+    /// As [Self::reread], with pending and failed pictures. The map is the
+    /// host's allowlist. The host owns retries and supplies the next state.
+    /// Ready pictures toggle between fit and actual pixels on press.
+    #[must_use]
+    pub fn reread_with_states(
+        &mut self,
+        source: &str,
+        theme: &Theme,
+        pictures: &BTreeMap<String, ImageState>,
+        saved: &BTreeMap<String, Value>,
+    ) -> Column {
+        self.build(
+            source,
+            theme,
+            &|key| {
+                Some(match pictures.get(key)? {
+                    ImageState::Ready(data) => ImageState::Ready(data.clone()),
+                    ImageState::Loading => ImageState::Loading,
+                    ImageState::Retryable | ImageState::Unavailable => ImageState::Unavailable,
+                })
+            },
+            saved,
+        )
+    }
+
+    fn build(
+        &mut self,
+        source: &str,
+        theme: &Theme,
+        pictures: &dyn Fn(&str) -> Option<ImageState>,
+        saved: &Values,
+    ) -> Column {
+        let mut panel = Self::default();
         let mut column = Column::new().with_gap(theme.spacing.s3);
         let json = (source.len() <= 64 * 1024)
             .then(|| parse_json(source).ok())
             .flatten();
         let mut reader = Reader {
             panel: &mut panel,
+            previous: &self.parts,
             theme,
             pictures,
             saved,
@@ -87,7 +157,8 @@ impl DataPanel {
                 fill(),
             );
         }
-        (panel, column)
+        *self = panel;
+        column
     }
 
     /// How many parts could not be shown. An unreadable panel counts as one.
@@ -101,7 +172,7 @@ impl DataPanel {
         for (id, part) in &self.parts {
             let pressed = match &part.control {
                 Control::Button(b) => b.borrow_mut().was_clicked(),
-                Control::List(list) => list.borrow_mut().was_activated(),
+                Control::List(list, _) => list.borrow_mut().was_activated(),
                 _ => false,
             };
             if pressed {
@@ -109,6 +180,31 @@ impl DataPanel {
             }
         }
         None
+    }
+
+    /// Consume a request to visit a displayed web address. The host must
+    /// decide whether to offer it and ask the person before opening it.
+    pub fn take_link(&mut self) -> Option<String> {
+        self.parts.values().find_map(|part| match &part.control {
+            Control::Link(button, url) if button.borrow_mut().was_clicked() => Some(url.clone()),
+            _ => None,
+        })
+    }
+
+    /// Pass one nonempty secret directly to the host and clear the field.
+    /// Only call after validation, for a field the host expects. Returns false
+    /// for a missing, empty or ordinary field. Never log the borrowed text.
+    pub fn consume_secret(&self, id: &str, receive: impl FnOnce(&str)) -> bool {
+        let Some(Control::Secret(field)) = self.parts.get(id).map(|part| &part.control) else {
+            return false;
+        };
+        let mut field = field.borrow_mut();
+        if field.is_empty() {
+            return false;
+        }
+        receive(field.value());
+        field.clear();
+        true
     }
 
     /// Collect the form, committing unfinished tags. Numbers stay strings for
@@ -119,10 +215,11 @@ impl DataPanel {
         let mut result = BTreeMap::new();
         for (id, part) in &self.parts {
             let value = match &part.control {
-                Control::Button(_) => continue,
-                Control::Input(input) => Value::String(input.borrow().value().to_owned()),
-                Control::Choice(pick) => index(pick.borrow().selected()),
-                Control::List(list) => index(list.borrow().selected_index()),
+                Control::Button(_) | Control::Link(..) | Control::Secret(_) => continue,
+                Control::Multiline(input) => Value::String(input.borrow().value().to_owned()),
+                Control::Input(input, _) => Value::String(input.borrow().value().to_owned()),
+                Control::Choice(pick, _) => index(pick.borrow().selected()),
+                Control::List(list, _) => index(list.borrow().selected_index()),
                 Control::Toggle(toggle) => Value::Bool(toggle.borrow().is_checked()),
                 Control::Tags(tags) => {
                     let mut tags = tags.borrow_mut();
@@ -160,8 +257,9 @@ fn strings(value: &Value, saved: bool) -> Option<Vec<String>> {
 
 struct Reader<'a> {
     panel: &'a mut DataPanel,
+    previous: &'a BTreeMap<String, Part>,
     theme: &'a Theme,
-    pictures: &'a BTreeMap<String, Arc<ImageData>>,
+    pictures: &'a dyn Fn(&str) -> Option<ImageState>,
     saved: &'a Values,
     left: usize,
 }
@@ -222,10 +320,84 @@ impl Reader<'_> {
         match kind {
             "heading" => return Some(Box::new(SectionTitle::new(label))),
             "text" => return Some(Box::new(Text::new(label))),
-            "picture" => {
+            "badge" => {
+                let tone = match string("tone")? {
+                    "info" => Tone::Info,
+                    "success" => Tone::Success,
+                    "warning" => Tone::Warning,
+                    "danger" => Tone::Danger,
+                    _ => return None,
+                };
                 return Some(Box::new(
-                    Image::new(self.pictures.get(string("key")?)?.clone()).with_alt(label),
+                    WrapRow::new().push(Badge::new(label).with_tone(tone)),
                 ));
+            }
+            "progress" => {
+                let value = node
+                    .get("value")?
+                    .as_f64()
+                    .filter(|v| (0.0..=1.0).contains(v))?;
+                let bar = ProgressBar::new(value as f32, 1.).with_label(&label);
+                return Some(Box::new(
+                    Column::new()
+                        .with_gap(s.s1)
+                        .push_sized(Text::new(format!("{label} · {:.0}%", value * 100.)), fill())
+                        .push_sized(bar, fill()),
+                ));
+            }
+            "code" => {
+                let language = Language::from_tag(string("language").unwrap_or_default());
+                let code = CodeBlock::new(language, display_text(string("source")?));
+                return Some(Box::new(
+                    Column::new()
+                        .with_gap(s.s2)
+                        .push_sized(Text::new(label), fill())
+                        .push_sized(code, fill()),
+                ));
+            }
+            "table" => {
+                let headers = strings(node.get("columns")?, false)?;
+                if headers.is_empty() || headers.iter().any(|s| s.trim().is_empty()) {
+                    return None;
+                }
+                let input = node
+                    .get("rows")?
+                    .as_array()
+                    .filter(|rows| rows.len() <= 128)?;
+                let mut rows = Vec::with_capacity(input.len());
+                for (i, row) in input.iter().enumerate() {
+                    let cells = strings(row, false)?;
+                    if cells.len() != headers.len() {
+                        return None;
+                    }
+                    rows.push(TableRow::new(i.to_string(), cells));
+                }
+                let columns = headers
+                    .into_iter()
+                    .enumerate()
+                    .map(|(i, name)| TableColumn::new(i.to_string(), name))
+                    .collect();
+                return Some(Box::new(Table::new(columns, rows).with_label(label)));
+            }
+            "picture" => {
+                let key = string("key")?;
+                let mut column = Column::new().with_gap(s.s1).with_align(Alignment::Center);
+                column = match (self.pictures)(key)? {
+                    ImageState::Ready(data) if !data.is_empty() => column.push_sized(
+                        ImageViewport::new(data).with_alt(label),
+                        fill().with_height(Length::Fixed(s.s8 * 4.)),
+                    ),
+                    state => {
+                        let mut picture = PictureBlock::new(key, label);
+                        picture.set_state(picture.token(), state);
+                        column.push_sized(picture, fill())
+                    }
+                };
+                if let Some(caption) = node.get("caption") {
+                    column =
+                        column.push(Text::new(display_text(caption.as_str()?)).tone(Tone::Neutral));
+                }
+                return Some(Box::new(column));
             }
             "svg" => {
                 let doc = SvgDocument::parse(string("source")?).ok()?;
@@ -241,25 +413,72 @@ impl Reader<'_> {
         if self.panel.parts.contains_key(id) {
             return None;
         }
+        let previous = self.previous.get(id).map(|part| &part.control);
         let value = self.saved.get(id).or_else(|| node.get("value"));
         let (control, view): (Control, View) = match kind {
-            "button" => {
-                let b = shared(Button::new(&label));
-                (Control::Button(b.clone()), Box::new(b))
+            "button" | "link" => {
+                let disabled = match node.get("disabled") {
+                    Some(v) => v.as_bool()?,
+                    None => false,
+                };
+                if kind == "link" {
+                    let url = string("url")?;
+                    display_host(url)?;
+                    let button = shared(
+                        Button::new(&label)
+                            .with_variant(ButtonVariant::Ghost)
+                            .with_disabled(disabled),
+                    );
+                    let view = Column::new()
+                        .with_gap(s.s1)
+                        .push_sized(Text::new(display_text(url)), fill())
+                        .push_sized(button.clone(), fill());
+                    (Control::Link(button, url.to_owned()), Box::new(view))
+                } else {
+                    let variant = match node.get("style") {
+                        None => ButtonVariant::Secondary,
+                        Some(style) => match style.as_str()? {
+                            "main" => ButtonVariant::Primary,
+                            "plain" => ButtonVariant::Secondary,
+                            "quiet" => ButtonVariant::Ghost,
+                            "danger" => ButtonVariant::Danger,
+                            _ => return None,
+                        },
+                    };
+                    let b = shared(
+                        Button::new(&label)
+                            .with_variant(variant)
+                            .with_disabled(disabled),
+                    );
+                    (Control::Button(b.clone()), Box::new(b))
+                }
             }
-            "input" | "number" => {
+            "input" | "multiline" | "number" => {
                 let text = match value {
                     Some(v) => display_text(v.as_str()?).into_owned(),
                     None => String::new(),
                 };
-                let input = shared(TextBox::new().with_value(text).with_kind(
-                    if kind == "number" {
+                if kind == "multiline" {
+                    let editor = match previous {
+                        Some(Control::Multiline(editor)) => editor.clone(),
+                        _ => shared(TextEditor::new().with_value(text).with_frameless(true)),
+                    };
+                    let view = Container::new(editor.clone())
+                        .with_surface()
+                        .with_padding(Insets::symmetric(s.s3, s.s2));
+                    (Control::Multiline(editor), Box::new(view))
+                } else {
+                    let input_kind = if kind == "number" {
                         TextKind::Number
                     } else {
                         TextKind::Plain
-                    },
-                ));
-                (Control::Input(input.clone()), Box::new(input))
+                    };
+                    let input = match previous {
+                        Some(Control::Input(input, k)) if *k == input_kind => input.clone(),
+                        _ => shared(TextBox::new().with_value(text).with_kind(input_kind)),
+                    };
+                    (Control::Input(input.clone(), input_kind), Box::new(input))
+                }
             }
             "choice" | "list" => {
                 let items = strings(node.get("items")?, false)?;
@@ -274,10 +493,22 @@ impl Reader<'_> {
                             .filter(|i| *i < items.len())?,
                     ),
                 };
+                let selected = match (kind, previous) {
+                    ("list", Some(Control::List(list, old))) => {
+                        list.borrow().selected_index().and_then(|i| old.get(i))
+                    }
+                    ("choice", Some(Control::Choice(pick, old))) => {
+                        pick.borrow().selected().and_then(|i| old.get(i))
+                    }
+                    _ => None,
+                };
+                let index = selected
+                    .and_then(|item| items.iter().position(|i| i == item))
+                    .or(index);
                 if kind == "list" {
                     let mut list = List::new(
                         items
-                            .into_iter()
+                            .iter()
                             .enumerate()
                             .map(|(i, item)| ListRowItem::new(i.to_string(), item))
                             .collect(),
@@ -287,34 +518,51 @@ impl Reader<'_> {
                         list.set_selected_id(Some(&i.to_string()));
                     }
                     let list = shared(list);
-                    (Control::List(list.clone()), Box::new(list))
+                    (Control::List(list.clone(), items), Box::new(list))
                 } else {
-                    let mut pick = PickList::new(items);
+                    let mut pick = PickList::new(items.clone());
                     if let Some(i) = index {
                         pick.set_selected(i);
                     }
                     let pick = shared(pick);
-                    (Control::Choice(pick.clone()), Box::new(pick))
+                    (Control::Choice(pick.clone(), items), Box::new(pick))
                 }
+            }
+            "secret" => {
+                let mut field = SecureInput::new(&label);
+                if let Some(Control::Secret(previous)) = previous {
+                    let mut old = previous.borrow_mut();
+                    field.set_value(old.value());
+                    old.clear();
+                }
+                let field = shared(field);
+                (Control::Secret(field.clone()), Box::new(field))
             }
             "switch" => {
                 let checked = match value {
                     Some(v) => v.as_bool()?,
                     None => false,
                 };
-                let toggle = shared(Switch::new("").with_checked(checked));
+                let toggle = match previous {
+                    Some(Control::Toggle(toggle)) => toggle.clone(),
+                    _ => shared(Switch::new("").with_checked(checked)),
+                };
                 (Control::Toggle(toggle.clone()), Box::new(toggle))
             }
             "tags" => {
-                let tags = shared(TagInput::new(match value {
+                let initial = match value {
                     Some(v) => strings(v, self.saved.contains_key(id))?,
                     None => vec![],
-                }));
+                };
+                let tags = match previous {
+                    Some(Control::Tags(tags)) => tags.clone(),
+                    _ => shared(TagInput::new(initial)),
+                };
                 (Control::Tags(tags.clone()), Box::new(tags))
             }
             _ => return None,
         };
-        let (view, row): (View, _) = if matches!(kind, "button" | "list") {
+        let (view, row): (View, _) = if matches!(kind, "button" | "link" | "list") {
             (view, None)
         } else {
             let mut row = FormRow::new(label, view);

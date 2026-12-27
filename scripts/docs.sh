@@ -24,10 +24,20 @@ echo "docs.sh: building the WebAssembly gallery"
 ./scripts/web.sh "$stage/web"
 cp "$stage/web/portable.wasm" web/host.mjs web/scene.mjs web/access.mjs web/files.mjs web/media.mjs "$out/assets/rt/"
 
+echo "docs.sh: building Workplace"
+CARGO_PROFILE_RELEASE_OPT_LEVEL=s CARGO_PROFILE_RELEASE_LTO=fat \
+  CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1 CARGO_PROFILE_RELEASE_STRIP=true \
+  ./scripts/dev.sh cargo build --example workplace_web --release --target wasm32-unknown-unknown
+cp "${CARGO_TARGET_DIR:-target}/wasm32-unknown-unknown/release/examples/workplace_web.wasm" "$out/assets/rt/"
+node web/check.mjs "$out/assets/rt/workplace_web.wasm" workplace
+
 echo "docs.sh: rendering screenshots"
 ./scripts/dev.sh cargo run --release --example docs -- --out "$stage" --shots
 ./scripts/dev.sh cargo run --release --example hello -- --snapshot "$stage/assets/shots/hello-dark.png"
 ./scripts/dev.sh cargo run --release --example hello -- --snapshot "$stage/assets/shots/hello-light.png" --light
+# A whole app, wide and as on a phone.
+./scripts/dev.sh cargo run --release --example workplace -- \
+  --snapshot home,chat,mail,calendar "$stage/assets/shots"
 # The built-in PNG encoder stores pixels uncompressed. Lossless WebP is a hundredth the size.
 find "$stage/assets/shots" -name '*.png' -print0 | xargs -0 -P "$jobs" -I{} \
   sh -c 'cwebp -quiet -lossless -z 6 "$1" -o "$2/$(basename "${1%.png}").webp"' _ {} "$out/assets/shots"

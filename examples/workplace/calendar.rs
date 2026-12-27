@@ -11,11 +11,11 @@ use rusty_gui::{
     locale,
     platform::Waker,
     prelude::*,
-    runtime::{TimerId, TimerThread},
+    runtime::{Instant, TimerId, TimerThread},
 };
 use std::{
     collections::{BTreeMap, BTreeSet},
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 const DAY: i64 = 1440;
@@ -1580,6 +1580,11 @@ impl Reminders {
         self.shown.clear();
         self.revision = None;
         root.close_dialog();
+    }
+
+    /// The events a person is reminded of at the moment.
+    pub fn shown(&self) -> impl Iterator<Item = &Appointment> {
+        self.shown.iter().map(|n| &n.event)
     }
 
     pub fn refresh(&mut self, desk: &Desk, root: &mut Root) {

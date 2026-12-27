@@ -380,6 +380,8 @@ pub mod drag_targets;
 pub mod email;
 pub mod event_month;
 pub mod fields;
+pub mod studio;
+pub use studio::*;
 pub mod figures;
 pub mod scenes;
 pub use scenes::*;
@@ -466,12 +468,13 @@ pub use agenda::{Agenda, AgendaAction, Availability, Meeting, Rsvp};
 pub use agent::quota_window::{QuotaWindow, ResetState};
 pub use agent::workbench::{
     AnswerState, AnswerVote, CatalogTool, CompareEvent, ComparedAnswer, ComputerStep,
-    ComputerSteps, ComputerStepsEvent, CostEvent, CostMeter, CostOutlook, EvalBoard, EvalCase,
-    EvalEvent, EvalScore, Handoff, HandoffAgent, HandoffGraph, HandoffState, ImageGeneration,
-    ImageGenerationEvent, ImageGenerationState, MemoryEntry, MemoryEvent, MemoryList, Passage,
-    PassageUse, PromptTemplate, PromptVariable, ResponseCompare, RetrievalEvent, RetrievalView,
-    ScoreChange, ScoredToken, StepAction, TokenEvent, TokenView, ToolCatalog, ToolCatalogEvent,
-    ToolEffect, ToolPermission, VariableKind,
+    ComputerSteps, ComputerStepsEvent, ContextMap, ContextPart, CostEvent, CostMeter, CostOutlook,
+    EvalBoard, EvalCase, EvalEvent, EvalScore, Handoff, HandoffAgent, HandoffCard, HandoffGraph,
+    HandoffRequest, HandoffState, ImageGeneration, ImageGenerationEvent, ImageGenerationState,
+    MemoryEntry, MemoryEvent, MemoryList, Passage, PassageUse, PromptTemplate, PromptVariable,
+    ResponseCompare, RetrievalEvent, RetrievalView, ScoreChange, ScoredToken, StepAction,
+    TokenEvent, TokenView, ToolCatalog, ToolCatalogEvent, ToolEffect, ToolPermission, ToolSpan,
+    ToolWaterfall, UsageStream, UsageTurn, VariableKind, VoiceTurn, VoiceTurns,
 };
 pub use agent::{
     ActivityIndicator, AgentAvatar, AgentRuns, AgentRunsVariant, ArtifactAction, ArtifactCard,
@@ -600,7 +603,7 @@ pub use table::{
     ColumnAlign, SortDirection, Table, TableColumn, TableRow, TableSort, next_table_sort,
 };
 pub use tabs::{DocumentTab, DocumentTabs, TabItem, Tabs, TabsVariant};
-pub use terminal::Terminal;
+pub use terminal::{Terminal, TerminalShell};
 pub use text::Text;
 pub use text_editor::TextEditor;
 pub use textbox::{EditError, TextBox};
@@ -626,7 +629,7 @@ pub use fields::{
 pub use fields::{IdentityToken, recipient_tokens};
 pub use figures::{
     ActivityCalendar, AnimatedNumber, BarChart, BarDirection, Gauge, GaugeZone, GlowFrame,
-    NumberSize, ZoneTone,
+    NumberSize, SeriesChart, SeriesState, ZoneTone,
 };
 pub use guides::{
     CompareSlider, GuidedTour, KanbanBoard, KanbanCard, KanbanColumn, KanbanMove, Step, Stepper,

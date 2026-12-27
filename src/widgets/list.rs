@@ -398,6 +398,17 @@ impl List {
         self.items = items;
         self.rows.forget();
     }
+    /// Whether the bottom of the last row has come into view after layout or scrolling.
+    /// False for an empty list. Useful for requesting another page before calling
+    /// [`set_items`](Self::set_items) with the longer list.
+    #[must_use]
+    pub fn at_end(&self) -> bool {
+        let rows = &self.rows;
+        !self.items.is_empty()
+            && rows.len == self.items.len()
+            && rows.bounds.height > 0.
+            && rows.offset >= Rows::extent(rows.len, rows.height, rows.gap) - rows.bounds.height
+    }
     /// Selected cursor row, or the first chosen row when the cursor was toggled off.
     pub fn selected_index(&self) -> Option<usize> {
         self.selected.filter(|&i| self.is_chosen(i)).or_else(|| {
@@ -463,7 +474,7 @@ impl List {
             } else {
                 0.
             };
-        let line = if self.accessories.avatars != 0 {
+        let line = if self.accessories.avatars + self.accessories.pairs != 0 {
             line.max(Self::avatar_side(ctx))
         } else {
             line
@@ -525,18 +536,28 @@ impl List {
             } else {
                 0.
             };
-        let side = if self.accessories.avatars != 0 {
+        let side = if self.accessories.avatars + self.accessories.pairs != 0 {
             Self::avatar_side(ctx)
         } else {
             s.s5
         };
-        let gap = if self.accessories.avatars != 0 {
+        let gap = if self.accessories.avatars + self.accessories.pairs != 0 {
             s.s3
         } else {
             s.s2
         };
         let art_x = r.x + marks;
-        let start = marks + if leading.is_some() { side + gap } else { 0. };
+        let art_width = if self.accessories.pairs > 0 {
+            side + s.s4
+        } else {
+            side
+        };
+        let start = marks
+            + if leading.is_some() {
+                art_width + gap
+            } else {
+                0.
+            };
         r.x += start;
         r.width = (r.width - start).max(0.);
         let h = font::line_height(copy_size(ctx));
@@ -584,7 +605,7 @@ impl List {
             Rect::new(r.x, title.bottom() + gap_y, below, d),
             meta,
             badge,
-            Rect::new(art_x, art_y, side, side),
+            Rect::new(art_x, art_y, art_width, side),
         ]
     }
 }
@@ -696,13 +717,15 @@ impl Widget for List {
                         .with_interactive(!item.disabled),
                 );
             }
-            if let Some(Leading::Avatar(face)) = self
+            match self
                 .accessories
                 .items
                 .get_mut(&item.id)
                 .and_then(|a| a.leading.as_mut())
             {
-                row.children.push(face.layout_row(art, ctx));
+                Some(Leading::Avatar(face)) => row.children.push(face.layout_row(art, ctx)),
+                Some(Leading::Pair(pair)) => row.children.push(pair.layout(art, ctx)),
+                _ => {}
             }
             root.children.push(row);
         }
@@ -762,12 +785,16 @@ impl Widget for List {
             match self.accessory(i).and_then(|a| a.leading.as_ref()) {
                 Some(Leading::Icon(icon)) => super::draw_icon(
                     c,
-                    art.inset(Insets::all((art.width - t.spacing.s5) * 0.5)),
+                    art.inset(Insets::symmetric(
+                        (art.width - t.spacing.s5) * 0.5,
+                        (art.height - t.spacing.s5) * 0.5,
+                    )),
                     *icon,
                     t.input_border_width(),
                     muted,
                 ),
                 Some(Leading::Avatar(face)) => face.paint(c, ctx),
+                Some(Leading::Pair(pair)) => pair.paint(c, ctx),
                 None => {}
             }
             let title_ink = if item.disabled { muted } else { p.text };

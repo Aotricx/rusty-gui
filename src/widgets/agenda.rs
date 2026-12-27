@@ -335,6 +335,11 @@ pub struct Availability {
     day: SimpleDate,
     hours: std::ops::Range<u16>,
     duration: u16,
+    step: u16,
+    exact: bool,
+    chosen: Option<u64>,
+    suggestions: usize,
+    people: Vec<(String, Vec<std::ops::Range<u16>>)>,
     busy: Vec<std::ops::Range<u16>>,
     selection: Option<std::ops::Range<u16>>,
 }
@@ -347,15 +352,43 @@ impl Availability {
             day,
             hours: 540..1020,
             duration: 30,
+            step: 15,
+            exact: false,
+            chosen: None,
+            suggestions: 4,
+            people: Vec::new(),
             busy: Vec::new(),
             selection: None,
         };
         result.update(day, meetings);
         result
     }
+    /// Replace the combined calendar with individual schedules for this day.
+    /// Only busy intervals are displayed, never event titles. Calling update clears the rows.
+    #[must_use]
+    pub fn with_people(
+        mut self,
+        people: impl IntoIterator<Item = (impl AsRef<str>, Vec<Meeting>)>,
+    ) -> Self {
+        let mut rows = Vec::new();
+        let mut all = Vec::new();
+        for (name, meetings) in people {
+            self.update(self.day, &meetings);
+            rows.push((
+                crate::untrusted::display_text(name.as_ref()).into_owned(),
+                std::mem::take(&mut self.busy),
+            ));
+            all.extend(meetings);
+        }
+        self.update(self.day, &all);
+        self.people = rows;
+        self
+    }
     /// Update the day or attendee calendars. Overlaps are coalesced once here.
     pub fn update(&mut self, day: SimpleDate, meetings: &[Meeting]) {
         self.day = day;
+        self.chosen = None;
+        self.people.clear();
         self.selection = None;
         let mut ranges: Vec<_> = meetings
             .iter()
@@ -388,9 +421,62 @@ impl Availability {
         self.duration = minutes.clamp(1, 1440);
         self
     }
-    /// Non-overlapping appointments on a grid anchored at the start of working hours.
+    /// Group suggestions prefer multiples of this many minutes from midnight (default 15).
+    #[must_use]
+    pub fn with_start_step(mut self, minutes: u16) -> Self {
+        self.step = minutes.clamp(1, 1440);
+        self
+    }
+    /// Always start at the first free minute, even if an aligned start would fit.
+    #[must_use]
+    pub fn with_exact_starts(mut self, exact: bool) -> Self {
+        self.exact = exact;
+        self
+    }
+    /// Maximum group suggestions per gap (default four, at least one).
+    #[must_use]
+    pub fn with_suggestions_per_gap(mut self, count: usize) -> Self {
+        self.suggestions = count.max(1);
+        self
+    }
+    /// Non-overlapping suggestions. A combined calendar keeps its grid anchored
+    /// at opening time. A group searches each free gap independently.
     #[must_use]
     pub fn openings(&self) -> Vec<std::ops::Range<u16>> {
+        if !self.people.is_empty() {
+            let mut result = Vec::new();
+            let mut start = self.hours.start;
+            let align = |n: u16| n.div_ceil(self.step) * self.step;
+            let end = self.hours.end;
+            for block in self.busy.iter().chain(std::iter::once(&(end..end))) {
+                let until = block.start.min(end);
+                let mut gap = Vec::new();
+                if !self.exact && align(start) + self.duration <= until {
+                    start = align(start);
+                }
+                while start + self.duration <= until {
+                    let next = start + self.duration;
+                    gap.push(start..next);
+                    if align(next) + self.duration > until {
+                        break;
+                    }
+                    start = align(next);
+                }
+                if gap.len() <= self.suggestions {
+                    result.extend(gap);
+                } else {
+                    for i in 0..self.suggestions {
+                        result
+                            .push(gap[i * (gap.len() - 1) / (self.suggestions - 1).max(1)].clone());
+                    }
+                }
+                start = start.max(block.end);
+                if start >= end {
+                    break;
+                }
+            }
+            return result;
+        }
         let mut busy = self.busy.iter().peekable();
         self.hours
             .clone()
@@ -436,48 +522,185 @@ impl Model for Availability {
         let mut y = o.y + m.pad;
         let width = (w - 2. * m.pad).max(0.);
         let formats = locale::current();
-        let label = format!(
-            "{}    ·    {} min slots",
-            formats.time_range(self.hours.start, self.hours.end),
-            self.duration
-        );
-        y += d.para(x, y, width, &label, m.copy, p.text) + s.s3;
-        let bar = Rect::new(x, y, width, s.s3);
-        d.rect(bar, t.radii.pill, Some(p.border_subtle), None);
-        let scale = width / f32::from(self.hours.end - self.hours.start);
-        for r in &self.busy {
-            let a = r.start.max(self.hours.start);
-            let b = r.end.min(self.hours.end);
-            if a < b {
-                d.rect(
-                    Rect::new(
-                        x + f32::from(a - self.hours.start) * scale,
-                        y,
-                        f32::from(b - a) * scale,
-                        s.s3,
-                    ),
-                    t.radii.pill,
-                    Some(p.muted),
-                    None,
-                )
-            }
+        if !self.people.is_empty() {
+            d.strong(
+                Rect::new(x, y, width, m.row),
+                "Busy times",
+                t.type_scale.heading,
+                p.text,
+            );
+            y += m.row + s.s1;
+            y += d.para(x, y, width, &formats.full_date(self.day), m.copy, p.text) + s.s1;
         }
-        y += s.s3 + s.s4;
+        let hours = formats.time_range(self.hours.start, self.hours.end);
+        let duration = format!("{} min slots", self.duration);
+        let mut label = format!("{hours}    ·    {duration}");
+        if text_width(&label, m.copy) > width {
+            label = format!("{hours}\n{duration}");
+        }
+        let label_size = if text_width(&hours, m.copy) > width {
+            m.label
+        } else {
+            m.copy
+        };
+        y += d.para(x, y, width, &label, label_size, p.muted) + s.s4;
         let slots = self.openings();
+        let group = !self.people.is_empty();
+        let beside = group && !ctx.compact && width >= s.s8 * 13.;
+        let gutter = if beside { width / 3. } else { 0. };
+        let left = x + gutter;
+        let track = width - gutter;
+        let scale = track / f32::from(self.hours.end - self.hours.start);
+        let at = |n: u16| left + f32::from(n - self.hours.start) * scale;
+        let nav = &self.shell.nav;
+        let active = if ctx.is_focus_visible(self.shell.id) {
+            nav.focus_key(ctx, self.shell.id)
+        } else {
+            nav.hover
+        }
+        .or(self.chosen);
+        let rows = self
+            .people
+            .iter()
+            .map(|(n, b)| (n.as_str(), b))
+            .chain((!group).then_some(("", &self.busy)));
+        let top = y;
+        let behind = d.cmds.len();
+        for (i, (name, busy)) in rows.enumerate() {
+            let mut bottom = y + s.s3;
+            if group {
+                let name_width = if beside { gutter - s.s3 } else { width };
+                let h = d.para(x, y, name_width, name, m.copy, p.text);
+                let times = busy
+                    .iter()
+                    .map(|r| formats.time_range(r.start, r.end))
+                    .collect::<Vec<_>>();
+                let detail = if times.is_empty() {
+                    "Free".into()
+                } else {
+                    format!("Busy {}", times.join(", "))
+                };
+                d.stop(
+                    Stop::new(1440 + i as u64, Rect::new(x, y, name_width, h), name)
+                        .passive(AccessRole::StaticText)
+                        .described(detail),
+                );
+                if beside {
+                    bottom = y + h;
+                    y += (h - s.s3) * 0.5;
+                } else {
+                    y += h + s.s1_5;
+                    bottom = y + s.s3;
+                }
+            }
+            let bar = Rect::new(left, y, track, s.s3);
+            d.rect(bar, t.radii.pill, Some(p.border_subtle), None);
+            for r in busy {
+                let a = r.start.max(self.hours.start);
+                let b = r.end.min(self.hours.end);
+                if a < b {
+                    d.rect(
+                        Rect::new(at(a), y, at(b) - at(a), s.s3),
+                        t.radii.pill,
+                        Some(p.muted),
+                        None,
+                    )
+                }
+            }
+            y = bottom + s.s4;
+        }
+        if group {
+            let mut bands = Doc::new();
+            let h = y - s.s4 - top + s.s2;
+            for r in &slots {
+                let selected = active == Some(u64::from(r.start));
+                let color = if selected { p.accent_ink } else { p.muted };
+                let band = Rect::new(at(r.start), top - s.s1, at(r.end) - at(r.start), h);
+                bands.rect(
+                    band,
+                    t.radii.xs,
+                    Some(p.surface.mix(color, if selected { 0.20 } else { 0.11 })),
+                    None,
+                );
+                if selected {
+                    bands.rect(
+                        band,
+                        t.radii.xs,
+                        None,
+                        Some((t.input_border_width(), p.accent_ink)),
+                    );
+                }
+            }
+            d.cmds.splice(behind..behind, bands.cmds);
+            let interval = self.hours.end - self.hours.start;
+            let ticks = if ctx.compact { 2 } else { 4 };
+            let step = [60, 120, 180, 240, 360, 720]
+                .into_iter()
+                .find(|n| *n * ticks >= interval)
+                .unwrap_or(720);
+            let label_w = (track / (ticks as f32 + 1.)).min(s.s8 * 2.);
+            for hour in (self.hours.start.div_ceil(60) * 60..=self.hours.end).step_by(step as usize)
+            {
+                let pos = at(hour);
+                d.line(
+                    Point::new(pos, y - s.s2),
+                    Point::new(pos, y - s.s1),
+                    p.muted,
+                );
+                let mark = formats.hour((hour / 60 % 24) as u8);
+                let label_w = label_w.min(text_width(&mark, m.label) + s.s1);
+                let pos = (pos - label_w * 0.5).clamp(left, (left + track - label_w).max(left));
+                d.text_center(
+                    Rect::new(pos, y, label_w, m.copy + s.s1),
+                    &mark,
+                    m.label,
+                    p.muted,
+                );
+            }
+            y += m.copy + s.s3;
+            let heading = "Free for everyone";
+            let size = if text_width(heading, m.copy) + s.s2 <= width {
+                m.copy
+            } else {
+                m.label
+            };
+            d.strong(Rect::new(x, y, width, m.row), heading, size, p.text);
+            y += m.row + s.s1;
+        }
         let mut left = x;
         if slots.is_empty() {
             y += d.para(x, y, width, "No openings in working hours", m.copy, p.muted)
         } else {
+            let uniform = if group {
+                let desired = slots
+                    .iter()
+                    .map(|r| text_width(&formats.minutes(r.start), m.copy) + s.s6)
+                    .fold(m.row, f32::max);
+                let capacity = (((width + s.s2) / (desired + s.s2)) as usize).max(1);
+                if capacity == 1 {
+                    Some(width)
+                } else {
+                    let columns = slots.len().div_ceil(slots.len().div_ceil(capacity));
+                    Some(((width + s.s2) / columns as f32 - s.s2).min(desired + s.s8))
+                }
+            } else {
+                None
+            };
             for r in &slots {
                 let name = formats.minutes(r.start);
-                let b = (text_width(&name, m.copy) + s.s6).max(m.row).min(width);
+                let b = uniform
+                    .unwrap_or_else(|| (text_width(&name, m.copy) + s.s6).max(m.row).min(width));
                 if left > x && left + b > x + width {
                     left = x;
                     y += m.row + s.s2
                 }
                 d.stop(
                     Stop::new(u64::from(r.start), Rect::new(left, y, b, m.row), name)
-                        .chrome(Chrome::Button(ButtonVariant::Secondary))
+                        .chrome(if group && active == Some(u64::from(r.start)) {
+                            Chrome::Choice(true)
+                        } else {
+                            Chrome::Button(ButtonVariant::Secondary)
+                        })
                         .arrow(),
                 );
                 left += b + s.s2;
@@ -493,6 +716,7 @@ impl Model for Availability {
             .openings()
             .into_iter()
             .find(|r| u64::from(r.start) == key);
+        self.chosen = self.selection.as_ref().map(|_| key);
         EventResponse::HANDLED_REPAINT
     }
 }

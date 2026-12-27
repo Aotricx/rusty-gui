@@ -2,34 +2,69 @@
 
 ## Unreleased
 
+- The Charts gallery opens with a library report. Change the range, retry a failed year and copy the visible loan goals as CSV. `SeriesChart::set_series_visible` restores branch choices across reports.
+- **`List::at_end`** tells an app when the last row comes fully into view so it can load another page. No changes are needed for existing lists.
+- **Large text on phones** stacks shortcut actions, keeps permission names above their checks and gives long repeat choices and group schedules room to wrap. [Making and choosing](docs/site/studio.md)
+- **`ColorPicker`** Preview a color against a background and see whether it has enough contrast for ordinary or large text. [Studio](docs/site/studio.md)
+- **`Tabs::with_sideways_scroll()`** keeps full page names in one row on phones. Swipe to browse while the page stays open. The gallery uses it on compact screens.
+- `SeriesChart` shows when results are empty, loading or unavailable. Screen readers announce the change and old values stay out of clipboard exports.
+- **`Dialog::with_fitted_content`** sizes a dialog or phone sheet to its own actions. They line up with the title and scroll when space is short.
+- A link in a `MarkdownView` shows its hover at once when the wheel turns over it at the end of a page.
+- **`List::set_row_avatar_pair`** places two overlapping faces in a group row. The row keeps its usual keyboard and pointer actions.
+- **`IconButton::with_avatar`** makes a button of a face, for the menu of the person who uses the app, and `set_avatar` changes it after a new photo or status.
+- **`Dialog::beside`** opens a dialog next to a control without darkening the window. On a phone it stays a sheet.
+- **Commands after a slash in a `LiveNote`.** The note can stand in a `Completion`. `leading_query('/')` tells what is typed at the beginning of a line, and `insert_block` puts the chosen Markdown there in one step to undo.
+- **A widget made with `shared` can stand in a `Completion`**, so the application keeps its own handle to the field.
+- **A run from start to end** opens the Agents gallery. Play and pause a route search, choose a crossing at the handoff and check the cited answer and usage. Try `ai_workbench --widget agent-run`.
+- `MemoryList` switches between used and saved memories with a segmented control. After a retry, **Put back** restores the previous answer locally. No host changes are needed.
+- `MemoryList::with_answer` shows which memories the app used for one answer. A person can try again without one saved fact and keep it for later. Handle `take_retry_without()` in the host and respond with `set_answer` or `retry_failed`. Existing memory events are unchanged.
+- `HandoffGraph::with_join(recipient, contributors)` shows which expected deliveries arrived. Inspect the first outstanding contributor directly from the heading. A superseded transfer no longer keeps the graph animating.
+- `VoiceTurns` lines up both sides of a conversation and marks both the interruption and the turn cut off beside the speaker’s time. Hover, focus or hold a turn for its exact time. Use `push` to append turns as they arrive. Select a turn to request replay from its start with `take_seek()`.
+- `UsageStream` shows where a run spent tokens and which turn cost the most. Append a `UsageTurn` with input and output counts, then call `set_price` when the charge arrives. Prices are millionths of a shared currency. `total_micros` remains absent until every price arrives. The legend distinguishes input from output. Expand any turn for the running subtotal.
+- `HandoffCard` lets a person take over paused work and hand it back. The sender appears beside their avatar. Set `with_progress` and `with_next` for the briefing. Consume `take_request()` once and call `resolve` with the result. On failure the task stays with its owner and the person can retry. The host controls ownership and permissions.
+- `ToolWaterfall` shows nested calls on a shared clock with continuous branches, dots at the ends of live calls and a cross on failures. Use `push` for each `ToolSpan` and `under(parent_index)` to nest it. `set_wait` surfaces a known blocker. Call `update` when activity resumes. Expand a call for its parent and exact timings.
+- `ContextMap` previews which tokens will fall out. Supply `ContextPart` groups oldest first and mark fixed groups with `pinned()`. Use `set_reserve` for the next turn. The summary names what falls out, previews show the opening lines, and `shortfall()` reports what still cannot fit.
+- `RetrievalView::with_claim(sentence, [1, 3])` traces a sentence to the passages cited under those numbers. Switch between Evidence and Used to compare its sources with the rest of the answer. A citation records attribution and makes no claim about truth.
+- `Plan::revise` replaces a checklist in place, keeps it open or closed and shows why the next steps changed. Steps take the new order and keep their state when the text matches. Use `set_step_state` for progress. New and dropped steps stay marked for one revision. An empty reason clears the marks.
+- Use `MoodMeter::unknown` for a missing reading. `reading()` distinguishes missing data from zero. Call `set_value` when the measurement arrives and `clear_reading` if it expires.
+- **`RepeatEditor`** lets people read a repeat rule in plain words as you choose a frequency, interval, weekdays and ending. Store the draft as `RepeatRule` and call `dates(start)` to plan the series. [Studio](docs/site/studio.md)
+- **`PermissionMatrix`** compares what each role can do and changes individual grants without disturbing locked settings. Press a role for All and None, or a lock to learn why it cannot change. [Studio](docs/site/studio.md)
+- **`ShortcutRecorder`** captures a key combination, or takes a suggested one by touch. Report conflicts with `set_conflict`, restore a default with `set_value` and opt into unmodified printable keys with `with_plain_keys(true)`. [Studio](docs/site/studio.md)
+- **Media cues** `RangeSlider::with_named_markers` identifies cuts and `with_kept_length` shows how much remains. [Studio](docs/site/studio.md)
+- **Group scheduling** `Availability::with_people` shows busy times by person and offers common openings. [Studio](docs/site/studio.md)
+- **`SeriesChart::funnel`** shows how many people go on from stage to stage, and names the stage that loses the most.
+- `SeriesChart::shown_csv()` gives the app clipboard-ready CSV of the current page with hidden series omitted.
+- `SeriesChart::with_legend()` puts a switch beside each series. Measurement hints line up the values in their own column.
+- Hover, press or use the arrows on a `SeriesChart` row to see the underlying measurements, even when a label abbreviates them. A screen reader hears the same numbers with the row.
+- `SeriesChart::waterfall` shows how gains and losses change a running balance. Box plot headers identify the range and median.
+- `SeriesChart::box_plot` compares medians, quartiles and ranges. Flow charts now match rows to ribbons with source dots and preview the largest routes first.
+- `SeriesChart::flows` connects groups with ribbons sized by amount. Select a route to trace it through the crossing ribbons.
+- `SeriesChart::trends` lets one cursor compare the same sample across a table of sparklines.
+- `SeriesChart::periods` links earlier and later readings and shows the signed change. Funnel shares now use consistent precision.
+- `SeriesChart::goals` compares actuals with optional goals. A check means reached. Use `most_behind_first()` to order by shortfall. Selection indices still refer to the input.
 - **Scene panels keep their words whole.** On a narrow phone or with large text the heading and detail below a drawing wrap and the buttons move under them.
-
 - **`Scoreboard`** shows the leading team in bold, the margin and a breakdown by period, with optional team badges and an app-supplied game clock.
-
 - **`SeatPicker`** serves coaches, cinemas, halls and planes from rows of any length, keeps row letters in place while a wide plan scrolls on a phone, offers a side-by-side pair in one press, shows optional prices or classes and reports when a chosen seat becomes unavailable.
-
 - **`PhotoPicker`** compares edits with the original using `CompareSlider::set_after`. A thumbnail changes the preview and keeps the divider in place. The episode player now shows a small tooltip directly above each chapter mark.
-
 - **`EpisodePlayer`** brings the waveform into the card, shows chapter ranges and elapsed and total time, and opens a chapter list from the title. Hover over chapter marks for names.
-
 - **`SoundTrack::with_chapters`** adds podcast chapter navigation through the waveform’s existing seek queue.
-
-- **`HabitGarden`** names the days and goal unit and shows a seed while today is still open.
-
+- **`HabitGarden`** grows one plant for each day, names the days and the unit of the goal, and shows a seed while today is still open.
 - **`TideChart`** compares consecutive tide turns by time and water level.
-
 - **`DaylightPanel`** draws the path from sunrise to sunset and counts daylight across midnight. Omit the current minute on other dates.
-
 - **`WorldClock`** compares local dates and analogue clocks with local calling hours. The weather strip uses softer clouds and hides the sun behind precipitation.
-
 - **`WeatherPanel`** shows the forecast in a strip of local hours. Choose an hour to see the sky and temperature in the local scale. See [Places and scenes](docs/site/scenes.md).
-
 - **A `List` with rows that open.** `ListRowItem::branch` gives a row an arrow and `at_depth` sets those below it further in, as the messages of a conversation. Right and Left open, close and go in and out, and `List::take_toggle` tells the application which rows to add. `ListRowItem` has two new fields, `depth` and `expanded`: code that lists all of them needs `..Default::default()`.
 - **`List::with_letter_keys`** lets J and K move like the arrows.
 - **`WindowRoot::was_taken`** tells whether a control took the event, so that Delete in a search field deletes no mail behind it.
 - **`Scrollable::scroll_pages` and `scroll_to_widget`** turn the page or open it at one of its parts, for an application that reacts after the event and has no context.
 - **Ctrl+Cmd+A in a `List`** is left to the application. It chose all rows.
+- **Files pasted into a terminal** use PowerShell quoting on Windows and POSIX quoting elsewhere. Use `Terminal::with_shell` or `set_shell` to select the actual shell, including `TerminalShell::Cmd`. For file drops, `TerminalShell::quote_paths` applies the same rules. A name containing a line break now leaves the prompt untouched.
 - **`DataPanel::read`** builds a column of native controls from a bounded JSON description. It reports selections and button presses to the host and marks omitted parts.
+- **`DataPanel`** now displays code, tables, status badges and progress bars.
+- **Panel buttons** support priority and disabled state. `DataPanel::take_link` reports the displayed address for host review.
+- **`DataPanel::reread`** keeps edits in matching fields when the panel changes. Multiline editors grow as you type.
+- **Panel pictures** can show captions and zoom on press. `DataPanel::reread_with_states` accepts host-supplied loading and failure states.
+- **`DataPanel` secret fields** are masked and omitted from `values()`. Hosts can use `consume_secret` to read and clear a single field.
 - **A dialog marked `with_danger` begins on its other button**, so that a stray Enter deletes nothing.
 - **`NavigationNode::with_menu`** gives a folder its own commands. The `NavigationTree` shows them after a secondary click, a long press, Shift+F10 or the button at the end of the row, and reports `NavigationEvent::Command`. This is a new case for a `match` over `NavigationEvent`. A secondary click on a row without a menu is reported once and no longer twice.
 - **`FormRow::set_error`** says below a control what is wrong with it. A screen reader reads it at once and with the control.
@@ -175,7 +210,6 @@
 - **Closing a Windows window can ask first.** Call `Win32WindowExecutor::set_close_guard` to receive `CLOSE_REQUESTED` and close with `WindowAction::Close` after confirmation. Existing callers need no changes.
 - **Copy, paste and drag on Windows.** The clipboard carries pictures, formatted text and file lists. Windows and panels receive drag events for files, text and pictures, including files offered as streams.
 - **Typing and moving between screens on Windows.** Input methods show candidates at the caret. Normal windows redraw at the new monitor’s scale and report changes to the desktop.
-
 - **File dialogs on Linux have a title** when the program gives none.
 - **A computer without any font.** A small Linux desktop starts without one, and every letter was a box. `font::set_last_resort` gives a program a font of its own for it, and `font::system_has_none` tells whether that is the case.
 - **A page no longer gets stuck.** The wheel or a finger over a `CodeEditor`, `DiffView`, `CommitGraph`, `PdfView` or `DragList` goes on to the page around it once there is nothing left to scroll inside. Over `DocumentTabs` in compact layouts, a finger that goes up or down moves the page.
@@ -330,7 +364,6 @@
 - `platform::daemon`: `DaemonDir::spawn` starts a fully detached process (own session, null stdin, only the chosen descriptors inherited as fds 3.., and on macOS `posix_spawn` with `POSIX_SPAWN_SETSID`, `CLOEXEC_DEFAULT` and responsibility disclaim; Windows `DETACHED_PROCESS` with job breakaway). It survives the application quitting or updating; `find` re-identifies it by a token in its environment (never a recycled pid), `publish_endpoint` lets the daemon announce a Unix socket or TCP address, and `connect` opens a `DaemonStream`.
 - `platform::watch`: `Watcher` watches a directory tree recursively with FSEvents (macOS), inotify (Linux) or `ReadDirectoryChangesW` (Windows), debounced into `WatchEvent { root, paths, rescan }` delivered through the usual `EventSink` / `window_sink` (`ServiceEvent`). The thread sleeps in the kernel; nothing polls.
 - Terminal: the emulator under `terminal` and the `Terminal` widget are rewritten for full-screen programs such as vim, htop, Claude Code and Codex. Screen model with alternate screen, scroll regions, origin mode, tab stops and reflow on resize; wide, emoji, combining, ZWJ, flag and VS16 cells; DEC line drawing; SGR including colon forms and truecolor; row-range damage tracking; synchronized output (mode 2026) with a watchdog. Replies for DA, DSR, CPR, DECRQM, DECRQSS (SGR, margins, cursor style), XTVERSION and window size. OSC 0/2, 4/104, 7, 8, 10-12 and 52 (clipboard denied by default; `ClipboardAccess` opts in to write-only or read-write). Kitty keyboard flags, xterm key encoding for all modifier combinations including F1-F12 and Insert, mouse modes 1000/1002/1003 with legacy and SGR encoding, focus events, bracketed paste and alternate-scroll arrows. Word, line and block selection, wrapped-row search, URL and file-link detection, text readers for screen and scrollback, and `serialize()` / `restore()`. The widget draws box-drawing and block glyphs procedurally, merges per-row backgrounds, reports the pointer to programs, activates links with Ctrl or Cmd-click, highlights search matches, shows IME preedit, and centres glyphs per cell when the monospace family is not fixed-pitch. Platform layers now deliver F1-F12 and Insert on Linux and Windows (and all of F1-F12 on macOS) as private-use characters. `examples/terminal_bench.rs` measures throughput; `examples/terminal.rs --tui` renders a full-screen fixture. `Event::KeyDown` gains `keypad: bool`, set from macOS key codes, X11 `KP_*` keysyms and Win32 `VK_NUMPAD*` / extended Enter; with application keypad mode (DECKPAM, DECSET 66) `TerminalState::encode_key_at` sends `SS3` sequences for keypad keys. Mouse encodings 1005 (UTF-8) and 1015 (urxvt) join legacy and SGR. `serialize()` during a synchronized update (mode 2026) replays the held frame, then the output pending since (bounded to 1 MiB, beyond which the frame is released).
-
 - Extra windows: `WindowSettings::kind` (`WindowKind::Panel(PanelStyle)`) opens borderless, transparent, always-on-top overlay panels that can pass the pointer through (`PanelStyle::overlay()`; focusable or never-activating, on every Space and over full-screen apps, no shadow option), `position` places any window in screen points, and `id` lets an `ApplicationHost` be built with its window's `WindowId` before the window opens. `WindowAction`/`WindowCommand` gain `MoveTo` and `SetClickThrough`. A second normal window is just another `run_windows` / `MacWindowExecutor::open_content` entry; events route per window. macOS (`NSPanel`), X11 (32-bit ARGB visual, `_NET_WM_WINDOW_TYPE_DOCK`, Shape input region) and Win32 (layered window, `UpdateLayeredWindow`, `WS_EX_TRANSPARENT`) all run several windows in one loop through `platform::run_windows` and a per-platform executor (`MacWindowExecutor`, `X11WindowExecutor`, `Win32WindowExecutor`) for windows opened later; X11 and Win32 are compile-checked, not run. See `examples/extra_windows.rs`.
 - Code views: `DiffView` (unified and side-by-side, intra-line highlights, hunk folding and expansion, line numbers, wrapping, selection and copy, Alt+Up/Down hunk navigation, virtualised rows), `CodeEditor` (multi-cursor editing with grouped undo, auto-indent and auto-pairs, find and replace bar with case and whole-word options, soft wrap, line-number gutter, bracket matching, read-only mode, virtualised rows) and `CommitGraph` (lane rails with merge, tag and bot nodes, conventional-commit and tag chips, single, range and toggle selection, filter, load-more footer, virtualised rows). Supporting modules: `diff` (Myers linear-space `diff_slices`, `intra_line`, `DiffModel`, `parse_patch` for unified patches), `syntax` (incremental per-line tokenizer and `Highlighter` for Rust, TypeScript, JavaScript, JSON, Markdown, Python, shell, YAML, TOML, HTML, CSS, Go, Swift and more; colours derive from theme data colours), `code` (`Document`, `CodeModel`, `Finder`, `WrapMap`) and `graph` (`Commit`, `LaneBuilder`). Code views use the `FontRole::Mono` family, so select one with `font::set_family`. Also `Button::set_variant`. See `examples/code_views.rs`.
 - Font families: `font::installed_families`, `find_family`, `scan_font_dirs` and `system_font_dirs` enumerate TrueType faces from the macOS, Linux (including fontconfig `<dir>` folders) and Windows font folders by reading only the `name`, `OS/2`, `head` and `post` tables. `font::set_family(FontRole::Ui | Mono, Some(name))` (or `set_family_from`, `apply_settings(&FontSettings)`) switches the interface or monospace family at runtime, choosing regular, bold and italic faces and falling back per glyph to the built-in defaults; `None` restores the exact default metrics. `font::generation` changes on every selection, `FontWeight::Bold`, `FontStyle`, `with_text_style`, `shape_run_styled`, `measure_text_styled` and `Canvas::draw_text_styled` add weight and slant control, and `Terminal` and `CodeBlock` now use the monospace role. Nothing is bundled.

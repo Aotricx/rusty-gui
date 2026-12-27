@@ -1,5 +1,5 @@
 //! Pictures for the site: every gallery section, and single widgets for the guides.
-use crate::gallery::{self, characters, fields, figures, guides, scenes, voice, workbench};
+use crate::gallery::{self, characters, charts, fields, figures, guides, scenes, voice, workbench};
 use rusty_gui::platform::headless::HeadlessHost;
 use rusty_gui::{
     Canvas, Celebration, CommandDial, Companion, CompanionPeek, CompanionState, Constraints,
@@ -255,6 +255,8 @@ fn widgets() -> Vec<(&'static str, Make)> {
         ("guided-tour", tour),
     ];
     all.extend(workbench::SAMPLES);
+    all.extend(gallery::agents::SAMPLES);
+    all.extend(gallery::studio::SAMPLES);
     // The guides show these another way.
     let other = |name: &str| {
         name == "orb" || name.starts_with("waveform-") || all.iter().any(|known| known.0 == name)
@@ -262,6 +264,7 @@ fn widgets() -> Vec<(&'static str, Make)> {
     let more = [
         &voice::SAMPLES[..],
         &figures::SAMPLES,
+        charts::SAMPLES,
         &fields::SAMPLES,
         &guides::SAMPLES,
         scenes::SAMPLES,

@@ -257,3 +257,61 @@ fn tab_reaches_a_page_without_links_and_an_empty_one() {
         assert_eq!(note.borrow().source(), format!("New {source}"));
     }
 }
+
+#[test]
+fn a_block_chosen_after_a_slash_replaces_the_slash_and_is_undone_at_once() {
+    let note = shared(LiveNote::new(SourceBlocks::parse("Tides\n\nFerry\n")));
+    let field = Completion::new(note.clone());
+    let mut h = HeadlessHost::new(field, Theme::default_dark(), 640, 480, 2., false);
+    h.focused = Some(h.widget.id());
+    note.borrow_mut().activate_at(12);
+    h.layout();
+    h.press_key(Key::Enter);
+    h.type_text("/tab");
+    let range = note.borrow().leading_query('/').unwrap();
+    assert_eq!(&note.borrow().source()[range.clone()], "/tab");
+    let token = h.widget.begin(range).unwrap();
+    assert!(
+        h.widget
+            .supply(token, vec![CompletionItem::new("table", "Table")])
+    );
+    h.layout();
+    assert!(h.widget.overlay_bounds().is_some());
+    h.press_key(Key::Enter);
+    let chosen = h.widget.take_intent().unwrap();
+    let table = "| Time | Boat |\n| --- | --- |\n";
+    let typed = note.borrow().source().to_owned();
+    assert!(
+        note.borrow_mut()
+            .insert_block(chosen.range.clone(), table, 2..6)
+    );
+    h.layout();
+    // The line above would have become a part of the table.
+    assert!(
+        note.borrow()
+            .source()
+            .contains(&format!("Ferry\n\n{table}"))
+    );
+    h.type_text("Hour");
+    assert!(note.borrow().source().contains("| Hour | Boat |"));
+    while note.borrow().source() != typed {
+        assert!(note.borrow_mut().undo());
+    }
+    // The answer to an older question changes nothing.
+    assert!(!h.widget.supply(token, vec![CompletionItem::new("a", "A")]));
+}
+
+#[test]
+fn a_slash_asks_for_a_block_only_at_the_beginning_of_a_line() {
+    for (text, asks) in [
+        ("/", true),
+        ("Tides\n/li", true),
+        ("and/or", false),
+        ("```\n/bin", false),
+        ("    /four", false),
+    ] {
+        let mut note = LiveNote::new(SourceBlocks::parse(text));
+        assert!(note.activate_at(text.len()));
+        assert_eq!(note.leading_query('/').is_some(), asks, "{text}");
+    }
+}

@@ -55,3 +55,5 @@ mod tests {
         assert_eq!(write_number(1234.5, 1, ['.', ',']), "1.234,5");
     }
 }
+mod series;
+pub use series::{SeriesChart, SeriesState};

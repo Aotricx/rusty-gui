@@ -137,12 +137,13 @@ pub use widgets::MatrixView;
 pub use widgets::agent::quota_window::{QuotaWindow, ResetState};
 pub use widgets::agent::workbench::{
     AnswerState, AnswerVote, CatalogTool, CompareEvent, ComparedAnswer, ComputerStep,
-    ComputerSteps, ComputerStepsEvent, CostEvent, CostMeter, CostOutlook, EvalBoard, EvalCase,
-    EvalEvent, EvalScore, Handoff, HandoffAgent, HandoffGraph, HandoffState, ImageGeneration,
-    ImageGenerationEvent, ImageGenerationState, MemoryEntry, MemoryEvent, MemoryList, Passage,
-    PassageUse, PromptTemplate, PromptVariable, ResponseCompare, RetrievalEvent, RetrievalView,
-    ScoreChange, ScoredToken, StepAction, TokenEvent, TokenView, ToolCatalog, ToolCatalogEvent,
-    ToolEffect, ToolPermission, VariableKind,
+    ComputerSteps, ComputerStepsEvent, ContextMap, ContextPart, CostEvent, CostMeter, CostOutlook,
+    EvalBoard, EvalCase, EvalEvent, EvalScore, Handoff, HandoffAgent, HandoffCard, HandoffGraph,
+    HandoffRequest, HandoffState, ImageGeneration, ImageGenerationEvent, ImageGenerationState,
+    MemoryEntry, MemoryEvent, MemoryList, Passage, PassageUse, PromptTemplate, PromptVariable,
+    ResponseCompare, RetrievalEvent, RetrievalView, ScoreChange, ScoredToken, StepAction,
+    TokenEvent, TokenView, ToolCatalog, ToolCatalogEvent, ToolEffect, ToolPermission, ToolSpan,
+    ToolWaterfall, UsageStream, UsageTurn, VariableKind, VoiceTurn, VoiceTurns,
 };
 pub use widgets::avatar::AvatarPair;
 pub use widgets::busy_rows::{BusyRow, BusyRows, BusyStatus};
@@ -162,6 +163,7 @@ pub use widgets::navigation_tree::{NavigationEvent, NavigationNode, NavigationTr
 pub use widgets::picture_block::{ImageState, PictureAction, PictureBlock, PictureToken};
 pub use widgets::reveal_actions::{ActionPlacement, RevealActions};
 pub use widgets::scenes::*;
+pub use widgets::studio::*;
 pub use widgets::textbox::EditError;
 pub use widgets::time_field::TimeField;
 pub use widgets::time_gesture::{ScheduleIntent, TimeGesture};
@@ -200,11 +202,11 @@ pub use widgets::{
     StatusFilter, StatusPill, StreamingText, Subagent, Submission, Suggestions, Svg, SvgTint,
     SwipeAction, SwipeActions, SwipeSide, SwipeTone, Switch, TabBar, TabBarItem, TabItem, Table,
     TableColumn, TableRow, TableSort, Tabs, TabsVariant, TalkMode, TaskItem, TaskList, Terminal,
-    TestCase, TestFailure, TestResults, TestStatus, TestSuite, Text, TextBox, TextEditor,
-    TextResponse, TextSpan, ThemeSelector, Themer, ThinkingKind, ThinkingState, ThreadEntry,
-    ThreadGroup, ThreadSidebar, Tile, TileStrip, Timeline, TimelineEvent, TitleBar, Tone, ToolCall,
-    ToolState, Toolbar, Tooltip, Transition, UptimeStatus, UptimeStrip, UsageLevel, VerticalSlider,
-    VirtualList, VoiceCaption, VoiceEvent, VoiceSession, WindowRoot, WrapRow,
+    TerminalShell, TestCase, TestFailure, TestResults, TestStatus, TestSuite, Text, TextBox,
+    TextEditor, TextResponse, TextSpan, ThemeSelector, Themer, ThinkingKind, ThinkingState,
+    ThreadEntry, ThreadGroup, ThreadSidebar, Tile, TileStrip, Timeline, TimelineEvent, TitleBar,
+    Tone, ToolCall, ToolState, Toolbar, Tooltip, Transition, UptimeStatus, UptimeStrip, UsageLevel,
+    VerticalSlider, VirtualList, VoiceCaption, VoiceEvent, VoiceSession, WindowRoot, WrapRow,
 };
 pub use widgets::{
     Completion, CompletionEditor, CompletionIntent, CompletionItem, RowAlign, RowAnchor,
@@ -218,7 +220,7 @@ pub use widgets::{ThemeTile, ThemeTileAction};
 // Sound made visible.
 pub use widgets::{
     ActivityCalendar, AnimatedNumber, BarChart, BarDirection, Gauge, GaugeZone, GlowFrame,
-    NumberSize, ZoneTone,
+    NumberSize, SeriesChart, SeriesState, ZoneTone,
 };
 pub use widgets::{AttachmentAction, AttachmentEvent, AttachmentItem, AttachmentTray, file_size};
 pub use widgets::{BubbleGroup, BubbleSide, MessageBubble};
@@ -266,6 +268,8 @@ mod guide_pages {
     struct Characters;
     #[doc = include_str!("../docs/site/ai-widgets.md")]
     struct AiWidgets;
+    #[doc = include_str!("../docs/site/agents.md")]
+    struct Agents;
     #[doc = include_str!("../docs/site/files-and-media.md")]
     struct FilesAndMedia;
     #[doc = include_str!("../docs/site/voice.md")]
@@ -278,4 +282,6 @@ mod guide_pages {
     struct Fields;
     #[doc = include_str!("../docs/site/guides.md")]
     struct Guides;
+    #[doc = include_str!("../docs/site/studio.md")]
+    struct Studio;
 }

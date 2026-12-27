@@ -1,8 +1,26 @@
 # Workplace
 
+A whole app for a team, made only of the widgets of this library: chat, mail, a calendar, notes,
+files, an assistant, settings and extensions, on a wide screen and on a phone. Take it as a
+start for your own. Each screen is one file in [`examples/workplace`](../examples/workplace/app.rs).
+
+```demo
+route: workplace
+```
+
 Run `cargo run --example workplace` for a window or add `-- --compact` for touch controls.
 The people, network and files are simulated. All changes last until you quit the example.
 Opening it again starts a fresh day with the sample data.
+
+```shot
+name: home-wide
+alt: The first page of the day with events, unread mail, messages and changed files
+```
+
+```shot
+name: mail-wide
+alt: Folders, a list of mails and an open conversation side by side
+```
 
 ## Chat
 
@@ -50,6 +68,11 @@ its own commands, so one of them can be opened, moved or deleted alone. In **Set
 **Mail** turns the grouping off, lists the senders whose pictures are always loaded and takes
 them away again.
 
+Hold a conversation on a phone, then tap others to include them. On a computer
+use Ctrl or Cmd while choosing. Move or delete them together and follow the
+count above the list. **Stop** leaves the remaining messages alone. **Failures**
+lists each subject and reason, and one **Undo** restores the messages that moved.
+
 The keys work on the chosen or open conversation, and never while you write in a field:
 
 | Keys | What they do |
@@ -65,9 +88,23 @@ The keys work on the chosen or open conversation, and never while you write in a
 ## Attachments
 
 In Chat or Mail, **Save** puts a copy in the top level of Files. **Undo** removes
-that copy. In a note, use **Add** and choose the picture by name. **Preview** opens
-an available sample file without making a copy. Some sample attachments only have
-a name and size and cannot be previewed.
+that copy. In a note, use **Add** and choose the picture by name. **Preview** shows
+the file over the mail: pictures with a zoom, PDFs, text and tables, one after
+the other with **Previous file** and **Next file**. A file that was never loaded
+waits for the connection, and one over 12 MB can only be saved.
+
+## Notes
+
+Type `/` at the beginning of a line to choose a heading, a list, a checklist, a
+quote, code, a table or a divider, or the name of another note to link to it.
+Enter puts it in, Escape closes the list, and Undo brings back what you typed.
+The arrow above the note saves a copy to Files.
+
+## Notes in a document
+
+Open a PDF in Files and choose the speech bubble for all notes in it. Search for
+words, a name or a page and choose a note to go there. Untick a person to hide
+their notes in the list and on the pages. Yours always stay visible.
 
 ## Usage
 
@@ -292,3 +329,201 @@ the cache keeps these settings. Clearing all data restores the defaults.
 Choose **View log** on an installed extension. Filter by a word, time or severity,
 then select an entry to see the full line or copy it. The log records events
 such as a failed download without recording what you typed in the panel.
+
+## Working in extension panels
+
+### Poll results
+
+Open **Quick polls** after retrying the extension. The last poll shows turnout,
+a table of votes and a copyable example of the result data.
+
+### Harbour guide
+
+In **Tide clock**, choose **Harbour guide** to review the address. Confirm to
+read a local guide, or cancel to keep working. No network request is made.
+
+### Drafts
+
+Write a question over several lines. **Refresh results** replaces the results
+without losing the question, including line breaks.
+
+### Harbour picture
+
+Press the pier picture to switch between fit and actual pixels. **Refresh
+picture** shows a waiting message, then the picture or an offline message.
+Refresh after reconnecting to see the picture again.
+
+### Unsaved extension settings
+
+Use **Show** to check an example access key. **Discard changes** returns to
+the last save and clears the key field. Saving keeps only an indication that
+a key was entered. The key itself stays out of preferences and the log.
+
+## Your account
+
+Choose your face at the top of the bar, or **More** and your name on a phone.
+Say how others see you, switch between light and dark, work offline, or go to
+settings, accounts, updates and help. **Change photo** offers the pictures in
+Files. Choose the part that is shown with the slider. The photo appears
+wherever your face does, and **Undo** brings the earlier one back.
+
+## Themes
+
+Choose **All themes** in your account or in the settings. Search for a name or
+a color, show only dark or light ones, and choose a theme to use it at once.
+The star keeps a theme in front, and **Undo** goes back.
+
+## Saving a note
+
+What you type is safe on your device at once and goes to the server when you
+pause, or with Ctrl+S. If the server does not take it, the note says when it
+tries again. **Try now** does not wait.
+
+## Developer console
+
+Open **Advanced** in Settings and choose **Developer console**. Pick a report
+to inspect memory, requests, mail, stored data, background work or extensions.
+Sort a column or open a row for details. **Refresh** adds a sample and an event.
+Drag the divider or hide the log to give the report more room. On phones switch
+between **Inspect** and **Log**. Filter events, pause following, inspect or copy
+an entry. All readings belong to the example.
+
+## Reading size
+
+Choose the percentage next to a mail subject to change the size of the text
+throughout the conversation. Choose **100%** to return to your usual size.
+The choice carries over to other mail and leaves image permissions alone.
+
+## Chat shortcuts
+
+Use the columns button next to search to see a strip of faces alongside
+the conversation. Choose a face to switch chats while keeping each draft.
+Use the button again to restore the usual layout.
+
+## Assistant models
+
+Open **Model settings** beside Autopilot. Choose a standard model or enter a
+name and turn on **Use custom model**. **Save model** sets the default for new
+threads. The menu beside the question changes one conversation at a time.
+
+## Session archive
+
+In **Sessions**, choose **Import sessions** to inspect an invented archive in
+memory. Open a row to read the exchange. Import adds only conversations with
+new titles. Undo keeps any that you have since continued.
+
+## Notices on the desktop
+
+While another window is in front, a new message, a new mail or a reminder is
+told on the desktop. A click opens the place it is about, and the notice goes
+away once you have read it in the app. Quiet hours, **Busy**, a muted chat and
+the switches in **Notifications** are respected; without previews the notice
+does not show the words. The example keeps its desktop in memory
+(`Notifier::fake`), so nothing appears on yours. An app of your own passes
+`Notifier::new` instead.
+
+## Work on a copy
+
+From **Sessions**, choose a note and write a question for visitors. **Prepare
+draft** shows the proposed addition in context. You can leave and return to
+the review, discard the draft or apply it with Undo. If the note has changed
+in the meantime, prepare a fresh draft against the latest text.
+
+## Group conversations
+
+Two faces identify a group in Chat. In the details, **Leave group** asks for
+confirmation. Leaving removes your conversation and your inherited access.
+Other people keep their access. **Undo** brings the conversation back.
+
+## Team spaces in Files
+
+The cards above the file list open the Exhibition and Press spaces. Each
+count includes files in subfolders. A card follows its folder through a
+rename, deletion or undo.
+
+## Simultaneous edits in a PDF
+
+Edit the first note in **Lagoon guide.pdf** and save to see another person's
+revision. In **Lighting plan.pdf** the first note is removed instead. Choose
+which change to keep or choose **Keep both** and **Save a copy** to make a
+separate mark. **Back to editing** keeps your draft.
+
+## First steps on Home
+
+A fresh workplace opens with a short checklist. Visit Chat, Calendar and
+Files in any order, then return to Home to see the next step. **Skip** or
+**Finish** restores the usual actions for the rest of the session. The
+`welcome` snapshot shows the checklist and `home` shows the regular page.
+
+## Saving and checking a mail
+
+A message shows **Saving…** and then **Saved** as you write. Send to
+`ferry@example.com` to try a missing receipt. **Check again** looks up
+the original delivery. **Send again** warns about a possible duplicate
+and waits for confirmation. You can keep the draft and decide later.
+
+## Assistant tool access
+
+Open the lock beside **New thread**. Choose a folder and ask the assistant
+to **List files** or **Save checklist**. **Approve** applies once. **Always allow**
+and **Deny** apply only to that action in that folder, including after a rename.
+The history shows who decided and when, including one-time mail decisions.
+**Revoke** makes the assistant ask again. It leaves completed actions alone.
+
+## Navigation
+
+Drag a place in the main rail, or use Alt with the up and down arrows.
+The number shortcuts keep their destinations. In **Settings**, open
+**Appearance** and choose **Navigation** to move the rail to the right
+or choose the four places on the phone bar. Choosing a place already
+on the bar swaps positions. **More** keeps the remaining places in reach.
+
+## Work and Private
+
+Open your picture in the rail or choose your name under **More** on a phone.
+**Switch to Private** opens a separate inbox and chats. **Switch to Work**
+brings you back to the page you left, even an unfinished message. Each profile
+keeps its own drafts, settings and undo history while the app is open.
+
+## Set up a provider
+
+In **Settings → Workspace**, choose **Set up provider**. Sign in with the
+sample account, pick a model and review both choices. Try **Expired session**
+to see how to recover. Nothing leaves the app. Only **Finish setup** changes
+the sample key and the default for new conversations. **Undo** restores both.
+**Model settings** also lets you change the default on its own.
+
+In **Connections**, a notice explains why an account needs attention.
+Sign in again to resume delivery or cancel while the check runs.
+
+## Chat and note previews
+
+In **Settings → Chat and notes**, choose whether to see the latest message
+in a chat row and the first lines of a note below its title. Hiding chat
+previews also hides those messages on Home.
+
+## Checking an extension
+
+The number on **Extensions** counts installed extensions with an update
+available. Open **Tide clock** and choose **Test extension** or **Restart**.
+The card shows what is happening. When the panel is ready again, **View log**
+shows the result.
+
+## Older mail and saved pictures
+
+Scroll to the end of the unfiltered **Inbox**. The count gives way to a
+loading message while the sample server supplies another page. If you go
+offline, the list waits for a connection and keeps your place.
+
+Show pictures in **Offer for the lamps**. Under **Settings → Mail**, the
+picture cache shows how many pictures it holds and how much memory they use.
+**The old seating chart** in the next page of mail has a missing picture.
+Allow it to load to see the failure count. **Clear cache** removes the cached
+pictures and failures and keeps the list of trusted senders.
+
+## Extension panels on Home
+
+At the foot of **Home**, **From extensions** shows the tide. Open **Tide clock**,
+add a reminder and return to see it here. In **Extensions**, choose **Quick
+polls** and **Try again** to bring its panel to Home too. Only running panels
+appear. If none are available, the section says so.

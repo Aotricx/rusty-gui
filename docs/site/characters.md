@@ -325,6 +325,27 @@ if let Some(open) = sure.take_toggled() {
 - **Keyboard.** With reasons, one tab stop. Enter or Space opens and closes the row, Right opens it and Left closes it.
 - **Assistive technology.** Reads the word and the percentage.
 
+### Unknown confidence
+
+```shot
+name: widget-confidence-gap
+frame: window
+alt: Unknown confidence with five empty steps and the reasons for uncertainty
+```
+
+```rust
+use rusty_gui::prelude::*;
+
+let mut meter = MoodMeter::unknown(MoodScale::Confidence)
+    .with_reasons([MoodReason::down("Waiting for a second reading")]);
+assert_eq!(meter.reading(), None);
+meter.set_value(0.);
+assert_eq!(meter.reading(), Some(0.));
+meter.clear_reading();
+```
+
+Tap the row or press Enter to inspect reasons. Without reasons it is read only. Unknown has no spoken percentage. Use `reading()` when missing data matters because `value()` returns zero in both cases.
+
 ## See it in an example
 
 ```sh

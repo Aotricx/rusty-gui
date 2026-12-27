@@ -1,4 +1,4 @@
-//! Interactive gallery. Run with --section themes|controls|surfaces|data|overlays|composers|files|calendar|email|runs|desktop|code|browser|characters|workbench|media|voice|figures|fields|guides|scenes, --light and/or --snapshot FILE.
+//! Interactive gallery. Run with --section and a name of `gallery/sections.rs` (themes, controls, data, agents…), --light and/or --snapshot FILE.
 use rusty_gui::{platform::headless::HeadlessHost, *};
 use std::{cell::RefCell, rc::Rc};
 
@@ -33,6 +33,10 @@ mod schedule;
 mod sections;
 pub(crate) use sections::SECTIONS;
 // These are shared with the examples of the same names.
+#[path = "gallery/agents.rs"]
+pub(crate) mod agents;
+#[path = "gallery/charts.rs"]
+pub(crate) mod charts;
 #[path = "gallery/document.rs"]
 mod document;
 #[path = "gallery/fields.rs"]
@@ -49,13 +53,18 @@ pub(crate) mod scenes;
 mod sound;
 #[path = "gallery/stage.rs"]
 mod stage;
+#[path = "studio.rs"]
+pub(crate) mod studio;
 #[path = "gallery/voice.rs"]
 pub(crate) mod voice;
 
 type Layers = Rc<RefCell<LayerStack>>;
+/// A widget to show, and its name.
+type Sample = (&'static str, fn() -> Box<dyn Widget>);
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Navigation {
+    Sideways,
     Full,
     Short(usize),
 }
@@ -64,11 +73,10 @@ impl Navigation {
     fn fit(width: f32, ctx: &UiContext<'_>) -> Self {
         let t = ctx.theme;
         let s = t.spacing;
-        let (size, gap) = if ctx.compact {
-            (t.type_scale.copy_lg, s.touch_gap)
-        } else {
-            (t.type_scale.copy, s.s1)
-        };
+        if ctx.compact {
+            return Self::Sideways;
+        }
+        let (size, gap) = (t.type_scale.copy, s.s1);
         // Account for both Tabs and Caption insets. A wider system font may
         // require shorter captions but still have room for one row.
         let measure = |text: &str| {
@@ -76,45 +84,66 @@ impl Navigation {
         };
         let slot = |columns: usize, margin: f32| (width - 2. * margin + gap) / columns as f32 - gap;
         let single = slot(SECTIONS.len(), s.s8);
-        if SECTIONS.iter().all(|&(_, full, _)| measure(full) <= single) {
+        // Tabs shares spare width with long names when the entire set fits.
+        let all: f32 = SECTIONS
+            .iter()
+            .map(|&(_, full, _)| {
+                (font::measure_text(full, size, FontWeight::Medium).width + 2. * s.s3)
+                    .max(ctx.control_height())
+                    + gap
+            })
+            .sum();
+        if all - gap <= width - 2. * s.s8
+            || SECTIONS.iter().all(|&(_, full, _)| measure(full) <= single)
+        {
             return Self::Full;
         }
         let narrow = SECTIONS
             .iter()
             .map(|&(_, _, short)| measure(short))
             .fold(0., f32::max);
-        Self::Short(if narrow <= single {
-            SECTIONS.len()
-        } else if narrow <= slot(10, s.s3) {
-            // Two even rows.
-            10
-        } else if narrow <= slot(5, s.s3) {
-            // Four even rows.
-            5
+        let fit = ((width - 2. * s.s3 + gap) / (narrow + gap)) as usize;
+        let two_rows = SECTIONS.len().div_ceil(2);
+        if narrow <= single {
+            Self::Short(SECTIONS.len())
+        } else if fit >= two_rows {
+            Self::Short(two_rows)
         } else {
-            4
-        })
+            Self::Sideways
+        }
     }
 
     fn columns(self) -> usize {
         match self {
-            Self::Full => SECTIONS.len(),
+            Self::Full | Self::Sideways => SECTIONS.len(),
             Self::Short(columns) => columns,
         }
     }
 
     fn tabs(self, section: &str) -> Tabs {
-        Tabs::new(
+        let tabs = Tabs::new(
             SECTIONS
                 .iter()
                 .map(|&(id, full, short)| {
-                    TabItem::new(id, if self == Self::Full { full } else { short })
+                    TabItem::new(
+                        id,
+                        if matches!(self, Self::Short(_)) {
+                            short
+                        } else {
+                            full
+                        },
+                    )
                 })
                 .collect(),
         )
         .with_columns(self.columns())
         .with_selected(section)
-        .with_label("Gallery sections")
+        .with_label("Gallery sections");
+        if self == Self::Sideways {
+            tabs.with_sideways_scroll()
+        } else {
+            tabs
+        }
     }
 }
 
@@ -1412,6 +1441,9 @@ impl GalleryApp {
                 [vec![], vec![]],
                 [vec![], vec![]],
                 [vec![], vec![]],
+                [vec![], vec![]],
+                [vec![], vec![]],
+                [vec![], vec![]],
             ],
             active_theme,
             text_scale: 1.,
@@ -1840,29 +1872,29 @@ impl Widget for GalleryApp {
         let s = t.spacing;
         let single = ctx.compact || window.width < 900.;
         let navigation = Navigation::fit(window.width, ctx);
-        let wrapped = navigation.columns() < SECTIONS.len();
+        let tight = navigation == Navigation::Sideways || navigation.columns() < SECTIONS.len();
         if navigation != self.navigation {
             let tabs = navigation.tabs(self.tabs.selected().unwrap_or("themes"));
             if self.focus == Some(self.tabs.id()) {
                 self.focus = Some(tabs.id());
             }
             self.tabs = tabs;
-            self.header = PageHeader::new(if wrapped {
+            self.header = PageHeader::new(if tight {
                 "Gallery"
             } else {
                 "rusty-gui Gallery"
             });
             self.navigation = navigation;
         }
-        let margin = if wrapped { s.s3 } else { s.s8 };
+        let margin = if tight { s.s3 } else { s.s8 };
         let x = window.x + margin;
         let width = window.width - 2. * margin;
         let h = ctx
             .control_height()
             .max(font::line_height(t.type_scale.display));
-        // On a phone the page takes its header along, which would fill half of the screen.
+        // On a phone the page takes its header along.
         let gone = if ctx.compact { self.scroll } else { 0. };
-        let y = window.y + s.s4 - gone;
+        let y = window.y + if ctx.compact { s.s2 } else { s.s4 } - gone;
         let loose = Constraints::loose(Size::new(width, h));
         let button = self.mode.measure(loose, ctx);
         let mode = Rect::new(x + width - button.width, y, button.width, h);
@@ -1882,9 +1914,9 @@ impl Widget for GalleryApp {
         let title = Rect::new(x, y, badge.x - x - s.s2, h);
         let nav = Rect::new(
             x,
-            y + h + s.s3,
+            y + h + if ctx.compact { s.touch_gap } else { s.s3 },
             width,
-            if wrapped {
+            if tight {
                 self.tabs.measure(limits(width), ctx).height
             } else {
                 ctx.control_height().max(t.control_heights.lg)
@@ -1927,13 +1959,17 @@ impl Widget for GalleryApp {
             ));
         }
         // The samples of a page, and how many of them stand in its first column.
-        let samples = match page {
-            14 => Some((&workbench::SAMPLES[..], 6)),
-            16 => Some((&voice::SAMPLES[..], 2)),
-            17 => Some((&figures::SAMPLES[..], 3)),
-            18 => Some((&fields::SAMPLES[..], 4)),
-            19 => Some((&guides::SAMPLES[..], 3)),
-            20 => Some((scenes::SAMPLES, 4)),
+        let half = |samples: &'static [Sample]| Some((samples, samples.len().div_ceil(2)));
+        let samples = match SECTIONS[page].0 {
+            "workbench" => Some((&workbench::SAMPLES[..], 6)),
+            "voice" => Some((&voice::SAMPLES[..], 2)),
+            "figures" => Some((&figures::SAMPLES[..], 3)),
+            "fields" => Some((&fields::SAMPLES[..], 4)),
+            "guides" => Some((&guides::SAMPLES[..], 3)),
+            "studio" => half(studio::SAMPLES),
+            "agents" => half(&agents::SAMPLES),
+            "charts" => half(charts::SAMPLES),
+            "scenes" => half(scenes::SAMPLES),
             _ => None,
         };
         if let Some((samples, first)) = samples.filter(|_| self.pages[page][0].is_empty()) {
@@ -1947,7 +1983,7 @@ impl Widget for GalleryApp {
             self.samples.media.begin();
             self.pages[page] = media::page();
         }
-        let centered = matches!(page, 5 | 8 | 9 | 10);
+        let centered = matches!(page, 5 | 8 | 9 | 10) || SECTIONS[page].0 == "agents";
         let single = single || centered || page == 12;
         let available = width;
         let width = if centered {
@@ -1971,7 +2007,7 @@ impl Widget for GalleryApp {
         self.samples.tooltip.set_viewport(self.body);
         let mut body = LayoutNode::new(self.body_id, "Examples", WidgetRole::Container, self.body)
             .with_clip_policy(ClipPolicy::ScrollViewport);
-        let start = under + s.s5 + gone - self.scroll;
+        let start = under + if ctx.compact { s.s2 } else { s.s5 } + gone - self.scroll;
         let mut y = start;
         let mut bottom = start;
         for (i, panels) in self.pages[page].iter_mut().enumerate() {

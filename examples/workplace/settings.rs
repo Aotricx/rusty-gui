@@ -6,7 +6,7 @@ use super::{
 };
 use rusty_gui::{locale, prelude::*};
 
-const GROUPS: [(&str, IconName, &str); 7] = [
+const GROUPS: [(&str, IconName, &str); 8] = [
     ("Appearance", IconName::Palette, "Theme, density and text"),
     (
         "Notifications",
@@ -18,6 +18,7 @@ const GROUPS: [(&str, IconName, &str); 7] = [
     ("Shortcuts", IconName::Laptop, "Keyboard shortcuts"),
     ("Workspace", IconName::Settings, "Tools, help and updates"),
     ("Mail", IconName::Mail, "Conversations and pictures"),
+    ("Chat and notes", IconName::Chat, "List previews"),
 ];
 
 pub fn section(name: &str) -> Option<usize> {
@@ -34,6 +35,7 @@ pub fn section(name: &str) -> Option<usize> {
         "shortcuts",
         "workspace",
         "settings-mail",
+        "settings-previews",
     ]
     .iter()
     .position(|&key| key == name)
@@ -63,7 +65,7 @@ impl Appearance {
             size: choice(&["100%", "110%", "125%"]),
         }
     }
-    fn mode(root: &Root) -> ThemeMode {
+    pub fn mode(root: &Root) -> ThemeMode {
         root.theme().map_or(ThemeMode::Dark, |t| t.mode)
     }
     fn scale(&self) -> f32 {
@@ -99,7 +101,16 @@ impl Appearance {
         };
         self.apply(root, mode);
     }
-    pub fn sync_mode(&self, root: &Root) {
+    /// The preset, and light or dark.
+    pub fn now(&self, root: &Root) -> (usize, ThemeMode) {
+        let preset = self.accent.borrow().selected();
+        (preset.unwrap_or_default(), Self::mode(root))
+    }
+    pub fn sync_mode(&self, root: &mut Root, data: &mut Data) {
+        if let Some((preset, mode)) = data.wanted_look.take() {
+            self.accent.borrow_mut().set_selected(preset);
+            self.apply(root, mode);
+        }
         let mut theme = self.theme.borrow_mut();
         let current = usize::from(Self::mode(root) == ThemeMode::Dark);
         if !theme.is_open() && theme.selected() != Some(current) {
@@ -197,7 +208,7 @@ pub struct Settings {
     list: Shared<List>,
     index: Slot,
     detail: Slot,
-    groups: [Vec<Item>; 7],
+    groups: [Vec<Item>; GROUPS.len()],
     results: Vec<usize>,
     current: usize,
     pub appearance: Appearance,
@@ -209,10 +220,14 @@ pub struct Settings {
     online: Shared<Button>,
     usage: Shared<Button>,
     pages: Vec<(&'static str, Shared<Button>)>,
+    chat_previews: Shared<Switch>,
+    note_previews: Shared<Switch>,
     group_mail: Shared<Switch>,
     pictures: Shared<Switch>,
     /// Senders whose pictures are loaded.
     trusted: Shared<TagInput>,
+    cache: Slot,
+    clear_cache: Shared<Button>,
     services: Vec<Service>,
     accounts: super::accounts::Actions,
 }
@@ -278,7 +293,7 @@ impl Settings {
         let me = data.me();
         let profile = Row::new()
             .with_gap(s.s3)
-            .push(Avatar::new(me.name))
+            .push(data.face(me.name))
             .push_sized(
                 Column::new()
                     .with_gap(s.s1)
@@ -288,8 +303,12 @@ impl Settings {
                 rest(),
             );
         let usage = shared(Button::new("View usage"));
+        let chat_previews = shared(Switch::new("").with_checked(prefs.chat_previews));
+        let note_previews = shared(Switch::new("").with_checked(prefs.note_previews));
         let group_mail = shared(Switch::new("").with_checked(data.settings.group_mail));
         let pictures = shared(Switch::new("").with_checked(data.settings.remote_pictures));
+        let cache = slot(Space::fill());
+        let clear_cache = shared(Button::new("Clear cache"));
         let trusted = shared(
             TagInput::new(data.settings.pictures_from.clone())
                 .with_label("Trusted senders")
@@ -381,10 +400,37 @@ impl Settings {
                         .with_label_above(),
                 )
                 .aliases("remote images privacy"),
+                Item::new("Picture cache", cache.clone()).aliases("clear storage remote images"),
+            ],
+            vec![
+                Item::field(
+                    "Chat previews",
+                    "Show the last message in the chat list and on Home.",
+                    chat_previews.clone(),
+                )
+                .aliases("privacy"),
+                Item::field(
+                    "Note previews",
+                    "Show the first lines below each title in the notes list.",
+                    note_previews.clone(),
+                )
+                .aliases("privacy"),
             ],
         ];
         let mut pages = vec![];
         for (id, title, hint, words) in [
+            (
+                "provider-setup",
+                "Set up provider",
+                "Assistant access",
+                "model sign in",
+            ),
+            (
+                "models",
+                "Model settings",
+                "New conversations",
+                "assistant default",
+            ),
             ("providers", "Providers", "Sample access keys", "api"),
             (
                 "advanced",
@@ -411,6 +457,23 @@ impl Settings {
                 .aliases("background wallpaper layers"),
         );
         pages.push(("background", picture));
+        let themes = shared(Button::new("All themes"));
+        groups[0].insert(
+            2,
+            Item::field(
+                "Gallery",
+                "Try them and keep your favorites.",
+                themes.clone(),
+            )
+            .aliases("themes favorites dark light"),
+        );
+        pages.push(("themes", themes));
+        let nav = shared(Button::new("Navigation"));
+        groups[0].push(
+            Item::field("Rail and phone bar", "", nav.clone())
+                .aliases("navigation places order right left"),
+        );
+        pages.push(("navigation", nav));
         drop(data);
         let initial = section(screen);
         let view = columns.clone();
@@ -432,9 +495,13 @@ impl Settings {
             offline,
             usage,
             pages,
+            chat_previews,
+            note_previews,
             group_mail,
             pictures,
             trusted,
+            cache,
+            clear_cache,
             online: shared(Button::new("Go online")),
             services: vec![],
             accounts: super::accounts::Actions::new(),
@@ -584,7 +651,10 @@ impl Settings {
                 .problem
                 .filter(|_| service.state != Link::Connecting)
             {
-                block = block.push(Text::new(problem).tone(Tone::Danger));
+                block = block.push_sized(
+                    Notice::new("Sign in needed", problem).with_tone(Tone::Warning),
+                    rest(),
+                );
             }
             let mut buttons = Row::new()
                 .with_align(Alignment::Center)
@@ -651,6 +721,10 @@ impl Screen for Settings {
         }
 
         let mut data = self.desk.store.borrow_mut();
+        if self.clear_cache.borrow_mut().was_clicked() {
+            data.clear_picture_cache();
+            self.desk.say("Picture cache cleared", None);
+        }
         if self.trusted.borrow_mut().take_changed() {
             let now = self.trusted_now();
             let before = std::mem::replace(&mut data.settings.pictures_from, now);
@@ -673,10 +747,17 @@ impl Screen for Settings {
             &mut prefs.previews,
             &mut prefs.quiet_while_open,
             &mut prefs.sounds,
+            &mut prefs.chat_previews,
+            &mut prefs.note_previews,
             &mut prefs.group_mail,
             &mut prefs.remote_pictures,
         ];
-        let switches = self.alerts.iter().chain([&self.group_mail, &self.pictures]);
+        let switches = self.alerts.iter().chain([
+            &self.chat_previews,
+            &self.note_previews,
+            &self.group_mail,
+            &self.pictures,
+        ]);
         for (control, flag) in switches.zip(flags) {
             let checked = control.borrow().is_checked();
             if checked != *flag {
@@ -725,6 +806,7 @@ impl Screen for Settings {
                         continue;
                     }
                     root.repaint();
+                    self.desk.say(format!("Signed in to {}", link.name), None);
                     link.problem = None;
                     Link::Connected
                 }
@@ -740,9 +822,21 @@ impl Screen for Settings {
             data.changed();
         }
     }
+    fn open(&mut self, _: &Target) {
+        // A trusted image can enter the cache just by opening a message.
+        self.refresh();
+    }
     fn refresh(&mut self) {
         let store = self.desk.store.clone();
         let data = store.borrow();
+        self.clear_cache
+            .borrow_mut()
+            .set_disabled(data.picture_cache.is_empty());
+        put(
+            &self.cache,
+            FormRow::new("Picture cache", self.clear_cache.clone())
+                .with_description(data.picture_cache.summary()),
+        );
         self.offline.borrow_mut().set_checked(!data.online);
         if self.trusted_now() != data.settings.pictures_from {
             let mut field = self.trusted.borrow_mut();

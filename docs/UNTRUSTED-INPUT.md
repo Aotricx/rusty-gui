@@ -94,3 +94,27 @@ a visible warning. The reader uses only the supplied map of decoded pictures
 and the library's passive inline SVG parser. It has no address resolver.
 The host owns the picture map, saved values and action policy. Keep each of
 these specific to one panel. Never let an action ID grant access.
+
+Panel code uses the plain display text for highlighting and explicit copying.
+The language tag only selects colours. Table headers and cells use the same
+text checks, with at most 128 rows and 128 columns and one cell per column in every row.
+Badge tones are fixed and progress must be a fraction from zero to one.
+
+Panel links require a web address accepted by `display_host`. The whole address
+wraps above the control. A press reports the address separately from button IDs.
+The host decides what is allowed and confirms the exact destination in its own
+UI before opening anything. Button styling grants no privileges.
+
+Use `reread` only for a new description of the same panel from the same owner.
+It carries edits by field ID and kind. Start with `read` for another owner.
+Refreshed descriptions go through the same checks as the first one.
+
+The host supplies a map of decoded images or image states. A picture can only
+name a key in that map. Pending and failed entries cannot start a request.
+Captions are plain display text and zoom uses the same decoded pixels.
+
+A `secret` uses `SecureInput`. It never takes a default from the description
+or saved map. Reveal affects paint alone. Neither `values()` nor a change of
+field type can export its text. Only a trusted host should call
+`consume_secret` for an expected field, after validation. Discard the form
+when leaving it. Workplace retains only whether a sample key was provided.

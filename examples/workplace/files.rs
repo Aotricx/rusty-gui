@@ -1,12 +1,17 @@
 //! The folders of the team, with recent files and a reader alongside on a wide screen.
 //! As in Mail, an upload is a sample file. Nothing leaves the application.
-use super::{data::*, parts::*};
+use super::{
+    data::*,
+    parts::*,
+    pdf_notes::{self, Hidden, PdfNotes},
+};
 use rusty_gui::{
     pdf::{PdfDocument, PdfReader},
     prelude::*,
     scene::ImageData,
 };
 use std::{
+    borrow::Cow,
     collections::{HashMap, HashSet},
     sync::Arc,
 };
@@ -66,7 +71,9 @@ struct Reader {
     id: u64,
     view: Shared<PdfView>,
     mark: Shared<Button>,
-    edit: Option<(Vec<PdfMark>, Shared<TextBox>)>,
+    list: Shared<IconButton>,
+    notes: Option<PdfNotes>,
+    edit: Option<MarkEdit>,
 }
 
 pub struct Files {
@@ -76,7 +83,7 @@ pub struct Files {
     parent: Option<u64>,
     sharing: Option<super::sharing::Sharing>,
     history: Shared<IconButton>,
-    displayed: Option<&'static str>,
+    displayed: Option<Cow<'static, str>>,
     share: Shared<IconButton>,
     storage: Shared<IconButton>,
     trash: Shared<IconButton>,
@@ -95,11 +102,15 @@ pub struct Files {
     content: Slot,
     aside: Slot,
     aside_tools: Slot,
+    spaces: Slot,
+    cards: Vec<(u64, Shared<Card>)>,
     recent: Shared<List>,
     recent_ids: Vec<u64>,
     open: Option<u64>,
     reader: Option<Reader>,
     marks: HashMap<u64, Vec<PdfMark>>,
+    /// Whose notes are not shown, in every document.
+    hidden: Hidden,
     close: Shared<IconButton>,
     close_slot: Slot,
     destinations: Shared<List>,
@@ -200,6 +211,8 @@ impl Files {
             content: slot(list),
             aside: slot(Space::fill()),
             aside_tools: slot(Space::fixed(0., 0.)),
+            spaces: slot(Space::fixed(0., 0.)),
+            cards: vec![],
             recent: shared(
                 List::new(vec![])
                     .with_label("Recent files")
@@ -209,6 +222,7 @@ impl Files {
             open: None,
             reader: None,
             marks: HashMap::new(),
+            hidden: Hidden::new(),
             close_slot: slot(Space::fixed(0., 0.)),
             close: shared(
                 IconButton::new(IconName::Close, "Close preview")
@@ -282,6 +296,7 @@ impl Files {
         header = header.push(self.new_upload.clone());
         let body = Column::new()
             .with_gap(0.)
+            .push_sized(self.spaces.clone(), rest())
             .push_sized(padded(self.tools.clone(), s.s3, s.s2), rest())
             .push_sized(self.status.clone(), rest())
             .push_sized(self.content.clone(), Sizing::fill());
@@ -347,9 +362,9 @@ impl Files {
         let mut tools = Row::new().with_gap(s.s2);
         match file.what {
             Stored::Pdf => {
-                let reader = Reader::new(id, &mut self.marks);
+                let reader = Reader::new(id, &mut self.marks, &self.hidden);
                 put(&self.aside, reader.view.clone());
-                tools = tools.push(reader.mark.clone());
+                tools = tools.push(reader.mark.clone()).push(reader.list.clone());
                 self.reader = Some(reader);
             }
             Stored::Picture(which) => {
@@ -364,7 +379,7 @@ impl Files {
             }
             Stored::Words(text) => {
                 tools = tools.push(self.history.clone());
-                put(&self.aside, MarkdownView::new(text));
+                put(&self.aside, MarkdownView::new(&*text));
                 self.displayed = Some(text);
             }
             Stored::Sheet(rows) => {
@@ -529,7 +544,7 @@ impl Files {
             id: self.desk.store.borrow_mut().id(),
             name: "Visitor guide.md".into(),
             parent: self.folder,
-            what: Stored::Words(VISITOR),
+            what: Stored::Words(VISITOR.into()),
             bytes: VISITOR.len() as u64,
             changed: now(),
             by: ME,
@@ -618,61 +633,95 @@ pub fn pdf(id: u64) -> PdfView {
 }
 
 impl Reader {
-    fn new(id: u64, marks: &mut HashMap<u64, Vec<PdfMark>>) -> Self {
+    fn new(id: u64, marks: &mut HashMap<u64, Vec<PdfMark>>, hidden: &Hidden) -> Self {
         let bytes = if id == 412 { LIGHTS } else { GUIDE };
         let mut view = pdf(id);
         let notes = marks.entry(id).or_insert_with(|| {
             let Ok(document) = PdfDocument::open(bytes.to_vec()) else {
                 return vec![];
             };
-            let (phrase, note) = if id == 412 {
-                ("Room 3", "Check the beam angles")
+            let written: &[(usize, &str, &str, &str)] = if id == 412 {
+                &[(0, "Room 3", "Check the beam angles", "Grace Hopper")]
             } else {
-                ("Lagoon", "Field guide")
+                &[
+                    (0, "Lagoon", "Field guide", "Grace Hopper"),
+                    (
+                        2,
+                        "fifty minutes",
+                        "Say this on the wall text too",
+                        "Alan Turing",
+                    ),
+                    (
+                        2,
+                        "the best hour",
+                        "Put these hours on a board",
+                        "Ada Lovelace",
+                    ),
+                    (
+                        3,
+                        "a red fish",
+                        "Show one under a blue lamp",
+                        "Grace Hopper",
+                    ),
+                ]
             };
-            let Some(text) = document.text(0) else {
-                return vec![];
-            };
-            let Some(range) = text.find(phrase).into_iter().next() else {
-                return vec![];
-            };
-            vec![PdfMark::new(0, 0, text.rects(range), note).with_author("Grace Hopper")]
+            let written = written.iter().enumerate();
+            let marks = written.filter_map(|(i, &(page, phrase, note, author))| {
+                let text = document.text(page)?;
+                let range = text.find(phrase).into_iter().next()?;
+                let mark = PdfMark::new(i as u64, page, text.rects(range), note);
+                Some(mark.with_author(author))
+            });
+            marks.collect()
         });
-        view.set_marks(notes.clone());
+        view.set_marks(pdf_notes::shown(notes, hidden));
         Self {
             id,
             view: shared(view),
             mark: shared(Button::new("Mark")),
+            list: shared(
+                IconButton::new(IconName::Chat, "Notes in this document")
+                    .with_variant(IconButtonVariant::Ghost),
+            ),
+            notes: None,
             edit: None,
         }
     }
 
-    fn react(&mut self, desk: &Desk, root: &mut Root, notes: &mut Vec<PdfMark>) {
+    fn react(
+        &mut self,
+        desk: &Desk,
+        root: &mut Root,
+        notes: &mut Vec<PdfMark>,
+        hidden: &mut Hidden,
+    ) {
+        let me = desk.store.borrow().me().name;
         let mut view = self.view.borrow_mut();
+        if self.list.borrow_mut().was_clicked() {
+            self.notes = Some(PdfNotes::open(root, notes, hidden, me));
+        }
+        let was = hidden.len();
+        let chosen = PdfNotes::react(&mut self.notes, root, notes, hidden, me);
+        if hidden.len() != was {
+            view.set_marks(pdf_notes::shown(notes, hidden));
+        }
+        if let Some(mark) = notes.iter().find(|m| Some(m.key) == chosen) {
+            // The passage with some of what comes before it.
+            let top = mark.lines.first().map(|line| line.y - 2. * line.height);
+            view.go_to(mark.page, top);
+            root.repaint();
+        }
         while let Some(event) = view.take_event() {
             if let PdfViewEvent::Address(address) = event {
                 desk.say(address, None);
             }
         }
-        if let Some((marks, input)) = self.edit.as_mut() {
-            let answer = root.take_answer("file-mark");
-            if answer == Some(DialogResult::Confirmed) || input.borrow_mut().was_submitted() {
-                let text = input.borrow().value().trim().to_owned();
-                if let Some(first) = marks.first() {
-                    notes.retain(|n| n.key != first.key);
-                }
-                if !text.is_empty() {
-                    for mut mark in marks.drain(..) {
-                        mark.label.clone_from(&text);
-                        notes.push(mark);
-                    }
-                }
-                view.set_marks(notes.clone());
-            } else if answer.is_none() {
-                return;
+        if let Some(edit) = self.edit.as_mut() {
+            if edit.react(desk, root, notes, me) {
+                self.edit = None;
+                desk.close();
+                view.set_marks(pdf_notes::shown(notes, hidden));
             }
-            self.edit = None;
-            desk.close();
             return;
         }
         // One note, with a highlight on each sheet a selection crosses.
@@ -680,10 +729,9 @@ impl Reader {
             notes.iter().filter(|m| m.key == key).cloned().collect()
         } else if self.mark.borrow_mut().was_clicked() {
             let key = desk.store.borrow_mut().id();
-            let author = desk.store.borrow().me().name;
             let highlight = |page, lines| {
                 PdfMark::new(key, page, lines, "")
-                    .with_author(author)
+                    .with_author(me)
                     .with_tone(Tone::Info)
             };
             let ranges = view.selection_ranges();
@@ -713,21 +761,143 @@ impl Reader {
                     .with_value(&mark.label)
                     .with_placeholder("Write a note"),
             );
-            let hint = if mark.label.is_empty() {
-                "Select text first to mark a passage, or leave a note on this page."
-            } else {
-                "Clear the note and save to remove this mark."
+            let edit = MarkEdit {
+                marks,
+                input,
+                review: None,
             };
-            let dialog = Dialog::new(format!("Mark on page {}", mark.page + 1))
+            edit.open(desk);
+            self.edit = Some(edit);
+        }
+    }
+}
+
+struct MarkEdit {
+    // All pages of the same mark share a key.
+    marks: Vec<PdfMark>,
+    input: Shared<TextBox>,
+    review: Option<(Shared<ConflictChoices>, Shared<Button>)>,
+}
+impl MarkEdit {
+    fn open(&self, desk: &Desk) {
+        let mark = &self.marks[0];
+        let hint = if mark.label.is_empty() {
+            "Select text first to mark a passage, or leave a note on this page."
+        } else {
+            "Clear the note and save to remove this mark."
+        };
+        desk.ask(
+            "file-mark",
+            Dialog::new(format!("Mark on page {}", mark.page + 1))
                 .with_description(hint)
                 .with_actions("Cancel", "Save")
                 .with_form(
-                    FormRow::new("Note", input.clone()).with_label_above(),
-                    Some(input.id()),
-                );
-            desk.ask("file-mark", dialog);
-            self.edit = Some((marks, input));
+                    FormRow::new("Note", self.input.clone()).with_label_above(),
+                    Some(self.input.id()),
+                ),
+        );
+    }
+    fn compare(&mut self, desk: &Desk, mine: &str, theirs: &str) {
+        let part = ConflictPart::new("note", mine, theirs).with_labels("Keep mine", "Take theirs");
+        let choices = shared(ConflictChoices::new(vec![part]));
+        let apply = main_button("Back to editing");
+        let s = space();
+        let body = Column::new()
+            .with_gap(s.s3)
+            .push_sized(choices.clone(), Sizing::fill())
+            .push(apply.clone());
+        let title = if theirs.is_empty() {
+            "This note was removed"
+        } else {
+            "This note changed"
+        };
+        let dialog = Dialog::new(title)
+            .with_description("Keep both saves your text as a separate note.")
+            .with_body_height(s.s8 * 10.)
+            .with_content(body, None);
+        desk.ask("compare-mark", dialog);
+        self.review = Some((choices, apply));
+    }
+    // The sample has two incoming changes. Apply each to the original, never to the draft.
+    fn receive(&self, notes: &mut Vec<PdfMark>) {
+        let original = &self.marks[0];
+        if original.key != 0 || !notes.contains(original) {
+            return;
         }
+        match original.label.as_str() {
+            "Field guide" => {
+                for note in notes.iter_mut().filter(|n| n.key == original.key) {
+                    note.label = "Field guide for schools".into();
+                }
+            }
+            "Check the beam angles" => notes.retain(|n| n.key != original.key),
+            _ => {}
+        }
+    }
+    // True once the editor can close.
+    fn react(&mut self, desk: &Desk, root: &mut Root, notes: &mut Vec<PdfMark>, me: &str) -> bool {
+        use ConflictSide::*;
+        let original = &self.marks[0];
+        let mine = self.input.borrow().value().trim().to_owned();
+        let decision = if let Some((choices, apply)) = &self.review {
+            let side = choices.borrow().decisions()[0].1;
+            let label = match side {
+                Deferred => "Back to editing",
+                Both if !mine.is_empty() => "Save a copy",
+                _ => "Apply choice",
+            };
+            apply.borrow_mut().set_label(label);
+            let closed = root.take_answer("compare-mark").is_some() || !root.is_dialog_open();
+            if !closed && !apply.borrow_mut().was_clicked() {
+                return false;
+            }
+            if closed || side == Deferred {
+                self.review = None;
+                self.open(desk);
+                return false;
+            }
+            side
+        } else {
+            let answer = root.take_answer("file-mark");
+            if answer != Some(DialogResult::Confirmed) && !self.input.borrow_mut().was_submitted() {
+                return answer.is_some();
+            }
+            if mine == original.label {
+                return true;
+            }
+            self.receive(notes);
+            let current = notes.iter().find(|n| n.key == original.key);
+            let theirs = current.map_or("", |n| n.label.as_str());
+            if theirs == mine {
+                return true;
+            }
+            if theirs != original.label {
+                self.compare(desk, &mine, theirs);
+                return false;
+            }
+            First
+        };
+        if decision == Second {
+            return true;
+        }
+        let key = if decision == Both {
+            if mine.is_empty() {
+                return true;
+            }
+            desk.store.borrow_mut().id()
+        } else {
+            notes.retain(|n| n.key != original.key);
+            original.key
+        };
+        if !mine.is_empty() {
+            for mut mark in self.marks.drain(..) {
+                mark.key = key;
+                mark.label.clone_from(&mine);
+                mark.author = Some(me.into());
+                notes.push(mark);
+            }
+        }
+        true
     }
 }
 
@@ -904,10 +1074,10 @@ impl Screen for Files {
         }
         if let Some(id) = self.open {
             if let Some(file) = data.file(id).filter(|f| f.parent == self.folder) {
-                if let Stored::Words(text) = file.what {
-                    if self.displayed != Some(text) {
-                        put(&self.aside, MarkdownView::new(text));
-                        self.displayed = Some(text);
+                if let Stored::Words(text) = &file.what {
+                    if self.displayed.as_ref() != Some(text) {
+                        put(&self.aside, MarkdownView::new(&**text));
+                        self.displayed = Some(text.clone());
                     }
                 }
                 self.columns
@@ -916,6 +1086,39 @@ impl Screen for Files {
             } else {
                 self.overview();
             }
+        }
+        self.cards.clear();
+        if self.folder.is_none() {
+            let s = space();
+            let mut grid = Grid::fitting(144.).with_gap(s.s2);
+            for id in [401, 402] {
+                let Some(space) = data.file(id) else { continue };
+                let count = data
+                    .files
+                    .iter()
+                    .filter(|file| {
+                        file.what != Stored::Folder
+                            && data.path(file.parent).iter().any(|f| f.id == id)
+                    })
+                    .count();
+                let files = match count {
+                    0 => "No files".to_owned(),
+                    1 => "1 file".to_owned(),
+                    n => format!("{n} files"),
+                };
+                let card = shared(
+                    Card::new()
+                        .with_variant(CardVariant::Dense)
+                        .with_title(format!("{} space", space.name))
+                        .with_subtitle(files)
+                        .with_action(true),
+                );
+                grid = grid.push(card.clone());
+                self.cards.push((id, card));
+            }
+            put(&self.spaces, padded(grid, s.s3, s.s2));
+        } else {
+            put(&self.spaces, Space::fixed(0., 0.));
         }
         let entries = data.files_in(self.folder);
         self.order = entries.iter().map(|f| f.id).collect();
@@ -977,6 +1180,16 @@ impl Screen for Files {
 
     fn react(&mut self, root: &mut Root, event: &Event) {
         super::sharing::Sharing::react(&mut self.sharing, &self.desk, root);
+        let space = self
+            .cards
+            .iter()
+            .find(|(_, card)| card.borrow_mut().was_clicked())
+            .map(|(id, _)| *id);
+        if let Some(id) = space {
+            self.show(id);
+            root.repaint();
+            return;
+        }
         if self.storage.borrow_mut().was_clicked() {
             self.desk.go(Target::Page("storage", 0));
         }
@@ -1012,7 +1225,8 @@ impl Screen for Files {
             root.repaint();
         }
         if let Some(reader) = &mut self.reader {
-            reader.react(&self.desk, root, self.marks.entry(reader.id).or_default());
+            let notes = self.marks.entry(reader.id).or_default();
+            reader.react(&self.desk, root, notes, &mut self.hidden);
         }
         if let Some(answer) = root.take_answer("file-conflict") {
             if let Some(plan) = self.conflict.take() {

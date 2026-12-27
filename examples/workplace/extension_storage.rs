@@ -9,6 +9,7 @@ struct Files {
     cache: u64,
     preferences: u64,
     log_bytes: u64,
+    has_key: bool,
     records: Vec<String>,
     settings: BTreeMap<String, JsonValue>,
 }
@@ -52,6 +53,9 @@ impl Storage {
         });
     }
 
+    pub fn has_key(&self, id: &str) -> bool {
+        self.0.get(id).is_some_and(|files| files.has_key)
+    }
     pub fn settings(&self, id: &str) -> Option<&BTreeMap<String, JsonValue>> {
         self.0.get(id).map(|f| &f.settings)
     }
@@ -70,9 +74,12 @@ impl Data {
         &mut self,
         id: &'static str,
         settings: BTreeMap<String, JsonValue>,
+        supplied_key: bool,
     ) {
         let files = self.extension_storage.0.entry(id).or_default();
         files.settings = settings;
+        // This example only remembers that a key was supplied.
+        files.has_key |= supplied_key;
         // A newly installed extension gets its first preferences file.
         files.preferences = files.preferences.max(1_000);
         self.extension_storage.record(id, "Settings saved", false);

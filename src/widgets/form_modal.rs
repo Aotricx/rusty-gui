@@ -42,6 +42,7 @@ impl std::ops::DerefMut for Page {
 
 pub(super) struct Form {
     page: Page,
+    pub(super) fitted: bool,
     first: Option<WidgetId>,
     fresh: bool,
     editing: bool,
@@ -56,6 +57,11 @@ impl Form {
     }
     pub(super) fn measure(&mut self, width: f32, c: &UiContext<'_>) -> f32 {
         let inset = c.theme.focus_offset + c.theme.focus_width;
+        let width = if self.fitted {
+            width + 2. * inset
+        } else {
+            width
+        };
         self.page.pad(Insets::all(inset));
         self.page
             .measure(Constraints::loose(Size::new(width, f32::INFINITY)), c)
@@ -66,6 +72,10 @@ impl Form {
         let (s, inset) = (c.theme.spacing, c.theme.focus_offset + c.theme.focus_width);
         let mut room = Insets::all(inset);
         let mut r = r;
+        if self.fitted {
+            r.x -= inset;
+            r.width += 2. * inset;
+        }
         if matches!(self.page, Page::Form(_)) {
             room.right += s.s3;
             r.width += s.s3;
@@ -130,6 +140,7 @@ impl Dialog {
     pub fn with_form(mut self, body: impl Widget + 'static, first: Option<WidgetId>) -> Self {
         self.body.clear();
         self.form = Some(Form {
+            fitted: false,
             page: Page::Form(Box::new(Scrollable::new(Container::new(Box::new(body))))),
             first,
             fresh: true,
@@ -137,6 +148,18 @@ impl Dialog {
         });
         self
     }
+    /// Fits a dialog or phone sheet to its content, with no standard action bar.
+    /// Supply your own actions and close the dialog when one is chosen. The content
+    /// lines up with the title and scrolls when there is too little height.
+    #[must_use]
+    pub fn with_fitted_content(self, body: impl Widget + 'static, first: Option<WidgetId>) -> Self {
+        let mut dialog = self.with_form(body, first);
+        if let Some(form) = &mut dialog.form {
+            form.fitted = true;
+        }
+        dialog
+    }
+
     /// Fills the dialog with content that scrolls itself, as a search field above its results. There
     /// are no buttons below: the cross, Escape and a press outside close it. It is as high as
     /// [`Self::with_body_height`] asks for, on a phone as high as the window. `first` is the field
@@ -145,6 +168,7 @@ impl Dialog {
     pub fn with_content(mut self, content: impl Widget + 'static, first: Option<WidgetId>) -> Self {
         self.body.clear();
         self.form = Some(Form {
+            fitted: false,
             page: Page::Whole(Container::new(Box::new(content) as Box<dyn Widget>).with_fill()),
             first,
             fresh: true,
@@ -155,7 +179,7 @@ impl Dialog {
     }
     /// Whether there are no buttons below.
     pub(super) fn bare(&self) -> bool {
-        let whole = |f: &Form| matches!(f.page, Page::Whole(_));
+        let whole = |f: &Form| f.fitted || matches!(f.page, Page::Whole(_));
         !self.guarding && self.form.as_ref().is_some_and(whole)
     }
     pub(super) fn editing(&self) -> bool {

@@ -43,7 +43,7 @@ Pick the right built-in widget instead of hand-drawing chrome from scratch.
 | Standard button | `Button` | `Button::new("Save").with_variant(ButtonVariant::Primary \| Secondary \| Ghost \| Danger).with_size(ButtonSize::Sm \| Md \| Lg)`, `was_clicked()` |
 | Keyed toolbar | `ActionStrip` | Chain `.action("open", "Open", Some(IconName::File), false)`, consume `take_action()`. For custom layouts call `start()`, `add()` or `tools()`, and include `nodes()` in the parent. Rows that scroll go between `scroll_in(Some(view))` and `scroll_in(None)`. See `examples/action_strip.rs`. |
 | Commands on a row | [`RevealActions`](../examples/reveal_actions.rs) | `RevealActions::new(content, actions)` reserves room before hover or keyboard focus. Compact mode shows commands directly. Use `set_pinned(true)` through a confirmation and `ActionPlacement::Below` for long commands. |
-| Icon-only button | `IconButton` | `IconButton::new(IconName::Plus, "Add").with_variant(...)`, `was_clicked()` |
+| Icon-only button | `IconButton` | `IconButton::new(IconName::Plus, "Add").with_variant(...)`, `was_clicked()`. With `with_avatar(face)` it is the button of an account menu: open `Dialog::new(name).with_content(..).beside(button.bounds())` |
 | Single-line text input | `TextBox` | `TextBox::new().with_placeholder("...").with_value("...").with_error(true)`, `value()`, `set_value(...)`, `was_submitted()` for Enter, blinking caret + selection + IME + undo/redo |
 | Growing draft | `PromptInput` | `with_min_lines(2).with_max_lines(12).with_resizing(true)` adds a desktop handle. Drag or use Up and Down. Enter or double-click restores automatic growth. Compact layouts always grow automatically. See [draft](../examples/draft.rs). |
 | Multi-line text editor | `TextEditor` | `TextEditor::new().with_value("...")`, word wrap, vertical scroll, line/word navigation, undo/redo, clipboard, `select_bytes(anchor, head)` and `replace_bytes(range, text, (anchor, head))` |
@@ -66,7 +66,7 @@ Pick the right built-in widget instead of hand-drawing chrome from scratch.
 | [Save a slider edit](../examples/slider_commit.rs) | `Slider`, `VerticalSlider` | Read `value()` for live feedback. Drain `take_committed()` after each event to save on release, key steps or assistive edits. |
 | Horizontal slider | `Slider` | `Slider::new(0.0, 100.0, 50.0).with_step(1.0)`, `value()` |
 | Vertical slider | `VerticalSlider` | `VerticalSlider::new(0.0, 100.0, 68.0)`, `value()` |
-| HSB color picker | `ColorPicker` | `ColorPicker::new(color)`, live 2D shade + hue slider + hex input |
+| HSB color picker and text contrast checker | `ColorPicker` | `ColorPicker::new(color)`, live 2D shade + hue slider + hex input, `with_contrast_against(background)`, `contrast_ratio()` |
 | Full theme switcher | `ThemeSelector` | `ThemeSelector::new().with_selection(sel)`, `take_changed()`, `active_theme()` |
 | Preview and favorite an appearance | [`ThemeTile`](../examples/gallery/theme_tile.rs) | Pass the preview palette, optionally `with_alternate`. Apply `take_action()` in the host, then refresh selection and favorite with `set_flags`. |
 
@@ -81,7 +81,7 @@ When fitting picker rows, use local heights for the header, search field and lis
 | Segmented switch | `SegmentedControl` | `SegmentedControl::new(vec![SegmentOption::new("day", "Day"), ...])`, `selected()`, `take_changed()` |
 | Nested destinations | `NavigationTree` | Pass `NavigationNode` rows in preorder. Use `branch(true)` on open parents and `at_depth(1)` on their children. `with_destination` lets two keys reach one place. For asynchronous children show a disabled loading row or an enabled retry row, then call `set_nodes`. `with_menu([MenuItem::action("rename", "Rename")])` gives a row its commands, which arrive as `NavigationEvent::Command { key, action }`. |
 | Reorderable icon strip | [`NavStrip`](../examples/nav_strip.rs) | Put fixed controls beside it in a `Row` or `Column`. Use `set_axis` to rotate. Handle `take_action()` for activation, relative moves (drag or Alt+arrow) and a placement or reset menu. Apply accepted changes with `set_selected` and `set_items`. |
-| Page tabs | `Tabs` | `Tabs::new(vec![TabItem::new("id", "Label")])`, `with_variant(TabsVariant::Pill)`, `selected()`, `set_selected("id")`, `take_changed()`. Equal parts of the width, or more room for longer names and more rows when they do not fit. Many long names in a `Pill` get cut on a phone, so give it few. `with_natural_widths()` for a page's own tabs: each as wide as its words, from the left, in more rows when they do not fit |
+| Page tabs and sideways scrolling navigation | `Tabs` | `Tabs::new(vec![TabItem::new("id", "Label")])`, `with_variant(TabsVariant::Pill)`, `selected()`, `set_selected("id")`, `take_changed()`. Equal parts of the width, or more room for longer names and more rows when they do not fit. Use `with_sideways_scroll()` for a single row of full names on phones. Swiping or scrolling browses the strip. Selection and keyboard focus reveal the tab. `with_natural_widths()` for a page's own tabs: each as wide as its words, from the left, in more rows when they do not fit |
 | The page under the tabs | `Pages` | `Pages::new().push("books", page)`, `show("books")` when `tabs.take_changed()`, `shown()`. Hidden pages keep their state |
 | Closable document tabs | `DocumentTabs` | `DocumentTabs::new(vec![DocumentTab::new("id", "Index").with_dirty(true)])`, `open(...)`, `take_closed()`, `take_add_requested()`. Edges fade on overflow. Down or the chevron opens tab search. Use `with_layers(...)`, `set_viewport(...)`, and route events first and paint last while `is_open()`. |
 | Application menu bar | `MenuBar` | `MenuBar::new([("File", vec![MenuItem::action("open", "Open")])])`, `take_action()` |
@@ -141,16 +141,17 @@ See [`examples/phone.rs`](../examples/phone.rs) for all of them in one app, and 
 | Styled text + links | `RichText` | `RichText::new([TextSpan::new("New: ").weight(FontWeight::Bold), TextSpan::new("Docs").link(7)])`, `take_activated()` returns the number of the link |
 | Markdown formatting | `FormatEdit` | `note.format(FormatStyle::Bold)` or `FormatEdit::plan(doc, bytes, style)` for marks, whole lines, escaped links and host templates. Primary+B, I, Shift+X and E use this path. |
 | Markdown keyboard commands | `BlockEdit` | Use the arrow destination at block edges. Enter continues lists or quotes and preserves table and fenced code breaks. Backspace and Delete join adjacent blocks. LiveNote handles these and undo/redo automatically. |
-| Live Markdown page | `LiveNote` | `LiveNote::new(SourceBlocks::parse(text))`, `set_mode(NoteMode::Reader)`, `Live` or `Raw`, `activate_at(byte)`, `source()`, `take_edit()`, `take_activated_link()`. Give the page the available height. See [live note](../examples/live_note.rs). |
+| Live Markdown page | `LiveNote` | `LiveNote::new(SourceBlocks::parse(text))`, `set_mode(NoteMode::Reader)`, `Live` or `Raw`, `activate_at(byte)`, `source()`, `take_edit()`, `take_activated_link()`. Give the page the available height. See [live note](../examples/live_note.rs). For commands after a slash: `Completion::new(note.clone())`, then after each event `note.leading_query('/')`, `begin`, `supply`, `take_intent` and `insert_block`. |
 | Lossless Markdown edits | `SourceBlocks` | `SourceBlocks::parse(text)`, `blocks()`, `at(byte)`, `replace(range, text)`. Save `source()` directly. Apply `edit.inverse()` to undo. Stale plans fail without changing the source. |
 | Full Markdown document | `MarkdownView` | `MarkdownView::new(markdown_str)` renders headings, tables, nested lists, tasks, quotes, links, bare web addresses and embedded `CodeBlock`s. Use `hovered_link()` for previews and `take_activated_link()` for navigation. For replies that arrive in chunks, use `StreamingText`, which reads each line once. In a message or a card use `with_natural_size(true)`, which makes it as large as its text. |
 | Embedded mail reader | `EmailView` | `with_header_visible(false).with_reply_actions(false)` keeps attachments and quotes. Inspect `selected_text()` and `hovered_link()` without navigating. |
 | Inspect mail before displaying images | [`widgets::email::body_parts`](../examples/mail_reader.rs) | Walk ordered text, quoted regions, image references and explicit omissions. Resolve embedded IDs only against this message. Leave remote images blocked until allowed. |
 | Syntax-highlighted code | `CodeBlock` | `CodeBlock::new(Language::Rust, source)`, line numbers + Copy button |
+| Files at a shell prompt | `TerminalShell` | Set `with_shell(TerminalShell::Cmd)` for cmd. Defaults to PowerShell on Windows and POSIX elsewhere. For a drop, use `if let Some(text) = term.shell().quote_paths(paths) { term.paste(&text) }` to match clipboard paste. |
 | Full terminal emulator | `Terminal` | `Terminal::new()` + `with_pty(pty)` / `with_clipboard`; alternate screen, scroll regions, wide/emoji/combining cells, SGR + truecolor, mouse 1000/1002/1003 (legacy, 1005, 1015, SGR 1006), bracketed paste, focus events, kitty keyboard flags, OSC 0/2/4/7/8/10-12/52 (52 denied unless `ClipboardAccess` allows it), DA/DSR/CPR/DECRQM/DECRQSS/XTVERSION replies, reflow resize, search, link detection, `serialize()`/`restore()` (including a held 2026 frame), keypad-aware `encode_key_at` (`KeyDown.keypad`). `FontRole::Mono` defaults to a fixed-pitch system face (`font::default_mono_family`); `font::set_family(FontRole::Mono, ..)` picks another. Custom painters draw box and block glyphs with `widgets::terminal::boxdraw::draw`. Headless-test via `TerminalState::feed_bytes` |
 | Card / Tiles | `Card`, `Tile`, `TileStrip` | `Card::new().with_title("...").with_subtitle("...").with_footer_text("...")`. It holds text, not other widgets. `with_action(true)` makes the whole card one button for a `Grid::fitting(240.)`: keep it with `shared(card)` and ask `was_clicked()` after each event. `with_icon(IconName::Mail)` or `with_avatar(Avatar::new("Ada"))` stands before the title, `with_subtitle_lines(3)` wraps the words and `with_aside_badge("New")` marks it |
 | A whole app to start from | [`examples/workplace`](../examples/workplace/app.rs) | One file per screen, data in one place, wide window and phone. Its first lines say how a screen is added and tested |
-| Rows with independent actions | [`List`](../examples/list_actions.rs) | Use unique row IDs. Add `with_excerpts(true)` and `set_unread`. Use `set_row_avatar(id, avatar)` for a photo or initials with presence. It shares the `set_row_icon` slot. Status and time end the line of the title. The last setter wins. Call `with_actions()` for an `ActionList` with `set_row_actions(id, [ListAction::new("star", "Star", IconName::Star)])`. Tab reaches actions on the current row. Read `take_row_action()` for the row and command keys and `was_activated()` for the main target. |
+| Rows with independent actions | [`List`](../examples/list_actions.rs) | Use unique row IDs. Add `with_excerpts(true)` and `set_unread`. Use `set_row_avatar(id, avatar)` for a photo or initials with presence. For two people use `set_row_avatar_pair(id, pair)`. Both share the `set_row_icon` slot. Status and time end the line of the title. The last setter wins. Call `with_actions()` for an `ActionList` with `set_row_actions(id, [ListAction::new("star", "Star", IconName::Star)])`. Tab reaches actions on the current row. Read `take_row_action()` for the row and command keys and `was_activated()` for the main target. |
 | Message header | `MessageEnvelope` | `MessageEnvelope::new(id, sender, subject).with_fields([DeliveryField::new("To", ["Ada"])])`. Mark always-visible lines with `.required()`. Supply authorized fields only. |
 | Select several rows | [`List`](../examples/list_actions.rs) | Use `with_multiple(true)` with stable IDs. Hold Cmd/Ctrl and click to toggle a row, or use Up/Down to move and Space to toggle. Shift extends ranges, Cmd/Ctrl+A chooses all enabled rows, and Escape returns to one. Hold a row on a phone and tap to toggle. Read `selected_ids()` in display order, consume `take_selection_changed()`, or call `clear_selection()`. |
 | Rows that open in a list | [`List`](../examples/workplace/mail.rs) | `ListRowItem::branch(open)` on the row, `at_depth(1)` on those below it. After `take_toggle()` returns `(id, open)`, pass the new rows to `set_items`. Right and Left work the same. For folders use `NavigationTree` |
@@ -198,7 +199,7 @@ Little figures that act out what agents do, and the marks people leave on what t
 | Put a reaction on a message | `ReactionPicker` | `with_count`, `set_counts`, `take_change` (reaction, added, where) |
 | Show that somebody reacted | `ReactionBurst::new(child)` | `burst(reaction, at, seed)` with `ReactionChange::at`; `burst_from` also announces the person |
 | A goal is reached | `Celebration` | Plays once and ends in its still form; `settled()` for an earlier goal, `with_agent`, `with_action` |
-| How sure or how busy the agent is | `MoodMeter` | `MoodScale::{Confidence, Load}`, `set_value(0.0..=1.0)`, optional `MoodReason`s |
+| Agent confidence, unknown confidence or load | `MoodMeter` | `MoodScale::{Confidence, Load}`, `set_value(0.0..=1.0)`, optional `MoodReason`s. Use `MoodMeter::unknown`, `reading()` and `clear_reading()` for missing data |
 
 ### Working with AI Models
 All of them treat text from a model as untrusted, queue what the person did (`while let Some(event) = widget.take_event()`, or the method named below), and keep still under `motion.reduced`. See `examples/ai_workbench.rs` (`--widget <name>`) and the guide with tested examples, [ai-widgets.md](site/ai-widgets.md).
@@ -209,12 +210,18 @@ All of them treat text from a model as untrusted, queue what the person did (`wh
 | Two to four answers side by side | `ResponseCompare` | `ResponseCompare::new(vec![ComparedAnswer::new("a", "Swift 3")])`, `with_blind(true)`, `push_text` while it streams, `set_state`, `CompareEvent::{Voted, Stop, Retry}` |
 | How sure a model was of each word | `TokenView` | `TokenView::new(vec![ScoredToken::new("Paris", 0.92)])`, `with_branching(true)` for `TokenEvent` |
 | Prompt with variables to fill in | `PromptTemplate` | `PromptTemplate::new("Write to {{name}}")` `.with_variable(PromptVariable::new("name"))`, `problem(name)`, `rendered()`, `take_submitted()` |
-| What the agent remembers | `MemoryList` | `MemoryList::new(vec![MemoryEntry::new("food", "Eats no nuts")])`, `MemoryEvent::{Pinned, Edited, Forgotten}`; forgetting can be undone for 8 s |
+| Browse agent memory, inspect what an answer used and retry without a saved fact | `MemoryList` | `MemoryList::new(vec![MemoryEntry::new("food", "Eats no nuts")])`, `with_answer(text, ids)`, `take_retry_without()`, `set_answer`, `retry_failed`, `MemoryEvent::{Pinned, Edited, Forgotten}`. Forgetting can be undone for 8 s |
 | A picture being generated | `ImageGeneration` | `ImageGeneration::new(prompt)`, `set_state`, `set_progress`, `set_preview`, `finish(images)`, `with_pictures(images)` for a saved one, `ImageGenerationEvent` |
 | Test cases by models | `EvalBoard` | `EvalBoard::new(["Swift 3"]).with_cases(cases)`, `EvalScore::new(0.81).with_interval(0.74, 0.88).with_baseline(0.9)` |
-| Work passing between agents | `HandoffGraph` | `HandoffGraph::new(agents, handoffs)`, `set_agent`, `set_handoff_state`, `take_opened()` |
+| Agent handoffs, parallel work and missing contributions at a join | `HandoffGraph` | `HandoffGraph::new(agents, handoffs)`, `with_join(recipient, contributors)`, `set_agent`, `set_handoff_state`, `take_opened()` |
 | What an agent did on a screen | `ComputerSteps` | `ComputerSteps::new(vec![ComputerStep::new(StepAction::Open("...".into()))])`, `push` while it runs, `ComputerStepsEvent::{Stop, Selected}` |
-| Passages found and used | `RetrievalView` | `RetrievalView::new(query, vec![Passage::new("1", "Handbook", "...")])`, `PassageUse::{Found, Read, Used}`, `RetrievalEvent` |
+| Follow a live plan, new and dropped steps | `Plan` | `Plan::new("Survey").with_steps(steps)`, `revise(steps, reason)`, `set_step_state(index, state)` |
+| Preview context window eviction and pinned tokens | `ContextMap` | `ContextMap::new(limit, parts).with_reserve(tokens)`, `ContextPart::new(name, tokens).pinned()` |
+| Find blocked and overlapping tool calls | `ToolWaterfall` | `ToolWaterfall::new(spans)`, `ToolSpan::new(name, start_ms, elapsed_ms, state).under(index)`, `set_wait`, `update` |
+| Take over paused agent work or hand it back | `HandoffCard` | `HandoffCard::new(agent, task).with_next(question)`, `take_request()`, `resolve(result)` |
+| Track input and output tokens and cost per turn | `UsageStream` | `UsageStream::new(turns)`, `UsageTurn::new(name, input, output, price)`, `total_micros()` |
+| Replay a voice conversation at an interruption | `VoiceTurns` | `VoiceTurns::new(turns)`, `VoiceTurn::person(start, duration, text).interrupting()`, `take_seek()` |
+| Trace a sentence to evidence and cited passages | `RetrievalView` | `RetrievalView::new(query, vec![Passage::new("1", "Handbook", "...")])`, `PassageUse::{Found, Read, Used}`, `with_claim(sentence, [1])`, `RetrievalEvent` |
 | Remaining quota | `QuotaWindow` | `set_usage(32, Some(50))`, `set_reset("in 3 hours · 16:00", ResetState::Current)`. Report stale or elapsed readings until fresh data arrives. |
 | Spend against a limit | `CostMeter` | `CostMeter::new("June", 200.0)`, `outlook()`, `CostEvent::{ChangeLimit, StopAtLimit}` |
 | Tool outcome | `ToolCall` | `with_icon(icon).with_summary(target)` keeps the target distinct. Use `set_not_run(reason)` for skipped work and `is_open()` to reveal a related diff. `set_state` clears the reason. |
@@ -248,10 +255,18 @@ Guide: [scenes.md](site/scenes.md). See `examples/scenes.rs`.
 | Follow live sports scores, the game clock and the lead | `Scoreboard` | `Scoreboard::new`, `select`, `current`, `take_changed` |
 
 ### Living Figures
+
 Guide: [figures.md](site/figures.md). See `examples/figures.rs`.
 
 | Need | Widget | Key Constructors & Methods |
 |---|---|---|
+| [Goal bars and remaining shortfalls](site/charts.md#goals) | `SeriesChart` | `SeriesChart::goals(title, rows).most_behind_first()` |
+| [Funnel · Which stage loses the most people?](site/charts.md#funnel) | `SeriesChart` | `SeriesChart::funnel("Visits", [("Viewed", 200), ("Applied", 75)])` |
+| [Period comparison · Which values rose or fell, and by how much?](site/charts.md#period-comparison) | `SeriesChart` | `SeriesChart::periods("Visits", ["May", "June"], [("Mill", 475., 870.)])` |
+| [Shared cursor · Did several series peak at the same time?](site/charts.md#shared-cursor) | `SeriesChart` | `SeriesChart::trends("Visits", [("Mill", vec![6., 15., 9.])])` |
+| [Flows · Where does each group send its share?](site/charts.md#flows) | `SeriesChart` | `SeriesChart::flows("Trips", [("Hill", "Port", 145.)])` |
+| [Box plot · Which groups have the widest spread around the median?](site/charts.md#box-plot) | `SeriesChart` | `SeriesChart::box_plot("Minutes", [("Lunch", vec![6., 10., 17., 22., 28.])])` |
+| [Waterfall · How did gains and losses change the balance?](site/charts.md#waterfall) | `SeriesChart` | `SeriesChart::waterfall("Stock", 350., [("Delivery", 280.), ("Orders", -145.)])` |
 | A number that rolls to its new value | `AnimatedNumber` | `AnimatedNumber::new(1204.5).with_decimals(2).with_prefix("$")`, `set_value`, `with_announcements(true)` |
 | [Stacked bars](../examples/stacked_bars.rs) | `BarChart` | `BarChart::grouped(names, parts).with_stacked(true)`. Supply parts, e.g. 8 delivered and 2 failed. Read `active_total()` and `active_segment()`. Incomplete stacks have no total. |
 | Bars with a name and a number each, also in groups and below zero | `BarChart` | `BarChart::new([("May", 1430), ("June", 1512)]).with_label("Loans")`, `BarChart::grouped(names, [("2025", vec![18.2, 24.5])])`, `with_format`, `set_bars`, `take_pressed()` |
@@ -269,7 +284,11 @@ Guide: [fields.md](site/fields.md). See `examples/fields.rs`.
 | Directory choices | `IdentityToken` | `TagInput::with_identities` keeps the visible label separate from the submitted value. Use `accept` for a suggestion, `resolve` for a raw tag and `reconcile` after a directory refresh. Review `unresolved()` before submitting. |
 | A code from a message | `CodeInput` | `CodeInput::new(6).with_groups_of(3)`, `take_completed()`, `set_error` |
 | A rating, or an average | `StarRating` | `StarRating::new(3.5).with_halves(true)`, `with_read_only(true)`, `take_changed()` |
-| From and to on a scale | `RangeSlider` | `RangeSlider::new(min, max, low, high)`, `with_histogram`, `with_min_gap`, `range()` |
+| Record or clear a keyboard shortcut | `ShortcutRecorder` | `ShortcutRecorder::new(action, binding)`, `with_suggestions`, `take_changed()` |
+| Review and edit permissions by role | `PermissionMatrix` | `PermissionMatrix::new(roles, actions)`, `with_grant`, `with_lock`, `granted` |
+| Set a repeating event or reminder | `RepeatEditor` | `RepeatEditor::new().with_start(start).with_rule(rule)`, `RepeatRule::dates`, `RepeatEnd::Until`, `summary()` |
+| Group scheduling and free times | `Availability` | `Availability::new(day, &[]).with_people(calendars)`, `with_duration`, `take_selection()` |
+| From and to on a scale, trim audio or video at named cues | `RangeSlider` | `RangeSlider::new(min, max, low, high)`, `with_histogram`, `with_named_markers`, `with_kept_length`, `with_min_gap`, `range()` |
 | First and last day | `DateRangePicker` | `with_presets([("Last 7 days", DateRange::new(a, b))])`, `with_limits`, `range()` |
 | Up to eight commands round the pointer | `CommandDial::new(child, items)` | `DialItem::new("copy", "Copy", IconName::Copy)`, `take_action()`, `open()`. While `is_open()`, send it events first and paint it last |
 
@@ -342,6 +361,7 @@ that path too. Stop the clock on loss of visibility and show a still for reduced
 |---|---|---|
 | Anchored popover | `Popover<T, C>` | Collision flipping/clamping + `LayerStack` |
 | Modal dialog / sheet | `Dialog`, `Sheet`, `PromptCard`, `Overlay` | Dirty-guard support, Escape/outside dismiss via `LayerStack`, smooth `open_animated(ctx)` entrances. As high as its words; `with_body_height(128.0)` keeps room for content you draw at `body_bounds()` |
+| Dialog with custom actions | `Dialog::with_fitted_content` | Pass a row or column of buttons and the initial focus ID. The sheet fits the content. Use `close_dialog()` after a choice. |
 | Editable modal | [`Dialog::with_form`](../examples/gallery/form_modal.rs) | Give the child and initial field ID to `with_form`. Share a layer stack with pickers. In `WindowRoot`, read `take_answer`, validate, then `close_dialog()`. Set `set_dialog_dirty(true)` to confirm discard. |
 | Passive tooltip | `Tooltip` | Desktop hover + `:focus-visible`, never blocks clicks |
 | Files in a desktop app and in a browser | `FileDialog::new().choose_files()` -> `Reply<Vec<PickedFile>>`, `PickedFile::read(offset, len)`, `DropPayload::into_files()`, `SaveFile::in_downloads(name, size)`, `Transfer` for parts at once, progress, cancel and another try after a lost connection |

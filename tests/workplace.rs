@@ -20,6 +20,8 @@ mod calendar;
 mod chat;
 #[path = "workplace/conflict.rs"]
 mod conflict;
+#[path = "workplace/console.rs"]
+mod console;
 #[path = "workplace/day.rs"]
 mod day;
 #[path = "workplace/drafts.rs"]
@@ -40,16 +42,32 @@ mod files;
 mod help;
 #[path = "workplace/history.rs"]
 mod history;
+#[path = "workplace/home.rs"]
+mod home;
 #[path = "workplace/links.rs"]
 mod links;
 #[path = "workplace/mail.rs"]
 mod mail;
+#[path = "workplace/me.rs"]
+mod me;
 #[path = "workplace/members.rs"]
 mod members;
+#[path = "workplace/models.rs"]
+mod models;
 #[path = "workplace/monitoring.rs"]
 mod monitoring;
+#[path = "workplace/navigation.rs"]
+mod navigation;
 #[path = "workplace/notes.rs"]
 mod notes;
+#[path = "workplace/notices.rs"]
+mod notices;
+#[path = "workplace/preview.rs"]
+mod preview;
+#[path = "workplace/profiles.rs"]
+mod profiles;
+#[path = "workplace/provider_setup.rs"]
+mod provider_setup;
 #[path = "workplace/providers.rs"]
 mod providers;
 #[path = "workplace/search.rs"]
@@ -64,16 +82,24 @@ mod shared;
 mod sharing;
 #[path = "workplace/spelling.rs"]
 mod spelling;
+#[path = "workplace/starting.rs"]
+mod starting;
 #[path = "workplace/storage.rs"]
 mod storage;
 #[path = "workplace/support.rs"]
 mod support;
+#[path = "workplace/tool_access.rs"]
+mod tool_access;
+#[path = "workplace/transfer.rs"]
+mod transfer;
 #[path = "workplace/trash.rs"]
 mod trash;
 #[path = "workplace/updates.rs"]
 mod updates;
 #[path = "workplace/usage.rs"]
 mod usage;
+#[path = "workplace/workspace.rs"]
+mod workspace;
 
 fn start(screen: &str, theme: Theme, compact: bool) -> (HeadlessHost<Root>, app::data::Store) {
     let App {
@@ -82,7 +108,7 @@ fn start(screen: &str, theme: Theme, compact: bool) -> (HeadlessHost<Root>, app:
     root.set_theme(theme.clone());
     let (w, h) = if compact { (390, 844) } else { (1320, 860) };
     let mut host = HeadlessHost::new(root, theme, w, h, 2., compact).with_padding(Insets::ZERO);
-    settle(&mut host);
+    app::arrive(&mut host, screen);
     (host, store)
 }
 fn wide(screen: &str) -> (HeadlessHost<Root>, app::data::Store) {

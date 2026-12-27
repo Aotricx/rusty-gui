@@ -2,7 +2,7 @@
 use super::{data::*, parts::*};
 use rusty_gui::prelude::*;
 
-const NAMES: [&str; 2] = ["Acme", "Lighthouse"];
+pub(super) const NAMES: [&str; 2] = ["Acme", "Lighthouse"];
 const SAMPLES: [&str; 4] = ["sample-7F2C", "sample-90AD", "sample-C41E", "sample-3B68"];
 
 #[derive(Default)]
@@ -20,6 +20,16 @@ impl Keys {
     }
 }
 impl Data {
+    pub(super) fn finish_setup(&mut self, provider: usize, model: usize) -> u64 {
+        let old = self.providers.active[provider];
+        let prefs = self.models.clone();
+        self.providers.active[provider].get_or_insert(provider);
+        self.models.select_standard(model);
+        self.undoable(move |data| {
+            data.providers.active[provider] = old;
+            data.models = prefs;
+        })
+    }
     fn change_key(&mut self, index: usize, remove: bool) -> u64 {
         let old = self.providers.active[index];
         self.providers.active[index] = if remove {

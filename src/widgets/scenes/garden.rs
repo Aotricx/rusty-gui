@@ -107,6 +107,16 @@ impl ScenePage for HabitWeek {
             CornerRadii::all(t.radii.xxl).inner(s.s4),
             p.surface.mix(leaf, 0.045),
         );
+        let initials = (0..7).any(|day| {
+            crate::font::measure_text(
+                crate::civil::weekday_abbrev(day),
+                t.type_scale.label,
+                FontWeight::SemiBold,
+            )
+            .width
+                + s.s1
+                > width
+        });
         for (i, &value) in self.totals.iter().enumerate() {
             let x = r.x + width * (i as f32 + 0.5);
             let progress = (value as f32 / self.goal as f32).min(1.);
@@ -166,7 +176,11 @@ impl ScenePage for HabitWeek {
             line_label(
                 c,
                 Rect::new(x - width * 0.5, ground + s.s2 + line, width, line),
-                crate::civil::weekday_abbrev(self.weekday(i)),
+                if initials {
+                    ["S", "M", "T", "W", "T", "F", "S"][self.weekday(i) as usize]
+                } else {
+                    crate::civil::weekday_abbrev(self.weekday(i))
+                },
                 t.type_scale.label,
                 if today {
                     FontWeight::SemiBold

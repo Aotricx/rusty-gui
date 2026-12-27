@@ -255,6 +255,35 @@ fn files_search_a_pdf_and_save_a_mark_across_visits() {
 }
 
 #[test]
+fn notes_in_a_document_are_found_by_word_person_and_page() {
+    let (mut host, _) = start("pdf", Theme::default_light(), false);
+    let on_the_page = |host: &mut HeadlessHost<Root>, note: &str| {
+        let tree = host.accessibility_tree();
+        tree.iter().any(|n| n.label.starts_with(note))
+    };
+    assert!(on_the_page(&mut host, "Field guide"));
+    press(&mut host, "Notes in this document");
+    // Nobody hides the own notes.
+    assert!(!there(&mut host, "Ada Lovelace, 1 note"));
+    press(&mut host, "Grace Hopper, 2 notes");
+    assert!(there(&mut host, "2 notes hidden"));
+    assert!(!on_the_page(&mut host, "Show one under"));
+    press(&mut host, "Find in the notes");
+    host.type_text("page 1");
+    settle(&mut host);
+    assert!(there(&mut host, "No matching notes"));
+    press(&mut host, "Show all");
+    assert!(on_the_page(&mut host, "Field guide") && !there(&mut host, "2 notes hidden"));
+    press(&mut host, "Grace Hopper, 2 notes");
+    host.press_key(Key::Escape);
+    settle(&mut host);
+    assert!(
+        !on_the_page(&mut host, "Field guide"),
+        "hidden on the page as well"
+    );
+}
+
+#[test]
 fn files_jump_to_an_ancestor_from_the_path() {
     let (mut host, _) = start("files", Theme::default_dark(), true);
     host.width = 360;
@@ -313,4 +342,68 @@ fn files_cancel_a_duplicate_upload_without_overwriting_the_first() {
             .count(),
         1
     );
+}
+
+#[test]
+fn a_space_card_opens_its_folder_and_follows_deletion_and_undo() {
+    let (mut host, _) = start("files", Theme::default_light(), true);
+    press(&mut host, "Exhibition space");
+    assert!(there(&mut host, "Rooms"));
+    press(&mut host, "Back");
+    press(&mut host, "Select");
+    press(&mut host, "Exhibition");
+    press(&mut host, "Delete");
+    assert!(!there(&mut host, "Exhibition space"));
+    press(&mut host, "Undo");
+    assert!(there(&mut host, "Exhibition space"));
+}
+
+#[test]
+fn two_edits_to_a_pdf_mark_can_be_kept_separately_or_resolved() {
+    for (choice, mine, theirs) in [
+        ("Keep both", true, true),
+        ("Take theirs", false, true),
+        ("Keep mine", true, false),
+    ] {
+        let (mut host, _) = start("pdf", Theme::default_light(), choice == "Keep both");
+        press(&mut host, "Field guide · Grace Hopper");
+        host.press_key(Key::End);
+        host.type_text(" for children");
+        press(&mut host, "Save");
+        assert!(host.audit().is_empty(), "{:?}", host.audit());
+        if mine && theirs {
+            press(&mut host, "Back to editing");
+            press(&mut host, "Save");
+        }
+        press(&mut host, choice);
+        press(
+            &mut host,
+            if mine && theirs {
+                "Save a copy"
+            } else {
+                "Apply choice"
+            },
+        );
+        press(&mut host, "Notes in this document");
+        assert_eq!(there(&mut host, "Field guide for children"), mine);
+        assert_eq!(there(&mut host, "Field guide for schools"), theirs);
+    }
+}
+
+#[test]
+fn a_removed_mark_is_not_silently_recreated() {
+    let (mut host, _) = wide("files");
+    press(&mut host, "Exhibition space");
+    press(&mut host, "Lighting plan.pdf");
+    host.press_key(Key::Enter);
+    settle(&mut host);
+    press(&mut host, "Check the beam angles · Grace Hopper");
+    host.press_key(Key::End);
+    host.type_text(" again");
+    press(&mut host, "Save");
+    assert!(there(&mut host, "Removed"));
+    press(&mut host, "Take theirs");
+    press(&mut host, "Apply choice");
+    press(&mut host, "Notes in this document");
+    assert!(there(&mut host, "No notes yet"));
 }

@@ -234,3 +234,38 @@ fn refreshing_and_updating_the_whole_catalog_keeps_successes_on_retry() {
     assert!(there(&mut host, "All up to date"));
     assert!(!there(&mut host, "Update all"));
 }
+
+#[test]
+fn extension_checks_and_restarts_finish_before_the_panel_reopens() {
+    let (mut host, store) = wide("extensions");
+    press(&mut host, "Tide clock");
+    for (action, state) in [("Test extension", "Testing"), ("Restart", "Restarting")] {
+        let before = store.borrow().extension_storage.log("timer").len();
+        press(&mut host, action);
+        assert!(there(&mut host, state));
+        assert!(!there(&mut host, "Open panel"));
+        assert!(host.audit().is_empty());
+        host.step_tick(1600.);
+        settle(&mut host);
+        assert!(there(&mut host, "Open panel"));
+        assert!(store.borrow().extension_storage.log("timer").len() > before);
+    }
+}
+
+#[test]
+fn the_rail_counts_only_outstanding_extension_updates() {
+    let (mut host, _) = wide("extensions");
+    let count = |host: &mut HeadlessHost<Root>| {
+        host.accessibility_tree()
+            .find_by_name("Extensions")
+            .unwrap()
+            .description
+            .clone()
+    };
+    assert_eq!(count(&mut host).as_deref(), Some("2 new"));
+    press(&mut host, "Tide clock");
+    press(&mut host, "Update");
+    host.step_tick(4000.);
+    settle(&mut host);
+    assert_eq!(count(&mut host).as_deref(), Some("1 new"));
+}

@@ -196,6 +196,27 @@ impl Cx<'_> {
     fn demo(&mut self, body: &str) -> String {
         let fields = Fields::parse(body);
         let route = fields.get("route").unwrap_or("controls");
+        if route == "workplace" {
+            let wide = self.shots("chat-wide", "Team chat in Workplace", false, false);
+            let phone = self.shots("chat-phone", "Team chat on a phone", false, false);
+            return format!(
+                r#"<figure class="demo" data-demo-workplace>
+                <div class="work-preview">
+                  <div class="work-wide">{wide}</div><div class="work-phone">{phone}</div>
+                  <figcaption>Workplace runs in this tab. About 1.6 MB compressed. Changes last until you reload the page.</figcaption>
+                  <button type="button" class="demo__action" data-run hidden>Run the app</button>
+                  <span role="status"></span>
+                </div>
+                <dialog aria-label="Workplace">
+                  <div class="demo__bar"><span class="demo__title">Workplace</span>
+                    <button type="button" class="demo__action" data-expand>Full screen</button>
+                    <button type="button" class="demo__action" data-return>Back to guide</button>
+                  </div>
+                  <div class="demo__frame" aria-label="Workplace"><p role="status">Starting Workplace…</p></div>
+                </dialog>
+                </figure>"#
+            );
+        }
         let Some(&(_, section, _)) = gallery::SECTIONS.iter().find(|(id, _, _)| *id == route)
         else {
             self.problem(format!("demo names an unknown gallery section `{route}`"));

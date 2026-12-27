@@ -5,21 +5,30 @@ use std::collections::BTreeMap;
 
 const TIDES: &str = r#"[
  {"type":"grid","children":[
-   {"type":"picture","key":"pier","label":"Water marks on the harbour posts"},
+   {"type":"picture","key":"pier","caption":"East pier · Zoom","label":"Water marks on the harbour posts"},
    {"type":"svg","label":"Rising tide approaching high water","source":"<svg viewBox='0 0 240 120' width='240' height='120'><path fill='currentColor' opacity='.12' d='M8 98 C94 98 101 20 180 20 Q210 20 232 40 V110 H8 Z'/><path fill='none' stroke='currentColor' stroke-width='3' d='M8 98 C94 98 101 20 180 20 Q210 20 232 40'/><circle cx='180' cy='20' r='6' fill='currentColor'/></svg>"}
  ]},
  {"type":"text","label":"Rising toward high water · 3.8 m"},
  {"type":"heading","label":"Where will you be?"},
  {"type":"list","label":"Landing","id":"pier","items":["East pier","West pier"],"value":0},
  {"type":"input","label":"Reminder name","id":"name"},
- {"type":"button","id":"add","label":"Add reminder"}
+ {"type":"button","id":"add","style":"main","label":"Add reminder"},
+ {"type":"link","id":"guide","label":"Harbour guide","url":"https://example.com/harbour"},
+ {"type":"button","style":"quiet","id":"picture","label":"Refresh picture"}
 ]"#;
 
 const POLLS: &str = r#"[
- {"type":"text","label":"Prepare a question for a show of hands. It stays in this panel."},
- {"type":"input","id":"name","label":"Question"},
- {"type":"button","id":"create","label":"Create poll"},
- {"type":"live-count"}
+ {"type":"text","label":"Your latest poll question also appears on Home."},
+ {"type":"multiline","id":"name","label":"Question"},
+ {"type":"button","id":"create","style":"main","label":"Create poll"},
+ {"type":"button","id":"refresh","label":"Refresh results","style":"quiet"},
+ {"type":"live-count"},
+ {"type":"heading","label":"Last poll · Best day to meet"},
+ {"type":"badge","tone":"success","label":"Closed"},
+ {"type":"progress","label":"Turnout","value":0.75},
+ {"type":"table","label":"Votes by day","columns":["Day","Votes"],"rows":[["Tuesday","7"],["Friday","5"]]},
+ {"type":"button","id":"close","label":"Close voting","style":"danger","disabled":true},
+ {"type":"code","label":"Result data","language":"json","source":"{\n  \"Tuesday\": 7,\n  \"Friday\": 5\n}"}
 ]"#;
 
 pub struct ExtensionPanel {
@@ -27,8 +36,10 @@ pub struct ExtensionPanel {
     columns: Shared<PageColumns>,
     body: Slot,
     entries: Slot,
+    content: Slot,
     selected: Option<&'static str>,
     panel: DataPanel,
+    loading: Option<f32>,
 }
 impl ExtensionPanel {
     pub fn new(desk: Desk) -> (Self, impl Widget + 'static) {
@@ -43,14 +54,25 @@ impl ExtensionPanel {
                 columns: columns.clone(),
                 body,
                 entries: slot(Space::fill()),
+                content: slot(Space::fill()),
                 selected: None,
                 panel: DataPanel::default(),
+                loading: None,
             },
             columns,
         )
     }
 
+    fn picture(&mut self, state: ImageState) {
+        let images = BTreeMap::from([("pier".to_owned(), state)]);
+        let view =
+            self.panel
+                .reread_with_states(TIDES, &Theme::default_dark(), &images, &BTreeMap::new());
+        put(&self.content, view);
+    }
+
     fn unavailable(&mut self) {
+        self.loading = None;
         self.selected = None;
         self.panel = DataPanel::default();
         put(
@@ -66,7 +88,11 @@ impl Screen for ExtensionPanel {
     fn deep(&self) -> bool {
         true
     }
+    fn busy(&self) -> bool {
+        self.loading.is_some()
+    }
     fn open(&mut self, target: &Target) {
+        self.loading = None;
         let Target::Page(_, i) = target else { return };
         let ext = self
             .desk
@@ -75,7 +101,7 @@ impl Screen for ExtensionPanel {
             .extensions
             .get(*i as usize)
             .cloned();
-        let Some(ext) = ext.filter(|e| e.installed && e.on) else {
+        let Some(ext) = ext.filter(|e| e.panel_offer().is_some()) else {
             self.unavailable();
             return;
         };
@@ -94,17 +120,49 @@ impl Screen for ExtensionPanel {
         let (panel, view) =
             DataPanel::read(source, &Theme::default_dark(), &images, &BTreeMap::new());
         self.panel = panel;
+        put(&self.content, view);
         self.selected = Some(ext.id);
         let page = Column::new()
             .with_gap(space().s4)
             .push_sized(PageHeader::new(ext.name), rest())
-            .push_sized(view, rest())
+            .push_sized(self.content.clone(), rest())
             .push_sized(self.entries.clone(), rest());
         put(&self.body, page);
         self.refresh();
     }
-    fn react(&mut self, root: &mut Root, _: &Event) {
+    fn react(&mut self, root: &mut Root, event: &Event) {
         if went_back(&self.columns, &self.desk) {
+            self.loading = None;
+            return;
+        }
+        if let (Some(left), Event::Tick { dt_ms }) = (&mut self.loading, event) {
+            *left -= dt_ms;
+            if *left <= 0. {
+                self.loading = None;
+                let state = if self.desk.store.borrow().online {
+                    ImageState::Ready(pictures::picture(2))
+                } else {
+                    ImageState::Unavailable
+                };
+                self.picture(state);
+                root.repaint();
+            }
+        }
+        root.take_answer("harbour-guide");
+        if root.take_answer("visit-harbour") == Some(DialogResult::Confirmed) {
+            self.desk.ask("harbour-guide", Dialog::new("Guide to the harbour")
+                .with_body("East pier is beside the market. For the ferry, follow the waterfront to West pier."));
+        }
+        if let Some(url) = self.panel.take_link() {
+            // Only a local guide is available in this example.
+            if self.selected == Some("timer") && url == "https://example.com/harbour" {
+                self.desk.ask(
+                    "visit-harbour",
+                    Dialog::new("Open this address?")
+                        .with_body(url)
+                        .with_actions("Cancel", "Open guide"),
+                );
+            }
             return;
         }
         let (Some(id), Some(action)) = (self.selected, self.panel.take_action()) else {
@@ -116,9 +174,30 @@ impl Screen for ExtensionPanel {
             .borrow()
             .extensions
             .iter()
-            .any(|e| e.id == id && e.installed && e.on)
+            .any(|e| e.id == id && e.panel_offer().is_some())
         {
             self.unavailable();
+            return;
+        }
+        if id == "timer" && action == "picture" {
+            self.loading = Some(600.);
+            self.picture(ImageState::Loading);
+            root.repaint();
+            return;
+        }
+        if id == "polls" && action == "refresh" {
+            let refreshed = POLLS.replace(
+                r#"{"type":"live-count"}"#,
+                r#"{"type":"text","label":"Results up to date"}"#,
+            );
+            let view = self.panel.reread(
+                &refreshed,
+                &Theme::default_dark(),
+                &BTreeMap::new(),
+                &BTreeMap::new(),
+            );
+            put(&self.content, view);
+            root.repaint();
             return;
         }
         let values = self.panel.values();
@@ -167,7 +246,7 @@ impl Screen for ExtensionPanel {
         if !data
             .extensions
             .iter()
-            .any(|e| e.id == id && e.installed && e.on)
+            .any(|e| e.id == id && e.panel_offer().is_some())
         {
             self.unavailable();
             return;

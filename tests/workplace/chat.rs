@@ -208,3 +208,49 @@ fn a_search_in_one_chat_filters_and_leads_to_the_message() {
         assert!(there(&mut host, "Message composer"));
     }
 }
+
+#[test]
+fn chat_faces_switch_conversations_and_keep_the_draft() {
+    for compact in [true, false] {
+        let (mut host, store) = start("chat", Theme::default_dark(), compact);
+        words(&mut host, "A note for later");
+        press(&mut host, "Chat shortcuts");
+        assert!(there(&mut host, "Conversations by face"));
+        assert!(host.audit().is_empty(), "{:?}", host.audit());
+        press(&mut host, "Katherine Johnson");
+        let title = store.borrow().chat("exhibition").unwrap().title.clone();
+        press(&mut host, &title);
+        press(&mut host, "Chat shortcuts");
+        assert!(!there(&mut host, "Conversations by face"));
+        press(&mut host, "Message");
+        host.press_key(Key::Enter);
+        settle(&mut host);
+        assert_eq!(last(&store, "exhibition"), "A note for later");
+    }
+}
+
+#[test]
+fn leaving_a_group_needs_confirmation_and_can_be_undone() {
+    let (mut host, store) = wide("chat");
+    press(&mut host, "Show who takes part");
+    press(&mut host, "Leave group");
+    press(&mut host, "Cancel");
+    assert!(store.borrow().chat("exhibition").is_some());
+    press(&mut host, "Leave group");
+    press(&mut host, "Leave");
+    assert!(!there(&mut host, "Exhibition"));
+    assert!(
+        store
+            .borrow()
+            .chats_in_order()
+            .iter()
+            .all(|c| c.id != "exhibition")
+    );
+    assert!(store.borrow().access(401, app::data::ME).is_none());
+    assert!(store.borrow().access(401, 1).is_some());
+    assert!(host.audit().is_empty());
+    press(&mut host, "Undo");
+    assert!(store.borrow().access(401, app::data::ME).is_some());
+    press(&mut host, "Exhibition");
+    assert!(there(&mut host, "Message composer"));
+}

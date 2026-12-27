@@ -93,3 +93,52 @@ fn status_and_overlapping_members_are_named_without_extra_stops() {
         }
     }
 }
+
+#[test]
+fn a_face_opens_a_menu_beside_it_and_a_sheet_on_a_phone() {
+    let button = shared(
+        IconButton::new(IconName::Person, "Your account")
+            .with_variant(IconButtonVariant::Ghost)
+            .with_avatar(Avatar::new("Ada Lovelace").with_status(AvatarStatus::Busy)),
+    );
+    for theme in [Theme::default_dark(), Theme::default_light()] {
+        for compact in [false, true] {
+            let mut bar = Row::new();
+            bar = bar.push(button.clone());
+            let root = WindowRoot::new(Column::new().push(bar)).with_margin(8.);
+            let (w, h) = if compact { (390, 700) } else { (900, 600) };
+            let mut host = HeadlessHost::new(root, theme.clone(), w, h, 2., compact)
+                .with_padding(Insets::ZERO);
+            host.layout();
+            host.click_on("Your account").unwrap();
+            assert!(button.borrow_mut().was_clicked());
+            assert!(
+                host.accessibility_tree()
+                    .iter()
+                    .any(|n| n.label.contains("Busy"))
+            );
+            let face = button.borrow().bounds();
+            let menu = Dialog::new("Ada Lovelace")
+                .with_size(DialogSize::Sm)
+                .with_content(List::new(vec![ListRowItem::new("help", "Help")]), None)
+                .beside(face);
+            host.widget.show("menu", menu);
+            host.dispatch(&Event::Wake);
+            for _ in 0..30 {
+                host.step_tick(16.);
+            }
+            let tree = host.accessibility_tree();
+            let dialog = tree
+                .iter()
+                .find(|n| n.access_role == AccessRole::Dialog)
+                .unwrap();
+            let r = dialog.bounds;
+            if compact {
+                assert_eq!((r.x, r.right(), r.bottom()), (0., 390., 700.));
+            } else {
+                assert!(r.x >= face.right() && r.x < face.right() + 16. && r.y < 16.);
+            }
+            assert!(host.audit().is_empty(), "{:#?}", host.audit());
+        }
+    }
+}
