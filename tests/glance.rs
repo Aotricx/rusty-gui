@@ -46,6 +46,8 @@ fn every_card_passes_the_audit_in_every_size_state_and_theme() {
                 | "unlocked"
                 | "music"
                 | "alarm-skipped"
+                | "countdown-near"
+                | "match-before"
         );
         for size in GlanceSize::ALL {
             for state in [

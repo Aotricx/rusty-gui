@@ -13,6 +13,10 @@ caption: Choose a candle and add a minute to it.
 | See when the next alarm rings, skip it once or snooze | [`AlarmCard`](#alarmcard) |
 | Know who can be called now, in several places | [`WorldHours`](#worldhours) |
 | See when the next meeting starts and when to leave | [`NextMeeting`](#nextmeeting) |
+| See what something costs, how its day went and what a holding is worth | [`TickerCard`](#tickercard) |
+| Know what may still be spent until payday | [`BudgetCard`](#budgetcard) |
+| Look forward to a day that matters | [`CountdownCard`](#countdowncard) |
+| Follow a match, before it, live and after it | [`ScoreCard`](#scorecard) |
 
 Every card has a small, a medium and a large layout. `with_size` fixes one. Without
 it the rectangle decides. All values come from your app, and the card reports what a
@@ -199,3 +203,166 @@ before it is time. Large lists three more meetings and counts the rest.
 
 The minutes run down by themselves. Call `set_now` after the computer slept, and
 `set_travel` when the traffic changed.
+
+## TickerCard
+
+Yesterday's price is the level of the sea. Where the day went up there is land, and where
+it went down the land lies under water.
+
+```shot
+name: widget-ticker
+frame: window
+alt: A green ridge that rises out of a blue sea under a low sun, with a mark at its end for the newest price. The card says 86.30, plus 2.5 percent, 15 minutes late
+```
+
+```rust
+use rusty_gui::{MarketStage, TickerCard};
+
+let mut card = TickerCard::new("Lantern Works", 84.20)
+    .with_symbol("LNTN")
+    // When trading begins and ends, in minutes after midnight.
+    .with_hours(540, 1050)
+    .with_day([(540, 84.20), (600, 84.90), (660, 85.70)])
+    .with_holding(12.0)
+    .with_delay("15 min late");
+
+card.push(665, 86.10);
+assert_eq!(card.price(), Some(86.10));
+
+// The last price of the day stands from here on.
+card.set_stage(MarketStage::Closed("Opens Mon 9:00".into()));
+```
+
+Drag over the picture to read the price of an earlier minute. The newest one comes back
+when the finger leaves. With the keyboard, Left and Right go from price to price, Home to
+the first and End to the newest.
+
+`with_delay` puts your words on the picture in every size, and so does a closed market.
+Without prices the card shows a dash. The sun goes down with the trading day, so a morning
+and an evening look different.
+
+The large layout tells the lowest and the highest price of the day. With `with_holding`
+it also tells what the holding is worth and what that won or lost today. `TickerWords`
+holds the words and the formats for prices and percent. The card gives no advice.
+
+## BudgetCard
+
+A stack of coins for every day until payday. A slip of paper marks the days a bill comes.
+
+```shot
+name: widget-budget
+frame: window
+alt: Twelve stacks of gold coins side by side, each almost as high as a dashed line, two with a slip of paper above. The card says 536 dollars free to spend, 45 dollars a day, 12 days to payday
+```
+
+```rust
+use rusty_gui::{BudgetCard, BudgetWords, ComingBill};
+
+let mut card = BudgetCard::new(1180.0, 12)
+    .with_planned(50.0)
+    .with_bills([
+        ComingBill::new("Rent", 620.0, 4),
+        ComingBill::new("Phone", 24.0, 8),
+    ])
+    .with_words(BudgetWords {
+        money: |amount| format!("{amount:.0} kr"),
+        ..BudgetWords::default()
+    });
+
+// The bills are not free money.
+assert_eq!(card.free(), 536.0);
+println!("{:.0} for each day", card.a_day());
+
+// After a purchase, or on the next day.
+card.set_balance(1140.0, 11);
+```
+
+The large layout has a line to try out a price: the stacks sink, and the card says what
+is left for each day. Nothing is spent by that. It goes back when the finger leaves. With
+the keyboard, Left and Right change the price, and Home puts it back to nothing.
+`set_price` does the same from your app, and `tried` reads it.
+
+The dashed line is what you planned for a day with `with_planned`. When the bills are
+higher than the money there is, the stacks are gone and the card says so.
+
+The card divides the numbers you give it. It does not connect to a bank.
+
+## CountdownCard
+
+The day you wait for is an island. It is a spot at the horizon at first and grows with
+every day.
+
+```shot
+name: widget-countdown
+frame: window
+alt: A small island with two palm trees far out on a calm sea, with the sun behind it. The card says 43 days, Island summer, and lists two more days below
+```
+
+```rust
+use rusty_gui::{BigDay, BigDayKind, CountdownCard, SimpleDate};
+
+let on = |month, day| SimpleDate { year: 2027, month, day };
+let mut card = CountdownCard::new(on(4, 8), [
+    BigDay::new("Island summer", on(5, 21))
+        .with_kind(BigDayKind::Holiday)
+        .since(on(2, 1)),
+    BigDay::new("Sam turns 30", on(6, 12)).with_kind(BigDayKind::Party),
+]);
+assert_eq!(card.days_left(), Some(43));
+
+// Call this when a new day begins.
+card.set_today(on(5, 21));
+assert_eq!(card.days_left(), Some(0));
+```
+
+`BigDayKind` chooses what stands on the island: palm trees, balloons, a house, a flag on
+a hill, or a lighthouse for anything else. With `since` the large layout also says how
+much of the way is behind you.
+
+The next day is on the card, and those that are over are left out. In the large layout
+a person chooses another one from the list, with a finger or with Tab and Enter.
+
+It counts whole days. For minutes and seconds there is [`TimerCard`](#timercard).
+
+## ScoreCard
+
+A match on a board with leaves that turn over, in the light of both sides.
+
+```shot
+name: widget-match
+frame: window
+alt: Two dark leaves with the numbers 2 and 1 between blue and red light, the names Harbor and Ridge above them. Below are the second half with 23 minutes left, a line with three marks and the three goals
+```
+
+```rust
+use rusty_gui::{MatchMoment, MatchPhase, MatchScore, ScoreCard};
+use std::time::Duration;
+
+let mut card = ScoreCard::new(MatchScore::new("Cup final", "Harbor", 0, "Ridge", 0))
+    .with_phase(MatchPhase::Before(Duration::from_secs(84 * 60)));
+
+// It begins.
+card.set_phase(MatchPhase::Live);
+card.set_score(MatchScore::new("1st half", "Harbor", 1, "Ridge", 0));
+card.set_progress(0.25);
+card.add_moment(MatchMoment::new(0, 0.25, "23'", "Moreau"));
+
+card.set_phase(MatchPhase::Finished);
+```
+
+| Phase | What the card shows |
+| --- | --- |
+| `Before` | The time until it begins, on the leaves. There is no score yet |
+| `Live` | The score under floodlights, and a small red lamp |
+| `Break` | The score, with the floodlights and the lamp out |
+| `Finished` | The final score, with the light on the side that won |
+
+Only the time before a match runs by itself. The score, the stage and the time that is
+left in it come from your app with `set_score`, and a leaf turns over when its number
+changed. A screen reader says a new score once.
+
+`with_colors` gives the sides their own colors. The card makes them lighter or darker
+where they would be hard to see. Marks on the line stand for what happened, the first
+side above it and the second below, and the large layout lists the last three.
+
+[`Scoreboard`](scenes.md#scoreboard) takes the same `MatchScore`, with the points of each period.

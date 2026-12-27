@@ -123,6 +123,117 @@ fn call(size: GlanceSize, state: GlanceState) -> Box<dyn Widget> {
     let day = day([("Weekly call", 660, 690, "")]);
     Box::new(NextMeeting::new(656, day).with_size(size).with_state(state))
 }
+/// Prices of a day that never was, every five minutes from nine to `until`.
+fn prices(from: f64, slope: f64, until: u16) -> impl Iterator<Item = (u16, f64)> {
+    (540..=until).step_by(5).map(move |minute| {
+        let x = f64::from(minute - 540) / 60.;
+        let waves = (x * 1.7).sin() * 0.55 + (x * 4.3 + 1.).sin() * 0.28 + (x * 9.1).sin() * 0.12;
+        (minute, from + slope * x + waves - 0.236)
+    })
+}
+fn ticker(size: GlanceSize, state: GlanceState) -> Box<dyn Widget> {
+    Box::new(
+        TickerCard::new("Lantern Works", 84.2)
+            .with_symbol("LNTN")
+            .with_day(prices(84.2, 0.42, 875))
+            .with_holding(12.)
+            .with_delay("15 min late")
+            .with_size(size)
+            .with_state(state),
+    )
+}
+/// After the last trade of a day that went down.
+fn ticker_closed(size: GlanceSize, state: GlanceState) -> Box<dyn Widget> {
+    Box::new(
+        TickerCard::new("Harbor Boats", 31.6)
+            .with_symbol("HBOT")
+            .with_day(prices(31.6, -0.17, 1050))
+            .with_stage(MarketStage::Closed("Opens Mon 9:00".into()))
+            .with_size(size)
+            .with_state(state),
+    )
+}
+
+fn budget(size: GlanceSize, state: GlanceState) -> Box<dyn Widget> {
+    let words = BudgetWords {
+        money: |v| format!("{}${:.0}", if v < 0. { "−" } else { "" }, v.abs()),
+        ..BudgetWords::default()
+    };
+    Box::new(
+        BudgetCard::new(1180., 12)
+            .with_planned(50.)
+            .with_bills([
+                ComingBill::new("Rent", 620., 4),
+                ComingBill::new("Phone", 24., 8),
+            ])
+            .with_words(words)
+            .with_size(size)
+            .with_state(state),
+    )
+}
+const fn on(month: u8, day: u8) -> SimpleDate {
+    SimpleDate {
+        year: 2027,
+        month,
+        day,
+    }
+}
+fn countdown(size: GlanceSize, state: GlanceState) -> Box<dyn Widget> {
+    Box::new(
+        CountdownCard::new(
+            on(4, 8),
+            [
+                BigDay::new("Island summer", on(5, 21))
+                    .with_kind(BigDayKind::Holiday)
+                    .since(on(2, 1)),
+                BigDay::new("Sam turns 30", on(6, 12)).with_kind(BigDayKind::Party),
+                BigDay::new("New home", on(9, 1)).with_kind(BigDayKind::Home),
+            ],
+        )
+        .with_size(size)
+        .with_state(state),
+    )
+}
+/// Six days before a race, and the day itself beside it.
+fn countdown_near(size: GlanceSize, state: GlanceState) -> Box<dyn Widget> {
+    let (kind, date) = match state.is_live() {
+        true => (BigDayKind::Goal, on(4, 14)),
+        false => (BigDayKind::Party, on(4, 8)),
+    };
+    let day = BigDay::new("Coast run", date).with_kind(kind);
+    Box::new(CountdownCard::new(on(4, 8), [day]).with_size(size))
+}
+
+fn game(size: GlanceSize, state: GlanceState) -> Box<dyn Widget> {
+    Box::new(
+        ScoreCard::new(
+            MatchScore::new("2nd half", "Harbor", 2, "Ridge", 1).with_time_left(minutes(23, 0)),
+        )
+        .with_progress(0.74)
+        .with_moments([
+            MatchMoment::new(1, 0.13, "12'", "Ito"),
+            MatchMoment::new(0, 0.42, "38'", "Moreau"),
+            MatchMoment::new(0, 0.68, "61'", "Okafor"),
+        ])
+        .with_size(size)
+        .with_state(state),
+    )
+}
+/// Before a match, and one that is over beside it.
+fn game_before(size: GlanceSize, state: GlanceState) -> Box<dyn Widget> {
+    let (phase, score) = match state.is_live() {
+        true => (
+            MatchPhase::Before(minutes(84, 0)),
+            MatchScore::new("Cup final", "Harbor", 0, "Ridge", 0),
+        ),
+        false => (
+            MatchPhase::Finished,
+            MatchScore::new("Full time", "Harbor", 3, "Ridge", 1),
+        ),
+    };
+    Box::new(ScoreCard::new(score).with_phase(phase).with_size(size))
+}
+
 /// Subject and card.
 pub const SAMPLES: &[(&str, Make)] = &[
     ("timers", timers),
@@ -134,4 +245,11 @@ pub const SAMPLES: &[(&str, Make)] = &[
     ("world-hours-later", world_later),
     ("meeting", meeting),
     ("meeting-call", call),
+    ("ticker", ticker),
+    ("ticker-closed", ticker_closed),
+    ("budget", budget),
+    ("countdown", countdown),
+    ("countdown-near", countdown_near),
+    ("match", game),
+    ("match-before", game_before),
 ];

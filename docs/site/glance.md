@@ -14,8 +14,8 @@ caption: Choose Travel, Body, Home, Time or Board. Press a step of the route, ta
 | Directions, speed, flights, parcels, the next bus or train, a compass, past tours and the weather | [Travel](glance-travel.md) |
 | Temperature, light, energy, the car, air, washing machine, oven, door lock, music and batteries | [Home](glance-home.md) |
 | Heart rate, goals of the day, steps, sleep, workout, breathing, water, medicines and readings | [Body and health](glance-body.md) |
-| Timers, the next alarm and meeting, and the hours of other places | [Time and money](glance-time.md) |
 | Cards on a grid that a person arranges | [A board people arrange](glance-board.md) |
+| Timers, the next alarm and meeting, the hours of other places, a price, a budget, a day that matters and a match | [Time and money](glance-time.md) |
 
 ## Choose a size
 

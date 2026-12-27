@@ -33,7 +33,8 @@ macro_rules! card_methods {
         pub fn set_state(&mut self, state: GlanceState) {
             self.card.set_state(state);
         }
-        /// Whether a person can give orders.
+        /// Whether a person can give orders. Not every card has some.
+        #[allow(dead_code)]
         fn usable(&self) -> bool {
             matches!(self.card.state(), GlanceState::Live | GlanceState::Stale(_))
         }
@@ -1204,9 +1205,9 @@ impl Story {
         }
         let ink = card.state().ink(t).with_alpha(seen);
         let muted = t.palette.muted.with_alpha(seen);
-        let step = (r.width + t.spacing.s3) / 3.;
+        let step = (r.width + t.spacing.s3) / facts.len().clamp(3, 4) as f32;
         let high = font::line_height(a.copy_lg);
-        for (i, (value, word)) in facts.iter().take(3).enumerate() {
+        for (i, (value, word)) in facts.iter().take(4).enumerate() {
             let cell = Rect::new(r.x + step * i as f32, r.y, step - t.spacing.s3, high);
             text(c, cell, value, (a.copy_lg, FontWeight::SemiBold), ink, 0.);
             let below = Rect::new(cell.x, cell.bottom(), cell.width, r.height - high);

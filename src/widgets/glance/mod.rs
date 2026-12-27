@@ -99,8 +99,16 @@ pub use thermostat::*;
 
 mod alarm_card;
 pub use alarm_card::*;
+mod budget_card;
+pub use budget_card::*;
+mod countdown_card;
+pub use countdown_card::*;
 mod next_meeting;
 pub use next_meeting::*;
+mod score_card;
+pub use score_card::*;
+mod ticker_card;
+pub use ticker_card::*;
 mod time_parts;
 mod timer_card;
 pub use timer_card::*;
@@ -630,6 +638,14 @@ impl GlanceCard {
             row.x += side + theme.spacing.s1;
             row.width -= side + theme.spacing.s1;
         }
+        // Where it is narrow the words are smaller before they are cut.
+        let wide = font::measure_text(words, size, FontWeight::Regular).width;
+        let small = theme.type_scale.meta;
+        let size = if wide > row.width {
+            size.min(small)
+        } else {
+            size
+        };
         line_label(c, row, words, size, FontWeight::Regular, ink, false);
     }
 }
