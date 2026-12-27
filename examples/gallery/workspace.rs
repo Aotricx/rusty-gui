@@ -203,6 +203,7 @@ pub(super) fn calendar() -> Page {
             vec![
                 single(SectionTitle::new("Schedule")),
                 full(linked!(agenda)),
+                single(schedule::grid()),
                 flow(vec![linked!(meeting_status)]),
             ],
         )],

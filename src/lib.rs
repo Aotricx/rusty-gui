@@ -140,6 +140,7 @@ pub use widgets::agent::workbench::{
 };
 pub use widgets::day_segments::{DaySegment, Lane, SegmentError, SegmentState, arrange_day};
 pub use widgets::event_month::{EventMonth, MonthAction};
+pub use widgets::time_grid::{GridHit, TimeGrid, TimeSlot};
 pub use widgets::{
     ActionStrip, ActivityIndicator, ActivityRail, ActivityState, ActivityStep, AdaptivePanel,
     Agenda, AgendaAction, AgentAvatar, AgentCard, AgentPointer, AgentRun, AgentRunAction,

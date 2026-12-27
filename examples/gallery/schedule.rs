@@ -66,3 +66,10 @@ pub fn month() -> EventMonth {
     month.set_segments(occurrences());
     month
 }
+
+pub fn grid() -> TimeGrid {
+    let mut grid = TimeGrid::new((-2..=4).map(|n| anchor().add_days(n)));
+    grid.set_segments(occurrences());
+    grid.set_now(anchor(), 677);
+    grid
+}
