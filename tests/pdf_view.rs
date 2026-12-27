@@ -721,3 +721,51 @@ fn a_touch_pin_over_a_long_document_opens_only_its_own_note() {
     finger.tap(at.center().x, at.center().y);
     assert_eq!(finger.app.host.widget.take_mark_action(), Some((0, at)));
 }
+
+#[test]
+fn custom_search_accepts_only_current_replies_and_wraps_in_page_order() {
+    let (mut h, _) = desktop();
+    let doc = PdfDocument::open(SAMPLE.to_vec()).unwrap();
+    let text = doc.text(2).unwrap();
+    let session = h.widget.search_session_mut();
+    let old = session.start("the sea fills", SearchOptions::default());
+    let now = session.start(
+        "the sea fills",
+        SearchOptions {
+            case_sensitive: true,
+            join_hyphens: false,
+        },
+    );
+    assert!(!session.supply(old, 0, Some(&text)));
+    assert!(session.supply(now, 4, Some(&text)));
+    session.supply(now, 3, None);
+    session.supply(now, 2, Some(&text));
+    session.supply(now, 1, Some(&PdfText::default()));
+    session.supply(now, 2, Some(&text));
+    let p = session.progress();
+    assert_eq!((p.completed, p.searchable, p.failed, p.total), (4, 2, 1, 2));
+    key(&mut h, Key::function(3));
+    assert_eq!(h.widget.search_session().current().unwrap().page, 2);
+    assert_eq!(h.widget.search_session().progress().current, Some(1));
+    assert!(
+        h.widget
+            .search_session()
+            .visible_hits(&h.widget)
+            .iter()
+            .any(|hit| hit.active)
+    );
+    press(&mut h, Key::function(3), SHIFT);
+    assert_eq!(h.widget.search_session().current().unwrap().page, 4);
+    key(&mut h, Key::Enter);
+    assert_eq!(h.widget.search_session().current().unwrap().page, 2);
+    let session = h.widget.search_session_mut();
+    session.supply(now, 2, None);
+    assert_eq!(session.progress().total, 1);
+    assert!(session.current().is_none());
+    session.cancel();
+    assert!(!session.supply(now, 3, Some(&text)));
+    let blank = session.start("　", SearchOptions::default());
+    assert!(!session.supply(blank, 3, Some(&text)));
+    assert_eq!(session.progress().completed, 0);
+    assert!(h.audit().is_empty());
+}

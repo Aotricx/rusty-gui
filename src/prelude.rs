@@ -165,7 +165,9 @@ pub use crate::widgets::{
     CompareSlider, GuidedTour, KanbanBoard, KanbanCard, KanbanColumn, KanbanMove, Step, Stepper,
     Toast, ToastEvent, ToastPlace, ToastStack, TourEnd, TourStep,
 };
-pub use crate::widgets::{PdfMark, PdfSelection};
+pub use crate::widgets::{
+    PdfMark, PdfSearchHit, PdfSearchProgress, PdfSearchSession, PdfSelection, PdfVisibleHit,
+};
 // Characters and reactions.
 pub use crate::widgets::{
     Celebration, Companion, CompanionBubble, CompanionCrew, CompanionPeek, CompanionSize,

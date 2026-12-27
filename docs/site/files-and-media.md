@@ -79,6 +79,8 @@ To reopen a note after edits, keep `pdf::PdfQuote::capture(page, &text, range)` 
 
 `PdfText::find_with(query, pdf::SearchOptions { case_sensitive: true, join_hyphens: true })` can join a word across a line break. Inline hyphens remain significant. The default matches `find`. Use `text.rects(range)` for all lines of a match.
 
+For a custom find bar call `view.search_session_mut().start(query, options)` and pass its token to `supply(token, page, Some(&text))` or `supply(token, page, None)` after a failed read. Count distinct replies with `progress()`, compare with `view.page_count()`, and redraw on delivery. The view paints the results and handles F3 or Enter on the pages, with Shift to reverse. A button can call `view.step_search(back)`. `cancel()` rejects late replies. This path sends no search request to the source.
+
 Without a view, `pdf::PdfDocument` gives you pages as pictures and text:
 
 ```rust,no_run

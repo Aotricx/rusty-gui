@@ -193,7 +193,9 @@ pub use widgets::{
     CompareSlider, GuidedTour, KanbanBoard, KanbanCard, KanbanColumn, KanbanMove, Step, Stepper,
     Toast, ToastEvent, ToastPlace, ToastStack, TourEnd, TourStep,
 };
-pub use widgets::{PdfMark, PdfSelection};
+pub use widgets::{
+    PdfMark, PdfSearchHit, PdfSearchProgress, PdfSearchSession, PdfSelection, PdfVisibleHit,
+};
 // Characters and reactions.
 pub use widgets::{
     Celebration, Companion, CompanionBubble, CompanionCrew, CompanionPeek, CompanionSize,

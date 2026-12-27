@@ -30,7 +30,9 @@ use std::{
 };
 
 mod marks;
+mod search_session;
 pub use marks::PdfMark;
+pub use search_session::{PdfSearchHit, PdfSearchProgress, PdfSearchSession, PdfVisibleHit};
 
 const PAGES: u64 = 1;
 const BACK: u64 = 2;
@@ -171,6 +173,7 @@ enum Unit {
 pub struct PdfView {
     shell: Shell,
     marks: marks::Marks,
+    session: PdfSearchSession,
     source: Box<dyn PdfSource>,
     stage: Stage,
     summary: PdfSummary,
@@ -255,6 +258,7 @@ impl PdfView {
         Self {
             shell,
             marks: marks::Marks::default(),
+            session: PdfSearchSession::default(),
             source: Box::new(source),
             stage: Stage::Opening,
             summary: PdfSummary::default(),
@@ -1332,6 +1336,17 @@ impl PdfView {
                 }
             }
         }
+        for hit in self.session.visible_hits(self) {
+            for line in hit.lines {
+                c.fill_rect(
+                    line,
+                    p.warning.with_alpha(if hit.active { 0.4 } else { 0.22 }),
+                );
+                if hit.active {
+                    c.stroke_rounded_rect(line, CornerRadii::ZERO, t.border_width(), p.focus);
+                }
+            }
+        }
         self.marks.highlights(c, ctx);
         if ctx.is_focused(self.shell.id) {
             self.mark(c.current_clip());
@@ -1642,6 +1657,19 @@ impl PdfView {
                 return Some(EventResponse::HANDLED_REPAINT);
             }
             return None;
+        }
+        if !m.alt
+            && !m.primary()
+            && (key == Key::function(3)
+                || (key == Key::Enter && on == Some(PAGES) && self.link.is_none()))
+        {
+            if self.session.active() {
+                self.step_search(m.shift);
+                return Some(waiting());
+            }
+            if key == Key::function(3) && self.finding {
+                return Some(self.next_hit(m.shift));
+            }
         }
         if on == Some(QUERY) && key == Key::Enter {
             return Some(self.next_hit(m.shift));
