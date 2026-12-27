@@ -202,6 +202,7 @@ pub const SCREENS: &[(&str, &str)] = &[
     ("extension-storage", "Space used by an extension"),
     ("background", "Picture and motion preferences"),
     ("home", "What today brings"),
+    ("welcome", "First steps on the team"),
     ("chat", "A group with a long history"),
     ("new-chat", "Choose the people of a new chat"),
     ("emoji", "Pick an emoji"),
@@ -359,6 +360,7 @@ impl Frame {
         found.map(|(_, screen)| screen)
     }
     fn show(&mut self, place: &'static str) {
+        self.desk.store.borrow_mut().visited(place);
         *self.place.borrow_mut() = place;
         self.pages.borrow_mut().show(place);
         let of = PAGES.iter().find(|p| p.0 == place);
@@ -583,7 +585,7 @@ pub fn open(screen: &str) -> App {
 }
 #[allow(dead_code)] // Only a native window needs to wake itself.
 pub fn live(wake: rusty_gui::platform::Waker) -> Root {
-    let app = build("home", Some(wake));
+    let app = build("welcome", Some(wake));
     app.store.borrow_mut().starting = 700.;
     app.root
 }
@@ -849,6 +851,10 @@ fn build(screen: &str, wake: Option<rusty_gui::platform::Waker>) -> App {
         "history" => desk.go(Target::Page("history", 431)),
         "note-blocks" => desk.go(Target::Note(305)),
         "themes" => desk.go(Target::Page("themes", 0)),
+        "welcome" => {
+            store.borrow_mut().first_steps = Some(Default::default());
+            desk.go(Target::Place("home"));
+        }
         "home-update" => {
             store.borrow_mut().updates.find();
             desk.go(Target::Place("home"));
