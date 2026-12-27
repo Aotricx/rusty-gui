@@ -5,7 +5,7 @@ use rusty_gui::error::ClipboardError;
 use rusty_gui::input::CursorIcon;
 use rusty_gui::platform::headless::HeadlessHost;
 use rusty_gui::terminal::{ClipboardAccess, LinkKind, Pty, SelectionKind, TermEvent};
-use rusty_gui::widgets::terminal::{Terminal, ansi_palette};
+use rusty_gui::widgets::terminal::{Terminal, TerminalShell, ansi_palette};
 use rusty_gui::{Event, ImeEvent, Key, Modifiers, MouseButton, Point, Theme, Widget};
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -746,28 +746,81 @@ fn a_failed_clipboard_write_is_reported() {
     assert!(error.is_some_and(|e| e.contains("too large")));
 }
 
-#[test]
-fn files_copied_in_a_file_manager_are_pasted_as_one_line_of_arguments() {
-    struct Copied;
-    impl Clipboard for Copied {
-        fn read_text(&mut self) -> Result<Option<String>, ClipboardError> {
-            Ok(Some("/tmp/a.txt\n/tmp/it's here.txt".into()))
-        }
-        fn write_text(&mut self, _: &str) -> Result<(), ClipboardError> {
-            Ok(())
-        }
-        fn read_files(&mut self) -> Result<Vec<std::path::PathBuf>, ClipboardError> {
-            Ok(vec!["/tmp/a.txt".into(), "/tmp/it's here.txt".into()])
-        }
+struct Copied(Vec<std::path::PathBuf>);
+impl Clipboard for Copied {
+    fn read_text(&mut self) -> Result<Option<String>, ClipboardError> {
+        Ok(Some("plain text\nfallback".into()))
     }
+    fn write_text(&mut self, _: &str) -> Result<(), ClipboardError> {
+        Ok(())
+    }
+    fn read_files(&mut self) -> Result<Vec<std::path::PathBuf>, ClipboardError> {
+        Ok(self.0.clone())
+    }
+}
+
+#[test]
+fn a_line_break_in_a_copied_name_cannot_submit_the_previous_path() {
+    let mut term = Terminal::new().with_clipboard(Copied(vec!["first".into(), "a\nb".into()]));
+    let result = term.paste_clipboard();
+    assert!(term.take_input().is_empty());
+    assert!(result.is_err());
+}
+
+#[test]
+fn copied_and_dropped_files_use_the_same_arguments_for_the_selected_shell() {
+    use TerminalShell::{Cmd, Posix, PowerShell};
+    let windows = [r"C:\O'Brien\my file", r"\\server\Zoë & Co\$cost`s.txt"];
     let pty = Rec::default();
-    let term = Terminal::new().with_pty(pty.clone()).with_clipboard(Copied);
-    let mut h = HeadlessHost::new(term, Theme::default_dark(), 600, 240, 2., false);
-    h.layout();
-    h.focused = Some(h.widget.id());
-    assert!(h.widget.paste_clipboard().is_ok());
-    // A line break would run the first path as a command.
-    assert_eq!(pty.take(), r"/tmp/a.txt '/tmp/it'\''s here.txt' ");
+    let mut term = Terminal::new().with_pty(pty.clone());
+    assert_eq!(term.shell(), if cfg!(windows) { PowerShell } else { Posix });
+    for (shell, names, expected) in [
+        (
+            Posix,
+            ["/tmp/a.txt", "/tmp/it's here.txt"],
+            r"/tmp/a.txt '/tmp/it'\''s here.txt' ",
+        ),
+        (
+            PowerShell,
+            windows,
+            r#""C:\O'Brien\my file" '\\server\Zoë & Co\$cost`s.txt' "#,
+        ),
+        (
+            Cmd,
+            windows,
+            r#""C:\O'Brien\my file" "\\server\Zoë & Co\$cost`s.txt" "#,
+        ),
+        (
+            Posix,
+            windows,
+            r"'C:\O'\''Brien\my file' '\\server\Zoë & Co\$cost`s.txt' ",
+        ),
+        (
+            PowerShell,
+            ["$O'Brien", "file.txt"],
+            r#"'$O''Brien' "file.txt" "#,
+        ),
+    ] {
+        let files: Vec<std::path::PathBuf> = names.into_iter().map(Into::into).collect();
+        term.set_shell(shell);
+        assert_eq!(term.shell().quote_paths(&files).as_deref(), Some(expected));
+        term = term.with_clipboard(Copied(files));
+        term.paste_clipboard().unwrap();
+        assert_eq!(pty.take(), expected, "{shell:?}");
+    }
+}
+
+#[test]
+fn file_paste_preserves_bracketing_and_text_is_never_quoted() {
+    let mut term = Terminal::new()
+        .with_shell(TerminalShell::Cmd)
+        .with_clipboard(Copied(vec![r"C:\A & B".into()]));
+    term.feed_bytes(b"\x1b[?2004h");
+    term.paste_clipboard().unwrap();
+    assert_eq!(term.take_input(), b"\x1b[200~\"C:\\A & B\" \x1b[201~");
+    term = term.with_clipboard(Copied(vec![]));
+    term.paste_clipboard().unwrap();
+    assert_eq!(term.take_input(), b"\x1b[200~plain text\nfallback\x1b[201~");
 }
 
 /// Someone who listens types at the cursor and scrolls back to read what went by.

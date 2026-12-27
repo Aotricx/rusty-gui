@@ -199,11 +199,11 @@ pub use widgets::{
     StatusFilter, StatusPill, StreamingText, Subagent, Submission, Suggestions, Svg, SvgTint,
     SwipeAction, SwipeActions, SwipeSide, SwipeTone, Switch, TabBar, TabBarItem, TabItem, Table,
     TableColumn, TableRow, TableSort, Tabs, TabsVariant, TalkMode, TaskItem, TaskList, Terminal,
-    TestCase, TestFailure, TestResults, TestStatus, TestSuite, Text, TextBox, TextEditor,
-    TextResponse, TextSpan, ThemeSelector, Themer, ThinkingKind, ThinkingState, ThreadEntry,
-    ThreadGroup, ThreadSidebar, Tile, TileStrip, Timeline, TimelineEvent, TitleBar, Tone, ToolCall,
-    ToolState, Toolbar, Tooltip, Transition, UptimeStatus, UptimeStrip, UsageLevel, VerticalSlider,
-    VirtualList, VoiceCaption, VoiceEvent, VoiceSession, WindowRoot, WrapRow,
+    TerminalShell, TestCase, TestFailure, TestResults, TestStatus, TestSuite, Text, TextBox,
+    TextEditor, TextResponse, TextSpan, ThemeSelector, Themer, ThinkingKind, ThinkingState,
+    ThreadEntry, ThreadGroup, ThreadSidebar, Tile, TileStrip, Timeline, TimelineEvent, TitleBar,
+    Tone, ToolCall, ToolState, Toolbar, Tooltip, Transition, UptimeStatus, UptimeStrip, UsageLevel,
+    VerticalSlider, VirtualList, VoiceCaption, VoiceEvent, VoiceSession, WindowRoot, WrapRow,
 };
 pub use widgets::{
     Completion, CompletionEditor, CompletionIntent, CompletionItem, RowAlign, RowAnchor,
