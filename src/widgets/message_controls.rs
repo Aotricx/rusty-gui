@@ -85,3 +85,80 @@ impl<K: Eq + Hash> Controls<K> {
         (EventResponse::IGNORED, None)
     }
 }
+
+use std::{cell::RefCell, rc::Rc};
+
+/// Only visible controls have tooltips. Moving an item offscreen drops its layer.
+#[derive(Default)]
+pub(super) struct Hints {
+    tips: HashMap<WidgetId, Tooltip>,
+    // Arrow keys can take over from a click before Tab makes outer rings visible.
+    keyboard: Option<bool>,
+    pub layers: Option<Rc<RefCell<LayerStack>>>,
+}
+impl Hints {
+    pub fn navigating(&self) -> bool {
+        self.keyboard == Some(true)
+    }
+    fn context<'a>(&self, ctx: &UiContext<'a>) -> UiContext<'a> {
+        UiContext {
+            focus_visible: self.keyboard.unwrap_or(ctx.focus_visible),
+            ..*ctx
+        }
+    }
+    pub fn clear(&mut self) {
+        self.tips.clear()
+    }
+    pub fn layout<'a>(
+        &mut self,
+        node: &mut LayoutNode,
+        items: impl Iterator<Item = (WidgetId, Rect, &'a str)>,
+        ctx: &UiContext<'_>,
+    ) {
+        let ctx = &self.context(ctx);
+        let mut old = std::mem::take(&mut self.tips);
+        for (id, r, label) in items {
+            if label.is_empty() {
+                continue;
+            }
+            let mut tip = old.remove(&id).unwrap_or_else(|| {
+                let tip = Tooltip::new(label).with_target(id);
+                match &self.layers {
+                    Some(stack) => tip.with_layers(stack.clone()),
+                    None => tip,
+                }
+            });
+            let popup = tip.layout(r, ctx);
+            if tip.is_visible() {
+                node.children.push(popup);
+            }
+            self.tips.insert(id, tip);
+        }
+    }
+    pub fn paint(&self, canvas: &mut Canvas<'_>, ctx: &UiContext<'_>) {
+        for tip in self.tips.values() {
+            tip.paint(canvas, ctx)
+        }
+    }
+    pub fn event(&mut self, e: &Event, ctx: &UiContext<'_>) -> EventResponse {
+        match e {
+            Event::KeyDown { .. } if ctx.focused.is_some() => {
+                if !self.navigating() {
+                    // Discard the old pointer hint before showing the active key's name.
+                    self.clear();
+                }
+                self.keyboard = Some(true);
+            }
+            Event::PointerMove(_) | Event::PointerDown { .. } => self.keyboard = Some(false),
+            Event::FocusLost => self.keyboard = None,
+            _ => {}
+        }
+        let ctx = &self.context(ctx);
+        self.tips.values_mut().fold(EventResponse::IGNORED, |r, t| {
+            r.merge(t.handle_event(e, ctx))
+        })
+    }
+    pub fn wants_tick(&self) -> bool {
+        self.tips.values().any(Widget::wants_tick)
+    }
+}

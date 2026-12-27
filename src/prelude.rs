@@ -188,9 +188,11 @@ pub use crate::widgets::{
     Toast, ToastEvent, ToastPlace, ToastStack, TourEnd, TourStep,
 };
 pub use crate::widgets::{
-    ImageMode, PdfMark, PdfSearchHit, PdfSearchProgress, PdfSearchSession, PdfSelection,
-    PdfVisibleHit,
+    ImageMode, OperationRow, OperationState, PdfMark, PdfSearchHit, PdfSearchProgress,
+    PdfSearchSession, PdfSelection, PdfVisibleHit,
 };
+pub use crate::widgets::{ReactionItem, ReactionStrip};
+pub use crate::widgets::{SymbolGrid, SymbolItem};
 // Characters and reactions.
 pub use crate::widgets::{
     Celebration, Companion, CompanionBubble, CompanionCrew, CompanionPeek, CompanionSize,

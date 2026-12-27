@@ -5,6 +5,9 @@ use rusty_gui::prelude::*;
 pub const SAMPLES: &[(&str, fn() -> Box<dyn Widget>)] = &[
     ("attachment-tray", attachments),
     ("message-bubble", bubbles),
+    ("operation-row", operations),
+    ("reaction-strip", reactions),
+    ("symbol-grid", symbols),
 ];
 
 fn bubbles() -> Box<dyn Widget> {
@@ -103,5 +106,93 @@ fn attachments() -> Box<dyn Widget> {
         };
         note.borrow_mut().set_text(status);
         true
+    }))
+}
+
+fn symbols() -> Box<dyn Widget> {
+    let items = [
+        ("★", "Star"),
+        ("♥", "Heart"),
+        ("☀", "Sun"),
+        ("☂", "Umbrella"),
+        ("☕", "Coffee"),
+        ("✎", "Pencil"),
+        ("♫", "Music"),
+        ("⚑", "Flag"),
+        ("✓", "Check"),
+        ("✉", "Envelope"),
+        ("→", "Right"),
+        ("↗", "North east"),
+    ];
+    let grid =
+        shared(SymbolGrid::new(items.map(|(glyph, name)| {
+            SymbolItem::new(name, glyph, name, "Signs")
+        })));
+    let result = shared(Text::new("Pick a symbol"));
+    let page = Column::new().push(grid.clone()).push(result.clone());
+    Box::new(Demo(page, move |_: &mut Column| {
+        let Some(name) = grid.borrow_mut().take_picked() else {
+            return false;
+        };
+        result.borrow_mut().set_text(format!("Picked {name}"));
+        true
+    }))
+}
+
+fn reactions() -> Box<dyn Widget> {
+    let strip = ReactionStrip::new([
+        ReactionItem::new("love", "♥", 3, true)
+            .with_name("Love")
+            .with_participants(["Ada Lovelace", "Grace Hopper", "You"]),
+        ReactionItem::new("yes", "✓", 2, false)
+            .with_name("Agreed")
+            .with_participants(["Ada Lovelace", "Grace Hopper"]),
+        ReactionItem::new("star", "★", 1, false)
+            .with_name("Star")
+            .with_participants(["Grace Hopper"]),
+        ReactionItem::new("sun", "☀", 1, false)
+            .with_name("Sunny")
+            .with_participants(["Ada Lovelace"]),
+    ]);
+    Box::new(Demo(strip, |s: &mut ReactionStrip| {
+        s.take_toggle().is_some()
+    }))
+}
+
+fn operations() -> Box<dyn Widget> {
+    let mut upload = OperationRow::new("upload", "Sending field notes");
+    upload.set_state(OperationState::Working);
+    upload.set_progress(7, Some(10));
+    upload.set_actions([("cancel", "Cancel")]);
+    let mut sync = OperationRow::new("sync", "Updating maps");
+    sync.set_state(OperationState::Paused);
+    sync.set_progress(2, Some(4));
+    sync.set_detail("Connection lost. Your changes are saved on this device.");
+    sync.set_actions([("retry", "Try again"), ("later", "Later")]);
+    let upload = shared(upload);
+    let sync = shared(sync);
+    let page = Column::new().push(upload.clone()).push(sync.clone());
+    Box::new(Demo(page, move |_: &mut Column| {
+        for row in [&upload, &sync] {
+            let mut row = row.borrow_mut();
+            if let Some((_, key)) = row.take_action() {
+                row.set_pending(false);
+                if key == "retry" {
+                    row.set_state(OperationState::Complete);
+                    row.set_progress(4, Some(4));
+                    row.set_detail("Maps are up to date.");
+                } else {
+                    row.set_state(OperationState::Paused);
+                    row.set_detail(if key == "later" {
+                        "Update postponed."
+                    } else {
+                        "Transfer stopped."
+                    });
+                }
+                row.set_actions([] as [(&str, &str); 0]);
+                return true;
+            }
+        }
+        false
     }))
 }

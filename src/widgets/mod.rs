@@ -386,6 +386,7 @@ pub mod mouse_area;
 pub mod nav_strip;
 pub mod navigation;
 pub mod navigation_tree;
+pub mod operation_row;
 pub mod page_columns;
 pub mod pane_grid;
 mod pdf_view;
@@ -394,6 +395,7 @@ pub mod pick_list;
 pub mod popover;
 pub mod qr_code;
 pub(crate) mod rail;
+pub mod reaction_strip;
 pub mod reading_position;
 pub mod reveal_actions;
 pub mod rich_editor;
@@ -406,6 +408,7 @@ pub mod segmented;
 pub mod sensor;
 pub mod slider;
 pub mod svg;
+pub mod symbol_grid;
 pub mod table;
 pub mod tabs;
 pub mod terminal;
@@ -526,6 +529,7 @@ pub use navigation::{
     Details, Eyebrow, KeyValue, KeyValueItem, PageHeader, SectionTitle, SplitView, Toolbar,
 };
 pub use navigation_tree::{NavigationEvent, NavigationNode, NavigationTree};
+pub use operation_row::{OperationRow, OperationState};
 pub use page_columns::{PageColumn, PageColumns};
 pub use pane_grid::PaneGrid;
 pub use pdf_view::{
@@ -539,6 +543,7 @@ pub use phone::{
 pub use pick_list::PickList;
 pub use popover::Popover;
 pub use qr_code::{DataTooLong, ErrorCorrection, QrCode};
+pub use reaction_strip::{ReactionItem, ReactionStrip};
 pub use reading_position::ReadingPosition;
 pub use reveal_actions::{ActionPlacement, RevealActions};
 pub use rich_editor::{Mention, RichTextEditor};
@@ -551,6 +556,7 @@ pub use segmented::{SegmentOption, SegmentedControl};
 pub use sensor::{Observation, Sensor};
 pub use slider::{ProgressBar, ProgressTone, Slider};
 pub use svg::{Svg, SvgTint};
+pub use symbol_grid::{SymbolGrid, SymbolItem};
 pub use table::{
     ColumnAlign, SortDirection, Table, TableColumn, TableRow, TableSort, next_table_sort,
 };

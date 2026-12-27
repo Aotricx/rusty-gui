@@ -155,8 +155,7 @@ impl Widget for TabBar {
     fn layout(&mut self, r: Rect, ctx: &UiContext<'_>) -> LayoutNode {
         self.bounds = r;
         if std::mem::take(&mut self.moved) {
-            self.slide
-                .set_target(self.active as f32, &ctx.theme.motion);
+            self.slide.set_target(self.active as f32, &ctx.theme.motion);
         }
         let safe = safe_area();
         self.inner = r.inset(if self.upright {

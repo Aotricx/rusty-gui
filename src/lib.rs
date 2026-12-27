@@ -214,9 +214,11 @@ pub use widgets::{
     Toast, ToastEvent, ToastPlace, ToastStack, TourEnd, TourStep,
 };
 pub use widgets::{
-    ImageMode, PdfMark, PdfSearchHit, PdfSearchProgress, PdfSearchSession, PdfSelection,
-    PdfVisibleHit,
+    ImageMode, OperationRow, OperationState, PdfMark, PdfSearchHit, PdfSearchProgress,
+    PdfSearchSession, PdfSelection, PdfVisibleHit,
 };
+pub use widgets::{ReactionItem, ReactionStrip};
+pub use widgets::{SymbolGrid, SymbolItem};
 // Characters and reactions.
 pub use widgets::{
     Celebration, Companion, CompanionBubble, CompanionCrew, CompanionPeek, CompanionSize,
