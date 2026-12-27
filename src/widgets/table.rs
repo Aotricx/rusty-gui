@@ -628,8 +628,14 @@ impl Widget for Table {
                 let d = t.focus_width + t.focus_offset;
                 focus(c, r.inset(Insets::all(d)), radius.inner(d), t);
             }
-            let mut slot = r.inset(Insets::symmetric(s.s3, 0.));
             let text_w = width(&col.header, t.type_scale.label);
+            // Words that would be cut may come closer to the edges.
+            let edge = if text_w <= r.width - s.s3 * 2. {
+                s.s3
+            } else {
+                s.s1
+            };
+            let mut slot = r.inset(Insets::symmetric(edge, 0.));
             if col.align == ColumnAlign::End {
                 let w = (text_w + if col.sortable { s.s4 } else { 0. }).min(slot.width);
                 slot.x = slot.right() - w;
