@@ -168,3 +168,30 @@ fn backspace_in_a_masked_field_erases_one_whole_character() {
     h.press_key(Key::Backspace);
     assert_eq!(h.widget.value(), "A");
 }
+
+#[test]
+fn shift_page_keys_move_by_year_and_keep_the_day_when_possible() {
+    let mut h = HeadlessHost::new(
+        DatePicker::new(),
+        Theme::default_light(),
+        390,
+        520,
+        2.,
+        false,
+    );
+    h.widget.set_date(SimpleDate::new(2024, 2, 29).unwrap());
+    h.click_on("Show calendar").unwrap();
+    for (key, year) in [(Key::PageDown, 2025), (Key::PageUp, 2024)] {
+        h.dispatch(&Event::KeyDown {
+            key,
+            modifiers: Modifiers {
+                shift: true,
+                ..Default::default()
+            },
+            keypad: false,
+        });
+        assert_eq!(h.widget.cursor(), SimpleDate::new(year, 2, 28).unwrap());
+    }
+    h.press_key(Key::Enter);
+    assert_eq!(h.widget.date(), SimpleDate::new(2024, 2, 28));
+}

@@ -67,8 +67,8 @@ struct Month {
 ///
 /// Press the two days one after the other in any order, or drag from one to the other. The days
 /// that would be chosen are shown on the way. With the keyboard the arrow keys move by a day and
-/// a week, Page Up and Page Down by a month, Enter takes a day and Escape takes the first one
-/// back. Weeks and names follow the region of the person.
+/// a week. Page Up/Down moves by a month, or by a year with Shift. Enter takes a day and Escape
+/// takes the first one back. Weeks and names follow the region of the person.
 ///
 /// ```
 /// use rusty_gui::{DateRange, DateRangePicker, SimpleDate};
@@ -769,7 +769,8 @@ impl Widget for DateRangePicker {
                     ..EventResponse::IGNORED
                 }
             }
-            Event::KeyDown { key, .. } if ctx.is_focused(self.control.id) => {
+            Event::KeyDown { key, modifiers, .. } if ctx.is_focused(self.control.id) => {
+                let months = if modifiers.shift { 12 } else { 1 };
                 let day = self.cursor;
                 let column = i32::from(locale::current().week_column(day.weekday()));
                 let to = match key {
@@ -779,8 +780,8 @@ impl Widget for DateRangePicker {
                     Key::ArrowDown => day.add_days(7),
                     Key::Home => day.add_days(-column),
                     Key::End => day.add_days(6 - column),
-                    Key::PageUp => day.add_months(-1),
-                    Key::PageDown => day.add_months(1),
+                    Key::PageUp => day.add_months(-months),
+                    Key::PageDown => day.add_months(months),
                     Key::Enter | Key::Character(' ') => {
                         self.take(day);
                         day
