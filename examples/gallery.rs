@@ -8,12 +8,14 @@ mod agent_pointer;
 mod agent_runs;
 #[path = "change_review.rs"]
 mod change_review;
-#[path = "conflict_choices.rs"]
+#[path = "gallery/conflict_choices.rs"]
 mod conflict_choices;
-#[path = "form_modal.rs"]
+#[path = "gallery/form_modal.rs"]
 mod form_modal;
-#[path = "matrix_view.rs"]
+#[path = "gallery/matrix_view.rs"]
 mod matrix_view;
+#[path = "common/responsive.rs"]
+mod responsive;
 #[path = "thread_sidebar.rs"]
 mod thread_sidebar;
 
