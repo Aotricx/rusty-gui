@@ -899,6 +899,7 @@ mod win32 {
         holds_pointer: bool,
         /// The finger that moves the window, which is the system's.
         moving: Option<u64>,
+        takes_drops: bool,
         /// The widgets last heard that the pointer is inside.
         pointer_inside: bool,
         /// The system was asked for `WM_MOUSELEAVE`. It answers once.
@@ -950,7 +951,33 @@ mod win32 {
         }
     }
 
+    // A failed open or a stopped pump can drop a window before WM_DESTROY.
+    // On normal close the system is already destroying it and detach clears hwnd.
+    impl Drop for Window {
+        fn drop(&mut self) {
+            if !self.hwnd.is_null() {
+                let hwnd = self.hwnd;
+                self.detach();
+                unsafe { DestroyWindow(hwnd) };
+            }
+        }
+    }
+
     impl Window {
+        fn detach(&mut self) {
+            let hwnd = std::mem::replace(&mut self.hwnd, null_mut());
+            if let Some(handle) = self.host.handle() {
+                handle.close();
+            }
+            if self.takes_drops {
+                dropping::stop(hwnd);
+            }
+            ax::shutdown(hwnd);
+            if self.timer != 0 {
+                unsafe { KillTimer(hwnd, TIMER) };
+            }
+        }
+
         /// Answers `WM_PAINT`: the system lost part of the window, so the exposed rectangle is
         /// sent again from the host's current frame.
         fn paint(&mut self) {
@@ -1304,20 +1331,10 @@ mod win32 {
             }
             match id {
                 WM_DESTROY => {
-                    dropping::stop(self.hwnd);
-                    if let Some(handle) = self.host.handle() {
-                        handle.close();
-                    }
-                    ax::shutdown(self.hwnd);
+                    self.detach();
                     if !self.host.input.blurred {
                         self.host.dispatch(Event::FocusLost);
                     }
-                    unsafe {
-                        if self.timer != 0 {
-                            KillTimer(self.hwnd, TIMER);
-                        }
-                    }
-                    self.hwnd = null_mut();
                     // The loop ends with its last window.
                     if LIVE.get() <= 1 {
                         unsafe { PostQuitMessage(0) };
@@ -1911,6 +1928,7 @@ mod win32 {
                 host,
                 timer: 0,
                 moving: None,
+                takes_drops: false,
                 zoom: 1.,
                 text: Utf16Input::default(),
                 typing: typing::Typing::default(),
@@ -1924,6 +1942,13 @@ mod win32 {
                 leave_asked: false,
                 actions: Vec::new(),
             };
+            if kind == WindowKind::Normal {
+                // It opened on a screen with other pixels than the main one.
+                let scale = windows_scale::physical(hwnd);
+                if scale != window.host.scale() {
+                    window.host.set_scale(scale).map_err(fail)?;
+                }
+            }
             if let Some(handle) = window.host.handle() {
                 // PostMessageW is thread-safe; the address stays valid until `close()`.
                 let address = hwnd as usize;
@@ -1937,17 +1962,10 @@ mod win32 {
             }
             round_corners(hwnd);
             tint_caption(hwnd, &chrome);
-            LIVE.set(LIVE.get() + 1);
-            dropping::take(hwnd, std::rc::Rc::new(dragged));
-            if kind == WindowKind::Normal {
-                // It opened on a screen with other pixels than the main one.
-                let scale = windows_scale::physical(hwnd);
-                if scale != window.host.scale() {
-                    window.host.set_scale(scale).map_err(fail)?;
-                }
-            }
+            window.takes_drops = dropping::take(hwnd, std::rc::Rc::new(dragged));
             window.sync();
             WINDOWS.with_borrow_mut(|windows| windows.push(window));
+            LIVE.set(LIVE.get() + 1);
             refresh_notify();
             if let Some(at) = position.filter(|_| kind == WindowKind::Normal) {
                 Win32WindowExecutor.apply(id, WindowAction::MoveTo(at))?;
@@ -2261,14 +2279,7 @@ mod win32 {
 
     impl Drop for Teardown {
         fn drop(&mut self) {
-            for window in WINDOWS.take() {
-                if !window.hwnd.is_null() {
-                    if let Some(handle) = window.host.handle() {
-                        handle.close();
-                    }
-                    unsafe { DestroyWindow(window.hwnd) };
-                }
-            }
+            drop(WINDOWS.take());
             POSTPONED.take();
             LIVE.set(0);
             NOTIFY.store(0, std::sync::atomic::Ordering::SeqCst);
@@ -2313,12 +2324,30 @@ mod win32 {
             }
         }
 
+        // `defer` belongs to the whole program, so only one test does this at a time.
+        static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+        #[test]
+        fn quitting_the_pump_disconnects_the_screen_reader() {
+            let _one = ONE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            let (send, answer) = std::sync::mpsc::channel();
+            Win32WindowExecutor::defer(move |ex| {
+                let hwnd = Win32WindowExecutor::hwnd(ex.ids()[0]).expect("open");
+                // A UIA root request, then an external quit without WM_CLOSE.
+                unsafe { SendMessageW(hwnd, WM_GETOBJECT, 0, -25) };
+                let _ = send.send((hwnd as usize, ax::is_active(hwnd)));
+                unsafe { PostQuitMessage(0) };
+            });
+            let empty = WindowContent::Widget(Box::new(crate::widgets::Text::new("")));
+            run_windows([(WindowSettings::default(), empty)]).expect("a window");
+            let (hwnd, active) = answer.try_recv().expect("reader");
+            assert!(active && !ax::is_active(hwnd as Handle));
+        }
+
         /// Opens a window, runs `ask` with it before the first message and closes it again.
-        /// `defer` belongs to the whole program, so only one test does this at a time.
         fn in_a_window(
             ask: impl FnOnce(&mut Win32WindowExecutor, WindowId) -> bool + Send + 'static,
         ) {
-            static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
             let _one = ONE
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
