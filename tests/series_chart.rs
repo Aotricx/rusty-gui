@@ -384,3 +384,36 @@ fn legend_switches_a_series_without_changing_sibling_indices() {
         }
     }
 }
+
+#[test]
+fn csv_keeps_the_shown_page_order_and_escapes_names() {
+    let rows = (0..30).map(|i| {
+        (
+            if i == 0 {
+                "Bay, \"A\"".to_owned()
+            } else {
+                format!("Row {i}")
+            },
+            12345.678,
+            Some(20000.),
+        )
+    });
+    let mut h = hand::Hand::new(
+        SeriesChart::goals("Raised", rows)
+            .with_legend()
+            .with_format(|_| "12k".into()),
+    );
+    let tree = h.host.accessibility_tree();
+    let toggle = tree
+        .iter()
+        .find(|n| n.access_role == AccessRole::Checkbox && n.label == "Row 1")
+        .unwrap();
+    h.tap(toggle.bounds.center());
+    let csv = h.host.widget.shown_csv();
+    assert!(csv.starts_with("Name,Actual,Goal,Status\r\n\"Bay, \"\"A\"\"\",12345.678,20000,"));
+    assert!(!csv.contains("Row 1,") && !csv.contains("Row 29,"));
+    h.host.focused = Some(h.host.widget.id());
+    h.host.press_key(Key::End);
+    h.host.layout();
+    assert!(h.host.widget.shown_csv().contains("Row 29,"));
+}

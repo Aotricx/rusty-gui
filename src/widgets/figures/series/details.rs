@@ -51,6 +51,7 @@ impl SeriesChart {
         tip.lines.push(("", row.name.clone()));
         if let Some(mark) = &row.mark {
             let numbers = Numbers {
+                csv: false,
                 full: true,
                 signs: self.numbers.signs,
                 unit: self.numbers.unit.clone(),

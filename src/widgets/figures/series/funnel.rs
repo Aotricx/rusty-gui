@@ -43,6 +43,8 @@ impl Stage {
     fn rate(&self, base: u64, f: &Numbers) -> String {
         if base == 0 {
             "—".into()
+        } else if f.csv {
+            format!("{}%", 100. * self.count as f64 / base as f64)
         } else {
             format!(
                 "{}%",
@@ -81,7 +83,14 @@ impl Mark for Stage {
     }
     fn fields(&self, f: &Numbers) -> Vec<(&'static str, String)> {
         vec![
-            ("Count", f.value(self.count as f64)),
+            (
+                "Count",
+                if f.csv {
+                    self.count.to_string()
+                } else {
+                    f.value(self.count as f64)
+                },
+            ),
             ("Share of start", self.rate(self.start, f)),
             ("Share of previous", self.rate(self.previous, f)),
             (

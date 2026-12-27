@@ -157,3 +157,19 @@ Hover or press a row to see all its measurements, including values abbreviated b
 ## Switch series on and off
 
 Add `with_legend()` to put a checkbox beside each row. Tap the checkbox or move to a row and press Space. The name stays in place so it is easy to bring back. Use `series_visible(index)` with the original input index. Switching changes visibility only. Calculated balances and shares still include the full input.
+
+## Copy the current page
+
+Call `shown_csv()` after layout in the copy action. The result follows display order and leaves out hidden series. Trends include the current position. Empty pages give an empty string. Values use a decimal point without grouping or a unit. Fields with commas, quotes or line breaks are quoted. Names beginning with spreadsheet formula indicators get a leading apostrophe.
+
+```rust
+use rusty_gui::{SeriesChart, ClipboardError, clipboard::Clipboard};
+
+fn copy_page(chart: &SeriesChart, clipboard: &mut dyn Clipboard) -> Result<(), ClipboardError> {
+    let text = chart.shown_csv();
+    if text.is_empty() {
+        return Ok(());
+    }
+    clipboard.write_text(&text)
+}
+```

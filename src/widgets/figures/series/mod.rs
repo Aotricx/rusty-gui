@@ -8,6 +8,7 @@ use crate::{
     widgets::{Control, label, line_label},
 };
 mod box_plot;
+mod csv;
 mod details;
 mod flows;
 mod funnel;
@@ -19,6 +20,7 @@ mod waterfall;
 
 #[derive(Default)]
 struct Numbers {
+    csv: bool,
     full: bool,
     signs: Option<[char; 2]>,
     unit: String,
@@ -28,6 +30,9 @@ impl Numbers {
     fn number(&self, v: f64) -> String {
         if !v.is_finite() {
             return "—".into();
+        }
+        if self.csv {
+            return v.to_string();
         }
         let signs = self
             .signs
@@ -924,7 +929,7 @@ impl Scale {
 impl Numbers {
     fn signed(&self, v: f64) -> String {
         let value = self.value(v);
-        if v > 0. && v.is_finite() {
+        if !self.csv && v > 0. && v.is_finite() {
             format!("+{value}")
         } else {
             value

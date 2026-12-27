@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `SeriesChart::shown_csv()` gives the app clipboard-ready CSV of the current page with hidden series omitted.
 - `SeriesChart::with_legend()` puts a switch beside each series. Measurement hints line up the values in their own column.
 - Hover, press or use the arrows on a `SeriesChart` row to see the underlying measurements, even when a label abbreviates them.
 - `SeriesChart::waterfall` shows how gains and losses change a running balance. Box plot headers identify the range and median.
