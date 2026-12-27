@@ -34,6 +34,8 @@ mod members;
 mod monitoring;
 #[path = "workplace/notes.rs"]
 mod notes;
+#[path = "workplace/providers.rs"]
+mod providers;
 #[path = "workplace/search.rs"]
 mod search;
 #[path = "workplace/sessions.rs"]

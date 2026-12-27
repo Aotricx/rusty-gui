@@ -1093,6 +1093,7 @@ pub fn sample() -> Data {
     data.monitoring = super::monitoring::sample();
     data.support = super::support::sample();
     data.autopilot = super::autopilot::sample();
+    data.providers = super::providers::sample();
     data.chats = chats();
     data.folders = folders();
     data.mails = mails();

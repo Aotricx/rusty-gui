@@ -6,7 +6,7 @@ use super::{
 };
 use rusty_gui::{locale, prelude::*};
 
-const GROUPS: [(&str, IconName, &str); 5] = [
+const GROUPS: [(&str, IconName, &str); 6] = [
     ("Appearance", IconName::Palette, "Theme, density and text"),
     (
         "Notifications",
@@ -16,6 +16,7 @@ const GROUPS: [(&str, IconName, &str); 5] = [
     ("Connections", IconName::Link, "Mail, calendars and files"),
     ("Account", IconName::Person, "Profile and availability"),
     ("Shortcuts", IconName::Laptop, "Keyboard shortcuts"),
+    ("Workspace", IconName::Settings, "Tools, help and updates"),
 ];
 
 pub fn section(name: &str) -> Option<usize> {
@@ -193,7 +194,7 @@ pub struct Settings {
     list: Shared<List>,
     index: Slot,
     detail: Slot,
-    groups: [Vec<Item>; 5],
+    groups: [Vec<Item>; 6],
     results: Vec<usize>,
     current: usize,
     pub appearance: Appearance,
@@ -204,6 +205,7 @@ pub struct Settings {
     offline: Shared<Switch>,
     online: Shared<Button>,
     usage: Shared<Button>,
+    pages: Vec<(&'static str, Shared<Button>)>,
     services: Vec<Service>,
 }
 
@@ -278,7 +280,7 @@ impl Settings {
                 rest(),
             );
         let usage = shared(Button::new("View usage"));
-        let groups = [
+        let mut groups = [
             vec![
                 Item::field("Theme", "Light or dark", appearance.theme.clone()),
                 Item::field("Accent", "", appearance.accent.clone()).aliases(
@@ -341,7 +343,18 @@ impl Settings {
                 ),
             ],
             shortcuts(),
+            vec![],
         ];
+        let mut pages = vec![];
+        for (id, title, hint, words) in [("providers", "Providers", "Sample access keys", "api")] {
+            let button = shared(Button::new(title));
+            groups[5].push(
+                Item::field(hint, "", button.clone())
+                    .aliases(title)
+                    .aliases(words),
+            );
+            pages.push((id, button));
+        }
         drop(data);
         let initial = section(screen);
         let view = columns.clone();
@@ -362,6 +375,7 @@ impl Settings {
             presence,
             offline,
             usage,
+            pages,
             online: shared(Button::new("Go online")),
             services: vec![],
         };
@@ -537,6 +551,12 @@ impl Settings {
 
 impl Screen for Settings {
     fn react(&mut self, root: &mut Root, event: &Event) {
+        for (name, button) in &self.pages {
+            if button.borrow_mut().was_clicked() {
+                self.desk.go(Target::Page(name, 0));
+                return;
+            }
+        }
         if self.usage.borrow_mut().was_clicked() {
             self.desk.go(Target::Page("usage", 0));
         }

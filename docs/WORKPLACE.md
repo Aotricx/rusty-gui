@@ -139,3 +139,9 @@ Choose the archive icon in Files to see how much room is left and which
 files take up the most space. **Upload proofs** uses the last free space in
 the sample account. A further upload opens Storage. Delete a file to make
 room and retry the upload, or choose **Undo** to bring the file back.
+
+## Provider keys
+
+In Settings, choose **Workspace** and **Providers**. Choose a provider to create,
+replace or remove its masked sample key. **Undo** restores the previous choice.
+The example uses invented keys in memory and never contacts a provider.

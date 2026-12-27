@@ -97,6 +97,8 @@ pub mod support;
 #[path = "autopilot.rs"]
 pub mod autopilot;
 
+#[path = "providers.rs"]
+pub mod providers;
 use data::*;
 use parts::*;
 use rusty_gui::{platform::headless::HeadlessHost, prelude::*};
@@ -126,6 +128,7 @@ pub const SCREENS: &[(&str, &str)] = &[
     ("links", "Links from a conversation"),
     ("storage", "Check available storage"),
     ("storage-full", "Free up space for uploads"),
+    ("providers", "Sample provider keys"),
     ("home", "What today brings"),
     ("chat", "A group with a long history"),
     ("new-chat", "Choose the people of a new chat"),
@@ -166,6 +169,7 @@ pub const SCREENS: &[(&str, &str)] = &[
 ];
 /// Pages that [`Target::Page`] opens from another place, and the place that stays marked.
 pub const PAGES: &[(&str, &str)] = &[
+    ("providers", "settings"),
     ("usage", "settings"),
     ("sessions", "assistant"),
     ("autopilot", "assistant"),
@@ -514,8 +518,10 @@ pub fn open(screen: &str) -> App {
     let (sessions, sessions_view) = sessions::Sessions::new(desk.clone());
     let (support, support_view) = support::Support::new(desk.clone());
     let (autopilot, autopilot_view) = autopilot::Autopilot::new(desk.clone());
+    let (providers, providers_view) = providers::Providers::new(desk.clone());
     let pages = shared(
         Pages::new()
+            .push("providers", providers_view)
             .push("autopilot", autopilot_view)
             .push("support", support_view)
             .push("sessions", sessions_view)
@@ -593,6 +599,7 @@ pub fn open(screen: &str) -> App {
         search: None,
         profile: None,
         screens: vec![
+            ("providers", Box::new(providers)),
             ("autopilot", Box::new(autopilot)),
             ("support", Box::new(support)),
             ("sessions", Box::new(sessions)),
@@ -656,6 +663,7 @@ pub fn open(screen: &str) -> App {
             store.borrow_mut().save_proofs();
             desk.go(Target::Page("storage", 0))
         }
+        "providers" => desk.go(Target::Page("providers", 0)),
         "picture" => desk.go(Target::File(413)),
         "pdf" => desk.go(Target::File(405)),
         "chat" => desk.go(Target::Chat("exhibition", None)),
