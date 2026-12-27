@@ -73,7 +73,7 @@ struct Reader {
     mark: Shared<Button>,
     list: Shared<IconButton>,
     notes: Option<PdfNotes>,
-    edit: Option<(Vec<PdfMark>, Shared<TextBox>)>,
+    edit: Option<MarkEdit>,
 }
 
 pub struct Files {
@@ -716,25 +716,12 @@ impl Reader {
                 desk.say(address, None);
             }
         }
-        if let Some((marks, input)) = self.edit.as_mut() {
-            let answer = root.take_answer("file-mark");
-            if answer == Some(DialogResult::Confirmed) || input.borrow_mut().was_submitted() {
-                let text = input.borrow().value().trim().to_owned();
-                if let Some(first) = marks.first() {
-                    notes.retain(|n| n.key != first.key);
-                }
-                if !text.is_empty() {
-                    for mut mark in marks.drain(..) {
-                        mark.label.clone_from(&text);
-                        notes.push(mark);
-                    }
-                }
+        if let Some(edit) = self.edit.as_mut() {
+            if edit.react(desk, root, notes, me) {
+                self.edit = None;
+                desk.close();
                 view.set_marks(pdf_notes::shown(notes, hidden));
-            } else if answer.is_none() {
-                return;
             }
-            self.edit = None;
-            desk.close();
             return;
         }
         // One note, with a highlight on each sheet a selection crosses.
@@ -774,21 +761,143 @@ impl Reader {
                     .with_value(&mark.label)
                     .with_placeholder("Write a note"),
             );
-            let hint = if mark.label.is_empty() {
-                "Select text first to mark a passage, or leave a note on this page."
-            } else {
-                "Clear the note and save to remove this mark."
+            let edit = MarkEdit {
+                marks,
+                input,
+                review: None,
             };
-            let dialog = Dialog::new(format!("Mark on page {}", mark.page + 1))
+            edit.open(desk);
+            self.edit = Some(edit);
+        }
+    }
+}
+
+struct MarkEdit {
+    // All pages of the same mark share a key.
+    marks: Vec<PdfMark>,
+    input: Shared<TextBox>,
+    review: Option<(Shared<ConflictChoices>, Shared<Button>)>,
+}
+impl MarkEdit {
+    fn open(&self, desk: &Desk) {
+        let mark = &self.marks[0];
+        let hint = if mark.label.is_empty() {
+            "Select text first to mark a passage, or leave a note on this page."
+        } else {
+            "Clear the note and save to remove this mark."
+        };
+        desk.ask(
+            "file-mark",
+            Dialog::new(format!("Mark on page {}", mark.page + 1))
                 .with_description(hint)
                 .with_actions("Cancel", "Save")
                 .with_form(
-                    FormRow::new("Note", input.clone()).with_label_above(),
-                    Some(input.id()),
-                );
-            desk.ask("file-mark", dialog);
-            self.edit = Some((marks, input));
+                    FormRow::new("Note", self.input.clone()).with_label_above(),
+                    Some(self.input.id()),
+                ),
+        );
+    }
+    fn compare(&mut self, desk: &Desk, mine: &str, theirs: &str) {
+        let part = ConflictPart::new("note", mine, theirs).with_labels("Keep mine", "Take theirs");
+        let choices = shared(ConflictChoices::new(vec![part]));
+        let apply = main_button("Back to editing");
+        let s = space();
+        let body = Column::new()
+            .with_gap(s.s3)
+            .push_sized(choices.clone(), Sizing::fill())
+            .push(apply.clone());
+        let title = if theirs.is_empty() {
+            "This note was removed"
+        } else {
+            "This note changed"
+        };
+        let dialog = Dialog::new(title)
+            .with_description("Keep both saves your text as a separate note.")
+            .with_body_height(s.s8 * 10.)
+            .with_content(body, None);
+        desk.ask("compare-mark", dialog);
+        self.review = Some((choices, apply));
+    }
+    // The sample has two incoming changes. Apply each to the original, never to the draft.
+    fn receive(&self, notes: &mut Vec<PdfMark>) {
+        let original = &self.marks[0];
+        if original.key != 0 || !notes.contains(original) {
+            return;
         }
+        match original.label.as_str() {
+            "Field guide" => {
+                for note in notes.iter_mut().filter(|n| n.key == original.key) {
+                    note.label = "Field guide for schools".into();
+                }
+            }
+            "Check the beam angles" => notes.retain(|n| n.key != original.key),
+            _ => {}
+        }
+    }
+    // True once the editor can close.
+    fn react(&mut self, desk: &Desk, root: &mut Root, notes: &mut Vec<PdfMark>, me: &str) -> bool {
+        use ConflictSide::*;
+        let original = &self.marks[0];
+        let mine = self.input.borrow().value().trim().to_owned();
+        let decision = if let Some((choices, apply)) = &self.review {
+            let side = choices.borrow().decisions()[0].1;
+            let label = match side {
+                Deferred => "Back to editing",
+                Both if !mine.is_empty() => "Save a copy",
+                _ => "Apply choice",
+            };
+            apply.borrow_mut().set_label(label);
+            let closed = root.take_answer("compare-mark").is_some() || !root.is_dialog_open();
+            if !closed && !apply.borrow_mut().was_clicked() {
+                return false;
+            }
+            if closed || side == Deferred {
+                self.review = None;
+                self.open(desk);
+                return false;
+            }
+            side
+        } else {
+            let answer = root.take_answer("file-mark");
+            if answer != Some(DialogResult::Confirmed) && !self.input.borrow_mut().was_submitted() {
+                return answer.is_some();
+            }
+            if mine == original.label {
+                return true;
+            }
+            self.receive(notes);
+            let current = notes.iter().find(|n| n.key == original.key);
+            let theirs = current.map_or("", |n| n.label.as_str());
+            if theirs == mine {
+                return true;
+            }
+            if theirs != original.label {
+                self.compare(desk, &mine, theirs);
+                return false;
+            }
+            First
+        };
+        if decision == Second {
+            return true;
+        }
+        let key = if decision == Both {
+            if mine.is_empty() {
+                return true;
+            }
+            desk.store.borrow_mut().id()
+        } else {
+            notes.retain(|n| n.key != original.key);
+            original.key
+        };
+        if !mine.is_empty() {
+            for mut mark in self.marks.drain(..) {
+                mark.key = key;
+                mark.label.clone_from(&mine);
+                mark.author = Some(me.into());
+                notes.push(mark);
+            }
+        }
+        true
     }
 }
 

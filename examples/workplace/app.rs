@@ -233,6 +233,7 @@ pub const SCREENS: &[(&str, &str)] = &[
     ("preview", "A picture that came with a mail"),
     ("pdf", "A guide with notes"),
     ("pdf-notes", "All notes in a document"),
+    ("pdf-conflict", "Two edits to a document note"),
     ("assistant", "Assistant threads"),
     ("approval", "A proposed mail"),
     ("answer", "A long answer with code and a table"),
@@ -899,7 +900,7 @@ fn build(screen: &str, wake: Option<rusty_gui::platform::Waker>) -> App {
             desk.go(Target::Mail(7));
             desk.wish(parts::Wish::Preview(files, 0));
         }
-        "pdf" | "pdf-notes" => desk.go(Target::File(405)),
+        "pdf" | "pdf-notes" | "pdf-conflict" => desk.go(Target::File(405)),
         "chat" => desk.go(Target::Chat("exhibition", None)),
         "new-chat" => {
             desk.go(Target::Chat("grace", None));
@@ -970,6 +971,13 @@ pub fn wait(host: &mut HeadlessHost<Root>, busy: &Cell<bool>) {
 pub fn arrive(host: &mut HeadlessHost<Root>, screen: &str) {
     settle(host);
     let done = match screen {
+        "pdf-conflict" => {
+            let _ = host.click_on("Field guide · Grace Hopper");
+            settle(host);
+            host.press_key(Key::End);
+            host.type_text(" for children");
+            host.click_on("Save")
+        }
         "pdf-notes" => host.click_on("Notes in this document"),
         "note-blocks" | "note-unsaved" => host.click_on("Append paragraph"),
         "me" | "photo" => match host.click_on("Your account") {
