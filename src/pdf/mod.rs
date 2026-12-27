@@ -19,6 +19,7 @@
 mod cmap;
 mod color;
 mod crypt;
+mod detected_headings;
 mod fax;
 mod file;
 mod filter;
@@ -40,6 +41,7 @@ mod type1;
 use crate::geometry::{Rect, Size};
 use crate::scene::ImageData;
 use crypt::Refused;
+pub use detected_headings::{DetectedHeading, DetectedHeadings};
 use file::File;
 use function::numbers;
 use object::{Dict, Lexer, Object};

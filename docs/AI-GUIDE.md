@@ -86,6 +86,7 @@ When fitting picker rows, use local heights for the header, search field and lis
 | Desktop sharing display | `DesktopView::new(name, AgentPointer::new(agent))`, `set_frame()`, `take_click()`, `ControlBar::new()`, `take_action()` |
 | OS file drop zone | `DropZone` | `DropZone::new("Drop files here")`, handles `Event::FileDrop`, `take_dropped()` |
 | Video and sound | `MediaPlayer` | `MediaPlayer::open("Reef", &file)` or `new(title, Player::open_address(url))`, `with_full_screen()`, `sound_only()`, `take_event()`. Decoders of the system or browser, pictures drawn as part of the widget |
+| Detected PDF headings | `pdf::DetectedHeadings` | Start with `fallback(&document.headings())`, feed extracted pages with `push(page, &text)` and label the candidates “Detected headings”. Drop to cancel. Scanned pictures need external recognition. |
 | PDF documents | `PdfView` | `PdfView::open(&file)`, `find()`, `go_to()`, `set_zoom()`, `take_event()` (`Address` for links outside: check, then open). For a document elsewhere implement `PdfSource`. Pages as pictures or text without a view: `pdf::PdfDocument` |
 | Recursive split panes | `PaneGrid` | `PaneGrid::new(child)`, drag-resizable dividers, split/close/maximize/restore |
 | Master-detail split | `SplitView` | `SplitView::new(items)`, `set_items(items)`, `selected_index()`, responsive list/detail view |
