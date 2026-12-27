@@ -280,3 +280,26 @@ fn large_text_leaves_room_to_write_and_send_on_a_phone() {
         }
     }
 }
+
+#[test]
+fn keyboard_focus_in_mail_has_room_inside_the_scroll_area() {
+    let theme = Theme::default_dark().with_text_scale(2.);
+    let ring = theme.focus_width + theme.focus_offset;
+    let (mut host, _) = start("compose", theme, true);
+    press(&mut host, "Copy to");
+    host.press_key(Key::Tab);
+    settle(&mut host);
+    let tree = host.accessibility_tree();
+    let subject = tree
+        .iter()
+        .find(|n| n.label == "Subject" && n.interactive)
+        .unwrap();
+    assert!(subject.focused);
+    let area = tree
+        .iter()
+        .find(|n| n.access_role == AccessRole::ScrollArea)
+        .unwrap()
+        .bounds;
+    assert!(subject.bounds.x - ring >= area.x);
+    assert!(subject.bounds.right() + ring <= area.right());
+}
