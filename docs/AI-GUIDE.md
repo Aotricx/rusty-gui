@@ -318,6 +318,14 @@ Guide: [charts.md](site/charts.md).
 | [Box plot · Which groups have the widest spread around the median?](site/charts.md#box-plot) | `SeriesChart` | `SeriesChart::box_plot("Minutes", [("Lunch", vec![6., 10., 17., 22., 28.])])` |
 | [Waterfall · How did gains and losses change the balance?](site/charts.md#waterfall) | `SeriesChart` | `SeriesChart::waterfall("Stock", 350., [("Delivery", 280.), ("Orders", -145.)])` |
 
+### Glance Cards
+Guide: [glance-home.md](site/glance-home.md) for the home. See `examples/glance_home.rs`. Every card has `with_size(GlanceSize::{Small, Medium, Large})`, or picks the layout from its rectangle, and `with_state(GlanceState::{Live, Stale(words), Offline(words), Missing(words)})`.
+
+| Need | Widget | Key Constructors & Methods |
+|---|---|---|
+| Set the temperature of a room | `Thermostat` | `Thermostat::new("Hall", 21.5).with_now(19.)`, `with_range(60., 86., 1.)`, `with_activity(ClimateActivity::Heating)`, `with_mode`, `with_plan([ClimatePeriod::new(1350, 17., "Night")], minute)`, `take_change()` |
+| Switch, dim and tint a lamp | `RoomLight` | `RoomLight::new("Desk", 70.).with_kelvin(2700., [2200., 6500.])`, `with_scenes([LightScene::new("Reading", 80.)])`, `set_on`, `set_level`, `take_changes()` |
+
 ### Living Figures
 
 Guide: [figures.md](site/figures.md). See `examples/figures.rs`.

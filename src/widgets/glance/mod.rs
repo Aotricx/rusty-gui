@@ -11,6 +11,11 @@ mod navigation;
 mod street_map;
 pub use navigation::{Navigation, RouteStep, Turn, draw_turn};
 pub use street_map::{Ground, Street, StreetMap};
+mod home_parts;
+mod room_light;
+pub use room_light::*;
+mod thermostat;
+pub use thermostat::*;
 
 /// The three layouts of a glance card. Each one is a design of its own.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]

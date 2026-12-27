@@ -1,0 +1,762 @@
+//! What the cards for home and energy share: the controls inside one card, bands,
+//! light and small signs.
+use crate::scene::ImageData;
+use crate::{
+    AccessAction, AccessRole, AccessValue, Animated, Canvas, Color, CornerRadii, Event,
+    EventResponse, FontWeight, Key, LayoutNode, MouseButton, Point, Rect, Semantics, Theme,
+    TouchPhase, UiContext, WidgetId, WidgetRole, color::Oklch, font, theme::ThemeMode,
+    theme_presets::data_color,
+};
+use std::{collections::HashMap, f32::consts::TAU};
+
+/// The size and the state every card of the home has, for a type with a `card`.
+macro_rules! card_methods {
+    () => {
+        /// One layout for good. Otherwise the rectangle decides.
+        #[must_use]
+        pub fn with_size(mut self, size: GlanceSize) -> Self {
+            self.set_size(Some(size));
+            self
+        }
+        /// How far the readings can be trusted.
+        #[must_use]
+        pub fn with_state(mut self, state: GlanceState) -> Self {
+            self.set_state(state);
+            self
+        }
+        /// Chooses the layout, or lets the rectangle decide.
+        pub fn set_size(&mut self, size: Option<GlanceSize>) {
+            self.card.set_size(size);
+        }
+        /// Says how far the readings can be trusted. What is not connected takes no orders.
+        pub fn set_state(&mut self, state: GlanceState) {
+            self.card.set_state(state);
+        }
+        /// Whether a person can give orders.
+        fn usable(&self) -> bool {
+            matches!(self.card.state(), GlanceState::Live | GlanceState::Stale(_))
+        }
+        /// How much shows of what only this size has.
+        fn seen(&self, t: &Theme) -> f32 {
+            if t.motion.reduced {
+                1.
+            } else {
+                self.card.arrival()
+            }
+        }
+    };
+}
+/// What a card answers to a screen reader, when its controls know the target.
+macro_rules! card_access {
+    () => {
+        fn handle_accessibility_action(
+            &mut self,
+            id: WidgetId,
+            action: &AccessAction,
+            _: &UiContext<'_>,
+        ) -> EventResponse {
+            let Some(act) = self.controls.access(id, action) else {
+                return EventResponse::IGNORED;
+            };
+            if let Some(act) = act {
+                self.act(act);
+            }
+            EventResponse {
+                request_focus: true,
+                request_tick: self.wants_tick(),
+                ..EventResponse::HANDLED_REPAINT
+            }
+        }
+    };
+}
+pub(super) use {card_access, card_methods};
+
+/// What a control of a card does.
+#[derive(Clone, Debug)]
+pub(super) enum Deed {
+    /// Acts once.
+    Press,
+    /// Is on or off.
+    Toggle(bool),
+    /// One of a row, of which one is chosen. Tab reaches the row as a whole.
+    Pick(bool),
+    /// A value between two ends: now, least, most, step, and how it is said.
+    Turn([f64; 4], String),
+}
+
+/// A control, where it was put last.
+#[derive(Clone, Debug)]
+struct Part {
+    key: usize,
+    rect: Rect,
+    name: String,
+    deed: Deed,
+    /// A ring takes the pointer only between these distances from its center.
+    ring: Option<(Point, f32, f32)>,
+    enabled: bool,
+}
+impl Part {
+    fn hit(&self, p: Point) -> bool {
+        self.enabled
+            && match self.ring {
+                Some((o, near, far)) => {
+                    let d = (p.x - o.x).hypot(p.y - o.y);
+                    self.rect.contains_half_open(p) && (near..far).contains(&d)
+                }
+                None => self.rect.contains_half_open(p),
+            }
+    }
+}
+
+/// What a person did.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum Act {
+    /// Pressed or chose it.
+    Press(usize),
+    /// Took hold of a value, or goes on moving it.
+    Drag(usize, Point),
+    /// Let go of it.
+    Drop(usize),
+    /// Gave up the drag. The value goes back.
+    Undo(usize),
+    /// Moved it by this many steps.
+    Step(usize, f64),
+    /// Moved it to the least or the most.
+    End(usize, bool),
+    /// Named a value.
+    Set(usize, f64),
+}
+
+/// How a control looks at the moment.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct Look {
+    pub hover: bool,
+    pub press: bool,
+    pub focus: bool,
+}
+
+/// The controls of a card. The card draws them; this knows the pointer, the finger, the keyboard
+/// and the screen reader.
+#[derive(Debug, Default)]
+pub(super) struct Controls {
+    parts: Vec<Part>,
+    ids: HashMap<usize, WidgetId>,
+    focus: Option<usize>,
+    hover: Option<usize>,
+    press: Option<usize>,
+    finger: Option<u64>,
+}
+impl Controls {
+    /// Begins a new layout. What had the keyboard keeps it.
+    pub fn start(&mut self) {
+        self.parts.clear();
+    }
+    /// Places a control. Tab goes through them in this order.
+    pub fn add(&mut self, key: usize, rect: Rect, name: impl Into<String>, deed: Deed, on: bool) {
+        if rect.is_empty() {
+            return;
+        }
+        self.ids.entry(key).or_insert_with(WidgetId::next);
+        self.parts.push(Part {
+            key,
+            rect,
+            name: name.into(),
+            deed,
+            ring: None,
+            enabled: on,
+        });
+    }
+    /// The last control is a ring around `center` and lets go of what is inside and outside of it.
+    pub fn ring(&mut self, center: Point, near: f32, far: f32) {
+        if let Some(part) = self.parts.last_mut() {
+            part.ring = Some((center, near, far));
+        }
+    }
+    fn at(&self, p: Point) -> Option<usize> {
+        self.parts.iter().find(|x| x.hit(p)).map(|x| x.key)
+    }
+    fn part(&self, key: usize) -> Option<&Part> {
+        self.parts.iter().find(|p| p.key == key)
+    }
+    /// How `key` looks.
+    pub fn look(&self, id: WidgetId, key: usize, ctx: &UiContext<'_>) -> Look {
+        Look {
+            hover: self.hover == Some(key) || self.press == Some(key),
+            press: self.press == Some(key),
+            focus: self.focus == Some(key) && ctx.is_focused(id) && ctx.focus_visible,
+        }
+    }
+    /// Where `key` can be pressed.
+    pub fn rect(&self, key: usize) -> Rect {
+        self.part(key).map_or(Rect::ZERO, |p| p.rect)
+    }
+    /// Whether `key` is there and can be used.
+    pub fn enabled(&self, key: usize) -> bool {
+        self.part(key).is_some_and(|p| p.enabled)
+    }
+    /// Whether `key` is on or chosen.
+    pub fn is_on(&self, key: usize) -> bool {
+        self.part(key)
+            .is_some_and(|p| matches!(p.deed, Deed::Toggle(true) | Deed::Pick(true)))
+    }
+    /// The controls for the layout tree.
+    pub fn nodes(&self) -> Vec<LayoutNode> {
+        let row = |p: &&Part| matches!(p.deed, Deed::Pick(_));
+        let many = self.parts.iter().filter(row).count();
+        let mut place = 0;
+        self.parts
+            .iter()
+            .map(|p| {
+                let role = match p.deed {
+                    Deed::Press | Deed::Toggle(_) => AccessRole::Button,
+                    Deed::Pick(_) => AccessRole::Radio,
+                    Deed::Turn(..) => AccessRole::Slider,
+                };
+                let mut s = Semantics::new(role).named(&p.name).disabled(!p.enabled);
+                match &p.deed {
+                    Deed::Press => {}
+                    Deed::Toggle(on) => s = s.pressed(*on),
+                    Deed::Pick(on) => {
+                        place += 1;
+                        s = s.checked(*on).with_place(place, many);
+                    }
+                    Deed::Turn([now, min, max, step], text) => {
+                        s = s.with_value(AccessValue::Number {
+                            now: *now,
+                            min: *min,
+                            max: *max,
+                            step: *step,
+                            text: Some(text.clone()),
+                        });
+                    }
+                }
+                LayoutNode::new(self.ids[&p.key], &p.name, WidgetRole::Control, p.rect)
+                    .with_interactive(p.enabled)
+                    .with_semantics(s)
+            })
+            .collect()
+    }
+    /// Where Tab stops: every control, but of a row only the chosen one.
+    fn stops(&self) -> Vec<usize> {
+        let chosen = self
+            .parts
+            .iter()
+            .any(|p| p.enabled && matches!(p.deed, Deed::Pick(true)));
+        let mut first = !chosen;
+        self.parts
+            .iter()
+            .filter(|p| {
+                p.enabled
+                    && match p.deed {
+                        Deed::Pick(on) => on || std::mem::take(&mut first),
+                        _ => true,
+                    }
+            })
+            .map(|p| p.key)
+            .collect()
+    }
+    /// Goes through the controls with the keyboard, the pointer or a finger.
+    pub fn event(
+        &mut self,
+        id: WidgetId,
+        e: &Event,
+        ctx: &UiContext<'_>,
+    ) -> (EventResponse, Option<Act>) {
+        const REPAINT: EventResponse = EventResponse::HANDLED_REPAINT;
+        let none = (EventResponse::IGNORED, None);
+        match *e {
+            Event::FocusLost => {
+                let act = self.press.take().map(Act::Undo);
+                self.focus = None;
+                self.hover = None;
+                self.finger = None;
+                let response = EventResponse {
+                    needs_repaint: true,
+                    ..EventResponse::IGNORED
+                };
+                (response, act)
+            }
+            Event::PointerMove(pos) => {
+                if let Some(key) = self.press {
+                    return (REPAINT, self.dragged(key, pos));
+                }
+                let hover = self.at(pos);
+                let changed = hover != self.hover;
+                self.hover = hover;
+                let response = EventResponse {
+                    needs_repaint: changed,
+                    cursor: hover.map(|_| crate::input::CursorIcon::Pointer),
+                    ..EventResponse::IGNORED
+                };
+                (response, None)
+            }
+            Event::PointerDown {
+                pos,
+                button: MouseButton::Left,
+                ..
+            } => self.down(id, pos, ctx),
+            // A finger on a value moves it instead of the page. Everything else stays a tap.
+            Event::Touch {
+                id: finger,
+                phase: TouchPhase::Started,
+                pos,
+            } if self.finger.is_none()
+                && self.at(pos).is_some_and(|k| {
+                    self.part(k)
+                        .is_some_and(|p| matches!(p.deed, Deed::Turn(..)))
+                }) =>
+            {
+                self.finger = Some(finger);
+                self.down(id, pos, ctx)
+            }
+            Event::Touch {
+                id: finger,
+                phase,
+                pos,
+            } if self.finger == Some(finger) => {
+                let Some(key) = self.press else {
+                    self.finger = None;
+                    return none;
+                };
+                match phase {
+                    TouchPhase::Started | TouchPhase::Moved => (REPAINT, self.dragged(key, pos)),
+                    TouchPhase::Ended => {
+                        self.finger = None;
+                        self.press = None;
+                        (REPAINT, Some(Act::Drop(key)))
+                    }
+                    TouchPhase::Cancelled => {
+                        self.finger = None;
+                        self.press = None;
+                        (REPAINT, Some(Act::Undo(key)))
+                    }
+                }
+            }
+            Event::PointerUp {
+                pos,
+                button: MouseButton::Left,
+                ..
+            } => {
+                let Some(key) = self.press.take() else {
+                    return none;
+                };
+                self.hover = self.at(pos);
+                let turned = self
+                    .part(key)
+                    .is_some_and(|p| matches!(p.deed, Deed::Turn(..)));
+                // The touch host ends a press that became a scroll outside of the window.
+                let act = if turned && pos == Point::new(-1., -1.) {
+                    Some(Act::Undo(key))
+                } else if turned {
+                    Some(Act::Drop(key))
+                } else {
+                    (self.hover == Some(key)).then_some(Act::Press(key))
+                };
+                (REPAINT, act)
+            }
+            Event::KeyDown { key, modifiers, .. } => {
+                if key == Key::Escape {
+                    let held = self.press.take();
+                    return held.map_or(none, |k| (REPAINT, Some(Act::Undo(k))));
+                }
+                let mine = ctx.is_focused(id);
+                if key == Key::Tab {
+                    if !mine && ctx.focused.is_some() {
+                        return none;
+                    }
+                    return (self.tab(modifiers.shift), None);
+                }
+                if !mine {
+                    return none;
+                }
+                self.key(key).map_or(none, |act| {
+                    if let Act::Press(k) = act {
+                        self.focus = Some(k);
+                    }
+                    (REPAINT, Some(act))
+                })
+            }
+            _ => none,
+        }
+    }
+    fn down(
+        &mut self,
+        id: WidgetId,
+        pos: Point,
+        ctx: &UiContext<'_>,
+    ) -> (EventResponse, Option<Act>) {
+        let Some(key) = self.at(pos) else {
+            let response = EventResponse {
+                release_focus: ctx.is_focused(id),
+                ..EventResponse::IGNORED
+            };
+            return (response, None);
+        };
+        self.press = Some(key);
+        self.hover = Some(key);
+        self.focus = Some(key);
+        let response = EventResponse {
+            request_focus: true,
+            ..EventResponse::HANDLED_REPAINT
+        };
+        (response, self.dragged(key, pos))
+    }
+    fn dragged(&self, key: usize, pos: Point) -> Option<Act> {
+        let part = self.part(key)?;
+        matches!(part.deed, Deed::Turn(..)).then_some(Act::Drag(key, pos))
+    }
+    fn tab(&mut self, back: bool) -> EventResponse {
+        let stops = self.stops();
+        let at = self
+            .focus
+            .and_then(|k| stops.iter().position(|stop| *stop == k));
+        let next = match (at, back) {
+            (None, false) => Some(0),
+            (None, true) => stops.len().checked_sub(1),
+            (Some(i), false) => Some(i + 1),
+            (Some(i), true) => i.checked_sub(1),
+        };
+        self.focus = next.and_then(|i| stops.get(i).copied());
+        if self.focus.is_some() {
+            EventResponse {
+                request_focus: true,
+                ..EventResponse::HANDLED_REPAINT
+            }
+        } else {
+            EventResponse {
+                release_focus: true,
+                needs_repaint: true,
+                ..EventResponse::IGNORED
+            }
+        }
+    }
+    fn key(&self, key: Key) -> Option<Act> {
+        let at = self.focus?;
+        let part = self.part(at).filter(|p| p.enabled)?;
+        match part.deed {
+            Deed::Turn(..) => Some(match key {
+                Key::ArrowUp | Key::ArrowRight => Act::Step(at, 1.),
+                Key::ArrowDown | Key::ArrowLeft => Act::Step(at, -1.),
+                Key::PageUp => Act::Step(at, 10.),
+                Key::PageDown => Act::Step(at, -10.),
+                Key::Home => Act::End(at, false),
+                Key::End => Act::End(at, true),
+                _ => return None,
+            }),
+            Deed::Pick(_) => {
+                let row: Vec<_> = self
+                    .parts
+                    .iter()
+                    .filter(|p| p.enabled && matches!(p.deed, Deed::Pick(_)))
+                    .map(|p| p.key)
+                    .collect();
+                let i = row.iter().position(|k| *k == at)?;
+                let i = match key {
+                    Key::ArrowUp | Key::ArrowLeft => (i + row.len() - 1) % row.len(),
+                    Key::ArrowDown | Key::ArrowRight => (i + 1) % row.len(),
+                    Key::Home => 0,
+                    Key::End => row.len() - 1,
+                    Key::Enter | Key::Character(' ') => i,
+                    _ => return None,
+                };
+                Some(Act::Press(row[i]))
+            }
+            _ => matches!(key, Key::Enter | Key::Character(' ')).then_some(Act::Press(at)),
+        }
+    }
+    /// What a screen reader asks of one of the controls.
+    pub fn access(&mut self, id: WidgetId, action: &AccessAction) -> Option<Option<Act>> {
+        let part = self
+            .parts
+            .iter()
+            .find(|p| p.enabled && self.ids.get(&p.key) == Some(&id))?;
+        let key = part.key;
+        let turns = matches!(part.deed, Deed::Turn(..));
+        let act = match action {
+            AccessAction::Focus => None,
+            AccessAction::Press if !turns => Some(Act::Press(key)),
+            AccessAction::Increment if turns => Some(Act::Step(key, 1.)),
+            AccessAction::Decrement if turns => Some(Act::Step(key, -1.)),
+            AccessAction::SetValueNumber(v) if turns && v.is_finite() => Some(Act::Set(key, *v)),
+            _ => return None,
+        };
+        self.focus = Some(key);
+        Some(act)
+    }
+}
+
+/// Takes `value` a frame nearer to `target`.
+pub(super) fn tick(value: &mut Animated<f32>, target: f32, e: &Event, t: &Theme) -> EventResponse {
+    let before = value.value();
+    value.set_target(target, &t.motion);
+    if let Event::Tick { dt_ms } = e {
+        value.advance(*dt_ms, &t.motion);
+    }
+    EventResponse {
+        needs_repaint: before != value.value(),
+        request_tick: value.active(),
+        ..EventResponse::IGNORED
+    }
+}
+
+/// The hue between two data colors, bright enough for a large shape. `light` is its lightness
+/// on a pale card; a dark one gets a little more.
+fn between(t: &Theme, [a, b]: [usize; 2], k: f32, light: f32) -> Color {
+    let hue = |i| data_color(t, i).to_oklch().h.rem_euclid(360.);
+    let more = if t.mode == ThemeMode::Dark { 0.06 } else { 0. };
+    let hue = hue(a) + (hue(b) - hue(a)) * k;
+    Color::from_oklch(Oklch::new(light + more, 0.19, hue))
+}
+/// Warm light, from the amber of a candle at 0 to the red of a stove at 1.
+pub(super) fn warm(t: &Theme, k: f32) -> Color {
+    let k = k.clamp(0., 1.);
+    if k < 0.5 {
+        between(t, [3, 1], 0.6 + k * 0.96, 0.77 - k * 0.16)
+    } else {
+        between(t, [1, 7], (k - 0.5) * 1.5 + 0.12, 0.69 - (k - 0.5) * 0.1)
+    }
+}
+/// Cool light, from deep blue at 0 to the color of shallow water at 1.
+pub(super) fn cool(t: &Theme, k: f32) -> Color {
+    let k = k.clamp(0., 1.);
+    between(t, [0, 2], k * 0.8, 0.62 + k * 0.1)
+}
+
+/// The point of a circle at `turn`, clockwise from the top.
+pub(super) fn on_ring(o: Point, r: f32, turn: f32) -> Point {
+    let (sin, cos) = (TAU * turn).sin_cos();
+    Point::new(o.x + sin * r, o.y - cos * r)
+}
+
+/// A band along a circle with round ends, in one piece, so that it may be translucent.
+pub(super) fn band(
+    c: &mut Canvas<'_>,
+    o: Point,
+    r: f32,
+    width: f32,
+    [from, to]: [f32; 2],
+    color: Color,
+) {
+    if r <= 0. || width <= 0. || to < from {
+        return;
+    }
+    let half = width * 0.5;
+    let steps = ((to - from) * TAU * r / 2.5).ceil().clamp(1., 400.) as usize;
+    let turn = |i: usize| from + (to - from) * i as f32 / steps as f32;
+    let mut points = Vec::with_capacity(steps * 2 + 28);
+    points.extend((0..=steps).map(|i| on_ring(o, r + half, turn(i))));
+    let cap = |points: &mut Vec<Point>, at: f32, start: f32| {
+        let middle = on_ring(o, r, at);
+        points.extend((1..12).map(|i| on_ring(middle, half, start + i as f32 / 24.)));
+    };
+    cap(&mut points, to, to);
+    points.extend((0..=steps).rev().map(|i| on_ring(o, r - half, turn(i))));
+    cap(&mut points, from, from + 0.5);
+    c.fill_polygon(&points, color);
+}
+
+/// A band whose color changes on the way. The colors have to be opaque. `round` says which of
+/// the two ends is round.
+pub(super) fn blended_band(
+    c: &mut Canvas<'_>,
+    o: Point,
+    r: f32,
+    width: f32,
+    [from, to]: [f32; 2],
+    round: [bool; 2],
+    color: impl Fn(f32) -> Color,
+) {
+    if to <= from {
+        return;
+    }
+    let parts = ((to - from) * TAU * r / 3.).ceil().clamp(1., 200.) as usize;
+    for (end, round, k) in [(from, round[0], 0.), (to, round[1], 1.)] {
+        if round {
+            band(c, o, r, width, [end, end], color(k));
+        }
+    }
+    let half = width * 0.5;
+    let turn = |k: f32| from + (to - from) * k / parts as f32;
+    for i in 0..parts {
+        // Each part lies a little under the next, so that no joint shows.
+        let (a, b) = (turn(i as f32), turn((i as f32 + 1.6).min(parts as f32)));
+        let points = [
+            on_ring(o, r + half, a),
+            on_ring(o, r + half, b),
+            on_ring(o, r - half, b),
+            on_ring(o, r - half, a),
+        ];
+        c.fill_polygon(&points, color((i as f32 + 0.5) / parts as f32));
+    }
+}
+
+/// Soft light around `at`, cut off by the round corners of `card`.
+pub(super) fn light(
+    c: &mut Canvas<'_>,
+    card: Rect,
+    corner: f32,
+    at: Point,
+    reach: Point,
+    color: Color,
+    strength: f32,
+) {
+    const SIDE: u32 = 48;
+    if strength <= 0.004 {
+        return;
+    }
+    let mut rgba = Vec::with_capacity((SIDE * SIDE * 4) as usize);
+    for y in 0..SIDE {
+        for x in 0..SIDE {
+            let to = |v: u32| (v as f32 + 0.5) / SIDE as f32 * 2. - 1.;
+            let near = (1. - to(x).hypot(to(y))).max(0.);
+            let a = near * near * (3. - 2. * near) * 255.;
+            rgba.extend([color.r, color.g, color.b, a.round() as u8]);
+        }
+    }
+    if let Some(image) = ImageData::new(SIDE, SIDE, rgba) {
+        let place = Rect::new(at.x - reach.x, at.y - reach.y, reach.x * 2., reach.y * 2.);
+        let Some(seen) = place.intersection(&card) else {
+            return;
+        };
+        // Only the corners the light reaches are round.
+        let round = |x: bool, y: bool| if x && y { corner } else { 0. };
+        let (l, t) = (seen.x <= card.x, seen.y <= card.y);
+        let (r, b) = (seen.right() >= card.right(), seen.bottom() >= card.bottom());
+        let radii = CornerRadii {
+            top_left: round(l, t),
+            top_right: round(r, t),
+            bottom_right: round(r, b),
+            bottom_left: round(l, b),
+        };
+        c.draw_image(&image, place, seen, radii, strength);
+    }
+}
+
+/// A small sign of its own, on a field of 24 by 24.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Sign {
+    Fan,
+}
+impl Sign {
+    /// Closed shapes, and lines.
+    const fn paths(self) -> (&'static str, &'static str) {
+        match self {
+            Self::Fan => (
+                "M11.2 10C8.4 8.2 8 3 12 2.6C15.6 2.4 16.2 6.4 13.2 10ZM14 11.2C15.8 8.4 21 8 21.4 12C21.6 15.6 17.6 16.2 14 13.2ZM12.8 14C15.6 15.8 16 21 12 21.4C8.4 21.6 7.8 17.6 10.8 14ZM10 12.8C8.2 15.6 3 16 2.6 12C2.4 8.4 6.4 7.8 10 10.8Z",
+                "",
+            ),
+        }
+    }
+}
+/// Draws a sign in the middle of `r`.
+pub(super) fn draw_sign(c: &mut Canvas<'_>, r: Rect, sign: Sign, width: f32, color: Color) {
+    let (shapes, lines) = sign.paths();
+    let scale = r.width.min(r.height) / 24.;
+    let at = |p: &Point| {
+        Point::new(
+            r.center().x + (p.x - 12.) * scale,
+            r.center().y + (p.y - 12.) * scale,
+        )
+    };
+    let flat = 0.2 / scale.max(0.1);
+    for line in crate::svg::parse_path_data(shapes).flatten(flat) {
+        let points: Vec<_> = line.points.iter().map(at).collect();
+        c.fill_polygon(&points, color);
+    }
+    for line in crate::svg::parse_path_data(lines).flatten(flat) {
+        let mut points: Vec<_> = line.points.iter().map(at).collect();
+        if line.closed {
+            points.extend(points.first().copied());
+        }
+        for pair in points.windows(2) {
+            c.draw_line(pair[0], pair[1], width, color);
+        }
+    }
+}
+
+/// One line of text at the left, in the middle or at the right of `r`, as high as `r` allows.
+pub(super) fn text(
+    c: &mut Canvas<'_>,
+    r: Rect,
+    words: &str,
+    (size, weight): (f32, FontWeight),
+    ink: Color,
+    side: f32,
+) {
+    let words = crate::untrusted::display_text(words);
+    let width = font::measure_text(&words, size, weight).width.ceil();
+    let free = (r.width - width).max(0.);
+    let r = Rect::new(r.x + free * side, r.y, r.width.min(width + 1.), r.height);
+    crate::widgets::line_label(c, r, &words, size, weight, ink, false);
+}
+
+/// The lightest neutral color of either mode: paper, or a lit wall.
+pub(super) fn paper(t: &Theme) -> Color {
+    let p = &t.palette;
+    match t.mode {
+        ThemeMode::Dark => p.neutral_scale.step(12),
+        ThemeMode::Light => p.neutral_scale.step(1),
+    }
+}
+/// The one of the two inks that reads better on `ground`.
+pub(super) fn ink_on(ground: Color, t: &Theme) -> Color {
+    let (a, b) = (
+        t.palette.neutral_scale.step(1),
+        t.palette.neutral_scale.step(12),
+    );
+    if a.contrast_ratio(ground) > b.contrast_ratio(ground) {
+        a
+    } else {
+        b
+    }
+}
+/// How far along `r` a pointer is, from 0 to 1. Both ends can be reached.
+pub(super) fn along(r: Rect, x: f32) -> f64 {
+    let end = r.height * 0.5;
+    f64::from(((x - r.x - end) / (r.width - end * 2.).max(1.)).clamp(0., 1.))
+}
+
+/// The quiet fill of a button or a track, which shows on a card of either mode.
+pub(super) fn well(t: &Theme) -> Color {
+    match t.mode {
+        ThemeMode::Dark => t.palette.surface_sunken,
+        ThemeMode::Light => t.palette.neutral_scale.step(3),
+    }
+}
+
+/// The disc of a round button with its sign.
+pub(super) fn round_button(
+    c: &mut Canvas<'_>,
+    r: Rect,
+    look: Look,
+    enabled: bool,
+    t: &Theme,
+    sign: impl FnOnce(&mut Canvas<'_>, Rect, Color),
+) {
+    let p = &t.palette;
+    let fill = match look {
+        Look { press: true, .. } => p.press,
+        Look { hover: true, .. } => p.hover,
+        _ => well(t),
+    };
+    let radius = CornerRadii::all(r.height * 0.5);
+    c.fill_rounded_rect(r, radius, fill);
+    if t.mode == ThemeMode::Dark {
+        c.stroke_rounded_rect(r, radius, t.border_width(), p.border_subtle);
+    }
+    if look.focus {
+        c.draw_focus_ring(r, radius, t.focus_width, t.focus_offset, p.focus);
+    }
+    let side = t.spacing.s4;
+    let o = r.center();
+    let ink = if enabled {
+        p.text
+    } else {
+        p.muted.mix(p.surface, 0.5)
+    };
+    sign(
+        c,
+        Rect::new(o.x - side * 0.5, o.y - side * 0.5, side, side),
+        ink,
+    );
+}

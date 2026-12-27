@@ -1,0 +1,246 @@
+//! The glance cards about the home: what a person does with them, and where everything stands.
+use rusty_gui::{AccessAction, platform::headless::HeadlessHost, prelude::*};
+
+const SIZES: [GlanceSize; 3] = GlanceSize::ALL;
+
+/// Lays a card out in every size, theme and way to touch it, and looks for faults.
+fn everywhere<W: Widget>(make: impl Fn(GlanceSize, GlanceState) -> W) {
+    let states = [
+        GlanceState::Live,
+        GlanceState::Stale("12 min ago".into()),
+        GlanceState::Offline("Not connected".into()),
+        GlanceState::Missing("No reading yet".into()),
+    ];
+    for theme in [Theme::default_dark(), Theme::default_light()] {
+        for compact in [false, true] {
+            for size in SIZES {
+                for state in &states {
+                    let ideal = size.ideal_size();
+                    let (w, h) = (ideal.width as u32, ideal.height as u32);
+                    let card = make(size, state.clone());
+                    let mut host = HeadlessHost::new(card, theme.clone(), w, h, 1., compact)
+                        .with_padding(Insets::all(0.));
+                    let found = host.audit();
+                    assert!(found.is_empty(), "{size:?} {state:?} {compact}: {found:#?}");
+                    assert!(!host.is_tick_armed(), "{size:?} {state:?} asks for frames");
+                    host.render();
+                    if let Some(words) = state.words() {
+                        let root = host.widget.id();
+                        let tree = host.accessibility_tree();
+                        let said = tree.find(root).is_some_and(|n| n.label.contains(words));
+                        assert!(said, "{size:?} does not say {words:?}");
+                    }
+                }
+            }
+        }
+    }
+}
+fn host<W: Widget>(card: W, size: GlanceSize) -> HeadlessHost<W> {
+    let ideal = size.ideal_size();
+    let (w, h) = (ideal.width as u32, ideal.height as u32);
+    let mut host = HeadlessHost::new(card, Theme::default_dark(), w, h, 1., false)
+        .with_padding(Insets::all(0.));
+    host.layout();
+    host
+}
+fn down(pos: Point) -> Event {
+    Event::PointerDown {
+        pos,
+        button: MouseButton::Left,
+        modifiers: Modifiers::default(),
+    }
+}
+fn up(pos: Point) -> Event {
+    Event::PointerUp {
+        pos,
+        button: MouseButton::Left,
+        modifiers: Modifiers::default(),
+    }
+}
+
+fn room() -> Thermostat {
+    Thermostat::new("Living room", 21.)
+        .with_now(19.5)
+        .with_activity(ClimateActivity::Heating)
+        .with_humidity(46)
+        .with_fan(false)
+        .with_plan(
+            [
+                ClimatePeriod::new(1350, 17., "Night"),
+                ClimatePeriod::new(420, 21., "Day"),
+            ],
+            600,
+        )
+}
+
+#[test]
+fn a_thermostat_stands_right_in_every_size_and_state() {
+    everywhere(|size, state| room().with_size(size).with_state(state));
+}
+
+#[test]
+fn the_target_changes_by_button_key_and_screen_reader() {
+    for size in SIZES {
+        let mut h = host(room().with_size(size), size);
+        h.click_on("Warmer").unwrap();
+        assert_eq!(h.widget.take_change(), Some(ThermostatChange::Target(21.5)));
+        // The keyboard comes to the dome first.
+        h.press_key(Key::Escape);
+        let mut h = host(room().with_size(size), size);
+        h.press_key(Key::Tab);
+        h.press_key(Key::ArrowDown);
+        assert_eq!(h.widget.take_change(), Some(ThermostatChange::Target(20.5)));
+        h.press_key(Key::End);
+        assert_eq!(h.widget.target(), 30.);
+        let dome = h.layout().children[0].id;
+        h.perform_accessibility_action(dome, &AccessAction::SetValueNumber(18.2));
+        assert_eq!(h.widget.target(), 18.);
+        let tree = h.accessibility_tree();
+        let said = tree.find(dome).and_then(|n| n.value.clone());
+        assert_eq!(said.map(|v| v.display()).as_deref(), Some("18.0°"));
+    }
+}
+
+#[test]
+fn a_range_given_later_keeps_the_target_the_app_gave() {
+    let card = Thermostat::new("Studio", 71.).with_range(60., 86., 1.);
+    assert_eq!(card.target(), 71.);
+}
+
+#[test]
+fn turning_the_dome_counts_once_and_escape_takes_it_back() {
+    let size = GlanceSize::Large;
+    let mut h = host(room().with_size(size), size);
+    let dome = h.layout().children[0].bounds;
+    // The top of the dome is the middle of the scale, its left foot the lowest target.
+    let top = Point::new(dome.center().x, 34.);
+    let left = Point::new(dome.center().x - 94., 128.);
+    h.dispatch(&down(top));
+    assert_eq!(h.widget.target(), 20.);
+    assert_eq!(h.widget.take_change(), None);
+    h.dispatch(&Event::PointerMove(left));
+    let low = h.widget.target();
+    assert!(low < 12., "{low}");
+    // The device answers in the middle of the drag. The hand wins.
+    h.widget.set_target(28.);
+    assert_eq!(h.widget.target(), low);
+    h.dispatch(&up(left));
+    assert_eq!(h.widget.take_change(), Some(ThermostatChange::Target(low)));
+    assert_eq!(h.widget.take_change(), None);
+    h.dispatch(&down(top));
+    h.press_key(Key::Escape);
+    h.dispatch(&up(top));
+    assert_eq!(h.widget.target(), low);
+    assert_eq!(h.widget.take_change(), None);
+}
+
+#[test]
+fn a_finger_on_the_band_turns_it_and_one_inside_scrolls_the_page() {
+    let size = GlanceSize::Large;
+    let mut h = host(room().with_size(size), size);
+    let touch = |id, phase, x: f32, y: f32| Event::Touch {
+        id,
+        phase,
+        pos: Point::new(x, y),
+    };
+    assert!(
+        !h.dispatch(&touch(1, TouchPhase::Started, 170., 120.))
+            .handled
+    );
+    h.dispatch(&touch(1, TouchPhase::Ended, 170., 120.));
+    assert!(
+        h.dispatch(&touch(2, TouchPhase::Started, 170., 34.))
+            .handled
+    );
+    assert!(h.dispatch(&touch(2, TouchPhase::Moved, 240., 66.)).handled);
+    let target = h.widget.target();
+    assert!(target > 24., "{target}");
+    h.dispatch(&touch(2, TouchPhase::Cancelled, 240., 66.));
+    assert_eq!(h.widget.target(), 21.);
+}
+
+#[test]
+fn off_shows_the_room_and_takes_no_target_and_offline_takes_nothing() {
+    let size = GlanceSize::Large;
+    let mut h = host(room().with_size(size), size);
+    h.click_on("Off").unwrap();
+    assert_eq!(
+        h.widget.take_change(),
+        Some(ThermostatChange::Mode(ClimateMode::Off))
+    );
+    let _ = h.click_on("Warmer");
+    assert_eq!(h.widget.take_change(), None);
+    let off = GlanceState::Offline("Not connected".into());
+    let mut h = host(room().with_size(size).with_state(off), size);
+    let _ = h.click_on("Warmer");
+    let _ = h.click_on("Fan auto");
+    assert_eq!(h.widget.take_change(), None);
+}
+
+#[test]
+fn the_dome_glides_and_then_asks_for_no_more_frames() {
+    let size = GlanceSize::Medium;
+    let mut h = host(room().with_size(size), size);
+    h.widget.set_target(26.);
+    h.layout();
+    assert!(h.is_tick_armed());
+    let mut frames = 0;
+    while h.step_tick(16.).is_some() && frames < 100 {
+        frames += 1;
+    }
+    assert!((5..40).contains(&frames), "{frames}");
+    h.theme.motion.reduced = true;
+    h.widget.set_target(12.);
+    h.layout();
+    h.step_tick(16.);
+    assert!(!h.is_tick_armed());
+}
+
+fn lamp() -> RoomLight {
+    RoomLight::new("Dining table", 70.)
+        .with_kelvin(3000., [2200., 6500.])
+        .with_scenes([
+            LightScene::new("Dinner", 35.).with_kelvin(2400.),
+            LightScene::new("Work", 100.).with_kelvin(5000.),
+        ])
+}
+
+#[test]
+fn a_lamp_stands_right_in_every_size_and_state() {
+    everywhere(|size, state| lamp().with_size(size).with_state(state));
+}
+
+#[test]
+fn a_lamp_switches_and_keeps_its_brightness() {
+    for size in SIZES {
+        let mut h = host(lamp().with_size(size), size);
+        h.click_on("Light").unwrap();
+        assert!(!h.widget.is_on());
+        assert_eq!(h.widget.level(), 70.);
+        assert_eq!(h.widget.take_changes(), [LightChange::On(false)]);
+    }
+}
+
+#[test]
+fn a_lamp_follows_the_hand_and_scenes_set_both() {
+    let size = GlanceSize::Large;
+    let mut h = host(lamp().with_size(size).with_on(false), size);
+    let tree = h.accessibility_tree();
+    let bar = tree.find_by_name("Brightness").unwrap().bounds;
+    let far = Point::new(bar.right() - 1., bar.center().y);
+    h.dispatch(&down(bar.center()));
+    h.dispatch(&Event::PointerMove(far));
+    // Turning it up switches it on, and many steps are one change.
+    assert!(h.widget.is_on());
+    assert_eq!(h.widget.take_changes(), [LightChange::Level(100.)]);
+    h.press_key(Key::Escape);
+    assert_eq!(h.widget.level(), 70.);
+    h.widget.take_changes();
+    h.click_on("Dinner").unwrap();
+    assert_eq!(h.widget.take_changes(), [LightChange::Scene(0)]);
+    assert_eq!((h.widget.level(), h.widget.kelvin()), (35., Some(2400.)));
+    let tree = h.accessibility_tree();
+    let warmth = tree.find_by_name("Warmth").unwrap().id;
+    h.perform_accessibility_action(warmth, &AccessAction::Increment);
+    assert_eq!(h.widget.take_changes(), [LightChange::Kelvin(2500.)]);
+}
