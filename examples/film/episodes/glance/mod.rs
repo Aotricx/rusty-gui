@@ -380,8 +380,9 @@ impl Subject for Tile<'_> {
         c.fill_rounded_rect(card, round, theme.palette.surface);
         let edge = theme.palette.border_subtle;
         c.stroke_rounded_rect(card, round, theme.border_width(), edge);
-        // As far from the edges that move as a corner of what is in it needs.
-        let inner = Rect::new(0., 0., card.right() - 8., card.bottom() - 8.);
+        // Rows on their way can start beside the card. The edges that move keep the room that a
+        // corner of what is in it needs.
+        let inner = Rect::new(card.x, card.y, card.width - 8., card.height - 8.);
         c.push_clip(inner);
         host.widget.paint(&mut c, &ctx);
         c.pop_clip();
