@@ -104,6 +104,19 @@ pub(super) fn formats(region: &str) -> Formats {
         _ => "HH:mm",
     };
     let mut result = Formats::from_patterns(numeric, spelled, time);
+    result.separators = match region {
+        "CH" | "LI" => ['’', '.'],
+        "FR" => ['\u{202f}', ','],
+        r if lists("FI SE NO PL CZ SK RU UA EE LV LT HU BG BY KZ PT ZA", r) => ['\u{a0}', ','],
+        r if lists(
+            "DE AT ES IT DK NL BE GR BR AR CL CO UY VE IS TR RO SI HR RS BA ID VN",
+            r,
+        ) =>
+        {
+            ['.', ',']
+        }
+        _ => [',', '.'],
+    };
     result.first_weekday = if lists(SUNDAY, region) {
         0
     } else if lists(SATURDAY, region) {

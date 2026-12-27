@@ -624,7 +624,7 @@ pub use fields::{
 pub use fields::{IdentityToken, recipient_tokens};
 pub use figures::{
     ActivityCalendar, AnimatedNumber, BarChart, BarDirection, Gauge, GaugeZone, GlowFrame,
-    NumberSize, ZoneTone,
+    NumberSize, SeriesChart, ZoneTone,
 };
 pub use guides::{
     CompareSlider, GuidedTour, KanbanBoard, KanbanCard, KanbanColumn, KanbanMove, Step, Stepper,
