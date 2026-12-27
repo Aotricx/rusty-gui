@@ -634,7 +634,8 @@ impl Screen for Mails {
             };
             let row = ListRowItem::new(mail.id.to_string(), who)
                 .with_description(format!("{subject}\n{}", mail.excerpt()))
-                .with_meta(mail.at.short());
+                .with_meta(mail.at.short())
+                .with_selected(self.open.is_some_and(|id| thread.contains(&id)));
             rows.push(if mail.invites.is_some() {
                 row.with_badge("Invitation")
             } else if mail.replied {

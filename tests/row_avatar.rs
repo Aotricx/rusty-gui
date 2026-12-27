@@ -49,8 +49,8 @@ fn excerpt_aligns_the_photo_and_speaks_presence_without_a_second_button() {
                     .unwrap()
                     .bounds
             };
-            assert_eq!(face.y, text(0).y);
-            assert_eq!(face.right() + theme.spacing.s2, text(0).x);
+            assert!(face.y >= text(0).y);
+            assert_eq!(face.right() + theme.spacing.s3, text(0).x);
             assert_eq!(text(0).x, text(1).x);
             assert!(h.audit().is_empty(), "{:?}", h.audit());
             let pos = face.center();

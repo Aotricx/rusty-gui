@@ -501,9 +501,10 @@ impl List {
         } else {
             s.s5
         };
-        let gap = match leading {
-            Some(Leading::Avatar(_)) => s.s3,
-            _ => s.s2,
+        let gap = if self.accessories.avatars != 0 {
+            s.s3
+        } else {
+            s.s2
         };
         let art_x = r.x + marks;
         let start = marks + if leading.is_some() { side + gap } else { 0. };

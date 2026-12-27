@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- **A whole workplace app as an example.** `cargo run --release --example workplace` opens home, chat and mail with a reader and an editor, in a wide window and as on a phone (`--compact`). Everything works in memory. More screens follow.
+- **`PageColumns`** shows folders, a list and what was chosen in it side by side, and one at a time on a phone.
+- **`MarkdownView::with_natural_size`** makes formatted text as large as its words, for messages and cards.
+- **Rows with excerpts** keep status and time at the end of the title's line, also in a narrow list, where they took a line of their own.
+- **`file_size`** writes 2310000 bytes as "2.3 MB", as an `AttachmentTray` now does.
+- **`Container::with_fill` and `with_max_width`, `Rule::with_label`, `FormRow::with_label_above`, `MessageEnvelope::with_subject_visible`, `TabBar::set_selected`, `List::set_selected_id` and `Document::plain_text`.**
+- **A divider that cannot move offers no slider** in a `PaneGrid`, and an `ActionStrip` too narrow for its names shows the icons alone.
+- **A `RichText` without links** takes only the height of its words, and is no target to press. It asked for the height of a button on a phone.
 - **A scene behind a window keeps its rate on a Mac.** An animation that asks for fewer pictures than the display shows (`tick_interval_ms`) waited its whole interval anew after each picture was drawn: 30 a second came out as 20. The wait now counts from the last tick. `examples/scene_pace` measures it.
 - **A wait that goes on while the computer sleeps.** `platform::power::wait_through_sleep` is over as soon as the computer wakes, when its time has passed. `thread::sleep`, a `Condvar` and the timeout of a socket stand still meanwhile, so a program had to look several times a second to learn of a sleep soon.
 - **Low Power Mode, the battery saver and the `low-power` profile.** `platform::power::saving` tells whether the computer is asked to save energy, so decoration can rest.

@@ -319,7 +319,9 @@ impl Widget for BusyRows {
             );
             self.items.push(b)
         };
-        for i in first..last.min(end) {
+        let seen = first..last.min(end);
+        // The active row is there even out of sight. Otherwise Tab would pass the widget by.
+        for i in (start..end).filter(|i| seen.contains(i) || *i == self.active) {
             let row = &self.rows[i];
             let rect = Rect::new(r.x, r.y + stride * (i - start) as f32, r.width, h);
             let strip_h = s.s2 + t.border_width();

@@ -76,6 +76,11 @@ fn a_mail_is_written_sent_and_taken_back() {
 #[test]
 fn a_mail_that_is_deleted_comes_back() {
     let (mut host, store) = wide("message");
+    let tree = host.accessibility_tree();
+    let row = tree
+        .iter()
+        .find(|n| n.label.starts_with("Radia Perlman") && n.states.selected == Some(true));
+    assert!(row.is_some(), "the list shows which conversation is open");
     let gone = mails_in(&store.borrow(), "trash");
     press(&mut host, "Delete");
     assert!(mails_in(&store.borrow(), "trash") > gone);
