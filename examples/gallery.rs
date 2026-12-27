@@ -626,6 +626,35 @@ fn controls() -> Page {
                     ]),
                 ],
             ),
+            panel(
+                "Model selection",
+                vec![single({
+                    let mut picker = ModelSelector::new(vec![]);
+                    picker.set_groups(vec![ModelGroup::new(
+                        "local",
+                        "On device",
+                        vec![
+                            ModelOption::new("swift", "Swift", "On device"),
+                            ModelOption::new("swift-plus", "Swift Plus", "On device"),
+                        ],
+                    )]);
+                    picker
+                })],
+            ),
+            panel(
+                "Suggestions",
+                vec![single(
+                    SuggestionList::new(vec![
+                        Suggestion::new("field", "Field guide")
+                            .with_icon(IconName::File)
+                            .with_status("Draft"),
+                        Suggestion::new("map", "Island maps")
+                            .with_icon(IconName::Folder)
+                            .with_status("7 files"),
+                    ])
+                    .with_own_focus(true),
+                )],
+            ),
         ],
         vec![
             panel(
@@ -660,35 +689,6 @@ fn controls() -> Page {
                     full(linked!(teammate)),
                     full(linked!(date)),
                 ],
-            ),
-            panel(
-                "Model selection",
-                vec![single({
-                    let mut picker = ModelSelector::new(vec![]);
-                    picker.set_groups(vec![ModelGroup::new(
-                        "local",
-                        "On device",
-                        vec![
-                            ModelOption::new("swift", "Swift", "On device"),
-                            ModelOption::new("swift-plus", "Swift Plus", "On device"),
-                        ],
-                    )]);
-                    picker
-                })],
-            ),
-            panel(
-                "Suggestions",
-                vec![single(
-                    SuggestionList::new(vec![
-                        Suggestion::new("field", "Field guide")
-                            .with_icon(IconName::File)
-                            .with_status("Draft"),
-                        Suggestion::new("map", "Island maps")
-                            .with_icon(IconName::Folder)
-                            .with_status("7 files"),
-                    ])
-                    .with_own_focus(true),
-                )],
             ),
         ],
     ]
