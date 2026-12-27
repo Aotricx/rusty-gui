@@ -10,6 +10,9 @@ pub struct HabitWeek {
     name: String,
     totals: [u32; 7],
     goal: u32,
+    unit: String,
+    first: u8,
+    today: bool,
 }
 impl HabitWeek {
     /// A goal of zero means any activity counts.
@@ -18,7 +21,31 @@ impl HabitWeek {
             name: name.into(),
             totals,
             goal: goal.max(1),
+            unit: String::new(),
+            first: crate::locale::current().first_weekday(),
+            today: false,
         }
+    }
+    /// Sets the weekday of the first total. Sunday is zero. Defaults to the locale's first weekday.
+    #[must_use]
+    pub fn with_first_weekday(mut self, day: u8) -> Self {
+        self.first = day % 7;
+        self
+    }
+    /// Marks the last day as still open. A zero today is a seed and leaves the streak intact.
+    #[must_use]
+    pub fn through_today(mut self) -> Self {
+        self.today = true;
+        self
+    }
+    /// Adds a unit after the goal.
+    #[must_use]
+    pub fn with_unit(mut self, unit: impl Into<String>) -> Self {
+        self.unit = unit.into();
+        self
+    }
+    fn weekday(&self, i: usize) -> u8 {
+        (self.first + i as u8) % 7
     }
     /// Days meeting the goal.
     pub fn completed(&self) -> usize {
@@ -29,6 +56,7 @@ impl HabitWeek {
         self.totals
             .iter()
             .rev()
+            .skip(usize::from(self.today && self.totals[6] < self.goal))
             .take_while(|&&v| v >= self.goal)
             .count()
     }
@@ -44,26 +72,35 @@ impl ScenePage for HabitWeek {
     }
     fn detail(&self) -> String {
         format!(
-            "{} of 7 days  ·  Goal {}  ·  Streak {}",
+            "{} of 7 days  ·  Goal {}{}  ·  Streak {}",
             self.completed(),
             self.goal,
+            if self.unit.is_empty() {
+                String::new()
+            } else {
+                format!(" {}", self.unit)
+            },
             self.streak()
         )
     }
     fn description(&self) -> String {
-        format!(
-            "{}, {}, daily totals {:?}",
-            self.heading(),
-            self.detail(),
-            self.totals
-        )
+        let mut words = format!("{}, {}", self.name, self.detail());
+        for (i, value) in self.totals.iter().enumerate() {
+            let day = crate::civil::WEEKDAY_NAMES[self.weekday(i) as usize];
+            words.push_str(&format!(", {day} {value}"));
+            if self.today && i == 6 {
+                words.push_str(" (today)");
+            }
+        }
+        words
     }
     fn draw(&self, c: &mut Canvas<'_>, r: Rect, t: &Theme) {
         let (p, s) = (&t.palette, t.spacing);
         let leaf = data_color(t, 5);
         let width = r.width / 7.;
         let size = (width * 0.16).min(s.s3);
-        let ground = at(r, 0., 0.77).y;
+        let line = t.type_scale.label + s.s1;
+        let ground = r.bottom() - line * 2. - s.s4;
         let soil = p.surface.mix(leaf, 0.13);
         c.fill_rounded_rect(
             r,
@@ -114,17 +151,34 @@ impl ScenePage for HabitWeek {
                 } else {
                     c.fill_circle(head, size * 0.5, leaf);
                 }
+            } else if self.today && i == 6 {
+                c.draw_line(
+                    Point::new(x - s.s0_5, ground - s.s1),
+                    Point::new(x + s.s0_5, ground - s.s2),
+                    s.s2,
+                    leaf,
+                );
+                c.fill_circle(Point::new(x + s.s0_5, ground - s.s2), s.s0_5, p.surface);
             } else {
                 c.fill_circle(Point::new(x, ground - s.s1), s.s1, p.muted);
             }
+            let today = self.today && i == 6;
             line_label(
                 c,
-                Rect::new(
-                    x - width * 0.5,
-                    ground + s.s1,
-                    width,
-                    r.bottom() - ground - s.s1,
-                ),
+                Rect::new(x - width * 0.5, ground + s.s2 + line, width, line),
+                crate::civil::weekday_abbrev(self.weekday(i)),
+                t.type_scale.label,
+                if today {
+                    FontWeight::SemiBold
+                } else {
+                    FontWeight::Regular
+                },
+                if today { p.text } else { p.muted },
+                true,
+            );
+            line_label(
+                c,
+                Rect::new(x - width * 0.5, ground + s.s2, width, line),
                 &value.to_string(),
                 t.type_scale.label,
                 FontWeight::Medium,

@@ -135,4 +135,4 @@ let garden = HabitGarden::new([HabitWeek::new("Reading minutes", [24,9,0,16,7,21
 
 Tap an arrow or press Left or Right to change habits. A sprout grows with progress and blooms when the goal is met.
 
-Pass totals oldest first. The streak counts consecutive successes ending on the last supplied day. Keep history in your app.
+Pass totals oldest first. Use `with_first_weekday(1)` for Monday or accept the region’s week start. Use `with_unit("min")` to name the goal unit and `through_today()` to keep the last day open. An incomplete day today preserves the streak. The streak counts consecutive successes ending on the last supplied day. Keep history in your app.

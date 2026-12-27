@@ -279,3 +279,16 @@ fn habits_grow_one_plant_per_day_and_count_the_streak() {
         ["3 of 7", "0 of 7", "7 of 7"],
     );
 }
+
+#[test]
+fn todays_seed_does_not_end_a_streak_or_sound_like_a_missed_day() {
+    let _locale = rusty_gui::locale::scoped(rusty_gui::locale::Formats::for_tag("en-GB"));
+    let week = HabitWeek::new("Reading", [24, 9, 0, 16, 21, 18, 0], 15)
+        .with_unit("min")
+        .through_today();
+    assert_eq!(week.streak(), 3);
+    assert!(week.detail().contains("Goal 15 min"));
+    let description = week.description();
+    assert!(description.contains("Monday 24, Tuesday 9"));
+    assert!(description.contains("Sunday 0 (today)"));
+}

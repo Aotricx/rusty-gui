@@ -18,6 +18,7 @@
 - `SeriesChart::periods` links earlier and later readings and shows the signed change. Funnel shares now use consistent precision.
 - `SeriesChart::goals` compares actuals with optional goals. A check means reached. Use `most_behind_first()` to order by shortfall. Selection indices still refer to the input.
 - **`HabitGarden`** grows one plant for each day and counts the run of goals reached.
+- **`HabitGarden`** names the days and goal unit and shows a seed while today is still open.
 - **`TideChart`** compares consecutive tide turns by time and water level.
 - **`DaylightPanel`** draws the path from sunrise to sunset and counts daylight across midnight. Omit the current minute on other dates.
 - **`WorldClock`** compares local dates and analogue clocks with local calling hours. The weather strip uses softer clouds and hides the sun behind precipitation.
