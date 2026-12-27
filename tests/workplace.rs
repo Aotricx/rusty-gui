@@ -20,6 +20,8 @@ mod extensions;
 mod files;
 #[path = "workplace/history.rs"]
 mod history;
+#[path = "workplace/links.rs"]
+mod links;
 #[path = "workplace/mail.rs"]
 mod mail;
 #[path = "workplace/members.rs"]

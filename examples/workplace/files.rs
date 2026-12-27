@@ -256,10 +256,16 @@ impl Files {
                     .into_iter()
                     .map(|f| MenuItem::action(f.id.to_string(), &f.name)),
             );
-            let members = folder
+            let space_actions = folder
                 .filter(|_| data.path(folder).iter().any(|f| f.id == 401))
-                .map(|_| MenuItem::action("members", "Members"));
-            *self.path.borrow_mut() = MenuButton::new("Path", choices.chain(members));
+                .into_iter()
+                .flat_map(|_| {
+                    [
+                        MenuItem::action("members", "Members"),
+                        MenuItem::action("links", "Links"),
+                    ]
+                });
+            *self.path.borrow_mut() = MenuButton::new("Path", choices.chain(space_actions));
             header = header
                 .push(self.path.clone())
                 .push(self.folder_share.clone());
@@ -1002,7 +1008,9 @@ impl Screen for Files {
         }
         let up = self.path.borrow_mut().take_activated();
         if let Some(key) = up {
-            if key == "members" {
+            if key == "links" {
+                self.desk.go(Target::Page("links", 0));
+            } else if key == "members" {
                 self.desk.go(Target::Page("members", 0));
             } else {
                 self.browse(key.parse().ok());

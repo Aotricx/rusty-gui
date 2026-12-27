@@ -39,6 +39,8 @@ pub mod conflict;
 pub mod drafts;
 #[path = "history.rs"]
 pub mod history;
+#[path = "links.rs"]
+pub mod links;
 #[path = "members.rs"]
 pub mod members;
 #[path = "shared.rs"]
@@ -93,6 +95,7 @@ pub const SCREENS: &[(&str, &str)] = &[
     ("history", "Compare an announcement"),
     ("note-history", "Compare a checklist"),
     ("conflict", "Resolve a change to the meeting notes"),
+    ("links", "Links from a conversation"),
     ("home", "What today brings"),
     ("chat", "A group with a long history"),
     ("mail", "The inbox"),
@@ -134,6 +137,7 @@ pub const PAGES: &[(&str, &str)] = &[
     ("drafts", "mail"),
     ("history", "files"),
     ("conflict", "notes"),
+    ("links", "chat"),
     ("participants", "chat"),
 ];
 /// The places in the bar of a phone. The last one leads to all others.
@@ -413,6 +417,7 @@ pub fn open(screen: &str) -> App {
     let (drafts, drafts_view) = drafts::Drafts::new(desk.clone());
     let (history, history_view) = history::History::new(desk.clone());
     let (conflict, conflict_view) = conflict::Conflict::new(desk.clone());
+    let (links, links_view) = links::Links::new(desk.clone());
     let (home, home_view) = home::Home::new(desk.clone());
     let (chat, chat_view) = chat::Chats::new(desk.clone());
     let (mail, mail_view) = mail::Mails::new(desk.clone());
@@ -455,6 +460,7 @@ pub fn open(screen: &str) -> App {
             .push("drafts", drafts_view)
             .push("history", history_view)
             .push("conflict", conflict_view)
+            .push("links", links_view)
             .push("home", home_view)
             .push("chat", chat_view)
             .push("mail", mail_view)
@@ -523,6 +529,7 @@ pub fn open(screen: &str) -> App {
             ("drafts", Box::new(drafts)),
             ("history", Box::new(history)),
             ("conflict", Box::new(conflict)),
+            ("links", Box::new(links)),
             ("home", Box::new(home)),
             ("chat", Box::new(chat)),
             ("mail", Box::new(mail)),
@@ -561,6 +568,7 @@ pub fn open(screen: &str) -> App {
         "history" => desk.go(Target::Page("history", 431)),
         "note-history" => desk.go(Target::Page("history", 301)),
         "conflict" => desk.go(Target::Page("conflict", 304)),
+        "links" => desk.go(Target::Page("links", 0)),
         "picture" => desk.go(Target::File(413)),
         "pdf" => desk.go(Target::File(405)),
         "chat" => desk.go(Target::Chat("exhibition", None)),

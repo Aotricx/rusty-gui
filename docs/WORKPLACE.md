@@ -78,3 +78,10 @@ Open **Round table, 15 June** in Meetings and choose **Resolve edits**.
 Keep either change or both, or come back later. If you lose the connection
 during review, reconnect to save. Both originals remain available through
 the note and its history.
+
+## Links
+
+In the Exhibition folder, open **Path** and choose **Links**. Find the
+conversation’s links and the files and notes they refer to. Cards open
+local items, respect guest links and show the host of an external address
+without fetching it.

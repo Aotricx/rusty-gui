@@ -49,6 +49,7 @@ fn restricted_links_show_no_content_and_a_note_can_be_shared_read_only() {
     press(&mut host, "Back to sharing");
     press(&mut host, "Anyone with the link");
     let url = store.borrow().guest_link(301).unwrap();
+    assert_eq!(store.borrow().linked_item(&url), Some(301));
     press(&mut host, "Guest view");
     assert!(there(&mut host, "View only"));
     assert!(host.audit().is_empty());
@@ -57,4 +58,5 @@ fn restricted_links_show_no_content_and_a_note_can_be_shared_read_only() {
     assert!(store.borrow().guest_link(301).is_none());
     press(&mut host, "Anyone with the link");
     assert_ne!(store.borrow().guest_link(301).unwrap(), url);
+    assert!(store.borrow().linked_item(&url).is_none());
 }

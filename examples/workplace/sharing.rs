@@ -91,6 +91,15 @@ impl Data {
         let key = self.shares.links.get(&id)?;
         Some(format!("https://example.com/share/{key}"))
     }
+    pub fn linked_item(&self, url: &str) -> Option<u64> {
+        let key: u64 = url
+            .strip_prefix("https://example.com/share/")?
+            .parse()
+            .ok()?;
+        self.shares.links.iter().find_map(|(&id, &token)| {
+            (token == key && (self.file(id).is_some() || self.note(id).is_some())).then_some(id)
+        })
+    }
     fn publish(&mut self, id: u64, on: bool) {
         if on {
             let token = self.id();
@@ -406,7 +415,7 @@ impl Sharing {
     }
 }
 
-fn guest_content(data: &Data, id: u64) -> Slot {
+pub fn guest_content(data: &Data, id: u64) -> Slot {
     if let Some(note) = data.note(id) {
         return slot(MarkdownView::new(&note.source));
     }
