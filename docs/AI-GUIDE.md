@@ -85,7 +85,7 @@ When fitting picker rows, use local heights for the header, search field and lis
 | Desktop sharing display | `DesktopView::new(name, AgentPointer::new(agent))`, `set_frame()`, `take_click()`, `ControlBar::new()`, `take_action()` |
 | OS file drop zone | `DropZone` | `DropZone::new("Drop files here")`, handles `Event::FileDrop`, `take_dropped()` |
 | Video and sound | `MediaPlayer` | `MediaPlayer::open("Reef", &file)` or `new(title, Player::open_address(url))`, `with_full_screen()`, `sound_only()`, `take_event()`. Decoders of the system or browser, pictures drawn as part of the widget |
-| PDF documents | `PdfView` | `PdfView::open(&file)`, `find()`, `go_to()`, `set_zoom()`, `take_event()` (`Address` for links outside: check, then open). For a document elsewhere implement `PdfSource`. Pages as pictures or text without a view: `pdf::PdfDocument` |
+| [PDF reading and notes](site/files-and-media.md) | `PdfView` | `PdfView::open(&file)`, `find()`, `go_to()`, `set_zoom()`, `selection_ranges()`, `set_marks(Vec<PdfMark>)`, `search_session_mut()`, `page_issues()`, `retry_page(page)`, `take_event()` (`Address` for links outside: check, then open). For a document elsewhere implement `PdfSource`. Pages as pictures or text without a view: `pdf::PdfDocument` |
 | Recursive split panes | `PaneGrid` | `PaneGrid::new(child)`, drag-resizable dividers, split/close/maximize/restore |
 | Master-detail split | `SplitView` | `SplitView::new(items)`, `set_items(items)`, `selected_index()`, responsive list/detail view |
 | Flex / Grid / Stack / Box | `Row`, `Column`, `Container`, `Stack`, `Grid`, `Responsive` | `Column::new().push(child).push_sized(child, Sizing::fill())`; `Grid::fitting(240.0)` picks the number of columns. They route events and move the focus. Wrap a child in `shared(..)` to ask it things later |
@@ -124,6 +124,7 @@ See [`examples/phone.rs`](../examples/phone.rs) for all of them in one app, and 
 | Badges, chips, banners | `Badge`, `Dot`, `Chip`, `Notice`, `EmptyState` | Semantic `Tone::{Neutral, Accent, Info, Success, Warning, Danger}` |
 | User avatar + presence | `Avatar` | `Avatar::new("Ada Lovelace").with_size(AvatarSize::Md).with_status(AvatarStatus::Online)` |
 | Headers & key-values | `PageHeader`, `SectionTitle`, `Eyebrow`, `Toolbar`, `Details` | Clean typographic hierarchy |
+| Image preview with pan and zoom | `FilePreview` | `FilePreview::new(name, detail, FileContent::Image(data))`, `with_image_steps([0.5, 1., 2.])`, `set_image_mode(ImageMode::ActualPixels)`, `image_rect()`. See [the example](../examples/file_preview.rs). |
 | Decoded image display | `Image` | `Image::new(Arc<ImageData>).with_fit(ContentFit::Contain \| Cover \| Fill \| ScaleDown \| None)` + `decode_image` for PNG, JPEG (turned the way the camera was held, so do not turn it again), BMP, PPM or the first GIF frame; `platform::pictures::decode` for WebP and AVIF on macOS (worker thread) |
 | Animated GIF | [`AnimatedImage`](../examples/gif.rs) | `AnimatedImage::new(bytes)?.with_alt("...")`, `set_paused(bool)`, `set_viewport(rect)`. Forward ticks and merge responses. For custom painting, `decode_gif(bytes)?.next_frame()?` returns an optional `GifFrame` with shared RGBA pixels and raw delay. |
 | Scannable QR code | `QrCode` | `QrCode::new("https://example.com")` (versions 1–10, L/M/Q/H) |

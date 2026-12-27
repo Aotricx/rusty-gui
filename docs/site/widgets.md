@@ -154,7 +154,7 @@ Messages, Tours & Boards
 
 ## Files, media and documents
 
-Play a film or a sound, read a PDF, and move files in and out with progress and cancel. All of it works in a browser with the same code. The guide to [files, media and documents](files-and-media.md) has the examples and what each browser does differently.
+Use `PdfView` to read, search and mark a PDF or retry an interrupted page. In `FilePreview`, fit an image to the window or inspect it pixel for pixel. You can also play a film or a sound and move files in and out with progress and cancel. All of it works in a browser with the same code. The guide to [files, media and documents](files-and-media.md) has the examples and what each browser does differently.
 
 ```demo
 route: media
