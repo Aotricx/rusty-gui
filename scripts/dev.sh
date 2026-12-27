@@ -68,13 +68,14 @@ sync_to_remote() {
   wt_id="$(worktree_hash)"
   local remote_rel="${REMOTE_BASE_DIR#\~/}/worktrees/${wt_id}"
   ssh -o BatchMode=yes -o ConnectTimeout=8 "$REMOTE_HOST" \
-    "mkdir -p \"\$HOME/${remote_rel}\" \"\$HOME/${remote_rel}/.private/evidence\""
+    "mkdir -p \"\$HOME/${remote_rel}\" \"\$HOME/${remote_rel}/.private/evidence\"" || return
+  # A line that breaks halfway leaves files of two states there: half a copy is never built.
   rsync -az --delete \
     --exclude '/target/' \
     --exclude '/.git' \
     --exclude '/.private/' \
     --exclude '/.remote-dev.env' \
-    "$REPO_ROOT/" "$REMOTE_HOST:${remote_rel}/"
+    "$REPO_ROOT/" "$REMOTE_HOST:${remote_rel}/" || return
   printf '%s' "$remote_rel"
 }
 
@@ -206,7 +207,7 @@ case "$CMD" in
 
     if [[ -n "$REMOTE_HOST" ]]; then
       echo "[dev.sh] syncing to remote build host..."
-      REMOTE_REL="$(sync_to_remote)"
+      REMOTE_REL="$(sync_to_remote)" || exit 1
       echo "[dev.sh] running remotely: $CARGO_CMD"
       run_remote "$REMOTE_REL" "$CARGO_CMD"
     else
@@ -228,7 +229,7 @@ case "$CMD" in
     CARGO_CMD="cargo run --example $(printf '%q' "$EXAMPLE") -- $(quote_args "$@")"
     if [[ -n "$REMOTE_HOST" ]]; then
       echo "[dev.sh] syncing to remote build host..."
-      REMOTE_REL="$(sync_to_remote)"
+      REMOTE_REL="$(sync_to_remote)" || exit 1
       echo "[dev.sh] rendering snapshot remotely: $CARGO_CMD"
       run_remote "$REMOTE_REL" "$CARGO_CMD"
       sync_evidence_from_remote "$REMOTE_REL"
