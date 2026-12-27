@@ -20,6 +20,29 @@ pub(super) fn report_wheel(outcome: WheelOutcome) {
         REMAINDER.set(Some(Some(outcome)));
     }
 }
+thread_local! {
+    /// How far a widget wants its page to scroll, while a viewport listens.
+    static ASKED: Cell<Option<Point>> = const { Cell::new(None) };
+}
+/// Asks the page around a widget to scroll, for a card that is held at its edge. Call it while
+/// handling an event. The innermost viewport takes what it can and passes the rest on.
+pub(super) fn ask_scroll(x: f32, y: f32) {
+    if let Some(p) = ASKED.get() {
+        ASKED.set(Some(Point::new(p.x + x, p.y + y)));
+    }
+}
+/// Runs `act` and tells how far it asked to scroll.
+fn asked<R>(act: impl FnOnce() -> R) -> (R, Point) {
+    struct Restore(Option<Point>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            ASKED.set(self.0);
+        }
+    }
+    let _restore = Restore(ASKED.replace(Some(Point::ZERO)));
+    let result = act();
+    (result, ASKED.get().unwrap_or(Point::ZERO))
+}
 fn child_wheel(
     child: &mut impl Widget,
     e: &Event,
@@ -459,7 +482,12 @@ impl<W: Widget> Widget for Scrollable<W> {
             .intersection(&self.bounds)
     }
     fn handle_event(&mut self, e: &Event, c: &UiContext<'_>) -> EventResponse {
-        let response = self.input(e, c);
+        let (mut response, asked) = asked(|| self.input(e, c));
+        if asked != Point::ZERO {
+            let out = self.scroll_by(asked.x, asked.y, c);
+            ask_scroll(out.remaining_x, out.remaining_y);
+            response.needs_repaint |= out.consumed_any();
+        }
         let dt = match *e {
             Event::Tick { dt_ms } => dt_ms,
             _ => 0.,

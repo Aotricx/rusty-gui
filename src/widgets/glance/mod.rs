@@ -74,6 +74,9 @@ pub use street_map::{MapGround, MapStreet, StreetMap};
 pub use track::{TrackCard, TrackPoint};
 pub use weather::{WeatherCard, WeatherWords};
 
+mod board;
+pub use board::{BoardCard, BoardChange, BoardPlace, BoardWords, GlanceBoard};
+
 mod air_quality;
 pub use air_quality::*;
 mod car_charge;
