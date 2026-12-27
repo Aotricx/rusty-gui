@@ -492,3 +492,66 @@ fn a_purse_that_is_too_small_for_its_bills_says_so() {
         assert!(hears(&mut h, "−120 Bills are higher, 0 a day"));
     }
 }
+const fn on(month: u8, day: u8) -> SimpleDate {
+    SimpleDate {
+        year: 2027,
+        month,
+        day,
+    }
+}
+fn summer() -> CountdownCard {
+    let days = [
+        BigDay::new("New home", on(9, 1)).with_kind(BigDayKind::Home),
+        BigDay::new("Island", on(4, 18))
+            .with_kind(BigDayKind::Holiday)
+            .since(on(3, 29)),
+        BigDay::new("Long ago", on(1, 2)),
+    ];
+    CountdownCard::new(on(4, 8), days)
+}
+
+#[test]
+fn a_big_day_stands_right_in_every_size_and_state() {
+    // Far away, near, and on the day.
+    for (kind, today) in [
+        (BigDayKind::Other, on(4, 8)),
+        (BigDayKind::Holiday, on(4, 30)),
+        (BigDayKind::Party, on(5, 20)),
+        (BigDayKind::Home, on(5, 21)),
+        (BigDayKind::Goal, on(5, 21)),
+    ] {
+        everywhere_moving(true, |size, state| {
+            let first = BigDay::new("The day with the long name", on(5, 21));
+            let more = (6..10).map(|m| BigDay::new("Another one", on(m, 1)));
+            let days = [first.with_kind(kind).since(on(1, 1))].into_iter();
+            CountdownCard::new(today, days.chain(more))
+                .with_size(size)
+                .with_state(state)
+        });
+    }
+    everywhere_moving(true, |size, state| {
+        CountdownCard::new(on(4, 8), [])
+            .with_size(size)
+            .with_state(state)
+    });
+}
+
+#[test]
+fn the_next_big_day_comes_first_and_makes_room_when_it_is_over() {
+    let size = GlanceSize::Large;
+    let mut h = host(summer().with_size(size), size);
+    assert_eq!(h.widget.days_left(), Some(10));
+    assert!(hears(&mut h, "Island 10 days"));
+    assert!(!hears(&mut h, "Long ago"));
+    // A person looks at the other one, by hand or with the keys.
+    h.click_on("New home, 146 days").unwrap();
+    assert_eq!(h.widget.days_left(), Some(146));
+    h.click_on("Island, 10 days").unwrap();
+    h.widget.set_today(on(4, 18));
+    assert_eq!(h.widget.days_left(), Some(0));
+    assert!(hears(&mut h, "Island Today"));
+    h.widget.set_today(on(4, 19));
+    assert_eq!(h.widget.days_left(), Some(135));
+    h.widget.set_today(on(9, 2));
+    assert_eq!(h.widget.days_left(), None);
+}

@@ -98,6 +98,8 @@ mod alarm_card;
 pub use alarm_card::*;
 mod budget_card;
 pub use budget_card::*;
+mod countdown_card;
+pub use countdown_card::*;
 mod next_meeting;
 pub use next_meeting::*;
 mod ticker_card;

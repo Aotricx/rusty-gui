@@ -345,6 +345,7 @@ One subject in three real layouts: small (160 by 160), medium (340 by 160) and l
 | Show the time until the next meeting, when to leave, what overlaps and the rest of the day | `NextMeeting` | `NextMeeting::new(minute_of_day, meetings)` takes the `Meeting`s of `Agenda` for today, `with_travel(id, length)`, `set_now`, `set_meetings`, `current()`, `take_action()` for `MeetingAction::{Join, Route}` with the id |
 | Show a price with the shape of its day, a holding, a closed market or delayed data | `TickerCard` | `TickerCard::new(name, price_of_yesterday).with_day([(minute, price)]).with_holding(12.0).with_delay("15 min late")`, `push(minute, price)`, `set_stage(MarketStage::Closed(words))`, `price()`, `looked_at()`, formats in `TickerWords` |
 | Show what may be spent until payday, for each day and after the bills | `BudgetCard` | `BudgetCard::new(balance, days).with_planned(50.0).with_bills([ComingBill::new("Rent", 620.0, 4)])`, `set_balance(balance, days)`, `free()`, `a_day()`, `tried()`, currency in `BudgetWords::money` |
+| Show the days to something that matters, growing nearer | `CountdownCard` | `CountdownCard::new(today, [BigDay::new("Island", date).with_kind(BigDayKind::Holiday).since(start)])`, `set_today` when a day begins, `days_left()` |
 | Your own subject in the same frame | `GlanceCard` | `begin(bounds, ctx)` returns the size, `part(key, place, ctx)` moves a part between sizes, `paint_card`, `paint_picture`, `paint_words`, `advance` on a tick |
 
 ### Living Figures

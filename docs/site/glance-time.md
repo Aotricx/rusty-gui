@@ -15,6 +15,7 @@ caption: Choose a candle and add a minute to it.
 | See when the next meeting starts and when to leave | [`NextMeeting`](#nextmeeting) |
 | See what something costs, how its day went and what a holding is worth | [`TickerCard`](#tickercard) |
 | Know what may still be spent until payday | [`BudgetCard`](#budgetcard) |
+| Look forward to a day that matters | [`CountdownCard`](#countdowncard) |
 
 Every card has a small, a medium and a large layout. `with_size` fixes one. Without
 it the rectangle decides. All values come from your app, and the card reports what a
@@ -284,3 +285,40 @@ The dashed line is what you planned for a day with `with_planned`. When the bill
 higher than the money there is, the stacks are gone and the card says so.
 
 The card divides the numbers you give it. It does not connect to a bank.
+
+## CountdownCard
+
+The day you wait for is an island. It is a spot at the horizon at first and grows with
+every day.
+
+```shot
+name: widget-countdown
+frame: window
+alt: A small island with two palm trees far out on a calm sea, with the sun behind it. The card says 43 days, Island summer, and lists two more days below
+```
+
+```rust
+use rusty_gui::{BigDay, BigDayKind, CountdownCard, SimpleDate};
+
+let on = |month, day| SimpleDate { year: 2027, month, day };
+let mut card = CountdownCard::new(on(4, 8), [
+    BigDay::new("Island summer", on(5, 21))
+        .with_kind(BigDayKind::Holiday)
+        .since(on(2, 1)),
+    BigDay::new("Sam turns 30", on(6, 12)).with_kind(BigDayKind::Party),
+]);
+assert_eq!(card.days_left(), Some(43));
+
+// Call this when a new day begins.
+card.set_today(on(5, 21));
+assert_eq!(card.days_left(), Some(0));
+```
+
+`BigDayKind` chooses what stands on the island: palm trees, balloons, a house, a flag on
+a hill, or a lighthouse for anything else. With `since` the large layout also says how
+much of the way is behind you.
+
+The next day is on the card, and those that are over are left out. In the large layout
+a person chooses another one from the list, with a finger or with Tab and Enter.
+
+It counts whole days. For minutes and seconds there is [`TimerCard`](#timercard).

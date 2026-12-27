@@ -171,6 +171,39 @@ fn budget(size: GlanceSize, state: GlanceState) -> Box<dyn Widget> {
             .with_state(state),
     )
 }
+const fn on(month: u8, day: u8) -> SimpleDate {
+    SimpleDate {
+        year: 2027,
+        month,
+        day,
+    }
+}
+fn countdown(size: GlanceSize, state: GlanceState) -> Box<dyn Widget> {
+    Box::new(
+        CountdownCard::new(
+            on(4, 8),
+            [
+                BigDay::new("Island summer", on(5, 21))
+                    .with_kind(BigDayKind::Holiday)
+                    .since(on(2, 1)),
+                BigDay::new("Sam turns 30", on(6, 12)).with_kind(BigDayKind::Party),
+                BigDay::new("New home", on(9, 1)).with_kind(BigDayKind::Home),
+            ],
+        )
+        .with_size(size)
+        .with_state(state),
+    )
+}
+/// Six days before a race, and the day itself beside it.
+fn countdown_near(size: GlanceSize, state: GlanceState) -> Box<dyn Widget> {
+    let (kind, date) = match state.is_live() {
+        true => (BigDayKind::Goal, on(4, 14)),
+        false => (BigDayKind::Party, on(4, 8)),
+    };
+    let day = BigDay::new("Coast run", date).with_kind(kind);
+    Box::new(CountdownCard::new(on(4, 8), [day]).with_size(size))
+}
+
 /// Subject and card.
 pub const SAMPLES: &[(&str, Make)] = &[
     ("timers", timers),
@@ -185,4 +218,6 @@ pub const SAMPLES: &[(&str, Make)] = &[
     ("ticker", ticker),
     ("ticker-closed", ticker_closed),
     ("budget", budget),
+    ("countdown", countdown),
+    ("countdown-near", countdown_near),
 ];
