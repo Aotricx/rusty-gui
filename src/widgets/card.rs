@@ -1,10 +1,16 @@
 //! Framed surfaces and keyboard-navigable groups of tiles.
-use super::{Control, badge::Badge, copy_size, label};
+use super::{Control, badge::Badge, copy_size, label, list::Leading};
 use crate::{AccessRole, Semantics};
+use crate::{
+    Avatar, IconName,
+    text::{TextLayout, WrapMode, with_shared_line_cache},
+    untrusted::display_text,
+};
 use crate::{
     Canvas, Color, Constraints, CornerRadii, Event, EventResponse, FontWeight, Insets, Key,
     LayoutNode, Rect, Size, Theme, UiContext, Widget, WidgetId, WidgetRole, font,
 };
+use std::sync::Arc;
 
 pub(super) fn width(text: &str, size: f32) -> f32 {
     font::measure_text(text, size, FontWeight::Medium).width
@@ -57,8 +63,11 @@ pub enum CardVariant {
 /// A panel with optional heading, supporting copy, badge and footer.
 #[derive(Debug)]
 pub struct Card {
-    id: WidgetId,
-    bounds: Rect,
+    control: Control,
+    action: bool,
+    clicked: bool,
+    leading: Option<Leading>,
+    subtitle_lines: usize,
     variant: CardVariant,
     title: Option<String>,
     subtitle: Option<String>,
@@ -74,14 +83,46 @@ impl Card {
     /// Creates a blank panel.
     pub fn new() -> Self {
         Self {
-            id: WidgetId::next(),
-            bounds: Rect::ZERO,
+            control: Control::new(),
+            action: false,
+            clicked: false,
+            leading: None,
+            subtitle_lines: 1,
             variant: CardVariant::Default,
             title: None,
             subtitle: None,
             aside_badge: None,
             footer_text: None,
         }
+    }
+    /// Makes the entire card one button. Supply its accessible name with [Self::with_title].
+    #[must_use]
+    pub fn with_action(mut self, enabled: bool) -> Self {
+        self.action = enabled;
+        self
+    }
+    /// Consumes a click, keyboard activation or assistive press.
+    pub fn was_clicked(&mut self) -> bool {
+        std::mem::take(&mut self.clicked)
+    }
+    /// Places an icon beside the heading, replacing any avatar.
+    #[must_use]
+    pub fn with_icon(mut self, icon: IconName) -> Self {
+        self.leading = Some(Leading::Icon(icon));
+        self
+    }
+    /// Places a photo or initials beside the heading, replacing any icon.
+    #[must_use]
+    pub fn with_avatar(mut self, avatar: Avatar) -> Self {
+        self.leading = Some(Leading::Avatar(Box::new(avatar)));
+        self
+    }
+    /// Wraps the subtitle to at most this many lines, ending overflow with an
+    /// ellipsis. Zero and one both keep the default single-line presentation.
+    #[must_use]
+    pub fn with_subtitle_lines(mut self, lines: usize) -> Self {
+        self.subtitle_lines = lines.max(1);
+        self
     }
     /// Sets the panel style.
     #[must_use]
@@ -121,7 +162,13 @@ impl Card {
         }
     }
     fn bg(&self, t: &Theme) -> Color {
-        if self.variant == CardVariant::Sunken {
+        if self.action && self.control.hovered {
+            if self.control.pressed {
+                t.palette.press
+            } else {
+                t.palette.hover
+            }
+        } else if self.variant == CardVariant::Sunken {
             t.palette.surface_sunken
         } else {
             t.palette.surface
@@ -134,30 +181,59 @@ impl Card {
             self.footer_text.as_deref().map(|s| (s, t.type_scale.label)),
         ]
     }
-    fn heights(&self, t: &Theme) -> [f32; 3] {
+    fn wrapped(&self, width: f32, t: &Theme) -> Option<Arc<TextLayout>> {
+        if self.subtitle_lines == 1 {
+            return None;
+        }
+        let text = display_text(self.subtitle.as_deref()?);
+        let room = (width - 2. * self.pad(t).max(t.spacing.s2)).max(1.);
+        Some(with_shared_line_cache(|cache| {
+            cache.layout(
+                &text,
+                t.type_scale.copy,
+                FontWeight::Medium,
+                WrapMode::Word,
+                Some(room),
+                1.,
+            )
+        }))
+    }
+    fn heights(&self, t: &Theme, words: Option<&TextLayout>) -> [f32; 3] {
         let mut h = self
             .lines(t)
             .map(|l| l.map_or(0., |(_, s)| font::line_height(s)));
         if self.aside_badge.is_some() {
             h[0] = h[0].max(t.control_heights.xs);
         }
+        if self.leading.is_some() {
+            h[0] = h[0].max(t.control_heights.md);
+        }
+        if let Some(words) = words {
+            h[1] *= words.lines.len().min(self.subtitle_lines) as f32;
+        }
         h
     }
-    fn slots(&self, r: Rect, ctx: &UiContext<'_>) -> [Rect; 4] {
+    fn slots(&self, r: Rect, ctx: &UiContext<'_>, words: Option<&TextLayout>) -> [Rect; 5] {
         let t = ctx.theme;
         // Flush leaves the body unpadded but keeps text clear of the corners.
         let inner = r.inset(Insets::all(self.pad(t).max(t.spacing.s2)));
-        let [a, b, d] = self.heights(t);
+        let [a, b, d] = self.heights(t, words);
+        let side = if self.leading.is_some() {
+            t.control_heights.md.min(inner.width).min(inner.height)
+        } else {
+            0.
+        };
+        let inset = if side > 0. { side + t.spacing.s2 } else { 0. };
         let pill = self.aside_badge.as_ref().map_or(Size::default(), |x| {
             x.measure(
-                Constraints::loose(Size::new(inner.width * 0.5, inner.height)),
+                Constraints::loose(Size::new((inner.width - inset).max(0.) * 0.5, inner.height)),
                 ctx,
             )
         });
         let first = Rect::new(
-            inner.x,
+            inner.x + inset,
             inner.y,
-            inner.width - pill.width - if pill.width > 0. { t.spacing.s2 } else { 0. },
+            inner.width - inset - pill.width - if pill.width > 0. { t.spacing.s2 } else { 0. },
             a.min(inner.height),
         );
         let y = first.bottom() + if a > 0. { t.spacing.s1 } else { 0. };
@@ -177,38 +253,46 @@ impl Card {
                 pill.width,
                 pill.height,
             ),
+            Rect::new(inner.x, first.center().y - side * 0.5, side, side),
         ]
     }
 }
 impl Widget for Card {
     fn id(&self) -> WidgetId {
-        self.id
+        self.control.id
     }
     fn measure(&self, c: Constraints, ctx: &UiContext<'_>) -> Size {
         let t = ctx.theme;
-        let [a, b, d] = self.heights(t);
+        let words = self.wrapped(full(c, 0., t).width, t);
+        let [a, b, d] = self.heights(t, words.as_deref());
+        let height = 2. * self.pad(t).max(t.spacing.s2)
+            + a
+            + b
+            + d
+            + if a * b > 0. { t.spacing.s1 } else { 0. }
+            + if d > 0. { t.spacing.s5 } else { 0. };
         full(
             c,
-            2. * self.pad(t).max(t.spacing.s2)
-                + a
-                + b
-                + d
-                + if a * b > 0. { t.spacing.s1 } else { 0. }
-                + if d > 0. { t.spacing.s5 } else { 0. },
+            if self.action {
+                height.max(ctx.control_height())
+            } else {
+                height
+            },
             t,
         )
     }
     fn layout(&mut self, r: Rect, ctx: &UiContext<'_>) -> LayoutNode {
-        self.bounds = r;
+        self.control.bounds = r;
         let t = ctx.theme;
         let bg = self.bg(t);
-        let slots = self.slots(r, ctx);
-        let mut n = LayoutNode::new(self.id, "Card", WidgetRole::Surface, r)
+        let words = self.wrapped(r.width, t);
+        let slots = self.slots(r, ctx, words.as_deref());
+        let mut n = LayoutNode::new(self.id(), "Card", WidgetRole::Surface, r)
             .with_padding(Insets::all(self.pad(t)));
         for (i, line) in self.lines(t).into_iter().enumerate() {
             if let Some((s, _)) = line {
                 n.children.push(text_node(
-                    self.id,
+                    self.id(),
                     s,
                     slots[i],
                     if i == 0 {
@@ -220,24 +304,109 @@ impl Widget for Card {
                 ));
             }
         }
-        if let Some(badge) = &mut self.aside_badge {
-            n.children.push(badge.layout(slots[3], ctx));
+        if let Some(Leading::Avatar(face)) = &mut self.leading {
+            let node = face.layout_row(slots[4], ctx);
+            if !self.action {
+                n.children.push(node);
+            }
+        }
+        let badge = self.aside_badge.as_mut().map(|b| b.layout(slots[3], ctx));
+        if self.action {
+            let presence = match &self.leading {
+                Some(Leading::Avatar(face)) => face.presence(),
+                _ => None,
+            };
+            let detail = [
+                badge.as_ref().map(|b| b.label.as_str()),
+                self.subtitle.as_deref(),
+                self.footer_text.as_deref(),
+                presence.as_deref(),
+            ]
+            .into_iter()
+            .flatten()
+            .filter(|s| !s.is_empty())
+            .collect::<Vec<_>>()
+            .join(", ");
+            let name = self
+                .title
+                .as_deref()
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or("Card");
+            n.role = WidgetRole::Control;
+            n = n.with_interactive(true).with_semantics(
+                Semantics::new(AccessRole::Button)
+                    .named(name)
+                    .described(detail),
+            );
+        }
+        n.children.extend(badge);
+        if self.action {
+            // Keep geometry probes, but speak just one button with its complete description.
+            for part in &mut n.children {
+                let mut text = Semantics::new(AccessRole::StaticText);
+                text.states.hidden = true;
+                part.semantics = Some(text);
+            }
         }
         n
     }
     fn paint(&self, c: &mut Canvas<'_>, ctx: &UiContext<'_>) {
         let t = ctx.theme;
         let p = &t.palette;
-        let r = self.bounds;
+        let r = self.control.bounds;
         let radius = CornerRadii::all(t.radii.xl);
         let bg = self.bg(t);
         c.draw_elevation_shadow(r, radius, 1, t.mode);
+        if self.action {
+            self.control.focus_shape(c, ctx, radius);
+        }
         c.fill_rounded_rect(r, radius, bg);
-        c.stroke_rounded_rect(r, radius, t.border_width(), p.border);
-        let slots = self.slots(r, ctx);
+        let hover = self.action && self.control.hovered;
+        c.stroke_rounded_rect(
+            r,
+            radius,
+            if hover && self.control.pressed {
+                t.focus_width
+            } else {
+                t.border_width()
+            },
+            if hover {
+                p.control_border(true)
+            } else {
+                p.border
+            },
+        );
+        let words = self.wrapped(r.width, t);
+        let slots = self.slots(r, ctx, words.as_deref());
         for (i, line) in self.lines(t).into_iter().enumerate() {
             if let Some((s, size)) = line {
                 let r = slots[i];
+                if let (1, Some(words)) = (i, &words) {
+                    let line = font::line_height(size);
+                    let count = words
+                        .lines
+                        .len()
+                        .min(self.subtitle_lines)
+                        .min((r.height / line).round() as usize);
+                    let color = ink(p.muted, bg, t);
+                    for j in 0..count {
+                        let row = Rect::new(r.x, r.y + j as f32 * line, r.width, line);
+                        if j + 1 == count && count < words.lines.len() {
+                            super::cut_line(c, row, words, j, color);
+                        } else {
+                            super::paragraph_line(
+                                c,
+                                row,
+                                words.line_text(j),
+                                size,
+                                words.weight,
+                                color,
+                                words.line_direction(j),
+                            );
+                        }
+                    }
+                    continue;
+                }
                 if i == 2 {
                     c.fill_rect(
                         Rect::new(
@@ -259,12 +428,31 @@ impl Widget for Card {
                 );
             }
         }
+        match &self.leading {
+            Some(Leading::Avatar(face)) => face.paint(c, ctx),
+            Some(Leading::Icon(icon)) => {
+                let art = slots[4];
+                super::draw_icon(
+                    c,
+                    art.inset(Insets::all(((art.width - t.spacing.s5) * 0.5).max(0.))),
+                    *icon,
+                    t.input_border_width(),
+                    ink(p.muted, bg, t),
+                );
+            }
+            None => {}
+        }
         if let Some(b) = &self.aside_badge {
             b.paint(c, ctx);
         }
     }
-    fn handle_event(&mut self, _: &Event, _: &UiContext<'_>) -> EventResponse {
-        EventResponse::IGNORED
+    fn handle_event(&mut self, event: &Event, ctx: &UiContext<'_>) -> EventResponse {
+        if !self.action {
+            return EventResponse::IGNORED;
+        }
+        let (response, clicked) = self.control.handle(event, ctx);
+        self.clicked |= clicked;
+        response
     }
 }
 
