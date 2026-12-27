@@ -217,6 +217,7 @@ pub const SCREENS: &[(&str, &str)] = &[
     ("extension-storage", "Space used by an extension"),
     ("background", "Picture and motion preferences"),
     ("home", "What today brings"),
+    ("home-extensions", "Extension panels on Home"),
     ("welcome", "First steps on the team"),
     ("chat", "A group with a long history"),
     ("new-chat", "Choose the people of a new chat"),
@@ -602,6 +603,7 @@ impl Frame {
         self.notices.react(event);
         chat::advance(&self.desk, root, event);
         updates::advance(&self.desk, root, event);
+        extensions::advance_check(&self.desk, root, event);
         parts::advance_start(&self.desk, root, event);
         self.mail_jobs.borrow_mut().advance(&self.desk, root, event);
         assistant::advance(&self.desk, root, event, &mut self.word_ms);
@@ -1026,6 +1028,7 @@ fn assemble(
             desk.go(Target::Place("chat"));
             desk.go(Target::Page("participants", 0));
         }
+        "home-extensions" => desk.go(Target::Place("home")),
         "older-mail" => desk.go(Target::Place("mail")),
         "message" => desk.go(Target::Mail(1)),
         "mail-job" => desk.go(Target::Command("mail-job")),
@@ -1070,6 +1073,16 @@ pub fn wait(host: &mut HeadlessHost<Root>, busy: &Cell<bool>) {
 pub fn arrive(host: &mut HeadlessHost<Root>, screen: &str) {
     settle(host);
     let done = match screen {
+        "home-extensions" => {
+            host.dispatch(&Event::Scroll {
+                pos: Point::new(host.width as f32 / 2., host.height as f32 / 2.),
+                delta_y: 10000.,
+                delta_x: 0.,
+                modifiers: Modifiers::default(),
+            });
+            settle(host);
+            return;
+        }
         "older-mail" => {
             if let Some(list) = host.accessibility_tree().find_by_name("Conversations") {
                 host.dispatch(&Event::Scroll {

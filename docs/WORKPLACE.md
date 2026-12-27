@@ -520,3 +520,10 @@ picture cache shows how many pictures it holds and how much memory they use.
 **The old seating chart** in the next page of mail has a missing picture.
 Allow it to load to see the failure count. **Clear cache** removes the cached
 pictures and failures and keeps the list of trusted senders.
+
+## Extension panels on Home
+
+At the foot of **Home**, **From extensions** shows the tide. Open **Tide clock**,
+add a reminder and return to see it here. In **Extensions**, choose **Quick
+polls** and **Try again** to bring its panel to Home too. Only running panels
+appear. If none are available, the section says so.
