@@ -4,7 +4,6 @@
 
 - The Widgets page of the documentation has a named card for every widget, with new sections for conversations with agents, calendars, charts and scenes.
 - `Composer::attachments` lists the files still in a draft so a host can check limits before staging more. Existing callers need no changes.
-- `RepeatEditor` wraps the weekday choices on narrow screens so every day stays visible and tappable. No caller changes are needed.
 - **`QueryBuilder`** lets people combine All and Any conditions, move or undo whole groups and see the result in a sentence. A [live review form](docs/site/studio.md#querybuilder) filters a table with the same rule.
 - The Charts gallery opens with a library report. Change the range, retry a failed year and copy the visible loan goals as CSV. `SeriesChart::set_series_visible` restores branch choices across reports.
 - **`List::at_end`** tells an app when the last row comes fully into view so it can load another page. No changes are needed for existing lists.
@@ -49,7 +48,6 @@
 - `SeriesChart::goals` compares actuals with optional goals. A check means reached. Use `most_behind_first()` to order by shortfall. Selection indices still refer to the input.
 - **Scene panels keep their words whole.** On a narrow phone or with large text the heading and detail below a drawing wrap and the buttons move under them.
 - **`Scoreboard`** shows the leading team in bold, the margin and a breakdown by period, with optional team badges and an app-supplied game clock.
-- **`SeatPicker`** offers a side-by-side pair in one press, shows optional prices or classes and reports when a chosen seat becomes unavailable.
 - **`SeatPicker`** serves coaches, cinemas, halls and planes from rows of any length, keeps row letters in place while a wide plan scrolls on a phone, offers a side-by-side pair in one press, shows optional prices or classes and reports when a chosen seat becomes unavailable.
 - **`PhotoPicker`** compares edits with the original using `CompareSlider::set_after`. A thumbnail changes the preview and keeps the divider in place. The episode player now shows a small tooltip directly above each chapter mark.
 - **`EpisodePlayer`** brings the waveform into the card, shows chapter ranges and elapsed and total time, and opens a chapter list from the title. Hover over chapter marks for names.
