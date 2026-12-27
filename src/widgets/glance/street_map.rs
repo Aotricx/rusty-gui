@@ -189,6 +189,15 @@ impl Names {
         size: f32,
         ink: Color,
     ) {
+        // Where the host writes the text, as a browser does, there are no letters to turn.
+        if !font::has_system_truetype() {
+            if angle.abs() < 0.05 {
+                let wide = font::measure_text(name, size, FontWeight::Regular);
+                let corner = Point::new(at.x - wide.width * 0.5, at.y - wide.height * 0.5);
+                c.draw_text(name, corner, size, FontWeight::Regular, ink);
+            }
+            return;
+        }
         let scale = c.scale_factor();
         let key = (
             name.to_owned(),

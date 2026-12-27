@@ -4,6 +4,7 @@
 | --- | --- |
 | Give directions turn by turn | [`Navigation`](#navigation) |
 | Show the speed and the trip | [`SpeedTrip`](#speedtrip) |
+| Follow a flight | [`FlightCard`](#flightcard) |
 
 A glance card answers one question. It has three layouts of their own: small for one number
 or shape, medium with what belongs around it, and large with the whole story and its controls.
@@ -90,3 +91,34 @@ Call `set_speed` with each reading and `set_trace` with the last ones, evenly ap
 limit the end of the arc turns red and the words get a warning sign. Pass `None` to `set_limit`
 where no limit is known. The large size has a button for a new trip, by mouse, touch, Enter or
 Space: `take_reset` says when it was pressed, and your app clears the numbers.
+
+## FlightCard
+
+Show how long it is until the next thing, how far the flight is, and what to know on the way.
+
+```shot
+name: widget-flight
+frame: window
+alt: A plane on an arc between two coasts, one hour and 24 minutes until landing, small, medium and large, with times, gate and seat
+```
+
+```rust
+use rusty_gui::prelude::*;
+
+let mut card = FlightCard::new(("Fern Bay", "14:05"), ("North Tor", "17:40"))
+    .with_title("Flight 218")
+    .with_headline("24 min", "until boarding")
+    .with_facts([("Gate", "B12"), ("Seat", "14C"), ("Belt", "3")])
+    .with_reminder("Tell me when boarding starts", false);
+card.set_fact("Gate", "C4");
+card.set_headline("1 h 24 min", "until landing");
+card.set_progress(0.6);
+assert_eq!(card.progress(), 0.6);
+```
+
+Times and places are your words, so each can be in the time of its own place. `set_progress`
+takes the part of the way that is done, from 0 at the gate to 1 after landing, and the plane
+glides there. Put the most important fact first: medium shows two and large three. A changed fact
+is read out by screen readers. The bell of the large size works by mouse, touch, Enter or Space;
+`take_reminder` gives its new state, and your app sends the reminder. The globe is a drawing and
+does not show where the places really are.

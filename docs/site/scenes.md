@@ -3,7 +3,6 @@
 ```demo
 route: scenes
 title: A day trip
-size: l
 load: eager
 caption: Pick an hour on Plan and check the tide on Shore. Choose seats together on Train and play the silent window guide. A photo edit becomes the cover for the trip.
 ```

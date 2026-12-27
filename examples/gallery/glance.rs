@@ -21,6 +21,8 @@ pub struct Board {
 }
 impl Board {
     const WIDE: f32 = 700.;
+    /// From here on the sizes stand side by side.
+    const APART: f32 = 640.;
 
     pub fn of(make: Make) -> Box<dyn Widget> {
         let old = GlanceState::Stale("12 min ago".into());
@@ -72,7 +74,7 @@ impl Widget for Board {
     fn measure(&self, c: Constraints, ctx: &UiContext<'_>) -> Size {
         let width = c.max_width.min(Self::WIDE);
         let room = Constraints::loose(Size::new(width, c.max_height));
-        let size = if width < Self::WIDE {
+        let size = if width < Self::APART {
             self.tall.measure(room, ctx)
         } else {
             self.wide.measure(room, ctx)
@@ -86,7 +88,7 @@ impl Widget for Board {
         c.constrain(Size::new(whole, size.height))
     }
     fn layout(&mut self, r: Rect, ctx: &UiContext<'_>) -> LayoutNode {
-        self.is_wide = r.width >= Self::WIDE;
+        self.is_wide = r.width >= Self::APART;
         // A phone gives the cards its whole width.
         let width = match r.width {
             w if self.is_wide => w.min(Self::WIDE),

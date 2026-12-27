@@ -39,10 +39,12 @@ mod reading;
 pub use activity_rings::{ActivityDay, ActivityGoal, ActivityRings, ActivityWords};
 pub use heart_rate::{HeartRate, HeartWords, HeartZone};
 
+mod flight;
 mod line;
 mod navigation;
 mod speed_trip;
 mod street_map;
+pub use flight::FlightCard;
 pub use navigation::{Navigation, RouteStep, RouteTurn, draw_turn};
 pub use speed_trip::SpeedTrip;
 pub use street_map::{MapGround, MapStreet, StreetMap};

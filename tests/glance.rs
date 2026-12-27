@@ -199,3 +199,25 @@ fn the_speed_glides_warns_above_the_limit_and_starts_a_new_trip() {
     h.press_key(Key::Enter);
     assert!(h.widget.take_reset());
 }
+
+#[test]
+fn a_flight_glides_tells_a_new_gate_and_keeps_the_bell() {
+    let mut h = large(travel::flight());
+    h.layout();
+    assert!(!h.is_tick_armed());
+    h.widget.set_progress(0.8);
+    h.widget.set_fact("Gate", "C4");
+    h.layout();
+    assert!(settle(&mut h) > 0);
+    let said = format!("{:?}", h.accessibility_tree());
+    assert!(said.contains("Gate C4") && !said.contains("B12"));
+    h.widget.set_progress(f32::NAN);
+    assert_eq!(h.widget.progress(), 0.);
+    h.layout();
+    h.click_on("Tell me before landing")
+        .expect("Large has the bell");
+    assert_eq!(h.widget.take_reminder(), Some(true));
+    h.press_key(Key::Enter);
+    assert_eq!(h.widget.take_reminder(), Some(false));
+    assert_eq!(h.widget.take_reminder(), None);
+}

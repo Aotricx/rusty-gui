@@ -9,6 +9,9 @@ pub const SAMPLES: &[(&str, Make)] = &[
     ("speed", |size, state| {
         Box::new(speed().with_size(size).with_state(state))
     }),
+    ("flight", |size, state| {
+        Box::new(flight().with_size(size).with_state(state))
+    }),
 ];
 
 /// Moments that a picture of the board does not show, for a look at them.
@@ -25,6 +28,13 @@ pub const MOMENTS: &[(&str, Make)] = &[
     }),
     ("fast", |size, state| {
         let card = speed().with_speed(58.);
+        Box::new(card.with_size(size).with_state(state))
+    }),
+    ("gate", |size, state| {
+        let card = flight()
+            .with_progress(0.)
+            .with_reminder("Tell me when boarding starts", true);
+        let card = card.with_headline("24 min", "until boarding");
         Box::new(card.with_size(size).with_state(state))
     }),
     ("arrived", |size, state| {
@@ -139,4 +149,13 @@ pub fn speed() -> SpeedTrip {
         .with_limit(50., "Limit 50")
         .with_trace(trace)
         .with_trip("12.4 km", "32 min  ·  average 23")
+}
+
+pub fn flight() -> FlightCard {
+    FlightCard::new(("Fern Bay", "14:05"), ("North Tor", "17:40"))
+        .with_title("Flight 218")
+        .with_headline("1 h 24 min", "until landing")
+        .with_facts([("Gate", "B12"), ("Seat", "14C"), ("Belt", "3")])
+        .with_progress(0.61)
+        .with_reminder("Tell me before landing", false)
 }
