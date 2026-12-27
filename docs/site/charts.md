@@ -15,6 +15,7 @@ caption: Tap a row or use the arrow keys to inspect it.
 | Did several series peak at the same time? | [Shared cursor](#shared-cursor) |
 | Where does each group send its share? | [Flows](#flows) |
 | Which groups have the widest spread around the median? | [Box plot](#box-plot) |
+| How did gains and losses change the balance? | [Waterfall](#waterfall) |
 
 Each `SeriesChart` exposes a table with named cells for screen readers. Give a large chart a finite height to page through the data without a second scroll area. Only visible rows are laid out and painted. Page Up, Page Down or the header arrows turn pages. Home and End jump to the ends. Read `active()` for the current selection and `take_pressed()` for activation. Both return the original zero-based index.
 
@@ -130,3 +131,21 @@ let chart = SeriesChart::box_plot("Minutes", [("Lunch", vec![6., 10., 17., 22., 
 ```
 
 Tap a row or use the arrow keys and Enter to select it. The numbers show the range followed by the median. Quartiles interpolate between adjacent sorted samples. Nonfinite values are omitted and groups without readings remain visible.
+
+## Waterfall
+
+How did gains and losses change the balance?
+
+```shot
+name: widget-waterfall
+frame: window
+alt: Stock changes with directional bars and balances after each step
+```
+
+```rust
+use rusty_gui::SeriesChart;
+
+let chart = SeriesChart::waterfall("Stock", 350., [("Delivery", 280.), ("Orders", -145.)]);
+```
+
+Tap a row or use the arrow keys and Enter to select it. Supply an opening value and signed changes in order. Each arrow runs from the previous balance to the next. A missing change makes subsequent balances unknown.

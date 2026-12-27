@@ -302,3 +302,11 @@ fn show_all_reveals_smaller_routes_without_losing_input_indices() {
     h.host.press_key(Key::End);
     assert_eq!(h.host.widget.active(), Some(0));
 }
+
+#[test]
+fn waterfall_keeps_a_running_balance_through_decreases() {
+    inspect(
+        |n| SeriesChart::waterfall("Results", 30., (0..n).map(|_| ("Out", -20.))),
+        "Balance −10",
+    );
+}

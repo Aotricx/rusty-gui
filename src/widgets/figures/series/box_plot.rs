@@ -31,7 +31,7 @@ impl SeriesChart {
                 Row::new(name, summary)
             })
             .collect();
-        Self::new(title, "Box: middle half   ·   Line: median", rows)
+        Self::new(title, "Range   ·   Median", rows)
     }
 }
 impl Mark for Spread {

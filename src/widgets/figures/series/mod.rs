@@ -13,6 +13,7 @@ mod funnel;
 mod goals;
 mod periods;
 mod trends;
+mod waterfall;
 
 #[derive(Default)]
 struct Numbers {
