@@ -1,7 +1,12 @@
 //! Named measurements with accessible tables.
-use rusty_gui::{SeriesChart, Widget};
+#[path = "loan_report.rs"]
+mod loan_report;
+use rusty_gui::{SeriesChart, Widget, clipboard::SystemClipboard};
 type Sample = (&'static str, fn() -> Box<dyn Widget>);
 pub const SAMPLES: &[Sample] = &[
+    ("loan-report", || {
+        Box::new(loan_report::new(SystemClipboard::new()))
+    }),
     ("goals", || {
         Box::new(
             SeriesChart::goals(

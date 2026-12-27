@@ -1,11 +1,19 @@
 # Charts that answer a question
 
+Did both library branches meet their loan goals? Choose **Week**, **Month** or **Year**. Each range loads a new set of goals, a trend for each branch and a comparison with the previous period.
+
 ```demo
 route: charts
-title: Charts that answer a question
+title: Library loans
 size: l
-caption: Tap a row or use the arrow keys to inspect it.
+caption: Switch off Harbor to see Grove alone. The first yearly report times out. Choose Try again to finish loading it.
 ```
+
+**Copy table** puts the visible goal rows on the clipboard as CSV, including each actual count, goal and shortfall. The switches keep their settings across range changes and retries. Switch both off to clear the comparisons and disable copying.
+
+Use Tab to reach the range and arrow keys to change it. In the goals table, move between branches with Up and Down and toggle one with Space. Press Enter on a button to use it.
+
+Run the same report with `cargo run --example loan_report`. The figures and delay are simulated locally.
 
 | You want to know | Use |
 | --- | --- |
@@ -156,7 +164,7 @@ Hover or press a row to see all its measurements, including values abbreviated b
 
 ## Switch series on and off
 
-Add `with_legend()` to put a checkbox beside each row. Tap the checkbox or move to a row and press Space. The name stays in place so it is easy to bring back. Use `series_visible(index)` with the original input index. Switching changes visibility only. Calculated balances and shares still include the full input.
+Add `with_legend()` to put a checkbox beside each row. Tap the checkbox or move to a row and press Space. The name stays in place so it is easy to bring back. Read `series_visible(index)` and restore a choice with `set_series_visible(index, visible)`. Both use the original input index, even after sorting. Switching changes visibility only. Calculated balances and shares still include the full input.
 
 ## Copy the current page
 

@@ -520,3 +520,17 @@ fn a_refresh_during_a_touch_cancels_activation_and_keeps_the_legend() {
     h.tap(row);
     assert_eq!(h.host.widget.take_pressed(), Some(1));
 }
+
+#[test]
+fn a_saved_legend_choice_uses_the_input_index_even_after_sorting() {
+    let chart = SeriesChart::goals("Loans", [("West", 10., Some(10.)), ("East", 1., Some(5.))])
+        .most_behind_first()
+        .with_legend();
+    let mut h = hand::Hand::new(chart);
+    h.host.widget.set_series_visible(0, false);
+    assert!(!h.host.widget.series_visible(0));
+    let text = h.host.widget.shown_csv();
+    assert!(!text.contains("West") && text.contains("East"));
+    h.host.widget.set_series_visible(0, true);
+    assert!(h.host.widget.shown_csv().contains("West"));
+}
