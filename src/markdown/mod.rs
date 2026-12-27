@@ -5,11 +5,8 @@ pub mod highlight;
 pub(crate) mod html;
 mod inline;
 pub mod parser;
-<<<<<<< /tmp/tmpb3hra_5q
 mod plain;
-=======
 mod source_blocks;
->>>>>>> /tmp/tmpf181e34i
 
 pub use block_edit::BlockEdit;
 pub use format_edit::{FormatEdit, FormatStyle};
