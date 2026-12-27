@@ -11,6 +11,7 @@ caption: Try the controls in the live gallery. Changes stay in the sample.
 
 | You want to | Use |
 | --- | --- |
+| Filter a table or reveal follow-up fields | [`QueryBuilder`](#querybuilder) |
 | Find time for a group | [`Availability`](#availability) |
 | Trim a clip at a marked time | [`RangeSlider`](#rangeslider) |
 | Record or clear a keyboard shortcut | [`ShortcutRecorder`](#shortcutrecorder) |
@@ -153,3 +154,42 @@ assert!(picker.contrast_ratio().is_some());
 ```
 
 Drag the shade and hue, tap a preset or edit the hex value. Tab between controls and adjust with arrows. The spoken status and sample follow the last valid color. The check compares opaque RGB colors at 4.5 to 1 for ordinary text and 3 to 1 for large text. The app supplies the final background after compositing. Clear it with `set_contrast_against(None)` to hide the preview.
+
+## QueryBuilder
+
+Describe when a review needs a follow-up, then use the same rule to show extra form fields and filter the table.
+
+```shot
+name: widget-review-rule
+frame: window
+alt: Open reviews with either no owner or a due date before June 17, followed by the matching reviews
+```
+
+```rust
+use rusty_gui::prelude::*;
+
+let fields = [
+    QueryField::new("status", "Status", QueryKind::Choice(vec!["Open".into(), "Closed".into()])),
+    QueryField::new("owner", "Owner", QueryKind::Text),
+    QueryField::new("due", "Due date", QueryKind::Date),
+];
+let rule = QueryRule::All(vec![
+    QueryRule::test("status", QueryOp::Is, "Open"),
+    QueryRule::Any(vec![
+        QueryRule::test("owner", QueryOp::Empty, ""),
+        QueryRule::test("due", QueryOp::Before, "2026-06-17"),
+    ]),
+]);
+let editor = QueryBuilder::new(fields).with_value(rule);
+assert!(editor.matches(|key| match key {
+    "status" => Some("Open"),
+    "due" => Some("2026-06-20"),
+    _ => None, // No owner
+}));
+```
+
+For a long filter, choose **Full rule** to read the whole sentence. Choose **All** to require every condition or **Any** to allow alternatives. Use **Add** on the group you want to extend. Under **Edit**, move a row up or down, into a neighboring group or out one level. Removing a group removes its children too. **Undo** restores them together. Tap a control or use Tab, arrow keys and Enter. Escape closes the current menu or calendar. Give the editor its measured height in the page's scrolling column.
+
+Use stable field IDs. The field kind chooses the editor and comparisons. Narrow the list with `QueryField::with_comparisons` and replace the standard labels with `QueryBuilder::with_words`. Supply dates as `YYYY-MM-DD`, numbers as finite decimal strings and yes/no values as `true` or `false`. Text and choices are case-sensitive. An absent or blank value counts as empty.
+
+Save `value().clone()` after `take_changed()` and load with `set_value`. The tree keeps missing field IDs and their operands. Empty groups, unfinished tests and unavailable fields block matching across the whole rule, even in **Any**. Check `is_valid()` before applying a draft. The app supplies the reference date and handles storage.
