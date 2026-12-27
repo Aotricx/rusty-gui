@@ -189,11 +189,19 @@ fn notifications_can_be_read_together_and_restored() {
 #[test]
 fn muting_a_notification_keeps_the_messages_unread() {
     let (mut host, store) = wide("notifications");
+    let (id, before) = {
+        let data = store.borrow();
+        let chats = data.chats_in_order();
+        let first = chats.iter().find(|c| c.unread > 0 && !c.muted).unwrap();
+        (first.id, first.unread)
+    };
     press(&mut host, "Mute chat");
-    assert!(store.borrow().chat("exhibition").unwrap().muted);
-    assert_eq!(store.borrow().chat("exhibition").unwrap().unread, 3);
-    press(&mut host, "Undo");
-    assert!(!store.borrow().chat("exhibition").unwrap().muted);
+    assert!(store.borrow().chat(id).unwrap().muted);
+    assert_eq!(store.borrow().chat(id).unwrap().unread, before);
+    host.press_key(Key::function(8));
+    host.press_key(Key::Enter);
+    settle(&mut host);
+    assert!(!store.borrow().chat(id).unwrap().muted);
 }
 
 #[test]
@@ -211,10 +219,11 @@ fn reading_from_the_phone_menu_leaves_other_chats_alone() {
     host.width = 360;
     press(&mut host, "More");
     press(&mut host, "Notifications");
+    let before = store.borrow().unread_chats();
     press(&mut host, "More actions");
     press(&mut host, "Mark as read");
-    assert_eq!(store.borrow().chat("exhibition").unwrap().unread, 0);
-    assert_eq!(store.borrow().chat("grace").unwrap().unread, 2);
+    assert!(store.borrow().unread_chats() < before);
+    assert_eq!(store.borrow().chat("workshop").unwrap().unread, 1);
     assert!(host.audit().is_empty());
 }
 

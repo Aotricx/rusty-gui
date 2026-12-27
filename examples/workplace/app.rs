@@ -32,6 +32,8 @@ pub mod mail;
 pub mod parts;
 #[path = "sample.rs"]
 pub mod sample;
+#[path = "search.rs"]
+pub mod search;
 
 use data::*;
 use parts::*;
@@ -45,6 +47,7 @@ pub const SCREENS: &[(&str, &str)] = &[
     ("mail", "The inbox"),
     ("message", "A conversation"),
     ("compose", "An answer that is written"),
+    ("notifications", "Notifications and muted chats"),
 ];
 /// The places in the bar of a phone. The last one leads to all others.
 const BAR: [&str; 4] = ["home", "chat", "mail", "calendar"];
@@ -95,6 +98,7 @@ impl Frame {
         PLACES[..8]
             .iter()
             .map(|(id, name)| NavItem::new(*id, *name, icon(id)).with_count(count(id) as u32))
+            .chain([NavItem::new("notifications", "Notifications", IconName::Bell)])
             .collect()
     }
     fn screen(&mut self) -> Option<&mut Box<dyn Screen>> {
@@ -233,6 +237,7 @@ pub fn open(screen: &str) -> App {
     let (home, home_view) = home::Home::new(desk.clone());
     let (chat, chat_view) = chat::Chats::new(desk.clone());
     let (mail, mail_view) = mail::Mails::new(desk.clone());
+    let (notifications, alerts) = search::Notifications::new(desk.clone());
     let more = shared(
         List::new(
             PLACES[BAR.len()..]
@@ -257,6 +262,7 @@ pub fn open(screen: &str) -> App {
             .push("home", home_view)
             .push("chat", chat_view)
             .push("mail", mail_view)
+            .push("notifications", alerts)
             .push("more", more_view),
     );
     let rail = shared(NavStrip::new(Frame::places(&store.borrow())).with_axis(Axis::Vertical));
@@ -309,6 +315,7 @@ pub fn open(screen: &str) -> App {
             ("home", Box::new(home)),
             ("chat", Box::new(chat)),
             ("mail", Box::new(mail)),
+            ("notifications", Box::new(notifications)),
         ],
         seen: 0,
         deep: None,
