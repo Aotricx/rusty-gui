@@ -10,6 +10,8 @@ mod assistant;
 mod calendar;
 #[path = "workplace/day.rs"]
 mod day;
+#[path = "workplace/drafts.rs"]
+mod drafts;
 #[path = "workplace/extensions.rs"]
 mod extensions;
 #[path = "workplace/files.rs"]

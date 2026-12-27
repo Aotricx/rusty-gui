@@ -1139,6 +1139,7 @@ pub fn sample() -> Data {
     ];
     super::sharing::sample(&mut data);
     super::shared::sample(&mut data);
+    super::drafts::sample(&mut data);
     data.extensions = extensions();
     data
 }

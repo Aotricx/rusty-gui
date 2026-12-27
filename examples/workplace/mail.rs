@@ -546,6 +546,15 @@ impl Mails {
         let Some(mail) = mail else { return };
         if mail.folder == "drafts" {
             self.open = None;
+            if store
+                .borrow()
+                .other_draft
+                .as_ref()
+                .is_some_and(|m| m.id == id)
+            {
+                self.desk.go(Target::Page("drafts", id));
+                return;
+            }
             return self.compose(Draft {
                 id: Some(mail.id),
                 press: mail.from.1 == PRESS,
@@ -870,13 +879,19 @@ impl Screen for Mails {
                 .with_description(format!("{subject}\n{}", mail.excerpt()))
                 .with_meta(mail.at.short())
                 .with_selected(self.open.is_some_and(|id| thread.contains(&id)));
-            rows.push(if mail.invites.is_some() {
-                row.with_badge("Invitation")
-            } else if mail.replied {
-                row.with_badge("Answered")
-            } else {
-                row
-            });
+            rows.push(
+                if self.folder == "drafts"
+                    && data.other_draft.as_ref().is_some_and(|m| m.id == mail.id)
+                {
+                    row.with_badge("Two copies")
+                } else if mail.invites.is_some() {
+                    row.with_badge("Invitation")
+                } else if mail.replied {
+                    row.with_badge("Answered")
+                } else {
+                    row
+                },
+            );
         }
         let empty = rows.is_empty();
         let mut list = self.list.borrow_mut();

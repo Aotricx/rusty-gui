@@ -58,3 +58,9 @@ In Mail, choose **From** to write as yourself or on behalf of the press office.
 The choice stays with the message in Drafts, in Sent and after Undo Send.
 When you answer a message from either of your addresses, the reply goes to the
 original recipient.
+
+## Review drafts
+
+Open **Two questions about the opening** in Drafts to compare the copies on
+this device and the mail server. Check the sender, recipients and attachments
+before choosing one. **Keep both** saves two messages you can edit separately.
