@@ -29,7 +29,7 @@ impl ListAction {
     }
 }
 #[derive(Debug)]
-pub(super) enum Leading {
+pub(in crate::widgets) enum Leading {
     Icon(IconName),
     Avatar(Box<Avatar>),
 }
