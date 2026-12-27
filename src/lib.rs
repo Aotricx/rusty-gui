@@ -258,6 +258,8 @@ mod guide_pages {
     struct Readme;
     #[doc = include_str!("../docs/site/getting-started.md")]
     struct GettingStarted;
+    #[doc = include_str!("../docs/site/everyday.md")]
+    struct Everyday;
     #[doc = include_str!("../docs/site/concepts.md")]
     struct Concepts;
     #[doc = include_str!("../docs/site/themes.md")]

@@ -711,14 +711,14 @@ fn a_list_of_controls_grows_and_shrinks_and_the_keyboard_stays_where_it_is() {
 #[test]
 fn a_line_that_waits_for_its_words_is_read_once_it_has_some() {
     let status = shared(Text::new(""));
-    let page = Column::new()
-        .push(Button::new("Save"))
-        .push(status.clone());
+    let page = Column::new().push(Button::new("Save")).push(status.clone());
     let screen = WindowRoot::new(page);
     let mut host = HeadlessHost::new(screen, Theme::default_dark(), 640, 300, 1., false);
     let heard = |host: &mut Host<Column>| -> Vec<String> {
         let tree = host.accessibility_tree();
-        let spoken = tree.iter().filter(|n| n.access_role == AccessRole::Document);
+        let spoken = tree
+            .iter()
+            .filter(|n| n.access_role == AccessRole::Document);
         spoken.map(|n| n.label.clone()).collect()
     };
     assert_eq!(heard(&mut host), [""; 0]);

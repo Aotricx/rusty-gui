@@ -79,6 +79,8 @@ to: }
 | `cargo test` | Uses the application without a window |
 | `cargo run --bin web -- --serve` | Builds it for browsers and shows it on `http://127.0.0.1:8080` |
 
+The guide to [everyday tasks](everyday.md) has the next steps: a page that scrolls, a list that changes and is kept, shortcuts, your own colors and a table with a filter.
+
 `WindowRoot::show("remove", dialog)` opens a dialog above the page, and `take_answer("remove")` returns once what the person chose. `platform::saved` keeps text until the next start, in the folder the system has for that or in the storage of the browser.
 
 ## Run the gallery
@@ -89,7 +91,7 @@ cd rusty-gui
 cargo run --release --example gallery
 ```
 
-The gallery opens in a native window with twenty sections. Switch presets on the Themes tab, press Tab to move between controls, and resize the window to see the layout adapt. The same program runs [in your browser](/gallery/).
+The gallery opens in a native window and shows every widget, by section. Switch presets on the Themes tab, press Tab to move between controls, and resize the window to see the layout adapt. The same program runs [in your browser](/gallery/).
 
 Flags open a section directly and change the setup:
 
@@ -162,7 +164,7 @@ fn save_button_is_sound_in_every_configuration() {
 }
 ```
 
-`press_key(Key::Enter)` and `type_text("Ada")` do what they say, and `render_to_png("app.png")` shows what the person sees.
+`press_keys("enter")` and `type_text("Ada")` do what they say, and `render_to_png("app.png")` shows what the person sees.
 
 ## Run the checks
 
@@ -177,6 +179,7 @@ cargo test
 ## Where to go next
 
 ```cards
+Everyday tasks | /docs/everyday/ | Rows, lists that change, saved data, shortcuts, your colors and a table with a filter. | Check
 Core concepts | /docs/concepts/ | The widget trait, the context every call receives, events and hosts. | Sliders
 Builder's guide | /docs/builders-guide/ | Which widget to use for each need, token cheatsheet and recipes. | Sparkles
 Design system | /docs/design/ | Color, surfaces, geometry, focus and motion rules. | Palette

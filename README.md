@@ -16,7 +16,7 @@
   <a href="#design-system"><b>OKLCH Design System</b></a> &nbsp;·&nbsp;
   <a href="#quick-start"><b>Quick Start</b></a> &nbsp;·&nbsp;
   <a href="#built-for-ai-assisted-ui-creation"><b>AI Builder's Guide</b></a> &nbsp;·&nbsp;
-  <a href="#widget--subsystem-catalog"><b>65+ Widgets</b></a>
+  <a href="#widget--subsystem-catalog"><b>Widgets</b></a>
 </p>
 
 <br>
@@ -219,7 +219,7 @@ fn main() -> Result<(), String> {
 }
 ```
 
-[Getting started](docs/site/getting-started.md) goes on from here. The folder [`template`](template/README.md) is a whole project to copy: a list, a form, a dialog, remembered settings, tests and a build for browsers.
+[Getting started](docs/site/getting-started.md) goes on from here, and [everyday tasks](docs/site/everyday.md) has the steps after it: a list that changes and is kept, shortcuts, your own colors, a table with a filter. The folder [`template`](template/README.md) is a whole project to copy: a list, a form, a dialog, remembered settings, tests and a build for browsers.
 
 To look around in the library itself:
 
@@ -227,7 +227,7 @@ To look around in the library itself:
 git clone https://github.com/Aotricx/rusty-gui.git
 cd rusty-gui
 
-# Launch the interactive 20-section component gallery with live theme switching
+# Launch the interactive component gallery with live theme switching
 cargo run --release --example gallery
 
 # Open a workspace page, optionally using --light, --compact, --circle or --lively
@@ -245,7 +245,7 @@ cargo run --release --example animations
 cargo run --release --example hello
 cargo run --release --example dashboard
 
-# Run formatting, strict lints, rustdoc checks, and the full test suite (420+ tests)
+# Run formatting, strict lints, rustdoc checks, and the full test suite
 cargo fmt --check
 cargo clippy --all-targets -- -D warnings
 RUSTDOCFLAGS="-D warnings" cargo doc --no-deps
@@ -299,7 +299,7 @@ Want Claude, Codex/GPT, Gemini, or Cursor to build crisp, bug-free Rust UIs with
 
 | Document | Purpose |
 |---|---|
-| **[`docs/AI-GUIDE.md`](docs/AI-GUIDE.md)** | Complete 65+ widget & animation picker table, design token cheatsheet, copy-paste recipes, anti-patterns, and a 4-step self-verification loop |
+| **[`docs/AI-GUIDE.md`](docs/AI-GUIDE.md)** | Widget and animation picker for every need, design token cheatsheet, copy-paste recipes, anti-patterns, and a 4-step self-verification loop |
 | **[`AGENTS.md`](AGENTS.md)** | Engineering rules: Rule 0 zero dependencies, MSRV 1.85, `:focus-visible`, and mandatory TDD + `probe::audit_tree` + visual inspection workflow |
 | **[`llms.txt`](llms.txt)** | Standard machine-readable repository map for LLM coding tools |
 | **[UI research](docs/UI-RESEARCH.md)** and **[practical examples](docs/UI-DESIGN-EXAMPLES.md)** | Sources, width budgets and contrast measurements across every preset |
@@ -322,6 +322,9 @@ Because `rusty-gui` ships with `HeadlessHost` and `probe::audit_tree`, an AI age
 - **Voice & Sound:** [`Orb`](docs/site/voice.md), `Waveform`, `SoundTrack`, `RecordButton`, `LiveCaptions`
 - **Living Figures:** [`AnimatedNumber`](docs/site/figures.md), `BarChart`, `ActivityCalendar`, `Gauge`, `GlowFrame`
 - **Fields for More Than Text:** [`TagInput`](docs/site/fields.md), `CodeInput`, `NumberField`, `StarRating`, `RangeSlider`, `DateRangePicker`, `CommandDial`
+- **Glance Cards:** [`GlanceBoard`](docs/site/glance-board.md) and small, medium and large cards for [travel](docs/site/glance-travel.md), the [home](docs/site/glance-home.md), [body and health](docs/site/glance-body.md), [time and money](docs/site/glance-time.md): `WeatherCard`, `Thermostat`, `ActivityRings`, `TimerCard` and more
+- **Charts:** [`SeriesChart`](docs/site/charts.md) for lines, bars and areas, with a guide to the others
+- **Places & Scenes:** [`WeatherPanel`](docs/site/scenes.md), maps, daylight and tides
 - **Messages, Tours & Boards:** [`ToastStack`](docs/site/guides.md), `GuidedTour`, `Stepper`, `KanbanBoard`, `CompareSlider`
 - **Overlays & Native OS:** `Dialog` (with dirty guard), `Sheet`, `Overlay`, `PromptCard`, `Popover`, `Tooltip`, `FileDialog`, `files` (choose, read, save and transfer in parts, also in browsers), `NativeMenuBar`, `TrayMenuConfig`, `AccessibilityTree`
 - **Pure-`std` Core Subsystems:** `color` (OKLCH), `theme` & `theme_presets`, `animation`, `font` & `ttf`, `paint` & `scene` & `renderer`, `graphics`, `image` & `png`, `layout_engine`, `text` & `clipboard`, `input` & `overlay`, `tree` & `runtime` (async executor + `FakeClock`), `markdown`, `terminal` (VT100 + POSIX PTY), `ipc` (JSON, HTTP/1.1, WebSocket RFC 6455, Unix JSON-RPC), `probe`

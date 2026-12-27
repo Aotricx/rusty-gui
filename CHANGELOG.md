@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- **[Everyday tasks](docs/site/everyday.md)** is a new guide for what comes after the first window: a page that scrolls, a list that changes and is kept, shortcuts, your own colors, and a table with a filter.
+- **`NumberField`** asks for a number: typed, or changed with two buttons that go on while they are held and with the arrow keys. [Fields for more than text](docs/site/fields.md#numberfield)
+- **`WindowRoot::scrolling`** shows a page that may be longer than the window. Its margin scrolls along and the bar stands at the edge of the window. Focus rings at the edge of any `Scrollable` are whole.
+- A `Row` whose child has `Sizing::fill()` fills the width in every `Column`, where it stayed as narrow as its words. A widget of your own around another one hands this on with the new `Widget::fills_width`.
+- `Row`, `Column`, `Grid`, `Stack` and `WrapRow` have `add`, `remove`, `clear` and `len` for a list that changes while it is shown. The keyboard stays on its control.
+- `event.is_key("secondary-f")` asks for a shortcut in one line, and `HeadlessHost::press_keys` presses it in a test. `HeadlessHost::click_on` scrolls to a control before it clicks. Before, it clicked whatever lay at that place.
+- `saved::rows_to_text` and `saved::text_to_rows` keep a list, whatever its cells hold.
+- `Theme::dark_if`, `Theme::is_dark`, `ThemeMode::dark_if` and `civil::minute_of_day` replace a few lines that every application wrote.
+- `Table` shows both directions beside a header that can be sorted and one arrow beside the one that is. On a phone the words of a header come first.
+- A `Text` without words is no longer read out as "Empty text", and `WaterDay` begins at "0 ml" instead of "-0 ml".
 - Slanted lines and circles are drawn with less work, pixel for pixel the same. Only what lies near them is looked at.
 - **Glance cards** keep everything inside while they grow or shrink, and what a size adds fades in where it belongs. Before, new rows of the weather and directions cards came flying from the corner of the window. A card of your own clips to `GlanceCard::open_area` and paints a part as strong as `GlanceCard::presence`.
 - What a held finger lifts, such as a card of a `KanbanBoard`, now lands where the finger lets go, also inside a page that scrolls, a `Column` or a `PaneGrid`.

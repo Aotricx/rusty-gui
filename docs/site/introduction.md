@@ -6,6 +6,7 @@ The library favors calm, accessible interfaces. Colors come from generated theme
 
 ```cards
 Getting started | /docs/getting-started/ | Clone the repository, run the gallery and render your first snapshot. | Play
+Everyday tasks | /docs/everyday/ | Lists that change, saved data, shortcuts, your colors and a table with a filter. | Check
 Core concepts | /docs/concepts/ | Widgets, context, events, layout nodes and the hosts that run them. | Sliders
 Widgets | /widgets/ | Every built-in widget by need, with the calls that matter. | Menu
 Themes and tokens | /themes/ | Presets, scales, spacing, corners, type and motion, live on the page. | Palette
