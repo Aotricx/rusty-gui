@@ -12,6 +12,14 @@ pub enum ThemeMode {
     Light,
 }
 
+impl ThemeMode {
+    /// [`Self::Dark`] if `dark`, else [`Self::Light`], for [`Theme::generate`].
+    #[must_use]
+    pub const fn dark_if(dark: bool) -> Self {
+        if dark { Self::Dark } else { Self::Light }
+    }
+}
+
 /// Global corner style presets.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CornerStyle {
@@ -748,6 +756,28 @@ impl Theme {
             CornerStyle::Soft,
             Density::Comfortable,
         )
+    }
+
+    /// [`Self::default_dark`] if `dark`, else [`Self::default_light`], for a switch between them.
+    ///
+    /// ```
+    /// use rusty_gui::Theme;
+    /// assert!(Theme::dark_if(true).is_dark());
+    /// assert_eq!(Theme::dark_if(false), Theme::default_light());
+    /// ```
+    #[must_use]
+    pub fn dark_if(dark: bool) -> Self {
+        if dark {
+            Self::default_dark()
+        } else {
+            Self::default_light()
+        }
+    }
+
+    /// Whether this is a dark theme.
+    #[must_use]
+    pub fn is_dark(&self) -> bool {
+        self.mode == ThemeMode::Dark
     }
 
     /// Default calm light theme (Lagoon teal accent on crisp cool neutrals).
