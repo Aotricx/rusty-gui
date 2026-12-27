@@ -22,7 +22,6 @@ use crate::{
 /// assert_eq!(code.code(), "123456");
 /// assert!(code.is_complete());
 /// ```
-#[derive(Debug)]
 pub struct CodeInput {
     id: WidgetId,
     bounds: Rect,
@@ -39,6 +38,14 @@ pub struct CodeInput {
     error: String,
     hovered: Option<usize>,
     completed: bool,
+}
+impl std::fmt::Debug for CodeInput {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CodeInput")
+            .field("length", &self.cells.len())
+            .field("masked", &self.masked)
+            .finish_non_exhaustive()
+    }
 }
 impl CodeInput {
     /// Boxes for a code of `length` digits, one to twelve.
@@ -342,11 +349,13 @@ impl Widget for CodeInput {
         if !ctx.is_focused(self.id) || self.disabled {
             return None;
         }
-        crate::input::set_ime_kind(match (self.masked, self.letters) {
-            (true, _) => TextKind::Secret,
-            (_, true) => TextKind::Code,
-            _ => TextKind::OneTimeCode,
-        });
+        if self.masked {
+            crate::input::set_ime_secret();
+        } else if self.letters {
+            crate::input::set_ime_kind(TextKind::Code);
+        } else {
+            crate::input::set_ime_kind(TextKind::OneTimeCode);
+        }
         Some(self.boxes[self.cursor()])
     }
     fn handle_accessibility_action(
@@ -459,5 +468,24 @@ impl Widget for CodeInput {
             r.handled = true;
         }
         r
+    }
+}
+
+#[cfg(all(test, any(target_os = "linux", target_os = "windows")))]
+#[test]
+fn a_masked_code_keeps_its_digits_out_of_the_desktop_input_method() {
+    use crate::platform::headless::HeadlessHost;
+
+    for masked in [true, false] {
+        let code = CodeInput::new(6).with_masked(masked);
+        let mut h = HeadlessHost::new(code, crate::Theme::default_dark(), 390, 120, 2., false);
+        h.focused = Some(h.widget.id());
+        h.type_text("123456");
+        let caret = crate::input::query_caret(|| h.widget.ime_cursor_rect(&h.context()));
+        assert_eq!(caret.map(|(_, secret)| secret), Some(masked));
+        assert_eq!(h.widget.take_completed().as_deref(), Some("123456"));
+        let first = format!("{:?}", h.widget);
+        h.widget.set_code("654321");
+        assert_eq!(first, format!("{:?}", h.widget));
     }
 }

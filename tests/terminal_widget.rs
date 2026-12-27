@@ -805,3 +805,39 @@ fn a_reader_finds_the_cursor_and_the_lines_that_are_scrolled_into_view() {
     assert!(!text.contains(&first) && text.contains("line"), "{text}");
     assert_eq!(at, Some(0));
 }
+
+#[test]
+fn copying_across_a_wrap_keeps_a_wide_character_touched_on_its_right_half() -> std::io::Result<()> {
+    for (name, theme) in [
+        ("light", Theme::default_light()),
+        ("dark", Theme::default_dark()),
+    ] {
+        for compact in [false, true] {
+            let (mut h, pty, clip) = host(theme.clone(), compact);
+            let cols = h.widget.state().cols();
+            let line = format!("$ echo {}界🙂tail", "x".repeat(cols - 9));
+            output(&mut h, &pty, line.as_bytes());
+            let start = at(&h, cols - 1, 0);
+            let end = at(&h, 5, 1);
+            for (from, to) in [(start, end), (end, start)] {
+                h.dispatch(&down(from, MouseButton::Left, NONE));
+                h.dispatch(&Event::PointerMove(to));
+                h.dispatch(&up(to, MouseButton::Left, NONE));
+                h.dispatch(&Event::KeyDown {
+                    key: Key::Character('c'),
+                    modifiers: Modifiers { meta: true, ..NONE },
+                    keypad: false,
+                });
+                assert_eq!(clip.0.borrow().as_deref(), Some("界🙂tail"));
+            }
+            assert!(h.audit().is_empty());
+            if let Some(dir) = std::env::var_os("WIDE_EVIDENCE") {
+                std::fs::create_dir_all(&dir)?;
+                h.render_to_png(
+                    std::path::PathBuf::from(dir).join(format!("wide-{name}-{compact}.png")),
+                )?;
+            }
+        }
+    }
+    Ok(())
+}

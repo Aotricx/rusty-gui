@@ -8,6 +8,10 @@ The demos on this page are the gallery application, compiled to WebAssembly and 
 
 Buttons, text entry, pickers, toggles and sliders. Text fields have selection, undo, clipboard, IME composition and a caret that blinks only while focused.
 
+When a text field still shows a word being composed, Tab accepts it in that field before moving on. Escape cancels the composition and restores the previous selection.
+
+Use `SecureInput` for passwords and keys. Each dot stands for one character, including a joined emoji, and Backspace removes that whole character. **Show** reveals only the current value. Loading another with `set_value` hides it again.
+
 ```demo
 route: controls
 title: Controls
@@ -31,6 +35,10 @@ For a history, add `with_reading_position(ReadingPosition::open(first_unread))`.
 Use `set_keys` for the current order, then call `arrived` with the IDs of eligible new deliveries. Older pages and edits need only `set_keys` or `invalidate`. The history remembers reported IDs for its lifetime. When the reader scrolls up, the Jump to latest button shows the new count. Reaching the end clears it and resumes following. The End key goes to a focused editor first.
 
 For a custom view, `RowPositions` stores measured heights by key. Save `anchor(y)` before changing the order or width, then `restore(&anchor)` after measuring. If the row disappeared, the closest surviving neighbor takes its place. Include spacing in each measurement.
+
+Pressing the trigger of an open `MenuButton` or `Popover` again with a screen reader closes it. Press a menu item or a button inside the popover to run its command.
+
+When `FileTree::set_children` refreshes a folder, selection follows the file by path. If it has gone, the folder becomes selected. A refresh during a click cancels the press.
 
 ```demo
 route: browser

@@ -731,9 +731,8 @@ impl HostInput {
         (response, focused)
     }
 
-    /// Follows the composition of an input method. A press or a lost focus in the middle of it
-    /// accepts the text that is shown, in the field it was typed in, before the widgets learn of
-    /// where the person went. Returns whether `event` belongs to a composition that ended this way.
+    /// Settle marked text in its original field before focus moves. Escape cancels it.
+    /// Returns whether the composition consumed the event.
     fn compose(&mut self, widget: &mut dyn Widget, event: &Event, ctx: &UiContext<'_>) -> bool {
         use crate::ImeEvent::{Cancel, Commit, End, Preedit, Start};
         match event {
@@ -741,8 +740,14 @@ impl HostInput {
                 self.composing = Some(String::new());
                 self.settled = false;
             }
-            Event::Ime(Preedit { .. }) if self.settled => return true,
-            Event::Ime(Preedit { text, .. }) => self.composing = Some(text.clone()),
+            Event::Ime(Preedit {
+                replacement: None, ..
+            }) if self.settled => return true,
+            Event::Ime(Preedit { text, .. }) => {
+                // A fresh explicit replacement can start without a separate Start.
+                self.settled = false;
+                self.composing = Some(text.clone());
+            }
             Event::Ime(
                 Cancel
                 | End
@@ -754,7 +759,13 @@ impl HostInput {
                 return true;
             }
             Event::Ime(_) | Event::TextInput(_) => self.composing = None,
-            Event::FocusLost | Event::PointerDown { .. } | Event::MultiClick { .. } => {
+            Event::FocusLost
+            | Event::PointerDown { .. }
+            | Event::MultiClick { .. }
+            | Event::KeyDown {
+                key: crate::Key::Tab | crate::Key::Escape,
+                ..
+            } => {
                 // What a terminal or a secret field composes stays there after a press.
                 let shares = || {
                     let query = || {
@@ -766,15 +777,24 @@ impl HostInput {
                     return false;
                 }
                 let text = self.composing.take().unwrap_or_default();
-                if text.is_empty() {
+                let cancel = matches!(
+                    event,
+                    Event::KeyDown {
+                        key: crate::Key::Escape,
+                        ..
+                    }
+                );
+                if cancel || text.is_empty() {
                     widget.handle_event(&Event::Ime(Cancel), ctx);
                 } else {
                     let replacement = None;
                     widget.handle_event(&Event::Ime(Commit { text, replacement }), ctx);
                     widget.handle_event(&Event::Ime(End), ctx);
                 }
-                self.settled = true;
+                // What an input method shows after Escape is the person's next word, not this one.
+                self.settled = !cancel;
                 self.outdated = true;
+                return cancel;
             }
             _ => {}
         }

@@ -20,9 +20,17 @@ One codebase runs on three desktop systems, in browsers, on iOS and Android, and
 cargo run --release --example gallery
 ```
 
+On Windows, leaving fullscreen restores the saved window position. If the display was unplugged and the window would be completely off screen, it opens in the work area of the current display.
+
 On a Wayland desktop a program runs through XWayland. With monitors of different scale, Plasma has such programs draw for the largest one and shrinks their windows on the others. Rusty GUI asks KWin for the real pixels of each monitor and draws a window for the one it lies on, so text stays sharp there too. GNOME is not covered by this.
 
 Because Linux loads X11 at run time, the crate compiles on machines with no X11 development packages installed, which is why continuous integration can build and test it on a plain container.
+
+### Clipboard
+
+Windows ends clipboard text at the first null character. Copying text that contains one returns an error and leaves the clipboard alone. Cut keeps the selection in the document.
+
+On X11 and XWayland, Paste and middle-click accept Unicode text, plain text from a desktop bridge and Latin-1 text from older X11 applications. A clipboard manager must keep a copy if you want to paste after the source program exits.
 
 ### Touch screens
 
