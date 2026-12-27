@@ -11,6 +11,7 @@
 - `RetrievalView::with_claim(sentence, [1, 3])` traces a sentence to the passages cited under those numbers. Switch between Evidence and Used to compare its sources with the rest of the answer. A citation records attribution and makes no claim about truth.
 - `Plan::revise` replaces a checklist in place, keeps it open or closed and shows why the next steps changed. Steps take the new order and keep their state when the text matches. Use `set_step_state` for progress. New and dropped steps stay marked for one revision. An empty reason clears the marks.
 - Use `MoodMeter::unknown` for a missing reading. `reading()` distinguishes missing data from zero. Call `set_value` when the measurement arrives and `clear_reading` if it expires.
+- **`ShortcutRecorder`** Capture a key combination or choose a suggested shortcut by touch. [Studio](docs/site/studio.md)
 - **Media cues** `RangeSlider::with_named_markers` identifies cuts and `with_kept_length` shows how much remains. [Studio](docs/site/studio.md)
 - **Group scheduling** `Availability::with_people` shows busy times by person and offers common openings. [Studio](docs/site/studio.md)
 - **`SeriesChart::funnel`** shows how many people go on from stage to stage, and names the stage that loses the most.

@@ -3,8 +3,11 @@
 mod sheet;
 use rusty_gui::{Availability, Meeting, SimpleDate, prelude::*};
 #[allow(clippy::type_complexity)]
-pub(crate) const SAMPLES: &[(&str, fn() -> Box<dyn Widget>)] =
-    &[("trim-range", trim), ("group-schedule", meeting)];
+pub(crate) const SAMPLES: &[(&str, fn() -> Box<dyn Widget>)] = &[
+    ("trim-range", trim),
+    ("shortcut", shortcut),
+    ("group-schedule", meeting),
+];
 fn meeting() -> Box<dyn Widget> {
     let Some(day) = SimpleDate::new(2026, 5, 4) else {
         return Box::new(Text::new("Invalid day"));
@@ -85,5 +88,18 @@ fn trim() -> Box<dyn Widget> {
                 Sizing::new(Length::Fill, Length::Shrink),
             )
             .push(Text::new("Tap a cue or drag either end to trim.")),
+    )
+}
+fn shortcut() -> Box<dyn Widget> {
+    Box::new(
+        ShortcutRecorder::new(
+            "Show outline for all open chapters",
+            rusty_gui::input::Keystroke::parse("secondary-shift-o").ok(),
+        )
+        .with_suggestions(
+            ["secondary-o", "alt-shift-o", "f6"]
+                .into_iter()
+                .filter_map(|k| rusty_gui::input::Keystroke::parse(k).ok()),
+        ),
     )
 }

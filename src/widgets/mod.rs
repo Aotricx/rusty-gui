@@ -380,6 +380,8 @@ pub mod drag_targets;
 pub mod email;
 pub mod event_month;
 pub mod fields;
+pub mod studio;
+pub use studio::*;
 pub mod figures;
 pub mod scenes;
 pub use scenes::*;

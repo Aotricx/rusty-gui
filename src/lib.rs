@@ -162,6 +162,7 @@ pub use widgets::navigation_tree::{NavigationEvent, NavigationNode, NavigationTr
 pub use widgets::picture_block::{ImageState, PictureAction, PictureBlock, PictureToken};
 pub use widgets::reveal_actions::{ActionPlacement, RevealActions};
 pub use widgets::scenes::*;
+pub use widgets::studio::*;
 pub use widgets::textbox::EditError;
 pub use widgets::time_field::TimeField;
 pub use widgets::time_gesture::{ScheduleIntent, TimeGesture};

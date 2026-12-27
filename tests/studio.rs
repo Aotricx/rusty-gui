@@ -167,3 +167,41 @@ fn trim_announces_the_kept_length_and_the_current_cue() {
         },
     );
 }
+#[test]
+fn shortcut_is_local_until_the_host_accepts_it() {
+    exercise(
+        || ShortcutRecorder::new("Show outline", None),
+        |h, t| {
+            press(h, t, "Record shortcut");
+            assert!(h.widget.recording());
+            h.press_key(Key::Escape);
+            assert!(!h.widget.recording());
+            h.press_key(Key::Enter);
+            let stroke = input::Keystroke::parse("ctrl-shift-o").unwrap();
+            h.dispatch(&Event::KeyDown {
+                key: stroke.key,
+                modifiers: stroke.modifiers,
+                keypad: false,
+            });
+            assert_eq!(h.widget.value(), Some(stroke));
+            press(h, t, "Clear shortcut");
+            assert_eq!(h.widget.value(), None);
+            press(h, t, "Record shortcut");
+            h.press_key(Key::Tab);
+            assert!(!h.widget.recording());
+        },
+    );
+}
+#[test]
+fn suggested_shortcuts_work_without_a_physical_keyboard() {
+    let stroke = input::Keystroke::parse("secondary-shift-o").unwrap();
+    exercise(
+        || ShortcutRecorder::new("Outline", None).with_suggestions([stroke]),
+        |h, t| {
+            press(h, t, &stroke.display(input::Os::current()));
+            assert_eq!(h.widget.value(), Some(stroke));
+            assert!(h.widget.take_changed());
+            assert!(!h.widget.take_changed());
+        },
+    );
+}
