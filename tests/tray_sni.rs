@@ -185,15 +185,12 @@ fn clicks_and_menu_events_reach_the_sink_and_only_for_live_items() {
     )
     .expect("spawn");
 
-    call(
-        &bus,
-        &me,
-        "/StatusNotifierItem",
-        ITEM,
-        "Activate",
-        vec![Value::I32(1), Value::I32(2)],
-    );
-    assert_eq!(rx.recv_timeout(T).expect("click"), TrayEvent::Click);
+    // swaybar draws no menus and sends the right button as `ContextMenu`: that opens the app too.
+    for button in ["Activate", "ContextMenu"] {
+        let at = vec![Value::I32(1), Value::I32(2)];
+        call(&bus, &me, "/StatusNotifierItem", ITEM, button, at);
+        assert_eq!(rx.recv_timeout(T).expect(button), TrayEvent::Click);
+    }
 
     // Layout: root(0) -> open(1), separator(2), More(3){nested(4)}, off(5), quit(6)
     let layout = call(
