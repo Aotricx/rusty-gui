@@ -82,6 +82,48 @@ fn mailbox() -> WindowRoot<Column> {
     })
 }
 
+fn folders() -> WindowRoot<Column> {
+    let tree = shared(NavigationTree::new([
+        NavigationNode::new("star", "Priority")
+            .with_destination("inbox")
+            .with_icon(IconName::Star),
+        NavigationNode::new("research", "Research").branch(true),
+        NavigationNode::new("inbox", "Inbox")
+            .at_depth(1)
+            .with_unread(3),
+        NavigationNode::new("sent", "Sent")
+            .at_depth(1)
+            .with_icon(IconName::ArrowUp),
+        NavigationNode::new("notes", "Field notes")
+            .at_depth(1)
+            .branch(true),
+        NavigationNode::new("shore", "Shore survey")
+            .at_depth(2)
+            .with_unread(2),
+        NavigationNode::new("locked", "Restricted")
+            .at_depth(2)
+            .disabled(),
+        NavigationNode::new("drafts", "Drafts")
+            .at_depth(1)
+            .with_icon(IconName::Edit),
+        NavigationNode::new("archive", "Archive").at_depth(1),
+        NavigationNode::new("personal", "Personal").branch(false),
+        NavigationNode::new("loading", "Loading folders…")
+            .at_depth(1)
+            .with_icon(IconName::Clock)
+            .disabled(),
+    ]));
+    tree.borrow_mut().select("inbox");
+    WindowRoot::new(
+        Column::new()
+            .push(SectionTitle::new("Mailboxes"))
+            .push_sized(tree.clone(), Sizing::fill()),
+    )
+    .on_event(move |_, _| {
+        tree.borrow_mut().take_event();
+    })
+}
+
 fn main() -> Result<(), String> {
     let args: Vec<_> = std::env::args().collect();
     let has = |flag: &str| args.iter().any(|s| s == flag);
@@ -91,12 +133,23 @@ fn main() -> Result<(), String> {
     } else {
         Theme::default_dark()
     };
+    let build = || {
+        if has("--folders") {
+            folders()
+        } else {
+            mailbox()
+        }
+    };
     let width = if compact { 320 } else { 580 };
     let height = 650;
     if let Some(i) = args.iter().position(|s| s == "--snapshot") {
         let file = args.get(i + 1).ok_or("Missing path")?;
-        let mut host = HeadlessHost::new(mailbox(), theme, width, height, 2., compact);
-        host.click_on("Ada Lovelace")?;
+        let mut host = HeadlessHost::new(build(), theme, width, height, 2., compact);
+        if has("--folders") {
+            host.press_key(Key::Tab);
+        } else {
+            host.click_on("Ada Lovelace")?;
+        }
         let issues = host.audit();
         assert!(issues.is_empty(), "{issues:?}");
         return host
@@ -106,7 +159,7 @@ fn main() -> Result<(), String> {
     }
     run_window(
         WindowConfig::desktop("Mailbox", width, height, theme),
-        mailbox(),
+        build(),
     )
 }
 

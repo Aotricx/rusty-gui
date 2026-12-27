@@ -216,6 +216,16 @@ pub(super) fn email() -> Page {
             ),
             panel("", vec![full(linked!(drafts[3]))]),
             panel(
+                "Folders",
+                vec![single(NavigationTree::new([
+                    NavigationNode::new("account", "Research").branch(true),
+                    NavigationNode::new("inbox", "Inbox")
+                        .at_depth(1)
+                        .with_unread(3),
+                    NavigationNode::new("archive", "Archive").at_depth(1),
+                ]))],
+            ),
+            panel(
                 "Recipients",
                 vec![single(
                     MessageEnvelope::new("ada", "Ada Lovelace", "Field notes")

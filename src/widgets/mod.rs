@@ -375,6 +375,7 @@ pub mod message_envelope;
 pub mod model_picker;
 pub mod mouse_area;
 pub mod navigation;
+pub mod navigation_tree;
 pub mod pane_grid;
 mod pdf_view;
 pub mod phone;
@@ -497,6 +498,7 @@ pub use mouse_area::{Hover, MouseAction, MouseArea, Opaque};
 pub use navigation::{
     Details, Eyebrow, KeyValue, KeyValueItem, PageHeader, SectionTitle, SplitView, Toolbar,
 };
+pub use navigation_tree::{NavigationEvent, NavigationNode, NavigationTree};
 pub use pane_grid::PaneGrid;
 pub use pdf_view::{PdfView, PdfViewEvent, PdfZoom};
 pub use phone::{

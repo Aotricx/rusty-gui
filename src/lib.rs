@@ -140,6 +140,7 @@ pub use widgets::agent::workbench::{
 };
 pub use widgets::group_selection::{GroupRow, GroupSelection};
 pub use widgets::message_envelope::{DeliveryField, EnvelopeEvent, MessageEnvelope};
+pub use widgets::navigation_tree::{NavigationEvent, NavigationNode, NavigationTree};
 pub use widgets::{
     ActionStrip, ActivityIndicator, ActivityRail, ActivityState, ActivityStep, AdaptivePanel,
     Agenda, AgendaAction, AgentAvatar, AgentCard, AgentPointer, AgentRun, AgentRunAction,
