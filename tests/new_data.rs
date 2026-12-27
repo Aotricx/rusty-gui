@@ -98,3 +98,44 @@ fn a_table_sorts_short_figures_by_their_worth_and_starts_in_a_chosen_order() {
     let again = Table::new(columns(), rows()).with_sort(host.widget.sort());
     assert_eq!(ids(&again), "bca");
 }
+
+/// Some rows bring their worth, others only what they show.
+#[test]
+fn rows_with_and_without_a_worth_sort_together() {
+    let near = i64::MAX - 1;
+    let sorted = [
+        ("-0.5", None),
+        ("nothing", Some(0)),
+        ("$100", Some(100)),
+        ("100.5", None),
+        ("900", Some(900)),
+        ("1000", None),
+        ("1.2M", Some(1_200_000)),
+        ("2M", Some(2_000_000)),
+        ("3,000,000", None),
+        ("almost", Some(near)),
+        ("most", Some(i64::MAX)),
+        ("1e30", None),
+        ("a word", None),
+        ("words", None),
+    ];
+    let wanted: Vec<_> = sorted.iter().map(|(shown, _)| *shown).collect();
+    // The order must not depend on where the rows stood before.
+    for step in [1, 5, 11] {
+        let rows = (0..sorted.len()).map(|i| {
+            let (shown, worth) = sorted[(i * step + 3) % sorted.len()];
+            TableRow::new(shown, vec![shown.into()]).with_order(worth.into_iter().collect())
+        });
+        let columns = vec![TableColumn::new("cost", "Cost").with_sortable(true)];
+        let mut host = host(Table::new(columns, rows.collect()));
+        let order = |host: &HeadlessHost<Table>| -> Vec<String> {
+            host.widget.rows().iter().map(|r| r.id.clone()).collect()
+        };
+        host.click_on("Cost").unwrap();
+        assert_eq!(order(&host), wanted);
+        host.click_on("Cost").unwrap();
+        let mut down = order(&host);
+        down.reverse();
+        assert_eq!(down, wanted);
+    }
+}
