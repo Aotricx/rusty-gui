@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `SeriesChart::with_title_size` writes the title of a chart in another size, and `without_title` leaves it out where the app has its own.
 - The Widgets page of the documentation has a named card for every widget, with new sections for conversations with agents, calendars, charts and scenes.
 - `Composer::attachments` lists the files still in a draft so a host can check limits before staging more. Existing callers need no changes.
 - **`QueryBuilder`** lets people combine All and Any conditions, move or undo whole groups and see the result in a sentence. A [live review form](docs/site/studio.md#querybuilder) filters a table with the same rule.

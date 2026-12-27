@@ -860,9 +860,18 @@ impl Widget for Navigation {
                     p.muted,
                     false,
                 );
-                let summary = [self.summary.0.as_str(), self.summary.1.as_str()];
-                let summary = summary.join("  ·  ");
                 let second = self.card.drawn(SECOND);
+                let mut whole = self.summary.0.clone();
+                if !self.summary.1.is_empty() {
+                    whole += &format!("  ·  {}", self.summary.1);
+                }
+                let close = whole.replace("  ·  ", " · ");
+                let summary = super::that_fits(
+                    vec![whole, close, self.summary.0.clone()],
+                    second.width,
+                    a.meta,
+                    FontWeight::Regular,
+                );
                 self.card
                     .paint_detail(c, second, &summary, a.meta, p.muted.with_opacity(shown), t);
             }

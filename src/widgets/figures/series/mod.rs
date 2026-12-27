@@ -164,6 +164,8 @@ pub struct SeriesChart {
     key_offset: f32,
     row_ids: WidgetId,
     title: String,
+    title_size: Option<f32>,
+    title_shown: bool,
     legend: String,
     rows: Vec<Row>,
     details: details::Details,
@@ -196,6 +198,8 @@ impl SeriesChart {
             key_offset: 0.,
             row_ids: WidgetId::next(),
             title: title.into(),
+            title_size: None,
+            title_shown: true,
             legend: legend.into(),
             rows,
             details: details::Details::new(),
@@ -214,6 +218,20 @@ impl SeriesChart {
             hover: None,
             pressed: None,
         }
+    }
+    /// Writes the title in another size, such as `theme.type_scale.copy_lg` in a small card.
+    /// Without this it is a heading.
+    #[must_use]
+    pub fn with_title_size(mut self, size: f32) -> Self {
+        self.title_size = Some(size);
+        self
+    }
+    /// Leaves the title out where the app already wrote one above the chart. A screen reader
+    /// still says it as the name of the table.
+    #[must_use]
+    pub fn without_title(mut self) -> Self {
+        self.title_shown = false;
+        self
     }
     /// Overrides regional grouping and decimal separators.
     #[must_use]
@@ -250,12 +268,23 @@ impl SeriesChart {
     fn page(&self) -> std::ops::Range<usize> {
         self.first..self.first + self.visible.len()
     }
-    fn header(ctx: &UiContext<'_>) -> f32 {
+    fn title_size(&self, t: &Theme) -> f32 {
+        // The words of an app may ask for anything. Text that cannot be read helps nobody.
+        self.title_size
+            .filter(|size| size.is_finite())
+            .map_or(t.type_scale.heading, |size| size.max(t.type_scale.label))
+    }
+    /// The line of the title and the gap below it.
+    fn title_height(&self, t: &Theme) -> f32 {
+        if self.title_shown {
+            font::line_height(self.title_size(t)) + t.spacing.s1
+        } else {
+            0.
+        }
+    }
+    fn header(&self, ctx: &UiContext<'_>) -> f32 {
         let t = ctx.theme;
-        (font::line_height(t.type_scale.heading)
-            + font::line_height(t.type_scale.label)
-            + t.spacing.s1)
-            .max(ctx.control_height())
+        (self.title_height(t) + font::line_height(t.type_scale.label)).max(ctx.control_height())
             + t.spacing.s4
     }
     fn shown(&self) -> usize {
@@ -452,7 +481,7 @@ impl Widget for SeriesChart {
         };
         let height = if self.ready() {
             let n = self.shown() as f32;
-            Self::header(ctx) + n * self.height(ctx) + (n - 1.) * s.touch_gap
+            self.header(ctx) + n * self.height(ctx) + (n - 1.) * s.touch_gap
         } else {
             self.state_height(width, ctx.theme)
         };
@@ -476,7 +505,7 @@ impl Widget for SeriesChart {
         } else {
             0.
         };
-        let y = r.y + Self::header(ctx);
+        let y = r.y + self.header(ctx);
         let room = (r.bottom() - y).max(0.);
         let count = self
             .shown()
@@ -615,16 +644,18 @@ impl Widget for SeriesChart {
         } else {
             (self.pages[0].x - r.x - s.s2).max(0.)
         };
-        let h = font::line_height(t.type_scale.heading);
-        line_label(
-            c,
-            Rect::new(r.x, r.y, w, h),
-            &self.title,
-            t.type_scale.heading,
-            FontWeight::SemiBold,
-            p.text,
-            false,
-        );
+        let h = self.title_height(t);
+        if self.title_shown {
+            line_label(
+                c,
+                Rect::new(r.x, r.y, w, h - s.s1),
+                &self.title,
+                self.title_size(t),
+                FontWeight::SemiBold,
+                p.text,
+                false,
+            );
+        }
         if !self.ready() {
             self.paint_state(c, ctx, h);
             c.pop_clip();
@@ -646,11 +677,17 @@ impl Widget for SeriesChart {
                 count
             }
         };
+        // Alone, this line stands in the middle of the buttons beside it.
+        let beside = if self.title_shown {
+            0.
+        } else {
+            ((self.pages[0].height - font::line_height(t.type_scale.label)) * 0.5).max(0.)
+        };
         label(
             c,
             Rect::new(
                 r.x,
-                r.y + h + s.s1,
+                r.y + h + beside,
                 w,
                 font::line_height(t.type_scale.label),
             ),

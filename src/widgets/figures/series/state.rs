@@ -94,7 +94,7 @@ impl SeriesChart {
     }
 
     pub(super) fn state_height(&self, width: f32, t: &Theme) -> f32 {
-        font::line_height(t.type_scale.heading)
+        self.title_height(t)
             + t.spacing.s8 * 2.
             + t.control_heights.touch
             + t.spacing.s3
