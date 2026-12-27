@@ -102,13 +102,15 @@ impl Navigation {
             .iter()
             .map(|&(_, _, short)| measure(short))
             .fold(0., f32::max);
-        Self::Short(if narrow <= single {
-            SECTIONS.len()
+        let fit = ((width - 2. * s.s3 + gap) / (narrow + gap)) as usize;
+        let two_rows = SECTIONS.len().div_ceil(2);
+        if narrow <= single {
+            Self::Short(SECTIONS.len())
+        } else if fit >= two_rows {
+            Self::Short(two_rows)
         } else {
-            // Two even rows, or fewer columns in a very narrow desktop window.
-            let fit = ((width - 2. * s.s3 + gap) / (narrow + gap)) as usize;
-            SECTIONS.len().div_ceil(2).min(fit.max(1))
-        })
+            Self::Sideways
+        }
     }
 
     fn columns(self) -> usize {
@@ -1870,7 +1872,7 @@ impl Widget for GalleryApp {
         let s = t.spacing;
         let single = ctx.compact || window.width < 900.;
         let navigation = Navigation::fit(window.width, ctx);
-        let tight = ctx.compact || navigation.columns() < SECTIONS.len();
+        let tight = navigation == Navigation::Sideways || navigation.columns() < SECTIONS.len();
         if navigation != self.navigation {
             let tabs = navigation.tabs(self.tabs.selected().unwrap_or("themes"));
             if self.focus == Some(self.tabs.id()) {
