@@ -2,6 +2,8 @@
 use super::line_label;
 use crate::{AccessAction, LivePoliteness, prelude::*, untrusted::display_text};
 
+mod clock;
+pub use clock::*;
 mod weather;
 pub use weather::{Forecast, Sky, TemperatureUnit, WeatherPanel};
 
@@ -14,6 +16,10 @@ pub trait ScenePage {
     fn heading(&self) -> String;
     /// Supporting information below the heading.
     fn detail(&self) -> String;
+    /// Accessible summary, including any information inside the drawing.
+    fn description(&self) -> String {
+        format!("{}, {}", self.heading(), self.detail())
+    }
     /// Draws this reading in logical coordinates.
     fn draw(&self, c: &mut Canvas<'_>, r: Rect, t: &Theme);
 }
@@ -198,9 +204,8 @@ impl<T: ScenePage> ScenePanel<T> {
             return format!("No {} available", T::NAME);
         };
         let text = format!(
-            "{}, {}, {} of {}",
-            p.heading(),
-            p.detail(),
+            "{}, {} of {}",
+            p.description(),
             self.at + 1,
             self.pages.len()
         );

@@ -164,3 +164,77 @@ fn weather_strip_follows_locale_and_reveals_the_last_hour() {
         }
     }
 }
+
+#[test]
+fn clocks_resolve_a_single_instant_across_midnight() {
+    use rusty_gui::civil::TimeZone;
+    let places =
+        [-18000, 0, 19800].map(|offset| LocalClock::new("Rill", &TimeZone::fixed(offset), 0));
+    assert_eq!(places[0].local().day, 31);
+    assert_eq!(places[2].local().minute, 30);
+    exercise(places, ["UTC-05:00", "UTC+00:00", "UTC+05:30"]);
+}
+
+#[test]
+fn compare_clocks_with_custom_calling_hours() {
+    use rusty_gui::civil::TimeZone;
+    for theme in [Theme::default_dark(), Theme::default_light()] {
+        for touch in [false, true] {
+            let mut t = theme.clone();
+            t.motion.reduced = touch;
+            let mut h = HeadlessHost::new(
+                WorldClock::new([]),
+                t,
+                if touch { 320 } else { 560 },
+                420,
+                2.,
+                touch,
+            );
+            assert!(h.audit().is_empty());
+            let clocks = [("Aster", 0), ("Tor", 19800), ("Glen", -18000)].map(|(name, offset)| {
+                LocalClock::new(name, &TimeZone::fixed(offset), 0).with_call_window(1320, 120)
+            });
+            assert!(clocks[0].can_call());
+            assert!(!clocks[1].can_call());
+            h.widget.set_pages(clocks);
+            assert!(h.audit().is_empty());
+            let rows = h.layout().children;
+            assert_eq!(rows.len(), 3);
+            assert!(rows[2].bounds.y - rows[1].bounds.bottom() >= 8.);
+            assert!(
+                h.accessibility_tree()
+                    .find(rows[0].id)
+                    .is_some_and(|n| n.label.contains("Call hours"))
+            );
+            h.press_key(Key::Tab);
+            h.press_key(Key::ArrowDown);
+            assert_eq!(h.widget.take_changed(), Some(1));
+            let pos = rows[2].bounds.center();
+            let button = MouseButton::Left;
+            let modifiers = Modifiers::default();
+            let kind = if touch {
+                PointerKind::Touch
+            } else {
+                PointerKind::Mouse
+            };
+            for e in [
+                Event::PointerDown {
+                    pos,
+                    button,
+                    modifiers,
+                },
+                Event::PointerUp {
+                    pos,
+                    button,
+                    modifiers,
+                },
+            ] {
+                h.dispatch_pointer(&e, PointerInfo::new(1, kind));
+            }
+            assert_eq!(h.widget.take_changed(), Some(2));
+            h.widget.set_instant(18_000);
+            assert!(h.widget.current().is_some_and(LocalClock::can_call));
+            assert!(!h.is_tick_armed());
+        }
+    }
+}
