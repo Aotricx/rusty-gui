@@ -5,6 +5,8 @@
 //! * [`rough`] generates rough.js-style geometry from each element's `seed`.
 //! * [`DiagramEditor`] is the widget: a [`crate::graphics::VectorCanvas`] running
 //!   [`DiagramProgram`], plus a toolbar, a property panel and view controls.
+//! * Press K to point with a fading laser. It never becomes part of the scene or undo history.
+//!   Drag a middle segment by its midpoint to adjust an elbow arrow while keeping its bindings.
 //! * [`export_png`] and [`export_svg`] export the drawing.
 
 mod crop;

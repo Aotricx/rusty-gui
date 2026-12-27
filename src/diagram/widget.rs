@@ -279,7 +279,7 @@ fn build_chrome(
     // Property panel.
     let drawing = !matches!(
         st.tool(),
-        Tool::Select | Tool::Hand | Tool::Eraser | Tool::Image | Tool::Frame
+        Tool::Select | Tool::Hand | Tool::Laser | Tool::Eraser | Tool::Image | Tool::Frame
     );
     if panel_open && (!st.selection().is_empty() || drawing) {
         let style = current_style(st);
@@ -1138,7 +1138,10 @@ impl Widget for DiagramEditor {
                 return EventResponse::HANDLED_REPAINT;
             }
             Event::Tick { dt_ms } => {
-                let mut repaint = false;
+                let mut repaint = self
+                    .canvas
+                    .state_mut()
+                    .fade(*dt_ms, ctx.theme.motion.reduced);
                 if self.canvas.state().images_ready() {
                     let state = self.canvas.state_mut();
                     state.poll_images();
@@ -1158,9 +1161,7 @@ impl Widget for DiagramEditor {
                 }
                 return EventResponse {
                     needs_repaint: repaint,
-                    request_tick: blinking
-                        || self.resting()
-                        || self.canvas.state().images_loading(),
+                    request_tick: self.wants_tick(),
                     ..EventResponse::IGNORED
                 };
             }
@@ -1216,7 +1217,7 @@ impl Widget for DiagramEditor {
                 _ => self.messages.push(m),
             }
         }
-        if self.blinking() || self.canvas.state().images_loading() {
+        if self.wants_tick() {
             r.request_tick = true;
         }
         if r.handled || std::mem::take(&mut self.over.link_moved) {
@@ -1234,10 +1235,15 @@ impl Widget for DiagramEditor {
             .map(|r| Rect::new(r.x + self.bounds.x, r.y + self.bounds.y, r.width, r.height))
     }
     fn wants_tick(&self) -> bool {
-        self.blinking() || self.resting() || self.canvas.state().images_loading()
+        self.blinking()
+            || self.resting()
+            || self.canvas.state().images_loading()
+            || self.canvas.state().fading()
     }
     fn tick_interval_ms(&self) -> Option<f32> {
-        if self.canvas.state().images_loading() {
+        if self.canvas.state().fading() {
+            Some(16.)
+        } else if self.canvas.state().images_loading() {
             Some(50.)
         } else if self.resting() {
             Some(100.)
@@ -1741,6 +1747,18 @@ fn draw_tool(f: &mut Frame, tool: Tool, r: Rect, ink: Color, stroke: Stroke) {
                 f.stroke(&line_path(&[(v, 0.), (v, 1.)], r, false), stroke);
                 f.stroke(&line_path(&[(0., v), (1., v)], r, false), stroke);
             }
+        }
+        Tool::Laser => {
+            f.stroke(&line_path(&[(0.05, 0.95), (0.6, 0.4)], r, false), stroke);
+            f.fill(
+                &PathBuilder::new()
+                    .circle(
+                        Point::new(r.x + r.width * 0.8, r.y + r.height * 0.2),
+                        r.width * 0.18,
+                    )
+                    .build(),
+                Fill::new(ink),
+            );
         }
         Tool::Eraser => {
             let c = r.center();

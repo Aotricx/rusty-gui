@@ -66,12 +66,14 @@ pub enum Tool {
     Image,
     /// Named frame that holds shapes (F).
     Frame,
+    /// Point without changing the drawing (K).
+    Laser,
     /// Eraser (E).
     Eraser,
 }
 impl Tool {
     /// Every tool in toolbar order.
-    pub const ALL: [Tool; 12] = [
+    pub const ALL: [Tool; 13] = [
         Tool::Select,
         Tool::Hand,
         Tool::Rectangle,
@@ -84,6 +86,7 @@ impl Tool {
         Tool::Image,
         Tool::Frame,
         Tool::Eraser,
+        Tool::Laser,
     ];
     /// Human-readable name.
     pub fn label(self) -> &'static str {
@@ -100,6 +103,7 @@ impl Tool {
             Tool::Image => "Image",
             Tool::Frame => "Frame",
             Tool::Eraser => "Eraser",
+            Tool::Laser => "Laser pointer",
         }
     }
     /// The Excalidraw shortcut key.
@@ -117,6 +121,7 @@ impl Tool {
             Tool::Image => '9',
             Tool::Frame => 'f',
             Tool::Eraser => 'e',
+            Tool::Laser => 'k',
         }
     }
     /// The tool for a shortcut letter or digit.
@@ -135,6 +140,7 @@ impl Tool {
             '9' => Tool::Image,
             'f' => Tool::Frame,
             'e' | '0' => Tool::Eraser,
+            'k' => Tool::Laser,
             _ => return None,
         })
     }
@@ -238,6 +244,9 @@ impl ArrowKind {
     }
     fn wear(self, e: &mut Element) {
         e.elbowed = self == Self::Elbow;
+        if !e.elbowed {
+            e.extras.retain(|(key, _)| key != "fixedSegments");
+        }
         e.roundness = (self == Self::Round).then_some(Roundness {
             kind: 2,
             value: None,
@@ -405,11 +414,12 @@ enum Interaction {
     Bend {
         id: String,
         index: usize,
-        from: P,
+        from: Option<P>,
     },
     Multi {
         id: String,
     },
+    Laser,
     Erase,
 }
 
@@ -460,6 +470,8 @@ pub struct DiagramState {
     host_caret: bool,
     text: Option<TextEdit>,
     pointer: Point,
+    // Canvas positions and remaining life. Never part of a scene or undo step.
+    trail: std::collections::VecDeque<(Point, f32)>,
     space: bool,
     clipboard: Box<dyn Clipboard>,
     outbox: Vec<DiagramMessage>,
@@ -500,6 +512,7 @@ impl Default for DiagramState {
             host_caret: false,
             text: None,
             pointer: Point::ZERO,
+            trail: Default::default(),
             space: false,
             clipboard: Box::new(MemoryClipboard::new()),
             outbox: Vec::new(),
@@ -713,6 +726,10 @@ impl DiagramState {
     pub fn set_tool(&mut self, tool: Tool) {
         self.commit_text();
         if self.tool != tool {
+            self.trail.clear();
+            if matches!(self.interaction, Interaction::Laser) {
+                self.interaction = Interaction::None;
+            }
             self.tool = tool;
             self.outbox.push(DiagramMessage::ToolChanged(tool));
         }
@@ -1737,7 +1754,7 @@ impl DiagramState {
     fn bends(&self) -> Vec<(usize, P)> {
         let sel = self.selected_elements();
         let [e] = sel.as_slice() else { return vec![] };
-        if !e.kind.is_linear() || e.kind == ElementKind::Freedraw || e.elbowed {
+        if !e.kind.is_linear() || e.kind == ElementKind::Freedraw {
             return vec![];
         }
         // The label of a straight arrow is there already.
@@ -1747,6 +1764,7 @@ impl DiagramState {
         let c = pivot(e);
         let parts = e.points.windows(2).enumerate();
         parts
+            .filter(|(i, _)| !e.elbowed || (*i > 0 && i + 2 < e.points.len()))
             .filter(|(_, w)| (w[0].0 - w[1].0).hypot(w[0].1 - w[1].1) * self.zoom > 48.)
             .map(|(i, w)| {
                 let at = (e.x + (w[0].0 + w[1].0) / 2., e.y + (w[0].1 + w[1].1) / 2.);
@@ -1884,6 +1902,23 @@ impl DiagramState {
 // Gestures
 // ---------------------------------------------------------------------------------------
 impl DiagramState {
+    pub(super) fn fading(&self) -> bool {
+        self.trail.len() > usize::from(matches!(self.interaction, Interaction::Laser))
+    }
+
+    pub(super) fn fade(&mut self, dt: f32, reduced: bool) -> bool {
+        if !self.fading() {
+            return false;
+        }
+        let held = matches!(self.interaction, Interaction::Laser);
+        let count = self.trail.len() - usize::from(held);
+        for (_, life) in self.trail.iter_mut().take(count) {
+            *life -= if reduced { 1. } else { dt / 240. };
+        }
+        self.trail.retain(|(_, life)| *life > 0.);
+        true
+    }
+
     fn pointer_down(&mut self, pos: Point, button: MouseButton, m: Modifiers) -> Handled {
         self.pointer = pos;
         self.drag_mods = m;
@@ -1957,6 +1992,11 @@ impl DiagramState {
                 self.outbox.push(DiagramMessage::ImageRequested(pt(p)));
                 self.set_tool(Tool::Select);
             }
+            Tool::Laser => {
+                self.trail.clear();
+                self.trail.push_back((pos, 1.));
+                self.interaction = Interaction::Laser;
+            }
             Tool::Eraser => {
                 self.checkpoint();
                 self.erasing.clear();
@@ -2020,7 +2060,11 @@ impl DiagramState {
         }
         if let Some((id, index)) = self.hit_bend(pos) {
             self.checkpoint();
-            self.interaction = Interaction::Bend { id, index, from: p };
+            self.interaction = Interaction::Bend {
+                id,
+                index,
+                from: Some(p),
+            };
             return;
         }
         match self.hit_test(p) {
@@ -2230,13 +2274,33 @@ impl DiagramState {
                 HANDLED
             }
             Interaction::Bend { id, index, from } => {
-                if (p.0 - from.0).hypot(p.1 - from.1) * self.zoom < 3. {
+                if from.is_some_and(|from| (p.0 - from.0).hypot(p.1 - from.1) * self.zoom < 3.) {
                     return IGNORED;
                 }
                 if let Some(e) = self.scene.element_mut(&id) {
                     let q = rot(p, pivot(e), -e.angle);
                     let mut abs: Vec<P> =
                         e.points.iter().map(|&(x, y)| (e.x + x, e.y + y)).collect();
+                    if e.elbowed {
+                        // Slide this run perpendicular to itself, leaving both ends attached.
+                        let a = index - 1;
+                        if abs[a].0 == abs[index].0 {
+                            abs[a].0 = q.0;
+                            abs[index].0 = q.0;
+                        } else {
+                            abs[a].1 = q.1;
+                            abs[index].1 = q.1;
+                        }
+                        set_linear_points(e, &abs);
+                        elbow::fix(e, Some(index));
+                        self.update_bindings(std::slice::from_ref(&id));
+                        self.interaction = Interaction::Bend {
+                            id,
+                            index,
+                            from: None,
+                        };
+                        return HANDLED;
+                    }
                     abs.insert(index.min(abs.len()), q);
                     set_linear_points(e, &abs);
                 }
@@ -2269,6 +2333,13 @@ impl DiagramState {
                     }
                     e.fit_to_points();
                 }
+                HANDLED
+            }
+            Interaction::Laser => {
+                if self.trail.len() >= 128 {
+                    self.trail.pop_front();
+                }
+                self.trail.push_back((pos, 1.));
                 HANDLED
             }
             Interaction::Erase => {
@@ -2407,6 +2478,7 @@ impl DiagramState {
         match ix {
             Interaction::None => return IGNORED,
             Interaction::Bend { .. } => self.finish(),
+            Interaction::Laser => {}
             Interaction::Pan { .. } | Interaction::Marquee { .. } => {}
             Interaction::Move { moved, toggle, .. } => {
                 if !moved {
@@ -2990,6 +3062,9 @@ impl DiagramState {
                 ..
             } => {
                 let at = self.to_scene(*pos);
+                if self.tool == Tool::Laser {
+                    return self.pointer_down(*pos, MouseButton::Left, Modifiers::default());
+                }
                 if self.text.is_some() && self.text_press_again(at, *count == 3) {
                     HANDLED
                 } else if *count == 2 {
@@ -3192,6 +3267,22 @@ impl DiagramState {
         }
         if let Some((_, _, geometry)) = &layers.scene {
             geometry.paint(canvas, origin);
+        }
+
+        if let Some(&(head, life)) = self.trail.back() {
+            let on = |p: Point| Point::new(p.x + origin.x, p.y + origin.y);
+            let ink = theme.palette.danger;
+            canvas.push_clip(bounds);
+            if !theme.motion.reduced {
+                for (&(a, fade), &(b, _)) in self.trail.iter().zip(self.trail.iter().skip(1)) {
+                    canvas.draw_line(on(a), on(b), theme.spacing.s1 * fade, ink.with_alpha(fade));
+                }
+            }
+            if !theme.motion.reduced || matches!(self.interaction, Interaction::Laser) {
+                canvas.fill_circle(on(head), theme.spacing.s2, ink.with_alpha(life * 0.25));
+                canvas.fill_circle(on(head), theme.spacing.s1, ink.with_alpha(life));
+            }
+            canvas.pop_clip();
         }
 
         let selected = self.selected_elements();
