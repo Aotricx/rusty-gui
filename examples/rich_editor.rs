@@ -45,6 +45,13 @@ fn main() {
     if !flag("--empty") {
         editor.set_markdown(NOTE);
     }
+    if flag("--plain") {
+        println!(
+            "{}",
+            rusty_gui::richtext::plain::render(editor.doc(), Default::default())
+        );
+        return;
+    }
     let commands = [
         Toggle(Mark::Bold),
         Toggle(Mark::Italic),

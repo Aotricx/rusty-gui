@@ -635,6 +635,11 @@ macOS decodes most codecs, and its player (AVFoundation) refuses many of the fil
 
 ## Editing and the clipboard
 
+For a plain message body, use `richtext::plain::render(doc, Default::default())`.
+The result keeps list numbering, quotes, task states, picture descriptions and
+safe destinations. Set `Options { include_links: false }` to omit destinations.
+Use `Doc::plain_text()` for editor offsets. Try the `rich_editor` example with `--plain`.
+
 For a bottom-aligned prompt use `fit_within(width, available_height, ctx)` to reserve
 room for the surrounding page. Save the inner height from `take_height_change()` after
 a drag or key press and restore it with `set_height_override`. A reset returns
