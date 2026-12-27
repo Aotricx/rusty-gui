@@ -1,0 +1,340 @@
+//! The frame: the places of the app at the side, or at the lower edge of a phone, one screen at a
+//! time, messages and dialogs above.
+//!
+//! # How a screen is added
+//!
+//! One file per screen, for instance `notes.rs`, with a struct that keeps `shared` handles to its
+//! widgets and implements [`parts::Screen`]:
+//!
+//! - `pub fn new(desk: Desk) -> (Self, impl Widget + 'static)` builds it. `desk.store` is the data
+//!   of the whole app. Nothing is kept twice: what a person changes goes through a method of
+//!   [`data::Data`], and each screen reads it again in `refresh`.
+//! - `react` runs after every event while the screen is in front and asks the handles what
+//!   happened. `open` gets the place somebody wants to go to, as a note or a command such as
+//!   "note". `deep` says that a phone shows a page of its own, so the bar below goes.
+//! - `desk.go`, `say` (with an undo token), `trouble`, `ask` and `close` reach the frame.
+//!
+//! Then five lines here: the module, the screen and its page in [`open`], its name in
+//! [`SCREENS`], and the target that `--snapshot` opens. The test `workplace` checks every entry of
+//! [`SCREENS`] in both themes and both sizes. Add one test there for each thing a person does.
+#[path = "chat.rs"]
+pub mod chat;
+// The model answers for all screens. Not each program that uses it needs all of it.
+#[allow(dead_code)]
+#[path = "data.rs"]
+pub mod data;
+#[path = "home.rs"]
+pub mod home;
+#[path = "mail.rs"]
+pub mod mail;
+#[allow(dead_code)] // A screen takes from it what it needs.
+#[path = "parts.rs"]
+pub mod parts;
+#[path = "sample.rs"]
+pub mod sample;
+
+use data::*;
+use parts::*;
+use rusty_gui::{platform::headless::HeadlessHost, prelude::*};
+use std::{cell::RefCell, rc::Rc};
+
+/// The names `--snapshot` takes, and what each shows.
+pub const SCREENS: &[(&str, &str)] = &[
+    ("home", "What today brings"),
+    ("chat", "A group with a long history"),
+    ("mail", "The inbox"),
+    ("message", "A conversation"),
+    ("compose", "An answer that is written"),
+];
+/// The places in the bar of a phone. The last one leads to all others.
+const BAR: [&str; 4] = ["home", "chat", "mail", "calendar"];
+
+pub fn icon(place: &str) -> IconName {
+    match place {
+        "home" => IconName::Home,
+        "chat" => IconName::Chat,
+        "mail" => IconName::Mail,
+        "calendar" => IconName::Calendar,
+        "notes" => IconName::Note,
+        "files" => IconName::Folder,
+        "assistant" => IconName::Sparkles,
+        "extensions" => IconName::Grid,
+        _ => IconName::Settings,
+    }
+}
+
+#[allow(dead_code)] // The tests look at the data.
+pub struct App {
+    pub root: Root,
+    pub store: Store,
+    /// The place that is shown.
+    pub place: Rc<RefCell<&'static str>>,
+}
+
+struct Frame {
+    desk: Desk,
+    place: Rc<RefCell<&'static str>>,
+    rail: Shared<NavStrip>,
+    foot: Shared<NavStrip>,
+    bar: Shared<TabBar>,
+    bar_slot: Slot,
+    pages: Shared<Pages>,
+    more: Shared<List>,
+    screens: Vec<(&'static str, Box<dyn Screen>)>,
+    seen: u64,
+    deep: Option<bool>,
+}
+impl Frame {
+    fn places(data: &Data) -> Vec<NavItem> {
+        let count = |place: &str| match place {
+            "chat" => data.unread_chats(),
+            "mail" => data.unread_in("inbox"),
+            "assistant" => data.questions(),
+            _ => 0,
+        };
+        PLACES[..8]
+            .iter()
+            .map(|(id, name)| NavItem::new(*id, *name, icon(id)).with_count(count(id) as u32))
+            .collect()
+    }
+    fn screen(&mut self) -> Option<&mut Box<dyn Screen>> {
+        let place = *self.place.borrow();
+        let found = self.screens.iter_mut().find(|(id, _)| *id == place);
+        found.map(|(_, screen)| screen)
+    }
+    fn show(&mut self, place: &'static str) {
+        *self.place.borrow_mut() = place;
+        self.pages.borrow_mut().show(place);
+        self.rail.borrow_mut().set_selected(place);
+        self.foot.borrow_mut().set_selected(place);
+        let spot = BAR.iter().position(|p| *p == place).unwrap_or(BAR.len());
+        self.bar.borrow_mut().set_selected(spot);
+    }
+    fn go(&mut self, target: &Target) {
+        let place = match target {
+            Target::Place(place) => place,
+            Target::Chat(..) | Target::Person(_) => "chat",
+            Target::Mail(_) => "mail",
+            Target::Note(_) => "notes",
+            Target::File(_) => "files",
+            Target::Event(_) => "calendar",
+            Target::Thread(_) => "assistant",
+            Target::Command(name) => match *name {
+                "compose" => "mail",
+                "event" => "calendar",
+                "note" => "notes",
+                "offline" => {
+                    let online = self.desk.store.borrow().online;
+                    self.desk.store.borrow_mut().set_online(!online);
+                    return;
+                }
+                _ => return,
+            },
+        };
+        let place = PLACES
+            .iter()
+            .map(|p| p.0)
+            .chain(["more"])
+            .find(|p| *p == place)
+            .unwrap_or("home");
+        self.show(place);
+        if let Some(screen) = self.screen() {
+            screen.open(target);
+        }
+    }
+    fn refresh(&mut self) {
+        let store = self.desk.store.clone();
+        let data = store.borrow();
+        if data.revision == self.seen {
+            return;
+        }
+        self.seen = data.revision;
+        self.rail.borrow_mut().set_items(Self::places(&data));
+        let mut bar = self.bar.borrow_mut();
+        bar.set_badge(1, data.unread_chats() as u32);
+        bar.set_badge(2, data.unread_in("inbox") as u32);
+        bar.set_badge(4, data.questions() as u32);
+        drop((bar, data));
+        for (_, screen) in &mut self.screens {
+            screen.refresh();
+        }
+    }
+    fn react(&mut self, root: &mut Root, event: &Event) {
+        let chosen = [&self.rail, &self.foot].map(|r| r.borrow_mut().take_action());
+        for intent in chosen.into_iter().flatten() {
+            if let NavIntent::Activate(key) = intent {
+                if let Some(place) = PLACES.iter().find(|p| p.0 == key) {
+                    self.desk.go(Target::Place(place.0));
+                }
+            }
+        }
+        let tapped = self.bar.borrow_mut().take_choice();
+        if let Some(i) = tapped {
+            let place = BAR.get(i).copied().unwrap_or("more");
+            self.desk.go(Target::Place(place));
+        }
+        if self.more.borrow_mut().was_activated() {
+            let row = self.more.borrow().selected_index().unwrap_or(0);
+            self.desk.go(Target::Place(PLACES[BAR.len() + row].0));
+        }
+        if let Some(screen) = self.screen() {
+            screen.react(root, event);
+        }
+        while let Some(event) = root.child.take_event() {
+            if let ToastEvent::Action(id) = event {
+                if let Ok(token) = id.parse() {
+                    self.desk.store.borrow_mut().undo(token);
+                }
+            }
+        }
+        // A wish may lead to the next one, as when a command opens a screen that asks something.
+        for _ in 0..3 {
+            for wish in self.desk.take() {
+                match wish {
+                    Wish::Go(target) => self.go(&target),
+                    Wish::Say(words, undo) => {
+                        let toast = match undo {
+                            Some(token) => Toast::new(words)
+                                .with_id(token.to_string())
+                                .with_action("Undo"),
+                            None => Toast::new(words),
+                        };
+                        root.child.push(toast);
+                    }
+                    Wish::Trouble(words) => {
+                        root.child.push(Toast::new(words).with_tone(Tone::Danger))
+                    }
+                    Wish::Ask(name, dialog) => root.show(name, *dialog),
+                    Wish::Close => root.close_dialog(),
+                }
+                root.repaint();
+            }
+            self.refresh();
+        }
+        let deep = self.screen().is_some_and(|s| s.deep());
+        if self.deep != Some(deep) {
+            self.deep = Some(deep);
+            if deep {
+                put(&self.bar_slot, Space::fixed(0., 0.));
+            } else {
+                put(&self.bar_slot, self.bar.clone());
+            }
+            root.repaint();
+        }
+    }
+}
+
+/// The app with a screen in front, named as in [`SCREENS`].
+pub fn open(screen: &str) -> App {
+    let store: Store = Rc::new(RefCell::new(sample::sample()));
+    let desk = Desk::new(store.clone());
+    let s = space();
+
+    let (home, home_view) = home::Home::new(desk.clone());
+    let (chat, chat_view) = chat::Chats::new(desk.clone());
+    let (mail, mail_view) = mail::Mails::new(desk.clone());
+    let more = shared(
+        List::new(
+            PLACES[BAR.len()..]
+                .iter()
+                .map(|(id, name)| ListRowItem::new(*id, *name))
+                .collect(),
+        )
+        .with_label("More places")
+        .with_variant(ListVariant::Plain),
+    );
+    for (id, _) in &PLACES[BAR.len()..] {
+        more.borrow_mut().set_row_icon(id, icon(id));
+    }
+    let more_view = page(
+        Column::new()
+            .push(PageHeader::new("More"))
+            .push_sized(more.clone(), Sizing::fill()),
+        560.,
+    );
+    let pages = shared(
+        Pages::new()
+            .push("home", home_view)
+            .push("chat", chat_view)
+            .push("mail", mail_view)
+            .push("more", more_view),
+    );
+    let rail = shared(NavStrip::new(Frame::places(&store.borrow())).with_axis(Axis::Vertical));
+    let foot = shared(
+        NavStrip::new([NavItem::new("settings", "Settings", IconName::Settings)])
+            .with_axis(Axis::Vertical),
+    );
+    let bar = shared(TabBar::new(
+        BAR.map(|p| {
+            let name = PLACES.iter().find(|q| q.0 == p).map_or(p, |q| q.1);
+            TabBarItem::new(name, icon(p))
+        })
+        .into_iter()
+        .chain([TabBarItem::new("More", IconName::Menu)]),
+    ));
+    let bar_slot = slot(bar.clone());
+    let side = Column::new()
+        .with_gap(s.s2)
+        .push(padded(
+            Avatar::new(store.borrow().me().name).with_status(AvatarStatus::Online),
+            0.,
+            s.s1,
+        ))
+        .push_sized(rail.clone(), Sizing::shrink().with_height(Length::Fill))
+        .push(foot.clone());
+    let wide = Row::new()
+        .with_gap(0.)
+        .push_sized(
+            padded(side, s.s2, s.s3),
+            Sizing::shrink().with_height(Length::Fill),
+        )
+        .push(Rule::vertical())
+        .push_sized(pages.clone(), Sizing::fill());
+    let phone = Column::new()
+        .with_gap(0.)
+        .push_sized(pages.clone(), Sizing::fill())
+        .push_sized(bar_slot.clone(), rest());
+
+    let place = Rc::new(RefCell::new("home"));
+    let mut frame = Frame {
+        desk: desk.clone(),
+        place: place.clone(),
+        rail,
+        foot,
+        bar,
+        bar_slot,
+        pages,
+        more,
+        screens: vec![
+            ("home", Box::new(home)),
+            ("chat", Box::new(chat)),
+            ("mail", Box::new(mail)),
+        ],
+        seen: 0,
+        deep: None,
+    };
+    let mut root: Root =
+        WindowRoot::new(ToastStack::new(Responsive::new(phone, wide))).with_margin(0.);
+    match screen {
+        "chat" => desk.go(Target::Chat("exhibition", None)),
+        "message" => desk.go(Target::Mail(1)),
+        "compose" => desk.go(Target::Command("compose")),
+        name => {
+            let place = PLACES.iter().map(|p| p.0).chain(["more"]);
+            let place = place.into_iter().find(|p| *p == name).unwrap_or("home");
+            desk.go(Target::Place(place));
+        }
+    }
+    frame.react(&mut root, &Event::Wake);
+    let root = root.on_event(move |root, event| frame.react(root, event));
+    App { root, store, place }
+}
+
+/// Lets everything that moves come to rest.
+pub fn settle(host: &mut HeadlessHost<Root>) {
+    host.layout();
+    for _ in 0..40 {
+        host.dispatch(&Event::Tick { dt_ms: 16. });
+        host.layout();
+    }
+}

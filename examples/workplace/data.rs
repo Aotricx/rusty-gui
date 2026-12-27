@@ -1,0 +1,1293 @@
+//! What the app knows, and everything a person can do with it. No widget is needed to change it, so
+//! the tests of the example ask here whether something really happened.
+//!
+//! People, texts and addresses are made up.
+use rusty_gui::civil::{CivilDateTime, civil_from_days, days_from_civil};
+use std::{cell::RefCell, rc::Rc};
+
+/// Everything is shared between the screens.
+pub type Store = Rc<RefCell<Data>>;
+
+/// A minute of local time, counted from 1970.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Default)]
+pub struct At(pub i64);
+impl At {
+    pub fn day(self) -> i64 {
+        self.0.div_euclid(24 * 60)
+    }
+    pub fn minute(self) -> u16 {
+        self.0.rem_euclid(24 * 60) as u16
+    }
+    pub fn civil(self) -> CivilDateTime {
+        CivilDateTime::from_unix(self.0 * 60, 0)
+    }
+    /// The hour for today, the weekday for this week, a date for the rest.
+    pub fn short(self) -> String {
+        let formats = rusty_gui::locale::current();
+        match today() - self.day() {
+            0 => formats.clock(self.civil()),
+            1 => "Yesterday".into(),
+            2..=6 => weekday(self.day()).into(),
+            _ => formats.month_day(self.civil()),
+        }
+    }
+    pub fn clock(self) -> String {
+        rusty_gui::locale::current().clock(self.civil())
+    }
+}
+/// The day the example takes place on, so that a picture is the same tomorrow.
+pub fn today() -> i64 {
+    days_from_civil(2026, 6, 17)
+}
+pub fn now() -> At {
+    at(0, 10, 24)
+}
+/// A time some days from today.
+pub fn at(days: i64, hour: i64, minute: i64) -> At {
+    At((today() + days) * 24 * 60 + hour * 60 + minute)
+}
+pub fn weekday(day: i64) -> &'static str {
+    const NAMES: [&str; 7] = [
+        "Monday",
+        "Tuesday",
+        "Wednesday",
+        "Thursday",
+        "Friday",
+        "Saturday",
+        "Sunday",
+    ];
+    // The first day of 1970 was a Thursday.
+    NAMES[(day + 3).rem_euclid(7) as usize]
+}
+/// "Today", "Yesterday", or the date in words.
+pub fn day_name(day: i64) -> String {
+    match today() - day {
+        0 => "Today".into(),
+        1 => "Yesterday".into(),
+        _ => {
+            let (year, month, date) = civil_from_days(day);
+            let when = CivilDateTime {
+                year,
+                month,
+                day: date,
+                ..At(0).civil()
+            };
+            rusty_gui::locale::current().long_weekday_month_day(when)
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Presence {
+    Here,
+    Away,
+    Busy,
+    Offline,
+}
+impl Presence {
+    pub fn words(self) -> &'static str {
+        match self {
+            Self::Here => "Available",
+            Self::Away => "Away",
+            Self::Busy => "In a meeting",
+            Self::Offline => "Offline",
+        }
+    }
+}
+#[derive(Clone, Debug)]
+pub struct Person {
+    pub name: &'static str,
+    pub role: &'static str,
+    pub mail: &'static str,
+    pub presence: Presence,
+}
+impl Person {
+    pub fn first(&self) -> &'static str {
+        self.name.split(' ').next().unwrap_or(self.name)
+    }
+}
+/// The person who uses the app.
+pub const ME: usize = 0;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Delivery {
+    Sent,
+    /// Written without a connection.
+    Waiting,
+    Failed,
+}
+#[derive(Clone, Debug)]
+pub struct Said {
+    pub id: u64,
+    pub from: usize,
+    pub at: At,
+    pub text: String,
+    pub edited: bool,
+    pub reply_to: Option<u64>,
+    /// A sign and who chose it.
+    pub reactions: Vec<(String, Vec<usize>)>,
+    pub files: Vec<Attached>,
+    pub delivery: Delivery,
+}
+#[derive(Clone, Debug, PartialEq)]
+pub struct Attached {
+    pub name: String,
+    pub bytes: u64,
+}
+impl Attached {
+    pub fn new(name: &str, bytes: u64) -> Self {
+        Self {
+            name: name.into(),
+            bytes,
+        }
+    }
+}
+/// "412 KB", as a person reads it.
+pub fn size(bytes: u64) -> String {
+    match bytes {
+        0..1_000 => format!("{bytes} bytes"),
+        1_000..1_000_000 => format!("{} KB", bytes / 1_000),
+        _ => format!("{:.1} MB", bytes as f64 / 1_000_000.),
+    }
+}
+#[derive(Clone, Debug)]
+pub struct Chat {
+    pub id: &'static str,
+    pub title: String,
+    pub topic: &'static str,
+    pub people: Vec<usize>,
+    pub group: bool,
+    pub said: Vec<Said>,
+    /// Number of messages at the end that were not read.
+    pub unread: usize,
+    pub muted: bool,
+    pub pinned: bool,
+    pub draft: String,
+}
+impl Chat {
+    pub fn last(&self) -> Option<&Said> {
+        self.said.last()
+    }
+    pub fn first_unread(&self) -> Option<u64> {
+        let from = self.said.len().checked_sub(self.unread)?;
+        self.said.get(from).map(|s| s.id)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FolderKind {
+    Inbox,
+    Drafts,
+    Sent,
+    Archive,
+    Junk,
+    Trash,
+    Own,
+}
+#[derive(Clone, Debug)]
+pub struct Folder {
+    pub id: &'static str,
+    pub name: String,
+    pub parent: Option<&'static str>,
+    pub kind: FolderKind,
+}
+#[derive(Clone, Debug)]
+pub struct Mail {
+    pub id: u64,
+    /// Messages with the same number belong together.
+    pub thread: u64,
+    pub folder: &'static str,
+    /// A name and an address.
+    pub from: (String, String),
+    pub to: Vec<String>,
+    pub cc: Vec<String>,
+    pub subject: String,
+    /// Markdown for messages written here.
+    pub body: String,
+    /// The original of a message that came formatted.
+    pub html: Option<&'static str>,
+    pub quote: Option<&'static str>,
+    pub at: At,
+    pub unread: bool,
+    pub flagged: bool,
+    pub replied: bool,
+    pub files: Vec<Attached>,
+    /// The event an invitation is for.
+    pub invites: Option<u64>,
+}
+impl Mail {
+    /// The first words of the body without its marks.
+    pub fn excerpt(&self) -> String {
+        rusty_gui::markdown::parse(&self.body).plain_text(160)
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct Note {
+    pub id: u64,
+    pub folder: &'static str,
+    pub title: String,
+    pub source: String,
+    pub changed: At,
+    pub by: usize,
+    pub shared: Vec<usize>,
+    /// Older texts, the newest last.
+    pub versions: Vec<(At, usize, String)>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Stored {
+    Folder,
+    Words(&'static str),
+    Sheet(&'static [&'static [&'static str]]),
+    Pdf,
+    Picture(usize),
+    Other,
+}
+#[derive(Clone, Debug)]
+pub struct Entry {
+    pub id: u64,
+    pub parent: Option<u64>,
+    pub name: String,
+    pub what: Stored,
+    pub bytes: u64,
+    pub changed: At,
+    pub by: usize,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Answer {
+    None,
+    Yes,
+    Maybe,
+    No,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Repeats {
+    Never,
+    Daily,
+    Weekly,
+    Monthly,
+}
+#[derive(Clone, Debug, PartialEq)]
+pub struct Appointment {
+    pub id: u64,
+    pub title: String,
+    pub from: At,
+    /// The first minute after it.
+    pub to: At,
+    pub all_day: bool,
+    /// Which of the calendars.
+    pub calendar: usize,
+    pub place: String,
+    pub people: Vec<usize>,
+    pub note: String,
+    pub online: bool,
+    pub repeats: Repeats,
+    pub answer: Answer,
+    pub reminder: Option<u16>,
+}
+pub struct Calendar {
+    pub name: &'static str,
+    pub account: &'static str,
+    pub shown: bool,
+    pub writable: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Verdict {
+    Waiting,
+    Approved,
+    Denied,
+}
+#[derive(Clone, Debug, PartialEq)]
+pub enum Turn {
+    Me(String),
+    /// Words of the assistant, and whether they are still coming.
+    Reply(String, bool),
+    Thought(String, u32),
+    Tool {
+        name: &'static str,
+        about: String,
+        output: String,
+        done: bool,
+    },
+    /// Something the assistant may only do after a yes.
+    Ask {
+        title: String,
+        about: String,
+        verdict: Verdict,
+    },
+}
+#[derive(Clone, Debug)]
+pub struct Thread {
+    pub id: u64,
+    pub title: String,
+    pub at: At,
+    pub turns: Vec<Turn>,
+    /// What is still to be said, a word at a time.
+    pub coming: Vec<String>,
+    pub draft: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Link {
+    Connected,
+    Connecting,
+    SignedOut,
+    Paused,
+}
+#[derive(Clone, Debug)]
+pub struct Connection {
+    pub name: &'static str,
+    pub account: &'static str,
+    pub gives: &'static [&'static str],
+    pub state: Link,
+    pub problem: Option<&'static str>,
+}
+#[derive(Clone, Debug)]
+pub struct Extension {
+    pub id: &'static str,
+    pub name: &'static str,
+    pub author: &'static str,
+    pub kind: &'static str,
+    pub about: &'static str,
+    pub asks: &'static [&'static str],
+    pub version: &'static str,
+    pub newer: Option<&'static str>,
+    pub installed: bool,
+    pub on: bool,
+}
+#[derive(Clone, Debug)]
+pub struct Settings {
+    pub hour12: bool,
+    pub text: f32,
+    pub desktop_alerts: bool,
+    pub mail_alerts: bool,
+    pub sounds: bool,
+    pub volume: f32,
+    pub quiet_while_open: bool,
+    pub quiet_from: u16,
+    pub quiet_to: u16,
+    pub previews: bool,
+    pub group_mail: bool,
+    pub remote_pictures: bool,
+    pub spelling: bool,
+    pub assistant_on: bool,
+    pub ask_before_sending: bool,
+    pub keep_days: usize,
+}
+
+/// One thing that can be taken back.
+struct Undo {
+    token: u64,
+    back: Box<dyn FnOnce(&mut Data)>,
+}
+
+/// Where a result of the search leads.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum Target {
+    Place(&'static str),
+    Chat(&'static str, Option<u64>),
+    Mail(u64),
+    Note(u64),
+    File(u64),
+    Event(u64),
+    Person(usize),
+    Thread(u64),
+    Command(&'static str),
+}
+#[derive(Clone, Debug)]
+pub struct Found {
+    pub group: &'static str,
+    pub title: String,
+    pub detail: String,
+    pub meta: String,
+    pub target: Target,
+}
+
+pub struct Data {
+    pub people: Vec<Person>,
+    pub chats: Vec<Chat>,
+    pub folders: Vec<Folder>,
+    pub mails: Vec<Mail>,
+    pub notes: Vec<Note>,
+    pub files: Vec<Entry>,
+    pub calendars: Vec<Calendar>,
+    pub events: Vec<Appointment>,
+    pub threads: Vec<Thread>,
+    pub connections: Vec<Connection>,
+    pub extensions: Vec<Extension>,
+    pub settings: Settings,
+    pub online: bool,
+    /// Counts every change, so a screen knows when to show itself anew.
+    pub revision: u64,
+    pub(super) next: u64,
+    undo: Vec<Undo>,
+}
+
+impl Data {
+    pub(super) fn empty() -> Self {
+        Self {
+            people: vec![],
+            chats: vec![],
+            folders: vec![],
+            mails: vec![],
+            notes: vec![],
+            files: vec![],
+            calendars: vec![],
+            events: vec![],
+            threads: vec![],
+            connections: vec![],
+            extensions: vec![],
+            settings: Settings {
+                hour12: false,
+                text: 1.,
+                desktop_alerts: true,
+                mail_alerts: true,
+                sounds: true,
+                volume: 60.,
+                quiet_while_open: true,
+                quiet_from: 20 * 60,
+                quiet_to: 7 * 60,
+                previews: true,
+                group_mail: true,
+                remote_pictures: false,
+                spelling: true,
+                assistant_on: true,
+                ask_before_sending: true,
+                keep_days: 1,
+            },
+            online: true,
+            revision: 1,
+            next: 100_000,
+            undo: vec![],
+        }
+    }
+    pub fn id(&mut self) -> u64 {
+        self.next += 1;
+        self.next
+    }
+    pub fn changed(&mut self) {
+        self.revision += 1;
+    }
+    /// Remembers how to take a change back, and returns the name of it for a message with "Undo".
+    fn undoable(&mut self, back: impl FnOnce(&mut Self) + 'static) -> u64 {
+        self.changed();
+        let token = self.id();
+        self.undo.push(Undo {
+            token,
+            back: Box::new(back),
+        });
+        token
+    }
+    /// Takes one change back. Returns `false` when it was taken back before.
+    pub fn undo(&mut self, token: u64) -> bool {
+        let Some(i) = self.undo.iter().position(|u| u.token == token) else {
+            return false;
+        };
+        let undo = self.undo.remove(i);
+        (undo.back)(self);
+        self.changed();
+        true
+    }
+    /// The change that was made last, for the usual keys.
+    pub fn undo_last(&mut self) -> bool {
+        let Some(token) = self.undo.last().map(|u| u.token) else {
+            return false;
+        };
+        self.undo(token)
+    }
+    pub fn me(&self) -> &Person {
+        &self.people[ME]
+    }
+    pub fn person(&self, i: usize) -> &Person {
+        self.people.get(i).unwrap_or(&self.people[ME])
+    }
+
+    // Chats
+
+    pub fn chat(&self, id: &str) -> Option<&Chat> {
+        self.chats.iter().find(|c| c.id == id)
+    }
+    pub fn chat_mut(&mut self, id: &str) -> Option<&mut Chat> {
+        self.chats.iter_mut().find(|c| c.id == id)
+    }
+    pub fn unread_chats(&self) -> usize {
+        self.chats
+            .iter()
+            .filter(|c| !c.muted)
+            .map(|c| c.unread)
+            .sum()
+    }
+    /// Pinned ones first, then by the last message.
+    pub fn chats_in_order(&self) -> Vec<&Chat> {
+        let mut all: Vec<_> = self.chats.iter().collect();
+        all.sort_by_key(|c| (!c.pinned, std::cmp::Reverse(c.last().map(|s| s.at))));
+        all
+    }
+    pub fn send(
+        &mut self,
+        chat: &str,
+        text: &str,
+        reply_to: Option<u64>,
+        files: Vec<Attached>,
+    ) -> Option<u64> {
+        if text.trim().is_empty() && files.is_empty() {
+            return None;
+        }
+        let id = self.id();
+        let delivery = if self.online {
+            Delivery::Sent
+        } else {
+            Delivery::Waiting
+        };
+        let chat = self.chat_mut(chat)?;
+        let last = chat.last().map_or(At(0), |s| s.at);
+        chat.said.push(Said {
+            id,
+            from: ME,
+            at: now().max(last),
+            text: text.trim().into(),
+            edited: false,
+            reply_to,
+            reactions: vec![],
+            files,
+            delivery,
+        });
+        chat.unread = 0;
+        chat.draft.clear();
+        self.changed();
+        Some(id)
+    }
+    pub fn edit(&mut self, chat: &str, message: u64, text: &str) -> bool {
+        let found = self
+            .chat_mut(chat)
+            .and_then(|c| c.said.iter_mut().find(|s| s.id == message && s.from == ME));
+        let Some(said) = found.filter(|_| !text.trim().is_empty()) else {
+            return false;
+        };
+        said.edited |= said.text != text.trim();
+        said.text = text.trim().into();
+        self.changed();
+        true
+    }
+    pub fn unsend(&mut self, chat: &'static str, message: u64) -> Option<u64> {
+        let from = self.chat_mut(chat)?;
+        let i = from
+            .said
+            .iter()
+            .position(|s| s.id == message && s.from == ME)?;
+        let gone = from.said.remove(i);
+        Some(self.undoable(move |data| {
+            if let Some(chat) = data.chat_mut(chat) {
+                chat.said.insert(i.min(chat.said.len()), gone);
+            }
+        }))
+    }
+    /// Adds my reaction, or takes it away.
+    pub fn react(&mut self, chat: &str, message: u64, sign: &str) {
+        let found = self
+            .chat_mut(chat)
+            .and_then(|c| c.said.iter_mut().find(|s| s.id == message));
+        let Some(said) = found else { return };
+        match said.reactions.iter_mut().find(|r| r.0 == sign) {
+            Some((_, who)) => match who.iter().position(|&p| p == ME) {
+                Some(i) => {
+                    who.remove(i);
+                }
+                None => who.push(ME),
+            },
+            None => said.reactions.push((sign.into(), vec![ME])),
+        }
+        said.reactions.retain(|r| !r.1.is_empty());
+        self.changed();
+    }
+    pub fn read_chat(&mut self, chat: &str) {
+        if let Some(chat) = self.chat_mut(chat).filter(|c| c.unread > 0) {
+            chat.unread = 0;
+            self.changed();
+        }
+    }
+    /// With the connection back, what waited is sent.
+    pub fn set_online(&mut self, online: bool) {
+        self.online = online;
+        if online {
+            for said in self.chats.iter_mut().flat_map(|c| &mut c.said) {
+                if said.delivery == Delivery::Waiting {
+                    said.delivery = Delivery::Sent;
+                }
+            }
+        }
+        self.changed();
+    }
+    pub fn waiting(&self) -> usize {
+        let said = self.chats.iter().flat_map(|c| &c.said);
+        said.filter(|s| s.delivery == Delivery::Waiting).count()
+    }
+
+    // Mail
+
+    pub fn mail(&self, id: u64) -> Option<&Mail> {
+        self.mails.iter().find(|m| m.id == id)
+    }
+    pub fn mail_mut(&mut self, id: u64) -> Option<&mut Mail> {
+        self.mails.iter_mut().find(|m| m.id == id)
+    }
+    pub fn unread_in(&self, folder: &str) -> usize {
+        let inside = self.mails.iter().filter(|m| m.folder == folder);
+        inside.filter(|m| m.unread).count()
+    }
+    /// The threads of a folder, newest first, each with its messages, newest first.
+    pub fn threads_in(&self, folder: &str, query: &str) -> Vec<Vec<u64>> {
+        let words: Vec<_> = query
+            .to_lowercase()
+            .split_whitespace()
+            .map(String::from)
+            .collect();
+        let mut inside: Vec<_> = self
+            .mails
+            .iter()
+            .filter(|m| m.folder == folder && matches(&words, &mail_words(m)))
+            .collect();
+        inside.sort_by_key(|m| std::cmp::Reverse((m.at, m.id)));
+        let mut threads: Vec<Vec<u64>> = vec![];
+        for mail in inside {
+            let same = threads.iter_mut().find(|t| {
+                self.settings.group_mail
+                    && t.first()
+                        .and_then(|&id| self.mail(id))
+                        .is_some_and(|m| m.thread == mail.thread)
+            });
+            match same {
+                Some(thread) => thread.push(mail.id),
+                None => threads.push(vec![mail.id]),
+            }
+        }
+        threads
+    }
+    /// All messages of the conversation a mail belongs to, oldest first, wherever they lie.
+    pub fn conversation(&self, id: u64) -> Vec<&Mail> {
+        let Some(mail) = self.mail(id) else {
+            return vec![];
+        };
+        let keep = |m: &&Mail| {
+            m.id == id
+                || self.settings.group_mail
+                    && m.thread == mail.thread
+                    && !matches!(m.folder, "trash" | "drafts")
+        };
+        let mut all: Vec<_> = self.mails.iter().filter(keep).collect();
+        all.sort_by_key(|m| (m.at, m.id));
+        all
+    }
+    pub fn move_mail(&mut self, ids: &[u64], folder: &'static str) -> Option<u64> {
+        let mut before = vec![];
+        for mail in self.mails.iter_mut().filter(|m| ids.contains(&m.id)) {
+            if mail.folder != folder {
+                before.push((mail.id, mail.folder));
+                mail.folder = folder;
+            }
+        }
+        (!before.is_empty()).then(|| {
+            self.undoable(move |data| {
+                for (id, folder) in before {
+                    if let Some(mail) = data.mail_mut(id) {
+                        mail.folder = folder;
+                    }
+                }
+            })
+        })
+    }
+    pub fn mark_mail(&mut self, ids: &[u64], unread: bool) {
+        let mut any = false;
+        for mail in self.mails.iter_mut().filter(|m| ids.contains(&m.id)) {
+            any |= mail.unread != unread;
+            mail.unread = unread;
+        }
+        if any {
+            self.changed();
+        }
+    }
+    pub fn flag_mail(&mut self, ids: &[u64], flagged: bool) {
+        for mail in self.mails.iter_mut().filter(|m| ids.contains(&m.id)) {
+            mail.flagged = flagged;
+        }
+        self.changed();
+    }
+    /// Saves what is being written, or changes the draft that is there.
+    pub fn save_draft(&mut self, draft: &Draft) -> u64 {
+        let id = draft.id.unwrap_or_else(|| self.id());
+        let mail = self.written(id, "drafts", draft);
+        self.mails.retain(|m| m.id != id);
+        self.mails.push(mail);
+        self.changed();
+        id
+    }
+    pub fn send_mail(&mut self, draft: &Draft) -> Option<u64> {
+        if draft.to.is_empty() {
+            return None;
+        }
+        let id = draft.id.unwrap_or_else(|| self.id());
+        let mail = self.written(id, "sent", draft);
+        if let Some(answered) = draft.answers.and_then(|a| self.mail_mut(a)) {
+            answered.replied = true;
+        }
+        let before = self.mails.iter().position(|m| m.id == id);
+        let old = before.map(|i| self.mails.remove(i));
+        self.mails.push(mail);
+        Some(self.undoable(move |data| {
+            data.mails.retain(|m| m.id != id);
+            data.mails.extend(old);
+        }))
+    }
+    fn written(&self, id: u64, folder: &'static str, draft: &Draft) -> Mail {
+        let me = self.me();
+        let answers = draft.answers.and_then(|a| self.mail(a));
+        Mail {
+            id,
+            thread: answers.map_or(id, |m| m.thread),
+            folder,
+            from: (me.name.into(), me.mail.into()),
+            to: draft.to.clone(),
+            cc: draft.cc.clone(),
+            subject: draft.subject.clone(),
+            body: draft.body.clone(),
+            html: None,
+            quote: None,
+            at: now(),
+            unread: false,
+            flagged: false,
+            replied: false,
+            files: draft.files.clone(),
+            invites: None,
+        }
+    }
+    pub fn empty_trash(&mut self) -> Option<u64> {
+        let (gone, kept) = std::mem::take(&mut self.mails)
+            .into_iter()
+            .partition::<Vec<_>, _>(|m| m.folder == "trash");
+        self.mails = kept;
+        (!gone.is_empty()).then(|| self.undoable(move |data| data.mails.extend(gone)))
+    }
+
+    // Notes
+
+    pub fn note(&self, id: u64) -> Option<&Note> {
+        self.notes.iter().find(|n| n.id == id)
+    }
+    pub fn new_note(&mut self, folder: &'static str) -> u64 {
+        let id = self.id();
+        self.notes.push(Note {
+            id,
+            folder,
+            title: "Untitled".into(),
+            source: String::new(),
+            changed: now(),
+            by: ME,
+            shared: vec![],
+            versions: vec![],
+        });
+        self.changed();
+        id
+    }
+    /// Puts a new text in place, and keeps the old one as a version once per visit.
+    pub fn write_note(&mut self, id: u64, source: &str) {
+        let Some(note) = self.notes.iter_mut().find(|n| n.id == id) else {
+            return;
+        };
+        if note.source == source {
+            return;
+        }
+        if note.versions.last().is_none_or(|v| v.0 != note.changed) {
+            let old = (note.changed, note.by, note.source.clone());
+            note.versions.push(old);
+        }
+        note.source = source.into();
+        note.changed = now();
+        note.by = ME;
+        if let Some(title) = source.lines().find_map(|l| l.strip_prefix("# ")) {
+            note.title = title.trim().into();
+        }
+        self.changed();
+    }
+    pub fn delete_note(&mut self, id: u64) -> Option<u64> {
+        let i = self.notes.iter().position(|n| n.id == id)?;
+        let gone = self.notes.remove(i);
+        Some(self.undoable(move |data| data.notes.insert(i.min(data.notes.len()), gone)))
+    }
+
+    // Files
+
+    pub fn file(&self, id: u64) -> Option<&Entry> {
+        self.files.iter().find(|f| f.id == id)
+    }
+    /// Folders first, then by name.
+    pub fn files_in(&self, folder: Option<u64>) -> Vec<&Entry> {
+        let mut all: Vec<_> = self.files.iter().filter(|f| f.parent == folder).collect();
+        all.sort_by_key(|f| (f.what != Stored::Folder, f.name.to_lowercase()));
+        all
+    }
+    /// The folders above an entry, the outermost first.
+    pub fn path(&self, id: Option<u64>) -> Vec<&Entry> {
+        let mut path = vec![];
+        let mut next = id;
+        while let Some(entry) = next.and_then(|id| self.file(id)) {
+            path.push(entry);
+            next = entry.parent;
+        }
+        path.reverse();
+        path
+    }
+    /// Whether an entry may go into a folder: not into itself, below itself, or where it is.
+    pub fn fits_in(&self, id: u64, folder: Option<u64>) -> bool {
+        let inside = self.path(folder).iter().any(|f| f.id == id);
+        let here = self.file(id).is_none_or(|f| f.parent == folder);
+        let into = folder
+            .and_then(|f| self.file(f))
+            .is_none_or(|f| f.what == Stored::Folder);
+        !inside && !here && into
+    }
+    pub fn move_file(&mut self, id: u64, folder: Option<u64>) -> Option<u64> {
+        if !self.fits_in(id, folder) {
+            return None;
+        }
+        let entry = self.files.iter_mut().find(|f| f.id == id)?;
+        let before = std::mem::replace(&mut entry.parent, folder);
+        Some(self.undoable(move |data| {
+            if let Some(entry) = data.files.iter_mut().find(|f| f.id == id) {
+                entry.parent = before;
+            }
+        }))
+    }
+    pub fn rename_file(&mut self, id: u64, name: &str) -> Result<(), String> {
+        let name = name.trim();
+        if name.is_empty() {
+            return Err("Give it a name.".into());
+        }
+        let parent = self.file(id).map(|f| f.parent);
+        let taken = |f: &Entry| Some(f.parent) == parent && f.id != id && f.name == name;
+        if self.files.iter().any(taken) {
+            return Err(format!("There is already something called {name} here."));
+        }
+        if let Some(entry) = self.files.iter_mut().find(|f| f.id == id) {
+            entry.name = name.into();
+        }
+        self.changed();
+        Ok(())
+    }
+    pub fn new_folder(&mut self, parent: Option<u64>) -> u64 {
+        let id = self.id();
+        let taken = |name: &String| {
+            let here = self.files.iter().filter(|f| f.parent == parent);
+            here.map(|f| &f.name).any(|n| n == name)
+        };
+        let names = (1..).map(|n| match n {
+            1 => "New folder".to_owned(),
+            n => format!("New folder {n}"),
+        });
+        let name = names
+            .into_iter()
+            .find(|n| !taken(n))
+            .unwrap_or_else(|| "New folder".into());
+        self.files.push(Entry {
+            id,
+            parent,
+            name,
+            what: Stored::Folder,
+            bytes: 0,
+            changed: now(),
+            by: ME,
+        });
+        self.changed();
+        id
+    }
+    pub fn delete_file(&mut self, id: u64) -> Option<u64> {
+        let below: Vec<_> = self
+            .files
+            .iter()
+            .filter(|f| f.id == id || self.path(Some(f.id)).iter().any(|p| p.id == id))
+            .map(|f| f.id)
+            .collect();
+        let (gone, kept) = std::mem::take(&mut self.files)
+            .into_iter()
+            .partition::<Vec<_>, _>(|f| below.contains(&f.id));
+        self.files = kept;
+        (!gone.is_empty()).then(|| self.undoable(move |data| data.files.extend(gone)))
+    }
+
+    // Calendar
+
+    pub fn event(&self, id: u64) -> Option<&Appointment> {
+        self.events.iter().find(|e| e.id == id)
+    }
+    /// What happens on the days from `first` to `last`, repeated events on each of their days.
+    pub fn events_between(&self, first: i64, last: i64) -> Vec<Appointment> {
+        let mut all = vec![];
+        let shown = |e: &&Appointment| self.calendars.get(e.calendar).is_none_or(|c| c.shown);
+        for event in self.events.iter().filter(shown) {
+            for day in first..=last {
+                if !falls_on(event, day) {
+                    continue;
+                }
+                let shift = (day - event.from.day()) * 24 * 60;
+                let mut here = event.clone();
+                here.from = At(event.from.0 + shift);
+                here.to = At(event.to.0 + shift);
+                all.push(here);
+            }
+            // It began before the first day and is not over.
+            if event.repeats == Repeats::Never
+                && event.from.day() < first
+                && At(event.to.0 - 1).day() >= first
+            {
+                all.push(event.clone());
+            }
+        }
+        all.sort_by_key(|e| (e.from, std::cmp::Reverse(e.to), e.id));
+        all
+    }
+    /// Puts an event in, or changes the one with the same number.
+    pub fn save_event(&mut self, mut event: Appointment) -> u64 {
+        if event.id == 0 {
+            event.id = self.id();
+        }
+        let id = event.id;
+        let before = self.events.iter().position(|e| e.id == id);
+        let old = before.map(|i| self.events.remove(i));
+        self.events.push(event);
+        self.undoable(move |data| {
+            data.events.retain(|e| e.id != id);
+            data.events.extend(old);
+        })
+    }
+    pub fn move_event(&mut self, id: u64, from: At, to: At) -> Option<u64> {
+        let mut event = self.event(id)?.clone();
+        if !self.calendars.get(event.calendar)?.writable || to <= from {
+            return None;
+        }
+        (event.from, event.to) = (from, to);
+        Some(self.save_event(event))
+    }
+    pub fn delete_event(&mut self, id: u64) -> Option<u64> {
+        let i = self.events.iter().position(|e| e.id == id)?;
+        let gone = self.events.remove(i);
+        Some(self.undoable(move |data| data.events.push(gone)))
+    }
+    pub fn answer(&mut self, id: u64, answer: Answer) {
+        if let Some(event) = self.events.iter_mut().find(|e| e.id == id) {
+            event.answer = answer;
+            self.changed();
+        }
+    }
+
+    // Assistant
+
+    pub fn thread_mut(&mut self, id: u64) -> Option<&mut Thread> {
+        self.threads.iter_mut().find(|t| t.id == id)
+    }
+    pub fn new_thread(&mut self) -> u64 {
+        // One that was never used is good enough.
+        if let Some(thread) = self.threads.iter().find(|t| t.turns.is_empty()) {
+            return thread.id;
+        }
+        let id = self.id();
+        let thread = Thread {
+            id,
+            title: "New chat".into(),
+            at: now(),
+            turns: vec![],
+            coming: vec![],
+            draft: String::new(),
+        };
+        self.threads.insert(0, thread);
+        self.changed();
+        id
+    }
+    /// A question for the assistant. What it answers comes word by word with [`Self::hear`].
+    pub fn ask(&mut self, id: u64, text: &str) -> bool {
+        let text = text.trim();
+        let Some(thread) = self.threads.iter_mut().find(|t| t.id == id) else {
+            return false;
+        };
+        if text.is_empty() || !thread.coming.is_empty() {
+            return false;
+        }
+        if thread.turns.is_empty() {
+            thread.title = text.chars().take(48).collect();
+        }
+        thread.turns.push(Turn::Me(text.into()));
+        thread.draft.clear();
+        thread.at = now();
+        let lower = text.to_lowercase();
+        let reply = if lower.contains("mail") || lower.contains("send") {
+            thread.turns.push(Turn::Ask {
+                title: "Send this mail?".into(),
+                about: "To Radia Perlman: Could you confirm the delivery of the lamps for \
+                        Thursday at 9:00? The hall is free until noon."
+                    .into(),
+                verdict: Verdict::Waiting,
+            });
+            "I wrote the mail and wait for your answer before I send it."
+        } else if lower.contains("day") || lower.contains("calendar") || lower.contains("meet") {
+            thread.turns.push(Turn::Tool {
+                name: "Read the calendar",
+                about: "Today, 9:00 to 18:00".into(),
+                output: "4 events, 2 free hours after lunch".into(),
+                done: true,
+            });
+            "You have **four events today**. The lighting review at 11:00 is the one to prepare: \
+             the plan changed yesterday. Between 13:00 and 15:00 nothing is planned, a good time \
+             for the wall texts."
+        } else {
+            "I looked through the notes of the exhibition. Three things are still open:\n\n\
+             1. The lamps for the last room\n2. The final wall texts\n3. A name for the evening \
+             opening\n\nShall I put them on the checklist?"
+        };
+        thread.turns.push(Turn::Reply(String::new(), true));
+        thread.coming = reply.split_inclusive(' ').rev().map(String::from).collect();
+        self.changed();
+        true
+    }
+    /// The next words of every answer that is on its way. Returns whether more will come.
+    pub fn hear(&mut self, words: usize) -> bool {
+        let mut any = false;
+        for thread in &mut self.threads {
+            if thread.coming.is_empty() {
+                continue;
+            }
+            any = true;
+            let left = thread.coming.len().saturating_sub(words);
+            let next: String = thread.coming.drain(left..).rev().collect();
+            let done = thread.coming.is_empty();
+            if let Some(Turn::Reply(text, coming)) = thread.turns.last_mut() {
+                text.push_str(&next);
+                *coming = !done;
+            }
+        }
+        if any {
+            self.changed();
+        }
+        self.threads.iter().any(|t| !t.coming.is_empty())
+    }
+    pub fn stop(&mut self, id: u64) {
+        if let Some(thread) = self.thread_mut(id) {
+            thread.coming.clear();
+            if let Some(Turn::Reply(_, coming)) = thread.turns.last_mut() {
+                *coming = false;
+            }
+            self.changed();
+        }
+    }
+    /// Answers the question at `turn`. A yes to the mail really sends it.
+    pub fn decide(&mut self, id: u64, turn: usize, yes: bool) -> bool {
+        let Some(Turn::Ask { verdict, .. }) =
+            self.thread_mut(id).and_then(|t| t.turns.get_mut(turn))
+        else {
+            return false;
+        };
+        if *verdict != Verdict::Waiting {
+            return false;
+        }
+        *verdict = if yes {
+            Verdict::Approved
+        } else {
+            Verdict::Denied
+        };
+        if yes {
+            let draft = Draft {
+                to: vec!["radia@example.com".into()],
+                subject: "Delivery of the lamps".into(),
+                body: "Could you confirm the delivery of the lamps for Thursday at 9:00? The hall \
+                       is free until noon."
+                    .into(),
+                ..Draft::default()
+            };
+            self.send_mail(&draft);
+        }
+        self.changed();
+        true
+    }
+    /// Questions of the assistant that wait for an answer.
+    pub fn questions(&self) -> usize {
+        let turns = self.threads.iter().flat_map(|t| &t.turns);
+        turns
+            .filter(|t| {
+                matches!(
+                    t,
+                    Turn::Ask {
+                        verdict: Verdict::Waiting,
+                        ..
+                    }
+                )
+            })
+            .count()
+    }
+
+    // Search
+
+    /// Everything with all of the words, the best kinds first and a few of each.
+    pub fn search(&self, query: &str) -> Vec<Found> {
+        let words: Vec<_> = query
+            .to_lowercase()
+            .split_whitespace()
+            .map(String::from)
+            .collect();
+        let mut found = vec![];
+        let mut add = |group: &'static str, hits: Vec<Found>, most: usize| {
+            found.extend(
+                hits.into_iter()
+                    .take(most)
+                    .map(|hit| Found { group, ..hit }),
+            );
+        };
+        let hit = |title: &str, detail: &str, meta: String, target: Target| Found {
+            group: "",
+            title: title.into(),
+            detail: detail.into(),
+            meta,
+            target,
+        };
+        let places = PLACES
+            .iter()
+            .filter(|p| matches(&words, &p.1.to_lowercase()))
+            .map(|p| hit(p.1, "", String::new(), Target::Place(p.0)));
+        let commands = COMMANDS
+            .iter()
+            .filter(|c| matches(&words, &c.1.to_lowercase()))
+            .map(|c| hit(c.1, "", c.2.into(), Target::Command(c.0)));
+        add("Go to", places.chain(commands).collect(), 7);
+        if words.is_empty() {
+            let recent = self.chats_in_order().into_iter().take(4).map(|c| {
+                let when = c.last().map_or_else(String::new, |s| s.at.short());
+                hit(&c.title, c.topic, when, Target::Chat(c.id, None))
+            });
+            add("Recent chats", recent.collect(), 4);
+            return found;
+        }
+        let people = self.people.iter().enumerate().skip(1);
+        let people = people
+            .filter(|(_, p)| matches(&words, &format!("{} {}", p.name, p.role).to_lowercase()))
+            .map(|(i, p)| hit(p.name, p.role, String::new(), Target::Person(i)));
+        add("People", people.collect(), 4);
+        let mut said: Vec<_> = self
+            .chats
+            .iter()
+            .flat_map(|c| c.said.iter().map(move |s| (c, s)))
+            .filter(|(_, s)| matches(&words, &s.text.to_lowercase()))
+            .collect();
+        said.sort_by_key(|(_, s)| std::cmp::Reverse(s.at));
+        let said = said.into_iter().map(|(c, s)| {
+            let who = self.person(s.from).first();
+            let title = format!("{who} in {}", c.title);
+            hit(
+                &title,
+                &s.text,
+                s.at.short(),
+                Target::Chat(c.id, Some(s.id)),
+            )
+        });
+        add("Messages", said.collect(), 5);
+        let mut mails: Vec<_> = self
+            .mails
+            .iter()
+            .filter(|m| matches(&words, &mail_words(m)))
+            .collect();
+        mails.sort_by_key(|m| std::cmp::Reverse(m.at));
+        let mails = mails
+            .into_iter()
+            .map(|m| hit(&m.subject, &m.from.0, m.at.short(), Target::Mail(m.id)));
+        add("Mail", mails.collect(), 5);
+        let notes = self
+            .notes
+            .iter()
+            .filter(|n| matches(&words, &format!("{} {}", n.title, n.source).to_lowercase()));
+        let notes = notes.map(|n| {
+            let first = n.source.lines().find(|l| {
+                let line = l.to_lowercase();
+                words.iter().any(|w| line.contains(w)) && !l.starts_with('#')
+            });
+            hit(
+                &n.title,
+                first.unwrap_or_default().trim_start_matches(['-', ' ']),
+                n.changed.short(),
+                Target::Note(n.id),
+            )
+        });
+        add("Notes", notes.collect(), 4);
+        let files = self
+            .files
+            .iter()
+            .filter(|f| matches(&words, &f.name.to_lowercase()));
+        let files = files.map(|f| {
+            let path = self.path(f.parent);
+            let path: Vec<_> = path.iter().map(|p| p.name.as_str()).collect();
+            hit(
+                &f.name,
+                &path.join(" / "),
+                f.changed.short(),
+                Target::File(f.id),
+            )
+        });
+        add("Files", files.collect(), 4);
+        let events = self
+            .events
+            .iter()
+            .filter(|e| matches(&words, &format!("{} {}", e.title, e.place).to_lowercase()));
+        let events = events.map(|e| {
+            let when = format!("{}, {}", day_name(e.from.day()), e.from.clock());
+            hit(&e.title, &e.place, when, Target::Event(e.id))
+        });
+        add("Calendar", events.collect(), 4);
+        found
+    }
+}
+
+/// The places of the app: how they are called inside, and their names.
+pub const PLACES: [(&str, &str); 9] = [
+    ("home", "Home"),
+    ("chat", "Chat"),
+    ("mail", "Mail"),
+    ("calendar", "Calendar"),
+    ("notes", "Notes"),
+    ("files", "Files"),
+    ("assistant", "Assistant"),
+    ("extensions", "Extensions"),
+    ("settings", "Settings"),
+];
+pub const COMMANDS: [(&str, &str, &str); 5] = [
+    ("compose", "Write a mail", "N"),
+    ("event", "Plan an event", "E"),
+    ("note", "Start a note", ""),
+    ("theme", "Change between light and dark", ""),
+    ("offline", "Work without a connection", ""),
+];
+
+fn matches(words: &[String], text: &str) -> bool {
+    words.iter().all(|w| text.contains(w.as_str()))
+}
+fn mail_words(m: &Mail) -> String {
+    format!("{} {} {} {}", m.from.0, m.from.1, m.subject, m.body).to_lowercase()
+}
+fn falls_on(event: &Appointment, day: i64) -> bool {
+    let first = event.from.day();
+    match event.repeats {
+        Repeats::Never => day == first,
+        Repeats::Daily => day >= first && (day + 3).rem_euclid(7) < 5,
+        Repeats::Weekly => day >= first && (day - first) % 7 == 0,
+        Repeats::Monthly => day >= first && civil_from_days(day).2 == civil_from_days(first).2,
+    }
+}
+
+/// A mail that is being written.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Draft {
+    /// The saved one it goes on with.
+    pub id: Option<u64>,
+    pub answers: Option<u64>,
+    pub to: Vec<String>,
+    pub cc: Vec<String>,
+    pub subject: String,
+    pub body: String,
+    pub files: Vec<Attached>,
+}

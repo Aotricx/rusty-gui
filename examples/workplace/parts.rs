@@ -1,0 +1,103 @@
+//! What all screens share: how they ask the frame for something, and a few arrangements.
+use super::data::{Store, Target};
+use rusty_gui::prelude::*;
+use std::{cell::RefCell, rc::Rc};
+
+pub type Root = WindowRoot<ToastStack<Responsive>>;
+
+/// Something a screen wants from the frame around it.
+pub enum Wish {
+    Go(Target),
+    /// A short message, with what "Undo" takes back.
+    Say(String, Option<u64>),
+    Trouble(String),
+    Ask(&'static str, Box<Dialog>),
+    Close,
+}
+/// Handed to every screen.
+#[derive(Clone)]
+pub struct Desk {
+    pub store: Store,
+    wishes: Rc<RefCell<Vec<Wish>>>,
+}
+impl Desk {
+    pub fn new(store: Store) -> Self {
+        Self {
+            store,
+            wishes: Rc::default(),
+        }
+    }
+    pub fn wish(&self, wish: Wish) {
+        self.wishes.borrow_mut().push(wish);
+    }
+    pub fn go(&self, target: Target) {
+        self.wish(Wish::Go(target));
+    }
+    pub fn say(&self, words: impl Into<String>, undo: Option<u64>) {
+        self.wish(Wish::Say(words.into(), undo));
+    }
+    pub fn trouble(&self, words: impl Into<String>) {
+        self.wish(Wish::Trouble(words.into()));
+    }
+    pub fn ask(&self, name: &'static str, dialog: Dialog) {
+        self.wish(Wish::Ask(name, Box::new(dialog)));
+    }
+    pub fn close(&self) {
+        self.wish(Wish::Close);
+    }
+    pub fn take(&self) -> Vec<Wish> {
+        std::mem::take(&mut *self.wishes.borrow_mut())
+    }
+}
+
+/// A screen keeps handles to its widgets and asks them after each event what happened.
+pub trait Screen {
+    fn react(&mut self, root: &mut Root, event: &Event);
+    /// The data changed.
+    fn refresh(&mut self);
+    /// A place in the screen is asked for.
+    fn open(&mut self, _target: &Target) {}
+    /// Whether a phone shows something of its own down here, so the bar with the places goes.
+    fn deep(&self) -> bool {
+        false
+    }
+}
+
+/// A part whose content is made anew.
+pub type Slot = Shared<Box<dyn Widget>>;
+pub fn slot(widget: impl Widget + 'static) -> Slot {
+    shared(Box::new(widget) as Box<dyn Widget>)
+}
+pub fn put(slot: &Slot, widget: impl Widget + 'static) {
+    *slot.borrow_mut() = Box::new(widget);
+}
+
+/// The distances of the theme, which both themes share.
+pub fn space() -> Spacing {
+    Theme::default_dark().spacing
+}
+/// Room around a page, and lines no longer than a person likes to read.
+pub fn page(content: impl Widget + 'static, widest: f32) -> Container<Column> {
+    let s = space();
+    Container::new(Column::new().push_sized(content, Sizing::fill()))
+        .with_padding(Insets::symmetric(s.s5, s.s4))
+        .with_max_width(widest)
+        .with_fill()
+}
+pub fn padded(content: impl Widget + 'static, x: f32, y: f32) -> Container<Box<dyn Widget>> {
+    let content: Box<dyn Widget> = Box::new(content);
+    Container::new(content)
+        .with_padding(Insets::symmetric(x, y))
+        .with_fill()
+}
+pub fn wide(width: Length) -> Sizing {
+    Sizing::shrink().with_width(width)
+}
+/// The one button that matters most on a screen.
+pub fn main_button(name: &str) -> Shared<Button> {
+    shared(Button::new(name).with_variant(ButtonVariant::Primary))
+}
+/// Takes what is left of a row and is as high as it needs.
+pub fn rest() -> Sizing {
+    wide(Length::Fill)
+}
