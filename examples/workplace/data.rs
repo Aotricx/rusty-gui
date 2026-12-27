@@ -475,6 +475,8 @@ pub struct Data {
     pub failing_saves: u8,
     pub people: Vec<Person>,
     pub chats: Vec<Chat>,
+    /// Groups that still hold file permissions after we leave. No messages.
+    pub former_groups: Vec<Chat>,
     pub folders: Vec<Folder>,
     pub mails: Vec<Mail>,
     pub other_draft: Option<Mail>,
@@ -532,6 +534,7 @@ impl Data {
             failing_saves: 0,
             people: vec![],
             chats: vec![],
+            former_groups: vec![],
             folders: vec![],
             mails: vec![],
             other_draft: None,
@@ -628,7 +631,10 @@ impl Data {
     // Chats
 
     pub fn chat(&self, id: &str) -> Option<&Chat> {
-        self.chats.iter().find(|c| c.id == id)
+        self.chats
+            .iter()
+            .chain(&self.former_groups)
+            .find(|c| c.id == id)
     }
     pub fn chat_mut(&mut self, id: &str) -> Option<&mut Chat> {
         self.chats.iter_mut().find(|c| c.id == id)
@@ -792,7 +798,7 @@ impl Data {
                 (names.join(", "), "")
             }
         };
-        // Chats are never removed, so their names may stay as long as the app.
+        // The key also identifies a group in file permissions after we leave it.
         let id: &'static str = format!("chat-{}", self.id()).leak();
         self.chats.push(Chat {
             id,

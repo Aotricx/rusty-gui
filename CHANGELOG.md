@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **`List::set_row_avatar_pair`** places two overlapping faces in a group row. The row keeps its usual keyboard and pointer actions.
+
 - **`IconButton::with_avatar`** makes a button of a face, for the menu of the person who uses the app, and `set_avatar` changes it after a new photo or status.
 - **`Dialog::beside`** opens a dialog next to a control without darkening the window. On a phone it stays a sheet.
 - **Commands after a slash in a `LiveNote`.** The note can stand in a `Completion`. `leading_query('/')` tells what is typed at the beginning of a line, and `insert_block` puts the chosen Markdown there in one step to undo.

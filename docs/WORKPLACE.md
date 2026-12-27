@@ -395,3 +395,9 @@ From **Sessions**, choose a note and write a question for visitors. **Prepare
 draft** shows the proposed addition in context. You can leave and return to
 the review, discard the draft or apply it with Undo. If the note has changed
 in the meantime, prepare a fresh draft against the latest text.
+
+## Group conversations
+
+Two faces identify a group in Chat. In the details, **Leave group** asks for
+confirmation. Leaving removes your conversation and your inherited access.
+Other people keep their access. **Undo** brings the conversation back.

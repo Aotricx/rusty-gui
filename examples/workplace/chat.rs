@@ -332,6 +332,7 @@ pub struct Chats {
     typing: Slot,
     members: Shared<List>,
     leads: Shared<List>,
+    leave: Shared<Button>,
     /// The message a quote or a search led to, for a moment.
     marked: Rc<Cell<Option<u64>>>,
     marked_ms: f32,
@@ -475,6 +476,7 @@ impl Chats {
                     .with_label("Who takes part")
                     .with_variant(ListVariant::Plain),
             ),
+            leave: shared(Button::new("Leave group").with_variant(ButtonVariant::Danger)),
             leads: shared(
                 List::new(vec![])
                     .with_label("More about this chat")
@@ -827,7 +829,13 @@ impl Chats {
             .with_gap(s.s5)
             .push(Text::new(chat.topic).tone(Tone::Neutral))
             .push(FormRow::new("Quiet", self.mute.clone()).with_description("No alerts, no number"))
-            .push(FormRow::new("Keep at the top", self.pin.clone()))
+            .push(FormRow::new("Keep at the top", self.pin.clone()));
+        let all = if chat.group {
+            all.push(self.leave.clone())
+        } else {
+            all
+        };
+        let all = all
             .push(SectionTitle::new(format!("{} people", chat.people.len())))
             .push_sized(self.members.clone(), rest())
             .push(SectionTitle::new("More"))
@@ -869,8 +877,55 @@ pub fn advance(desk: &Desk, root: &mut Root, event: &Event) {
     root.request_tick();
 }
 
+impl Data {
+    // Remove the local conversation, retaining it for Undo just like other local deletions.
+    fn leave_group(&mut self, key: &str) -> Option<u64> {
+        let index = self.chats.iter().position(|c| c.group && c.id == key)?;
+        let mut group = self.chats.remove(index);
+        let messages = std::mem::take(&mut group.said);
+        let mut remaining = group.clone();
+        group.said = messages;
+        remaining.people.retain(|&p| p != ME);
+        remaining.unread = 0;
+        self.former_groups.push(remaining);
+        Some(self.undoable(move |data| {
+            data.former_groups.retain(|c| c.id != group.id);
+            data.chats.insert(index.min(data.chats.len()), group);
+        }))
+    }
+}
 impl Screen for Chats {
     fn react(&mut self, root: &mut Root, event: &Event) {
+        if self.leave.borrow_mut().was_clicked() {
+            if let Some(chat) = self.desk.store.borrow().chat(self.open).filter(|c| c.group) {
+                let dialog=Dialog::new(format!("Leave {}?",chat.title))
+                    .with_body("This conversation will disappear from your list. Other members keep their messages.")
+                    .with_actions("Cancel","Leave").with_danger();
+                self.desk.ask("leave-group", dialog);
+            }
+            return;
+        }
+        if root.take_answer("leave-group") == Some(DialogResult::Confirmed) {
+            let token = self.desk.store.borrow_mut().leave_group(self.open);
+            if let Some(token) = token {
+                self.shortcuts(false);
+                self.columns.borrow_mut().set_hidden(2, true);
+                self.info.borrow_mut().set_pressed(false);
+                self.columns.borrow_mut().show(0);
+                let next = self
+                    .desk
+                    .store
+                    .borrow()
+                    .chats_in_order()
+                    .first()
+                    .map(|c| c.id);
+                if let Some(next) = next {
+                    self.show(next, None);
+                }
+                self.desk.say("Left the group", Some(token));
+            }
+            return;
+        }
         if self.fold.borrow_mut().was_clicked() {
             let show = !self.columns.borrow().is_hidden(0);
             self.shortcuts(show);
@@ -1122,7 +1177,13 @@ impl Screen for Chats {
                 }
                 None => Avatar::new(&chat.title),
             };
-            list.set_row_avatar(chat.id, face());
+            let mut others = chat.people.iter().copied().filter(|&p| p != ME);
+            if let (true, Some(first), Some(second)) = (chat.group, others.next(), others.next()) {
+                let member = |p| data.face(data.person(p).name);
+                list.set_row_avatar_pair(chat.id, AvatarPair::new(member(first), member(second)));
+            } else {
+                list.set_row_avatar(chat.id, face());
+            }
             faces.set_row_avatar(chat.id, face());
         }
         drop((list, faces));
@@ -1176,7 +1237,15 @@ impl Screen for Chats {
     }
     fn open(&mut self, target: &Target) {
         match *target {
-            Target::Chat(id, message) => {
+            Target::Chat(id, message)
+                if self
+                    .desk
+                    .store
+                    .borrow()
+                    .chats
+                    .iter()
+                    .any(|chat| chat.id == id) =>
+            {
                 self.show(id, message);
                 self.columns.borrow_mut().show(1);
             }
