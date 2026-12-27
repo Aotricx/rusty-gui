@@ -449,6 +449,7 @@ pub struct Coming {
 
 pub struct Data {
     pub usage: super::usage::Meter,
+    pub console: super::console::Diagnostics,
     pub monitoring: super::monitoring::Readings,
     pub support: super::support::Requests,
     pub autopilot: super::autopilot::Work,
@@ -499,6 +500,7 @@ impl Data {
     pub(super) fn empty() -> Self {
         Self {
             usage: Default::default(),
+            console: Default::default(),
             monitoring: Default::default(),
             support: Default::default(),
             autopilot: Default::default(),

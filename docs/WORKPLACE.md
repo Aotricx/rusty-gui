@@ -321,3 +321,12 @@ Refresh after reconnecting to see the picture again.
 Use **Show** to check an example access key. **Discard changes** returns to
 the last save and clears the key field. Saving keeps only an indication that
 a key was entered. The key itself stays out of preferences and the log.
+
+## Developer console
+
+Open **Advanced** in Settings and choose **Developer console**. Pick a report
+to inspect memory, requests, mail, stored data, background work or extensions.
+Sort a column or open a row for details. **Refresh** adds a sample and an event.
+Drag the divider or hide the log to give the report more room. On phones switch
+between **Inspect** and **Log**. Filter events, pause following, inspect or copy
+an entry. All readings belong to the example.

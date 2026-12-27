@@ -20,6 +20,8 @@ mod calendar;
 mod chat;
 #[path = "workplace/conflict.rs"]
 mod conflict;
+#[path = "workplace/console.rs"]
+mod console;
 #[path = "workplace/day.rs"]
 mod day;
 #[path = "workplace/drafts.rs"]

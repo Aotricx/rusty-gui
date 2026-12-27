@@ -42,6 +42,11 @@ impl Advanced {
                 Target::Page("autopilot", 0),
             ),
             ("Provider keys", "Providers", Target::Page("providers", 0)),
+            (
+                "Diagnostics",
+                "Developer console",
+                Target::Page("console", 0),
+            ),
             ("Installed tools", "Extensions", Target::Place("extensions")),
         ] {
             let button = shared(Button::new(label));

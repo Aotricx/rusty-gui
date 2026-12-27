@@ -1134,6 +1134,7 @@ pub fn sample() -> Data {
     ];
     data.helpers = super::participants::sample();
     data.usage = super::usage::sample();
+    data.console = super::console::sample();
     data.monitoring = super::monitoring::sample();
     data.support = super::support::sample();
     data.autopilot = super::autopilot::sample();
