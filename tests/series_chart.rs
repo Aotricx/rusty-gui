@@ -310,3 +310,36 @@ fn waterfall_keeps_a_running_balance_through_decreases() {
         "Balance −10",
     );
 }
+
+#[test]
+fn pressing_a_rounded_value_reveals_the_full_measurement() {
+    for t in [Theme::default_light(), Theme::default_dark()] {
+        for compact in [false, true] {
+            let mut h = HeadlessHost::new(
+                SeriesChart::goals("Raised", [("Bay", 12345.678, Some(15000.))])
+                    .with_format(|_| "12k".to_string()),
+                t.clone(),
+                320,
+                300,
+                2.,
+                compact,
+            );
+            h.layout();
+            let pos = h.widget.row_bounds(0).unwrap().center();
+            h.dispatch(&Event::PointerDown {
+                pos,
+                button: MouseButton::Left,
+                modifiers: Modifiers::default(),
+            });
+            assert!(h.audit().is_empty());
+            assert!(h.accessibility_tree().iter().any(|n|n.access_role==AccessRole::Tooltip&&n.label.contains("12,345.678")));
+            h.focused = Some(h.widget.id());
+            h.press_key(Key::Escape);
+            assert!(
+                !h.accessibility_tree()
+                    .iter()
+                    .any(|n| n.access_role == AccessRole::Tooltip)
+            );
+        }
+    }
+}

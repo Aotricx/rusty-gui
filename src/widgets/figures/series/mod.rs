@@ -8,6 +8,7 @@ use crate::{
     widgets::{Control, label, line_label},
 };
 mod box_plot;
+mod details;
 mod flows;
 mod funnel;
 mod goals;
@@ -17,6 +18,7 @@ mod waterfall;
 
 #[derive(Default)]
 struct Numbers {
+    full: bool,
     signs: Option<[char; 2]>,
     unit: String,
     custom: Option<Box<dyn Fn(f64) -> String>>,
@@ -29,6 +31,13 @@ impl Numbers {
         let signs = self
             .signs
             .unwrap_or_else(|| crate::locale::current().separators);
+        if self.full {
+            let plain = v.to_string();
+            let digits = plain
+                .split_once('.')
+                .map_or(0, |(_, fraction)| fraction.len());
+            return super::write_number(v, digits, signs);
+        }
         let mut text = super::write_number(v, 2, signs);
         while text.ends_with('0') {
             text.pop();
@@ -137,6 +146,7 @@ pub struct SeriesChart {
     title: String,
     legend: String,
     rows: Vec<Row>,
+    details: details::Details,
     numbers: Numbers,
     preview: bool,
     show_id: WidgetId,
@@ -163,6 +173,7 @@ impl SeriesChart {
             title: title.into(),
             legend: legend.into(),
             rows,
+            details: details::Details::new(),
             numbers: Numbers::default(),
             preview: false,
             show_id: WidgetId::next(),
@@ -504,6 +515,7 @@ impl Widget for SeriesChart {
             }
             root.children.push(node);
         }
+        self.layout_details(&mut root, t);
         root
     }
     fn paint(&self, c: &mut Canvas<'_>, ctx: &UiContext<'_>) {
@@ -615,6 +627,7 @@ impl Widget for SeriesChart {
         for i in self.page() {
             self.paint_row(c, i, self.visible[i - self.first], ctx);
         }
+        self.paint_details(c, ctx);
         c.pop_clip();
         self.control.focus(c, ctx);
         if ctx.is_focused(self.id()) {
@@ -631,6 +644,37 @@ impl Widget for SeriesChart {
     fn handle_event(&mut self, e: &Event, ctx: &UiContext<'_>) -> EventResponse {
         if self.rows.is_empty() {
             return EventResponse::IGNORED;
+        }
+        let previous_tip = self.details.index;
+        match e {
+            Event::PointerMove(pos)
+                if !e
+                    .pointer_info()
+                    .is_some_and(|info| info.kind == crate::input::PointerKind::Touch) =>
+            {
+                self.details.index = match self.hit(*pos) {
+                    Some(Hit::Row(i)) => Some(i),
+                    _ => None,
+                }
+            }
+            Event::PointerDown {
+                pos,
+                button: MouseButton::Left,
+                ..
+            } => {
+                self.details.index = match self.hit(*pos) {
+                    Some(Hit::Row(i)) => Some(i),
+                    _ => None,
+                }
+            }
+            Event::FocusLost => self.details.index = None,
+            Event::KeyDown {
+                key: Key::Escape, ..
+            } if previous_tip.is_some() => {
+                self.details.index = None;
+                return EventResponse::HANDLED_REPAINT;
+            }
+            _ => {}
         }
         let old = (
             self.down,
@@ -665,6 +709,7 @@ impl Widget for SeriesChart {
                     key: Key::ArrowLeft | Key::ArrowRight,
                     ..
                 } if ctx.is_focused(self.id()) => {
+                    self.details.index = Some(self.current);
                     cursor.step(matches!(
                         e,
                         Event::KeyDown {
@@ -716,10 +761,12 @@ impl Widget for SeriesChart {
                     _ => return EventResponse::IGNORED,
                 };
                 self.action(hit, click);
+                self.details.index = Some(self.current);
                 return EventResponse::HANDLED_REPAINT;
             }
             _ => {}
         }
+        response.needs_repaint |= previous_tip != self.details.index;
         response.needs_repaint |= old
             != (
                 self.down,

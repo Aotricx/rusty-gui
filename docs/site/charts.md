@@ -149,3 +149,7 @@ let chart = SeriesChart::waterfall("Stock", 350., [("Delivery", 280.), ("Orders"
 ```
 
 Tap a row or use the arrow keys and Enter to select it. Supply an opening value and signed changes in order. Each arrow runs from the previous balance to the next. A missing change makes subsequent balances unknown.
+
+## Inspect a value
+
+Hover or press a row to see all its measurements, including values abbreviated by a custom formatter. The arrow keys show the same details. Escape dismisses the hint. Supply the window layer stack with `with_layers` when using other overlays. Detail values use the underlying units, with the regional separators and any suffix supplied by `with_unit`.
