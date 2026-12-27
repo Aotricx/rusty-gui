@@ -1,6 +1,6 @@
 //! Illustrated data panels with explicit navigation. Time always comes from the app.
 use super::line_label;
-use crate::{AccessAction, LivePoliteness, prelude::*, untrusted::display_text};
+use crate::{AccessAction, LivePoliteness, prelude::*, text::TextLayout, untrusted::display_text};
 
 mod clock;
 pub use clock::*;
@@ -40,6 +40,13 @@ pub trait ScenePage {
     }
     /// Draws this reading in logical coordinates.
     fn draw(&self, c: &mut Canvas<'_>, r: Rect, t: &Theme);
+}
+
+/// The fit of the words below a drawing.
+struct Words {
+    stacked: bool,
+    heading: f32,
+    detail: f32,
 }
 
 /// A collection that shows one illustrated reading at a time. Navigation wraps.
@@ -101,37 +108,81 @@ impl<T: ScenePage> ScenePanel<T> {
         };
         self.changed = Some(self.at);
     }
-    fn extra(&self, width: f32, ctx: &UiContext<'_>) -> f32 {
-        if self.pages.len() > 1 && width < ctx.theme.type_scale.heading * 18. {
+    fn controls_width(&self, ctx: &UiContext<'_>) -> f32 {
+        if self.pages.len() > 1 {
+            ctx.control_height() * 2. + ctx.theme.spacing.touch_gap
+        } else {
+            0.
+        }
+    }
+    /// How the words below the drawing fit a panel `outer` wide: the room they wrap in and
+    /// the heights of heading and detail, the same for every page. The controls go below the
+    /// words when some line would not fit beside them.
+    fn words(&self, outer: f32, ctx: &UiContext<'_>) -> Words {
+        let t = ctx.theme;
+        let (s, a) = (t.spacing, t.type_scale);
+        let full = (outer - s.s4 * 2.).max(1.);
+        let beside = (full - self.controls_width(ctx) - s.s2).max(1.);
+        let texts: Vec<_> = (self.pages.iter())
+            .map(|p| {
+                (
+                    display_text(&p.heading()).into_owned(),
+                    display_text(&p.detail()).into_owned(),
+                )
+            })
+            .collect();
+        let long =
+            |text: &str, size, weight| crate::font::measure_text(text, size, weight).width > beside;
+        let stacked = self.pages.len() > 1
+            && texts.iter().any(|(head, detail)| {
+                long(head, a.heading, FontWeight::SemiBold)
+                    || long(detail, a.copy, FontWeight::Regular)
+            });
+        let room = if stacked || self.pages.len() < 2 {
+            full
+        } else {
+            beside
+        };
+        let more = |size, weight, part: usize| {
+            let lines = (texts.iter())
+                .map(|both| {
+                    let text = if part == 0 { &both.0 } else { &both.1 };
+                    TextLayout::wrapped(text, size, weight, room).lines.len()
+                })
+                .max()
+                .unwrap_or(1);
+            lines.saturating_sub(1) as f32 * crate::font::line_height(size)
+        };
+        Words {
+            stacked,
+            heading: Self::first_line(a.heading, s.s1) + more(a.heading, FontWeight::SemiBold, 0),
+            detail: Self::first_line(a.copy, s.s2) + more(a.copy, FontWeight::Regular, 1),
+        }
+    }
+    // A line as high as its font needs: large text has deep tails.
+    fn first_line(size: f32, pad: f32) -> f32 {
+        (size + pad).max(crate::font::line_height(size))
+    }
+    fn below(words: &Words, ctx: &UiContext<'_>) -> f32 {
+        if words.stacked {
             ctx.control_height() + ctx.theme.spacing.s2
         } else {
             0.
         }
     }
     fn footer(&self, ctx: &UiContext<'_>) -> Rect {
-        let t = ctx.theme;
-        let r = self.bounds.inset(Insets::all(t.spacing.s4));
-        let h = ctx
-            .control_height()
-            .max(t.type_scale.heading + t.type_scale.copy + t.spacing.s3);
-        Rect::new(
-            r.x,
-            r.bottom() - h - self.extra(self.bounds.width, ctx),
-            r.width,
-            h,
-        )
+        let r = self.bounds.inset(Insets::all(ctx.theme.spacing.s4));
+        let words = self.words(self.bounds.width, ctx);
+        let h = ctx.control_height().max(words.heading + words.detail);
+        Rect::new(r.x, r.bottom() - h - Self::below(&words, ctx), r.width, h)
     }
     fn buttons(&self, ctx: &UiContext<'_>) -> Rect {
         let f = self.footer(ctx);
         let h = ctx.control_height();
-        let width = if self.pages.len() > 1 {
-            h * 2. + ctx.theme.spacing.touch_gap
-        } else {
-            0.
-        };
-        let extra = self.extra(self.bounds.width, ctx);
-        let y = if extra > 0. {
-            f.bottom() + extra - h
+        let width = self.controls_width(ctx);
+        let below = Self::below(&self.words(self.bounds.width, ctx), ctx);
+        let y = if below > 0. {
+            f.bottom() + below - h
         } else {
             f.center().y - h * 0.5
         };
@@ -173,25 +224,35 @@ impl<T: ScenePage> ScenePanel<T> {
         } else {
             b.x - f.x - s.s2
         };
-        let h = a.heading + s.s1;
-        line_label(
-            c,
-            Rect::new(f.x, f.y, width, h),
-            &item.heading(),
-            a.heading,
-            FontWeight::SemiBold,
-            p.text,
-            false,
-        );
-        line_label(
-            c,
-            Rect::new(f.x, f.y + h, width, f.height - h),
-            &item.detail(),
-            a.copy,
-            FontWeight::Regular,
-            p.muted,
-            false,
-        );
+        let words = self.words(r.width, ctx);
+        let mut y = f.y;
+        for (text, size, weight, ink, first, height) in [
+            (
+                item.heading(),
+                a.heading,
+                FontWeight::SemiBold,
+                p.text,
+                Self::first_line(a.heading, s.s1),
+                words.heading,
+            ),
+            (
+                item.detail(),
+                a.copy,
+                FontWeight::Regular,
+                p.muted,
+                Self::first_line(a.copy, s.s2),
+                words.detail,
+            ),
+        ] {
+            let text = display_text(&text);
+            let lines = TextLayout::wrapped(&text, size, weight, width.max(1.));
+            for i in 0..lines.lines.len() {
+                let top = y + i as f32 * crate::font::line_height(size);
+                let row = Rect::new(f.x, top, width, first);
+                line_label(c, row, lines.line_text(i), size, weight, ink, false);
+            }
+            y += height;
+        }
         if self.pages.len() > 1 {
             Widget::paint(&self.nav, c, ctx);
         }
@@ -215,17 +276,18 @@ impl<T: ScenePage> Widget for ScenePanel<T> {
     }
     fn measure(&self, c: Constraints, ctx: &UiContext<'_>) -> Size {
         let t = ctx.theme;
+        let outer = c.max_width.min(t.spacing.s8 * 16.);
         let art = if self.pages.is_empty() {
             0.
         } else {
-            let width = (c.max_width.min(t.spacing.s8 * 16.) - t.spacing.s4 * 2.).max(0.);
+            let width = (outer - t.spacing.s4 * 2.).max(0.);
             t.type_scale.display * 6. + self.current().map_or(0., |p| p.extra_height(width, t))
         };
+        let words = self.words(outer, ctx);
+        let footer = ctx.control_height().max(words.heading + words.detail);
         c.constrain(Size::new(
             t.spacing.s8 * 16.,
-            art + self.footer(ctx).height
-                + t.spacing.s4 * 3.
-                + self.extra(c.max_width.min(t.spacing.s8 * 16.), ctx),
+            art + footer + t.spacing.s4 * 3. + Self::below(&words, ctx),
         ))
     }
     fn layout(&mut self, r: Rect, ctx: &UiContext<'_>) -> LayoutNode {
