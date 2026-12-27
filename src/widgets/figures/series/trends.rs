@@ -4,13 +4,37 @@ use std::{cell::Cell, rc::Rc};
 pub(super) struct Cursor {
     index: Rc<Cell<usize>>,
     last: usize,
+    active: Rc<Cell<bool>>,
+    names: Vec<String>,
 }
 impl Cursor {
+    pub(super) fn reset(&self) {
+        self.index.set(self.last);
+        self.active.set(false);
+    }
+    pub(super) fn live(&self) -> bool {
+        self.active.get()
+    }
+    fn title(&self, n: &Numbers) -> String {
+        self.names
+            .get(self.index.get())
+            .filter(|s| !s.is_empty())
+            .cloned()
+            .unwrap_or_else(|| {
+                format!(
+                    "Hour {} of {}",
+                    n.number((self.index.get() + 1) as f64),
+                    n.number((self.last + 1) as f64)
+                )
+            })
+    }
     pub(super) fn seek(&self, x: f32) {
+        self.active.set(true);
         self.index
             .set(((x.clamp(0., 1.) as f64 * self.last as f64).round() as usize).min(self.last));
     }
     pub(super) fn step(&self, right: bool) {
+        self.active.set(true);
         self.index.set(
             self.index
                 .get()
@@ -26,6 +50,20 @@ struct Trend {
     levels: Vec<Vec<usize>>,
 }
 impl SeriesChart {
+    /// Labels the shared positions in sample order. Unnamed positions use hour numbers.
+    #[must_use]
+    pub fn with_positions(mut self, names: impl IntoIterator<Item = impl Into<String>>) -> Self {
+        if let Some(cursor) = &mut self.cursor {
+            cursor.names = names.into_iter().map(Into::into).collect();
+        }
+        self
+    }
+    pub(super) fn caption(&self) -> String {
+        self.cursor
+            .as_ref()
+            .map_or_else(|| self.legend.clone(), |v| v.title(&self.numbers))
+    }
+
     /// Sparklines aligned on sample zero with one shared vertical and horizontal scale.
     /// Nonfinite readings and missing tails leave gaps.
     pub fn trends<N: Into<String>>(
@@ -39,6 +77,8 @@ impl SeriesChart {
         let cursor = Cursor {
             index: Rc::new(Cell::new(last)),
             last,
+            active: Rc::new(Cell::new(false)),
+            names: vec![],
         };
         let rows = data
             .into_iter()
@@ -108,22 +148,10 @@ impl Trend {
 }
 impl Mark for Trend {
     fn summary(&self, f: &Numbers) -> String {
-        format!(
-            "{} / {}   ·   {}",
-            f.number((self.cursor.index.get() + 1) as f64),
-            f.number((self.cursor.last + 1) as f64),
-            self.value(f)
-        )
+        self.value(f)
     }
     fn cells(&self, f: &Numbers) -> Vec<String> {
-        vec![
-            format!(
-                "Sample {} of {}",
-                f.number((self.cursor.index.get() + 1) as f64),
-                f.number((self.cursor.last + 1) as f64)
-            ),
-            format!("Value {}", self.value(f)),
-        ]
+        vec![format!("Value {}", self.value(f))]
     }
     fn draw(&self, c: &mut Canvas<'_>, p: Plot<'_>) {
         let fraction = |i: usize| i as f32 / self.cursor.last.max(1) as f32;
@@ -155,9 +183,19 @@ impl Mark for Trend {
             }
         }
         let i = self.cursor.index.get();
-        p.tick(c, fraction(i), p.t.palette.muted);
+        if self.cursor.live() {
+            p.tick(c, fraction(i), p.t.palette.muted);
+        }
         if self.values.get(i).is_some_and(|v| v.is_finite()) {
-            c.fill_circle(at(i), p.t.spacing.s1, p.t.palette.text);
+            c.fill_circle(
+                at(i),
+                p.t.spacing.s1,
+                if self.cursor.live() {
+                    p.t.palette.text
+                } else {
+                    p.ink
+                },
+            );
         }
     }
 }

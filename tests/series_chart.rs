@@ -204,7 +204,7 @@ fn one_small_share_sets_precision_for_every_stage() {
 fn sparklines_read_the_same_sample_together() {
     inspect(
         |n| SeriesChart::trends("Results", (0..n).map(|_| ("Peak", vec![1., 2., 3.]))),
-        "Sample 3 of 3",
+        "Value 3",
     );
     let mut h = hand::Hand::new(SeriesChart::trends(
         "Daily",
@@ -238,4 +238,23 @@ fn a_long_series_keeps_every_sample_for_the_cursor() {
     h.host.focused = Some(h.host.widget.id());
     h.host.press_key(Key::ArrowLeft);
     assert_eq!(h.host.widget.sample(), Some(99998));
+}
+
+#[test]
+fn one_header_names_the_shared_hour_and_resets_on_leave() {
+    let mut h = hand::Hand::new(
+        SeriesChart::trends("Visits", [("Hall", vec![5., 9.])]).with_positions(["Noon", "1 PM"]),
+    );
+    assert_eq!(
+        h.host.accessibility_tree().root.description.as_deref(),
+        Some("1 PM")
+    );
+    h.host.focused = Some(h.host.widget.id());
+    h.host.press_key(Key::ArrowLeft);
+    assert_eq!(
+        h.host.accessibility_tree().root.description.as_deref(),
+        Some("Noon")
+    );
+    h.host.dispatch(&Event::FocusLost);
+    assert_eq!(h.host.widget.sample(), Some(1));
 }

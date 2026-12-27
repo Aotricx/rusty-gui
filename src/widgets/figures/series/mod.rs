@@ -272,9 +272,14 @@ impl SeriesChart {
         let size = t.type_scale.copy;
         let text = row.summary(&self.numbers);
         let weight = FontWeight::SemiBold;
-        let w = font::measure_text(&text, size, weight)
-            .width
-            .min(inner.width * 0.7);
+        let measure = || font::measure_text(&text, size, weight);
+        let w = if self.cursor.is_some() {
+            font::with_text_style(font::FontRole::Mono, font::FontStyle::Normal, measure)
+        } else {
+            measure()
+        }
+        .width
+        .min(inner.width * 0.7);
         let h = font::line_height(size).min(inner.height);
         label(
             c,
@@ -284,15 +289,22 @@ impl SeriesChart {
             p.text,
             false,
         );
-        line_label(
-            c,
-            Rect::new(inner.right() - w, inner.y, w, h),
-            &text,
-            size,
-            weight,
-            if active { p.accent_ink } else { p.text },
-            false,
-        );
+        let mut draw = || {
+            line_label(
+                c,
+                Rect::new(inner.right() - w, inner.y, w, h),
+                &text,
+                size,
+                weight,
+                if active { p.accent_ink } else { p.text },
+                false,
+            )
+        };
+        if self.cursor.is_some() {
+            font::with_text_style(font::FontRole::Mono, font::FontStyle::Normal, draw);
+        } else {
+            draw();
+        }
         if let Some(mark) = &row.mark {
             let y = inner.y + h + s.s1;
             let mut r = Rect::new(inner.x, y, inner.width, (inner.bottom() - y).max(0.));
@@ -377,7 +389,7 @@ impl Widget for SeriesChart {
         };
         let mut sem = Semantics::new(AccessRole::Table)
             .named(&self.title)
-            .described(&self.legend);
+            .described(self.caption());
         if let Some(row) = self.rows.get(self.current) {
             sem = sem
                 .with_text_value(format!("{}, {}", row.name, row.summary(&self.numbers)))
@@ -452,8 +464,8 @@ impl Widget for SeriesChart {
             p.text,
             false,
         );
-        let detail = if self.pages[0].is_empty() {
-            self.legend.clone()
+        let detail = if self.cursor.is_some() || self.pages[0].is_empty() {
+            self.caption()
         } else {
             let count = format!(
                 "{}–{} of {}",
@@ -539,7 +551,12 @@ impl Widget for SeriesChart {
         if self.rows.is_empty() {
             return EventResponse::IGNORED;
         }
-        let old = (self.down, self.hover, self.sample());
+        let old = (
+            self.down,
+            self.hover,
+            self.sample(),
+            self.cursor.as_ref().is_some_and(trends::Cursor::live),
+        );
         if let Some(cursor) = &self.cursor {
             match e {
                 Event::PointerMove(pos)
@@ -553,6 +570,15 @@ impl Widget for SeriesChart {
                         .bounds
                         .inset(Insets::symmetric(ctx.theme.spacing.s3, 0.));
                     cursor.seek((pos.x - plot.x) / plot.width);
+                }
+                Event::FocusLost => cursor.reset(),
+                Event::PointerMove(_)
+                    if !e
+                        .pointer_info()
+                        .is_some_and(|info| info.kind == crate::input::PointerKind::Touch)
+                        && !self.chosen =>
+                {
+                    cursor.reset()
                 }
                 Event::KeyDown {
                     key: Key::ArrowLeft | Key::ArrowRight,
@@ -612,7 +638,13 @@ impl Widget for SeriesChart {
             }
             _ => {}
         }
-        response.needs_repaint |= old != (self.down, self.hover, self.sample());
+        response.needs_repaint |= old
+            != (
+                self.down,
+                self.hover,
+                self.sample(),
+                self.cursor.as_ref().is_some_and(trends::Cursor::live),
+            );
         response
     }
     fn handle_accessibility_action(

@@ -88,7 +88,7 @@ alt: Hourly arrivals in four sparklines with one shared cursor
 ```rust
 use rusty_gui::SeriesChart;
 
-let chart = SeriesChart::trends("Visits", [("Mill", vec![6., 15., 9.])]);
+let chart = SeriesChart::trends("Visits", [("Mill", vec![6., 15., 9.])]).with_positions(["Morning", "Noon", "Evening"]);
 ```
 
 Tap a row or use the arrow keys and Enter to select it. Move across any line or use Left and Right to inspect the same sample in every row. Screen readers can increment or decrement a row. Samples start together at equal intervals. Missing tails have no value. Long lines use progressively smaller sets of extrema for drawing.
