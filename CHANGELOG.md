@@ -14,6 +14,8 @@
 - **`Navigation`** gives directions turn by turn on a map drawn from your own streets. The arrow glides between positions, the map can turn with the heading, and a pressed step shows its place.
 - **`SpeedTrip`** shows the speed on a dial with the limit of the road, the last minutes as a line and the trip.
 - **`FlightCard`** shows how far a flight is on an arc over the globe, the time until the next thing, and the gate and seat. A new gate is read out.
+- **`ArrivalCard`** follows a parcel, a meal or a ride to your door. The map holds the vehicle and the door and moves closer as the way gets shorter.
+- **`CompassCard`** turns its dial under a fixed mark. An arc shows how far to turn to reach a place, or how far you are off a direction you hold.
 - **`Thermostat`** sets the temperature of a room on a dome you drag, and shows the plan of the day. **`RoomLight`** switches, dims and tints a lamp in the color it gives. [Glance cards for the home](docs/site/glance-home.md)
 - **`CarCharge`** shows how far a car is charged by filling the car itself. Start, stop and set the limit on the card. [Glance cards for the home](docs/site/glance-home.md#carcharge)
 - **`WaterDay`** fills with the water of the day. Add a glass with one press, take it back, and see a drop for each drink at its hour. [Body and health at a glance](docs/site/glance-body.md#waterday)

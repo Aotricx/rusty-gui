@@ -5,6 +5,8 @@
 | Give directions turn by turn | [`Navigation`](#navigation) |
 | Show the speed and the trip | [`SpeedTrip`](#speedtrip) |
 | Follow a flight | [`FlightCard`](#flightcard) |
+| Follow a parcel, a meal or a ride | [`ArrivalCard`](#arrivalcard) |
+| Find a direction | [`CompassCard`](#compasscard) |
 
 A glance card answers one question. It has three layouts of their own: small for one number
 or shape, medium with what belongs around it, and large with the whole story and its controls.
@@ -122,3 +124,75 @@ glides there. Put the most important fact first: medium shows two and large thre
 is read out by screen readers. The bell of the large size works by mouse, touch, Enter or Space;
 `take_reminder` gives its new state, and your app sends the reminder. The globe is a drawing and
 does not show where the places really are.
+
+## ArrivalCard
+
+Show when something is at your door, where it is now, and who brings it.
+
+```shot
+name: widget-arrival
+frame: window
+alt: A van on a street map on its way to a house, eight minutes away, small, medium and large, with the stages and the driver
+```
+
+```rust
+use rusty_gui::prelude::*;
+
+let streets = [
+    MapStreet::new("Oak Avenue", [Point::new(0., 0.), Point::new(400., 0.)]),
+    MapStreet::new("Elm Street", [Point::new(300., -200.), Point::new(300., 200.)]),
+];
+let way = [Point::new(0., 0.), Point::new(300., 0.), Point::new(300., -150.)];
+let mut card = ArrivalCard::new(StreetMap::new(streets), way)
+    .with_title("Parcel from Acme")
+    .with_vehicle(ArrivalVehicle::Van)
+    .with_headline("8 min", "arrives 10:42")
+    .with_stages(["Packed", "On its way", "Delivered"], 1)
+    .with_person("Robin", "White van")
+    .with_actions([(IconName::Chat, "Message Robin")]);
+card.set_progress(120.);
+card.set_stage(2);
+assert_eq!(card.stage(), 2);
+```
+
+Streets and the route are in meters, as for `Navigation`. Call `set_progress` with the distance
+along the route, and the vehicle drives there. The map holds the vehicle and the door together and
+moves closer as the way gets shorter. When the way is too long for the card, it runs out of the
+picture until the door is near enough. Choose `Car`, `Van`, or `Other`, a dot for a bicycle or a
+person on foot.
+
+Give two to four stages in short words. Medium names the one it is in, large names all, and screen
+readers hear a new one. The buttons of the large size work by mouse, touch and keyboard: Tab goes
+from one to the next, Enter or Space presses it, and `take_action` gives its number.
+
+## CompassCard
+
+Show which way one looks, the way to a place, and how far off a direction one is.
+
+```shot
+name: widget-compass
+frame: window
+alt: A compass at 312 degrees with an arc of 54 degrees to a hut, small, medium and large
+```
+
+```rust
+use rusty_gui::prelude::*;
+
+let mut card = CompassCard::new(312.)
+    .with_target(6., "Lake hut", "1.2 km")
+    .with_position("840 m");
+assert_eq!(card.turn(), Some(54.));
+card.set_heading(350.);
+card.set_held(Some(330.));
+assert_eq!(card.turn(), Some(-20.));
+```
+
+Degrees go clockwise from north. Call `set_heading` as often as your sensor reports, and the dial
+follows on the shorter way. `with_target` puts a place on the rim: work out its direction from your
+position and pass it again as you move. An arc and an arrow show the side to turn to, and
+"Straight ahead" replaces the degrees when less than three are left.
+
+The lock of the large size holds the direction one looks in. Until it is pressed again, the card
+shows how far one is off it. It works by mouse, touch, Enter or Space, and `take_change` tells your
+app. When the sensor needs to be calibrated, set `GlanceState::Stale` with your own words.
+`CompassWords` holds the letters of the dial and all other words in your language.
