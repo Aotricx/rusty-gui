@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Scene panels keep their words whole.** On a narrow phone or with large text the heading and detail below a drawing wrap and the buttons move under them.
+
 - **`Scoreboard`** shows the leading team in bold, the margin and a breakdown by period, with optional team badges and an app-supplied game clock.
 
 - **`SeatPicker`** offers a side-by-side pair in one press, shows optional prices or classes and reports when a chosen seat becomes unavailable.

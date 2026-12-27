@@ -216,7 +216,14 @@ impl ScenePage for MatchScore {
                     r.height * 0.19,
                 ),
                 team,
-                a.copy_lg,
+                // A name is written smaller before it is cut.
+                (a.copy_lg
+                    * ((width - s.s2)
+                        / crate::font::measure_text(team, a.copy_lg, weight)
+                            .width
+                            .max(1.))
+                    .min(1.))
+                .max(a.label.min(a.copy_lg)),
                 weight,
                 ink,
                 true,

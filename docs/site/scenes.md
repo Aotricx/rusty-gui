@@ -50,7 +50,8 @@ let panel = WeatherPanel::new([
 
 Tap an hour or use Tab and the left and right keys. Home and End jump to
 the ends. Drag the strip sideways or use the wheel to browse further.
-The screen reader gets the time, sky and temperature together.
+The screen reader gets the time, sky and temperature together, and its
+increment and decrement actions move to the next and previous hour.
 
 Supply temperatures in Celsius. The panel converts before rounding and follows
 the current region unless you choose a scale. Use `locale::follow_system()`
