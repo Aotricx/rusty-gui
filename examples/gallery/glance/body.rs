@@ -192,6 +192,28 @@ fn breathing_sample(size: GlanceSize, state: GlanceState) -> Box<dyn Widget> {
     Box::new(guide)
 }
 
+fn water_sample(size: GlanceSize, state: GlanceState) -> Box<dyn Widget> {
+    let drinks = [
+        (7 * 60 + 20, 300.),
+        (9 * 60 + 5, 200.),
+        (11 * 60 + 40, 250.),
+        (13 * 60 + 10, 400.),
+        (16 * 60 + 30, 200.),
+    ];
+    let litres = |v: f64| match v < 1000. {
+        true => (format!("{v:.0}"), "ml".into()),
+        false => ((v / 1000.).to_string(), "L".into()),
+    };
+    Box::new(
+        WaterDay::new(2000.)
+            .with_drinks(drinks)
+            .with_amounts([200., 300., 500.])
+            .with_format(litres)
+            .with_size(size)
+            .with_state(state),
+    )
+}
+
 /// Subject and card.
 pub const SAMPLES: &[(&str, Make)] = &[
     ("heart-rate", heart_sample),
@@ -199,4 +221,5 @@ pub const SAMPLES: &[(&str, Make)] = &[
     ("sleep", sleep_sample),
     ("workout", workout_sample),
     ("breathing", breathing_sample),
+    ("water", water_sample),
 ];

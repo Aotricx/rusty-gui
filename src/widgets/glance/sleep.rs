@@ -515,7 +515,8 @@ impl Widget for SleepNight {
             reading::figure(c, number, "\u{2013}", "", ink, t);
         } else {
             let from = usize::from(asleep < 60);
-            reading::figures(c, number, &parts[from..], ink, t);
+            let quiet = ink.mix(p.muted, 0.6);
+            reading::figures(c, number, &parts[from..], [ink, quiet], t);
         }
         let small = self.card.size() == GlanceSize::Small;
         let size = if small { a.meta } else { a.copy };

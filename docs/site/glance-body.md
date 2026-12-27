@@ -12,6 +12,7 @@ their new places.
 | Look back at a night and its phases | [`SleepNight`](#sleepnight) |
 | Follow a workout and take a break | [`Workout`](#workout) |
 | Breathe calmly for a minute | [`BreathingGuide`](#breathingguide) |
+| See and add the water of the day | [`WaterDay`](#waterday) |
 
 Every reading comes from your app. `set_state` says how far it can be trusted:
 `GlanceState::Live`, `Stale`, `Offline` or `Missing`, the last three with your
@@ -234,3 +235,44 @@ on once a second.
 `take_event` tells your app when somebody started, stopped or finished.
 `BreathWords` holds the words for another language. The patterns are yours, and
 the card makes no promise about health.
+
+## WaterDay
+
+See how much you drank today, and add another glass.
+
+```shot
+name: widget-water
+frame: window
+alt: 1.35 of 2 liters of water, small, medium and large, as a vessel that is filled two thirds, with a drop for each drink
+```
+
+```rust
+use rusty_gui::{WaterAction, WaterDay};
+
+// Each drink with its minute of the day.
+let mut water = WaterDay::new(2000.)
+    .with_drinks([(490, 250.), (630, 400.)])
+    .with_amounts([200., 300., 500.])
+    .with_format(|v| (format!("{v:.0}"), "ml".into()));
+
+assert_eq!(water.total(), 650.);
+
+if let Some(WaterAction::Add(amount)) = water.take_action() {
+    // Write it down with its time, and give the card the new list.
+    water.set_drinks([(490, 250.), (630, 400.), (720, amount)]);
+}
+```
+
+The card is the vessel and fills on the way to the goal. The waves run for a
+moment after a drink, and then the water rests. Medium has a button for the
+first of your amounts. Large has a drop for each drink at its hour, larger for
+more, buttons for up to three amounts, and one that takes the last drink back.
+
+A pressed amount counts at once. `take_action` returns `Add` or `Undo` with the
+amount; save it and pass the new list to `set_drinks`, which takes the place of
+what was pressed. The amounts can be in any unit: `with_format` writes them as a
+number and its unit, such as "1.35" and "L".
+
+With the keyboard, Tab goes from button to button, and Enter or Space presses.
+With reduced motion the water goes to its new level at once, without waves.
+`WaterWords` holds the words for another language.

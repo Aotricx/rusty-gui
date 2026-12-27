@@ -14,11 +14,13 @@ mod pulse;
 mod reading;
 mod scrub;
 mod sleep;
+mod water;
 mod workout;
 pub use activity_rings::{ActivityDay, ActivityGoal, ActivityRings, ActivityWords};
 pub use breathing::{BreathEvent, BreathPattern, BreathPhase, BreathWords, BreathingGuide};
 pub use heart_rate::{HeartRate, HeartWords, HeartZone};
 pub use sleep::{SleepNight, SleepStage, SleepWords};
+pub use water::{WaterAction, WaterDay, WaterWords};
 pub use workout::{Workout, WorkoutAction, WorkoutMeasure, WorkoutSplit, WorkoutWords};
 
 mod line;

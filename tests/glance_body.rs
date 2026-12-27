@@ -462,3 +462,57 @@ fn with_reduced_motion_the_breath_is_told_in_whole_seconds() {
         .count();
     assert_eq!(painted, 2, "two seconds, two pictures");
 }
+
+fn water(size: GlanceSize, state: GlanceState) -> WaterDay {
+    let known = state.has_value();
+    let drinks = [(630, 400.), (490, 250.)].into_iter().filter(|_| known);
+    WaterDay::new(1000.)
+        .with_drinks(drinks)
+        .with_amounts([200., 300.])
+        .with_size(size)
+        .with_state(state)
+}
+
+#[test]
+fn a_day_of_water_has_no_layout_faults_in_any_size_and_state() {
+    audit(water);
+}
+
+#[test]
+fn a_drink_is_added_at_once_and_can_be_taken_back() {
+    let size = GlanceSize::Large;
+    let make = || water(size, GlanceState::Live);
+    let mut h = host(make(), size, Theme::default_light(), true);
+    assert_eq!(said(&mut h), "Water: 650 ml of 1000 ml");
+    h.click_on("Add 300 ml").expect("an amount to add");
+    assert_eq!(h.widget.take_action(), Some(WaterAction::Add(300.)));
+    h.click_on("Add 200 ml").expect("another one");
+    assert_eq!(said(&mut h), "Water: 1150 ml of 1000 ml, Goal reached");
+    h.click_on("Take back").expect("the way back");
+    assert_eq!(h.widget.take_action(), Some(WaterAction::Undo(200.)));
+    assert_eq!(h.widget.total(), 950.);
+    // The app writes the drink down with its time. It does not count twice.
+    let list = [(490, 250.), (630, 400.), (720, 300.)];
+    h.widget.set_drinks(list);
+    assert_eq!(h.widget.total(), 950.);
+    h.click_on("Take back").expect("the way back");
+    assert_eq!(h.widget.take_action(), Some(WaterAction::Undo(300.)));
+}
+
+#[test]
+fn the_water_comes_to_rest_and_stands_still_with_reduced_motion() {
+    for (reduced, most) in [(false, 130), (true, 1)] {
+        let mut theme = Theme::default_dark();
+        theme.motion.reduced = reduced;
+        let size = GlanceSize::Medium;
+        let mut h = host(water(size, GlanceState::Live), size, theme, false);
+        h.layout();
+        assert!(!h.widget.wants_tick());
+        h.press_key(Key::Tab);
+        h.press_key(Key::Enter);
+        assert_eq!(h.widget.total(), 850.);
+        let frames = (0..400).take_while(|_| h.step_tick(16.).is_some()).count();
+        assert!(frames <= most, "reduced {reduced}: {frames} frames");
+        assert!(!h.widget.wants_tick());
+    }
+}

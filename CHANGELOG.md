@@ -14,6 +14,7 @@
 - **`Navigation`** gives directions turn by turn on a map drawn from your own streets. The arrow glides between positions, the map can turn with the heading, and a pressed step shows its place.
 - **`Thermostat`** sets the temperature of a room on a dome you drag, and shows the plan of the day. **`RoomLight`** switches, dims and tints a lamp in the color it gives. [Glance cards for the home](docs/site/glance-home.md)
 - **`CarCharge`** shows how far a car is charged by filling the car itself. Start, stop and set the limit on the card. [Glance cards for the home](docs/site/glance-home.md#carcharge)
+- **`WaterDay`** fills with the water of the day. Add a glass with one press, take it back, and see a drop for each drink at its hour. [Body and health at a glance](docs/site/glance-body.md#waterday)
 - **`BreathingGuide`** leads through calm breaths with rings of water that spread and gather, in up to three patterns of your own. [Body and health at a glance](docs/site/glance-body.md#breathingguide)
 - **`Workout`** follows a run or ride inside a track that fills on the way to the goal, with a button for a break and a bar for each part that is over. [Body and health at a glance](docs/site/glance-body.md#workout)
 - **`SleepNight`** draws a night as one line through the depths of sleep, in the colors of dusk. Point at a phase to see when it began and ended. [Body and health at a glance](docs/site/glance-body.md#sleepnight)
