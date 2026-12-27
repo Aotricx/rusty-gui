@@ -302,6 +302,10 @@ fn composer() -> Composer {
 }
 
 pub struct Chats {
+    fold: Shared<IconButton>,
+    faces: Shared<List>,
+    conversation: Slot,
+    talk: Slot,
     desk: Desk,
     columns: Shared<PageColumns>,
     search: Shared<TextBox>,
@@ -372,8 +376,15 @@ impl Chats {
         let details = slot(Space::fill());
         let info = shared(IconButton::new(IconName::Info, "Show who takes part"));
         let find = shared(IconButton::new(IconName::Search, "Search in this chat"));
+        let fold = shared(quiet(IconName::Columns, "Chat shortcuts"));
+        let faces = shared(
+            List::new(vec![])
+                .with_label("Conversations by face")
+                .with_variant(ListVariant::Plain),
+        );
         let tools = Row::new()
             .with_gap(s.s2)
+            .push(fold.clone())
             .push(find.clone())
             .push(info.clone());
         let chats = Column::new()
@@ -405,6 +416,8 @@ impl Chats {
                     .with_fill(),
                 rest(),
             );
+        let talk = slot(talk);
+        let conversation = slot(talk.clone());
         let columns = shared(
             PageColumns::new()
                 .column(
@@ -413,7 +426,7 @@ impl Chats {
                         .with_tools(start.clone()),
                 )
                 .column(
-                    PageColumn::new("", talk)
+                    PageColumn::new("", conversation.clone())
                         .with_width(360., 640., 1_200.)
                         .with_tools(tools),
                 )
@@ -424,6 +437,10 @@ impl Chats {
         );
         columns.borrow_mut().set_hidden(2, true);
         let chats = Self {
+            fold,
+            faces,
+            conversation,
+            talk,
             columns: columns.clone(),
             search,
             list,
@@ -480,6 +497,29 @@ impl Chats {
             desk,
         };
         (chats, columns)
+    }
+
+    fn shortcuts(&self, show: bool) {
+        self.fold.borrow_mut().set_pressed(show);
+        let mut columns = self.columns.borrow_mut();
+        columns.set_hidden(0, show);
+        if show {
+            columns.show(1);
+            let s = space();
+            let width = s.s8 + s.s5 + s.s2;
+            put(
+                &self.conversation,
+                Row::new()
+                    .with_gap(0.)
+                    .push_sized(
+                        self.faces.clone(),
+                        Sizing::fill().with_width(Length::Fixed(width)),
+                    )
+                    .push_sized(self.talk.clone(), Sizing::fill()),
+            );
+        } else {
+            put(&self.conversation, self.talk.clone());
+        }
     }
 
     fn show(&mut self, id: &'static str, at: Option<u64>) {
@@ -831,6 +871,14 @@ pub fn advance(desk: &Desk, root: &mut Root, event: &Event) {
 
 impl Screen for Chats {
     fn react(&mut self, root: &mut Root, event: &Event) {
+        if self.fold.borrow_mut().was_clicked() {
+            let show = !self.columns.borrow().is_hidden(0);
+            self.shortcuts(show);
+            root.repaint();
+        }
+        if self.columns.borrow_mut().take_change() == Some(0) {
+            self.shortcuts(false);
+        }
         self.read_what_is_shown();
         let asked = self.asked.take();
         if self.start.borrow_mut().was_clicked() || asked == Some("chat") {
@@ -908,8 +956,13 @@ impl Screen for Chats {
                 None => {}
             }
         }
-        if self.list.borrow_mut().was_activated() {
-            let row = self.list.borrow().selected_index();
+        let shortcuts = self.faces.borrow_mut().was_activated();
+        if shortcuts || self.list.borrow_mut().was_activated() {
+            let row = if shortcuts {
+                self.faces.borrow().selected_index()
+            } else {
+                self.list.borrow().selected_index()
+            };
             if let Some(&id) = row.and_then(|i| self.order.get(i)) {
                 self.show(id, None);
                 self.columns.borrow_mut().show(1);
@@ -1050,19 +1103,29 @@ impl Screen for Chats {
         });
         let mut list = self.list.borrow_mut();
         list.set_items(rows.collect());
+        let mut faces = self.faces.borrow_mut();
+        faces.set_items(
+            chats
+                .iter()
+                .map(|chat| {
+                    ListRowItem::new(chat.id, &chat.title).with_selected(chat.id == self.open)
+                })
+                .collect(),
+        );
         for chat in &chats {
             list.set_unread(chat.id, chat.unread > 0);
             let other = chat.people.iter().find(|&&p| p != ME);
-            let face = match other.filter(|_| !chat.group) {
+            let face = || match other.filter(|_| !chat.group) {
                 Some(&other) => {
                     let who = data.person(other);
                     Avatar::new(who.name).with_status(status(who.presence))
                 }
                 None => Avatar::new(&chat.title),
             };
-            list.set_row_avatar(chat.id, face);
+            list.set_row_avatar(chat.id, face());
+            faces.set_row_avatar(chat.id, face());
         }
-        drop(list);
+        drop((list, faces));
         if chats.is_empty() {
             let empty = EmptyState::new("No chat found", "Try the name of a person or a group.");
             put(&self.nothing, empty);

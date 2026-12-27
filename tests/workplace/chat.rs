@@ -208,3 +208,23 @@ fn a_search_in_one_chat_filters_and_leads_to_the_message() {
         assert!(there(&mut host, "Message composer"));
     }
 }
+
+#[test]
+fn chat_faces_switch_conversations_and_keep_the_draft() {
+    for compact in [true, false] {
+        let (mut host, store) = start("chat", Theme::default_dark(), compact);
+        words(&mut host, "A note for later");
+        press(&mut host, "Chat shortcuts");
+        assert!(there(&mut host, "Conversations by face"));
+        assert!(host.audit().is_empty(), "{:?}", host.audit());
+        press(&mut host, "Katherine Johnson");
+        let title = store.borrow().chat("exhibition").unwrap().title.clone();
+        press(&mut host, &title);
+        press(&mut host, "Chat shortcuts");
+        assert!(!there(&mut host, "Conversations by face"));
+        press(&mut host, "Message");
+        host.press_key(Key::Enter);
+        settle(&mut host);
+        assert_eq!(last(&store, "exhibition"), "A note for later");
+    }
+}

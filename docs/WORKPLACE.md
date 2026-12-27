@@ -336,3 +336,9 @@ an entry. All readings belong to the example.
 Choose the percentage next to a mail subject to change the size of the text
 throughout the conversation. Choose **100%** to return to your usual size.
 The choice carries over to other mail and leaves image permissions alone.
+
+## Chat shortcuts
+
+Use the columns button next to search to see a strip of faces alongside
+the conversation. Choose a face to switch chats while keeping each draft.
+Use the button again to restore the usual layout.
