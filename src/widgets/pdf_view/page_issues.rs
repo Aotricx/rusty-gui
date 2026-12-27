@@ -182,7 +182,8 @@ impl PdfView {
                 continue;
             };
             let name = format!("Retry page {}", page + 1);
-            let width = text_width(&name, t.type_scale.copy) + s.s5;
+            let label = if ctx.compact { "Retry" } else { &name };
+            let width = text_width(label, metrics(ctx).copy) + s.s6;
             let room = area.width - height - s.s4 * 2.;
             if area.height < height + s.s4 || room < width {
                 continue;
@@ -206,7 +207,8 @@ impl PdfView {
                 );
             }
             doc.stop(
-                Stop::new(RETRY + page as u64, button, name)
+                Stop::new(RETRY + page as u64, button, &name)
+                    .labelled(label)
                     .described(&issue.reason)
                     .chrome(Chrome::Button(ButtonVariant::Secondary)),
             );
