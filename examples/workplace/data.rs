@@ -442,6 +442,7 @@ pub struct Data {
     pub connections: Vec<Connection>,
     pub extensions: Vec<Extension>,
     pub shares: super::sharing::Shares,
+    pub managers: super::members::Managers,
     pub settings: Settings,
     pub online: bool,
     /// Counts every change, so a screen knows when to show itself anew.
@@ -465,6 +466,7 @@ impl Data {
             connections: vec![],
             extensions: vec![],
             shares: Default::default(),
+            managers: Default::default(),
             settings: Settings {
                 text: 1.,
                 desktop_alerts: true,

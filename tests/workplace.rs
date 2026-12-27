@@ -16,6 +16,8 @@ mod extensions;
 mod files;
 #[path = "workplace/mail.rs"]
 mod mail;
+#[path = "workplace/members.rs"]
+mod members;
 #[path = "workplace/notes.rs"]
 mod notes;
 #[path = "workplace/search.rs"]

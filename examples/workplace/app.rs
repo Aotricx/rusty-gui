@@ -33,6 +33,8 @@ pub mod assistant;
 pub mod calendar;
 #[path = "chat.rs"]
 pub mod chat;
+#[path = "members.rs"]
+pub mod members;
 #[path = "sharing.rs"]
 pub mod sharing;
 // The model answers for all screens. Not each program that uses it needs all of it.
@@ -77,6 +79,7 @@ pub const SCREENS: &[(&str, &str)] = &[
     ("guest", "The announcement as a guest sees it"),
     ("share-folder", "Share a folder"),
     ("share-note", "Share a note"),
+    ("members", "People in the exhibition space"),
     ("home", "What today brings"),
     ("chat", "A group with a long history"),
     ("mail", "The inbox"),
@@ -112,7 +115,7 @@ pub const SCREENS: &[(&str, &str)] = &[
     ("shortcuts", "Keyboard shortcuts"),
 ];
 /// Pages that [`Target::Page`] opens from another place, and the place that stays marked.
-pub const PAGES: &[(&str, &str)] = &[("participants", "chat")];
+pub const PAGES: &[(&str, &str)] = &[("members", "chat"), ("participants", "chat")];
 /// The places in the bar of a phone. The last one leads to all others.
 const BAR: [&str; 4] = ["home", "chat", "mail", "calendar"];
 
@@ -385,6 +388,7 @@ pub fn open(screen: &str) -> App {
     }
     let (assistant, assistant_view) = assistant::Assistant::new(desk.clone());
     let (mut files, files_view) = files::Files::new(desk.clone());
+    let (members, members_view) = members::Members::new(desk.clone());
     let (home, home_view) = home::Home::new(desk.clone());
     let (chat, chat_view) = chat::Chats::new(desk.clone());
     let (mail, mail_view) = mail::Mails::new(desk.clone());
@@ -422,6 +426,7 @@ pub fn open(screen: &str) -> App {
             .push("extensions", store_view)
             .push("assistant", assistant_view)
             .push("files", files_view)
+            .push("members", members_view)
             .push("home", home_view)
             .push("chat", chat_view)
             .push("mail", mail_view)
@@ -485,6 +490,7 @@ pub fn open(screen: &str) -> App {
             ("extensions", Box::new(extensions)),
             ("assistant", Box::new(assistant)),
             ("files", Box::new(files)),
+            ("members", Box::new(members)),
             ("home", Box::new(home)),
             ("chat", Box::new(chat)),
             ("mail", Box::new(mail)),
@@ -517,6 +523,7 @@ pub fn open(screen: &str) -> App {
         "guest" => desk.go(Target::File(431)),
         "share-folder" => desk.go(Target::File(401)),
         "share-note" => desk.go(Target::Note(301)),
+        "members" => desk.go(Target::Page("members", 0)),
         "picture" => desk.go(Target::File(413)),
         "pdf" => desk.go(Target::File(405)),
         "chat" => desk.go(Target::Chat("exhibition", None)),

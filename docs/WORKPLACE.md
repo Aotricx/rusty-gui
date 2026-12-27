@@ -39,3 +39,9 @@ contents, and group access follows the current membership.
 **Guest view** shows what someone without an invitation can read. Turn on
 **Anyone with the link** to give guests read-only access. Turning it off retires
 that link. The links work inside the example only.
+
+## Space members
+
+Open the Exhibition folder and choose **Path** and **Members**. Invite someone
+by name, make them a manager or remove them. Undo restores their previous role.
+The conversation and every item shared with this group follow the same roster.

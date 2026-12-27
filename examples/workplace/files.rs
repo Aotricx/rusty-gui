@@ -250,7 +250,10 @@ impl Files {
                     .into_iter()
                     .map(|f| MenuItem::action(f.id.to_string(), &f.name)),
             );
-            *self.path.borrow_mut() = MenuButton::new("Path", choices);
+            let members = folder
+                .filter(|_| data.path(folder).iter().any(|f| f.id == 401))
+                .map(|_| MenuItem::action("members", "Members"));
+            *self.path.borrow_mut() = MenuButton::new("Path", choices.chain(members));
             header = header
                 .push(self.path.clone())
                 .push(self.folder_share.clone());
@@ -973,7 +976,11 @@ impl Screen for Files {
         }
         let up = self.path.borrow_mut().take_activated();
         if let Some(key) = up {
-            self.browse(key.parse().ok());
+            if key == "members" {
+                self.desk.go(Target::Page("members", 0));
+            } else {
+                self.browse(key.parse().ok());
+            }
         }
         if self.new_upload.borrow_mut().was_clicked() {
             self.start_upload();
