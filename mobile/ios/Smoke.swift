@@ -213,6 +213,9 @@ extension Surface {
             renderer.trim()
             check(renderer.draw(paint, in: bounds), "Scene render failed at \(bounds)")
             check(renderer.textureLoads > warmed, "Evicted texture was not reloaded")
+            // The tabs stand at the top of the page.
+            send(.scroll, start, b: -20000)
+            prepare()
             for size in [CGSize(width: 810, height: 350), CGSize(width: 1024, height: 1150)] {
                 bounds.size = size
                 layoutIfNeeded()
