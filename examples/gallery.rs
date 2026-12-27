@@ -1,6 +1,7 @@
 //! Interactive gallery. Run with --section themes|controls|surfaces|data|overlays|composers|files|calendar|email|runs|desktop|code|browser|characters|workbench|media|voice|figures|fields|guides|studio, --light and/or --snapshot FILE.
 //! Interactive gallery. Run with --section themes|controls|surfaces|data|overlays|composers|files|calendar|email|runs|desktop|code|browser|characters|workbench|media|voice|figures|fields|guides|agents, --light and/or --snapshot FILE.
 //! Interactive gallery. Run with --section themes|controls|surfaces|data|overlays|composers|files|calendar|email|runs|desktop|code|browser|characters|workbench|media|voice|figures|fields|guides|charts, --light and/or --snapshot FILE.
+//! Interactive gallery. Run with --section themes|controls|surfaces|data|overlays|composers|files|calendar|email|runs|desktop|code|browser|characters|workbench|media|voice|figures|fields|guides|scenes, --light and/or --snapshot FILE.
 use rusty_gui::{platform::headless::HeadlessHost, *};
 use std::{cell::RefCell, rc::Rc};
 
@@ -49,6 +50,8 @@ pub(crate) mod figures;
 pub(crate) mod guides;
 #[path = "gallery/messages.rs"]
 mod messages;
+#[path = "gallery/scenes.rs"]
+pub(crate) mod scenes;
 #[path = "gallery/sound.rs"]
 mod sound;
 #[path = "gallery/stage.rs"]
@@ -1942,6 +1945,7 @@ impl Widget for GalleryApp {
             20 => Some((studio::SAMPLES, studio::SAMPLES.len().div_ceil(2))),
             20 => Some((&agents::SAMPLES[..], agents::SAMPLES.len().div_ceil(2))),
             20 => Some((charts::SAMPLES, charts::SAMPLES.len().div_ceil(2))),
+            20 => Some((scenes::SAMPLES, 4)),
             _ => None,
         };
         if let Some((samples, first)) = samples.filter(|_| self.pages[page][0].is_empty()) {

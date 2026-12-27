@@ -1,0 +1,166 @@
+//! Panel navigation, announcements, geometry and data.
+
+use rusty_gui::{AccessAction, platform::headless::HeadlessHost, prelude::*};
+
+fn exercise<T: ScenePage + Clone>(items: [T; 3], expected: [&str; 3]) {
+    for theme in [Theme::default_dark(), Theme::default_light()] {
+        for compact in [false, true] {
+            for width in [320, 390, 620] {
+                let mut t = theme.clone();
+                t.motion.reduced = width != 620;
+                if width == 320 {
+                    t.spacing = Spacing::for_density(Density::Compact);
+                }
+                let mut h = HeadlessHost::new(ScenePanel::<T>::new([]), t, width, 320, 2., compact);
+                assert!(h.audit().is_empty());
+                assert!(h.layout().children.is_empty());
+                assert!(h.widget.current().is_none());
+                h.widget.set_pages(items.clone());
+                let nodes = h.layout().children;
+                let before = &nodes[0];
+                let after = &nodes[1];
+                assert!(after.bounds.x - before.bounds.right() >= 8.);
+                let findings = h.audit();
+                assert!(findings.is_empty(), "{findings:?}");
+                let id = h.widget.id();
+                let tree = h.accessibility_tree();
+                assert!(tree.find(id).is_some_and(|n| n.label.contains(expected[0])));
+                assert!(
+                    tree.find(after.id)
+                        .is_some_and(|n| n.label.starts_with("Next "))
+                );
+                assert!(!h.is_tick_armed());
+                h.press_key(Key::Tab);
+                h.press_key(Key::Enter);
+                assert_eq!(h.widget.take_changed(), Some(2));
+                assert!(
+                    h.accessibility_tree()
+                        .find(id)
+                        .is_some_and(|n| n.label.contains(expected[2]))
+                );
+                let kind = if compact {
+                    PointerKind::Touch
+                } else {
+                    PointerKind::Mouse
+                };
+                let button = MouseButton::Left;
+                let modifiers = Modifiers::default();
+                let pos = before.bounds.center();
+                let down = Event::PointerDown {
+                    pos,
+                    button,
+                    modifiers,
+                };
+                let up = |pos| Event::PointerUp {
+                    pos,
+                    button,
+                    modifiers,
+                };
+                for end in [after.bounds.center(), pos] {
+                    assert!(
+                        h.dispatch_pointer(&down, PointerInfo::new(0, kind))
+                            .needs_repaint
+                    );
+                    h.dispatch_pointer(&up(end), PointerInfo::new(1, kind));
+                    if end != pos {
+                        assert_eq!(h.widget.take_changed(), None);
+                    }
+                }
+                assert_eq!(h.widget.take_changed(), Some(1));
+                assert!(
+                    h.accessibility_tree()
+                        .find(id)
+                        .is_some_and(|n| n.label.contains(expected[1]))
+                );
+                assert!(
+                    h.perform_accessibility_action(after.id, &AccessAction::Press)
+                        .handled
+                );
+                assert_eq!(h.widget.take_changed(), Some(2));
+                assert!(!h.is_tick_armed());
+                h.widget.set_pages([items[0].clone()]);
+                assert!(h.layout().children.is_empty());
+                assert!(
+                    !h.perform_accessibility_action(after.id, &AccessAction::Press)
+                        .handled
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn forecast_announces_hour_condition_and_temperature() {
+    let _locale = rusty_gui::locale::scoped(rusty_gui::locale::Formats::for_tag("en-GB"));
+    exercise(
+        [
+            Forecast::new("Banks", 7, 14, Sky::Clear),
+            Forecast::new("Banks", 15, 12, Sky::Rain),
+            Forecast::new("Banks", 22, -2, Sky::Snow),
+        ],
+        ["14°C", "Rain", "Snow"],
+    );
+}
+
+#[test]
+fn weather_strip_follows_locale_and_reveals_the_last_hour() {
+    use rusty_gui::locale::{Formats, scoped};
+    let _us = scoped(Formats::for_tag("en-US"));
+    for theme in [Theme::default_dark(), Theme::default_light()] {
+        for touch in [false, true] {
+            let mut t = theme.clone();
+            t.motion.reduced = touch;
+            let mut h = HeadlessHost::new(WeatherPanel::new([]), t, 320, 390, 2., touch);
+            assert!(h.audit().is_empty());
+            h.widget.set_pages((0..24).map(|i| {
+                Forecast::new("Point", i, 14, Sky::PartlyCloudy).with_daylight(310, 1220)
+            }));
+            let nodes = h.layout().children;
+            assert!(nodes[0].label.contains("57°F"));
+            assert!(nodes[1].bounds.x - nodes[0].bounds.right() >= 8.);
+            assert!(h.audit().is_empty());
+            h.press_key(Key::Tab);
+            h.press_key(Key::End);
+            assert_eq!(h.widget.take_changed(), Some(23));
+            assert!(
+                h.layout()
+                    .children
+                    .last()
+                    .is_some_and(|n| n.label.contains("11:00 PM"))
+            );
+            h.press_key(Key::ArrowLeft);
+            assert_eq!(h.widget.take_changed(), Some(22));
+            let pos = nodes[0].bounds.center();
+            assert!(
+                h.dispatch(&Event::Scroll {
+                    pos,
+                    delta_x: -110.,
+                    delta_y: 0.,
+                    modifiers: Modifiers::default()
+                })
+                .handled
+            );
+            let prior = h.layout().children[0].id;
+            let event = |phase, pos| Event::Touch { id: 3, phase, pos };
+            let end = nodes[2].bounds.center();
+            for (phase, p) in [
+                (TouchPhase::Started, pos),
+                (TouchPhase::Moved, end),
+                (TouchPhase::Ended, end),
+            ] {
+                h.dispatch(&event(phase, p));
+            }
+            assert_ne!(h.layout().children[0].id, prior);
+            assert_eq!(h.widget.take_changed(), None);
+            let new = h.layout().children[1].id;
+            assert!(
+                h.perform_accessibility_action(new, &AccessAction::Press)
+                    .handled
+            );
+            assert!(h.widget.take_changed().is_some());
+            assert!(!h.is_tick_armed());
+            let _gb = scoped(Formats::for_tag("en-GB"));
+            assert!(h.layout().children[0].label.contains("14°C"));
+        }
+    }
+}

@@ -235,6 +235,13 @@ They open no microphone and play nothing: feed them, and take what the person as
 | Record a message | `RecordButton` | `with_mode(RecordMode::{Either, Toggle, Hold})`, `with_limit`, `RecordEvent::{Started, Stopped(length), Cancelled}` |
 | Captions word by word | `LiveCaptions` | `LiveCaptions::new([CaptionWord::new("Low", 0, 240)])`, `push`, `set_time`, `take_seek()` |
 
+### Places and scenes
+Guide: [scenes.md](site/scenes.md). See `examples/scenes.rs`.
+
+| Need | Widget | Key Constructors & Methods |
+|---|---|---|
+| Weather and hourly forecast | `WeatherPanel` | `WeatherPanel::new([Forecast::new("High Fell", 17, 12, Sky::Rain)])`, `with_unit`, `select`, `take_changed` |
+
 ### Living Figures
 
 Guide: [figures.md](site/figures.md). See `examples/figures.rs`.

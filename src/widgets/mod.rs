@@ -381,6 +381,8 @@ pub mod email;
 pub mod event_month;
 pub mod fields;
 pub mod figures;
+pub mod scenes;
+pub use scenes::*;
 pub mod file_browser;
 pub mod file_collection;
 pub mod file_preview;

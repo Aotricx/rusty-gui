@@ -117,6 +117,10 @@ pub(super) fn formats(region: &str) -> Formats {
         }
         _ => [',', '.'],
     };
+    result.fahrenheit = matches!(
+        region,
+        "US" | "BS" | "BZ" | "KY" | "PW" | "GU" | "VI" | "AS" | "MP"
+    );
     result.first_weekday = if lists(SUNDAY, region) {
         0
     } else if lists(SATURDAY, region) {

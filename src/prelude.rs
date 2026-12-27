@@ -222,3 +222,5 @@ pub use crate::window::{
     AccessibilityNode, AccessibilityTree, Role, WindowAction, WindowCommand, WindowCommandExecutor,
     WindowRegistry, WindowSettings, WindowState,
 };
+
+pub use crate::widgets::scenes::*;

@@ -161,6 +161,7 @@ pub use widgets::nav_strip::{NavIntent, NavItem, NavStrip};
 pub use widgets::navigation_tree::{NavigationEvent, NavigationNode, NavigationTree};
 pub use widgets::picture_block::{ImageState, PictureAction, PictureBlock, PictureToken};
 pub use widgets::reveal_actions::{ActionPlacement, RevealActions};
+pub use widgets::scenes::*;
 pub use widgets::textbox::EditError;
 pub use widgets::time_field::TimeField;
 pub use widgets::time_gesture::{ScheduleIntent, TimeGesture};
@@ -271,6 +272,8 @@ mod guide_pages {
     struct Voice;
     #[doc = include_str!("../docs/site/figures.md")]
     struct Figures;
+    #[doc = include_str!("../docs/site/scenes.md")]
+    struct Scenes;
     #[doc = include_str!("../docs/site/fields.md")]
     struct Fields;
     #[doc = include_str!("../docs/site/guides.md")]

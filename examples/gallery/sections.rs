@@ -23,4 +23,5 @@ pub(crate) const SECTIONS: [(&str, &str, &str); 21] = [
     ("studio", "Studio", "Make"),
     ("agents", "Agents at work", "Agents"),
     ("charts", "Charts", "Plots"),
+    ("scenes", "Scenes", "Sky"),
 ];
