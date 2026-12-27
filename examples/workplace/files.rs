@@ -93,6 +93,7 @@ pub struct Files {
     reader: Option<Reader>,
     marks: HashMap<u64, Vec<PdfMark>>,
     close: Shared<IconButton>,
+    close_slot: Slot,
     destinations: Shared<List>,
     moving: Vec<u64>,
     folders: Vec<Option<u64>>,
@@ -192,6 +193,7 @@ impl Files {
             open: None,
             reader: None,
             marks: HashMap::new(),
+            close_slot: slot(Space::fixed(0., 0.)),
             close: shared(
                 IconButton::new(IconName::Close, "Close preview")
                     .with_variant(IconButtonVariant::Ghost),
@@ -343,7 +345,7 @@ impl Files {
                 ),
             ),
         }
-        put(&self.aside_tools, tools.push(self.close.clone()));
+        put(&self.aside_tools, tools.push(self.close_slot.clone()));
         let mut columns = self.columns.borrow_mut();
         columns.set_title(self.index() + 1, file.name);
         columns.show(self.index() + 1);
@@ -388,7 +390,7 @@ impl Files {
             &self.aside,
             padded(self.destinations.clone(), space().s2, space().s2),
         );
-        put(&self.aside_tools, self.close.clone());
+        put(&self.aside_tools, self.close_slot.clone());
         let mut columns = self.columns.borrow_mut();
         columns.set_title(
             self.index() + 1,
@@ -908,6 +910,16 @@ impl Screen for Files {
     }
 
     fn react(&mut self, root: &mut Root, event: &Event) {
+        // The built-in Back button already closes a full-page preview.
+        let beside = self.columns.borrow().visible().len() > 1;
+        if beside != (self.close_slot.id() == self.close.id()) {
+            if beside {
+                put(&self.close_slot, self.close.clone());
+            } else {
+                put(&self.close_slot, Space::fixed(0., 0.));
+            }
+            root.repaint();
+        }
         if let Some(reader) = &mut self.reader {
             reader.react(&self.desk, root, self.marks.entry(reader.id).or_default());
         }
