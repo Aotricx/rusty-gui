@@ -9,7 +9,7 @@ use crate::{font, prelude::*};
 mod line;
 mod navigation;
 mod street_map;
-pub use navigation::{Navigation, RouteStep, Turn, draw_turn};
+pub use navigation::{Navigation, RouteStep, RouteTurn, draw_turn};
 pub use street_map::{Ground, Street, StreetMap};
 mod home_parts;
 mod room_light;

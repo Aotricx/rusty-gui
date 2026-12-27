@@ -38,8 +38,8 @@ let map = StreetMap::new([
 let mut card = Navigation::new(map, [at(0., 200.), at(0., -120.), at(300., -120.)])
     .with_steps([
         // The number is the point of the route where it happens.
-        RouteStep::new(1, Turn::Right, "Turn right").with_street("Oak Avenue"),
-        RouteStep::new(2, Turn::Arrive, "Arrive").with_street("Harbor Hall"),
+        RouteStep::new(1, RouteTurn::Right, "Turn right").with_street("Oak Avenue"),
+        RouteStep::new(2, RouteTurn::Arrive, "Arrive").with_street("Harbor Hall"),
     ])
     .with_size(GlanceSize::Large);
 

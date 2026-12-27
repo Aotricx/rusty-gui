@@ -10,7 +10,7 @@ use std::f32::consts::{FRAC_PI_2, PI};
 /// What to do at a point of the route.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
-pub enum Turn {
+pub enum RouteTurn {
     /// Go on.
     Straight,
     /// Bear left.
@@ -32,7 +32,7 @@ pub enum Turn {
 }
 
 /// Draws the sign for a turn in the middle of `rect`.
-pub fn draw_turn(c: &mut Canvas<'_>, rect: Rect, turn: Turn, color: Color) {
+pub fn draw_turn(c: &mut Canvas<'_>, rect: Rect, turn: RouteTurn, color: Color) {
     let scale = rect.width.min(rect.height) / 24.;
     if scale <= 0. {
         return;
@@ -46,28 +46,28 @@ pub fn draw_turn(c: &mut Canvas<'_>, rect: Rect, turn: Turn, color: Color) {
     let pen = 2.6 * scale;
     let bend = |points: Vec<Point>, radius: f32| Line::new(points).rounded(radius * scale);
     let line = match turn {
-        Turn::Arrive => {
+        RouteTurn::Arrive => {
             c.fill_circle(rect.center(), 7.5 * scale, color.with_opacity(0.3));
             c.fill_circle(rect.center(), 4. * scale, color);
             return;
         }
-        Turn::Straight => bend(vec![at(12., 20.), at(12., 4.5)], 0.),
-        Turn::Around => bend(
+        RouteTurn::Straight => bend(vec![at(12., 20.), at(12., 4.5)], 0.),
+        RouteTurn::Around => bend(
             vec![at(16.5, 20.), at(16.5, 5.), at(7.5, 5.), at(7.5, 17.)],
             4.5,
         ),
         _ => {
             let angle = match turn {
-                Turn::SlightRight => 0.7,
-                Turn::Right => FRAC_PI_2,
-                Turn::SharpRight => 2.35,
-                Turn::SlightLeft => -0.7,
-                Turn::Left => -FRAC_PI_2,
+                RouteTurn::SlightRight => 0.7,
+                RouteTurn::Right => FRAC_PI_2,
+                RouteTurn::SharpRight => 2.35,
+                RouteTurn::SlightLeft => -0.7,
+                RouteTurn::Left => -FRAC_PI_2,
                 _ => -2.35,
             };
             let way = toward(angle);
             let x = 12. - way.x * 5.;
-            let corner = if turn == Turn::SharpLeft || turn == Turn::SharpRight {
+            let corner = if turn == RouteTurn::SharpLeft || turn == RouteTurn::SharpRight {
                 6.
             } else {
                 10.
@@ -88,13 +88,13 @@ pub fn draw_turn(c: &mut Canvas<'_>, rect: Rect, turn: Turn, color: Color) {
 #[derive(Clone, Debug)]
 pub struct RouteStep {
     point: usize,
-    turn: Turn,
+    turn: RouteTurn,
     text: String,
     street: String,
 }
 impl RouteStep {
     /// Something to do at the route's point number `point`, such as "Turn right".
-    pub fn new(point: usize, turn: Turn, text: impl Into<String>) -> Self {
+    pub fn new(point: usize, turn: RouteTurn, text: impl Into<String>) -> Self {
         Self {
             point,
             turn,
@@ -466,7 +466,7 @@ impl Navigation {
         // A white dot marks where the next thing happens, and a ring the end.
         for (i, step) in self.steps.iter().enumerate() {
             let at = view.show(self.route.place(self.far(i)).0);
-            if step.turn == Turn::Arrive {
+            if step.turn == RouteTurn::Arrive {
                 if has && length(sub(at, line.place(here).0)) < t.spacing.s4 {
                     continue;
                 }

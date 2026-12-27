@@ -107,12 +107,12 @@ pub fn navigation() -> Navigation {
     ]);
     Navigation::new(town(), route)
         .with_steps([
-            RouteStep::new(1, Turn::Right, "Turn right").with_street("Fern Lane"),
-            RouteStep::new(2, Turn::Left, "Turn left").with_street("Elm Street"),
-            RouteStep::new(3, Turn::Right, "Turn right").with_street("Oak Avenue"),
-            RouteStep::new(4, Turn::Left, "Turn left").with_street("Wren Street"),
-            RouteStep::new(5, Turn::Right, "Turn right").with_street("Mill Lane"),
-            RouteStep::new(6, Turn::Arrive, "Arrive").with_street("Harbor Hall"),
+            RouteStep::new(1, RouteTurn::Right, "Turn right").with_street("Fern Lane"),
+            RouteStep::new(2, RouteTurn::Left, "Turn left").with_street("Elm Street"),
+            RouteStep::new(3, RouteTurn::Right, "Turn right").with_street("Oak Avenue"),
+            RouteStep::new(4, RouteTurn::Left, "Turn left").with_street("Wren Street"),
+            RouteStep::new(5, RouteTurn::Right, "Turn right").with_street("Mill Lane"),
+            RouteStep::new(6, RouteTurn::Arrive, "Arrive").with_street("Harbor Hall"),
         ])
         .with_progress(610.)
         .with_speed("26", "km/h")

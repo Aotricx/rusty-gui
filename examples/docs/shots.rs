@@ -304,7 +304,8 @@ pub fn render(out: &Path) -> Result<(), String> {
         }
         println!("docs: rendered {section}");
     }
-    let mut all: Vec<(&str, u32, Box<dyn Fn() -> Box<dyn Widget>>)> = vec![];
+    type Picture = (&'static str, u32, Box<dyn Fn() -> Box<dyn Widget>>);
+    let mut all: Vec<Picture> = vec![];
     for (widget, make) in widgets() {
         all.push((widget, WIDTHS[0].0, Box::new(make)));
     }
