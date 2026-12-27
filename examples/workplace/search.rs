@@ -358,14 +358,34 @@ impl Search {
                     Target::Command("theme") => IconName::Palette,
                     Target::Command(_) => IconName::Laptop,
                 };
+                let title = match hit.target {
+                    Target::Command("offline") if !data.online => "Go online",
+                    Target::Command("theme") if query.is_empty() => "Switch theme",
+                    _ => &hit.title,
+                };
                 let mut row =
-                    Suggestion::new(self.targets.len().to_string(), &hit.title).with_icon(symbol);
-                if !hit.detail.is_empty() {
-                    row = row
-                        .with_detail(hit.detail.split_whitespace().collect::<Vec<_>>().join(" "));
-                }
-                if !hit.meta.is_empty() {
-                    row = row.with_status(&hit.meta);
+                    Suggestion::new(self.targets.len().to_string(), title).with_icon(symbol);
+                // Dates can occupy half the line on a phone. Give the event title
+                // a whole line and keep the time together with the location.
+                if matches!(hit.target, Target::Event(_)) {
+                    row = row.with_detail(if hit.detail.is_empty() {
+                        hit.meta.clone()
+                    } else {
+                        format!("{} · {}", hit.meta, hit.detail)
+                    });
+                } else {
+                    if !hit.detail.is_empty() {
+                        let detail = match hit.target {
+                            Target::Chat(_, Some(_)) | Target::Note(_) | Target::Thread(_) => {
+                                parse_markdown(&hit.detail).plain_text(hit.detail.len())
+                            }
+                            _ => hit.detail.clone(),
+                        };
+                        row = row.with_detail(detail);
+                    }
+                    if !hit.meta.is_empty() {
+                        row = row.with_status(&hit.meta);
+                    }
                 }
                 self.targets.push(hit.target.clone());
                 rows.push(row);

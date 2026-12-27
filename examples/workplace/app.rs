@@ -453,8 +453,11 @@ pub fn open(screen: &str) -> App {
         "chat" => desk.go(Target::Chat("exhibition", None)),
         "message" => desk.go(Target::Mail(1)),
         "compose" => desk.go(Target::Command("compose")),
-        "search" => desk.go(Target::Command("search")),
-        "results" => frame.search = Some(search::Search::open(&mut root, &desk, "lamps")),
+        "search" | "results" => {
+            frame.show("home");
+            let query = if screen == "results" { "lamps" } else { "" };
+            frame.search = Some(search::Search::open(&mut root, &desk, query));
+        }
         name if settings::section(name).is_some() => desk.go(Target::Place("settings")),
         "note" => desk.go(Target::Note(301)),
         "tides" => desk.go(Target::Note(302)),
