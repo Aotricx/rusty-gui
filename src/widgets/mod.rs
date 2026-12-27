@@ -536,10 +536,10 @@ pub use vertical_slider::VerticalSlider;
 pub use virtual_list::VirtualList;
 pub use window_root::WindowRoot;
 // Sound made visible.
-pub use fields::recipient_tokens;
 pub use fields::{
     CodeInput, CommandDial, DateRange, DateRangePicker, DialItem, RangeSlider, StarRating, TagInput,
 };
+pub use fields::{IdentityToken, recipient_tokens};
 pub use figures::{
     ActivityCalendar, AnimatedNumber, BarChart, BarDirection, Gauge, GaugeZone, GlowFrame,
     NumberSize, ZoneTone,

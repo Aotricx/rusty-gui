@@ -138,7 +138,7 @@ pub use widgets::agent::workbench::{
     ScoreChange, ScoredToken, StepAction, TokenEvent, TokenView, ToolCatalog, ToolCatalogEvent,
     ToolEffect, ToolPermission, VariableKind,
 };
-pub use widgets::fields::recipient_tokens;
+pub use widgets::fields::{IdentityToken, recipient_tokens};
 pub use widgets::group_selection::{GroupRow, GroupSelection};
 pub use widgets::message_envelope::{DeliveryField, EnvelopeEvent, MessageEnvelope};
 pub use widgets::navigation_tree::{NavigationEvent, NavigationNode, NavigationTree};

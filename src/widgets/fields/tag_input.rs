@@ -1,4 +1,5 @@
 //! A text field whose entries become tags.
+mod identity;
 use super::FieldFrame;
 use crate::clipboard::Clipboard;
 use crate::widgets::{TextBox, icon::draw_icon, line_label};
@@ -7,17 +8,39 @@ use crate::{
     EventResponse, FontWeight, IconName, Key, LayoutNode, MouseButton, Point, Rect, Semantics,
     Size, UiContext, Widget, WidgetId, WidgetRole, font, input::CursorIcon,
 };
+pub use identity::IdentityToken;
 use std::collections::HashMap;
 
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 struct Tag {
     id: WidgetId,
     text: String,
     problem: Option<String>,
     edit_id: WidgetId,
+    identity: Option<Box<IdentityToken>>,
     place: Rect,
 }
 
+impl Tag {
+    fn label(&self) -> &str {
+        self.identity.as_ref().map_or(self.text.as_str(), |e| {
+            if e.label.is_empty() || e.ambiguous {
+                &self.text
+            } else {
+                &e.label
+            }
+        })
+    }
+    fn name(&self) -> String {
+        let value = crate::untrusted::display_text(&self.text);
+        match &self.identity {
+            Some(e) if !e.label.is_empty() && e.label != self.text => {
+                format!("{}, {}", e.label, value)
+            }
+            _ => value.into_owned(),
+        }
+    }
+}
 /// Collects words as tags: labels, people to invite, addresses of a mail.
 ///
 /// Enter or a comma turns the text into a tag, and a pasted list becomes many. Backspace in the
@@ -53,6 +76,7 @@ pub struct TagInput {
     tokenizer: Option<Tokenizer>,
     editable: bool,
     last_edit: Option<String>,
+    edited_id: Option<String>,
     changed: bool,
 }
 type Check = super::Own<dyn Fn(&str) -> Result<(), String>>;
@@ -79,6 +103,7 @@ impl TagInput {
             tokenizer: None,
             editable: false,
             last_edit: None,
+            edited_id: None,
             changed: false,
         };
         // A column of a spreadsheet becomes one tag for every line.
@@ -175,6 +200,7 @@ impl TagInput {
         {
             return false;
         }
+        self.edited_id = self.identity(index).map(|id| id.id().to_owned());
         let Some(text) = self.remove(index) else {
             return false;
         };
@@ -221,6 +247,7 @@ impl TagInput {
             id: WidgetId::next(),
             problem: self.check.as_ref().and_then(|check| (check.0)(tag).err()),
             edit_id: WidgetId::next(),
+            identity: None,
             text: tag.into(),
             place: Rect::ZERO,
         });
@@ -232,7 +259,11 @@ impl TagInput {
             return None;
         }
         (self.cursor, self.hover, self.pressed) = (None, None, None);
-        let removed = self.tags.remove(index).text;
+        let tag = self.tags.remove(index);
+        if tag.identity.is_some() {
+            self.disambiguate();
+        }
+        let removed = tag.text;
         self.positions.remove(&removed.to_lowercase());
         for (i, tag) in self.tags.iter().enumerate().skip(index) {
             self.positions.insert(tag.text.to_lowercase(), i);
@@ -243,6 +274,7 @@ impl TagInput {
     pub fn clear(&mut self) {
         (self.cursor, self.hover, self.pressed) = (None, None, None);
         self.last_edit = None;
+        self.edited_id = None;
         self.positions.clear();
         self.tags.clear();
         self.field.set_value("");
@@ -361,7 +393,12 @@ impl TagInput {
         let right = r.right() - pad;
         let (mut x, mut y) = (r.x + pad, r.y + pad);
         for (i, tag) in self.tags.iter().enumerate() {
-            let text = font::measure_text(&tag.text, size, FontWeight::Medium).width;
+            let text = font::measure_text(tag.label(), size, FontWeight::Medium).width
+                + if tag.identity.as_ref().is_some_and(|e| e.avatar.is_some()) {
+                    t.control_heights.xs + s.s1
+                } else {
+                    0.
+                };
             let sign = if tag.problem.is_none() {
                 0.
             } else {
@@ -461,6 +498,26 @@ impl Widget for TagInput {
         let place = self.flow(r, ctx, |i, place| places[i] = place);
         for (tag, place) in self.tags.iter_mut().zip(places) {
             tag.place = place;
+            if let Some(face) = tag.identity.as_mut().and_then(|e| e.avatar.as_mut()) {
+                let t = ctx.theme;
+                let x = place.x
+                    + t.spacing.s2
+                    + if tag.problem.is_some() {
+                        t.spacing.s4 + t.spacing.s1
+                    } else {
+                        0.
+                    };
+                let inset = t.spacing.s0_5;
+                face.layout(
+                    Rect::new(
+                        x,
+                        place.y + inset,
+                        t.control_heights.xs,
+                        (place.height - inset * 2.).max(0.),
+                    ),
+                    ctx,
+                );
+            }
         }
         let mut field = self.field.layout(place, &self.child(ctx));
         // The whole is one text field for a screen reader, with a button for every tag.
@@ -484,7 +541,7 @@ impl Widget for TagInput {
                     )
                     .with_semantics(
                         Semantics::new(AccessRole::Button)
-                            .named(format!("Edit {}{sign}", tag.text))
+                            .named(format!("Edit {}{sign}", tag.name()))
                             .disabled(self.disabled)
                             .with_actions(&[AccessActionKind::Press]),
                     ),
@@ -495,16 +552,16 @@ impl Widget for TagInput {
                     .with_contrast(p.text, p.surface_control, false)
                     .with_semantics(
                         Semantics::new(AccessRole::Button)
-                            .named(format!("Remove {}{sign}", tag.text))
+                            .named(format!("Remove {}{sign}", tag.name()))
                             .disabled(self.disabled)
                             .with_actions(&[AccessActionKind::Press]),
                     ),
             );
         }
-        let list: Vec<&str> = self.tags().collect();
+        let list: Vec<_> = self.tags.iter().map(Tag::name).collect();
         let mut says = list.join(", ");
         if let Some(i) = self.cursor {
-            says = format!("{} chosen, Delete removes it", self.tags[i].text);
+            says = format!("{} chosen, Delete removes it", self.tags[i].name());
         }
         LayoutNode::new(self.id, "TagInput", WidgetRole::Control, r)
             .with_interactive(!self.disabled)
@@ -565,6 +622,10 @@ impl Widget for TagInput {
                 draw_icon(c, icon, IconName::Warning, t.focus_width, p.danger);
                 x += s.s4 + s.s1;
             }
+            if let Some(face) = tag.identity.as_ref().and_then(|e| e.avatar.as_ref()) {
+                face.paint(c, ctx);
+                x += t.control_heights.xs + s.s1;
+            }
             let close = Self::close(place);
             let row = Rect::new(
                 x,
@@ -573,7 +634,7 @@ impl Widget for TagInput {
                 place.height,
             );
             let ink = if self.disabled { p.muted } else { p.text };
-            line_label(c, row, &tag.text, size, FontWeight::Medium, ink, false);
+            line_label(c, row, tag.label(), size, FontWeight::Medium, ink, false);
             let hot = self.hover == Some((i, true));
             if hot {
                 let pad = s.s0_5;
