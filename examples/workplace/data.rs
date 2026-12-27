@@ -986,6 +986,10 @@ impl Data {
         id
     }
     pub fn send_mail(&mut self, draft: &Draft) -> Option<u64> {
+        self.record_sent(draft)
+    }
+    /// Filing a confirmed delivery is separate from asking the mail service to send.
+    pub fn record_sent(&mut self, draft: &Draft) -> Option<u64> {
         if draft.to.is_empty() {
             return None;
         }
