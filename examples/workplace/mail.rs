@@ -25,7 +25,7 @@ impl Editor {
     fn draft(&self) -> Draft {
         let tags = |field: &Shared<TagInput>| -> Vec<String> {
             let field = field.borrow();
-            let rest = Some(field.draft().trim().to_owned()).filter(|d| d.contains('@'));
+            let rest = Some(field.draft().trim().to_owned()).filter(|d| !d.is_empty());
             field.tags().map(String::from).chain(rest).collect()
         };
         let body = self.body.borrow().editor().markdown(ImageSyntax::Markdown);
@@ -352,7 +352,18 @@ impl Mails {
                     .with_label(label)
                     .with_suggestions(known.clone())
                     .with_tokenizer(recipient_tokens)
-                    .with_check(|a| a.contains('@') && !a.ends_with('@')),
+                    .with_check(|address| {
+                        let address = address
+                            .rsplit_once('<')
+                            .and_then(|(_, end)| end.strip_suffix('>'))
+                            .unwrap_or(address);
+                        address.split_once('@').is_some_and(|(name, domain)| {
+                            !name.is_empty()
+                                && !domain.is_empty()
+                                && !domain.contains('@')
+                                && !address.contains(char::is_whitespace)
+                        })
+                    }),
             )
         };
         let editor = RichTextEditor::new()
@@ -709,6 +720,13 @@ impl Screen for Mails {
             editor.files.borrow_mut().set_items(files);
         }
         if editor.send.borrow_mut().was_clicked() {
+            for field in [&editor.to, &editor.cc] {
+                let mut field = field.borrow_mut();
+                if !field.commit_draft().is_empty() || !field.is_valid() {
+                    self.desk.trouble("Check the addresses in To and Copy to.");
+                    return;
+                }
+            }
             let draft = editor.draft();
             if draft.to.is_empty() {
                 self.desk

@@ -111,3 +111,19 @@ fn saving_a_chat_picture_puts_a_copy_in_files_for_a_note() {
             .any(|n| n.source.contains(&format!("files/{id}")))
     );
 }
+
+#[test]
+fn send_checks_both_recipient_fields_including_unfinished_addresses() {
+    for field in ["To", "Copy to"] {
+        let (mut host, store) = wide("compose");
+        let before = mails_in(&store.borrow(), "sent");
+        press(&mut host, "To");
+        host.type_text("grace@example.com");
+        host.press_key(Key::Enter);
+        press(&mut host, field);
+        host.type_text("missing@");
+        press(&mut host, "Send");
+        assert_eq!(mails_in(&store.borrow(), "sent"), before);
+        assert!(there(&mut host, "Subject"));
+    }
+}
