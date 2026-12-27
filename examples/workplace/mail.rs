@@ -412,18 +412,23 @@ impl Mails {
             .push(FormRow::new("Subject", new.subject.clone()).with_label_above())
             .push_sized(new.files.clone(), rest())
             .push_sized(new.body.clone(), Sizing::fill());
+        // Scroll the margins with the fields, leaving room for their keyboard rings.
+        let actions = Row::new()
+            .with_gap(s.s2)
+            .push(new.send.clone())
+            .push_sized(Row::new().push(new.attach.clone()), rest())
+            .push(new.discard.clone());
         let form = Column::new()
-            .with_gap(s.s3)
-            .push_sized(Scrollable::new(form), Sizing::fill())
+            .with_gap(0.)
+            .push_sized(Scrollable::new(page(form, 860.)), Sizing::fill())
             .push_sized(
-                Row::new()
-                    .with_gap(s.s2)
-                    .push(new.send.clone())
-                    .push_sized(Row::new().push(new.attach.clone()), rest())
-                    .push(new.discard.clone()),
+                page(actions, 860.).with_padding(Insets {
+                    top: 0.,
+                    ..Insets::symmetric(s.s5, s.s4)
+                }),
                 rest(),
             );
-        put(&self.reader, page(form, 860.));
+        put(&self.reader, form);
         self.shown.clear();
         let mut columns = self.columns.borrow_mut();
         columns.set_title(2, title);
