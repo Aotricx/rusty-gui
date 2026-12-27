@@ -646,15 +646,15 @@ impl CurveEditor {
         }
         let step = mark_step(
             f64::from(s.s8 * 1.75 / r.width.max(1.) * self.length),
-            &[0.1, 0.2, 0.25, 0.5, 1., 2., 5., 10., 20., 30., 60.],
+            &[0.1, 0.2, 0.5, 1., 2., 5., 10., 20., 30., 60.],
         ) as f32;
         for n in 0..=(self.length / step + 1e-3) as i32 {
             let time = n as f32 * step;
             let x = (r.x + time / self.length * r.width).round();
             c.fill_rect(Rect::new(x, r.y, 1., r.height), p.border_subtle);
             let words = format!("{}{}", (time * 100.).round() / 100., self.unit);
-            let wide = s.s8 * 1.75;
-            let x = (x - wide * 0.5).clamp(r.x - s.s2, r.right() + s.s2 - wide);
+            let wide = font::measure_text(&words, size, FontWeight::Regular).width.ceil() + 1.;
+            let x = (x - wide * 0.5).clamp(r.x - s.s1_5, r.right() + s.s1_5 - wide);
             let at = Rect::new(x, r.bottom() + s.s2, wide, font::line_height(size));
             line_label(c, at, &words, size, FontWeight::Regular, p.muted, true);
         }
@@ -730,7 +730,7 @@ impl CurveEditor {
             }
             ring(c, around(o, s.s5), CornerRadii::all(s.s1), look, t);
             if on {
-                let words = format!("{:.2}", key.value);
+                let words = format!("{}", (key.value * 100.).round() / 100.);
                 let size = t.type_scale.label;
                 let wide = font::measure_text(&words, size, FontWeight::SemiBold).width.ceil();
                 let high = font::line_height(size);

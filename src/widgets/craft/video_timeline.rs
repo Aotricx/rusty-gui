@@ -1021,6 +1021,12 @@ impl VideoTimeline {
             if big {
                 let at = Rect::new(x + s.s1, r.y, words + s.s2, r.height - s.s2);
                 let label = clock(v, step < 1.);
+                // The flag of the playhead covers what is under it.
+                let own = font::measure_text(&label, size, FontWeight::Regular).width;
+                let flag = self.flag(ctx);
+                if at.x < flag.right() && at.x + own > flag.x {
+                    continue;
+                }
                 if at.right() <= r.right() + s.s2 {
                     line_label(c, at, &label, size, FontWeight::Regular, p.muted, false);
                 }
@@ -1240,10 +1246,8 @@ impl VideoTimeline {
         // The words of the time stand on a flag at the line.
         let fine = clock(self.position, true);
         let size = t.type_scale.label;
-        let wide = font::measure_text(&fine, size, FontWeight::SemiBold).width.ceil() + s.s2 * 2.;
-        let high = font::line_height(size) + s.s0_5;
-        let left = (x - wide * 0.5).clamp(self.lane.x, (self.lane.right() - wide).max(self.lane.x));
-        let flag = Rect::new(left, self.ruler.y + s.s0_5, wide, high);
+        let flag = self.flag(ctx);
+        let high = flag.height;
         let (a, b) = (Point::new(x, flag.bottom() - 1.), Point::new(x, bottom));
         c.draw_line(a, b, s.s0_5 * 1.5, p.surface);
         c.draw_line(a, b, s.s0_5 * 0.75, p.text);
@@ -1251,6 +1255,19 @@ impl VideoTimeline {
         c.fill_rounded_rect(flag, round, p.text);
         line_label(c, flag, &fine, size, FontWeight::SemiBold, p.bg, true);
         ring(c, flag, round, look, t);
+    }
+    /// Where the flag with the time stands. Empty when the playhead is not in sight.
+    fn flag(&self, ctx: &UiContext<'_>) -> Rect {
+        let (size, s) = (ctx.theme.type_scale.label, ctx.theme.spacing);
+        let x = self.view.now.x(self.lane, self.position);
+        if x < self.lane.x - 0.5 || x > self.lane.right() + 0.5 {
+            return Rect::ZERO;
+        }
+        let fine = clock(self.position, true);
+        let wide = font::measure_text(&fine, size, FontWeight::SemiBold).width.ceil() + s.s2 * 2.;
+        let high = font::line_height(size) + s.s0_5;
+        let left = (x - wide * 0.5).clamp(self.lane.x, (self.lane.right() - wide).max(self.lane.x));
+        Rect::new(left, self.ruler.y + s.s0_5, wide, high)
     }
     fn paint_overview(&self, c: &mut Canvas<'_>, ctx: &UiContext<'_>) {
         let (t, p, s) = (ctx.theme, &ctx.theme.palette, ctx.theme.spacing);

@@ -211,7 +211,7 @@ pub struct PotteryWheel {
     ring: f32,
     changed: bool,
     field: Rect,
-    picture: Option<Arc<ImageData>>,
+    picture: Option<(Rect, Arc<ImageData>)>,
     /// What the picture shows.
     drawn: Option<(Pot, f32, f32, Size, bool)>,
 }
@@ -307,8 +307,8 @@ impl PotteryWheel {
     /// How many points a unit of the wheel takes, and where the middle of its plate is.
     fn eye(&self) -> (f32, Point) {
         let r = self.field;
-        let k = (r.height / (HIGH * ALONG + DOWN * 2.9)).min(r.width / 2.95);
-        (k, Point::new(r.center().x, r.bottom() - DOWN * 1.5 * k))
+        let k = (r.height / (HIGH * ALONG + DOWN * 3.35)).min(r.width / 2.95);
+        (k, Point::new(r.center().x, r.bottom() - DOWN * 1.92 * k))
     }
     /// Which part of the height a point is at, from 0 at the foot to 1 at the rim.
     fn part(&self, y: f32) -> f32 {
@@ -484,7 +484,11 @@ impl PotteryWheel {
             return;
         }
         let (k, o) = self.eye();
-        let o = Point::new(o.x - self.field.x, o.y - self.field.y);
+        // Only the pot itself: the rest of the field costs nothing.
+        let widest = self.pot.walls.iter().copied().fold(0., f32::max) * k + 3.;
+        let top = o.y - (self.pot.height() + WALL) * k * ALONG - widest * DOWN - 3.;
+        let r = Rect::new(o.x - widest, top, widest * 2., o.y + widest * DOWN - top);
+        let o = Point::new(o.x - r.x, o.y - r.y);
         let glazes: Vec<[f32; 3]> = self.glazes.iter().map(|c| linear(*c)).collect();
         let look = Kiln {
             pot: &self.pot,
@@ -493,7 +497,7 @@ impl PotteryWheel {
             baked,
             dark,
         };
-        self.picture = Some(look.picture(size, k, o));
+        self.picture = Some((r, look.picture(Size::new(r.width, r.height), k, o)));
         self.drawn = Some((self.pot.clone(), self.turn, baked, size, dark));
     }
 }
@@ -567,8 +571,8 @@ impl Kiln<'_> {
             .collect()
     }
     fn picture(&self, size: Size, k: f32, o: Point) -> Arc<ImageData> {
-        // Half again as fine as the screen is enough for something that turns.
-        let fine = (900. / size.width.max(size.height)).clamp(0.5, 1.5);
+        // As fine as a sharp screen, up to a size that still turns smoothly.
+        let fine = (680. / size.width.max(size.height)).clamp(0.5, 2.);
         let (w, h) = (
             (size.width * fine).round().max(1.) as usize,
             (size.height * fine).round().max(1.) as usize,
@@ -664,7 +668,7 @@ impl Kiln<'_> {
         let spot = |u: f32, v: f32| {
             let (x, y) = (u.rem_euclid(1.) * 128., (v * 24.).rem_euclid(64.));
             let (i, j) = (x as usize % 128, y as usize % 64);
-            let (fx, fy) = (x.fract(), y.fract());
+            let (fx, fy) = (smooth(x.fract(), 0., 1.), smooth(y.fract(), 0., 1.));
             let at = |i: usize, j: usize| grain[(j % 64) * 128 + i % 128];
             let (a, b) = (at(i, j), at(i + 1, j));
             let (c, d) = (at(i, j + 1), at(i + 1, j + 1));
@@ -676,28 +680,35 @@ impl Kiln<'_> {
         let wet = [0.235, 0.125, 0.075];
         let hard = [0.5, 0.235, 0.12];
         let mut base: [f32; 3] = std::array::from_fn(|i| wet[i] + (hard[i] - wet[i]) * baked);
-        let mut shine = 0.34 * (1. - baked) + 0.03;
+        let bare_shine = 0.34 * (1. - baked) + 0.03;
+        let mut shine = bare_shine;
         let mut tight = 26.;
         // Glaze runs a little in the oven, so that its edge is never quite straight.
         let run = baked * (0.012 + 0.03 * cloud + 0.012 * (around * TAU * 5.).sin());
-        let at = ((ring.place + run).clamp(0., 1.) * (RINGS - 1) as f32).round() as usize;
-        let glaze = usize::from(self.pot.glaze[at.min(RINGS - 1)]);
+        let along = (ring.place + run).clamp(0., 1.) * (RINGS - 1) as f32;
+        let at = (along as usize).min(RINGS - 2);
+        // Two bands meet in a soft line between their rings.
+        let next = smooth(along - at as f32, 0.3, 0.7);
         let inside = ring.inner && ring.place < 0.97;
-        let tint = glaze
-            .checked_sub(1)
-            .and_then(|g| self.glazes.get(g))
-            .filter(|_| !inside);
-        if let Some(tint) = tint {
+        for (i, share) in [(at, 1. - next), (at + 1, next)] {
+            let glaze = usize::from(self.pot.glaze[i]).checked_sub(1);
+            let Some(tint) = glaze.and_then(|g| self.glazes.get(g)).filter(|_| !inside) else {
+                continue;
+            };
             for i in 0..3 {
                 // Before the oven it is a pale powder.
                 let pale = tint[i] * 0.35 + 0.42;
                 let rich = tint[i] * (1. + cloud * 0.5);
-                base[i] = pale + (rich - pale) * baked;
+                let bare = wet[i] + (hard[i] - wet[i]) * baked;
+                base[i] += (pale + (rich - pale) * baked - bare) * share;
             }
-            shine += (0.9 - shine) * baked;
-            tight = 26. + 60. * baked;
+            shine += (0.9 - bare_shine) * baked * share;
+            tight += 60. * baked * share;
         }
-        let groove = self.pot.grooves[at.min(RINGS - 1)];
+        let groove = {
+            let of = |i: usize| self.pot.grooves[i];
+            of(at) + (of(at + 1) - of(at)) * (along - at as f32)
+        };
         let dim = (1. - groove * 0.5) * (1. + rough * 0.16 * (1. - shine * 0.6) + cloud * 0.2);
         let light = [-0.52, 0.62, 0.585];
         let side = [0.83, 0.2, 0.52];
@@ -765,14 +776,10 @@ impl PotteryWheel {
         let step = |light: usize, night: usize| p.neutral_scale.step(if dark { night } else { light });
         let (far, flat) = (1.32 * k, 1.32 * k * DOWN);
         let shade = Color::BLACK;
-        for i in 0..5 {
-            let i = i as f32;
-            let r = Self::oval(
-                Point::new(o.x, o.y + k * 0.2),
-                far * (1.02 + i * 0.03),
-                flat * (1.02 + i * 0.07),
-            );
-            c.fill_polygon(&r, shade.with_alpha(if dark { 0.13 } else { 0.05 }));
+        for i in 0..14 {
+            let grow = 0.98 + i as f32 * 0.012;
+            let r = Self::oval(Point::new(o.x, o.y + k * 0.19), far * grow, flat * grow);
+            c.fill_polygon(&r, shade.with_alpha(if dark { 0.06 } else { 0.018 }));
         }
         // The plate has a rim that is seen from the front.
         let thick = k * 0.11;
@@ -800,10 +807,10 @@ impl PotteryWheel {
             c.draw_line(at(0.8), at(0.93), k * 0.03, step(8, 9).with_alpha(0.75));
         }
         let foot = self.pot.walls[0];
-        for i in 0..4 {
-            let grow = 1.04 + i as f32 * 0.07;
+        for i in 0..10 {
+            let grow = 1.02 + i as f32 * 0.03;
             let r = Self::oval(Point::new(o.x + k * 0.03, o.y + k * 0.015), foot * k * grow, foot * k * DOWN * grow);
-            c.fill_polygon(&r, shade.with_alpha(0.12));
+            c.fill_polygon(&r, shade.with_alpha(0.055));
         }
     }
     fn paint_hand(&self, c: &mut Canvas<'_>, ctx: &UiContext<'_>) {
@@ -896,8 +903,8 @@ impl Widget for PotteryWheel {
         well(c, self.field, t);
         c.push_clip(self.field.inset(Insets::all(1.)));
         self.paint_wheel(c, t);
-        if let Some(picture) = &self.picture {
-            c.draw_shared_image(picture, self.field, self.field, CornerRadii::ZERO, 1.);
+        if let Some((r, picture)) = &self.picture {
+            c.draw_shared_image(picture, *r, *r, CornerRadii::ZERO, 1.);
         }
         self.paint_hand(c, ctx);
         c.pop_clip();

@@ -346,11 +346,19 @@ impl Board {
     }
     /// The rows of the column with the choices: how high each is, for the width.
     fn row_high(count: usize, wide: f32, ctx: &UiContext<'_>) -> f32 {
-        let s = ctx.theme.spacing;
-        let (side, gap) = (Self::side(ctx), if ctx.compact { s.touch_gap } else { s.s1 });
-        let per = (((wide + gap) / (side + gap)).floor() as usize).max(1);
+        let (side, (per, _, gap)) = (Self::side(ctx), Self::row(count, wide, ctx));
         let lines = count.div_ceil(per) as f32;
         lines * side + (lines - 1.) * gap
+    }
+    /// How many stand beside each other, how wide each is, and the room between them. Rows are
+    /// even, and fill the width of a phone.
+    fn row(count: usize, wide: f32, ctx: &UiContext<'_>) -> (usize, f32, f32) {
+        let s = ctx.theme.spacing;
+        let (side, gap) = (Self::side(ctx), if ctx.compact { s.touch_gap } else { s.s1 });
+        let most = (((wide + gap) / (side + gap)).floor() as usize).clamp(1, count.max(1));
+        let per = count.div_ceil(count.div_ceil(most)).max(1);
+        let full = (wide + gap) / per as f32 - gap;
+        (per, if ctx.compact { full } else { side.max(full.min(side * 1.4)) }, gap)
     }
     fn fields_high(ctx: &UiContext<'_>) -> f32 {
         let (t, s) = (ctx.theme, ctx.theme.spacing);
@@ -422,15 +430,15 @@ impl Board {
             (SIGN, &signs, &self.words.signs),
             (COLORS, &colors, &named),
         ];
-        let (side, gap) = (Self::side(ctx), if ctx.compact { s.touch_gap } else { s.s1 });
-        let per = (((column.width + gap) / (side + gap)).floor() as usize).max(1);
+        let side = Self::side(ctx);
         for (base, on, names) in rows {
             self.controls.next_row();
+            let (per, broad, gap) = Self::row(on.len(), column.width, ctx);
             for (i, (on, name)) in on.iter().zip(names).enumerate() {
                 let at = Rect::new(
-                    column.x + (i % per) as f32 * (side + gap),
+                    column.x + (i % per) as f32 * (broad + gap),
                     y + (i / per) as f32 * (side + gap),
-                    side,
+                    broad,
                     side,
                 );
                 let deed = Deed::Pick(*on);
@@ -523,7 +531,7 @@ impl Widget for Board {
                 let o = r.center();
                 match base {
                     SHAPE => {
-                        let k = r.width * 0.27;
+                        let k = r.height * 0.27;
                         let line: Vec<_> = StickerShape::ALL[i]
                             .outline()
                             .iter()
@@ -537,10 +545,10 @@ impl Widget for Board {
                     }
                     _ => {
                         let [edge, middle, words] = palettes[i];
-                        c.fill_circle(o, r.width * 0.32, p.border_strong);
-                        c.fill_circle(o, r.width * 0.32 - 1., edge);
-                        c.fill_circle(o, r.width * 0.2, words);
-                        c.fill_circle(o, r.width * 0.175, middle);
+                        c.fill_circle(o, r.height * 0.32, p.border_strong);
+                        c.fill_circle(o, r.height * 0.32 - 1., edge);
+                        c.fill_circle(o, r.height * 0.2, words);
+                        c.fill_circle(o, r.height * 0.175, middle);
                     }
                 }
             }

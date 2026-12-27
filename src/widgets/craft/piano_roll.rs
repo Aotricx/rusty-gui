@@ -976,6 +976,7 @@ impl PianoRoll {
             let mut round = CornerRadii::ZERO;
             (round.top_left, round.bottom_left) = (t.radii.xs, t.radii.xs);
             c.fill_rounded_rect(at, round, fill);
+            c.stroke_rounded_rect(at, round, t.border_width(), p.border);
             if pitch % 12 == 0 {
                 let words = Rect::new(at.x + s.s1_5, at.y, at.width - s.s1_5, at.height);
                 let size = t.type_scale.label;

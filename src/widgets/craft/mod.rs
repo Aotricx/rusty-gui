@@ -420,17 +420,25 @@ impl Tools {
     fn places(tools: &[Tool], wide: f32, ctx: &UiContext<'_>) -> (Vec<Rect>, f32) {
         let (side, gap) = (ctx.control_height(), Self::gap(ctx));
         let apart = ctx.theme.spacing.s3;
-        let whole: f32 = tools
-            .iter()
-            .enumerate()
-            .map(|(i, t)| side + if i == 0 { 0. } else if t.apart { apart } else { gap })
-            .sum();
+        let long = |row: &[Tool]| -> f32 {
+            let before = |t: &Tool| if t.apart { apart } else { gap };
+            row.iter().skip(1).map(before).sum::<f32>() + side * row.len() as f32
+        };
+        let whole = long(tools);
+        // Two rows part between groups, as evenly as they can.
+        let part = (1..tools.len())
+            .filter(|i| whole > wide && tools[*i].apart)
+            .map(|i| (i, long(&tools[..i]).max(long(&tools[i..]))))
+            .filter(|(_, most)| *most <= wide)
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .map(|(i, _)| i);
         let (mut x, mut y, mut out) = (0., 0., Vec::with_capacity(tools.len()));
         for (i, tool) in tools.iter().enumerate() {
             // The room between two groups is the first to go.
-            let before = if tool.apart && whole <= wide { apart } else { gap };
+            let loose = whole <= wide || part.is_some();
+            let before = if tool.apart && loose { apart } else { gap };
             x += if i == 0 || x == 0. { 0. } else { before };
-            if x + side > wide + 0.5 && x > 0. {
+            if part == Some(i) || x + side > wide + 0.5 && x > 0. {
                 (x, y) = (0., y + side + gap);
             }
             out.push(Rect::new(x, y, side, side));

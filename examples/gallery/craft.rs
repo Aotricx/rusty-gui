@@ -129,11 +129,11 @@ pub fn mix() -> Stage<Run<MixerDesk>> {
 }
 
 pub fn tune() -> PianoRoll {
-    let chords: [(f64, [u8; 3]); 4] = [
-        (0., [57, 60, 64]),
-        (4., [53, 57, 60]),
-        (8., [55, 60, 64]),
-        (12., [55, 59, 62]),
+    let chords: [(f64, [u8; 2]); 4] = [
+        (0., [57, 60]),
+        (4., [53, 57]),
+        (8., [55, 60]),
+        (12., [55, 59]),
     ];
     let song = [
         (0., 0.5, 69),
@@ -243,22 +243,24 @@ pub fn flow() -> NodeFlow {
     let mut flow = NodeFlow::new([
         node("order", "New order", 0., 90., IconName::Inbox, 0)
             .with_text("From the shop")
+            .with_inputs::<&str>([])
             .with_outputs(["Order"]),
         node("stock", "In stock?", 240., 70., IconName::Search, 1)
             .with_text("Looks on the shelf")
             .with_inputs(["Order"])
             .with_outputs(["Yes", "No"]),
         node("pack", "Pack it", 490., 0., IconName::Check, 2)
-            .with_text("A slip for the packing table")
+            .with_text("A slip is printed")
             .with_inputs(["Order"])
             .with_outputs(["Done"]),
         node("buy", "Order more", 490., 180., IconName::Refresh, 3)
-            .with_text("Writes to the supplier")
+            .with_text("Asks the supplier")
             .with_inputs(["Order"])
             .with_outputs(["Day"]),
         node("mail", "Write to them", 750., 80., IconName::Send, 4)
             .with_text("When it will arrive")
-            .with_inputs(["Sent", "Later"]),
+            .with_inputs(["Sent", "Later"])
+            .with_outputs::<&str>([]),
     ])
     .with_wires([
         FlowWire::new("order", "stock"),
@@ -267,7 +269,7 @@ pub fn flow() -> NodeFlow {
         FlowWire::new("pack", "mail"),
         FlowWire::new("buy", "mail").with_ends(0, 1),
     ])
-    .with_height(380.);
+    .with_height(340.);
     flow.choose(Some("stock"));
     flow.set_running(true);
     flow
@@ -314,7 +316,7 @@ pub fn drawing() -> SketchPad {
         pen(9., "M660 262C640 330 560 402 430 410C320 418 180 416 158 356"),
         pen(6., "M160 352C210 372 270 372 316 350"),
         pen(7., "M356 366C362 402 392 432 430 440C434 410 424 384 404 366"),
-        pen(10., "M262 314C262 309 269 309 269 314C269 319 262 319 262 314"),
+        pen(20., "M264 313C264 314 265 315 266 315"),
         pen(5., "M248 296C256 288 270 288 278 296"),
         pen(6., "M330 204C330 170 322 146 300 130C286 122 272 128 268 140"),
         pen(6., "M334 204C334 168 344 144 366 132C382 126 394 134 396 146"),
@@ -334,7 +336,7 @@ pub fn drawing() -> SketchPad {
         ])
         .with_height(420.)
         .with_open_layers(true);
-    pad.set_color(deep);
+    pad.set_brush(SketchBrush::Pen);
     pad
 }
 pub fn badge() -> Sticker {
