@@ -260,6 +260,7 @@ pub const SCREENS: &[(&str, &str)] = &[
     ("private", "The private inbox"),
     ("photo", "Choosing the own photo"),
     ("settings-alerts", "Alerts and quiet hours"),
+    ("settings-previews", "Choose chat and note previews"),
     ("settings-mail", "Choose whose pictures are loaded"),
     ("connections", "Accounts and services"),
     ("sign-in", "Signing back in"),
@@ -385,6 +386,7 @@ impl Frame {
             "chat" => data.unread_chats(),
             "mail" => data.unread_in("inbox"),
             "assistant" => data.questions(),
+            "extensions" => data.extension_updates(),
             _ => 0,
         }
     }
