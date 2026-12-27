@@ -110,6 +110,7 @@ impl<K: Clone + Eq + Hash> DragTargets<K> {
                     t
                 }),
         );
+        // A refreshed view must never choose a new keyboard destination on its own.
         self.current = old
             .as_ref()
             .and_then(|k| self.targets.iter().position(|t| t.enabled && t.key == *k));
@@ -123,8 +124,6 @@ impl<K: Clone + Eq + Hash> DragTargets<K> {
             if p.dragging {
                 self.point(p.at);
             }
-        } else if self.active() && self.current.is_none() {
-            self.current = self.targets.iter().position(|t| t.enabled);
         }
     }
     /// Capture a left press or raw touch on a drag handle. A tap alone never drops.
@@ -298,7 +297,9 @@ impl<K: Clone + Eq + Hash> DragTargets<K> {
             }
             Event::KeyDown { key, .. } if self.press.is_none() => match key {
                 Key::Enter | Key::Character(' ') => {
-                    self.finish();
+                    if self.current.is_some() {
+                        self.finish();
+                    }
                     true
                 }
                 Key::Home
@@ -376,6 +377,9 @@ impl<K: Clone + Eq + Hash> DragTargets<K> {
         let p = &t.palette;
         let s = t.spacing;
         if let Some(i) = self.current {
+            if self.press.is_none() && ctx.focus_visible {
+                c.mark_focus(self.targets[i].bounds);
+            }
             c.stroke_rounded_rect(
                 self.targets[i].bounds,
                 CornerRadii::all(t.radii.md),
@@ -394,8 +398,13 @@ impl<K: Clone + Eq + Hash> DragTargets<K> {
                 .min(view.width);
             let h = t.control_heights.xs.min(view.height);
             let x = (at.x + s.s3).min(view.right() - w).max(view.x);
-            let y = if at.y - h - s.s3 >= view.y {
-                at.y - h - s.s3
+            // Leave a small gap above the target outline when there is room.
+            let above = at.y - h - s.s3;
+            let y = if above >= view.y {
+                self.current
+                    .map(|i| self.targets[i].bounds.y - h - s.s1)
+                    .filter(|&top| top >= view.y)
+                    .map_or(above, |top| top.min(above))
             } else {
                 at.y + s.s3
             };
