@@ -99,6 +99,7 @@ pub fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut args = env::args().skip(1);
     let (mut snapshot, mut name, mut theme) = (None, None, Theme::default_dark());
     let (mut compact, mut width, mut at) = (false, None, 0.);
+    let mut matrix = false;
     while let Some(arg) = args.next() {
         let mut value = || args.next().ok_or(format!("{arg} needs a value"));
         match arg.as_str() {
@@ -106,11 +107,38 @@ pub fn main() -> Result<(), Box<dyn std::error::Error>> {
             "--widget" => name = Some(value()?),
             "--at" => at = value()?.parse::<f32>()?,
             "--width" => width = Some(value()?.parse::<u32>()?),
+            "--matrix" => matrix = true,
             "--light" => theme = Theme::default_light(),
             "--compact" => compact = true,
             "--reduced" => theme.motion.reduced = true,
             _ => return Err(format!("Unknown argument {arg}").into()),
         }
+    }
+    if matrix {
+        let base = snapshot.ok_or("--matrix needs a snapshot prefix")?;
+        let names = name
+            .as_deref()
+            .ok_or("--matrix needs --widget name[,name]")?;
+        for sample in names.split(',') {
+            for (mode, mut variant) in [
+                ("dark", Theme::default_dark()),
+                ("light", Theme::default_light()),
+            ] {
+                variant.motion.reduced = theme.motion.reduced;
+                for (width, compact) in [(720, false), (320, true)] {
+                    let app = build(Some(sample), &variant).ok_or("Unknown widget name")?;
+                    save(
+                        app,
+                        variant.clone(),
+                        width,
+                        compact,
+                        at,
+                        format!("{base}-{sample}-{mode}-{width}.png"),
+                    )?;
+                }
+            }
+        }
+        return Ok(());
     }
     let app = build(name.as_deref(), &theme).ok_or("Unknown widget name")?;
     let width = width.unwrap_or(if compact { 390 } else { 800 });
@@ -119,6 +147,16 @@ pub fn main() -> Result<(), Box<dyn std::error::Error>> {
         run_window(window, Scrollable::new(app))?;
         return Ok(());
     };
+    save(app, theme, width, compact, at, path)
+}
+fn save(
+    app: Column,
+    theme: Theme,
+    width: u32,
+    compact: bool,
+    mut at: f32,
+    path: String,
+) -> Result<(), Box<dyn std::error::Error>> {
     let pad = if compact {
         theme.spacing.s3
     } else {

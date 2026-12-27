@@ -631,11 +631,21 @@ pub fn catalog() -> ToolCatalog {
 
 /// Every sample by the name the example takes, in the order the gallery shows them.
 #[allow(clippy::type_complexity)]
-pub const SAMPLES: [(&str, fn() -> Box<dyn Widget>); 13] = [
+pub const SAMPLES: [(&str, fn() -> Box<dyn Widget>); 14] = [
     ("response-compare", || Box::new(compare())),
     ("token-view", || Box::new(tokens())),
     ("prompt-template", || Box::new(template())),
     ("computer-steps", || Box::new(steps())),
+    ("confidence-gap", || {
+        Box::new(
+            MoodMeter::unknown(MoodScale::Confidence)
+                .with_reasons([
+                    MoodReason::down("The second survey is still in progress."),
+                    MoodReason::up("All three stations reported today."),
+                ])
+                .with_open(true),
+        )
+    }),
     ("cost-meter", || Box::new(cost())),
     ("quota-window", || {
         let mut meter = QuotaWindow::new("Daily allowance").with_unit("actions");

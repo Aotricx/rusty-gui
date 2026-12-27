@@ -476,3 +476,9 @@ cargo run --release --example gallery -- --section workbench
 ```
 
 `--widget` takes any of the names above in lowercase with hyphens. [`examples/gallery/workbench.rs`](../../examples/gallery/workbench.rs) shows how each one is fed.
+
+## Confidence gap
+
+Use `MoodMeter::unknown` for a missing reading. `reading()` distinguishes missing data from zero. Call `set_value` when the measurement arrives and `clear_reading` if it expires.
+
+Run `cargo run --example ai_workbench -- --widget confidence-gap` to try it. Add `--compact --light --snapshot confidence-gap.png` for a phone preview.

@@ -152,3 +152,28 @@ fn reasons_without_room_are_counted_and_nothing_spills() {
     let mut h = host(make(), 300, 600);
     assert!(named(&h.layout(), "Raises it: Reason number 11").is_some());
 }
+
+#[test]
+fn missing_reading_has_no_score_and_the_reason_stays_reachable() {
+    let make = || {
+        MoodMeter::unknown(MoodScale::Confidence)
+            .with_reasons([MoodReason::down("No independent measurement")])
+    };
+    audit_everywhere(&[320, 390, 720], 180, make);
+    for touch in [false, true] {
+        let mut h = still(make(), 320, 180);
+        h.compact = touch;
+        let n = node(&mut h, "Confidence");
+        assert_eq!(value(&n), "Unknown");
+        click(&mut h, n.bounds.center());
+        node(&mut h, "Lowers it: No independent measurement");
+        press(&mut h, Key::Enter);
+        assert!(!h.widget.is_open());
+        h.widget.set_value(0.);
+        assert_eq!(h.widget.reading(), Some(0.));
+        h.widget.clear_reading();
+        assert_eq!(h.widget.reading(), None);
+        h.layout();
+        assert!(!h.is_tick_armed());
+    }
+}
