@@ -50,6 +50,7 @@ fn walk(section: &'static str) -> (usize, Vec<String>) {
     h.layout();
     let mut silent = Vec::new();
     let mut seen = std::collections::HashSet::new();
+    let mut visits = std::collections::HashMap::new();
     let mut again = 0;
     while again < 7 {
         press(&mut h, Key::Tab);
@@ -60,7 +61,11 @@ fn walk(section: &'static str) -> (usize, Vec<String>) {
             again += usize::from(!seen.insert(all));
             continue;
         }
-        if !seen.insert(all) {
+        // A calendar stands on another day after each round, without an end.
+        let id = all.split(' ').next().unwrap_or_default().to_owned();
+        let visited = visits.entry(id).or_insert(0);
+        *visited += 1;
+        if !seen.insert(all) || *visited > 40 {
             again += 1;
             continue;
         }
