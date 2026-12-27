@@ -1567,8 +1567,17 @@ impl Widget for MarkdownView {
                 )
             }
             if f.style.link.is_some() {
+                // The space where a line breaks is not part of what a person sees.
+                let words = f.text.trim_end();
+                let width = if words.len() < f.text.len()
+                    && bidi::strong(words) != Some(Direction::RightToLeft)
+                {
+                    font::measure_text(words, f.size, f.style.weight).width
+                } else {
+                    r.width
+                };
                 c.fill_rect(
-                    Rect::new(r.x, r.bottom() - s.s0_5, r.width, t.focus_width * 0.5),
+                    Rect::new(r.x, r.bottom() - s.s0_5, width, t.focus_width * 0.5),
                     color,
                 )
             }

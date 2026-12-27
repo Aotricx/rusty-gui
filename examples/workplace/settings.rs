@@ -665,7 +665,7 @@ fn shortcuts() -> Vec<Item> {
     }
     for (name, key) in [
         ("Next control", "Tab"),
-        ("Previous control", "Shift + Tab"),
+        ("Previous control", "Shift+Tab"),
         ("Open selection", "Enter"),
         ("Toggle a switch", "Space"),
         ("Close a menu", "Esc"),

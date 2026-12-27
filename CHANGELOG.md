@@ -11,6 +11,7 @@
 - **`EmailView` keeps a table with column titles as a table**, as the prices of an offer. Tables that only arrange a page stay lines of text.
 - **Rows of a `List` or `SuggestionList` without lines between them** let a dialog or a card show through. In a dark theme they stood on it as black bars.
 - **A `Confirmation` on a phone** no longer names keys.
+- **A link that goes on in the next line** is underlined only as far as its words.
 - **`Button::set_label`** changes the words of a button and keeps its focus.
 - **`ToastStack::with_clear`** leaves room at the edges, so that messages cover neither a bar with a Back button nor a composer. `set_clear` changes it with the page.
 - **A `ProgressBar` whose value changes all the time follows it.** Every step started the movement anew, and a bar at 40 % still showed 2 %.

@@ -1,6 +1,6 @@
 //! Mail: folders, conversations, a reader, and writing with formatting.
 use super::{chat::day_and_time, data::*, parts::*};
-use rusty_gui::{prelude::*, richtext::ImageSyntax, widgets::recipient_tokens};
+use rusty_gui::{markdown, prelude::*, richtext::ImageSyntax, widgets::recipient_tokens};
 
 /// One message of the conversation that is read.
 struct Shown {
@@ -472,7 +472,7 @@ impl Mails {
         for (i, mail) in all.iter().rev().enumerate() {
             let document = match mail.html {
                 Some(html) => EmailView::html("", "", html).document().clone(),
-                None => parse_markdown(&mail.body),
+                None => markdown::parse_as(&mail.body, markdown::Flavor::Message),
             };
             let mut fields = vec![DeliveryField::new("To", mail.to.iter())];
             if !mail.cc.is_empty() {
