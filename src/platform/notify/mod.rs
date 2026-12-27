@@ -62,6 +62,52 @@ mod toast;
 #[cfg(windows)]
 mod windows;
 
+/// A momentary observation for optional incoming sounds. Independent of permission to notify.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum QuietState {
+    /// The desktop is suppressing interruptions.
+    Active,
+    /// The supported desktop reports normal delivery.
+    Inactive,
+    /// No supported observer, or an inconclusive reply.
+    Unknown,
+}
+
+/// Sample the desktop's quiet state on a worker thread. Blocks briefly, without asking for
+/// permission, changing settings or starting a polling loop. Apply user mute separately.
+#[must_use]
+pub fn quiet_state() -> QuietState {
+    #[cfg(target_os = "linux")]
+    if let Ok(conn) = super::dbus::Connection::session() {
+        return quiet_state_on_bus(&conn);
+    }
+    #[cfg(windows)]
+    {
+        toast::quiet_state()
+    }
+    #[cfg(not(windows))]
+    {
+        QuietState::Unknown
+    }
+}
+
+#[cfg(any(windows, test))]
+fn windows_observation(mode: Option<i32>, focus: Option<bool>) -> QuietState {
+    match (mode, focus) {
+        (Some(1 | 2), _) | (_, Some(true)) => QuietState::Active,
+        (Some(0), Some(false)) => QuietState::Inactive,
+        _ => QuietState::Unknown,
+    }
+}
+
+/// Query a connected notification service's optional inhibition property on a worker.
+/// Reuse a connection for repeated observations. A missing service is never started.
+#[cfg(unix)]
+#[must_use]
+pub fn quiet_state_on_bus(conn: &super::dbus::Connection) -> QuietState {
+    fdo::quiet_state(conn)
+}
+
 /// How many notifications are tracked for click events at once, by default.
 pub const DEFAULT_MAX_IN_FLIGHT: usize = 8;
 
@@ -404,7 +450,22 @@ impl Limiter {
     }
 }
 
+/// A short-lived desktop activation token supplied along with a notification action.
+/// Pass it directly to a compatible window backend. Do not log or persist it.
+pub struct ActivationContext(String);
+
+impl ActivationContext {
+    /// Opaque startup or activation token.
+    #[must_use]
+    pub fn token(&self) -> &str {
+        &self.0
+    }
+}
+
 pub(crate) trait Backend: Send + Sync {
+    fn take_activation_context(&self, _route: &str) -> Option<ActivationContext> {
+        None
+    }
     /// Shows `n`; keeps `slot` (when given) until the notification is activated or closed.
     fn show(&self, n: &Notification, slot: Option<Slot>) -> Result<(), NotifyError>;
     /// Forgets tracked notifications that are too old to be reported on.
@@ -547,6 +608,14 @@ impl Notifier {
         };
         self.backend.show(n, slot)?;
         Ok(delivery)
+    }
+
+    /// Consume the activation context immediately after receiving an activated event.
+    /// Supply its route token, unique per pending notification. Returns None for unsupported
+    /// desktops, expired context or repeated calls. Does not raise a window by itself.
+    #[must_use]
+    pub fn take_activation_context(&self, route: &str) -> Option<ActivationContext> {
+        self.backend.take_activation_context(route)
     }
 
     /// Takes the notifications with `token` off the screen and out of the notification list, for
@@ -695,5 +764,27 @@ impl FakeNotifications {
             reason,
         });
         true
+    }
+}
+
+#[cfg(test)]
+mod quiet_tests {
+    use super::{QuietState::*, windows_observation};
+
+    #[test]
+    fn either_suppression_signal_wins_but_failed_queries_do_not_mean_off() {
+        for (mode, focus, want) in [
+            (None, None, Unknown),
+            (None, Some(false), Unknown),
+            (Some(0), None, Unknown),
+            (Some(0), Some(false), Inactive),
+            (Some(0), Some(true), Active),
+            (Some(1), Some(false), Active),
+            (Some(2), None, Active),
+            (None, Some(true), Active),
+            (Some(42), Some(false), Unknown),
+        ] {
+            assert_eq!(windows_observation(mode, focus), want);
+        }
     }
 }
