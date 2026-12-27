@@ -10,7 +10,7 @@ use gallery::{characters, workbench};
 use rusty_gui::clipboard::MemoryClipboard;
 use rusty_gui::graphics::{Fill, PathBuilder, Stroke, fill_path, stroke_path};
 use rusty_gui::{platform::headless::HeadlessHost, *};
-use std::{fs, path::PathBuf};
+use std::{fs, path::PathBuf, time::Duration};
 
 fn find(node: &LayoutNode, label: &str) -> Option<Rect> {
     if node.label == label {
@@ -686,5 +686,68 @@ fn door_lock() {
     r.host.widget.set_log(log(1111, "Noor locked"));
     r.leave();
     r.wait(12);
+    r.finish();
+}
+
+/// A song plays, a hand goes further into it, and the next record comes out of its cover.
+#[test]
+#[ignore]
+fn now_playing() {
+    let wave = |shift: usize| {
+        (0..120).map(move |i| {
+            let part = [0.35, 0.6, 0.95, 0.5, 1., 0.7][(i + shift) / 20 % 6];
+            part * (0.62 + 0.38 * ((i * 7919 % 101) as f32 / 100.))
+        })
+    };
+    let song = Track::new("Low Tide", "Paper Harbour")
+        .with_album("Slow Weather")
+        .with_length(Duration::from_secs(235))
+        .with_peaks(wave(0));
+    let card = NowPlaying::new(song)
+        .with_playing(true)
+        .with_position(Duration::from_secs(62))
+        .with_liked(true)
+        .with_size(GlanceSize::Large);
+    let mut r = Recorder::centered("now-playing", card, 480, 420);
+    let bar = r.bounds("Position");
+    let at = |part: f32| Point::new(bar.x + bar.width * part, bar.center().y);
+    let (button, modifiers) = (MouseButton::Left, Modifiers::default());
+    r.wait(16);
+    r.approach(at(0.27));
+    r.pressed = true;
+    r.host.dispatch(&Event::PointerDown {
+        pos: r.cursor,
+        button,
+        modifiers,
+    });
+    for i in 1..=24 {
+        let t = i as f32 / 24.;
+        r.cursor = at(0.27 + 0.36 * t * t * (3. - 2. * t));
+        r.host.dispatch(&Event::PointerMove(r.cursor));
+        r.wait(1);
+    }
+    r.pressed = false;
+    r.host.dispatch(&Event::PointerUp {
+        pos: r.cursor,
+        button,
+        modifiers,
+    });
+    assert!(matches!(
+        r.host.widget.take_change(),
+        Some(PlayChange::Seek(_))
+    ));
+    r.wait(12);
+    let next = r.bounds("Next").center();
+    r.approach(next);
+    r.press(3);
+    assert_eq!(r.host.widget.take_change(), Some(PlayChange::Next));
+    let song = Track::new("Two Sails", "Paper Harbour")
+        .with_album("Small Boats")
+        .with_length(Duration::from_secs(198))
+        .with_peaks(wave(50));
+    r.host.widget.set_track(song);
+    r.host.widget.set_liked(false);
+    r.leave();
+    r.wait(26);
     r.finish();
 }

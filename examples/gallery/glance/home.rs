@@ -1,5 +1,6 @@
 use super::Make;
 use rusty_gui::prelude::*;
+use std::time::Duration;
 
 fn thermostat(size: GlanceSize, state: GlanceState) -> Box<dyn Widget> {
     let mut card = Thermostat::new("Living room", 22.5)
@@ -245,6 +246,47 @@ fn unlocked(size: GlanceSize, state: GlanceState) -> Box<dyn Widget> {
     )
 }
 
+/// How loud a song is that begins quietly, has two loud parts and fades out.
+fn song() -> impl Iterator<Item = f32> {
+    (0..120).map(|i| {
+        let x = i as f32 / 120.;
+        let part = match i {
+            0..=17 => 0.3 + x * 1.2,
+            18..=43 => 0.58,
+            44..=63 => 0.92,
+            64..=79 => 0.46,
+            80..=107 => 0.98,
+            _ => 0.6 - (x - 0.9) * 4.6,
+        };
+        let beat = 0.62 + 0.38 * ((i * 7919 % 101) as f32 / 100.);
+        (part * beat).clamp(0.05, 1.)
+    })
+}
+fn music(size: GlanceSize, state: GlanceState) -> Box<dyn Widget> {
+    // Beside the live ones: it waits.
+    let track = Track::new("Low Tide", "Paper Harbour")
+        .with_album("Slow Weather")
+        .with_length(Duration::from_secs(235))
+        .with_peaks(song());
+    Box::new(
+        NowPlaying::new(track)
+            .with_playing(state.is_live())
+            .with_position(Duration::from_secs(84))
+            .with_liked(true)
+            .with_size(size),
+    )
+}
+fn radio(size: GlanceSize, state: GlanceState) -> Box<dyn Widget> {
+    let track = Track::new("Evening on the Coast", "Radio Lantern");
+    Box::new(
+        NowPlaying::new(track)
+            .with_playing(true)
+            .with_position(Duration::from_secs(1284))
+            .with_size(size)
+            .with_state(state),
+    )
+}
+
 /// Subject and card.
 pub const SAMPLES: &[(&str, Make)] = &[
     ("thermostat", thermostat),
@@ -260,4 +302,6 @@ pub const SAMPLES: &[(&str, Make)] = &[
     ("oven", oven),
     ("locked", locked),
     ("unlocked", unlocked),
+    ("music", music),
+    ("radio", radio),
 ];
