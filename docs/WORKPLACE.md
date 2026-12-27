@@ -267,6 +267,12 @@ the cross and choose **Undo** to put it back in the original language.
 The switch controls checking throughout the app. These example lists stay
 in memory and leave the system dictionaries unchanged.
 
+In the browser and in headless previews, select the sample sentence to see
+a spelling mark. The local checker knows one mistake for each language.
+Try correcting **recieve** to **receive**, or add the marked word to the
+personal dictionary and remove it again. Native windows use the system
+checker when available.
+
 ## App updates
 
 Open **Updates** in **Workspace**. Check for an update, then download it or

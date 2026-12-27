@@ -57,6 +57,15 @@ pub(super) fn build(screen: &str, wake: Option<Waker>) -> App {
         }
         std::mem::swap(&mut frame, &mut *other.frame);
         std::mem::swap(root, &mut *other.root);
+        // The checker belongs to the thread, the dictionary to the profile.
+        let data = frame.desk.store.borrow();
+        if data.settings.spelling != other.data.settings.spelling {
+            rusty_gui::spelling::set_enabled(data.settings.spelling);
+        }
+        if wake.is_none() {
+            rusty_gui::spelling::use_checker(data.spelling.checker(&frame.desk.store));
+        }
+        drop(data);
         frame.react(root, &Event::Wake);
         root.repaint();
     });

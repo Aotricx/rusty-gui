@@ -684,6 +684,7 @@ fn assemble(
     place: Rc<RefCell<&'static str>>,
     busy: Rc<Cell<bool>>,
 ) -> (Frame, Root, FakeNotifications) {
+    let preview = wake.is_none();
     let reminders = calendar::Reminders::new(screen, wake, &mut store.borrow_mut());
     let desk = Desk::new(store.clone());
     let (notices, desktop) = notices::Notices::new(desk.clone());
@@ -750,7 +751,7 @@ fn assemble(
     let (transfer, transfer_view) = transfer::Transfer::new(desk.clone());
     let (workspace, workspace_view) = workspace::Workspace::new(desk.clone());
     let (advanced, advanced_view) = advanced::Advanced::new(desk.clone());
-    let (spelling, spelling_view) = spelling::Spelling::new(desk.clone());
+    let (spelling, spelling_view) = spelling::Spelling::new(desk.clone(), preview);
     let (updates, updates_view) = updates::Updates::new(desk.clone());
     let (help, help_view) = help::Help::new(desk.clone());
     let (extension_panel, extension_panel_view) =
@@ -1110,6 +1111,7 @@ pub fn arrive(host: &mut HeadlessHost<Root>, screen: &str) {
             settle(host);
             host.click_on("Panorama.jpg")
         }
+        "spelling" => host.click_on("Try spelling"),
         "pdf-contents" => host.click_on("Document contents"),
         "pdf-notes" => host.click_on("Notes in this document"),
         "note-blocks" | "note-unsaved" => host.click_on("Append paragraph"),
