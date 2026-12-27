@@ -321,7 +321,7 @@ Because `rusty-gui` ships with `HeadlessHost` and `probe::audit_tree`, an AI age
 - **Working with AI Models:** [`ResponseCompare`](docs/site/ai-widgets.md), `TokenView`, `PromptTemplate`, `MemoryList`, `ImageGeneration`, `EvalBoard`, `HandoffGraph`, `ComputerSteps`, `RetrievalView`, `CostMeter`, `ToolCatalog`
 - **Voice & Sound:** [`Orb`](docs/site/voice.md), `Waveform`, `SoundTrack`, `RecordButton`, `LiveCaptions`
 - **Living Figures:** [`AnimatedNumber`](docs/site/figures.md), `BarChart`, `ActivityCalendar`, `Gauge`, `GlowFrame`
-- **Fields for More Than Text:** [`TagInput`](docs/site/fields.md), `CodeInput`, `StarRating`, `RangeSlider`, `DateRangePicker`, `CommandDial`
+- **Fields for More Than Text:** [`TagInput`](docs/site/fields.md), `CodeInput`, `NumberField`, `StarRating`, `RangeSlider`, `DateRangePicker`, `CommandDial`
 - **Messages, Tours & Boards:** [`ToastStack`](docs/site/guides.md), `GuidedTour`, `Stepper`, `KanbanBoard`, `CompareSlider`
 - **Overlays & Native OS:** `Dialog` (with dirty guard), `Sheet`, `Overlay`, `PromptCard`, `Popover`, `Tooltip`, `FileDialog`, `files` (choose, read, save and transfer in parts, also in browsers), `NativeMenuBar`, `TrayMenuConfig`, `AccessibilityTree`
 - **Pure-`std` Core Subsystems:** `color` (OKLCH), `theme` & `theme_presets`, `animation`, `font` & `ttf`, `paint` & `scene` & `renderer`, `graphics`, `image` & `png`, `layout_engine`, `text` & `clipboard`, `input` & `overlay`, `tree` & `runtime` (async executor + `FakeClock`), `markdown`, `terminal` (VT100 + POSIX PTY), `ipc` (JSON, HTTP/1.1, WebSocket RFC 6455, Unix JSON-RPC), `probe`

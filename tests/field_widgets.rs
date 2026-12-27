@@ -2,8 +2,8 @@
 mod kit;
 use kit::*;
 use rusty_gui::{
-    CodeInput, CommandDial, DateRange, DateRangePicker, DialItem, RangeSlider, SimpleDate,
-    StarRating, TagInput,
+    CodeInput, CommandDial, DateRange, DateRangePicker, DialItem, NumberField, RangeSlider,
+    SimpleDate, StarRating, TagInput,
     clipboard::{Clipboard, MemoryClipboard},
     locale::{self, Formats},
     prelude::*,
@@ -276,6 +276,92 @@ fn stars_of_others_cannot_be_changed() {
     click(&mut h, Point::new(r.x + 40., r.y + 40.));
     assert_eq!(h.widget.value(), 4.3);
     assert_eq!(h.widget.take_changed(), None);
+}
+
+// ---------------------------------------------------------------- NumberField
+
+fn days() -> NumberField {
+    NumberField::new(1., 31., 5.)
+        .with_unit("days")
+        .with_label("Every")
+}
+
+#[test]
+fn a_number_passes_the_probe_in_every_setting() {
+    audit(200, 120, days);
+    audit(360, 120, || {
+        NumberField::new(0., 9_999_999., 1_234_567.).with_decimals(2)
+    });
+    audit(200, 120, || {
+        NumberField::new(1., 9., 1.).with_unit("kilometers an hour")
+    });
+    audit(200, 120, || days().with_disabled(true));
+}
+
+#[test]
+fn a_number_is_typed_and_never_leaves_its_limits() {
+    let mut h = host(days(), 240, 80);
+    tab(&mut h);
+    let write = |h: &mut Host<NumberField>, text: &str| {
+        h.press_keys("secondary-a").unwrap();
+        say(h, text);
+    };
+    write(&mut h, "12");
+    assert_eq!(h.widget.take_changed(), Some(12.));
+    // On the way to a number nothing is lost, and what is none brings back the last one.
+    for (typed, value) in [("", 12.), ("many", 12.), ("400", 31.), ("0", 1.)] {
+        write(&mut h, typed);
+        assert!((1. ..=31.).contains(&h.widget.value()), "{typed:?}");
+        press(&mut h, Key::Enter);
+        assert_eq!(h.widget.value(), value, "{typed:?}");
+        assert!(h.widget.was_submitted());
+    }
+    // Leaving the field does the same as Enter.
+    write(&mut h, "99");
+    h.dispatch(&Event::FocusLost);
+    assert_eq!(h.widget.value(), 31.);
+}
+
+#[test]
+fn a_number_goes_up_and_down_with_keys_buttons_and_a_held_button() {
+    let weight = NumberField::new(0., 10., 2.25).with_step(0.5);
+    assert_eq!(weight.value(), 2.3, "as many decimals as the step");
+    let mut h = host(weight, 240, 80);
+    tab(&mut h);
+    press(&mut h, Key::ArrowUp);
+    assert_eq!(h.widget.value(), 2.5, "the next step from between two");
+    press(&mut h, Key::PageUp);
+    assert_eq!(h.widget.value(), 7.5);
+    press(&mut h, Key::ArrowDown);
+    assert_eq!(h.widget.take_changed(), Some(7.));
+    h.click_on("Decrease").unwrap();
+    assert_eq!(h.widget.value(), 6.5);
+    let more = at(&mut h, "Increase").center();
+    h.dispatch(&down(more));
+    assert_eq!(h.widget.value(), 6.5, "a finger may only want to scroll");
+    wait(&mut h, 600.);
+    let held = h.widget.value();
+    assert!((7.5..=8.5).contains(&held), "{held}");
+    h.dispatch(&up(more));
+    assert_eq!(h.widget.value(), held);
+    // At the limit the button is off.
+    press(&mut h, Key::PageUp);
+    assert_eq!(h.widget.value(), 10.);
+    let tree = h.accessibility_tree();
+    assert!(tree.find_by_name("Increase").unwrap().states.disabled);
+}
+
+#[test]
+fn a_number_that_the_app_writes_back_leaves_typing_alone() {
+    let mut h = host(NumberField::new(0., 9., 0.).with_step(0.1), 240, 80);
+    tab(&mut h);
+    h.press_keys("secondary-a").unwrap();
+    for letter in ["1", ",", "5"] {
+        say(&mut h, letter);
+        let value = h.widget.value();
+        h.widget.set_value(value);
+    }
+    assert_eq!(h.widget.value(), 1.5);
 }
 
 // ---------------------------------------------------------------- RangeSlider

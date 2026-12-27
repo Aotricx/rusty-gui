@@ -1,8 +1,8 @@
 //! Fields for answers that are not a line of text.
 use super::stage::{Parts, Stage};
 use rusty_gui::{
-    CodeInput, CommandDial, DateRange, DateRangePicker, DialItem, RangeSlider, SimpleDate,
-    StarRating, TagInput, prelude::*,
+    CodeInput, CommandDial, DateRange, DateRangePicker, DialItem, NumberField, RangeSlider,
+    SimpleDate, StarRating, TagInput, prelude::*,
 };
 
 fn day(month: u8, day: u8) -> SimpleDate {
@@ -96,6 +96,48 @@ pub fn stars() -> Stage<Stars> {
     Stage::new(parts, |_, _| false, |_| false)
 }
 
+/// A part and how many of it, and what they weigh together.
+pub struct Amount {
+    pub count: NumberField,
+    weight: NumberField,
+    said: Text,
+}
+impl Parts for Amount {
+    fn all(&self) -> Vec<&dyn Widget> {
+        vec![&self.count, &self.weight, &self.said]
+    }
+    fn all_mut(&mut self) -> Vec<&mut dyn Widget> {
+        vec![&mut self.count, &mut self.weight, &mut self.said]
+    }
+}
+impl Amount {
+    fn sum(&self) -> Text {
+        let sum = self.count.value() * self.weight.value();
+        Text::new(format!("{sum:.1} kg together"))
+    }
+}
+pub fn amount() -> Stage<Amount> {
+    let mut parts = Amount {
+        count: NumberField::new(1., 40., 6.)
+            .with_unit("boxes")
+            .with_label("Boxes"),
+        weight: NumberField::new(0., 30., 2.5)
+            .with_step(0.5)
+            .with_unit("kg each")
+            .with_label("Weight"),
+        said: Text::new(""),
+    };
+    parts.said = parts.sum();
+    let play = |s: &mut Amount, _| {
+        let changed = s.count.take_changed().or(s.weight.take_changed());
+        if changed.is_some() {
+            s.said = s.sum();
+        }
+        changed.is_some()
+    };
+    Stage::new(parts, play, |_| false)
+}
+
 /// Prices from and to, above the number of offers at every price.
 pub fn prices() -> Box<dyn Widget> {
     let offers = (0..36).map(|i| {
@@ -187,9 +229,10 @@ pub fn dial() -> Stage<Dial> {
 
 /// Every sample by the name the example takes, in the order the gallery shows them.
 #[allow(clippy::type_complexity)]
-pub const SAMPLES: [(&str, fn() -> Box<dyn Widget>); 6] = [
+pub const SAMPLES: [(&str, fn() -> Box<dyn Widget>); 7] = [
     ("tag-input", tags),
     ("code-input", || Box::new(code())),
+    ("number-field", || Box::new(amount())),
     ("star-rating", || Box::new(stars())),
     ("range-slider", prices),
     ("date-range-picker", dates),

@@ -1,4 +1,4 @@
-//! Tags, a one-time code, stars, a price range, a span of days and commands around the pointer.
+//! Tags, a one-time code, numbers, stars, a price range, a span of days and commands around the pointer.
 //!
 //! Run live, all of them or one:
 //!   cargo run --release --example fields

@@ -230,7 +230,8 @@ pub use widgets::{
     Waveform, WaveformStyle,
 };
 pub use widgets::{
-    CodeInput, CommandDial, DateRange, DateRangePicker, DialItem, RangeSlider, StarRating, TagInput,
+    CodeInput, CommandDial, DateRange, DateRangePicker, DialItem, NumberField, RangeSlider,
+    StarRating, TagInput,
 };
 pub use widgets::{
     CompareSlider, GuidedTour, KanbanBoard, KanbanCard, KanbanColumn, KanbanMove, Step, Stepper,

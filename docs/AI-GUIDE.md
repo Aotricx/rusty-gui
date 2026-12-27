@@ -372,6 +372,7 @@ Guide: [fields.md](site/fields.md). See `examples/fields.rs`.
 | Editable recipients | `TagInput` | `with_tokenizer(recipient_tokens)` respects quotes and escapes. Use `with_edit_on_backspace(true)`, `take_edit()` and `invalid_reason(index)`. Check `commit_draft()` for remaining input. See [people](../examples/people.rs). |
 | Directory choices | `IdentityToken` | `TagInput::with_identities` keeps the visible label separate from the submitted value. Use `accept` for a suggestion, `resolve` for a raw tag and `reconcile` after a directory refresh. Review `unresolved()` before submitting. |
 | A code from a message | `CodeInput` | `CodeInput::new(6).with_groups_of(3)`, `take_completed()`, `set_error` |
+| A number that is typed or stepped | `NumberField` | `NumberField::new(min, max, value)`, `with_step(0.5)`, `with_unit("kg")`, `with_decimals(2)`, `value()`, `take_changed()` |
 | A rating, or an average | `StarRating` | `StarRating::new(3.5).with_halves(true)`, `with_read_only(true)`, `take_changed()` |
 | Record or clear a keyboard shortcut | `ShortcutRecorder` | `ShortcutRecorder::new(action, binding)`, `with_suggestions`, `take_changed()` |
 | Review and edit permissions by role | `PermissionMatrix` | `PermissionMatrix::new(roles, actions)`, `with_grant`, `with_lock`, `granted` |

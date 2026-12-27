@@ -626,7 +626,8 @@ pub use widget_list::WidgetList;
 pub use window_root::WindowRoot;
 // Sound made visible.
 pub use fields::{
-    CodeInput, CommandDial, DateRange, DateRangePicker, DialItem, RangeSlider, StarRating, TagInput,
+    CodeInput, CommandDial, DateRange, DateRangePicker, DialItem, NumberField, RangeSlider,
+    StarRating, TagInput,
 };
 pub use fields::{IdentityToken, recipient_tokens};
 pub use figures::{

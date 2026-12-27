@@ -1,6 +1,6 @@
 # Fields for more than text
 
-Six fields for answers that are not a line of text: tags, a code from a message, stars, a span on a scale, a span of days, and commands in a circle around the pointer.
+Seven fields for answers that are not a line of text: tags, a code from a message, a number, stars, a span on a scale, a span of days, and commands in a circle around the pointer.
 
 They keep to the rules of the other fields. What the person changed is taken once with a `take_…` method after an event, errors stand in words below the field, and everything works with the keyboard, a mouse and a finger.
 
@@ -15,6 +15,7 @@ caption: The gallery section, running here. The right code is 246 810. For the c
 | --- | --- |
 | Labels, people or addresses | [`TagInput`](#taginput) |
 | A code from a message or an app | [`CodeInput`](#codeinput) |
+| How many, how heavy, how much | [`NumberField`](#numberfield) |
 | A rating | [`StarRating`](#starrating) |
 | From and to on a scale | [`RangeSlider`](#rangeslider) |
 | The first and the last day | [`DateRangePicker`](#daterangepicker) |
@@ -94,6 +95,32 @@ if let Some(entered) = code.take_completed() {
 - **Letters.** `with_letters(true)` takes them too. Anything else is left out while typing.
 - **Secret codes.** `with_masked(true)` shows dots and signals a secret field to the system keyboard. Debug output omits the digits even when the code is visible.
 - **Error.** The text stands below the cells and is read out. It goes with the next key.
+
+## NumberField
+
+A number, typed or changed with two buttons. `value()` is always a number within the limits, so you never read a half finished one. Someone who types 400 where 31 is the most gets 31 when they leave the field.
+
+```shot
+name: widget-number-field
+frame: window
+alt: A field with 6 boxes and one with 2.5 kg each, both with a minus and a plus button, and below them the sum of 15.0 kg
+```
+
+```rust
+use rusty_gui::NumberField;
+
+let mut every = NumberField::new(1., 31., 5.).with_unit("days").with_label("Repeat every");
+if let Some(days) = every.take_changed() {
+    println!("every {days} days");
+}
+let price = NumberField::new(0., f64::INFINITY, 12.5).with_step(0.5).with_decimals(2);
+assert_eq!(price.value(), 12.5); // and the field shows 12.50
+```
+
+- **Keyboard.** Up and Down go one step, with Shift or Page Up and Page Down ten. Enter takes the number, and `was_submitted()` tells about it.
+- **Buttons.** Hold one to go on. On a phone they do not open the keyboard.
+- **Decimals.** The step says how many a number may have. A comma is read as a decimal point too, and 1,000 as a thousand.
+- **Slider or field?** A [`Slider`](../AI-GUIDE.md) is quicker for a guess, such as the volume. Take this field when the person knows the number.
 
 ## StarRating
 
