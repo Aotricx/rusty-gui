@@ -326,6 +326,9 @@ One subject in three real layouts: small (160 by 160), medium (340 by 160) and l
 | A heart rate with live beats, hours of the day and zones | `HeartRate` | `HeartRate::new(72)`, `with_zones([HeartZone::new("Easy", 70, 95)])`, `with_resting`, `with_day`, `beat(832.)`, `set_bpm`, `selected_hour()` |
 | Goals of the day as rings, with the days before | `ActivityRings` | `ActivityRings::new([ActivityGoal::new("Move", 412., 520.).with_unit("kcal")])`, `with_days`, `set_value`, `take_changed()` |
 | A night with its phases of sleep | `SleepNight` | `SleepNight::new(23 * 60 + 12, [(SleepStage::Light, 24), (SleepStage::Deep, 48)])`, `set_night`, `asleep()`, `minutes(stage)`, `selected()` |
+| A workout in progress with a goal, a break and splits | `Workout` | `Workout::new("Evening run", seconds)`, `with_measures([WorkoutMeasure::new("Distance", "5.24", "km")])`, `with_goal("of 8 km", 0.65)`, `with_splits`, `set_elapsed`, `set_done`, `take_action()` |
+| A guide for calm breathing | `BreathingGuide` | `BreathingGuide::new([BreathPattern::new("Calm", [4., 1., 6., 1.])], 6)`, `start()`, `stop()`, `choose(1)`, `phase()`, `take_event()` |
+| Water through the day, with amounts to add | `WaterDay` | `WaterDay::new(2000.).with_drinks([(490, 250.)])`, `with_amounts([200., 300.])`, `with_format`, `set_drinks`, `total()`, `take_action()` |
 | Your own subject in the same frame | `GlanceCard` | `begin(bounds, ctx)` returns the size, `part(key, place, ctx)` moves a part between sizes, `paint_card`, `paint_picture`, `paint_words`, `advance` on a tick |
 
 ### Living Figures

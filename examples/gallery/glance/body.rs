@@ -151,9 +151,75 @@ fn sleep_sample(size: GlanceSize, state: GlanceState) -> Box<dyn Widget> {
     Box::new(night.with_size(size).with_state(state))
 }
 
+fn workout_sample(size: GlanceSize, state: GlanceState) -> Box<dyn Widget> {
+    let split = |i: usize, seconds: u32| {
+        let text = format!("{}:{:02}", seconds / 60, seconds % 60);
+        WorkoutSplit::new(i.to_string(), 3600. / f64::from(seconds), text)
+    };
+    Box::new(
+        Workout::new("Evening run", 24 * 60 + 36)
+            .with_measures([
+                WorkoutMeasure::new("Distance", "5.24", "km"),
+                WorkoutMeasure::new("Pace", "4:41", "/km"),
+                WorkoutMeasure::new("Heart rate", "148", "bpm"),
+                WorkoutMeasure::new("Energy", "386", "kcal"),
+            ])
+            .with_goal("of 8 km", 5.24 / 8.)
+            .with_splits([
+                split(1, 296),
+                split(2, 288),
+                split(3, 279),
+                split(4, 291),
+                split(5, 272),
+            ])
+            .with_size(size)
+            .with_state(state),
+    )
+}
+
+fn breathing_sample(size: GlanceSize, state: GlanceState) -> Box<dyn Widget> {
+    let patterns = [
+        BreathPattern::new("Calm", [4., 1., 6., 1.]),
+        BreathPattern::new("Even", [5., 0., 5., 0.]),
+        BreathPattern::new("Box", [4., 4., 4., 4.]),
+    ];
+    let mut guide = BreathingGuide::new(patterns, 6)
+        .with_size(size)
+        .with_state(state.clone());
+    if state.is_live() {
+        guide.seek(14.6);
+    }
+    Box::new(guide)
+}
+
+fn water_sample(size: GlanceSize, state: GlanceState) -> Box<dyn Widget> {
+    let drinks = [
+        (7 * 60 + 20, 300.),
+        (9 * 60 + 5, 200.),
+        (11 * 60 + 40, 250.),
+        (13 * 60 + 10, 400.),
+        (16 * 60 + 30, 200.),
+    ];
+    let litres = |v: f64| match v < 1000. {
+        true => (format!("{v:.0}"), "ml".into()),
+        false => ((v / 1000.).to_string(), "L".into()),
+    };
+    Box::new(
+        WaterDay::new(2000.)
+            .with_drinks(drinks)
+            .with_amounts([200., 300., 500.])
+            .with_format(litres)
+            .with_size(size)
+            .with_state(state),
+    )
+}
+
 /// Subject and card.
 pub const SAMPLES: &[(&str, Make)] = &[
     ("heart-rate", heart_sample),
     ("activity", rings_sample),
     ("sleep", sleep_sample),
+    ("workout", workout_sample),
+    ("breathing", breathing_sample),
+    ("water", water_sample),
 ];
