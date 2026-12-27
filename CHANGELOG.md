@@ -11,6 +11,11 @@
 - **Ctrl+Cmd+A in a `List`** is left to the application. It chose all rows.
 - **Files pasted into a terminal** use PowerShell quoting on Windows and POSIX quoting elsewhere. Use `Terminal::with_shell` or `set_shell` to select the actual shell, including `TerminalShell::Cmd`. For file drops, `TerminalShell::quote_paths` applies the same rules. A name containing a line break now leaves the prompt untouched.
 - **`DataPanel::read`** builds a column of native controls from a bounded JSON description. It reports selections and button presses to the host and marks omitted parts.
+- **`DataPanel`** now displays code, tables, status badges and progress bars.
+- **Panel buttons** support priority and disabled state. `DataPanel::take_link` reports the displayed address for host review.
+- **`DataPanel::reread`** keeps edits in matching fields when the panel changes. Multiline editors grow as you type.
+- **Panel pictures** can show captions and zoom on press. `DataPanel::reread_with_states` accepts host-supplied loading and failure states.
+- **`DataPanel` secret fields** are masked and omitted from `values()`. Hosts can use `consume_secret` to read and clear a single field.
 - **A dialog marked `with_danger` begins on its other button**, so that a stray Enter deletes nothing.
 - **`NavigationNode::with_menu`** gives a folder its own commands. The `NavigationTree` shows them after a secondary click, a long press, Shift+F10 or the button at the end of the row, and reports `NavigationEvent::Command`. This is a new case for a `match` over `NavigationEvent`. A secondary click on a row without a menu is reported once and no longer twice.
 - **`FormRow::set_error`** says below a control what is wrong with it. A screen reader reads it at once and with the control.

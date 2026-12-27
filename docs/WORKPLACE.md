@@ -292,3 +292,32 @@ the cache keeps these settings. Clearing all data restores the defaults.
 Choose **View log** on an installed extension. Filter by a word, time or severity,
 then select an entry to see the full line or copy it. The log records events
 such as a failed download without recording what you typed in the panel.
+
+## Working in extension panels
+
+### Poll results
+
+Open **Quick polls** after retrying the extension. The last poll shows turnout,
+a table of votes and a copyable example of the result data.
+
+### Harbour guide
+
+In **Tide clock**, choose **Harbour guide** to review the address. Confirm to
+read a local guide, or cancel to keep working. No network request is made.
+
+### Drafts
+
+Write a question over several lines. **Refresh results** replaces the results
+without losing the question, including line breaks.
+
+### Harbour picture
+
+Press the pier picture to switch between fit and actual pixels. **Refresh
+picture** shows a waiting message, then the picture or an offline message.
+Refresh after reconnecting to see the picture again.
+
+### Unsaved extension settings
+
+Use **Show** to check an example access key. **Discard changes** returns to
+the last save and clears the key field. Saving keeps only an indication that
+a key was entered. The key itself stays out of preferences and the log.

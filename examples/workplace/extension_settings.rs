@@ -4,14 +4,16 @@ use rusty_gui::{ipc::JsonValue, prelude::*};
 
 const TIDES: &str = r#"[
  {"type":"input","id":"title","label":"Home harbour","value":"Cove Point"},
- {"type":"number","id":"minutes","label":"Minutes ahead","hint":"How early to show a reminder","value":"15"},
+ {"type":"secret","id":"access","label":"Access key","hint":"Optional · Use an example value."},
+ {"type":"number","id":"minutes","label":"Minutes ahead","value":"15"},
  {"type":"choice","id":"mode","label":"Show reminders for","items":["Both tides","High water","Low water"],"value":0},
  {"type":"switch","id":"notify","label":"Show reminders","value":true},
- {"type":"tags","id":"places","label":"Other harbours","hint":"Press Enter after each name.","value":["Sand Bay","North Quay"]}
+ {"type":"tags","id":"places","label":"Other harbours","hint":"Press Enter after each name.","value":["Sand Bay"]}
 ]"#;
 
 const GENERAL: &str = r#"[
  {"type":"input","id":"title","label":"Workspace name","value":"Gallery"},
+ {"type":"secret","id":"access","label":"Access key","hint":"Optional · Use an example value."},
  {"type":"number","id":"minutes","label":"Refresh interval","hint":"In minutes","value":"30"},
  {"type":"choice","id":"mode","label":"Activity","items":["All events","Only problems"]},
  {"type":"switch","id":"notify","label":"Show notifications","value":true},
@@ -25,6 +27,7 @@ pub struct ExtensionSettings {
     selected: Option<&'static str>,
     form: DataPanel,
     save: Shared<Button>,
+    discard: Shared<Button>,
 }
 impl ExtensionSettings {
     pub fn new(desk: Desk) -> (Self, impl Widget + 'static) {
@@ -41,9 +44,25 @@ impl ExtensionSettings {
                 selected: None,
                 form: DataPanel::default(),
                 save: main_button("Save settings"),
+                discard: shared(Button::new("Discard changes")),
             },
             columns,
         )
+    }
+
+    fn reload(&mut self) {
+        let index = self
+            .desk
+            .store
+            .borrow()
+            .extensions
+            .iter()
+            .position(|e| Some(e.id) == self.selected);
+        if let Some(index) = index {
+            self.open(&Target::Page("extension-settings", index as u64));
+        } else {
+            self.unavailable();
+        }
     }
 
     fn unavailable(&mut self) {
@@ -77,16 +96,35 @@ impl Screen for ExtensionSettings {
             DataPanel::read(source, &Theme::default_dark(), &Default::default(), saved);
         self.form = form;
         let s = space();
-        let content = Column::new()
-            .with_gap(s.s5)
+        let mut content = Column::new()
+            .with_gap(s.s3)
             .push_sized(PageHeader::new(e.name), rest())
-            .push_sized(view, rest())
-            .push_sized(Rule::horizontal(), rest())
-            .push(self.save.clone());
+            .push_sized(view, rest());
+        if data.extension_storage.has_key(e.id) {
+            content = content.push_sized(Text::new("Access key set").tone(Tone::Neutral), rest());
+        }
+        content = content.push_sized(Rule::horizontal(), rest()).push_sized(
+            WrapRow::new()
+                .with_gap(s.s2)
+                .push(self.save.clone())
+                .push(self.discard.clone()),
+            rest(),
+        );
         put(&self.body, content);
     }
     fn react(&mut self, root: &mut Root, _: &Event) {
-        if went_back(&self.columns, &self.desk) || !self.save.borrow_mut().was_clicked() {
+        if went_back(&self.columns, &self.desk) {
+            self.form = DataPanel::default();
+            put(&self.body, Space::fill());
+            self.selected = None;
+            return;
+        }
+        if self.discard.borrow_mut().was_clicked() {
+            self.reload();
+            root.repaint();
+            return;
+        }
+        if !self.save.borrow_mut().was_clicked() {
             return;
         }
         let Some(id) = self.selected else { return };
@@ -124,10 +162,14 @@ impl Screen for ExtensionSettings {
                 .trouble("Settings are incomplete. Nothing was saved.");
             return;
         }
+        let supplied_key = self.form.consume_secret("access", |_| {});
         self.desk
             .store
             .borrow_mut()
-            .save_extension_settings(id, values);
+            .save_extension_settings(id, values, supplied_key);
+        if supplied_key {
+            self.reload();
+        }
         self.desk.say("Settings saved", None);
     }
     fn refresh(&mut self) {
