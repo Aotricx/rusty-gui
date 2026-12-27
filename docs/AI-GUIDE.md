@@ -112,7 +112,7 @@ See [`examples/phone.rs`](../examples/phone.rs) for all of them in one app, and 
 | Need | Widget | Key Constructors & Methods |
 |---|---|---|
 | Selectable text | `Text` | `Text::new("...")`, `set_text("...")`, wrapping, ellipsis, drag select, `Cmd/Ctrl+C` |
-| Formatted editing (notes, mail, messages) | `RichTextEditor` | `RichTextEditor::new().with_people(people)`, `set_markdown` / `set_html` / `set_prosemirror`, `markdown(ImageSyntax)` / `html()` / `prosemirror()`, `take_changed()`, `editor_mut()` for toolbar commands |
+| Formatted editing (notes, mail, messages) | `RichTextEditor` | `RichTextEditor::new().with_people(people)`, `set_markdown` / `set_html` / `set_prosemirror`, `markdown(ImageSyntax)` / `html()` / `prosemirror()`, `take_changed()`, `try_edit_committed(revision, command)` for toolbar commands and completions |
 | Excalidraw diagrams | `diagram::DiagramEditor` | `DiagramEditor::with_scene(Scene::parse(text)?)`, `state_mut()`, `scene.to_json_string()`, `export_png` / `export_svg` |
 | Styled text + links | `RichText` | `RichText::new([TextSpan::new("New: ").weight(FontWeight::Bold), TextSpan::new("Docs").link(7)])`, `take_activated()` returns the number of the link |
 | Full Markdown document | `MarkdownView` | `MarkdownView::new(markdown_str)`, headings, tables, nested lists, tasks and quotes, links and bare web addresses, embedded `CodeBlock`s. For a reply that arrives in chunks use `StreamingText`, which reads each line once |
@@ -656,6 +656,12 @@ In a checked field, paths, addresses, names of files and functions, words with d
 - A text widget of your own reports its words with `Semantics::with_misspelled`, and the window adds the menu.
 
 ## Input methods
+
+For an external completion list, leave `RichTextEditor` people empty and anchor it at
+`Widget::ime_cursor_rect`. Let the input method handle Enter while `is_composing()`.
+Keep the selection and `editor().revision()` with a delayed result. Check the selection
+and call `try_edit_committed` with that revision. It skips stale, composing and read-only
+documents. The existing `editor_mut()` still provides direct model access.
 
 A text widget of your own handles `Event::Ime` and returns the caret from `Widget::ime_cursor_rect`. Draw `ImeEvent::Preedit` in the line, not in the document, and put the caret at `selection.end` inside it, or at the end of the text without one: the candidate window opens there. When the person clicks elsewhere or the window loses the keyboard, the host sends the marked text as a `Commit` first, so nothing half typed is lost. Do the same on `Event::FocusLost`, which also comes when Tab goes on. Only `ImeEvent::Cancel` takes the text back. For a password, call `input::set_ime_secret()` before returning the caret, so no input method sees the keys. The same code runs with `NSTextInputClient` on macOS and with IBus, Fcitx, dead keys and Compose on Linux. Try it in the `typing` example.
 
