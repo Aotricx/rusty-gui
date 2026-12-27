@@ -51,6 +51,15 @@ pub struct Forecast {
     range: Option<(f64, f64)>,
     sky: Sky,
 }
+/// What is known about an hour.
+pub(in crate::widgets) struct Reading<'a> {
+    pub place: &'a str,
+    pub celsius: f64,
+    pub feels: Option<f64>,
+    pub chance: Option<u8>,
+    pub range: Option<(f64, f64)>,
+    pub sky: Sky,
+}
 /// The lit part of a young moon: its round limb, then back along the edge of the shadow.
 fn crescent(center: Point, radius: f32) -> Vec<Point> {
     // The light comes from below, where the sun went down.
@@ -157,16 +166,37 @@ impl Forecast {
         })
     }
     fn phase(&self) -> (bool, f32) {
-        let elapsed = (u16::from(self.hour) * 60 + 1440 - self.rise) % 1440;
-        let length = (self.set + 1440 - self.rise) % 1440;
+        self.phase_at(f32::from(self.hour) * 60.)
+    }
+    /// Whether the sun is up at a minute of the day, and how much of the day or night is over.
+    fn phase_at(&self, minute: f32) -> (bool, f32) {
+        let elapsed = (minute - f32::from(self.rise)).rem_euclid(1440.);
+        let length = f32::from((self.set + 1440 - self.rise) % 1440);
         if elapsed < length {
-            (true, f32::from(elapsed) / f32::from(length))
+            (true, elapsed / length)
         } else {
-            (
-                false,
-                f32::from(elapsed - length) / f32::from(1440 - length),
-            )
+            (false, (elapsed - length) / (1440. - length))
         }
+    }
+    /// Degrees of this hour, the lowest and the highest, without the letter of the unit.
+    pub(in crate::widgets) fn degrees(&self, value: f64) -> String {
+        let mut text = self.scale().format(value);
+        text.pop();
+        text
+    }
+    /// What the glance card shows of an hour.
+    pub(in crate::widgets) fn reading(&self) -> Reading<'_> {
+        Reading {
+            place: &self.place,
+            celsius: self.celsius,
+            feels: self.feels,
+            chance: self.chance,
+            range: self.range,
+            sky: self.sky,
+        }
+    }
+    pub(in crate::widgets) fn set_unit(&mut self, unit: TemperatureUnit) {
+        self.unit = Some(unit);
     }
     fn extras(&self, t: &Theme, width: f32) -> Vec<String> {
         let unit = self.scale();
@@ -212,8 +242,14 @@ impl ScenePage for Forecast {
         format!("{}   ·   {}", time(u16::from(self.hour) * 60), sky)
     }
     fn draw(&self, c: &mut Canvas<'_>, r: Rect, t: &Theme) {
+        self.draw_at(f32::from(self.hour) * 60., c, r, t);
+    }
+}
+impl Forecast {
+    /// Draws the sky of this hour with the sun or the moon where it is at a minute of the day.
+    pub(in crate::widgets) fn draw_at(&self, minute: f32, c: &mut Canvas<'_>, r: Rect, t: &Theme) {
         let [blue, amber, sea, gold, violet] = [0, 1, 2, 3, 6].map(|i| data_color(t, i));
-        let (sun, phase) = self.phase();
+        let (sun, phase) = self.phase_at(minute);
         let light = (phase * std::f32::consts::PI).sin();
         let ink = if t.mode == ThemeMode::Dark {
             t.palette.surface
@@ -499,7 +535,7 @@ impl WeatherPanel {
                 0.
             }
     }
-    fn sign(c: &mut Canvas<'_>, r: Rect, h: &Forecast, t: &Theme) {
+    pub(in crate::widgets) fn sign(c: &mut Canvas<'_>, r: Rect, h: &Forecast, t: &Theme) {
         let s = t.spacing;
         let ink = t.palette.muted;
         let p = r.center();

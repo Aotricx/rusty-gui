@@ -17,6 +17,7 @@
 - **`ArrivalCard`** follows a parcel, a meal or a ride to your door. The map holds the vehicle and the door and moves closer as the way gets shorter.
 - **`CompassCard`** turns its dial under a fixed mark. An arc shows how far to turn to reach a place, or how far you are off a direction you hold.
 - **`TrackCard`** stands the way of a run, a ride or a hike in space, as high as the ground was. Drag along the heights to see each place on both pictures.
+- **`WeatherCard`** brings the sky of `WeatherPanel` into three sizes. Go along the temperatures of the day, and the sun and the moon travel over the picture.
 - **`Thermostat`** sets the temperature of a room on a dome you drag, and shows the plan of the day. **`RoomLight`** switches, dims and tints a lamp in the color it gives. [Glance cards for the home](docs/site/glance-home.md)
 - **`CarCharge`** shows how far a car is charged by filling the car itself. Start, stop and set the limit on the card. [Glance cards for the home](docs/site/glance-home.md#carcharge)
 - **`SleepNight`** draws a night as one line through the depths of sleep, in the colors of dusk. Point at a phase to see when it began and ended. [Body and health at a glance](docs/site/glance-body.md#sleepnight)

@@ -294,3 +294,39 @@ fn a_track_grows_while_one_runs_and_shows_the_place_one_looks_at() {
     assert_eq!(h.widget.looked_at(), None);
     assert!(h.audit().is_empty());
 }
+
+#[test]
+fn the_weather_goes_through_the_hours_and_comes_back_to_now() {
+    let mut h = large(travel::weather(16));
+    h.layout();
+    assert!(!h.is_tick_armed());
+    let hour = |h: &HeadlessHost<WeatherCard>| h.widget.looked_at().map(Forecast::hour);
+    h.press_key(Key::Tab);
+    h.press_key(Key::ArrowRight);
+    assert_eq!(hour(&h), Some(17));
+    h.press_key(Key::End);
+    assert_eq!(hour(&h), Some(15));
+    assert!(format!("{:?}", h.accessibility_tree()).contains("Partly cloudy"));
+    h.press_key(Key::Escape);
+    assert_eq!(hour(&h), None);
+
+    // Under the mouse the sun glides, and it goes back when the mouse leaves.
+    let mut h = large(travel::weather(16));
+    let now = h.render();
+    h.dispatch(&Event::PointerMove(Point::new(120., 300.)));
+    assert_eq!(hour(&h), Some(0));
+    assert!(settle(&mut h) > 0);
+    h.dispatch(&Event::PointerMove(Point::new(120., 20.)));
+    assert_eq!(hour(&h), None);
+    settle(&mut h);
+    assert!(h.render().data == now.data);
+
+    // The small size has no hours, so number and sky are those of now.
+    let small = |card: WeatherCard| {
+        let size = GlanceSize::Small.ideal_size();
+        host(card, size, Theme::default_light(), false).render()
+    };
+    let mut later = travel::weather(16);
+    later.look_at(Some(3));
+    assert!(small(later).data == small(travel::weather(16)).data);
+}

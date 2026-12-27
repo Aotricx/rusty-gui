@@ -8,6 +8,7 @@
 | Follow a parcel, a meal or a ride | [`ArrivalCard`](#arrivalcard) |
 | Find a direction | [`CompassCard`](#compasscard) |
 | Look back at a run, a ride or a hike | [`TrackCard`](#trackcard) |
+| Show the weather | [`WeatherCard`](#weathercard) |
 
 A glance card answers one question. It has three layouts of their own: small for one number
 or shape, medium with what belongs around it, and large with the whole story and its controls.
@@ -235,3 +236,42 @@ Escape lets go. `with_format` writes the place in your units. `looked_at` and `l
 another picture of the same track, such as your own map, at the same place. The track is read at
 120 even steps, so a place can be a few meters beside the one you asked for. The card is about the
 way; for times, pace and laps use [`Workout`](glance-body.md).
+
+## WeatherCard
+
+Show the sky and the temperature now, and how the day goes on.
+
+```shot
+name: widget-forecast
+frame: window
+alt: An afternoon sky over hills with the temperature in Fern Bay, small, medium and large, with the hours ahead and evening rain
+```
+
+```rust
+use rusty_gui::prelude::*;
+
+let mut card = WeatherCard::new([
+    Forecast::new("Fern Bay", 16, 18.5, Sky::PartlyCloudy)
+        .with_daylight(400, 1190)
+        .with_range(8., 19.),
+    Forecast::new("Fern Bay", 17, 17.5, Sky::Rain)
+        .with_daylight(400, 1190)
+        .with_rain_chance(80),
+])
+.with_unit(TemperatureUnit::Celsius);
+card.look_at(Some(1));
+assert_eq!(card.looked_at().map(Forecast::hour), Some(17));
+```
+
+The first `Forecast` is now, and the others follow hour by hour. One is enough for the small and
+the medium size. Give each hour the sunrise and the sunset, and the sun and the moon stand where
+they are at that hour. Blue bars show a chance of rain of 20 percent or more.
+
+Point at the temperatures of the large size or drag along them, and the sky, the number and the
+words change to that hour. With the keyboard, press Tab and use the arrow keys, Home and End.
+Escape goes back to now. Screen readers hear the time, the temperature, the sky and the chance of
+rain of each hour.
+
+Temperatures come in Celsius and are written in the unit of the region unless you choose one.
+`WeatherWords` holds the words in your language. For a forecast to browse in a larger panel, use
+[`WeatherPanel`](scenes.md#weatherpanel). The hills are a drawing and not the place itself.
