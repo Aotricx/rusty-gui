@@ -62,6 +62,36 @@ mod toast;
 #[cfg(windows)]
 mod windows;
 
+/// A momentary observation for optional incoming sounds. Independent of permission to notify.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum QuietState {
+    /// The desktop is suppressing interruptions.
+    Active,
+    /// The supported desktop reports normal delivery.
+    Inactive,
+    /// No supported observer, or an inconclusive reply.
+    Unknown,
+}
+
+/// Sample the desktop's quiet state on a worker thread. Blocks briefly, without asking for
+/// permission, changing settings or starting a polling loop. Apply user mute separately.
+#[must_use]
+pub fn quiet_state() -> QuietState {
+    #[cfg(target_os = "linux")]
+    if let Ok(conn) = super::dbus::Connection::session() {
+        return quiet_state_on_bus(&conn);
+    }
+    QuietState::Unknown
+}
+
+/// Query a connected notification service's optional inhibition property on a worker.
+/// Reuse a connection for repeated observations. A missing service is never started.
+#[cfg(unix)]
+#[must_use]
+pub fn quiet_state_on_bus(conn: &super::dbus::Connection) -> QuietState {
+    fdo::quiet_state(conn)
+}
+
 /// How many notifications are tracked for click events at once, by default.
 pub const DEFAULT_MAX_IN_FLIGHT: usize = 8;
 

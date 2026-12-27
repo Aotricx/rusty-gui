@@ -18,6 +18,24 @@ const PATH: &str = "/org/freedesktop/Notifications";
 /// A tracked notification nobody ever reports on is forgotten after this long.
 const EXPIRY: Duration = Duration::from_secs(600);
 
+pub(super) fn quiet_state(conn: &Connection) -> super::QuietState {
+    use super::QuietState;
+    let mut get = Message::method_call(DEST, PATH, "org.freedesktop.DBus.Properties", "Get")
+        .with_body(vec![Value::str(DEST), Value::str("Inhibited")]);
+    get.flags |= 2; // NO_AUTO_START
+    let reply = conn.call(get, Duration::from_millis(500)).ok();
+    match reply
+        .as_ref()
+        .and_then(|m| m.body.first())
+        .and_then(Value::as_variant)
+        .and_then(Value::as_bool)
+    {
+        Some(true) => QuietState::Active,
+        Some(false) => QuietState::Inactive,
+        None => QuietState::Unknown,
+    }
+}
+
 struct Live {
     token: String,
     since: Instant,

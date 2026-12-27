@@ -379,6 +379,38 @@ mod fdo {
     }
 
     #[test]
+    fn observing_quiet_state_is_read_only_uncached_and_distinguishes_absence() {
+        use rusty_gui::platform::notify::{QuietState, quiet_state_on_bus};
+        let bus = server_bus();
+        let conn = Connection::connect_address(&bus.address()).unwrap();
+        for (value, expected) in [
+            (None, QuietState::Unknown),
+            (Some(true), QuietState::Active),
+            (Some(false), QuietState::Inactive),
+        ] {
+            bus.set_handler(move |m| {
+                if m.member.as_deref() != Some("Get")
+                    || m.body != [Value::str(IFACE), Value::str("Inhibited")]
+                    || m.flags & 2 == 0
+                {
+                    return FakeReply::Error(
+                        "org.freedesktop.DBus.Error.InvalidArgs".into(),
+                        "Unexpected query".into(),
+                    );
+                }
+                match value {
+                    Some(v) => FakeReply::Return(vec![Value::variant(Value::Bool(v))]),
+                    None => FakeReply::Error(
+                        "org.freedesktop.DBus.Error.ServiceUnknown".into(),
+                        "Missing service".into(),
+                    ),
+                }
+            });
+            assert_eq!(quiet_state_on_bus(&conn), expected);
+        }
+    }
+
+    #[test]
     fn notify_sends_a_well_formed_call() {
         let bus = server_bus();
         let conn = Connection::connect_address(&bus.address()).expect("conn");

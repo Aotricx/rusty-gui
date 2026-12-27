@@ -121,7 +121,12 @@ fn main() {
     let result = match which.as_str() {
         "tray" => tray_demo(),
         "notify" => notify_demo(),
-        _ => Err("usage: desktop_services tray|notify".to_string()),
+        "quiet" => {
+            // A one-shot query before starting a UI loop. Does not send a notification.
+            println!("{:?}", rusty_gui::platform::notify::quiet_state());
+            Ok(())
+        }
+        _ => Err("usage: desktop_services tray|notify|quiet".to_string()),
     };
     if let Err(e) = result {
         eprintln!("{e}");
