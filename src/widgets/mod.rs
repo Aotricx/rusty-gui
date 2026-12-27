@@ -431,6 +431,7 @@ pub use activity::{
 };
 pub use adaptive_panel::AdaptivePanel;
 pub use agenda::{Agenda, AgendaAction, Availability, Meeting, Rsvp};
+pub use agent::quota_window::{QuotaWindow, ResetState};
 pub use agent::workbench::{
     AnswerState, AnswerVote, CatalogTool, CompareEvent, ComparedAnswer, ComputerStep,
     ComputerSteps, ComputerStepsEvent, CostEvent, CostMeter, CostOutlook, EvalBoard, EvalCase,

@@ -127,6 +127,8 @@ See [`examples/phone.rs`](../examples/phone.rs) for all of them in one app, and 
 | Live Markdown page | `LiveNote` | `LiveNote::new(SourceBlocks::parse(text))`, `set_mode(NoteMode::Reader)`, `Live` or `Raw`, `activate_at(byte)`, `source()`, `take_edit()`, `take_activated_link()`. Give the page the available height. See [live note](../examples/live_note.rs). |
 | Lossless Markdown edits | `SourceBlocks` | `SourceBlocks::parse(text)`, `blocks()`, `at(byte)`, `replace(range, text)`. Save `source()` directly. Apply `edit.inverse()` to undo. Stale plans fail without changing the source. |
 | Full Markdown document | `MarkdownView` | `MarkdownView::new(markdown_str)`, headings, tables, nested lists, tasks and quotes, links and bare web addresses, embedded `CodeBlock`s. For a reply that arrives in chunks use `StreamingText`, which reads each line once |
+| Inspect mail before displaying images | [`widgets::email::body_parts`](../examples/mail_reader.rs) | Walk ordered text, quoted regions, image references and explicit omissions. Resolve embedded IDs only against this message. Leave remote images blocked until allowed. |
+| Full Markdown document | `MarkdownView` | Preview `hovered_link()` separately from `take_activated_link()`. `MarkdownView::new(markdown_str)`, headings, tables, nested lists, tasks and quotes, links and bare web addresses, embedded `CodeBlock`s. For a reply that arrives in chunks use `StreamingText`, which reads each line once |
 | Syntax-highlighted code | `CodeBlock` | `CodeBlock::new(Language::Rust, source)`, line numbers + Copy button |
 | Full terminal emulator | `Terminal` | `Terminal::new()` + `with_pty(pty)` / `with_clipboard`; alternate screen, scroll regions, wide/emoji/combining cells, SGR + truecolor, mouse 1000/1002/1003 (legacy, 1005, 1015, SGR 1006), bracketed paste, focus events, kitty keyboard flags, OSC 0/2/4/7/8/10-12/52 (52 denied unless `ClipboardAccess` allows it), DA/DSR/CPR/DECRQM/DECRQSS/XTVERSION replies, reflow resize, search, link detection, `serialize()`/`restore()` (including a held 2026 frame), keypad-aware `encode_key_at` (`KeyDown.keypad`). `FontRole::Mono` defaults to a fixed-pitch system face (`font::default_mono_family`); `font::set_family(FontRole::Mono, ..)` picks another. Custom painters draw box and block glyphs with `widgets::terminal::boxdraw::draw`. Headless-test via `TerminalState::feed_bytes` |
 | Card / Tiles | `Card`, `Tile`, `TileStrip` | `Card::new().with_title("...").with_subtitle("...").with_footer_text("...")`. It holds text, not other widgets |
@@ -178,6 +180,7 @@ All of them treat text from a model as untrusted, queue what the person did (`wh
 
 | Need | Widget | Key Constructors & Methods |
 |---|---|---|
+| One-time approval | `Confirmation` | `Confirmation::new(title, detail).with_always_allowed(false).with_autofocus(true)` keeps Deny first. Consume `take_decision()` once per card. See [review](../examples/assistant_review.rs). |
 | Two to four answers side by side | `ResponseCompare` | `ResponseCompare::new(vec![ComparedAnswer::new("a", "Swift 3")])`, `with_blind(true)`, `push_text` while it streams, `set_state`, `CompareEvent::{Voted, Stop, Retry}` |
 | How sure a model was of each word | `TokenView` | `TokenView::new(vec![ScoredToken::new("Paris", 0.92)])`, `with_branching(true)` for `TokenEvent` |
 | Prompt with variables to fill in | `PromptTemplate` | `PromptTemplate::new("Write to {{name}}")` `.with_variable(PromptVariable::new("name"))`, `problem(name)`, `rendered()`, `take_submitted()` |
@@ -187,7 +190,9 @@ All of them treat text from a model as untrusted, queue what the person did (`wh
 | Work passing between agents | `HandoffGraph` | `HandoffGraph::new(agents, handoffs)`, `set_agent`, `set_handoff_state`, `take_opened()` |
 | What an agent did on a screen | `ComputerSteps` | `ComputerSteps::new(vec![ComputerStep::new(StepAction::Open("...".into()))])`, `push` while it runs, `ComputerStepsEvent::{Stop, Selected}` |
 | Passages found and used | `RetrievalView` | `RetrievalView::new(query, vec![Passage::new("1", "Handbook", "...")])`, `PassageUse::{Found, Read, Used}`, `RetrievalEvent` |
+| Remaining quota | `QuotaWindow` | `set_usage(32, Some(50))`, `set_reset("in 3 hours · 16:00", ResetState::Current)`. Report stale or elapsed readings until fresh data arrives. |
 | Spend against a limit | `CostMeter` | `CostMeter::new("June", 200.0)`, `outlook()`, `CostEvent::{ChangeLimit, StopAtLimit}` |
+| Tool outcome | `ToolCall` | `with_icon(icon).with_summary(target)` keeps the target distinct. Use `set_not_run(reason)` for skipped work and `is_open()` to reveal a related diff. `set_state` clears the reason. |
 | Tools and their permissions | `ToolCatalog` | `ToolCatalog::new(vec![CatalogTool::new("mail.send", "Mail", "Send mail")])`, `ToolPermission::{Allow, Ask, Block}`, `ToolCatalogEvent` |
 
 ### Voice & Sound

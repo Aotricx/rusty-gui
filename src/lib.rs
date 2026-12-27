@@ -135,6 +135,7 @@ pub use widget::{LayerEntry, LayerKind, LayerStack, Shared, UiContext, Widget, W
 pub use widgets::ListAction;
 pub use widgets::MatrixView;
 pub use widgets::WidgetList;
+pub use widgets::agent::quota_window::{QuotaWindow, ResetState};
 pub use widgets::agent::workbench::{
     AnswerState, AnswerVote, CatalogTool, CompareEvent, ComparedAnswer, ComputerStep,
     ComputerSteps, ComputerStepsEvent, CostEvent, CostMeter, CostOutlook, EvalBoard, EvalCase,

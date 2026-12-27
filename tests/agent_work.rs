@@ -1350,3 +1350,135 @@ fn queue_touch_targets_keep_their_gap() {
     assert!(remove.x - edit.right() >= 8. - 0.01);
     assert!(h.audit().is_empty(), "{:#?}", h.audit());
 }
+
+#[test]
+fn one_time_approval_has_only_two_choices_and_ignores_late_input() {
+    for theme in [Theme::default_light(), Theme::default_dark()] {
+        for (width, compact) in [(560, false), (320, true), (390, true)] {
+            let mut h = HeadlessHost::new(
+                confirm().with_autofocus(true).with_always_allowed(false),
+                theme.clone(),
+                width,
+                480,
+                2.,
+                compact,
+            );
+            assert!(h.audit().is_empty(), "{:?}", h.audit());
+            assert!(!has(&mut h, "Always allow"));
+            assert!(h.widget.always_bounds().is_none());
+            let yes = node(&mut h, "Approve");
+            let no = node(&mut h, "Deny");
+            if compact {
+                assert!(yes.bounds.x - no.bounds.right() >= theme.spacing.touch_gap);
+            }
+            h.dispatch(&Event::FocusGained);
+            h.dispatch(&key(Key::Character('y')));
+            h.perform_accessibility_action(yes.id, &AccessAction::Focus);
+            for _ in 0..2 {
+                h.dispatch(&key(Key::Enter));
+            }
+            h.widget.resolve(Decision::AlwaysAllow);
+            assert_eq!(h.widget.take_decision(), None);
+            h.dispatch(&key(Key::Home));
+            h.dispatch(&key(Key::Tab));
+            h.dispatch(&key(Key::Character('A')));
+            assert_eq!(h.widget.take_decision(), None);
+            h.dispatch(&down(yes.bounds.center()));
+            h.dispatch(&key(Key::Escape));
+            h.dispatch(&up(yes.bounds.center()));
+            h.perform_accessibility_action(yes.id, &AccessAction::Press);
+            assert_eq!(h.widget.take_decision(), Some(Decision::Deny));
+            assert_eq!(h.widget.take_decision(), None);
+        }
+    }
+}
+
+#[test]
+fn one_time_detail_pages_without_moving_approve() {
+    for compact in [true, false] {
+        let mut h = HeadlessHost::new(
+            Confirmation::new("Publish", "Review this change. ".repeat(180))
+                .with_always_allowed(false),
+            Theme::default_light(),
+            320,
+            340,
+            2.,
+            compact,
+        );
+        focus(&mut h);
+        let yes = node(&mut h, "Approve").bounds;
+        assert!(h.dispatch(&key(Key::PageDown)).handled);
+        assert_eq!(node(&mut h, "Approve").bounds, yes);
+        if compact {
+            click(&mut h, yes.center());
+        } else {
+            h.dispatch(&key(Key::Tab));
+            h.dispatch(&key(Key::Enter));
+        }
+        assert_eq!(h.widget.take_decision(), Some(Decision::Approve));
+    }
+}
+
+#[test]
+fn skipped_tool_keeps_the_target_and_history_without_claiming_success() {
+    let target = "Field survey / ".repeat(12) + "notes.pdf";
+    for theme in [Theme::default_light(), Theme::default_dark()] {
+        for (width, compact) in [(560, false), (320, true), (390, true)] {
+            let clip = Capture::default();
+            let mut tool = tool(clip.clone())
+                .with_summary(&target)
+                .with_icon(IconName::File);
+            tool.set_not_run("Permission expired");
+            let mut h = HeadlessHost::new(tool, theme.clone(), width, 900, 2., compact);
+            assert!(h.audit().is_empty(), "{:?}", h.audit());
+            let label = format!("search_files, Not run, {target}");
+            let header = node(&mut h, &label);
+            assert!(
+                node(&mut h, "Tool call: search_files")
+                    .description
+                    .unwrap()
+                    .contains("Permission expired")
+            );
+            if compact {
+                click(&mut h, header.bounds.center());
+            } else {
+                h.perform_accessibility_action(header.id, &AccessAction::Expand);
+            }
+            assert!(h.widget.is_open());
+            assert!(h.audit().is_empty(), "{:?}", h.audit());
+            click_node(&mut h, "Copy result");
+            assert_eq!(clip.0.borrow().as_deref(), Some("3 matches in 2 files"));
+            h.dispatch(&key(Key::Home));
+            h.dispatch(&key(Key::Enter));
+            assert!(!h.widget.is_open());
+            h.widget.set_state(ToolState::Error);
+            assert!(has(&mut h, &format!("search_files, Error, {target}")));
+            h.widget.set_state(ToolState::Completed);
+            assert!(has(&mut h, &format!("search_files, Completed, {target}")));
+        }
+    }
+}
+
+#[path = "common/finger.rs"]
+mod finger;
+
+#[test]
+fn one_time_approval_responds_to_a_finger() {
+    let mut f = finger::Finger::new(
+        confirm().with_always_allowed(false),
+        rusty_gui::platform::portable::TouchFeel::Ios,
+    );
+    let at = f.app.host.widget.approve_bounds().unwrap().center();
+    f.tap(at.x, at.y);
+    assert_eq!(f.app.host.widget.take_decision(), Some(Decision::Approve));
+}
+
+#[test]
+fn a_finger_can_expand_a_skipped_step() {
+    let mut call = ToolCall::new("Inspect", ToolState::Pending).with_summary("Survey");
+    call.set_not_run("");
+    let mut f = finger::Finger::new(call, rusty_gui::platform::portable::TouchFeel::Ios);
+    let at = f.app.host.widget.header_bounds().center();
+    f.tap(at.x, at.y);
+    assert!(f.app.host.widget.is_open());
+}
