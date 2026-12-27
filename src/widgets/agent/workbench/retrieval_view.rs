@@ -3,7 +3,7 @@ use super::super::common::{
     Chrome, Doc, Metrics, Model, Shell, Stop, metrics, model_widget, tick_phase,
 };
 use super::{
-    MAX_TEXT, bounded, button_row, button_width, count, distinct,
+    MAX_TEXT, bounded, button_row, button_width, count,
     marked::{Mark, line_count, marked, matches_in},
     named, one_line, percent, status_line, tag, tag_width, target_gap, unit, width_of,
 };
@@ -11,7 +11,10 @@ use crate::{
     AccessRole, CornerRadii, EventResponse, FontWeight, IconName, Point, Rect, Semantics,
     UiContext, font, widgets::ButtonVariant,
 };
-use std::collections::{HashSet, VecDeque};
+use std::{
+    collections::{HashMap, HashSet, VecDeque},
+    sync::OnceLock,
+};
 
 /// Rows shown before "Show more".
 const PAGE: usize = 30;
@@ -140,6 +143,10 @@ pub struct RetrievalView {
     shell: Shell,
     query: String,
     passages: Vec<Passage>,
+    by_id: HashMap<String, usize>,
+    ranked: OnceLock<Vec<usize>>,
+    filtered: OnceLock<Vec<usize>>,
+    reached: [usize; 3],
     filter: Option<PassageUse>,
     open: Option<String>,
     searching: bool,
@@ -153,21 +160,30 @@ impl RetrievalView {
     /// passages takes the place of the earlier one.
     #[must_use]
     pub fn new(query: impl AsRef<str>, passages: Vec<Passage>) -> Self {
-        Self {
+        let mut view = Self {
             shell: Shell::new(),
             query: one_line(query.as_ref()),
-            passages: distinct(passages, |p| &p.id),
+            passages: Vec::with_capacity(passages.len()),
+            by_id: HashMap::with_capacity(passages.len()),
+            ranked: OnceLock::new(),
+            filtered: OnceLock::new(),
+            reached: [0; 3],
             filter: None,
             open: None,
             searching: false,
             shown: PAGE,
             phase: 0.,
             events: VecDeque::new(),
+        };
+        for passage in passages {
+            view.push(passage);
         }
+        view
     }
     /// Shows passages that got at least this far. The number in `Used` does not matter.
     #[must_use]
     pub fn with_filter(mut self, least: PassageUse) -> Self {
+        self.filtered.take();
         self.filter = Some(least);
         self
     }
@@ -189,15 +205,34 @@ impl RetrievalView {
     }
     /// Adds a passage while results arrive, or replaces the one with the same id.
     pub fn push(&mut self, passage: Passage) {
-        match self.passages.iter_mut().find(|p| p.id == passage.id) {
-            Some(old) => *old = passage,
-            None => self.passages.push(passage),
+        if let Some(&i) = self.by_id.get(&passage.id) {
+            if self.passages[i].score.total_cmp(&passage.score).is_ne() {
+                self.ranked.take();
+                self.filtered.take();
+            }
+            self.set_use(&passage.id, passage.usage);
+            self.passages[i] = passage;
+        } else {
+            self.filtered.take();
+            self.ranked.take();
+            for n in &mut self.reached[..=passage.usage.rank() as usize] {
+                *n += 1;
+            }
+            self.by_id.insert(passage.id.clone(), self.passages.len());
+            self.passages.push(passage);
         }
     }
     /// Updates how far a passage got.
     pub fn set_use(&mut self, id: &str, usage: PassageUse) {
-        if let Some(p) = self.passages.iter_mut().find(|p| p.id == id) {
-            p.usage = usage;
+        if let Some(&i) = self.by_id.get(id) {
+            let previous = std::mem::replace(&mut self.passages[i].usage, usage);
+            if previous.rank() != usage.rank() {
+                self.filtered.take();
+                for (rank, n) in self.reached.iter_mut().enumerate() {
+                    *n -= usize::from(previous.rank() as usize >= rank);
+                    *n += usize::from(usage.rank() as usize >= rank);
+                }
+            }
         }
     }
     /// The passage that is open.
@@ -209,8 +244,8 @@ impl RetrievalView {
     #[must_use]
     pub fn visible_ids(&self) -> Vec<&str> {
         self.visible()
-            .into_iter()
-            .map(|i| self.passages[i].id.as_str())
+            .iter()
+            .map(|&i| self.passages[i].id.as_str())
             .collect()
     }
     /// The next thing the person asked for.
@@ -219,10 +254,7 @@ impl RetrievalView {
     }
 
     fn reached(&self, rank: u8) -> usize {
-        self.passages
-            .iter()
-            .filter(|p| p.usage.rank() >= rank)
-            .count()
+        self.reached[rank as usize]
     }
     /// The chosen filter, or the narrowest one that shows something.
     fn least(&self) -> u8 {
@@ -231,16 +263,26 @@ impl RetrievalView {
             PassageUse::rank,
         )
     }
-    fn sorted(&self) -> Vec<usize> {
-        let mut out: Vec<usize> = (0..self.passages.len()).collect();
-        out.sort_by(|&a, &b| self.passages[b].score.total_cmp(&self.passages[a].score));
-        out
+    // Reading or citing a passage changes the filter, never its score.
+    fn sorted(&self) -> &[usize] {
+        self.ranked.get_or_init(|| {
+            let mut out: Vec<usize> = (0..self.passages.len()).collect();
+            out.sort_by(|&a, &b| self.passages[b].score.total_cmp(&self.passages[a].score));
+            out
+        })
     }
-    fn visible(&self) -> Vec<usize> {
+    fn visible(&self) -> &[usize] {
         let least = self.least();
-        let mut out = self.sorted();
-        out.retain(|&i| self.passages[i].usage.rank() >= least);
-        out
+        if least == 0 {
+            return self.sorted();
+        }
+        self.filtered.get_or_init(|| {
+            self.sorted()
+                .iter()
+                .copied()
+                .filter(|&i| self.passages[i].usage.rank() >= least)
+                .collect()
+        })
     }
     fn summary(&self) -> String {
         if self.passages.is_empty() {
@@ -610,12 +652,8 @@ impl Model for RetrievalView {
                 }
             }
             EXCLUDE => {
-                let open = self.open.clone();
-                let item = self
-                    .passages
-                    .iter_mut()
-                    .find(|p| Some(&p.id) == open.as_ref());
-                if let Some(p) = item {
+                if let Some(&i) = self.open.as_ref().and_then(|id| self.by_id.get(id)) {
+                    let p = &mut self.passages[i];
                     p.excluded = !p.excluded;
                     let event = RetrievalEvent::Exclude(p.id.clone(), p.excluded);
                     self.events.push_back(event);
@@ -627,6 +665,7 @@ impl Model for RetrievalView {
                 }
             }
             _ => {
+                self.filtered.take();
                 self.filter = Some(match key - FILTER {
                     2 => PassageUse::Used(0),
                     1 => PassageUse::Read,

@@ -6,7 +6,10 @@ use crate::{
     Key, MouseButton, Point, Rect, Semantics, Theme, UiContext, font, theme_presets::data_color,
     widgets::ButtonVariant,
 };
-use std::collections::VecDeque;
+use std::{
+    collections::VecDeque,
+    sync::{Arc, OnceLock},
+};
 
 /// Longest period in days.
 const MAX_DAYS: usize = 366;
@@ -84,6 +87,8 @@ pub struct CostMeter {
     period: usize,
     labels: Vec<String>,
     parts: Vec<(String, f64)>,
+    grouped: OnceLock<Vec<(String, f64)>>,
+    totals: Arc<[(f64, f64)]>,
     hard: bool,
     day: Option<usize>,
     dragging: bool,
@@ -109,6 +114,8 @@ impl CostMeter {
             period: 0,
             labels: Vec::new(),
             parts: Vec::new(),
+            grouped: OnceLock::new(),
+            totals: Arc::from([]),
             hard: false,
             day: None,
             dragging: false,
@@ -126,6 +133,20 @@ impl CostMeter {
     pub fn set_days(&mut self, spent: Vec<f64>, period: usize) {
         self.days = spent.into_iter().take(MAX_DAYS).map(money).collect();
         self.period = period.clamp(self.days.len(), MAX_DAYS);
+        // Accumulate once in day order. Scrubbing changes just the marker and reading.
+        let (pace, spread) = self.pace();
+        let mut spent = 0.;
+        self.totals = (0..self.period)
+            .map(|i| {
+                if let Some(day) = self.days.get(i) {
+                    spent += day;
+                    (spent, 0.)
+                } else {
+                    let ahead = (i + 1 - self.days.len()) as f64;
+                    (spent + pace * ahead, spread * ahead.sqrt())
+                }
+            })
+            .collect();
         // Someone who reads a day keeps it while new amounts come in.
         let last = self.period.checked_sub(1);
         self.day = self.day.and_then(|d| Some(d.min(last?)));
@@ -145,6 +166,7 @@ impl CostMeter {
     /// Adds what a model or a tool cost.
     #[must_use]
     pub fn with_part(mut self, name: impl AsRef<str>, spent: f64) -> Self {
+        self.grouped.take();
         self.parts.push((one_line(name.as_ref()), money(spent)));
         self
     }
@@ -162,7 +184,10 @@ impl CostMeter {
     #[must_use]
     pub fn spent(&self) -> f64 {
         // An empty sum of floats is -0, which would be written with its sign.
-        self.days.iter().sum::<f64>() + 0.
+        self.days
+            .len()
+            .checked_sub(1)
+            .map_or(0., |i| self.totals[i].0 + 0.)
     }
     /// Whether work stops at the limit.
     #[must_use]
@@ -216,16 +241,6 @@ impl CostMeter {
         let var = last.iter().map(|d| (d - mean).powi(2)).sum::<f64>() / n;
         (mean, var.sqrt())
     }
-    /// Expected total after day `i` and how far it may be off.
-    fn total(&self, i: usize) -> (f64, f64) {
-        let known = self.days.len();
-        if i < known {
-            return (self.days[..=i].iter().sum(), 0.);
-        }
-        let (pace, spread) = self.pace();
-        let ahead = (i + 1 - known) as f64;
-        (self.spent() + pace * ahead, spread * ahead.sqrt())
-    }
     fn label(&self, i: usize) -> String {
         match self.labels.get(i) {
             Some(l) if !l.is_empty() => l.clone(),
@@ -257,7 +272,7 @@ impl CostMeter {
         let Some(i) = self.day() else {
             return "No days yet".into();
         };
-        let (total, _) = self.total(i);
+        let (total, _) = self.totals[i];
         match self.days.get(i) {
             Some(d) => format!(
                 "{}: {}, {} so far",
@@ -274,7 +289,7 @@ impl CostMeter {
         let p = &t.palette;
         let n = self.period.max(1);
         let known = self.days.len();
-        let totals: Vec<(f64, f64)> = (0..n).map(|i| self.total(i)).collect();
+        let totals = Arc::clone(&self.totals);
         let top = totals
             .iter()
             .map(|(v, s)| v + s)
@@ -399,13 +414,18 @@ impl CostMeter {
 
     fn breakdown(&self, d: &mut Doc, x: f32, y: f32, w: f32, m: &Metrics, t: &Theme) -> f32 {
         let (s, p) = (t.spacing, &t.palette);
-        let mut parts = self.parts.clone();
-        parts.sort_by(|a, b| b.1.total_cmp(&a.1));
-        if parts.len() > MAX_PARTS {
-            let rest = parts.split_off(MAX_PARTS - 1);
+        let parts = self.grouped.get_or_init(|| {
+            let mut order: Vec<_> = self.parts.iter().collect();
+            order.sort_by(|a, b| b.1.total_cmp(&a.1));
+            if order.len() <= MAX_PARTS {
+                return order.into_iter().cloned().collect();
+            }
+            let (top, rest) = order.split_at(MAX_PARTS - 1);
+            let mut shown: Vec<_> = top.iter().copied().cloned().collect();
             let sum = rest.iter().map(|r| r.1).sum();
-            parts.push((format!("{} others", rest.len()), sum));
-        }
+            shown.push((format!("{} others", rest.len()), sum));
+            shown
+        });
         let most = parts.iter().map(|q| q.1).fold(0., f64::max).max(1e-9);
         let amounts: Vec<String> = parts.iter().map(|q| self.amount(q.1)).collect();
         let wide = |t: &String| width_of(t, m.copy, FontWeight::Medium);

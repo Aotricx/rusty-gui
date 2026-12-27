@@ -8,7 +8,11 @@ use crate::{
     AccessRole, AccessSort, Canvas, CornerRadii, EventResponse, FontWeight, IconName, Point, Rect,
     Semantics, Theme, UiContext, font, widgets::ButtonVariant,
 };
-use std::{cmp::Ordering, collections::VecDeque};
+use std::{
+    cmp::Ordering,
+    collections::{HashMap, VecDeque},
+    sync::{Mutex, OnceLock},
+};
 
 /// Most models compared.
 const MAX_MODELS: usize = 8;
@@ -178,6 +182,9 @@ impl EvalCase {
     fn score(&self, model: usize) -> Option<EvalScore> {
         self.scores.get(model).copied()
     }
+    fn running(&self) -> usize {
+        self.scores.iter().filter(|s| s.value.is_none()).count()
+    }
     fn worse(&self) -> bool {
         self.scores.iter().any(|s| s.change() == ScoreChange::Worse)
     }
@@ -220,6 +227,13 @@ pub struct EvalBoard {
     title: String,
     models: Vec<String>,
     cases: Vec<EvalCase>,
+    // Names survive score updates. Only a font change or new cases change their widths.
+    widest: Mutex<Option<(u64, f32, f32)>>,
+    by_id: OnceLock<HashMap<String, usize>>,
+    order: OnceLock<Vec<usize>>,
+    means: [OnceLock<Option<EvalScore>>; MAX_MODELS],
+    regressions: usize,
+    running: usize,
     only_worse: bool,
     /// The model sorted by, and whether the highest score comes first.
     sort: Option<(usize, bool)>,
@@ -242,6 +256,12 @@ impl EvalBoard {
                 .map(|(m, n)| named(m.as_ref(), &format!("Model {n}")))
                 .collect(),
             cases: Vec::new(),
+            widest: Mutex::default(),
+            by_id: OnceLock::new(),
+            order: OnceLock::new(),
+            means: Default::default(),
+            regressions: 0,
+            running: 0,
             only_worse: false,
             sort: None,
             open: None,
@@ -259,6 +279,12 @@ impl EvalBoard {
     #[must_use]
     pub fn with_cases(mut self, cases: Vec<EvalCase>) -> Self {
         self.cases = distinct(cases, |c| &c.id);
+        self.widest = Mutex::default();
+        self.by_id.take();
+        self.order.take();
+        self.means = Default::default();
+        self.regressions = self.cases.iter().filter(|c| c.worse()).count();
+        self.running = self.cases.iter().map(EvalCase::running).sum();
         self
     }
     /// Opens a case.
@@ -270,6 +296,7 @@ impl EvalBoard {
     /// Shows only the cases where a model got worse.
     #[must_use]
     pub fn with_only_regressions(mut self, only: bool) -> Self {
+        self.order.take();
         self.only_worse = only;
         self
     }
@@ -278,24 +305,44 @@ impl EvalBoard {
         if model >= self.models.len() {
             return;
         }
-        if let Some(c) = self.cases.iter_mut().find(|c| c.id == case) {
+        let index = self.by_id.get_or_init(|| {
+            self.cases
+                .iter()
+                .enumerate()
+                .map(|(i, c)| (c.id.clone(), i))
+                .collect()
+        });
+        if let Some(&i) = index.get(case) {
+            let c = &mut self.cases[i];
+            if c.score(model) == Some(score) {
+                return;
+            }
+            let worse = c.worse();
+            self.running -= c.running();
             if c.scores.len() <= model {
                 c.scores.resize(model + 1, EvalScore::running());
             }
             c.scores[model] = score;
+            self.running += c.running();
+            self.means[model].take();
+            let now = c.worse();
+            self.regressions = self.regressions - usize::from(worse) + usize::from(now);
+            if (self.only_worse && now != worse) || self.sort.is_some_and(|(k, _)| k == model) {
+                self.order.take();
+            }
         }
     }
     /// Number of cases where a model got worse.
     #[must_use]
     pub fn regressions(&self) -> usize {
-        self.cases.iter().filter(|c| c.worse()).count()
+        self.regressions
     }
     /// Ids of the cases shown, in the order they appear.
     #[must_use]
     pub fn visible_ids(&self) -> Vec<&str> {
         self.visible()
-            .into_iter()
-            .map(|i| self.cases[i].id.as_str())
+            .iter()
+            .map(|&i| self.cases[i].id.as_str())
             .collect()
     }
     /// The next thing the person asked for.
@@ -303,7 +350,10 @@ impl EvalBoard {
         self.events.pop_front()
     }
 
-    fn visible(&self) -> Vec<usize> {
+    fn visible(&self) -> &[usize] {
+        self.order.get_or_init(|| self.ordered_cases())
+    }
+    fn ordered_cases(&self) -> Vec<usize> {
         let mut out: Vec<usize> = (0..self.cases.len())
             .filter(|&i| !self.only_worse || self.cases[i].worse())
             .collect();
@@ -327,6 +377,9 @@ impl EvalBoard {
     }
     /// Mean of a model over every case that has a score.
     fn mean(&self, model: usize) -> Option<EvalScore> {
+        *self.means[model].get_or_init(|| self.compute_mean(model))
+    }
+    fn compute_mean(&self, model: usize) -> Option<EvalScore> {
         let all: Vec<f32> = self
             .cases
             .iter()
@@ -636,11 +689,21 @@ impl Model for EvalBoard {
         // The names take what they need from what the ranges can spare.
         let least = (iw * 0.34).clamp(s.s8 * 4., s.s8 * 9.);
         let spare = iw - s.s2 - n as f32 * (s.s8 * 4. + col_gap);
-        let longest = self
-            .cases
-            .iter()
-            .map(|c| width_of(&c.name, m.copy, FontWeight::Medium))
-            .fold(0., f32::max);
+        let fonts = font::tracking_key();
+        let mut widest = self.widest.lock().unwrap_or_else(|e| e.into_inner());
+        let longest = match *widest {
+            Some((generation, size, width)) if (generation, size) == (fonts, m.copy) => width,
+            _ => {
+                let width = self
+                    .cases
+                    .iter()
+                    .map(|c| width_of(&c.name, m.copy, FontWeight::Medium))
+                    .fold(0., f32::max);
+                *widest = Some((fonts, m.copy, width));
+                width
+            }
+        };
+        drop(widest);
         let name_w = (longest + m.icon + s.s2 * 3.).min(spare).max(least);
         let columns_w = iw - name_w - s.s2;
         let col_w = if n > 0 {
@@ -834,12 +897,14 @@ impl Model for EvalBoard {
     fn activate(&mut self, key: u64, _ctx: &UiContext<'_>) -> EventResponse {
         match key {
             FILTER => {
+                self.order.take();
                 self.only_worse = !self.only_worse;
                 self.shown = PAGE;
             }
             MORE => self.shown += PAGE,
             COLUMN..RUN => {
                 let k = (key - COLUMN) as usize;
+                self.order.take();
                 self.sort = match self.sort {
                     Some((at, false)) if at == k => Some((k, true)),
                     Some((at, true)) if at == k => None,
@@ -872,12 +937,7 @@ model_widget!(EvalBoard);
 impl EvalBoard {
     fn summary(&self) -> String {
         let cases = count(self.cases.len(), "case", "cases");
-        let left = self
-            .cases
-            .iter()
-            .flat_map(|c| &c.scores)
-            .filter(|s| s.value.is_none())
-            .count();
+        let left = self.running;
         let mut out = match self.regressions() {
             0 => format!("{cases}, no regressions"),
             n => format!("{cases}, {}", count(n, "regression", "regressions")),

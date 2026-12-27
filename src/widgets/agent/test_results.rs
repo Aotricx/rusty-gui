@@ -206,6 +206,11 @@ pub struct TestResults {
     chips: [Rect; 4],
     opened: Option<(String, String)>,
     counts: (usize, usize, usize),
+    duration: f32,
+    suite_labels: Vec<String>,
+    fonts: u64,
+    // A parent can offer a different width during measure than during layout.
+    measured: std::sync::Mutex<Option<(f32, u64, usize)>>,
     /// Visible rows and the text of their failure lines, rebuilt when either could change.
     shown: Vec<Row>,
     lines: Vec<String>,
@@ -227,6 +232,25 @@ impl TestResults {
         let mut results = Self {
             id: WidgetId::next(),
             counts,
+            duration: suites
+                .iter()
+                .flat_map(|s| &s.tests)
+                .map(|t| t.duration_ms)
+                .sum(),
+            suite_labels: suites
+                .iter()
+                .map(|s| {
+                    let time = format_duration(s.tests.iter().map(|t| t.duration_ms).sum());
+                    let ok = s
+                        .tests
+                        .iter()
+                        .filter(|t| t.status == TestStatus::Passed)
+                        .count();
+                    format!("{ok}/{}  {time}", s.tests.len())
+                })
+                .collect(),
+            fonts: font::tracking_key(),
+            measured: Default::default(),
             shown: Vec::new(),
             lines: Vec::new(),
             wrap: f32::MAX,
@@ -257,11 +281,7 @@ impl TestResults {
     /// Total run time in milliseconds.
     #[must_use]
     pub fn total_duration_ms(&self) -> f32 {
-        self.suites
-            .iter()
-            .flat_map(|s| &s.tests)
-            .map(|t| t.duration_ms)
-            .sum()
+        self.duration
     }
     /// One-line summary such as `12 passed, 2 failed, 1 skipped`.
     #[must_use]
@@ -314,6 +334,8 @@ impl TestResults {
             .unwrap_or(0)]
     }
     fn refresh(&mut self) {
+        self.measured = Default::default();
+        self.fonts = font::tracking_key();
         (self.shown, self.lines) = self.rows_at(self.wrap);
     }
     /// The visible rows with failure text wrapped to `width`, so all of it can be read.
@@ -437,9 +459,10 @@ impl TestResults {
                         self.suites[si].name.clone(),
                         self.suites[si].tests[ti].name.clone(),
                     ));
+                    return;
                 }
             }
-            Row::Detail(..) => {}
+            Row::Detail(..) => return,
         }
         self.refresh();
     }
@@ -578,19 +601,12 @@ impl TestResults {
                     p.muted,
                     t,
                 );
-                let ms: f32 = suite.tests.iter().map(|t| t.duration_ms).sum();
-                let time = format_duration(ms);
-                let ok = suite
-                    .tests
-                    .iter()
-                    .filter(|t| t.status == TestStatus::Passed)
-                    .count();
-                let meta = format!("{ok}/{}  {time}", suite.tests.len());
-                let mw = font::measure_text(&meta, small, FontWeight::Medium).width;
+                let meta = &self.suite_labels[si];
+                let mw = font::measure_text(meta, small, FontWeight::Medium).width;
                 label(
                     c,
                     Rect::new(r.right() - s.s3 - mw, r.y, mw + 1., r.height),
-                    &meta,
+                    meta,
                     small,
                     p.muted,
                     false,
@@ -700,9 +716,23 @@ impl Widget for TestResults {
         let width = c.constrain(Size::new(s.s8 * 14., 0.)).width;
         let inner = Rect::new(0., 0., width - 2. * s.s1, 0.);
         let (_, header_h) = self.header(inner, ctx);
-        let (shown, _) = self.rows_at(Self::detail_width(inner.width, ctx));
+        let wrap = Self::detail_width(inner.width, ctx);
+        let fonts = font::tracking_key();
+        let count = if self.wrap == wrap && self.fonts == fonts {
+            self.shown.len()
+        } else {
+            let mut measured = self.measured.lock().unwrap_or_else(|e| e.into_inner());
+            match *measured {
+                Some((w, f, n)) if (w, f) == (wrap, fonts) => n,
+                _ => {
+                    let n = self.rows_at(wrap).0.len();
+                    *measured = Some((wrap, fonts, n));
+                    n
+                }
+            }
+        };
         let rows = RowList::height(
-            shown.len().max(1),
+            count.max(1),
             ctx.control_height(),
             super::chat_kit::gap(ctx),
         );
@@ -725,7 +755,10 @@ impl Widget for TestResults {
             (inner.height - header_h).max(0.),
         );
         let wrap = Self::detail_width(inner.width, ctx);
-        if self.wrap != wrap || self.detail_size != t.type_scale.label {
+        if self.wrap != wrap
+            || self.detail_size != t.type_scale.label
+            || self.fonts != font::tracking_key()
+        {
             self.wrap = wrap;
             self.detail_size = t.type_scale.label;
             self.refresh();
@@ -963,7 +996,7 @@ impl Widget for TestResults {
                 };
             }
             Event::KeyDown { key, .. } if ctx.is_focused(self.id) => {
-                let rows = self.shown.clone();
+                let rows = &self.shown;
                 let in_chips = self.cursor < 4;
                 match key {
                     Key::ArrowRight if in_chips => self.cursor = (self.cursor + 1).min(3),
@@ -1025,7 +1058,7 @@ impl Widget for TestResults {
         action: &AccessAction,
         ctx: &UiContext<'_>,
     ) -> EventResponse {
-        let rows = self.shown.clone();
+        let rows = &self.shown;
         let cursor = (0..4)
             .find(|&k| self.id.derived(CHIP_NODE - k as u32) == target)
             .or_else(|| {
