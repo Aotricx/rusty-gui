@@ -71,6 +71,8 @@ fn after_each_event(view: &mut PdfView) {
 | Tab, Enter | Go through the links and follow one |
 | Command or Ctrl with F, G, A, C | Search, next place, select all, copy |
 
+After layout, use `visible_pages()` and `page_rect(page, rect)` to place an annotation. The result is clipped to the visible sheet. `reading_position()` gives the page and original point a third down the view. `fit_scale()` gives its effective zoom, with 1 at actual size. Both return `None` until a page is available. `selection_ranges()` returns page numbers, UTF-8 byte ranges and unrotated line boxes for loaded pages. Wait until `is_selecting()` is false before showing selection actions.
+
 Without a view, `pdf::PdfDocument` gives you pages as pictures and text:
 
 ```rust,no_run

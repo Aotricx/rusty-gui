@@ -399,7 +399,14 @@ fn a_drag_selects_letters_a_double_press_a_word_and_copy_takes_them() {
     let on = |x: f32| Point::new(pages.x + pad + x * k, top + (line.center().y - 140.) * k);
     pointer(&mut h, on(line.x + 0.5), true);
     h.dispatch(&Event::PointerMove(on(line.right() - 0.5)));
+    assert!(h.widget.is_selecting());
     pointer(&mut h, on(line.right() - 0.5), false);
+    assert!(!h.widget.is_selecting());
+    let ranges = h.widget.selection_ranges();
+    assert_eq!(ranges.len(), 1);
+    assert_eq!(ranges[0].page, 2);
+    assert_eq!(text.slice(ranges[0].range.clone()), "the sea fills");
+    assert_eq!(ranges[0].lines, [line]);
     settle(&mut h);
     assert_eq!(h.widget.selected_text(), "the sea fills");
     command(&mut h, 'c');
@@ -465,6 +472,9 @@ fn a_locked_document_asks_until_the_password_is_right() {
         false,
     );
     assert_eq!(h.widget.page_count(), 0);
+    assert!(h.widget.reading_position().is_none());
+    assert!(h.widget.fit_scale().is_none());
+    assert!(h.widget.visible_pages().is_empty());
     write(&mut h, "guess");
     key(&mut h, Key::Enter);
     let shown = format!("{:?}", h.layout());
@@ -599,4 +609,43 @@ fn a_held_finger_takes_a_word_drags_on_and_gets_the_menu_to_copy() {
         less.len() < more.len() && !less.is_empty(),
         "{more}: {less}"
     );
+}
+
+#[test]
+fn page_geometry_tracks_a_rotated_selection_through_zoom_and_resize() {
+    let view = PdfView::new(Desk::new(SAMPLE));
+    assert!(view.fit_scale().is_none());
+    assert!(view.reading_position().is_none());
+    let mut h = mount(view, Theme::default_dark(), (860, 700), false);
+    h.widget.go_to(2, None);
+    settle(&mut h);
+    let text = PdfDocument::open(SAMPLE.to_vec()).unwrap().text(2).unwrap();
+    let line = text.rects(text.find("the sea fills")[0].clone())[0];
+    let pos = h.widget.page_rect(2, line).unwrap().center();
+    h.dispatch(&Event::LongPress { pos });
+    let selection = h.widget.selected_text();
+    assert!(!selection.is_empty());
+    for _ in 0..4 {
+        key(&mut h, Key::Character('r'));
+        key(&mut h, Key::Character('9'));
+        h.width -= 50;
+        settle(&mut h);
+        let (page, point) = h.widget.reading_position().unwrap();
+        assert!(h.widget.visible_pages().contains(&page));
+        let view = place(&mut h, "Pages");
+        let projected = h
+            .widget
+            .page_rect(page, Rect::new(point.x, point.y, 1., 1.))
+            .unwrap();
+        assert!((projected.y - view.y - view.height / 3.).abs() < 3.);
+        let selected = &h.widget.selection_ranges()[0];
+        assert_eq!(text.slice(selected.range.clone()), selection);
+        let r = h
+            .widget
+            .page_rect(selected.page, selected.lines[0])
+            .unwrap();
+        assert!(view.contains(r.center()));
+        assert!(h.widget.fit_scale().unwrap() > 0.);
+        assert!(h.widget.page_rect(99, line).is_none());
+    }
 }

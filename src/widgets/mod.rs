@@ -494,7 +494,7 @@ pub use navigation::{
     Details, Eyebrow, KeyValue, KeyValueItem, PageHeader, SectionTitle, SplitView, Toolbar,
 };
 pub use pane_grid::PaneGrid;
-pub use pdf_view::{PdfView, PdfViewEvent, PdfZoom};
+pub use pdf_view::{PdfSelection, PdfView, PdfViewEvent, PdfZoom};
 pub use phone::{
     BarKey, KeyBar, PageStack, Pager, PullToRefresh, SwipeAction, SwipeActions, SwipeSide,
     SwipeTone, TabBar, TabBarItem,

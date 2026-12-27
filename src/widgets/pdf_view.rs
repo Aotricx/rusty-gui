@@ -116,6 +116,17 @@ struct Lock {
     hint: Rect,
 }
 
+/// The selected portion of one loaded page, in document coordinates.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PdfSelection {
+    /// Page number starting at zero.
+    pub page: usize,
+    /// UTF-8 byte offsets in the page text.
+    pub range: Range<usize>,
+    /// Line rectangles in points before the view's rotation.
+    pub lines: Vec<Rect>,
+}
+
 /// A place in the text of a page.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 struct Spot {
@@ -407,6 +418,81 @@ impl PdfView {
             }
         }
         out
+    }
+
+    /// Selected text ranges and lines in reading order. Unloaded pages are omitted.
+    #[must_use]
+    pub fn selection_ranges(&self) -> Vec<PdfSelection> {
+        let mut ranges: Vec<_> = self
+            .texts
+            .iter()
+            .filter_map(|(&page, read)| {
+                let range = self.chosen(page).filter(|r| !r.is_empty())?;
+                let lines = read.text.rects(range.clone());
+                Some(PdfSelection { page, range, lines })
+            })
+            .collect();
+        ranges.sort_unstable_by_key(|s| s.page);
+        ranges
+    }
+
+    /// Whether the pointer is still dragging a text selection.
+    #[must_use]
+    pub fn is_selecting(&self) -> bool {
+        self.dragging.is_some() && self.select.is_some()
+    }
+
+    /// The interval of pages in the viewport, empty until laid out and open.
+    #[must_use]
+    pub fn visible_pages(&self) -> Range<usize> {
+        if matches!(self.stage, Stage::Open) {
+            self.seen()
+        } else {
+            0..0
+        }
+    }
+
+    /// Project a box in original page points into logical window coordinates.
+    /// Returns only the intersection with the paper and the viewport.
+    #[must_use]
+    pub fn page_rect(&self, page: usize, rect: Rect) -> Option<Rect> {
+        if !self.visible_pages().contains(&page)
+            || rect.is_empty()
+            || ![rect.x, rect.y, rect.width, rect.height]
+                .iter()
+                .all(|v| v.is_finite())
+        {
+            return None;
+        }
+        let paper = self.place(page).intersection(&self.pane.viewport)?;
+        self.over(page, rect).intersection(&paper)
+    }
+
+    /// Page and original point at the center of the reading line, a third down
+    /// the viewport. A gap resolves to the nearest edge of the page being read.
+    #[must_use]
+    pub fn reading_position(&self) -> Option<(usize, Point)> {
+        let page = self.page;
+        if !self.visible_pages().contains(&page) {
+            return None;
+        }
+        let view = self.pane.viewport;
+        let r = self.place(page);
+        let k = self.k(page);
+        let local = Point::new(
+            (view.center().x - r.x).clamp(0., r.width) / k,
+            (view.y + view.height / 3. - r.y).clamp(0., r.height) / k,
+        );
+        Some((page, self.unturned(page, local)))
+    }
+
+    /// Effective zoom of the current page in units of [`PdfZoom::Scale`].
+    /// Also reports manual zoom. Absent before layout or without an open page.
+    #[must_use]
+    pub fn fit_scale(&self) -> Option<f32> {
+        self.visible_pages()
+            .contains(&self.page)
+            .then(|| self.percent())
     }
 
     // Where the pages are.
