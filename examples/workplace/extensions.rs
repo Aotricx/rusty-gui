@@ -204,6 +204,7 @@ pub struct Extensions {
     enable: Shared<Button>,
     disable: Shared<Button>,
     panel: Shared<Button>,
+    settings: Shared<Button>,
     storage: Shared<Button>,
     remove: Shared<Button>,
     cancel: Shared<Button>,
@@ -289,6 +290,7 @@ impl Extensions {
             enable: shared(Button::new("Turn on")),
             disable: shared(Button::new("Turn off")),
             panel: shared(Button::new("Open panel")),
+            settings: shared(Button::new("Extension settings")),
             storage: shared(Button::new("Manage storage")),
             remove: shared(Button::new("Remove").with_variant(ButtonVariant::Danger)),
             cancel: shared(Button::new("Cancel")),
@@ -398,6 +400,7 @@ impl Extensions {
                     } else {
                         self.enable.clone()
                     })
+                    .push(self.settings.clone())
                     .push(self.storage.clone())
                     .push(self.remove.clone());
             } else if data.online {
@@ -607,6 +610,7 @@ impl Screen for Extensions {
         if let Some(id) = self.selected {
             for (button, page) in [
                 (&self.panel, "extension-panel"),
+                (&self.settings, "extension-settings"),
                 (&self.storage, "extension-storage"),
             ] {
                 if !button.borrow_mut().was_clicked() {

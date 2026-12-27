@@ -228,3 +228,10 @@ add a reminder. For **Quick polls**, choose **Try again** before opening its
 panel. You can create a question even though one part cannot be shown. All
 entries stay in the example. The host chooses the available pictures and
 handles the controls locally. Turning an extension off closes access to its panel.
+
+## Extension settings
+
+Open **Extension settings** on an installed extension. In Tide clock, set the
+harbour and reminder interval, choose which tides to show and add or remove
+harbours. **Save settings** points out any value that needs attention. Clearing
+the cache keeps these settings. Clearing all data restores the defaults.

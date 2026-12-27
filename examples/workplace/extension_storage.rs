@@ -1,6 +1,6 @@
 //! Temporary files and local preferences belong to one extension.
 use super::{data::*, parts::*};
-use rusty_gui::prelude::*;
+use rusty_gui::{ipc::JsonValue, prelude::*};
 use std::collections::BTreeMap;
 
 #[derive(Default, Clone)]
@@ -8,6 +8,7 @@ struct Files {
     cache: u64,
     preferences: u64,
     records: Vec<String>,
+    settings: BTreeMap<String, JsonValue>,
 }
 #[derive(Default)]
 pub struct Storage(BTreeMap<&'static str, Files>);
@@ -32,6 +33,9 @@ pub fn sample() -> Storage {
     ]))
 }
 impl Storage {
+    pub fn settings(&self, id: &str) -> Option<&BTreeMap<String, JsonValue>> {
+        self.0.get(id).map(|f| &f.settings)
+    }
     pub fn records(&self, id: &str) -> &[String] {
         self.0.get(id).map_or(&[], |f| &f.records)
     }
@@ -41,6 +45,18 @@ impl Storage {
     }
 }
 impl Data {
+    pub fn save_extension_settings(
+        &mut self,
+        id: &'static str,
+        settings: BTreeMap<String, JsonValue>,
+    ) {
+        let files = self.extension_storage.0.entry(id).or_default();
+        files.settings = settings;
+        // A newly installed extension gets its first preferences file.
+        files.preferences = files.preferences.max(1_000);
+        self.changed();
+    }
+
     pub fn add_record(&mut self, id: &'static str, text: String) {
         let files = self.extension_storage.0.entry(id).or_default();
         files.preferences += text.len() as u64;
