@@ -19,6 +19,7 @@ pub struct FormRow<W> {
     id: WidgetId,
     label: Copy,
     description: Option<Copy>,
+    above: bool,
     /// The label, and the middle of the control a click on it means.
     link: Option<(Rect, Point)>,
 }
@@ -94,6 +95,7 @@ impl<W: Widget> FormRow<W> {
             id: WidgetId::next(),
             label: Copy::new(label.as_ref()),
             description: None,
+            above: false,
             link: None,
         }
     }
@@ -113,6 +115,14 @@ impl<W: Widget> FormRow<W> {
             _ => return None,
         }
         Some(e)
+    }
+
+    /// Keeps the label above the control, which gets the whole width, as in a form that is filled
+    /// in. Without it a control stands beside its label as long as there is room.
+    #[must_use]
+    pub fn with_label_above(mut self) -> Self {
+        self.above = true;
+        self
     }
 
     /// Explains the setting under its label.
@@ -149,7 +159,7 @@ impl<W: Widget> FormRow<W> {
         let label = font::measure_text(&self.label.text, size, weight).width;
         let beside = (width - control.width - s.s4).floor();
         // A label squeezed into a sliver reads worse than one above its control.
-        if beside >= label.min(s.s8 * 5.) {
+        if !self.above && beside >= label.min(s.s8 * 5.) {
             let text_height = self.text_height(beside, ctx);
             let height = text_height.max(control.height);
             let at = Point::new(width - control.width, (height - control.height) * 0.5);

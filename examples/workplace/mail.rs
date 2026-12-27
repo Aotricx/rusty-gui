@@ -1,0 +1,712 @@
+//! Mail: folders, conversations, a reader, and writing with formatting.
+use super::{chat::day_and_time, data::*, parts::*};
+use rusty_gui::{prelude::*, richtext::ImageSyntax, widgets::recipient_tokens};
+
+/// One message of the conversation that is read.
+struct Shown {
+    id: u64,
+    head: Shared<MessageEnvelope>,
+    words: Shared<MarkdownView>,
+    files: Shared<AttachmentTray>,
+    answer: Option<(u64, Shared<SegmentedControl>)>,
+}
+struct Editor {
+    draft: Draft,
+    to: Shared<TagInput>,
+    cc: Shared<TagInput>,
+    subject: Shared<TextBox>,
+    body: Shared<FormattedEditor>,
+    files: Shared<AttachmentTray>,
+    send: Shared<Button>,
+    attach: Shared<IconButton>,
+    discard: Shared<IconButton>,
+}
+impl Editor {
+    fn draft(&self) -> Draft {
+        let tags = |field: &Shared<TagInput>| -> Vec<String> {
+            let field = field.borrow();
+            let rest = Some(field.draft().trim().to_owned()).filter(|d| d.contains('@'));
+            field.tags().map(String::from).chain(rest).collect()
+        };
+        let body = self.body.borrow().editor().markdown(ImageSyntax::Markdown);
+        Draft {
+            to: tags(&self.to),
+            cc: tags(&self.cc),
+            subject: self.subject.borrow().value().trim().to_owned(),
+            body: body.trim().to_owned(),
+            ..self.draft.clone()
+        }
+    }
+}
+
+pub struct Mails {
+    desk: Desk,
+    columns: Shared<PageColumns>,
+    tree: Shared<NavigationTree>,
+    folded: bool,
+    write: Shared<IconButton>,
+    search: Shared<TextBox>,
+    query: String,
+    list: Shared<ActionList>,
+    nothing: Slot,
+    order: Vec<Vec<u64>>,
+    folder: &'static str,
+    open: Option<u64>,
+    reader: Slot,
+    shown: Vec<Shown>,
+    tools: Shared<ActionStrip>,
+    editor: Option<Editor>,
+}
+
+impl Mails {
+    pub fn new(desk: Desk) -> (Self, impl Widget + 'static) {
+        let s = space();
+        let tree = shared(NavigationTree::new([]));
+        let write = shared(
+            IconButton::new(IconName::Edit, "Write a mail").with_variant(IconButtonVariant::Ghost),
+        );
+        let search = shared(
+            TextBox::new()
+                .with_placeholder("Search")
+                .with_label("Search in this folder")
+                .with_leading_icon(IconName::Search),
+        );
+        let list = shared(
+            List::new(vec![])
+                .with_label("Conversations")
+                .with_excerpts(true)
+                .with_variant(ListVariant::Inset)
+                .with_actions(),
+        );
+        let nothing = slot(Space::fixed(0., 0.));
+        let reader = slot(Space::fill());
+        let tools = shared(ActionStrip::new());
+        let conversations = Column::new()
+            .with_gap(0.)
+            .push_sized(padded(search.clone(), s.s3, s.s2), rest())
+            .push_sized(nothing.clone(), rest())
+            .push_sized(list.clone(), Sizing::fill());
+        let folders = padded(tree.clone(), s.s2, s.s2);
+        let columns = shared(
+            PageColumns::new()
+                .column(
+                    PageColumn::new("Mail", folders)
+                        .with_width(190., 220., 320.)
+                        .with_tools(write.clone()),
+                )
+                .column(PageColumn::new("Inbox", conversations).with_width(300., 380., 560.))
+                .column(PageColumn::new("", reader.clone()).with_width(440., 620., 2_000.)),
+        );
+        columns.borrow_mut().show(1);
+        let mails = Self {
+            columns: columns.clone(),
+            tree,
+            folded: false,
+            write,
+            search,
+            query: String::new(),
+            list,
+            nothing,
+            order: vec![],
+            folder: "inbox",
+            open: None,
+            reader,
+            shown: vec![],
+            tools,
+            editor: None,
+            desk,
+        };
+        (mails, columns)
+    }
+
+    // Ends the borrow, so that what follows may change the tree.
+    fn chosen_folder(&self) -> Option<NavigationEvent> {
+        self.tree.borrow_mut().take_event()
+    }
+    fn choose_folder(&mut self, id: &str) {
+        let store = self.desk.store.clone();
+        let mut data = store.borrow_mut();
+        let Some(folder) = data.folders.iter().find(|f| f.id == id) else {
+            return;
+        };
+        self.folder = folder.id;
+        self.columns.borrow_mut().set_title(1, &folder.name);
+        self.search.borrow_mut().set_value("");
+        self.tree.borrow_mut().select(id);
+        data.changed();
+    }
+    /// The messages a command on a row is for.
+    fn thread(&self, id: &str) -> Vec<u64> {
+        let first = id.parse().ok();
+        let mut all = self.order.iter();
+        all.find(|t| t.first().copied() == first)
+            .cloned()
+            .unwrap_or_default()
+    }
+    fn act(&mut self, ids: &[u64], action: &str) {
+        let store = self.desk.store.clone();
+        let Some(&id) = ids.first() else { return };
+        let to = match action {
+            "archive" => "archive",
+            "delete" => "trash",
+            "junk" => "junk",
+            "inbox" => "inbox",
+            "flag" => {
+                let flagged = store.borrow().mail(id).is_some_and(|m| m.flagged);
+                store.borrow_mut().flag_mail(ids, !flagged);
+                return;
+            }
+            "unread" => {
+                let unread = store.borrow().mail(id).is_some_and(|m| m.unread);
+                store.borrow_mut().mark_mail(ids, !unread);
+                return;
+            }
+            "reply" | "all" | "forward" => return self.answer(id, action),
+            _ => return,
+        };
+        let undo = store.borrow_mut().move_mail(ids, to);
+        let words = match (to, ids.len()) {
+            ("archive", 1) => "Archived".to_owned(),
+            ("archive", n) => format!("{n} messages archived"),
+            ("trash", 1) => "Moved to the trash".to_owned(),
+            ("trash", n) => format!("{n} messages moved to the trash"),
+            ("junk", _) => "Moved to junk".to_owned(),
+            _ => "Moved to the inbox".to_owned(),
+        };
+        self.desk.say(words, undo);
+        if self.open.is_some_and(|open| ids.contains(&open)) {
+            self.open = None;
+            self.read();
+            self.columns.borrow_mut().show(1);
+        }
+    }
+    fn answer(&mut self, id: u64, how: &str) {
+        let data = self.desk.store.borrow();
+        let Some(mail) = data.mail(id) else { return };
+        let me = data.me().mail;
+        let subject = |start: &str| {
+            if mail.subject.starts_with(start) {
+                mail.subject.clone()
+            } else {
+                format!("{start} {}", mail.subject)
+            }
+        };
+        let others = mail.to.iter().chain(&mail.cc);
+        let others = others.filter(|a| *a != me && **a != mail.from.1);
+        let draft = match how {
+            "forward" => Draft {
+                subject: subject("Fwd:"),
+                body: format!(
+                    "\n\n> {} wrote:\n> {}",
+                    mail.from.0,
+                    mail.body.replace('\n', "\n> ")
+                ),
+                files: mail.files.clone(),
+                ..Draft::default()
+            },
+            _ => Draft {
+                answers: Some(id),
+                to: vec![if mail.from.1 == me {
+                    mail.to.first().cloned().unwrap_or_default()
+                } else {
+                    mail.from.1.clone()
+                }],
+                cc: if how == "all" {
+                    others.cloned().collect()
+                } else {
+                    vec![]
+                },
+                subject: subject("Re:"),
+                ..Draft::default()
+            },
+        };
+        drop(data);
+        self.compose(draft);
+    }
+    fn compose(&mut self, draft: Draft) {
+        let s = space();
+        let data = self.desk.store.borrow();
+        let known: Vec<_> = data.people.iter().skip(1).map(|p| p.mail).collect();
+        let field = |tags: &[String], label: &str| {
+            shared(
+                TagInput::new(tags.iter().cloned())
+                    .with_label(label)
+                    .with_suggestions(known.clone())
+                    .with_tokenizer(recipient_tokens)
+                    .with_check(|a| a.contains('@') && !a.ends_with('@')),
+            )
+        };
+        let editor = RichTextEditor::new()
+            .with_placeholder("Write your message")
+            .with_markdown(&draft.body);
+        let bar = FormatBar::new([
+            FormatCommand::Toggle(rusty_gui::richtext::Mark::Bold),
+            FormatCommand::Toggle(rusty_gui::richtext::Mark::Italic),
+            FormatCommand::Toggle(rusty_gui::richtext::Mark::Strike),
+            FormatCommand::Block(rusty_gui::richtext::BlockKind::Bullet),
+            FormatCommand::Block(rusty_gui::richtext::BlockKind::Quote),
+            FormatCommand::Undo,
+            FormatCommand::Redo,
+        ]);
+        let new = Editor {
+            to: field(&draft.to, "To"),
+            cc: field(&draft.cc, "Copy to"),
+            subject: shared(TextBox::new().with_value(&draft.subject)),
+            body: shared(bar.with_editor(editor)),
+            files: shared(AttachmentTray::new(attachments(&draft.files, true))),
+            send: main_button("Send"),
+            attach: shared(IconButton::new(IconName::Attachment, "Attach a file")),
+            discard: shared(IconButton::new(IconName::Trash, "Throw this draft away")),
+            draft,
+        };
+        drop(data);
+        let title = if new.draft.answers.is_some() {
+            "Your answer"
+        } else {
+            "New mail"
+        };
+        let form = Column::new()
+            .with_gap(s.s3)
+            .push(FormRow::new("To", new.to.clone()).with_label_above())
+            .push(FormRow::new("Copy to", new.cc.clone()).with_label_above())
+            .push(FormRow::new("Subject", new.subject.clone()).with_label_above())
+            .push_sized(new.files.clone(), rest())
+            .push_sized(new.body.clone(), Sizing::fill())
+            .push_sized(
+                Row::new()
+                    .with_gap(s.s2)
+                    .push(new.send.clone())
+                    .push(new.attach.clone())
+                    .push_sized(Space::fixed(0., 0.), rest())
+                    .push(new.discard.clone()),
+                rest(),
+            );
+        put(&self.reader, page(form, 860.));
+        self.shown.clear();
+        let mut columns = self.columns.borrow_mut();
+        columns.set_title(2, title);
+        columns.show(2);
+        drop(columns);
+        self.editor = Some(new);
+    }
+    /// What was written is kept when a person goes somewhere else.
+    fn keep_draft(&mut self) {
+        let Some(editor) = self.editor.take() else {
+            return;
+        };
+        let draft = editor.draft();
+        if draft != editor.draft && (!draft.body.is_empty() || !draft.to.is_empty()) {
+            self.desk.store.borrow_mut().save_draft(&draft);
+            self.desk.say("Saved as a draft", None);
+        }
+    }
+    fn read(&mut self) {
+        let s = space();
+        self.shown.clear();
+        let store = self.desk.store.clone();
+        let data = store.borrow();
+        let Some(id) = self.open else {
+            let words = EmptyState::new("Nothing chosen", "Choose a conversation to read it here.");
+            put(&self.reader, words);
+            self.columns.borrow_mut().set_title(2, "");
+            return;
+        };
+        let all = data.conversation(id);
+        let Some(last) = all.last() else { return };
+        *self.tools.borrow_mut() = ActionStrip::new()
+            .action("reply", "Reply", Some(IconName::Reply), false)
+            .action("all", "Reply to all", Some(IconName::ReplyAll), false)
+            .action("forward", "Forward", Some(IconName::Forward), false)
+            .action("archive", "Archive", Some(IconName::Archive), false)
+            .action("delete", "Delete", Some(IconName::Trash), false);
+        self.columns.borrow_mut().set_title(2, &last.subject);
+        let mut page_of = Column::new().with_gap(s.s6);
+        for (i, mail) in all.iter().rev().enumerate() {
+            let document = match mail.html {
+                Some(html) => EmailView::html("", "", html).document().clone(),
+                None => parse_markdown(&mail.body),
+            };
+            let mut fields = vec![DeliveryField::new("To", mail.to.iter())];
+            if !mail.cc.is_empty() {
+                fields.push(DeliveryField::new("Copy to", mail.cc.iter()));
+            }
+            let head = MessageEnvelope::new(mail.id.to_string(), &mail.from.0, &mail.subject)
+                .with_avatar(Avatar::new(&mail.from.0))
+                .with_origin(&mail.from.1)
+                .with_timestamp(day_and_time(mail.at))
+                .with_subject_visible(false)
+                .with_fields(fields);
+            let event = mail.invites.and_then(|e| data.event(e));
+            let shown = Shown {
+                id: mail.id,
+                head: shared(head),
+                words: shared(MarkdownView::from_document(document).with_natural_size(true)),
+                files: shared(AttachmentTray::new(attachments(&mail.files, false))),
+                answer: event.map(|e| {
+                    let choices = [("yes", "Yes"), ("maybe", "Maybe"), ("no", "No")];
+                    let choices = choices.map(|(id, name)| SegmentOption::new(id, name));
+                    let mut control =
+                        SegmentedControl::new(choices.to_vec()).with_label("Your answer");
+                    if let Some(answer) = answer_key(e.answer) {
+                        control = control.with_selected(answer);
+                    }
+                    (e.id, shared(control))
+                }),
+            };
+            if i > 0 {
+                page_of = page_of.push(Rule::horizontal());
+            }
+            let mut one = Column::new().with_gap(s.s3).push(shown.head.clone());
+            if let (Some(event), Some((_, control))) = (event, &shown.answer) {
+                one = one.push(invitation(event, control.clone()));
+            }
+            one = one.push_sized(shown.words.clone(), rest());
+            if !mail.files.is_empty() {
+                one = one.push_sized(shown.files.clone(), rest());
+            }
+            page_of = page_of.push(one);
+            self.shown.push(shown);
+        }
+        let below = padded(self.tools.clone(), s.s4, s.s2);
+        let view = Column::new()
+            .with_gap(0.)
+            .push_sized(Scrollable::new(page(page_of, 760.)), Sizing::fill())
+            .push(Rule::horizontal())
+            .push_sized(below, rest());
+        put(&self.reader, view);
+    }
+    fn open_mail(&mut self, id: u64) {
+        self.keep_draft();
+        let store = self.desk.store.clone();
+        let mail = store.borrow().mail(id).cloned();
+        let Some(mail) = mail else { return };
+        if mail.folder == "drafts" {
+            self.open = None;
+            return self.compose(Draft {
+                id: Some(mail.id),
+                answers: None,
+                to: mail.to,
+                cc: mail.cc,
+                subject: mail.subject,
+                body: mail.body,
+                files: mail.files,
+            });
+        }
+        if mail.folder != self.folder && !self.order.iter().any(|t| t.contains(&id)) {
+            self.choose_folder(mail.folder);
+            self.refresh();
+        }
+        self.open = Some(id);
+        let thread: Vec<_> = {
+            let data = store.borrow();
+            data.conversation(id).iter().map(|m| m.id).collect()
+        };
+        self.read();
+        store.borrow_mut().mark_mail(&thread, false);
+        self.columns.borrow_mut().show(2);
+        let first = self.order.iter().find(|t| t.contains(&id));
+        let first = first.and_then(|t| t.first()).map(u64::to_string);
+        self.list.borrow_mut().set_selected_id(first.as_deref());
+    }
+}
+
+fn attachments(files: &[Attached], own: bool) -> Vec<AttachmentItem> {
+    let actions = if own {
+        [AttachmentAction::Preview, AttachmentAction::Remove]
+    } else {
+        [AttachmentAction::Preview, AttachmentAction::Save]
+    };
+    files
+        .iter()
+        .map(|f| {
+            AttachmentItem::new(&f.name, &f.name)
+                .with_size(f.bytes)
+                .with_actions(actions)
+        })
+        .collect()
+}
+pub fn answer_key(answer: Answer) -> Option<&'static str> {
+    match answer {
+        Answer::None => None,
+        Answer::Yes => Some("yes"),
+        Answer::Maybe => Some("maybe"),
+        Answer::No => Some("no"),
+    }
+}
+pub fn answer_of(key: Option<&str>) -> Answer {
+    match key {
+        Some("yes") => Answer::Yes,
+        Some("maybe") => Answer::Maybe,
+        Some("no") => Answer::No,
+        _ => Answer::None,
+    }
+}
+fn invitation(event: &Appointment, answer: Shared<SegmentedControl>) -> impl Widget + 'static {
+    let s = space();
+    let when = format!(
+        "{}, {} to {}",
+        day_name(event.from.day()),
+        event.from.clock(),
+        event.to.clock()
+    );
+    let words = Column::new()
+        .with_gap(s.s1)
+        .push(Text::new(&event.title).weight(FontWeight::SemiBold))
+        .push(Text::new(format!("{when}, {}", event.place)).tone(Tone::Neutral));
+    WrapRow::new()
+        .with_gap(s.s3)
+        .push(Icon::new(IconName::Calendar))
+        .push(words)
+        .push(answer)
+}
+
+impl Screen for Mails {
+    fn react(&mut self, _root: &mut Root, _event: &rusty_gui::Event) {
+        while let Some(event) = self.chosen_folder() {
+            match event {
+                NavigationEvent::Open { destination, .. } => {
+                    self.choose_folder(&destination);
+                    self.columns.borrow_mut().show(1);
+                }
+                NavigationEvent::Toggle(_, open) => {
+                    self.folded = !open;
+                    self.desk.store.borrow_mut().changed();
+                }
+                NavigationEvent::Menu(key) => {
+                    if key == "trash" {
+                        let undo = self.desk.store.borrow_mut().empty_trash();
+                        self.desk.say("The trash is empty", undo);
+                    }
+                }
+            }
+        }
+        if self.write.borrow_mut().was_clicked() {
+            self.keep_draft();
+            self.compose(Draft::default());
+        }
+        if self.search.borrow().value() != self.query {
+            self.query = self.search.borrow().value().to_owned();
+            self.refresh();
+        }
+        if self.list.borrow_mut().was_activated() {
+            let row = self.list.borrow().selected_index();
+            let id = row.and_then(|i| self.order.get(i)?.first().copied());
+            if let Some(id) = id {
+                self.open_mail(id);
+            }
+        }
+        let command = self.list.borrow_mut().take_row_action();
+        if let Some((row, action)) = command {
+            let ids = self.thread(&row);
+            self.act(&ids, &action);
+        }
+        let command = self.tools.borrow_mut().take_action();
+        if let (Some(action), Some(open)) = (command, self.open) {
+            let ids = match action.as_str() {
+                "reply" | "all" | "forward" => {
+                    vec![self.shown.last().map_or(open, |m| m.id)]
+                }
+                _ => {
+                    let data = self.desk.store.borrow();
+                    let all = data.conversation(open);
+                    let here = all.iter().filter(|m| m.folder == self.folder);
+                    here.map(|m| m.id).collect()
+                }
+            };
+            self.act(&ids, &action);
+        }
+        for shown in &self.shown {
+            while shown.head.borrow_mut().take_event().is_some() {}
+            if let Some(link) = shown.words.borrow_mut().take_activated_link() {
+                self.desk.say(format!("Opens {link} in the browser"), None);
+            }
+            if let Some(AttachmentEvent::Save(name) | AttachmentEvent::Preview(name)) =
+                shown.files.borrow_mut().take_event()
+            {
+                self.desk.say(format!("{name} saved to Files"), None);
+            }
+            if let Some((event, control)) = &shown.answer {
+                if control.borrow_mut().take_changed() {
+                    let answer = answer_of(control.borrow().selected());
+                    self.desk.store.borrow_mut().answer(*event, answer);
+                    self.desk.say("Your answer is sent", None);
+                }
+            }
+        }
+        let Some(editor) = &mut self.editor else {
+            return;
+        };
+        let removed = editor.files.borrow_mut().take_event();
+        if let Some(AttachmentEvent::Remove(name)) = removed {
+            editor.draft.files.retain(|f| f.name != name);
+            let files = attachments(&editor.draft.files, true);
+            editor.files.borrow_mut().set_items(files);
+        }
+        if editor.attach.borrow_mut().was_clicked() {
+            editor
+                .draft
+                .files
+                .push(Attached::new("Lighting plan.pdf", 1_840_000));
+            let files = attachments(&editor.draft.files, true);
+            editor.files.borrow_mut().set_items(files);
+        }
+        if editor.send.borrow_mut().was_clicked() {
+            let draft = editor.draft();
+            if draft.to.is_empty() {
+                self.desk
+                    .trouble("Who should get this? Add an address first.");
+                return;
+            }
+            let undo = self.desk.store.borrow_mut().send_mail(&draft);
+            self.desk.say("Mail sent", undo);
+            self.editor = None;
+            self.read();
+            self.columns.borrow_mut().show(1);
+            return;
+        }
+        if editor.discard.borrow_mut().was_clicked() {
+            let undo = editor
+                .draft
+                .id
+                .and_then(|id| self.desk.store.borrow_mut().move_mail(&[id], "trash"));
+            self.editor = None;
+            self.desk.say("Draft thrown away", undo);
+            self.read();
+            self.columns.borrow_mut().show(1);
+        }
+    }
+    fn refresh(&mut self) {
+        let store = self.desk.store.clone();
+        let data = store.borrow();
+        let nodes = data.folders.iter().map(|f| {
+            let depth = usize::from(f.parent.is_some());
+            let icon = match f.kind {
+                FolderKind::Inbox => IconName::Inbox,
+                FolderKind::Drafts => IconName::Edit,
+                FolderKind::Sent => IconName::Send,
+                FolderKind::Archive => IconName::Archive,
+                FolderKind::Junk => IconName::Warning,
+                FolderKind::Trash => IconName::Trash,
+                FolderKind::Own => IconName::Folder,
+            };
+            let count = match f.kind {
+                FolderKind::Drafts => data.mails.iter().filter(|m| m.folder == f.id).count(),
+                _ => data.unread_in(f.id),
+            };
+            let node = NavigationNode::new(f.id, &f.name)
+                .at_depth(depth)
+                .with_icon(icon)
+                .with_unread(count);
+            if data.folders.iter().any(|c| c.parent == Some(f.id)) {
+                (f.parent, node.branch(!self.folded))
+            } else {
+                (f.parent, node)
+            }
+        });
+        let nodes = nodes.filter(|(parent, _)| parent.is_none() || !self.folded);
+        let mut tree = self.tree.borrow_mut();
+        tree.set_nodes(nodes.map(|(_, node)| node));
+        tree.select(self.folder);
+        drop(tree);
+
+        self.order = data.threads_in(self.folder, &self.query);
+        let mut rows = vec![];
+        for thread in &self.order {
+            let Some(mail) = thread.first().and_then(|&id| data.mail(id)) else {
+                continue;
+            };
+            let outgoing = matches!(self.folder, "sent" | "drafts");
+            let mut who = if outgoing {
+                match mail.to.first() {
+                    Some(to) => format!("To {to}"),
+                    None => "Nobody yet".into(),
+                }
+            } else {
+                mail.from.0.clone()
+            };
+            if thread.len() > 1 {
+                who = format!("{who} ({})", thread.len());
+            }
+            let subject = if mail.subject.is_empty() {
+                "No subject"
+            } else {
+                &mail.subject
+            };
+            let row = ListRowItem::new(mail.id.to_string(), who)
+                .with_description(format!("{subject}\n{}", mail.excerpt()))
+                .with_meta(mail.at.short())
+                .with_selected(self.open.is_some_and(|id| thread.contains(&id)));
+            rows.push(if mail.invites.is_some() {
+                row.with_badge("Invitation")
+            } else if mail.replied {
+                row.with_badge("Answered")
+            } else {
+                row
+            });
+        }
+        let empty = rows.is_empty();
+        let mut list = self.list.borrow_mut();
+        list.set_items(rows);
+        for thread in &self.order {
+            let Some(mail) = thread.first().and_then(|&id| data.mail(id)) else {
+                continue;
+            };
+            let id = mail.id.to_string();
+            let any = |f: fn(&Mail) -> bool| thread.iter().any(|&id| data.mail(id).is_some_and(f));
+            list.set_unread(&id, any(|m| m.unread));
+            list.set_row_avatar(&id, Avatar::new(&mail.from.0));
+            let flag = if any(|m| m.flagged) {
+                ("Remove the flag", IconName::Flag)
+            } else {
+                ("Flag", IconName::Flag)
+            };
+            let read = if mail.unread {
+                "Mark as read"
+            } else {
+                "Mark as unread"
+            };
+            let place = match self.folder {
+                "inbox" => ListAction::new("archive", "Archive", IconName::Archive),
+                _ => ListAction::new("inbox", "Move to the inbox", IconName::Inbox),
+            };
+            list.set_row_actions(
+                &id,
+                [
+                    place,
+                    ListAction::new("delete", "Delete", IconName::Trash),
+                    ListAction::new("flag", flag.0, flag.1),
+                    ListAction::new("unread", read, IconName::Mail),
+                    ListAction::new("junk", "This is junk", IconName::Warning),
+                ],
+            );
+        }
+        drop(list);
+        if empty {
+            let (title, words) = if self.query.is_empty() {
+                ("Nothing here", "New messages show up by themselves.")
+            } else {
+                ("Nothing found", "Try fewer words, or search everywhere.")
+            };
+            put(&self.nothing, EmptyState::new(title, words));
+        } else {
+            put(&self.nothing, Space::fixed(0., 0.));
+        }
+        drop(data);
+        if self.open.is_none() && self.editor.is_none() && self.shown.is_empty() {
+            self.read();
+        }
+    }
+    fn open(&mut self, target: &Target) {
+        match target {
+            Target::Mail(id) => self.open_mail(*id),
+            Target::Command(_) => {
+                self.keep_draft();
+                self.compose(Draft::default());
+            }
+            _ => {}
+        }
+    }
+    fn deep(&self) -> bool {
+        self.columns.borrow().shown() > 1
+    }
+}

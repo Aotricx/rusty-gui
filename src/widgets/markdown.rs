@@ -122,6 +122,14 @@ fn target(ctx: &UiContext<'_>) -> f32 {
 }
 
 impl Page {
+    /// Where the content ends that reaches furthest to the right.
+    fn right(&self, code: &[Rect]) -> f32 {
+        let fills = self.fills.iter().map(|(r, _)| r);
+        let words = self.fragments.iter().map(|f| &f.rect);
+        let hits = self.hits.iter().map(|(r, _)| r);
+        let all = fills.chain(words).chain(hits).chain(code);
+        all.map(|r| r.right()).fold(0., f32::max)
+    }
     fn mark(&self, y: f32, tasks: usize) -> Mark {
         Mark {
             y,
@@ -433,9 +441,14 @@ pub struct MarkdownView {
     typeset_count: usize,
     code: Vec<CodeBlock>,
     tasks: Vec<bool>,
+    pub(super) fixed_tasks: bool,
+    /// Whether it is as large as its text, and what it measured last.
+    natural: bool,
+    measured: RefCell<Option<(Setting, f32)>>,
     offset: f32,
     limit: f32,
     active: Option<usize>,
+    pointer: Option<Point>,
     hover: Option<usize>,
     pressed: Option<usize>,
     activated: Option<String>,
@@ -771,9 +784,13 @@ impl MarkdownView {
             typeset_count: 0,
             code,
             tasks,
+            fixed_tasks: false,
+            natural: false,
+            measured: RefCell::new(None),
             offset: 0.,
             limit: 0.,
             active: None,
+            pointer: None,
             hover: None,
             pressed: None,
             activated: None,
@@ -788,6 +805,7 @@ impl MarkdownView {
     /// position, ticked tasks and unchanged code blocks. Recompose before the next paint.
     pub(crate) fn set_document(&mut self, document: Document) {
         let old = std::mem::replace(&mut self.document, document);
+        self.measured.take();
         let mut previous = std::mem::take(&mut self.code)
             .into_iter()
             .zip(code_sources(&old));
@@ -836,6 +854,30 @@ impl MarkdownView {
         self.clipboard = Some(shared);
         self
     }
+    /// Makes the reader as large as its text, without room around it, for a message or a card
+    /// among other things on a page that scrolls. Without it the reader fills the room it gets
+    /// and scrolls by itself.
+    ///
+    /// ```
+    /// use rusty_gui::prelude::*;
+    ///
+    /// let words = MarkdownView::new("See the **plan**.").with_natural_size(true);
+    /// let _message = MessageBubble::new(BubbleSide::Incoming, words);
+    /// ```
+    #[must_use]
+    pub fn with_natural_size(mut self, natural: bool) -> Self {
+        self.natural = natural;
+        self.setting = None;
+        self.measured.take();
+        self
+    }
+    fn pad(&self, ctx: &UiContext<'_>) -> f32 {
+        if self.natural {
+            0.
+        } else {
+            ctx.theme.spacing.s2
+        }
+    }
     /// Whether the last layout offered a link.
     pub(crate) fn has_links(&self) -> bool {
         self.page
@@ -850,6 +892,19 @@ impl MarkdownView {
         } else {
             self.page.actions.len().checked_sub(1)
         };
+    }
+    pub(super) fn rendered(&self) -> &str {
+        &self.page.text
+    }
+
+    /// Offered destination under the last pointer position, independent of keyboard focus.
+    /// This is only a preview. Navigation requires a separate activation.
+    #[must_use]
+    pub fn hovered_link(&self) -> Option<&str> {
+        match self.page.actions.get(self.hover?)? {
+            Action::Link(url) => Some(url),
+            _ => None,
+        }
     }
     /// Takes the latest unconsumed link activation.
     pub fn take_activated_link(&mut self) -> Option<String> {
@@ -872,27 +927,52 @@ impl MarkdownView {
         self.bounds = Rect::new(0., 0., width, 0.);
         self.offset = 0.;
         self.compose(ctx);
-        self.limit + ctx.theme.spacing.s2 * 2.
+        self.limit + self.pad(ctx) * 2.
     }
 
     // Parents measuring a continuous page must leave selection and scroll intact.
     // Only the first measure or a reflow needs a scratch layout.
     pub(super) fn natural_height(&self, width: f32, ctx: &UiContext<'_>) -> f32 {
-        let pad = ctx.theme.spacing.s2 * 2.;
+        self.natural_size(width, ctx).height
+    }
+    fn natural_size(&self, width: f32, ctx: &UiContext<'_>) -> Size {
+        let pad = self.pad(ctx) * 2.;
         let inner = (width - pad).max(0.);
-        if let Some(s) = self.setting.as_ref() {
-            if s.whole && s.matches(inner, ctx, font::generation()) {
-                return s.height + pad;
+        let fonts = font::generation();
+        if !self.natural {
+            if let Some(s) = self.setting.as_ref() {
+                if s.whole && s.matches(inner, ctx, fonts) {
+                    return Size::new(width, s.height + pad);
+                }
             }
         }
-        Self::from_document(self.document.clone()).content_height(width, ctx)
+        if let Some((s, wide)) = self.measured.borrow().as_ref() {
+            if s.matches(inner, ctx, fonts) {
+                return Size::new(wide + pad, s.height + pad);
+            }
+        }
+        let mut scratch = Self::from_document(self.document.clone());
+        scratch.natural = self.natural;
+        scratch.content_height(width, ctx);
+        let left = self.pad(ctx);
+        let wide = if self.natural {
+            scratch.page.right(&scratch.code_rects) - left
+        } else {
+            inner
+        };
+        let Some(setting) = scratch.setting else {
+            return Size::new(width, pad);
+        };
+        let size = Size::new(wide + pad, setting.height + pad);
+        *self.measured.borrow_mut() = Some((setting, wide));
+        size
     }
 
     /// Brings the page to the current bounds and offset and returns its layout nodes. The
     /// document is only set again when something that shapes it changed.
     fn compose(&mut self, ctx: &UiContext<'_>) -> Vec<LayoutNode> {
         let t = ctx.theme;
-        let inner = self.bounds.inset(Insets::all(t.spacing.s2));
+        let inner = self.bounds.inset(Insets::all(self.pad(ctx)));
         let to = Point::new(inner.x, inner.y - self.offset);
         let fonts = font::generation();
         let kept = self
@@ -946,7 +1026,12 @@ impl MarkdownView {
                 }
                 Action::Task(i) => {
                     let done = self.tasks.get(*i).copied().unwrap_or_default();
-                    ("Task", Semantics::new(AccessRole::Checkbox).checked(done))
+                    (
+                        "Task",
+                        Semantics::new(AccessRole::Checkbox)
+                            .checked(done)
+                            .disabled(self.fixed_tasks),
+                    )
                 }
                 Action::Copy(_) => continue,
             };
@@ -960,6 +1045,7 @@ impl MarkdownView {
                 .with_semantics(semantics.named(said));
             children.push(node);
         }
+        self.hover = self.pointer.and_then(|p| self.hit(p));
         self.limit = (scrolled_height(height, inner) - inner.height).max(0.);
         children
     }
@@ -1040,11 +1126,10 @@ impl MarkdownView {
             return false;
         }
         self.offset = next;
-        self.hover = None;
         self.compose(ctx);
         true
     }
-    fn hit(&self, p: Point) -> Option<usize> {
+    pub(super) fn hit(&self, p: Point) -> Option<usize> {
         if !self.bounds.contains_half_open(p) {
             return None;
         }
@@ -1085,6 +1170,7 @@ impl MarkdownView {
     fn activate(&mut self, a: usize) {
         match self.page.actions.get(a) {
             Some(Action::Link(url)) => self.activated = Some(url.clone()),
+            Some(&Action::Task(_)) if self.fixed_tasks => {}
             Some(&Action::Task(i)) => {
                 if let Some(task) = self.tasks.get_mut(i) {
                     *task = !*task;
@@ -1111,6 +1197,7 @@ impl MarkdownView {
         let ignored = EventResponse::IGNORED;
         match *e {
             Event::FocusLost => {
+                self.pointer = None;
                 self.hover = None;
                 self.pressed = None;
                 self.active = None;
@@ -1120,7 +1207,9 @@ impl MarkdownView {
                 repaint
             }
             Event::PointerMove(pos) => {
+                self.pointer = Some(pos);
                 if let Some(chosen) = self.chosen.filter(|_| self.choosing) {
+                    self.hover = self.hit(pos);
                     if !self.still.moved(pos) {
                         return repaint;
                     }
@@ -1176,6 +1265,7 @@ impl MarkdownView {
                 modifiers,
                 ..
             } => {
+                self.pointer = Some(pos);
                 self.active = self.hit(pos);
                 self.pressed = self.active;
                 self.hover = self.active;
@@ -1186,6 +1276,9 @@ impl MarkdownView {
                 if self.choosing {
                     let head = self.byte_at(pos, ctx);
                     self.choose(from.unwrap_or(head), head);
+                    if from.is_some_and(|anchor| anchor != head) {
+                        self.pressed = None;
+                    }
                 } else {
                     self.chosen = None;
                     self.tell_code();
@@ -1208,6 +1301,8 @@ impl MarkdownView {
                 button: MouseButton::Left,
                 ..
             } => {
+                self.pointer = Some(pos);
+                self.hover = self.hit(pos);
                 if std::mem::take(&mut self.choosing) && self.pressed.is_none() {
                     self.offer_chosen();
                     return repaint;
@@ -1227,6 +1322,7 @@ impl MarkdownView {
                 modifiers,
                 ..
             } if self.bounds.contains_half_open(pos) && !modifiers.shift => {
+                self.pointer = Some(pos);
                 if self.scroll(self.offset + delta_y, ctx) {
                     repaint
                 } else {
@@ -1305,6 +1401,16 @@ impl Widget for MarkdownView {
         self.id
     }
     fn measure(&self, c: Constraints, ctx: &UiContext<'_>) -> Size {
+        if self.natural {
+            let widest = ctx.theme.control_heights.md * 24.;
+            let width = if c.max_width.is_finite() {
+                c.max_width
+            } else {
+                widest
+            };
+            let size = self.natural_size(width, ctx);
+            return c.constrain(Size::new(size.width.ceil(), size.height.ceil()));
+        }
         full(
             c,
             if c.max_height.is_finite() {

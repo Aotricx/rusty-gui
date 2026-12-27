@@ -7,6 +7,7 @@ use crate::{
     untrusted::display_text,
 };
 mod html;
+pub use html::{BodyPart, ImageReference, body_parts};
 
 /// Bytes of a body or quote that are read; a message is not allowed to stall the reader.
 const MAX_BODY: usize = 512 * 1024;
@@ -49,6 +50,7 @@ enum Command {
 /// Accepts a decoded body. MIME decoding and network access remain with the host.
 pub struct EmailView {
     id: WidgetId,
+    header_visible: bool,
     subject: String,
     sender: String,
     recipients: String,
@@ -79,6 +81,7 @@ impl EmailView {
             Document {
                 blocks: body
                     .lines()
+                    .take(MAX_BLOCKS + 1)
                     .map(|s| Block::Paragraph(vec![Inline::Text(shown(s))]))
                     .collect(),
             },
@@ -99,16 +102,9 @@ impl EmailView {
                 "Message truncated.".to_owned(),
             )]));
         }
-        let buttons = [
-            ("Reply", EmailAction::Reply),
-            ("Reply all", EmailAction::ReplyAll),
-            ("Forward", EmailAction::Forward),
-        ]
-        .into_iter()
-        .map(|(label, action)| (Button::new(label), Command::Action(action)))
-        .collect();
         let mut view = Self {
             id: WidgetId::next(),
+            header_visible: true,
             subject: shown(&subject),
             sender: shown(&sender),
             body,
@@ -117,7 +113,7 @@ impl EmailView {
             quote: None,
             quoted: false,
             reader: MarkdownView::new(""),
-            buttons,
+            buttons: Self::reply_buttons(),
             attachments: 0,
             focus: 0,
             action: None,
@@ -131,25 +127,68 @@ impl EmailView {
         view.compose();
         view
     }
-    fn compose(&mut self) {
-        // The time goes to the next line as a whole.
-        let time = self.timestamp.replace(' ', "\u{a0}");
-        let mut header = vec![
-            Block::Heading {
-                level: 2,
-                content: vec![Inline::Text(self.subject.clone())],
-            },
-            Block::Paragraph(vec![
-                Inline::Bold(vec![Inline::Text(self.sender.clone())]),
-                Inline::Text(format!("    {time}")),
-            ]),
-        ];
-        if !self.recipients.is_empty() {
-            header.push(Block::Paragraph(vec![Inline::Text(
-                self.recipients.clone(),
-            )]))
+    fn reply_buttons() -> Vec<(Button, Command)> {
+        [
+            ("Reply", EmailAction::Reply),
+            ("Reply all", EmailAction::ReplyAll),
+            ("Forward", EmailAction::Forward),
+        ]
+        .into_iter()
+        .map(|(label, action)| (Button::new(label), Command::Action(action)))
+        .collect()
+    }
+    /// Show the built-in subject, sender and recipient rows (default true).
+    #[must_use]
+    pub fn with_header_visible(mut self, visible: bool) -> Self {
+        self.header_visible = visible;
+        self.compose();
+        self
+    }
+    /// Include Reply, Reply all and Forward (default true). Attachments and quotes remain available.
+    #[must_use]
+    pub fn with_reply_actions(mut self, enabled: bool) -> Self {
+        let count = self.attachments + usize::from(self.quote.is_some());
+        self.buttons.truncate(count);
+        if self.focus > count {
+            self.focus = 0;
         }
-        header.push(Block::Rule);
+        if enabled {
+            self.buttons.extend(Self::reply_buttons());
+        }
+        self
+    }
+    /// Text selected in the rendered message.
+    #[must_use]
+    pub fn selected_text(&self) -> Option<&str> {
+        self.reader.selected_text()
+    }
+    /// Link under the pointer, independent of keyboard focus.
+    #[must_use]
+    pub fn hovered_link(&self) -> Option<&str> {
+        self.reader.hovered_link()
+    }
+    fn compose(&mut self) {
+        let mut header = Vec::new();
+        if self.header_visible {
+            // The time goes to the next line as a whole.
+            let time = self.timestamp.replace(' ', "\u{a0}");
+            header.extend([
+                Block::Heading {
+                    level: 2,
+                    content: vec![Inline::Text(self.subject.clone())],
+                },
+                Block::Paragraph(vec![
+                    Inline::Bold(vec![Inline::Text(self.sender.clone())]),
+                    Inline::Text(format!("    {time}")),
+                ]),
+            ]);
+            if !self.recipients.is_empty() {
+                header.push(Block::Paragraph(vec![Inline::Text(
+                    self.recipients.clone(),
+                )]))
+            }
+            header.push(Block::Rule);
+        }
         header.extend(self.body.blocks.iter().cloned());
         if self.quoted {
             if let Some(quote) = &self.quote {
@@ -221,6 +260,9 @@ impl EmailView {
     }
     fn toolbar(&self, width: f32, ctx: &UiContext<'_>) -> (Vec<Rect>, f32) {
         let s = ctx.theme.spacing;
+        if self.buttons.is_empty() {
+            return (Vec::new(), 0.);
+        }
         let gap = s.s2.max(s.touch_gap);
         let h = ctx.control_height();
         let mut buttons = Vec::with_capacity(self.buttons.len());
@@ -230,7 +272,10 @@ impl EmailView {
             let w = button
                 .measure(Constraints::loose(Size::new(width, h)), ctx)
                 .width;
-            if x > 0. && (x + w > width || i == self.buttons.len() - 3) {
+            if x > 0.
+                && (x + w > width
+                    || matches!(self.buttons[i].1, Command::Action(EmailAction::Reply)))
+            {
                 x = 0.;
                 y += h + gap
             }
@@ -263,7 +308,9 @@ impl Widget for EmailView {
         };
         let inner = (width - 2. * s.s4).max(0.);
         let (_, h) = self.toolbar(inner, ctx);
-        if ctx.compact && !c.max_height.is_finite() {
+        // A column first measures an unbounded page, then places its children using
+        // the resulting finite height. Embedded messages must agree on both passes.
+        if !self.header_visible || (ctx.compact && !c.max_height.is_finite()) {
             let body = self.reader.natural_height(inner, ctx).max(s.s8 * 4.);
             return c.constrain(Size::new(width, (body + h + s.s4 * 3.).ceil()));
         }
@@ -278,6 +325,7 @@ impl Widget for EmailView {
         let room = inner.height - s.s4 - s.s8 * 4.;
         let view = h.min(room.max(ctx.control_height())).min(inner.height);
         let top = inner.bottom() - view;
+        let gap = if self.buttons.is_empty() { 0. } else { s.s4 };
         self.actions_view = Rect::new(inner.x, top, inner.width, view);
         self.actions_limit = (h - view).max(0.);
         if std::mem::take(&mut self.reveal_focus) {
@@ -286,20 +334,16 @@ impl Widget for EmailView {
             }
         }
         self.actions_offset = self.actions_offset.clamp(0., self.actions_limit);
+        let group = Semantics::new(AccessRole::Group);
         let mut node = LayoutNode::new(self.id, "EmailView", WidgetRole::Container, r)
-            .with_semantics(
-                Semantics::new(AccessRole::Group)
-                    .named(&self.subject)
-                    .described(&self.sender),
-            );
+            .with_semantics(if self.header_visible {
+                group.named(&self.subject).described(&self.sender)
+            } else {
+                group.named("Message body")
+            });
         let child = self.context(ctx);
         node.children.push(self.reader.layout(
-            Rect::new(
-                inner.x,
-                inner.y,
-                inner.width,
-                (top - inner.y - s.s4).max(0.),
-            ),
+            Rect::new(inner.x, inner.y, inner.width, (top - inner.y - gap).max(0.)),
             &child,
         ));
         if std::mem::take(&mut self.reveal_quote) {
@@ -364,6 +408,19 @@ impl Widget for EmailView {
                 self.reveal_focus = true;
                 return crate::widget::keyboard_action(self, self.id, action, ctx);
             }
+        }
+        if target != self.id {
+            let child = self.context(ctx);
+            let response = self
+                .reader
+                .handle_accessibility_action(target, action, &child);
+            if response.request_focus {
+                self.focus = 0;
+            }
+            if let Some(url) = self.reader.take_activated_link() {
+                self.action = Some(EmailAction::Link(url));
+            }
+            return response;
         }
         crate::widget::keyboard_action(self, target, action, ctx)
     }

@@ -1511,3 +1511,113 @@ fn resting_the_pointer_over_an_open_model_list_does_not_repaint() {
         assert_eq!(w.selected().map(|m| m.name.as_str()), Some("Model 1"));
     });
 }
+
+#[test]
+fn prompt_resizes_a_long_draft_and_resets_without_losing_actions() {
+    matrix(|c| {
+        let mut w = PromptInput::new()
+            .with_min_lines(2)
+            .with_max_lines(12)
+            .with_resizing(true)
+            .with_tool(Button::new("Attach"));
+        let width = if c.compact { 320. } else { 560. };
+        let v = Rect::new(0., 0., width, 400.);
+        let empty = w.fit(width, c);
+        let draft = "long line\n".repeat(80);
+        w.set_value(&draft);
+        let grown = w.fit(width, c);
+        assert!(grown > empty);
+        let fc = focused(c, w.id());
+        let n = w.layout(v, &fc);
+        clean(&n, v, c);
+        if c.compact {
+            assert!(find(&n, "Resize prompt").is_none());
+            w.set_height_override(Some(80.));
+            assert_eq!(w.fit(width, c), grown);
+            let send = find(&n, "Send message").unwrap().bounds.center();
+            rusty_gui::input::with_pointer_info(PointerInfo::new(1, PointerKind::Touch), || {
+                click(&mut w, send, &fc)
+            });
+            assert_eq!(w.take_submitted().unwrap().text, draft);
+            return;
+        }
+        let grip = find(&n, "Resize prompt").unwrap();
+        assert_eq!(sem(grip).role, Some(AccessRole::Slider));
+        assert!(grip.bounds.height >= 24.);
+        let p = grip.bounds.center();
+        let to = Point::new(p.x, p.y + 72.);
+        w.handle_event(&press(p), &fc);
+        w.handle_event(&Event::PointerMove(to), &fc);
+        assert!(w.take_height_change().is_none());
+        w.handle_event(&release(to), &fc);
+        let reduced = w.take_height_change().unwrap().unwrap();
+        assert!(w.fit(width, c) < grown);
+        w.layout(v, &fc);
+        w.handle_event(&key(Key::ArrowUp), &fc);
+        assert!(w.take_height_change().unwrap().unwrap() > reduced);
+        w.handle_event(&key(Key::Enter), &fc);
+        assert_eq!(w.take_height_change(), Some(None));
+        assert_eq!(w.fit(width, c), grown);
+        assert!(w.take_submitted().is_none());
+        w.handle_accessibility_action(grip.id, &AccessAction::SetValueNumber(900.), &fc);
+        assert!(w.take_height_change().unwrap().unwrap() < v.height);
+        w.set_generating(true);
+        let n = w.layout(v, &fc);
+        clean(&n, v, c);
+        for name in ["Attach", "Stop generating"] {
+            assert!(find(&n, name).unwrap().bounds.bottom() <= v.bottom());
+        }
+        w.handle_event(
+            &Event::MultiClick {
+                pos: p,
+                button: MouseButton::Left,
+                count: 2,
+                modifiers: Modifiers::default(),
+            },
+            &fc,
+        );
+        assert_eq!(w.take_height_change(), Some(None));
+        let tight = Rect::new(0., 0., width, 100.);
+        w.fit_within(width, tight.height, c);
+        let n = w.layout(tight, &fc);
+        assert!(find(&n, "Resize prompt").is_none());
+        assert!(find(&n, "Stop generating").unwrap().bounds.bottom() <= tight.bottom());
+        clean(&n, tight, c);
+        assert_eq!(w.value(), draft);
+    });
+}
+
+#[test]
+fn a_late_remove_or_stop_never_sends_a_draft() {
+    let draft = PromptInput::new()
+        .with_value("Still editing")
+        .with_resizing(true)
+        .with_attachments(["photo.png"]);
+    let mut h =
+        platform::headless::HeadlessHost::new(draft, Theme::default_dark(), 440, 320, 2., false);
+    let remove = h
+        .accessibility_tree()
+        .find_by_name("Remove photo.png")
+        .unwrap()
+        .id;
+    assert!(
+        h.perform_accessibility_action(remove, &AccessAction::Press)
+            .handled
+    );
+    assert!(h.widget.attachments().is_empty());
+    h.layout();
+    h.perform_accessibility_action(remove, &AccessAction::Press);
+    assert!(h.widget.take_submitted().is_none());
+
+    h.widget.set_generating(true);
+    let tree = h.accessibility_tree();
+    let stop = tree.find_by_name("Stop generating").unwrap();
+    h.dispatch(&press(stop.bounds.center()));
+    h.widget.set_generating(false);
+    h.layout();
+    h.dispatch(&release(stop.bounds.center()));
+    h.perform_accessibility_action(stop.id, &AccessAction::Press);
+    assert!(h.widget.take_submitted().is_none());
+    h.click_on("Send message").unwrap();
+    assert_eq!(h.widget.take_submitted().unwrap().text, "Still editing");
+}

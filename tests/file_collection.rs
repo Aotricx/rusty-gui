@@ -278,3 +278,144 @@ fn a_file_that_is_added_does_not_move_what_is_looked_at() {
     h.layout();
     assert_eq!(h.widget.selected(), None);
 }
+
+#[test]
+fn keyed_context_uses_the_hit_item_after_scrolling_and_survives_rename() {
+    for theme in [Theme::default_dark(), Theme::default_light()] {
+        for compact in [false, true] {
+            for layout in [FileLayout::Grid, FileLayout::List] {
+                let mut view = FileCollection::new(vec![]);
+                view.set_layout(layout);
+                let count =
+                    if compact && layout == FileLayout::Grid && theme.mode == ThemeMode::Dark {
+                        100_000
+                    } else {
+                        512
+                    };
+                view.set_keyed(
+                    entries(count)
+                        .into_iter()
+                        .enumerate()
+                        .map(|(i, f)| (i.to_string(), f)),
+                );
+                view.select(Some(0));
+                let mut h = HeadlessHost::new(
+                    view,
+                    theme.clone(),
+                    if compact { 320 } else { 680 },
+                    448,
+                    1.,
+                    compact,
+                );
+                assert!(h.audit().is_empty(), "{:?}", h.audit());
+                h.dispatch(&Event::Scroll {
+                    pos: h.viewport().center(),
+                    delta_x: 0.,
+                    delta_y: 1820.,
+                    modifiers: Default::default(),
+                });
+                let layout = h.layout();
+                let row = &layout.children[1];
+                let p = row.bounds.center();
+                let target = h.widget.item_at(p).unwrap();
+                assert_ne!(target.index, 0);
+                assert_eq!(
+                    h.widget.bounds_for(target.key.as_deref().unwrap()),
+                    Some(target.bounds)
+                );
+                assert_eq!(h.widget.item_at(Point::new(row.bounds.right(), p.y)), None);
+                assert_eq!(h.widget.item_at(Point::new(p.x, layout.bounds.y)), None);
+                h.dispatch(&Event::PointerDown {
+                    pos: p,
+                    button: MouseButton::Right,
+                    modifiers: Default::default(),
+                });
+                assert_eq!(h.widget.take_context(), Some(target.clone()));
+                h.dispatch(&Event::ContextMenu { pos: p });
+                assert!(
+                    h.widget.take_context().is_none(),
+                    "one request per native click"
+                );
+                assert_eq!(h.widget.take_opened(), None);
+                let key = target.key.unwrap();
+                let mut files = entries(2);
+                files[1].name = "Revised notes.md".into();
+                h.widget.set_keyed([
+                    ("other".into(), files[0].clone()),
+                    (key.clone(), files[1].clone()),
+                ]);
+                let tree = h.accessibility_tree();
+                assert_eq!(h.widget.selected_key(), Some(key.as_str()));
+                assert_eq!(h.widget.selected(), Some(1));
+                let renamed = tree.find_by_name("Revised notes.md").unwrap();
+                assert_eq!(renamed.id, row.id);
+                h.press_key(Key::MENU);
+                assert_eq!(h.widget.take_context().unwrap().bounds, renamed.bounds);
+                h.perform_accessibility_action(renamed.id, &AccessAction::ShowMenu);
+                assert_eq!(h.widget.take_context().unwrap().index, 1);
+                h.dispatch(&Event::LongPress {
+                    pos: renamed.bounds.center(),
+                });
+                assert_eq!(h.widget.take_context().unwrap().index, 1);
+                assert_eq!(h.widget.take_opened(), None);
+                h.widget.set_items(vec![]);
+                assert_eq!(h.widget.selected_key(), None);
+                assert!(h.audit().is_empty());
+            }
+        }
+    }
+}
+
+#[test]
+fn a_keyed_refresh_does_not_pull_the_reader_back_to_an_offscreen_selection() {
+    let mut h = host(false);
+    let folder = || {
+        entries(200)
+            .into_iter()
+            .enumerate()
+            .map(|(i, file)| (i.to_string(), file))
+    };
+    h.widget.set_keyed(folder());
+    let p = h.layout().children[0].bounds.center();
+    click(&mut h, p, p);
+    h.dispatch(&Event::Scroll {
+        pos: p,
+        delta_x: 0.,
+        delta_y: 1800.,
+        modifiers: Default::default(),
+    });
+    let visible = h.layout().children[1].id;
+    assert!(h.widget.bounds_for("0").is_none());
+    h.widget.set_keyed(folder());
+    assert_eq!(h.layout().children[1].id, visible);
+    assert_eq!(h.widget.selected_key(), Some("0"));
+}
+
+#[test]
+fn a_large_text_phone_list_distinguishes_numbered_files() {
+    let render = |number| {
+        let mut files = FileCollection::new(vec![]);
+        files.set_layout(FileLayout::List);
+        files.set_keyed([(
+            "log",
+            FileItem {
+                name: format!("Log {number}"),
+                folder: false,
+                modified: "Today".into(),
+                detail: "2 KB".into(),
+                thumbnail: None,
+            },
+        )]);
+        let mut h = HeadlessHost::new(
+            files,
+            Theme::default_light().with_text_scale(2.),
+            320,
+            240,
+            2.,
+            true,
+        );
+        assert!(h.audit().is_empty());
+        h.render().data
+    };
+    assert!(render(99998) != render(99999));
+}

@@ -5,7 +5,7 @@ use rusty_gui::platform::headless::HeadlessHost;
 use rusty_gui::prelude::*;
 use rusty_gui::widgets::draw_icon;
 
-const NEW: [IconName; 15] = [
+const NEW: [IconName; 37] = [
     IconName::Link,
     IconName::Diagram,
     IconName::Branch,
@@ -21,6 +21,28 @@ const NEW: [IconName; 15] = [
     IconName::ExternalLink,
     IconName::Columns,
     IconName::Archive,
+    IconName::Home,
+    IconName::Mail,
+    IconName::Inbox,
+    IconName::Send,
+    IconName::Attachment,
+    IconName::Bell,
+    IconName::BellOff,
+    IconName::Pin,
+    IconName::Flag,
+    IconName::Person,
+    IconName::People,
+    IconName::Smile,
+    IconName::Note,
+    IconName::Grid,
+    IconName::Download,
+    IconName::Eye,
+    IconName::EyeOff,
+    IconName::Lock,
+    IconName::Undo,
+    IconName::Redo,
+    IconName::ReplyAll,
+    IconName::Forward,
 ];
 
 fn ctx(theme: &Theme, compact: bool) -> UiContext<'_> {
@@ -141,7 +163,7 @@ fn icons_pass_four_mode_probes() {
     for theme in [Theme::default_dark(), Theme::default_light()] {
         for compact in [false, true] {
             let grid = Grid(NEW.iter().map(|&n| Icon::new(n)).collect());
-            let mut host = HeadlessHost::new(grid, theme.clone(), 640, 120, 2.0, compact);
+            let mut host = HeadlessHost::new(grid, theme.clone(), 1_300, 120, 2.0, compact);
             assert!(host.audit().is_empty(), "compact={compact}");
         }
     }

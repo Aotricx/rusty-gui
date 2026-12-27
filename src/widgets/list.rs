@@ -1,4 +1,7 @@
 //! Selectable lists and shared scrolling geometry for tabular rows.
+mod actions;
+mod multiple;
+pub mod suggestion_list;
 use super::{
     card::{focus, full, ink, navigate, text_node, width},
     copy_size, label,
@@ -9,6 +12,8 @@ use crate::{
     WidgetRole, font,
     overlay::{scrolled_height, uncovered},
 };
+use actions::Leading;
+pub use actions::{ActionList, ListAction};
 
 /// The data for a selectable list row.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -92,7 +97,7 @@ pub(super) struct Rows {
     gap: f32,
     len: usize,
     offset: f32,
-    hovered: Option<usize>,
+    pub(super) hovered: Option<usize>,
     pressed: Option<usize>,
 }
 impl Rows {
@@ -290,6 +295,7 @@ impl Rows {
         }
     }
 }
+#[derive(Clone, Copy)]
 pub(super) struct RowStyle {
     pub fill: Color,
     pub radius: f32,
@@ -298,15 +304,24 @@ pub(super) struct RowStyle {
     pub divider: bool,
 }
 
-/// Single-select list with keyboard navigation and scroll-to-selection.
+/// Selectable list with keyboard navigation and scroll-to-selection.
 #[derive(Debug)]
 pub struct List {
     id: WidgetId,
+    // Reader presses target the displayed row, even if the list has a different cursor.
+    // An old snapshot must not target a new item at the same index.
+    row_ids: WidgetId,
     items: Vec<ListRowItem>,
     variant: ListVariant,
     rows: Rows,
     selected: Option<usize>,
     activated: bool,
+    multiple: Option<Box<multiple::Multiple>>,
+    selection_changed: bool,
+    accessories: actions::Accessories,
+    excerpts: bool,
+    headings: Vec<usize>,
+    reveal_selection: bool,
     descriptions: bool,
     label: Option<String>,
 }
@@ -317,11 +332,18 @@ impl List {
         let descriptions = items.iter().any(|x| x.description.is_some());
         Self {
             id: WidgetId::next(),
+            row_ids: WidgetId::next(),
             items,
             variant: ListVariant::Default,
             rows: Rows::default(),
             selected,
             activated: false,
+            multiple: None,
+            selection_changed: false,
+            accessories: Default::default(),
+            excerpts: false,
+            headings: Vec::new(),
+            reveal_selection: false,
             descriptions,
             label: None,
         }
@@ -341,18 +363,36 @@ impl List {
     /// Shows other rows, as when a file was read again. The selected row stays selected when its ID
     /// is still there, and the list stays where it was scrolled to.
     pub fn set_items(&mut self, items: Vec<ListRowItem>) {
-        let chosen = self.current().map(|row| row.id.clone());
-        self.selected = items
-            .iter()
-            .position(|row| !row.disabled && Some(&row.id) == chosen.as_ref())
-            .or_else(|| items.iter().position(|row| row.selected && !row.disabled));
+        self.row_ids = WidgetId::next();
+        self.accessories.refresh(&items);
+        self.refresh_selection(&items);
         self.descriptions = items.iter().any(|row| row.description.is_some());
         self.items = items;
         self.rows.forget();
     }
-    /// Current selection.
+    /// Selected cursor row, or the first chosen row when the cursor was toggled off.
     pub fn selected_index(&self) -> Option<usize> {
-        self.selected
+        self.selected.filter(|&i| self.is_chosen(i)).or_else(|| {
+            self.multiple.as_ref()?;
+            self.items
+                .iter()
+                .enumerate()
+                .position(|(i, _)| self.is_chosen(i))
+        })
+    }
+    /// Selects the row with this ID, as when the application opened something from elsewhere, and
+    /// brings it into view. `None`, or an ID that is not in the list, leaves nothing selected.
+    pub fn set_selected_id(&mut self, id: Option<&str>) {
+        if let Some(i) = self
+            .items
+            .iter()
+            .position(|row| !row.disabled && Some(row.id.as_str()) == id)
+        {
+            self.choose_one(i);
+        } else {
+            self.clear_selection();
+        }
+        self.reveal_selection = self.selected.is_some();
     }
     /// Enabled row underneath the pointer.
     pub fn hovered_index(&self) -> Option<usize> {
@@ -369,16 +409,37 @@ impl List {
         self.selected
             .or_else(|| self.items.iter().position(|x| !x.disabled))
     }
+    /// Height of the words beside a title. With excerpts they share its line.
+    fn trailing_height(&self, ctx: &UiContext<'_>) -> f32 {
+        if self.excerpts {
+            font::line_height(copy_size(ctx))
+        } else {
+            ctx.theme.control_heights.xs
+        }
+    }
+    fn avatar_side(ctx: &UiContext<'_>) -> f32 {
+        ctx.theme.control_heights.md
+            + if ctx.compact {
+                ctx.theme.spacing.s2
+            } else {
+                0.
+            }
+    }
     fn metrics(&self, ctx: &UiContext<'_>) -> (f32, f32, f32) {
         let t = ctx.theme;
         let s = t.spacing;
         let dense = self.variant == ListVariant::Dense;
         let line = font::line_height(copy_size(ctx))
             + if self.descriptions {
-                s.s0_5 + font::line_height(t.type_scale.label)
+                s.s0_5 + font::line_height(t.type_scale.label) * if self.excerpts { 2. } else { 1. }
             } else {
                 0.
             };
+        let line = if self.accessories.avatars != 0 {
+            line.max(Self::avatar_side(ctx))
+        } else {
+            line
+        };
         let h = (line + if dense { s.s2 } else { s.s4 }).max(if dense && !ctx.compact {
             t.control_heights.xs
         } else {
@@ -402,7 +463,7 @@ impl List {
     }
     fn style(&self, i: usize, ctx: &UiContext<'_>, cursor: Option<usize>) -> RowStyle {
         let t = ctx.theme;
-        let selected = self.selected == Some(i);
+        let selected = self.is_chosen(i);
         let divider = matches!(self.variant, ListVariant::Default | ListVariant::Dense);
         RowStyle {
             selected,
@@ -417,45 +478,84 @@ impl List {
                 t,
             ),
             radius: if divider { 0. } else { t.radii.md },
-            focused: cursor == Some(i) && ctx.is_focus_visible(self.id),
+            focused: !self.accessories.focused()
+                && cursor == Some(i)
+                && ctx.is_focus_visible(self.id),
             divider,
         }
     }
-    fn slots(&self, i: usize, ctx: &UiContext<'_>) -> [Rect; 4] {
+    fn slots(&self, i: usize, ctx: &UiContext<'_>) -> [Rect; 5] {
         let t = ctx.theme;
         let s = t.spacing;
         let item = &self.items[i];
-        let r = self.rows.row(i).inset(Insets::symmetric(s.s3, 0.));
+        let mut r = self.body(i, ctx).inset(Insets::symmetric(s.s3, 0.));
+        let leading = self.accessory(i).and_then(|a| a.leading.as_ref());
+        let marks = if self.show_checks() { s.s5 + s.s2 } else { 0. }
+            + if self.accessories.mark_column {
+                s.s4
+            } else {
+                0.
+            };
+        let side = if self.accessories.avatars != 0 {
+            Self::avatar_side(ctx)
+        } else {
+            s.s5
+        };
+        let gap = if self.accessories.avatars != 0 {
+            s.s3
+        } else {
+            s.s2
+        };
+        let art_x = r.x + marks;
+        let start = marks + if leading.is_some() { side + gap } else { 0. };
+        r.x += start;
+        r.width = (r.width - start).max(0.);
+        let h = font::line_height(copy_size(ctx));
+        // One line of an excerpt stands in the middle, not where two would begin.
+        let two = item.description.as_ref().is_some_and(|v| {
+            self.excerpts && (v.contains('\n') || width(v, t.type_scale.label) > r.width)
+        });
+        let lines = if two { 2. } else { 1. };
+        let (gap_y, d) = if item.description.is_some() {
+            (s.s0_5, font::line_height(t.type_scale.label) * lines)
+        } else {
+            (0., 0.)
+        };
+        let top = r.center().y - (h + gap_y + d) * 0.5;
+        let middle = if self.excerpts {
+            top + h * 0.5
+        } else {
+            r.center().y
+        };
+        let high = self.trailing_height(ctx);
         let mut end = r.right();
-        let mut trailing = |text: &Option<String>, pad: f32| {
+        let mut trailing = |text: &Option<String>, pad: f32, most: f32| {
             let w = text.as_ref().map_or(0., |v| {
-                (width(v, t.type_scale.label) + pad).min(r.width * 0.25)
+                (width(v, t.type_scale.label).ceil() + pad).min(r.width * most)
             });
-            let slot = Rect::new(
-                end - w,
-                r.center().y - t.control_heights.xs * 0.5,
-                w,
-                t.control_heights.xs,
-            );
+            let slot = Rect::new(end - w, middle - high * 0.5, w, high);
             if w > 0. {
                 end -= w + s.s2;
             }
             slot
         };
-        let badge = trailing(&item.badge, s.s4);
-        let meta = trailing(&item.meta, 0.);
-        let h = font::line_height(copy_size(ctx));
-        let (gap_y, d) = if item.description.is_some() {
-            (s.s0_5, font::line_height(t.type_scale.label))
+        // The time of a message ends its first line, so the status stands before it.
+        let (meta, badge) = if self.excerpts {
+            let meta = trailing(&item.meta, 0., 0.3);
+            (meta, trailing(&item.badge, s.s4, 0.3))
         } else {
-            (0., 0.)
+            let badge = trailing(&item.badge, s.s4, 0.25);
+            (trailing(&item.meta, 0., 0.4), badge)
         };
-        let title = Rect::new(r.x, r.center().y - (h + gap_y + d) * 0.5, end - r.x, h);
+        let title = Rect::new(r.x, top, (end - r.x).max(0.), h);
+        let below = if self.excerpts { r.width } else { title.width };
+        let art_y = self.rows.row(i).center().y - side * 0.5;
         [
             title,
-            Rect::new(r.x, title.bottom() + gap_y, title.width, d),
+            Rect::new(r.x, title.bottom() + gap_y, below, d),
             meta,
             badge,
+            Rect::new(art_x, art_y, side, side),
         ]
     }
 }
@@ -471,9 +571,23 @@ impl Widget for List {
         let (h, g, pad) = self.metrics(ctx);
         self.rows
             .layout(r.inset(Insets::all(pad)), self.items.len(), h, g);
-        let mut root = self.rows.node(self.id, "List").with_semantics(
-            Semantics::new(AccessRole::ListBox).named(self.label.as_deref().unwrap_or("Items")),
-        );
+        if std::mem::take(&mut self.reveal_selection) {
+            if let Some(i) = self.selected {
+                self.rows.reveal(i);
+                if i > 0
+                    && self.headings.binary_search(&(i - 1)).is_ok()
+                    && h * 2. + g <= self.rows.bounds.height
+                {
+                    self.rows.reveal(i - 1);
+                }
+            } else {
+                self.rows.scroll(-self.rows.offset);
+            }
+        }
+        let mut root = self
+            .rows
+            .node(self.id, "List")
+            .with_semantics(self.list_semantics());
         root.bounds = r;
         let t = ctx.theme;
         let p = &t.palette;
@@ -482,16 +596,46 @@ impl Widget for List {
             let item = &self.items[i];
             let bg = self.style(i, ctx, cursor).fill;
             let muted = ink(p.muted, bg, t);
-            let mut row = LayoutNode::new(self.id, &item.id, WidgetRole::Control, self.rows.row(i))
-                .with_semantics(
-                    Semantics::new(AccessRole::ListBoxOption)
-                        .named(&item.title)
-                        .selected(self.selected == Some(i))
-                        .with_place(i + 1, self.items.len())
-                        .disabled(item.disabled),
-                )
-                .with_interactive(!item.disabled);
-            let [title, desc, meta, badge] = self.slots(i, ctx);
+            let before = self.headings.partition_point(|&at| at < i);
+            if self.headings.get(before) == Some(&i) {
+                root.children.push(
+                    LayoutNode::new(self.id, &item.title, WidgetRole::Text, self.rows.row(i))
+                        .with_semantics(Semantics::new(AccessRole::Heading(2)).named(&item.title))
+                        .with_contrast(muted, bg, false),
+                );
+                continue;
+            }
+            let presence = match self.accessory(i).and_then(|a| a.leading.as_ref()) {
+                Some(Leading::Avatar(face)) => face.presence(),
+                _ => None,
+            };
+            let description = [
+                presence.as_deref(),
+                self.accessory(i).filter(|a| a.unread).map(|_| "Unread"),
+                item.description.as_deref(),
+                item.meta.as_deref(),
+                item.badge.as_deref(),
+            ]
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>()
+            .join(", ");
+            let mut row = LayoutNode::new(
+                self.row_ids.derived(i as u32),
+                &item.id,
+                WidgetRole::Control,
+                self.body(i, ctx),
+            )
+            .with_semantics(
+                Semantics::new(AccessRole::ListBoxOption)
+                    .named(&item.title)
+                    .described(description)
+                    .selected(self.is_chosen(i))
+                    .with_place(i + 1 - before, self.items.len() - self.headings.len())
+                    .disabled(item.disabled),
+            )
+            .with_interactive(!item.disabled);
+            let [title, desc, meta, badge, art] = self.slots(i, ctx);
             row.children.push(text_node(
                 self.id,
                 &item.title,
@@ -508,6 +652,14 @@ impl Widget for List {
                 row.children
                     .push(text_node(self.id, s, badge, p.text, p.surface_sunken));
             }
+            if let Some(Leading::Avatar(face)) = self
+                .accessories
+                .items
+                .get_mut(&item.id)
+                .and_then(|a| a.leading.as_mut())
+            {
+                row.children.push(face.layout_row(art, ctx));
+            }
             root.children.push(row);
         }
         root
@@ -521,13 +673,65 @@ impl Widget for List {
             let item = &self.items[i];
             let style = self.style(i, ctx, cursor);
             let muted = ink(p.muted, style.fill, t);
+            if self.headings.binary_search(&i).is_ok() {
+                let r = self.rows.row(i).inset(Insets::symmetric(t.spacing.s3, 0.));
+                super::line_label(
+                    c,
+                    r,
+                    &item.title,
+                    t.type_scale.label,
+                    crate::FontWeight::SemiBold,
+                    muted,
+                    false,
+                );
+                continue;
+            }
             self.rows.decorate(c, i, style, t);
-            let [title, desc, meta, badge] = self.slots(i, ctx);
-            label(
+            let [title, desc, meta, badge, art] = self.slots(i, ctx);
+            let mut x = self.body(i, ctx).x + t.spacing.s3;
+            let y = self.body(i, ctx).center().y;
+            if self.show_checks() {
+                let size = t.spacing.s5;
+                if self.is_chosen(i) {
+                    super::draw_icon(
+                        c,
+                        Rect::new(x, y - size * 0.5, size, size),
+                        crate::IconName::Check,
+                        t.input_border_width(),
+                        ink(p.accent_ink, style.fill, t),
+                    );
+                }
+                x += size + t.spacing.s2;
+            }
+            let unread = self.accessory(i).is_some_and(|a| a.unread);
+            if unread {
+                c.fill_circle(
+                    Point::new(x + t.spacing.s1, y),
+                    t.spacing.s1,
+                    ink(p.accent_ink, style.fill, t),
+                );
+            }
+            match self.accessory(i).and_then(|a| a.leading.as_ref()) {
+                Some(Leading::Icon(icon)) => super::draw_icon(
+                    c,
+                    art.inset(Insets::all((art.width - t.spacing.s5) * 0.5)),
+                    *icon,
+                    t.input_border_width(),
+                    muted,
+                ),
+                Some(Leading::Avatar(face)) => face.paint(c, ctx),
+                None => {}
+            }
+            super::line_label(
                 c,
                 title,
                 &item.title,
                 copy_size(ctx),
+                if unread {
+                    crate::FontWeight::Bold
+                } else {
+                    crate::FontWeight::Medium
+                },
                 if item.disabled { muted } else { p.text },
                 false,
             );
@@ -540,7 +744,34 @@ impl Widget for List {
             }
             for (s, r) in [(&item.description, desc), (&item.meta, meta)] {
                 if let Some(v) = s {
-                    label(c, r, v, t.type_scale.label, muted, false);
+                    if self.excerpts && r == desc && r.width > 0. {
+                        let size = t.type_scale.label;
+                        let words = crate::text::TextLayout::wrapped(
+                            v,
+                            size,
+                            crate::FontWeight::Medium,
+                            r.width,
+                        );
+                        for j in 0..words
+                            .lines
+                            .len()
+                            .min((r.height / font::line_height(size)).round() as usize)
+                        {
+                            let line = Rect::new(
+                                r.x,
+                                r.y + j as f32 * font::line_height(size),
+                                r.width,
+                                font::line_height(size),
+                            );
+                            if j == 1 && words.lines.len() > 2 {
+                                super::cut_line(c, line, &words, j, muted)
+                            } else {
+                                label(c, line, words.line_text(j), size, muted, false)
+                            }
+                        }
+                    } else {
+                        label(c, r, v, t.type_scale.label, muted, false);
+                    }
                 }
             }
             if let Some(s) = &item.badge {
@@ -559,8 +790,16 @@ impl Widget for List {
     }
     fn handle_event(&mut self, e: &Event, ctx: &UiContext<'_>) -> EventResponse {
         let focused = ctx.is_focused(self.id);
-        if let Event::KeyDown { key, .. } = *e {
+        if let Event::LongPress { pos } = *e {
+            if let Some(r) = self.hold(pos, ctx) {
+                return r;
+            }
+        }
+        if let Event::KeyDown { key, modifiers, .. } = *e {
             if focused {
+                if self.selection_key(key, modifiers) {
+                    return EventResponse::HANDLED_REPAINT;
+                }
                 let next = match key {
                     Key::Home | Key::End | Key::ArrowUp | Key::ArrowDown => {
                         navigate(self.selected, self.items.len(), key, |i| {
@@ -577,8 +816,15 @@ impl Widget for List {
                     _ => None,
                 };
                 if let Some(i) = next {
-                    self.selected = Some(i);
-                    self.activated |= matches!(key, Key::Enter | Key::Character(' '));
+                    let open = matches!(key, Key::Enter | Key::Character(' '));
+                    if modifiers.shift && !open {
+                        self.choose(i, modifiers);
+                    } else if modifiers.primary() && matches!(key, Key::ArrowUp | Key::ArrowDown) {
+                        self.move_cursor(i);
+                    } else {
+                        self.choose_one(i);
+                    }
+                    self.activated |= open;
                     self.rows.reveal(i);
                     return EventResponse::HANDLED_REPAINT;
                 }
@@ -586,8 +832,9 @@ impl Widget for List {
         }
         let (resp, clicked) = self.rows.pointer(e, focused, |i| !self.items[i].disabled);
         if let Some(i) = clicked {
-            self.selected = Some(i);
-            self.activated = true;
+            if let Event::PointerUp { modifiers, .. } = *e {
+                self.click(i, modifiers);
+            }
         }
         resp
     }

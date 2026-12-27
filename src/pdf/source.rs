@@ -61,15 +61,61 @@ pub struct PdfSummary {
     pub headings: Vec<PdfHeading>,
 }
 
+/// The specific page work that failed. Carry the original request so a late
+/// report cannot disable a different zoom level or search.
+#[derive(Clone, Debug, PartialEq)]
+pub enum PageOperation {
+    /// Rendering this part at the requested scale and rotation.
+    Draw(PdfPart),
+    /// Reading text and links.
+    Read,
+    /// Searching for this query.
+    Search(String),
+}
+
+/// A recoverable error on one page. Keep private details out of the reason.
+#[derive(Clone, PartialEq)]
+pub struct PageIssue {
+    /// Zero-based page.
+    pub page: usize,
+    /// Which request failed.
+    pub operation: PageOperation,
+    /// Explanation for the reader.
+    pub reason: String,
+}
+impl PageIssue {
+    /// Reports an observed failure. A slow reply alone is not a failure.
+    pub fn new(page: usize, operation: PageOperation, reason: impl Into<String>) -> Self {
+        let reason = reason.into();
+        Self {
+            page,
+            operation,
+            reason: crate::untrusted::display_text(&reason).into_owned(),
+        }
+    }
+}
+impl std::fmt::Debug for PageIssue {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PageIssue")
+            .field("page", &self.page)
+            .finish_non_exhaustive()
+    }
+}
+
 /// Gives a [`PdfView`](crate::widgets::PdfView) what it shows. [`PdfReader`] does it with a file
 /// that is here; an app can bring its own, for example for a document on another computer.
 ///
-/// Both calls come from the thread of the window and must not wait.
+/// All calls come from the thread of the window and must not wait.
 pub trait PdfSource {
     /// Takes a request. The answer comes later with [`Self::news`].
     fn ask(&mut self, ask: PdfAsk);
     /// The next thing that is ready. Asked in every frame while the view waits for something.
     fn news(&mut self) -> Option<PdfNews>;
+    /// Next individual page failure, without waiting. Sources that cannot
+    /// distinguish these errors need no separate channel.
+    fn take_page_issue(&mut self) -> Option<PageIssue> {
+        None
+    }
 }
 
 /// Reads a document that is here. It works on a thread of its own, and in a browser, which has
@@ -125,6 +171,9 @@ impl PdfSource for PdfReader {
         }
         self.hands.news()
     }
+    fn take_page_issue(&mut self) -> Option<PageIssue> {
+        self.hands.issue()
+    }
 }
 
 enum Order {
@@ -144,6 +193,7 @@ struct Engine {
     /// What is looked for, and the next page to look at.
     search: Option<(String, usize)>,
     news: VecDeque<PdfNews>,
+    issues: VecDeque<PageIssue>,
 }
 impl Engine {
     fn take(&mut self, order: Order) {
@@ -193,18 +243,38 @@ impl Engine {
                 self.work = Some((part, work));
             } else if let Some(picture) = work.picture() {
                 self.news.push_back(PdfNews::Drawn(part, Arc::new(picture)));
+            } else {
+                self.draw_failed(part);
             }
         } else if let Some(part) = self.parts.pop_front() {
             self.work = document.drawing(part).map(|work| (part, work));
+            if self.work.is_none() {
+                self.draw_failed(part);
+            }
         } else if let Some(page) = self.pages.pop_front() {
             if let Some(text) = document.text(page) {
                 let links = document.links(page);
                 self.news
                     .push_back(PdfNews::Read(page, Arc::new(text), links));
+            } else {
+                self.issues.push_back(PageIssue::new(
+                    page,
+                    PageOperation::Read,
+                    "Could not read page text",
+                ));
             }
         } else if let Some((what, page)) = self.search.take() {
-            let Some(text) = document.text(page) else {
+            if page >= document.page_count() {
                 self.news.push_back(PdfNews::Searched(what));
+                return;
+            }
+            let Some(text) = document.text(page) else {
+                self.issues.push_back(PageIssue::new(
+                    page,
+                    PageOperation::Search(what.clone()),
+                    "Could not search this page",
+                ));
+                self.search = Some((what, page + 1));
                 return;
             };
             let places: Vec<Vec<Rect>> = text
@@ -218,6 +288,13 @@ impl Engine {
             }
             self.search = Some((what, page + 1));
         }
+    }
+    fn draw_failed(&mut self, part: PdfPart) {
+        self.issues.push_back(PageIssue::new(
+            part.page,
+            PageOperation::Draw(part),
+            "Could not draw this page",
+        ));
     }
     fn unlock(&mut self) {
         let (Some(bytes), Some(password)) = (&self.bytes, self.password.take()) else {
@@ -248,26 +325,29 @@ impl Engine {
 use thread::Hands;
 #[cfg(not(target_arch = "wasm32"))]
 mod thread {
-    use super::{Engine, Order, PdfNews};
+    use super::{Engine, Order, PageIssue, PdfNews};
     use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel};
 
     /// A thread that ends when nobody asks it any more.
     pub struct Hands {
         orders: Sender<Order>,
         news: Receiver<PdfNews>,
+        issues: Receiver<PageIssue>,
         failed: Option<PdfNews>,
     }
     impl Hands {
         pub fn new() -> Self {
             let (orders, inbox) = channel();
             let (outbox, news) = channel();
+            let (errors, issues) = channel();
             // The thread has the only outbox: without a thread the channel is closed.
             let started = std::thread::Builder::new()
                 .name("pdf".into())
-                .spawn(move || work(&inbox, &outbox));
+                .spawn(move || work(&inbox, &outbox, &errors));
             Self {
                 orders,
                 news,
+                issues,
                 failed: started.err().map(|e| PdfNews::Failed(e.to_string())),
             }
         }
@@ -275,11 +355,14 @@ mod thread {
             // Fails when the thread has ended, which `news` says.
             let _ = self.orders.send(order);
         }
+        pub fn issue(&mut self) -> Option<PageIssue> {
+            self.issues.try_recv().ok()
+        }
         pub fn news(&mut self) -> Option<PdfNews> {
             self.failed.take().or_else(|| self.news.try_recv().ok())
         }
     }
-    fn work(inbox: &Receiver<Order>, outbox: &Sender<PdfNews>) {
+    fn work(inbox: &Receiver<Order>, outbox: &Sender<PdfNews>, errors: &Sender<PageIssue>) {
         let mut engine = Engine::default();
         loop {
             if engine.is_idle() {
@@ -296,6 +379,11 @@ mod thread {
                 }
             }
             engine.go_on();
+            for issue in engine.issues.drain(..) {
+                if errors.send(issue).is_err() {
+                    return;
+                }
+            }
             for news in engine.news.drain(..) {
                 if outbox.send(news).is_err() {
                     return;
@@ -309,7 +397,7 @@ mod thread {
 use turns::Hands;
 #[cfg(target_arch = "wasm32")]
 mod turns {
-    use super::{Engine, Order, PdfNews};
+    use super::{Engine, Order, PageIssue, PdfNews};
     use crate::platform::portable::now_ms;
 
     /// How long one turn may take. The rest of a frame belongs to the window.
@@ -326,6 +414,9 @@ mod turns {
         }
         pub fn give(&mut self, order: Order) {
             self.engine.take(order);
+        }
+        pub fn issue(&mut self) -> Option<PageIssue> {
+            self.engine.issues.pop_front()
         }
         /// Works until something is ready or the turn is over. A view asks until there is
         /// nothing, so all calls of a frame share one turn.

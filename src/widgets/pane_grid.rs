@@ -1,17 +1,58 @@
 //! Recursive split-pane workspace widget with drag resizing and pane maximize/restore.
 use crate::{
-    AccessAction, AccessRole, Canvas, Constraints, CornerRadii, Event, EventResponse, Key,
-    LayoutNode, MouseButton, Point, Rect, Semantics, Size, UiContext, Widget, WidgetId, WidgetRole,
+    AccessAction, AccessActionKind, AccessRole, Canvas, Constraints, CornerRadii, Event,
+    EventResponse, Key, LayoutNode, MouseButton, Point, Rect, Semantics, Size, UiContext, Widget,
+    WidgetId, WidgetRole,
     input::{CursorIcon, ring},
-    layout_engine::{Axis, SplitSpec, solve_split_rects},
+    layout_engine::{Axis, Limits, SplitSpec, solve_split_rects},
 };
 use std::collections::HashMap;
+
+#[derive(Clone, Copy, Default)]
+struct Options {
+    limits: Option<Limits>,
+    pixels: [Option<f32>; 2],
+}
+fn index(axis: Axis) -> usize {
+    usize::from(axis == Axis::Vertical)
+}
+
+struct Plan {
+    limits: Limits,
+    // A request travels through perpendicular splits up to the first
+    // divider that can change the requested dimension.
+    requested: [Option<(WidgetId, f32)>; 2],
+}
+#[derive(Clone, Copy)]
+struct Range {
+    max: [f32; 2],
+    requested: Option<(WidgetId, bool, f32)>,
+}
+impl Range {
+    fn resolve(self, mut spec: SplitSpec, r: Rect) -> SplitSpec {
+        let usable = (spec.axis.main_size(r.size()) - spec.divider_thickness).max(0.);
+        // A maximum on one side becomes a minimum on the other side. If
+        // both maxima together leave a gap, fill the grid and report it.
+        if usable <= self.max[0] + self.max[1] && usable >= spec.min_first + spec.min_second {
+            spec.min_first = spec.min_first.max(usable - self.max[1]);
+            spec.min_second = spec.min_second.max(usable - self.max[0]);
+        }
+        if let Some((_, trailing, px)) = self.requested {
+            if usable > 0. {
+                let fraction = (px / usable).min(1.);
+                spec.ratio = if trailing { 1. - fraction } else { fraction };
+            }
+        }
+        spec
+    }
+}
 
 enum Tree {
     Pane(WidgetId),
     Split {
         id: WidgetId,
         spec: SplitSpec,
+        range: Range,
         children: Box<[Tree; 2]>,
     },
 }
@@ -44,31 +85,80 @@ impl Tree {
         }
         false
     }
-    fn minimum(&mut self, leaf: Size, thickness: f32) -> Size {
+    fn plan(
+        &mut self,
+        options: &HashMap<WidgetId, Options>,
+        fallback: Size,
+        thickness: f32,
+    ) -> Plan {
         match self {
-            Self::Pane(_) => leaf,
-            Self::Split { spec, children, .. } => {
+            Self::Pane(id) => {
+                let opts = options.get(id).copied().unwrap_or_default();
+                let mut limits = opts.limits.unwrap_or(Limits {
+                    min: fallback,
+                    ..Limits::NONE
+                });
+                limits.min.width = limits.min.width.max(thickness);
+                limits.min.height = limits.min.height.max(thickness);
+                limits.max.width = limits.max.width.max(limits.min.width);
+                limits.max.height = limits.max.height.max(limits.min.height);
+                Plan {
+                    limits,
+                    requested: opts.pixels.map(|px| px.map(|n| (*id, n))),
+                }
+            }
+            Self::Split {
+                spec,
+                range,
+                children,
+                ..
+            } => {
                 let a = spec.axis;
-                let x = children[0].minimum(leaf, thickness);
-                let y = children[1].minimum(leaf, thickness);
-                spec.min_first = a.main_size(x);
-                spec.min_second = a.main_size(y);
+                let x = children[0].plan(options, fallback, thickness);
+                let y = children[1].plan(options, fallback, thickness);
+                spec.min_first = a.main_size(x.limits.min);
+                spec.min_second = a.main_size(y.limits.min);
                 spec.divider_thickness = thickness;
-                a.pack_size(
+                range.max = [a.main_size(x.limits.max), a.main_size(y.limits.max)];
+                let main = index(a);
+                let cross = index(a.cross());
+                range.requested = x.requested[main]
+                    .map(|(id, n)| (id, false, n))
+                    .or_else(|| y.requested[main].map(|(id, n)| (id, true, n)));
+                let mut requested = [None; 2];
+                requested[cross] = x.requested[cross].or(y.requested[cross]);
+                let min = a.pack_size(
                     spec.min_first + spec.min_second + thickness,
-                    a.cross_size(x).max(a.cross_size(y)),
-                )
+                    a.cross_size(x.limits.min).max(a.cross_size(y.limits.min)),
+                );
+                let max = a.pack_size(
+                    range.max[0] + range.max[1] + thickness,
+                    a.cross_size(x.limits.max)
+                        .min(a.cross_size(y.limits.max))
+                        .max(a.cross_size(min)),
+                );
+                Plan {
+                    limits: Limits { min, max },
+                    requested,
+                }
             }
         }
     }
     fn arrange(&self, r: Rect, panes: &mut Vec<(WidgetId, Rect)>, handles: &mut Vec<Handle>) {
         match self {
             Self::Pane(id) => panes.push((*id, r)),
-            Self::Split { id, spec, children } => {
-                if let Ok((left, divider, right)) = solve_split_rects(spec, r) {
+            Self::Split {
+                id,
+                spec,
+                range,
+                children,
+            } => {
+                let resolved = range.resolve(*spec, r);
+                if let Ok((left, divider, right)) = solve_split_rects(&resolved, r) {
                     handles.push(Handle {
                         id: *id,
                         axis: spec.axis,
+                        resolved,
                         area: r,
                         rect: divider,
                     });
@@ -81,12 +171,28 @@ impl Tree {
 }
 #[derive(Clone, Copy)]
 struct Handle {
+    resolved: SplitSpec,
     id: WidgetId,
     axis: Axis,
     area: Rect,
     rect: Rect,
 }
 impl Handle {
+    fn span(self) -> f32 {
+        (self.axis.main_size(self.area.size()) - self.resolved.divider_thickness).max(0.)
+    }
+    fn position(self) -> f32 {
+        self.axis.main_origin(self.rect) - self.axis.main_origin(self.area)
+    }
+    fn travel(self) -> (f32, f32) {
+        let min = self.resolved.min_first;
+        let max = self.span() - self.resolved.min_second;
+        if min > max {
+            (self.position(), self.position())
+        } else {
+            (min, max)
+        }
+    }
     fn cursor(self) -> CursorIcon {
         if self.axis == Axis::Horizontal {
             CursorIcon::ResizeEW
@@ -104,6 +210,8 @@ pub struct PaneGrid {
     root: Tree,
     widgets: HashMap<WidgetId, Box<dyn Widget>>,
     minimum: Size,
+    options: HashMap<WidgetId, Options>,
+    unsatisfied: Vec<WidgetId>,
     bounds: Rect,
     panes: Vec<(WidgetId, Rect)>,
     /// The panes that hold controls and are none themselves.
@@ -126,6 +234,8 @@ impl PaneGrid {
             root: Tree::Pane(id),
             widgets: HashMap::from([(id, Box::new(child) as Box<dyn Widget>)]),
             minimum: Size::ZERO,
+            options: HashMap::new(),
+            unsatisfied: vec![],
             bounds: Rect::ZERO,
             panes: vec![],
             nested: vec![],
@@ -143,6 +253,39 @@ impl PaneGrid {
     pub fn with_minimum(mut self, size: Size) -> Self {
         self.minimum = size;
         self
+    }
+    /// Override the shared minimum and optionally cap each axis. Use infinity for
+    /// an uncapped axis. Returns false for invalid limits or an unknown pane.
+    pub fn set_limits(&mut self, pane: WidgetId, limits: Limits) -> bool {
+        let Ok(limits) = Limits::new(limits.min, limits.max) else {
+            return false;
+        };
+        if !self.widgets.contains_key(&pane) {
+            return false;
+        }
+        self.options.entry(pane).or_default().limits = Some(limits);
+        true
+    }
+    /// Request a logical pixel extent, applied at the next layout. Narrowing and
+    /// maximizing retain it. Moving the divider updates it. When both sides ask
+    /// for the same space, the leading request wins within both sides' limits.
+    pub fn size_to(&mut self, pane: WidgetId, axis: Axis, px: f32) -> bool {
+        if !self.widgets.contains_key(&pane) || !px.is_finite() || px < 0. {
+            return false;
+        }
+        self.options.entry(pane).or_default().pixels[index(axis)] = Some(px);
+        true
+    }
+    /// Current width or height of a visible pane after layout, in logical pixels.
+    #[must_use]
+    pub fn extent(&self, pane: WidgetId, axis: Axis) -> Option<f32> {
+        self.pane_bounds(pane).map(|r| axis.main_size(r.size()))
+    }
+    /// Visible panes outside their limits at the last layout. A host can use this
+    /// to switch to single-pane navigation. Maximization suspends the limits.
+    #[must_use]
+    pub fn unsatisfied_limits(&self) -> &[WidgetId] {
+        &self.unsatisfied
     }
     /// First leaf in display order.
     pub fn first_pane(&self) -> WidgetId {
@@ -162,6 +305,10 @@ impl PaneGrid {
         let node = self.root.find(pane)?;
         *node = Tree::Split {
             id: WidgetId::next(),
+            range: Range {
+                max: [f32::INFINITY; 2],
+                requested: None,
+            },
             spec: SplitSpec {
                 axis,
                 ..SplitSpec::horizontal(0.5)
@@ -178,6 +325,7 @@ impl PaneGrid {
             return false;
         }
         self.widgets.remove(&pane);
+        self.options.remove(&pane);
         self.reset();
         true
     }
@@ -188,6 +336,7 @@ impl PaneGrid {
         self.pointed = None;
         self.captured = None;
         self.drag = None;
+        self.unsatisfied.clear();
         self.panes.clear();
         self.handles.clear();
     }
@@ -217,10 +366,25 @@ impl PaneGrid {
         }
     }
     fn resize(&mut self, h: Handle, pos: Point, c: &UiContext<'_>) {
-        if let Some(Tree::Split { spec, .. }) = self.root.find(h.id) {
-            if spec.drag_to(h.area, pos).is_ok() {
-                self.layout(self.bounds, c);
+        let Some(h) = self.handles.iter().copied().find(|v| v.id == h.id) else {
+            return;
+        };
+        let mut resolved = h.resolved;
+        let Ok(ratio) = resolved.drag_to(h.area, pos) else {
+            return;
+        };
+        let span = h.span();
+        let first = ratio * span;
+        if (first - h.position()).abs() < 0.001 {
+            return;
+        }
+        if let Some(Tree::Split { spec, range, .. }) = self.root.find(h.id) {
+            spec.ratio = ratio;
+            if let Some((id, trailing, _)) = range.requested {
+                let px = if trailing { span - first } else { first };
+                self.size_to(id, h.axis, px);
             }
+            self.layout(self.bounds, c);
         }
     }
 }
@@ -246,6 +410,31 @@ impl Widget for PaneGrid {
             return crate::widget::keyboard_action(self, target, action, c);
         }
         let ctx = self.context(c);
+        if let Some(h) = self.handles.iter().copied().find(|h| h.id == target) {
+            let step = c.theme.spacing.s2;
+            let delta = match action {
+                AccessAction::Focus => {
+                    let previous = self.focused.replace(h.id);
+                    let mut result = EventResponse {
+                        request_focus: true,
+                        ..EventResponse::HANDLED_REPAINT
+                    };
+                    self.blur(previous, c, &mut result);
+                    return result;
+                }
+                AccessAction::Increment => step,
+                AccessAction::Decrement => -step,
+                AccessAction::SetValueNumber(v) if v.is_finite() => *v as f32 - h.position(),
+                _ => return EventResponse::IGNORED,
+            };
+            let mut pos = h.rect.center();
+            match h.axis {
+                Axis::Horizontal => pos.x += delta,
+                Axis::Vertical => pos.y += delta,
+            }
+            self.resize(h, pos, c);
+            return EventResponse::HANDLED_REPAINT;
+        }
         let mut claim = None;
         for (id, _) in &self.panes {
             if let Some(w) = self.widgets.get_mut(id) {
@@ -268,6 +457,7 @@ impl Widget for PaneGrid {
     fn layout(&mut self, r: Rect, c: &UiContext<'_>) -> LayoutNode {
         self.bounds = r;
         self.nested.clear();
+        self.unsatisfied.clear();
         self.panes.clear();
         self.handles.clear();
         let thickness = if c.compact {
@@ -278,18 +468,34 @@ impl Widget for PaneGrid {
         if let Some(id) = self.maximized {
             self.panes.push((id, r));
         } else {
-            self.root.minimum(
-                Size::new(
-                    self.minimum.width.max(thickness),
-                    self.minimum.height.max(thickness),
-                ),
-                thickness,
-            );
+            self.root.plan(&self.options, self.minimum, thickness);
             self.root.arrange(r, &mut self.panes, &mut self.handles);
+            // A divider that cannot move only separates.
+            self.handles.retain(|h| {
+                let (min, max) = h.travel();
+                max - min > 0.001
+            });
         }
         let ctx = self.context(c);
         let mut root = LayoutNode::new(self.id, "PaneGrid", WidgetRole::Container, r);
         for &(id, bounds) in &self.panes {
+            if self.maximized.is_none() {
+                let limits = self
+                    .options
+                    .get(&id)
+                    .and_then(|o| o.limits)
+                    .unwrap_or(Limits {
+                        min: self.minimum,
+                        ..Limits::NONE
+                    });
+                let outside =
+                    |v: f32, min: f32, max: f32| v + 0.001 < min.max(thickness) || v > max + 0.001;
+                if outside(bounds.width, limits.min.width, limits.max.width)
+                    || outside(bounds.height, limits.min.height, limits.max.height)
+                {
+                    self.unsatisfied.push(id);
+                }
+            }
             if let Some(w) = self.widgets.get_mut(&id) {
                 let node = w.layout(bounds, &ctx);
                 if !node.interactive {
@@ -299,13 +505,29 @@ impl Widget for PaneGrid {
             }
         }
         for h in &self.handles {
+            let (min, max) = h.travel();
             root.children.push(
                 LayoutNode::new(h.id, "Resize", WidgetRole::Control, h.rect)
                     .with_semantics(
-                        // A divider is dragged; it has nothing to press.
-                        Semantics::new(AccessRole::Button)
+                        Semantics::new(AccessRole::Slider)
                             .named("Resize")
-                            .with_actions(&[]),
+                            .described(if h.axis == Axis::Horizontal {
+                                "Width of the pane on the left"
+                            } else {
+                                "Height of the pane above"
+                            })
+                            .with_range(
+                                h.position() as f64,
+                                min as f64,
+                                max as f64,
+                                c.theme.spacing.s2 as f64,
+                            )
+                            .with_actions(&[
+                                AccessActionKind::Focus,
+                                AccessActionKind::Increment,
+                                AccessActionKind::Decrement,
+                                AccessActionKind::SetValue,
+                            ]),
                     )
                     .with_contrast(c.theme.palette.muted, c.theme.palette.bg, true),
             );

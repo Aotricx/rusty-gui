@@ -54,6 +54,18 @@ if people.take_changed() {
 - **Keyboard.** Tab or Right takes the offered tag. Backspace in the empty field first chooses the last tag, then removes it. Left and Right go from tag to tag.
 - **Draft.** `draft()` is the text that is no tag yet. Look at it before you close a dialog.
 
+### Editable recipients
+
+Use `with_tokenizer(recipient_tokens)` to split a list on commas, semicolons and line breaks outside double quotes. A backslash protects the next character. An unfinished entry stays in the draft. Before submitting, call `commit_draft()` and check both its remainder and `is_valid()`. Use `with_validation` to provide an error message and `invalid_reason(index)` to show it beside the field.
+
+With `with_edit_on_backspace(true)`, press a tag, press Enter on a chosen tag, or press Backspace in an empty field to edit an entry. The cross removes it. `take_edit()` tells the host which value was reopened. A suggestion can replace the draft with `set_draft(text)`.
+
+### Identity tokens
+
+Pass `IdentityToken::new(id, name, address)` values to `with_identities`. When two people share a name, their chips show their addresses. Screen readers announce both values, and `tags()` yields the submitted values. Use `accept` to choose a suggestion for the draft and `resolve` to identify a raw entry in place. A duplicate key or address leaves the choice unchanged.
+
+Call `reconcile` with the complete directory when it changes. A renamed person keeps their place. If someone disappears or their address changes, the original address remains available in `unresolved()` for review. Check that list before sending. Use `take_edited_id()` to reopen the right contact and `remove_id` to remove one by key.
+
 ## CodeInput
 
 A field for the six digits of a sign-in message. A whole code can be pasted, with spaces or without, and it is ready as soon as the last sign is there.

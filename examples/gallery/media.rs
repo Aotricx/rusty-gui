@@ -3,7 +3,6 @@ use super::*;
 use rusty_gui::{
     files::{FileError, PartError, PickedFile, SaveFile, Transfer, TransferOptions},
     media::Player,
-    pdf::PdfReader,
 };
 use std::{
     future::Future,
@@ -11,6 +10,8 @@ use std::{
     task::{Context, Poll, Waker},
 };
 
+#[path = "../pdf_view/notes.rs"]
+mod notes;
 #[path = "../media_player/sample.rs"]
 #[allow(dead_code)]
 mod sample;
@@ -46,7 +47,7 @@ impl Media {
     pub(super) fn new() -> Self {
         let mut media = Self {
             player: MediaPlayer::new("A day at the lagoon", sample::Still::new(false, false)),
-            paper: PdfView::new(PdfReader::from_bytes(DOCUMENT.to_vec())),
+            paper: notes::annotated(DOCUMENT),
             zone: DropZone::new("Film, sound or PDF").with_browse(true),
             state: Badge::new(""),
             progress: ProgressBar::new(0., 1.).with_label("Saving"),
@@ -133,6 +134,13 @@ impl Media {
             }
         }
         while self.paper.take_event().is_some() {}
+        while let Some((key, _)) = self.paper.take_mark_action() {
+            self.state = Badge::new(match key {
+                0 => "Field guide",
+                2 => "Check the tide table",
+                _ => "Add a diagram",
+            });
+        }
         if let Some(files) = self.zone.take_dropped() {
             self.take(files.into_files());
         }

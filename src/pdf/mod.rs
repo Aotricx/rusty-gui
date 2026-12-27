@@ -19,6 +19,7 @@
 mod cmap;
 mod color;
 mod crypt;
+mod detected_headings;
 mod fax;
 mod file;
 mod filter;
@@ -31,24 +32,29 @@ mod names;
 mod object;
 mod page;
 mod paint;
+mod quote;
 mod shade;
 mod source;
 mod system;
 mod text;
+mod text_search;
 mod type1;
 
 use crate::geometry::{Rect, Size};
 use crate::scene::ImageData;
 use crypt::Refused;
+pub use detected_headings::{DetectedHeading, DetectedHeadings};
 use file::File;
 use function::numbers;
 use object::{Dict, Lexer, Object};
 use page::{Job, Shared, words};
 use paint::{Area, Matrix, Surface};
-pub use source::{PdfAsk, PdfNews, PdfReader, PdfSource, PdfSummary};
+pub use quote::{PdfQuote, QuoteMatch};
+pub use source::{PageIssue, PageOperation, PdfAsk, PdfNews, PdfReader, PdfSource, PdfSummary};
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, OnceLock};
 pub use text::{PdfLetter, PdfText};
+pub use text_search::SearchOptions;
 
 /// Pages one document can have, and branches of the lists that lead to them.
 const MAX_PAGES: usize = 1_000_000;

@@ -1,5 +1,6 @@
 //! 24-unit crisp vector icon set (`Icon`) and accessible `IconButton`.
 
+mod app;
 use super::Control;
 use super::button::{animate_hover, fast_animation, sample};
 use crate::{
@@ -120,6 +121,50 @@ pub enum IconName {
     Chat,
     /// Framed landscape symbol for pictures.
     Picture,
+    /// A house, for the first page of an app.
+    Home,
+    /// An envelope.
+    Mail,
+    /// A tray for what came in.
+    Inbox,
+    /// A paper plane.
+    Send,
+    /// A paper clip.
+    Attachment,
+    /// A bell, for alerts.
+    Bell,
+    /// A crossed out bell.
+    BellOff,
+    /// A drawing pin.
+    Pin,
+    /// A flag on its pole.
+    Flag,
+    /// One person.
+    Person,
+    /// Several people.
+    People,
+    /// A smiling face, for symbols and reactions.
+    Smile,
+    /// A written page.
+    Note,
+    /// Four squares, for all apps or extensions.
+    Grid,
+    /// An arrow into a tray.
+    Download,
+    /// An open eye.
+    Eye,
+    /// A crossed out eye.
+    EyeOff,
+    /// A closed padlock.
+    Lock,
+    /// An arrow that turns back.
+    Undo,
+    /// An arrow that turns forward again.
+    Redo,
+    /// Two arrows back, for an answer to everybody.
+    ReplyAll,
+    /// An arrow onward, the mirror image of a reply.
+    Forward,
 }
 
 pub(super) fn square(r: Rect, side: f32) -> Rect {
@@ -507,6 +552,14 @@ pub fn draw_icon(c: &mut Canvas<'_>, rect: Rect, icon: IconName, stroke_width: f
             path(c, &[(4, 8), (4, 21), (20, 21), (20, 8)]);
             path(c, &[(10, 12), (14, 12)]);
         }
+        icon => app::Pen {
+            canvas: c,
+            center: rect.center(),
+            scale,
+            width: w,
+            color,
+        }
+        .draw(icon),
     }
 }
 

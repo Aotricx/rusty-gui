@@ -109,6 +109,7 @@ pub(super) fn permission() -> Confirmation {
         "Allow the survey team to read the attached files.",
     )
     .with_tool("Field notes")
+    .with_always_allowed(false)
 }
 
 pub(super) fn models() -> ModelPicker {
@@ -132,6 +133,21 @@ pub(super) fn models() -> ModelPicker {
 pub(super) fn composers() -> Page {
     [
         vec![
+            panel(
+                "Formatting",
+                vec![single(
+                    rusty_gui::FormatBar::new([
+                        rusty_gui::FormatCommand::Toggle(rusty_gui::richtext::Mark::Bold),
+                        rusty_gui::FormatCommand::Toggle(rusty_gui::richtext::Mark::Italic),
+                        rusty_gui::FormatCommand::Block(rusty_gui::richtext::BlockKind::Quote),
+                        rusty_gui::FormatCommand::Clear(rusty_gui::richtext::ClearScope::All),
+                    ])
+                    .with_editor(
+                        rusty_gui::RichTextEditor::new()
+                            .with_markdown("Select a **word** and choose a style."),
+                    ),
+                )],
+            ),
             panel(
                 "",
                 vec![
@@ -189,10 +205,13 @@ pub(super) fn calendar() -> Page {
                 ],
             ),
             panel("", vec![flow(vec![linked!(today), linked!(sample_day)])]),
+            panel("", vec![single(schedule::month())]),
             panel(
                 "",
                 vec![
                     single(SectionTitle::new("Find a time")),
+                    single(schedule::time()),
+                    single(schedule::guests()),
                     full(linked!(availability)),
                 ],
             ),
@@ -202,12 +221,30 @@ pub(super) fn calendar() -> Page {
             vec![
                 single(SectionTitle::new("Schedule")),
                 full(linked!(agenda)),
+                single(schedule::grid()),
                 flow(vec![linked!(meeting_status)]),
             ],
         )],
     ]
 }
-pub(super) fn email() -> Page {
+pub(super) fn email(theme: &Theme) -> Page {
+    let preview = workbench::Live::new(document::sample(theme), |frame, _| {
+        let mut changed = false;
+        while let Some(input) = frame.take_input() {
+            if matches!(
+                input.event,
+                Event::PointerDown { .. }
+                    | Event::KeyDown {
+                        key: Key::Escape | Key::Enter,
+                        ..
+                    }
+            ) {
+                frame.set_selection(None);
+                changed = true;
+            }
+        }
+        changed
+    });
     [
         vec![
             panel(
@@ -215,6 +252,28 @@ pub(super) fn email() -> Page {
                 vec![full(linked!(mail)), flow(vec![linked!(mail_status)])],
             ),
             panel("", vec![full(linked!(drafts[3]))]),
+            panel(
+                "Folders",
+                vec![single(NavigationTree::new([
+                    NavigationNode::new("account", "Research").branch(true),
+                    NavigationNode::new("inbox", "Inbox")
+                        .at_depth(1)
+                        .with_unread(3),
+                    NavigationNode::new("archive", "Archive").at_depth(1),
+                ]))],
+            ),
+            panel(
+                "Recipients",
+                vec![single(
+                    MessageEnvelope::new("ada", "Ada Lovelace", "Field notes")
+                        .with_avatar(Avatar::new("Ada Lovelace"))
+                        .with_timestamp("10:30")
+                        .with_origin("Research")
+                        .with_unread(true)
+                        .with_fields([DeliveryField::new("To", ["Grace Hopper", "Mary Jackson"])]),
+                )],
+            ),
+            panel("Document preview", vec![single(preview)]),
         ],
         vec![],
     ]

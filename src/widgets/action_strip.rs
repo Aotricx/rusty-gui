@@ -1,7 +1,9 @@
 //! Keyed toolbar controls for standalone and composite widgets.
 
 use crate::{
-    AccessRole, ClipPolicy, FontWeight, Semantics, WidgetRole, prelude::*, widgets::draw_icon,
+    AccessRole, ClipPolicy, FontWeight, Semantics, WidgetRole,
+    prelude::*,
+    widgets::{copy_size, draw_icon},
 };
 use std::collections::HashMap;
 
@@ -35,6 +37,8 @@ pub struct ActionStrip {
     fields: Vec<(String, Rect)>,
     /// Where the control with the keyboard was when it was last placed.
     last: Rect,
+    /// The names have no room, so only their icons show.
+    icons_only: bool,
 }
 impl Default for ActionStrip {
     fn default() -> Self {
@@ -59,6 +63,7 @@ impl ActionStrip {
             hover: String::new(),
             fields: vec![],
             last: Rect::ZERO,
+            icons_only: false,
         }
     }
     /// Append a labelled button. Keys must be unique. An empty key displays static text.
@@ -282,7 +287,7 @@ impl ActionStrip {
             }
             c.push_clip(r);
             let mut x = r.x + t.spacing.s2;
-            let icon_only = part.icon.is_some() && r.width <= r.height;
+            let icon_only = part.icon.is_some() && (self.icons_only || r.width <= r.height);
             if let Some(icon) = part.icon {
                 let left = if icon_only {
                     r.center().x - t.spacing.s2
@@ -305,11 +310,7 @@ impl ActionStrip {
             }
             if !icon_only {
                 let label = Rect::new(x, r.y, (r.right() - x - t.spacing.s2).max(0.), r.height);
-                let size = if ctx.compact {
-                    t.type_scale.copy_lg
-                } else {
-                    t.type_scale.copy
-                };
+                let size = copy_size(ctx);
                 super::label(
                     c,
                     label,
@@ -454,6 +455,14 @@ impl Widget for ActionStrip {
         let h = ctx.control_height().min(r.height);
         let n = self.items.len().max(1) as f32;
         let w = ((r.width + self.gap) / n - self.gap).max(0.);
+        // Icons alone say more than names that are cut after a letter. Readers hear the names.
+        let s = ctx.theme.spacing;
+        let size = copy_size(ctx);
+        self.icons_only = self.items.iter().all(|i| i.2.is_some())
+            && self.items.iter().any(|(_, label, ..)| {
+                crate::font::measure_text(label, size, FontWeight::Medium).width + s.s2 * 3. + s.s4
+                    > w
+            });
         for i in 0..self.items.len() {
             let (k, l, icon, selected) = self.items[i].clone();
             self.add(

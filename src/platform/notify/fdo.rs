@@ -4,8 +4,8 @@
 //! signal handler maps `ActionInvoked` / `NotificationClosed` ids back to tokens.
 
 use super::{
-    Backend, CloseReason, DEFAULT_ACTION, Notification, NotificationEvent, NotifyError, Slot,
-    Urgency, escape_markup,
+    ActivationContext, Backend, CloseReason, DEFAULT_ACTION, Notification, NotificationEvent,
+    NotifyError, Slot, Urgency, escape_markup,
 };
 use crate::platform::dbus::{Connection, DbusError, Message, Value};
 use crate::platform::events::EventSink;
@@ -18,9 +18,29 @@ const PATH: &str = "/org/freedesktop/Notifications";
 /// A tracked notification nobody ever reports on is forgotten after this long.
 const EXPIRY: Duration = Duration::from_secs(600);
 
+pub(super) fn quiet_state(conn: &Connection) -> super::QuietState {
+    use super::QuietState;
+    let mut get = Message::method_call(DEST, PATH, "org.freedesktop.DBus.Properties", "Get")
+        .with_body(vec![Value::str(DEST), Value::str("Inhibited")]);
+    get.flags |= 2; // NO_AUTO_START
+    let reply = conn.call(get, Duration::from_millis(500)).ok();
+    match reply
+        .as_ref()
+        .and_then(|m| m.body.first())
+        .and_then(Value::as_variant)
+        .and_then(Value::as_bool)
+    {
+        Some(true) => QuietState::Active,
+        Some(false) => QuietState::Inactive,
+        None => QuietState::Unknown,
+    }
+}
+
 struct Live {
     token: String,
     since: Instant,
+    sender: String,
+    context: Option<(Instant, ActivationContext)>,
     _slot: Slot,
 }
 
@@ -33,6 +53,7 @@ const MAX_SHOWN: usize = 64;
 
 struct Shown {
     id: u32,
+    sender: String,
     token: String,
     tag: Option<String>,
 }
@@ -41,9 +62,60 @@ struct Shown {
 struct State {
     shown: VecDeque<Shown>,
     live: HashMap<u32, Live>,
-    early: VecDeque<(u32, Outcome)>,
+    early: VecDeque<(String, u32, Signal)>,
+    ready: VecDeque<(String, Instant, ActivationContext)>,
+    owner: Option<String>,
     /// Tracked `Notify` calls still waiting for their id.
     pending: usize,
+}
+
+// The startup token is useful only immediately around the click.
+const CONTEXT_LIFETIME: Duration = Duration::from_secs(10);
+
+enum Signal {
+    Context(Instant, ActivationContext),
+    Outcome(Outcome),
+}
+
+impl State {
+    fn receive(&mut self, sender: &str, id: u32, signal: Signal) -> Option<NotificationEvent> {
+        let Some(live) = self.live.get_mut(&id) else {
+            if matches!(signal, Signal::Outcome(_)) {
+                self.shown
+                    .retain(|shown| shown.id != id || shown.sender != sender);
+            }
+            if self.pending > 0 {
+                if self.early.len() == MAX_EARLY {
+                    self.early.pop_front();
+                }
+                self.early.push_back((sender.to_owned(), id, signal));
+            }
+            return None;
+        };
+        if live.sender != sender {
+            return None;
+        }
+        match signal {
+            Signal::Context(at, context) => {
+                live.context = Some((at, context));
+                None
+            }
+            Signal::Outcome(outcome) => {
+                let live = self.live.remove(&id)?;
+                self.shown.retain(|shown| shown.id != id);
+                self.ready.retain(|(route, _, _)| *route != live.token);
+                if matches!(outcome, Outcome::Activated(_)) && !live.token.is_empty() {
+                    if let Some((at, context)) = live.context {
+                        if self.ready.len() == MAX_SHOWN {
+                            self.ready.pop_front();
+                        }
+                        self.ready.push_back((live.token.clone(), at, context));
+                    }
+                }
+                Some(outcome.event(live.token))
+            }
+        }
+    }
 }
 
 enum Outcome {
@@ -91,49 +163,70 @@ fn create_with_clock(
     let state = Arc::new(Mutex::new(State::default()));
     let handler_state = state.clone();
     let handler_sink = sink.clone();
+    let signal_clock = clock.clone();
     conn.on_signal(Arc::new(move |m: &Message| {
-        if m.interface.as_deref() != Some(DEST) {
+        let Some(sender) = m.sender.as_deref() else {
+            return;
+        };
+        if sender == "org.freedesktop.DBus"
+            && m.interface.as_deref() == Some("org.freedesktop.DBus")
+            && m.member.as_deref() == Some("NameOwnerChanged")
+            && m.body.first().and_then(Value::as_str) == Some(DEST)
+        {
+            let Some(owner) = m.body.get(2).and_then(Value::as_str) else {
+                return;
+            };
+            let mut state = lock(&handler_state);
+            state.shown.clear();
+            state.live.clear();
+            state.early.clear();
+            state.ready.clear();
+            state.owner = Some(owner.to_owned());
             return;
         }
-        let id = m.body.first().and_then(Value::as_u32);
-        let Some(id) = id else { return };
-        let outcome = match m.member.as_deref() {
-            Some("ActionInvoked") => Outcome::Activated(
+        if m.interface.as_deref() != Some(DEST) || m.path.as_deref() != Some(PATH) {
+            return;
+        }
+        let Some(id) = m.body.first().and_then(Value::as_u32) else {
+            return;
+        };
+        let signal = match m.member.as_deref() {
+            Some("ActivationToken") => {
+                let Some(token) = m
+                    .body
+                    .get(1)
+                    .and_then(Value::as_str)
+                    .filter(|v| !v.is_empty() && v.len() <= 4096)
+                else {
+                    return;
+                };
+                Signal::Context(signal_clock(), ActivationContext(token.to_owned()))
+            }
+            Some("ActionInvoked") => Signal::Outcome(Outcome::Activated(
                 m.body
                     .get(1)
                     .and_then(Value::as_str)
                     .unwrap_or(DEFAULT_ACTION)
-                    .to_string(),
-            ),
-            Some("NotificationClosed") => Outcome::Closed(CloseReason::from_fdo(
-                m.body.get(1).and_then(Value::as_u32).unwrap_or(4),
+                    .to_owned(),
             )),
+            Some("NotificationClosed") => Signal::Outcome(Outcome::Closed(CloseReason::from_fdo(
+                m.body.get(1).and_then(Value::as_u32).unwrap_or(4),
+            ))),
             _ => return,
         };
-        let token = {
-            let mut state = lock(&handler_state);
-            state.shown.retain(|shown| shown.id != id);
-            match state.live.remove(&id) {
-                Some(live) => live.token,
-                None => {
-                    if state.pending > 0 {
-                        if state.early.len() == MAX_EARLY {
-                            state.early.pop_front();
-                        }
-                        state.early.push_back((id, outcome));
-                    }
-                    return;
-                }
-            }
-        };
-        handler_sink(outcome.event(token));
+        let event = lock(&handler_state).receive(sender, id, signal);
+        if let Some(event) = event {
+            handler_sink(event);
+        }
     }));
-    for member in ["ActionInvoked", "NotificationClosed"] {
+    for member in ["ActionInvoked", "NotificationClosed", "ActivationToken"] {
         conn.add_match(&format!(
-            "type='signal',interface='{DEST}',member='{member}'"
+            "type='signal',sender='{DEST}',interface='{DEST}',member='{member}'"
         ))
         .map_err(|e| NotifyError::Unavailable(e.to_string()))?;
     }
+    conn.add_match(&format!("type='signal',sender='org.freedesktop.DBus',interface='org.freedesktop.DBus',member='NameOwnerChanged',arg0='{DEST}'"))
+        .map_err(|e|NotifyError::Unavailable(e.to_string()))?;
     Ok(Box::new(Fdo {
         app: app_name.to_string(),
         conn,
@@ -144,6 +237,19 @@ fn create_with_clock(
 }
 
 impl Backend for Fdo {
+    fn take_activation_context(&self, route: &str) -> Option<ActivationContext> {
+        let now = (self.clock)();
+        let mut state = lock(&self.state);
+        state
+            .ready
+            .retain(|(_, at, _)| now.saturating_duration_since(*at) < CONTEXT_LIFETIME);
+        let pos = state
+            .ready
+            .iter()
+            .position(|(token, _, _)| token == route)?;
+        state.ready.remove(pos).map(|(_, _, context)| context)
+    }
+
     fn expire(&self) {
         let now = (self.clock)();
         lock(&self.state)
@@ -206,51 +312,71 @@ impl Backend for Fdo {
                 other => NotifyError::Failed(format!("the notification server: {other}")),
             })
             .and_then(|reply| {
-                reply.body.first().and_then(Value::as_u32).ok_or_else(|| {
-                    NotifyError::Failed("the notification server returned no id".into())
-                })
+                let sender = reply
+                    .sender
+                    .ok_or_else(|| NotifyError::Failed("Missing notification sender".into()))?;
+                reply
+                    .body
+                    .first()
+                    .and_then(Value::as_u32)
+                    .map(|id| (id, sender))
+                    .ok_or_else(|| {
+                        NotifyError::Failed("the notification server returned no id".into())
+                    })
             });
         let early = {
             let mut state = lock(&self.state);
             let tracked = slot.is_some();
-            if tracked {
-                state.pending -= 1;
+            state.pending -= usize::from(tracked);
+            let mut event = None;
+            if let Ok((id, sender)) = &id {
+                // A restart can race the call. Keep the reply from the new owner,
+                // even when the change signal arrived while waiting for it.
+                if state.owner.as_ref().is_none_or(|owner| owner == sender) {
+                    state.live.remove(id);
+                    state.shown.retain(|shown| shown.id != *id);
+                    if state.shown.len() == MAX_SHOWN {
+                        state.shown.pop_front();
+                    }
+                    state.shown.push_back(Shown {
+                        id: *id,
+                        sender: sender.clone(),
+                        token: n.token.clone(),
+                        tag: n.tag.clone(),
+                    });
+                    if let Some(slot) = slot {
+                        state.live.insert(
+                            *id,
+                            Live {
+                                token: n.token.clone(),
+                                sender: sender.clone(),
+                                since: (self.clock)(),
+                                _slot: slot,
+                                context: None,
+                            },
+                        );
+                        // A token and its action may both have arrived before this reply.
+                        let pending = std::mem::take(&mut state.early);
+                        for (origin, seen, signal) in pending {
+                            if seen == *id && origin == *sender {
+                                if event.is_none() {
+                                    event = state.receive(sender, seen, signal);
+                                }
+                            } else {
+                                state.early.push_back((origin, seen, signal));
+                            }
+                        }
+                    }
+                }
             }
-            let early = id.as_ref().ok().filter(|_| tracked).and_then(|&id| {
-                let at = state.early.iter().position(|(seen, _)| *seen == id)?;
-                state.early.remove(at)
-            });
             if state.pending == 0 {
                 state.early.clear();
             }
-            if let (Ok(id), None) = (&id, &early) {
-                // A replaced notification keeps its id, which now answers for this one.
-                state.live.remove(id);
-                state.shown.retain(|shown| shown.id != *id);
-                if state.shown.len() == MAX_SHOWN {
-                    state.shown.pop_front();
-                }
-                state.shown.push_back(Shown {
-                    id: *id,
-                    token: n.token.clone(),
-                    tag: n.tag.clone(),
-                });
-                if let Some(slot) = slot {
-                    state.live.insert(
-                        *id,
-                        Live {
-                            token: n.token.clone(),
-                            since: (self.clock)(),
-                            _slot: slot,
-                        },
-                    );
-                }
-            }
-            early
+            event
         };
         id?;
-        if let Some((_, outcome)) = early {
-            (self.sink)(outcome.event(n.token.clone()));
+        if let Some(event) = early {
+            (self.sink)(event);
         }
         Ok(())
     }
@@ -320,5 +446,39 @@ mod tests {
         assert_eq!(notifier.notify(&n).unwrap(), Delivery::Untracked);
         offset.store(EXPIRY.as_secs() + 1, Ordering::SeqCst);
         assert_eq!(notifier.notify(&n).unwrap(), Delivery::Tracked);
+    }
+}
+
+#[cfg(test)]
+mod activation_tests {
+    use super::*;
+    use crate::platform::notify::Limiter;
+
+    #[test]
+    fn another_sender_cannot_set_context_or_consume_a_click() {
+        let mut state = State::default();
+        let slots = Limiter::new(1);
+        let Some(slot) = slots.try_acquire() else {
+            panic!("first slot")
+        };
+        state.live.insert(
+            7,
+            Live {
+                token: "route".into(),
+                sender: ":1.7".into(),
+                since: Instant::now(),
+                context: None,
+                _slot: slot,
+            },
+        );
+        state.receive(
+            ":1.8",
+            7,
+            Signal::Context(Instant::now(), ActivationContext("wrong".into())),
+        );
+        let click = || Signal::Outcome(Outcome::Activated("default".into()));
+        assert!(state.receive(":1.8", 7, click()).is_none());
+        assert!(state.receive(":1.7", 7, click()).is_some());
+        assert!(state.ready.is_empty());
     }
 }

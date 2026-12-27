@@ -142,3 +142,116 @@ fn an_oversized_body_is_truncated_with_a_notice() {
     assert!(msg.document().blocks.len() <= 5001);
     assert!(format!("{:?}", msg.document().blocks.last()).contains("Message truncated."));
 }
+
+#[path = "common/finger.rs"]
+mod finger;
+
+fn embedded() -> EmailView {
+    EmailView::html(
+        "Subject",
+        "Grace",
+        r#"<a href="https://example.com/map">Read the survey brief</a>"#,
+    )
+    .with_header_visible(false)
+    .with_recipients("Ada", "")
+    .with_attachment("Map.pdf")
+    .with_reply_actions(false)
+}
+
+#[test]
+fn embedded_mail_keeps_attachments_and_link_actions_without_replies() {
+    for theme in [Theme::default_dark(), Theme::default_light()] {
+        for (width, compact) in [(560, false), (320, true), (390, true)] {
+            let mut h = HeadlessHost::new(embedded(), theme.clone(), width, 500, 2., compact);
+            let tree = h.accessibility_tree();
+            for label in ["Reply", "Reply all", "Forward"] {
+                assert!(tree.find_by_name(label).is_none());
+            }
+            let link = tree.find_by_name("Read the survey brief").unwrap();
+            h.perform_accessibility_action(link.id, &AccessAction::Press);
+            assert_eq!(
+                h.widget.take_action(),
+                Some(EmailAction::Link("https://example.com/map".into()))
+            );
+            let attachment = tree.find_by_name("Map.pdf").unwrap();
+            h.perform_accessibility_action(attachment.id, &AccessAction::Focus);
+            h.press_key(Key::Enter);
+            assert_eq!(h.widget.take_action(), Some(EmailAction::Attachment(0)));
+            assert!(!h.press_key(Key::Tab).handled);
+            assert!(h.audit().is_empty(), "{:?}", h.audit());
+            let mut empty = HeadlessHost::new(
+                EmailView::plain("", "", "")
+                    .with_header_visible(false)
+                    .with_reply_actions(false),
+                theme.clone(),
+                width,
+                500,
+                2.,
+                compact,
+            );
+            assert!(empty.audit().is_empty());
+        }
+    }
+    let mut f = finger::Finger::new(embedded(), platform::portable::TouchFeel::Ios);
+    let pos = f
+        .app
+        .host
+        .accessibility_tree()
+        .find_by_name("Map.pdf")
+        .unwrap()
+        .bounds
+        .center();
+    f.tap(pos.x, pos.y);
+    assert_eq!(
+        f.app.host.widget.take_action(),
+        Some(EmailAction::Attachment(0))
+    );
+}
+
+#[test]
+fn dragging_a_link_selects_text_without_opening_it() {
+    let mut h = HeadlessHost::new(embedded(), Theme::default_light(), 390, 480, 2., false);
+    let r = h
+        .accessibility_tree()
+        .find_by_name("Read the survey brief")
+        .unwrap()
+        .bounds;
+    let from = Point::new(r.x + 1., r.center().y);
+    let to = Point::new(r.right() - 1., r.center().y);
+    h.dispatch(&Event::PointerMove(from));
+    assert_eq!(h.widget.hovered_link(), Some("https://example.com/map"));
+    let button = MouseButton::Left;
+    let modifiers = Modifiers::default();
+    h.dispatch(&Event::PointerDown {
+        pos: from,
+        button,
+        modifiers,
+    });
+    h.dispatch(&Event::PointerMove(to));
+    h.dispatch(&Event::PointerUp {
+        pos: to,
+        button,
+        modifiers,
+    });
+    assert!(
+        h.widget
+            .selected_text()
+            .is_some_and(|t| t.contains("survey"))
+    );
+    assert!(h.widget.take_action().is_none());
+    h.dispatch(&Event::PointerMove(Point::new(-1., -1.)));
+    assert_eq!(h.widget.hovered_link(), None);
+}
+
+#[test]
+fn an_embedded_card_fits_the_message_and_keeps_the_page_as_the_scroller() {
+    let mut h = HeadlessHost::new(embedded(), Theme::default_light(), 520, 720, 2., false);
+    let constraints = Constraints::loose(Size::new(520., f32::INFINITY));
+    let short = h.widget.measure(constraints, &h.context()).height;
+    let column = Constraints::loose(Size::new(520., 720.));
+    assert_eq!(short, h.widget.measure(column, &h.context()).height);
+    h.widget = EmailView::plain("", "", &"A longer message. ".repeat(180))
+        .with_header_visible(false)
+        .with_reply_actions(false);
+    assert!(h.widget.measure(constraints, &h.context()).height > short);
+}

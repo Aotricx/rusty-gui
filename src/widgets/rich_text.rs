@@ -550,7 +550,12 @@ impl Widget for RichText {
     }
     fn measure(&self, c: Constraints, ctx: &UiContext<'_>) -> Size {
         let (l, _) = self.shape(c.max_width, ctx);
-        let min = Self::target(ctx);
+        // Only links are pressed. Words alone take the room of words.
+        let min = if self.spans.iter().any(|s| s.link.is_some()) {
+            Self::target(ctx)
+        } else {
+            0.
+        };
         c.constrain(Size::new(
             l.size.width.max(min),
             (l.lines.len() as f32 * self.row_height(ctx)).max(min),
@@ -638,7 +643,8 @@ impl Widget for RichText {
                     .with_text_selection(self.editor.selection.range())
                     .read_only(true),
             )
-            .with_interactive(true)
+            // Words that only a pointer selects are no target to aim at.
+            .with_interactive(self.tab_index() >= 0)
             .with_tab_index(self.tab_index())
             .with_children(children)
     }

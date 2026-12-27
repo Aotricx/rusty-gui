@@ -1,9 +1,11 @@
 //! Deterministic initials, OKLCH tints and shape-coded presence.
-use super::{badge::Tone, label};
+use super::{ContentFit, badge::Tone, label};
+use crate::{AccessRole, CornerRadii, Semantics, scene::ImageData, untrusted::display_text};
 use crate::{
     Canvas, Color, Constraints, Event, EventResponse, LayoutNode, Oklch, Point, Rect, Size, Theme,
     UiContext, Widget, WidgetId, WidgetRole,
 };
+use std::sync::Arc;
 
 /// Uppercase first and last initials, or a question mark for a blank name.
 pub fn avatar_initials(name: &str) -> String {
@@ -78,6 +80,9 @@ pub struct Avatar {
     initials: String,
     size: AvatarSize,
     status: Option<AvatarStatus>,
+    status_label: Option<String>,
+    image: Option<Arc<ImageData>>,
+    image_key: WidgetId,
 }
 impl Avatar {
     /// Creates a medium avatar using the full name as the tint seed.
@@ -90,7 +95,76 @@ impl Avatar {
             name,
             size: AvatarSize::Md,
             status: None,
+            status_label: None,
+            image: None,
+            image_key: WidgetId::next(),
         }
+    }
+    /// Uses a shared decoded image in place of the initials.
+    #[must_use]
+    pub fn with_image(mut self, image: Arc<ImageData>) -> Self {
+        self.set_image(Some(image));
+        self
+    }
+    /// Replaces the picture without changing layout. An empty picture restores the initials.
+    pub fn set_image(&mut self, image: Option<Arc<ImageData>>) {
+        self.image = image.filter(|data| !data.is_empty());
+    }
+    /// Identifies this binding of the face to a person. Save it with a photo request.
+    #[must_use]
+    pub fn image_key(&self) -> WidgetId {
+        self.image_key
+    }
+    /// Applies a background result only if the row still shows the requested person.
+    pub fn set_image_for(&mut self, key: WidgetId, image: Option<Arc<ImageData>>) -> bool {
+        if self.image_key != key {
+            return false;
+        }
+        self.set_image(image);
+        true
+    }
+    /// Reuses the control for a different person, even one with the same name.
+    /// Clears the previous picture and presence and retires outstanding photo requests.
+    pub fn set_identity(&mut self, name: impl Into<String>) {
+        self.name = name.into();
+        self.initials = avatar_initials(&self.name);
+        self.image_key = WidgetId::next();
+        self.image = None;
+        self.status = None;
+        self.status_label = None;
+    }
+    /// Chooses a spoken description for the presence shape.
+    #[must_use]
+    pub fn with_status_label(mut self, label: impl Into<String>) -> Self {
+        self.status_label = Some(label.into());
+        self
+    }
+    // A cloned suggestion shares photo pixels but owns a new node and photo binding.
+    pub(super) fn duplicate(&self) -> Self {
+        Self {
+            size: self.size,
+            status: self.status,
+            status_label: self.status_label.clone(),
+            image: self.image.clone(),
+            ..Self::new(&self.name)
+        }
+    }
+    pub(super) fn layout_row(&mut self, r: Rect, ctx: &UiContext<'_>) -> LayoutNode {
+        self.size = if ctx.compact {
+            AvatarSize::Lg
+        } else {
+            AvatarSize::Md
+        };
+        self.layout(r, ctx)
+    }
+    pub(super) fn presence(&self) -> Option<String> {
+        self.status.map(|_| self.description())
+    }
+    fn description(&self) -> String {
+        self.status_label
+            .clone()
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or_else(|| self.status.map_or_else(String::new, |s| format!("{s:?}")))
     }
     /// Chooses the diameter.
     #[must_use]
@@ -133,13 +207,23 @@ impl Widget for Avatar {
         let size = self.measure(Constraints::loose(r.size()), ctx);
         let d = size.width.min(size.height);
         self.bounds = Rect::new(r.center().x - d * 0.5, r.center().y - d * 0.5, d, d);
+        // Images are leaves in the accessibility tree. Include presence in the
+        // image name so the shape does not need a second reading stop.
+        let name = if self.status.is_some() {
+            format!("{}, {}", self.name, self.description())
+        } else {
+            self.name.clone()
+        };
         let mut n = LayoutNode::new(self.id, &self.name, WidgetRole::Surface, self.bounds)
+            .with_semantics(
+                Semantics::new(AccessRole::Image).named(display_text(&name).into_owned()),
+            )
             .with_contrast(t.palette.text, avatar_tint(&self.name, t), false);
         if let Some(status) = self.status {
             n.children.push(
                 LayoutNode::new(
-                    self.id,
-                    format!("{status:?}"),
+                    self.image_key,
+                    self.description(),
                     WidgetRole::Surface,
                     self.marker(t),
                 )
@@ -153,12 +237,23 @@ impl Widget for Avatar {
         let p = &t.palette;
         let r = self.bounds;
         c.fill_circle(r.center(), r.width * 0.5, avatar_tint(&self.name, t));
-        let size = match self.size {
-            AvatarSize::Sm => t.type_scale.label,
-            AvatarSize::Md => t.type_scale.copy,
-            AvatarSize::Lg => t.type_scale.heading,
-        };
-        label(c, r, &self.initials, size, p.text, true);
+        if let Some(image) = &self.image {
+            let natural = Size::new(image.width() as f32, image.height() as f32);
+            c.draw_shared_image(
+                image,
+                ContentFit::Cover.bounds(natural, r),
+                r,
+                CornerRadii::all(r.width * 0.5),
+                1.,
+            );
+        } else {
+            let size = match self.size {
+                AvatarSize::Sm => t.type_scale.label,
+                AvatarSize::Md => t.type_scale.copy,
+                AvatarSize::Lg => t.type_scale.heading,
+            };
+            label(c, r, &self.initials, size, p.text, true);
+        }
         if let Some(status) = self.status {
             let b = self.marker(t);
             let center = b.center();
@@ -184,6 +279,89 @@ impl Widget for Avatar {
                 AvatarStatus::Offline => c.fill_circle(center, radius - t.focus_width, p.bg),
             }
         }
+    }
+    fn handle_event(&mut self, _: &Event, _: &UiContext<'_>) -> EventResponse {
+        EventResponse::IGNORED
+    }
+}
+
+/// Two overlapping faces with a single accessible group name. Use a plain
+/// [`Avatar`] for one member. The enclosing row owns any interaction.
+#[derive(Debug)]
+pub struct AvatarPair {
+    id: WidgetId,
+    members: [Avatar; 2],
+    label: Option<String>,
+}
+impl AvatarPair {
+    // Overlap by one eighth of a face, keeping both initials legible.
+    const WIDTH_RATIO: f32 = 1.875;
+    /// Draws the second member in front. Both use the first member's size.
+    pub fn new(first: Avatar, mut second: Avatar) -> Self {
+        second.size = first.size;
+        Self {
+            id: WidgetId::next(),
+            members: [first, second],
+            label: None,
+        }
+    }
+    /// Names the group instead of reading the members in order.
+    #[must_use]
+    pub fn with_label(mut self, label: impl Into<String>) -> Self {
+        self.label = Some(label.into());
+        self
+    }
+    /// Sets both face diameters.
+    #[must_use]
+    pub fn with_size(mut self, size: AvatarSize) -> Self {
+        for face in &mut self.members {
+            face.size = size;
+        }
+        self
+    }
+    /// Access a member for a late photo or identity change, back face first.
+    pub fn member_mut(&mut self, index: usize) -> Option<&mut Avatar> {
+        self.members.get_mut(index)
+    }
+    fn diameter(&self, room: Size, ctx: &UiContext<'_>) -> f32 {
+        let available = Size::new(room.width / Self::WIDTH_RATIO, room.height);
+        let face = self.members[0].measure(Constraints::loose(available), ctx);
+        face.width.min(face.height)
+    }
+}
+impl Widget for AvatarPair {
+    fn id(&self) -> WidgetId {
+        self.id
+    }
+    fn measure(&self, c: Constraints, ctx: &UiContext<'_>) -> Size {
+        let d = self.diameter(Size::new(c.max_width, c.max_height), ctx);
+        c.constrain(Size::new(d * Self::WIDTH_RATIO, d))
+    }
+    fn layout(&mut self, r: Rect, ctx: &UiContext<'_>) -> LayoutNode {
+        let d = self.diameter(r.size(), ctx);
+        let w = d * Self::WIDTH_RATIO;
+        let bounds = Rect::new(r.center().x - w / 2., r.center().y - d / 2., w, d);
+        let [back, front] = &mut self.members;
+        back.layout(Rect::new(bounds.x, bounds.y, d, d), ctx);
+        front.layout(Rect::new(bounds.right() - d, bounds.y, d, d), ctx);
+        let label = self
+            .label
+            .clone()
+            .unwrap_or_else(|| format!("{} and {}", back.name, front.name));
+        let name = display_text(&label);
+        LayoutNode::new(self.id, name.as_ref(), WidgetRole::Surface, bounds)
+            .with_semantics(Semantics::new(AccessRole::Image).named(name.as_ref()))
+    }
+    fn paint(&self, c: &mut Canvas<'_>, ctx: &UiContext<'_>) {
+        let [back, front] = &self.members;
+        back.paint(c, ctx);
+        let r = front.bounds;
+        c.fill_circle(
+            r.center(),
+            r.width / 2. + ctx.theme.border_width(),
+            ctx.theme.palette.bg,
+        );
+        front.paint(c, ctx);
     }
     fn handle_event(&mut self, _: &Event, _: &UiContext<'_>) -> EventResponse {
         EventResponse::IGNORED

@@ -35,6 +35,7 @@ enum Flow {
     Grid(usize),
     /// As many columns as fit when none is narrower than this.
     Fit(f32),
+    Wrap(Option<f32>),
     Stack,
 }
 struct Group {
@@ -50,7 +51,7 @@ struct Group {
 }
 /// Whether Tab stops somewhere in `n`: at a control, or at an area whose words can only be read by
 /// scrolling it.
-fn focusable(n: &LayoutNode) -> bool {
+pub(super) fn focusable(n: &LayoutNode) -> bool {
     let scrolls = || {
         n.clip_policy == ClipPolicy::ScrollViewport
             && n.children.iter().any(|content| {
@@ -77,6 +78,32 @@ impl Group {
         self.gap
             .unwrap_or(c.theme.spacing.s2)
             .max(super::row_gap(c))
+    }
+    fn wrap(
+        &self,
+        l: Constraints,
+        c: &UiContext<'_>,
+        line_gap: Option<f32>,
+        mut place: impl FnMut(Rect),
+    ) -> Size {
+        let gap = self.gap(c);
+        let lines = line_gap.unwrap_or(gap).max(super::row_gap(c));
+        let mut size = Size::ZERO;
+        let (mut x, mut y, mut height) = (0., 0., 0_f32);
+        for (index, item) in self.items.iter().enumerate() {
+            let child = l.constrain(item.child.measure(l, c));
+            if index > 0 && x + child.width > l.max_width {
+                x = 0.;
+                y += height + lines;
+                height = 0.;
+            }
+            place(Rect::new(x, y, child.width, child.height));
+            height = height.max(child.height);
+            size.width = size.width.max(x + child.width);
+            x += child.width + gap;
+        }
+        size.height = y + height;
+        size
     }
     fn flex(&self, a: Axis, l: Constraints, c: &UiContext<'_>) -> (FlexSpec, Vec<FlexItem>) {
         let spec = FlexSpec {
@@ -169,6 +196,7 @@ impl Widget for Group {
                 let (spec, items) = self.grid(l.max_width, loose, c);
                 measure_grid(&spec, l.max_width, &items).unwrap_or_default()
             }
+            Flow::Wrap(gap) => self.wrap(loose, c, gap, |_| {}),
             Flow::Stack => self.items.iter().fold(Size::ZERO, |s, i| {
                 let child = i.child.measure(loose, c);
                 Size::new(s.width.max(child.width), s.height.max(child.height))
@@ -188,6 +216,15 @@ impl Widget for Group {
             Flow::Grid(_) | Flow::Fit(_) => {
                 let (spec, items) = self.grid(r.width, l, &ctx);
                 solve_grid(self.id, "Grid", &spec, r, &items).map(|o| o.item_rects)
+            }
+            Flow::Wrap(gap) => {
+                let mut rects = Vec::with_capacity(self.items.len());
+                self.wrap(l, &ctx, gap, |mut b| {
+                    b.x += r.x;
+                    b.y += r.y;
+                    rects.push(b);
+                });
+                Ok(rects)
             }
             Flow::Stack => {
                 root.overlap_policy = OverlapPolicy::AllowIntentional;
@@ -407,6 +444,19 @@ macro_rules! group {
         }
     };
 }
+group!(
+    WrapRow,
+    "Rows of intrinsic-size children, breaking before an item that won't fit. Measure with the page width and room for all lines. Flex sizing is ignored.",
+    Flow::Wrap(None)
+);
+impl WrapRow {
+    /// Sets vertical spacing independently. Defaults to the horizontal gap.
+    #[must_use]
+    pub fn with_line_gap(mut self, gap: f32) -> Self {
+        self.0.flow = Flow::Wrap(Some(gap.max(0.)));
+        self
+    }
+}
 group!(Row, "Horizontal flex layout.", Flow::Flex(Axis::Horizontal));
 group!(Column, "Vertical flex layout.", Flow::Flex(Axis::Vertical));
 group!(Stack, "Overlapping layers, back to front.", Flow::Stack);
@@ -432,6 +482,7 @@ pub struct Container<W> {
     pub child: W,
     /// Padding, alignment and size limits.
     pub spec: ContainerSpec,
+    fill: bool,
 }
 impl<W: Widget> Container<W> {
     /// Creates an unpadded container.
@@ -439,7 +490,15 @@ impl<W: Widget> Container<W> {
         Self {
             child,
             spec: ContainerSpec::new(),
+            fill: false,
         }
+    }
+    /// Gives the content all the room inside the padding, as a page or a field needs. Without it
+    /// the content is as large as it wants to be. What the container asks for stays the same.
+    #[must_use]
+    pub fn with_fill(mut self) -> Self {
+        self.fill = true;
+        self
     }
     /// Sets content insets.
     #[must_use]
@@ -447,10 +506,21 @@ impl<W: Widget> Container<W> {
         self.spec.padding = padding;
         self
     }
-    fn item(&self, size: Size, c: &UiContext<'_>) -> ContainerChild {
-        let inner = Limits::loose(size).pad(self.spec.padding);
+    /// Keeps the content no wider than this, in the middle of a wider window, so lines stay short
+    /// enough to read.
+    #[must_use]
+    pub fn with_max_width(mut self, width: f32) -> Self {
+        self.spec.max_width = Some(width.max(0.));
+        self.spec.align_x = Alignment::Center;
+        self
+    }
+    fn item(&self, size: Size, sizing: Sizing, c: &UiContext<'_>) -> ContainerChild {
+        let mut inner = Limits::loose(size).pad(self.spec.padding);
+        if let Some(width) = self.spec.max_width {
+            inner = inner.max_width(width);
+        }
         ContainerChild::new(self.child.id(), "", WidgetRole::Container)
-            .with_sizing(Sizing::shrink())
+            .with_sizing(sizing)
             .with_intrinsic(self.child.measure(Constraints::loose(inner.max), c))
     }
 }
@@ -464,19 +534,24 @@ impl<W: Widget> Widget for Container<W> {
     }
     fn measure(&self, l: Constraints, c: &UiContext<'_>) -> Size {
         let size = Size::new(l.max_width, l.max_height);
+        let item = self.item(size, Sizing::shrink(), c);
         l.constrain(
-            measure_container(&self.spec, Limits::loose(size), Some(&self.item(size, c)))
-                .unwrap_or_default(),
+            measure_container(&self.spec, Limits::loose(size), Some(&item)).unwrap_or_default(),
         )
     }
     fn layout(&mut self, r: Rect, c: &UiContext<'_>) -> LayoutNode {
+        let sizing = if self.fill {
+            Sizing::fill()
+        } else {
+            Sizing::shrink()
+        };
         let child_rect = solve_container(
             self.id(),
             "Container",
             WidgetRole::Container,
             &self.spec,
             r,
-            Some(&self.item(r.size(), c)),
+            Some(&self.item(r.size(), sizing, c)),
         )
         .map_or(r, |o| o.child_rect);
         LayoutNode::new(self.id(), "Container", WidgetRole::Container, r)

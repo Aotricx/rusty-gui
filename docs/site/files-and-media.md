@@ -71,6 +71,20 @@ fn after_each_event(view: &mut PdfView) {
 | Tab, Enter | Go through the links and follow one |
 | Command or Ctrl with F, G, A, C | Search, next place, select all, copy |
 
+After layout, use `visible_pages()` and `page_rect(page, rect)` to place an annotation. The result is clipped to the visible sheet. `reading_position()` gives the page and original point a third down the view. `fit_scale()` gives its effective zoom, with 1 at actual size. Both return `None` until a page is available. `selection_ranges()` returns page numbers, UTF-8 byte ranges and unrotated line boxes for loaded pages. Wait until `is_selecting()` is false before showing selection actions.
+
+`PdfView::set_marks` accepts `PdfMark::new(key, page, lines, label)` with optional `with_author` and `with_tone`. Pass the lines from a selection or `PdfText::rects`. Replacing the notes retires the old pins, so a delayed press cannot open a different note. Only the pin takes a press, so highlighted text remains selectable. A numbered pin opens an inline choice. Use Next note to cycle, then press the bubble to choose. `take_mark_action()` returns the key and pin rectangle. Use `mark_anchor(key)` after each layout to move or hide your editor.
+
+To reopen a note after edits, keep `pdf::PdfQuote::capture(page, &text, range)` alongside the document identifier. `resolve(&updated_text)` compares the quote and both neighbors. Only `QuoteMatch::Found(range)` identifies a passage. Ask the reader to place `Ambiguous` and `Orphan` notes. Page choice and storage belong to the app.
+
+`PdfText::find_with(query, pdf::SearchOptions { case_sensitive: true, join_hyphens: true })` can join a word across a line break. Inline hyphens remain significant. The default matches `find`. Use `text.rects(range)` for all lines of a match.
+
+For a custom find bar call `view.search_session_mut().start(query, options)` and pass its token to `supply(token, page, Some(&text))` or `supply(token, page, None)` after a failed read. Count distinct replies with `progress()`, compare with `view.page_count()`, and redraw on delivery. The view paints the results and handles F3 or Enter on the pages, with Shift to reverse. A button can call `view.step_search(back)`. `cancel()` rejects late replies. This path sends no search request to the source.
+
+Custom `PdfSource` implementations can deliver a `pdf::PageIssue` from `take_page_issue()` without blocking. Use `PageOperation::Draw(part)`, `Read` or `Search(query)` for a known failure. Continue delivering other pages and finish a partial search with `PdfNews::Searched`. Existing sources inherit an empty channel.
+
+`PdfView::page_issues()` lists the failed operations in page order. Refresh a host notice when `take_issue_change()` is true. The page itself offers Retry, also available through `retry_page(page)`. A failed search retries through `Read(page)` and local matching, preserving the other results. Try `pdf_view --retry` and `pdf_view --page 3 --notes` in snapshot mode.
+
 Without a view, `pdf::PdfDocument` gives you pages as pictures and text:
 
 ```rust,no_run
@@ -123,7 +137,7 @@ assert_eq!(browser.visible_count(), 2);
 - **Answer later** from another thread or a server just as well. `fail_folder` and `fail_preview` say why something did not come.
 - **Order.** Folders come first, and `Scan 9` comes before `Scan 10`.
 - **Keyboard.** The arrows move, Enter opens, typing the beginning of a name goes to it, and Alt with Left goes back.
-- **Only the files.** `FileCollection` is the grid or the list alone, for files you sorted yourself. `update_items` shows what changed in the folder and leaves the place and the selection as they are. `FilePreview` is the preview alone.
+- **Only the files.** `FileCollection` is the grid or the list alone, for files you sorted yourself. `update_items` shows what changed in the folder and leaves the place and the selection as they are. With stable keys, `set_keyed` follows the selection through a rename or reorder while it is visible. Scroll away and a refresh keeps your place. In narrow lists the name gets the first line, with date and size underneath. `FilePreview` is the preview alone. For images, press 1 or choose 1:1 to map source pixels to display pixels. Press 0 to fit. Use `set_image_mode(ImageMode::ActualPixels)`, `ImageMode::Fit` or `ImageMode::Factor(0.5)` to control sizing. The method returns false for other content or invalid factors. Set the stops for plus and minus with `with_image_steps([0.5, 1., 2., 4.])`. After layout, `image_zoom()` gives the factor relative to fit and `image_rect()` gives the full destination rectangle. See `file_preview --actual`.
 
 ## Choose, read, save
 
