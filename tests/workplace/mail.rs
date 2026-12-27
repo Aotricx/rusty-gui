@@ -114,3 +114,38 @@ fn a_phone_writes_a_mail_from_the_list() {
     press(&mut host, "Write a mail");
     assert!(there(&mut host, "Subject"));
 }
+
+#[test]
+fn the_sending_address_survives_undo_and_reopening() {
+    for compact in [false, true] {
+        let (mut host, store) = start("compose", Theme::default_light(), compact);
+        assert!(host.audit().is_empty());
+        press(&mut host, "From");
+        host.press_key(Key::End);
+        host.press_key(Key::Enter);
+        settle(&mut host);
+        press(&mut host, "To");
+        host.type_text("grace@example.com");
+        host.press_key(Key::Enter);
+        press(&mut host, "Send");
+        let id = store.borrow().mails.last().unwrap().id;
+        let check = |folder| {
+            let data = store.borrow();
+            let mail = data.mail(id).unwrap();
+            assert_eq!(mail.folder, folder);
+            assert_eq!(mail.from.1, "press@example.com");
+        };
+        check("sent");
+        press(&mut host, "Undo");
+        check("drafts");
+        if compact {
+            press(&mut host, "Back");
+        }
+        let folder = middle(&mut host, AccessRole::TreeItem, "Drafts");
+        button(&mut host, folder, true, PLAIN);
+        button(&mut host, folder, false, PLAIN);
+        press(&mut host, "To grace@example.com");
+        press(&mut host, "Send");
+        check("sent");
+    }
+}

@@ -51,3 +51,10 @@ The conversation and every item shared with this group follow the same roster.
 At the top level of Files, choose the people icon to find invitations. Search
 by item, type or sender. Each entry opens the original file, folder or note,
 so a rename shows up here too.
+
+## Sending address
+
+In Mail, choose **From** to write as yourself or on behalf of the press office.
+The choice stays with the message in Drafts, in Sent and after Undo Send.
+When you answer a message from either of your addresses, the reply goes to the
+original recipient.
