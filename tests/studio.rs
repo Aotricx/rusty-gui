@@ -100,3 +100,33 @@ fn every_gap_fitting_a_group_meeting_has_a_suggestion() {
     assert!(slots.contains(&(955..970)) && slots.contains(&(990..1005)));
     assert!(slots.windows(2).all(|p| p[0].end <= p[1].start));
 }
+#[test]
+fn trim_on_cues_then_fine_tune_the_cut() {
+    exercise(
+        || {
+            RangeSlider::new(0., 100., 0., 100.)
+                .with_label("Clip")
+                .with_markers([75., 25., 25., f32::NAN])
+        },
+        |h, t| {
+            let r = h
+                .accessibility_tree()
+                .find_by_name("Clip, from")
+                .unwrap()
+                .bounds;
+            let pos = Point::new(r.x + r.width * 0.25, r.y + h.context().theme.spacing.s3);
+            tap(h, t, pos);
+            assert_eq!(h.widget.range(), (25., 100.));
+            h.press_key(Key::ArrowRight);
+            assert_eq!(h.widget.range(), (26., 100.));
+            h.press_key(Key::Tab);
+            h.press_key(Key::PageDown);
+            assert_eq!(h.widget.range(), (26., 75.));
+            assert!(h.widget.take_changed());
+        },
+    );
+    assert_eq!(
+        RangeSlider::new(0., 1., 0., 1.).with_markers([]).range(),
+        (0., 1.)
+    );
+}

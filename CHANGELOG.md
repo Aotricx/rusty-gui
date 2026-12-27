@@ -10,6 +10,8 @@
 - `RetrievalView::with_claim(sentence, [1, 3])` traces a sentence to the passages cited under those numbers. Switch between Evidence and Used to compare its sources with the rest of the answer. A citation records attribution and makes no claim about truth.
 - `Plan::revise` replaces a checklist in place, keeps it open or closed and shows why the next steps changed. Supply the current state of each step, then use `set_step_state` as work finishes.
 - Use `MoodMeter::unknown` for a missing reading. `reading()` distinguishes missing data from zero. Call `set_value` when the measurement arrives and `clear_reading` if it expires.
+
+- **Media cues** `RangeSlider::with_markers` adds precise cuts to a clip strip. [Studio](docs/site/studio.md)
 - **Group scheduling** `Availability::with_people` shows busy times by person and offers common openings. [Studio](docs/site/studio.md)
 - **A `List` with rows that open.** `ListRowItem::branch` gives a row an arrow and `at_depth` sets those below it further in, as the messages of a conversation. Right and Left open, close and go in and out, and `List::take_toggle` tells the application which rows to add. `ListRowItem` has two new fields, `depth` and `expanded`: code that lists all of them needs `..Default::default()`.
 - **`List::with_letter_keys`** lets J and K move like the arrows.
