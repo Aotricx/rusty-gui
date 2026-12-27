@@ -494,7 +494,8 @@ fn review_pill_exposes_each_action_and_returns_to_the_same_place() {
             let pill = bounds(&mut h, "Review request");
             press(&mut h, "Review request");
             assert!(h.audit().is_empty(), "{:?}", h.audit());
-            for name in ["Deny", "Always allow", "Approve"] {
+            assert!(find(&h.layout(), "Always allow").is_none());
+            for name in ["Deny", "Approve"] {
                 let button = bounds(&mut h, name);
                 let tabs = find(&h.layout(), "Tabs").map_or(0., |n| n.bounds.bottom());
                 assert!(button.bottom() < h.viewport().bottom() && button.y > tabs);
