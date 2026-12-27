@@ -1,0 +1,157 @@
+//! The glance cards about time and money: what a person does with them, and where everything stands.
+use rusty_gui::{platform::headless::HeadlessHost, prelude::*};
+use std::time::Duration;
+
+const SIZES: [GlanceSize; 3] = GlanceSize::ALL;
+
+/// Lays a card out in every size, theme and way to touch it, and looks for faults. It may move for
+/// as long as its reading is live.
+fn everywhere_moving<W: Widget>(moves: bool, make: impl Fn(GlanceSize, GlanceState) -> W) {
+    let states = [
+        GlanceState::Live,
+        GlanceState::Stale("12 min ago".into()),
+        GlanceState::Offline("Not connected".into()),
+        GlanceState::Missing("No reading yet".into()),
+    ];
+    for theme in [Theme::default_dark(), Theme::default_light()] {
+        for compact in [false, true] {
+            for size in SIZES {
+                for state in &states {
+                    let ideal = size.ideal_size();
+                    let (w, h) = (ideal.width as u32, ideal.height as u32);
+                    let card = make(size, state.clone());
+                    let mut host = HeadlessHost::new(card, theme.clone(), w, h, 1., compact)
+                        .with_padding(Insets::all(0.));
+                    let found = host.audit();
+                    assert!(found.is_empty(), "{size:?} {state:?} {compact}: {found:#?}");
+                    let may = moves && state.is_live();
+                    let armed = host.is_tick_armed();
+                    assert!(may || !armed, "{size:?} {state:?} asks for frames");
+                    host.render();
+                    if let Some(words) = state.words() {
+                        let root = host.widget.id();
+                        let tree = host.accessibility_tree();
+                        let said = tree.find(root).is_some_and(|n| n.label.contains(words));
+                        assert!(said, "{size:?} does not say {words:?}");
+                    }
+                }
+            }
+        }
+    }
+}
+fn host<W: Widget>(card: W, size: GlanceSize) -> HeadlessHost<W> {
+    let ideal = size.ideal_size();
+    let (w, h) = (ideal.width as u32, ideal.height as u32);
+    let mut host = HeadlessHost::new(card, Theme::default_dark(), w, h, 1., false)
+        .with_padding(Insets::all(0.));
+    host.layout();
+    host
+}
+fn secs(s: u64) -> Duration {
+    Duration::from_secs(s)
+}
+/// Lets this much time go by, a tenth of a second at a time.
+fn pass<W: Widget>(h: &mut HeadlessHost<W>, seconds: u32) {
+    for _ in 0..seconds * 10 {
+        h.dispatch(&Event::Tick { dt_ms: 100. });
+    }
+    h.layout();
+}
+fn hears<W: Widget>(h: &mut HeadlessHost<W>, words: &str) -> bool {
+    let tree = h.accessibility_tree();
+    tree.iter().any(|n| n.label.contains(words))
+}
+
+fn kitchen() -> TimerCard {
+    TimerCard::new([
+        NamedTimer::new("Dough", secs(2700)).with_left(secs(1200)),
+        NamedTimer::new("Pasta", secs(600)).with_left(secs(12)),
+        NamedTimer::new("Tea", secs(240)).finished(secs(130)),
+    ])
+}
+
+#[test]
+fn timers_stand_right_in_every_size_and_state() {
+    everywhere_moving(true, |size, state| {
+        kitchen().with_size(size).with_state(state)
+    });
+    // More of them than there is room for, long names, and none at all.
+    everywhere_moving(true, |size, state| {
+        let many =
+            (1..9).map(|i| NamedTimer::new(format!("A long name for number {i}"), secs(5000 * i)));
+        TimerCard::new(many).with_size(size).with_state(state)
+    });
+    everywhere_moving(false, |size, state| {
+        TimerCard::new([]).with_size(size).with_state(state)
+    });
+}
+
+#[test]
+fn a_timer_counts_down_ends_and_makes_room_for_the_next() {
+    let size = GlanceSize::Large;
+    let mut h = host(kitchen().with_size(size), size);
+    assert_eq!(h.widget.current(), Some(1));
+    pass(&mut h, 5);
+    assert_eq!(h.widget.timers()[1].left(), secs(7));
+    pass(&mut h, 8);
+    assert!(h.widget.timers()[1].is_finished());
+    // The one that ends next is on the card. What is over is said, not shown first.
+    assert_eq!(h.widget.current(), Some(0));
+    assert!(hears(&mut h, "Pasta Done"));
+    // Only its age changes from here on, once a minute.
+    let mut h = host(
+        TimerCard::new([NamedTimer::new("Tea", secs(240)).finished(secs(130))]).with_size(size),
+        size,
+    );
+    assert_eq!(h.widget.tick_interval_ms(), Some(50_000.));
+    assert!(hears(&mut h, "Tea Done"));
+}
+
+#[test]
+fn a_minute_more_goes_to_the_chosen_timer() {
+    for size in [GlanceSize::Medium, GlanceSize::Large] {
+        let mut h = host(kitchen().with_size(size), size);
+        h.click_on("Add a minute, Pasta").unwrap();
+        assert_eq!(h.widget.take_change(), Some(TimerChange::Minute(1)));
+        assert_eq!(h.widget.timers()[1].left(), secs(72));
+        // One that is over burns again, for that minute.
+        h.click_on("Tea, Done, 2 min ago").unwrap();
+        h.click_on("Add a minute, Tea").unwrap();
+        assert_eq!(h.widget.take_change(), Some(TimerChange::Minute(2)));
+        assert_eq!(h.widget.timers()[2].left(), secs(60));
+        assert!(h.widget.timers()[2].is_running());
+    }
+}
+
+#[test]
+fn the_keyboard_chooses_a_timer_and_lets_it_wait() {
+    let size = GlanceSize::Large;
+    let mut h = host(kitchen().with_size(size), size);
+    h.press_key(Key::Tab);
+    h.press_key(Key::ArrowLeft);
+    assert_eq!(h.widget.current(), Some(0));
+    h.press_key(Key::Tab);
+    h.press_key(Key::Tab);
+    h.press_key(Key::Enter);
+    assert_eq!(h.widget.take_change(), Some(TimerChange::Running(0, false)));
+    pass(&mut h, 3);
+    assert_eq!(h.widget.timers()[0].left(), secs(1200));
+    h.press_key(Key::Enter);
+    assert_eq!(h.widget.take_change(), Some(TimerChange::Running(0, true)));
+}
+
+#[test]
+fn a_finished_timer_is_cleared_and_an_old_reading_stands_still() {
+    let size = GlanceSize::Large;
+    let mut h = host(kitchen().with_size(size), size);
+    h.click_on("Tea, Done, 2 min ago").unwrap();
+    h.click_on("Clear, Tea").unwrap();
+    assert_eq!(h.widget.take_change(), Some(TimerChange::Cleared(2)));
+    assert_eq!(h.widget.timers().len(), 2);
+
+    let old = GlanceState::Stale("12 min ago".into());
+    let mut h = host(kitchen().with_size(size).with_state(old), size);
+    pass(&mut h, 3);
+    assert_eq!(h.widget.timers()[1].left(), secs(12));
+    assert!(!h.is_tick_armed());
+}
