@@ -2526,12 +2526,13 @@ mod x11 {
         }
 
         fn toggle_maximized(&self) {
+            let state = self.c.longs(self.id, self.c.state);
             let [vertical, horizontal] = self.c.maximized;
-            // _NET_WM_STATE_TOGGLE = 2.
+            let action = maximizing([vertical, horizontal].map(|way| state.contains(&way)));
             self.client_message(
                 self.c.root,
                 c"_NET_WM_STATE",
-                [2, vertical as c_long, horizontal as c_long, 1, 0],
+                [action, vertical as c_long, horizontal as c_long, 1, 0],
             );
         }
 
@@ -3200,6 +3201,12 @@ mod x11 {
 
     fn apart(a: (i32, i32), b: (i32, i32)) -> i32 {
         (a.0 - b.0).abs().max((a.1 - b.1).abs())
+    }
+
+    /// What to ask for when the person presses maximize on a window that is maximized in these
+    /// directions: `_NET_WM_STATE_ADD` for both, or `_NET_WM_STATE_REMOVE` when it is in both.
+    fn maximizing(is: [bool; 2]) -> c_long {
+        c_long::from(is != [true; 2])
     }
 
     /// Where a window pressed at `press` is held while the pointer is at `now`, and how far it must
@@ -4190,6 +4197,16 @@ mod x11 {
             assert_eq!((at(2.).min_width, at(2.).min_height), (1640, 960));
             assert_eq!((at(1.).min_width, at(1.).min_height), (820, 480));
             assert_eq!(at(1.).flags, 1 << 4, "it has no largest size");
+        }
+
+        /// Plasma opens a window that is taller than the screen maximized in height. Turning both ways
+        /// around made it as wide as the screen and only half as high.
+        #[test]
+        fn a_window_maximized_in_one_direction_is_maximized_in_both() {
+            assert_eq!(maximizing([true, false]), 1);
+            assert_eq!(maximizing([false, true]), 1);
+            assert_eq!(maximizing([false, false]), 1);
+            assert_eq!(maximizing([true, true]), 0, "it goes back to its size");
         }
 
         #[test]
