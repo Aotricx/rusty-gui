@@ -48,6 +48,8 @@ mod settings;
 mod shared;
 #[path = "workplace/sharing.rs"]
 mod sharing;
+#[path = "workplace/spelling.rs"]
+mod spelling;
 #[path = "workplace/storage.rs"]
 mod storage;
 #[path = "workplace/support.rs"]

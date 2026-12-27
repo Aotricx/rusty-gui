@@ -151,3 +151,11 @@ The example uses invented keys in memory and never contacts a provider.
 Choose **Workspace** in Settings and open **Advanced** to see which preferences
 the gallery office manages. The links below lead to chat helpers, assistant
 permissions, provider keys and extensions.
+
+## Spelling
+
+Under **Workspace**, open **Spelling**. Choose a language, type a word and
+press Enter or **Add**. Each language has a separate list. Remove a word with
+the cross and choose **Undo** to put it back in the original language.
+The switch controls checking throughout the app. These example lists stay
+in memory and leave the system dictionaries unchanged.

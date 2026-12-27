@@ -101,6 +101,8 @@ pub mod autopilot;
 pub mod advanced;
 #[path = "providers.rs"]
 pub mod providers;
+#[path = "spelling.rs"]
+pub mod spelling;
 use data::*;
 use parts::*;
 use rusty_gui::{platform::headless::HeadlessHost, prelude::*};
@@ -132,6 +134,7 @@ pub const SCREENS: &[(&str, &str)] = &[
     ("storage-full", "Free up space for uploads"),
     ("providers", "Sample provider keys"),
     ("advanced", "Managed preferences and automation"),
+    ("spelling", "Spelling and personal dictionary"),
     ("home", "What today brings"),
     ("chat", "A group with a long history"),
     ("new-chat", "Choose the people of a new chat"),
@@ -174,6 +177,7 @@ pub const SCREENS: &[(&str, &str)] = &[
 pub const PAGES: &[(&str, &str)] = &[
     ("providers", "settings"),
     ("advanced", "settings"),
+    ("spelling", "settings"),
     ("usage", "settings"),
     ("sessions", "assistant"),
     ("autopilot", "assistant"),
@@ -524,8 +528,10 @@ pub fn open(screen: &str) -> App {
     let (autopilot, autopilot_view) = autopilot::Autopilot::new(desk.clone());
     let (providers, providers_view) = providers::Providers::new(desk.clone());
     let (advanced, advanced_view) = advanced::Advanced::new(desk.clone());
+    let (spelling, spelling_view) = spelling::Spelling::new(desk.clone());
     let pages = shared(
         Pages::new()
+            .push("spelling", spelling_view)
             .push("advanced", advanced_view)
             .push("providers", providers_view)
             .push("autopilot", autopilot_view)
@@ -605,6 +611,7 @@ pub fn open(screen: &str) -> App {
         search: None,
         profile: None,
         screens: vec![
+            ("spelling", Box::new(spelling)),
             ("advanced", Box::new(advanced)),
             ("providers", Box::new(providers)),
             ("autopilot", Box::new(autopilot)),
@@ -672,6 +679,7 @@ pub fn open(screen: &str) -> App {
         }
         "providers" => desk.go(Target::Page("providers", 0)),
         "advanced" => desk.go(Target::Page("advanced", 0)),
+        "spelling" => desk.go(Target::Page("spelling", 0)),
         "picture" => desk.go(Target::File(413)),
         "pdf" => desk.go(Target::File(405)),
         "chat" => desk.go(Target::Chat("exhibition", None)),

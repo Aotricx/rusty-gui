@@ -1095,6 +1095,7 @@ pub fn sample() -> Data {
     data.autopilot = super::autopilot::sample();
     data.providers = super::providers::sample();
     data.advanced = super::advanced::sample();
+    data.spelling = super::spelling::sample();
     data.chats = chats();
     data.folders = folders();
     data.mails = mails();
