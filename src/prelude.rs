@@ -108,6 +108,7 @@ pub use crate::widgets::agent::workbench::{
     ScoreChange, ScoredToken, StepAction, TokenEvent, TokenView, ToolCatalog, ToolCatalogEvent,
     ToolEffect, ToolPermission, VariableKind,
 };
+pub use crate::widgets::live_note::{LiveNote, NoteMode};
 pub use crate::widgets::{
     ActionStrip, ActivityIndicator, ActivityRail, ActivityState, ActivityStep, AdaptivePanel,
     Agenda, AgendaAction, AgentAvatar, AgentCard, AgentPointer, AnimatedImage, ArtifactAction,

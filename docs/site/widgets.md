@@ -44,6 +44,12 @@ Phones & Tablets
 
 Text, Markdown, code, tables, cards, status labels, images and vector drawings.
 
+Use `LiveNote` for an editable Markdown file. Click a block to edit it,
+drag to select rendered words, or switch to `NoteMode::Raw` to see every
+byte. In `NoteMode::Reader` checkboxes stay fixed and links still report
+their destination. Give the note its own viewport and save `source()`
+directly to preserve line endings and unknown markup.
+
 ```demo
 route: surfaces
 title: Surfaces
