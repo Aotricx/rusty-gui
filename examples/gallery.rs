@@ -17,6 +17,8 @@ const HEIGHT: u32 = 840;
 mod sections;
 pub(crate) use sections::SECTIONS;
 // These are shared with the examples of the same names.
+#[path = "gallery/document.rs"]
+mod document;
 #[path = "gallery/fields.rs"]
 pub(crate) mod fields;
 #[path = "gallery/figures.rs"]
@@ -1272,7 +1274,7 @@ impl GalleryApp {
                 workspace::composers(),
                 workspace::files(),
                 workspace::calendar(),
-                workspace::email(),
+                workspace::email(&active_theme),
                 [
                     vec![panel(
                         "",

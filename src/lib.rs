@@ -139,6 +139,7 @@ pub use widgets::agent::workbench::{
     ScoreChange, ScoredToken, StepAction, TokenEvent, TokenView, ToolCatalog, ToolCatalogEvent,
     ToolEffect, ToolPermission, VariableKind,
 };
+pub use widgets::document_frame::{DocumentFrame, DocumentInput};
 pub use widgets::{
     ActionStrip, ActivityIndicator, ActivityRail, ActivityState, ActivityStep, AdaptivePanel,
     Agenda, AgendaAction, AgentAvatar, AgentCard, AgentPointer, AgentRun, AgentRunAction,

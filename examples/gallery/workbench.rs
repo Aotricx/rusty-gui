@@ -35,7 +35,7 @@ pub struct Live<W> {
     play: fn(&mut W, &mut Script) -> bool,
 }
 impl<W: Widget> Live<W> {
-    fn new(widget: W, play: fn(&mut W, &mut Script) -> bool) -> Self {
+    pub(super) fn new(widget: W, play: fn(&mut W, &mut Script) -> bool) -> Self {
         Self {
             widget,
             script: Script::default(),

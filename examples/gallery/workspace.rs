@@ -208,7 +208,24 @@ pub(super) fn calendar() -> Page {
         )],
     ]
 }
-pub(super) fn email() -> Page {
+pub(super) fn email(theme: &Theme) -> Page {
+    let preview = workbench::Live::new(document::sample(theme), |frame, _| {
+        let mut changed = false;
+        while let Some(input) = frame.take_input() {
+            if matches!(
+                input.event,
+                Event::PointerDown { .. }
+                    | Event::KeyDown {
+                        key: Key::Escape | Key::Enter,
+                        ..
+                    }
+            ) {
+                frame.set_selection(None);
+                changed = true;
+            }
+        }
+        changed
+    });
     [
         vec![
             panel(
@@ -216,6 +233,7 @@ pub(super) fn email() -> Page {
                 vec![full(linked!(mail)), flow(vec![linked!(mail_status)])],
             ),
             panel("", vec![full(linked!(drafts[3]))]),
+            panel("Document preview", vec![single(preview)]),
         ],
         vec![],
     ]

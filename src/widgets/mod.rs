@@ -352,6 +352,7 @@ pub mod data_viz;
 pub mod date_picker;
 pub mod dialog;
 pub mod diff_view;
+pub mod document_frame;
 pub mod drag_list;
 pub mod email;
 pub mod fields;
@@ -474,6 +475,7 @@ pub use dialog::{
     Dialog, DialogResult, DialogSize, Overlay, OverlayTone, PromptCard, Sheet, SheetSide,
 };
 pub use diff_view::DiffView;
+pub use document_frame::{DocumentFrame, DocumentInput};
 pub use drag_list::{DragItem, DragList, DropZone};
 pub use email::{EmailAction, EmailView};
 pub use file_browser::{BrowserEntry, BrowserRequest, FileBrowser};
