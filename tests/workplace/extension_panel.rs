@@ -36,3 +36,15 @@ fn a_damaged_part_leaves_the_rest_of_the_panel_usable() {
     assert!(there(&mut host, "Open after lunch?"));
     assert!(host.audit().is_empty());
 }
+
+#[test]
+fn a_poll_shows_turnout_and_results_even_when_live_counts_are_missing() {
+    let (mut host, _) = wide("extensions");
+    press(&mut host, "Quick polls");
+    press(&mut host, "Try again");
+    press(&mut host, "Open panel");
+    assert!(there(&mut host, "Turnout"));
+    assert!(there(&mut host, "Votes by day"));
+    assert!(there(&mut host, "Result data"));
+    assert!(host.audit().is_empty(), "{:?}", host.audit());
+}

@@ -94,3 +94,8 @@ a visible warning. The reader uses only the supplied map of decoded pictures
 and the library's passive inline SVG parser. It has no address resolver.
 The host owns the picture map, saved values and action policy. Keep each of
 these specific to one panel. Never let an action ID grant access.
+
+Panel code uses the plain display text for highlighting and explicit copying.
+The language tag only selects colours. Table headers and cells use the same
+text checks, with at most 128 rows and 128 columns and one cell per column in every row.
+Badge tones are fixed and progress must be a fraction from zero to one.

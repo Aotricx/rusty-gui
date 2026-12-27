@@ -19,7 +19,12 @@ const POLLS: &str = r#"[
  {"type":"text","label":"Prepare a question for a show of hands. It stays in this panel."},
  {"type":"input","id":"name","label":"Question"},
  {"type":"button","id":"create","label":"Create poll"},
- {"type":"live-count"}
+ {"type":"live-count"},
+ {"type":"heading","label":"Last poll · Best day to meet"},
+ {"type":"badge","tone":"success","label":"Closed"},
+ {"type":"progress","label":"Turnout","value":0.75},
+ {"type":"table","label":"Votes by day","columns":["Day","Votes"],"rows":[["Tuesday","7"],["Friday","5"]]},
+ {"type":"code","label":"Result data","language":"json","source":"{\n  \"Tuesday\": 7,\n  \"Friday\": 5\n}"}
 ]"#;
 
 pub struct ExtensionPanel {

@@ -1,12 +1,14 @@
 //! A small, closed vocabulary of ordinary widgets for panels supplied as data.
 use super::{
-    Button, Column, FormRow, Grid, Image, List, ListRowItem, PickList, SectionTitle, Svg, SvgTint,
-    Switch, TagInput, Text, TextBox, Tone,
+    Badge, Button, CodeBlock, Column, FormRow, Grid, Image, List, ListRowItem, PickList,
+    ProgressBar, SectionTitle, Svg, SvgTint, Switch, Table, TableColumn, TableRow, TagInput, Text,
+    TextBox, Tone, WrapRow,
 };
 use crate::{
     Shared, Size, SvgDocument, TextKind, Theme, Widget, WidgetId,
     ipc::{JsonValue as Value, parse_json},
     layout_engine::{Length, Sizing},
+    markdown::Language,
     scene::ImageData,
     shared,
     untrusted::display_text,
@@ -44,7 +46,11 @@ impl DataPanel {
     /// Read a description, using only images explicitly provided for this panel.
     /// Each node has a `type`. Use `grid` or `column` with `children`, or `text`,
     /// `heading`, `picture` (a local `key`) and `svg` (inline `source`) with a
-    /// `label`. Controls also require a unique `id`. Supported controls are
+    /// `label`. A `badge` takes a `tone` (info, success, warning or danger).
+    /// A `progress` value is a fraction from zero to one. A `table` has `columns`
+    /// and rectangular `rows` of strings. A `code` part takes `source` and an
+    /// optional `language` tag.
+    /// Controls also require a unique `id`. Supported controls are
     /// `button`, `list` and `choice` (both with string `items`), `input`, `number`,
     /// `switch` and `tags`. Saved values override initial `value` fields.
     ///
@@ -222,6 +228,65 @@ impl Reader<'_> {
         match kind {
             "heading" => return Some(Box::new(SectionTitle::new(label))),
             "text" => return Some(Box::new(Text::new(label))),
+            "badge" => {
+                let tone = match string("tone")? {
+                    "info" => Tone::Info,
+                    "success" => Tone::Success,
+                    "warning" => Tone::Warning,
+                    "danger" => Tone::Danger,
+                    _ => return None,
+                };
+                return Some(Box::new(
+                    WrapRow::new().push(Badge::new(label).with_tone(tone)),
+                ));
+            }
+            "progress" => {
+                let value = node
+                    .get("value")?
+                    .as_f64()
+                    .filter(|v| (0.0..=1.0).contains(v))?;
+                let bar = ProgressBar::new(value as f32, 1.).with_label(&label);
+                return Some(Box::new(
+                    Column::new()
+                        .with_gap(s.s1)
+                        .push_sized(Text::new(format!("{label} · {:.0}%", value * 100.)), fill())
+                        .push_sized(bar, fill()),
+                ));
+            }
+            "code" => {
+                let language = Language::from_tag(string("language").unwrap_or_default());
+                let code = CodeBlock::new(language, display_text(string("source")?));
+                return Some(Box::new(
+                    Column::new()
+                        .with_gap(s.s2)
+                        .push_sized(Text::new(label), fill())
+                        .push_sized(code, fill()),
+                ));
+            }
+            "table" => {
+                let headers = strings(node.get("columns")?, false)?;
+                if headers.is_empty() || headers.iter().any(|s| s.trim().is_empty()) {
+                    return None;
+                }
+                let input = node
+                    .get("rows")?
+                    .as_array()
+                    .filter(|rows| rows.len() <= 128)?;
+                let mut rows = Vec::with_capacity(input.len());
+                for (i, row) in input.iter().enumerate() {
+                    let cells = strings(row, false)?;
+                    if cells.len() != headers.len() {
+                        return None;
+                    }
+                    rows.push(TableRow::new(i.to_string(), cells));
+                }
+                let columns = headers
+                    .into_iter()
+                    .enumerate()
+                    .map(|(i, name)| TableColumn::new(i.to_string(), name))
+                    .collect();
+                return Some(Box::new(Table::new(columns, rows).with_label(label)));
+            }
             "picture" => {
                 return Some(Box::new(
                     Image::new(self.pictures.get(string("key")?)?.clone()).with_alt(label),

@@ -103,3 +103,33 @@ fn fields_are_keyboard_operable_and_fit_phones() {
         }
     }
 }
+
+#[test]
+fn panel_readings_are_labelled_and_a_broken_table_is_left_out() {
+    let source = r#"[
+        {"type":"badge","label":"Arrived","tone":"success"},
+        {"type":"badge","label":"Delayed","tone":"warning"},
+        {"type":"badge","label":"Closed","tone":"danger"},
+        {"type":"badge","label":"Scheduled","tone":"info"},
+        {"type":"progress","label":"Arrivals","value":0.25},
+        {"type":"table","label":"Traffic","columns":["Route","Boats"],"rows":[["North\u202e","2"]]},
+        {"type":"table","label":"Bad","columns":["Route"],"rows":[["North","extra"]]},
+        {"type":"progress","label":"Wrong","value":-1},
+        {"type":"code","label":"Route data","language":"json","source":"{\"route\":\"north\"}"}
+    ]"#;
+    for theme in [Theme::default_dark(), Theme::default_light()] {
+        for (compact, width) in [(true, 320), (false, 800)] {
+            let (panel, view) =
+                DataPanel::read(source, &theme, &Default::default(), &Default::default());
+            assert_eq!(panel.skipped(), 2);
+            let mut host = HeadlessHost::new(view, theme.clone(), width, 900, 2., compact);
+            host.layout();
+            let tree = host.accessibility_tree();
+            for label in ["Arrivals", "Traffic", "Copy"] {
+                assert!(tree.find_by_name(label).is_some(), "{label}");
+            }
+            assert!(tree.iter().any(|n| n.label.contains("North<U+202E>")));
+            assert!(host.audit().is_empty(), "{:?}", host.audit());
+        }
+    }
+}

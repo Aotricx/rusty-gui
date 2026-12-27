@@ -292,3 +292,10 @@ the cache keeps these settings. Clearing all data restores the defaults.
 Choose **View log** on an installed extension. Filter by a word, time or severity,
 then select an entry to see the full line or copy it. The log records events
 such as a failed download without recording what you typed in the panel.
+
+## Working in extension panels
+
+### Poll results
+
+Open **Quick polls** after retrying the extension. The last poll shows turnout,
+a table of votes and a copyable example of the result data.
