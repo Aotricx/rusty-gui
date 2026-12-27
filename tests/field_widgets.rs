@@ -677,3 +677,15 @@ fn a_dial_in_a_corner_stays_inside() {
     let r = at(&mut h, "Commands");
     assert!(r.x >= 0. && r.y >= 0., "{r:?}");
 }
+
+#[test]
+fn reopening_a_fractional_cut_keeps_the_saved_endpoints() {
+    let mut h = host(
+        RangeSlider::new(0., 10., 1.25, 8.75).with_step(0.25),
+        448,
+        160,
+    );
+    tab(&mut h);
+    press(&mut h, Key::ArrowRight);
+    assert_eq!(h.widget.range(), (1.5, 8.75));
+}

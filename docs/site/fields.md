@@ -122,7 +122,7 @@ assert_eq!(average.value(), 4.3);
 
 ## RangeSlider
 
-From and to on one scale. A histogram above it shows how much is left in the span.
+From and to on one scale. A histogram above it shows how much is left in the span. For fractional values, use a matching step. For example, `RangeSlider::new(0., 10., 1.25, 8.75).with_step(0.25)` keeps both quarter-second cuts.
 
 ```shot
 name: widget-range-slider

@@ -36,6 +36,8 @@ pub struct RangeSlider {
     max: f32,
     low: f32,
     high: f32,
+    // Keep the unsnapped input while builders set the step and minimum gap.
+    requested: (f32, f32),
     step: f32,
     gap: f32,
     label: String,
@@ -67,6 +69,7 @@ impl RangeSlider {
             max,
             low: min,
             high: max,
+            requested: (low, high),
             step: 1.,
             gap: 0.,
             label: "Range".into(),
@@ -89,7 +92,7 @@ impl RangeSlider {
     pub fn with_step(mut self, step: f32) -> Self {
         if step.is_finite() && step > 0. {
             self.step = step;
-            self.set_range(self.low, self.high);
+            self.set_range(self.requested.0, self.requested.1);
         }
         self
     }
@@ -101,7 +104,7 @@ impl RangeSlider {
         } else {
             0.
         };
-        self.set_range(self.low, self.high);
+        self.set_range(self.requested.0, self.requested.1);
         self
     }
     /// What is chosen, for a screen reader: "Price".
@@ -191,6 +194,7 @@ impl RangeSlider {
     pub fn set_range(&mut self, low: f32, high: f32) {
         let low = if low.is_finite() { low } else { self.min };
         let high = if high.is_finite() { high } else { self.max };
+        self.requested = (low, high);
         let (low, high) = (self.snap(low.min(high)), self.snap(low.max(high)));
         self.high = high.max((low + self.gap).min(self.max));
         self.low = low.min(self.high - self.gap).max(self.min);
@@ -228,11 +232,13 @@ impl RangeSlider {
         let to = self.snap(to).min(self.high - self.gap).max(self.min);
         self.changed |= to != self.low;
         self.low = to;
+        self.requested = self.range();
     }
     fn move_high(&mut self, to: f32) {
         let to = self.snap(to).max(self.low + self.gap).min(self.max);
         self.changed |= to != self.high;
         self.high = to;
+        self.requested = self.range();
     }
     fn drag(&mut self, x: f32) {
         match self.hold {
@@ -245,6 +251,7 @@ impl RangeSlider {
                 let low = self.snap(low.clamp(self.min, self.max - wide));
                 self.changed |= low != self.low;
                 (self.low, self.high) = (low, (low + wide).min(self.max));
+                self.requested = self.range();
             }
             None => {}
         }
