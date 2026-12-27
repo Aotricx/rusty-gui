@@ -226,3 +226,15 @@ Open Morning round on a weekday, or move it with **M**, the arrow keys and
 **Enter**. Choose **This one**, **This and following** or **All events** when
 moving, saving or deleting. Cancel returns to the draft. **Undo** restores
 the previous dates and details together.
+
+### Event reminders
+
+The sample starts at 10:24. Stay in Mail and the 11:00 Lighting review
+appears at 10:45. **Open** goes to that date in Calendar. Online meetings
+also offer **Join** while connected. Choose five minutes or the event start
+and press **Snooze**. When several reminders arrive together, set the delay
+for each. An open editor keeps its draft and the reminders wait until it closes.
+
+For an immediate look, use the **reminder** or **reminders** snapshot.
+The native window wakes at the next reminder. Headless tests move the
+sample clock forward with ticks.

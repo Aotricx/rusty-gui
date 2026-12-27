@@ -358,7 +358,7 @@ impl Search {
                     Target::Mail(_) => IconName::Mail,
                     Target::Note(_) => IconName::Note,
                     Target::File(_) => IconName::File,
-                    Target::Event(_) => IconName::Calendar,
+                    Target::Event(_) | Target::Occurrence(..) => IconName::Calendar,
                     Target::Person(_) => IconName::Person,
                     Target::Thread(_) => IconName::Sparkles,
                     Target::Place(id) | Target::Page(id, _) => icon(id),

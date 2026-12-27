@@ -422,6 +422,7 @@ pub enum Target {
     Note(u64),
     File(u64),
     Event(u64),
+    Occurrence(u64, i64),
     Person(usize),
     Thread(u64),
     Command(&'static str),
@@ -1672,7 +1673,7 @@ fn best_line<'a>(words: &[String], text: &'a str) -> &'a str {
 fn mail_words(m: &Mail) -> String {
     format!("{} {} {} {}", m.from.0, m.from.1, m.subject, m.body).to_lowercase()
 }
-fn falls_on(event: &Appointment, day: i64) -> bool {
+pub(super) fn falls_on(event: &Appointment, day: i64) -> bool {
     let first = event.from.day();
     match event.repeats {
         Repeats::Never => day == first,

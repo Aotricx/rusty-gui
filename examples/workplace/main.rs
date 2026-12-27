@@ -70,9 +70,10 @@ fn main() -> Result<(), String> {
     } else {
         Theme::default_dark()
     };
-    let mut root = app::open("home").root;
+    let handle = rusty_gui::platform::WindowHandle::new();
+    let mut root = app::live(handle.waker());
     root.set_theme(theme.clone());
-    let mut config = WindowConfig::desktop("Workplace", 1320, 860, theme);
+    let mut config = WindowConfig::desktop("Workplace", 1320, 860, theme).with_handle(handle);
     config.compact = compact;
     run_window(config, root)
 }

@@ -173,6 +173,8 @@ pub const SCREENS: &[(&str, &str)] = &[
     ("mail", "The inbox"),
     ("message", "A conversation"),
     ("compose", "An answer that is written"),
+    ("reminder", "An event about to start"),
+    ("reminders", "Two reminders over the inbox"),
     ("calendar-scope", "Choose which dates to change"),
     ("calendar-source", "Reconnect a calendar with saved events"),
     ("calendar", "The working week"),
@@ -257,6 +259,7 @@ pub struct App {
 }
 
 struct Frame {
+    reminders: calendar::Reminders,
     appearance: settings::Appearance,
     desk: Desk,
     place: Rc<RefCell<&'static str>>,
@@ -336,7 +339,7 @@ impl Frame {
             Target::Mail(_) => "mail",
             Target::Note(_) => "notes",
             Target::File(_) => "files",
-            Target::Event(_) => "calendar",
+            Target::Event(_) | Target::Occurrence(..) => "calendar",
             Target::Thread(_) => "assistant",
             Target::Command(name) => match *name {
                 "compose" => "mail",
@@ -440,6 +443,7 @@ impl Frame {
         }
         search::react(&mut self.search, root, &self.desk);
         people::Profile::react(&mut self.profile, root, &self.desk);
+        self.reminders.react(&self.desk, root, event);
         chat::advance(&self.desk, root, event);
         updates::advance(&self.desk, root, event);
         assistant::advance(&self.desk, root, event, &mut self.word_ms);
@@ -485,6 +489,7 @@ impl Frame {
             }
             self.refresh();
         }
+        self.reminders.refresh(&self.desk, root);
         self.appearance.sync_mode(root);
         let busy = self.screen().is_some_and(|s| s.busy());
         self.busy.set(busy);
@@ -506,7 +511,15 @@ impl Frame {
 
 /// The app with a screen in front, named as in [`SCREENS`].
 pub fn open(screen: &str) -> App {
+    build(screen, None)
+}
+#[allow(dead_code)] // Only a native window needs to wake itself.
+pub fn live(wake: rusty_gui::platform::Waker) -> Root {
+    build("home", Some(wake)).root
+}
+fn build(screen: &str, wake: Option<rusty_gui::platform::Waker>) -> App {
     let store: Store = Rc::new(RefCell::new(sample::sample()));
+    let reminders = calendar::Reminders::new(screen, wake, &mut store.borrow_mut());
     let desk = Desk::new(store.clone());
     let s = space();
 
@@ -655,6 +668,7 @@ pub fn open(screen: &str) -> App {
 
     let place = Rc::new(RefCell::new("home"));
     let mut frame = Frame {
+        reminders,
         appearance: settings.appearance.clone(),
         desk: desk.clone(),
         place: place.clone(),
@@ -783,6 +797,7 @@ pub fn open(screen: &str) -> App {
         name if settings::section(name).is_some() => desk.go(Target::Place("settings")),
         "note" => desk.go(Target::Note(301)),
         "tides" => desk.go(Target::Note(302)),
+        "reminder" | "reminders" => desk.go(Target::Place("mail")),
         "calendar-source" | "calendar-scope" | "month" | "day" | "clock" => {
             desk.go(Target::Place("calendar"))
         }
