@@ -16,10 +16,27 @@ fn page() -> WindowRoot<Column> {
     let mut note = LiveNote::new(SourceBlocks::parse(NOTE));
     note.activate_at(NOTE.find("first").unwrap_or_default());
     let note = shared(note);
+    let tools = shared(
+        ActionStrip::new()
+            .action("bold", "Bold", None, false)
+            .action("italic", "Italic", None, false)
+            .action("strike", "Strike", None, false)
+            .action("code", "Code", None, false),
+    );
     let page = Column::new()
         .push(choices.clone())
-        .push_sized(note.clone(), Sizing::fill());
+        .push_sized(note.clone(), Sizing::fill())
+        .push(tools.clone());
     WindowRoot::new(page).on_event(move |_, _| {
+        if let Some(key) = tools.borrow_mut().take_action() {
+            let style = match key.as_str() {
+                "bold" => FormatStyle::Bold,
+                "italic" => FormatStyle::Italic,
+                "strike" => FormatStyle::Strike,
+                _ => FormatStyle::Code,
+            };
+            note.borrow_mut().format(style);
+        }
         if choices.borrow_mut().take_changed() {
             note.borrow_mut()
                 .set_mode(match choices.borrow().selected() {
@@ -39,7 +56,7 @@ fn main() -> Result<(), String> {
             Theme::default_dark()
         };
         let width = if phone { 360 } else { 640 };
-        let height = if phone { 740 } else { 620 };
+        let height = if phone { 810 } else { 620 };
         if let Some(path) = file {
             let mut host = HeadlessHost::new(page(), theme, width, height, 2., phone);
             assert!(host.audit().is_empty(), "{:?}", host.audit());

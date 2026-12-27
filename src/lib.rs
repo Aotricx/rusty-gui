@@ -107,7 +107,9 @@ pub use input::{
     pointer_info, with_pointer_info,
 };
 pub use layout::{ClipPolicy, ContrastSample, FocusPolicy, LayoutNode, OverlapPolicy, WidgetRole};
-pub use markdown::{BlockEdit, SourceBlock, SourceBlocks, SourceEdit, SourceKind};
+pub use markdown::{
+    BlockEdit, FormatEdit, FormatStyle, SourceBlock, SourceBlocks, SourceEdit, SourceKind,
+};
 pub use offscreen::{render_to_pixmap, render_widget};
 pub use paint::{Canvas, Pixmap, TextAlign, VerticalAlign, WrappedText, measure_wrapped};
 pub use platform::dialogs::{

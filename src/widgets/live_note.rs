@@ -5,8 +5,8 @@ use super::{
 };
 use crate::{
     AccessAction, AccessRole, BlockEdit, Canvas, ClipPolicy, Constraints, CornerRadii, Event,
-    EventResponse, Insets, Key, LayoutNode, MouseButton, Point, Rect, Semantics, Size,
-    SourceBlocks, SourceEdit, SourceKind, UiContext, Widget, WidgetId, WidgetRole,
+    EventResponse, FormatEdit, FormatStyle, Insets, Key, LayoutNode, MouseButton, Point, Rect,
+    Semantics, Size, SourceBlocks, SourceEdit, SourceKind, UiContext, Widget, WidgetId, WidgetRole,
     overlay::uncovered,
 };
 use std::{
@@ -180,12 +180,39 @@ impl LiveNote {
         true
     }
 
+    /// Format the selection using the same edit as the keyboard shortcuts.
+    pub fn format(&mut self, style: FormatStyle<'_>) -> bool {
+        if self.mode == NoteMode::Reader || self.field.composition().is_some() {
+            return false;
+        }
+        let Some(selection) = self.selection() else {
+            return false;
+        };
+        let Some(edit) = FormatEdit::plan(&self.doc, selection.clone(), style) else {
+            return false;
+        };
+        if !self.pending.is_empty() {
+            let text = format!("{}{}", self.pending, edit.text());
+            let r = edit.selection();
+            let shift = self.pending.len();
+            let Some(appended) = self.doc.plan(edit.range(), &text) else {
+                return false;
+            };
+            return self.apply_edit(appended.selections(selection, r.start + shift..r.end + shift));
+        }
+        self.apply_edit(edit)
+    }
+
     fn command(&mut self, key: Key, m: crate::Modifiers) -> bool {
         if self.mode == NoteMode::Reader || self.field.composition().is_some() {
             return false;
         }
         if m.primary() && !m.alt {
             match key {
+                Key::Character('b' | 'B') if !m.shift => return self.format(FormatStyle::Bold),
+                Key::Character('i' | 'I') if !m.shift => return self.format(FormatStyle::Italic),
+                Key::Character('x' | 'X') if m.shift => return self.format(FormatStyle::Strike),
+                Key::Character('e' | 'E') if !m.shift => return self.format(FormatStyle::Code),
                 Key::Character('z' | 'Z') if !m.shift => return self.undo(),
                 Key::Character('z' | 'Z' | 'y' | 'Y') => return self.redo(),
                 _ => {}

@@ -56,9 +56,9 @@ pub use crate::layout_engine::{
     ScrollState, Sizing, solve_balanced_grid,
 };
 pub use crate::markdown::{
-    Block as MarkdownBlock, BlockEdit, Document as MarkdownDocument, Inline as MarkdownInline,
-    Language, SourceBlock, SourceBlocks, SourceEdit, SourceKind, TokenKind,
-    parse as parse_markdown,
+    Block as MarkdownBlock, BlockEdit, Document as MarkdownDocument, FormatEdit, FormatStyle,
+    Inline as MarkdownInline, Language, SourceBlock, SourceBlocks, SourceEdit, SourceKind,
+    TokenKind, parse as parse_markdown,
 };
 pub use crate::offscreen::{render_to_pixmap, render_widget};
 pub use crate::overlay::{
