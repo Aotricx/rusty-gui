@@ -308,6 +308,8 @@ pub struct Dialog {
     drag: Option<Pull>,
     /// The panel is on its way out.
     leaving: bool,
+    /// It went along with a finger, so it also goes back all the way.
+    slid: bool,
     action_bounds: [Rect; 3],
     kind: Panel,
     size: DialogSize,
@@ -356,6 +358,7 @@ impl Dialog {
             scrim: Entrance::settled(),
             drag: None,
             leaving: false,
+            slid: false,
             action_bounds: [Rect::ZERO; 3],
             kind: Panel::Dialog,
             size: DialogSize::Md,
@@ -484,6 +487,7 @@ impl Dialog {
             form.reset();
         }
         self.open = true;
+        self.slid = false;
         self.scroll = 0.;
         self.result = None;
         self.active = if self.kind == Panel::Prompt { 0 } else { 1 };
@@ -513,23 +517,30 @@ impl Dialog {
     fn offset(&self, ctx: &UiContext<'_>) -> Point {
         let remaining = 1. - self.slide.progress(ctx);
         let s = ctx.theme.spacing;
-        match self.kind {
-            Panel::Sheet(SheetSide::Right) => {
-                let pulled = self.drag.map_or(0., |d| d.by);
-                Point::new(self.bounds.width * remaining + pulled, 0.)
-            }
-            Panel::Sheet(SheetSide::Bottom) => {
-                let pulled = self.drag.map_or(0., |d| d.by);
+        let pulled = self.drag.map_or(0., |d| d.by);
+        match (self.kind, self.edge()) {
+            (_, Some(SheetSide::Right)) => Point::new(self.bounds.width * remaining + pulled, 0.),
+            (Panel::Sheet(_), _) => Point::new(0., self.bounds.height * remaining + pulled),
+            // It comes with a short way and goes where the finger takes it.
+            (Panel::Dialog, Some(_)) if pulled > 0. || self.leaving || self.slid => {
                 Point::new(0., self.bounds.height * remaining + pulled)
             }
-            Panel::Dialog => Point::new(0., s.s2 * remaining),
-            Panel::Prompt => Point::new(0., s.s1_5 * remaining),
+            (Panel::Dialog, _) => Point::new(0., s.s2 * remaining),
+            (Panel::Prompt, _) => Point::new(0., s.s1_5 * remaining),
+        }
+    }
+    /// The side of the window a sheet comes from. On a phone every dialog is one, from below.
+    fn edge(&self) -> Option<SheetSide> {
+        match self.kind {
+            Panel::Sheet(side) => Some(side),
+            Panel::Dialog if !self.handle.is_empty() => Some(SheetSide::Bottom),
+            _ => None,
         }
     }
     // Button paints from its retained bounds. Restore the logical rectangles
     // before routing input, then place the buttons at the current paint offset.
     fn position_actions(&mut self, delta: Point, ctx: &UiContext<'_>) {
-        for i in 0..self.count() {
+        for i in self.buttons_shown() {
             self.actions[i].layout(shifted(self.action_bounds[i], delta), ctx);
         }
     }
@@ -593,7 +604,7 @@ impl Dialog {
             (1, false) => DialogResult::Confirmed,
             _ => DialogResult::Cancelled,
         });
-        if self.form.is_none() || self.guarding {
+        if self.form.is_none() || self.guarding || self.bare() {
             self.close();
         }
     }
@@ -603,6 +614,10 @@ impl Dialog {
         } else {
             3
         }
+    }
+    /// The cross alone, or the two below as well.
+    fn buttons_shown(&self) -> std::ops::Range<usize> {
+        usize::from(self.bare()) * 2..self.count()
     }
     fn heading(&self) -> &str {
         if self.guarding {
@@ -672,9 +687,19 @@ impl Dialog {
         self.title_text = Some(title);
         self.description_text = description;
         self.body_text = text;
-        let footer = if ctx.compact { 2. * h + s.touch_gap } else { h };
-        let own = if self.guarding { 0. } else { self.body_height };
-        let form_height = if self.guarding {
+        let bare = self.bare();
+        let footer = match (bare, ctx.compact) {
+            (true, _) => 0.,
+            (_, true) => 2. * h + s.touch_gap,
+            _ => h,
+        };
+        let own = match self.body_height {
+            _ if self.guarding => 0.,
+            _ if bare && bottom => v.height,
+            height if bare && height == 0. => s.s8 * 14.,
+            height => height,
+        };
+        let form_height = if self.guarding || bare {
             0.
         } else {
             self.form
@@ -721,7 +746,7 @@ impl Dialog {
         };
         let inner = r.inset(sides);
         let header_y = inner.y + grab;
-        let end = inner.bottom() - footer - s.s2;
+        let end = inner.bottom() - footer - if bare { 0. } else { s.s2 };
         // Leaves the close button's column alone.
         self.text_view = Rect::new(inner.x, header_y, title_width, (end - header_y).max(0.));
         let content = title_height
@@ -792,6 +817,9 @@ impl Widget for Dialog {
         }
         self.layout_panel(v, ctx);
         self.register();
+        self.slide.prepare(ctx);
+        self.scrim.prepare(ctx);
+        let delta = self.offset(ctx);
         let t = ctx.theme;
         let p = &t.palette;
         let s = t.spacing;
@@ -816,7 +844,7 @@ impl Widget for Dialog {
             );
         }
         if let Some(form) = self.form.as_mut().filter(|_| !self.guarding) {
-            copy.push(form.layout(self.body_box, ctx));
+            copy.push(form.layout(shifted(self.body_box, delta), ctx));
         } else if !self.guarding && self.kind != Panel::Prompt {
             copy.push(
                 LayoutNode::new(
@@ -846,7 +874,8 @@ impl Widget for Dialog {
         let r = self.body_box;
         let mut x = r.right();
         let mut y = self.bounds.bottom() - self.foot - h;
-        for i in [1, 0] {
+        let below: &[usize] = if self.bare() { &[] } else { &[1, 0] };
+        for &i in below {
             let w = if ctx.compact {
                 r.width
             } else {
@@ -871,9 +900,6 @@ impl Widget for Dialog {
             close.label = "Close".into();
             nodes.push(close);
         }
-        self.slide.prepare(ctx);
-        self.scrim.prepare(ctx);
-        let delta = self.offset(ctx);
         if delta != Point::ZERO {
             self.position_actions(delta, ctx);
         }
@@ -960,7 +986,8 @@ impl Widget for Dialog {
                 p.muted,
             );
         }
-        for (i, button) in self.actions.iter().take(self.count()).enumerate() {
+        for i in self.buttons_shown() {
+            let button = &self.actions[i];
             let focused = !self.editing() && i == self.active && ctx.is_focused(self.id());
             button.paint(
                 c,
@@ -1087,6 +1114,10 @@ impl Dialog {
                     let page = (self.text_view.height - line).max(line);
                     self.scroll_by(if *key == Key::PageUp { -page } else { page });
                 }
+                _ if self.bare() => match key {
+                    Key::Enter | Key::Character(' ') => self.choose(2, ctx),
+                    _ => return EventResponse::IGNORED,
+                },
                 Key::Home => self.active = 0,
                 Key::End => self.active = count - 1,
                 Key::Enter | Key::Character(' ') => self.choose(self.active, ctx),
@@ -1102,7 +1133,7 @@ impl Dialog {
             return response;
         }
         let mut response = EventResponse::IGNORED;
-        for i in 0..count {
+        for i in self.buttons_shown() {
             let button = &mut self.actions[i];
             let result = button.handle_event(
                 e,
@@ -1133,10 +1164,11 @@ impl Dialog {
         Rect::new(b.x, b.y, b.width, (bottom - b.y).max(0.))
     }
     fn pull(&mut self, e: &Event, ctx: &UiContext<'_>) -> Option<EventResponse> {
-        let along = |p: Point| match self.kind {
-            Panel::Sheet(SheetSide::Right) => Some((p.x, self.bounds.width)),
-            Panel::Sheet(SheetSide::Bottom) => Some((p.y, self.bounds.height)),
-            _ => None,
+        let edge = self.edge();
+        let along = |p: Point| match edge {
+            Some(SheetSide::Right) => Some((p.x, self.bounds.width)),
+            Some(SheetSide::Bottom) => Some((p.y, self.bounds.height)),
+            None => None,
         };
         match *e {
             Event::PointerDown {
@@ -1157,8 +1189,8 @@ impl Dialog {
             Event::PointerMove(pos) => {
                 let (at, _) = along(pos)?;
                 // This tells a touch host that a finger moves the panel here and scrolls nothing.
-                let cursor = crate::input::marks::finger().then_some(match self.kind {
-                    Panel::Sheet(SheetSide::Right) => CursorIcon::ResizeEW,
+                let cursor = crate::input::marks::finger().then_some(match edge {
+                    Some(SheetSide::Right) => CursorIcon::ResizeEW,
                     _ => CursorIcon::ResizeNS,
                 });
                 let Some(drag) = self.drag.as_mut() else {
@@ -1186,6 +1218,7 @@ impl Dialog {
                 self.slide.head(1. - drag.by / size.max(1.), out);
                 self.scrim.head(1., out);
                 self.leaving = out;
+                self.slid = true;
                 Some(EventResponse {
                     request_tick: true,
                     ..EventResponse::HANDLED_REPAINT
@@ -1195,6 +1228,7 @@ impl Dialog {
                 let drag = self.drag.take()?;
                 let (_, size) = along(Point::ZERO)?;
                 self.slide.head(1. - drag.by / size.max(1.), false);
+                self.slid = true;
                 None
             }
             _ => None,

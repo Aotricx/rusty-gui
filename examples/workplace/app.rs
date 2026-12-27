@@ -19,16 +19,24 @@
 //! Then five lines here: the module, the screen and its page in [`open`], its name in
 //! [`SCREENS`], and the target that `--snapshot` opens. The test `workplace` checks every entry of
 //! [`SCREENS`] in both themes and both sizes. Add one test there for each thing a person does.
+#[path = "assistant.rs"]
+pub mod assistant;
+#[path = "calendar.rs"]
+pub mod calendar;
 #[path = "chat.rs"]
 pub mod chat;
 // The model answers for all screens. Not each program that uses it needs all of it.
 #[allow(dead_code)]
 #[path = "data.rs"]
 pub mod data;
+#[path = "extensions.rs"]
+pub mod extensions;
 #[path = "home.rs"]
 pub mod home;
 #[path = "mail.rs"]
 pub mod mail;
+#[path = "notes.rs"]
+pub mod notes;
 #[allow(dead_code)] // A screen takes from it what it needs.
 #[path = "parts.rs"]
 pub mod parts;
@@ -39,6 +47,8 @@ pub mod pictures;
 pub mod sample;
 #[path = "search.rs"]
 pub mod search;
+#[path = "settings.rs"]
+pub mod settings;
 
 use data::*;
 use parts::*;
@@ -51,6 +61,12 @@ use std::{
 
 /// The names `--snapshot` takes, and what each shows.
 pub const SCREENS: &[(&str, &str)] = &[
+    ("extensions", "The extension store"),
+    ("extension", "An extension and the access it needs"),
+    ("failed-extension", "An extension that could not load"),
+    ("assistant", "Assistant threads"),
+    ("approval", "A proposed mail"),
+    ("answer", "A long answer with code and a table"),
     ("home", "What today brings"),
     ("chat", "A group with a long history"),
     ("mail", "The inbox"),
@@ -59,6 +75,22 @@ pub const SCREENS: &[(&str, &str)] = &[
     ("search", "Recent chats and commands"),
     ("results", "Search across the workplace"),
     ("notifications", "Notifications and muted chats"),
+    ("settings", "Search the settings"),
+    ("appearance", "Theme, spacing and text"),
+    ("settings-alerts", "Alerts and quiet hours"),
+    ("connections", "Accounts and services"),
+    ("sign-in", "Signing back in"),
+    ("account", "Profile and availability"),
+    ("shortcuts", "Keyboard shortcuts"),
+    ("notes", "Notes by folder"),
+    ("note", "The opening checklist"),
+    ("tides", "A note with a picture"),
+    ("calendar", "The working week"),
+    ("month", "Six weeks of events"),
+    ("day", "Today in detail"),
+    ("clock", "The day the clocks go forward"),
+    ("event", "Plan an event"),
+    ("invitation", "An invitation and the guests' availability"),
 ];
 /// The places in the bar of a phone. The last one leads to all others.
 const BAR: [&str; 4] = ["home", "chat", "mail", "calendar"];
@@ -89,6 +121,7 @@ pub struct App {
 }
 
 struct Frame {
+    appearance: settings::Appearance,
     desk: Desk,
     place: Rc<RefCell<&'static str>>,
     face: Slot,
@@ -100,6 +133,7 @@ struct Frame {
     more: Shared<List>,
     search: Option<search::Search>,
     screens: Vec<(&'static str, Box<dyn Screen>)>,
+    word_ms: f32,
     seen: u64,
     deep: Option<bool>,
     busy: Rc<Cell<bool>>,
@@ -239,6 +273,7 @@ impl Frame {
             screen.react(root, event);
         }
         search::react(&mut self.search, root, &self.desk, event);
+        assistant::advance(&self.desk, root, event, &mut self.word_ms);
         while let Some(event) = root.child.take_event() {
             if let ToastEvent::Action(id) = event {
                 if let Ok(token) = id.parse() {
@@ -253,6 +288,7 @@ impl Frame {
                     Wish::Go(Target::Command("search")) => {
                         self.search = Some(search::Search::open(root, &self.desk, ""));
                     }
+                    Wish::Go(Target::Command("theme")) => self.appearance.toggle(root),
                     Wish::Go(target) => self.go(&target),
                     Wish::Say(words, undo) => {
                         let toast = match undo {
@@ -273,6 +309,7 @@ impl Frame {
             }
             self.refresh();
         }
+        self.appearance.sync_mode(root);
         let busy = self.screen().is_some_and(|s| s.busy());
         self.busy.set(busy);
         if busy {
@@ -297,10 +334,20 @@ pub fn open(screen: &str) -> App {
     let desk = Desk::new(store.clone());
     let s = space();
 
+    let (mut extensions, store_view) = extensions::Extensions::new(desk.clone());
+    match screen {
+        "extension" => extensions.show("labels"),
+        "failed-extension" => extensions.show("polls"),
+        _ => {}
+    }
+    let (assistant, assistant_view) = assistant::Assistant::new(desk.clone());
     let (home, home_view) = home::Home::new(desk.clone());
     let (chat, chat_view) = chat::Chats::new(desk.clone());
     let (mail, mail_view) = mail::Mails::new(desk.clone());
     let (notifications, alerts) = search::Notifications::new(desk.clone());
+    let (settings, settings_view) = settings::Settings::new(desk.clone(), screen);
+    let (notes, notes_view) = notes::Notes::new(desk.clone());
+    let (calendar, calendar_view) = calendar::Schedule::new(desk.clone(), screen);
     let more = shared(
         List::new(
             PLACES[BAR.len()..]
@@ -322,10 +369,15 @@ pub fn open(screen: &str) -> App {
     );
     let pages = shared(
         Pages::new()
+            .push("extensions", store_view)
+            .push("assistant", assistant_view)
             .push("home", home_view)
             .push("chat", chat_view)
             .push("mail", mail_view)
             .push("notifications", alerts)
+            .push("settings", settings_view)
+            .push("notes", notes_view)
+            .push("calendar", calendar_view)
             .push("more", more_view),
     );
     let rail = shared(NavStrip::new(Frame::places(&store.borrow())).with_axis(Axis::Vertical));
@@ -363,6 +415,7 @@ pub fn open(screen: &str) -> App {
 
     let place = Rc::new(RefCell::new("home"));
     let mut frame = Frame {
+        appearance: settings.appearance.clone(),
         desk: desk.clone(),
         place: place.clone(),
         face,
@@ -374,11 +427,17 @@ pub fn open(screen: &str) -> App {
         more,
         search: None,
         screens: vec![
+            ("extensions", Box::new(extensions)),
+            ("assistant", Box::new(assistant)),
             ("home", Box::new(home)),
             ("chat", Box::new(chat)),
             ("mail", Box::new(mail)),
             ("notifications", Box::new(notifications)),
+            ("settings", Box::new(settings)),
+            ("notes", Box::new(notes)),
+            ("calendar", Box::new(calendar)),
         ],
+        word_ms: 0.,
         seen: 0,
         deep: None,
         busy: Rc::default(),
@@ -388,11 +447,20 @@ pub fn open(screen: &str) -> App {
     let messages = ToastStack::new(Responsive::new(phone, wide)).with_place(ToastPlace::TopCenter);
     let mut root: Root = WindowRoot::new(messages).with_margin(0.);
     match screen {
+        "extension" | "failed-extension" => desk.go(Target::Place("extensions")),
+        "approval" => desk.go(Target::Thread(501)),
+        "answer" => desk.go(Target::Thread(504)),
         "chat" => desk.go(Target::Chat("exhibition", None)),
         "message" => desk.go(Target::Mail(1)),
         "compose" => desk.go(Target::Command("compose")),
         "search" => desk.go(Target::Command("search")),
         "results" => frame.search = Some(search::Search::open(&mut root, &desk, "lamps")),
+        name if settings::section(name).is_some() => desk.go(Target::Place("settings")),
+        "note" => desk.go(Target::Note(301)),
+        "tides" => desk.go(Target::Note(302)),
+        "month" | "day" | "clock" => desk.go(Target::Place("calendar")),
+        "event" => desk.go(Target::Command("event")),
+        "invitation" => desk.go(Target::Event(203)),
         name => {
             let place = PLACES.iter().map(|p| p.0).chain(["more"]);
             let place = place.into_iter().find(|p| *p == name).unwrap_or("home");

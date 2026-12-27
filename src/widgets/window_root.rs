@@ -65,6 +65,7 @@ pub struct WindowRoot<W> {
     answers: VecDeque<(String, DialogResult)>,
     repaint: bool,
     tick: bool,
+    focus: Option<WidgetId>,
 }
 
 impl<W: Widget> WindowRoot<W> {
@@ -82,6 +83,7 @@ impl<W: Widget> WindowRoot<W> {
             answers: VecDeque::new(),
             repaint: false,
             tick: false,
+            focus: None,
         }
     }
     /// Runs `react` after each event, once the content has handled it. Clicks of assistive
@@ -151,6 +153,12 @@ impl<W: Widget> WindowRoot<W> {
     pub fn repaint(&mut self) {
         self.repaint = true;
     }
+    /// Gives the keyboard to the control `id` and brings it into view, as to a name that is changed
+    /// in place, or to the field that is wrong when a form cannot be saved. In an open dialog it is
+    /// one of its fields.
+    pub fn focus(&mut self, id: WidgetId) {
+        self.focus = Some(id);
+    }
     /// Has [`Self::on_event`] run again with an [`Event::Tick`] at the next picture, as for the
     /// progress of an upload. Ask again each time while there is something to do. An idle window
     /// takes no power.
@@ -211,6 +219,22 @@ impl<W: Widget> WindowRoot<W> {
             // Nothing under the dialog stays highlighted.
             let away = Event::PointerMove(Point::new(-1., -1.));
             self.child.handle_event(&away, &ctx);
+        }
+        if let Some(id) = self.focus.take() {
+            let target: &mut dyn Widget = match &mut self.dialog {
+                Some((_, dialog)) => dialog,
+                None => &mut self.child,
+            };
+            let ctx = UiContext {
+                focused: Some(target.id()),
+                ..ctx
+            };
+            for action in [AccessAction::Focus, AccessAction::ScrollIntoView] {
+                let done = target.handle_accessibility_action(id, &action, &ctx);
+                result.request_tick |= done.request_tick;
+            }
+            result.request_focus = true;
+            self.repaint = true;
         }
         result.request_tick |= self.tick;
         result.needs_repaint |= std::mem::take(&mut self.repaint)

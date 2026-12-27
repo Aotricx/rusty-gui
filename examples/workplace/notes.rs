@@ -1,0 +1,619 @@
+//! Folders, notes ordered by last change, and one live Markdown page.
+use super::{data::*, parts::*, pictures::picture};
+use rusty_gui::{
+    code::{Document, Finder},
+    prelude::*,
+    scene::ImageData,
+};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
+};
+
+const ALL: &str = "All notes";
+
+fn tool(icon: IconName, label: &str) -> Shared<IconButton> {
+    shared(IconButton::new(icon, label).with_variant(IconButtonVariant::Ghost))
+}
+
+// Only files in this workspace may supply pixels. Pasted URLs never make a request.
+fn image_index(data: &Data, id: u64) -> Option<usize> {
+    match data.file(id)?.what {
+        Stored::Picture(index) => Some(index),
+        _ => None,
+    }
+}
+
+#[derive(PartialEq)]
+struct Picture {
+    byte: usize,
+    alt: String,
+    file: u64,
+    index: Option<usize>,
+}
+
+struct Editor {
+    id: u64,
+    note: Shared<LiveNote>,
+    byline: Shared<Text>,
+    delete: Shared<IconButton>,
+    add: Shared<MenuButton>,
+    options: Vec<MenuItem>,
+    find: Shared<SearchField>,
+    matches: Finder,
+    count: Shared<Text>,
+    previous: Shared<IconButton>,
+    next: Shared<IconButton>,
+    actions: Slot,
+    pictures: Vec<Picture>,
+    pixels: BTreeMap<usize, Arc<ImageData>>,
+    pending: Vec<(PictureToken, usize)>,
+}
+
+impl Editor {
+    fn new(item: &Note) -> Self {
+        let delete = tool(IconName::Trash, "Delete note");
+        let add = shared(MenuButton::new("Add", []));
+        let note = LiveNote::new(SourceBlocks::parse(&item.source));
+        Self {
+            id: item.id,
+            note: shared(note),
+            byline: shared(Text::new("").tone(Tone::Neutral).with_tab_stop(false)),
+            actions: slot(
+                Row::new()
+                    .with_gap(space().touch_gap)
+                    .push(add.clone())
+                    .push(delete.clone()),
+            ),
+            add,
+            options: vec![],
+            pictures: vec![],
+            pixels: BTreeMap::new(),
+            pending: vec![],
+            delete,
+            find: shared(
+                SearchField::new()
+                    .with_label("Find in note")
+                    .with_placeholder("Find"),
+            ),
+            matches: Finder::new(),
+            count: shared(Text::new("").tone(Tone::Neutral).with_tab_stop(false)),
+            previous: tool(IconName::ChevronUp, "Previous match"),
+            next: tool(IconName::ChevronDown, "Next match"),
+        }
+    }
+
+    fn refresh_menu(&mut self, data: &Data) {
+        fn group(options: &mut Vec<MenuItem>, items: impl Iterator<Item = MenuItem>) {
+            let mut items = items.peekable();
+            if items.peek().is_some() {
+                options.push(MenuItem::Separator);
+                options.extend(items);
+            }
+        }
+        let mut options = vec![MenuItem::action("task", "Checklist item")];
+        let links = data.notes.iter().filter(|n| n.id != self.id).map(|item| {
+            MenuItem::action(
+                format!("notes/{}", item.id),
+                format!("Link to {}", item.title),
+            )
+        });
+        let images = data
+            .files
+            .iter()
+            .filter(|f| matches!(f.what, Stored::Picture(_)))
+            .map(|file| {
+                MenuItem::action(
+                    format!("files/{}", file.id),
+                    format!("Picture from {}", file.name),
+                )
+            });
+        group(&mut options, links);
+        group(&mut options, images);
+        if options != self.options {
+            *self.add.borrow_mut() = MenuButton::new("Add", options.clone());
+            self.options = options;
+        }
+    }
+
+    // Append a block in a single undo step, without replacing any selected text.
+    fn append(&self, key: &str, data: &Data) -> bool {
+        let mut note = self.note.borrow_mut();
+        let mut text = String::new();
+        if !note.source().is_empty() && !note.source().ends_with("\n\n") {
+            text.push_str(if note.source().ends_with('\n') {
+                "\n"
+            } else {
+                "\n\n"
+            });
+        }
+        if key == "task" {
+            text.push_str("- [ ] ");
+        } else {
+            let Some((kind, id)) = key.split_once('/') else {
+                return false;
+            };
+            let Ok(id) = id.parse() else { return false };
+            let Some(label) = (match kind {
+                "notes" => data.note(id).map(|n| n.title.as_str()),
+                "files" => data.file(id).map(|f| f.name.as_str()),
+                _ => None,
+            }) else {
+                return false;
+            };
+            if kind == "files" {
+                text.push('!');
+            }
+            let url = format!("https://example.com/{key}");
+            let doc = SourceBlocks::parse(label);
+            let Some(link) = FormatEdit::plan(&doc, 0..label.len(), FormatStyle::Link(&url)) else {
+                return false;
+            };
+            text.push_str(link.text());
+            text.push_str("\n\n");
+        }
+        let end = note.source().len();
+        note.document()
+            .plan(end..end, &text)
+            .is_some_and(|edit| note.apply_edit(edit))
+    }
+
+    fn refresh_pictures(&mut self, data: &Data) {
+        let mut note = self.note.borrow_mut();
+        let images: Vec<_> = note
+            .document()
+            .blocks()
+            .iter()
+            .filter_map(|block| {
+                let line = note.source()[block.range.clone()].trim();
+                let (alt, file) = line
+                    .strip_prefix("![")?
+                    .strip_suffix(')')?
+                    .split_once("](https://example.com/files/")?;
+                let file = file.parse().ok()?;
+                Some(Picture {
+                    byte: block.range.start,
+                    alt: alt.into(),
+                    file,
+                    index: image_index(data, file),
+                })
+            })
+            .collect();
+        if self.pictures == images {
+            return;
+        }
+        self.pending.clear();
+        for image in &images {
+            let mut block = PictureBlock::new(image.file.to_string(), &image.alt);
+            let state = match image.index {
+                Some(index) => match self.pixels.get(&index) {
+                    Some(pixels) => ImageState::Ready(pixels.clone()),
+                    None => {
+                        self.pending.push((block.token(), index));
+                        ImageState::Loading
+                    }
+                },
+                None => ImageState::Unavailable,
+            };
+            block.set_state(block.token(), state);
+            note.attach_picture(image.byte, block);
+        }
+        self.pictures = images;
+    }
+
+    // Draw one requested picture per frame. Identical sources share their pixels,
+    // including while typing shifts the positions of images below the caret.
+    fn load_picture(&mut self, root: &mut Root) {
+        if let Some((token, index)) = self.pending.pop() {
+            let image = self.pixels.entry(index).or_insert_with(|| picture(index));
+            self.note
+                .borrow_mut()
+                .set_picture_state(token, ImageState::Ready(image.clone()));
+            root.repaint();
+        }
+    }
+
+    fn picture_action(&mut self, desk: &Desk) {
+        let mut note = self.note.borrow_mut();
+        let Some(action) = note.take_picture_action() else {
+            return;
+        };
+        let token = match action {
+            PictureAction::Open(t) | PictureAction::Copy(t) | PictureAction::Retry(t) => t,
+        };
+        let Some(id) = note.picture_key(token).and_then(|key| key.parse().ok()) else {
+            return;
+        };
+        let Some(index) = image_index(&desk.store.borrow(), id) else {
+            desk.trouble("This picture is no longer available.");
+            return;
+        };
+        match action {
+            PictureAction::Open(_) => desk.go(Target::File(id)),
+            PictureAction::Copy(_) => {
+                let image = self.pixels.entry(index).or_insert_with(|| picture(index));
+                let bytes = rusty_gui::png::encode_png(image.width(), image.height(), image.rgba());
+                if SystemClipboard::new().write_image(&bytes).is_ok() {
+                    desk.say("Picture copied", None);
+                } else {
+                    desk.trouble("Could not copy the picture.");
+                }
+            }
+            PictureAction::Retry(_) => {
+                self.pending.push((token, index));
+            }
+        }
+    }
+
+    fn clear_match(&self) {
+        let mut note = self.note.borrow_mut();
+        if let Some(range) = self.matches.current_match() {
+            if note.selection().as_ref() == Some(&range) {
+                note.activate_at(range.end);
+            }
+        }
+    }
+
+    fn search(&mut self, edited: bool) {
+        let changed = self.find.borrow_mut().take_changed();
+        let back = self.previous.borrow_mut().was_clicked();
+        let next = self.next.borrow_mut().was_clicked();
+        if !changed && !back && !next && !edited {
+            return;
+        }
+        let query = self.find.borrow();
+        if query.value().is_empty() {
+            if changed {
+                self.clear_match();
+                self.matches = Finder::new();
+                put(
+                    &self.actions,
+                    Row::new()
+                        .with_gap(space().touch_gap)
+                        .push(self.add.clone())
+                        .push(self.delete.clone()),
+                );
+            }
+            return;
+        }
+        if changed || edited {
+            let mut matches = Finder::new();
+            matches.set_query(query.value());
+            let note = self.note.borrow();
+            let near = if changed {
+                0
+            } else {
+                note.selection().map_or(0, |r| r.start)
+            };
+            matches.update(&Document::new(note.source()), near);
+            drop(note);
+            if changed && matches.current().is_none() {
+                self.clear_match();
+            }
+            self.matches = matches;
+            let mut count = Container::new(self.count.clone());
+            count.spec.align_y = Alignment::Center;
+            if self.matches.matches().len() < 2 {
+                put(&self.actions, count);
+            } else {
+                let steps = Row::new()
+                    .with_gap(space().touch_gap)
+                    .push_sized(count, Sizing::shrink().with_height(Length::Fill))
+                    .push(self.previous.clone())
+                    .push(self.next.clone());
+                put(&self.actions, steps);
+            }
+        } else if back {
+            self.matches.backward();
+        } else {
+            self.matches.forward();
+        }
+        let n = self.matches.matches().len();
+        let count = match self.matches.current() {
+            Some(i) => {
+                let more = if self.matches.truncated() { "+" } else { "" };
+                format!("{} of {n}{more}", i + 1)
+            }
+            None => "No matches".into(),
+        };
+        self.count.borrow_mut().set_text(count);
+        // Recount while editing, but never take the caret away from the writer.
+        if !edited {
+            if let Some(range) = self.matches.current_match() {
+                self.note.borrow_mut().select_bytes(range);
+            }
+        }
+    }
+}
+
+pub struct Notes {
+    desk: Desk,
+    columns: Shared<PageColumns>,
+    folders: Shared<NavigationTree>,
+    folder: &'static str,
+    names: BTreeSet<&'static str>,
+    create: Shared<IconButton>,
+    list: Shared<List>,
+    collection: Slot,
+    order: Vec<u64>,
+    header: Slot,
+    tools: Slot,
+    body: Slot,
+    editor: Option<Editor>,
+}
+
+impl Notes {
+    pub fn new(desk: Desk) -> (Self, impl Widget + 'static) {
+        let s = space();
+        let folders = shared(NavigationTree::new([]));
+        let create = tool(IconName::Edit, "New note");
+        let list = shared(
+            List::new(vec![])
+                .with_label("Notes in this folder")
+                .with_variant(ListVariant::Inset)
+                .with_excerpts(true),
+        );
+        let collection = slot(list.clone());
+        let header = slot(Space::fixed(0., 0.));
+        let tools = slot(Space::fixed(0., 0.));
+        let body = slot(Space::fill());
+        let columns = shared(
+            PageColumns::new()
+                .column(
+                    PageColumn::new("Notes", padded(folders.clone(), s.s2, s.s2))
+                        .with_width(180., 212., 320.),
+                )
+                .column(
+                    PageColumn::new(ALL, collection.clone())
+                        .with_width(280., 348., 520.)
+                        .with_tools(create.clone()),
+                )
+                .column(
+                    PageColumn::new("Note", body.clone())
+                        .with_width(396., 620., 2_000.)
+                        .with_header(header.clone())
+                        .with_tools(tools.clone()),
+                ),
+        );
+        columns.borrow_mut().show(1);
+        let notes = Self {
+            desk,
+            columns: columns.clone(),
+            folders,
+            folder: ALL,
+            names: Default::default(),
+            create,
+            list,
+            collection,
+            order: vec![],
+            header,
+            tools,
+            body,
+            editor: None,
+        };
+        (notes, columns)
+    }
+
+    fn show(&mut self, id: u64) {
+        let store = self.desk.store.clone();
+        let data = store.borrow();
+        let Some(note) = data.note(id) else {
+            self.desk.trouble("This note is no longer available.");
+            return;
+        };
+        if self.folder != ALL {
+            self.folder = note.folder;
+        }
+        if self.editor.as_ref().is_none_or(|e| e.id != id) {
+            self.edit(note);
+        }
+        drop(data);
+        self.refresh();
+        self.columns.borrow_mut().show(2);
+    }
+
+    fn edit(&mut self, item: &Note) {
+        let editor = Editor::new(item);
+        put(&self.header, editor.find.clone());
+        put(&self.tools, editor.actions.clone());
+        let page_content = Column::new()
+            .with_gap(space().s2)
+            .push_sized(padded(editor.byline.clone(), space().s2, 0.), rest())
+            .push_sized(editor.note.clone(), Sizing::fill());
+        put(&self.body, page(page_content, 800.));
+        self.editor = Some(editor);
+    }
+
+    fn follow(&self, url: &str) {
+        if let Some(id) = url
+            .strip_prefix("https://example.com/notes/")
+            .and_then(|id| id.parse().ok())
+        {
+            self.desk.go(Target::Note(id));
+        } else {
+            self.desk.say(
+                format!("Link to {}", rusty_gui::untrusted::display_text(url)),
+                None,
+            );
+        }
+    }
+}
+
+impl Screen for Notes {
+    fn react(&mut self, root: &mut Root, event: &Event) {
+        let folder = self.folders.borrow_mut().take_event();
+        if let Some(NavigationEvent::Open { destination, .. }) = folder {
+            self.folder = self.names.get(destination.as_str()).copied().unwrap_or(ALL);
+            self.refresh();
+            self.columns.borrow_mut().show(1);
+        }
+        if self.create.borrow_mut().was_clicked() {
+            self.desk.go(Target::Command("note"));
+        }
+        if self.list.borrow_mut().was_activated() {
+            if let Some(id) = self
+                .list
+                .borrow()
+                .selected_index()
+                .and_then(|i| self.order.get(i))
+            {
+                self.desk.go(Target::Note(*id));
+            }
+        }
+        let Some(editor) = &mut self.editor else {
+            return;
+        };
+        if let Some(key) = editor.add.borrow_mut().take_activated() {
+            if !editor.append(&key, &self.desk.store.borrow()) {
+                self.desk.trouble("Could not add this to the note.");
+            }
+        }
+        let mut note = editor.note.borrow_mut();
+        let edited = note.take_edit().is_some();
+        if edited {
+            while note.take_edit().is_some() {}
+            self.desk
+                .store
+                .borrow_mut()
+                .write_note(editor.id, note.source());
+        }
+        let link = note.take_activated_link();
+        drop(note);
+        if matches!(event, Event::Tick { .. }) {
+            editor.load_picture(root);
+        }
+        editor.picture_action(&self.desk);
+        editor.search(edited);
+        if editor.delete.borrow_mut().was_clicked() {
+            let undo = self.desk.store.borrow_mut().delete_note(editor.id);
+            self.desk.say("Note deleted", undo);
+            self.columns.borrow_mut().show(1);
+        }
+        if let Some(url) = link {
+            self.follow(&url);
+        }
+    }
+
+    fn refresh(&mut self) {
+        let store = self.desk.store.clone();
+        let data = store.borrow();
+        // An empty folder stays available after its last note has gone.
+        self.names.extend(data.notes.iter().map(|n| n.folder));
+        let all = NavigationNode::new(ALL, ALL).with_icon(IconName::Note);
+        let nodes = self
+            .names
+            .iter()
+            .map(|&f| NavigationNode::new(f, f).with_icon(IconName::Folder));
+        self.folders
+            .borrow_mut()
+            .set_nodes(std::iter::once(all).chain(nodes));
+        self.folders.borrow_mut().select(self.folder);
+        self.columns.borrow_mut().set_title(1, self.folder);
+
+        let mut notes: Vec<_> = data
+            .notes
+            .iter()
+            .filter(|n| self.folder == ALL || self.folder == n.folder)
+            .collect();
+        notes.sort_by_key(|n| std::cmp::Reverse((n.changed, n.id)));
+        self.order = notes.iter().map(|n| n.id).collect();
+        let open = self.editor.as_ref().map(|e| e.id);
+        let selected = notes
+            .iter()
+            .find(|n| Some(n.id) == open)
+            .or_else(|| notes.first());
+        if let Some(item) = selected {
+            if self
+                .editor
+                .as_ref()
+                .is_none_or(|e| e.id != item.id || e.note.borrow().source() != item.source)
+            {
+                self.edit(item);
+            }
+            if let Some(editor) = &mut self.editor {
+                editor.refresh_menu(&data);
+                editor.refresh_pictures(&data);
+                let detail = if item.source.is_empty() {
+                    "Start writing below. Use # for a title.".to_owned()
+                } else {
+                    let author = if item.by == ME {
+                        "You"
+                    } else {
+                        data.person(item.by).name
+                    };
+                    format!("{author} · {}", item.changed.short())
+                };
+                let status = if data.online {
+                    detail
+                } else {
+                    format!("Offline · {detail}")
+                };
+                editor.byline.borrow_mut().set_text(status);
+            }
+            put(&self.collection, self.list.clone());
+        } else {
+            put(
+                &self.collection,
+                EmptyState::new("No notes yet", "Choose New note to start writing."),
+            );
+            self.editor = None;
+            put(&self.header, Space::fixed(0., 0.));
+            put(&self.tools, Space::fixed(0., 0.));
+            put(&self.body, Space::fill());
+        }
+        let rows = notes
+            .iter()
+            .map(|n| {
+                let text = n
+                    .source
+                    .strip_prefix("# ")
+                    .map_or(n.source.as_str(), |heading| {
+                        heading.split_once('\n').map_or("", |(_, body)| body)
+                    });
+                let preview = parse_markdown(text).plain_text(140);
+                let detail = if self.folder == ALL {
+                    n.folder
+                } else if n.by == ME {
+                    "You"
+                } else {
+                    data.person(n.by).name
+                };
+                let title = if n.title.is_empty() {
+                    "Untitled"
+                } else {
+                    &n.title
+                };
+                ListRowItem::new(n.id.to_string(), title)
+                    .with_description(format!("{detail}\n{preview}"))
+                    .with_meta(n.changed.short())
+            })
+            .collect();
+        let mut list = self.list.borrow_mut();
+        list.set_items(rows);
+        list.set_selected_id(selected.map(|n| n.id.to_string()).as_deref());
+    }
+
+    fn open(&mut self, target: &Target) {
+        match target {
+            Target::Note(id) => self.show(*id),
+            Target::Command("note") => {
+                let folder = if self.folder == ALL {
+                    "Private"
+                } else {
+                    self.folder
+                };
+                let id = self.desk.store.borrow_mut().new_note(folder);
+                self.show(id);
+            }
+            _ => {}
+        }
+    }
+
+    fn busy(&self) -> bool {
+        self.editor.as_ref().is_some_and(|e| !e.pending.is_empty())
+    }
+
+    fn deep(&self) -> bool {
+        self.columns.borrow().shown() == 2
+    }
+}

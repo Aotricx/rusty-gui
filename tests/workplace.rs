@@ -4,6 +4,17 @@ mod app;
 use app::{App, data::Data, open, parts::Root, settle};
 use rusty_gui::{platform::headless::HeadlessHost, prelude::*};
 
+#[path = "workplace/assistant.rs"]
+mod assistant;
+#[path = "workplace/calendar.rs"]
+mod calendar;
+#[path = "workplace/extensions.rs"]
+mod extensions;
+#[path = "workplace/notes.rs"]
+mod notes;
+#[path = "workplace/settings.rs"]
+mod settings;
+
 fn start(screen: &str, theme: Theme, compact: bool) -> (HeadlessHost<Root>, app::data::Store) {
     let App {
         mut root, store, ..
