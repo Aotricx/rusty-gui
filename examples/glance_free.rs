@@ -9,6 +9,8 @@ mod sheet;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     // The board and a margin on both sides.
-    let boards = glance::boards(glance::free::SAMPLES);
+    let all = [glance::free::SAMPLES, glance::free::MOMENTS].concat();
+    let one = std::env::args().any(|a| a == "--widget");
+    let boards = glance::boards(if one { &all } else { glance::free::SAMPLES });
     sheet::run_wide("Glance", &boards, 748)
 }

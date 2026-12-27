@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **Eight cards that show a whole scene**: `TrainRide`, `MountainHike`, `OrderBook`, `RowingCard`, `Aquarium`, `ChessClock`, `ReleaseLaunch` and `ServerRack`, each small, medium and large. The last two stand on a new shelf [for work](docs/site/glance-work.md).
+- **`PathSlider`** is a slider along a line of your own, such as a trail or a race track. [Fields for more than text](docs/site/fields.md#pathslider)
+- **`PullLever`** acts only when it is pulled all the way, for decisions that nobody should make by accident. [Fields for more than text](docs/site/fields.md#pulllever)
+- The leaves of a large plant in `PlantCare` stay inside its picture.
+- `LayoutNode::with_grip` names the place where a finger takes hold of a control of yours, such as a lever. From there it moves the control in any direction and not the page.
+- `SegmentedControl` takes up to eight choices. The seventh ended the program before.
 - **[Everyday tasks](docs/site/everyday.md)** is a new guide for what comes after the first window: a page that scrolls, a list that changes and is kept, shortcuts, your own colors, and a table with a filter.
 - **`NumberField`** asks for a number: typed, or changed with two buttons that go on while they are held and with the arrow keys. [Fields for more than text](docs/site/fields.md#numberfield)
 - **`follow`** keeps a text, the label of a button or any other widget up to date with a value, without code after each event. [Everyday tasks](docs/site/everyday.md#words-that-follow-a-value)

@@ -1,9 +1,11 @@
 //! What to see in the sky tonight, and when: planets, the moon, and a station that passes.
 use super::home_parts::{
     Act, Controls, Deed, PICTURE, Story, TITLE, Told, Wants, along, card_access, card_methods,
-    smooth, text, tick, word_button, word_width,
+    smooth, text, tick, word_button,
 };
-use super::live_parts::{Beat, Field, Tones, choice_height, eases, is_small, live_card, part};
+use super::live_parts::{
+    Beat, Field, Tones, choice_height, eases, is_small, live_card, part, title_button,
+};
 use super::time_parts::{chance, fade, slider};
 use super::{GlanceCard, GlanceSize, GlanceState};
 use crate::{AccessAction, font, prelude::*};
@@ -341,13 +343,9 @@ impl SkyTonight {
             }
         }
     }
-    /// The button that leads back to now, at the right of the title.
+    /// The button that leads back to now.
     fn back(&self, t: &Theme) -> Rect {
-        let title = self.places.place(TITLE);
-        let wide = word_width(false, &self.words.now, t);
-        let high = t.control_heights.md;
-        let y = title.y + (title.height - high) * 0.5;
-        Rect::new(title.right() - wide, y, wide, high)
+        title_button(&self.places, &self.words.now, t)
     }
     fn paint_parts(&self, c: &mut Canvas<'_>, ctx: &UiContext<'_>, seen: f32) {
         let t = ctx.theme;

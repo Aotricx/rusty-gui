@@ -179,6 +179,19 @@ fn a_slider_and_a_split_follow_the_finger() {
     assert!((85.0..=101.).contains(&moved), "{moved}");
 }
 
+/// Half a second is a long press, and this button wants to be held for longer.
+#[test]
+fn a_button_that_has_to_be_held_gets_the_finger_in_a_page_too() {
+    let lock = DoorLock::new("Front door", LockState::Locked).with_size(GlanceSize::Large);
+    let mut h = Hand::new(Scrollable::new(Column::new().push(lock)));
+    let tree = h.host.accessibility_tree();
+    let button = tree.find_by_name("Unlock").expect("the button");
+    h.down(button.bounds.center());
+    h.wait(90);
+    let tree = h.host.accessibility_tree();
+    assert!(tree.iter().any(|n| n.label.contains("Unlocking")));
+}
+
 #[test]
 fn another_window_in_front_ends_what_the_finger_did() {
     let mut h = Hand::new(Slider::new(0., 100., 50.));

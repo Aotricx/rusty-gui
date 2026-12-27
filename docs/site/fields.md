@@ -1,6 +1,6 @@
 # Fields for more than text
 
-Seven fields for answers that are not a line of text: tags, a code from a message, a number, stars, a span on a scale, a span of days, and commands in a circle around the pointer.
+Nine fields for answers that are not a line of text: tags, a code from a message, a number, stars, a span on a scale, a place along a path, a lever for a decision, a span of days, and commands in a circle around the pointer.
 
 They keep to the rules of the other fields. What the person changed is taken once with a `take_…` method after an event, errors stand in words below the field, and everything works with the keyboard, a mouse and a finger.
 
@@ -8,7 +8,7 @@ They keep to the rules of the other fields. What the person changed is taken onc
 route: fields
 title: Fields for more than text
 size: l
-caption: The gallery section, running here. The right code is 246 810. For the commands, right click the last card or hold a finger on it.
+caption: The gallery section, running here. The right code is 246 810. Drag along the trail and pull the lever. For the commands, right click the last card or hold a finger on it.
 ```
 
 | You want to ask for | Use |
@@ -18,6 +18,8 @@ caption: The gallery section, running here. The right code is 246 810. For the c
 | How many, how heavy, how much | [`NumberField`](#numberfield) |
 | A rating | [`StarRating`](#starrating) |
 | From and to on a scale | [`RangeSlider`](#rangeslider) |
+| A place along a trail or a track | [`PathSlider`](#pathslider) |
+| A decision that nobody makes by accident | [`PullLever`](#pulllever) |
 | The first and the last day | [`DateRangePicker`](#daterangepicker) |
 | One of up to eight commands, quickly | [`CommandDial`](#commanddial) |
 
@@ -177,6 +179,69 @@ if price.take_changed() && !price.is_dragging() {
 
 - **Pointer and touch.** Drag a handle, or the part between them to move both. With `with_named_markers` and `with_kept_length(true)`, a long cue moves below the duration when space is tight.
 - **Keyboard.** Tab goes from the first handle to the second. The arrow keys move by a step, Page Up and Page Down jump between cues (or by a tenth of the scale without cues). Home and End go as far as allowed, including a partial last step.
+
+## PathSlider
+
+A slider along a line of your own: a trail, a river, a race track, a route on a plan. The thumb
+follows the line and never jumps to a part of it that only comes near.
+
+```shot
+name: widget-path-slider
+frame: window
+alt: A trail that winds up in hairpins with a thumb on it at 2.9 kilometers. The part already walked is stronger, and rings mark a spring, a hut and the summit
+```
+
+```rust
+use rusty_gui::PathSlider;
+
+let mut way = PathSlider::new(0., 6.4, 2.1)
+    .with_path("M4 86C26 92 44 80 66 84C96 90 128 78 122 68C116 58 62 72 52 60")
+    .with_step(0.1)
+    .with_label("On the trail")
+    .with_stops([(2.1, "Spring"), (6.4, "Summit")])
+    .with_done(1.6)
+    .with_format(|km| format!("{km:.1} km"));
+assert_eq!(way.stop(), Some("Spring"));
+
+if let Some(km) = way.take_changed() {
+    println!("show what is at {km}");
+}
+```
+
+- **The line.** `with_path` takes the data of an SVG path, and `with_points` a list of positions, such as a recorded walk. It is fitted into the widget and keeps its shape. Equal steps of the value are equal distances along the line.
+- **Drag.** Take the thumb or press on the line. On a touch screen, a finger beside the line moves the page. Escape while dragging goes back to the value before.
+- **Keyboard.** The arrow keys go one step, Page Up and Page Down from stop to stop, Home and End to the ends.
+- **What is done.** `with_done` marks a second value on the line, for instance how far somebody really is.
+
+## PullLever
+
+A lever for a decision that nobody makes by accident: publish, erase, open the gate. It acts when
+the grip is pulled to the ring at the other end, so no "Are you sure?" has to come after it.
+
+```shot
+name: widget-pull-lever
+frame: window
+alt: A lever that leans to the left on its base. An arc with arrows leads to a ring at the right, and the words below say Publish the catalog, pull it all the way
+```
+
+```rust
+use rusty_gui::PullLever;
+
+let mut lever = PullLever::new("Publish the catalog")
+    .with_hint("Pull it all the way")
+    .with_done("Published");
+
+if lever.take_pulled() {
+    println!("send it");
+}
+// It stays down. When it may be used again:
+lever.set_thrown(false);
+```
+
+- **Let go before the end** and it springs back. Nothing happened.
+- **Keyboard.** Hold Enter or Space for less than a second. Let go before and it goes back.
+- **Screen readers** find a button with your label, and pressing it acts at once.
+- **Danger.** `with_danger(true)` draws it in the color of things that cannot be taken back. Where they can be, a plain button and a way to undo is still the better choice.
 
 ## DateRangePicker
 

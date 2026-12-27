@@ -233,8 +233,8 @@ pub use widgets::{
     Waveform, WaveformStyle,
 };
 pub use widgets::{
-    CodeInput, CommandDial, DateRange, DateRangePicker, DialItem, NumberField, RangeSlider,
-    StarRating, TagInput,
+    CodeInput, CommandDial, DateRange, DateRangePicker, DialItem, NumberField, PathSlider,
+    PullLever, RangeSlider, StarRating, TagInput,
 };
 pub use widgets::{
     CompareSlider, GuidedTour, KanbanBoard, KanbanCard, KanbanColumn, KanbanMove, Step, Stepper,
@@ -297,6 +297,8 @@ mod guide_pages {
     struct GlanceFree;
     #[doc = include_str!("../docs/site/glance-body.md")]
     struct GlanceBody;
+    #[doc = include_str!("../docs/site/glance-work.md")]
+    struct GlanceWork;
     #[doc = include_str!("../docs/site/glance-board.md")]
     struct GlanceBoardPage;
     #[doc = include_str!("../docs/site/fields.md")]

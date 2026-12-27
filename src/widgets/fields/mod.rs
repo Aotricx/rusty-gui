@@ -5,17 +5,25 @@ mod code_input;
 mod command_dial;
 mod date_range;
 mod number_field;
+mod path_slider;
+mod pull_lever;
 mod range_slider;
 mod star_rating;
 mod tag_input;
+mod way;
 
 pub use code_input::CodeInput;
 pub use command_dial::{CommandDial, DialItem};
 pub use date_range::{DateRange, DateRangePicker};
 pub use number_field::NumberField;
+pub use path_slider::PathSlider;
+pub(crate) use path_slider::draw_way;
+pub use pull_lever::PullLever;
+pub(crate) use pull_lever::{END as LEVER_END, KEY_MS as LEVER_MS, LeverLook, LeverPlace};
 pub use range_slider::RangeSlider;
 pub use star_rating::StarRating;
 pub use tag_input::{IdentityToken, TagInput, recipient_tokens};
+pub(crate) use way::{Trace, Way};
 
 use crate::{Canvas, CornerRadii, Rect, Theme, UiContext, WidgetId};
 

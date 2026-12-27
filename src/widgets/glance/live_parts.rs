@@ -1,11 +1,13 @@
 //! What the cards with a picture that lives share: their pulse, the colors of things in this
 //! light, and a field to draw them on.
-use super::home_parts::{Act, BUTTON, Controls, Look, Story, paper, shape, sign_disc, text, well};
+use super::home_parts::{
+    Act, BUTTON, Controls, Look, Story, Told, paper, shape, sign_disc, text, well,
+};
 use super::{GlanceCard, GlanceSize, GlanceState};
 use crate::{
     Animated, Canvas, Color, CornerRadii, Easing, FontWeight, IconName, Insets, Pace, Point, Rect,
-    Theme, WidgetId, color::Oklch, prelude::UiContext, theme::ThemeMode, theme_presets::data_color,
-    widgets::draw_icon,
+    Theme, WidgetId, color::Oklch, font, prelude::UiContext, theme::ThemeMode,
+    theme_presets::data_color, widgets::draw_icon,
 };
 
 /// The pulse of a card: how far its picture has come, and when the next one is due.
@@ -310,6 +312,107 @@ pub(super) fn button_room(story: &Story, ctx: &UiContext<'_>) -> Rect {
     } else {
         story.button.inflate(room)
     }
+}
+
+/// The lines of a [`Story`] with news that must not be cut: words of a fault or a warning.
+///
+/// In Medium they take as many lines as they need. Where a button stands below, the name makes
+/// room for the first of them.
+pub(super) fn paint_news(
+    c: &mut Canvas<'_>,
+    card: &GlanceCard,
+    story: &Story,
+    (told, news): (&mut Told, &str),
+    t: &Theme,
+    seen: f32,
+) {
+    let place = story.more;
+    if card.size() != GlanceSize::Medium || news.is_empty() || !card.state().has_value() {
+        return story.paint(c, card, told, t, seen);
+    }
+    let (size, weight) = (t.type_scale.copy, FontWeight::Regular);
+    let mut lines = vec![String::new()];
+    for word in news.split_whitespace() {
+        let Some(line) = lines.last_mut() else { break };
+        let longer = format!("{line} {word}");
+        let fits = font::measure_text(&longer, size, weight).width <= place.width;
+        match () {
+            () if line.is_empty() => line.push_str(word),
+            () if fits => *line = longer,
+            () => lines.push(word.into()),
+        }
+    }
+    let mut lines = lines.into_iter().peekable();
+    let mut first = lines.next().unwrap_or_default();
+    if lines.peek().is_some() && !story.button.is_empty() {
+        told.name = std::mem::replace(&mut first, lines.by_ref().collect::<Vec<_>>().join(" "));
+    }
+    told.more = first;
+    story.paint(c, card, told, t, seen);
+    let y = card.drawn(super::home_parts::DETAIL).bottom() + t.spacing.s0_5;
+    let ink = t.palette.muted.with_alpha(seen);
+    for (i, line) in lines.take(2).enumerate() {
+        let y = y + place.height * (i + 1) as f32;
+        let r = Rect::new(place.x, y, place.width, place.height);
+        super::home_parts::text(c, r, &line, (size, weight), ink, 0.);
+    }
+}
+/// Values as a hill in the bar of a [`Story`], with words before it and a mark on its peak.
+pub(super) fn paint_hill(
+    c: &mut Canvas<'_>,
+    r: Rect,
+    words: &str,
+    (values, most): (&[f32], f32),
+    tone: Color,
+    t: &Theme,
+    seen: f32,
+) {
+    if r.is_empty() || values.len() < 2 {
+        return;
+    }
+    let (s, tone) = (t.spacing, tone.with_alpha(seen));
+    c.push_clip(r);
+    let round = CornerRadii::all(t.radii.control());
+    c.fill_rounded_rect(r, round, well(t).with_alpha(seen));
+    let font = (t.type_scale.meta, FontWeight::Regular);
+    let place = Rect::new(r.x + s.s2, r.y, r.width, r.height);
+    let muted = t.palette.muted.with_alpha(seen);
+    text(c, place, words, font, muted, 0.);
+    let from = place.x + font::measure_text(words, font.0, font.1).width + s.s3;
+    let high = r.height - s.s2;
+    let hill = Rect::new(from, r.y + s.s1_5, r.right() - from - s.s2, high);
+    const PARTS: usize = 48;
+    let last = (values.len() - 1) as f32;
+    let value = |k: f32| {
+        let at = k * last;
+        let i = at as usize;
+        let next = values.get(i + 1).unwrap_or(&values[i]);
+        values[i] + (next - values[i]) * super::home_parts::smooth(at.fract())
+    };
+    let line: Vec<_> = (0..=PARTS)
+        .map(|i| {
+            let k = i as f32 / PARTS as f32;
+            let up = part(value(k) / most.max(f32::EPSILON));
+            Point::new(hill.x + hill.width * k, hill.bottom() - high * up)
+        })
+        .collect();
+    let mut area = line.clone();
+    area.extend([hill.right(), hill.x].map(|x| Point::new(x, r.bottom())));
+    c.fill_polygon(&area, tone.with_alpha(0.25 * seen));
+    crate::widgets::fields::draw_way(c, &line, s.s0_5, tone);
+    if let Some(peak) = line.iter().min_by(|a, b| a.y.total_cmp(&b.y)) {
+        c.fill_circle(*peak, s.s1, tone);
+        c.fill_circle(*peak, s.s0_5, t.palette.surface.with_alpha(seen));
+    }
+    c.pop_clip();
+}
+/// The place of a small button with a word at the right of the title in Large.
+pub(super) fn title_button(story: &Story, words: &str, t: &Theme) -> Rect {
+    let title = story.place(super::home_parts::TITLE);
+    let wide = super::home_parts::word_width(false, words, t);
+    let high = t.control_heights.md;
+    let y = title.y + (title.height - high) * 0.5;
+    Rect::new(title.right() - wide, y, wide, high)
 }
 
 /// How high a row of [`choices`] is.

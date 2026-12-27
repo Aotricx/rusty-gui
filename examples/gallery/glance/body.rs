@@ -317,6 +317,24 @@ fn intervals_rest(size: GlanceSize, state: GlanceState) -> Box<dyn Widget> {
     Box::new(card.with_running(state.is_live()).with_size(size))
 }
 
+/// Five kilometers, not quite half of them done.
+pub fn rowing() -> RowingCard {
+    let time = std::time::Duration::from_secs;
+    RowingCard::new()
+        .with_goal(5000.)
+        .with_distance(2140.)
+        .with_pace(time(124))
+        .with_time(time(538))
+        .with_rate(26.)
+        .with_power(184.)
+        .with_stroke([
+            0., 22., 58., 84., 97., 100., 96., 87., 74., 58., 40., 22., 8., 0.,
+        ])
+}
+fn rowing_sample(size: GlanceSize, state: GlanceState) -> Box<dyn Widget> {
+    Box::new(rowing().with_size(size).with_state(state))
+}
+
 /// Subject and card.
 pub const SAMPLES: &[(&str, Make)] = &[
     ("heart-rate", heart_sample),
@@ -331,4 +349,18 @@ pub const SAMPLES: &[(&str, Make)] = &[
     ("steps", steps_sample),
     ("intervals", intervals),
     ("intervals-rest", intervals_rest),
+    ("rowing", rowing_sample),
+];
+
+/// Moments that a picture of the board does not show, for a look at them.
+#[allow(dead_code)]
+pub const MOMENTS: &[(&str, Make)] = &[
+    ("rowing-rest", |size, state| {
+        let card = rowing().with_paused(true);
+        Box::new(card.with_size(size).with_state(state))
+    }),
+    ("rowing-goal", |size, state| {
+        let card = rowing().with_distance(5000.);
+        Box::new(card.with_size(size).with_state(state))
+    }),
 ];
