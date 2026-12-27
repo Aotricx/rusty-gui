@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **`Card::with_action(true)`** makes a card one accessible button. Add an icon or avatar and use `with_subtitle_lines` to wrap descriptions in a fitting grid.
 - **`SuggestionList::set_query`** marks each search word in titles and details and brings a distant match into view.
 - **A whole workplace app as an example.** `cargo run --release --example workplace` opens home, chat and mail with a reader and an editor, in a wide window and as on a phone (`--compact`). Everything works in memory. More screens follow.
 - **`PageColumns`** shows folders, a list and what was chosen in it side by side, and one at a time on a phone.
