@@ -49,7 +49,7 @@ pub const SCREENS: &[(&str, &str)] = &[
     ("compose", "An answer that is written"),
     ("settings", "Search the settings"),
     ("appearance", "Theme, spacing and text"),
-    ("notifications", "Alerts and quiet hours"),
+    ("settings-alerts", "Alerts and quiet hours"),
     ("connections", "Accounts and services"),
     ("sign-in", "Signing back in"),
     ("account", "Profile and availability"),

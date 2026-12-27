@@ -19,10 +19,11 @@ const GROUPS: [(&str, IconName, &str); 5] = [
 ];
 
 pub fn section(name: &str) -> Option<usize> {
-    let name = if name == "sign-in" {
-        "connections"
-    } else {
-        name
+    let name = match name {
+        "sign-in" => "connections",
+        "settings-alerts" => "notifications",
+        "notifications" => return None,
+        _ => name,
     };
     GROUPS.iter().position(|g| g.0.eq_ignore_ascii_case(name))
 }
@@ -172,7 +173,8 @@ const PRESENCE: [Presence; 4] = [
 ];
 
 struct Service {
-    index: usize,
+    account: &'static str,
+    state: Link,
     action: Shared<Button>,
     cancel: Option<Shared<Button>>,
 }
@@ -353,7 +355,9 @@ impl Settings {
             services: vec![],
         };
         settings.refresh();
-        settings.filter();
+        if settings.results.is_empty() {
+            settings.filter();
+        }
         if initial.is_some() {
             settings.columns.borrow_mut().show(1);
         }
@@ -416,11 +420,22 @@ impl Settings {
         put(&self.detail, Scrollable::new(page(fields, 720.)));
     }
 
-    fn connections(&mut self, data: &Data) {
+    // Keep the scroll position and all unaffected controls when one service changes.
+    // Only a new list or a change of connectivity needs a new page.
+    fn connections(&mut self, data: &Data) -> bool {
         let s = space();
         let items = &mut self.groups[2];
-        items.clear();
-        self.services.clear();
+        let same_list = data.online
+            && !data.connections.is_empty()
+            && self
+                .services
+                .iter()
+                .map(|s| s.account)
+                .eq(data.connections.iter().map(|s| s.account));
+        if !same_list {
+            items.clear();
+            self.services.clear();
+        }
         if data.connections.is_empty() {
             items.push(Item::new(
                 "Connections",
@@ -435,6 +450,9 @@ impl Settings {
             ));
         }
         for (index, service) in data.connections.iter().enumerate() {
+            if same_list && self.services[index].state == service.state {
+                continue;
+            }
             let (state, tone, label) = match service.state {
                 Link::Connected => ("Connected", Tone::Success, "Pause"),
                 Link::Paused => ("Paused", Tone::Neutral, "Resume"),
@@ -468,11 +486,17 @@ impl Settings {
                     buttons = buttons.push(button.clone());
                     cancel = Some(button);
                 }
-                self.services.push(Service {
-                    index,
+                let controls = Service {
+                    account: service.account,
+                    state: service.state,
                     action,
                     cancel,
-                });
+                };
+                if same_list {
+                    self.services[index] = controls;
+                } else {
+                    self.services.push(controls);
+                }
                 block = block.push(buttons);
             }
             let keywords = format!(
@@ -481,8 +505,14 @@ impl Settings {
                 service.account,
                 service.problem.unwrap_or_default()
             );
-            items.push(Item::new(keywords, block));
+            if same_list {
+                items[index].words = keywords;
+                put(&items[index].view, block);
+            } else {
+                items.push(Item::new(keywords, block));
+            }
         }
+        !same_list
     }
 }
 
@@ -542,7 +572,7 @@ impl Screen for Settings {
             let online = !data.online;
             data.set_online(online);
         }
-        for service in &self.services {
+        for (index, service) in self.services.iter().enumerate() {
             let cancel = service
                 .cancel
                 .as_ref()
@@ -550,7 +580,7 @@ impl Screen for Settings {
             if !service.action.borrow_mut().was_clicked() && !cancel {
                 continue;
             }
-            let link = &mut data.connections[service.index];
+            let link = &mut data.connections[index];
             link.state = match link.state {
                 Link::Connected => Link::Paused,
                 Link::Paused => Link::Connected,
@@ -574,8 +604,9 @@ impl Screen for Settings {
         if let Some(i) = PRESENCE.iter().position(|&p| p == data.me().presence) {
             self.presence.borrow_mut().set_selected(i);
         }
-        self.connections(&data);
-        if self.current == 2 {
+        if self.connections(&data)
+            && (self.current == 2 || !self.search.borrow().value().is_empty())
+        {
             self.filter();
         }
     }

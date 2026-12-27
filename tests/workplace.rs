@@ -243,7 +243,7 @@ fn settings_change_presence_without_going_offline() {
 
 #[test]
 fn settings_invalid_quiet_time_keeps_the_previous_value_until_corrected() {
-    let (mut host, store) = wide("notifications");
+    let (mut host, store) = wide("settings-alerts");
     press(&mut host, "Quiet hours start");
     let previous = store.borrow().settings.quiet_from;
     for (draft, expected) in [("26:00", previous), ("21:07", 21 * 60 + 7)] {
@@ -311,5 +311,34 @@ fn settings_an_empty_list_can_grow_and_the_last_service_is_searchable() {
     assert_eq!(
         store.borrow().connections.last().unwrap().state,
         app::data::Link::Connected
+    );
+}
+
+#[test]
+fn settings_resuming_the_last_connection_keeps_it_in_view() {
+    let (mut host, store) = start("connections", Theme::default_dark(), true);
+    let mut data = store.borrow_mut();
+    let work = data.connections[0].clone();
+    data.connections.splice(0..0, std::iter::repeat_n(work, 10));
+    data.changed();
+    drop(data);
+    settle(&mut host);
+    host.dispatch(&Event::Scroll {
+        pos: host.viewport().center(),
+        delta_x: 0.,
+        delta_y: 4000.,
+        modifiers: Modifiers::default(),
+    });
+    settle(&mut host);
+    press(&mut host, "Resume");
+    assert_eq!(
+        store.borrow().connections.last().unwrap().state,
+        app::data::Link::Connected
+    );
+    let tree = host.accessibility_tree();
+    assert!(
+        tree.iter()
+            .any(|node| node.label == "Shared drive"
+                && host.viewport().contains(node.bounds.center()))
     );
 }
