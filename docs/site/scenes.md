@@ -10,6 +10,7 @@ caption: Choose an hour to see the sky change over the valley.
 | You want to | Use |
 | --- | --- |
 | Check the hourly forecast | [`WeatherPanel`](#weatherpanel) |
+| Compare local dates and clock faces across time zones | [`WorldClock`](#worldclock) |
 
 Readings come from your app. Call `set_pages` and redraw when they change.
 The panel keeps the same index where possible. Use `select` for a particular
@@ -49,3 +50,26 @@ the current region unless you choose a scale. Use `locale::follow_system()`
 at startup to follow the device. Daylight defaults to 06:00 through 18:00.
 Pass sunrise and sunset in local minutes after midnight for each reading.
 The landscape is illustrative and precipitation stays still in every motion mode.
+
+## WorldClock
+
+Compare local dates and clock faces across time zones.
+
+```shot
+name: widget-clock
+frame: window
+alt: Three local clocks showing dates, UTC offsets and calling hours
+```
+
+```rust
+use rusty_gui::prelude::*;
+
+let zone = rusty_gui::civil::TimeZone::fixed(19_800);
+let clock = WorldClock::new([
+    LocalClock::new("North Tor", &zone, 1_800_007_800),
+]);
+```
+
+Tap a row or use Up and Down to choose a city. Each row shows its local day, time and calling status. The default calling window is 09:00–20:00. Use `with_call_window` for different hours, including across midnight.
+
+Use a time zone with transition rules for places with daylight saving. Pass Unix seconds and call `set_instant(rusty_gui::civil::unix_now())` on visible minute changes. The dial marks day from 06:00 to 18:00.

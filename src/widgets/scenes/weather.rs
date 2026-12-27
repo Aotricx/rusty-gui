@@ -210,26 +210,31 @@ impl ScenePage for Forecast {
                 );
             }
         }
-        let center = at(r, 0.12 + phase * 0.76, 0.67 - 0.43 * light);
-        let radius = r.height.min(r.width) * 0.13;
-        for i in (1..=4).rev() {
+        if !matches!(
+            self.sky,
+            Sky::Rain | Sky::Snow | Sky::Thunderstorm | Sky::Fog | Sky::Cloudy
+        ) {
+            let center = at(r, 0.12 + phase * 0.76, 0.67 - 0.43 * light);
+            let radius = r.height.min(r.width) * 0.13;
+            for i in (1..=4).rev() {
+                c.fill_circle(
+                    center,
+                    radius * (1. + i as f32 * 0.42),
+                    paper.with_alpha(0.09),
+                );
+            }
             c.fill_circle(
                 center,
-                radius * (1. + i as f32 * 0.42),
-                paper.with_alpha(0.09),
+                radius,
+                if sun { gold.mix(paper, 0.73) } else { paper },
             );
-        }
-        c.fill_circle(
-            center,
-            radius,
-            if sun { gold.mix(paper, 0.73) } else { paper },
-        );
-        if !sun {
-            c.fill_circle(
-                Point::new(center.x + radius * 0.42, center.y - radius * 0.33),
-                radius * 0.91,
-                tint(0.24),
-            );
+            if !sun {
+                c.fill_circle(
+                    Point::new(center.x + radius * 0.42, center.y - radius * 0.33),
+                    radius * 0.91,
+                    tint(0.24),
+                );
+            }
         }
         if clouds {
             for (x, y, w) in [(0.16, 0.17, 0.26), (0.74, 0.32, 0.34), (0.44, 0.09, 0.15)] {
@@ -434,7 +439,7 @@ impl WeatherPanel {
     }
     fn sign(c: &mut Canvas<'_>, r: Rect, h: &Forecast, t: &Theme) {
         let s = t.spacing;
-        let ink = t.palette.text;
+        let ink = t.palette.muted;
         let p = r.center();
         if matches!(h.sky, Sky::Clear | Sky::PartlyCloudy) {
             let side = s.s5;

@@ -20,4 +20,17 @@ pub fn weather(hour: usize) -> WeatherPanel {
     panel
 }
 #[allow(clippy::type_complexity)]
-pub const SAMPLES: &[(&str, fn() -> Box<dyn Widget>)] = &[("weather", || Box::new(weather(17)))];
+pub const SAMPLES: &[(&str, fn() -> Box<dyn Widget>)] = &[
+    ("weather", || Box::new(weather(17))),
+    ("clock", || {
+        Box::new(WorldClock::new(
+            [("Fern Bay", 0), ("North Tor", 19800), ("Lune", -28800)].map(|(name, offset)| {
+                LocalClock::new(
+                    name,
+                    &rusty_gui::civil::TimeZone::fixed(offset),
+                    1_800_007_800,
+                )
+            }),
+        ))
+    }),
+];

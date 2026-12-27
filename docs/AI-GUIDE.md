@@ -241,6 +241,7 @@ Guide: [scenes.md](site/scenes.md). See `examples/scenes.rs`.
 | Need | Widget | Key Constructors & Methods |
 |---|---|---|
 | Weather and hourly forecast | `WeatherPanel` | `WeatherPanel::new([Forecast::new("High Fell", 17, 12, Sky::Rain)])`, `with_unit`, `select`, `take_changed` |
+| Compare local dates and clock faces across time zones | `WorldClock` | `WorldClock::new`, `select`, `current`, `take_changed` |
 
 ### Living Figures
 
