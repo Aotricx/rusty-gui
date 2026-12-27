@@ -1,6 +1,9 @@
 //! Deterministic initials, OKLCH tints and shape-coded presence.
 use super::{ContentFit, badge::Tone, label};
-use crate::{AccessRole, CornerRadii, Semantics, scene::ImageData, untrusted::display_text};
+use crate::{
+    AccessRole, CornerRadii, FontWeight, Semantics, font::measure_text, scene::ImageData,
+    untrusted::display_text,
+};
 use crate::{
     Canvas, Color, Constraints, Event, EventResponse, LayoutNode, Oklch, Point, Rect, Size, Theme,
     UiContext, Widget, WidgetId, WidgetRole,
@@ -140,6 +143,56 @@ impl Avatar {
         self
     }
     // A cloned suggestion shares photo pixels but owns a new node and photo binding.
+    fn letter_size(&self, t: &Theme) -> f32 {
+        match self.size {
+            AvatarSize::Sm => t.type_scale.label,
+            AvatarSize::Md => t.type_scale.copy,
+            AvatarSize::Lg => t.type_scale.heading,
+        }
+    }
+    fn paint_face(&self, letters: &str, c: &mut Canvas<'_>, ctx: &UiContext<'_>) {
+        let t = ctx.theme;
+        let p = &t.palette;
+        let r = self.bounds;
+        c.fill_circle(r.center(), r.width * 0.5, avatar_tint(&self.name, t));
+        if let Some(image) = &self.image {
+            let natural = Size::new(image.width() as f32, image.height() as f32);
+            c.draw_shared_image(
+                image,
+                ContentFit::Cover.bounds(natural, r),
+                r,
+                CornerRadii::all(r.width * 0.5),
+                1.,
+            );
+        } else {
+            label(c, r, letters, self.letter_size(t), p.text, true);
+        }
+        if let Some(status) = self.status {
+            let b = self.marker(t);
+            let center = b.center();
+            let radius = b.width * 0.5;
+            c.fill_circle(center, radius + t.focus_width, p.bg);
+            c.fill_circle(center, radius, status.color(t));
+            match status {
+                AvatarStatus::Online => {}
+                AvatarStatus::Idle => c.fill_circle(
+                    Point::new(center.x - radius * 0.4, center.y - radius * 0.4),
+                    radius * 0.8,
+                    p.bg,
+                ),
+                AvatarStatus::Busy => c.fill_rect(
+                    Rect::new(
+                        center.x - radius * 0.65,
+                        center.y - t.focus_width * 0.5,
+                        radius * 1.3,
+                        t.focus_width,
+                    ),
+                    p.bg,
+                ),
+                AvatarStatus::Offline => c.fill_circle(center, radius - t.focus_width, p.bg),
+            }
+        }
+    }
     pub(super) fn duplicate(&self) -> Self {
         Self {
             size: self.size,
@@ -236,52 +289,7 @@ impl Widget for Avatar {
         n
     }
     fn paint(&self, c: &mut Canvas<'_>, ctx: &UiContext<'_>) {
-        let t = ctx.theme;
-        let p = &t.palette;
-        let r = self.bounds;
-        c.fill_circle(r.center(), r.width * 0.5, avatar_tint(&self.name, t));
-        if let Some(image) = &self.image {
-            let natural = Size::new(image.width() as f32, image.height() as f32);
-            c.draw_shared_image(
-                image,
-                ContentFit::Cover.bounds(natural, r),
-                r,
-                CornerRadii::all(r.width * 0.5),
-                1.,
-            );
-        } else {
-            let size = match self.size {
-                AvatarSize::Sm => t.type_scale.label,
-                AvatarSize::Md => t.type_scale.copy,
-                AvatarSize::Lg => t.type_scale.heading,
-            };
-            label(c, r, &self.initials, size, p.text, true);
-        }
-        if let Some(status) = self.status {
-            let b = self.marker(t);
-            let center = b.center();
-            let radius = b.width * 0.5;
-            c.fill_circle(center, radius + t.focus_width, p.bg);
-            c.fill_circle(center, radius, status.color(t));
-            match status {
-                AvatarStatus::Online => {}
-                AvatarStatus::Idle => c.fill_circle(
-                    Point::new(center.x - radius * 0.4, center.y - radius * 0.4),
-                    radius * 0.8,
-                    p.bg,
-                ),
-                AvatarStatus::Busy => c.fill_rect(
-                    Rect::new(
-                        center.x - radius * 0.65,
-                        center.y - t.focus_width * 0.5,
-                        radius * 1.3,
-                        t.focus_width,
-                    ),
-                    p.bg,
-                ),
-                AvatarStatus::Offline => c.fill_circle(center, radius - t.focus_width, p.bg),
-            }
-        }
+        self.paint_face(&self.initials, c, ctx);
     }
     fn handle_event(&mut self, _: &Event, _: &UiContext<'_>) -> EventResponse {
         EventResponse::IGNORED
@@ -364,14 +372,24 @@ impl Widget for AvatarPair {
     }
     fn paint(&self, c: &mut Canvas<'_>, ctx: &UiContext<'_>) {
         let [back, front] = &self.members;
-        back.paint(c, ctx);
+        // Small faces have room for one letter beside the face in front, both then show one.
+        let tight = self.members.iter().any(|face| {
+            let size = face.letter_size(ctx.theme);
+            let letters = measure_text(&face.initials, size, FontWeight::Regular).width;
+            face.image.is_none() && letters > face.bounds.width * 0.7
+        });
+        let letters = |face: &Avatar| {
+            let count = if tight { 1 } else { usize::MAX };
+            face.initials.chars().take(count).collect::<String>()
+        };
+        back.paint_face(&letters(back), c, ctx);
         let r = front.bounds;
         c.fill_circle(
             r.center(),
             r.width / 2. + ctx.theme.border_width(),
             ctx.theme.palette.bg,
         );
-        front.paint(c, ctx);
+        front.paint_face(&letters(front), c, ctx);
     }
     fn handle_event(&mut self, _: &Event, _: &UiContext<'_>) -> EventResponse {
         EventResponse::IGNORED
