@@ -152,6 +152,7 @@ pub struct RichTextEditor {
     dragging: bool,
     still: StillPress,
     goal_x: Option<f32>,
+    reveal_command: bool,
     /// Which letter the caret belongs to at a place where two directions meet.
     side: (Pos, Affinity),
     preedit: Option<(String, Option<Range<usize>>)>,
@@ -210,6 +211,7 @@ impl RichTextEditor {
             dragging: false,
             still: StillPress::default(),
             goal_x: None,
+            reveal_command: false,
             side: (Pos::default(), Affinity::Downstream),
             preedit: None,
             composed_over: None,
@@ -284,13 +286,17 @@ impl RichTextEditor {
     }
     /// Enables or disables editing.
     pub fn set_disabled(&mut self, disabled: bool) {
-        self.disabled = disabled;
+        if disabled {
+            self.settle_preedit();
+        }
+        self.disabled = disabled || self.reader;
         self.dragging = false;
         self.close_suggestions();
     }
     /// Replaces the people `@` offers.
     pub fn set_people(&mut self, people: Vec<Mention>) {
         self.people = people;
+        self.close_suggestions();
     }
     /// Supplies the decoded picture for blocks whose source is `src`.
     pub fn set_image(&mut self, src: &str, image: Arc<ImageData>) {
@@ -303,6 +309,7 @@ impl RichTextEditor {
         self.forget_layout();
         self.seen_revision = self.editor.revision();
         self.scroll_y = 0.;
+        self.reveal_command = false;
         self.preedit = None;
         self.composed_over = None;
         self.close_suggestions();
@@ -328,6 +335,7 @@ impl RichTextEditor {
         self.forget_layout();
         self.seen_revision = self.editor.revision();
         self.scroll_y = 0.;
+        self.reveal_command = false;
         self.preedit = None;
         self.composed_over = None;
         self.close_suggestions();
@@ -352,6 +360,33 @@ impl RichTextEditor {
     pub fn doc(&self) -> &Doc {
         self.editor.doc()
     }
+    /// Whether an input method owns the unconfirmed text, including the start of preedit.
+    #[must_use]
+    pub fn is_composing(&self) -> bool {
+        self.preedit.is_some() || self.composed_over.is_some()
+    }
+
+    /// Whether a toolbar or completion can currently edit this document.
+    #[must_use]
+    pub fn can_edit_committed(&self) -> bool {
+        !self.disabled && !self.reader && !self.is_composing()
+    }
+
+    /// Runs a command only on the requested committed document. Returns whether it ran.
+    /// Moving the selection alone does not change the revision. Compare the selection too
+    /// before applying a delayed command that depends on a particular range.
+    pub fn try_edit_committed(&mut self, revision: u64, command: impl FnOnce(&mut Editor)) -> bool {
+        if !self.can_edit_committed() || revision != self.editor.revision() {
+            return false;
+        }
+        self.close_suggestions();
+        self.goal_x = None;
+        self.blink.restart();
+        command(self.editor_mut());
+        self.reveal_command = true;
+        true
+    }
+
     /// The editor, for toolbars and commands. Changes made through it show on the next layout.
     pub fn editor_mut(&mut self) -> &mut Editor {
         self.layout_rev += 1;
@@ -870,7 +905,7 @@ impl RichTextEditor {
     fn refresh_suggestions(&mut self) {
         let sel = self.editor.selection();
         let found = (|| {
-            if self.people.is_empty() || !sel.is_collapsed() {
+            if self.is_composing() || self.people.is_empty() || !sel.is_collapsed() {
                 return None;
             }
             let h = sel.head;
@@ -1226,6 +1261,9 @@ impl Widget for RichTextEditor {
         }
         // Also when only the height changed: a box that grew shows its text from the start.
         self.clamp_scroll();
+        if std::mem::take(&mut self.reveal_command) {
+            self.reveal(ctx);
+        }
         let text = self.plain_text();
         self.check_words(&text, ctx.is_focused(self.id));
         let corner = Point::new(bounds.x, bounds.y);
@@ -1810,6 +1848,10 @@ impl Widget for RichTextEditor {
                 };
             }
             Event::KeyDown { key, modifiers, .. } if focused => {
+                // The input method owns confirmation and navigation while marking text.
+                if self.is_composing() {
+                    return EventResponse::HANDLED_REPAINT;
+                }
                 if !self.key(*key, *modifiers, ctx) {
                     return EventResponse::IGNORED;
                 }
@@ -1829,6 +1871,7 @@ impl Widget for RichTextEditor {
             }
             Event::Ime(ime) if focused => match ime {
                 ImeEvent::Start => {
+                    self.preedit.get_or_insert_with(|| (String::new(), None));
                     if !self.editor.selection().is_collapsed() {
                         self.composed_over = Some(self.editor.selection());
                         self.editor.backspace();
@@ -2174,10 +2217,14 @@ impl RichTextEditor {
     }
     /// Who goes elsewhere in the middle of a word keeps it.
     fn settle_preedit(&mut self) {
-        self.composed_over = None;
         if let Some((text, _)) = self.preedit.take() {
-            self.editor.insert_text(&text);
+            if !text.is_empty() {
+                self.composed_over = None;
+                self.editor.insert_text(&text);
+                return;
+            }
         }
+        self.cancel_preedit();
     }
     fn cancel_preedit(&mut self) {
         self.preedit = None;
@@ -2209,7 +2256,9 @@ impl RichTextEditor {
     }
     /// Applies an edit from assistive technology with the commands typing uses.
     fn accessible_edit(&mut self, edit: TextEdit) -> bool {
-        self.preedit = None;
+        if self.is_composing() {
+            return false;
+        }
         self.goal_x = None;
         let clean = |text: String| -> String {
             text.chars()

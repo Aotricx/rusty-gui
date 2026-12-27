@@ -49,6 +49,7 @@ Pick the right built-in widget instead of hand-drawing chrome from scratch.
 | File diff (unified / side by side) | `DiffView` | `DiffView::new(DiffModel::from_texts(old, new, DiffOptions::default()))` or `DiffModel::from_patch(&parse_patch(text)[0])`, `with_layout`, `next_hunk`, folds expand on Enter or click. A diff that updates while it is read: `show(path, model)` keeps the line being read in place and remembers each file; a view that is rebuilt: `reading_position()` then `restore_position(&position)` |
 | Commit history with lanes | `CommitGraph` | `CommitGraph::new(Vec<Commit>).with_has_more(true)`, `selected_ids`, `take_activated`, `take_load_more`, `append`, `set_filter` |
 | Search input w/ clear | `SearchField` | `SearchField::new().with_placeholder("Search")`, `query()`, `take_changed()`, `clear_query()`; a `TextBox` that searches takes `with_leading_icon(IconName::Search)` |
+| Keyed search results | [`SuggestionList`](../examples/suggestion_list.rs) | Supply filtered `Suggestion` rows or `SuggestionGroup`s. Forward unmodified keys with `handle_key` before the field edits its text. Use `set_active_key`, `active_key`, `take_choice` and optional `with_wrap` or `with_tab_accept`. Use `begin_query` and `supply` for delayed results, `dismiss` to invalidate them. Show loading, retry and empty states separately. |
 | Searchable dropdown | `ComboBox` | `ComboBox::new(options)`, `.with_placeholder("Find a teammate")`, live filtering, keyboard + pointer popup |
 | Provider, model and reasoning effort | `ModelPicker` | Build a catalog with `ModelRoute::new(provider_id, provider_name, model_id, model_name)`. Add `.effort(id, name, detail)` for each supported level and choose `.default_effort(id)` when applicable. See [Model and effort in the Composers gallery](../examples/gallery/workspace.rs). |
 | Dropdown select | `PickList` | `PickList::new(options).with_placeholder("Choose").with_layers(stack)`, `selected()`, `take_changed()`, `set_options(..)`; arrows, Home/End, Enter/Space, Escape, type-ahead, outside-press dismissal; the popup paints and hit-tests above later siblings in `Column`/`Row`/`Stack` and escapes `Scrollable` viewports |
@@ -113,13 +114,14 @@ See [`examples/phone.rs`](../examples/phone.rs) for all of them in one app, and 
 | Need | Widget | Key Constructors & Methods |
 |---|---|---|
 | Selectable text | `Text` | `Text::new("...")`, `set_text("...")`, wrapping, ellipsis, drag select, `Cmd/Ctrl+C` |
-| Formatted editing (notes, mail, messages) | `RichTextEditor` | `RichTextEditor::new().with_people(people)`, `set_markdown` / `set_html` / `set_prosemirror`, `markdown(ImageSyntax)` / `html()` / `prosemirror()`, `take_changed()`, `editor_mut()` for toolbar commands |
+| Formatted editing (notes, mail, messages) | `RichTextEditor` | `RichTextEditor::new().with_people(people)`, `set_markdown` / `set_html` / `set_prosemirror`, `markdown(ImageSyntax)` / `html()` / `prosemirror()`, `take_changed()`, `try_edit_committed(revision, command)` for toolbar commands and completions |
 | Excalidraw diagrams | `diagram::DiagramEditor` | `DiagramEditor::with_scene(Scene::parse(text)?)`, `state_mut()`, `scene.to_json_string()`, `export_png` / `export_svg` |
 | Styled text + links | `RichText` | `RichText::new([TextSpan::new("New: ").weight(FontWeight::Bold), TextSpan::new("Docs").link(7)])`, `take_activated()` returns the number of the link |
 | Full Markdown document | `MarkdownView` | `MarkdownView::new(markdown_str)`, headings, tables, nested lists, tasks and quotes, links and bare web addresses, embedded `CodeBlock`s. For a reply that arrives in chunks use `StreamingText`, which reads each line once |
 | Syntax-highlighted code | `CodeBlock` | `CodeBlock::new(Language::Rust, source)`, line numbers + Copy button |
 | Full terminal emulator | `Terminal` | `Terminal::new()` + `with_pty(pty)` / `with_clipboard`; alternate screen, scroll regions, wide/emoji/combining cells, SGR + truecolor, mouse 1000/1002/1003 (legacy, 1005, 1015, SGR 1006), bracketed paste, focus events, kitty keyboard flags, OSC 0/2/4/7/8/10-12/52 (52 denied unless `ClipboardAccess` allows it), DA/DSR/CPR/DECRQM/DECRQSS/XTVERSION replies, reflow resize, search, link detection, `serialize()`/`restore()` (including a held 2026 frame), keypad-aware `encode_key_at` (`KeyDown.keypad`). `FontRole::Mono` defaults to a fixed-pitch system face (`font::default_mono_family`); `font::set_family(FontRole::Mono, ..)` picks another. Custom painters draw box and block glyphs with `widgets::terminal::boxdraw::draw`. Headless-test via `TerminalState::feed_bytes` |
 | Card / Tiles | `Card`, `Tile`, `TileStrip` | `Card::new().with_title("...").with_subtitle("...").with_footer_text("...")`. It holds text, not other widgets |
+| Rows with independent actions | [`List`](../examples/list_actions.rs) | Use unique row IDs. Add `with_excerpts(true)`, `set_row_icon`, `set_unread` and `set_row_actions(id, [ListAction::new("star", "Star", IconName::Star)])`. Tab reaches actions on the current row. Read `take_row_action()` for the row and command keys and `was_activated()` for the main target. |
 | Structured list | `List` | `List::new(vec![ListRowItem::new("id", "Title")])`, `with_variant(ListVariant::Dense)`, `selected_index()`, `was_activated()`, `set_items(items)` keeps the selected row |
 | Sortable data table | `Table` | `Table::new(vec![TableColumn::new("pages", "Pages")], vec![TableRow::new("id", vec!["304".into()])])`, `selected_index()`, `set_rows(rows)` keeps sorting and the selected row. Numbers sort as numbers. `TableRow::with_order(..)` sorts `1.2M` by its worth, `with_sort(..)` starts in a chosen order. Draws only visible rows, so 10,000 are fine |
 | Badges, chips, banners | `Badge`, `Dot`, `Chip`, `Notice`, `EmptyState` | Semantic `Tone::{Neutral, Accent, Info, Success, Warning, Danger}` |
@@ -657,6 +659,12 @@ In a checked field, paths, addresses, names of files and functions, words with d
 - A text widget of your own reports its words with `Semantics::with_misspelled`, and the window adds the menu.
 
 ## Input methods
+
+For an external completion list, leave `RichTextEditor` people empty and anchor it at
+`Widget::ime_cursor_rect`. Let the input method handle Enter while `is_composing()`.
+Keep the selection and `editor().revision()` with a delayed result. Check the selection
+and call `try_edit_committed` with that revision. It skips stale, composing and read-only
+documents. The existing `editor_mut()` still provides direct model access.
 
 A text widget of your own handles `Event::Ime` and returns the caret from `Widget::ime_cursor_rect`. Draw `ImeEvent::Preedit` in the line, not in the document, and put the caret at `selection.end` inside it, or at the end of the text without one: the candidate window opens there. When the person clicks elsewhere or the window loses the keyboard, the host sends the marked text as a `Commit` first, so nothing half typed is lost. Do the same on `Event::FocusLost`, which also comes when Tab goes on. Only `ImeEvent::Cancel` takes the text back. For a password, call `input::set_ime_secret()` before returning the caret, so no input method sees the keys. The same code runs with `NSTextInputClient` on macOS and with IBus, Fcitx, dead keys and Compose on Linux. Try it in the `typing` example.
 

@@ -815,3 +815,80 @@ fn a_long_block_draws_only_the_lines_in_sight() {
     assert!(scene.commands.iter().any(last));
     assert!(scene.commands.len() < 300, "{}", scene.commands.len());
 }
+
+#[test]
+fn only_current_committed_text_accepts_commands() {
+    for compact in [false, true] {
+        let mut h = host(RichTextEditor::new(), Theme::default_light(), compact);
+        let p = h.layout().bounds.center();
+        let kind = if compact {
+            PointerKind::Touch
+        } else {
+            PointerKind::Mouse
+        };
+        h.dispatch_pointer(&down(p), PointerInfo::new(1, kind));
+        h.dispatch_pointer(&up(p), PointerInfo::new(2, kind));
+        let old = h.widget.editor().revision();
+        typed(&mut h, "@a");
+        let sel = h.widget.editor().selection();
+        assert!(!h.widget.try_edit_committed(old, |e| e.select_all()));
+        assert_eq!(h.widget.editor().selection(), sel);
+        assert!(h.widget.overlay_bounds().is_none());
+        let rev = h.widget.editor().revision();
+        assert!(h.widget.try_edit_committed(rev, |e| e.insert_mention(
+            0..2,
+            "ada",
+            "Ada Lovelace"
+        )));
+        assert_eq!(h.widget.doc().mentions().len(), 1);
+        assert!(
+            h.accessibility_tree()
+                .find_by_name("Rich text editor")
+                .is_some()
+        );
+        assert!(h.audit().is_empty());
+        h.widget.set_disabled(true);
+        assert!(
+            !h.widget
+                .try_edit_committed(h.widget.editor().revision(), |e| e.select_all())
+        );
+    }
+    let mut reader = RichTextEditor::new().with_reader();
+    reader.set_disabled(false);
+    assert!(!reader.try_edit_committed(0, |e| e.insert_text("edit")));
+}
+
+#[test]
+fn confirming_composition_never_accepts_a_mention_or_submits() {
+    let mut h = focused(host(
+        RichTextEditor::new().with_people(vec![Mention {
+            id: "ada".into(),
+            label: "Ada".into(),
+        }]),
+        Theme::default_dark(),
+        false,
+    ));
+    typed(&mut h, "@a");
+    assert!(h.widget.overlay_bounds().is_some());
+    let rev = h.widget.editor().revision();
+    h.dispatch(&Event::Ime(ImeEvent::Start));
+    assert!(h.widget.is_composing());
+    h.dispatch(&Event::Ime(ImeEvent::Preedit {
+        text: "d".into(),
+        selection: None,
+        replacement: None,
+    }));
+    assert!(h.widget.overlay_bounds().is_none());
+    assert!(!h.widget.try_edit_committed(rev, |e| e.insert_text("x")));
+    assert!(h.dispatch(&key(Key::Enter, Modifiers::default())).handled);
+    h.dispatch(&Event::Ime(ImeEvent::Commit {
+        text: "d".into(),
+        replacement: None,
+    }));
+    assert!(!h.widget.is_composing());
+    assert_eq!(h.widget.doc().plain_text(), "@ad");
+    assert!(h.widget.doc().mentions().is_empty());
+    assert!(h.widget.overlay_bounds().is_some());
+    h.widget.set_people(vec![]);
+    assert!(h.widget.overlay_bounds().is_none());
+}

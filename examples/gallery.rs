@@ -624,6 +624,20 @@ fn controls() -> Page {
             ),
             panel("Zoom", vec![full(linked!(slider)), full(linked!(progress))]),
             panel(
+                "Suggestions",
+                vec![single(
+                    SuggestionList::new(vec![
+                        Suggestion::new("field", "Field guide")
+                            .with_icon(IconName::File)
+                            .with_status("Draft"),
+                        Suggestion::new("map", "Island maps")
+                            .with_icon(IconName::Folder)
+                            .with_status("7 files"),
+                    ])
+                    .with_own_focus(true),
+                )],
+            ),
+            panel(
                 "Team and date",
                 vec![
                     full(linked!(pick)),
@@ -670,11 +684,17 @@ fn surfaces() -> Page {
                             .into_iter()
                             .collect(),
                     )),
-                    single(
-                        List::new(projects())
+                    single({
+                        let mut list = List::new(projects())
                             .with_label("Collections")
-                            .with_variant(ListVariant::Inset),
-                    ),
+                            .with_variant(ListVariant::Inset);
+                        list.set_unread("atlas", true);
+                        list.set_row_actions(
+                            "atlas",
+                            [ListAction::new("star", "Star", IconName::Star)],
+                        );
+                        list
+                    }),
                 ],
             ),
             panel(
