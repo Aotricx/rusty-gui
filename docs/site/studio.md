@@ -14,6 +14,8 @@ caption: Try the controls in the live gallery. Changes stay in the sample.
 | Find time for a group | [`Availability`](#availability) |
 | Trim a clip at a marked time | [`RangeSlider`](#rangeslider) |
 | Record or clear a keyboard shortcut | [`ShortcutRecorder`](#shortcutrecorder) |
+| Review and edit permissions by role | [`PermissionMatrix`](#permissionmatrix) |
+| Set a repeating event or reminder | [`RepeatEditor`](#repeateditor) |
 
 ## Availability
 
@@ -80,3 +82,52 @@ assert!(!shortcut.recording());
 ```
 
 Choose Record shortcut by touch, click or Enter, then press a combination on a hardware keyboard. Escape, Tab, Cancel and loss of focus leave the old value intact. Supply `with_suggestions` for touch alone. Forward keys before application shortcuts while `recording()` is true. After `take_changed()`, check `value()` for conflicts before binding it. System shortcuts may never reach the app.
+
+Call `set_conflict(Some("Used by Search"))` to announce a collision or `set_conflict(None)` to clear it. A different shortcut clears the warning automatically. `set_value` restores a default without reporting an edit. Printable keys need Ctrl, Alt or Command unless you opt in with `with_plain_keys(true)`. Function keys work on their own.
+
+## PermissionMatrix
+
+Compare what each role can do and change individual grants without disturbing locked settings.
+
+```shot
+name: widget-permissions
+frame: window
+alt: Guest, editor and owner columns with checks, dashes and locks across five actions
+```
+
+```rust
+use rusty_gui::prelude::*;
+
+let draft = PermissionMatrix::new(["Guest", "Editor"], ["Read", "Edit"])
+    .with_grant(0, 0, true).with_lock(0, 1);
+assert_eq!(draft.granted(0, 0), Some(true));
+```
+
+Tap a cell or use Tab and Space to toggle a grant. A check means allowed, a dash means off and a lock keeps the current setting. Tap a role name to reveal All and None. These only affect unlocked cells in that role. Use `with_lock_reason` to explain a policy on hover, tap and keyboard focus. Wide tables break into groups of columns. The indices in `granted(role, action)` start at zero. After `take_changed()` validate and authorize the draft in the host before saving it.
+
+## RepeatEditor
+
+Read a repeat rule in plain words as you choose a frequency, interval, weekdays and when the series ends.
+
+```shot
+name: widget-repeat
+frame: window
+alt: A reminder every two weeks on Monday, Wednesday and Friday
+```
+
+```rust
+use rusty_gui::prelude::*;
+
+let start = SimpleDate { year: 2026, month: 6, day: 17 };
+let editor = RepeatEditor::new().with_start(start).with_rule(RepeatRule {
+    frequency: Frequency::MonthlyWeekday,
+    end: RepeatEnd::After(3),
+    ..RepeatRule::default()
+});
+let dates: Vec<_> = editor.value().dates(start).collect();
+assert_eq!(dates[1].day, 15); // Third Wednesday of July
+```
+
+Tap or use Tab and Space to pick a frequency, change the interval or toggle days. The week starts according to the current locale. `weekdays()` counts Monday as zero. The weekday strip slides sideways when seven touch targets do not fit. Monthly events can use the day number or the ordinal weekday of the start. Choose no end, an inclusive last date or an occurrence count. Arrow Down opens the calendar. Escape closes it.
+
+Check `is_valid()` before saving `value()`. Restore with `set_value`. Store the start separately. A saved rule remembers the first day of the week independently of later locale changes. A day number missing from a month moves to its last day, including February 29 in a common year. The next month uses the original number again. A fifth weekday skips months without one. Use `dates(start).take(n)` to preview the next dates. Apply local time and daylight saving rules in the app.

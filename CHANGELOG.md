@@ -18,6 +18,9 @@
 - `Plan::revise` replaces a checklist in place, keeps it open or closed and shows why the next steps changed. Steps take the new order and keep their state when the text matches. Use `set_step_state` for progress. New and dropped steps stay marked for one revision. An empty reason clears the marks.
 - Use `MoodMeter::unknown` for a missing reading. `reading()` distinguishes missing data from zero. Call `set_value` when the measurement arrives and `clear_reading` if it expires.
 - **`ShortcutRecorder`** captures a key combination, or takes a suggested shortcut by touch. [Studio](docs/site/studio.md)
+- **`RepeatEditor`** Read a repeat rule in plain words as you choose a frequency, interval, weekdays and ending. Store the draft as `RepeatRule` and call `dates(start)` to plan the series. [Studio](docs/site/studio.md)
+- **`PermissionMatrix`** Compare what each role can do and change individual grants without disturbing locked settings. Press a role for All and None, or a lock to learn why it cannot change. [Studio](docs/site/studio.md)
+- **`ShortcutRecorder`** Capture a key combination or choose a suggested shortcut by touch. Report conflicts with `set_conflict`, restore a default with `set_value` and opt into unmodified printable keys with `with_plain_keys(true)`. [Studio](docs/site/studio.md)
 - **Media cues** `RangeSlider::with_named_markers` identifies cuts and `with_kept_length` shows how much remains. [Studio](docs/site/studio.md)
 - **Group scheduling** `Availability::with_people` shows busy times by person and offers common openings. [Studio](docs/site/studio.md)
 - **`SeriesChart::funnel`** shows how many people go on from stage to stage, and names the stage that loses the most.
