@@ -1,6 +1,6 @@
 use super::*;
 use crate::widgets::draw_icon;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 /// Seat selection for a two-by-two train or coach with a central aisle.
 /// Availability comes from the app. Changes are requests, never reservations.
@@ -9,6 +9,9 @@ pub struct SeatPicker {
     coach: String,
     seats: Vec<String>,
     taken: HashSet<String>,
+    details: HashMap<String, String>,
+    pair: Button,
+    pair_focus: bool,
     party: usize,
     selected: Vec<String>,
     changed: bool,
@@ -43,6 +46,9 @@ impl SeatPicker {
             cursor: seats.iter().position(|s| !s.is_empty()),
             seats,
             taken: HashSet::new(),
+            details: HashMap::new(),
+            pair: Button::new("Best 2 together").with_round(true),
+            pair_focus: false,
             party: 1,
             selected: Vec::new(),
             changed: false,
@@ -51,6 +57,20 @@ impl SeatPicker {
             bounds: Rect::ZERO,
             cells: Vec::new(),
         }
+    }
+    /// Supplies an optional short fare or class per label. Long text is
+    /// shortened on the cushion but read in full by assistive technology.
+    #[must_use]
+    pub fn with_details(
+        mut self,
+        details: impl IntoIterator<Item = (impl Into<String>, impl Into<String>)>,
+    ) -> Self {
+        self.details = details
+            .into_iter()
+            .map(|(k, v)| (k.into(), v.into()))
+            .filter(|(_, v)| !v.is_empty())
+            .collect();
+        self
     }
     /// Number of passengers, at least one. A lone passenger can switch in one press.
     #[must_use]
@@ -116,6 +136,48 @@ impl SeatPicker {
         }
         self.changed = true;
     }
+    // Each pair occupies one side of the aisle. Prefer keeping a passenger
+    // in place, then use coach order. Never infer a price from display text.
+    fn best_pair(&self) -> Option<[usize; 2]> {
+        for (passenger, label) in self.selected.iter().enumerate() {
+            let i = self.seats.iter().position(|s| s == label)?;
+            let neighbor = i ^ 1;
+            if self.free(neighbor) {
+                return Some(if passenger == 0 {
+                    [i, neighbor]
+                } else {
+                    [neighbor, i]
+                });
+            }
+        }
+        (0..self.seats.len())
+            .step_by(2)
+            .find(|&i| self.free(i) && self.free(i + 1))
+            .map(|i| [i, i + 1])
+    }
+    fn pair_context<'a>(&self, ctx: &UiContext<'a>) -> UiContext<'a> {
+        UiContext {
+            focused: (self.pair_focus && ctx.is_focused(self.id)).then_some(self.pair.id()),
+            ..*ctx
+        }
+    }
+    fn pair_response(&mut self, response: EventResponse) -> EventResponse {
+        if response.request_focus {
+            self.pair_focus = true;
+            self.pressed = None;
+        }
+        if self.pair.was_clicked() {
+            if let Some(pair) = self.best_pair() {
+                let labels = pair.map(|i| self.seats[i].clone());
+                if self.selected != labels {
+                    self.selected = Vec::from(labels);
+                    self.cursor = Some(pair[0]);
+                    self.changed = true;
+                }
+            }
+        }
+        response
+    }
     fn caption(&self) -> String {
         let count = self.selected.len();
         if self.cursor.is_none() {
@@ -136,14 +198,20 @@ impl SeatPicker {
             .position(|r| r.contains_half_open(p))
             .filter(|&i| self.free(i))
     }
-    fn step(t: &Theme) -> f32 {
-        t.control_heights.touch + t.spacing.touch_gap
+    fn step(&self, t: &Theme) -> f32 {
+        t.control_heights.touch
+            + t.spacing.touch_gap
+            + if self.details.is_empty() {
+                0.
+            } else {
+                t.type_scale.label + t.spacing.s1
+            }
     }
     fn header(t: &Theme) -> f32 {
         t.type_scale.heading + t.type_scale.copy + t.spacing.s8 + t.spacing.s2
     }
     fn room(&self, t: &Theme) -> f32 {
-        (self.seats.len() / 4) as f32 * Self::step(t)
+        (self.seats.len() / 4) as f32 * self.step(t)
     }
     fn seat_name(&self, i: usize) -> String {
         let place = if matches!(i % 4, 0 | 3) {
@@ -152,8 +220,12 @@ impl SeatPicker {
             "aisle"
         };
         format!(
-            "{}, {place}{}",
+            "{}, {place}{}{}",
             display_text(&self.seats[i]),
+            self.details
+                .get(&self.seats[i])
+                .map(|d| format!(", {}", display_text(d)))
+                .unwrap_or_default(),
             if self.free(i) { "" } else { ", taken" }
         )
     }
@@ -166,7 +238,15 @@ impl Widget for SeatPicker {
         let t = ctx.theme;
         c.constrain(Size::new(
             t.spacing.s8 * 14.,
-            Self::header(t) + self.room(t) + t.spacing.s8 + t.spacing.s4,
+            Self::header(t)
+                + self.room(t)
+                + t.spacing.s8
+                + t.spacing.s4
+                + if self.party == 2 && !self.seats.is_empty() {
+                    ctx.control_height() + t.spacing.s2
+                } else {
+                    0.
+                },
         ))
     }
     fn layout(&mut self, r: Rect, ctx: &UiContext<'_>) -> LayoutNode {
@@ -196,8 +276,8 @@ impl Widget for SeatPicker {
             let x = first
                 + (col % 2) as f32 * (w + gap)
                 + if col < 2 { 0. } else { 2. * w + gap + aisle };
-            let y = r.y + Self::header(t) + (i / 4) as f32 * Self::step(t);
-            let rect = Rect::new(x, y, w, t.control_heights.touch);
+            let y = r.y + Self::header(t) + (i / 4) as f32 * self.step(t);
+            let rect = Rect::new(x, y, w, self.step(t) - gap);
             self.cells.push(rect);
             if self.seats[i].is_empty() {
                 continue;
@@ -213,6 +293,19 @@ impl Widget for SeatPicker {
                             .disabled(!self.free(i)),
                     ),
             );
+        }
+        if self.party == 2 && !self.cells.is_empty() {
+            self.pair.set_disabled(self.best_pair().is_none());
+            self.pair_focus &= !self.pair.is_disabled();
+            let size = self.pair.measure(Constraints::loose(r.size()), ctx);
+            let area = Rect::new(
+                mid - size.width * 0.5,
+                r.y + Self::header(t) + self.room(t) + s.s8 + s.s2,
+                size.width,
+                size.height,
+            );
+            node.children
+                .push(self.pair.layout(area, &self.pair_context(ctx)));
         }
         node
     }
@@ -312,9 +405,17 @@ impl Widget for SeatPicker {
                 } else {
                     p.text
                 };
+                let mut place = cushion;
+                if let Some(detail) = self.details.get(&self.seats[i]) {
+                    place.height *= 0.5;
+                    let mut lower = place;
+                    lower.y += place.height - s.s0_5;
+                    place.y += s.s0_5;
+                    line_label(c, lower, detail, a.label, FontWeight::Regular, ink, true);
+                }
                 line_label(
                     c,
-                    cushion,
+                    place,
                     &self.seats[i],
                     a.copy,
                     FontWeight::SemiBold,
@@ -344,13 +445,13 @@ impl Widget for SeatPicker {
                     p.muted,
                 );
             }
-            if self.cursor == Some(i) && ctx.is_focus_visible(self.id) {
+            if !self.pair_focus && self.cursor == Some(i) && ctx.is_focus_visible(self.id) {
                 c.draw_focus_ring(base, shape, t.focus_width, t.focus_offset, p.focus);
             }
         }
         let y = map.bottom() + s.s2;
         let legend = [
-            ("Free", p.muted),
+            ("Open", p.muted),
             ("Yours", p.accent_ink),
             ("Taken", p.border_strong),
         ];
@@ -380,6 +481,9 @@ impl Widget for SeatPicker {
                 false,
             );
         }
+        if self.party == 2 {
+            self.pair.paint(c, &self.pair_context(ctx));
+        }
     }
     fn handle_event(&mut self, e: &Event, ctx: &UiContext<'_>) -> EventResponse {
         let Some(i) = self.cursor else {
@@ -389,9 +493,37 @@ impl Widget for SeatPicker {
             request_focus: true,
             ..EventResponse::HANDLED_REPAINT
         };
+        let pair = self.party == 2 && !self.pair.is_disabled();
+        if let Event::KeyDown {
+            key: Key::Tab,
+            modifiers,
+            ..
+        } = e
+        {
+            if ctx.focused.is_none()
+                || (ctx.is_focused(self.id) && pair && self.pair_focus == modifiers.shift)
+            {
+                self.pair_focus = pair
+                    && if ctx.focused.is_none() {
+                        modifiers.shift
+                    } else {
+                        !modifiers.shift
+                    };
+                return focus;
+            }
+            return EventResponse::IGNORED;
+        }
+        let extra = if pair {
+            let result = self.pair.handle_event(e, &self.pair_context(ctx));
+            if result.handled {
+                return self.pair_response(result);
+            }
+            result
+        } else {
+            EventResponse::IGNORED
+        };
         match *e {
-            Event::KeyDown { key: Key::Tab, .. } if ctx.focused.is_none() => return focus,
-            Event::KeyDown { key, .. } if ctx.is_focused(self.id) => {
+            Event::KeyDown { key, .. } if ctx.is_focused(self.id) && !self.pair_focus => {
                 let n = self.seats.len();
                 let target = match key {
                     Key::ArrowLeft => (0..i).rev().find(|&j| self.free(j)),
@@ -419,6 +551,7 @@ impl Widget for SeatPicker {
                 if self.pressed.is_none() {
                     return EventResponse::IGNORED;
                 }
+                self.pair_focus = false;
                 self.cursor = self.pressed;
                 return focus;
             }
@@ -429,7 +562,8 @@ impl Widget for SeatPicker {
                     needs_repaint: old != self.hover,
                     cursor: self.hover.map(|_| crate::input::CursorIcon::Pointer),
                     ..EventResponse::IGNORED
-                };
+                }
+                .merge(extra);
             }
             Event::PointerUp {
                 pos,
@@ -448,9 +582,9 @@ impl Widget for SeatPicker {
                     ..EventResponse::IGNORED
                 };
             }
-            _ => return EventResponse::IGNORED,
+            _ => return extra,
         }
-        EventResponse::HANDLED_REPAINT
+        EventResponse::HANDLED_REPAINT.merge(extra)
     }
     fn handle_accessibility_action(
         &mut self,
@@ -458,10 +592,17 @@ impl Widget for SeatPicker {
         a: &AccessAction,
         ctx: &UiContext<'_>,
     ) -> EventResponse {
+        if id == self.pair.id() && self.party == 2 && !self.pair.is_disabled() {
+            let result = self
+                .pair
+                .handle_accessibility_action(id, a, &self.pair_context(ctx));
+            return self.pair_response(result);
+        }
         if matches!(a, AccessAction::Press | AccessAction::Focus) {
             if let Some(i) =
                 (0..self.seats.len()).find(|&i| self.id.derived(i as u32) == id && self.free(i))
             {
+                self.pair_focus = false;
                 self.cursor = Some(i);
                 if *a == AccessAction::Press {
                     self.toggle(i);

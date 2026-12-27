@@ -17,6 +17,7 @@ caption: Choose an hour to see the sky change over the valley.
 | Seek by chapter in a podcast or audiobook | [`EpisodePlayer`](#episodeplayer) |
 | Choose a photo edit and compare it with the original | [`PhotoPicker`](#photopicker) |
 | Choose train or bus seats together by the window or aisle | [`SeatPicker`](#seatpicker) |
+| Follow live sports scores, the game clock and the lead | [`Scoreboard`](#scoreboard) |
 
 For the panels that compare readings, data comes from your app. Call `set_pages` and redraw when they change.
 The panel keeps the same index where possible. Use `select` for a particular
@@ -218,11 +219,36 @@ use rusty_gui::prelude::*;
 let mut coach = SeatPicker::new("Coach 4", [
     ["6A", "6B", "6C", "6D"],
     ["7A", "7B", "7C", "7D"],
-]).with_party_size(2);
+]).with_party_size(2).with_details([("7C", "$18"), ("7D", "$18")]);
 coach.set_taken(["6A", "7B"]);
 coach.select(["7C", "7D"]);
 ```
 
 Tap a seat or move with the arrow keys and press Space or Enter to toggle it. Home and End find the first and last available seats. A single passenger can switch directly. For a full party, deselect one before adding another.
 
+For two passengers, tap **Best 2 together** or Tab from the map and press Enter. This keeps the first possible choice and fills its neighbor, otherwise taking the first free pair in row order. It never crosses the aisle. Use `with_details` for short prices or classes. These labels do not affect ranking.
+
 Each row has two places on either side of the aisle. Use a unique short label per seat or an empty string for a gap. Refresh availability with `set_taken`. A lost seat also triggers `take_changed`. The app confirms reservations.
+
+## Scoreboard
+
+Follow live sports scores, the game clock and the lead.
+
+```shot
+name: widget-score
+frame: window
+alt: Kites and Finches in the third quarter with scores of 72 and 64
+```
+
+```rust
+use rusty_gui::prelude::*;
+
+let game = MatchScore::from_periods("Q3", "Kites", "Finches", [
+    ("Q1", 21, 23), ("Q2", 28, 19), ("Q3", 23, 22),
+]).with_time_left(std::time::Duration::from_secs(252));
+let scores = Scoreboard::new([game]);
+```
+
+One game stands alone. For multiple games, tap an arrow or use Left and Right to move between matches. Screen readers hear both team names and scores.
+
+Use `MatchScore::from_periods` to total individual periods including overtime and `with_badges` to include team artwork. Pass new scores and remaining time with `set_pages` when the feed changes. The clock stays still between updates. Supply the period or final status and nonnegative points for two sides. Long names shorten in the display.

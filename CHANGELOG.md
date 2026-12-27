@@ -34,6 +34,8 @@
 - `SeriesChart::periods` links earlier and later readings and shows the signed change. Funnel shares now use consistent precision.
 - `SeriesChart::goals` compares actuals with optional goals. A check means reached. Use `most_behind_first()` to order by shortfall. Selection indices still refer to the input.
 - **`SeatPicker`** lets passengers choose adjacent window and aisle seats and reports when a chosen seat becomes unavailable.
+- **`Scoreboard`** shows the leading team in bold, the margin and a breakdown by period, with optional team badges and an app-supplied game clock.
+- **`SeatPicker`** offers a side-by-side pair in one press, shows optional prices or classes and reports when a chosen seat becomes unavailable.
 - **`PhotoPicker`** compares edits with the original using `CompareSlider::set_after`. A thumbnail changes the preview and keeps the divider in place. The episode player now shows a small tooltip directly above each chapter mark.
 - **`EpisodePlayer`** brings the waveform into the card, shows chapter ranges and elapsed and total time, and opens a chapter list from the title. Hover over chapter marks for names.
 - **`SoundTrack::with_chapters`** adds podcast chapter navigation through the waveform’s existing seek queue.
