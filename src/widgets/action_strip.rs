@@ -78,6 +78,16 @@ impl ActionStrip {
         self.items.push((key.into(), label.into(), icon, selected));
         self
     }
+    /// Key of the control under the pointer, or an empty text, for a widget that paints its own.
+    #[must_use]
+    pub fn hovered(&self) -> &str {
+        &self.hover
+    }
+    /// Key of the control that is held down, or an empty text.
+    #[must_use]
+    pub fn pressed(&self) -> &str {
+        &self.pressed
+    }
     /// Consume the most recent activation from standalone event dispatch.
     pub fn take_action(&mut self) -> Option<String> {
         self.pending.take()

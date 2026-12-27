@@ -383,6 +383,8 @@ pub mod fields;
 pub mod studio;
 pub use studio::*;
 pub mod figures;
+pub mod glance;
+pub use glance::*;
 pub mod scenes;
 pub use scenes::*;
 pub mod file_browser;

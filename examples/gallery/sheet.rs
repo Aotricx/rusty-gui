@@ -4,6 +4,7 @@ use rusty_gui::{AccessAction, prelude::*};
 use std::{env, time::Instant};
 
 /// Samples by name.
+#[allow(dead_code)]
 pub type Samples = [(&'static str, fn() -> Box<dyn Widget>)];
 
 /// A sample whose type is only known when the program runs.
@@ -46,7 +47,17 @@ impl Widget for Sample {
 
 /// Opens a window with the samples, or one of them, or renders a picture:
 /// `--widget NAME`, `--snapshot FILE`, `--light`, `--compact`, `--reduced`, `--width N`, `--at MS`.
+#[allow(dead_code)]
 pub fn run(title: &str, samples: &Samples) -> Result<(), Box<dyn std::error::Error>> {
+    run_wide(title, samples, 560)
+}
+
+/// [`run`] with another width for a desktop.
+pub fn run_wide<F: Fn() -> Box<dyn Widget>>(
+    title: &str,
+    samples: &[(&'static str, F)],
+    desktop: u32,
+) -> Result<(), Box<dyn std::error::Error>> {
     let mut args = env::args().skip(1);
     let (mut snapshot, mut name, mut theme) = (None, None, Theme::default_dark());
     let (mut compact, mut width, mut at) = (false, None, 0.);
@@ -76,7 +87,7 @@ pub fn run(title: &str, samples: &Samples) -> Result<(), Box<dyn std::error::Err
         let names: Vec<_> = samples.iter().map(|s| s.0).collect();
         return Err(format!("Unknown widget name. There are {}", names.join(", ")).into());
     }
-    let width = width.unwrap_or(if compact { 390 } else { 560 });
+    let width = width.unwrap_or(if compact { 390 } else { desktop });
     let Some(path) = snapshot else {
         let window = WindowConfig::desktop(title, width, 760, theme);
         run_window(window, Scrollable::new(app))?;

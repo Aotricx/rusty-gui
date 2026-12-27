@@ -146,25 +146,8 @@ impl<T: ScenePage> ScenePanel<T> {
         if !art.is_empty() {
             c.push_clip(art);
             item.draw(c, art, t);
-            // The canvas clip is rectangular. Mask the four outer wedges back to the surface.
-            let radius = CornerRadii::all(t.radii.xxl)
-                .inner(s.s4)
-                .top_left
-                .min(art.height.min(art.width) * 0.5);
-            if radius > 0. {
-                for (x, y) in [(0., 0.), (1., 0.), (0., 1.), (1., 1.)] {
-                    let corner = at(art, x, y);
-                    let mut mask = vec![corner];
-                    for i in 0..=12 {
-                        let angle = std::f32::consts::FRAC_PI_2 * i as f32 / 12.;
-                        mask.push(Point::new(
-                            corner.x + (1. - 2. * x) * radius * (1. - angle.cos()),
-                            corner.y + (1. - 2. * y) * radius * (1. - angle.sin()),
-                        ));
-                    }
-                    c.fill_polygon(&mask, p.surface);
-                }
-            }
+            let radius = CornerRadii::all(t.radii.xxl).inner(s.s4).top_left;
+            round_off(c, art, radius, p.surface);
             c.pop_clip();
         }
         let b = self.buttons(ctx);
@@ -307,6 +290,25 @@ impl<T: ScenePage> Widget for ScenePanel<T> {
     }
 }
 
+/// The canvas clip is rectangular. Masks the four outer wedges back to what is around `art`.
+pub(super) fn round_off(c: &mut Canvas<'_>, art: Rect, radius: f32, around: Color) {
+    let radius = radius.min(art.height.min(art.width) * 0.5);
+    if radius <= 0. {
+        return;
+    }
+    for (x, y) in [(0., 0.), (1., 0.), (0., 1.), (1., 1.)] {
+        let corner = at(art, x, y);
+        let mut mask = vec![corner];
+        for i in 0..=12 {
+            let angle = std::f32::consts::FRAC_PI_2 * i as f32 / 12.;
+            mask.push(Point::new(
+                corner.x + (1. - 2. * x) * radius * (1. - angle.cos()),
+                corner.y + (1. - 2. * y) * radius * (1. - angle.sin()),
+            ));
+        }
+        c.fill_polygon(&mask, around);
+    }
+}
 fn at(r: Rect, x: f32, y: f32) -> Point {
     Point::new(r.x + r.width * x, r.y + r.height * y)
 }
