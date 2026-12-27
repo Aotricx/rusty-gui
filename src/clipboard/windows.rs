@@ -133,6 +133,13 @@ fn replace(blocks: Vec<(u32, Block)>) -> Result<(), ClipboardError> {
 }
 
 fn text_block(text: &str) -> Result<(u32, Block), ClipboardError> {
+    // CF_UNICODETEXT ends at the first zero. Fail before replacing the old
+    // clipboard, so a cut keeps the entire selection in the document.
+    if text.contains('\0') {
+        return Err(ClipboardError::Failed(
+            "Windows clipboard text cannot contain a null character".into(),
+        ));
+    }
     let bytes: Vec<u8> = text
         .encode_utf16()
         .chain([0])
@@ -300,6 +307,13 @@ impl Clipboard for WindowsClipboard {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cutting_text_must_not_lose_everything_after_a_null() {
+        // Exercise the write preparation without replacing the test runner's clipboard.
+        assert!(text_block("before\0after").is_err());
+        assert!(text_block("before🙂after").is_ok());
+    }
 
     // Registering formats does not touch the clipboard of the person running the tests.
     #[test]
