@@ -64,6 +64,7 @@ type Sample = (&'static str, fn() -> Box<dyn Widget>);
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Navigation {
+    Sideways,
     Full,
     Short(usize),
 }
@@ -72,11 +73,10 @@ impl Navigation {
     fn fit(width: f32, ctx: &UiContext<'_>) -> Self {
         let t = ctx.theme;
         let s = t.spacing;
-        let (size, gap) = if ctx.compact {
-            (t.type_scale.copy_lg, s.touch_gap)
-        } else {
-            (t.type_scale.copy, s.s1)
-        };
+        if ctx.compact {
+            return Self::Sideways;
+        }
+        let (size, gap) = (t.type_scale.copy, s.s1);
         // Account for both Tabs and Caption insets. A wider system font may
         // require shorter captions but still have room for one row.
         let measure = |text: &str| {
@@ -104,36 +104,44 @@ impl Navigation {
             .fold(0., f32::max);
         Self::Short(if narrow <= single {
             SECTIONS.len()
-        } else if narrow <= slot(SECTIONS.len().div_ceil(2), s.s3) {
-            // Two even rows.
-            SECTIONS.len().div_ceil(2)
-        } else if narrow <= slot(5, s.s3) {
-            // Rows of five.
-            5
         } else {
-            4
+            // Two even rows, or fewer columns in a very narrow desktop window.
+            let fit = ((width - 2. * s.s3 + gap) / (narrow + gap)) as usize;
+            SECTIONS.len().div_ceil(2).min(fit.max(1))
         })
     }
 
     fn columns(self) -> usize {
         match self {
-            Self::Full => SECTIONS.len(),
+            Self::Full | Self::Sideways => SECTIONS.len(),
             Self::Short(columns) => columns,
         }
     }
 
     fn tabs(self, section: &str) -> Tabs {
-        Tabs::new(
+        let tabs = Tabs::new(
             SECTIONS
                 .iter()
                 .map(|&(id, full, short)| {
-                    TabItem::new(id, if self == Self::Full { full } else { short })
+                    TabItem::new(
+                        id,
+                        if matches!(self, Self::Short(_)) {
+                            short
+                        } else {
+                            full
+                        },
+                    )
                 })
                 .collect(),
         )
         .with_columns(self.columns())
         .with_selected(section)
-        .with_label("Gallery sections")
+        .with_label("Gallery sections");
+        if self == Self::Sideways {
+            tabs.with_sideways_scroll()
+        } else {
+            tabs
+        }
     }
 }
 
@@ -1217,12 +1225,7 @@ impl Panel {
                         // The browser scrolls its own content. Keep the footer on screen
                         // whenever the toolbar and a usable preview will both fit.
                         let available = viewport_height - 2. * s.s5;
-                        let minimum = t.control_heights.touch
-                            * if ctx.compact && matches!(item, Item::Browser(_)) {
-                                11.
-                            } else {
-                                12.
-                            };
+                        let minimum = t.control_heights.touch * 12.;
                         // On shorter phones the header already has to scroll.
                         // Give the file grid room to move with the page.
                         if !ctx.compact
@@ -1867,27 +1870,27 @@ impl Widget for GalleryApp {
         let s = t.spacing;
         let single = ctx.compact || window.width < 900.;
         let navigation = Navigation::fit(window.width, ctx);
-        let wrapped = navigation.columns() < SECTIONS.len();
+        let tight = ctx.compact || navigation.columns() < SECTIONS.len();
         if navigation != self.navigation {
             let tabs = navigation.tabs(self.tabs.selected().unwrap_or("themes"));
             if self.focus == Some(self.tabs.id()) {
                 self.focus = Some(tabs.id());
             }
             self.tabs = tabs;
-            self.header = PageHeader::new(if wrapped {
+            self.header = PageHeader::new(if tight {
                 "Gallery"
             } else {
                 "rusty-gui Gallery"
             });
             self.navigation = navigation;
         }
-        let margin = if wrapped { s.s3 } else { s.s8 };
+        let margin = if tight { s.s3 } else { s.s8 };
         let x = window.x + margin;
         let width = window.width - 2. * margin;
         let h = ctx
             .control_height()
             .max(font::line_height(t.type_scale.display));
-        // On a phone the page takes its header along, which would fill half of the screen.
+        // On a phone the page takes its header along.
         let gone = if ctx.compact { self.scroll } else { 0. };
         let y = window.y + if ctx.compact { s.s2 } else { s.s4 } - gone;
         let loose = Constraints::loose(Size::new(width, h));
@@ -1911,7 +1914,7 @@ impl Widget for GalleryApp {
             x,
             y + h + if ctx.compact { s.touch_gap } else { s.s3 },
             width,
-            if wrapped {
+            if tight {
                 self.tabs.measure(limits(width), ctx).height
             } else {
                 ctx.control_height().max(t.control_heights.lg)
