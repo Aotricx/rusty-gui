@@ -360,11 +360,113 @@ fn chapter_controls_seek_the_existing_waveform_and_follow_scrubbing() {
             assert_eq!(h.widget.take_event(), Some(SoundTrackEvent::Seek(sec(200))));
             h.widget.set_position(sec(30));
             assert_eq!(h.widget.chapter().as_deref(), Some("Beginning"));
-            h.press_key(Key::Tab);
+            h.press_key(Key::Tab); // Chapter list
+            h.press_key(Key::Tab); // Waveform
             h.press_key(Key::End);
             assert_eq!(h.widget.chapter().as_deref(), Some("Home"));
             assert_eq!(h.widget.take_event(), Some(SoundTrackEvent::Seek(sec(300))));
             assert!(!h.is_tick_armed());
         }
     }
+}
+
+#[test]
+fn choose_a_distant_chapter_or_close_without_seeking() -> Result<(), String> {
+    use std::time::Duration;
+    let sec = Duration::from_secs;
+    for theme in [Theme::default_dark(), Theme::default_light()] {
+        for touch in [false, true] {
+            let mut t = theme.clone();
+            t.motion.reduced = touch;
+            let book = SoundTrack::new(vec![], sec(900)).with_chapters(
+                "An orchard",
+                (0..30).map(|i| Chapter::new(sec(i * 30), format!("Path {}", i + 1))),
+            );
+            let mut h = HeadlessHost::new(book, t, if touch { 320 } else { 560 }, 420, 2., touch);
+            h.click_on("Choose chapter")?;
+            let issues = h.audit();
+            assert!(issues.is_empty(), "{issues:?}");
+            assert!(
+                h.accessibility_tree()
+                    .iter()
+                    .any(|node| node.label.contains("Path 2") && node.label.contains("0:30"))
+            );
+            if touch {
+                let tree = h.accessibility_tree();
+                let start = tree
+                    .iter()
+                    .find(|n| n.label.starts_with("Path 3 "))
+                    .ok_or("Missing third row")?
+                    .bounds
+                    .center();
+                let end = Point::new(start.x, start.y - 110.);
+                let button = MouseButton::Left;
+                let modifiers = Modifiers::default();
+                for e in [
+                    Event::PointerDown {
+                        pos: start,
+                        button,
+                        modifiers,
+                    },
+                    Event::PointerMove(end),
+                    Event::PointerUp {
+                        pos: end,
+                        button,
+                        modifiers,
+                    },
+                ] {
+                    h.dispatch_pointer(&e, PointerInfo::new(0, PointerKind::Touch));
+                }
+                assert!(
+                    !h.accessibility_tree()
+                        .iter()
+                        .any(|n| n.label.starts_with("Path 1 "))
+                );
+            }
+            h.press_key(Key::End);
+            h.press_key(Key::Escape);
+            assert_eq!(h.widget.take_event(), None);
+            h.press_key(Key::ArrowDown);
+            h.press_key(Key::End);
+            h.press_key(Key::Enter);
+            assert_eq!(h.widget.take_event(), Some(SoundTrackEvent::Seek(sec(870))));
+            assert_eq!(h.widget.chapter().as_deref(), Some("Path 30"));
+            h.click_on("Choose chapter")?;
+            let row = h
+                .accessibility_tree()
+                .iter()
+                .find(|node| node.label.contains("Path 29"))
+                .map(|node| node.bounds.center())
+                .ok_or("No penultimate chapter")?;
+            let button = MouseButton::Left;
+            let modifiers = Modifiers::default();
+            for event in [
+                Event::PointerDown {
+                    pos: row,
+                    button,
+                    modifiers,
+                },
+                Event::PointerUp {
+                    pos: row,
+                    button,
+                    modifiers,
+                },
+            ] {
+                h.dispatch_pointer(
+                    &event,
+                    PointerInfo::new(
+                        0,
+                        if touch {
+                            PointerKind::Touch
+                        } else {
+                            PointerKind::Mouse
+                        },
+                    ),
+                );
+            }
+            assert_eq!(h.widget.take_event(), Some(SoundTrackEvent::Seek(sec(840))));
+            assert!(h.audit().is_empty());
+        }
+    }
+    Ok(())
 }

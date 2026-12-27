@@ -145,7 +145,7 @@ Seek by chapter in a podcast or audiobook.
 ```shot
 name: widget-episode
 frame: window
-alt: The second chapter of The hidden orchard above one playable waveform
+alt: Chapter two of The hidden orchard with its time range, waveform and elapsed and total time
 ```
 
 ```rust
@@ -160,6 +160,14 @@ let player = audio.with_chapters("Orchard", [
 ]);
 ```
 
-Tap an arrow to seek by chapter. On the waveform use Space to play or pause, Left and Right for five seconds or drag to seek.
+Tap the title or focus it and press Enter to choose a chapter by name and start time.
+Scroll through the list, type the start of a title, or use Up, Down, Home and End.
+Enter jumps to the highlighted chapter. Escape keeps your place.
+Use the two arrows for adjacent chapters.
+
+The title shows the chapter’s start and end. Ticks above the waveform mark chapter
+starts. Hover near a tick for its name. Beside the wave, the elapsed time comes
+first and the total length second. Drag to seek or use Left and Right for five
+seconds at a time. Space plays or pauses when the waveform has focus.
 
 Pass known recording length and chapter starts. Connect `take_event` to your player and feed its status to `follow`. The example is silent. Use `Chapter::with_cover` to provide your own picture.

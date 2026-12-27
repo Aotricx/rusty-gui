@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **`EpisodePlayer`** brings the waveform into the card, shows chapter ranges and elapsed and total time, and opens a chapter list from the title. Hover over chapter marks for names.
+
 - **`SoundTrack::with_chapters`** adds podcast chapter navigation through the waveform’s existing seek queue.
 
 - **`HabitGarden`** names the days and goal unit and shows a seed while today is still open.
