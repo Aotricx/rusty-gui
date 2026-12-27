@@ -671,3 +671,25 @@ fn only_requested_pictures_count_as_failed() {
     assert!(there(&mut host, "Seating chart · Picture unavailable"));
     assert!(store.borrow().picture_cache.summary().contains("1 failed"));
 }
+
+#[test]
+fn an_empty_local_inbox_can_still_reach_older_mail() {
+    let (mut host, store) = wide("mail");
+    store.borrow_mut().set_online(false);
+    let ids: Vec<_> = store
+        .borrow()
+        .mails
+        .iter()
+        .filter(|m| m.folder == "inbox")
+        .map(|m| m.id)
+        .collect();
+    store.borrow_mut().move_mail(&ids, "archive");
+    settle(&mut host);
+    assert!(there(&mut host, "Go online for older mail"));
+    assert!(!there(&mut host, "Nothing here"));
+    store.borrow_mut().set_online(true);
+    settle(&mut host);
+    host.step_tick(2000.);
+    settle(&mut host);
+    assert!(mails_in(&store.borrow(), "inbox") > 0);
+}

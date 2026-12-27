@@ -1238,6 +1238,7 @@ fn extensions() -> Vec<Extension> {
         newer: None,
         installed,
         on: installed,
+        state: super::extensions::State::Ready,
     };
     vec![
         Extension {
@@ -1254,6 +1255,7 @@ fn extensions() -> Vec<Extension> {
         },
         Extension {
             newer: Some("Summer"),
+            state: super::extensions::State::Failed,
             ..ext(
                 "polls",
                 "Quick polls",

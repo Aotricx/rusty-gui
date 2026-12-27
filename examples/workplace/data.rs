@@ -389,6 +389,7 @@ pub struct Extension {
     pub asks: &'static [&'static str],
     pub version: &'static str,
     pub newer: Option<&'static str>,
+    pub state: super::extensions::State,
     pub installed: bool,
     pub on: bool,
 }
