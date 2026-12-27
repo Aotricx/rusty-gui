@@ -101,7 +101,6 @@ pub use crate::widget::{
     LayerEntry, LayerKind, LayerStack, Shared, UiContext, Widget, WidgetId, shared,
 };
 pub use crate::widgets::FileTarget;
-pub use crate::widgets::ListAction;
 pub use crate::widgets::MatrixView;
 pub use crate::widgets::agent::quota_window::{QuotaWindow, ResetState};
 pub use crate::widgets::agent::workbench::{
@@ -127,6 +126,7 @@ pub use crate::widgets::navigation_tree::{NavigationEvent, NavigationNode, Navig
 pub use crate::widgets::reveal_actions::{ActionPlacement, RevealActions};
 pub use crate::widgets::textbox::EditError;
 pub use crate::widgets::time_grid::{GridHit, TimeGrid, TimeSlot};
+pub use crate::widgets::{ActionList, ListAction};
 pub use crate::widgets::{
     ActionStrip, ActivityIndicator, ActivityRail, ActivityState, ActivityStep, AdaptivePanel,
     Agenda, AgendaAction, AgentAvatar, AgentCard, AgentPointer, AnimatedImage, ArtifactAction,

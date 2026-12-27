@@ -521,7 +521,7 @@ pub use kept::Kept;
 pub use key_scope::KeyScope;
 pub use lazy::Lazy;
 pub use list::suggestion_list::{Suggestion, SuggestionGroup, SuggestionList};
-pub use list::{List, ListAction, ListRow, ListRowItem, ListVariant};
+pub use list::{ActionList, List, ListAction, ListRow, ListRowItem, ListVariant};
 pub use live_note::{LiveNote, NoteMode};
 pub use log_view::{LogAction, LogRecord, LogView};
 pub use markdown::MarkdownView;

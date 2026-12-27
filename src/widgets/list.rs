@@ -11,7 +11,7 @@ use crate::{
     WidgetRole, font,
     overlay::{scrolled_height, uncovered},
 };
-pub use actions::ListAction;
+pub use actions::{ActionList, ListAction};
 
 /// The data for a selectable list row.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -635,7 +635,6 @@ impl Widget for List {
             }
             root.children.push(row);
         }
-        self.layout_buttons(&mut root, ctx);
         root
     }
     fn paint(&self, c: &mut Canvas<'_>, ctx: &UiContext<'_>) {
@@ -746,12 +745,8 @@ impl Widget for List {
             }
         }
         c.pop_clip();
-        self.paint_buttons(c, ctx);
     }
     fn handle_event(&mut self, e: &Event, ctx: &UiContext<'_>) -> EventResponse {
-        if let Some(response) = self.actions_event(e, ctx) {
-            return response;
-        }
         let focused = ctx.is_focused(self.id);
         if let Event::KeyDown { key, .. } = *e {
             if focused {

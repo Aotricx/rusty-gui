@@ -2,7 +2,7 @@
 mod choices;
 use rusty_gui::prelude::*;
 
-fn page() -> WindowRoot<List> {
+fn page() -> WindowRoot<ActionList> {
     let mut rows = vec![
         ListRowItem::new("guide", "Field guide")
             .with_description(
@@ -26,7 +26,8 @@ fn page() -> WindowRoot<List> {
     let mut list = List::new(rows.clone())
         .with_label("Documents")
         .with_excerpts(true)
-        .with_variant(ListVariant::Plain);
+        .with_variant(ListVariant::Plain)
+        .with_actions();
     for row in &rows {
         list.set_row_icon(&row.id, IconName::File);
         list.set_row_actions(
