@@ -27,7 +27,7 @@ fn inspect(make: impl Fn(usize) -> SeriesChart, expected: &str) {
                     assert!(
                         tree.iter()
                             .any(|n| n.access_role == AccessRole::Cell && n.label == expected),
-                        "{tree:?}"
+                        "missing cell {expected}"
                     );
                     let a = h.widget.row_bounds(0).unwrap();
                     let b = h.widget.row_bounds(1).unwrap();
@@ -166,6 +166,36 @@ fn funnel_reports_conversion_and_step_losses() {
                 (0..n).map(|i| ("Step", if i == 0 { 200 } else { 75 })),
             )
         },
-        "Share of start 37.5%",
+        "Share of start 38%",
     );
+}
+
+#[test]
+fn periods_show_signed_change_across_zero() {
+    inspect(
+        |n| {
+            SeriesChart::periods(
+                "Results",
+                ["May", "June"],
+                (0..n).map(|_| ("North", 25., -15.)),
+            )
+        },
+        "Change −40",
+    );
+}
+
+#[test]
+fn one_small_share_sets_precision_for_every_stage() {
+    let mut h = HeadlessHost::new(
+        SeriesChart::funnel("Steps", [("A", 200), ("B", 75), ("C", 1)]).with_separators('.', ','),
+        Theme::default_dark(),
+        320,
+        450,
+        2.,
+        true,
+    );
+    let tree = h.accessibility_tree();
+    for s in ["100,0", "37,5", "0,5"] {
+        assert!(tree.find_by_name(&format!("Share of start {s}%")).is_some());
+    }
 }

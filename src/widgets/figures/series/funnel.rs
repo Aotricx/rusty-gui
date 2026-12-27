@@ -4,6 +4,7 @@ struct Stage {
     start: u64,
     previous: u64,
     max: u64,
+    digits: usize,
 }
 impl SeriesChart {
     /// A centered funnel in process order. Each stage shows its share of the first.
@@ -15,6 +16,9 @@ impl SeriesChart {
         let data: Vec<_> = data.into_iter().collect();
         let start = data.first().map_or(0, |v| v.1);
         let max = data.iter().map(|v| v.1).max().unwrap_or(0).max(1);
+        let digits = usize::from(data.iter().enumerate().any(|(i, (_, v))| {
+            u128::from(*v) * 100 < u128::from(start.max(data[i.saturating_sub(1)].1))
+        }));
         let mut previous = start;
         let rows = data
             .into_iter()
@@ -24,6 +28,7 @@ impl SeriesChart {
                     start,
                     previous,
                     max,
+                    digits,
                 };
                 previous = count;
                 Row::new(name, Some(stage))
@@ -39,7 +44,15 @@ impl Stage {
         if base == 0 {
             "—".into()
         } else {
-            format!("{}%", f.number(100. * self.count as f64 / base as f64))
+            format!(
+                "{}%",
+                super::super::write_number(
+                    100. * self.count as f64 / base as f64,
+                    self.digits,
+                    f.signs
+                        .unwrap_or_else(|| crate::locale::current().separators)
+                )
+            )
         }
     }
 }
