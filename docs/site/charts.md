@@ -12,6 +12,10 @@ caption: Tap a row or use the arrow keys to inspect it.
 | Who is furthest from their goal? | [Goals](#goals) |
 | Which stage loses the most people? | [Funnel](#funnel) |
 | Which values rose or fell, and by how much? | [Period comparison](#period-comparison) |
+| Did several series peak at the same time? | [Shared cursor](#shared-cursor) |
+| Where does each group send its share? | [Flows](#flows) |
+| Which groups have the widest spread around the median? | [Box plot](#box-plot) |
+| How did gains and losses change the balance? | [Waterfall](#waterfall) |
 
 Each `SeriesChart` exposes a table with named cells for screen readers. Give a large chart a finite height to page through the data without a second scroll area. Only visible rows are laid out and painted. Page Up, Page Down or the header arrows turn pages. Home and End jump to the ends. Read `active()` for the current selection and `take_pressed()` for activation. Both return the original zero-based index.
 
@@ -73,3 +77,75 @@ let chart = SeriesChart::periods("Visits", ["May", "June"], [("Mill", 475., 870.
 ```
 
 Tap a row or use the arrow keys and Enter to select it. Open circles mark the earlier period and solid dots the later one. Changes are signed differences in the original units. A nonfinite reading makes the pair unavailable.
+
+## Shared cursor
+
+Did several series peak at the same time?
+
+```shot
+name: widget-trends
+frame: window
+alt: Hourly arrivals in four sparklines with one shared cursor
+```
+
+```rust
+use rusty_gui::SeriesChart;
+
+let chart = SeriesChart::trends("Visits", [("Mill", vec![6., 15., 9.])]).with_positions(["Morning", "Noon", "Evening"]);
+```
+
+Tap a row or use the arrow keys and Enter to select it. Move across any line or use Left and Right to inspect the same sample in every row. Screen readers can increment or decrement a row. Samples start together at equal intervals. Missing tails have no value. Long lines use progressively smaller sets of extrema for drawing.
+
+## Flows
+
+Where does each group send its share?
+
+```shot
+name: widget-flows
+frame: window
+alt: Passengers moving from River and Hill to three destinations in ribbons sized by volume
+```
+
+```rust
+use rusty_gui::SeriesChart;
+
+let chart = SeriesChart::flows("Trips", [("Hill", "Port", 145.)]);
+```
+
+Tap a row or use the arrow keys and Enter to select it. Each ribbon joins a source to a destination. The scale covers the routes on the current page. Only finite nonnegative amounts contribute. From twelve routes the largest five appear first, or fewer when space is tight. Choose **Show all** or press Page Down to expand. Source dots match the ribbons.
+
+## Box plot
+
+Which groups have the widest spread around the median?
+
+```shot
+name: widget-box-plot
+frame: window
+alt: Wait times with the middle half boxed between minimum and maximum whiskers
+```
+
+```rust
+use rusty_gui::SeriesChart;
+
+let chart = SeriesChart::box_plot("Minutes", [("Lunch", vec![6., 10., 17., 22., 28.])]);
+```
+
+Tap a row or use the arrow keys and Enter to select it. The numbers show the range followed by the median. Quartiles interpolate between adjacent sorted samples. Nonfinite values are omitted and groups without readings remain visible.
+
+## Waterfall
+
+How did gains and losses change the balance?
+
+```shot
+name: widget-waterfall
+frame: window
+alt: Stock changes with directional bars and balances after each step
+```
+
+```rust
+use rusty_gui::SeriesChart;
+
+let chart = SeriesChart::waterfall("Stock", 350., [("Delivery", 280.), ("Orders", -145.)]);
+```
+
+Tap a row or use the arrow keys and Enter to select it. Supply an opening value and signed changes in order. Each arrow runs from the previous balance to the next. A missing change makes subsequent balances unknown.

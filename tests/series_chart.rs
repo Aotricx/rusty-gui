@@ -199,3 +199,114 @@ fn one_small_share_sets_precision_for_every_stage() {
         assert!(tree.find_by_name(&format!("Share of start {s}%")).is_some());
     }
 }
+
+#[test]
+fn sparklines_read_the_same_sample_together() {
+    inspect(
+        |n| SeriesChart::trends("Results", (0..n).map(|_| ("Peak", vec![1., 2., 3.]))),
+        "Value 3",
+    );
+    let mut h = hand::Hand::new(SeriesChart::trends(
+        "Daily",
+        [("A", vec![1., 2., 3.]), ("B", vec![7., 8., 9.])],
+    ));
+    h.tap(h.host.widget.row_bounds(0).unwrap().center());
+    assert_eq!(h.host.widget.sample(), Some(1));
+    assert!(
+        h.host
+            .accessibility_tree()
+            .find_by_name("Value 8")
+            .is_some()
+    );
+    h.host.focused = Some(h.host.widget.id());
+    h.host.press_key(Key::ArrowLeft);
+    assert!(
+        h.host
+            .accessibility_tree()
+            .find_by_name("Value 7")
+            .is_some()
+    );
+}
+
+#[test]
+fn a_long_series_keeps_every_sample_for_the_cursor() {
+    let mut h = hand::Hand::new(SeriesChart::trends(
+        "Daily",
+        [("A", (0..100_000).map(f64::from).collect())],
+    ));
+    h.host.render();
+    h.host.focused = Some(h.host.widget.id());
+    h.host.press_key(Key::ArrowLeft);
+    assert_eq!(h.host.widget.sample(), Some(99998));
+}
+
+#[test]
+fn one_header_names_the_shared_hour_and_resets_on_leave() {
+    let mut h = hand::Hand::new(
+        SeriesChart::trends("Visits", [("Hall", vec![5., 9.])]).with_positions(["Noon", "1 PM"]),
+    );
+    assert_eq!(
+        h.host.accessibility_tree().root.description.as_deref(),
+        Some("1 PM")
+    );
+    h.host.focused = Some(h.host.widget.id());
+    h.host.press_key(Key::ArrowLeft);
+    assert_eq!(
+        h.host.accessibility_tree().root.description.as_deref(),
+        Some("Noon")
+    );
+    h.host.dispatch(&Event::FocusLost);
+    assert_eq!(h.host.widget.sample(), Some(1));
+}
+
+#[test]
+fn flows_name_both_groups_and_the_amount() {
+    inspect(
+        |n| SeriesChart::flows("Results", (0..n).map(|i| ("Bay", format!("Pier {i}"), 12.))),
+        "From Bay",
+    );
+}
+
+#[test]
+fn boxes_interpolate_quartiles_after_ignoring_missing_samples() {
+    inspect(
+        |n| {
+            SeriesChart::box_plot(
+                "Results",
+                (0..n).map(|_| ("Pier", vec![90., 30., 10., f64::NAN, 40.])),
+            )
+        },
+        "Lower quartile 25",
+    );
+}
+
+#[test]
+fn show_all_reveals_smaller_routes_without_losing_input_indices() {
+    let mut h = hand::Hand::new(SeriesChart::flows(
+        "Trips",
+        (0..12).map(|i| ("Bay", format!("Pier {i}"), i as f64)),
+    ));
+    let tree = h.host.accessibility_tree();
+    let button = tree.find_by_name("Show all").unwrap();
+    assert!(h.host.widget.row_bounds(0).is_none());
+    h.tap(h.host.widget.row_bounds(11).unwrap().center());
+    assert_eq!(h.host.widget.take_pressed(), Some(11));
+    h.tap(button.bounds.center());
+    assert!(
+        h.host
+            .accessibility_tree()
+            .find_by_name("Show all")
+            .is_none()
+    );
+    h.host.focused = Some(h.host.widget.id());
+    h.host.press_key(Key::End);
+    assert_eq!(h.host.widget.active(), Some(0));
+}
+
+#[test]
+fn waterfall_keeps_a_running_balance_through_decreases() {
+    inspect(
+        |n| SeriesChart::waterfall("Results", 30., (0..n).map(|_| ("Out", -20.))),
+        "Balance −10",
+    );
+}
