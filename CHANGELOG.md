@@ -18,10 +18,9 @@
 - `RetrievalView::with_claim(sentence, [1, 3])` traces a sentence to the passages cited under those numbers. Switch between Evidence and Used to compare its sources with the rest of the answer. A citation records attribution and makes no claim about truth.
 - `Plan::revise` replaces a checklist in place, keeps it open or closed and shows why the next steps changed. Steps take the new order and keep their state when the text matches. Use `set_step_state` for progress. New and dropped steps stay marked for one revision. An empty reason clears the marks.
 - Use `MoodMeter::unknown` for a missing reading. `reading()` distinguishes missing data from zero. Call `set_value` when the measurement arrives and `clear_reading` if it expires.
-- **`ShortcutRecorder`** captures a key combination, or takes a suggested shortcut by touch. [Studio](docs/site/studio.md)
-- **`RepeatEditor`** Read a repeat rule in plain words as you choose a frequency, interval, weekdays and ending. Store the draft as `RepeatRule` and call `dates(start)` to plan the series. [Studio](docs/site/studio.md)
-- **`PermissionMatrix`** Compare what each role can do and change individual grants without disturbing locked settings. Press a role for All and None, or a lock to learn why it cannot change. [Studio](docs/site/studio.md)
-- **`ShortcutRecorder`** Capture a key combination or choose a suggested shortcut by touch. Report conflicts with `set_conflict`, restore a default with `set_value` and opt into unmodified printable keys with `with_plain_keys(true)`. [Studio](docs/site/studio.md)
+- **`RepeatEditor`** lets people read a repeat rule in plain words as you choose a frequency, interval, weekdays and ending. Store the draft as `RepeatRule` and call `dates(start)` to plan the series. [Studio](docs/site/studio.md)
+- **`PermissionMatrix`** compares what each role can do and changes individual grants without disturbing locked settings. Press a role for All and None, or a lock to learn why it cannot change. [Studio](docs/site/studio.md)
+- **`ShortcutRecorder`** captures a key combination, or takes a suggested one by touch. Report conflicts with `set_conflict`, restore a default with `set_value` and opt into unmodified printable keys with `with_plain_keys(true)`. [Studio](docs/site/studio.md)
 - **Media cues** `RangeSlider::with_named_markers` identifies cuts and `with_kept_length` shows how much remains. [Studio](docs/site/studio.md)
 - **Group scheduling** `Availability::with_people` shows busy times by person and offers common openings. [Studio](docs/site/studio.md)
 - **`SeriesChart::funnel`** shows how many people go on from stage to stage, and names the stage that loses the most.
@@ -31,12 +30,11 @@
 - `SeriesChart::trends` lets one cursor compare the same sample across a table of sparklines.
 - `SeriesChart::periods` links earlier and later readings and shows the signed change. Funnel shares now use consistent precision.
 - `SeriesChart::goals` compares actuals with optional goals. A check means reached. Use `most_behind_first()` to order by shortfall. Selection indices still refer to the input.
-- **`HabitGarden`** grows one plant for each day and counts the run of goals reached.
 - **`SeatPicker`** lets passengers choose adjacent window and aisle seats and reports when a chosen seat becomes unavailable.
 - **`PhotoPicker`** compares edits with the original using `CompareSlider::set_after`. A thumbnail changes the preview and keeps the divider in place. The episode player now shows a small tooltip directly above each chapter mark.
 - **`EpisodePlayer`** brings the waveform into the card, shows chapter ranges and elapsed and total time, and opens a chapter list from the title. Hover over chapter marks for names.
 - **`SoundTrack::with_chapters`** adds podcast chapter navigation through the waveform’s existing seek queue.
-- **`HabitGarden`** names the days and goal unit and shows a seed while today is still open.
+- **`HabitGarden`** grows one plant for each day, names the days and the unit of the goal, and shows a seed while today is still open.
 - **`TideChart`** compares consecutive tide turns by time and water level.
 - **`DaylightPanel`** draws the path from sunrise to sunset and counts daylight across midnight. Omit the current minute on other dates.
 - **`WorldClock`** compares local dates and analogue clocks with local calling hours. The weather strip uses softer clouds and hides the sun behind precipitation.
