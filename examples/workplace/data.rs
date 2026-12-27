@@ -404,6 +404,8 @@ pub struct Settings {
     pub quiet_to: u16,
     pub favorite_themes: BTreeSet<String>,
     pub previews: bool,
+    pub chat_previews: bool,
+    pub note_previews: bool,
     pub group_mail: bool,
     pub remote_pictures: bool,
     /// Addresses whose mails may load pictures from outside.
@@ -586,6 +588,8 @@ impl Data {
                 quiet_to: 7 * 60,
                 favorite_themes: ["lagoon/dark".to_owned()].into(),
                 previews: true,
+                chat_previews: true,
+                note_previews: true,
                 group_mail: true,
                 remote_pictures: false,
                 pictures_from: vec![],

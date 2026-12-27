@@ -495,3 +495,16 @@ the sample key and the default for new conversations. **Undo** restores both.
 
 In **Connections**, a notice explains why an account needs attention.
 Sign in again to resume delivery or cancel while the check runs.
+
+## Chat and note previews
+
+In **Settings → Chat and notes**, choose whether to see the latest message
+in a chat row and the first lines of a note below its title. Hiding chat
+previews also hides those messages on Home.
+
+## Checking an extension
+
+The number on **Extensions** counts installed extensions with an update
+available. Open **Tide clock** and choose **Test extension** or **Restart**.
+The card shows what is happening. When the panel is ready again, **View log**
+shows the result.

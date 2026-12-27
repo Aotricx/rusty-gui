@@ -441,6 +441,13 @@ impl Screen for Home {
 
 /// The last message of a chat on one line.
 pub fn preview(data: &Data, chat: &Chat) -> String {
+    if !data.settings.chat_previews {
+        return if chat.group {
+            format!("{} members", chat.people.len())
+        } else {
+            "Direct message".into()
+        };
+    }
     let Some(last) = chat.last() else {
         return "No messages yet".into();
     };

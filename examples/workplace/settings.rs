@@ -6,7 +6,7 @@ use super::{
 };
 use rusty_gui::{locale, prelude::*};
 
-const GROUPS: [(&str, IconName, &str); 7] = [
+const GROUPS: [(&str, IconName, &str); 8] = [
     ("Appearance", IconName::Palette, "Theme, density and text"),
     (
         "Notifications",
@@ -18,6 +18,7 @@ const GROUPS: [(&str, IconName, &str); 7] = [
     ("Shortcuts", IconName::Laptop, "Keyboard shortcuts"),
     ("Workspace", IconName::Settings, "Tools, help and updates"),
     ("Mail", IconName::Mail, "Conversations and pictures"),
+    ("Chat and notes", IconName::Chat, "List previews"),
 ];
 
 pub fn section(name: &str) -> Option<usize> {
@@ -34,6 +35,7 @@ pub fn section(name: &str) -> Option<usize> {
         "shortcuts",
         "workspace",
         "settings-mail",
+        "settings-previews",
     ]
     .iter()
     .position(|&key| key == name)
@@ -206,7 +208,7 @@ pub struct Settings {
     list: Shared<List>,
     index: Slot,
     detail: Slot,
-    groups: [Vec<Item>; 7],
+    groups: [Vec<Item>; GROUPS.len()],
     results: Vec<usize>,
     current: usize,
     pub appearance: Appearance,
@@ -218,6 +220,8 @@ pub struct Settings {
     online: Shared<Button>,
     usage: Shared<Button>,
     pages: Vec<(&'static str, Shared<Button>)>,
+    chat_previews: Shared<Switch>,
+    note_previews: Shared<Switch>,
     group_mail: Shared<Switch>,
     pictures: Shared<Switch>,
     /// Senders whose pictures are loaded.
@@ -297,6 +301,8 @@ impl Settings {
                 rest(),
             );
         let usage = shared(Button::new("View usage"));
+        let chat_previews = shared(Switch::new("").with_checked(prefs.chat_previews));
+        let note_previews = shared(Switch::new("").with_checked(prefs.note_previews));
         let group_mail = shared(Switch::new("").with_checked(data.settings.group_mail));
         let pictures = shared(Switch::new("").with_checked(data.settings.remote_pictures));
         let trusted = shared(
@@ -391,6 +397,20 @@ impl Settings {
                 )
                 .aliases("remote images privacy"),
             ],
+            vec![
+                Item::field(
+                    "Chat previews",
+                    "Show the last message in the chat list and on Home.",
+                    chat_previews.clone(),
+                )
+                .aliases("privacy"),
+                Item::field(
+                    "Note previews",
+                    "Show the first lines below each title in the notes list.",
+                    note_previews.clone(),
+                )
+                .aliases("privacy"),
+            ],
         ];
         let mut pages = vec![];
         for (id, title, hint, words) in [
@@ -470,6 +490,8 @@ impl Settings {
             offline,
             usage,
             pages,
+            chat_previews,
+            note_previews,
             group_mail,
             pictures,
             trusted,
@@ -714,10 +736,17 @@ impl Screen for Settings {
             &mut prefs.previews,
             &mut prefs.quiet_while_open,
             &mut prefs.sounds,
+            &mut prefs.chat_previews,
+            &mut prefs.note_previews,
             &mut prefs.group_mail,
             &mut prefs.remote_pictures,
         ];
-        let switches = self.alerts.iter().chain([&self.group_mail, &self.pictures]);
+        let switches = self.alerts.iter().chain([
+            &self.chat_previews,
+            &self.note_previews,
+            &self.group_mail,
+            &self.pictures,
+        ]);
         for (control, flag) in switches.zip(flags) {
             let checked = control.borrow().is_checked();
             if checked != *flag {

@@ -251,3 +251,30 @@ fn settings_theme_shortcut_works_while_reading_mail() {
     press(&mut host, "Shortcuts");
     assert!(there(&mut host, &app::data::keys(true, "D")));
 }
+
+#[test]
+fn hiding_previews_removes_message_and_note_text_from_list_rows() {
+    fn description(host: &mut HeadlessHost<Root>, name: &str) -> String {
+        host.accessibility_tree()
+            .iter()
+            .find(|n| n.label == name && n.access_role == rusty_gui::AccessRole::ListBoxOption)
+            .unwrap()
+            .description
+            .clone()
+            .unwrap_or_default()
+    }
+    let (mut host, _) = wide("chat");
+    let chat = description(&mut host, "Exhibition");
+    press(&mut host, "Notes");
+    let note = description(&mut host, "Opening checklist");
+    assert!(chat.contains("model from this morning"));
+    assert!(note.contains("Everything that"));
+    press(&mut host, "Settings");
+    press(&mut host, "Chat and notes");
+    press(&mut host, "Chat previews");
+    press(&mut host, "Note previews");
+    press(&mut host, "Chat");
+    assert!(!description(&mut host, "Exhibition").contains("model from this morning"));
+    press(&mut host, "Notes");
+    assert!(!description(&mut host, "Opening checklist").contains("Everything that"));
+}
