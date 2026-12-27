@@ -6,6 +6,11 @@
 use super::{draw_icon, line_label};
 use crate::{font, prelude::*};
 
+mod heart_rate;
+mod pulse;
+mod reading;
+pub use heart_rate::{HeartRate, HeartWords, HeartZone};
+
 mod line;
 mod navigation;
 mod street_map;

@@ -318,6 +318,13 @@ One subject in three real layouts: small (160 by 160), medium (340 by 160) and l
 | Switch, dim and tint a lamp | `RoomLight` | `RoomLight::new("Desk", 70.).with_kelvin(2700., [2200., 6500.])`, `with_scenes([LightScene::new("Reading", 80.)])`, `set_on`, `set_level`, `take_changes()` |
 | Your own subject in the same frame | `GlanceCard` | `begin(bounds, ctx)` returns the size, `part(key, place, ctx)` moves a part between sizes, `paint_card`, `paint_picture`, `paint_words`, `advance` on a tick |
 
+### Glance Cards
+Cards in three sizes, `GlanceSize::{Small, Medium, Large}`, with `with_size`, `set_size` and `set_state(GlanceState::Stale("4 min ago".into()))`. Guide for the body: [glance-body.md](site/glance-body.md). See `examples/glance_body.rs`.
+
+| Need | Widget | Key Constructors & Methods |
+|---|---|---|
+| A heart rate with live beats, hours of the day and zones | `HeartRate` | `HeartRate::new(72)`, `with_zones([HeartZone::new("Easy", 70, 95)])`, `with_resting`, `with_day`, `beat(832.)`, `set_bpm`, `selected_hour()` |
+
 ### Living Figures
 
 Guide: [figures.md](site/figures.md). See `examples/figures.rs`.
