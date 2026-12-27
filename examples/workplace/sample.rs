@@ -1307,3 +1307,108 @@ fn extensions() -> Vec<Extension> {
         ),
     ]
 }
+
+pub fn private() -> Data {
+    let mut data = sample();
+    data.private = true;
+    let address = "ada@home.example.com";
+    data.people[ME] = person("Ada Byron", "Member", address, Presence::Here);
+    data.connections.retain(|link| link.account == address);
+    for link in &mut data.connections {
+        link.state = Link::Connected;
+        link.problem = None;
+    }
+    data.folders.retain(|f| f.kind != FolderKind::Own);
+    data.other_draft = None;
+    data.waiting_mail = None;
+    data.threads.clear();
+    data.tool_access = Default::default();
+    data.events.retain(|e| e.calendar == 1);
+    let mut id = 0;
+    data.chats = vec![
+        Chat {
+            id: "books",
+            title: "Book club".into(),
+            topic: "Next meeting",
+            people: vec![ME, 1, 3],
+            group: true,
+            said: vec![
+                said(
+                    &mut id,
+                    1,
+                    at(0, 9, 15),
+                    "Can we meet in the garden on Saturday?",
+                ),
+                said(&mut id, 3, at(0, 9, 22), "Yes, I will bring the books."),
+            ],
+            unread: 1,
+            muted: false,
+            pinned: false,
+        },
+        Chat {
+            id: "alan",
+            title: "Alan Turing".into(),
+            topic: "Weekend",
+            people: vec![ME, 2],
+            group: false,
+            said: vec![said(
+                &mut id,
+                2,
+                at(-1, 18, 24),
+                "The path along the river is open again.",
+            )],
+            unread: 0,
+            muted: false,
+            pinned: false,
+        },
+    ];
+    data.mails = [
+        (
+            "Bookshop",
+            "books@example.com",
+            "Your order is ready",
+            "Dear Ada, your books are ready to collect. We are open until six today.",
+            at(0, 9, 12),
+        ),
+        (
+            "Garden club",
+            "garden@example.com",
+            "Seeds for the summer",
+            "Bring an envelope to the seed exchange on Saturday.",
+            at(-1, 16, 4),
+        ),
+        (
+            "Library",
+            "library@example.com",
+            "Reading room hours",
+            "The reading room opens at nine on weekdays.",
+            at(-2, 9, 0),
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    .map(|(i, (from, email, subject, body, at))| {
+        let id = i as u64 + 1;
+        Mail {
+            id,
+            thread: id,
+            answers: None,
+            folder: "inbox",
+            from: (from.into(), email.into()),
+            to: vec![address.into()],
+            cc: vec![],
+            subject: subject.into(),
+            body: body.into(),
+            html: None,
+            quote: None,
+            at,
+            unread: i == 0,
+            flagged: false,
+            replied: false,
+            files: vec![],
+            invites: None,
+        }
+    })
+    .collect();
+    data
+}

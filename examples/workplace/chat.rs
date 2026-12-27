@@ -1133,7 +1133,16 @@ impl Screen for Chats {
     }
     fn refresh(&mut self) {
         if self.open.is_empty() {
-            self.show("exhibition", None);
+            let first = self
+                .desk
+                .store
+                .borrow()
+                .chats_in_order()
+                .first()
+                .map(|c| c.id);
+            if let Some(key) = first {
+                self.show(key, None);
+            }
         }
         let store = self.desk.store.clone();
         let data = store.borrow();
