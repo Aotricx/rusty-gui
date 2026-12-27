@@ -167,6 +167,12 @@ stands still with reduced motion, and while no power flows the card asks for no 
 The body of the car is the gauge: it is filled as far as the battery. Light runs along
 the cable while power flows, and below 15 percent the green turns to amber.
 
+```shot
+name: widget-car
+frame: window
+alt: A car at its charger, filled with green up to 62 percent, small, medium and large, and the small one charged to its limit
+```
+
 ```rust
 use rusty_gui::{CarChange, CarCharge, CarPlug};
 
