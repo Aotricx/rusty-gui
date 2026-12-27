@@ -219,3 +219,21 @@ fn follow_an_invitation_into_calendar_and_see_the_answer_in_mail() {
     let yes = tree.find_by_name("Yes").unwrap();
     assert_eq!(yes.states.selected, Some(true));
 }
+
+#[test]
+fn mail_preview_does_not_save_and_save_is_reversible() {
+    let (mut host, store) = wide("message");
+    let count = store.borrow().files.len();
+    press(&mut host, "Preview Offer 2041.pdf");
+    assert_eq!(store.borrow().files.len(), count);
+    press(&mut host, "Save Offer 2041.pdf");
+    assert!(
+        store
+            .borrow()
+            .files_in(None)
+            .iter()
+            .any(|f| f.name == "Offer 2041.pdf")
+    );
+    press(&mut host, "Undo");
+    assert_eq!(store.borrow().files.len(), count);
+}

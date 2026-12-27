@@ -712,10 +712,16 @@ impl Screen for Mails {
             if let Some(link) = shown.words.borrow_mut().take_activated_link() {
                 self.desk.say(format!("Opens {link} in the browser"), None);
             }
-            if let Some(AttachmentEvent::Save(name) | AttachmentEvent::Preview(name)) =
-                shown.files.borrow_mut().take_event()
-            {
-                self.desk.say(format!("{name} saved to Files"), None);
+            if let Some(event) = shown.files.borrow_mut().take_event() {
+                let files = self
+                    .desk
+                    .store
+                    .borrow()
+                    .mail(shown.id)
+                    .map(|m| m.files.clone());
+                if let Some(files) = files {
+                    self.desk.attachment(event, &files);
+                }
             }
             if let Some(invite) = &shown.invitation {
                 if invite.open.borrow_mut().was_clicked() {
@@ -732,6 +738,9 @@ impl Screen for Mails {
             return;
         };
         let removed = editor.files.borrow_mut().take_event();
+        if let Some(event @ AttachmentEvent::Preview(_)) = removed.as_ref() {
+            self.desk.attachment(event.clone(), &editor.attached);
+        }
         if let Some(AttachmentEvent::Remove(name)) = removed {
             editor.attached.retain(|f| f.name != name);
             let files = attachments(&editor.attached, true);
