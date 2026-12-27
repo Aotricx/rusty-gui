@@ -121,6 +121,20 @@ impl<W: Widget> WindowRoot<W> {
         self.fresh = true;
         self.repaint = true;
     }
+    /// Closes the current dialog after the application has accepted a form intent.
+    pub fn close_dialog(&mut self) {
+        if let Some((_, mut dialog)) = self.dialog.take() {
+            dialog.close();
+            self.repaint = true;
+        }
+        self.fresh = false;
+    }
+    /// Asks before abandoning edits in the current dialog.
+    pub fn set_dialog_dirty(&mut self, dirty: bool) {
+        if let Some((_, dialog)) = &mut self.dialog {
+            dialog.set_dirty(dirty);
+        }
+    }
     /// Whether a dialog is open.
     pub fn is_dialog_open(&self) -> bool {
         self.dialog.is_some()
@@ -304,11 +318,15 @@ impl<W: Widget> Widget for WindowRoot<W> {
         result.merge(self.react(&Event::Wake, &theme, c))
     }
     fn ime_cursor_rect(&self, c: &UiContext<'_>) -> Option<Rect> {
-        if self.dialog.is_some() || !c.is_focused(self.id) {
+        if !c.is_focused(self.id) {
             return None;
         }
         let theme = self.chosen(c);
         let mut ctx = self.themed(&theme, c);
+        if let Some((_, dialog)) = &self.dialog {
+            ctx.focused = Some(dialog.id());
+            return dialog.ime_cursor_rect(&ctx);
+        }
         ctx.focused = Some(self.child.id());
         self.child.ime_cursor_rect(&ctx)
     }

@@ -1,4 +1,6 @@
 //! Modal `Dialog`, side/bottom `Sheet`, `PromptCard`, and host-radius-inheriting `Overlay`.
+#[path = "form_modal.rs"]
+mod form_modal;
 use super::copy_size;
 use crate::{
     AccessRole, Button, ButtonVariant, Canvas, ClipPolicy, Color, Constraints, CornerRadii, Easing,
@@ -312,6 +314,7 @@ pub struct Dialog {
     title: String,
     description: String,
     body: String,
+    form: Option<form_modal::Form>,
     /// What the application asked to keep free for content of its own.
     body_height: f32,
     open: bool,
@@ -359,6 +362,7 @@ impl Dialog {
             title: title.into(),
             description: String::new(),
             body: String::new(),
+            form: None,
             body_height: 0.,
             open: false,
             dirty: false,
@@ -439,6 +443,7 @@ impl Dialog {
     /// Sets the body copy. For content of your own see [`Self::with_body_height`].
     #[must_use]
     pub fn with_body(mut self, body: impl Into<String>) -> Self {
+        self.form = None;
         self.body = body.into();
         self
     }
@@ -472,8 +477,11 @@ impl Dialog {
         if self.open {
             return;
         }
-        if animate {
+        if animate && self.form.is_none() {
             self.start_entrance();
+        }
+        if let Some(form) = &mut self.form {
+            form.reset();
         }
         self.open = true;
         self.scroll = 0.;
@@ -565,8 +573,15 @@ impl Dialog {
         self.body_box
     }
     fn choose(&mut self, index: usize, ctx: &UiContext<'_>) {
-        if (index == 2 && self.dirty) || (self.guarding && index == 0) {
+        if (self.dirty && (index == 2 || (index == 0 && self.form.is_some())))
+            || (self.guarding && index == 0)
+        {
             self.guarding = !self.guarding;
+            if !self.guarding {
+                if let Some(form) = &mut self.form {
+                    form.reset();
+                }
+            }
             self.relabel();
             self.active = 0;
             self.scroll = 0.;
@@ -578,7 +593,9 @@ impl Dialog {
             (1, false) => DialogResult::Confirmed,
             _ => DialogResult::Cancelled,
         });
-        self.close();
+        if self.form.is_none() || self.guarding {
+            self.close();
+        }
     }
     fn count(&self) -> usize {
         if self.guarding || self.kind == Panel::Prompt {
@@ -657,7 +674,14 @@ impl Dialog {
         self.body_text = text;
         let footer = if ctx.compact { 2. * h + s.touch_gap } else { h };
         let own = if self.guarding { 0. } else { self.body_height };
-        let body = s.s3.max(text_height).max(own);
+        let form_height = if self.guarding {
+            0.
+        } else {
+            self.form
+                .as_mut()
+                .map_or(0., |f| f.measure(inner_width, ctx))
+        };
+        let body = s.s3.max(text_height).max(own).max(form_height);
         let height = if right {
             v.height
         } else {
@@ -748,7 +772,10 @@ impl Widget for Dialog {
         self.layer.id
     }
     fn wants_tick(&self) -> bool {
-        self.open && (self.slide.pending() || self.scrim.pending())
+        self.open
+            && (self.slide.pending()
+                || self.scrim.pending()
+                || (!self.guarding && self.form.as_ref().is_some_and(|f| f.ticking())))
     }
     fn measure(&self, c: Constraints, _: &UiContext<'_>) -> Size {
         Size::new(c.max_width, c.max_height)
@@ -788,7 +815,9 @@ impl Widget for Dialog {
                 .with_contrast(p.muted, p.surface_overlay, false),
             );
         }
-        if !self.guarding && self.kind != Panel::Prompt {
+        if let Some(form) = self.form.as_mut().filter(|_| !self.guarding) {
+            copy.push(form.layout(self.body_box, ctx));
+        } else if !self.guarding && self.kind != Panel::Prompt {
             copy.push(
                 LayoutNode::new(
                     self.text_ids[2],
@@ -932,7 +961,7 @@ impl Widget for Dialog {
             );
         }
         for (i, button) in self.actions.iter().take(self.count()).enumerate() {
-            let focused = i == self.active && ctx.is_focused(self.id());
+            let focused = !self.editing() && i == self.active && ctx.is_focused(self.id());
             button.paint(
                 c,
                 &UiContext {
@@ -953,9 +982,26 @@ impl Widget for Dialog {
                 )
             }
         }
+        if let Some(form) = self.form.as_ref().filter(|_| !self.guarding) {
+            form.paint(c, ctx);
+        }
         if delta != Point::ZERO {
             c.pop_clip();
         }
+    }
+    fn ime_cursor_rect(&self, ctx: &UiContext<'_>) -> Option<Rect> {
+        if !self.open || self.guarding {
+            return None;
+        }
+        self.form.as_ref()?.caret(ctx)
+    }
+    fn handle_accessibility_action(
+        &mut self,
+        target: WidgetId,
+        action: &crate::AccessAction,
+        ctx: &UiContext<'_>,
+    ) -> EventResponse {
+        self.form_action(target, action, ctx)
     }
     fn handle_event(&mut self, e: &Event, ctx: &UiContext<'_>) -> EventResponse {
         if !self.open {
@@ -997,6 +1043,9 @@ impl Widget for Dialog {
 }
 impl Dialog {
     fn input(&mut self, e: &Event, ctx: &UiContext<'_>) -> EventResponse {
+        if let Some(response) = self.form_event(e, ctx) {
+            return response;
+        }
         if !self.layer.top() {
             return EventResponse::IGNORED;
         }

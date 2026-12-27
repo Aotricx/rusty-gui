@@ -8,6 +8,10 @@ mod agent_pointer;
 mod agent_runs;
 #[path = "change_review.rs"]
 mod change_review;
+#[path = "conflict_choices.rs"]
+mod conflict_choices;
+#[path = "form_modal.rs"]
+mod form_modal;
 #[path = "thread_sidebar.rs"]
 mod thread_sidebar;
 
@@ -2379,6 +2383,11 @@ pub fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 /// Start at the requested page, allowing the command line to override it.
 pub fn run(default: &str) -> Result<(), Box<dyn std::error::Error>> {
+    if let Some(route) = std::env::args().skip_while(|arg| arg != "--section").nth(1) {
+        if let Some(show) = standalone(&route) {
+            return show();
+        }
+    }
     let mut args = std::env::args().skip(1);
     let mut section = default.to_owned();
     let mut mode = ThemeMode::Dark;
@@ -2424,4 +2433,14 @@ pub fn run(default: &str) -> Result<(), Box<dyn std::error::Error>> {
         )?;
     }
     Ok(())
+}
+
+// Full-window examples have their own navigation and scrolling.
+type Example = fn() -> Result<(), Box<dyn std::error::Error>>;
+fn standalone(route: &str) -> Option<Example> {
+    match route {
+        "conflict_choices" => Some(conflict_choices::main),
+        "form_modal" => Some(form_modal::main),
+        _ => None,
+    }
 }
