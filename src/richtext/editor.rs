@@ -6,6 +6,32 @@ use super::doc::{Block, BlockKind, Doc, MAX_INDENT, Mark, Marks, Pos, Run};
 use crate::text::segmentation::backspace;
 use crate::text::{next_grapheme, next_word, prev_grapheme, prev_word, word_range_at};
 
+/// Formatting to remove in a single undo step.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ClearScope {
+    /// Inline styles and links only.
+    Inline,
+    /// Also reset selected text blocks to unindented paragraphs.
+    All,
+}
+
+/// A formatting toggle over the selected text.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FormatState {
+    /// None of the text uses this format.
+    Off,
+    /// Some text uses this format.
+    Mixed,
+    /// All of the text uses this format.
+    On,
+}
+
+impl From<bool> for FormatState {
+    fn from(on: bool) -> Self {
+        if on { Self::On } else { Self::Off }
+    }
+}
+
 /// An anchor and a head position; the head is the end that moves.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Selection {
@@ -43,10 +69,11 @@ impl Selection {
 struct Snapshot {
     blocks: Vec<Arc<Block>>,
     sel: Selection,
+    pending: Option<Marks>,
 }
 
 impl Snapshot {
-    fn of(doc: &Doc, sel: Selection, like: Option<&Snapshot>) -> Self {
+    fn of(doc: &Doc, sel: Selection, pending: Option<Marks>, like: Option<&Snapshot>) -> Self {
         let like = like.map_or(&[][..], |s| &s.blocks);
         let blocks = &doc.blocks;
         let head = blocks
@@ -71,6 +98,7 @@ impl Snapshot {
                 .chain(like[like.len() - tail..].iter().cloned())
                 .collect(),
             sel,
+            pending,
         }
     }
     fn doc(&self) -> Doc {
@@ -168,7 +196,7 @@ impl Editor {
             && self.sel.is_collapsed()
             && !self.undo.is_empty();
         if !coalesce {
-            let snap = Snapshot::of(&self.doc, self.sel, self.undo.last());
+            let snap = Snapshot::of(&self.doc, self.sel, self.pending.clone(), self.undo.last());
             self.undo.push(snap);
             if self.undo.len() > HISTORY {
                 self.undo.remove(0);
@@ -185,11 +213,15 @@ impl Editor {
         let Some(snap) = self.undo.pop() else {
             return false;
         };
-        self.redo
-            .push(Snapshot::of(&self.doc, self.sel, Some(&snap)));
+        self.redo.push(Snapshot::of(
+            &self.doc,
+            self.sel,
+            self.pending.clone(),
+            Some(&snap),
+        ));
         self.doc = snap.doc();
         self.sel = snap.sel;
-        self.pending = None;
+        self.pending = snap.pending;
         self.run = None;
         self.revision += 1;
         true
@@ -199,11 +231,15 @@ impl Editor {
         let Some(snap) = self.redo.pop() else {
             return false;
         };
-        self.undo
-            .push(Snapshot::of(&self.doc, self.sel, Some(&snap)));
+        self.undo.push(Snapshot::of(
+            &self.doc,
+            self.sel,
+            self.pending.clone(),
+            Some(&snap),
+        ));
         self.doc = snap.doc();
         self.sel = snap.sel;
-        self.pending = None;
+        self.pending = snap.pending;
         self.run = None;
         self.revision += 1;
         true
@@ -276,6 +312,99 @@ impl Editor {
             .into_iter()
             .all(|(i, r)| r.is_empty() || self.doc.blocks[i].all_marks(r, |m| m.has(mark)))
     }
+    /// State of an inline toggle across the selection, or for the next character.
+    pub fn formatting_state(&self, mark: Mark) -> FormatState {
+        self.mark_state(|m| m.has(mark))
+    }
+
+    /// Whether the caret or selection lies in a link, several links or plain text.
+    pub fn link_state(&self) -> FormatState {
+        if self.sel.is_collapsed() {
+            return FormatState::from(self.link_at_caret().is_some());
+        }
+        self.mark_state(|m| m.link.is_some())
+    }
+
+    fn mark_state(&self, test: impl Fn(&Marks) -> bool) -> FormatState {
+        if self.sel.is_collapsed() {
+            return FormatState::from(test(&self.typing_marks()));
+        }
+        let mut on = false;
+        let mut off = false;
+        for (i, r) in self.each_range(self.sel.start(), self.sel.end()) {
+            if r.is_empty() {
+                continue;
+            }
+            let b = &self.doc.blocks[i];
+            on |= !b.all_marks(r.clone(), |m| !test(m));
+            off |= !b.all_marks(r, &test);
+            if on && off {
+                return FormatState::Mixed;
+            }
+        }
+        FormatState::from(on)
+    }
+
+    /// State of a block toggle. Task completion and code language do not affect the toggle.
+    pub fn block_state(&self, kind: &BlockKind) -> FormatState {
+        let mut state = None;
+        for b in &self.doc.blocks[self.sel.start().block..=self.sel.end().block] {
+            if !b.kind.has_text() {
+                continue;
+            }
+            let next = FormatState::from(same_family(&b.kind, kind));
+            if state.is_some_and(|s| s != next) {
+                return FormatState::Mixed;
+            }
+            state = Some(next);
+        }
+        state.unwrap_or(FormatState::Off)
+    }
+
+    /// Removes inline styles and links as one undoable command, preserving mention
+    /// identities and pictures. At a caret only typing marks and optionally the block
+    /// change. Returns false without touching history if nothing would change.
+    pub fn clear_formatting(&mut self, scope: ClearScope) -> bool {
+        let ranges = self.each_range(self.sel.start(), self.sel.end());
+        let reset = |b: &Block| {
+            scope == ClearScope::All
+                && b.kind.has_text()
+                && (b.kind != BlockKind::Paragraph || b.indent != 0)
+        };
+        let plain = |m: &Marks| {
+            !m.bold && !m.italic && !m.underline && !m.strike && !m.code && m.link.is_none()
+        };
+        let typing = self.sel.is_collapsed() && !plain(&self.typing_marks());
+        if !typing
+            && ranges.iter().all(|(i, r)| {
+                let b = &self.doc.blocks[*i];
+                !reset(b) && (r.is_empty() || b.all_marks(r.clone(), plain))
+            })
+        {
+            return false;
+        }
+        self.record(false);
+        if typing {
+            self.pending = Some(Marks::default());
+        }
+        for (i, r) in ranges {
+            let b = &mut self.doc.blocks[i];
+            if reset(b) {
+                b.kind = BlockKind::Paragraph;
+                b.indent = 0;
+            }
+            if !r.is_empty() {
+                b.map_marks(r, |m| {
+                    *m = Marks {
+                        mention: m.mention.take(),
+                        ..Marks::default()
+                    }
+                });
+            }
+        }
+        true
+    }
+
     /// Block kind at the head.
     pub fn block_kind(&self) -> &BlockKind {
         &self.doc.blocks[self.sel.head.block].kind

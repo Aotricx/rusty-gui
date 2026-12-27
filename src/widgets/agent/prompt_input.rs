@@ -21,6 +21,7 @@ pub struct Submission {
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Item {
+    Grip,
     Editor,
     Remove(usize),
     Slot(usize),
@@ -53,7 +54,15 @@ pub struct PromptInput {
     generating: bool,
     disabled: bool,
     limit: Option<usize>,
+    min_lines: usize,
     max_lines: usize,
+    resizing: bool,
+    fixed: Option<f32>,
+    height_change: Option<Option<f32>>,
+    grip: Rect,
+    drag: Option<(f32, f32, Option<f32>)>,
+    available: Option<f32>,
+    ceiling: f32,
     submitted: Option<Submission>,
     stop_requested: bool,
     targets: Targets,
@@ -98,7 +107,15 @@ impl PromptInput {
             generating: false,
             disabled: false,
             limit: None,
+            min_lines: 1,
             max_lines: 8,
+            resizing: false,
+            fixed: None,
+            height_change: None,
+            grip: Rect::ZERO,
+            drag: None,
+            available: None,
+            ceiling: 0.,
             submitted: None,
             stop_requested: false,
             targets: Targets::default(),
@@ -145,6 +162,28 @@ impl PromptInput {
         self.max_lines = lines.max(1);
         self
     }
+    /// Minimum visible lines in growing mode, bounded by the configured maximum.
+    #[must_use]
+    pub fn with_min_lines(mut self, lines: usize) -> Self {
+        self.min_lines = lines.max(1);
+        self
+    }
+    /// Adds a desktop handle above the draft. Compact layouts always grow automatically.
+    #[must_use]
+    pub fn with_resizing(mut self, enabled: bool) -> Self {
+        self.resizing = enabled;
+        self
+    }
+    /// Restores a fixed editor height in logical pixels, excluding attachments and tools.
+    /// Pass None to follow the draft again. Compact mode leaves this preference intact.
+    pub fn set_height_override(&mut self, height: Option<f32>) {
+        self.drag = None;
+        self.fixed = height.filter(|h| h.is_finite());
+    }
+    /// Takes a finished resize, or Some(None) when the user restored automatic sizing.
+    pub fn take_height_change(&mut self) -> Option<Option<f32>> {
+        self.height_change.take()
+    }
     /// Enables the character counter and blocks submission beyond `chars`.
     #[must_use]
     pub fn with_limit(mut self, chars: usize) -> Self {
@@ -176,6 +215,9 @@ impl PromptInput {
     }
     /// Enables or disables the composer.
     pub fn set_disabled(&mut self, disabled: bool) {
+        if disabled {
+            self.cancel_drag();
+        }
         self.disabled = disabled;
         self.editor.set_disabled(disabled);
     }
@@ -253,6 +295,9 @@ impl PromptInput {
     }
     fn order(&self) -> Vec<Item> {
         let mut v = vec![Item::Editor];
+        if !self.grip.is_empty() && !self.disabled {
+            v.push(Item::Grip);
+        }
         v.extend((0..self.attachments.len()).map(Item::Remove));
         v.extend(
             (0..self.slots.len())
@@ -316,7 +361,17 @@ impl PromptInput {
             Item::Send
         }
     }
-    fn editor_height(&self, ctx: &UiContext<'_>) -> f32 {
+    fn grip_height(&self, ctx: &UiContext<'_>) -> f32 {
+        if self.resizing && !ctx.compact {
+            ctx.theme.control_heights.xs
+        } else {
+            0.
+        }
+    }
+    fn minimum(ctx: &UiContext<'_>) -> f32 {
+        ctx.control_height() + ctx.theme.spacing.s2
+    }
+    fn editor_height(&self, width: f32, ctx: &UiContext<'_>) -> f32 {
         let t = ctx.theme;
         let pad = if ctx.compact {
             t.spacing.s2
@@ -324,9 +379,14 @@ impl PromptInput {
             t.spacing.s1_5
         } * 2.;
         let line = font::line_height(crate::widgets::copy_size(ctx));
-        let min = Self::side(ctx);
+        if !ctx.compact {
+            if let Some(h) = self.fixed {
+                return h.max(Self::minimum(ctx));
+            }
+        }
+        let min = (self.min_lines.min(self.max_lines) as f32 * line + pad).max(Self::side(ctx));
         let max = (self.max_lines as f32 * line + pad).max(min);
-        (self.editor.content_height().max(line) + pad).clamp(min, max)
+        (self.editor.height_at_width(width, ctx) + pad).clamp(min, max)
     }
     fn chips_height(&self, width: f32, ctx: &UiContext<'_>) -> f32 {
         let (_, h) = self.flow_chips(Rect::new(0., 0., width, 0.), ctx);
@@ -381,8 +441,8 @@ impl PromptInput {
     fn total(&self, width: f32, ctx: &UiContext<'_>) -> f32 {
         let (s2, side) = (ctx.theme.spacing.s2, Self::slot_row_height(ctx));
         let chips = self.chips_height(width, ctx);
-        let top = if chips > 0. { chips + s2 } else { 0. };
-        let text = self.editor_height(ctx);
+        let top = self.grip_height(ctx) + if chips > 0. { chips + s2 } else { 0. };
+        let text = self.editor_height(self.editor_width(width, ctx), ctx);
         if self.beside(ctx) {
             top + text.max(side)
         } else {
@@ -392,10 +452,16 @@ impl PromptInput {
 
     /// Height required at `width` for the current draft, chips and toolbar.
     pub fn fit(&mut self, width: f32, ctx: &UiContext<'_>) -> f32 {
+        self.fit_within(width, f32::INFINITY, ctx)
+    }
+    /// Measures a bottom-anchored composer. Give it the height remaining after reserving
+    /// space for other content, so dragging can enlarge even a tightly allocated editor.
+    pub fn fit_within(&mut self, width: f32, available: f32, ctx: &UiContext<'_>) -> f32 {
+        self.available = available.is_finite().then_some(available.max(0.));
         // Reflow the editor at its final width so its content height is current.
         let probe = Rect::new(0., 0., self.editor_width(width, ctx), Self::side(ctx));
         self.editor.layout(probe, ctx);
-        self.height = self.total(width, ctx);
+        self.height = self.total(width, ctx).min(available.max(0.));
         self.height
     }
 }
@@ -421,9 +487,33 @@ impl Widget for PromptInput {
         let side = Self::side(ctx);
         let g = gap(ctx);
         let mut nodes = Vec::new();
-        // Chips.
-        let (chips, ch) = self.flow_chips(Rect::new(r.x, r.y, r.width, 0.), ctx);
-        let mut y = r.y;
+        let tools = if self.beside(ctx) { 0. } else { side + s.s2 };
+        // In a bottom-aligned column the allocated height follows the draft.
+        // A drag may borrow room above it, keeping five spacing units for the page.
+        let available = self.available.take().unwrap_or_else(|| {
+            crate::overlay::window_viewport().map_or(r.height, |window| {
+                (r.bottom() - window.y - s.s8 * 5.).max(r.height)
+            })
+        });
+        let mut gh = self.grip_height(ctx);
+        let (mut chips, ch) = self.flow_chips(Rect::new(r.x, r.y, r.width, 0.), ctx);
+        let top = if ch > 0. { ch + s.s2 } else { 0. };
+        // Omit the handle when it would leave no usable adjustment range.
+        if available <= tools + top + gh + Self::minimum(ctx) {
+            gh = 0.;
+        }
+        self.grip = Rect::new(r.x, r.y, r.width, gh);
+        if gh == 0. {
+            self.cancel_drag();
+            if self.cur == Item::Grip {
+                self.cur = Item::Editor;
+            }
+        } else {
+            for chip in &mut chips {
+                chip.y += gh;
+            }
+        }
+        let mut y = r.y + gh + top;
         let mut rects: Vec<Rect> = Vec::new();
         let mut enabled: Vec<bool> = Vec::new();
         for (i, rect) in chips.iter().enumerate() {
@@ -433,19 +523,31 @@ impl Widget for PromptInput {
             let _ = i;
         }
         self.chip_rects = chips;
-        if ch > 0. {
-            y += ch + s.s2;
-        }
-        // Editor (auto-grow: reflow once more when the height changed).
-        let mut eh = self.editor_height(ctx);
+        let chrome = top + gh + tools;
+        let room = (r.height - chrome).max(0.);
+        self.ceiling = (available - chrome).max(Self::minimum(ctx));
         let ew = self.editor_width(r.width, ctx);
-        let mut er = Rect::new(r.x, y, ew, eh);
-        let mut enode = self.editor.layout(er, &self.item_ctx(ctx, Item::Editor));
-        let want = self.editor_height(ctx);
-        if (want - eh).abs() > 0.5 {
-            eh = want;
-            er = Rect::new(r.x, y, ew, eh);
-            enode = self.editor.layout(er, &self.item_ctx(ctx, Item::Editor));
+        let eh = self.editor_height(ew, ctx).min(room);
+        let er = Rect::new(r.x, y, ew, eh);
+        let enode = self.editor.layout(er, &self.item_ctx(ctx, Item::Editor));
+        if gh > 0. {
+            let step = font::line_height(crate::widgets::copy_size(ctx));
+            let name = "Resize prompt";
+            let semantics = Semantics::new(AccessRole::Slider)
+                .named(name)
+                .described("Use arrows to resize. Enter or double-click resets.")
+                .disabled(self.disabled)
+                .with_range(
+                    eh.into(),
+                    Self::minimum(ctx).min(eh).into(),
+                    self.ceiling.into(),
+                    step.into(),
+                );
+            nodes.push(
+                LayoutNode::new(self.grip_id(), name, WidgetRole::Control, self.grip)
+                    .with_interactive(!self.disabled)
+                    .with_semantics(semantics),
+            );
         }
         self.editor_rect = er;
         y = if self.beside(ctx) {
@@ -572,6 +674,16 @@ impl Widget for PromptInput {
         let side = Self::side(ctx);
         let size = t.type_scale.label;
         let radii = CornerRadii::all(t.radii.md);
+        if !self.grip.is_empty() {
+            let center = self.grip.center();
+            let w = (s.s8 + s.s4).min(self.grip.width);
+            let mark = Rect::new(center.x - w * 0.5, center.y - s.s1_5 * 0.5, w, s.s1_5);
+            let ink = if self.drag.is_some() { p.text } else { p.muted };
+            c.fill_rounded_rect(mark, CornerRadii::all(t.radii.pill), ink);
+            if ctx.is_focus_visible(self.id) && self.cur == Item::Grip {
+                c.draw_focus_ring(self.grip, radii, t.focus_width, t.focus_offset, p.focus);
+            }
+        }
         for (i, rect) in self.chip_rects.iter().enumerate() {
             let name = &self.attachments[i];
             c.fill_rounded_rect(*rect, radii, p.surface_sunken);
@@ -677,6 +789,11 @@ impl Widget for PromptInput {
                 return r;
             }
         }
+        if !self.grip.is_empty() && !self.disabled {
+            if let Some(response) = self.resize_event(e, ctx) {
+                return response;
+            }
+        }
         match e {
             Event::PointerMove(pos) => {
                 resp = resp.merge(
@@ -689,6 +806,9 @@ impl Widget for PromptInput {
                 }
                 let (r, _) = self.targets.handle(e, self.id, ctx, true);
                 resp = resp.merge(r);
+                if self.grip.contains_half_open(*pos) && !self.disabled {
+                    resp.cursor = Some(CursorIcon::ResizeNS);
+                }
                 if self.editor_rect.contains_half_open(*pos) {
                     resp.cursor = resp.cursor.or(Some(CursorIcon::Text));
                 }
@@ -837,6 +957,7 @@ impl Widget for PromptInput {
                         }
                         return EventResponse::IGNORED;
                     }
+                    Item::Grip => return EventResponse::IGNORED,
                     Item::Slot(_) => {}
                 }
                 let item = self.cur;
@@ -865,6 +986,22 @@ impl Widget for PromptInput {
         action: &AccessAction,
         ctx: &UiContext<'_>,
     ) -> EventResponse {
+        if target == self.grip_id() && !self.disabled && !self.grip.is_empty() {
+            match action {
+                AccessAction::SetValueNumber(n) if n.is_finite() => {
+                    self.resize(Some(*n as f32), ctx)
+                }
+                AccessAction::Increment => self.adjust(true, ctx),
+                AccessAction::Decrement => self.adjust(false, ctx),
+                AccessAction::Focus => {}
+                _ => return EventResponse::IGNORED,
+            }
+            self.cur = Item::Grip;
+            return EventResponse {
+                request_focus: true,
+                ..EventResponse::HANDLED_REPAINT
+            };
+        }
         if let Some(i) = self.targets.index_of(target) {
             let item = self.item_of_target(i);
             return match action {
@@ -910,6 +1047,80 @@ impl Widget for PromptInput {
 }
 
 impl PromptInput {
+    fn grip_id(&self) -> WidgetId {
+        self.id.derived(u32::MAX - 1)
+    }
+    fn cancel_drag(&mut self) {
+        if let Some((_, _, before)) = self.drag.take() {
+            self.fixed = before;
+        }
+    }
+    fn resize(&mut self, h: Option<f32>, ctx: &UiContext<'_>) {
+        self.fixed = h.map(|h| h.clamp(Self::minimum(ctx), self.ceiling));
+        self.height_change = Some(self.fixed);
+    }
+    fn adjust(&mut self, up: bool, ctx: &UiContext<'_>) {
+        let line = font::line_height(crate::widgets::copy_size(ctx));
+        self.resize(
+            Some(self.editor_rect.height + if up { line } else { -line }),
+            ctx,
+        );
+    }
+    fn resize_event(&mut self, e: &Event, ctx: &UiContext<'_>) -> Option<EventResponse> {
+        use crate::MouseButton::Left;
+        let mut r = EventResponse::HANDLED_REPAINT;
+        match e {
+            Event::MultiClick {
+                pos,
+                button: Left,
+                count: 2,
+                ..
+            } if self.grip.contains_half_open(*pos) => {
+                self.drag = None;
+                self.resize(None, ctx);
+                self.cur = Item::Grip;
+                r.request_focus = true;
+            }
+            Event::PointerDown {
+                pos, button: Left, ..
+            } if self.grip.contains_half_open(*pos) => {
+                self.cur = Item::Grip;
+                self.drag = Some((pos.y, self.editor_rect.height, self.fixed));
+                r.request_focus = true;
+                r.cursor = Some(CursorIcon::ResizeNS);
+            }
+            Event::PointerMove(pos)
+            | Event::PointerUp {
+                pos, button: Left, ..
+            } if self.drag.is_some() => {
+                let (start, height, _) = self.drag?;
+                let next = (height + start - pos.y).clamp(Self::minimum(ctx), self.ceiling);
+                if matches!(e, Event::PointerMove(_)) {
+                    self.fixed = Some(next);
+                    r.cursor = Some(CursorIcon::ResizeNS);
+                } else if pos.y == start {
+                    self.cancel_drag();
+                } else {
+                    self.drag = None;
+                    self.resize(Some(next), ctx);
+                }
+            }
+            Event::FocusLost => {
+                self.cancel_drag();
+                return None;
+            }
+            Event::KeyDown { key, .. } if self.cur == Item::Grip && ctx.is_focused(self.id) => {
+                match key {
+                    Key::ArrowUp | Key::ArrowDown => self.adjust(*key == Key::ArrowUp, ctx),
+                    Key::Enter | Key::Home => self.resize(None, ctx),
+                    Key::Escape if self.drag.is_some() => self.cancel_drag(),
+                    _ => return None,
+                }
+            }
+            _ => return None,
+        }
+        Some(r)
+    }
     fn send_colors(&self, ctx: &UiContext<'_>) -> (crate::Color, crate::Color) {
         let p = &ctx.theme.palette;
         if self.send_enabled() {

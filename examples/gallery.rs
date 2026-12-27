@@ -8,11 +8,27 @@ mod agent_pointer;
 mod agent_runs;
 #[path = "change_review.rs"]
 mod change_review;
+#[path = "gallery/conflict_choices.rs"]
+mod conflict_choices;
+#[path = "gallery/file_collection.rs"]
+mod file_collection;
+#[path = "gallery/form_modal.rs"]
+mod form_modal;
+#[path = "gallery/log_view.rs"]
+mod log_view;
+#[path = "gallery/matrix_view.rs"]
+mod matrix_view;
+#[path = "common/responsive.rs"]
+mod responsive;
+#[path = "gallery/theme_tile.rs"]
+mod theme_tile;
 #[path = "thread_sidebar.rs"]
 mod thread_sidebar;
 
 const WIDTH: u32 = 1200;
 const HEIGHT: u32 = 840;
+#[path = "gallery/schedule.rs"]
+mod schedule;
 #[path = "gallery/sections.rs"]
 mod sections;
 pub(crate) use sections::SECTIONS;
@@ -23,6 +39,8 @@ pub(crate) mod fields;
 pub(crate) mod figures;
 #[path = "gallery/guides.rs"]
 pub(crate) mod guides;
+#[path = "gallery/messages.rs"]
+mod messages;
 #[path = "gallery/sound.rs"]
 mod sound;
 #[path = "gallery/stage.rs"]
@@ -580,6 +598,18 @@ fn controls() -> Page {
                             .with_label("Title")
                             .with_value("Coastal survey"),
                     ),
+                    single({
+                        let mut field =
+                            Completion::new(TextBox::new().with_label("Mention").with_value("@a"));
+                        field.editor_mut().set_caret(2);
+                        if let Some(token) = field.begin(0..2) {
+                            field.supply(
+                                token,
+                                vec![CompletionItem::new("ada", "Ada Lovelace").with_text("@Ada ")],
+                            );
+                        }
+                        field
+                    }),
                     full(linked!(editor)),
                 ],
             ),
@@ -626,6 +656,20 @@ fn controls() -> Page {
             ),
             panel("Zoom", vec![full(linked!(slider)), full(linked!(progress))]),
             panel(
+                "Suggestions",
+                vec![single(
+                    SuggestionList::new(vec![
+                        Suggestion::new("field", "Field guide")
+                            .with_icon(IconName::File)
+                            .with_status("Draft"),
+                        Suggestion::new("map", "Island maps")
+                            .with_icon(IconName::Folder)
+                            .with_status("7 files"),
+                    ])
+                    .with_own_focus(true),
+                )],
+            ),
+            panel(
                 "Team and date",
                 vec![
                     full(linked!(pick)),
@@ -664,6 +708,12 @@ fn surfaces() -> Page {
                 )],
             ),
             panel(
+                "Field notes",
+                vec![single(LiveNote::new(SourceBlocks::parse(
+                    "## North shore\n\nClick a paragraph to edit it.\n\n- [ ] Count the nests",
+                )))],
+            ),
+            panel(
                 "Collections",
                 vec![
                     single(TileStrip::new(
@@ -672,11 +722,17 @@ fn surfaces() -> Page {
                             .into_iter()
                             .collect(),
                     )),
-                    single(
-                        List::new(projects())
+                    single({
+                        let mut list = List::new(projects())
                             .with_label("Collections")
-                            .with_variant(ListVariant::Inset),
-                    ),
+                            .with_variant(ListVariant::Inset);
+                        list.set_unread("atlas", true);
+                        list.set_row_actions(
+                            "atlas",
+                            [ListAction::new("star", "Star", IconName::Star)],
+                        );
+                        list
+                    }),
                 ],
             ),
             panel(
@@ -706,6 +762,13 @@ fn surfaces() -> Page {
                         KeyValue::new("Access", "Shared"),
                     ])),
                 ],
+            ),
+            panel(
+                "Field checklist",
+                vec![single(
+                    WidgetList::new(["Bring maps", "Pack samples"], |name| Checkbox::new(*name))
+                        .with_label("Field checklist"),
+                )],
             ),
             panel(
                 "Card styles",
@@ -1837,7 +1900,8 @@ impl Widget for GalleryApp {
             _ => None,
         };
         if let Some((samples, first)) = samples.filter(|_| self.pages[page][0].is_empty()) {
-            for (i, (_, make)) in samples.iter().enumerate() {
+            let extra = if page == 19 { messages::SAMPLES } else { &[] };
+            for (i, (_, make)) in samples.iter().chain(extra).enumerate() {
                 let sample = Item::Ambient(make(), Rect::ZERO);
                 self.pages[page][usize::from(i >= first)].push(panel("", vec![full(sample)]));
             }
@@ -2346,6 +2410,11 @@ pub fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 /// Start at the requested page, allowing the command line to override it.
 pub fn run(default: &str) -> Result<(), Box<dyn std::error::Error>> {
+    if let Some(route) = std::env::args().skip_while(|arg| arg != "--section").nth(1) {
+        if let Some(show) = standalone(&route) {
+            return show();
+        }
+    }
     let mut args = std::env::args().skip(1);
     let mut section = default.to_owned();
     let mut mode = ThemeMode::Dark;
@@ -2391,4 +2460,18 @@ pub fn run(default: &str) -> Result<(), Box<dyn std::error::Error>> {
         )?;
     }
     Ok(())
+}
+
+// Full-window examples have their own navigation and scrolling.
+type Example = fn() -> Result<(), Box<dyn std::error::Error>>;
+fn standalone(route: &str) -> Option<Example> {
+    match route {
+        "conflict_choices" => Some(conflict_choices::main),
+        "file_collection" => Some(file_collection::main),
+        "form_modal" => Some(form_modal::main),
+        "log_view" => Some(log_view::main),
+        "matrix_view" => Some(matrix_view::main),
+        "theme_tile" => Some(theme_tile::main),
+        _ => None,
+    }
 }

@@ -56,7 +56,8 @@ pub use crate::layout_engine::{
     ScrollState, Sizing, solve_balanced_grid,
 };
 pub use crate::markdown::{
-    Block as MarkdownBlock, Document as MarkdownDocument, Inline as MarkdownInline, Language,
+    Block as MarkdownBlock, BlockEdit, Document as MarkdownDocument, FormatEdit, FormatStyle,
+    Inline as MarkdownInline, Language, SourceBlock, SourceBlocks, SourceEdit, SourceKind,
     TokenKind, parse as parse_markdown,
 };
 pub use crate::offscreen::{render_to_pixmap, render_widget};
@@ -99,7 +100,10 @@ pub use crate::tree::{
 pub use crate::widget::{
     LayerEntry, LayerKind, LayerStack, Shared, UiContext, Widget, WidgetId, shared,
 };
-pub use crate::widgets::ImageViewport;
+pub use crate::widgets::FileTarget;
+pub use crate::widgets::ListAction;
+pub use crate::widgets::MatrixView;
+pub use crate::widgets::agent::quota_window::{QuotaWindow, ResetState};
 pub use crate::widgets::agent::workbench::{
     AnswerState, AnswerVote, CatalogTool, CompareEvent, ComparedAnswer, ComputerStep,
     ComputerSteps, ComputerStepsEvent, CostEvent, CostMeter, CostOutlook, EvalBoard, EvalCase,
@@ -109,6 +113,18 @@ pub use crate::widgets::agent::workbench::{
     ScoreChange, ScoredToken, StepAction, TokenEvent, TokenView, ToolCatalog, ToolCatalogEvent,
     ToolEffect, ToolPermission, VariableKind,
 };
+pub use crate::widgets::day_segments::{DaySegment, Lane, SegmentError, SegmentState, arrange_day};
+pub use crate::widgets::drag_targets::{DragTarget, DragTargets};
+pub use crate::widgets::event_month::{EventMonth, MonthAction};
+pub use crate::widgets::format_bar::{FormatBar, FormatCommand, FormattedEditor};
+pub use crate::widgets::group_selection::{GroupRow, GroupSelection};
+pub use crate::widgets::live_note::{LiveNote, NoteMode};
+pub use crate::widgets::message_envelope::{DeliveryField, EnvelopeEvent, MessageEnvelope};
+pub use crate::widgets::nav_strip::{NavIntent, NavItem, NavStrip};
+pub use crate::widgets::navigation_tree::{NavigationEvent, NavigationNode, NavigationTree};
+pub use crate::widgets::reveal_actions::{ActionPlacement, RevealActions};
+pub use crate::widgets::textbox::EditError;
+pub use crate::widgets::time_grid::{GridHit, TimeGrid, TimeSlot};
 pub use crate::widgets::{
     ActionStrip, ActivityIndicator, ActivityRail, ActivityState, ActivityStep, AdaptivePanel,
     Agenda, AgendaAction, AgentAvatar, AgentCard, AgentPointer, AnimatedImage, ArtifactAction,
@@ -129,32 +145,44 @@ pub use crate::widgets::{
     MenuItem, Message, MessageAction, MessageActionEvent, MessageActions, MessageRole, Meter,
     MeterPart, ModelOption, ModelPicker, ModelRoute, ModelSelection, ModelSelector, MouseAction,
     MouseArea, Notice, Observation, Opaque, Orb, OrbSize, OrbState, OrbStyle, OrbTint, Overlay,
-    OverlayTone, PageHeader, PageStack, Pager, Pages, PaneGrid, PdfView, PdfViewEvent, PdfZoom,
-    PickList, Plan, PlanStep, PointerStyle, Popover, ProgressBar, ProgressRing, ProgressTone,
-    PromptCard, PromptInput, PullToRefresh, QrCode, Queue, QueueItem, QueueMove, QueueSection,
-    Radio, Rating, Reasoning, ReasoningEffort, Responsive, ReviewFile, ReviewLine, RichText,
-    RichTextEditor, RingGauge, RiskLevel, Row, Rsvp, Rule, Scrollable, SearchField, SectionTitle,
-    SecureInput, SegmentOption, SegmentedControl, Sensor, Sheet, SheetSide, SimpleDate, Skeleton,
-    SkeletonText, Slide, SlideDirection, Slider, SortDirection, Sources, Space, Sparkline,
-    SplitView, Stack, StackFrame, StackTrace, StatTile, StatusDot, StatusFilter, StatusPill,
-    StreamingText, Subagent, Submission, Suggestions, Svg, SvgTint, SwipeAction, SwipeActions,
-    SwipeSide, SwipeTone, Switch, TabBar, TabBarItem, TabItem, Table, TableColumn, TableRow,
-    TableSort, Tabs, TabsVariant, TalkMode, TaskItem, TaskList, Terminal, TestCase, TestFailure,
-    TestResults, TestStatus, TestSuite, Text, TextBox, TextEditor, TextResponse, TextSpan,
-    ThemeSelector, Themer, ThinkingKind, ThinkingState, ThreadEntry, ThreadGroup, ThreadSidebar,
-    Tile, TileStrip, Timeline, TimelineEvent, TitleBar, Tone, ToolCall, ToolState, Toolbar,
-    Tooltip, Transition, UptimeStatus, UptimeStrip, UsageLevel, VerticalSlider, VirtualList,
-    VoiceCaption, VoiceEvent, VoiceSession, WindowRoot, WrapRow,
+    OverlayTone, PageColumn, PageColumns, PageHeader, PageStack, Pager, Pages, PaneGrid, PdfView,
+    PdfViewEvent, PdfZoom, PickList, Plan, PlanStep, PointerStyle, Popover, ProgressBar,
+    ProgressRing, ProgressTone, PromptCard, PromptInput, PullToRefresh, QrCode, Queue, QueueItem,
+    QueueMove, QueueSection, Radio, Rating, Reasoning, ReasoningEffort, Responsive, ReviewFile,
+    ReviewLine, RichText, RichTextEditor, RingGauge, RiskLevel, Row, Rsvp, Rule, Scrollable,
+    SearchField, SectionTitle, SecureInput, SegmentOption, SegmentedControl, Sensor, Sheet,
+    SheetSide, SimpleDate, Skeleton, SkeletonText, Slide, SlideDirection, Slider, SortDirection,
+    Sources, Space, Sparkline, SplitView, Stack, StackFrame, StackTrace, StatTile, StatusDot,
+    StatusFilter, StatusPill, StreamingText, Subagent, Submission, Suggestions, Svg, SvgTint,
+    SwipeAction, SwipeActions, SwipeSide, SwipeTone, Switch, TabBar, TabBarItem, TabItem, Table,
+    TableColumn, TableRow, TableSort, Tabs, TabsVariant, TalkMode, TaskItem, TaskList, Terminal,
+    TestCase, TestFailure, TestResults, TestStatus, TestSuite, Text, TextBox, TextEditor,
+    TextResponse, TextSpan, ThemeSelector, Themer, ThinkingKind, ThinkingState, ThreadEntry,
+    ThreadGroup, ThreadSidebar, Tile, TileStrip, Timeline, TimelineEvent, TitleBar, Tone, ToolCall,
+    ToolState, Toolbar, Tooltip, Transition, UptimeStatus, UptimeStrip, UsageLevel, VerticalSlider,
+    VirtualList, VoiceCaption, VoiceEvent, VoiceSession, WindowRoot, WrapRow,
 };
 pub use crate::widgets::{
     AgentRun, AgentRunAction, AgentRunStatus, AgentRunStep, AgentRuns, AgentRunsDemo,
     AgentRunsVariant,
 };
+pub use crate::widgets::{
+    Completion, CompletionEditor, CompletionIntent, CompletionItem, RowAlign, RowAnchor,
+    RowPositions,
+};
+pub use crate::widgets::{
+    ConflictChoices, ConflictPart, ConflictSide, ReadingPosition, WidgetList,
+};
+pub use crate::widgets::{LogAction, LogRecord, LogView};
+pub use crate::widgets::{Suggestion, SuggestionGroup, SuggestionList};
+pub use crate::widgets::{ThemeTile, ThemeTileAction};
 // Sound made visible.
 pub use crate::widgets::{
     ActivityCalendar, AnimatedNumber, BarChart, BarDirection, Gauge, GaugeZone, GlowFrame,
     NumberSize, ZoneTone,
 };
+pub use crate::widgets::{AttachmentAction, AttachmentEvent, AttachmentItem, AttachmentTray};
+pub use crate::widgets::{BubbleGroup, BubbleSide, MessageBubble};
 pub use crate::widgets::{
     CaptionWord, LiveCaptions, RecordButton, RecordEvent, RecordMode, SoundTrack, SoundTrackEvent,
     Waveform, WaveformStyle,
@@ -166,6 +194,12 @@ pub use crate::widgets::{
     CompareSlider, GuidedTour, KanbanBoard, KanbanCard, KanbanColumn, KanbanMove, Step, Stepper,
     Toast, ToastEvent, ToastPlace, ToastStack, TourEnd, TourStep,
 };
+pub use crate::widgets::{
+    ImageMode, ImageViewport, OperationRow, OperationState, PdfMark, PdfSearchHit,
+    PdfSearchProgress, PdfSearchSession, PdfSelection, PdfVisibleHit,
+};
+pub use crate::widgets::{ReactionItem, ReactionStrip};
+pub use crate::widgets::{SymbolGrid, SymbolItem};
 // Characters and reactions.
 pub use crate::widgets::{
     Celebration, Companion, CompanionBubble, CompanionCrew, CompanionPeek, CompanionSize,

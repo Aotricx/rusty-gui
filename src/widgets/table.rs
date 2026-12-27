@@ -9,6 +9,7 @@ use crate::{
     AccessRole, AccessSort, Canvas, Color, Constraints, CornerRadii, Event, EventResponse, Insets,
     Key, LayoutNode, Point, Rect, Semantics, Size, UiContext, Widget, WidgetId, WidgetRole,
 };
+use std::cmp::Ordering;
 use std::collections::HashMap;
 
 /// Ordering of an active column.
@@ -115,16 +116,21 @@ impl TableRow {
         }
     }
     /// Numbers to sort by in place of the shown text, in column order. For cells such as `1.2M`
-    /// or `$4.50`. A column without one sorts by its text.
+    /// or `$4.50`. A cell without one sorts by the number it shows, or as a word. Rows with and
+    /// without one can stand in the same table.
     #[must_use]
     pub fn with_order(mut self, order: Vec<i64>) -> Self {
         self.order = order;
         self
     }
-    fn compare(&self, other: &Self, i: usize) -> std::cmp::Ordering {
-        match (self.order.get(i), other.order.get(i)) {
-            (Some(a), Some(b)) => a.cmp(b),
-            _ => in_order(self.value(i), other.value(i)),
+    fn compare(&self, other: &Self, i: usize) -> Ordering {
+        self.worth(i).compare(&other.worth(i))
+    }
+    /// What the cell sorts by. It depends on this row alone, so any mix of rows has one order.
+    fn worth(&self, i: usize) -> Worth<'_> {
+        match self.order.get(i) {
+            Some(given) => Worth::Whole(*given),
+            None => Worth::shown(self.value(i)),
         }
     }
     fn value(&self, i: usize) -> &str {
@@ -132,26 +138,57 @@ impl TableRow {
     }
 }
 
-/// The number a cell shows, also one with separators such as `1,204`.
-fn number(cell: &str) -> Option<f64> {
-    let grouped = || {
-        let mut parts = cell.split('.').next()?.split(',').skip(1).peekable();
-        parts.peek()?;
-        parts.all(|p| p.len() == 3).then(|| cell.replace(',', ""))
-    };
-    let value: f64 = match cell.parse() {
-        Ok(value) => value,
-        Err(_) => grouped()?.parse().ok()?,
-    };
-    value.is_finite().then_some(value)
+/// What a cell sorts by: numbers by their value and before words, words by their letters.
+#[derive(Clone, Copy)]
+enum Worth<'a> {
+    Whole(i64),
+    /// Finite, and never a negative zero.
+    Real(f64),
+    Word(&'a str),
 }
-/// Numbers by their value and before words, words by their letters.
-fn in_order(a: &str, b: &str) -> std::cmp::Ordering {
-    match (number(a), number(b)) {
-        (Some(x), Some(y)) => x.total_cmp(&y),
-        (Some(_), None) => std::cmp::Ordering::Less,
-        (None, Some(_)) => std::cmp::Ordering::Greater,
-        (None, None) => a.cmp(b),
+impl<'a> Worth<'a> {
+    /// The number a cell shows, also one with separators such as `1,204`.
+    fn shown(cell: &'a str) -> Self {
+        let grouped = || {
+            let mut parts = cell.split('.').next()?.split(',').skip(1).peekable();
+            parts.peek()?;
+            parts.all(|p| p.len() == 3).then(|| cell.replace(',', ""))
+        };
+        let number = |text: &str| match text.parse() {
+            Ok(whole) => Some(Self::Whole(whole)),
+            Err(_) => {
+                let real: f64 = text.parse().ok()?;
+                real.is_finite().then_some(Self::Real(real + 0.0))
+            }
+        };
+        number(cell)
+            .or_else(|| number(&grouped()?))
+            .unwrap_or(Self::Word(cell))
+    }
+    fn compare(&self, other: &Self) -> Ordering {
+        match (self, other) {
+            (Self::Whole(a), Self::Whole(b)) => a.cmp(b),
+            (Self::Real(a), Self::Real(b)) => a.total_cmp(b),
+            (Self::Whole(a), Self::Real(b)) => whole_and_real(*a, *b),
+            (Self::Real(a), Self::Whole(b)) => whole_and_real(*b, *a).reverse(),
+            (Self::Word(a), Self::Word(b)) => a.cmp(b),
+            (Self::Word(_), _) => Ordering::Greater,
+            (_, Self::Word(_)) => Ordering::Less,
+        }
+    }
+}
+/// Compares without rounding the whole number, which a float does above 2^53.
+fn whole_and_real(whole: i64, real: f64) -> Ordering {
+    const END: f64 = 9_223_372_036_854_775_808.;
+    if real >= END {
+        Ordering::Less
+    } else if real < -END {
+        Ordering::Greater
+    } else {
+        // In range, so nothing but the fraction is cut off.
+        whole
+            .cmp(&(real.trunc() as i64))
+            .then_with(|| 0f64.total_cmp(&(real.fract() + 0.0)))
     }
 }
 

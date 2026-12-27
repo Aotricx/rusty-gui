@@ -222,3 +222,68 @@ fn a_held_finger_takes_a_word_of_an_answer_and_its_handle_takes_more() {
         assert!(found, "no {said}");
     }
 }
+
+#[test]
+fn link_preview_tracks_the_pointer_through_scrolling_and_reflow() {
+    let page = "[Same](https://example.com/a)\n\n[Same](https://example.com/b)\n\n".to_owned()
+        + &"Long paragraph. ".repeat(200);
+    for theme in [Theme::default_light(), Theme::default_dark()] {
+        for (width, compact) in [(560, false), (320, true), (390, true)] {
+            let mut h = HeadlessHost::new(
+                MarkdownView::new(&page),
+                theme.clone(),
+                width,
+                290,
+                2.,
+                compact,
+            );
+            let layout = h.layout();
+            let first = layout.children[0].bounds.center();
+            let second = layout.children[1].bounds.center();
+            h.dispatch(&Event::PointerMove(first));
+            assert_eq!(h.widget.hovered_link(), Some("https://example.com/a"));
+            h.dispatch(&Event::Scroll {
+                pos: first,
+                delta_x: 0.,
+                delta_y: second.y - first.y,
+                modifiers: Modifiers::default(),
+            });
+            assert_eq!(h.widget.hovered_link(), Some("https://example.com/b"));
+            h.perform_accessibility_action(layout.children[0].id, &AccessAction::Focus);
+            assert_eq!(h.widget.hovered_link(), Some("https://example.com/b"));
+            h.dispatch(&Event::PointerMove(Point::new(-1., -1.)));
+            assert_eq!(h.widget.hovered_link(), None);
+            h.dispatch(&Event::PointerMove(first));
+            h.dispatch(&Event::FocusLost);
+            assert!(h.audit().is_empty(), "{:?}", h.audit());
+            assert_eq!(h.widget.hovered_link(), None);
+            assert!(h.widget.take_activated_link().is_none());
+        }
+    }
+}
+
+#[test]
+fn wrapped_destination_moves_away_from_a_stationary_pointer() {
+    let text = "[Read the north shore survey report with Ada Lovelace and Grace Hopper](https://example.com/map)\n\n[Bad](file:///etc/example)";
+    let mut host = HeadlessHost::new(
+        MarkdownView::new(text),
+        Theme::default_light(),
+        320,
+        400,
+        2.,
+        true,
+    );
+    let first = host.layout().children[0].bounds;
+    let lower = Point::new(first.x + 3., first.center().y + first.height);
+    host.dispatch(&Event::PointerMove(lower));
+    assert_eq!(host.widget.hovered_link(), Some("https://example.com/map"));
+    host.width = 960;
+    host.layout();
+    assert_eq!(host.widget.hovered_link(), None);
+    assert!(
+        !host
+            .accessibility_tree()
+            .iter()
+            .any(|n| n.description.as_deref() == Some("file:///etc/example"))
+    );
+}

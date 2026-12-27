@@ -433,9 +433,11 @@ pub struct MarkdownView {
     typeset_count: usize,
     code: Vec<CodeBlock>,
     tasks: Vec<bool>,
+    pub(super) fixed_tasks: bool,
     offset: f32,
     limit: f32,
     active: Option<usize>,
+    pointer: Option<Point>,
     hover: Option<usize>,
     pressed: Option<usize>,
     activated: Option<String>,
@@ -771,9 +773,11 @@ impl MarkdownView {
             typeset_count: 0,
             code,
             tasks,
+            fixed_tasks: false,
             offset: 0.,
             limit: 0.,
             active: None,
+            pointer: None,
             hover: None,
             pressed: None,
             activated: None,
@@ -850,6 +854,19 @@ impl MarkdownView {
         } else {
             self.page.actions.len().checked_sub(1)
         };
+    }
+    pub(super) fn rendered(&self) -> &str {
+        &self.page.text
+    }
+
+    /// Offered destination under the last pointer position, independent of keyboard focus.
+    /// This is only a preview. Navigation requires a separate activation.
+    #[must_use]
+    pub fn hovered_link(&self) -> Option<&str> {
+        match self.page.actions.get(self.hover?)? {
+            Action::Link(url) => Some(url),
+            _ => None,
+        }
     }
     /// Takes the latest unconsumed link activation.
     pub fn take_activated_link(&mut self) -> Option<String> {
@@ -946,7 +963,12 @@ impl MarkdownView {
                 }
                 Action::Task(i) => {
                     let done = self.tasks.get(*i).copied().unwrap_or_default();
-                    ("Task", Semantics::new(AccessRole::Checkbox).checked(done))
+                    (
+                        "Task",
+                        Semantics::new(AccessRole::Checkbox)
+                            .checked(done)
+                            .disabled(self.fixed_tasks),
+                    )
                 }
                 Action::Copy(_) => continue,
             };
@@ -960,6 +982,7 @@ impl MarkdownView {
                 .with_semantics(semantics.named(said));
             children.push(node);
         }
+        self.hover = self.pointer.and_then(|p| self.hit(p));
         self.limit = (scrolled_height(height, inner) - inner.height).max(0.);
         children
     }
@@ -1040,11 +1063,10 @@ impl MarkdownView {
             return false;
         }
         self.offset = next;
-        self.hover = None;
         self.compose(ctx);
         true
     }
-    fn hit(&self, p: Point) -> Option<usize> {
+    pub(super) fn hit(&self, p: Point) -> Option<usize> {
         if !self.bounds.contains_half_open(p) {
             return None;
         }
@@ -1085,6 +1107,7 @@ impl MarkdownView {
     fn activate(&mut self, a: usize) {
         match self.page.actions.get(a) {
             Some(Action::Link(url)) => self.activated = Some(url.clone()),
+            Some(&Action::Task(_)) if self.fixed_tasks => {}
             Some(&Action::Task(i)) => {
                 if let Some(task) = self.tasks.get_mut(i) {
                     *task = !*task;
@@ -1111,6 +1134,7 @@ impl MarkdownView {
         let ignored = EventResponse::IGNORED;
         match *e {
             Event::FocusLost => {
+                self.pointer = None;
                 self.hover = None;
                 self.pressed = None;
                 self.active = None;
@@ -1120,7 +1144,9 @@ impl MarkdownView {
                 repaint
             }
             Event::PointerMove(pos) => {
+                self.pointer = Some(pos);
                 if let Some(chosen) = self.chosen.filter(|_| self.choosing) {
+                    self.hover = self.hit(pos);
                     if !self.still.moved(pos) {
                         return repaint;
                     }
@@ -1176,6 +1202,7 @@ impl MarkdownView {
                 modifiers,
                 ..
             } => {
+                self.pointer = Some(pos);
                 self.active = self.hit(pos);
                 self.pressed = self.active;
                 self.hover = self.active;
@@ -1186,6 +1213,9 @@ impl MarkdownView {
                 if self.choosing {
                     let head = self.byte_at(pos, ctx);
                     self.choose(from.unwrap_or(head), head);
+                    if from.is_some_and(|anchor| anchor != head) {
+                        self.pressed = None;
+                    }
                 } else {
                     self.chosen = None;
                     self.tell_code();
@@ -1208,6 +1238,8 @@ impl MarkdownView {
                 button: MouseButton::Left,
                 ..
             } => {
+                self.pointer = Some(pos);
+                self.hover = self.hit(pos);
                 if std::mem::take(&mut self.choosing) && self.pressed.is_none() {
                     self.offer_chosen();
                     return repaint;
@@ -1227,6 +1259,7 @@ impl MarkdownView {
                 modifiers,
                 ..
             } if self.bounds.contains_half_open(pos) && !modifiers.shift => {
+                self.pointer = Some(pos);
                 if self.scroll(self.offset + delta_y, ctx) {
                     repaint
                 } else {

@@ -196,7 +196,7 @@ fn cells(line: &str) -> Vec<&str> {
     cells
 }
 
-fn table(header: &str, delimiter: &str) -> Option<Vec<Alignment>> {
+pub(super) fn table(header: &str, delimiter: &str) -> Option<Vec<Alignment>> {
     if !header.contains('|') || !delimiter.contains('|') {
         return None;
     }
@@ -297,7 +297,7 @@ impl<'a> Cursor<'a> {
 }
 
 /// A bullet or number: the number, the width of the marker, and whether nothing follows it.
-fn marker(line: &str) -> Option<(Option<usize>, usize, bool)> {
+pub(super) fn marker(line: &str) -> Option<(Option<usize>, usize, bool)> {
     let (start, width) = if line.starts_with(['-', '*', '+']) {
         (None, 1)
     } else {
@@ -315,7 +315,7 @@ fn marker(line: &str) -> Option<(Option<usize>, usize, bool)> {
 }
 
 /// The state of a `[ ]` or `[x]` at the start of an item.
-fn task(body: &str) -> Option<bool> {
+pub(super) fn task(body: &str) -> Option<bool> {
     let checked = match body.get(..3)? {
         "[ ]" => false,
         "[x]" | "[X]" => true,
@@ -324,7 +324,7 @@ fn task(body: &str) -> Option<bool> {
     (body.len() == 3 || body[3..].starts_with(char::is_whitespace)).then_some(checked)
 }
 
-fn rule(line: &str) -> bool {
+pub(super) fn rule(line: &str) -> bool {
     let mut marks = line.chars().filter(|c| !c.is_whitespace());
     let first = marks.next();
     matches!(first, Some('-' | '*' | '_'))
@@ -352,7 +352,7 @@ fn heading(line: &str, how: &Reading) -> Option<Block> {
 }
 
 /// The mark, its count and the tag of a line that opens a fence.
-fn fence(line: &str) -> Option<(u8, usize, &str)> {
+pub(super) fn fence(line: &str) -> Option<(u8, usize, &str)> {
     let mark = *line.as_bytes().first()?;
     if !matches!(mark, b'`' | b'~') {
         return None;

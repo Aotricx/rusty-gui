@@ -107,6 +107,9 @@ pub use input::{
     pointer_info, with_pointer_info,
 };
 pub use layout::{ClipPolicy, ContrastSample, FocusPolicy, LayoutNode, OverlapPolicy, WidgetRole};
+pub use markdown::{
+    BlockEdit, FormatEdit, FormatStyle, SourceBlock, SourceBlocks, SourceEdit, SourceKind,
+};
 pub use offscreen::{render_to_pixmap, render_widget};
 pub use paint::{Canvas, Pixmap, TextAlign, VerticalAlign, WrappedText, measure_wrapped};
 pub use platform::dialogs::{
@@ -129,7 +132,10 @@ pub use theme_presets::{
     BUILTIN_PRESETS, DATA_PALETTE_LEN, ThemePreset, ThemeSelection, data_color,
 };
 pub use widget::{LayerEntry, LayerKind, LayerStack, Shared, UiContext, Widget, WidgetId, shared};
-pub use widgets::ImageViewport;
+pub use widgets::FileTarget;
+pub use widgets::ListAction;
+pub use widgets::MatrixView;
+pub use widgets::agent::quota_window::{QuotaWindow, ResetState};
 pub use widgets::agent::workbench::{
     AnswerState, AnswerVote, CatalogTool, CompareEvent, ComparedAnswer, ComputerStep,
     ComputerSteps, ComputerStepsEvent, CostEvent, CostMeter, CostOutlook, EvalBoard, EvalCase,
@@ -139,6 +145,18 @@ pub use widgets::agent::workbench::{
     ScoreChange, ScoredToken, StepAction, TokenEvent, TokenView, ToolCatalog, ToolCatalogEvent,
     ToolEffect, ToolPermission, VariableKind,
 };
+pub use widgets::day_segments::{DaySegment, Lane, SegmentError, SegmentState, arrange_day};
+pub use widgets::drag_targets::{DragTarget, DragTargets};
+pub use widgets::event_month::{EventMonth, MonthAction};
+pub use widgets::format_bar::{FormatBar, FormatCommand, FormattedEditor};
+pub use widgets::group_selection::{GroupRow, GroupSelection};
+pub use widgets::live_note::{LiveNote, NoteMode};
+pub use widgets::message_envelope::{DeliveryField, EnvelopeEvent, MessageEnvelope};
+pub use widgets::nav_strip::{NavIntent, NavItem, NavStrip};
+pub use widgets::navigation_tree::{NavigationEvent, NavigationNode, NavigationTree};
+pub use widgets::reveal_actions::{ActionPlacement, RevealActions};
+pub use widgets::textbox::EditError;
+pub use widgets::time_grid::{GridHit, TimeGrid, TimeSlot};
 pub use widgets::{
     ActionStrip, ActivityIndicator, ActivityRail, ActivityState, ActivityStep, AdaptivePanel,
     Agenda, AgendaAction, AgentAvatar, AgentCard, AgentPointer, AgentRun, AgentRunAction,
@@ -161,28 +179,38 @@ pub use widgets::{
     MenuItem, Message, MessageAction, MessageActionEvent, MessageActions, MessageRole, Meter,
     MeterPart, ModelOption, ModelPicker, ModelRoute, ModelSelection, ModelSelector, MouseAction,
     MouseArea, Notice, Observation, Opaque, Orb, OrbSize, OrbState, OrbStyle, OrbTint, Overlay,
-    OverlayTone, PageHeader, PageStack, Pager, Pages, PaneGrid, PdfView, PdfViewEvent, PdfZoom,
-    PickList, Plan, PlanStep, PointerStyle, Popover, ProgressBar, ProgressRing, ProgressTone,
-    PromptCard, PromptInput, PullToRefresh, QrCode, Queue, QueueItem, QueueMove, QueueSection,
-    Radio, Rating, Reasoning, ReasoningEffort, Responsive, ReviewFile, ReviewLine, RichText,
-    RichTextEditor, RingGauge, RiskLevel, Row, Rsvp, Rule, Scrollable, SearchField, SectionTitle,
-    SecureInput, SegmentOption, SegmentedControl, Sensor, Sheet, SheetSide, SimpleDate, Skeleton,
-    SkeletonText, Slide, SlideDirection, Slider, SortDirection, Sources, Space, Sparkline,
-    SplitView, Stack, StackFrame, StackTrace, StatTile, StatusDot, StatusFilter, StatusPill,
-    StreamingText, Subagent, Submission, Suggestions, Svg, SvgTint, SwipeAction, SwipeActions,
-    SwipeSide, SwipeTone, Switch, TabBar, TabBarItem, TabItem, Table, TableColumn, TableRow,
-    TableSort, Tabs, TabsVariant, TalkMode, TaskItem, TaskList, Terminal, TestCase, TestFailure,
-    TestResults, TestStatus, TestSuite, Text, TextBox, TextEditor, TextResponse, TextSpan,
-    ThemeSelector, Themer, ThinkingKind, ThinkingState, ThreadEntry, ThreadGroup, ThreadSidebar,
-    Tile, TileStrip, Timeline, TimelineEvent, TitleBar, Tone, ToolCall, ToolState, Toolbar,
-    Tooltip, Transition, UptimeStatus, UptimeStrip, UsageLevel, VerticalSlider, VirtualList,
-    VoiceCaption, VoiceEvent, VoiceSession, WindowRoot, WrapRow,
+    OverlayTone, PageColumn, PageColumns, PageHeader, PageStack, Pager, Pages, PaneGrid, PdfView,
+    PdfViewEvent, PdfZoom, PickList, Plan, PlanStep, PointerStyle, Popover, ProgressBar,
+    ProgressRing, ProgressTone, PromptCard, PromptInput, PullToRefresh, QrCode, Queue, QueueItem,
+    QueueMove, QueueSection, Radio, Rating, Reasoning, ReasoningEffort, Responsive, ReviewFile,
+    ReviewLine, RichText, RichTextEditor, RingGauge, RiskLevel, Row, Rsvp, Rule, Scrollable,
+    SearchField, SectionTitle, SecureInput, SegmentOption, SegmentedControl, Sensor, Sheet,
+    SheetSide, SimpleDate, Skeleton, SkeletonText, Slide, SlideDirection, Slider, SortDirection,
+    Sources, Space, Sparkline, SplitView, Stack, StackFrame, StackTrace, StatTile, StatusDot,
+    StatusFilter, StatusPill, StreamingText, Subagent, Submission, Suggestions, Svg, SvgTint,
+    SwipeAction, SwipeActions, SwipeSide, SwipeTone, Switch, TabBar, TabBarItem, TabItem, Table,
+    TableColumn, TableRow, TableSort, Tabs, TabsVariant, TalkMode, TaskItem, TaskList, Terminal,
+    TestCase, TestFailure, TestResults, TestStatus, TestSuite, Text, TextBox, TextEditor,
+    TextResponse, TextSpan, ThemeSelector, Themer, ThinkingKind, ThinkingState, ThreadEntry,
+    ThreadGroup, ThreadSidebar, Tile, TileStrip, Timeline, TimelineEvent, TitleBar, Tone, ToolCall,
+    ToolState, Toolbar, Tooltip, Transition, UptimeStatus, UptimeStrip, UsageLevel, VerticalSlider,
+    VirtualList, VoiceCaption, VoiceEvent, VoiceSession, WindowRoot, WrapRow,
 };
+pub use widgets::{
+    Completion, CompletionEditor, CompletionIntent, CompletionItem, RowAlign, RowAnchor,
+    RowPositions,
+};
+pub use widgets::{ConflictChoices, ConflictPart, ConflictSide, ReadingPosition, WidgetList};
+pub use widgets::{LogAction, LogRecord, LogView};
+pub use widgets::{Suggestion, SuggestionGroup, SuggestionList};
+pub use widgets::{ThemeTile, ThemeTileAction};
 // Sound made visible.
 pub use widgets::{
     ActivityCalendar, AnimatedNumber, BarChart, BarDirection, Gauge, GaugeZone, GlowFrame,
     NumberSize, ZoneTone,
 };
+pub use widgets::{AttachmentAction, AttachmentEvent, AttachmentItem, AttachmentTray};
+pub use widgets::{BubbleGroup, BubbleSide, MessageBubble};
 pub use widgets::{
     CaptionWord, LiveCaptions, RecordButton, RecordEvent, RecordMode, SoundTrack, SoundTrackEvent,
     Waveform, WaveformStyle,
@@ -194,6 +222,12 @@ pub use widgets::{
     CompareSlider, GuidedTour, KanbanBoard, KanbanCard, KanbanColumn, KanbanMove, Step, Stepper,
     Toast, ToastEvent, ToastPlace, ToastStack, TourEnd, TourStep,
 };
+pub use widgets::{
+    ImageMode, ImageViewport, OperationRow, OperationState, PdfMark, PdfSearchHit,
+    PdfSearchProgress, PdfSearchSession, PdfSelection, PdfVisibleHit,
+};
+pub use widgets::{ReactionItem, ReactionStrip};
+pub use widgets::{SymbolGrid, SymbolItem};
 // Characters and reactions.
 pub use widgets::{
     Celebration, Companion, CompanionBubble, CompanionCrew, CompanionPeek, CompanionSize,

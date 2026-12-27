@@ -1,4 +1,4 @@
-//! File preview with optional --image, --code, --text or --unknown specimens.
+//! File preview with optional --image, --actual, --code, --text or --unknown specimens.
 use rusty_gui::{image::ImageData, markdown::Language, platform::headless::HeadlessHost, *};
 use std::sync::Arc;
 
@@ -58,17 +58,20 @@ fn main() -> Result<(), String> {
             "--compact" => compact = true,
             "--light" => theme = Theme::default_light(),
             "--snapshot" => snapshot = Some(args.next().ok_or("Missing snapshot path")?),
-            "--image" | "--text" | "--code" | "--unknown" => kind = arg,
+            "--image" | "--actual" | "--text" | "--code" | "--unknown" => kind = arg,
             _ => return Err(format!("Unknown argument {arg}")),
         }
     }
-    let view=match kind.as_str(){
-        "--image"=>print(&theme)?,
+    let mut view=match kind.as_str(){
+        "--image"|"--actual"=>print(&theme)?.with_image_steps([0.5,1.,1.5,2.,4.,8.]),
         "--text"=>FilePreview::new("North ridge route and departure checklist.txt","1 KB  ·  Today",FileContent::Text("Start at the east trailhead.\n\nTake the marked path north until the second bridge. Turn west to follow the stream.\n\n".repeat(5))),
         "--code"=>FilePreview::new("file_preview.rs","Rust source",FileContent::Code(Language::Rust,include_str!("file_preview.rs").into())),
         "--unknown"=>FilePreview::new("Originals.zip","4 MB  ·  Monday",FileContent::Unknown),
         _=>sample(),
     }.with_tab_entry(true);
+    if kind == "--actual" {
+        view.set_image_mode(ImageMode::ActualPixels);
+    }
     let (width, height) = if compact { (320, 490) } else { (640, 480) };
     if let Some(path) = snapshot {
         let mut h = HeadlessHost::new(view, theme, width, height, 2., compact);

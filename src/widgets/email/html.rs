@@ -1,14 +1,87 @@
 //! Convert a deliberately small, inert HTML vocabulary directly into styled runs.
-use super::{Block, Document, Inline};
+use super::{Block, Document, Inline, MAX_BLOCKS, MAX_BODY, bounded};
 use crate::markdown::html::{attr, decoded};
 use crate::untrusted::{display_host, display_text, is_safe_link};
+
+/// An inert image location. The reader never opens a file or contacts a server.
+#[derive(Clone, PartialEq, Eq)]
+pub enum ImageReference {
+    /// Content ID in this message, without the scheme.
+    Embedded(String),
+    /// Absolute HTTP or HTTPS address. Loading it can disclose that the message was read.
+    Web(String),
+    /// Missing, relative or unsupported source.
+    Unavailable,
+}
+
+impl ImageReference {
+    fn from_src(src: String) -> Self {
+        if let Some((scheme, id)) = src.split_once(':') {
+            if scheme.eq_ignore_ascii_case("cid") {
+                return if crate::untrusted::is_path_component(id)
+                    && !id.chars().any(char::is_whitespace)
+                {
+                    Self::Embedded(id.to_owned())
+                } else {
+                    Self::Unavailable
+                };
+            }
+        }
+        if display_host(&src).is_some() {
+            Self::Web(src)
+        } else {
+            Self::Unavailable
+        }
+    }
+}
+
+/// A fragment in reading order. Quote boundaries are balanced even when parsing stops early.
+#[derive(Clone, PartialEq, Eq)]
+pub enum BodyPart {
+    /// Formatted text, without the envelope.
+    Text(Document),
+    /// Placeholder for an image, including its literal alternative.
+    Image {
+        /// Location for the host to resolve if permitted.
+        source: ImageReference,
+        /// Display-safe alternative, empty if absent.
+        alt: String,
+    },
+    /// Begin a quoted region.
+    QuoteStart,
+    /// End the innermost quoted region.
+    QuoteEnd,
+    /// Content was cut short by a parse limit or unfinished markup.
+    Omitted,
+}
+
+/// Split HTML using the same inert reader as [`super::EmailView::html`].
+/// Reads at most 512 KiB, 5,000 blocks and markers, and 32 nested quotes.
+#[must_use]
+pub fn body_parts(html: &str) -> Vec<BodyPart> {
+    let (input, cut) = bounded(html);
+    let mut body = read(input, true);
+    body.fragment();
+    if cut || body.omitted {
+        body.parts.push(BodyPart::Omitted);
+    }
+    body.parts
+        .extend((0..body.depth).map(|_| BodyPart::QuoteEnd));
+    body.parts
+}
 
 #[derive(Default)]
 struct Body {
     doc: Document,
     line: Vec<Inline>,
     heading: Option<u8>,
-    quote: bool,
+    depth: usize,
+    split: bool,
+    parts: Vec<BodyPart>,
+    blocks: usize,
+    omitted: bool,
+    // Bound the total bytes cloned into links spanning numerous styled runs.
+    link_bytes: usize,
     bold: bool,
     italic: bool,
     link: Option<String>,
@@ -16,14 +89,22 @@ struct Body {
     label: String,
 }
 impl Body {
+    fn fragment(&mut self) {
+        self.flush();
+        if !self.doc.blocks.is_empty() {
+            self.parts
+                .push(BodyPart::Text(std::mem::take(&mut self.doc)));
+        }
+    }
     fn flush(&mut self) {
         if self.line.is_empty() {
             return;
         }
+        self.blocks += 1;
         let content = std::mem::take(&mut self.line);
         self.doc.blocks.push(if let Some(level) = self.heading {
             Block::Heading { level, content }
-        } else if self.quote {
+        } else if self.depth > 0 && !self.split {
             Block::Quote(vec![Block::Paragraph(content)])
         } else {
             Block::Paragraph(content)
@@ -44,6 +125,11 @@ impl Body {
             run = Inline::Italic(vec![run])
         }
         if let Some(url) = &self.link {
+            self.link_bytes += url.len();
+            if self.link_bytes > MAX_BODY {
+                self.omitted = true;
+                return;
+            }
             run = Inline::Link {
                 url: url.clone(),
                 label: vec![run],
@@ -93,15 +179,36 @@ fn disguised<'a>(label: &str, url: &'a str) -> Option<&'a str> {
         .any(|site| bare(site) != domain)
         .then_some(real)
 }
-pub(super) fn parse(mut input: &str) -> Document {
-    let mut body = Body::default();
+pub(super) fn parse(input: &str) -> Document {
+    let mut body = read(input, false);
+    if body.omitted && body.doc.blocks.len() <= MAX_BLOCKS {
+        body.doc.blocks.push(Block::Paragraph(vec![Inline::Text(
+            "Message truncated.".into(),
+        )]));
+    }
+    body.doc
+}
+
+fn read(mut input: &str, split: bool) -> Body {
+    let mut body = Body {
+        split,
+        ..Body::default()
+    };
     let mut hidden = None;
     while let Some((text, tail)) = input.split_once('<') {
+        if body.omitted || body.blocks >= MAX_BLOCKS {
+            body.omitted = true;
+            break;
+        }
         if hidden.is_none() {
             body.text(decoded(text))
         }
         if tail.starts_with("!--") {
-            input = tail.split_once("-->").map_or("", |(_, s)| s);
+            let Some((_, rest)) = tail.split_once("-->") else {
+                body.omitted = true;
+                break;
+            };
+            input = rest;
             continue;
         }
         let mut quote = None;
@@ -119,7 +226,7 @@ pub(super) fn parse(mut input: &str) -> Document {
             None
         });
         let Some(end) = end else {
-            input = tail;
+            body.omitted = true;
             break;
         };
         input = &tail[end + 1..];
@@ -142,7 +249,27 @@ pub(super) fn parse(mut input: &str) -> Document {
             "em" | "i" => body.italic = !closing,
             "blockquote" => {
                 body.flush();
-                body.quote = !closing
+                if closing && body.depth == 0 {
+                    continue;
+                }
+                if !closing && body.depth == 32 {
+                    body.omitted = true;
+                    break;
+                }
+                if split {
+                    body.fragment();
+                    body.parts.push(if closing {
+                        BodyPart::QuoteEnd
+                    } else {
+                        BodyPart::QuoteStart
+                    });
+                    body.blocks += 1;
+                }
+                if closing {
+                    body.depth -= 1;
+                } else {
+                    body.depth += 1;
+                }
             }
             "h1" | "h2" | "h3" | "h4" | "h5" | "h6" => {
                 body.flush();
@@ -158,6 +285,7 @@ pub(super) fn parse(mut input: &str) -> Document {
             "td" | "th" if closing => body.text("    ".into()),
             "hr" => {
                 body.flush();
+                body.blocks += 1;
                 body.doc.blocks.push(Block::Rule)
             }
             "a" => {
@@ -171,6 +299,18 @@ pub(super) fn parse(mut input: &str) -> Document {
                     });
                 }
             }
+            "img" if split && !closing => {
+                body.fragment();
+                let alt = attr(attrs, "alt").unwrap_or_default();
+                if body.link.is_some() {
+                    body.label.push_str(&alt);
+                }
+                body.parts.push(BodyPart::Image {
+                    source: ImageReference::from_src(attr(attrs, "src").unwrap_or_default()),
+                    alt: display_text(&alt).into_owned(),
+                });
+                body.blocks += 1;
+            }
             "img" => {
                 if let Some(alt) = attr(attrs, "alt") {
                     body.text(alt)
@@ -179,10 +319,13 @@ pub(super) fn parse(mut input: &str) -> Document {
             _ => {}
         }
     }
-    if hidden.is_none() {
+    if hidden.is_some() {
+        body.omitted = true;
+    }
+    if !body.omitted {
         body.text(decoded(input))
     }
     body.close_link();
     body.flush();
-    body.doc
+    body
 }

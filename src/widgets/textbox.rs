@@ -22,6 +22,46 @@ use crate::text::{
 };
 use std::{cell::RefCell, fmt, ops::Range, rc::Rc};
 
+/// A rejected programmatic edit. The field, selection and undo history stay intact.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EditError {
+    /// Editing is turned off.
+    Disabled,
+    /// An input method owns the selection.
+    Composing,
+    /// A reversed range, out-of-bounds offset, or split UTF-8 character or grapheme.
+    InvalidBoundary,
+    /// Control characters cannot be inserted into a single-line field.
+    SingleLine,
+}
+impl fmt::Display for EditError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Disabled => "Field is disabled",
+            Self::Composing => "Text is still being composed",
+            Self::InvalidBoundary => "Invalid text boundary",
+            Self::SingleLine => "A single line cannot contain control characters",
+        })
+    }
+}
+impl std::error::Error for EditError {}
+
+fn check_bytes(rope: &crate::collections::Rope, a: usize, b: usize) -> Result<(), EditError> {
+    for at in [a, b] {
+        if at > rope.len() || rope.clip_offset(at) != at {
+            return Err(EditError::InvalidBoundary);
+        }
+        let point = rope.offset_to_point(at);
+        let start = rope.line_start(point.row);
+        // Include the newline to recognize a CRLF pair.
+        let line = rope.text_in_range(start..rope.line_start(point.row + 1));
+        if !crate::text::is_grapheme_boundary(&line, at - start) {
+            return Err(EditError::InvalidBoundary);
+        }
+    }
+    Ok(())
+}
+
 /// Single-line input with horizontal scrolling and grapheme-aware editing.
 pub type TextBox = TextField<false>;
 
@@ -51,6 +91,7 @@ pub struct TextField<const MULTILINE: bool> {
     drag: Option<Point>,
     still: StillPress,
     submitted: bool,
+    ime_started: bool,
     placeholder: String,
     label: Option<String>,
     kind: TextKind,
@@ -93,6 +134,7 @@ impl<const M: bool> TextField<M> {
             drag: None,
             still: StillPress::default(),
             submitted: false,
+            ime_started: false,
             placeholder: String::new(),
             label: None,
             kind: if M { TextKind::Prose } else { TextKind::Plain },
@@ -141,6 +183,7 @@ impl<const M: bool> TextField<M> {
     }
 
     fn reset(&mut self, value: String) {
+        self.ime_started = false;
         self.stop_drag();
         self.editor = if M {
             EditorState::multiline(value)
@@ -259,6 +302,22 @@ impl<const M: bool> TextField<M> {
         self
     }
 
+    // Unlike a local revision, this also distinguishes replacement documents.
+    pub(super) fn completion_version(&self) -> u64 {
+        self.editor.buffer.version
+    }
+
+    pub(super) fn replace_completion(&mut self, range: Range<usize>, text: &str) {
+        self.stop_drag();
+        self.editor
+            .apply(Edit::Replace(range, text.to_owned()), None);
+        if let Some(layout) = &self.layout {
+            self.reflow(layout.font_size);
+        }
+        self.blink.restart();
+        self.reveal();
+    }
+
     pub(super) fn revision(&self) -> u64 {
         self.editor.buffer.revision()
     }
@@ -292,6 +351,7 @@ impl<const M: bool> TextField<M> {
         let same = self.value() == earlier.value();
         if same {
             self.editor = earlier.editor.clone();
+            self.ime_started = earlier.ime_started;
             self.blink = earlier.blink;
             (self.drag, self.still) = (earlier.drag, earlier.still);
             self.spelling = earlier.spelling.clone();
@@ -327,6 +387,78 @@ impl<const M: bool> TextField<M> {
     pub fn selection(&self) -> Option<(usize, usize)> {
         let s = self.editor.selection;
         (!s.is_empty()).then_some((s.anchor, s.head))
+    }
+
+    fn check_edit(&self) -> Result<(), EditError> {
+        if self.disabled {
+            return Err(EditError::Disabled);
+        }
+        if self.ime_started || self.composition().is_some() {
+            return Err(EditError::Composing);
+        }
+        Ok(())
+    }
+
+    fn place_selection(&mut self, selection: Selection) {
+        self.stop_drag();
+        self.editor.history.break_coalescing();
+        self.editor.selection = selection;
+        self.editor.affinity = Affinity::Downstream;
+        self.editor.preferred_x = None;
+        self.blink.restart();
+        self.follows = true;
+        self.reveal();
+    }
+
+    /// Selects whole graphemes using directional UTF-8 byte offsets. Equal offsets
+    /// put the caret there. Unlike [Self::set_caret], invalid positions are rejected.
+    pub fn select_bytes(&mut self, anchor: usize, head: usize) -> Result<(), EditError> {
+        self.check_edit()?;
+        check_bytes(self.editor.buffer.rope(), anchor, head)?;
+        self.place_selection(Selection::new(anchor, head));
+        Ok(())
+    }
+
+    /// Replaces a half-open UTF-8 byte range in one undo step. The absolute
+    /// (anchor, head) byte offsets refer to the resulting text, including on redo.
+    /// Both ranges must respect grapheme boundaries. Does not submit the field.
+    pub fn replace_bytes(
+        &mut self,
+        range: Range<usize>,
+        text: &str,
+        selection: (usize, usize),
+    ) -> Result<(), EditError> {
+        self.check_edit()?;
+        if !M && text.chars().any(char::is_control) {
+            return Err(EditError::SingleLine);
+        }
+        if range.start > range.end {
+            return Err(EditError::InvalidBoundary);
+        }
+        // Validate the joined graphemes on a persistent copy before changing the field.
+        let mut result = self.editor.buffer.rope().clone();
+        check_bytes(&result, range.start, range.end)?;
+        result.replace(range.clone(), text);
+        let (anchor, head) = selection;
+        check_bytes(&result, anchor, head)?;
+        let after = Selection::new(anchor, head);
+        let offset = range.start;
+        let removed = self.editor.buffer.replace_range(range, text);
+        if removed != text {
+            self.editor.history.push(crate::text::Transaction {
+                offset,
+                removed,
+                inserted: text.into(),
+                selection_before: self.editor.selection,
+                selection_after: after,
+                kind: crate::text::EditKind::Replace,
+            });
+            if let Some(layout) = &self.layout {
+                self.reflow(layout.font_size);
+            }
+        }
+        self.place_selection(after);
+        Ok(())
     }
 
     /// Returns the selected slice, in document order.
@@ -637,6 +769,7 @@ impl<const M: bool> TextField<M> {
 
     /// Who goes elsewhere in the middle of a word keeps it.
     fn settle_preedit(&mut self) {
+        self.ime_started = false;
         if self.composition().is_some() {
             self.editor.finish_preedit();
             if let Some(l) = &self.layout {
@@ -646,6 +779,7 @@ impl<const M: bool> TextField<M> {
     }
 
     fn cancel_preedit(&mut self) {
+        self.ime_started = false;
         if self.composition().is_some() {
             self.editor.cancel_composition();
             if let Some(l) = &self.layout {
@@ -1363,9 +1497,11 @@ impl<const M: bool> Widget for TextField<M> {
             }
             Event::Ime(ime) if focused => {
                 self.stop_drag();
+                self.ime_started = matches!(ime, crate::ImeEvent::Start);
                 self.editor.handle_ime(ime);
             }
             Event::TextInput(text) if focused => {
+                self.ime_started = false;
                 let value = if M {
                     text.clone()
                 } else {

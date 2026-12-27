@@ -1,0 +1,409 @@
+//! Accessories belong to keys. Pointer and keyboard targets exist only for visible rows.
+use super::*;
+use crate::{IconName, LayerStack, MenuButton, MenuItem};
+use std::{cell::RefCell, collections::HashMap, rc::Rc};
+
+/// An independently enabled command beside a list row.
+#[derive(Clone, Debug)]
+pub struct ListAction {
+    key: String,
+    label: String,
+    icon: IconName,
+    disabled: bool,
+}
+impl ListAction {
+    /// The label names the icon for readers and appears in the overflow menu.
+    pub fn new(key: impl Into<String>, label: impl Into<String>, icon: IconName) -> Self {
+        Self {
+            key: key.into(),
+            label: label.into(),
+            icon,
+            disabled: false,
+        }
+    }
+    /// Leaves this action visible but unavailable.
+    #[must_use]
+    pub fn with_disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
+}
+#[derive(Debug, Default)]
+pub(super) struct Accessory {
+    pub icon: Option<IconName>,
+    pub unread: bool,
+    actions: Vec<ListAction>,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Target(usize, Option<usize>);
+#[derive(Default)]
+pub(super) struct Accessories {
+    pub mark_column: bool,
+    pub items: HashMap<String, Accessory>,
+    focus: Option<Target>,
+    hover: Option<Target>,
+    down: Option<Target>,
+    choice: Option<(String, String)>,
+    layers: Option<Rc<RefCell<LayerStack>>>,
+    menu: Option<(usize, MenuButton)>,
+}
+impl std::fmt::Debug for Accessories {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Accessories")
+            .field("focus", &self.focus)
+            .finish_non_exhaustive()
+    }
+}
+impl Accessories {
+    pub fn reset(&mut self) {
+        self.focus = None;
+        self.hover = None;
+        self.down = None;
+        self.menu = None;
+    }
+    pub fn refresh(&mut self, items: &[ListRowItem]) {
+        self.reset();
+        if !self.items.is_empty() {
+            let mut old = std::mem::take(&mut self.items);
+            for row in items {
+                if let Some(info) = old.remove(&row.id) {
+                    self.items.insert(row.id.clone(), info);
+                }
+            }
+        }
+    }
+    pub fn focused(&self) -> bool {
+        self.focus.is_some()
+    }
+}
+impl List {
+    /// Connects row menus to the window's shared layer stack.
+    #[must_use]
+    pub fn with_layers(mut self, layers: Rc<RefCell<LayerStack>>) -> Self {
+        self.accessories.layers = Some(layers);
+        self
+    }
+    /// Reserves two lines for excerpts. On narrow rows status and time move below them.
+    #[must_use]
+    pub fn with_excerpts(mut self, enabled: bool) -> Self {
+        self.excerpts = enabled;
+        self
+    }
+    /// Sets the leading mark independently of selection.
+    pub fn set_unread(&mut self, id: &str, unread: bool) {
+        self.accessories.mark_column |= unread;
+        self.accessories.items.entry(id.into()).or_default().unread = unread;
+    }
+    /// Shows an icon before the title.
+    pub fn set_row_icon(&mut self, id: &str, icon: IconName) {
+        self.accessories.items.entry(id.into()).or_default().icon = Some(icon);
+    }
+    /// Replaces a row's buttons. Pass an empty iterator to remove them.
+    pub fn set_row_actions(&mut self, id: &str, actions: impl IntoIterator<Item = ListAction>) {
+        self.accessories.reset();
+        self.accessories.items.entry(id.into()).or_default().actions =
+            actions.into_iter().collect();
+    }
+    /// Consumes the last (row key, action key) pair. The row selection is unchanged.
+    pub fn take_row_action(&mut self) -> Option<(String, String)> {
+        self.accessories.choice.take()
+    }
+    fn commands(&self, i: usize) -> &[ListAction] {
+        self.accessory(i).map_or(&[], |a| &a.actions)
+    }
+    pub(super) fn accessory(&self, i: usize) -> Option<&Accessory> {
+        self.accessories.items.get(&self.items[i].id)
+    }
+    fn buttons(
+        &self,
+        i: usize,
+        ctx: &UiContext<'_>,
+    ) -> (Rect, impl Iterator<Item = (Target, Rect)> + use<>) {
+        let s = ctx.theme.spacing;
+        let row = self.rows.row(i);
+        let side = ctx.control_height().min(row.height);
+        let gap = if ctx.compact { s.touch_gap } else { s.s2 };
+        let n = self.commands(i).len();
+        let pad = if n == 0 {
+            0.
+        } else {
+            ctx.theme.focus_width + ctx.theme.focus_offset
+        };
+        let overflow = n > 1 && row.width - pad - (side + gap) * (n as f32) < s.s8 * 8.;
+        let count = if overflow { 1 } else { n };
+        let mut body = row;
+        body.width = (body.width - pad - (side + gap) * count as f32).max(0.);
+        (
+            body,
+            (0..count).map(move |j| {
+                let r = Rect::new(
+                    body.right() + gap + j as f32 * (side + gap),
+                    row.center().y - side * 0.5,
+                    side,
+                    side,
+                );
+                (Target(i, (!overflow).then_some(j)), r)
+            }),
+        )
+    }
+    pub(super) fn body(&self, i: usize, ctx: &UiContext<'_>) -> Rect {
+        self.buttons(i, ctx).0
+    }
+    fn command(&self, t: Target) -> Option<&ListAction> {
+        self.commands(t.0).get(t.1?)
+    }
+    fn enabled(&self, t: Target) -> bool {
+        !self.items[t.0].disabled && self.command(t).is_none_or(|a| !a.disabled)
+    }
+    pub(super) fn layout_buttons(&mut self, root: &mut LayoutNode, ctx: &UiContext<'_>) {
+        if self.accessories.items.is_empty() {
+            return;
+        }
+        let mut anchored = false;
+        for i in self.rows.visible() {
+            for (target, r) in self.buttons(i, ctx).1 {
+                let enabled = self.enabled(target);
+                let name = self
+                    .command(target)
+                    .map_or("More actions", |a| a.label.as_str())
+                    .to_owned();
+                let mut semantics = Semantics::new(AccessRole::Button)
+                    .named(&name)
+                    .disabled(!enabled);
+                if target.1.is_none() {
+                    let menu = self
+                        .accessories
+                        .menu
+                        .as_mut()
+                        .filter(|(owner, _)| *owner == i);
+                    semantics = semantics.expanded(menu.is_some());
+                    if let Some((_, menu)) = menu {
+                        anchored = true;
+                        root.children.extend(menu.layout(r, ctx).children);
+                    }
+                }
+                root.children.push(
+                    LayoutNode::new(self.id, &name, WidgetRole::Control, r)
+                        .with_semantics(semantics)
+                        .with_interactive(enabled),
+                );
+            }
+        }
+        if !anchored {
+            self.accessories.menu = None;
+        }
+    }
+    pub(super) fn paint_buttons(&self, c: &mut Canvas<'_>, ctx: &UiContext<'_>) {
+        if self.accessories.items.is_empty() {
+            return;
+        }
+        let t = ctx.theme;
+        let p = &t.palette;
+        let a = &self.accessories;
+        c.push_clip(self.rows.bounds);
+        for i in self.rows.visible() {
+            for (target, r) in self.buttons(i, ctx).1 {
+                let radius = CornerRadii::all(t.radii.control());
+                let mut color = p.muted;
+                if self.enabled(target) {
+                    if a.hover == Some(target) {
+                        c.fill_rounded_rect(
+                            r,
+                            radius,
+                            if a.down == Some(target) {
+                                p.press
+                            } else {
+                                p.hover
+                            },
+                        );
+                    }
+                    if a.focus == Some(target) && ctx.is_focus_visible(self.id) {
+                        focus(c, r, radius, t)
+                    }
+                    color = p.text;
+                }
+                let icon = self
+                    .command(target)
+                    .map_or(IconName::MoreHorizontal, |a| a.icon);
+                let side = t.spacing.s5;
+                super::super::draw_icon(
+                    c,
+                    r.inset(Insets::all((r.width - side) * 0.5)),
+                    icon,
+                    t.input_border_width(),
+                    color,
+                );
+            }
+        }
+        c.pop_clip();
+        if let Some((_, menu)) = &a.menu {
+            menu.paint(c, &super::super::card::child_ctx(ctx, self.id, menu.id()));
+        }
+    }
+    fn activate_button(&mut self, target: Target, ctx: &UiContext<'_>) {
+        let i = target.0;
+        let Some((_, r)) = self.buttons(i, ctx).1.find(|(t, _)| *t == target) else {
+            return;
+        };
+        if !self.enabled(target) {
+            return;
+        }
+        if let Some(cmd) = self.command(target) {
+            self.accessories.choice = Some((self.items[i].id.clone(), cmd.key.clone()));
+        } else {
+            let mut menu = MenuButton::new(
+                "…",
+                self.commands(i).iter().map(|a| MenuItem::Action {
+                    id: a.key.clone(),
+                    label: a.label.clone(),
+                    shortcut_hint: None,
+                    danger: false,
+                    disabled: a.disabled,
+                }),
+            );
+            if let Some(stack) = &self.accessories.layers {
+                menu = menu.with_layers(stack.clone())
+            }
+            menu.layout(r, ctx);
+            menu.handle_event(
+                &Event::KeyDown {
+                    key: Key::ArrowDown,
+                    modifiers: Default::default(),
+                    keypad: false,
+                },
+                &UiContext {
+                    focused: Some(menu.id()),
+                    ..*ctx
+                },
+            );
+            if menu.is_open() {
+                self.accessories.menu = Some((i, menu));
+            }
+        }
+    }
+    pub(super) fn actions_event(
+        &mut self,
+        e: &Event,
+        ctx: &UiContext<'_>,
+    ) -> Option<EventResponse> {
+        if self.accessories.items.is_empty() {
+            return None;
+        }
+        if let Some((i, menu)) = &mut self.accessories.menu {
+            let response =
+                menu.handle_event(e, &super::super::card::child_ctx(ctx, self.id, menu.id()));
+            if let Some(key) = menu.take_activated() {
+                self.accessories.choice = Some((self.items[*i].id.clone(), key));
+            }
+            if !menu.is_open() {
+                self.accessories.menu = None;
+            }
+            if !matches!(e, Event::FocusLost | Event::KeyDown { key: Key::Tab, .. }) {
+                return Some(response);
+            }
+        }
+        if let Event::KeyDown { key, modifiers, .. } = e {
+            if !ctx.is_focused(self.id) {
+                return None;
+            }
+            let current = self.accessories.focus;
+            match key {
+                Key::Tab => {
+                    let i = current.map(|t| t.0).or_else(|| self.cursor())?;
+                    let order: Vec<_> = self
+                        .buttons(i, ctx)
+                        .1
+                        .map(|(t, _)| t)
+                        .filter(|&t| self.enabled(t))
+                        .collect();
+                    let index = current.and_then(|t| order.iter().position(|&v| v == t));
+                    if modifiers.shift {
+                        self.accessories.focus = index?.checked_sub(1).map(|j| order[j]);
+                        if self.accessories.focus.is_none() {
+                            self.rows.reveal(self.cursor()?);
+                        }
+                    } else {
+                        self.accessories.focus = order.get(index.map_or(0, |j| j + 1)).copied();
+                        self.accessories.focus?;
+                        self.rows.reveal(i);
+                    }
+                    return Some(EventResponse::HANDLED_REPAINT);
+                }
+                Key::Enter | Key::Character(' ') if current.is_some() => {
+                    self.activate_button(current?, ctx);
+                    return Some(EventResponse {
+                        request_tick: self.accessories.menu.is_some(),
+                        ..EventResponse::HANDLED_REPAINT
+                    });
+                }
+                Key::ArrowUp
+                | Key::ArrowDown
+                | Key::PageUp
+                | Key::PageDown
+                | Key::Home
+                | Key::End => self.accessories.focus = None,
+                _ => {}
+            }
+        }
+        if matches!(e, Event::FocusLost | Event::Scroll { .. }) {
+            self.accessories.reset();
+            return None;
+        }
+        let p = e.pointer_position()?;
+        let i = self.rows.hit(p, &|_| true);
+        let hit = i.and_then(|i| {
+            self.buttons(i, ctx)
+                .1
+                .find(|(t, r)| self.enabled(*t) && r.contains_half_open(p))
+                .map(|(t, _)| t)
+        });
+        let hover_changed = self.accessories.hover != hit;
+        self.accessories.hover = hit;
+        let over_end = i.is_some_and(|i| !self.body(i, ctx).contains_half_open(p));
+        match e {
+            Event::PointerDown {
+                button: MouseButton::Left,
+                ..
+            } => {
+                self.accessories.focus = hit;
+                self.accessories.down = hit;
+                if over_end {
+                    self.rows.forget();
+                    return Some(EventResponse {
+                        request_focus: hit.is_some(),
+                        handled: hit.is_some(),
+                        needs_repaint: true,
+                        ..EventResponse::IGNORED
+                    });
+                }
+            }
+            Event::PointerUp {
+                button: MouseButton::Left,
+                ..
+            } => {
+                if let Some(pressed) = self.accessories.down.take() {
+                    if hit == Some(pressed) {
+                        self.activate_button(pressed, ctx);
+                    }
+                    return Some(EventResponse {
+                        request_tick: self.accessories.menu.is_some(),
+                        ..EventResponse::HANDLED_REPAINT
+                    });
+                }
+                if over_end {
+                    self.rows.forget();
+                    return Some(EventResponse::HANDLED_REPAINT);
+                }
+            }
+            Event::PointerMove(_) if over_end || hover_changed => {
+                self.rows.hovered = i.filter(|&i| !over_end && !self.items[i].disabled);
+                return Some(EventResponse {
+                    needs_repaint: true,
+                    ..EventResponse::IGNORED
+                });
+            }
+            _ => {}
+        }
+        None
+    }
+}
