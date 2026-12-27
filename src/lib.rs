@@ -148,6 +148,7 @@ pub use widgets::avatar::AvatarPair;
 pub use widgets::busy_rows::{BusyRow, BusyRows, BusyStatus};
 pub use widgets::day_segments::{DaySegment, Lane, SegmentError, SegmentState, arrange_day};
 pub use widgets::document_frame::{DocumentFrame, DocumentInput};
+pub use widgets::drag_area::DragArea;
 pub use widgets::drag_targets::{DragTarget, DragTargets};
 pub use widgets::event_month::{EventMonth, MonthAction};
 pub use widgets::fields::{IdentityToken, recipient_tokens};

@@ -64,6 +64,7 @@ pub struct WindowRoot<W> {
     fresh: bool,
     answers: VecDeque<(String, DialogResult)>,
     repaint: bool,
+    tick: bool,
 }
 
 impl<W: Widget> WindowRoot<W> {
@@ -80,6 +81,7 @@ impl<W: Widget> WindowRoot<W> {
             fresh: false,
             answers: VecDeque::new(),
             repaint: false,
+            tick: false,
         }
     }
     /// Runs `react` after each event, once the content has handled it. Clicks of assistive
@@ -149,6 +151,12 @@ impl<W: Widget> WindowRoot<W> {
     pub fn repaint(&mut self) {
         self.repaint = true;
     }
+    /// Has [`Self::on_event`] run again with an [`Event::Tick`] at the next picture, as for the
+    /// progress of an upload. Ask again each time while there is something to do. An idle window
+    /// takes no power.
+    pub fn request_tick(&mut self) {
+        self.tick = true;
+    }
 
     fn themed<'a>(&self, theme: &'a Theme, c: &UiContext<'_>) -> UiContext<'a> {
         UiContext {
@@ -187,6 +195,7 @@ impl<W: Widget> WindowRoot<W> {
                 self.dialog = None;
             }
         }
+        self.tick = false;
         if let Some(mut react) = self.react.take() {
             react(self, event);
             // It may have been replaced meanwhile.
@@ -203,6 +212,7 @@ impl<W: Widget> WindowRoot<W> {
             let away = Event::PointerMove(Point::new(-1., -1.));
             self.child.handle_event(&away, &ctx);
         }
+        result.request_tick |= self.tick;
         result.needs_repaint |= std::mem::take(&mut self.repaint)
             || !matches!(event, Event::PointerMove(_) | Event::Tick { .. });
         result
@@ -223,11 +233,14 @@ impl<W: Widget> Widget for WindowRoot<W> {
         self.id
     }
     fn wants_tick(&self) -> bool {
-        self.child.wants_tick() || self.dialog.as_ref().is_some_and(|(_, d)| d.wants_tick())
+        self.tick
+            || self.child.wants_tick()
+            || self.dialog.as_ref().is_some_and(|(_, d)| d.wants_tick())
     }
     fn tick_interval_ms(&self) -> Option<f32> {
         match self.dialog {
             Some(_) => None,
+            None if self.tick => None,
             None => self.child.tick_interval_ms(),
         }
     }

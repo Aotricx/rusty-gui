@@ -44,77 +44,6 @@ fn every_screen_is_clean_in_both_themes_and_sizes() {
 }
 
 #[test]
-fn a_message_that_is_sent_stands_in_the_chat() {
-    let (mut host, store) = wide("chat");
-    let before = store.borrow().chat("exhibition").map(|c| c.said.len());
-    press(&mut host, "Message");
-    host.type_text("The bell is here");
-    host.press_key(Key::Enter);
-    settle(&mut host);
-    let data = store.borrow();
-    let chat = data.chat("exhibition").unwrap();
-    assert_eq!(Some(chat.said.len()), before.map(|n| n + 1));
-    assert_eq!(chat.last().unwrap().text, "The bell is here");
-}
-
-#[test]
-fn a_mail_is_written_sent_and_taken_back() {
-    let (mut host, store) = wide("mail");
-    let sent = mails_in(&store.borrow(), "sent");
-    press(&mut host, "Write a mail");
-    press(&mut host, "To");
-    host.type_text("grace@example.com");
-    host.press_key(Key::Enter);
-    press(&mut host, "Subject");
-    host.type_text("Tomorrow");
-    press(&mut host, "Send");
-    assert_eq!(mails_in(&store.borrow(), "sent"), sent + 1);
-    press(&mut host, "Undo");
-    assert_eq!(mails_in(&store.borrow(), "sent"), sent);
-}
-
-#[test]
-fn a_mail_that_is_deleted_comes_back() {
-    let (mut host, store) = wide("message");
-    let tree = host.accessibility_tree();
-    let row = tree
-        .iter()
-        .find(|n| n.label.starts_with("Radia Perlman") && n.states.selected == Some(true));
-    assert!(row.is_some(), "the list shows which conversation is open");
-    let gone = mails_in(&store.borrow(), "trash");
-    press(&mut host, "Delete");
-    assert!(mails_in(&store.borrow(), "trash") > gone);
-    press(&mut host, "Undo");
-    assert_eq!(mails_in(&store.borrow(), "trash"), gone);
-}
-
-#[test]
-fn the_search_above_the_mails_leaves_what_fits() {
-    let (mut host, _) = wide("mail");
-    assert!(there(&mut host, "Harbour office"));
-    press(&mut host, "Search in this folder");
-    host.type_text("lamps");
-    settle(&mut host);
-    assert!(there(&mut host, "Radia Perlman"));
-    assert!(!there(&mut host, "Harbour office"));
-}
-
-#[test]
-fn a_phone_goes_from_the_bar_into_a_chat_and_back() {
-    let (mut host, _) = start("home", Theme::default_light(), true);
-    press(&mut host, "Chat");
-    assert!(there(&mut host, "Workshop"));
-    press(&mut host, "Workshop");
-    assert!(there(&mut host, "Message composer"));
-    assert!(
-        !there(&mut host, "More"),
-        "the bar leaves the room to the text"
-    );
-    press(&mut host, "Back");
-    assert!(there(&mut host, "More"));
-}
-
-#[test]
 fn extensions_filter_by_kind_and_search_then_clear() {
     let (mut host, _) = start("extensions", Theme::default_light(), true);
     press(&mut host, "Extension kind");
@@ -299,4 +228,90 @@ fn extensions_empty_catalog_has_no_stale_actions() {
     assert!(there(&mut host, "No extensions yet"));
     assert!(!there(&mut host, "Remove"));
     assert!(host.audit().is_empty());
+}
+
+#[test]
+fn a_message_that_is_sent_stands_in_the_chat() {
+    let (mut host, store) = wide("chat");
+    let before = store.borrow().chat("exhibition").map(|c| c.said.len());
+    press(&mut host, "Message");
+    host.type_text("The bell is here");
+    host.press_key(Key::Enter);
+    settle(&mut host);
+    let data = store.borrow();
+    let chat = data.chat("exhibition").unwrap();
+    assert_eq!(Some(chat.said.len()), before.map(|n| n + 1));
+    assert_eq!(chat.last().unwrap().text, "The bell is here");
+}
+
+#[test]
+fn a_mail_is_written_sent_and_taken_back() {
+    let (mut host, store) = wide("mail");
+    let sent = mails_in(&store.borrow(), "sent");
+    press(&mut host, "Write a mail");
+    press(&mut host, "To");
+    host.type_text("grace@example.com");
+    host.press_key(Key::Enter);
+    press(&mut host, "Subject");
+    host.type_text("Tomorrow");
+    press(&mut host, "Send");
+    assert_eq!(mails_in(&store.borrow(), "sent"), sent + 1);
+    press(&mut host, "Undo");
+    assert_eq!(mails_in(&store.borrow(), "sent"), sent);
+}
+
+#[test]
+fn a_mail_that_is_deleted_comes_back() {
+    let (mut host, store) = wide("message");
+    let tree = host.accessibility_tree();
+    let row = tree
+        .iter()
+        .find(|n| n.label.starts_with("Radia Perlman") && n.states.selected == Some(true));
+    assert!(row.is_some(), "the list shows which conversation is open");
+    let gone = mails_in(&store.borrow(), "trash");
+    press(&mut host, "Delete");
+    assert!(mails_in(&store.borrow(), "trash") > gone);
+    press(&mut host, "Undo");
+    assert_eq!(mails_in(&store.borrow(), "trash"), gone);
+}
+
+#[test]
+fn the_search_above_the_mails_leaves_what_fits() {
+    let (mut host, _) = wide("mail");
+    assert!(there(&mut host, "Harbour office"));
+    press(&mut host, "Search in this folder");
+    host.type_text("lamps");
+    settle(&mut host);
+    assert!(there(&mut host, "Radia Perlman"));
+    assert!(!there(&mut host, "Harbour office"));
+}
+
+#[test]
+fn a_phone_goes_from_the_bar_into_a_chat_and_back() {
+    let (mut host, _) = start("home", Theme::default_light(), true);
+    press(&mut host, "Chat");
+    assert!(there(&mut host, "Workshop"));
+    press(&mut host, "Workshop");
+    assert!(there(&mut host, "Message composer"));
+    assert!(
+        !there(&mut host, "More"),
+        "the bar leaves the room to the text"
+    );
+    press(&mut host, "Back");
+    assert!(there(&mut host, "More"));
+}
+
+#[test]
+fn a_chat_is_read_when_it_is_seen_and_not_before() {
+    for compact in [false, true] {
+        let (mut host, store) = start("home", Theme::default_dark(), compact);
+        let unread = |store: &app::data::Store| {
+            let data = store.borrow();
+            data.chat("exhibition").map(|c| c.unread)
+        };
+        assert_eq!(unread(&store), Some(3));
+        press(&mut host, "Chat");
+        let left = if compact { 3 } else { 0 };
+        assert_eq!(unread(&store), Some(left), "compact {compact}");
+    }
 }
