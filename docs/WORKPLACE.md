@@ -437,3 +437,11 @@ A message shows **Saving…** and then **Saved** as you write. Send to
 `ferry@example.com` to try a missing receipt. **Check again** looks up
 the original delivery. **Send again** warns about a possible duplicate
 and waits for confirmation. You can keep the draft and decide later.
+
+## Assistant tool access
+
+Open the lock beside **New thread**. Choose a folder and ask the assistant
+to **List files** or **Save checklist**. **Approve** applies once. **Always allow**
+and **Deny** apply only to that action in that folder, including after a rename.
+The history shows who decided and when, including one-time mail decisions.
+**Revoke** makes the assistant ask again. It leaves completed actions alone.

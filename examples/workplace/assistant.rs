@@ -122,6 +122,7 @@ pub struct Assistant {
     list: Shared<List>,
     new: Shared<Button>,
     sessions: Shared<Button>,
+    access: Shared<IconButton>,
     models: Shared<IconButton>,
     autopilot: Shared<Button>,
     search: Shared<SearchField>,
@@ -155,6 +156,9 @@ impl Assistant {
         );
         let new = shared(Button::new("New thread"));
         let autopilot = shared(Button::new("Autopilot"));
+        let access = shared(
+            IconButton::new(IconName::Lock, "Tool access").with_variant(IconButtonVariant::Ghost),
+        );
         let models = shared(IconButton::new(IconName::Settings, "Model settings"));
         let sessions = shared(Button::new("Sessions"));
         let search = shared(
@@ -197,7 +201,12 @@ impl Assistant {
             PageColumns::new()
                 .column(
                     PageColumn::new("Assistant", threads)
-                        .with_tools(new.clone())
+                        .with_tools(
+                            Row::new()
+                                .with_gap(s.s2)
+                                .push(access.clone())
+                                .push(new.clone()),
+                        )
                         .with_width(280., 340., 480.),
                 )
                 .column(
@@ -211,6 +220,7 @@ impl Assistant {
             list,
             new,
             sessions,
+            access,
             models,
             autopilot,
             search,
@@ -375,6 +385,9 @@ impl Screen for Assistant {
         if self.autopilot.borrow_mut().was_clicked() {
             self.desk.go(Target::Page("autopilot", 0));
             return;
+        }
+        if self.access.borrow_mut().was_clicked() {
+            self.desk.go(Target::Page("tool-access", 0));
         }
         if self.models.borrow_mut().was_clicked() {
             self.desk.go(Target::Page("models", 0));

@@ -137,6 +137,8 @@ pub mod providers;
 pub mod spelling;
 #[path = "themes.rs"]
 pub mod themes;
+#[path = "tool_access.rs"]
+pub mod tool_access;
 #[path = "transfer.rs"]
 pub mod transfer;
 #[path = "updates.rs"]
@@ -183,6 +185,7 @@ pub const SCREENS: &[(&str, &str)] = &[
     ("storage-full", "Free up space for uploads"),
     ("providers", "Sample provider keys"),
     ("console", "Developer console and event log"),
+    ("tool-access", "Folder access and past decisions"),
     ("models", "Choose the default assistant model"),
     ("transfer", "Preview archived assistant conversations"),
     ("workspace", "Review edits to a private copy of a note"),
@@ -257,6 +260,7 @@ pub const SCREENS: &[(&str, &str)] = &[
 pub const PAGES: &[(&str, &str)] = &[
     ("providers", "settings"),
     ("console", "settings"),
+    ("tool-access", "assistant"),
     ("models", "assistant"),
     ("transfer", "assistant"),
     ("workspace", "assistant"),
@@ -657,6 +661,7 @@ fn build(screen: &str, wake: Option<rusty_gui::platform::Waker>) -> App {
     let (autopilot, autopilot_view) = autopilot::Autopilot::new(desk.clone());
     let (providers, providers_view) = providers::Providers::new(desk.clone());
     let (console, console_view) = console::Console::new(desk.clone());
+    let (tool_access, tool_access_view) = tool_access::Access::new(desk.clone());
     let (models, models_view) = models::Models::new(desk.clone());
     let (transfer, transfer_view) = transfer::Transfer::new(desk.clone());
     let (workspace, workspace_view) = workspace::Workspace::new(desk.clone());
@@ -685,6 +690,7 @@ fn build(screen: &str, wake: Option<rusty_gui::platform::Waker>) -> App {
             .push("updates", updates_view)
             .push("spelling", spelling_view)
             .push("console", console_view)
+            .push("tool-access", tool_access_view)
             .push("models", models_view)
             .push("transfer", transfer_view)
             .push("workspace", workspace_view)
@@ -783,6 +789,7 @@ fn build(screen: &str, wake: Option<rusty_gui::platform::Waker>) -> App {
             ("updates", Box::new(updates)),
             ("spelling", Box::new(spelling)),
             ("console", Box::new(console)),
+            ("tool-access", Box::new(tool_access)),
             ("models", Box::new(models)),
             ("transfer", Box::new(transfer)),
             ("workspace", Box::new(workspace)),
@@ -882,6 +889,7 @@ fn build(screen: &str, wake: Option<rusty_gui::platform::Waker>) -> App {
         }
         "providers" => desk.go(Target::Page("providers", 0)),
         "console" => desk.go(Target::Page("console", 0)),
+        "tool-access" => desk.go(Target::Page("tool-access", 0)),
         "models" => desk.go(Target::Page("models", 0)),
         "transfer" => desk.go(Target::Page("transfer", 0)),
         "workspace" => desk.go(Target::Page("workspace", 0)),

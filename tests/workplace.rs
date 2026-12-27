@@ -80,6 +80,8 @@ mod starting;
 mod storage;
 #[path = "workplace/support.rs"]
 mod support;
+#[path = "workplace/tool_access.rs"]
+mod tool_access;
 #[path = "workplace/transfer.rs"]
 mod transfer;
 #[path = "workplace/trash.rs"]
