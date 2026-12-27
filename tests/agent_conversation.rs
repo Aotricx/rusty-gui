@@ -1586,3 +1586,38 @@ fn prompt_resizes_a_long_draft_and_resets_without_losing_actions() {
         assert_eq!(w.value(), draft);
     });
 }
+
+#[test]
+fn a_late_remove_or_stop_never_sends_a_draft() {
+    let draft = PromptInput::new()
+        .with_value("Still editing")
+        .with_resizing(true)
+        .with_attachments(["photo.png"]);
+    let mut h =
+        platform::headless::HeadlessHost::new(draft, Theme::default_dark(), 440, 320, 2., false);
+    let remove = h
+        .accessibility_tree()
+        .find_by_name("Remove photo.png")
+        .unwrap()
+        .id;
+    assert!(
+        h.perform_accessibility_action(remove, &AccessAction::Press)
+            .handled
+    );
+    assert!(h.widget.attachments().is_empty());
+    h.layout();
+    h.perform_accessibility_action(remove, &AccessAction::Press);
+    assert!(h.widget.take_submitted().is_none());
+
+    h.widget.set_generating(true);
+    let tree = h.accessibility_tree();
+    let stop = tree.find_by_name("Stop generating").unwrap();
+    h.dispatch(&press(stop.bounds.center()));
+    h.widget.set_generating(false);
+    h.layout();
+    h.dispatch(&release(stop.bounds.center()));
+    h.perform_accessibility_action(stop.id, &AccessAction::Press);
+    assert!(h.widget.take_submitted().is_none());
+    h.click_on("Send message").unwrap();
+    assert_eq!(h.widget.take_submitted().unwrap().text, "Still editing");
+}

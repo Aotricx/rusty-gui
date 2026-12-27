@@ -204,6 +204,7 @@ impl PromptInput {
     /// Starts with staged attachments.
     #[must_use]
     pub fn with_attachments(mut self, names: impl IntoIterator<Item = impl Into<String>>) -> Self {
+        self.retire_targets_from(0);
         self.attachments = names.into_iter().map(Into::into).collect();
         self
     }
@@ -223,7 +224,10 @@ impl PromptInput {
     }
     /// Switches the submit button to Stop while a response is being generated.
     pub fn set_generating(&mut self, generating: bool) {
-        self.generating = generating;
+        if self.generating != generating {
+            self.retire_targets_from(self.attachments.len());
+            self.generating = generating;
+        }
     }
     /// Whether the Stop button is showing.
     #[must_use]
@@ -232,6 +236,7 @@ impl PromptInput {
     }
     /// Stages an attachment chip.
     pub fn add_attachment(&mut self, name: impl Into<String>) {
+        self.retire_targets_from(self.attachments.len());
         self.attachments.push(name.into());
     }
     /// Staged attachment names.
@@ -307,10 +312,18 @@ impl PromptInput {
         v.push(Item::Send);
         v
     }
+    // Remove buttons precede Send/Stop. Never reuse a retired button's
+    // assistive identity or a press in progress for a different action.
+    fn retire_targets_from(&mut self, index: usize) {
+        self.targets.ids.truncate(index);
+        self.targets.pressed = self.targets.pressed.filter(|&i| i < index);
+        self.targets.hover = self.targets.hover.filter(|&i| i < index);
+    }
     fn submit(&mut self) -> bool {
         if !self.can_send() {
             return false;
         }
+        self.retire_targets_from(0);
         self.submitted = Some(Submission {
             text: self.editor.value().to_string(),
             attachments: std::mem::take(&mut self.attachments),
@@ -329,6 +342,7 @@ impl PromptInput {
                 }
             }
             Item::Remove(i) if i < self.attachments.len() => {
+                self.retire_targets_from(i);
                 self.attachments.remove(i);
                 self.cur = Item::Editor;
             }
