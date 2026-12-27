@@ -27,6 +27,8 @@
 //! Then five lines here: the module, the screen and its page in [`open`], its name in
 //! [`SCREENS`], and the target that `--snapshot` opens. The test `workplace` checks every entry of
 //! [`SCREENS`] in both themes and both sizes. Add one test there for each thing a person does.
+#[path = "accounts.rs"]
+pub mod accounts;
 #[path = "assistant.rs"]
 pub mod assistant;
 #[path = "calendar.rs"]
@@ -130,6 +132,14 @@ pub const SCREENS: &[(&str, &str)] = &[
     ("note-history", "Compare a checklist"),
     ("conflict", "Resolve a change to the meeting notes"),
     ("links", "Links from a conversation"),
+    ("accounts", "Choose how to add an account"),
+    ("account-access", "Review the requested access"),
+    ("account-standards", "Mail and calendar services"),
+    ("account-server", "Test a team server"),
+    ("account-error", "Correct a server address"),
+    ("account-identity", "Switch to the intended account"),
+    ("account-sync", "Choose mailboxes and calendars"),
+    ("account-remove", "Review what stays on this device"),
     ("storage", "Check available storage"),
     ("storage-full", "Free up space for uploads"),
     ("home", "What today brings"),
@@ -182,6 +192,7 @@ pub const PAGES: &[(&str, &str)] = &[
     ("history", "files"),
     ("conflict", "notes"),
     ("links", "chat"),
+    ("accounts", "settings"),
     ("storage", "files"),
     ("participants", "chat"),
 ];
@@ -488,7 +499,16 @@ pub fn open(screen: &str) -> App {
     let (participants, participants_view) = participants::Participants::new(desk.clone());
     let (mail, mail_view) = mail::Mails::new(desk.clone());
     let (notifications, alerts) = search::Notifications::new(desk.clone());
-    let (settings, settings_view) = settings::Settings::new(desk.clone(), screen);
+    let (mut accounts, accounts_view) = accounts::Accounts::new(desk.clone());
+    let account_page = accounts.example(screen);
+    let (settings, settings_view) = settings::Settings::new(
+        desk.clone(),
+        if account_page.is_some() {
+            "connections"
+        } else {
+            screen
+        },
+    );
     let (mut notes, notes_view) = notes::Notes::new(desk.clone());
     let (calendar, calendar_view) = calendar::Schedule::new(desk.clone(), screen);
     match screen {
@@ -537,6 +557,7 @@ pub fn open(screen: &str) -> App {
             .push("history", history_view)
             .push("conflict", conflict_view)
             .push("links", links_view)
+            .push("accounts", accounts_view)
             .push("storage", storage_view)
             .push("home", home_view)
             .push("chat", chat_view)
@@ -614,6 +635,7 @@ pub fn open(screen: &str) -> App {
             ("history", Box::new(history)),
             ("conflict", Box::new(conflict)),
             ("links", Box::new(links)),
+            ("accounts", Box::new(accounts)),
             ("storage", Box::new(storage)),
             ("home", Box::new(home)),
             ("chat", Box::new(chat)),
@@ -658,6 +680,10 @@ pub fn open(screen: &str) -> App {
         "note-history" => desk.go(Target::Page("history", 301)),
         "conflict" => desk.go(Target::Page("conflict", 304)),
         "links" => desk.go(Target::Page("links", 0)),
+        _ if account_page.is_some() => {
+            desk.go(Target::Place("settings"));
+            desk.go(Target::Page("accounts", account_page.unwrap_or_default()));
+        }
         "storage" => desk.go(Target::Page("storage", 0)),
         "storage-full" => {
             store.borrow_mut().save_proofs();
