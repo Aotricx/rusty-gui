@@ -49,6 +49,19 @@ pub struct HeadlessHost<W: Widget> {
     controls: Vec<super::WindowControl>,
 }
 
+/// Whether `pos` in the widget `id` is not cut away by what scrolls around it.
+fn in_sight(node: &LayoutNode, id: crate::WidgetId, pos: crate::Point) -> bool {
+    fn cut(node: &LayoutNode, id: crate::WidgetId, pos: crate::Point) -> Option<bool> {
+        if node.id == id {
+            return Some(false);
+        }
+        let below = node.children.iter().find_map(|child| cut(child, id, pos))?;
+        let hides = node.clip_policy == crate::ClipPolicy::ScrollViewport;
+        Some(below || hides && !node.bounds.contains(pos))
+    }
+    !cut(node, id, pos).unwrap_or(false)
+}
+
 impl<W: Widget> HeadlessHost<W> {
     /// Creates a new headless host at the given logical size and scale factor.
     #[must_use]
@@ -264,8 +277,9 @@ impl<W: Widget> HeadlessHost<W> {
         resp
     }
 
-    /// Clicks the control that a screen reader calls `name`, as a person with a mouse does. Without
-    /// one the error lists the names there are.
+    /// Clicks the control that a screen reader calls `name`, as a person with a mouse does. One that
+    /// is scrolled out of sight is brought into view first. Without one the error lists the names
+    /// there are.
     ///
     /// ```
     /// use rusty_gui::{platform::headless::HeadlessHost, prelude::*};
@@ -276,7 +290,7 @@ impl<W: Widget> HeadlessHost<W> {
     /// assert!(host.widget.was_clicked());
     /// ```
     pub fn click_on(&mut self, name: &str) -> Result<EventResponse, String> {
-        let tree = self.accessibility_tree();
+        let mut tree = self.accessibility_tree();
         let named = |n: &&crate::AccessibilityNode| n.label == name && !n.bounds.is_empty();
         let Some(node) = tree
             .iter()
@@ -287,11 +301,15 @@ impl<W: Widget> HeadlessHost<W> {
             names.retain(|name| !name.is_empty());
             return Err(format!("There is no {name:?} here, only {names:?}"));
         };
-        let (pos, button, modifiers) = (
-            node.bounds.center(),
-            crate::MouseButton::Left,
-            crate::Modifiers::default(),
-        );
+        let (id, mut pos) = (node.id, node.bounds.center());
+        if !in_sight(&self.layout(), id, pos) {
+            self.perform_accessibility_action(id, &crate::AccessAction::ScrollIntoView);
+            tree = self.accessibility_tree();
+            if let Some(node) = tree.iter().find(|n| n.id == id) {
+                pos = node.bounds.center();
+            }
+        }
+        let (button, modifiers) = (crate::MouseButton::Left, crate::Modifiers::default());
         let mut response = self.dispatch(&Event::PointerMove(pos));
         for event in [
             Event::PointerDown {
@@ -307,6 +325,29 @@ impl<W: Widget> HeadlessHost<W> {
         ] {
             response = response.merge(self.dispatch(&event));
         }
+        self.layout();
+        Ok(response)
+    }
+    /// Presses the keys of a shortcut, such as `"secondary-f"` or `"shift-tab"`, named as in
+    /// [`Event::is_key`]. An error names what is no key.
+    ///
+    /// ```
+    /// use rusty_gui::{platform::headless::HeadlessHost, prelude::*};
+    ///
+    /// let mut host = HeadlessHost::new(TextBox::new(), Theme::default_dark(), 320, 120, 1.0, false);
+    /// host.press_keys("tab").unwrap();
+    /// host.type_text("Ada");
+    /// host.press_keys("secondary-a").unwrap();
+    /// host.type_text("Grace");
+    /// assert_eq!(host.widget.value(), "Grace");
+    /// ```
+    pub fn press_keys(&mut self, keys: &str) -> Result<EventResponse, String> {
+        let keys = crate::input::Keystroke::parse(keys).map_err(|error| error.to_string())?;
+        let response = self.dispatch(&Event::KeyDown {
+            key: keys.key,
+            modifiers: keys.modifiers,
+            keypad: false,
+        });
         self.layout();
         Ok(response)
     }

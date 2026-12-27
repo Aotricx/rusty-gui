@@ -4,7 +4,7 @@ use std::ops::Range;
 use std::path::PathBuf;
 
 use crate::geometry::{Point, Size};
-use crate::input::CursorIcon;
+use crate::input::{CursorIcon, Keystroke};
 
 /// Active keyboard modifier flags.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -236,6 +236,40 @@ impl Event {
             | Self::FileDrop { pos, .. } => Some(pos),
             _ => None,
         }
+    }
+
+    /// Whether this is the press of `keys`, such as `"secondary-f"` or `"delete"`.
+    ///
+    /// `secondary` is Command on a Mac and Ctrl elsewhere, so `"secondary-shift-z"` is the usual
+    /// key to redo on every system. The names of all keys are in [`Keystroke`]. Ask it in
+    /// [`WindowRoot::on_event`](crate::WindowRoot::on_event), for keys without Ctrl or Command
+    /// after [`was_taken`](crate::WindowRoot::was_taken), as a text field uses those itself.
+    ///
+    /// ```
+    /// use rusty_gui::{Event, Key, Modifiers};
+    ///
+    /// let modifiers = Modifiers::default();
+    /// let press = Event::KeyDown { key: Key::Escape, modifiers, keypad: false };
+    /// assert!(press.is_key("escape") && !press.is_key("shift-escape"));
+    /// ```
+    ///
+    /// # Panics
+    /// In a debug build when `keys` names no key, as a shortcut that never works is hard to notice.
+    #[must_use]
+    pub fn is_key(&self, keys: &str) -> bool {
+        let Self::KeyDown {
+            key, mut modifiers, ..
+        } = *self
+        else {
+            return false;
+        };
+        // A browser on a Mac reports Command as Control and Meta.
+        if cfg!(target_arch = "wasm32") && modifiers.ctrl {
+            modifiers.meta = false;
+        }
+        let wanted = Keystroke::parse(keys);
+        debug_assert!(wanted.is_ok(), "{keys:?} is no key: {wanted:?}");
+        wanted.is_ok_and(|wanted| wanted == Keystroke::new(key, modifiers))
     }
 }
 

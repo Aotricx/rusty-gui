@@ -549,3 +549,43 @@ fn a_page_turns_and_opens_at_one_of_its_parts_from_outside() {
     host.layout();
     assert!(offset(&host) > height);
 }
+
+/// The place of the control that a screen reader calls `name`.
+fn place<W: Widget>(host: &mut HeadlessHost<W>, name: &str) -> Rect {
+    let tree = host.accessibility_tree();
+    let node = tree.iter().find(|n| n.label == name);
+    node.unwrap_or_else(|| panic!("{name}")).bounds
+}
+
+#[test]
+fn a_shortcut_is_one_line_and_leaves_typing_alone() {
+    let field = shared(TextBox::new());
+    let heard = shared(Text::new(""));
+    let page = Column::new()
+        .push(FormRow::new("Name", field.clone()))
+        .push(Button::new("Save"))
+        .push(heard.clone());
+    let screen = WindowRoot::new(page).on_event(move |screen, event| {
+        if event.is_key("secondary-f") {
+            screen.focus(field.borrow().id());
+        }
+        if event.is_key("delete") && !screen.was_taken() {
+            heard.borrow_mut().set_text("Deleted");
+        }
+    });
+    let mut host = HeadlessHost::new(screen, Theme::default_dark(), 640, 300, 1., false);
+    host.press_keys("secondary-f").unwrap();
+    assert_eq!(focus(&mut host), "Name");
+    host.type_text("Ada");
+    host.press_keys("home").unwrap();
+    host.press_keys("delete").unwrap();
+    let said = |host: &mut Host<Column>| {
+        let tree = host.accessibility_tree();
+        tree.find_by_name("Deleted").is_some()
+    };
+    assert!(!said(&mut host), "the field took the key");
+    host.press_keys("tab").unwrap();
+    host.press_keys("delete").unwrap();
+    assert!(said(&mut host));
+    assert!(host.press_keys("secondary-nothing").is_err());
+}
