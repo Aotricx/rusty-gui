@@ -7,3 +7,5 @@ mod shortcut;
 pub use shortcut::ShortcutRecorder;
 mod permissions;
 pub use permissions::PermissionMatrix;
+mod repeat;
+pub use repeat::RepeatEditor;

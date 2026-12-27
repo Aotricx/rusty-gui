@@ -271,3 +271,31 @@ fn recorder_protects_typing_and_announces_host_conflicts() {
         },
     );
 }
+#[test]
+fn weekly_rule_is_readable_and_never_silently_loses_days() {
+    exercise(
+        || RepeatEditor::new().with_weekdays([0, 2]),
+        |h, t| {
+            assert_eq!(h.widget.summary(), "Every week on Monday and Wednesday");
+            press(h, t, "Friday");
+            press(h, t, "Increase interval");
+            assert_eq!(
+                h.widget.summary(),
+                "Every 2 weeks on Monday, Wednesday and Friday"
+            );
+            h.press_key(Key::Enter);
+            assert_eq!(h.widget.interval(), 3);
+            press(h, t, "Never");
+            assert_eq!(h.widget.summary(), "Does not repeat");
+            press(h, t, "Weekly");
+            assert_eq!(h.widget.weekdays().collect::<Vec<_>>(), [0, 2, 4]);
+        },
+    );
+    exercise(
+        || RepeatEditor::new().with_weekdays(0..7),
+        |h, t| {
+            press(h, t, "Daily");
+            assert_eq!(h.widget.summary(), "Every day");
+        },
+    );
+}

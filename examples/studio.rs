@@ -7,6 +7,7 @@ pub(crate) const SAMPLES: &[(&str, fn() -> Box<dyn Widget>)] = &[
     ("trim-range", trim),
     ("shortcut", shortcut),
     ("permissions", permissions),
+    ("repeat", repeat),
     ("group-schedule", meeting),
 ];
 fn meeting() -> Box<dyn Widget> {
@@ -127,5 +128,12 @@ fn permissions() -> Box<dyn Widget> {
         .with_grant(2, 4, true)
         .with_lock(2, 4)
         .with_lock(0, 4),
+    )
+}
+fn repeat() -> Box<dyn Widget> {
+    Box::new(
+        RepeatEditor::new()
+            .with_weekdays([0, 2, 4])
+            .with_interval(2),
     )
 }

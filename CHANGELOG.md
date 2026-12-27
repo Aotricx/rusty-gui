@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **`RepeatEditor`** Read a repeat rule in plain words as you choose a frequency, interval and weekdays. [Studio](docs/site/studio.md)
 - **`PermissionMatrix`** Compare what each role can do and change individual grants without disturbing locked settings. [Studio](docs/site/studio.md)
 - **`ShortcutRecorder`** Capture a key combination or choose a suggested shortcut by touch. Report conflicts with `set_conflict`, restore a default with `set_value` and opt into unmodified printable keys with `with_plain_keys(true)`. [Studio](docs/site/studio.md)
 - **Media cues** `RangeSlider::with_named_markers` identifies cuts and `with_kept_length` shows how much remains. [Studio](docs/site/studio.md)

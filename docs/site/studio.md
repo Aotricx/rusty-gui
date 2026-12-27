@@ -15,6 +15,7 @@ caption: Try the controls in the live gallery. Changes stay in the sample.
 | Trim a clip at a marked time | [`RangeSlider`](#rangeslider) |
 | Record or clear a keyboard shortcut | [`ShortcutRecorder`](#shortcutrecorder) |
 | Review and edit permissions by role | [`PermissionMatrix`](#permissionmatrix) |
+| Set a repeating event or reminder | [`RepeatEditor`](#repeateditor) |
 
 ## Availability
 
@@ -103,3 +104,22 @@ assert_eq!(draft.granted(0, 0), Some(true));
 ```
 
 Tap a cell or use Tab and Space to toggle a grant. A check means allowed, a dash means off and a lock keeps the current setting. Wide tables break into groups of columns. The indices in `granted(role, action)` start at zero. After `take_changed()` validate and authorize the draft in the host before saving it.
+
+## RepeatEditor
+
+Read a repeat rule in plain words as you choose a frequency, interval and weekdays.
+
+```shot
+name: widget-repeat
+frame: window
+alt: A reminder every two weeks on Monday, Wednesday and Friday
+```
+
+```rust
+use rusty_gui::prelude::*;
+
+let repeat = RepeatEditor::new().with_weekdays([0, 2, 4]).with_interval(2);
+assert_eq!(repeat.frequency(), "Weekly");
+```
+
+Tap or use Tab and Space to pick a frequency, change the interval or toggle days. A weekly rule needs at least one day. `weekdays()` counts from Monday at zero. Switching to Never keeps the previous interval and days available. The English summary describes a rule. The app supplies the starting date and handles calendar exceptions.
