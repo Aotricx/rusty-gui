@@ -767,3 +767,103 @@ pub(super) fn round_button(
         ink,
     );
 }
+
+/// A round button that stands on a picture or beside a title. While what it stands for is on, it
+/// is filled with `tone`.
+pub(super) fn sign_disc(
+    c: &mut Canvas<'_>,
+    r: Rect,
+    look: Look,
+    tone: Option<Color>,
+    usable: bool,
+    t: &Theme,
+    sign: impl FnOnce(&mut Canvas<'_>, Rect, Color),
+) {
+    let p = &t.palette;
+    let round = CornerRadii::all(r.height * 0.5);
+    let fill = match (tone, look) {
+        (Some(tone), Look { hover: true, .. }) => tone.mix(ink_on(tone, t), 0.12),
+        (Some(tone), _) => tone,
+        (_, Look { press: true, .. }) => p.press,
+        (_, Look { hover: true, .. }) => p.hover,
+        _ => p.surface,
+    };
+    c.draw_elevation_shadow(r, round, 1, t.mode);
+    c.fill_rounded_rect(r, round, fill);
+    if tone.is_none() {
+        c.stroke_rounded_rect(r, round, t.border_width(), p.border);
+    }
+    if look.focus {
+        c.draw_focus_ring(r, round, t.focus_width, t.focus_offset, p.focus);
+    }
+    let ink = match (tone, usable) {
+        (Some(tone), _) => ink_on(tone, t),
+        (_, true) => p.text,
+        _ => p.muted.mix(p.surface, 0.4),
+    };
+    let (o, side) = (r.center(), t.spacing.s4);
+    let place = Rect::new(o.x - side * 0.5, o.y - side * 0.5, side, side);
+    sign(c, place, ink);
+}
+/// The closed shapes of a path, put in their place by `at`. `scale` is that of the place.
+pub(super) fn shape(path: &str, at: impl Fn(f32, f32) -> Point, scale: f32) -> Vec<Vec<Point>> {
+    crate::svg::parse_path_data(path)
+        .flatten(0.15 / scale.max(0.1))
+        .iter()
+        .map(|line| line.points.iter().map(|p| at(p.x, p.y)).collect())
+        .collect()
+}
+
+/// Drops of light with a tail along a path. The tail says where they come from, also when they
+/// stand still. `gap` is from one to the next, and the color goes from the cable to the light.
+pub(super) fn run_along(
+    c: &mut Canvas<'_>,
+    path: &[Point],
+    run: f32,
+    [gap, tail, width]: [f32; 3],
+    [from, to]: [Color; 2],
+) {
+    let length = |pair: &[Point]| (pair[1].x - pair[0].x).hypot(pair[1].y - pair[0].y);
+    let whole: f32 = path.windows(2).map(length).sum();
+    let at = |mut far: f32| {
+        for pair in path.windows(2) {
+            let long = length(pair);
+            if far <= long && long > 0. {
+                let k = far / long;
+                return Point::new(
+                    pair[0].x + (pair[1].x - pair[0].x) * k,
+                    pair[0].y + (pair[1].y - pair[0].y) * k,
+                );
+            }
+            far -= long;
+        }
+        path[path.len() - 1]
+    };
+    let mut head = run.rem_euclid(gap) + gap * 0.5 - gap;
+    while head < whole + tail {
+        const PARTS: usize = 12;
+        let mut last = None;
+        for i in 0..=PARTS {
+            let k = i as f32 / PARTS as f32;
+            let far = head - tail * (1. - k);
+            if !(0. ..=whole).contains(&far) {
+                last = None;
+                continue;
+            }
+            let next = at(far);
+            if let Some(before) = last {
+                c.draw_line(before, next, width, from.mix(to, k * k));
+            }
+            last = Some(next);
+        }
+        if (0. ..=whole).contains(&head) {
+            c.fill_circle(at(head), width * 0.76, to);
+        }
+        head += gap;
+    }
+}
+/// Slow at 0 and at 1.
+pub(super) fn smooth(t: f32) -> f32 {
+    let t = t.clamp(0., 1.);
+    t * t * (3. - 2. * t)
+}

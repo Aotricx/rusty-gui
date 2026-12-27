@@ -1,8 +1,8 @@
 //! The power of a house: what the sun gives, what the battery holds, what the house uses and what
 //! goes through the meter, drawn as light that runs along the cables.
 use super::home_parts::{
-    Act, Controls, Deed, Sign, card_access, card_methods, cool, draw_sign, light, paper, text,
-    tick, warm,
+    Act, Controls, Deed, Sign, card_access, card_methods, cool, draw_sign, light, paper, run_along,
+    smooth, text, tick, warm,
 };
 use super::{GlanceCard, GlanceSize, GlanceState};
 use crate::{
@@ -503,7 +503,8 @@ impl HomeEnergy {
                 if flows[i] > 0. {
                     path.reverse();
                 }
-                run_along(c, &path, self.run[i] * u, u, [cable, light]);
+                let measure = [RUN, 0.22, 0.034].map(|v| v * u);
+                run_along(c, &path, self.run[i] * u, measure, [cable, light]);
             }
         }
         // The meter, where all of them meet.
@@ -559,16 +560,21 @@ impl HomeEnergy {
                 }
             };
             if wide {
-                let step = r.width / count;
-                let cell = Rect::new(r.x + step * n as f32, r.y, step - s.s1, r.height);
+                // Room for "12.4 kW" in each, and air between them.
+                let step = (r.width + s.s3) / count;
+                let cell = Rect::new(r.x + step * n as f32, r.y, step - s.s3, r.height);
                 let high = font::line_height(a.copy_lg);
-                let y = cell.y + (high - icon) * 0.5;
-                sign(c, Rect::new(cell.x, y, icon, icon));
-                let x = icon + s.s1_5;
-                let first = Rect::new(cell.x + x, cell.y, cell.width - x, high);
-                text(c, first, value, (a.copy, FontWeight::SemiBold), ink, 0.);
-                let second = Rect::new(cell.x, first.bottom(), cell.width, r.height - high);
-                text(c, second, word, (a.meta, FontWeight::Regular), muted, 0.);
+                let first = Rect::new(cell.x, cell.y, cell.width, high);
+                text(c, first, value, (a.copy_lg, FontWeight::SemiBold), ink, 0.);
+                let below = Rect::new(cell.x, first.bottom(), cell.width, r.height - high);
+                let icon = a.meta;
+                sign(
+                    c,
+                    Rect::new(cell.x, below.center().y - icon * 0.5, icon, icon),
+                );
+                let x = icon + s.s1;
+                let word_at = Rect::new(below.x + x, below.y, below.width - x, below.height);
+                text(c, word_at, word, (a.meta, FontWeight::Regular), muted, 0.);
             } else {
                 let high = r.height / count;
                 let line = Rect::new(r.x, r.y + high * n as f32, r.width, high);
@@ -1051,55 +1057,6 @@ impl Scene {
         }
     }
 }
-/// Drops of light with a tail along a path. The tail says where they come from, also when they
-/// stand still.
-fn run_along(c: &mut Canvas<'_>, path: &[Point], run: f32, u: f32, [from, to]: [Color; 2]) {
-    let length = |pair: &[Point]| (pair[1].x - pair[0].x).hypot(pair[1].y - pair[0].y);
-    let whole: f32 = path.windows(2).map(length).sum();
-    let at = |mut far: f32| {
-        for pair in path.windows(2) {
-            let long = length(pair);
-            if far <= long && long > 0. {
-                let k = far / long;
-                return Point::new(
-                    pair[0].x + (pair[1].x - pair[0].x) * k,
-                    pair[0].y + (pair[1].y - pair[0].y) * k,
-                );
-            }
-            far -= long;
-        }
-        path[path.len() - 1]
-    };
-    let gap = u * RUN;
-    let tail = u * 0.22;
-    let mut head = run.rem_euclid(gap) + gap * 0.5 - gap;
-    while head < whole + tail {
-        const PARTS: usize = 12;
-        let mut last = None;
-        for i in 0..=PARTS {
-            let k = i as f32 / PARTS as f32;
-            let far = head - tail * (1. - k);
-            if !(0. ..=whole).contains(&far) {
-                last = None;
-                continue;
-            }
-            let next = at(far);
-            if let Some(before) = last {
-                c.draw_line(before, next, u * 0.034, from.mix(to, k * k));
-            }
-            last = Some(next);
-        }
-        if (0. ..=whole).contains(&head) {
-            c.fill_circle(at(head), u * 0.026, to);
-        }
-        head += gap;
-    }
-}
-fn smooth(t: f32) -> f32 {
-    let t = t.clamp(0., 1.);
-    t * t * (3. - 2. * t)
-}
-
 impl Widget for HomeEnergy {
     fn id(&self) -> WidgetId {
         self.id

@@ -1,7 +1,7 @@
 //! A lamp over a table: how bright and how warm it is, drawn as the light it gives.
 use super::home_parts::{
-    Act, Controls, Deed, Look, along, band, card_access, card_methods, cool, ink_on, paper, text,
-    tick, warm, well,
+    Act, Controls, Deed, Look, along, band, card_access, card_methods, cool, ink_on, paper,
+    sign_disc, smooth, text, tick, warm, well,
 };
 use super::{GlanceCard, GlanceSize, GlanceState};
 use crate::{AccessAction, font, prelude::*, scene::ImageData, widgets::draw_icon};
@@ -731,10 +731,6 @@ fn percent(level: f64) -> f64 {
         1.
     }
 }
-fn smooth(t: f32) -> f32 {
-    let t = t.clamp(0., 1.);
-    t * t * (3. - 2. * t)
-}
 fn chip(r: Rect, i: usize, count: usize, gap: f32) -> Rect {
     let width = (r.width + gap) / count.max(1) as f32;
     let x = (r.x + width * i as f32).round();
@@ -801,7 +797,9 @@ impl Widget for RoomLight {
         let r = self.card.drawn(POWER);
         let on = self.on && self.usable();
         let tone = on.then(|| p.surface.mix(self.color(self.hue(), t), 0.9));
-        power(c, r, look, tone, self.usable(), t);
+        sign_disc(c, r, look, tone, self.usable(), t, |c, r, ink| {
+            power(c, r, ink, t)
+        });
         self.paint_level(c, ctx, seen);
         self.paint_warmth(c, ctx, seen);
         self.paint_scenes(c, ctx, seen);
@@ -833,32 +831,10 @@ impl Widget for RoomLight {
     card_access!();
 }
 
-/// A round switch with the sign for power. On, it is filled with `tone`.
-fn power(c: &mut Canvas<'_>, r: Rect, look: Look, tone: Option<Color>, usable: bool, t: &Theme) {
-    let p = &t.palette;
-    let round = CornerRadii::all(r.height * 0.5);
-    let fill = match (tone, look) {
-        (Some(tone), Look { hover: true, .. }) => tone.mix(ink_on(tone, t), 0.12),
-        (Some(tone), _) => tone,
-        (_, Look { press: true, .. }) => p.press,
-        (_, Look { hover: true, .. }) => p.hover,
-        _ => p.surface,
-    };
-    c.draw_elevation_shadow(r, round, 1, t.mode);
-    c.fill_rounded_rect(r, round, fill);
-    if tone.is_none() {
-        c.stroke_rounded_rect(r, round, t.border_width(), p.border);
-    }
-    if look.focus {
-        c.draw_focus_ring(r, round, t.focus_width, t.focus_offset, p.focus);
-    }
-    let ink = match (tone, usable) {
-        (Some(tone), _) => ink_on(tone, t),
-        (_, true) => p.text,
-        _ => p.muted,
-    };
+/// The sign for power.
+fn power(c: &mut Canvas<'_>, r: Rect, ink: Color, t: &Theme) {
     let (o, w) = (r.center(), t.input_border_width() * 1.15);
-    let radius = r.height * 0.2;
+    let radius = r.height * 0.4;
     band(c, o, radius, w, [0.11, 0.89], ink);
     c.draw_line(
         Point::new(o.x, o.y - radius * 1.25),

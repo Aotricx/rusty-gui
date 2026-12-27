@@ -114,6 +114,34 @@ fn evening(size: GlanceSize, state: GlanceState) -> Box<dyn Widget> {
     energy_at(1240, size, state)
 }
 
+fn car(size: GlanceSize, state: GlanceState) -> Box<dyn Widget> {
+    // Beside the live ones: full, and the cable still in.
+    let plug = if state.is_live() {
+        CarPlug::Charging
+    } else {
+        CarPlug::Waiting
+    };
+    let level = if state.is_live() { 62. } else { 80. };
+    Box::new(
+        CarCharge::new("Family car", level)
+            .with_plug(plug)
+            .with_power("11 kW")
+            .with_range("248 km")
+            .with_ready(400)
+            .with_limit(80., [50., 100.])
+            .with_size(size),
+    )
+}
+fn low_car(size: GlanceSize, state: GlanceState) -> Box<dyn Widget> {
+    Box::new(
+        CarCharge::new("Small car", 11.)
+            .with_range("41 km")
+            .with_limit(100., [50., 100.])
+            .with_size(size)
+            .with_state(state),
+    )
+}
+
 /// Subject and card.
 pub const SAMPLES: &[(&str, Make)] = &[
     ("thermostat", thermostat),
@@ -121,4 +149,6 @@ pub const SAMPLES: &[(&str, Make)] = &[
     ("light", lamp),
     ("energy", energy),
     ("evening", evening),
+    ("car", car),
+    ("low-car", low_car),
 ];

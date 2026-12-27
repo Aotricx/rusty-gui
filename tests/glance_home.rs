@@ -334,3 +334,64 @@ fn light_runs_only_while_power_does() {
     h.layout();
     assert!(!h.is_tick_armed());
 }
+
+fn car() -> CarCharge {
+    CarCharge::new("Family car", 62.)
+        .with_plug(CarPlug::Charging)
+        .with_power("11 kW")
+        .with_range("248 km")
+        .with_ready(400)
+        .with_limit(80., [50., 100.])
+}
+
+#[test]
+fn a_car_stands_right_in_every_size_and_state() {
+    everywhere_moving(true, |size, state| car().with_size(size).with_state(state));
+    everywhere(|size, state| {
+        car()
+            .with_plug(CarPlug::Unplugged)
+            .with_size(size)
+            .with_state(state)
+    });
+}
+
+#[test]
+fn charging_stops_and_starts_by_the_button() {
+    for size in [GlanceSize::Medium, GlanceSize::Large] {
+        let mut h = host(car().with_size(size), size);
+        h.click_on("Stop charging").unwrap();
+        assert_eq!(h.widget.take_change(), Some(CarChange::Charging(false)));
+        h.click_on("Start charging").unwrap();
+        assert_eq!(h.widget.take_change(), Some(CarChange::Charging(true)));
+        // Nothing to start without a cable, and nothing to do when it is full.
+        for idle in [
+            car().with_plug(CarPlug::Unplugged),
+            car()
+                .with_plug(CarPlug::Waiting)
+                .with_limit(60., [50., 100.]),
+        ] {
+            let mut h = host(idle.with_size(size), size);
+            let _ = h.click_on("Start charging");
+            assert_eq!(h.widget.take_change(), None);
+        }
+    }
+}
+
+#[test]
+fn the_limit_counts_once_when_the_hand_lets_go() {
+    let size = GlanceSize::Large;
+    let mut h = host(car().with_size(size), size);
+    let bar = h.accessibility_tree().find_by_name("Limit").unwrap().bounds;
+    let far = Point::new(bar.right() - 1., bar.center().y);
+    h.dispatch(&down(bar.center()));
+    h.dispatch(&Event::PointerMove(far));
+    assert_eq!(h.widget.limit(), Some(100.));
+    assert_eq!(h.widget.take_change(), None);
+    h.dispatch(&up(far));
+    assert_eq!(h.widget.take_change(), Some(CarChange::Limit(100.)));
+    // Not below what the app allows.
+    h.press_key(Key::Home);
+    assert_eq!(h.widget.take_change(), Some(CarChange::Limit(50.)));
+    h.press_key(Key::ArrowDown);
+    assert_eq!(h.widget.take_change(), None);
+}
