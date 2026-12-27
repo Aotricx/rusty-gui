@@ -277,6 +277,40 @@ extern "C" fn app_reopen(_delegate: Id, _cmd: Sel, _app: Id, _visible: Bool) -> 
     if show_hidden_window() { NO } else { YES }
 }
 
+/// `application:openURLs:` brings what a link in a browser, a mail or a terminal asked for.
+extern "C" fn app_open_urls(_delegate: Id, _cmd: Sel, _app: Id, urls: Id) {
+    for url in unsafe { super::macos_native::objects(urls) } {
+        let text = unsafe { msg_id(url, sel("absoluteString")) };
+        if let Some(address) = unsafe { super::macos_native::string(text) } {
+            super::opened::deliver(address);
+        }
+    }
+}
+
+/// Has the application delegate open `address`, as the system does.
+#[cfg(test)]
+pub(super) fn open_for_test(address: &str) {
+    register_objc_classes();
+    unsafe {
+        let pool = msg_id(cls("NSAutoreleasePool"), sel("new"));
+        let one: unsafe extern "C" fn(Id, Sel, Id) -> Id =
+            std::mem::transmute(objc_msgSend as *const c_void);
+        let url = one(cls("NSURL"), sel("URLWithString:"), nsstring(address));
+        let urls = one(cls("NSArray"), sel("arrayWithObject:"), url);
+        let delegate = msg_id(cls("RustyGuiAppDelegate"), sel("new"));
+        let two: unsafe extern "C" fn(Id, Sel, Id, Id) =
+            std::mem::transmute(objc_msgSend as *const c_void);
+        two(
+            delegate,
+            sel("application:openURLs:"),
+            ptr::null_mut(),
+            urls,
+        );
+        msg_void(delegate, sel("release"));
+        msg_void(pool, sel("drain"));
+    }
+}
+
 /// Shows the first window that closing only hid. An overlay panel can remain visible when the
 /// primary window is hidden.
 fn show_hidden_window() -> bool {
@@ -2526,6 +2560,12 @@ pub(super) fn register_objc_classes() {
                 sel("applicationShouldHandleReopen:hasVisibleWindows:"),
                 app_reopen as *const c_void,
                 reopen.as_ptr(),
+            );
+            class_addMethod(
+                delegate,
+                sel("application:openURLs:"),
+                app_open_urls as *const c_void,
+                c"v@:@@".as_ptr(),
             );
             objc_registerClassPair(delegate);
         }

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `platform::opened::on_open_address` gives a Mac application the links it is asked to open, such as `acme://note/7`, also the one that started it. Name the schemes in the `Info.plist`.
 - `DiffView` says how tall its lines are at a width before it was laid out there, so a page that measures first no longer cuts off the end of a diff with long lines.
 - On Linux a program no longer crashes when it ends while one of its threads opens an encrypted connection.
 - An application in a web page can take the height it needs with `mount(…, {fit: true})`, so that only the page scrolls. The live examples of the documentation do so on phones, and examples no longer show the lines that a doc test hides.
