@@ -80,6 +80,7 @@ When fitting picker rows, use local heights for the header, search field and lis
 | Scrollable viewport | `Scrollable<W>` | `Scrollable::new(child)`, clipped viewport, scrollbars (a tap in their wide hit area goes to the control below, a drag scrolls), nested wheel remainder, `scroll_to_smooth` / `scroll_to_rect_smooth` |
 | 100k+ row virtual list | `VirtualList` | `VirtualList::new(100_000, \|row\| format!("Row {row}"))`, `set_row_height(key, height)`, `selected_key()`, `scroll_to_row_smooth`; lays out only what is visible |
 | Reorderable drag list | `DragList` | `DragList::new(vec![DragItem::new("id", "Title")])`, pointer + `Alt+Up/Down`, `take_reordered()` |
+| Drag between views | [`DragTargets<K>`](../examples/drag_targets.rs) | Call `set_targets` each layout with visible `DragTarget`s. Use `begin(keys, event)` on a grip or `command(keys)` from the keyboard. Route `event` first, forward `wants_tick`, handle `take_open()` for folders and validate `take_move()` before writing. |
 | Folder navigation and preview | `FileBrowser::new(root, entries)` or `FileBrowser::lazy(root)`, `take_request()`, `supply_folder()`, `supply_preview()`. Compose separately with `FileTree::new(nodes).with_explorer_style(true)`, `FileCollection` and `FilePreview`. |
 | Code review across threads | `ThreadSidebar::new(groups)`, `take_opened()`, `ChangeReview::new(files)`, `take_event()` |
 | Desktop sharing display | `DesktopView::new(name, AgentPointer::new(agent))`, `set_frame()`, `take_click()`, `ControlBar::new()`, `take_action()` |

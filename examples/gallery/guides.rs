@@ -1,4 +1,6 @@
 //! What leads through work: messages, a tour, steps, a board and two pictures.
+#[path = "drag_targets.rs"]
+mod drag_targets;
 use super::stage::{Parts, Stage};
 use rusty_gui::{
     CompareSlider, ContentFit, GuidedTour, KanbanBoard, KanbanCard, KanbanColumn, List,
@@ -359,11 +361,12 @@ pub fn compare() -> Box<dyn Widget> {
 
 /// Every sample by the name the example takes, in the order the gallery shows them.
 #[allow(clippy::type_complexity)]
-pub const SAMPLES: [(&str, fn() -> Box<dyn Widget>); 6] = [
+pub const SAMPLES: [(&str, fn() -> Box<dyn Widget>); 7] = [
     ("toast-stack", || Box::new(toasts())),
     ("guided-tour", || Box::new(tour())),
     ("stepper", || Box::new(order())),
     ("stepper-vertical", setup),
+    ("drag-targets", drag_targets::sample),
     ("kanban-board", board),
     ("compare-slider", compare),
 ];
