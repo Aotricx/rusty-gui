@@ -139,6 +139,7 @@ pub use widgets::agent::workbench::{
     ToolEffect, ToolPermission, VariableKind,
 };
 pub use widgets::group_selection::{GroupRow, GroupSelection};
+pub use widgets::message_envelope::{DeliveryField, EnvelopeEvent, MessageEnvelope};
 pub use widgets::{
     ActionStrip, ActivityIndicator, ActivityRail, ActivityState, ActivityStep, AdaptivePanel,
     Agenda, AgendaAction, AgentAvatar, AgentCard, AgentPointer, AgentRun, AgentRunAction,

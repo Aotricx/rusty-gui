@@ -371,6 +371,7 @@ pub mod list;
 pub mod markdown;
 mod media_player;
 pub mod menu;
+pub mod message_envelope;
 pub mod model_picker;
 pub mod mouse_area;
 pub mod navigation;
@@ -490,6 +491,7 @@ pub use list::{List, ListRow, ListRowItem, ListVariant};
 pub use markdown::MarkdownView;
 pub use media_player::{MediaPlayer, MediaPlayerEvent};
 pub use menu::{Menu, MenuButton, MenuItem};
+pub use message_envelope::{DeliveryField, EnvelopeEvent, MessageEnvelope};
 pub use model_picker::{ModelPicker, ModelRoute, ModelSelection};
 pub use mouse_area::{Hover, MouseAction, MouseArea, Opaque};
 pub use navigation::{

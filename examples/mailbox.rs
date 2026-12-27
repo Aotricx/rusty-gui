@@ -15,8 +15,34 @@ fn mailbox() -> WindowRoot<Column> {
     for choice in &choices {
         page = page.push(choice.clone());
     }
-    page = page.push(summary.clone());
+    let reply = shared(Button::new("Reply"));
+    let header = shared(
+        MessageEnvelope::new("ada", "Ada Lovelace", "Revised drawings")
+            .with_avatar(Avatar::new("Ada Lovelace"))
+            .with_origin("Research")
+            .with_timestamp("10:30")
+            .with_unread(true)
+            .with_fields([
+                DeliveryField::new("To", ["Grace Hopper", "Mary Jackson"]),
+                DeliveryField::new("Cc", ["Katherine Johnson"]),
+            ])
+            .with_actions(reply.clone()),
+    );
+    let status = summary.clone();
+    page = page
+        .push(summary.clone())
+        .push(Rule::horizontal())
+        .push(header.clone());
+    let page = Column::new().push_sized(Scrollable::new(page), Sizing::fill());
     WindowRoot::new(page).on_event(move |_, _| {
+        if let Some(EnvelopeEvent::Profile(_)) = header.borrow_mut().take_event() {
+            status
+                .borrow_mut()
+                .set_text("Ada Lovelace · ada@example.com");
+        }
+        if reply.borrow_mut().was_clicked() {
+            status.borrow_mut().set_text("Reply to ada@example.com");
+        }
         let count = selection.selected_leaves().count();
         let all = choices[0].borrow().is_checked();
         if all != (count == 2) {
@@ -66,7 +92,7 @@ fn main() -> Result<(), String> {
         Theme::default_dark()
     };
     let width = if compact { 320 } else { 580 };
-    let height = 320;
+    let height = 650;
     if let Some(i) = args.iter().position(|s| s == "--snapshot") {
         let file = args.get(i + 1).ok_or("Missing path")?;
         let mut host = HeadlessHost::new(mailbox(), theme, width, height, 2., compact);
@@ -127,7 +153,8 @@ fn group_checkbox_accepts_touch_keyboard_and_assistive_presses() {
                     .find_by_name("Both messages selected")
                     .is_some()
             );
-            assert!(host.audit().is_empty());
+            let issues = host.audit();
+            assert!(issues.is_empty(), "{issues:#?}");
         }
     }
 }

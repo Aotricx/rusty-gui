@@ -109,6 +109,7 @@ pub use crate::widgets::agent::workbench::{
     ToolEffect, ToolPermission, VariableKind,
 };
 pub use crate::widgets::group_selection::{GroupRow, GroupSelection};
+pub use crate::widgets::message_envelope::{DeliveryField, EnvelopeEvent, MessageEnvelope};
 pub use crate::widgets::{
     ActionStrip, ActivityIndicator, ActivityRail, ActivityState, ActivityStep, AdaptivePanel,
     Agenda, AgendaAction, AgentAvatar, AgentCard, AgentPointer, AnimatedImage, ArtifactAction,
