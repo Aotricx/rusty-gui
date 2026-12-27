@@ -1,6 +1,10 @@
 //! The calendar uses local wall times, like the rest of this in-memory workplace.
 //! Only the dates on screen are expanded. A series has one stored appointment.
-use super::{data::*, parts::*};
+use super::{
+    data::*,
+    mail::{answer_key, answer_of},
+    parts::*,
+};
 use rusty_gui::{
     civil::{civil_from_days, days_from_civil},
     locale,
@@ -48,6 +52,22 @@ fn writable(data: &Data, event: &Appointment) -> bool {
 fn interval(event: &Appointment, day: i64) -> (u16, u16) {
     let minute = |at: At| (at.0 - day * DAY).clamp(0, DAY) as u16;
     (minute(event.from), minute(event.to))
+}
+
+fn openings<'a>(
+    day: SimpleDate,
+    duration: u16,
+    events: impl Iterator<Item = &'a Appointment>,
+) -> Availability {
+    let meetings: Vec<_> = events
+        .filter_map(|e| {
+            let (from, to) = interval(e, number(day));
+            Meeting::new(e.id.to_string(), &e.title, day, from, to)
+        })
+        .collect();
+    Availability::new(day, &meetings)
+        .with_hours(9 * 60, 18 * 60)
+        .with_duration(duration)
 }
 
 fn segments(data: &Data, first: i64, last: i64) -> Vec<DaySegment> {
@@ -245,8 +265,26 @@ impl Schedule {
         self.show(day);
     }
     fn create(&mut self, day: SimpleDate) {
-        let hour = if day == date(today()) { 11 } else { 9 };
-        self.draft(local(day, hour * 60), local(day, (hour + 1) * 60));
+        // A generic command starts at a free hour. Explicit grid selections always win.
+        let d = number(day);
+        let earliest = if d == today() {
+            now().minute().div_ceil(60) * 60
+        } else {
+            9 * 60
+        };
+        let start = {
+            let data = self.desk.store.borrow();
+            let events = data.events_between(d, d);
+            let busy = events
+                .iter()
+                .filter(|e| e.answer != Answer::No && writable(&data, e));
+            openings(day, 60, busy)
+                .openings()
+                .into_iter()
+                .find(|slot| slot.start >= earliest)
+                .map_or(earliest, |slot| slot.start)
+        };
+        self.draft(local(day, start), local(day, start + 60));
     }
     fn draft(&mut self, from: At, to: At) {
         let calendar = self
@@ -292,10 +330,16 @@ impl Schedule {
                     event.to.clock()
                 )
             };
-            let info = format!(
-                "{when}\n{}\n{}\nShared calendar · Read only",
-                event.place, event.note
-            );
+            let info = [
+                when.as_str(),
+                &event.place,
+                &event.note,
+                "Shared calendar · Read only",
+            ]
+            .into_iter()
+            .filter(|line| !line.is_empty())
+            .collect::<Vec<_>>()
+            .join("\n");
             self.desk.ask(
                 "shared",
                 Dialog::new(event.title)
@@ -375,6 +419,12 @@ impl Schedule {
             let delta = from.0 - first;
             (At(event.from.0 + delta), At(event.to.0 + delta))
         } else {
+            // A clipped day boundary is not the trailing edge of the appointment.
+            if event.to.0 + shift > (self.range().1 + 1) * DAY {
+                return self
+                    .desk
+                    .trouble("Resize on the last day or edit the end date.");
+            }
             (event.from, At(to.0 - shift))
         };
         let repeat = event.repeats;
@@ -546,7 +596,6 @@ const REPEATS: [Repeats; 4] = [
     Repeats::Weekly,
     Repeats::Monthly,
 ];
-const ANSWERS: [Answer; 3] = [Answer::Yes, Answer::Maybe, Answer::No];
 const REMINDERS: [Option<u16>; 5] = [None, Some(0), Some(15), Some(60), Some(1440)];
 
 struct Editor {
@@ -564,16 +613,19 @@ struct Editor {
     calendars: Vec<usize>,
     place: Shared<TextBox>,
     online: Shared<Checkbox>,
-    note: Shared<TextBox>,
-    answer: Shared<PickList>,
+    note: Shared<TextEditor>,
+    answer: Shared<SegmentedControl>,
     reminder: Shared<PickList>,
     guests: Shared<TagInput>,
     busy: Shared<BusyRows>,
     when: Shared<Text>,
     openings: Shared<Availability>,
+    selected: Shared<Text>,
     suggestions: Slot,
     checked: Option<(SimpleDate, Option<u16>, u64)>,
+    first_date: SimpleDate,
     error: Slot,
+    invalid: bool,
     delete: Shared<Button>,
 }
 
@@ -600,9 +652,7 @@ impl Editor {
             shared(field)
         };
         let choice = |items: &[&str], index: Option<usize>| {
-            let mut field = PickList::new(items.iter().copied())
-                .with_layers(layers.clone())
-                .with_placeholder("Not answered");
+            let mut field = PickList::new(items.iter().copied()).with_layers(layers.clone());
             if let Some(i) = index {
                 field.set_selected(i);
             }
@@ -622,6 +672,13 @@ impl Editor {
             .with_placeholder("Add a name")
             .with_suggestions(known.clone())
             .with_check(move |tag| known.iter().any(|name| name.eq_ignore_ascii_case(tag)));
+        let answer = SegmentedControl::new(vec![
+            SegmentOption::new("yes", "Yes"),
+            SegmentOption::new("maybe", "Maybe"),
+            SegmentOption::new("no", "No"),
+        ])
+        .without_selection()
+        .with_selected(answer_key(event.answer).unwrap_or_default());
         let mut editor = Self {
             title: shared(
                 TextBox::new()
@@ -648,14 +705,12 @@ impl Editor {
             ),
             online: shared(Checkbox::new("Online meeting").with_checked(event.online)),
             note: shared(
-                TextBox::new()
+                TextEditor::new()
+                    .with_frameless(true)
                     .with_value(&event.note)
                     .with_placeholder("Add a note"),
             ),
-            answer: choice(
-                &["Yes", "Maybe", "No"],
-                ANSWERS.iter().position(|&a| a == event.answer),
-            ),
+            answer: shared(answer),
             reminder: choice(
                 &[
                     "None",
@@ -670,9 +725,12 @@ impl Editor {
             busy: shared(BusyRows::new(0..1440)),
             when: shared(Text::new("").tone(Tone::Neutral)),
             openings: shared(Availability::new(date(event.from.day()), &[])),
+            selected: shared(Text::new("").weight(FontWeight::SemiBold)),
             suggestions: slot(Space::fixed(0., 0.)),
             checked: None,
+            first_date: date(event.from.day()),
             error: slot(Space::fixed(0., 0.)),
+            invalid: false,
             delete: shared(
                 Button::new(if event.repeats == Repeats::Never {
                     "Delete event"
@@ -791,6 +849,7 @@ impl Editor {
             return;
         }
         self.checked = checked;
+        self.selected.borrow_mut().set_text("Free for everyone");
         put(&self.suggestions, Space::fixed(0., 0.));
         let Some(day) = day else {
             self.busy.borrow_mut().set_rows(vec![]);
@@ -811,20 +870,15 @@ impl Editor {
                 }
         };
         if let Some(duration) = duration {
-            let meetings: Vec<_> = events
+            let meetings = events
                 .iter()
-                .filter(|e| busy(ME, e) || guests.iter().any(|&i| busy(i, e)))
-                .filter_map(|e| {
-                    let (from, to) = interval(e, d);
-                    Meeting::new(e.id.to_string(), &e.title, day, from, to)
-                })
-                .collect();
-            *self.openings.borrow_mut() = Availability::new(day, &meetings).with_duration(duration);
+                .filter(|e| busy(ME, e) || guests.iter().any(|&i| busy(i, e)));
+            *self.openings.borrow_mut() = openings(day, duration, meetings);
             put(
                 &self.suggestions,
                 Column::new()
                     .with_gap(space().s2)
-                    .push(SectionTitle::new("Free for everyone"))
+                    .push_sized(self.selected.clone(), rest())
                     .push_sized(self.openings.clone(), rest()),
             );
         }
@@ -889,9 +943,7 @@ impl Editor {
         if let Some(i) = self.reminder.borrow().selected() {
             event.reminder = REMINDERS[i];
         }
-        if let Some(i) = self.answer.borrow().selected() {
-            event.answer = ANSWERS[i];
-        }
+        event.answer = answer_of(self.answer.borrow().selected());
         if let Some(i) = self.calendar.borrow().selected() {
             event.calendar = self.calendars[i];
         }
@@ -916,8 +968,19 @@ impl Editor {
         ) {
             return true;
         }
+        // Keep the dates together for a single-day event. Leave a chosen end date alone.
+        if let Some(day) = self.start.borrow().date() {
+            if day != self.first_date && self.end.borrow().date() == Some(self.first_date) {
+                self.end.borrow_mut().set_date(day);
+            }
+            self.first_date = day;
+        }
         if self.untimed != self.all_day.borrow().is_checked() {
             self.untimed = !self.untimed;
+            if !self.untimed && self.start_time.borrow().time() == self.end_time.borrow().time() {
+                self.start_time.borrow_mut().set_time(9 * 60);
+                self.end_time.borrow_mut().set_time(10 * 60);
+            }
             self.show_times();
         }
         if answer.is_some() {
@@ -926,14 +989,24 @@ impl Editor {
         if let Some(slot) = self.openings.borrow_mut().take_selection() {
             self.start_time.borrow_mut().set_time(slot.start);
             self.end_time.borrow_mut().set_time(slot.end);
+            self.selected.borrow_mut().set_text(format!(
+                "Selected · {}",
+                locale::current().time_range(slot.start, slot.end)
+            ));
         }
         let draft = self.read(&data);
         self.availability(&data, draft.as_ref().ok());
         let dirty =
             draft.as_ref() != Ok(&self.original) || !self.guests.borrow().draft().is_empty();
         root.set_dialog_dirty(dirty);
-        if !self.title.borrow().value().trim().is_empty() {
+        if self.invalid
+            && draft
+                .as_ref()
+                .is_ok_and(|event| !event.title.trim().is_empty())
+        {
             self.title.borrow_mut().set_error(false);
+            self.invalid = false;
+            put(&self.error, Space::fixed(0., 0.));
         }
         if answer.is_none() {
             return false;
@@ -959,6 +1032,7 @@ impl Editor {
                 true
             }
             Err(message) => {
+                self.invalid = true;
                 put(&self.error, Text::new(message).tone(Tone::Danger));
                 false
             }

@@ -96,9 +96,11 @@ fn calendar_saves_a_repeating_event_with_a_guest_and_undo_removes_the_series() {
 #[test]
 fn calendar_invitation_answer_is_shared_with_mail() {
     let (mut host, store) = wide("invitation");
-    press(&mut host, "Your answer");
-    host.press_key(Key::Home);
-    host.press_key(Key::Enter);
+    assert_eq!(
+        store.borrow().event(203).unwrap().answer,
+        app::data::Answer::None
+    );
+    press(&mut host, "Yes");
     press(&mut host, "Save");
     let data = store.borrow();
     let id = data.mail(4).unwrap().invites.unwrap();
@@ -219,15 +221,15 @@ fn calendar_can_book_a_time_when_every_guest_is_free() {
     host.type_text("Grace Hopper");
     host.press_key(Key::Enter);
     settle(&mut host);
-    let when = rusty_gui::locale::current().minutes(14 * 60);
+    let when = rusty_gui::locale::current().minutes(17 * 60);
     let slot = calendar_item(&mut host, &when);
     host.perform_accessibility_action(slot.id, &rusty_gui::AccessAction::ScrollIntoView);
     press(&mut host, &when);
     press(&mut host, "Save");
     let data = store.borrow();
     let saved = data.events.last().unwrap();
-    assert_eq!(saved.from, app::data::at(0, 14, 0));
-    assert_eq!(saved.to, app::data::at(0, 15, 0));
+    assert_eq!(saved.from, app::data::at(0, 17, 0));
+    assert_eq!(saved.to, app::data::at(0, 18, 0));
 }
 
 #[test]
