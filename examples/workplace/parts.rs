@@ -1,5 +1,5 @@
 //! What all screens share: how they ask the frame for something, and a few arrangements.
-use super::data::{Store, Target};
+use super::data::{Attached, Entry, ME, Store, Stored, Target, now};
 use rusty_gui::prelude::*;
 use std::{cell::RefCell, rc::Rc};
 
@@ -32,6 +32,51 @@ impl Desk {
     }
     pub fn go(&self, target: Target) {
         self.wish(Wish::Go(target));
+    }
+    /// A preview opens an existing file. Saving makes a separate copy in Files.
+    pub fn attachment(&self, event: AttachmentEvent, files: &[Attached]) {
+        let (name, save) = match event {
+            AttachmentEvent::Preview(name) => (name, false),
+            AttachmentEvent::Save(name) => (name, true),
+            _ => return,
+        };
+        let Some(item) = files.iter().find(|f| f.name == name) else {
+            return;
+        };
+        let mut data = self.store.borrow_mut();
+        let source = data
+            .files
+            .iter()
+            .find(|f| f.name == name && f.what != Stored::Folder);
+        if !save {
+            match source {
+                Some(file) => self.go(Target::File(file.id)),
+                None => self.trouble(format!("No preview available for {name}")),
+            }
+            return;
+        }
+        let what = source.map_or(Stored::Other, |f| f.what.clone());
+        let (base, extension) = name
+            .rfind('.')
+            .map_or((name.as_str(), ""), |i| name.split_at(i));
+        let mut copy = name.clone();
+        let mut n = 2;
+        while data.files.iter().any(|f| f.name == copy) {
+            copy = format!("{base} ({n}){extension}");
+            n += 1;
+        }
+        let id = data.id();
+        data.files.push(Entry {
+            id,
+            name: copy.clone(),
+            parent: None,
+            what,
+            bytes: item.bytes,
+            changed: now(),
+            by: ME,
+        });
+        let undo = data.undoable(move |data| data.files.retain(|file| file.id != id));
+        self.say(format!("{copy} saved to Files"), Some(undo));
     }
     pub fn say(&self, words: impl Into<String>, undo: Option<u64>) {
         self.wish(Wish::Say(words.into(), undo));

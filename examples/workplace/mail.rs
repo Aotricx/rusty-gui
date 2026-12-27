@@ -8,10 +8,16 @@ struct Shown {
     head: Shared<MessageEnvelope>,
     words: Shared<MarkdownView>,
     files: Shared<AttachmentTray>,
-    answer: Option<(u64, Shared<SegmentedControl>)>,
+    invitation: Option<Invitation>,
+}
+struct Invitation {
+    event: Appointment,
+    answer: Shared<SegmentedControl>,
+    open: Shared<Button>,
 }
 struct Editor {
     draft: Draft,
+    attached: Vec<Attached>,
     to: Shared<TagInput>,
     cc: Shared<TagInput>,
     subject: Shared<TextBox>,
@@ -25,7 +31,7 @@ impl Editor {
     fn draft(&self) -> Draft {
         let tags = |field: &Shared<TagInput>| -> Vec<String> {
             let field = field.borrow();
-            let rest = Some(field.draft().trim().to_owned()).filter(|d| d.contains('@'));
+            let rest = Some(field.draft().trim().to_owned()).filter(|d| !d.is_empty());
             field.tags().map(String::from).chain(rest).collect()
         };
         let body = self.body.borrow().editor().markdown(ImageSyntax::Markdown);
@@ -34,6 +40,7 @@ impl Editor {
             cc: tags(&self.cc),
             subject: self.subject.borrow().value().trim().to_owned(),
             body: body.trim().to_owned(),
+            files: self.attached.clone(),
             ..self.draft.clone()
         }
     }
@@ -311,7 +318,9 @@ impl Mails {
             }
         };
         let others = mail.to.iter().chain(&mail.cc);
-        let others = others.filter(|a| *a != me && **a != mail.from.1);
+        let others = others.filter(|a| {
+            *a != me && **a != mail.from.1 && !(mail.from.1 == me && Some(*a) == mail.to.first())
+        });
         let draft = match how {
             "forward" => Draft {
                 subject: subject("Fwd:"),
@@ -352,7 +361,18 @@ impl Mails {
                     .with_label(label)
                     .with_suggestions(known.clone())
                     .with_tokenizer(recipient_tokens)
-                    .with_check(|a| a.contains('@') && !a.ends_with('@')),
+                    .with_check(|address| {
+                        let address = address
+                            .rsplit_once('<')
+                            .and_then(|(_, end)| end.strip_suffix('>'))
+                            .unwrap_or(address);
+                        address.split_once('@').is_some_and(|(name, domain)| {
+                            !name.is_empty()
+                                && !domain.is_empty()
+                                && !domain.contains('@')
+                                && !address.contains(char::is_whitespace)
+                        })
+                    }),
             )
         };
         let editor = RichTextEditor::new()
@@ -376,6 +396,7 @@ impl Mails {
             send: main_button("Send"),
             attach: shared(IconButton::new(IconName::Attachment, "Attach a file")),
             discard: shared(IconButton::new(IconName::Trash, "Throw this draft away")),
+            attached: draft.files.clone(),
             draft,
         };
         drop(data);
@@ -390,13 +411,15 @@ impl Mails {
             .push(FormRow::new("Copy to", new.cc.clone()).with_label_above())
             .push(FormRow::new("Subject", new.subject.clone()).with_label_above())
             .push_sized(new.files.clone(), rest())
-            .push_sized(new.body.clone(), Sizing::fill())
+            .push_sized(new.body.clone(), Sizing::fill());
+        let form = Column::new()
+            .with_gap(s.s3)
+            .push_sized(Scrollable::new(form), Sizing::fill())
             .push_sized(
                 Row::new()
                     .with_gap(s.s2)
                     .push(new.send.clone())
-                    .push(new.attach.clone())
-                    .push_sized(Space::fixed(0., 0.), rest())
+                    .push_sized(Row::new().push(new.attach.clone()), rest())
                     .push(new.discard.clone()),
                 rest(),
             );
@@ -414,7 +437,7 @@ impl Mails {
             return;
         };
         let draft = editor.draft();
-        if draft != editor.draft && (!draft.body.is_empty() || !draft.to.is_empty()) {
+        if draft != editor.draft {
             self.desk.store.borrow_mut().save_draft(&draft);
             self.desk.say("Saved as a draft", None);
         }
@@ -462,7 +485,7 @@ impl Mails {
                 head: shared(head),
                 words: shared(MarkdownView::from_document(document).with_natural_size(true)),
                 files: shared(AttachmentTray::new(attachments(&mail.files, false))),
-                answer: event.map(|e| {
+                invitation: event.map(|e| {
                     let choices = [("yes", "Yes"), ("maybe", "Maybe"), ("no", "No")];
                     let choices = choices.map(|(id, name)| SegmentOption::new(id, name));
                     let mut control = SegmentedControl::new(choices.to_vec())
@@ -471,15 +494,21 @@ impl Mails {
                     if let Some(answer) = answer_key(e.answer) {
                         control = control.with_selected(answer);
                     }
-                    (e.id, shared(control))
+                    Invitation {
+                        event: e.clone(),
+                        answer: shared(control),
+                        open: shared(
+                            Button::new("Open in Calendar").with_variant(ButtonVariant::Secondary),
+                        ),
+                    }
                 }),
             };
             if i > 0 {
                 page_of = page_of.push(Rule::horizontal());
             }
             let mut one = Column::new().with_gap(s.s3).push(shown.head.clone());
-            if let (Some(event), Some((_, control))) = (event, &shown.answer) {
-                one = one.push(invitation(event, control.clone()));
+            if let Some(invite) = &shown.invitation {
+                one = one.push(invitation(invite));
             }
             one = one.push_sized(shown.words.clone(), rest());
             if !mail.files.is_empty() {
@@ -505,7 +534,7 @@ impl Mails {
             self.open = None;
             return self.compose(Draft {
                 id: Some(mail.id),
-                answers: None,
+                answers: mail.answers,
                 to: mail.to,
                 cc: mail.cc,
                 subject: mail.subject,
@@ -566,7 +595,8 @@ pub fn answer_of(key: Option<&str>) -> Answer {
         _ => Answer::None,
     }
 }
-fn invitation(event: &Appointment, answer: Shared<SegmentedControl>) -> impl Widget + 'static {
+fn invitation(invite: &Invitation) -> impl Widget + 'static {
+    let event = &invite.event;
     let s = space();
     let when = format!(
         "{}, {} to {}",
@@ -582,11 +612,17 @@ fn invitation(event: &Appointment, answer: Shared<SegmentedControl>) -> impl Wid
         .with_gap(s.s3)
         .push(Icon::new(IconName::Calendar))
         .push(words)
-        .push(answer)
+        .push(invite.answer.clone())
+        .push(invite.open.clone())
 }
 
 impl Screen for Mails {
     fn react(&mut self, root: &mut Root, _event: &rusty_gui::Event) {
+        let back = self.columns.borrow_mut().take_change();
+        if back.is_some() && self.editor.is_some() {
+            self.keep_draft();
+            self.read();
+        }
         self.show_several();
         let command = self.several.borrow_mut().take_action();
         if let Some(action) = command {
@@ -623,6 +659,9 @@ impl Screen for Mails {
         while let Some(event) = self.chosen_folder() {
             match event {
                 NavigationEvent::Open { destination, .. } => {
+                    self.keep_draft();
+                    self.open = None;
+                    self.read();
                     self.choose_folder(&destination);
                     self.columns.borrow_mut().show(1);
                 }
@@ -662,7 +701,7 @@ impl Screen for Mails {
         if let (Some(action), Some(open)) = (command, self.open) {
             let ids = match action.as_str() {
                 "reply" | "all" | "forward" => {
-                    vec![self.shown.last().map_or(open, |m| m.id)]
+                    vec![self.shown.first().map_or(open, |m| m.id)]
                 }
                 _ => {
                     let data = self.desk.store.borrow();
@@ -678,15 +717,24 @@ impl Screen for Mails {
             if let Some(link) = shown.words.borrow_mut().take_activated_link() {
                 self.desk.say(format!("Opens {link} in the browser"), None);
             }
-            if let Some(AttachmentEvent::Save(name) | AttachmentEvent::Preview(name)) =
-                shown.files.borrow_mut().take_event()
-            {
-                self.desk.say(format!("{name} saved to Files"), None);
+            if let Some(event) = shown.files.borrow_mut().take_event() {
+                let files = self
+                    .desk
+                    .store
+                    .borrow()
+                    .mail(shown.id)
+                    .map(|m| m.files.clone());
+                if let Some(files) = files {
+                    self.desk.attachment(event, &files);
+                }
             }
-            if let Some((event, control)) = &shown.answer {
-                if control.borrow_mut().take_changed() {
-                    let answer = answer_of(control.borrow().selected());
-                    self.desk.store.borrow_mut().answer(*event, answer);
+            if let Some(invite) = &shown.invitation {
+                if invite.open.borrow_mut().was_clicked() {
+                    self.desk.go(Target::Event(invite.event.id));
+                }
+                if invite.answer.borrow_mut().take_changed() {
+                    let answer = answer_of(invite.answer.borrow().selected());
+                    self.desk.store.borrow_mut().answer(invite.event.id, answer);
                     self.desk.say("Your answer is sent", None);
                 }
             }
@@ -695,24 +743,38 @@ impl Screen for Mails {
             return;
         };
         let removed = editor.files.borrow_mut().take_event();
+        if let Some(event @ AttachmentEvent::Preview(_)) = removed.as_ref() {
+            self.desk.attachment(event.clone(), &editor.attached);
+        }
         if let Some(AttachmentEvent::Remove(name)) = removed {
-            editor.draft.files.retain(|f| f.name != name);
-            let files = attachments(&editor.draft.files, true);
+            editor.attached.retain(|f| f.name != name);
+            let files = attachments(&editor.attached, true);
             editor.files.borrow_mut().set_items(files);
         }
         if editor.attach.borrow_mut().was_clicked() {
             editor
-                .draft
-                .files
+                .attached
                 .push(Attached::new("Lighting plan.pdf", 1_840_000));
-            let files = attachments(&editor.draft.files, true);
+            let files = attachments(&editor.attached, true);
             editor.files.borrow_mut().set_items(files);
         }
         if editor.send.borrow_mut().was_clicked() {
+            for field in [&editor.to, &editor.cc] {
+                let mut field = field.borrow_mut();
+                if !field.commit_draft().is_empty() || !field.is_valid() {
+                    self.desk.trouble("Check the addresses in To and Copy to.");
+                    return;
+                }
+            }
             let draft = editor.draft();
             if draft.to.is_empty() {
                 self.desk
                     .trouble("Who should get this? Add an address first.");
+                return;
+            }
+            if !self.desk.store.borrow().online {
+                self.desk
+                    .trouble("No connection. Send again when you’re online.");
                 return;
             }
             let undo = self.desk.store.borrow_mut().send_mail(&draft);
@@ -723,10 +785,14 @@ impl Screen for Mails {
             return;
         }
         if editor.discard.borrow_mut().was_clicked() {
-            let undo = editor
-                .draft
-                .id
-                .and_then(|id| self.desk.store.borrow_mut().move_mail(&[id], "trash"));
+            let draft = editor.draft();
+            let undo = if draft == Draft::default() {
+                None
+            } else {
+                let mut data = self.desk.store.borrow_mut();
+                let id = data.save_draft(&draft);
+                data.move_mail(&[id], "trash")
+            };
             self.editor = None;
             self.desk.say("Draft thrown away", undo);
             self.read();
@@ -853,8 +919,19 @@ impl Screen for Mails {
         } else {
             put(&self.nothing, Space::fixed(0., 0.));
         }
+        // Calendar edits, grouping changes and Undo Send can change an open conversation.
+        let stale = self.open.is_some_and(|id| {
+            data.conversation(id)
+                .iter()
+                .rev()
+                .map(|mail| (mail.id, mail.invites.and_then(|id| data.event(id))))
+                .ne(self
+                    .shown
+                    .iter()
+                    .map(|m| (m.id, m.invitation.as_ref().map(|i| &i.event))))
+        });
         drop(data);
-        if self.open.is_none() && self.editor.is_none() && self.shown.is_empty() {
+        if self.editor.is_none() && (stale || self.open.is_none() && self.shown.is_empty()) {
             self.read();
         }
     }
