@@ -56,8 +56,16 @@ fn a_choice_with_too_little_room_is_written_smaller_before_it_is_cut() {
 }
 
 #[test]
-fn six_words_to_choose_from_are_whole_on_every_phone() {
-    let names = ["Travel", "Body", "Home", "Time", "Free time", "Board"];
+fn seven_words_to_choose_from_are_whole_on_every_phone() {
+    let names = [
+        "Travel",
+        "Body",
+        "Home",
+        "Time",
+        "Free time",
+        "Work",
+        "Board",
+    ];
     let options = names.map(|n| SegmentOption::new(n, n)).to_vec();
     for width in (288..=440).step_by(3) {
         let words = phone(SegmentedControl::new(options.clone()), width as f32, 1.).words();

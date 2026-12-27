@@ -220,7 +220,7 @@ A tank with your fish, its plants and its lamp, and how well the water is.
 ```shot
 name: widget-aquarium
 frame: window
-alt: An aquarium with small blue fish, two striped ones and two angelfish between green plants. The card says 25.4 degrees and that all is well
+alt: An aquarium with small and large fish between green plants, a stone arch and a red coral. The card says 78 degrees Fahrenheit and that all is well
 ```
 
 ```rust
@@ -254,7 +254,7 @@ Two clocks and the board between them. The last move is marked.
 ```shot
 name: widget-chess
 frame: window
-alt: A chess board in the middle of a game with the last move marked. Ada has 6 minutes and 52 seconds and has to move, Lin has 6 minutes and 5 seconds
+alt: A chess board in the middle of a game with the last move marked. Ada has 6 minutes and 51 seconds and has to move, Lin has 6 minutes and 5 seconds
 ```
 
 ```rust

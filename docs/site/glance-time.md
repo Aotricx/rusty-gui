@@ -255,7 +255,7 @@ sellers above the price, buyers below it.
 ```shot
 name: widget-order-book
 frame: window
-alt: Candles of a price for copper that rises, with red bars of sellers above the last price and green bars of buyers below it
+alt: Candles of a price for copper that rises, with red bars of sellers above the last price and teal bars of buyers below it
 ```
 
 ```rust

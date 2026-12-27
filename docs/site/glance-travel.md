@@ -340,7 +340,7 @@ the line shows the stops that are left until yours.
 ```shot
 name: widget-train
 frame: window
-alt: A blue train rides along a coast with hills and trees. The card says 2 stops and 14 minutes until Fern Bay, with the line and its stops below
+alt: A white train with a blue stripe rides past hills and trees. The card says 22 minutes and 3 stops until Clearwater, with the line and its stops below
 ```
 
 ```rust
@@ -381,7 +381,7 @@ A walk in the mountains with its real heights, and how long it still is.
 ```shot
 name: widget-hike
 frame: window
-alt: A mountain ridge with a lake, a summit flag and a hut. The way walked is orange, and the card says how long it is still and that Eagle peak comes next
+alt: A mountain ridge with a lake, a summit flag and a hut. The way walked is red, and the card says how long it is still and that Eagle peak comes next
 ```
 
 ```rust

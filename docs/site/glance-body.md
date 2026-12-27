@@ -257,7 +257,7 @@ A rowing workout on a machine or on the water. The rower pulls as often as you d
 ```shot
 name: widget-rowing
 frame: window
-alt: A rower on a machine in the middle of a stroke. The card says 2140 of 5000 meters and 2:04 per 500 meters, with the curve of the last stroke
+alt: A rower in a narrow boat on a lake at sunset, in the middle of a stroke. The card says 2140 of 5000 meters and 2:04 per 500 meters, with the curve of the last stroke
 ```
 
 ```rust

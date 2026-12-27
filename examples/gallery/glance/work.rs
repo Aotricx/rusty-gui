@@ -71,9 +71,9 @@ fn rack_sample(size: GlanceSize, state: GlanceState) -> Box<dyn Widget> {
 
 /// Subject and card.
 pub const SAMPLES: &[(&str, Make)] = &[
-    ("release", release_sample),
     ("release-ready", ready_sample),
     ("server-rack", rack_sample),
+    ("release", release_sample),
 ];
 
 /// Moments that a picture of the board does not show, for a look at them.

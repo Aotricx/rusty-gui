@@ -4,7 +4,7 @@
 route: glance-work
 title: Work cards
 size: l
-caption: Pull the lever of the second rocket all the way to the ring. Then go through the rack with the arrows beside the machine.
+caption: Pull the lever all the way to the ring. Then go through the rack with the arrows beside the machine.
 ```
 
 | You want to | Use |
