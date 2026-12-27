@@ -33,7 +33,11 @@ fn film(folder: &str, theme: Theme) -> Result<(), Box<dyn std::error::Error>> {
             let minutes = (left / 180.).ceil();
             host.widget.set_summary(
                 format!("{minutes} min"),
-                format!("{} m  \u{b7}  10:42", (left / 10.).round() * 10.),
+                format!(
+                    "{} m  \u{b7}  {}",
+                    (left / 10.).round() * 10.,
+                    glance::travel::clock(10, 42)
+                ),
             );
             let slow = (1. - (far - 730.).abs() / 60.).max(0.);
             let speed = 27. - 11. * slow;

@@ -18,6 +18,9 @@ pub const SAMPLES: &[(&str, Make)] = &[
     ("compass", |size, state| {
         Box::new(compass().with_size(size).with_state(state))
     }),
+    ("track", |size, state| {
+        Box::new(run().with_size(size).with_state(state))
+    }),
 ];
 
 /// Moments that a picture of the board does not show, for a look at them.
@@ -36,6 +39,11 @@ pub const MOMENTS: &[(&str, Make)] = &[
         let card = speed().with_speed(58.);
         Box::new(card.with_size(size).with_state(state))
     }),
+    ("place", |size, state| {
+        let mut card = run().with_view(60.);
+        card.look_at(Some(3100.));
+        Box::new(card.with_size(size).with_state(state))
+    }),
     ("hold", |size, state| {
         let mut card = compass().with_size(size).with_state(state);
         card.set_held(Some(330.));
@@ -51,7 +59,7 @@ pub const MOMENTS: &[(&str, Make)] = &[
             .with_progress(560.);
         let card = card
             .with_title("Your meal")
-            .with_headline("4 min", "arrives 10:38");
+            .with_headline("4 min", format!("arrives {}", clock(10, 38)));
         let card = card.with_person("Kim", "By bicycle");
         let card = card.with_stages(["Ordered", "Cooking", "On its way", "Here"], 2);
         Box::new(card.with_size(size).with_state(state))
@@ -62,7 +70,7 @@ pub const MOMENTS: &[(&str, Make)] = &[
             .with_progress(760.);
         let card = card
             .with_title("Your ride")
-            .with_headline("2 min", "pickup 10:36");
+            .with_headline("2 min", format!("pickup {}", clock(10, 36)));
         let card = card.with_stages(["Booked", "Coming", "Here"], 1);
         Box::new(card.with_size(size).with_state(state))
     }),
@@ -76,7 +84,7 @@ pub const MOMENTS: &[(&str, Make)] = &[
     ("arrived", |size, state| {
         let card = navigation().with_progress(5000.);
         let card = card
-            .with_summary("Trip 7 min", "1.6 km  ·  until 10:46")
+            .with_summary("Trip 7 min", format!("1.6 km  ·  until {}", clock(10, 46)))
             .with_speed("0", "km/h");
         Box::new(card.with_size(size).with_state(state))
     }),
@@ -171,7 +179,7 @@ pub fn navigation() -> Navigation {
         ])
         .with_progress(610.)
         .with_speed("26", "km/h")
-        .with_summary("4 min", "710 m  ·  10:42")
+        .with_summary("4 min", format!("710 m  ·  {}", clock(10, 42)))
 }
 
 pub fn speed() -> SpeedTrip {
@@ -188,7 +196,8 @@ pub fn speed() -> SpeedTrip {
 }
 
 pub fn flight() -> FlightCard {
-    FlightCard::new(("Fern Bay", "14:05"), ("North Tor", "17:40"))
+    let (from, to) = (clock(14, 5), clock(17, 40));
+    FlightCard::new(("Fern Bay", &from), ("North Tor", &to))
         .with_title("Flight 218")
         .with_headline("1 h 24 min", "until landing")
         .with_facts([("Gate", "B12"), ("Seat", "14C"), ("Belt", "3")])
@@ -209,7 +218,7 @@ pub fn parcel() -> ArrivalCard {
     ArrivalCard::new(town(), way)
         .with_title("Parcel from Acme")
         .with_vehicle(ArrivalVehicle::Van)
-        .with_headline("8 min", "arrives 10:42")
+        .with_headline("8 min", format!("arrives {}", clock(10, 42)))
         .with_stages(["Packed", "On its way", "Delivered"], 1)
         .with_progress(300.)
         .with_person("Robin", "White van  ·  TOR 214")
@@ -221,4 +230,34 @@ pub fn parcel() -> ArrivalCard {
 
 pub fn compass() -> CompassCard {
     CompassCard::new(312.).with_target(6., "Lake hut", "1.2 km")
+}
+
+/// A time as the region writes it.
+pub fn clock(hour: u16, minute: u16) -> String {
+    rusty_gui::locale::current().minutes(hour * 60 + minute)
+}
+/// A round over two hills.
+pub fn run() -> TrackCard {
+    let way: Vec<_> = (0..=240)
+        .map(|i| {
+            let a = i as f32 / 240. * std::f32::consts::TAU * 0.965;
+            let bends = 170. * (3. * a).cos() + 45. * (7. * a).sin();
+            let far = 1080. + 260. * (2. * a + 0.6).sin() + bends;
+            let hills = 58. * (a - 1.1).sin() + 42. * (2. * a + 0.4).sin();
+            let height = 128. + hills + 9. * (5. * a).cos();
+            TrackPoint::new(far * a.cos() * 1.25, far * a.sin(), height)
+        })
+        .collect();
+    let climb: f32 = way
+        .windows(2)
+        .map(|w| (w[1].height - w[0].height).max(0.))
+        .sum();
+    let highest = way.iter().fold(0_f32, |most, p| most.max(p.height));
+    let card = TrackCard::new(way).with_title("Morning run");
+    let distance = format!("{:.1} km", card.distance() / 1000.);
+    card.with_headline(distance, "Two hills round").with_facts([
+        ("Climb", format!("{climb:.0} m")),
+        ("Highest", format!("{highest:.0} m")),
+        ("Time", "46:12".into()),
+    ])
 }
