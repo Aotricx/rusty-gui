@@ -64,6 +64,16 @@ impl LocalClock {
             }
         )
     }
+    /// The name of the place.
+    #[must_use]
+    pub fn place(&self) -> &str {
+        &self.place
+    }
+    /// The same place and calling hours at another moment.
+    pub(crate) fn at(&self, unix_seconds: i64) -> Self {
+        Self::new(self.place.clone(), &self.zone, unix_seconds)
+            .with_call_window(self.window.0, self.window.1)
+    }
     /// The local calendar date and time.
     pub fn local(&self) -> CivilDateTime {
         self.local

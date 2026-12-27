@@ -42,6 +42,8 @@
 - **`HomeEnergy`** shows a house with the power moving along its cables, from the sun, the battery and the grid. Drag through the day to see any hour of it. [Glance cards for the home](docs/site/glance-home.md#homeenergy)
 - **`HeartRate`** draws every beat your sensor reports, the range of each hour and the time in each zone. A late signal turns into dots and never into a made-up line. [Body and health at a glance](docs/site/glance-body.md)
 - **`TimerCard`** shows several timers as candles that burn down. Add a minute, let one wait or clear it. A finished one has melted and says so once. [Glance cards for time and money](docs/site/glance-time.md#timercard)
+- **`AlarmCard`** shows the next alarm and the sleep that is left as a part of its dial. Skip it once, or snooze while it rings. [Glance cards for time and money](docs/site/glance-time.md#alarmcard)
+- **`WorldHours`** puts several places on one small planet between day and night, with light in the windows of those who can be called. Drag it to go through the hours. [Glance cards for time and money](docs/site/glance-time.md#worldhours)
 - When text grows in two places at once, only the changed lines are painted again and not everything between them.
 - A link in a `MarkdownView` shows its hover at once when the wheel turns over it at the end of a page.
 - **`Tabs::with_sideways_scroll()`** keeps full page names in one row on phones. Swipe to browse while the page stays open. The gallery uses it on compact screens.

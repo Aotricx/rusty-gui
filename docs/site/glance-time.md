@@ -10,6 +10,8 @@ caption: Choose a candle and add a minute to it.
 | You want to | Use |
 | --- | --- |
 | Run several timers at once | [`TimerCard`](#timercard) |
+| See when the next alarm rings, skip it once or snooze | [`AlarmCard`](#alarmcard) |
+| Know who can be called now, in several places | [`WorldHours`](#worldhours) |
 
 Every card has a small, a medium and a large layout. `with_size` fixes one. Without
 it the rectangle decides. All values come from your app, and the card reports what a
@@ -64,3 +66,86 @@ all of them.
 Press a candle to choose it, then add a minute, let it wait or clear it. With the
 keyboard, Tab reaches the row, the arrow keys go from one candle to the next, and Tab
 goes on to the buttons.
+
+## AlarmCard
+
+The next alarm on a clock beside the bed. The blue part of its dial is the sleep that is
+left.
+
+```shot
+name: widget-alarm
+frame: window
+alt: An alarm clock on a table at night. A blue part of its dial reaches from now to the alarm at 7, and the card says that it is in 7 hours and 12 minutes
+```
+
+```rust
+use rusty_gui::{AlarmCard, AlarmChange, AlarmStage, NextAlarm};
+use std::time::Duration;
+
+let monday = NextAlarm::new(7 * 60, Duration::from_secs(25_920))
+    .named("Work days")
+    .with_bedtime(23 * 60)
+    .then("Tue 7:00 AM");
+let mut card = AlarmCard::new(monday);
+
+// Your alarm rings, and the card shows it.
+card.set_stage(AlarmStage::Ringing);
+
+match card.take_change() {
+    Some(AlarmChange::Skip(once)) => println!("leave it out once: {once}"),
+    Some(AlarmChange::Snooze) => println!("ring again later, then call set_alarm"),
+    Some(AlarmChange::Stop) => println!("be quiet"),
+    None => {}
+}
+```
+
+Pass `None` when there is no alarm. The card counts on by itself, but it never rings:
+your app does, and says so with `set_stage`. After a snooze, give it the new alarm with
+`set_alarm`.
+
+With `with_bedtime` the sleep begins at bedtime. During the night only what is left of
+it counts. Times are minutes after midnight and are written in the format of the
+person's language.
+
+A skipped alarm wears a cap over its bells, and the button takes that back. While it
+rings, the main button snoozes and a second one in Medium and Large stops it. Tab goes
+through the buttons, Enter and Space press them.
+
+## WorldHours
+
+Several places on one small planet. Up is noon and down is midnight, and each house
+stands where its clock is. Light in the windows means that somebody can be called.
+
+```shot
+name: widget-world-hours
+frame: window
+alt: A small round planet between a day sky above and a night sky below. Four houses stand on it at their local time, two of them with light in the windows, and a list says the time in each place
+```
+
+```rust
+use rusty_gui::{LocalClock, WorldHours, civil::{TimeZone, unix_now}};
+
+let now = unix_now();
+let place = |name, hours: i32| LocalClock::new(name, &TimeZone::fixed(hours * 3600), now);
+let mut card = WorldHours::new(now, [
+    // The first place is the person's own.
+    place("Home", 1).with_call_window(8 * 60, 22 * 60),
+    place("Mum", -5),
+    place("Ada", 9),
+]);
+
+// The same places three hours later.
+card.set_shift(3 * 3600);
+println!("{} can talk then", card.reachable());
+```
+
+Drag the planet, or the line below it, to go through half a day in both directions. The
+button goes back to now. With the keyboard, Left and Right move the time by half an
+hour, and Home and End go to the ends.
+
+A `LocalClock` knows its time zone with the change to summer time, and the hours for
+calls: 9:00 to 20:00 without `with_call_window`. A place on another date than the first
+one says so. Medium and Large list four places, and the planet carries all of them.
+
+The clock goes on by itself. Call `set_now` after the computer slept.
+[`WorldClock`](scenes.md#worldclock) is the panel with a clock face for each place.

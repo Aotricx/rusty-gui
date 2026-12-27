@@ -97,9 +97,13 @@ pub use room_light::*;
 mod thermostat;
 pub use thermostat::*;
 
+mod alarm_card;
+pub use alarm_card::*;
 mod time_parts;
 mod timer_card;
 pub use timer_card::*;
+mod world_hours;
+pub use world_hours::*;
 
 /// The three layouts of a glance card. Each one is a design of its own.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]

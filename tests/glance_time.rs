@@ -1,5 +1,5 @@
 //! The glance cards about time and money: what a person does with them, and where everything stands.
-use rusty_gui::{platform::headless::HeadlessHost, prelude::*};
+use rusty_gui::{civil::TimeZone, platform::headless::HeadlessHost, prelude::*};
 use std::time::Duration;
 
 const SIZES: [GlanceSize; 3] = GlanceSize::ALL;
@@ -154,4 +154,129 @@ fn a_finished_timer_is_cleared_and_an_old_reading_stands_still() {
     pass(&mut h, 3);
     assert_eq!(h.widget.timers()[1].left(), secs(12));
     assert!(!h.is_tick_armed());
+}
+
+fn work_day(left: u64) -> NextAlarm {
+    NextAlarm::new(420, secs(left))
+        .named("Work days")
+        .with_bedtime(1380)
+        .then("Tue 7:00 AM")
+}
+
+#[test]
+fn an_alarm_stands_right_in_every_size_state_and_stage() {
+    let stages = [
+        AlarmStage::Set,
+        AlarmStage::Ringing,
+        AlarmStage::Snoozed,
+        AlarmStage::Skipped,
+    ];
+    for stage in stages {
+        everywhere_moving(true, |size, state| {
+            AlarmCard::new(work_day(25_920))
+                .with_stage(stage)
+                .with_size(size)
+                .with_state(state)
+        });
+    }
+    everywhere_moving(false, |size, state| {
+        AlarmCard::new(None).with_size(size).with_state(state)
+    });
+}
+
+#[test]
+fn an_alarm_is_left_out_once_and_that_can_be_taken_back() {
+    for size in SIZES {
+        let mut h = host(AlarmCard::new(work_day(25_920)).with_size(size), size);
+        h.click_on("Skip once").unwrap();
+        assert_eq!(h.widget.take_change(), Some(AlarmChange::Skip(true)));
+        assert!(hears(&mut h, "Skipped"));
+        h.press_key(Key::Enter);
+        assert_eq!(h.widget.take_change(), Some(AlarmChange::Skip(false)));
+        assert!(hears(&mut h, "In 7 h 12 min"));
+    }
+}
+
+#[test]
+fn an_alarm_never_rings_by_itself_and_snoozes_when_it_does() {
+    let size = GlanceSize::Large;
+    let mut h = host(AlarmCard::new(work_day(2)).with_size(size), size);
+    pass(&mut h, 3);
+    assert_eq!(h.widget.left(), Some(Duration::ZERO));
+    assert_eq!(h.widget.stage(), AlarmStage::Set);
+    h.widget.set_stage(AlarmStage::Ringing);
+    h.layout();
+    h.click_on("Snooze").unwrap();
+    assert_eq!(h.widget.take_change(), Some(AlarmChange::Snooze));
+    h.widget.set_alarm(work_day(540));
+    h.layout();
+    assert!(hears(&mut h, "Snoozed · In 9 min"));
+    h.click_on("Stop").unwrap();
+    assert_eq!(h.widget.take_change(), Some(AlarmChange::Stop));
+}
+
+#[test]
+fn the_sleep_begins_at_bedtime_and_later_only_what_is_left_counts() {
+    let size = GlanceSize::Large;
+    // In the afternoon, and in the middle of the night.
+    for (left, sleep) in [(57_600, "Sleep 8 h"), (10_800, "Sleep 3 h")] {
+        let mut h = host(AlarmCard::new(work_day(left)).with_size(size), size);
+        assert!(hears(&mut h, sleep), "{sleep}");
+    }
+}
+
+/// Seven in the evening at home, one in the afternoon there and four in the night there.
+fn family() -> WorldHours {
+    let at = 1_772_992_800;
+    let place = |name: &str, hours: i32| LocalClock::new(name, &TimeZone::fixed(hours * 3600), at);
+    WorldHours::new(at, [place("Home", 1), place("Mum", -5), place("Ada", 10)])
+}
+
+#[test]
+fn places_stand_right_in_every_size_and_state() {
+    everywhere_moving(true, |size, state| {
+        family().with_size(size).with_state(state)
+    });
+    everywhere_moving(true, |size, state| {
+        let far = |i: i32| {
+            let name = format!("The workshop at the end of road {i}");
+            LocalClock::new(name, &TimeZone::fixed(i * 9000), 1_772_992_800)
+        };
+        let mut card = WorldHours::new(1_772_992_800, (-4..5).map(far));
+        card.set_shift(-9000);
+        card.with_size(size).with_state(state)
+    });
+    everywhere_moving(false, |size, state| {
+        WorldHours::new(0, []).with_size(size).with_state(state)
+    });
+}
+
+#[test]
+fn going_through_the_hours_tells_who_can_talk_and_now_brings_it_back() {
+    let size = GlanceSize::Large;
+    let mut h = host(family().with_size(size), size);
+    assert!(hears(&mut h, "2 of 3 can talk"));
+    assert!(hears(&mut h, "Ada 4:00 AM +1 day, Quiet hours"));
+    // Tab to the hours, then half an hour with each key.
+    h.press_key(Key::Tab);
+    for _ in 0..10 {
+        h.press_key(Key::ArrowRight);
+    }
+    assert_eq!(h.widget.shown(), 1_772_992_800 + 5 * 3600);
+    // At home the next day has begun too.
+    assert!(hears(&mut h, "Ada 9:00 AM, Can talk"));
+    assert!(hears(&mut h, "5 h later"));
+    h.layout();
+    h.click_on("Now").unwrap();
+    assert_eq!(h.widget.shown(), 1_772_992_800);
+}
+
+#[test]
+fn a_moved_clock_still_goes_on() {
+    let size = GlanceSize::Small;
+    let mut h = host(family().with_size(size), size);
+    h.widget.set_shift(3600);
+    pass(&mut h, 61);
+    assert_eq!(h.widget.shown(), 1_772_992_800 + 3661);
+    assert!(hears(&mut h, "Home 8:01 PM"));
 }
