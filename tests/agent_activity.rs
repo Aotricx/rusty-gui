@@ -99,7 +99,7 @@ fn revision_marks_last_delta_and_folds_dropped_work() {
     let mut h = reduced(make());
     assert_eq!(h.widget.completed(), 1);
     let first = node(&mut h, "Read, Done");
-    assert!(first.bounds.y < node(&mut h, "Ask, Queued").bounds.y);
+    assert!(first.bounds.y > node(&mut h, "Ask, Queued").bounds.y);
     node(&mut h, "Check, Queued, New");
     node(&mut h, "No longer planned");
     assert!(find(&mut h, "Four").is_none());
@@ -125,13 +125,19 @@ fn context_reserves_space_without_discarding_pinned_sections() {
             100,
             vec![
                 ContextPart::new("Rules", 20).pinned(),
-                ContextPart::new("Notes", 40),
+                ContextPart::new("Notes", 40).with_preview("First note"),
                 ContextPart::new("Draft", 35),
             ],
         )
         .with_reserve(25)
     };
     exercise(make, "Notes", |v| v.open() == Some(1));
+    let mut h = reduced(make());
+    click_on(&mut h, "Rules");
+    assert_eq!(h.widget.open(), None);
+    node(&mut h, "The oldest 20 tokens of Notes will be left out.");
+    click_on(&mut h, "Notes");
+    node(&mut h, "First note");
     let mut map = make();
     assert_eq!(map.evicted(0), 0);
     assert_eq!(map.evicted(1), 20);
@@ -139,4 +145,22 @@ fn context_reserves_space_without_discarding_pinned_sections() {
     assert_eq!(map.evicted(2), 35);
     assert_eq!(map.shortfall(), 15);
     audit_all("empty map", || ContextMap::new(0, vec![]));
+}
+
+#[test]
+fn a_reordered_plan_follows_the_new_sequence_and_keeps_progress() {
+    let mut p = Plan::new("Prepare").with_steps(vec![
+        PlanStep::new("Read", ActivityState::Done),
+        PlanStep::new("Check", ActivityState::Working),
+    ]);
+    p.revise(
+        vec![
+            PlanStep::new("Check", ActivityState::Queued),
+            PlanStep::new("Read", ActivityState::Queued),
+        ],
+        "Check first",
+    );
+    let mut h = reduced(p);
+    assert!(node(&mut h, "Check, Working").bounds.y < node(&mut h, "Read, Done").bounds.y);
+    assert_eq!(h.widget.completed(), 1);
 }

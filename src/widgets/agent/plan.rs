@@ -93,8 +93,7 @@ impl Plan {
         self.steps.push(step);
     }
     /// Replace the live checklist without changing its disclosure or streaming state.
-    /// Match by exact text, retaining order and state for surviving steps. Insert
-    /// additions at their supplied positions. Use [Self::set_step_state] for status
+    /// Use the new order and keep each matching step’s state by exact text. Use [Self::set_step_state] for status
     /// changes. An empty reason suppresses the change list and all New marks.
     pub fn revise(&mut self, steps: Vec<PlanStep>, reason: impl AsRef<str>) {
         self.revision =
@@ -103,37 +102,34 @@ impl Plan {
         self.added.clear();
         self.removed.clear();
         // Match repeated names once per occurrence without scanning the list for each step.
-        let mut wanted = std::collections::HashMap::new();
-        for step in &steps {
-            *wanted.entry(step.text.as_str()).or_insert(0usize) += 1;
+        let mut previous = std::collections::HashMap::new();
+        for (i, step) in self.steps.iter().enumerate() {
+            previous
+                .entry(step.text.as_str())
+                .or_insert_with(std::collections::VecDeque::new)
+                .push_back(i);
         }
-        let mut retained = Vec::new();
-        for step in std::mem::take(&mut self.steps) {
-            if let Some(n) = wanted.get_mut(step.text.as_str()).filter(|n| **n > 0) {
-                *n -= 1;
-                retained.push(step);
-            } else if !self.revision.is_empty() {
-                self.removed.push(step.text);
+        let mut kept = vec![false; self.steps.len()];
+        let mut next = steps;
+        for step in &mut next {
+            let old = previous
+                .get_mut(step.text.as_str())
+                .and_then(|matches| matches.pop_front());
+            if let Some(i) = old {
+                kept[i] = true;
+                step.state = self.steps[i].state;
+            }
+            if !self.revision.is_empty() {
+                self.added.push(old.is_none());
             }
         }
-        // Spare occurrences are the last ones with this name.
-        let mut added = vec![false; steps.len()];
-        for (step, flag) in steps.iter().zip(&mut added).rev() {
-            if let Some(n) = wanted.get_mut(step.text.as_str()).filter(|n| **n > 0) {
-                *n -= 1;
-                *flag = true;
-            }
-        }
-        let mut kept = retained.into_iter();
-        for (step, &new) in steps.into_iter().zip(&added) {
-            self.steps.push(if new {
-                step
-            } else {
-                kept.next().unwrap_or(step)
-            });
-        }
+        let old = std::mem::replace(&mut self.steps, next);
         if !self.revision.is_empty() {
-            self.added = added;
+            self.removed = old
+                .into_iter()
+                .zip(kept)
+                .filter_map(|(step, kept)| (!kept).then_some(step.text))
+                .collect();
         }
     }
     /// Updates one step.

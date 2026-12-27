@@ -266,6 +266,8 @@ mod guide_pages {
     struct Characters;
     #[doc = include_str!("../docs/site/ai-widgets.md")]
     struct AiWidgets;
+    #[doc = include_str!("../docs/site/agents.md")]
+    struct Agents;
     #[doc = include_str!("../docs/site/files-and-media.md")]
     struct FilesAndMedia;
     #[doc = include_str!("../docs/site/voice.md")]

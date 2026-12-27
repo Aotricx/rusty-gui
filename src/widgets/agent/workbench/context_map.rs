@@ -11,6 +11,7 @@ pub struct ContextPart {
     name: String,
     tokens: u64,
     pinned: bool,
+    preview: String,
 }
 impl ContextPart {
     /// A group that may be trimmed.
@@ -20,7 +21,14 @@ impl ContextPart {
             name: named(name.as_ref(), "Untitled"),
             tokens,
             pinned: false,
+            preview: String::new(),
         }
+    }
+    /// First lines of this section. Only sections with a preview can expand.
+    #[must_use]
+    pub fn with_preview(mut self, text: impl AsRef<str>) -> Self {
+        self.preview = super::bounded(text.as_ref().trim(), super::MAX_TEXT);
+        self
     }
     /// Keep these tokens even when earlier groups are removed.
     #[must_use]
@@ -36,6 +44,7 @@ impl ContextPart {
 pub struct ContextMap {
     shell: Shell,
     limit: u64,
+    group: char,
     parts: Vec<ContextPart>,
     reserve: u64,
     used: u128,
@@ -51,6 +60,7 @@ impl ContextMap {
         Self {
             shell: Shell::new(),
             limit,
+            group: group_separator(),
             parts,
             reserve: 0,
             used,
@@ -59,6 +69,47 @@ impl ContextMap {
             open: None,
         }
         .with_reserve(0)
+    }
+    /// Override the digit grouping separator for the application's locale.
+    #[must_use]
+    pub fn with_separator(mut self, separator: char) -> Self {
+        self.group = separator;
+        self
+    }
+    fn number(&self, n: u128) -> String {
+        let mut text = n.to_string();
+        let mut i = text.len();
+        while i > 3 {
+            i -= 3;
+            text.insert(i, self.group);
+        }
+        text
+    }
+    fn summary(&self) -> String {
+        let mut losses = self.loss.iter().enumerate().filter(|(_, n)| **n > 0);
+        let mut line = if let Some((i, &first)) = losses.next() {
+            let more: u128 = losses.map(|(_, n)| u128::from(*n)).sum();
+            let amount = self.number(first.into());
+            let name = &self.parts[i].name;
+            let extra = if more > 0 {
+                format!(" and {} tokens from later groups", self.number(more))
+            } else {
+                String::new()
+            };
+            let unit = if first == 1 { "token" } else { "tokens" };
+            format!("The oldest {amount} {unit} of {name}{extra} will be left out.")
+        } else if self.short == 0 {
+            "Everything fits.".into()
+        } else {
+            "Pinned content cannot be trimmed.".into()
+        };
+        if self.short > 0 {
+            line.push_str(&format!(
+                " Still short by {} tokens.",
+                self.number(self.short.into())
+            ));
+        }
+        line
     }
     /// Leave room for the next turn.
     #[must_use]
@@ -98,6 +149,16 @@ impl ContextMap {
         self.open
     }
 }
+// The platform supplies a language tag. Apps with a regional override can set it directly.
+fn group_separator() -> char {
+    let tag = crate::platform::locale::language().unwrap_or_default();
+    match tag.split(['_', '-', '.']).next().unwrap_or_default() {
+        "de" | "it" | "es" | "pt" | "nl" | "da" | "el" | "tr" => '.',
+        "fr" => '\u{202f}',
+        "pl" | "ru" | "sv" | "fi" | "nb" | "cs" => '\u{a0}',
+        _ => ',',
+    }
+}
 impl Model for ContextMap {
     fn shell(&self) -> &Shell {
         &self.shell
@@ -119,67 +180,73 @@ impl Model for ContextMap {
     fn build(&self, o: Point, w: f32, ctx: &UiContext<'_>) -> Doc {
         let t = ctx.theme;
         let s = t.spacing;
-        let mut summary = format!(
-            "{} of {} tokens{}{} reserved",
-            self.used,
-            self.limit,
-            if ctx.compact { "\n" } else { " · " },
-            self.reserve
+        let mut r = Report::new(o, w, ctx, "Context window", &self.summary());
+        let totals = format!(
+            "{} of {} tokens now",
+            self.number(self.used),
+            self.number(self.limit.into())
         );
-        if self.short > 0 {
-            summary.push_str(&format!(" · {} cannot fit", self.short));
-        }
-        let mut r = Report::new(o, w, ctx, "Context window", &summary);
+        let h = r
+            .doc
+            .para(r.x, r.y, r.w, &totals, r.m.label, t.palette.muted);
+        r.doc.stop(
+            super::Stop::new(u64::MAX, Rect::new(r.x, r.y, r.w, h), &totals)
+                .passive(AccessRole::StaticText),
+        );
+        r.y += h + s.s1;
         let track = r.space(s.s5);
         r.doc
             .rect(track, t.radii.xs, Some(t.palette.surface_sunken), None);
-        let scale = track.width / self.used.max(self.limit.into()).max(1) as f32;
+        let scale = track.width / self.limit.max(1) as f32;
         let mut x = track.x;
-        for (i, p) in self.parts.iter().enumerate() {
-            let color = data_color(t, i);
+        for (i, part) in self.parts.iter().enumerate() {
             let lost = self.evicted(i);
-            let keep = p.tokens - lost;
-            let width = p.tokens as f32 * scale;
-            let kept = keep as f32 * scale;
-            if kept > s.s0_5 {
+            let keep = part.tokens - lost;
+            let color = data_color(t, i);
+            let width = (keep as f32 * scale).min((track.right() - x).max(0.));
+            if width > s.s0_5 {
                 r.doc.rect(
-                    Rect::new(x + width - kept, track.y, kept - s.s0_5, track.height),
+                    Rect::new(x, track.y, width - s.s0_5, track.height),
                     t.radii.xs,
                     Some(color),
                     None,
                 );
             }
-            if lost > 0 {
-                let cut = Rect::new(x, track.y, (width - kept - s.s0_5).max(0.), track.height);
-                if cut.width > s.s0_5 {
-                    r.doc
-                        .rect(cut, t.radii.xs, None, Some((t.border_width(), color)));
-                }
-            }
             x += width;
-            let status = if p.pinned {
+        }
+        if self.reserve > 0 {
+            let width = (self.reserve as f32 * scale).min((track.right() - x).max(0.));
+            let slot = Rect::new(track.right() - width, track.y, width, track.height);
+            if width > 0. {
+                r.doc.rect(slot, t.radii.xs, Some(t.palette.border), None);
+            }
+            let label = format!("{} reserved", self.number(self.reserve.into()));
+            let lw = super::width_of(&label, r.m.label, crate::FontWeight::Medium).min(r.w);
+            let h = crate::widgets::agent::common::para_height(&label, r.m.label, lw);
+            let area = Rect::new(track.right() - lw, r.y, lw, h);
+            r.doc
+                .para(area.x, area.y, lw, &label, r.m.label, t.palette.muted);
+            r.doc
+                .stop(super::Stop::new(u64::MAX - 1, area, label).passive(AccessRole::StaticText));
+            r.y += h + s.s1;
+        }
+        for (i, part) in self.parts.iter().enumerate() {
+            let lost = self.evicted(i);
+            let status = if part.pinned {
                 "Pinned".into()
             } else if lost == 1 {
                 "1 falls out".into()
             } else if lost > 0 {
-                format!("{lost} fall out")
+                format!("{} fall out", self.number(lost.into()))
             } else {
                 "Retained".into()
             };
-            let row = r.row(
-                i,
-                self.open == Some(i),
-                &p.name,
-                &format!("{} tokens · {status}", p.tokens),
-                &format!(
-                    "{keep} tokens remain after reserving {} for the next turn.",
-                    self.reserve
-                ),
-            );
+            let meta = format!("{} tokens · {status}", self.number(part.tokens.into()));
+            let row = r.row(i, self.open == Some(i), &part.name, &meta, &part.preview);
             r.doc.rect(
                 Rect::new(row.x, row.y + s.s2, s.s1, row.height - s.s4),
                 s.s0_5,
-                Some(color),
+                Some(data_color(t, i)),
                 None,
             );
         }

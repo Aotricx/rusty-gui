@@ -32,7 +32,7 @@ pub const SAMPLES: [(&str, fn() -> Box<dyn Widget>); 2] = [
                 16000,
                 vec![
                     ContextPart::new("Field instructions", 2400).pinned(),
-                    ContextPart::new("Earlier messages", 5400),
+                    ContextPart::new("Earlier messages", 5400).with_preview("Use the spring survey as a baseline. Record both gauges before comparing tides."),
                     ContextPart::new("Survey returns", 4200),
                     ContextPart::new("Current draft", 2000),
                 ],

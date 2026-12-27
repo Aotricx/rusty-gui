@@ -60,8 +60,13 @@ impl<'a, 'b> Report<'a, 'b> {
         let h = (th + mh + s.s1 + s.s2 * 2.).max(m.row);
         let row = Rect::new(self.x, self.y, self.w, h);
         let key = index as u64 * 2 + 1;
-        self.doc
-            .disclosure(row, key, &format!("{title}, {meta}"), open, self.ctx);
+        let label = format!("{title}, {meta}");
+        if detail.is_empty() {
+            self.doc
+                .stop(Stop::new(key, row, label).passive(AccessRole::ListItem));
+        } else {
+            self.doc.disclosure(row, key, &label, open, self.ctx);
+        }
         self.doc.para(x, self.y + s.s2, w, title, m.copy, p.text);
         self.doc
             .para(x, self.y + s.s2 + th + s.s1, w, meta, m.label, p.muted);
