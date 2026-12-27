@@ -975,30 +975,49 @@ fn exercise_live(store: &dyn KeyStore) {
     assert_eq!(store.get("live-a").expect("get"), None);
 }
 
-/// Windows takes 2560 bytes at most. A longer secret is an error, and never a shorter secret.
+/// Windows takes 2560 bytes in one entry, and sign-ins of large services are longer.
 #[cfg(windows)]
 #[test]
-fn the_store_of_windows_keeps_what_fits_and_refuses_what_does_not() {
+fn a_long_secret_is_kept_in_several_entries_of_windows() {
     use rusty_gui::platform::keystore::os_keystore;
     let service = format!("rusty-gui-test-long-{}", std::process::id());
     let store = os_keystore(&service).expect("store");
-    // Bytes count, not letters.
-    let longest = "ü".repeat(1280);
-    store.set("token", &longest).expect("2560 bytes");
-    let refused = store.set("token", &format!("{longest}x"));
-    let other = os_keystore(&format!("{service}-other")).expect("store");
-    let (again, elsewhere) = (os_keystore(&service).expect("store"), other.get("token"));
-    let back = again.get("token");
-    let listed = std::process::Command::new("cmdkey.exe")
-        .arg("/list")
-        .output();
-    store.delete("token").expect("delete");
-    let error = refused.expect_err("one byte more");
-    assert!(error.to_string().contains("2560"), "{error}");
-    assert!(back.expect("get") == Some(longest), "the old one stays");
-    assert_eq!(elsewhere.expect("get"), None);
-    // Under the name that the person sees in the Credential Manager.
-    let listed = String::from_utf8_lossy(&listed.expect("cmdkey").stdout).into_owned();
-    assert!(listed.contains(&format!("{service}/token")));
-    assert_eq!(again.get("token").expect("get"), None);
+    // How many entries the person sees under this name in the Credential Manager.
+    let entries = || {
+        let out = std::process::Command::new("cmdkey.exe")
+            .arg("/list")
+            .output();
+        let text = String::from_utf8_lossy(&out.expect("cmdkey").stdout).into_owned();
+        text.matches(&format!("{service}/token")).count()
+    };
+    // Bytes count, not letters, and a letter of two bytes lies across the end of the first part.
+    let whole = "ü".repeat(1280);
+    let long = format!("x{}", "ü".repeat(8_000));
+    let longest = "k".repeat(256_000);
+    let mut seen = Vec::new();
+    for value in [&whole, &long, &longest, &whole, &long] {
+        let saved = store.set("token", value);
+        // As the next start of the program.
+        let back = os_keystore(&service).expect("store").get("token");
+        seen.push((
+            saved,
+            back.is_ok_and(|b| b.as_ref() == Some(value)),
+            entries(),
+        ));
+    }
+    let refused = store.set("token", &format!("{longest}k"));
+    let kept = store.get("token");
+    let deleted = store.delete("token");
+    let left = entries();
+    for (at, (saved, same, _)) in seen.iter().enumerate() {
+        assert!(saved.is_ok(), "{at}: {saved:?}");
+        assert!(same, "{at} came back changed");
+    }
+    let counts: Vec<usize> = seen.iter().map(|(_, _, entries)| *entries).collect();
+    assert_eq!(counts, [1, 1 + 7, 1 + 100, 1, 1 + 7]);
+    assert!(refused.is_err(), "more than 100 parts");
+    assert!(kept.expect("get") == Some(long), "the old one stays");
+    deleted.expect("delete");
+    assert_eq!(left, 0);
+    assert_eq!(store.get("token").expect("get"), None);
 }

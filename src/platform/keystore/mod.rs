@@ -5,7 +5,7 @@
 //! | Backend | Where the secret lives |
 //! |---|---|
 //! | `MacKeychain` (macOS) | Keychain generic passwords via Security.framework `SecItem*` |
-//! | `WindowsCredentialStore` (Windows) | Credential Manager via `CredWriteW` / `CredReadW` |
+//! | `WindowsCredentialStore` (Windows) | Credential Manager via `CredWriteW` / `CredReadW`; a secret beyond 2560 bytes in several entries |
 //! | `SecretServiceStore` (Unix) | The freedesktop Secret Service over D-Bus (GNOME Keyring, KWallet) |
 //! | [`EncryptedFileStore`] | An AES-256-GCM file; its key is held in another store (usually the OS one) or in a `0600` key file |
 //! | [`AppSecrets`] | Encrypted files whose one key every build of the app can read, so an update never asks again |
@@ -34,6 +34,8 @@ mod app;
 mod file;
 #[cfg(target_os = "macos")]
 mod macos;
+#[cfg(any(windows, test))]
+mod parts;
 #[cfg(unix)]
 mod secret_service;
 #[cfg(target_os = "macos")]
