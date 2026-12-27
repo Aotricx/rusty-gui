@@ -888,10 +888,13 @@ impl Mails {
         let actions = Row::new()
             .with_gap(s.s2)
             .push(new.send.clone())
-            .with_align(Alignment::Center)
-            .push(new.attach.clone())
-            .push_sized(new.status.clone(), rest())
+            .push_sized(Row::new().push(new.attach.clone()), rest())
             .push(new.discard.clone());
+        // The state has a line of its own, so that large text leaves the buttons their room.
+        let actions = Column::new()
+            .with_gap(s.s2)
+            .push(new.status.clone())
+            .push(actions);
         let form = Column::new()
             .with_gap(0.)
             .push_sized(Scrollable::new(page(form, 860.)), Sizing::fill())

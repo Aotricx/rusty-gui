@@ -14,6 +14,15 @@ fn the_account_menu_changes_how_others_see_a_person() {
         assert!(there(&mut host, still) && store.borrow().online);
         press(&mut host, "Work offline");
         assert!(!store.borrow().online && there(&mut host, "Go online"));
+        // With a wider font the last rows lie below the fold.
+        let tree = host.accessibility_tree();
+        host.dispatch(&Event::Scroll {
+            pos: tree.find_by_name("Go online").unwrap().bounds.center(),
+            delta_x: 0.,
+            delta_y: 2000.,
+            modifiers: Modifiers::default(),
+        });
+        settle(&mut host);
         press(&mut host, "Help");
         assert!(!there(&mut host, "Change photo"), "the menu is gone");
     }
