@@ -248,11 +248,11 @@ final class RustView extends View implements Choreographer.FrameCallback {
         return Native.editorId() == id;
     }
 
-    // Phases 0 down, 1 moved, 2 up, 3 taken away. The others are in mobile/ABI.md.
     /** How hard a pen presses, or less than 0 for a finger. */
     void pen(float pressure) {
         if (!closed && running) Native.pen(pressure);
     }
+    // Phases 0 down, 1 moved, 2 up, 3 taken away. The others are in mobile/ABI.md.
     void touch(int finger, int phase, float x, float y, double time) {
         if (!closed && running) accept(Native.touch(finger, phase, x, y, time));
     }
