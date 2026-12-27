@@ -66,3 +66,21 @@ fn cancelling_a_chat_edit_brings_back_the_unsent_message() {
         "Still writing"
     );
 }
+
+#[test]
+fn undo_send_keeps_the_latest_reply_as_a_draft() {
+    let (mut host, store) = wide("message");
+    press(&mut host, "Reply");
+    press(&mut host, "Subject");
+    host.press_key(Key::End);
+    host.type_text(" revised");
+    press(&mut host, "Send");
+    press(&mut host, "Undo");
+    let data = store.borrow();
+    assert!(!data.mail(1).unwrap().replied);
+    assert!(
+        data.mails
+            .iter()
+            .any(|m| m.folder == "drafts" && m.subject.ends_with(" revised"))
+    );
+}

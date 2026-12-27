@@ -258,6 +258,7 @@ fn mails() -> Vec<Mail> {
     let mail = |id, thread, folder, from: (&str, &str), subject: &str, body: &str, at| Mail {
         id,
         thread,
+        answers: None,
         folder,
         from: (from.0.into(), from.1.into()),
         to: vec![ada.into()],

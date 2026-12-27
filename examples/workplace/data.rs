@@ -195,6 +195,8 @@ pub struct Mail {
     pub id: u64,
     /// Messages with the same number belong together.
     pub thread: u64,
+    /// The message that this reply answers, even while saved in Drafts.
+    pub answers: Option<u64>,
     pub folder: &'static str,
     /// A name and an address.
     pub from: (String, String),
@@ -667,7 +669,8 @@ impl Data {
         let mut threads: Vec<Vec<u64>> = vec![];
         for mail in inside {
             let same = threads.iter_mut().find(|t| {
-                self.settings.group_mail
+                folder != "drafts"
+                    && self.settings.group_mail
                     && t.first()
                         .and_then(|&id| self.mail(id))
                         .is_some_and(|m| m.thread == mail.thread)
@@ -743,15 +746,26 @@ impl Data {
         }
         let id = draft.id.unwrap_or_else(|| self.id());
         let mail = self.written(id, "sent", draft);
-        if let Some(answered) = draft.answers.and_then(|a| self.mail_mut(a)) {
-            answered.replied = true;
-        }
-        let before = self.mails.iter().position(|m| m.id == id);
-        let old = before.map(|i| self.mails.remove(i));
+        let newly_answered = draft.answers.filter(|&a| {
+            self.mail_mut(a)
+                .is_some_and(|original| !std::mem::replace(&mut original.replied, true))
+        });
+        self.mails.retain(|m| m.id != id);
         self.mails.push(mail);
         Some(self.undoable(move |data| {
-            data.mails.retain(|m| m.id != id);
-            data.mails.extend(old);
+            // Keep the version the writer actually sent, including their last edits.
+            if let Some(mail) = data.mail_mut(id) {
+                mail.folder = "drafts";
+            }
+            if let Some(original) = newly_answered {
+                let still_answered = data
+                    .mails
+                    .iter()
+                    .any(|m| m.answers == Some(original) && m.folder == "sent");
+                if let Some(mail) = data.mail_mut(original) {
+                    mail.replied = still_answered;
+                }
+            }
         }))
     }
     fn written(&self, id: u64, folder: &'static str, draft: &Draft) -> Mail {
@@ -760,6 +774,7 @@ impl Data {
         Mail {
             id,
             thread: answers.map_or(id, |m| m.thread),
+            answers: draft.answers,
             folder,
             from: (me.name.into(), me.mail.into()),
             to: draft.to.clone(),
