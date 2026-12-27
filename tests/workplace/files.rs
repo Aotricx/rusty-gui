@@ -343,3 +343,17 @@ fn files_cancel_a_duplicate_upload_without_overwriting_the_first() {
         1
     );
 }
+
+#[test]
+fn a_space_card_opens_its_folder_and_follows_deletion_and_undo() {
+    let (mut host, _) = start("files", Theme::default_light(), true);
+    press(&mut host, "Exhibition space");
+    assert!(there(&mut host, "Rooms"));
+    press(&mut host, "Back");
+    press(&mut host, "Select");
+    press(&mut host, "Exhibition");
+    press(&mut host, "Delete");
+    assert!(!there(&mut host, "Exhibition space"));
+    press(&mut host, "Undo");
+    assert!(there(&mut host, "Exhibition space"));
+}

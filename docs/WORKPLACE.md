@@ -401,3 +401,9 @@ in the meantime, prepare a fresh draft against the latest text.
 Two faces identify a group in Chat. In the details, **Leave group** asks for
 confirmation. Leaving removes your conversation and your inherited access.
 Other people keep their access. **Undo** brings the conversation back.
+
+## Team spaces in Files
+
+The cards above the file list open the Exhibition and Press spaces. Each
+count includes files in subfolders. A card follows its folder through a
+rename, deletion or undo.
