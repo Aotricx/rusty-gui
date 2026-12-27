@@ -12,6 +12,8 @@ mod change_review;
 mod conflict_choices;
 #[path = "form_modal.rs"]
 mod form_modal;
+#[path = "matrix_view.rs"]
+mod matrix_view;
 #[path = "thread_sidebar.rs"]
 mod thread_sidebar;
 
@@ -2406,6 +2408,7 @@ fn standalone(route: &str) -> Option<Example> {
     match route {
         "conflict_choices" => Some(conflict_choices::main),
         "form_modal" => Some(form_modal::main),
+        "matrix_view" => Some(matrix_view::main),
         _ => None,
     }
 }

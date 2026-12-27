@@ -130,6 +130,7 @@ See [`examples/phone.rs`](../examples/phone.rs) for all of them in one app, and 
 | Custom 2D vector canvas | `VectorCanvas` | Implement `CanvasProgram` with `PathBuilder`, `Fill`, `Stroke`, `GeometryCache` |
 | Vector icons | `Icon` | `Icon::new(IconName::Search)` (crisp 24-unit strokes) |
 | Resolve competing text | [`ConflictChoices`](../examples/conflict_choices.rs) | Interleave `ConflictPart::clean` with keyed alternatives. `set_parts` keeps decisions on unchanged text. `result()` returns None until every decision is made. |
+| Read a large sheet | [`MatrixView`](../examples/matrix_view.rs) | Supply `(rows, columns)` and a cell lookup. Use `reveal` to navigate, `take_selection()` to open a wrapping row reader, and `replace` for a new sheet. |
 
 ### Data Visualization & Agent Activity
 | Need | Widget | Key Constructors & Methods |
