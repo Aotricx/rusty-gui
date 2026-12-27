@@ -1,19 +1,26 @@
-//! Run with --widget meeting --compact --light --snapshot FILE or --proof meeting for all four.
+//! Run with --widget group-schedule --compact --light --snapshot FILE or --proof group-schedule for all four.
 #[path = "gallery/sheet.rs"]
 mod sheet;
 use rusty_gui::{Availability, Meeting, SimpleDate, prelude::*};
 #[allow(clippy::type_complexity)]
 pub(crate) const SAMPLES: &[(&str, fn() -> Box<dyn Widget>)] =
-    &[("trim", trim), ("meeting", meeting)];
+    &[("trim-range", trim), ("group-schedule", meeting)];
 fn meeting() -> Box<dyn Widget> {
-    let day = SimpleDate::new(2026, 5, 4).unwrap();
-    let busy = |a, b| Meeting::new("event", "Busy", day, a, b).unwrap();
+    let Some(day) = SimpleDate::new(2026, 5, 4) else {
+        return Box::new(Text::new("Invalid day"));
+    };
+    let busy = |times: &[(u16, u16)]| {
+        times
+            .iter()
+            .filter_map(|&(a, b)| Meeting::new("event", "Busy", day, a, b))
+            .collect::<Vec<_>>()
+    };
     Box::new(Availability::new(day, &[]).with_duration(45).with_people([
-        ("Mira", vec![busy(540, 585), busy(780, 840)]),
-        ("Leon", vec![busy(600, 630), busy(780, 870)]),
-        ("Sol", vec![busy(675, 720), busy(915, 955)]),
+        ("Mira", busy(&[(540, 585), (780, 840)])),
+        ("Leon", busy(&[(600, 630), (780, 870)])),
+        ("Sol", busy(&[(675, 720), (915, 955)])),
         ("Nina", vec![]),
-        ("Lucia Marin Navarro", vec![busy(600, 630)]),
+        ("Lucia Marin Navarro", busy(&[(600, 630)])),
     ]))
 }
 
@@ -67,7 +74,14 @@ fn trim() -> Box<dyn Widget> {
                         let x = i as f32;
                         0.08 + (x * 0.17).sin().abs() * (0.52 + 0.46 * (x * 1.76).cos())
                     }))
-                    .with_markers([12., 24., 56., 92., 108.]),
+                    .with_kept_length(true)
+                    .with_named_markers([
+                        (12., "Birdsong"),
+                        (24., "Footsteps"),
+                        (56., "Wind in the reeds"),
+                        (92., "Boat leaves"),
+                        (108., "Quiet"),
+                    ]),
                 Sizing::new(Length::Fill, Length::Shrink),
             )
             .push(Text::new("Tap a cue or drag either end to trim.")),

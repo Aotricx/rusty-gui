@@ -13,7 +13,8 @@
 - `Plan::revise` replaces a checklist in place, keeps it open or closed and shows why the next steps changed. Steps with matching text keep their order and state. Use `set_step_state` for progress. New and dropped steps stay marked for one revision. An empty reason clears the marks.
 - Use `MoodMeter::unknown` for a missing reading. `reading()` distinguishes missing data from zero. Call `set_value` when the measurement arrives and `clear_reading` if it expires.
 
-- **Media cues** `RangeSlider::with_markers` adds precise cuts to a clip strip. [Studio](docs/site/studio.md)
+
+- **Media cues** `RangeSlider::with_named_markers` identifies cuts and `with_kept_length` shows how much remains. [Studio](docs/site/studio.md)
 - **Group scheduling** `Availability::with_people` shows busy times by person and offers common openings. [Studio](docs/site/studio.md)
 
 - `SeriesChart::goals` compares actuals with optional goals. A check means reached. Use `most_behind_first()` to order by shortfall. Selection indices still refer to the input.

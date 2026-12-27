@@ -54,7 +54,7 @@ mod sound;
 #[path = "gallery/stage.rs"]
 mod stage;
 #[path = "studio.rs"]
-mod studio;
+pub(crate) mod studio;
 #[path = "gallery/voice.rs"]
 pub(crate) mod voice;
 

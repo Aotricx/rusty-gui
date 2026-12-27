@@ -36,6 +36,7 @@ page /docs/figures/ docs/site/figures.md Living figures
 page /docs/charts/ docs/site/charts.md Charts and numbers
 page /docs/fields/ docs/site/fields.md Fields for more than text
 page /docs/guides/ docs/site/guides.md Messages, tours and boards
+page /docs/studio/ docs/site/studio.md Making and choosing
 page /docs/files-and-media/ docs/site/files-and-media.md Files, media and documents
 page /docs/workplace/ docs/WORKPLACE.md A whole app
 
