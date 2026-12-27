@@ -63,8 +63,12 @@ pub struct LiveNote {
     tail: Rect,
     field_visible: bool,
     caret: usize,
+    own_stop: bool,
 }
 
+fn reachable(node: &LayoutNode) -> bool {
+    node.interactive || node.children.iter().any(reachable)
+}
 fn request() -> EventResponse {
     EventResponse {
         request_focus: true,
@@ -99,6 +103,7 @@ impl LiveNote {
             tail: Rect::ZERO,
             field_visible: false,
             caret: 0,
+            own_stop: false,
         }
     }
 
@@ -388,6 +393,29 @@ impl LiveNote {
             byte..byte
         };
         self.open(range, byte);
+        true
+    }
+
+    /// Shows a place found by a search and marks it, as far as it lies in one block. Nothing takes
+    /// the keyboard, so a person goes on typing in the search field. A page to read only scrolls
+    /// there. Returns false for invalid boundaries and unfinished composition.
+    pub fn select_bytes(&mut self, range: Range<usize>) -> bool {
+        if self.source().get(range.clone()).is_none() || self.field.composition().is_some() {
+            return false;
+        }
+        if self.mode == NoteMode::Reader {
+            let Some(i) = self.doc.at(range.start) else {
+                return false;
+            };
+            self.current = i;
+            self.reveal = true;
+            return true;
+        }
+        if !self.activate_at(range.start) {
+            return false;
+        }
+        let end = self.span.as_ref().map_or(range.end, |s| s.end);
+        self.restore_selection = Some(range.start..range.end.min(end));
         true
     }
 
@@ -911,7 +939,11 @@ impl Widget for LiveNote {
         } else {
             Vec::new()
         };
+        // Plain words offer nothing to press. Then the page itself is where Tab stops, to scroll
+        // it or to begin writing.
+        self.own_stop = !children.iter().any(reachable);
         LayoutNode::new(self.id, "Note", WidgetRole::Container, r)
+            .with_interactive(self.own_stop)
             .with_semantics(Semantics::new(AccessRole::ScrollArea).named("Note"))
             .with_clip_policy(ClipPolicy::ScrollViewport)
             .with_children(children)
@@ -919,6 +951,14 @@ impl Widget for LiveNote {
     fn paint(&self, c: &mut Canvas<'_>, ctx: &UiContext<'_>) {
         let t = ctx.theme;
         c.push_clip(self.bounds);
+        if self.rows.is_empty() && self.span.is_none() && ctx.is_focus_visible(self.id) {
+            let line = Rect {
+                height: ctx.control_height().min(self.bounds.height),
+                ..self.bounds
+            };
+            let inside = line.inset(Insets::all(t.focus_width + t.focus_offset));
+            focus(c, inside, CornerRadii::all(t.radii.sm), t);
+        }
         for (&i, row) in &self.rows {
             let selected = self.span.is_none() && self.current == i;
             let sub = UiContext {
