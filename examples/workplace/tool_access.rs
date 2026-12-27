@@ -149,7 +149,7 @@ impl Access {
         let history = slot(Space::fixed(0., 0.));
         let body = Column::new()
             .with_gap(s.s4)
-            .push(PageHeader::new("Folder permissions"))
+            .push(SectionTitle::new("Folder permissions"))
             .push_sized(
                 Text::new(
                     "Choose what the assistant can do here. Subfolders need their own permission.",
@@ -160,7 +160,7 @@ impl Access {
             .push_sized(FormRow::new("Folder", picker.clone()), rest())
             .push_sized(details.clone(), rest())
             .push_sized(Rule::horizontal(), rest())
-            .push(PageHeader::new("Decision history"))
+            .push(SectionTitle::new("Decision history"))
             .push_sized(history.clone(), rest());
         let columns = beyond(PageColumn::new(
             "Tool access",

@@ -56,6 +56,8 @@ mod members;
 mod models;
 #[path = "workplace/monitoring.rs"]
 mod monitoring;
+#[path = "workplace/navigation.rs"]
+mod navigation;
 #[path = "workplace/notes.rs"]
 mod notes;
 #[path = "workplace/preview.rs"]

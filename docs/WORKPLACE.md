@@ -445,3 +445,11 @@ to **List files** or **Save checklist**. **Approve** applies once. **Always allo
 and **Deny** apply only to that action in that folder, including after a rename.
 The history shows who decided and when, including one-time mail decisions.
 **Revoke** makes the assistant ask again. It leaves completed actions alone.
+
+## Navigation
+
+Drag a place in the main rail, or use Alt with the up and down arrows.
+The number shortcuts keep their destinations. In **Settings**, open
+**Appearance** and choose **Navigation** to move the rail to the right
+or choose the four places on the phone bar. Choosing a place already
+on the bar swaps positions. **More** keeps the remaining places in reach.
