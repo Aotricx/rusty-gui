@@ -26,7 +26,7 @@ use std::ffi::{CStr, CString, c_char, c_int, c_long, c_ulong, c_void};
 use std::io::{self, Read, Write};
 use std::net::{Shutdown, TcpListener, TcpStream};
 use std::ptr::{null, null_mut};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 
 type Obj = *mut c_void;
@@ -95,6 +95,8 @@ unsafe extern "C" {
     fn dispatch_data_create(buf: *const u8, len: usize, queue: Obj, destructor: Obj) -> Obj;
     fn dispatch_data_create_map(data: Obj, buf: *mut *const u8, len: *mut usize) -> Obj;
     fn os_release(obj: Obj);
+    fn dlsym(handle: *mut c_void, name: *const c_char) -> *mut c_void;
+    fn free(memory: *mut c_void);
     static _NSConcreteStackBlock: [*const c_void; 0];
 }
 
@@ -554,6 +556,36 @@ fn start(
     Ok(stream)
 }
 
+/// The application protocol of a connection. The older call lends a text that the system may free
+/// when the server closes at once, so the one that hands over a copy is used where it exists
+/// (macOS 15.5).
+unsafe fn negotiated(sec: Obj) -> Option<String> {
+    type Copy = unsafe extern "C" fn(Obj) -> *mut c_char;
+    static COPY: OnceLock<Option<Copy>> = OnceLock::new();
+    const DEFAULT: *mut c_void = -2_isize as *mut c_void;
+    // SAFETY: the name is the documented function of Security.framework, which is linked, with
+    // this signature. The caller passes live metadata, and the copy belongs to this function.
+    unsafe {
+        let copy = COPY.get_or_init(|| {
+            let found = dlsym(
+                DEFAULT,
+                c"sec_protocol_metadata_copy_negotiated_protocol".as_ptr(),
+            );
+            (!found.is_null()).then(|| std::mem::transmute::<*mut c_void, Copy>(found))
+        });
+        let owned = copy.map(|copy| copy(sec));
+        let text = owned.map_or_else(
+            || sec_protocol_metadata_get_negotiated_protocol(sec),
+            |text| text.cast_const(),
+        );
+        let name = (!text.is_null()).then(|| CStr::from_ptr(text).to_string_lossy().into_owned());
+        if let Some(text) = owned {
+            free(text.cast());
+        }
+        name
+    }
+}
+
 impl Stream {
     fn read_negotiated(&mut self) {
         unsafe {
@@ -568,10 +600,9 @@ impl Stream {
             }
             let sec = nw_tls_copy_sec_protocol_metadata(meta);
             if !sec.is_null() {
-                let p = sec_protocol_metadata_get_negotiated_protocol(sec);
-                if !p.is_null() {
-                    self.alpn = Some(CStr::from_ptr(p).to_string_lossy().into_owned());
-                }
+                // A server can only choose what was offered. This also keeps a text that the
+                // system had already dropped from being taken for a protocol.
+                self.alpn = negotiated(sec).filter(|name| self.shared.alpn.contains(name));
                 self.version = match sec_protocol_metadata_get_negotiated_tls_protocol_version(sec)
                 {
                     TLS_V12 => Some(TlsVersion::Tls12),
