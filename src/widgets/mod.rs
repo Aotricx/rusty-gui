@@ -484,7 +484,7 @@ pub use image::{ContentFit, Image};
 pub use kept::Kept;
 pub use key_scope::KeyScope;
 pub use lazy::Lazy;
-pub use list::{List, ListRow, ListRowItem, ListVariant};
+pub use list::{List, ListAction, ListRow, ListRowItem, ListVariant};
 pub use markdown::MarkdownView;
 pub use media_player::{MediaPlayer, MediaPlayerEvent};
 pub use menu::{Menu, MenuButton, MenuItem};

@@ -670,11 +670,17 @@ fn surfaces() -> Page {
                             .into_iter()
                             .collect(),
                     )),
-                    single(
-                        List::new(projects())
+                    single({
+                        let mut list = List::new(projects())
                             .with_label("Collections")
-                            .with_variant(ListVariant::Inset),
-                    ),
+                            .with_variant(ListVariant::Inset);
+                        list.set_unread("atlas", true);
+                        list.set_row_actions(
+                            "atlas",
+                            [ListAction::new("star", "Star", IconName::Star)],
+                        );
+                        list
+                    }),
                 ],
             ),
             panel(
