@@ -351,7 +351,7 @@ impl Widget for Group {
         let previous = self.focus;
         while let Some(i) = target {
             let response = self.items[i].child.handle_event(e, &ctx);
-            if matches!(e, Event::PointerDown { .. }) && response.handled {
+            if e.begins_hold() && response.handled {
                 self.capture = Some(i);
             }
             if response.request_focus {
@@ -386,6 +386,9 @@ impl Widget for Group {
                 result.release_focus &= !result.handled;
                 self.left = !result.handled && result.release_focus;
             }
+        }
+        if e.is_leave() {
+            self.capture = None;
         }
         self.blur(previous, c, &mut result);
         result

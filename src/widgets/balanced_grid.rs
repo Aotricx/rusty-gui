@@ -179,7 +179,7 @@ impl Cells {
             }
         }
         let is_down = matches!(e, Event::PointerDown { .. });
-        if matches!(e, Event::PointerUp { .. }) {
+        if e.is_leave() || matches!(e, Event::PointerUp { .. }) {
             self.capture = None;
         }
         let Some(i) = target else {
@@ -198,6 +198,9 @@ impl Cells {
         }
         let ctx = self.child_context(c);
         let response = self.cells[i].child.handle_event(e, &ctx);
+        if response.handled && matches!(e, Event::LongPress { .. }) {
+            self.capture = Some(self.cells[i].key.clone());
+        }
         result = result.merge(response);
         if is_down {
             result = result.merge(EventResponse {

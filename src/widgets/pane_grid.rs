@@ -747,7 +747,7 @@ impl PaneGrid {
                 .find_map(|&(id, r)| r.contains_half_open(p).then_some(id)),
             None => self.focused,
         });
-        if matches!(e, Event::PointerUp { .. }) {
+        if e.is_leave() || matches!(e, Event::PointerUp { .. }) {
             self.captured = None;
         }
         if let Some(id) = id {
@@ -756,7 +756,7 @@ impl PaneGrid {
                 if result.request_focus {
                     self.focused = Some(id);
                 }
-                if result.handled && matches!(e, Event::PointerDown { .. }) {
+                if result.handled && e.begins_hold() {
                     self.captured = Some(id);
                 }
             }

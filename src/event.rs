@@ -472,6 +472,18 @@ pub struct EventResponse {
     pub cursor: Option<CursorIcon>,
 }
 
+impl Event {
+    /// The pointer left the window, or the finger that held something let go of it.
+    pub(crate) fn is_leave(&self) -> bool {
+        matches!(self, Self::PointerMove(p) if p.x == -1. && p.y == -1.)
+    }
+    /// Whoever takes this also gets the moves and the release that follow. A finger that holds
+    /// something carries it on without another press.
+    pub(crate) fn begins_hold(&self) -> bool {
+        matches!(self, Self::PointerDown { .. } | Self::LongPress { .. })
+    }
+}
+
 impl EventResponse {
     /// Consume input in a popup while leaving unclaimed text keys for the native IME.
     /// Return directly to the host so the event cannot reach a lower layer.

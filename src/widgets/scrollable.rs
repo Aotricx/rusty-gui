@@ -671,6 +671,12 @@ impl<W: Widget> Scrollable<W> {
             child_ctx
         };
         let mut response = self.child.handle_event(e, &child_ctx);
+        if matches!(e, Event::LongPress { .. }) && response.handled {
+            // The finger carries on what it holds, also over the edge.
+            (self.captured, self.child_drag) = (true, true);
+        } else if e.is_leave() {
+            (self.captured, self.child_drag) = (false, false);
+        }
         if entering && response.handled && !response.release_focus {
             self.child_focus = true;
         }

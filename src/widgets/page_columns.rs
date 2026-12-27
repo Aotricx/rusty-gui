@@ -651,7 +651,7 @@ impl PageColumns {
             }
             self.hover = target;
         }
-        if matches!(e, Event::PointerUp { .. }) {
+        if e.is_leave() || matches!(e, Event::PointerUp { .. }) {
             self.capture = None;
         }
         let Some(part) = target else {
@@ -661,7 +661,7 @@ impl PageColumns {
             return response.merge(self.on_divider(i, e, ctx));
         }
         let own = self.tell(part, e, ctx);
-        if matches!(e, Event::PointerDown { .. }) && own.handled {
+        if e.begins_hold() && own.handled {
             self.capture = Some(part);
         }
         if own.request_focus {

@@ -581,6 +581,35 @@ fn a_card_is_pulled_to_another_column() {
 }
 
 #[test]
+fn a_card_held_by_a_finger_lands_also_inside_a_page_that_scrolls() {
+    let board = shared(board());
+    let page = Column::new()
+        .push_sized(Text::new("Plan"), Sizing::shrink())
+        .push_sized(
+            board.clone(),
+            Sizing::new(Length::Fill, Length::Fixed(380.)),
+        );
+    let mut h = host(Scrollable::new(page), 760, 460);
+    let (from, to) = (at(&mut h, "Card a").center(), at(&mut h, "Card e").center());
+    assert!(h.dispatch(&Event::LongPress { pos: from }).handled);
+    h.dispatch(&Event::PointerMove(Point::new(from.x + 30., from.y)));
+    // On its way the finger also leaves the page for a moment.
+    h.dispatch(&Event::PointerMove(Point::new(to.x, 470.)));
+    h.dispatch(&Event::PointerMove(Point::new(to.x, to.y - 4.)));
+    h.dispatch(&up(Point::new(to.x, to.y - 4.)));
+    h.dispatch(&Event::PointerMove(Point::new(-1., -1.)));
+    let moved = board.borrow_mut().take_move();
+    assert_eq!(
+        moved.map(|m| (m.card, m.to)),
+        Some(("a".into(), "doing".into()))
+    );
+    // Nothing holds on to the board after that.
+    let other = at(&mut h, "Card b").center();
+    click(&mut h, other);
+    assert_eq!(board.borrow_mut().take_opened().as_deref(), Some("b"));
+}
+
+#[test]
 fn a_long_note_leaves_room_for_the_first_tag() {
     let picture = |color| {
         let card = KanbanCard::new("a", "Harbor").with_note("waits for an answer from Lisbon");

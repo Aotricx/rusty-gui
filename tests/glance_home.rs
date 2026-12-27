@@ -1,6 +1,13 @@
 //! The glance cards about the home: what a person does with them, and where everything stands.
+#[path = "common/finger.rs"]
+mod finger;
+use finger::Finger;
 use rusty_gui::{
-    AccessAction, media::peaks, platform::headless::HeadlessHost, prelude::*, scene::ImageData,
+    AccessAction,
+    media::peaks,
+    platform::{headless::HeadlessHost, portable::TouchFeel},
+    prelude::*,
+    scene::ImageData,
 };
 use std::{sync::Arc, time::Duration};
 
@@ -580,6 +587,31 @@ fn a_door_unlocks_only_after_a_whole_hold_by_hand_finger_or_key() {
             assert_eq!(h.widget.take_change(), None, "{size:?} {way} went on");
         }
     }
+}
+
+#[test]
+fn a_finger_unlocks_the_door_in_a_page_that_scrolls() {
+    let size = GlanceSize::Medium;
+    let card = shared(door(LockState::Locked).with_size(size));
+    let page = Column::new()
+        .push_sized(Text::new("Home"), Sizing::shrink())
+        .push_sized(card.clone(), Sizing::new(Length::Fill, Length::Fixed(160.)))
+        .push_sized(
+            Text::new("More"),
+            Sizing::new(Length::Fill, Length::Fixed(900.)),
+        );
+    let mut f = Finger::new(Scrollable::new(page), TouchFeel::Ios);
+    let tree = f.app.host.accessibility_tree();
+    let at = tree.find_by_name("Unlock").unwrap().bounds.center();
+    f.down(at.x, at.y);
+    f.wait(30);
+    f.up();
+    assert_eq!(card.borrow_mut().take_change(), None, "let go early");
+    f.wait(60);
+    f.down(at.x, at.y);
+    f.wait(75);
+    f.up();
+    assert_eq!(card.borrow_mut().take_change(), Some(LockChange::Unlock));
 }
 
 #[test]

@@ -311,13 +311,22 @@ impl<K: Clone + PartialEq> Router<K> {
                 if let Some(at) = target {
                     merged = merged.merge(self.deliver(container, items, at, event, ctx));
                 }
+                if event.is_leave() {
+                    self.pressed = None;
+                }
                 merged
             }
             Event::Scroll { pos, .. }
             | Event::ContextMenu { pos }
             | Event::LongPress { pos }
             | Event::FileDrop { pos, .. } => match Self::hit(items, *pos) {
-                Some(at) => self.deliver(container, items, at, event, ctx),
+                Some(at) => {
+                    let response = self.deliver(container, items, at, event, ctx);
+                    if response.handled && matches!(event, Event::LongPress { .. }) {
+                        self.pressed = Some(items[at].key.clone());
+                    }
+                    response
+                }
                 None => EventResponse::IGNORED,
             },
             Event::KeyDown {
