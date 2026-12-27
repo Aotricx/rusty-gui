@@ -5,7 +5,8 @@
 
 use rusty_gui::platform::process::{
     ExitWatch, GroupSignal, WaitOutcome, WatchStrategy, assign_to_kill_on_close_job, group_alive,
-    kill_process_group, signal_process, spawn_group_leader, terminate_process,
+    kill_process_group, process_group_members, signal_process, spawn_group_leader,
+    terminate_process,
 };
 use std::io::{BufRead, BufReader};
 use std::os::unix::process::ExitStatusExt;
@@ -344,4 +345,21 @@ fn a_start_waits_out_an_executable_that_is_still_open_for_writing() {
     assert_eq!(child.wait().expect("wait").code(), Some(7));
     closer.join().expect("closer");
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_group_lists_its_programs() {
+    let mut leader = Command::new("sh");
+    leader.args(["-c", "sleep 30 & sleep 30 & wait"]);
+    let mut leader = spawn_group_leader(&mut leader).expect("spawn");
+    let end = Instant::now() + Duration::from_secs(10);
+    let mut inside = Vec::new();
+    while inside.len() != 3 && Instant::now() < end {
+        std::thread::sleep(Duration::from_millis(20));
+        inside = process_group_members(leader.id()).expect("members");
+    }
+    kill_process_group(leader.id()).expect("kill");
+    leader.wait().expect("reap");
+    assert_eq!(inside.len(), 3, "{inside:?}");
+    assert!(inside.contains(&leader.id()));
 }

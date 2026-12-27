@@ -17,6 +17,7 @@ final class Native {
     static native ByteBuffer commands();
     static native byte[] access();
     static native int revision();
+    static native void pen(float pressure);
     static native int touch(int finger, int phase, float x, float y, double time);
     static native float touchInfo(int what);
     static native int insets(float top, float right, float bottom, float left, float keyboard);

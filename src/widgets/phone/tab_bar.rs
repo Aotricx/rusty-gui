@@ -153,7 +153,13 @@ impl Widget for TabBar {
         c.constrain(Size::new(c.max_width, high))
     }
     fn layout(&mut self, r: Rect, ctx: &UiContext<'_>) -> LayoutNode {
+        let first = self.bounds == Rect::ZERO;
         self.bounds = r;
+        if first {
+            // An app that opens at another place does not come from the first one.
+            self.slide.snap_to(self.active as f32);
+            self.moved = false;
+        }
         if std::mem::take(&mut self.moved) {
             self.slide.set_target(self.active as f32, &ctx.theme.motion);
         }

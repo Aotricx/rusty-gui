@@ -180,7 +180,7 @@ pub(super) fn bubble(c: &mut Canvas<'_>, within: Rect, y: f32, x: f32, text: &st
 }
 
 /// A line of one color and even width through `points`, with round ends.
-pub(super) fn line(c: &mut Canvas<'_>, points: &[Point], width: f32, ink: Color) {
+pub(in crate::widgets) fn line(c: &mut Canvas<'_>, points: &[Point], width: f32, ink: Color) {
     for area in stroked(points, width) {
         c.fill_polygon(&area, ink);
     }

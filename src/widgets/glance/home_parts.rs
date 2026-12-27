@@ -71,11 +71,11 @@ macro_rules! card_access {
         }
     };
 }
-pub(super) use {card_access, card_methods};
+pub(in crate::widgets) use {card_access, card_methods};
 
 /// What a control of a card does.
 #[derive(Clone, Debug)]
-pub(super) enum Deed {
+pub(in crate::widgets) enum Deed {
     /// Acts once.
     Press,
     /// Is on or off.
@@ -104,8 +104,20 @@ struct Part {
     /// A ring takes the pointer only between these distances from its center.
     ring: Option<(Point, f32, f32)>,
     enabled: bool,
+    /// Which row it is chosen from.
+    row: usize,
+    /// Where it is drawn, when it can be pressed farther out than that.
+    exact: Option<Rect>,
+    /// Where a finger has it at once.
+    grip: Option<Rect>,
+    /// One of many things that lie around, and whether it is the chosen one. A finger only taps
+    /// it, and Tab stops at one of them.
+    among: Option<bool>,
 }
 impl Part {
+    fn hit_exactly(&self, p: Point) -> bool {
+        self.hit(p) && self.exact.is_none_or(|r| r.contains_half_open(p))
+    }
     fn hit(&self, p: Point) -> bool {
         self.enabled
             && match self.ring {
@@ -120,7 +132,7 @@ impl Part {
 
 /// What a person did.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(super) enum Act {
+pub(in crate::widgets) enum Act {
     /// Pressed or chose it.
     Press(usize),
     /// Took hold of a value, or goes on moving it.
@@ -139,7 +151,7 @@ pub(super) enum Act {
 
 /// How a control looks at the moment.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(super) struct Look {
+pub(in crate::widgets) struct Look {
     pub hover: bool,
     pub press: bool,
     pub focus: bool,
@@ -148,7 +160,7 @@ pub(super) struct Look {
 /// The controls of a card. The card draws them; this knows the pointer, the finger, the keyboard
 /// and the screen reader.
 #[derive(Debug, Default)]
-pub(super) struct Controls {
+pub(in crate::widgets) struct Controls {
     parts: Vec<Part>,
     ids: HashMap<usize, WidgetId>,
     focus: Option<usize>,
@@ -159,11 +171,18 @@ pub(super) struct Controls {
     held: Option<usize>,
     /// That key has done its work and is still down.
     spent: bool,
+    /// The row that is being placed.
+    row: usize,
 }
 impl Controls {
     /// Begins a new layout. What had the keyboard keeps it.
     pub fn start(&mut self) {
         self.parts.clear();
+        self.row = 0;
+    }
+    /// What is chosen from here on belongs to another row.
+    pub fn next_row(&mut self) {
+        self.row += 1;
     }
     /// Places a control. Tab goes through them in this order.
     pub fn add(&mut self, key: usize, rect: Rect, name: impl Into<String>, deed: Deed, on: bool) {
@@ -178,7 +197,30 @@ impl Controls {
             deed,
             ring: None,
             enabled: on,
+            row: self.row,
+            exact: None,
+            grip: None,
+            among: None,
         });
+    }
+    /// The last control is drawn only here. What is drawn under the pointer comes before what can
+    /// also be pressed there.
+    pub fn exact(&mut self, rect: Rect) {
+        if let Some(part) = self.parts.last_mut() {
+            part.exact = Some(rect);
+        }
+    }
+    /// A finger that comes down here has the last control at once, also inside a page that scrolls.
+    pub fn grip(&mut self, rect: Rect) {
+        if let Some(part) = self.parts.last_mut() {
+            part.grip = Some(rect);
+        }
+    }
+    /// The last control is one of many things that lie around, such as the clips of a film.
+    pub fn among(&mut self, chosen: bool) {
+        if let Some(part) = self.parts.last_mut() {
+            part.among = Some(chosen);
+        }
     }
     /// The last control is a ring around `center` and lets go of what is inside and outside of it.
     pub fn ring(&mut self, center: Point, near: f32, far: f32) {
@@ -186,8 +228,12 @@ impl Controls {
             part.ring = Some((center, near, far));
         }
     }
-    fn at(&self, p: Point) -> Option<usize> {
-        self.parts.iter().find(|x| x.hit(p)).map(|x| x.key)
+    /// The control under a point.
+    pub fn at(&self, p: Point) -> Option<usize> {
+        let drawn = self.parts.iter().find(|x| x.hit_exactly(p));
+        drawn
+            .or_else(|| self.parts.iter().find(|x| x.hit(p)))
+            .map(|x| x.key)
     }
     fn part(&self, key: usize) -> Option<&Part> {
         self.parts.iter().find(|p| p.key == key)
@@ -199,6 +245,14 @@ impl Controls {
             press: self.press == Some(key),
             focus: self.focus == Some(key) && ctx.is_focused(id) && ctx.focus_visible,
         }
+    }
+    /// The control the keyboard is on.
+    pub fn focused(&self) -> Option<usize> {
+        self.focus
+    }
+    /// Puts the keyboard on a control, or on none.
+    pub fn set_focus(&mut self, key: Option<usize>) {
+        self.focus = key;
     }
     /// The control that is held down, by whatever means.
     pub fn holding(&self) -> Option<usize> {
@@ -245,8 +299,7 @@ impl Controls {
     /// The controls for the layout tree.
     pub fn nodes(&self) -> Vec<LayoutNode> {
         let row = |p: &&Part| matches!(p.deed, Deed::Pick(_));
-        let many = self.parts.iter().filter(row).count();
-        let mut place = 0;
+        let mut place = (0, 0);
         self.parts
             .iter()
             .map(|p| {
@@ -262,8 +315,13 @@ impl Controls {
                     Deed::Press | Deed::Hold | Deed::Pull | Deed::Cell(_) => {}
                     Deed::Toggle(on) => s = s.pressed(*on),
                     Deed::Pick(on) => {
-                        place += 1;
-                        s = s.checked(*on).with_place(place, many);
+                        place = if place.0 == p.row {
+                            (p.row, place.1 + 1)
+                        } else {
+                            (p.row, 1)
+                        };
+                        let same = self.parts.iter().filter(row).filter(|x| x.row == p.row);
+                        s = s.checked(*on).with_place(place.1, same.count());
                     }
                     Deed::Turn([now, min, max, step], text) => {
                         s = s.with_value(AccessValue::Number {
@@ -278,8 +336,9 @@ impl Controls {
                 let node = LayoutNode::new(self.ids[&p.key], &p.name, WidgetRole::Control, p.rect)
                     .with_interactive(p.enabled)
                     .with_semantics(s);
-                match p.deed {
-                    Deed::Pull => node.with_grip(p.rect),
+                match (&p.deed, p.grip) {
+                    (_, Some(grip)) => node.with_grip(grip),
+                    (Deed::Pull, _) => node.with_grip(p.rect),
                     _ => node,
                 }
             })
@@ -287,11 +346,13 @@ impl Controls {
     }
     /// Where Tab stops: every control, but of a row only the chosen one.
     fn stops(&self) -> Vec<usize> {
-        let chosen = self
-            .parts
-            .iter()
-            .any(|p| p.enabled && matches!(p.deed, Deed::Pick(true)));
-        let mut first = !chosen;
+        // Of a row it is the chosen one, or the first when none is.
+        let pick = |p: &&Part| p.enabled && matches!(p.deed, Deed::Pick(_));
+        let stop_of = |row: usize| {
+            let row = || self.parts.iter().filter(pick).filter(move |p| p.row == row);
+            let chosen = row().find(|p| matches!(p.deed, Deed::Pick(true)));
+            chosen.or(row().next()).map(|p| p.key)
+        };
         // Of a field it is the one the keyboard was on last.
         let cells = self
             .parts
@@ -300,13 +361,24 @@ impl Controls {
         let cells: Vec<_> = cells.map(|p| p.key).collect();
         let cell = self.focus.filter(|k| cells.contains(k));
         let cell = cell.or(cells.first().copied());
+        // Of many things it is the chosen one, else the one the keyboard was on, else the first.
+        let one_of = |row: usize| {
+            let row = || {
+                let all = self.parts.iter().filter(|p| p.enabled);
+                all.filter(move |p| p.among.is_some() && p.row == row)
+            };
+            let chosen = row().find(|p| p.among == Some(true));
+            let last = || row().find(|p| Some(p.key) == self.focus);
+            chosen.or_else(last).or(row().next()).map(|p| p.key)
+        };
         self.parts
             .iter()
             .filter(|p| {
                 p.enabled
                     && match p.deed {
-                        Deed::Pick(on) => on || std::mem::take(&mut first),
+                        Deed::Pick(_) => stop_of(p.row) == Some(p.key),
                         Deed::Cell(_) => Some(p.key) == cell,
+                        _ if p.among.is_some() => one_of(p.row) == Some(p.key),
                         _ => true,
                     }
             })
@@ -376,8 +448,11 @@ impl Controls {
                 pos,
             } if self.finger.is_none()
                 && self.at(pos).is_some_and(|k| {
-                    self.part(k)
-                        .is_some_and(|p| matches!(p.deed, Deed::Turn(..) | Deed::Hold | Deed::Pull))
+                    self.part(k).is_some_and(|p| {
+                        p.among != Some(false)
+                            && p.grip.is_none_or(|g| g.contains_half_open(pos))
+                            && matches!(p.deed, Deed::Turn(..) | Deed::Hold | Deed::Pull)
+                    })
                 }) =>
             {
                 self.finger = Some(finger);
@@ -596,7 +671,7 @@ impl Controls {
                 let row: Vec<_> = self
                     .parts
                     .iter()
-                    .filter(|p| p.enabled && matches!(p.deed, Deed::Pick(_)))
+                    .filter(|p| p.enabled && p.row == part.row && matches!(p.deed, Deed::Pick(_)))
                     .map(|p| p.key)
                     .collect();
                 let i = row.iter().position(|k| *k == at)?;
@@ -635,7 +710,12 @@ impl Controls {
 }
 
 /// Takes `value` a frame nearer to `target`.
-pub(super) fn tick(value: &mut Animated<f32>, target: f32, e: &Event, t: &Theme) -> EventResponse {
+pub(in crate::widgets) fn tick(
+    value: &mut Animated<f32>,
+    target: f32,
+    e: &Event,
+    t: &Theme,
+) -> EventResponse {
     let before = value.value();
     value.set_target(target, &t.motion);
     if let Event::Tick { dt_ms } = e {
@@ -657,12 +737,12 @@ fn between(t: &Theme, [a, b]: [usize; 2], k: f32, light: f32) -> Color {
     Color::from_oklch(Oklch::new(light + more, 0.19, hue))
 }
 /// The color of a hue of its own, such as that of a picture.
-pub(super) fn of_hue(t: &Theme, hue: f32, light: f32, chroma: f32) -> Color {
+pub(in crate::widgets) fn of_hue(t: &Theme, hue: f32, light: f32, chroma: f32) -> Color {
     let more = if t.mode == ThemeMode::Dark { 0.1 } else { 0. };
     Color::from_oklch(Oklch::new(light + more, chroma, hue.rem_euclid(360.)))
 }
 /// From good at 0 over amber to bad at 1.
-pub(super) fn grade(t: &Theme, k: f32) -> Color {
+pub(in crate::widgets) fn grade(t: &Theme, k: f32) -> Color {
     let k = k.clamp(0., 1.) * 2.;
     if k < 1. {
         between(t, [5, 3], k * 1.25, 0.67 + k * 0.1)
@@ -671,7 +751,7 @@ pub(super) fn grade(t: &Theme, k: f32) -> Color {
     }
 }
 /// Warm light, from the amber of a candle at 0 to the red of a stove at 1.
-pub(super) fn warm(t: &Theme, k: f32) -> Color {
+pub(in crate::widgets) fn warm(t: &Theme, k: f32) -> Color {
     let k = k.clamp(0., 1.);
     if k < 0.5 {
         between(t, [3, 1], 0.6 + k * 0.96, 0.77 - k * 0.16)
@@ -680,19 +760,19 @@ pub(super) fn warm(t: &Theme, k: f32) -> Color {
     }
 }
 /// Cool light, from deep blue at 0 to the color of shallow water at 1.
-pub(super) fn cool(t: &Theme, k: f32) -> Color {
+pub(in crate::widgets) fn cool(t: &Theme, k: f32) -> Color {
     let k = k.clamp(0., 1.);
     between(t, [0, 2], k * 0.8, 0.62 + k * 0.1)
 }
 
 /// The point of a circle at `turn`, clockwise from the top.
-pub(super) fn on_ring(o: Point, r: f32, turn: f32) -> Point {
+pub(in crate::widgets) fn on_ring(o: Point, r: f32, turn: f32) -> Point {
     let (sin, cos) = (TAU * turn).sin_cos();
     Point::new(o.x + sin * r, o.y - cos * r)
 }
 
 /// A band along a circle with round ends, in one piece, so that it may be translucent.
-pub(super) fn band(
+pub(in crate::widgets) fn band(
     c: &mut Canvas<'_>,
     o: Point,
     r: f32,
@@ -720,7 +800,7 @@ pub(super) fn band(
 
 /// A band whose color changes on the way. The colors have to be opaque. `round` says which of
 /// the two ends is round.
-pub(super) fn blended_band(
+pub(in crate::widgets) fn blended_band(
     c: &mut Canvas<'_>,
     o: Point,
     r: f32,
@@ -754,7 +834,7 @@ pub(super) fn blended_band(
 }
 
 /// Soft light around `at`, cut off by the round corners of `card`.
-pub(super) fn light(
+pub(in crate::widgets) fn light(
     c: &mut Canvas<'_>,
     card: Rect,
     corner: f32,
@@ -797,7 +877,7 @@ pub(super) fn light(
 
 /// A small sign of its own, on a field of 24 by 24.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Sign {
+pub(in crate::widgets) enum Sign {
     Fan,
     Battery,
     Bolt,
@@ -869,7 +949,13 @@ impl Sign {
 }
 const HEART: &str = "M12 20C11.7 20 11.4 19.9 11.2 19.7C6.5 15.8 3.4 12.9 3.4 9.2C3.4 6.4 5.5 4.4 8.1 4.4C9.7 4.4 11.1 5.2 12 6.5C12.9 5.2 14.3 4.4 15.9 4.4C18.5 4.4 20.6 6.4 20.6 9.2C20.6 12.9 17.5 15.8 12.8 19.7C12.6 19.9 12.3 20 12 20Z";
 /// Draws a sign in the middle of `r`.
-pub(super) fn draw_sign(c: &mut Canvas<'_>, r: Rect, sign: Sign, width: f32, color: Color) {
+pub(in crate::widgets) fn draw_sign(
+    c: &mut Canvas<'_>,
+    r: Rect,
+    sign: Sign,
+    width: f32,
+    color: Color,
+) {
     let (shapes, lines) = sign.paths();
     let scale = r.width.min(r.height) / 24.;
     let at = |p: &Point| {
@@ -895,7 +981,7 @@ pub(super) fn draw_sign(c: &mut Canvas<'_>, r: Rect, sign: Sign, width: f32, col
 }
 
 /// One line of text at the left, in the middle or at the right of `r`, as high as `r` allows.
-pub(super) fn text(
+pub(in crate::widgets) fn text(
     c: &mut Canvas<'_>,
     r: Rect,
     words: &str,
@@ -911,7 +997,7 @@ pub(super) fn text(
 }
 
 /// The lightest neutral color of either mode: paper, or a lit wall.
-pub(super) fn paper(t: &Theme) -> Color {
+pub(in crate::widgets) fn paper(t: &Theme) -> Color {
     let p = &t.palette;
     match t.mode {
         ThemeMode::Dark => p.neutral_scale.step(12),
@@ -919,7 +1005,7 @@ pub(super) fn paper(t: &Theme) -> Color {
     }
 }
 /// The one of the two inks that reads better on `ground`.
-pub(super) fn ink_on(ground: Color, t: &Theme) -> Color {
+pub(in crate::widgets) fn ink_on(ground: Color, t: &Theme) -> Color {
     let (a, b) = (
         t.palette.neutral_scale.step(1),
         t.palette.neutral_scale.step(12),
@@ -931,13 +1017,13 @@ pub(super) fn ink_on(ground: Color, t: &Theme) -> Color {
     }
 }
 /// How far along `r` a pointer is, from 0 to 1. Both ends can be reached.
-pub(super) fn along(r: Rect, x: f32) -> f64 {
+pub(in crate::widgets) fn along(r: Rect, x: f32) -> f64 {
     let end = r.height * 0.5;
     f64::from(((x - r.x - end) / (r.width - end * 2.).max(1.)).clamp(0., 1.))
 }
 
 /// The quiet fill of a button or a track, which shows on a card of either mode.
-pub(super) fn well(t: &Theme) -> Color {
+pub(in crate::widgets) fn well(t: &Theme) -> Color {
     match t.mode {
         ThemeMode::Dark => t.palette.surface_sunken,
         ThemeMode::Light => t.palette.neutral_scale.step(3),
@@ -945,7 +1031,7 @@ pub(super) fn well(t: &Theme) -> Color {
 }
 
 /// The disc of a round button with its sign.
-pub(super) fn round_button(
+pub(in crate::widgets) fn round_button(
     c: &mut Canvas<'_>,
     r: Rect,
     look: Look,
@@ -983,7 +1069,7 @@ pub(super) fn round_button(
 
 /// A button with words, and with a sign before them if it has one. `tone` fills it while what it
 /// stands for is on.
-pub(super) fn word_button(
+pub(in crate::widgets) fn word_button(
     c: &mut Canvas<'_>,
     r: Rect,
     (sign, words): (Option<Sign>, &str),
@@ -1021,7 +1107,7 @@ pub(super) fn word_button(
     text(c, place, words, font, ink, 0.);
 }
 /// How wide a [`word_button`] wants to be.
-pub(super) fn word_width(sign: bool, words: &str, t: &Theme) -> f32 {
+pub(in crate::widgets) fn word_width(sign: bool, words: &str, t: &Theme) -> f32 {
     let s = t.spacing;
     let before = if sign { s.s4 + s.s1_5 } else { 0. };
     let font = (t.type_scale.copy, FontWeight::Medium);
@@ -1029,7 +1115,7 @@ pub(super) fn word_width(sign: bool, words: &str, t: &Theme) -> f32 {
 }
 /// A round button that stands on a picture or beside a title. While what it stands for is on, it
 /// is filled with `tone`.
-pub(super) fn sign_disc(
+pub(in crate::widgets) fn sign_disc(
     c: &mut Canvas<'_>,
     r: Rect,
     look: Look,
@@ -1065,7 +1151,11 @@ pub(super) fn sign_disc(
     sign(c, place, ink);
 }
 /// The closed shapes of a path, put in their place by `at`. `scale` is that of the place.
-pub(super) fn shape(path: &str, at: impl Fn(f32, f32) -> Point, scale: f32) -> Vec<Vec<Point>> {
+pub(in crate::widgets) fn shape(
+    path: &str,
+    at: impl Fn(f32, f32) -> Point,
+    scale: f32,
+) -> Vec<Vec<Point>> {
     crate::svg::parse_path_data(path)
         .flatten(0.15 / scale.max(0.1))
         .iter()
@@ -1075,7 +1165,7 @@ pub(super) fn shape(path: &str, at: impl Fn(f32, f32) -> Point, scale: f32) -> V
 
 /// Drops of light with a tail along a path. The tail says where they come from, also when they
 /// stand still. `gap` is from one to the next, and the color goes from the cable to the light.
-pub(super) fn run_along(
+pub(in crate::widgets) fn run_along(
     c: &mut Canvas<'_>,
     path: &[Point],
     run: f32,
@@ -1122,20 +1212,20 @@ pub(super) fn run_along(
     }
 }
 /// Slow at 0 and at 1.
-pub(super) fn smooth(t: f32) -> f32 {
+pub(in crate::widgets) fn smooth(t: f32) -> f32 {
     let t = t.clamp(0., 1.);
     t * t * (3. - 2. * t)
 }
 
 /// Parts of a [`Story`] in its card.
-pub(super) const PICTURE: usize = 0;
-pub(super) const TITLE: usize = 1;
-pub(super) const DETAIL: usize = 2;
-pub(super) const BUTTON: usize = 3;
+pub(in crate::widgets) const PICTURE: usize = 0;
+pub(in crate::widgets) const TITLE: usize = 1;
+pub(in crate::widgets) const DETAIL: usize = 2;
+pub(in crate::widgets) const BUTTON: usize = 3;
 
 /// The layout of a card about one device: a picture, how far it is, facts and one round button.
 #[derive(Clone, Copy, Debug, Default)]
-pub(super) struct Story {
+pub(in crate::widgets) struct Story {
     /// Where the picture and the two lines go, by their number.
     places: [Rect; 3],
     /// The third line of Medium.
@@ -1151,7 +1241,7 @@ pub(super) struct Story {
 }
 /// What a [`Story`] has besides its words.
 #[derive(Clone, Copy, Debug, Default)]
-pub(super) struct Wants {
+pub(in crate::widgets) struct Wants {
     /// Height of the control over the whole width in Large.
     pub bar: f32,
     /// In Large: the round button, and how wide a second one beside it is.
@@ -1161,7 +1251,7 @@ pub(super) struct Wants {
 }
 /// The words of a [`Story`]. Each layout takes what it has room for.
 #[derive(Clone, Debug, Default)]
-pub(super) struct Told {
+pub(in crate::widgets) struct Told {
     /// What the device is called.
     pub name: String,
     /// How far it is.

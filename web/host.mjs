@@ -507,6 +507,7 @@ export async function mount(root,url,{route='',dark=false,compact,onActivity,onE
         zoom:()=>[zoomX,zoomY],
         accept:result=>settle(result,0)
     }):null;
+    if(fingers)for(const kind of ['touchstart','touchmove'])on(surface,kind,fingers.keep,{passive:false});
     const typable=(x,y)=>under(x,y).some(n=>/TextBox$|SearchBox$|^Terminal$/.test(n.role));
     const clicks=textMenu({surface,canvas,labels,mac,...clipboard,typable,
         some:()=>(send(24)&17)===1&&api.rg_clip_size()>0,
@@ -514,6 +515,8 @@ export async function mount(root,url,{route='',dark=false,compact,onActivity,onE
     // A pen scrolls on a phone or tablet like a finger. Beside a mouse it draws and selects.
     const finger=e=>fingers&&(e.pointerType==='touch'||e.pointerType==='pen'&&coarse.matches&&
         (e.type==='pointerdown'||fingers.has(e)));
+    // How hard a pen presses, before what it does. An app built before this has no ear for it.
+    const ink=e=>api.rg_pen?.(e.pointerType==='pen'?e.pressure:-1);
     on(tree,'pointerdown',e=>{
         touched=e.timeStamp;
         // A reader that acts with a touch puts it in the very middle.
@@ -528,6 +531,7 @@ export async function mount(root,url,{route='',dark=false,compact,onActivity,onE
     on(tree,'pointerup',release);on(tree,'pointercancel',release);
     on(canvas,'pointerdown',press);
     function press(e){
+        ink(e);
         // The frame around the application is for people who come here with a key.
         canvas.style.outline='none';
         if(finger(e)){
@@ -560,6 +564,7 @@ export async function mount(root,url,{route='',dark=false,compact,onActivity,onE
     }
     on(canvas,'pointermove',move);
     function move(e){
+        ink(e);
         if(finger(e))return void fingers.pass(e,1);
         if(!e.isPrimary)return;
         const [x,y]=point(e);
@@ -581,6 +586,7 @@ export async function mount(root,url,{route='',dark=false,compact,onActivity,onE
         }else send(1,x,y);
     }
     function release(e){
+        ink(e);
         if(finger(e)){
             fingers.pass(e,e.type==='pointerup'?2:3);
             draw();
@@ -971,6 +977,9 @@ function touches({api,surface,canvas,apple,labels,point,zoom,accept,copy,cut,pas
         const left=Math.max(4,Math.min(x-w/2,surface.clientWidth-w-4));
         Object.assign(glass.style,{left:left+'px',top:Math.max(4,y-h-36)+'px'});
     }
-    return {pass,follow,has:e=>down.has(e.pointerId),down:()=>down.size>0,typed:()=>!!(api.rg_touch_info(0)&16),
+    // A page around may scroll under a finger, but not when it pulls a lever or carries something.
+    // The browser asks when the finger comes down, right after `pass`, and at its first move.
+    const keep=e=>{if(down.size&&e.cancelable&&api.rg_touch_info(0)&64)e.preventDefault();};
+    return {pass,follow,keep,has:e=>down.has(e.pointerId),down:()=>down.size>0,typed:()=>!!(api.rg_touch_info(0)&16),
         clear:()=>{close();glass?.remove();}};
 }

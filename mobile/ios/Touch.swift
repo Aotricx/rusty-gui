@@ -35,6 +35,9 @@ final class Fingers: NSObject, UIEditMenuInteractionDelegate {
                 surface.files.touched = at
             }
             guard let number = numbers[key] else { continue }
+            // Only a pencil says how hard it presses in a way that a hand means.
+            let most = touch.maximumPossibleForce
+            rg_pen(touch.type == .pencil && most > 0 ? Float(touch.force / most) : -1)
             surface.touch(number, phase, at, touch.timestamp)
             if phase >= 2 {
                 starts[key] = nil

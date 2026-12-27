@@ -752,6 +752,15 @@ mod unix {
             )
         }
 
+        /// The processes of the child's group, itself included while it runs. One that moved to
+        /// another group is not among them.
+        ///
+        /// # Errors
+        /// The process list could not be read.
+        pub fn group_members(&self) -> io::Result<Vec<u32>> {
+            crate::platform::process::process_group_members(self.pid)
+        }
+
         /// The child's exit status once it has exited (reaping it), else `None`.
         pub fn exit_status(&mut self) -> Option<PtyExit> {
             if self.exit.is_none() {
@@ -1431,6 +1440,15 @@ mod windows_pty {
                 PtySignal::Int => self.write_input(&[3]),
                 PtySignal::Term | PtySignal::Kill => self.job.terminate(),
             }
+        }
+
+        /// The processes of the child's job, itself included while it runs. Whatever it starts
+        /// is in there and cannot leave.
+        ///
+        /// # Errors
+        /// The OS error from the underlying call.
+        pub fn group_members(&self) -> io::Result<Vec<u32>> {
+            self.job.members()
         }
 
         /// Queues input for the writer thread; the pipe can only be written by blocking.

@@ -378,6 +378,41 @@ Guide: [figures.md](site/figures.md). See `examples/figures.rs`.
 | A dial with zones and a goal | `Gauge` | `Gauge::new(min, max, value)`, `with_zones([GaugeZone::new(70., "Normal", ZoneTone::Good)])`, `with_goal` |
 | Light round whatever is being worked on | `GlowFrame::new(child)` | `set_active(true)`, `with_status("Summarizing")` |
 
+### Parts of an App
+Guide: [parts.md](site/parts.md). See `examples/parts.rs` and the booking app in `examples/gallery/parts/booking.rs`.
+
+| Need | Widget | Key Constructors & Methods |
+|---|---|---|
+| A map to move, with pins, a route and where the person is | `MapView` | `MapView::new(MapPlace::new(lat, lon), zoom).with_pins([MapPin::new(id, place, name).with_text("$61")])`, `with_tiles(19)` and `take_tiles()`, `set_tile`, `fail_tile`, or `with_streets` without a connection, `with_page_scrolling(true)` inside a page, `take_event()` |
+| A bottom sheet: a list pulled up over a map or a picture, beside it on a wide window | `PullUpSheet` | `PullUpSheet::new(behind, pane).with_stops([SheetStop::Height(108.), SheetStop::Part(0.55), SheetStop::Full])`, `set_stop`, `take_change()` |
+| A carousel: a row of things that goes on sideways | `Shelf` | `Shelf::new("Stay by the water").with_item_width(210.).push(card)`, `with_action("Show all")`, `take_action()` |
+| Something chosen by its pictures | `PictureCard` | `PictureCard::new(title).with_pictures([CardPicture::Ready(picture)])`, `with_price`, `with_rating`, `with_saved(false)`, `with_sold_out`, `with_layout(PictureLayout::Row)`, `was_opened()`, `take_saved()` |
+| A day and a free time | `SlotPicker` | `SlotPicker::new([SlotDay::new(date, [SlotTime::new(9, 0)]), SlotDay::loading(date)])`, `with_waiting_list()`, `selected()`, `take_change()`, `take_load()` then `set_slots` or `set_failed` |
+| Color, size and what is left | `VariantPicker` | `VariantPicker::new([VariantGroup::of("Size", ["S", "M"])]).with_stock(\|at\| at != [0])`, `selected()`, `is_available()`, `take_change()` |
+| The cart of a shop, with undo and a total | `Basket` | `Basket::new([BasketItem::new(id, name, cents).with_count(1, 9)]).with_extra("Delivery", 490).with_checkout("Check out")`, `total()`, `take_change()`, `take_checkout()` |
+| A payment card | `PaymentField` | `PaymentField::new().with_name()`, `check()` shows what is missing and goes there, `take_complete()`, `take_submit()`, `clear()` afterwards |
+| The words of a song while it plays | `SyncedLyrics` | `SyncedLyrics::new(LyricLine::from_lrc(file))`, `set_position`, `set_playing(true)`, `take_seek()` |
+| A house to turn, with lamps in its rooms | `HouseModel` | `HouseModel::new([HouseFloor::new(name, [HouseRoom::new(id, name, (x, y, wide, deep))])])`, `set_light(id, level)`, `take_event()` |
+| A ticket whose stub is torn off at the door | `TearTicket` | `TearTicket::new(title).with_fact("Date", "Fri").with_stub("Admit one").with_code(address)`, `take_torn()`, `set_state(TicketState::Used(when))` |
+
+### Creative Tools
+Guide: [creative.md](site/creative.md). See `examples/craft.rs` and the film studio in `examples/gallery/craft/film.rs`. Each has `undo`, `redo`, `can_undo` and `can_redo`.
+
+| Need | Widget | Key Constructors & Methods |
+|---|---|---|
+| A video editor: cut, trim and move clips of film, titles and sound | `VideoTimeline` | `VideoTimeline::new([TimelineTrack::new("Film", TrackKind::Picture, [TimelineClip::new(id, name, start, length).with_source(from, whole)])])`, `set_position`, `take_change()`, `clip_at(position)`, `source_at`, `split()`, `missing_pictures()` then `set_pictures` |
+| An audio mixer: faders, meters, pan, mute and solo | `MixerDesk` | `MixerDesk::new([MixerChannel::new("Voice").with_level(-2.).with_pan(0.3)])`, `gains(channel)` for your player, `set_levels(&measured)`, `take_change()` |
+| Notes on a grid, as a MIDI editor or sequencer has them | `PianoRoll` | `PianoRoll::new([RollNote::new(60, 0., 1.)]).with_length(16.).with_scale(0, steps).with_tempo(96.)`, `take_started()` while it plays, `take_change()` |
+| Crop, straighten, turn and compare a photo | `PhotoStage` | `PhotoStage::new(photo)`, `set_mode(PhotoMode::Crop)`, `set_look(look)`, `crop()`, `result(Some(2000))` |
+| Exposure, contrast, warmth and other dials of a photo filter | `AdjustStrip` | `AdjustStrip::photo(&PhotoLook::default())`, `photo_look()`, `take_change()`, or `AdjustStrip::new([Adjustment::new("Bass")])`. `PhotoLook::apply(&picture)` works alone |
+| How bright and dark a picture is | `ToneHistogram` | `ToneHistogram::new(&picture)`, `set_picture`, `lost()` |
+| Color grading: tint shadows, midtones and highlights | `GradingWheels` | `GradingWheels::new(Grade { shadows: GradeTone::new(214., 0.4), ..Grade::default() })`, `grade()`, `take_change()`, `PhotoLook::with_grade` |
+| Keyframes and easing: values that change over time | `CurveEditor` | `CurveEditor::new(6., [CurveTrack::new("Height", [CurveKey::new(0., 0.), CurveKey::new(2., 80.)]).with_range(0., 100.)])`, `sample(track, time)`, `set_position`, `take_change()` |
+| A workflow of nodes and connections | `NodeFlow` | `NodeFlow::new([FlowNode::new(id, title, at).with_inputs(["In"]).with_outputs(["Yes", "No"])]).with_wires([FlowWire::new(from, to)])`, `set_running(true)`, `tidy()`, `take_change()` |
+| Draw and paint with pen pressure, on layers | `SketchPad` | `SketchPad::new(800., 560.).with_layers([SketchLayer::new(name, strokes)])`, `layers()`, `picture(scale)`, `take_change()` |
+| A sticker, badge or emblem with words around it | `StickerMaker` | `StickerMaker::new(Sticker { top: "OLD MILL".into(), ..Sticker::default() })`, `sticker().picture(1024)`, `take_change()` |
+| A pot of clay that turns and is shaped with a finger | `PotteryWheel` | `PotteryWheel::new(Pot::new(PotStart::Vase).with_glaze(0.7, 1., 2))`, `pot().walls()`, `set_tool(PotTool::Glaze)`, `take_change()` |
+
 ### Fields for More Than Text
 Guide: [fields.md](site/fields.md). See `examples/fields.rs`.
 
@@ -437,7 +472,7 @@ Guide: [guides.md](site/guides.md). See `examples/guides.rs`.
 | Host-grade child processes | `PtyCommand::new("/bin/sh").args(["-c", "..."]).cwd(d).env(k, v).size(120, 40)`; `NativePty::spawn_command(&cmd, Some(waker))` (`PosixPty` / Windows `ConPty`); `pid()`, `signal_group(PtySignal::Term \| Int \| Kill)`, `exit_status()`, `wait_exit(t)`, `try_read()` / `wait_output(t)` (bounded queue, backpressure, never drops), waker fires on output and exit |
 | Find processes again after a restart | `proctable::find_by_marker("MYAPP_TAG", value)`, `proctable::list(Some(var))`, `listening_ports_of(pid)`, `capabilities()` says what the OS hides (SIP binaries and other users are `Marker::Unreadable`; Windows has no argv/cwd/env). `origins()?.unrelated(pid, ancestor)` rules out strangers among the unreadable ones |
 | Shut down cleanly on Ctrl+C / SIGTERM / SIGHUP / console close | `signals::install()?.recv()` or `recv_timeout(d)` from a loop or reader thread (self-pipe on Unix, condvar on Windows; nothing polls); `Signal::Interrupt \| Terminate \| Hangup \| Break \| Close \| Logoff \| Shutdown` |
-| One process, not its group | `process::signal_process(pid, GroupSignal::Term)` (Unix), `terminate_process(pid)` (all), `group_alive(pgid)`, `assign_to_kill_on_close_job(pid)` (Windows job, no-op on Unix); `ProcessInfo::start_time_ms` with the pid identifies a process across pid reuse |
+| One process, not its group | `process::signal_process(pid, GroupSignal::Term)` (Unix), `terminate_process(pid)` (all), `group_alive(pgid)`, `process_group_members(pgid)`, `assign_to_kill_on_close_job(pid)` (Windows job, no-op on Unix); `ProcessInfo::start_time_ms` with the pid identifies a process across pid reuse |
 | Process that outlives the app | `DaemonDir::new(dir)?.spawn("name", DaemonCommand::new(exe).inherit(fd), timeout)`; the daemon calls `daemon::publish_endpoint(&Endpoint::Unix(path))`; later `dir.find("name")` and `dir.connect("name")` |
 | Watch a folder tree | `Watcher::new(root, Duration::from_millis(150), window_sink(&handle))`; widgets decode `WatchEvent::from_event(&ev)`; `rescan` means re-read the tree |
 | Open the first window sooner | `rusty_gui::prepare_window()` as the first line of `main`, before the application loads its state (macOS compiles the Metal programs meanwhile) |

@@ -2,7 +2,7 @@
 use super::{
     line::*,
     navigation::on_color,
-    street_map::{MapView, Names, StreetMap, paint_map, road_color},
+    street_map::{MapEye, Names, StreetMap, paint_map, road_color},
     *,
 };
 use crate::{AccessAction, LivePoliteness};
@@ -198,7 +198,7 @@ impl ArrivalCard {
         )
     }
     /// Holds the way that is left, and comes closer as it gets shorter.
-    fn view(&self, picture: Rect, t: &Theme) -> MapView {
+    fn view(&self, picture: Rect, t: &Theme) -> MapEye {
         let clear = self.clear(picture, t);
         let left = self
             .route
@@ -221,7 +221,7 @@ impl ArrivalCard {
             near(middle.x, first.x, half.x),
             near(middle.y, first.y, half.y),
         );
-        MapView {
+        MapEye {
             center,
             anchor: clear.center(),
             scale,

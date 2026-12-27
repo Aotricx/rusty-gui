@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join, resolve } from 'node:path';
+import { checkHold, holdPage } from './browser-hold.mjs';
 import { checkMedia } from './browser-media.mjs';
 import { checkShadow } from './browser-shadow.mjs';
 
@@ -22,6 +23,7 @@ for (const [contentType, files] of [
         assets.set(base + file, {contentType, body: readFileSync(join(dir, file))});
     }
 }
+assets.set(base + 'hold.html', {contentType: 'text/html', body: holdPage});
 const fixture = readFileSync('tests/browser.html', 'utf8')
     .replace('SITE_BASE64', assets.get(base + 'site.html').body.toString('base64'));
 
@@ -114,6 +116,7 @@ async function run(name) {
             await page.screenshot({path: join(process.env.RG_SHOTS, name + '-' + step + '.png')});
             errors.length = before;
         };
+        await checkHold(browser, name, respond, base + 'hold.html');
         await checkShadow(page);
         await checkMedia(page, base + 'index.html?section=media', picture);
         assert.deepEqual(errors, []);

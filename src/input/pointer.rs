@@ -84,19 +84,48 @@ pub struct PointerInfo {
     pub time_ms: u64,
     /// Device that produced the event.
     pub kind: PointerKind,
+    /// How hard a pen presses in steps of 1/1000, and one more. 0 when nothing says so.
+    force: u16,
 }
 
 impl PointerInfo {
     /// Creates metadata with an explicit timestamp.
     #[must_use]
     pub const fn new(time_ms: u64, kind: PointerKind) -> Self {
-        Self { time_ms, kind }
+        Self {
+            time_ms,
+            kind,
+            force: 0,
+        }
+    }
+
+    /// The same with how hard a pen presses, from 0 to 1.
+    #[must_use]
+    pub fn with_pressure(mut self, pressure: f32) -> Self {
+        self.force = (pressure.clamp(0., 1.) * 1000.) as u16 + 1;
+        self
+    }
+
+    /// How hard a pen presses, from 0 to 1. `None` when the system does not say so, as for a mouse
+    /// and most fingers.
+    #[must_use]
+    pub fn pressure(&self) -> Option<f32> {
+        let force = self.force.checked_sub(1)?;
+        Some(f32::from(force) / 1000.)
     }
 
     /// Mouse metadata stamped with the current monotonic time.
     #[must_use]
     pub fn now() -> Self {
-        Self::new(monotonic_ms(), PointerKind::Mouse)
+        let info = Self::new(monotonic_ms(), PointerKind::Mouse);
+        match pen() {
+            Some(pressure) => Self {
+                kind: PointerKind::Pen,
+                ..info
+            }
+            .with_pressure(pressure),
+            None => info,
+        }
     }
 }
 
@@ -114,6 +143,16 @@ fn monotonic_ms() -> u64 {
 
 thread_local! {
     static CURRENT: Cell<Option<PointerInfo>> = const { Cell::new(None) };
+    /// How hard the pen presses that the next events come from.
+    static PEN: Cell<Option<f32>> = const { Cell::new(None) };
+}
+
+/// Says that the events from here on come from a pen that presses this hard, or from none.
+pub(crate) fn set_pen(pressure: Option<f32>) {
+    PEN.set(pressure.filter(|p| p.is_finite()));
+}
+pub(crate) fn pen() -> Option<f32> {
+    PEN.get()
 }
 
 /// Metadata of the pointer event currently being dispatched on this thread. Outside a

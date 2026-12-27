@@ -12,7 +12,8 @@
 //!   prompts, activity) to itself instead of to the launching application, and quitting or
 //!   replacing the application does not touch it.
 //! * Windows: `DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP`, breaking away from the
-//!   application's job object when the job allows it.
+//!   application's job object when the job allows it. The application's own input and output
+//!   stay with it, so whoever reads them sees their end.
 //!
 //! The application's own reaper thread waits for the child while the application runs, so
 //! an exited daemon never lingers as a zombie; after the application quits the daemon is
@@ -814,6 +815,27 @@ mod windows_spawn {
     const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
     const CREATE_BREAKAWAY_FROM_JOB: u32 = 0x0100_0000;
 
+    /// Keeps the input and output of this program out of the daemon. Windows hands on every handle
+    /// that may be inherited, and those this program got from its own starter may be. Whoever
+    /// collected our output then waited for its end as long as the daemon ran. Programs that are
+    /// to share them still get copies of their own from the standard library.
+    fn keep_own_streams() {
+        #[link(name = "kernel32")]
+        unsafe extern "system" {
+            fn GetStdHandle(which: u32) -> *mut std::ffi::c_void;
+            fn SetHandleInformation(handle: *mut std::ffi::c_void, mask: u32, flags: u32) -> i32;
+        }
+        const HANDLE_FLAG_INHERIT: u32 = 1;
+        // STD_INPUT_HANDLE, STD_OUTPUT_HANDLE and STD_ERROR_HANDLE.
+        for which in [-10_i32, -11, -12] {
+            // SAFETY: both take any value, and a stream that is missing or closed is an error that
+            // needs no answer.
+            unsafe {
+                SetHandleInformation(GetStdHandle(which as u32), HANDLE_FLAG_INHERIT, 0);
+            }
+        }
+    }
+
     fn build(command: &DaemonCommand, flags: u32) -> io::Result<Command> {
         let mut cmd = Command::new(&command.program);
         cmd.args(&command.args);
@@ -839,6 +861,7 @@ mod windows_spawn {
         command: DaemonCommand,
         exit: mpsc::Sender<std::process::ExitStatus>,
     ) -> io::Result<u32> {
+        keep_own_streams();
         let base = DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP;
         // A job that forbids breakaway rejects the flag: then the daemon stays in the
         // job (and ends with it) because Windows offers no other way out.

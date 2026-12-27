@@ -4,7 +4,7 @@ use crate::prelude::*;
 use std::time::Duration;
 
 /// A length of time in words: "45 s", "9 min", "7 h 12 min", "3 days".
-pub(super) fn length(d: Duration) -> String {
+pub(in crate::widgets) fn length(d: Duration) -> String {
     let s = d.as_secs();
     match (s / 86_400, s / 3600 % 24, s / 60 % 60, s % 60) {
         (0, 0, 0, s) => format!("{s} s"),
@@ -18,11 +18,11 @@ pub(super) fn length(d: Duration) -> String {
     }
 }
 /// The whole minutes until something, counting the one that has begun.
-pub(super) fn minutes_left(d: Duration) -> Duration {
+pub(in crate::widgets) fn minutes_left(d: Duration) -> Duration {
     Duration::from_secs(d.as_millis().div_ceil(60_000) as u64 * 60)
 }
 /// Milliseconds until [`minutes_left`] is another one.
-pub(super) fn next_minute(d: Duration) -> f32 {
+pub(in crate::widgets) fn next_minute(d: Duration) -> f32 {
     match (d.as_millis() % 60_000) as f32 {
         0. => 60_000.,
         ms => ms,
@@ -30,7 +30,7 @@ pub(super) fn next_minute(d: Duration) -> f32 {
 }
 
 /// A filled ellipse. `tall` is its half height as a part of `half`.
-pub(super) fn oval(c: &mut Canvas<'_>, o: Point, half: f32, tall: f32, color: Color) {
+pub(in crate::widgets) fn oval(c: &mut Canvas<'_>, o: Point, half: f32, tall: f32, color: Color) {
     let at = |i: i32| {
         let p = on_ring(Point::ZERO, half, i as f32 / 40.);
         Point::new(o.x + p.x, o.y + p.y * tall)
@@ -39,7 +39,13 @@ pub(super) fn oval(c: &mut Canvas<'_>, o: Point, half: f32, tall: f32, color: Co
     c.fill_polygon(&points, color);
 }
 /// A piece of a disc from one turn to a later one.
-pub(super) fn wedge(c: &mut Canvas<'_>, o: Point, r: f32, [from, to]: [f32; 2], color: Color) {
+pub(in crate::widgets) fn wedge(
+    c: &mut Canvas<'_>,
+    o: Point,
+    r: f32,
+    [from, to]: [f32; 2],
+    color: Color,
+) {
     if to <= from {
         return;
     }
@@ -50,7 +56,7 @@ pub(super) fn wedge(c: &mut Canvas<'_>, o: Point, r: f32, [from, to]: [f32; 2], 
     c.fill_polygon(&points, color);
 }
 /// `r` with room around it, so that a finger finds it.
-pub(super) fn for_finger(r: Rect, least: f32) -> Rect {
+pub(in crate::widgets) fn for_finger(r: Rect, least: f32) -> Rect {
     if r.is_empty() {
         return r;
     }
@@ -58,7 +64,7 @@ pub(super) fn for_finger(r: Rect, least: f32) -> Rect {
     r.inset(Insets::symmetric(more(r.width), more(r.height)))
 }
 /// A line with a knob in `r`. `tone` fills it from one part of the way to the knob at another.
-pub(super) fn slider(
+pub(in crate::widgets) fn slider(
     c: &mut Canvas<'_>,
     r: Rect,
     [from, at]: [f32; 2],
@@ -100,7 +106,7 @@ pub(super) fn slider(
 
 /// Colors that melt into each other from the top of `r` to its bottom. Each stop has its part of
 /// the way, in order.
-pub(super) fn fade(c: &mut Canvas<'_>, r: Rect, corner: f32, stops: &[(f32, Color)]) {
+pub(in crate::widgets) fn fade(c: &mut Canvas<'_>, r: Rect, corner: f32, stops: &[(f32, Color)]) {
     const ROWS: u32 = 128;
     let (Some(first), Some(last)) = (stops.first(), stops.last()) else {
         return;
@@ -126,7 +132,7 @@ pub(super) fn fade(c: &mut Canvas<'_>, r: Rect, corner: f32, stops: &[(f32, Colo
     }
 }
 /// Numbers from 0 to 1 that look like chance and are always the same.
-pub(super) fn chance(i: u32, of: u32) -> f32 {
+pub(in crate::widgets) fn chance(i: u32, of: u32) -> f32 {
     let x = i.wrapping_mul(0x9E37_79B9) ^ of.wrapping_mul(0x85EB_CA6B);
     let x = (x ^ (x >> 15)).wrapping_mul(0x2C1B_3C6D);
     let x = (x ^ (x >> 12)).wrapping_mul(0x297A_2D39);

@@ -150,6 +150,7 @@ pub use widgets::agent::workbench::{
 };
 pub use widgets::avatar::AvatarPair;
 pub use widgets::busy_rows::{BusyRow, BusyRows, BusyStatus};
+pub use widgets::craft::*;
 pub use widgets::data_panel::DataPanel;
 pub use widgets::day_segments::{DaySegment, Lane, SegmentError, SegmentState, arrange_day};
 pub use widgets::document_frame::{DocumentFrame, DocumentInput};
@@ -164,6 +165,7 @@ pub use widgets::live_note::{LiveNote, NoteMode};
 pub use widgets::message_envelope::{DeliveryField, EnvelopeEvent, MessageEnvelope};
 pub use widgets::nav_strip::{NavIntent, NavItem, NavStrip};
 pub use widgets::navigation_tree::{NavigationEvent, NavigationNode, NavigationTree};
+pub use widgets::parts::*;
 pub use widgets::picture_block::{ImageState, PictureAction, PictureBlock, PictureToken};
 pub use widgets::reveal_actions::{ActionPlacement, RevealActions};
 pub use widgets::scenes::*;
@@ -305,6 +307,10 @@ mod guide_pages {
     struct Fields;
     #[doc = include_str!("../docs/site/guides.md")]
     struct Guides;
+    #[doc = include_str!("../docs/site/parts.md")]
+    struct Parts;
+    #[doc = include_str!("../docs/site/creative.md")]
+    struct Creative;
     #[doc = include_str!("../docs/site/studio.md")]
     struct Studio;
 }

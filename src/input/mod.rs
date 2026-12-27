@@ -32,6 +32,7 @@ pub use keymap::{KeyChord, Keymap};
 pub use keystroke::{Keystroke, format_keystrokes, parse_keystrokes, parse_keystrokes_for};
 pub use pointer::{PointerInfo, PointerKind, pointer_info, with_pointer_info};
 pub(crate) use pointer::{StillPress, finger_slop};
+pub(crate) use pointer::{pen, set_pen};
 pub use router::{RouteItem, Router};
 pub use swipe::{Swipe, SwipeDirection, SwipeEvent};
 

@@ -24,7 +24,8 @@ function compiled() {
 const phone = matchMedia('(max-width: 640px)');
 
 async function launch(box, section, label, inline = true) {
-    const fit = inline && phone.matches;
+    // An app has parts that scroll by themselves, so it keeps its frame.
+    const fit = inline && phone.matches && !['booking', 'film'].includes(section);
     host ??= import(new URL('host.mjs', runtime));
     const [{ mount }, module] = await Promise.all([host, compiled()]);
     const surface = document.createElement('div');
@@ -33,7 +34,7 @@ async function launch(box, section, label, inline = true) {
     box.append(surface);
     try {
         const app = await mount(surface, module, {
-            route: `${fit ? 'fit/' : inline && /^(scenes|glance)/.test(section) ? 'inline/' : ''}${section}@${root.dataset.preset}`,
+            route: `${fit ? 'fit/' : inline && /^(scenes|glance|parts|booking|craft|film)/.test(section) ? 'inline/' : ''}${section}@${root.dataset.preset}`,
             dark: root.dataset.mode === 'dark',
             fit,
         });

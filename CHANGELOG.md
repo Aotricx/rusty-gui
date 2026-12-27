@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- **[Creative tools](docs/site/creative.md)**: `VideoTimeline`, `MixerDesk`, `PianoRoll`, `PhotoStage`, `AdjustStrip`, `ToneHistogram`, `GradingWheels`, `CurveEditor`, `NodeFlow`, `SketchPad`, `StickerMaker` and `PotteryWheel`, all with undo. A film studio made from seven of them runs in the guide. `PhotoLook` is a ready filter for pictures, also without a window.
+- **Pens say how hard they press.** `PointerInfo::pressure()` has it in the browser, on a Mac, an iPad and Android, and `None` elsewhere. An app that hosts the library through `mobile/` takes the new files from there; an older host goes on working without pressure.
+- In a browser, words on something that turns or flips are letters again. They were empty boxes. A page with a host of its own has to supply `rg_letter`, as `web/host.mjs` does.
+- `TabBar::set_selected` before the first frame starts at that place. The mark no longer slides there from the first one.
+- **[Parts of an app](docs/site/parts.md)**: `MapView`, `PullUpSheet`, `Shelf`, `PictureCard`, `SlotPicker`, `VariantPicker`, `Basket`, `PaymentField`, `SyncedLyrics`, `HouseModel` and `TearTicket`, for whole screens of a booking app, a shop, a music app and a home. A small booking app made only from them runs in the guide.
+- In a web page that scrolls, a finger that pulls a `PullLever`, moves along a `PathSlider` or carries something it picked up no longer scrolls the page. This holds for every control with `LayoutNode::with_grip`, without a change to the page.
+- A widget that answers a tick with `request_focus` gets the keyboard in a `Row`, `Column`, `Grid` or `Stack` too. A form can so go to what is missing after its button was pressed.
 - **A trip is noticed while the program runs.** `civil::local_time_zone` and everything on top of it follow the computer to another time zone within a second. Before, a program stayed in the zone it was started in. `local_time_zone_name` gives the zone's name such as `Europe/Paris`, `TimeZone::named` its rules on every system, also on Windows, `time_zone_file` the same as a file for a browser, and `scoped_time_zone` puts a test into another zone. No changes are needed for existing programs.
 - In GNOME, times have the 12-hour or 24-hour clock chosen in the settings of the desktop, also right after it was changed. Before, only the region counted.
 - **Eight cards that show a whole scene**: `TrainRide`, `MountainHike`, `OrderBook`, `RowingCard`, `Aquarium`, `ChessClock`, `ReleaseLaunch` and `ServerRack`, each small, medium and large. The last two stand on a new shelf [for work](docs/site/glance-work.md).
@@ -25,6 +32,10 @@
 - A `Text` without words is no longer read out as "Empty text", and `WaterDay` begins at "0 ml" instead of "-0 ml".
 - Slanted lines and circles are drawn with less work, pixel for pixel the same. Only what lies near them is looked at.
 - `PdfView::wants_tick` is true from the moment a document is given to it. Before, it was only true once the viewer had been laid out, so an app that asked at once took it for finished.
+- On Windows with daylight saving switched off, `civil::local_time_zone_name` no longer names a zone that has it. What was planned by that name came an hour off in summer.
+- Secrets of up to 256 KB can be saved on Windows. The Credential Manager takes 2560 bytes in one entry, so saving a longer sign-in failed. It is now kept in several entries.
+- On Windows, a program started with `DaemonDir::spawn` no longer keeps the output of its starter open. Whoever read that output waited until the daemon ended.
+- `platform::process::process_group_members` lists what runs in a group started with `spawn_group_leader`. On Windows that is the job itself, so no helper is missed.
 - **Glance cards** keep everything inside while they grow or shrink, and what a size adds fades in where it belongs. Before, new rows of the weather and directions cards came flying from the corner of the window. A card of your own clips to `GlanceCard::open_area` and paints a part as strong as `GlanceCard::presence`.
 - What a held finger lifts, such as a card of a `KanbanBoard`, now lands where the finger lets go, also inside a page that scrolls, a `Column` or a `PaneGrid`.
 - `with_gap(0.)` on a `Row` or `Column` joins the parts on a phone too, as a page and the bar below it. Before, 8 pixels stayed between them.

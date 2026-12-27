@@ -63,13 +63,15 @@ A host of a touch screen passes each finger on as it is. Rust knows what is unde
 | 7 | Put the caret here, as a finger on the space bar steers it |
 | 8 | A finger holds after `x` milliseconds. 500 when nothing is said. Android lets people choose it |
 
+`rg_pen(pressure)` before an event says that it comes from a pen that presses this hard, from 0 to 1. Less than 0 is no pen. It stays until the next call. Widgets read it from `Event::pointer_info`.
+
 A tap and a held finger belong to the control under the finger when it came down. If that has moved, it gets them at its new place. If it is gone or something covers it, nobody does.
 
 `rg_touch_feel(1)` scrolls and selects as Android does, `rg_touch_feel(0)` as iOS. The system keeps what only it can draw. Read `rg_touch_info(n)` after every frame and after every finger that left:
 
 | Number | Value |
 | --- | --- |
-| 0 | A menu for the selection is wanted 1, the magnifier 2, the text can be changed 4, something is selected 8, the last touch was a tap on text and asks for the keyboard 16, going back leaves something in the app 32 |
+| 0 | A menu for the selection is wanted 1, the magnifier 2, the text can be changed 4, something is selected 8, the last touch was a tap on text and asks for the keyboard 16, going back leaves something in the app 32, a control has the finger 64: a page around the picture must not scroll with it |
 | 1–4 | The box around the selection: x, y, width, height |
 | 5, 6 | What the magnifier shows |
 

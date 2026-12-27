@@ -869,6 +869,16 @@ async function phone(t,options={},extra={}){
     return Object.assign(f,{touched,info,finger,menu});
 }
 
+test('a pen says how hard it presses before it draws, and a finger says nothing', async t => {
+    const pressed=[], f=await phone(t,{},{rg_pen(v){pressed.push([v,f.touched.length]);}});
+    f.finger('pointerdown',20,30,{pointerType:'pen',pressure:.25});
+    f.finger('pointermove',20,60,{pointerType:'pen',pressure:.75});
+    f.finger('pointerup',20,60,{pointerType:'pen',pressure:0});
+    assert.deepEqual(pressed.map(p=>p[0]),[.25,.75,0]);
+    assert.equal(pressed[0][1],0,'it is known before the press');
+    f.finger('pointerdown',20,30,{pointerId:5,pressure:.5});
+    assert.equal(pressed.at(-1)[0],-1);
+});
 test('a finger in a phone browser selects text and its menu copies it', async t => {
     const f=await phone(t);
     f.finger('pointerdown',20,30);
@@ -884,6 +894,23 @@ test('a finger in a phone browser selects text and its menu copies it', async t 
     assert.deepEqual(kinds(f.events),[24]);
     assert.deepEqual(f.written,['a word']);
     assert.deepEqual(f.touched.at(-1),[0,4,0,0],'the menu is closed');
+});
+
+test('a page around does not scroll with a finger that a control holds', async t => {
+    const f=await phone(t);
+    const asked=kind=>{
+        let kept=false;
+        f.surface.handlers[kind]({type:kind,isTrusted:true,cancelable:true,preventDefault(){kept=true;}});
+        return kept;
+    };
+    f.info[0]=64;
+    assert.equal(asked('touchstart'),false,'no finger is down');
+    f.finger('pointerdown',20,30);
+    assert.equal(asked('touchstart'),true);
+    f.info[0]=0;
+    assert.equal(asked('touchmove'),false,'the page scrolls');
+    f.info[0]=64;
+    assert.equal(asked('touchmove'),true,'something was picked up after a rest');
 });
 
 test('a page can bring its own clipboard for a browser that refuses', async t => {

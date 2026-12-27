@@ -87,6 +87,7 @@ button { font: inherit; color: inherit; }
 }
 
 .brand {
+  white-space: nowrap;
   display: inline-flex;
   align-items: center;
   gap: var(--s2);

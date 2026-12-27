@@ -503,6 +503,15 @@ impl Touch {
     pub fn rests(&self) -> bool {
         self.mode == Mode::Idle && self.fling.is_none() && self.over == Point::ZERO
     }
+    /// Whether a control or the selection has the finger, so that nothing around may scroll with it.
+    pub fn holds(&self) -> bool {
+        !self.fingers.is_empty()
+            && match self.mode {
+                Mode::Claimed | Mode::Held | Mode::Caret | Mode::Word | Mode::Handle => true,
+                Mode::Direct => self.under.grip,
+                _ => false,
+            }
+    }
     /// Something scrolls: its bar shows until a moment after.
     pub fn show_bars(&mut self) {
         if let Some(left) = &mut self.bars {
@@ -814,6 +823,10 @@ impl<S: Surface> Hand<'_, S> {
             _ => PointerKind::Touch,
         };
         let info = PointerInfo::new(self.touch.clock.max(0.) as u64, kind);
+        let info = match crate::input::pen() {
+            Some(pressure) => info.with_pressure(pressure),
+            None => info,
+        };
         crate::input::marks::with_finger(|| self.on.send(event, info))
     }
     fn raw(&mut self, id: u64, phase: TouchPhase, pos: Point) -> bool {

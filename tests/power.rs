@@ -1,10 +1,12 @@
 //! Keep-awake against the real OS power services; each test inspects the system's own
 //! assertion listing so the hold is proven, not assumed.
 #![allow(clippy::expect_used)]
-#![cfg(any(target_os = "macos", target_os = "linux"))]
+#![cfg(any(target_os = "macos", target_os = "linux", windows))]
 use rusty_gui::platform::power::{KeepAwake, Mechanism};
+#[cfg(not(windows))]
 use std::process::Command;
 
+#[cfg(not(windows))]
 fn listing() -> String {
     #[cfg(target_os = "macos")]
     let out = Command::new("pmset").args(["-g", "assertions"]).output();
@@ -15,6 +17,7 @@ fn listing() -> String {
 
 /// On Linux a helper process registers the hold, so it can appear a moment after it is taken, and seconds
 /// after on a busy machine.
+#[cfg(not(windows))]
 fn is_listed(reason: &str) -> bool {
     (0..200).any(|_| {
         listing().contains(reason) || {
@@ -24,6 +27,7 @@ fn is_listed(reason: &str) -> bool {
     })
 }
 
+#[cfg(not(windows))]
 #[test]
 fn hold_is_visible_to_the_os_and_released_on_drop() {
     let reason = format!("rusty-gui keep-awake test {}", std::process::id());
@@ -48,6 +52,7 @@ fn hold_is_visible_to_the_os_and_released_on_drop() {
     assert!(gone, "assertion released after drop");
 }
 
+#[cfg(not(windows))]
 #[test]
 fn holds_are_independent() {
     let a = KeepAwake::acquire("rusty-gui keep-awake a");
@@ -64,6 +69,9 @@ fn holds_are_independent() {
 fn a_lid_hold_is_real_or_refused_with_a_reason() {
     let reason = format!("rusty-gui lid test {}", std::process::id());
     match KeepAwake::acquire_lid(&reason) {
+        #[cfg(windows)]
+        Ok(_) => panic!("Windows has none"),
+        #[cfg(not(windows))]
         Ok(_hold) => assert!(is_listed(&reason)),
         Err(e) => assert!(
             e.to_string().len() > "keep-awake unavailable: ".len(),
@@ -109,4 +117,42 @@ fn a_wait_that_counts_sleep_is_never_short() {
             began.elapsed()
         );
     }
+}
+
+/// How often Windows lists this program among those that keep the computer awake. It tells only an
+/// administrator, so `None` on most computers. It names programs, and no reasons.
+#[cfg(windows)]
+fn listed() -> Option<usize> {
+    let out = std::process::Command::new("powercfg.exe")
+        .arg("/requests")
+        .output()
+        .expect("powercfg");
+    let own = std::env::current_exe().expect("exe");
+    let own = own
+        .file_name()
+        .expect("name")
+        .to_string_lossy()
+        .into_owned();
+    let text = String::from_utf8_lossy(&out.stdout);
+    out.status.success().then(|| text.matches(&own).count())
+}
+
+#[cfg(windows)]
+#[test]
+fn windows_lists_each_hold_until_it_is_dropped() {
+    let Some(before) = listed() else {
+        let build_machine = std::env::var_os("GITHUB_ACTIONS").is_some();
+        assert!(!build_machine, "a build machine runs this as administrator");
+        eprintln!("not run: only an administrator sees the list");
+        return;
+    };
+    assert_eq!(before, 0);
+    let first = KeepAwake::acquire("rusty-gui keep-awake a").expect("hold");
+    assert_eq!(first.mechanism(), Mechanism::ExecutionState);
+    assert!(listed() > Some(0), "held");
+    let second = KeepAwake::acquire("rusty-gui keep-awake b").expect("hold");
+    drop(first);
+    assert!(listed() > Some(0), "the other one still holds");
+    drop(second);
+    assert_eq!(listed(), Some(0), "released");
 }

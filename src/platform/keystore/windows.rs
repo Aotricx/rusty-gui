@@ -1,8 +1,10 @@
 //! Windows Credential Manager through `CredWriteW` / `CredReadW`.
 
+use super::parts::{self, Entries};
 use super::{KeyStore, KeyStoreError, check_key};
 use std::ffi::c_void;
 use std::os::windows::ffi::OsStrExt;
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 const CRED_TYPE_GENERIC: u32 = 1;
 const CRED_PERSIST_LOCAL_MACHINE: u32 = 2;
@@ -65,7 +67,8 @@ fn error(code: u32) -> KeyStoreError {
 }
 
 /// Secrets as generic credentials named `service/key`, persisted for this user on this
-/// machine. Values are stored as UTF-8 and limited to 2560 bytes by Windows.
+/// machine. Windows limits one of them to 2560 bytes, so a longer secret is kept in several, whose
+/// names go on with `/rusty-gui-part-`.
 pub struct WindowsCredentialStore {
     service: String,
 }
@@ -78,15 +81,27 @@ impl WindowsCredentialStore {
         }
     }
 
-    fn target(&self, key: &str) -> Vec<u16> {
-        wide(&format!("{}/{key}", self.service))
+    fn target(&self, key: &str) -> String {
+        format!("{}/{key}", self.service)
     }
 }
 
-impl KeyStore for WindowsCredentialStore {
-    fn get(&self, key: &str) -> Result<Option<String>, KeyStoreError> {
-        check_key(key)?;
-        let target = self.target(key);
+/// The entries of this user in the Credential Manager, by their whole name.
+struct Credentials;
+
+impl Credentials {
+    /// A secret in several entries is read and written by one thread at a time.
+    fn turn() -> MutexGuard<'static, ()> {
+        static TURN: Mutex<()> = Mutex::new(());
+        TURN.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+impl Entries for Credentials {
+    const MAX: usize = MAX_BLOB;
+
+    fn read(&self, name: &str) -> Result<Option<Vec<u8>>, KeyStoreError> {
+        let target = wide(name);
         let mut out: *mut Credential = std::ptr::null_mut();
         // SAFETY: NUL-terminated target and a valid out-pointer.
         if unsafe { CredReadW(target.as_ptr(), CRED_TYPE_GENERIC, 0, &mut out) } == 0 {
@@ -110,21 +125,13 @@ impl KeyStore for WindowsCredentialStore {
             CredFree(out.cast());
             bytes
         };
-        String::from_utf8(bytes)
-            .map(Some)
-            .map_err(|_| KeyStoreError::Corrupt("the stored secret is not UTF-8".into()))
+        Ok(Some(bytes))
     }
 
-    fn set(&self, key: &str, value: &str) -> Result<(), KeyStoreError> {
-        check_key(key)?;
-        if value.len() > MAX_BLOB {
-            return Err(KeyStoreError::Backend(format!(
-                "Windows limits a credential to {MAX_BLOB} bytes"
-            )));
-        }
-        let mut target = self.target(key);
+    fn write(&self, name: &str, bytes: &[u8]) -> Result<(), KeyStoreError> {
+        let mut target = wide(name);
         let mut user = wide("rusty-gui");
-        let mut blob = value.as_bytes().to_vec();
+        let mut blob = bytes.to_vec();
         let cred = Credential {
             flags: 0,
             kind: CRED_TYPE_GENERIC,
@@ -141,18 +148,14 @@ impl KeyStore for WindowsCredentialStore {
         };
         // SAFETY: all pointers refer to buffers alive for the call.
         let ok = unsafe { CredWriteW(&cred, 0) };
+        // SAFETY: no preconditions. Asked before anything else can change it.
+        let code = unsafe { GetLastError() };
         blob.fill(0);
-        if ok == 0 {
-            // SAFETY: no preconditions.
-            Err(error(unsafe { GetLastError() }))
-        } else {
-            Ok(())
-        }
+        if ok == 0 { Err(error(code)) } else { Ok(()) }
     }
 
-    fn delete(&self, key: &str) -> Result<(), KeyStoreError> {
-        check_key(key)?;
-        let target = self.target(key);
+    fn remove(&self, name: &str) -> Result<(), KeyStoreError> {
+        let target = wide(name);
         // SAFETY: NUL-terminated target.
         if unsafe { CredDeleteW(target.as_ptr(), CRED_TYPE_GENERIC, 0) } == 0 {
             // SAFETY: no preconditions.
@@ -163,8 +166,61 @@ impl KeyStore for WindowsCredentialStore {
         }
         Ok(())
     }
+}
+
+impl KeyStore for WindowsCredentialStore {
+    fn get(&self, key: &str) -> Result<Option<String>, KeyStoreError> {
+        check_key(key)?;
+        let _turn = Credentials::turn();
+        parts::get(&Credentials, &self.target(key))
+    }
+
+    fn set(&self, key: &str, value: &str) -> Result<(), KeyStoreError> {
+        check_key(key)?;
+        let _turn = Credentials::turn();
+        parts::set(&Credentials, &self.target(key), value)
+    }
+
+    fn delete(&self, key: &str) -> Result<(), KeyStoreError> {
+        check_key(key)?;
+        let _turn = Credentials::turn();
+        parts::delete(&Credentials, &self.target(key))
+    }
 
     fn describe(&self) -> String {
         "Windows Credential Manager".into()
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+
+    /// As every version before this one saved it, and as a break leaves the parts of a new one.
+    #[test]
+    fn an_entry_of_an_earlier_version_is_read_until_a_long_secret_is_complete() {
+        let service = format!("rusty-gui-test-earlier-{}", std::process::id());
+        let store = WindowsCredentialStore::new(&service);
+        let part = |at: usize| format!("{service}/token/rusty-gui-part-a-{at}");
+        Credentials
+            .write(&store.target("token"), b"from before")
+            .unwrap();
+        for at in 0..3 {
+            Credentials.write(&part(at), b"not finished").unwrap();
+        }
+        let before = store.get("token");
+        let long = "new ".repeat(1000);
+        let saved = store.set("token", &long);
+        let after = store.get("token");
+        let third = Credentials.read(&part(2));
+        let deleted = store.delete("token");
+        let left = (0..3).any(|at| Credentials.read(&part(at)).unwrap().is_some());
+        assert_eq!(before.unwrap().as_deref(), Some("from before"));
+        saved.unwrap();
+        assert!(after.unwrap() == Some(long));
+        assert!(third.unwrap().is_none(), "two parts are enough");
+        deleted.unwrap();
+        assert!(!left);
     }
 }

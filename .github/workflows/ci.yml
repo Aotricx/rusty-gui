@@ -43,6 +43,19 @@ jobs:
       - name: Test the animation example
         run: cargo test --example animations
 
+  # Windows Server has no decoder for WebP that works, Windows 11 has one.
+  windows11:
+    name: windows-11-arm (pictures, jobs, stores)
+    timeout-minutes: 25
+    runs-on: windows-11-arm
+    steps:
+      - uses: actions/checkout@v6
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Test what the computer has to bring
+        env:
+          PICTURES_REQUIRED: '1'
+        run: cargo test --no-fail-fast --test system_pictures --test idle_permissions --test keystore --test civil_windows --test job_windows --test daemon_windows
+
   msrv:
     name: MSRV (Rust 1.85)
     timeout-minutes: 15

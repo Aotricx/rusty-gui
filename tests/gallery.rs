@@ -133,6 +133,10 @@ fn every_page_reflows_and_audits_at_both_scroll_limits(compact: bool) {
             ("studio", "Availability"),
             ("charts", "SeriesChart"),
             ("scenes", "A day trip"),
+            ("parts", "Map"),
+            ("booking", "Map"),
+            ("craft", "Pot on the wheel"),
+            ("film", "Preview"),
         ] {
             let mut host = mount(section, mode, compact);
             if compact && matches!(section, "runs" | "desktop" | "browser" | "agents") {
@@ -154,8 +158,12 @@ fn every_page_reflows_and_audits_at_both_scroll_limits(compact: bool) {
                     assert_eq!(bounds(&mut host, "Tabs"), nav);
                 }
             }
-            if compact {
-                assert!(bounds(&mut host, example).y < top.y, "{section}");
+            let now = bounds(&mut host, example);
+            if matches!(section, "booking" | "film") {
+                // An app fits the window. Only its own pages scroll.
+                assert_eq!(now.y, top.y);
+            } else if compact {
+                assert!(now.y < top.y, "{section}");
             }
         }
     }
@@ -711,6 +719,10 @@ fn every_page_audits_in_both_densities(width: u32, compact: bool) {
                 "studio",
                 "charts",
                 "scenes",
+                "parts",
+                "booking",
+                "craft",
+                "film",
                 "glance",
                 "glance-body",
                 "glance-home",
@@ -912,7 +924,7 @@ fn desktop_tabs_use_one_row_when_short_labels_fit_and_keep_focus_on_resize() {
     for mode in [ThemeMode::Light, ThemeMode::Dark] {
         let mut host = mount("themes", mode, false);
         // Wide enough for the full names.
-        host.width = 2400;
+        host.width = 2800;
         press(&mut host, "Themes");
         for width in [1200, 1400, 2000] {
             host.width = width;

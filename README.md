@@ -322,6 +322,8 @@ Because `rusty-gui` ships with `HeadlessHost` and `probe::audit_tree`, an AI age
 - **Voice & Sound:** [`Orb`](docs/site/voice.md), `Waveform`, `SoundTrack`, `RecordButton`, `LiveCaptions`
 - **Living Figures:** [`AnimatedNumber`](docs/site/figures.md), `BarChart`, `ActivityCalendar`, `Gauge`, `GlowFrame`
 - **Fields for More Than Text:** [`TagInput`](docs/site/fields.md), `CodeInput`, `NumberField`, `StarRating`, `RangeSlider`, `PathSlider`, `PullLever`, `DateRangePicker`, `CommandDial`
+- **Parts of an App:** [`MapView`](docs/site/parts.md), `PullUpSheet`, `Shelf`, `PictureCard`, `SlotPicker`, `VariantPicker`, `Basket`, `PaymentField`, `SyncedLyrics`, `HouseModel`, `TearTicket`
+- **Creative Tools:** [`VideoTimeline`](docs/site/creative.md), `MixerDesk`, `PianoRoll`, `PhotoStage`, `AdjustStrip`, `ToneHistogram`, `GradingWheels`, `CurveEditor`, `NodeFlow`, `SketchPad`, `StickerMaker`, `PotteryWheel`
 - **Glance Cards:** [`GlanceBoard`](docs/site/glance-board.md) and small, medium and large cards for [travel](docs/site/glance-travel.md), the [home](docs/site/glance-home.md), [body and health](docs/site/glance-body.md), [time and money](docs/site/glance-time.md), [free time](docs/site/glance-free.md), [work](docs/site/glance-work.md): `WeatherCard`, `Thermostat`, `ActivityRings`, `TimerCard` and more
 - **Charts:** [`SeriesChart`](docs/site/charts.md) for lines, bars and areas, with a guide to the others
 - **Places & Scenes:** [`WeatherPanel`](docs/site/scenes.md), maps, daylight and tides

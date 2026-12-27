@@ -130,7 +130,7 @@ fn weight(w: FontWeight) -> i32 {
     }
 }
 /// The weight, role and slant of a run, packed as hosts and the draw stream read them.
-fn face(w: FontWeight, role: font::FontRole, slant: font::FontStyle) -> i32 {
+pub(crate) fn face(w: FontWeight, role: font::FontRole, slant: font::FontStyle) -> i32 {
     let mono = if role == font::FontRole::Mono {
         MONO
     } else {
@@ -183,6 +183,12 @@ pub(crate) fn stream(scene: &crate::scene::Scene, size: Size) -> Vec<u8> {
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn has_host_fonts() -> bool {
     MEASURE.get().is_some()
+}
+
+/// Says that the next events come from a pen that presses this hard, from 0 to 1. Less than 0 is
+/// no pen.
+pub fn pen(pressure: f32) {
+    crate::input::set_pen((pressure >= 0.).then_some(pressure));
 }
 
 pub(crate) fn read_clipboard() -> Option<Option<String>> {
