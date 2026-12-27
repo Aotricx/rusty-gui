@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `DiffView` says how tall its lines are at a width before it was laid out there, so a page that measures first no longer cuts off the end of a diff with long lines.
 - On Linux a program no longer crashes when it ends while one of its threads opens an encrypted connection.
 - An application in a web page can take the height it needs with `mount(…, {fit: true})`, so that only the page scrolls. The live examples of the documentation do so on phones, and examples no longer show the lines that a doc test hides.
 - `SeriesChart::with_title_size` writes the title of a chart in another size, and `without_title` leaves it out where the app has its own.
@@ -21,7 +22,7 @@
 - **`CompassCard`** turns its dial under a fixed mark. An arc shows how far to turn to reach a place, or how far you are off a direction you hold.
 - **`TrackCard`** stands the way of a run, a ride or a hike in space, as high as the ground was. Drag along the heights to see each place on both pictures.
 - **`WeatherCard`** brings the sky of `WeatherPanel` into three sizes. Go along the temperatures of the day, and the sun and the moon travel over the picture.
-- **`DepartureCard`** says when to leave for the next bus or train. A cancelled one, or one you can no longer reach on foot, makes room for the next, and the card says why.
+- **`DepartureCard`** says when to leave for the next bus or train. A cancelled one, or one you can no longer reach on foot, makes room for the next, and the card says why. It also tells when the platform changed.
 - **`Thermostat`** sets the temperature of a room on a dome you drag, and shows the plan of the day. **`RoomLight`** switches, dims and tints a lamp in the color it gives. [Glance cards for the home](docs/site/glance-home.md)
 - **`CarCharge`** shows how far a car is charged by filling the car itself. Start, stop and set the limit on the card. [Glance cards for the home](docs/site/glance-home.md#carcharge)
 - **`StepsToday`** builds stairs from the steps of each hour, up to the goal of the day. Point at an hour to read it. [Body and health at a glance](docs/site/glance-body.md#stepstoday)

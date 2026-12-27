@@ -52,6 +52,9 @@ struct Sel {
     head: (usize, usize),
 }
 
+/// Rows of each display row, and where a line continues in the next ones.
+type Wrapped = (Vec<u32>, HashMap<(usize, bool), Vec<(usize, usize)>>);
+
 struct Side<'a>(&'a DiffModel, bool);
 impl LineSource for Side<'_> {
     fn line_count(&self) -> usize {
@@ -121,6 +124,9 @@ pub struct DiffView {
     clipboard: Rc<RefCell<dyn Clipboard>>,
     painted: Cell<usize>,
     needs_wrap: bool,
+    /// The layout, the cells of a row and the rows it took when last measured
+    /// before a layout at that width.
+    measured: Cell<Option<(DiffLayout, usize, usize)>>,
     /// The file shown, when the application said which.
     file: Option<String>,
     /// Where other files were left, oldest first.
@@ -177,6 +183,7 @@ impl DiffView {
             clipboard: Rc::new(RefCell::new(SystemClipboard::new())),
             painted: Cell::new(0),
             needs_wrap: true,
+            measured: Cell::new(None),
             file: None,
             places: Vec::new(),
             resume: None,
@@ -386,6 +393,7 @@ impl DiffView {
     pub fn set_wrap(&mut self, wrap: bool) {
         self.wrap = wrap;
         self.needs_wrap = true;
+        self.measured.set(None);
     }
 
     /// The layout actually used after the width fallback.
@@ -495,6 +503,7 @@ impl DiffView {
         self.map_key
             .set((self.effective, self.context, self.expanded.len()));
         self.needs_wrap = true;
+        self.measured.set(None);
         self.sel = None;
         // Row numbers now name other lines.
         self.heights.clear();
@@ -556,38 +565,45 @@ impl DiffView {
         }
     }
 
-    fn panes(&self) -> &[Pane] {
-        if self.effective == DiffLayout::SideBySide {
-            &[Pane::Left, Pane::Right]
-        } else {
-            &[Pane::Unified]
-        }
+    fn panes(&self) -> &'static [Pane] {
+        panes_of(self.effective)
     }
 
     fn pane_geom(&self, p: Pane) -> PaneGeom {
         self.geom[usize::from(p == Pane::Right)]
     }
 
-    fn compute_geometry(&mut self, ctx: &UiContext<'_>) {
-        let v = self.pane.viewport;
-        let pad = ctx.theme.spacing.s2;
-        let num = self.digits() as f32 * self.m.cw + pad * 2.;
-        let marker = self.m.cw + pad;
-        // Code does not touch the edge of the numbers.
-        let air = ctx.theme.spacing.s1;
-        self.effective = if self.pref == DiffLayout::SideBySide
-            && v.width >= ctx.theme.spacing.s8 * SPLIT_MIN_STEPS
+    /// The layout that fits in a view of this width.
+    fn layout_for(&self, width: f32, ctx: &UiContext<'_>) -> DiffLayout {
+        if self.pref == DiffLayout::SideBySide
+            && width >= ctx.theme.spacing.s8 * SPLIT_MIN_STEPS
             && !ctx.compact
         {
             DiffLayout::SideBySide
         } else {
             DiffLayout::Unified
-        };
-        if self.effective == DiffLayout::SideBySide {
+        }
+    }
+
+    /// Where the panes of `layout` stand in the view `v`.
+    fn geometry(
+        &self,
+        v: Rect,
+        layout: DiffLayout,
+        m: Metrics,
+        ctx: &UiContext<'_>,
+    ) -> [PaneGeom; 2] {
+        let mut geom = self.geom;
+        let pad = ctx.theme.spacing.s2;
+        let num = self.digits() as f32 * m.cw + pad * 2.;
+        let marker = m.cw + pad;
+        // Code does not touch the edge of the numbers.
+        let air = ctx.theme.spacing.s1;
+        if layout == DiffLayout::SideBySide {
             let half = ((v.width - 1.) * 0.5).floor();
             for (i, x) in [v.x, v.x + half + 1.].into_iter().enumerate() {
                 let w = if i == 0 { half } else { v.width - half - 1. };
-                self.geom[i] = PaneGeom {
+                geom[i] = PaneGeom {
                     x,
                     w,
                     gutter: num + marker,
@@ -597,7 +613,7 @@ impl DiffView {
             }
         } else {
             let g = num * 2. + marker;
-            self.geom[0] = PaneGeom {
+            geom[0] = PaneGeom {
                 x: v.x,
                 w: v.width,
                 gutter: g,
@@ -605,34 +621,19 @@ impl DiffView {
                 code_w: v.width - g - air,
             };
         }
+        geom
     }
 
-    fn rebuild_wrap(&mut self) {
-        self.needs_wrap = false;
-        let code_w = self
-            .geom
-            .iter()
-            .take(self.panes().len())
-            .map(|g| g.code_w)
-            .fold(f32::MAX, f32::min);
-        let cols = ((code_w / self.m.cw).floor() as usize).max(8);
-        self.wrap_cols = cols;
-        self.breaks.clear();
-        if !self.wrap {
-            self.heights.clear();
-            self.prefix.clear();
-            return;
-        }
-        let n = self.map.len();
-        let panes: Vec<Pane> = self.panes().to_vec();
+    /// How many rows every line of `map` takes with `cols` cells in a row, and
+    /// where they continue.
+    fn wrapped(&self, map: &DisplayMap, layout: DiffLayout, cols: usize) -> Wrapped {
+        let n = map.len();
         let mut heights = Vec::with_capacity(n);
-        let mut prefix = Vec::with_capacity(n + 1);
-        prefix.push(0usize);
+        let mut breaks = HashMap::new();
         for i in 0..n {
             let mut h = 1;
-            let mut found = Vec::new();
-            if let Some(r) = self.map.row(&self.model, i) {
-                for &p in &panes {
+            if let Some(r) = map.row(&self.model, i) {
+                for &p in panes_of(layout) {
                     let Some(t) = self.text_for(&r, p) else {
                         continue;
                     };
@@ -642,20 +643,66 @@ impl DiffView {
                     let starts = row_starts(t, cols, TAB);
                     if !starts.is_empty() {
                         h = h.max(starts.len() + 1);
-                        found.push(((i, p == Pane::Right), starts));
+                        breaks.insert((i, p == Pane::Right), starts);
                     }
                 }
             }
-            self.breaks.extend(found);
             heights.push(h as u32);
-            prefix.push(prefix[i] + h);
         }
-        if prefix.last() == Some(&n) {
-            heights.clear();
-            prefix.clear();
+        (heights, breaks)
+    }
+
+    fn rebuild_wrap(&mut self, cols: usize) {
+        self.needs_wrap = false;
+        self.wrap_cols = cols;
+        self.heights.clear();
+        self.prefix.clear();
+        self.breaks.clear();
+        if !self.wrap {
+            return;
         }
+        let (heights, breaks) = self.wrapped(&self.map, self.effective, cols);
+        self.breaks = breaks;
+        if heights.iter().all(|h| *h == 1) {
+            return;
+        }
+        let mut sum = 0;
+        self.prefix.push(0);
+        self.prefix.extend(heights.iter().map(|h| {
+            sum += *h as usize;
+            sum
+        }));
         self.heights = heights;
-        self.prefix = prefix;
+    }
+
+    /// How tall all lines are in a view of this width, laid out there or not.
+    fn height_at(&self, width: f32, ctx: &UiContext<'_>) -> f32 {
+        let m = metrics(ctx);
+        let layout = self.layout_for(width, ctx);
+        let view = Rect::new(0., 0., width, 0.);
+        let cols = columns(&self.geometry(view, layout, m, ctx), layout, m);
+        if !self.needs_wrap && layout == self.map_key.get().0 && cols == self.wrap_cols {
+            let rows = self.prefix.last().copied().unwrap_or(self.map.len());
+            return rows as f32 * m.row;
+        }
+        if let Some((_, _, rows)) = self.measured.get().filter(|k| (k.0, k.1) == (layout, cols)) {
+            return rows as f32 * m.row;
+        }
+        let other;
+        let map = if layout == self.map_key.get().0 {
+            &self.map
+        } else {
+            other = self.model.display(layout, self.context, &self.expanded);
+            &other
+        };
+        let rows = if self.wrap {
+            let (heights, _) = self.wrapped(map, layout, cols);
+            heights.iter().map(|h| *h as usize).sum()
+        } else {
+            map.len()
+        };
+        self.measured.set(Some((layout, cols, rows)));
+        rows as f32 * m.row
     }
 
     fn max_cols(&self) -> usize {
@@ -1231,6 +1278,21 @@ fn chars_to_bytes(s: &str, ranges: Vec<Range<usize>>) -> Vec<Range<usize>> {
 }
 
 /// The plan held before the first rebuild.
+fn panes_of(layout: DiffLayout) -> &'static [Pane] {
+    if layout == DiffLayout::SideBySide {
+        &[Pane::Left, Pane::Right]
+    } else {
+        &[Pane::Unified]
+    }
+}
+
+/// Cells in a row of the narrowest pane.
+fn columns(geom: &[PaneGeom; 2], layout: DiffLayout, m: Metrics) -> usize {
+    let shown = geom.iter().take(panes_of(layout).len());
+    let code_w = shown.map(|g| g.code_w).fold(f32::MAX, f32::min);
+    ((code_w / m.cw).floor() as usize).max(8)
+}
+
 fn empty_plan() -> DisplayMap {
     DiffModel::from_texts("", "", crate::diff::DiffOptions::default()).display(
         DiffLayout::Unified,
@@ -1254,7 +1316,8 @@ impl Widget for DiffView {
             c.max_height
         } else {
             // Its border goes around the lines. Without it the last line was cut off and a bar came.
-            (self.content_height() + ctx.theme.focus_width).max(ctx.control_height())
+            let border = ctx.theme.focus_width;
+            (self.height_at(w - border, ctx) + border).max(ctx.control_height())
         };
         c.constrain(Size::new(w, h))
     }
@@ -1265,7 +1328,8 @@ impl Widget for DiffView {
         let border = ctx.theme.focus_width * 0.5;
         let viewport = r.inset(crate::Insets::all(border));
         self.pane.viewport = viewport;
-        self.compute_geometry(ctx);
+        self.effective = self.layout_for(viewport.width, ctx);
+        self.geom = self.geometry(viewport, self.effective, self.m, ctx);
         if self.map_key.get().0 != self.effective {
             self.rebuild_map();
         }
@@ -1273,17 +1337,9 @@ impl Widget for DiffView {
         if let Some(position) = &resume {
             self.reopen(position);
         }
-        let cols = {
-            let code_w = self
-                .geom
-                .iter()
-                .take(self.panes().len())
-                .map(|g| g.code_w)
-                .fold(f32::MAX, f32::min);
-            ((code_w / self.m.cw).floor() as usize).max(8)
-        };
+        let cols = columns(&self.geom, self.effective, self.m);
         if self.needs_wrap || cols != self.wrap_cols {
-            self.rebuild_wrap();
+            self.rebuild_wrap(cols);
         }
         let extra = if self.wrap {
             0.

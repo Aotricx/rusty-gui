@@ -354,6 +354,44 @@ fn wrapping_makes_long_lines_taller_and_scrolls_sideways_only_when_off() {
 }
 
 #[test]
+fn a_diff_knows_its_height_at_a_width_before_it_was_laid_out_there() {
+    let long = format!("let x = \"{}\";\n", "word ".repeat(80));
+    let model = || DiffModel::from_texts("a\nold\n", &format!("a\n{long}"), DiffOptions::default());
+    matrix(|c| {
+        let mut seen = Vec::new();
+        for wrap in [true, false] {
+            // The same view goes from one width to the next, as in a window that is resized.
+            let mut kept = DiffView::new(model());
+            kept.set_wrap(wrap);
+            for width in [340., 960., 520.] {
+                let ask = Constraints::loose(Size::new(width, f32::INFINITY));
+                let mut fresh = DiffView::new(model());
+                fresh.set_wrap(wrap);
+                let before = fresh.measure(ask, c);
+                assert_eq!(kept.measure(ask, c), before);
+                let r = Rect::new(0., 0., width, before.height);
+                fresh.layout(r, c);
+                kept.layout(r, c);
+                assert_eq!(fresh.measure(ask, c), before, "{width} wrap {wrap}");
+                seen.push(before.height);
+                // Every line has its place, so nothing is left to scroll to.
+                fresh.handle_event(
+                    &Event::Scroll {
+                        pos: Point::new(100., 20.),
+                        delta_x: 0.,
+                        delta_y: 500.,
+                        modifiers: Modifiers::default(),
+                    },
+                    c,
+                );
+                assert_eq!(fresh.scroll_offset().y, 0.);
+            }
+        }
+        assert!(seen[0] > seen[2] && seen[2] > seen[5], "{seen:?}");
+    });
+}
+
+#[test]
 fn idle_view_never_asks_for_ticks() {
     let c = &UiContext {
         theme: &Theme::default_dark(),
