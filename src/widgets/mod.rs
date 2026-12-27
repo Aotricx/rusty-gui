@@ -536,6 +536,7 @@ pub use vertical_slider::VerticalSlider;
 pub use virtual_list::VirtualList;
 pub use window_root::WindowRoot;
 // Sound made visible.
+pub use fields::recipient_tokens;
 pub use fields::{
     CodeInput, CommandDial, DateRange, DateRangePicker, DialItem, RangeSlider, StarRating, TagInput,
 };

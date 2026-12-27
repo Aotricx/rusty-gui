@@ -54,6 +54,12 @@ if people.take_changed() {
 - **Keyboard.** Tab or Right takes the offered tag. Backspace in the empty field first chooses the last tag, then removes it. Left and Right go from tag to tag.
 - **Draft.** `draft()` is the text that is no tag yet. Look at it before you close a dialog.
 
+### Editable recipients
+
+Use `with_tokenizer(recipient_tokens)` to split a list on commas, semicolons and line breaks outside double quotes. A backslash protects the next character. An unfinished entry stays in the draft. Before submitting, call `commit_draft()` and check both its remainder and `is_valid()`. Use `with_validation` to provide an error message and `invalid_reason(index)` to show it beside the field.
+
+With `with_edit_on_backspace(true)`, press a tag, press Enter on a chosen tag, or press Backspace in an empty field to edit an entry. The cross removes it. `take_edit()` tells the host which value was reopened. A suggestion can replace the draft with `set_draft(text)`.
+
 ## CodeInput
 
 A field for the six digits of a sign-in message. A whole code can be pasted, with spaces or without, and it is ready as soon as the last sign is there.

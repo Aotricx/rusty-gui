@@ -206,6 +206,7 @@ Guide: [fields.md](site/fields.md). See `examples/fields.rs`.
 | Need | Widget | Key Constructors & Methods |
 |---|---|---|
 | Labels, people, addresses as tags | `TagInput` | `TagInput::new(["design"])`, `with_suggestions`, `with_check(fn)`, `tags()`, `take_changed()` |
+| Editable recipients | `TagInput` | `with_tokenizer(recipient_tokens)` respects quotes and escapes. Use `with_edit_on_backspace(true)`, `take_edit()` and `invalid_reason(index)`. Check `commit_draft()` for remaining input. See [people](../examples/people.rs). |
 | A code from a message | `CodeInput` | `CodeInput::new(6).with_groups_of(3)`, `take_completed()`, `set_error` |
 | A rating, or an average | `StarRating` | `StarRating::new(3.5).with_halves(true)`, `with_read_only(true)`, `take_changed()` |
 | From and to on a scale | `RangeSlider` | `RangeSlider::new(min, max, low, high)`, `with_histogram`, `with_min_gap`, `range()` |

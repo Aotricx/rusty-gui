@@ -18,6 +18,8 @@ pub fn tags() -> Box<dyn Widget> {
     Box::new(
         TagInput::new(["ada@example.com", "grace@example.com", "linus"])
             .with_label("Invite people")
+            .with_edit_on_backspace(true)
+            .with_tokenizer(recipient_tokens)
             .with_placeholder("Add an address")
             .with_suggestions([
                 "alan@example.com",

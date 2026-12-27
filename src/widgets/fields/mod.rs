@@ -13,7 +13,7 @@ pub use command_dial::{CommandDial, DialItem};
 pub use date_range::{DateRange, DateRangePicker};
 pub use range_slider::RangeSlider;
 pub use star_rating::StarRating;
-pub use tag_input::TagInput;
+pub use tag_input::{TagInput, recipient_tokens};
 
 use crate::{Canvas, CornerRadii, Rect, Theme, UiContext, WidgetId};
 
