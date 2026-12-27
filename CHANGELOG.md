@@ -28,6 +28,7 @@
 - A `Text` without words is no longer read out as "Empty text", and `WaterDay` begins at "0 ml" instead of "-0 ml".
 - Slanted lines and circles are drawn with less work, pixel for pixel the same. Only what lies near them is looked at.
 - `PdfView::wants_tick` is true from the moment a document is given to it. Before, it was only true once the viewer had been laid out, so an app that asked at once took it for finished.
+- On Windows, a program started with `DaemonDir::spawn` no longer keeps the output of its starter open. Whoever read that output waited until the daemon ended.
 - `platform::process::process_group_members` lists what runs in a group started with `spawn_group_leader`. On Windows that is the job itself, so no helper is missed.
 - **Glance cards** keep everything inside while they grow or shrink, and what a size adds fades in where it belongs. Before, new rows of the weather and directions cards came flying from the corner of the window. A card of your own clips to `GlanceCard::open_area` and paints a part as strong as `GlanceCard::presence`.
 - What a held finger lifts, such as a card of a `KanbanBoard`, now lands where the finger lets go, also inside a page that scrolls, a `Column` or a `PaneGrid`.
