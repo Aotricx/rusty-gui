@@ -2,7 +2,6 @@
 
 ## Unreleased
 
-- **`SeatMap`** Choose seats together while keeping the front, aisles and taken places in view. [Studio](docs/site/studio.md)
 - **`RepeatEditor`** Read a repeat rule in plain words as you choose a frequency, interval, weekdays and ending. Store the draft as `RepeatRule` and call `dates(start)` to plan the series. [Studio](docs/site/studio.md)
 - **`PermissionMatrix`** Compare what each role can do and change individual grants without disturbing locked settings. Press a role for All and None, or a lock to learn why it cannot change. [Studio](docs/site/studio.md)
 - **`ShortcutRecorder`** Capture a key combination or choose a suggested shortcut by touch. Report conflicts with `set_conflict`, restore a default with `set_value` and opt into unmodified printable keys with `with_plain_keys(true)`. [Studio](docs/site/studio.md)

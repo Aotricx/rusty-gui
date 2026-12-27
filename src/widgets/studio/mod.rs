@@ -11,5 +11,3 @@ mod repeat;
 pub use repeat::RepeatEditor;
 mod rule;
 pub use rule::{Frequency, RepeatEnd, RepeatRule};
-mod seats;
-pub use seats::SeatMap;

@@ -8,7 +8,6 @@ pub(crate) const SAMPLES: &[(&str, fn() -> Box<dyn Widget>)] = &[
     ("shortcut", shortcut),
     ("permissions", permissions),
     ("repeat", repeat),
-    ("seats", seats),
     ("group-schedule", meeting),
 ];
 fn meeting() -> Box<dyn Widget> {
@@ -148,19 +147,4 @@ fn repeat() -> Box<dyn Widget> {
         }),
         ..RepeatRule::default()
     }))
-}
-fn seats() -> Box<dyn Widget> {
-    Box::new(
-        SeatMap::new(["A", "B", "C", "D", "E", "F"].map(|r| {
-            [1, 2, 0, 3, 4, 5].map(|n| {
-                if n == 0 || (n == 5 && r == "A") {
-                    String::new()
-                } else {
-                    format!("{r}{n}")
-                }
-            })
-        }))
-        .with_taken(["A1", "A2", "B3", "B4", "B5", "C5", "D1", "D2", "E3", "F1"])
-        .with_selected(["C3", "C4"]),
-    )
 }

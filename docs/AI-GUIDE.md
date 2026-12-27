@@ -257,7 +257,6 @@ Guide: [fields.md](site/fields.md). See `examples/fields.rs`.
 | Record or clear a keyboard shortcut | `ShortcutRecorder` | `ShortcutRecorder::new(action, binding)`, `with_suggestions`, `take_changed()` |
 | Review and edit permissions by role | `PermissionMatrix` | `PermissionMatrix::new(roles, actions)`, `with_grant`, `with_lock`, `granted` |
 | Set a repeating event or reminder | `RepeatEditor` | `RepeatEditor::new().with_start(start).with_rule(rule)`, `RepeatRule::dates`, `RepeatEnd::Until`, `summary()` |
-| Pick seats on a seating plan with aisles and reservations | `SeatMap` | `SeatMap::new(rows)`, `with_taken`, `with_selected`, `selected` |
 | Group scheduling and free times | `Availability` | `Availability::new(day, &[]).with_people(calendars)`, `with_duration`, `take_selection()` |
 | From and to on a scale, trim audio or video at named cues | `RangeSlider` | `RangeSlider::new(min, max, low, high)`, `with_histogram`, `with_named_markers`, `with_kept_length`, `with_min_gap`, `range()` |
 | First and last day | `DateRangePicker` | `with_presets([("Last 7 days", DateRange::new(a, b))])`, `with_limits`, `range()` |

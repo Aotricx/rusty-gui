@@ -431,33 +431,3 @@ fn series_can_end_by_count_or_on_a_date() {
         },
     );
 }
-#[test]
-fn seat_map_preserves_the_aisle_and_skips_unavailable_seats() {
-    exercise(
-        || {
-            SeatMap::new([
-                vec!["A1", "A2", "", "A3", "A4"],
-                vec!["B1", "B2", "", "B3", "B4"],
-            ])
-            .with_taken(["A2"])
-        },
-        |h, t| {
-            press(h, t, "A2");
-            assert!(h.widget.selected().is_empty());
-            press(h, t, "A1");
-            h.press_key(Key::ArrowRight);
-            h.press_key(Key::Enter);
-            assert_eq!(h.widget.selected(), ["A1", "A3"]);
-            press(h, t, "A1");
-            assert_eq!(h.widget.selected(), ["A3"]);
-        },
-    );
-    exercise(
-        || SeatMap::new([["A1", "A2"]]).with_taken(["A1", "A2"]),
-        |h, _| assert!(h.widget.selected().is_empty()),
-    );
-    exercise(
-        || SeatMap::new(Vec::<Vec<String>>::new()),
-        |h, _| assert!(h.widget.selected().is_empty()),
-    );
-}
