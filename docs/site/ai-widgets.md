@@ -482,3 +482,9 @@ cargo run --release --example gallery -- --section workbench
 Use `MoodMeter::unknown` for a missing reading. `reading()` distinguishes missing data from zero. Call `set_value` when the measurement arrives and `clear_reading` if it expires.
 
 Run `cargo run --example ai_workbench -- --widget confidence-gap` to try it. Add `--compact --light --snapshot confidence-gap.png` for a phone preview.
+
+## Revised plan
+
+`Plan::revise` replaces a checklist in place, keeps it open or closed and shows why the next steps changed. Supply the current state of each step, then use `set_step_state` as work finishes.
+
+Run `cargo run --example ai_workbench -- --widget revised-plan` to try it. Add `--compact --light --snapshot revised-plan.png` for a phone preview.

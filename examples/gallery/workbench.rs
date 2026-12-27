@@ -631,7 +631,7 @@ pub fn catalog() -> ToolCatalog {
 
 /// Every sample by the name the example takes, in the order the gallery shows them.
 #[allow(clippy::type_complexity)]
-pub const SAMPLES: [(&str, fn() -> Box<dyn Widget>); 14] = [
+pub const SAMPLES: [(&str, fn() -> Box<dyn Widget>); 15] = [
     ("response-compare", || Box::new(compare())),
     ("token-view", || Box::new(tokens())),
     ("prompt-template", || Box::new(template())),
@@ -645,6 +645,18 @@ pub const SAMPLES: [(&str, fn() -> Box<dyn Widget>); 14] = [
                 ])
                 .with_open(true),
         )
+    }),
+    ("revised-plan", || {
+        let mut plan = Plan::new("Map the inlet");
+        plan.revise(
+            vec![
+                PlanStep::new("Collect the tide records", ActivityState::Done),
+                PlanStep::new("Recheck the north buoy", ActivityState::Working),
+                PlanStep::new("Draw the current paths", ActivityState::Queued),
+            ],
+            "The two gauges disagree. Check the buoy before drawing the map.",
+        );
+        Box::new(plan)
     }),
     ("cost-meter", || Box::new(cost())),
     ("quota-window", || {
