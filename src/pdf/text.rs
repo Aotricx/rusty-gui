@@ -195,41 +195,7 @@ impl PdfText {
     /// Where something is written. Small and capital letters are the same, and so is every
     /// space, also the one between two lines.
     pub fn find(&self, what: &str) -> Vec<Range<usize>> {
-        let fold = |c: char| c.to_lowercase();
-        let what: Vec<char> = what
-            .split_whitespace()
-            .collect::<Vec<_>>()
-            .join(" ")
-            .chars()
-            .flat_map(fold)
-            .collect();
-        if what.is_empty() {
-            return Vec::new();
-        }
-        let mut chars: Vec<(char, Range<usize>)> = Vec::new();
-        for (at, c) in self.text.char_indices() {
-            let range = at..at + c.len_utf8();
-            if c.is_whitespace() {
-                match chars.last_mut() {
-                    Some((' ', last)) => last.end = range.end,
-                    _ => chars.push((' ', range)),
-                }
-            } else {
-                chars.extend(fold(c).map(|c| (c, range.clone())));
-            }
-        }
-        let mut out = Vec::new();
-        let mut at = 0;
-        while at + what.len() <= chars.len() {
-            let here = &chars[at..at + what.len()];
-            if here.iter().zip(&what).all(|((a, _), b)| a == b) {
-                out.push(here[0].1.start..here[what.len() - 1].1.end);
-                at += what.len();
-            } else {
-                at += 1;
-            }
-        }
-        out
+        self.find_with(what, super::SearchOptions::default())
     }
     /// The places of a part of the text, one for each line.
     pub fn rects(&self, range: Range<usize>) -> Vec<Rect> {
@@ -241,7 +207,7 @@ impl PdfText {
             .take_while(|l| l.range.start < range.end)
         {
             let line = before.is_none_or(|b| {
-                self.text[b.range.end..letter.range.start].contains('\n')
+                self.text[b.range.end.min(letter.range.start)..letter.range.start].contains('\n')
                     || !beside(b.rect, letter.rect)
             });
             match out.last_mut() {

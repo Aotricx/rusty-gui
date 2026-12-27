@@ -463,7 +463,7 @@ pub use email::{EmailAction, EmailView};
 pub use event_month::{EventMonth, MonthAction};
 pub use file_browser::{BrowserEntry, BrowserRequest, FileBrowser};
 pub use file_collection::{FileCollection, FileItem, FileLayout};
-pub use file_preview::{FileContent, FilePreview};
+pub use file_preview::{FileContent, FilePreview, ImageMode};
 pub use form_row::FormRow;
 pub use group_selection::{GroupRow, GroupSelection};
 pub use icon::{Icon, IconButton, IconButtonSize, IconButtonVariant, IconName, draw_icon};
@@ -487,7 +487,7 @@ pub use page_columns::{
 @@PageColumns,
 pub use navigation_tree::{NavigationEvent, NavigationNode, NavigationTree};
 pub use pane_grid::PaneGrid;
-pub use pdf_view::{PdfView, PdfViewEvent, PdfZoom};
+pub use pdf_view::{PdfMark, PdfSearchHit, PdfSearchProgress, PdfSearchSession, PdfSelection, PdfView, PdfViewEvent, PdfVisibleHit, PdfZoom};
 pub use phone::{BarKey, KeyBar, PageStack, Pager, PullToRefresh, SwipeAction, SwipeActions, SwipeSide, SwipeTone, TabBar, TabBarItem};
 pub use pick_list::PickList;
 pub use popover::Popover;

@@ -124,6 +124,7 @@ pub use widgets::{ActivityCalendar, AnimatedNumber, BarChart, BarDirection, Gaug
 pub use widgets::{CaptionWord, LiveCaptions, RecordButton, RecordEvent, RecordMode, SoundTrack, SoundTrackEvent, Waveform, WaveformStyle};
 pub use widgets::{CodeInput, CommandDial, DateRange, DateRangePicker, DialItem, RangeSlider, StarRating, TagInput};
 pub use widgets::{CompareSlider, GuidedTour, KanbanBoard, KanbanCard, KanbanColumn, KanbanMove, Step, Stepper, Toast, ToastEvent, ToastPlace, ToastStack, TourEnd, TourStep};
+pub use widgets::{ImageMode, PdfMark, PdfSearchHit, PdfSearchProgress, PdfSearchSession, PdfSelection, PdfVisibleHit};
 // Characters and reactions.
 pub use widgets::{Celebration, Companion, CompanionBubble, CompanionCrew, CompanionPeek, CompanionSize, CompanionState, CrewEvent, CrewMember, HandOff, MoodMeter, MoodReason, MoodScale, Reaction, ReactionBurst, ReactionChange, ReactionCount, ReactionPicker, Species};
 pub use window::{AccessibilityNode, AccessibilityTree, Role, WindowAction, WindowCommandExecutor};

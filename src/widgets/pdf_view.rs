@@ -29,6 +29,12 @@ use std::{
     sync::Arc,
 };
 
+mod marks;
+mod page_issues;
+mod search_session;
+pub use marks::PdfMark;
+pub use search_session::{PdfSearchHit, PdfSearchProgress, PdfSearchSession, PdfVisibleHit};
+
 const PAGES: u64 = 1;
 const BACK: u64 = 2;
 const ON: u64 = 3;
@@ -116,6 +122,17 @@ struct Lock {
     hint: Rect,
 }
 
+/// The selected portion of one loaded page, in document coordinates.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PdfSelection {
+    /// Page number starting at zero.
+    pub page: usize,
+    /// UTF-8 byte offsets in the page text.
+    pub range: Range<usize>,
+    /// Line rectangles in points before the view's rotation.
+    pub lines: Vec<Rect>,
+}
+
 /// A place in the text of a page.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 struct Spot {
@@ -156,6 +173,9 @@ enum Unit {
 /// ```
 pub struct PdfView {
     shell: Shell,
+    issues: page_issues::Issues,
+    marks: marks::Marks,
+    session: PdfSearchSession,
     source: Box<dyn PdfSource>,
     stage: Stage,
     summary: PdfSummary,
@@ -239,6 +259,9 @@ impl PdfView {
         shell.nav.focus_on(PAGES);
         Self {
             shell,
+            issues: page_issues::Issues::default(),
+            marks: marks::Marks::default(),
+            session: PdfSearchSession::default(),
             source: Box::new(source),
             stage: Stage::Opening,
             summary: PdfSummary::default(),
@@ -407,6 +430,81 @@ impl PdfView {
             }
         }
         out
+    }
+
+    /// Selected text ranges and lines in reading order. Unloaded pages are omitted.
+    #[must_use]
+    pub fn selection_ranges(&self) -> Vec<PdfSelection> {
+        let mut ranges: Vec<_> = self
+            .texts
+            .iter()
+            .filter_map(|(&page, read)| {
+                let range = self.chosen(page).filter(|r| !r.is_empty())?;
+                let lines = read.text.rects(range.clone());
+                Some(PdfSelection { page, range, lines })
+            })
+            .collect();
+        ranges.sort_unstable_by_key(|s| s.page);
+        ranges
+    }
+
+    /// Whether the pointer is still dragging a text selection.
+    #[must_use]
+    pub fn is_selecting(&self) -> bool {
+        self.dragging.is_some() && self.select.is_some()
+    }
+
+    /// The interval of pages in the viewport, empty until laid out and open.
+    #[must_use]
+    pub fn visible_pages(&self) -> Range<usize> {
+        if matches!(self.stage, Stage::Open) {
+            self.seen()
+        } else {
+            0..0
+        }
+    }
+
+    /// Project a box in original page points into logical window coordinates.
+    /// Returns only the intersection with the paper and the viewport.
+    #[must_use]
+    pub fn page_rect(&self, page: usize, rect: Rect) -> Option<Rect> {
+        if !self.visible_pages().contains(&page)
+            || rect.is_empty()
+            || ![rect.x, rect.y, rect.width, rect.height]
+                .iter()
+                .all(|v| v.is_finite())
+        {
+            return None;
+        }
+        let paper = self.place(page).intersection(&self.pane.viewport)?;
+        self.over(page, rect).intersection(&paper)
+    }
+
+    /// Page and original point at the center of the reading line, a third down
+    /// the viewport. A gap resolves to the nearest edge of the page being read.
+    #[must_use]
+    pub fn reading_position(&self) -> Option<(usize, Point)> {
+        let page = self.page;
+        if !self.visible_pages().contains(&page) {
+            return None;
+        }
+        let view = self.pane.viewport;
+        let r = self.place(page);
+        let k = self.k(page);
+        let local = Point::new(
+            (view.center().x - r.x).clamp(0., r.width) / k,
+            (view.y + view.height / 3. - r.y).clamp(0., r.height) / k,
+        );
+        Some((page, self.unturned(page, local)))
+    }
+
+    /// Effective zoom of the current page in units of [`PdfZoom::Scale`].
+    /// Also reports manual zoom. Absent before layout or without an open page.
+    #[must_use]
+    pub fn fit_scale(&self) -> Option<f32> {
+        self.visible_pages()
+            .contains(&self.page)
+            .then(|| self.percent())
     }
 
     // Where the pages are.
@@ -716,7 +814,8 @@ impl PdfView {
             return;
         }
         if self.settled >= SETTLE_MS {
-            let wanted = self.wanted();
+            let mut wanted = self.wanted();
+            self.issues.filter_parts(&mut wanted);
             if wanted != self.asked {
                 self.source.ask(PdfAsk::Draw(wanted.clone()));
                 self.asked = wanted;
@@ -731,7 +830,10 @@ impl PdfView {
             self.texts.retain(|page, _| kept.contains(page));
         }
         for page in seen.chain(copied.into_iter().flatten()) {
-            if !self.texts.contains_key(&page) && self.reading.insert(page) {
+            if !self.texts.contains_key(&page)
+                && !self.issues.blocks_text(page)
+                && self.reading.insert(page)
+            {
                 self.source.ask(PdfAsk::Read(page));
             }
         }
@@ -741,6 +843,26 @@ impl PdfView {
         let mut changed = false;
         while let Some(news) = self.source.news() {
             changed = true;
+            if matches!(
+                news,
+                PdfNews::Opened(_) | PdfNews::Failed(_) | PdfNews::Locked { .. }
+            ) {
+                self.issues.reset();
+                self.asked.clear();
+                self.reading.clear();
+                self.pictures.clear();
+                self.texts.clear();
+                self.select = None;
+                self.copying = false;
+                if matches!(self.stage, Stage::Open) {
+                    self.session.cancel();
+                    self.set_marks(Vec::new());
+                    self.query.clear();
+                    self.hits.clear();
+                    self.hit = None;
+                    self.searched = true;
+                }
+            }
             match news {
                 PdfNews::Opened(summary) => {
                     self.summary = summary;
@@ -782,6 +904,7 @@ impl PdfView {
                     self.stage = Stage::Failed(why);
                 }
                 PdfNews::Drawn(part, picture) => {
+                    self.issues.drawn(part);
                     self.asked.retain(|p| *p != part);
                     if part.turns % 4 != self.turns || part.page >= self.page_count() {
                         continue;
@@ -808,22 +931,14 @@ impl PdfView {
                         PdfTarget::Page { page, .. } => *page < self.summary.sizes.len(),
                     });
                     self.reading.remove(&page);
+                    self.finish_read(page, &text);
                     self.texts.insert(page, Read { text, links });
                     if self.copying {
                         self.copy();
                     }
                 }
                 PdfNews::Found { what, page, places } if what == self.query => {
-                    let new = self.hits.len();
-                    self.hits.extend(
-                        places
-                            .into_iter()
-                            .filter(|l| !l.is_empty())
-                            .map(|lines| Hit { page, lines }),
-                    );
-                    if self.hit.is_none() && page >= self.page && self.hits.len() > new {
-                        self.show_hit(new);
-                    }
+                    self.accept_hits(page, places);
                 }
                 PdfNews::Searched(what) if what == self.query => {
                     self.searched = true;
@@ -834,7 +949,7 @@ impl PdfView {
                 PdfNews::Found { .. } | PdfNews::Searched(_) => {}
             }
         }
-        changed
+        self.receive_issues() || changed
     }
     fn unlock(&mut self) -> EventResponse {
         if let Stage::Locked(lock) = &mut self.stage {
@@ -854,6 +969,7 @@ impl PdfView {
         if what == self.query {
             return;
         }
+        self.issues.clear_search();
         what.clone_into(&mut self.query);
         self.hits.clear();
         self.hit = None;
@@ -1241,6 +1357,18 @@ impl PdfView {
                 }
             }
         }
+        for hit in self.session.visible_hits(self) {
+            for line in hit.lines {
+                c.fill_rect(
+                    line,
+                    p.warning.with_alpha(if hit.active { 0.4 } else { 0.22 }),
+                );
+                if hit.active {
+                    c.stroke_rounded_rect(line, CornerRadii::ZERO, t.border_width(), p.focus);
+                }
+            }
+        }
+        self.marks.highlights(c, ctx);
         if ctx.is_focused(self.shell.id) {
             self.mark(c.current_clip());
         }
@@ -1461,7 +1589,9 @@ impl PdfView {
                 let mut r = self.shell.nav.handle(e, ctx, self.shell.id).0;
                 r.cursor = Some(if self.pane.on_bar(pos, ctx) {
                     CursorIcon::Default
-                } else if self.link_at(pos, slop).is_some() {
+                } else if self.shell.nav.hover.is_some_and(|k| k >= marks::FIRST)
+                    || self.link_at(pos, slop).is_some()
+                {
                     CursorIcon::Pointer
                 } else if self.on_text(pos) {
                     CursorIcon::Text
@@ -1539,6 +1669,10 @@ impl PdfView {
             }
         }
         if key == Key::Escape {
+            if self.marks.cancel() {
+                self.shell.nav.focus_on(PAGES);
+                return Some(EventResponse::HANDLED_REPAINT);
+            }
             if self.finding {
                 return Some(self.close_find());
             }
@@ -1546,6 +1680,19 @@ impl PdfView {
                 return Some(EventResponse::HANDLED_REPAINT);
             }
             return None;
+        }
+        if !m.alt
+            && !m.primary()
+            && (key == Key::function(3)
+                || (key == Key::Enter && on == Some(PAGES) && self.link.is_none()))
+        {
+            if self.session.active() {
+                self.step_search(m.shift);
+                return Some(waiting());
+            }
+            if key == Key::function(3) && self.finding {
+                return Some(self.next_hit(m.shift));
+            }
         }
         if on == Some(QUERY) && key == Key::Enter {
             return Some(self.next_hit(m.shift));
@@ -1714,11 +1861,22 @@ impl Model for PdfView {
                     .described(at)
                     .role(AccessRole::ScrollArea),
             );
+            self.retry_buttons(&mut doc, ctx);
+            self.marks.buttons(&mut doc, view, &self.shell, ctx);
         }
         doc
     }
     fn activate(&mut self, key: u64, _: &UiContext<'_>) -> EventResponse {
         match key {
+            page_issues::RETRY.. => {
+                if self.retry_page((key - page_issues::RETRY) as usize) {
+                    self.shell.nav.focus_on(PAGES);
+                    waiting()
+                } else {
+                    EventResponse::IGNORED
+                }
+            }
+            marks::FIRST.. => self.marks.activate(key, &mut self.shell.nav),
             BACK => self.hop(false),
             ON => self.hop(true),
             SMALLER => self.step_zoom(false, None),
@@ -1762,6 +1920,24 @@ impl Model for PdfView {
             self.pressed_link = None;
             self.link = None;
             self.pane.handle(e, ScrollAxes::BOTH, ctx);
+            return None;
+        }
+        if let Event::PointerDown { pos, .. } | Event::MultiClick { pos, .. } = e {
+            if self
+                .shell
+                .nav
+                .stops()
+                .iter()
+                .any(|s| s.key >= marks::FIRST && s.rect.contains_half_open(*pos))
+            {
+                self.link = None;
+                return None;
+            }
+            self.marks.cancel();
+        }
+        if matches!(e, Event::PointerUp { .. })
+            && self.shell.nav.pressed.is_some_and(|k| k >= marks::FIRST)
+        {
             return None;
         }
         self.pointer(e, ctx)
@@ -1844,6 +2020,7 @@ impl Widget for PdfView {
             self.moved();
             self.need();
         }
+        self.project_marks(ctx);
         let lock = self.lay_lock(view, ctx);
         let mut node = model_layout(self, r, ctx);
         if !lock.is_empty() {

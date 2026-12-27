@@ -62,6 +62,7 @@ pub use crate::widgets::{ActivityCalendar, AnimatedNumber, BarChart, BarDirectio
 pub use crate::widgets::{CaptionWord, LiveCaptions, RecordButton, RecordEvent, RecordMode, SoundTrack, SoundTrackEvent, Waveform, WaveformStyle};
 pub use crate::widgets::{CodeInput, CommandDial, DateRange, DateRangePicker, DialItem, RangeSlider, StarRating, TagInput};
 pub use crate::widgets::{CompareSlider, GuidedTour, KanbanBoard, KanbanCard, KanbanColumn, KanbanMove, Step, Stepper, Toast, ToastEvent, ToastPlace, ToastStack, TourEnd, TourStep};
+pub use crate::widgets::{ImageMode, PdfMark, PdfSearchHit, PdfSearchProgress, PdfSearchSession, PdfSelection, PdfVisibleHit};
 // Characters and reactions.
 pub use crate::widgets::{Celebration, Companion, CompanionBubble, CompanionCrew, CompanionPeek, CompanionSize, CompanionState, CrewEvent, CrewMember, HandOff, MoodMeter, MoodReason, MoodScale, Reaction, ReactionBurst, ReactionChange, ReactionCount, ReactionPicker, Species};
 pub use crate::window::{AccessibilityNode, AccessibilityTree, Role, WindowAction, WindowCommand, WindowCommandExecutor, WindowRegistry, WindowSettings, WindowState};
