@@ -17,6 +17,8 @@
 //! Then five lines here: the module, the screen and its page in [`open`], its name in
 //! [`SCREENS`], and the target that `--snapshot` opens. The test `workplace` checks every entry of
 //! [`SCREENS`] in both themes and both sizes. Add one test there for each thing a person does.
+#[path = "assistant.rs"]
+pub mod assistant;
 #[path = "chat.rs"]
 pub mod chat;
 // The model answers for all screens. Not each program that uses it needs all of it.
@@ -40,6 +42,9 @@ use std::{cell::RefCell, rc::Rc};
 
 /// The names `--snapshot` takes, and what each shows.
 pub const SCREENS: &[(&str, &str)] = &[
+    ("assistant", "Assistant threads"),
+    ("approval", "A proposed mail"),
+    ("answer", "A long answer with code and a table"),
     ("home", "What today brings"),
     ("chat", "A group with a long history"),
     ("mail", "The inbox"),
@@ -81,6 +86,7 @@ struct Frame {
     pages: Shared<Pages>,
     more: Shared<List>,
     screens: Vec<(&'static str, Box<dyn Screen>)>,
+    word_ms: f32,
     seen: u64,
     deep: Option<bool>,
 }
@@ -180,6 +186,7 @@ impl Frame {
         if let Some(screen) = self.screen() {
             screen.react(root, event);
         }
+        assistant::advance(&self.desk, root, event, &mut self.word_ms);
         while let Some(event) = root.child.take_event() {
             if let ToastEvent::Action(id) = event {
                 if let Ok(token) = id.parse() {
@@ -230,6 +237,7 @@ pub fn open(screen: &str) -> App {
     let desk = Desk::new(store.clone());
     let s = space();
 
+    let (assistant, assistant_view) = assistant::Assistant::new(desk.clone());
     let (home, home_view) = home::Home::new(desk.clone());
     let (chat, chat_view) = chat::Chats::new(desk.clone());
     let (mail, mail_view) = mail::Mails::new(desk.clone());
@@ -254,6 +262,7 @@ pub fn open(screen: &str) -> App {
     );
     let pages = shared(
         Pages::new()
+            .push("assistant", assistant_view)
             .push("home", home_view)
             .push("chat", chat_view)
             .push("mail", mail_view)
@@ -306,16 +315,20 @@ pub fn open(screen: &str) -> App {
         pages,
         more,
         screens: vec![
+            ("assistant", Box::new(assistant)),
             ("home", Box::new(home)),
             ("chat", Box::new(chat)),
             ("mail", Box::new(mail)),
         ],
+        word_ms: 0.,
         seen: 0,
         deep: None,
     };
     let mut root: Root =
         WindowRoot::new(ToastStack::new(Responsive::new(phone, wide))).with_margin(0.);
     match screen {
+        "approval" => desk.go(Target::Thread(501)),
+        "answer" => desk.go(Target::Thread(504)),
         "chat" => desk.go(Target::Chat("exhibition", None)),
         "message" => desk.go(Target::Mail(1)),
         "compose" => desk.go(Target::Command("compose")),
