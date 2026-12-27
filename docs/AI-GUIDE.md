@@ -253,6 +253,7 @@ Guide: [glance-home.md](site/glance-home.md) for the home. See `examples/glance_
 |---|---|---|
 | Set the temperature of a room | `Thermostat` | `Thermostat::new("Hall", 21.5).with_now(19.)`, `with_range(60., 86., 1.)`, `with_activity(ClimateActivity::Heating)`, `with_mode`, `with_plan([ClimatePeriod::new(1350, 17., "Night")], minute)`, `take_change()` |
 | Switch, dim and tint a lamp | `RoomLight` | `RoomLight::new("Desk", 70.).with_kelvin(2700., [2200., 6500.])`, `with_scenes([LightScene::new("Reading", 80.)])`, `set_on`, `set_level`, `take_changes()` |
+| See where the power of a house comes from and goes to | `HomeEnergy` | `HomeEnergy::new("Home", EnergyReading::new(1.3).with_solar(4.2).with_battery(82., 1.8).with_grid(-1.1))`, `with_time(minute)`, `with_day([(minute, reading)])`, `set_reading`, `looked_at()` |
 
 ### Living Figures
 

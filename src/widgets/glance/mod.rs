@@ -6,6 +6,8 @@
 use super::{draw_icon, line_label};
 use crate::{font, prelude::*};
 
+mod home_energy;
+pub use home_energy::*;
 mod home_parts;
 mod room_light;
 pub use room_light::*;

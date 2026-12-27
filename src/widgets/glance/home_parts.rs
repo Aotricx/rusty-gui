@@ -636,11 +636,18 @@ pub(super) fn light(
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Sign {
     Fan,
+    Battery,
+    Bolt,
 }
 impl Sign {
     /// Closed shapes, and lines.
     const fn paths(self) -> (&'static str, &'static str) {
         match self {
+            Self::Battery => (
+                "",
+                "M4.5 7H17.5A2 2 0 0 1 19.5 9V15A2 2 0 0 1 17.5 17H4.5A2 2 0 0 1 2.5 15V9A2 2 0 0 1 4.5 7ZM22 10.5V13.5M6.5 11V13M10 11V13",
+            ),
+            Self::Bolt => ("", "M13 2.5L4.5 13.5H11L10 21.5L19.5 10H12.5Z"),
             Self::Fan => (
                 "M11.2 10C8.4 8.2 8 3 12 2.6C15.6 2.4 16.2 6.4 13.2 10ZM14 11.2C15.8 8.4 21 8 21.4 12C21.6 15.6 17.6 16.2 14 13.2ZM12.8 14C15.6 15.8 16 21 12 21.4C8.4 21.6 7.8 17.6 10.8 14ZM10 12.8C8.2 15.6 3 16 2.6 12C2.4 8.4 6.4 7.8 10 10.8Z",
                 "",
