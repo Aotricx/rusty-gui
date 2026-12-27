@@ -589,3 +589,17 @@ fn a_shortcut_is_one_line_and_leaves_typing_alone() {
     assert!(said(&mut host));
     assert!(host.press_keys("secondary-nothing").is_err());
 }
+
+#[test]
+fn a_row_that_fills_does_so_however_deep_it_stands_in_columns() {
+    let row = Row::new()
+        .push_sized(Checkbox::new("Walk"), Sizing::fill())
+        .push(Button::new("Edit"));
+    let list = shared(Column::new().push(row));
+    let page = Column::new()
+        .push(Text::new("Today"))
+        .push(Container::new(Column::new().push(list)));
+    let screen = WindowRoot::new(page);
+    let mut host = HeadlessHost::new(screen, Theme::default_dark(), 640, 300, 1., false);
+    assert_eq!(place(&mut host, "Edit").right(), 640. - 24.);
+}

@@ -37,6 +37,9 @@ impl<W: Widget> Widget for Themer<W> {
     fn wants_tick(&self) -> bool {
         self.child.wants_tick()
     }
+    fn fills_width(&self) -> bool {
+        self.child.fills_width()
+    }
     fn measure(&self, l: Constraints, c: &UiContext<'_>) -> Size {
         self.child.measure(
             l,

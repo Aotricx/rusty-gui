@@ -121,9 +121,18 @@ impl Group {
             .items
             .iter()
             .map(|i| {
+                // A row in a column whose child fills the width needs the width to fill.
+                let wide = a == Axis::Vertical
+                    && i.sizing.width == Length::Shrink
+                    && i.child.fills_width();
+                let sizing = if wide {
+                    i.sizing.with_width(Length::Fill)
+                } else {
+                    i.sizing
+                };
                 FlexItem::new(i.child.id(), "", WidgetRole::Container)
                     .with_intrinsic(i.child.measure(l, c))
-                    .with_sizing(i.sizing)
+                    .with_sizing(sizing)
             })
             .collect();
         if a == Axis::Horizontal {
@@ -205,6 +214,12 @@ impl Widget for Group {
 
     fn wants_tick(&self) -> bool {
         self.items.iter().any(|i| i.child.wants_tick())
+    }
+    fn fills_width(&self) -> bool {
+        self.items.iter().any(|i| {
+            let fill = matches!(i.sizing.width, Length::Fill | Length::FillPortion(_));
+            fill || i.sizing.width == Length::Shrink && i.child.fills_width()
+        })
     }
     fn measure(&self, l: Constraints, c: &UiContext<'_>) -> Size {
         let max = Size::new(l.max_width, l.max_height);
@@ -430,6 +445,9 @@ macro_rules! group {
             fn wants_tick(&self) -> bool {
                 self.0.wants_tick()
             }
+            fn fills_width(&self) -> bool {
+                self.0.fills_width()
+            }
             fn measure(&self, l: Constraints, c: &UiContext<'_>) -> Size {
                 self.0.measure(l, c)
             }
@@ -587,6 +605,9 @@ impl<W: Widget> Widget for Container<W> {
     fn wants_tick(&self) -> bool {
         self.child.wants_tick()
     }
+    fn fills_width(&self) -> bool {
+        self.child.fills_width()
+    }
     fn measure(&self, l: Constraints, c: &UiContext<'_>) -> Size {
         let size = Size::new(l.max_width, l.max_height);
         let item = self.item(size, Sizing::shrink(), c);
@@ -598,6 +619,8 @@ impl<W: Widget> Widget for Container<W> {
         self.bounds = r;
         let sizing = if self.fill {
             Sizing::fill()
+        } else if self.child.fills_width() {
+            Sizing::shrink().with_width(Length::Fill)
         } else {
             Sizing::shrink()
         };
@@ -736,6 +759,9 @@ impl Widget for Pages {
     }
     fn wants_tick(&self) -> bool {
         self.page().is_some_and(Widget::wants_tick)
+    }
+    fn fills_width(&self) -> bool {
+        self.page().is_some_and(Widget::fills_width)
     }
     fn tick_interval_ms(&self) -> Option<f32> {
         self.page().and_then(Widget::tick_interval_ms)

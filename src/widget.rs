@@ -135,6 +135,16 @@ pub trait Widget {
     fn tick_interval_ms(&self) -> Option<f32> {
         None
     }
+
+    /// Whether something in this widget should take all the width there is, such as a child of a
+    /// [`Row`](crate::widgets::Row) with [`Sizing::fill`](crate::Sizing::fill).
+    ///
+    /// A [`Column`](crate::widgets::Column) then gives it its whole width, although
+    /// [`Self::measure`] tells the least it needs. A widget around another one hands the question on.
+    fn fills_width(&self) -> bool {
+        false
+    }
+
     /// Performs an assistive-technology `action` aimed at the accessibility node `target`.
     ///
     /// The default implementation handles actions aimed at this widget's own [`Self::id`] by
@@ -180,6 +190,9 @@ impl<W: Widget + ?Sized> Widget for Box<W> {
     }
     fn tick_interval_ms(&self) -> Option<f32> {
         (**self).tick_interval_ms()
+    }
+    fn fills_width(&self) -> bool {
+        (**self).fills_width()
     }
     fn handle_accessibility_action(
         &mut self,
@@ -239,6 +252,9 @@ impl<W: Widget + ?Sized> Widget for Shared<W> {
     }
     fn tick_interval_ms(&self) -> Option<f32> {
         self.borrow().tick_interval_ms()
+    }
+    fn fills_width(&self) -> bool {
+        self.borrow().fills_width()
     }
     fn handle_accessibility_action(
         &mut self,
