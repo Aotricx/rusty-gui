@@ -264,7 +264,7 @@ fn song() -> impl Iterator<Item = f32> {
 }
 fn music(size: GlanceSize, state: GlanceState) -> Box<dyn Widget> {
     // Beside the live ones: it waits.
-    let track = Track::new("Low Tide", "Paper Harbour")
+    let track = PlayingTrack::new("Low Tide", "Paper Harbour")
         .with_album("Slow Weather")
         .with_length(Duration::from_secs(235))
         .with_peaks(song());
@@ -277,7 +277,7 @@ fn music(size: GlanceSize, state: GlanceState) -> Box<dyn Widget> {
     )
 }
 fn radio(size: GlanceSize, state: GlanceState) -> Box<dyn Widget> {
-    let track = Track::new("Evening on the Coast", "Radio Lantern");
+    let track = PlayingTrack::new("Evening on the Coast", "Radio Lantern");
     Box::new(
         NowPlaying::new(track)
             .with_playing(true)

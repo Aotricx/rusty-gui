@@ -633,8 +633,8 @@ fn a_screen_reader_presses_twice_and_an_offline_lock_takes_nothing() {
 const fn seconds(s: u64) -> Duration {
     Duration::from_secs(s)
 }
-fn song() -> Track {
-    Track::new("Low Tide", "Paper Harbour")
+fn song() -> PlayingTrack {
+    PlayingTrack::new("Low Tide", "Paper Harbour")
         .with_album("Slow Weather")
         .with_length(seconds(200))
         .with_peaks(peaks(&[0.2, -0.5, 0.9, 0.4], 4))
@@ -644,15 +644,15 @@ fn song() -> Track {
 fn music_stands_right_in_every_size_and_state() {
     let cover = Arc::new(ImageData::from_solid(8, 4, Color::rgb(200, 40, 40)));
     let long = "A title of many words that no card has room for";
-    let make = |track: &Track, size, state| {
+    let make = |track: &PlayingTrack, size, state| {
         let card = NowPlaying::new(track.clone()).with_position(seconds(84));
         card.with_liked(true).with_size(size).with_state(state)
     };
     everywhere(|size, state| make(&song(), size, state));
     for track in [
         song().with_cover(cover),
-        Track::new(long, long).with_album(long),
-        Track::default(),
+        PlayingTrack::new(long, long).with_album(long),
+        PlayingTrack::default(),
     ] {
         everywhere_moving(true, |size, state| {
             make(&track, size, state).with_playing(true)
@@ -723,7 +723,7 @@ fn seconds_go_by_only_while_it_plays_and_stop_at_the_end() {
     pass(&mut h, 3000);
     assert_eq!(h.widget.position(), seconds(200));
     h.widget
-        .set_track(Track::new("Harbour Lights", "Paper Harbour"));
+        .set_track(PlayingTrack::new("Harbour Lights", "Paper Harbour"));
     h.widget.set_playing(false);
     pass(&mut h, 1000);
     assert_eq!(h.widget.position(), Duration::ZERO);

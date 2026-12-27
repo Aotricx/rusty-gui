@@ -350,10 +350,10 @@ alt: A song with a sunset over the sea on its cover and the record half out of i
 ```
 
 ```rust
-use rusty_gui::{NowPlaying, PlayChange, Track};
+use rusty_gui::{NowPlaying, PlayChange, PlayingTrack};
 use std::time::Duration;
 
-let song = Track::new("Low Tide", "Paper Harbour")
+let song = PlayingTrack::new("Low Tide", "Paper Harbour")
     .with_album("Slow Weather")
     .with_length(Duration::from_secs(235));
 let mut card = NowPlaying::new(song)
@@ -364,7 +364,7 @@ let mut card = NowPlaying::new(song)
 match card.take_change() {
     Some(PlayChange::Playing(on)) => println!("play: {on}"),
     Some(PlayChange::Seek(to)) => println!("go to {to:?}"),
-    Some(PlayChange::Next) => card.set_track(Track::new("Two Sails", "Paper Harbour")),
+    Some(PlayChange::Next) => card.set_track(PlayingTrack::new("Two Sails", "Paper Harbour")),
     Some(PlayChange::Previous) => card.set_position(Duration::ZERO),
     Some(PlayChange::Liked(liked)) => println!("favorite: {liked}"),
     None => {}
@@ -376,7 +376,7 @@ The card plays nothing itself, so it also fits a speaker in another room. With a
 `set_playing` and `set_position` when your source reports. In between, the card counts
 the seconds.
 
-`Track::with_cover` takes a picture. Without one the card draws a cover, always the same
+`PlayingTrack::with_cover` takes a picture. Without one the card draws a cover, always the same
 for one album. `with_peaks` takes the loudness from `media::peaks` and turns the line in
 Large into a waveform. Leave out `with_length` for a broadcast.
 

@@ -699,7 +699,7 @@ fn now_playing() {
             part * (0.62 + 0.38 * ((i * 7919 % 101) as f32 / 100.))
         })
     };
-    let song = Track::new("Low Tide", "Paper Harbour")
+    let song = PlayingTrack::new("Low Tide", "Paper Harbour")
         .with_album("Slow Weather")
         .with_length(Duration::from_secs(235))
         .with_peaks(wave(0));
@@ -741,7 +741,7 @@ fn now_playing() {
     r.approach(next);
     r.press(3);
     assert_eq!(r.host.widget.take_change(), Some(PlayChange::Next));
-    let song = Track::new("Two Sails", "Paper Harbour")
+    let song = PlayingTrack::new("Two Sails", "Paper Harbour")
         .with_album("Small Boats")
         .with_length(Duration::from_secs(198))
         .with_peaks(wave(50));

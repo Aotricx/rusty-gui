@@ -17,7 +17,7 @@ use std::{sync::Arc, time::Duration};
 
 /// A piece of music, a broadcast or a book that is read aloud.
 #[derive(Clone, Debug, Default)]
-pub struct Track {
+pub struct PlayingTrack {
     title: String,
     artist: String,
     album: String,
@@ -27,7 +27,7 @@ pub struct Track {
     /// The hue of the cover, and how colorful it is.
     hue: Option<(f32, f32)>,
 }
-impl Track {
+impl PlayingTrack {
     /// What it is called and who made it.
     pub fn new(title: impl Into<String>, artist: impl Into<String>) -> Self {
         Self {
@@ -146,9 +146,9 @@ impl Default for PlayWords {
 /// [`Self::set_position`]. Between two reports it counts the seconds by itself.
 ///
 /// ```
-/// use rusty_gui::{NowPlaying, PlayChange, Track};
+/// use rusty_gui::{NowPlaying, PlayChange, PlayingTrack};
 /// use std::time::Duration;
-/// let track = Track::new("Low Tide", "Paper Harbour").with_length(Duration::from_secs(235));
+/// let track = PlayingTrack::new("Low Tide", "Paper Harbour").with_length(Duration::from_secs(235));
 /// let mut card = NowPlaying::new(track).with_playing(true);
 /// card.set_position(Duration::from_secs(90));
 /// assert_eq!(card.position().as_secs(), 90);
@@ -159,7 +159,7 @@ pub struct NowPlaying {
     id: WidgetId,
     card: GlanceCard,
     controls: Controls,
-    track: Track,
+    track: PlayingTrack,
     playing: bool,
     position: Duration,
     /// Where the hand holds the position.
@@ -197,7 +197,7 @@ const STEP: f64 = 5.;
 
 impl NowPlaying {
     /// A card for `track`, which waits.
-    pub fn new(track: Track) -> Self {
+    pub fn new(track: PlayingTrack) -> Self {
         Self {
             id: WidgetId::next(),
             card: GlanceCard::new(),
@@ -252,7 +252,7 @@ impl NowPlaying {
         self.position
     }
     /// Shows another track, from its beginning.
-    pub fn set_track(&mut self, track: Track) {
+    pub fn set_track(&mut self, track: PlayingTrack) {
         self.track = track;
         self.position = Duration::ZERO;
         self.hand = None;
