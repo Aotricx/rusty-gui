@@ -40,3 +40,10 @@ the current window. **Refresh** advances the sample by a minute.
 Choose a time span to see file requests grouped by hour. Select a bar or use the
 arrow keys to inspect an operation. The error list names the people affected.
 Retries count as separate failures. **Refresh** shows another minute of activity.
+
+## Sessions
+
+Choose **Sessions** above the assistant’s threads. Search by title or model and
+switch between rows and cards without losing the search. **Active** includes
+unfinished drafts and running answers. **Waiting** shows decisions you can make
+by opening the conversation. **New session** opens a fresh thread.

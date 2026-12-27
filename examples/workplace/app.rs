@@ -66,6 +66,9 @@ pub mod usage;
 #[path = "monitoring.rs"]
 pub mod monitoring;
 
+#[path = "sessions.rs"]
+pub mod sessions;
+
 use data::*;
 use parts::*;
 use rusty_gui::{platform::headless::HeadlessHost, prelude::*};
@@ -79,6 +82,7 @@ use std::{
 pub const SCREENS: &[(&str, &str)] = &[
     ("usage", "Team usage and limits"),
     ("monitoring", "File service health"),
+    ("sessions", "Find and resume assistant work"),
     ("home", "What today brings"),
     ("chat", "A group with a long history"),
     ("mail", "The inbox"),
@@ -114,7 +118,11 @@ pub const SCREENS: &[(&str, &str)] = &[
     ("shortcuts", "Keyboard shortcuts"),
 ];
 /// Pages that [`Target::Page`] opens from another place, and the place that stays marked.
-pub const PAGES: &[(&str, &str)] = &[("usage", "settings"), ("participants", "chat")];
+pub const PAGES: &[(&str, &str)] = &[
+    ("usage", "settings"),
+    ("sessions", "assistant"),
+    ("participants", "chat"),
+];
 /// The places in the bar of a phone. The last one leads to all others.
 const BAR: [&str; 4] = ["home", "chat", "mail", "calendar"];
 
@@ -416,8 +424,10 @@ pub fn open(screen: &str) -> App {
     );
     let (usage, usage_view) = usage::Usage::new(desk.clone());
     let (monitoring, monitoring_view) = monitoring::Monitoring::new(desk.clone());
+    let (sessions, sessions_view) = sessions::Sessions::new(desk.clone());
     let pages = shared(
         Pages::new()
+            .push("sessions", sessions_view)
             .push("monitoring", monitoring_view)
             .push("usage", usage_view)
             .push("extensions", store_view)
@@ -483,6 +493,7 @@ pub fn open(screen: &str) -> App {
         more,
         search: None,
         screens: vec![
+            ("sessions", Box::new(sessions)),
             ("monitoring", Box::new(monitoring)),
             ("usage", Box::new(usage)),
             ("extensions", Box::new(extensions)),
@@ -517,6 +528,7 @@ pub fn open(screen: &str) -> App {
         "approval" => desk.go(Target::Thread(501)),
         "answer" => desk.go(Target::Thread(504)),
         "usage" => desk.go(Target::Page("usage", 0)),
+        "sessions" => desk.go(Target::Page("sessions", 0)),
         "picture" => desk.go(Target::File(413)),
         "pdf" => desk.go(Target::File(405)),
         "chat" => desk.go(Target::Chat("exhibition", None)),

@@ -120,6 +120,7 @@ pub struct Assistant {
     columns: Shared<PageColumns>,
     list: Shared<List>,
     new: Shared<Button>,
+    sessions: Shared<Button>,
     search: Shared<SearchField>,
     empty: Slot,
     order: Vec<u64>,
@@ -150,6 +151,7 @@ impl Assistant {
                 .with_variant(ListVariant::Inset),
         );
         let new = shared(Button::new("New thread"));
+        let sessions = shared(Button::new("Sessions"));
         let search = shared(
             SearchField::new()
                 .with_label("Find a thread")
@@ -158,6 +160,16 @@ impl Assistant {
         let empty = slot(Space::fixed(0., 0.));
         let threads = Column::new()
             .with_gap(0.)
+            .push_sized(
+                padded(
+                    Row::new()
+                        .with_gap(s.s2)
+                        .push_sized(sessions.clone(), rest()),
+                    s.s3,
+                    s.s1,
+                ),
+                rest(),
+            )
             .push_sized(padded(search.clone(), s.s3, s.s2), rest())
             .push_sized(empty.clone(), rest())
             .push_sized(list.clone(), Sizing::fill());
@@ -199,6 +211,7 @@ impl Assistant {
             columns: columns.clone(),
             list,
             new,
+            sessions,
             search,
             empty,
             order: vec![],
@@ -354,6 +367,10 @@ impl Assistant {
 
 impl Screen for Assistant {
     fn react(&mut self, root: &mut Root, _event: &Event) {
+        if self.sessions.borrow_mut().was_clicked() {
+            self.desk.go(Target::Page("sessions", 0));
+            return;
+        }
         if self.new.borrow_mut().was_clicked() {
             let id = self.desk.store.borrow_mut().new_thread();
             self.search.borrow_mut().set_value("");

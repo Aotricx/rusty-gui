@@ -22,6 +22,8 @@ mod monitoring;
 mod notes;
 #[path = "workplace/search.rs"]
 mod search;
+#[path = "workplace/sessions.rs"]
+mod sessions;
 #[path = "workplace/settings.rs"]
 mod settings;
 #[path = "workplace/usage.rs"]
