@@ -67,6 +67,8 @@ mod car_charge;
 pub use car_charge::*;
 pub use speed_trip::SpeedTrip;
 pub use street_map::{MapGround, MapStreet, StreetMap};
+mod device_batteries;
+pub use device_batteries::*;
 mod door_lock;
 pub use door_lock::*;
 mod home_appliance;

@@ -17,6 +17,7 @@ caption: Drag the dome of the thermostat, dim the lamp or lock the door.
 | See how long a washing machine or an oven takes | [`Appliance`](#appliance) |
 | See whether a door is locked, lock and unlock it | [`DoorLock`](#doorlock) |
 | See what plays, pause and skip | [`NowPlaying`](#nowplaying) |
+| See which device needs charging | [`DeviceBatteries`](#devicebatteries) |
 
 Every card has a small, a medium and a large layout. `with_size` fixes one. Without
 it the rectangle decides. All values come from your app, and the card reports what a
@@ -384,3 +385,44 @@ Small has the button to play and wait, with a ring that shows how far it is. Med
 the buttons to skip. Large adds the line to go anywhere, and the favorite when you call
 `with_liked`. With the keyboard, Left and Right on the line move by five seconds, Home
 and End go to the ends.
+
+## DeviceBatteries
+
+See all your devices side by side, each as full as its battery. The light is on the one
+that needs charging first.
+
+```shot
+name: widget-batteries
+frame: window
+alt: A laptop, a tablet, a phone, a watch and earphones side by side, each filled up to its level, with red light on the watch that has 12 percent left
+```
+
+```rust
+use rusty_gui::{DeviceBatteries, DeviceBattery, DeviceShape};
+
+let mut card = DeviceBatteries::new([
+    DeviceBattery::new(DeviceShape::Laptop, "Laptop", 64.)
+        .with_charging(true)
+        .with_note("Full at 7:10 PM"),
+    DeviceBattery::new(DeviceShape::Phone, "Phone", 38.),
+    DeviceBattery::new(DeviceShape::Watch, "Watch", 12.).with_note("About 1 hour"),
+    DeviceBattery::new(DeviceShape::Earbuds, "Earbuds", 77.).with_away("2 h ago"),
+]);
+assert_eq!(card.lowest(), Some(2));
+
+if let Some(device) = card.take_chosen() {
+    println!("show more about device {device}");
+}
+```
+
+Pass `None` as the level of a device that has not said how full it is. `with_away` is for
+one that is not in reach: it turns pale and keeps its last level. Call `set_devices` when
+something changes, and the levels glide. `with_low` sets from where a battery counts as
+low, 20 without it.
+
+Small shows the device that needs charging first. Medium has all of them with their
+levels, and Large adds your notes. Both have room for five. Of more they show the four
+that need charging first, and say how many there are besides. A screen reader hears all.
+
+Press a device to put the light on it. With the keyboard, Tab reaches the row, and the
+arrow keys go from one device to the next.

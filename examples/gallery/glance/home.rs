@@ -287,6 +287,36 @@ fn radio(size: GlanceSize, state: GlanceState) -> Box<dyn Widget> {
     )
 }
 
+fn batteries(size: GlanceSize, state: GlanceState) -> Box<dyn Widget> {
+    Box::new(
+        DeviceBatteries::new([
+            DeviceBattery::new(DeviceShape::Laptop, "Laptop", 64.)
+                .with_charging(true)
+                .with_note("Full at 7:10 PM"),
+            DeviceBattery::new(DeviceShape::Tablet, "Tablet", 91.),
+            DeviceBattery::new(DeviceShape::Phone, "Phone", 38.).with_note("Until tonight"),
+            DeviceBattery::new(DeviceShape::Watch, "Watch", 12.).with_note("About 1 hour"),
+            DeviceBattery::new(DeviceShape::Earbuds, "Earbuds", 77.).with_away("2 h ago"),
+        ])
+        .with_size(size)
+        .with_state(state),
+    )
+}
+fn desk(size: GlanceSize, state: GlanceState) -> Box<dyn Widget> {
+    Box::new(
+        DeviceBatteries::new([
+            DeviceBattery::new(DeviceShape::Speaker, "Speaker", 100.),
+            DeviceBattery::new(DeviceShape::Keyboard, "Keyboard", 57.),
+            DeviceBattery::new(DeviceShape::Mouse, "Mouse", 23.),
+            DeviceBattery::new(DeviceShape::Headphones, "Headset", 8.).with_charging(true),
+            DeviceBattery::new(DeviceShape::Other, "Power bank", None),
+            DeviceBattery::new(DeviceShape::Phone, "Phone", 88.),
+        ])
+        .with_size(size)
+        .with_state(state),
+    )
+}
+
 /// Subject and card.
 pub const SAMPLES: &[(&str, Make)] = &[
     ("thermostat", thermostat),
@@ -304,4 +334,6 @@ pub const SAMPLES: &[(&str, Make)] = &[
     ("unlocked", unlocked),
     ("music", music),
     ("radio", radio),
+    ("batteries", batteries),
+    ("desk", desk),
 ];

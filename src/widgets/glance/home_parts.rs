@@ -1171,7 +1171,10 @@ impl Story {
         card.paint_detail(c, card.drawn(DETAIL), second, size, p.muted, t);
         if !self.more.is_empty() && card.state().has_value() {
             let font = (a.copy, FontWeight::Regular);
-            text(c, self.more, &told.more, font, p.muted.with_alpha(seen), 0.);
+            // It travels with the line above it.
+            let y = card.drawn(DETAIL).bottom() + t.spacing.s0_5;
+            let place = Rect::new(self.more.x, y, self.more.width, self.more.height);
+            text(c, place, &told.more, font, p.muted.with_alpha(seen), 0.);
         }
     }
     /// Up to three values with a word below each.
