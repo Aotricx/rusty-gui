@@ -142,28 +142,39 @@ impl<K: Clone + Eq + Hash> WidgetList<K> {
         } else {
             ring::next(count, i, back, |_| true)
         };
-        let Some(i) = next else {
-            self.router.set_focused(None);
-            return EventResponse {
-                release_focus: own,
-                needs_repaint: own,
-                ..EventResponse::IGNORED
-            };
-        };
-        let key = self.positions.keys()[i].clone();
-        if !self.visible.contains(&key) {
-            self.scroll_to(&key, if back { RowAlign::Start } else { RowAlign::End });
-            self.layout(self.frame, c);
+        // Move past the edge of a focused row, but never scroll through
+        // page after page of passive text looking for a control.
+        if let Some(i) = next {
+            let key = self.positions.keys()[i].clone();
+            if !self.visible.contains(&key) {
+                self.scroll_to(&key, if back { RowAlign::Start } else { RowAlign::End });
+                self.layout(self.frame, c);
+            }
         }
-        self.router.set_focused(Some(key.clone()));
-        self.row_focus = self
-            .rows
-            .get_mut(&key)
-            .is_none_or(|row| !ring::enter(row.widget.as_mut(), row.rect, back, c));
-        self.reveal_focus(c);
+        let mut candidate = next;
+        while let Some(i) = candidate {
+            let key = &self.positions.keys()[i];
+            let Some(row) = self.rows.get_mut(key).filter(|r| r.visible) else {
+                break;
+            };
+            let entered = row.focusable && ring::enter(row.widget.as_mut(), row.rect, back, c);
+            if entered || self.action_name.is_some() {
+                self.router.set_focused(Some(key.clone()));
+                self.row_focus = !entered;
+                self.reveal_focus(c);
+                return EventResponse {
+                    request_focus: true,
+                    ..EventResponse::HANDLED_REPAINT
+                };
+            }
+            candidate = ring::next(count, Some(i), back, |_| true);
+        }
+        self.router.set_focused(None);
+        self.row_focus = false;
         EventResponse {
-            request_focus: true,
-            ..EventResponse::HANDLED_REPAINT
+            release_focus: own,
+            needs_repaint: own,
+            ..EventResponse::IGNORED
         }
     }
 

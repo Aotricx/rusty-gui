@@ -183,6 +183,48 @@ fn a_held_nested_action_and_keyboard_focus_survive_prepend() {
 }
 
 #[test]
+fn tab_leaves_a_passive_history_without_searching_the_archive() {
+    let built = Rc::new(Cell::new(0));
+    let calls = built.clone();
+    let list = WidgetList::new(0..100_000, move |i| {
+        calls.set(calls.get() + 1);
+        Text::new(format!("Note {i}"))
+    });
+    let mut h = HeadlessHost::new(list, Theme::default_dark(), 320, 180, 2., false);
+    h.widget.scroll_to(&50_000, RowAlign::Start);
+    h.layout();
+    let visible = h.widget.visible_keys().to_vec();
+    for back in [false, true] {
+        h.focused = Some(h.widget.id());
+        let reply = h.dispatch(&tab(back));
+        assert!(!reply.handled && reply.release_focus);
+        assert_eq!(h.widget.focused_key(), None);
+        h.layout();
+        assert_eq!(h.widget.visible_keys(), visible);
+    }
+    assert!(built.get() < 100);
+}
+
+#[test]
+fn tab_skips_passive_neighbors_of_a_visible_control_in_both_directions() {
+    let list = WidgetList::new(0..3, |i| {
+        let row = Column::new().push(Text::new(format!("Note {i}")));
+        if *i == 1 {
+            row.push(Button::new("Read more"))
+        } else {
+            row
+        }
+    });
+    let mut h = HeadlessHost::new(list, Theme::default_light(), 320, 320, 2., false);
+    h.layout();
+    for back in [false, true] {
+        assert!(h.dispatch(&tab(back)).handled);
+        assert_eq!(h.widget.focused_key(), Some(&1));
+        assert!(h.dispatch(&tab(back)).release_focus);
+    }
+}
+
+#[test]
 fn tab_crosses_both_edges_of_the_window_and_leaves_the_collection() {
     let list = WidgetList::new(0..12, |i| Button::new(format!("Open {i}"))).with_overscan(0);
     let mut h = HeadlessHost::new(list, Theme::default_dark(), 320, 180, 2., true);
