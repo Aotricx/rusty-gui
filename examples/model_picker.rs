@@ -14,11 +14,24 @@ fn find<'a>(node: &'a LayoutNode, label: &str) -> Option<&'a LayoutNode> {
 }
 
 fn press(host: &mut HeadlessHost<GalleryApp>, label: &str) {
-    let pos = find(&host.layout(), label)
-        .unwrap_or_else(|| panic!("Missing {label}"))
-        .bounds
-        .center();
-    assert!(host.viewport().contains(pos));
+    let place = |host: &mut HeadlessHost<GalleryApp>| {
+        find(&host.layout(), label)
+            .unwrap_or_else(|| panic!("Missing {label}"))
+            .bounds
+            .center()
+    };
+    // On a phone the composer is below the fold.
+    let below = place(host).y - host.viewport().center().y;
+    if below > 0. && !host.viewport().contains(place(host)) {
+        host.dispatch(&Event::Scroll {
+            pos: host.viewport().center(),
+            delta_x: 0.,
+            delta_y: below,
+            modifiers: Modifiers::default(),
+        });
+    }
+    let pos = place(host);
+    assert!(host.viewport().contains(pos), "{label} at {pos:?}");
     let modifiers = Modifiers::default();
     let button = MouseButton::Left;
     host.dispatch(&Event::PointerDown {
