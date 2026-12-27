@@ -528,7 +528,8 @@ pub fn picture(film: usize, second: f32, scale: f32) -> Arc<ImageData> {
     let one = ImageData::new(pix.width, pix.height, pix.data).unwrap_or_else(empty);
     let one = Arc::new(one);
     KEPT.with_borrow_mut(|k| {
-        if k.len() > 400 {
+        // Enough for the timeline and to go a little back and forth, also in a browser on a phone.
+        if k.values().map(|one| one.rgba().len()).sum::<usize>() > 40 << 20 {
             k.clear();
         }
         k.insert(key, one.clone());

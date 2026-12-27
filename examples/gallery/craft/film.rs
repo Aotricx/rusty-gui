@@ -176,7 +176,8 @@ impl Studio {
         if self.shown.as_ref() == Some(&key) {
             return false;
         }
-        let picture = key.2.apply(&picture(film, source, 720. / WIDE));
+        let fine = if self.wide { 720. } else { 540. };
+        let picture = key.2.apply(&picture(film, source, fine / WIDE));
         self.tones.with(|t| t.set_picture(&picture));
         self.picture = Some(Arc::new(picture));
         self.shown = Some(key);
