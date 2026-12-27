@@ -129,6 +129,8 @@ pub mod models;
 pub mod providers;
 #[path = "spelling.rs"]
 pub mod spelling;
+#[path = "transfer.rs"]
+pub mod transfer;
 #[path = "updates.rs"]
 pub mod updates;
 use data::*;
@@ -172,6 +174,7 @@ pub const SCREENS: &[(&str, &str)] = &[
     ("providers", "Sample provider keys"),
     ("console", "Developer console and event log"),
     ("models", "Choose the default assistant model"),
+    ("transfer", "Preview archived assistant conversations"),
     ("advanced", "Managed preferences and automation"),
     ("spelling", "Spelling and personal dictionary"),
     ("updates", "Check for an app update"),
@@ -230,6 +233,7 @@ pub const PAGES: &[(&str, &str)] = &[
     ("providers", "settings"),
     ("console", "settings"),
     ("models", "assistant"),
+    ("transfer", "assistant"),
     ("advanced", "settings"),
     ("spelling", "settings"),
     ("updates", "settings"),
@@ -617,6 +621,7 @@ fn build(screen: &str, wake: Option<rusty_gui::platform::Waker>) -> App {
     let (providers, providers_view) = providers::Providers::new(desk.clone());
     let (console, console_view) = console::Console::new(desk.clone());
     let (models, models_view) = models::Models::new(desk.clone());
+    let (transfer, transfer_view) = transfer::Transfer::new(desk.clone());
     let (advanced, advanced_view) = advanced::Advanced::new(desk.clone());
     let (spelling, spelling_view) = spelling::Spelling::new(desk.clone());
     let (updates, updates_view) = updates::Updates::new(desk.clone());
@@ -641,6 +646,7 @@ fn build(screen: &str, wake: Option<rusty_gui::platform::Waker>) -> App {
             .push("spelling", spelling_view)
             .push("console", console_view)
             .push("models", models_view)
+            .push("transfer", transfer_view)
             .push("advanced", advanced_view)
             .push("providers", providers_view)
             .push("autopilot", autopilot_view)
@@ -734,6 +740,7 @@ fn build(screen: &str, wake: Option<rusty_gui::platform::Waker>) -> App {
             ("spelling", Box::new(spelling)),
             ("console", Box::new(console)),
             ("models", Box::new(models)),
+            ("transfer", Box::new(transfer)),
             ("advanced", Box::new(advanced)),
             ("providers", Box::new(providers)),
             ("autopilot", Box::new(autopilot)),
@@ -809,6 +816,7 @@ fn build(screen: &str, wake: Option<rusty_gui::platform::Waker>) -> App {
         "providers" => desk.go(Target::Page("providers", 0)),
         "console" => desk.go(Target::Page("console", 0)),
         "models" => desk.go(Target::Page("models", 0)),
+        "transfer" => desk.go(Target::Page("transfer", 0)),
         "advanced" => desk.go(Target::Page("advanced", 0)),
         "spelling" => desk.go(Target::Page("spelling", 0)),
         "updates" => desk.go(Target::Page("updates", 0)),

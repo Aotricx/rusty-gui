@@ -348,3 +348,9 @@ Use the button again to restore the usual layout.
 Open **Model settings** beside Autopilot. Choose a standard model or enter a
 name and turn on **Use custom model**. **Save model** sets the default for new
 threads. The menu beside the question changes one conversation at a time.
+
+## Session archive
+
+In **Sessions**, choose **Import sessions** to inspect an invented archive in
+memory. Open a row to read the exchange. Import adds only conversations with
+new titles. Undo keeps any that you have since continued.

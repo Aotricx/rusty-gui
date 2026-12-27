@@ -72,6 +72,8 @@ mod spelling;
 mod storage;
 #[path = "workplace/support.rs"]
 mod support;
+#[path = "workplace/transfer.rs"]
+mod transfer;
 #[path = "workplace/trash.rs"]
 mod trash;
 #[path = "workplace/updates.rs"]

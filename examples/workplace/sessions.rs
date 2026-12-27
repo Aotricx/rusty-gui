@@ -29,6 +29,7 @@ pub struct Sessions {
     layout: Shared<SegmentedControl>,
     filter: Shared<Tabs>,
     new: Shared<Button>,
+    import: Shared<Button>,
     results: Slot,
     list: Shared<List>,
     order: Vec<u64>,
@@ -59,6 +60,7 @@ impl Sessions {
             .with_natural_widths(),
         );
         let new = main_button("New session");
+        let import = shared(Button::new("Import sessions"));
         let results = slot(Space::fill());
         let tools = Grid::fitting(300.)
             .with_gap(s.s3)
@@ -66,6 +68,7 @@ impl Sessions {
             .push(layout.clone());
         let body = Column::new()
             .with_gap(s.s4)
+            .push_sized(WrapRow::new().with_gap(s.s2).push(import.clone()), rest())
             .push_sized(tools, rest())
             .push_sized(filter.clone(), rest())
             .push_sized(results.clone(), rest());
@@ -80,6 +83,7 @@ impl Sessions {
                 layout,
                 filter,
                 new,
+                import,
                 results,
                 list: shared(
                     List::new(vec![])
@@ -100,6 +104,10 @@ impl Screen for Sessions {
     }
     fn react(&mut self, root: &mut Root, _: &Event) {
         if went_back(&self.columns, &self.desk) {
+            return;
+        }
+        if self.import.borrow_mut().was_clicked() {
+            self.desk.go(Target::Page("transfer", 0));
             return;
         }
         if self.new.borrow_mut().was_clicked() {
