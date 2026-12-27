@@ -8,7 +8,12 @@ struct Shown {
     head: Shared<MessageEnvelope>,
     words: Shared<MarkdownView>,
     files: Shared<AttachmentTray>,
-    answer: Option<(u64, Shared<SegmentedControl>)>,
+    invitation: Option<Invitation>,
+}
+struct Invitation {
+    event: Appointment,
+    answer: Shared<SegmentedControl>,
+    open: Shared<Button>,
 }
 struct Editor {
     draft: Draft,
@@ -478,7 +483,7 @@ impl Mails {
                 head: shared(head),
                 words: shared(MarkdownView::from_document(document).with_natural_size(true)),
                 files: shared(AttachmentTray::new(attachments(&mail.files, false))),
-                answer: event.map(|e| {
+                invitation: event.map(|e| {
                     let choices = [("yes", "Yes"), ("maybe", "Maybe"), ("no", "No")];
                     let choices = choices.map(|(id, name)| SegmentOption::new(id, name));
                     let mut control = SegmentedControl::new(choices.to_vec())
@@ -487,15 +492,21 @@ impl Mails {
                     if let Some(answer) = answer_key(e.answer) {
                         control = control.with_selected(answer);
                     }
-                    (e.id, shared(control))
+                    Invitation {
+                        event: e.clone(),
+                        answer: shared(control),
+                        open: shared(
+                            Button::new("Open in Calendar").with_variant(ButtonVariant::Secondary),
+                        ),
+                    }
                 }),
             };
             if i > 0 {
                 page_of = page_of.push(Rule::horizontal());
             }
             let mut one = Column::new().with_gap(s.s3).push(shown.head.clone());
-            if let (Some(event), Some((_, control))) = (event, &shown.answer) {
-                one = one.push(invitation(event, control.clone()));
+            if let Some(invite) = &shown.invitation {
+                one = one.push(invitation(invite));
             }
             one = one.push_sized(shown.words.clone(), rest());
             if !mail.files.is_empty() {
@@ -582,7 +593,8 @@ pub fn answer_of(key: Option<&str>) -> Answer {
         _ => Answer::None,
     }
 }
-fn invitation(event: &Appointment, answer: Shared<SegmentedControl>) -> impl Widget + 'static {
+fn invitation(invite: &Invitation) -> impl Widget + 'static {
+    let event = &invite.event;
     let s = space();
     let when = format!(
         "{}, {} to {}",
@@ -598,7 +610,8 @@ fn invitation(event: &Appointment, answer: Shared<SegmentedControl>) -> impl Wid
         .with_gap(s.s3)
         .push(Icon::new(IconName::Calendar))
         .push(words)
-        .push(answer)
+        .push(invite.answer.clone())
+        .push(invite.open.clone())
 }
 
 impl Screen for Mails {
@@ -704,10 +717,13 @@ impl Screen for Mails {
             {
                 self.desk.say(format!("{name} saved to Files"), None);
             }
-            if let Some((event, control)) = &shown.answer {
-                if control.borrow_mut().take_changed() {
-                    let answer = answer_of(control.borrow().selected());
-                    self.desk.store.borrow_mut().answer(*event, answer);
+            if let Some(invite) = &shown.invitation {
+                if invite.open.borrow_mut().was_clicked() {
+                    self.desk.go(Target::Event(invite.event.id));
+                }
+                if invite.answer.borrow_mut().take_changed() {
+                    let answer = answer_of(invite.answer.borrow().selected());
+                    self.desk.store.borrow_mut().answer(invite.event.id, answer);
                     self.desk.say("Your answer is sent", None);
                 }
             }
@@ -889,8 +905,19 @@ impl Screen for Mails {
         } else {
             put(&self.nothing, Space::fixed(0., 0.));
         }
+        // Calendar edits, grouping changes and Undo Send can change an open conversation.
+        let stale = self.open.is_some_and(|id| {
+            data.conversation(id)
+                .iter()
+                .rev()
+                .map(|mail| (mail.id, mail.invites.and_then(|id| data.event(id))))
+                .ne(self
+                    .shown
+                    .iter()
+                    .map(|m| (m.id, m.invitation.as_ref().map(|i| &i.event))))
+        });
         drop(data);
-        if self.open.is_none() && self.editor.is_none() && self.shown.is_empty() {
+        if self.editor.is_none() && (stale || self.open.is_none() && self.shown.is_empty()) {
             self.read();
         }
     }

@@ -206,3 +206,16 @@ fn losing_the_connection_leaves_mail_ready_to_retry() {
     press(&mut host, "Send");
     assert_eq!(mails_in(&store.borrow(), "sent"), before + 1);
 }
+
+#[test]
+fn follow_an_invitation_into_calendar_and_see_the_answer_in_mail() {
+    let (mut host, _) = wide("mail");
+    press(&mut host, "Margaret Hamilton");
+    press(&mut host, "Open in Calendar");
+    press(&mut host, "Yes");
+    press(&mut host, "Save");
+    press(&mut host, "Mail");
+    let tree = host.accessibility_tree();
+    let yes = tree.find_by_name("Yes").unwrap();
+    assert_eq!(yes.states.selected, Some(true));
+}
