@@ -370,3 +370,70 @@ fn the_minutes_until_a_meeting_run_down_by_themselves() {
     pass(&mut h, 61);
     assert!(hears(&mut h, "4 min"));
 }
+
+/// A morning that went up, every ten minutes from nine.
+fn morning() -> TickerCard {
+    let prices = [100., 101., 99., 103., 104.].into_iter().enumerate();
+    TickerCard::new("Lantern Works", 100.)
+        .with_symbol("LNTN")
+        .with_day(prices.map(|(i, price)| (540 + 10 * i as u16, price)))
+}
+
+#[test]
+fn a_price_stands_right_in_every_size_and_state() {
+    everywhere_moving(false, |size, state| {
+        let card = morning().with_holding(12.).with_delay("15 min late");
+        card.with_size(size).with_state(state)
+    });
+    // A large sum, a long name, a day that only fell, and one that has not begun.
+    everywhere_moving(false, |size, state| {
+        TickerCard::new("The Lantern and Harbor Company", 1_250_000.)
+            .with_day((540..700).map(|m| (m, 1_250_000. - f64::from(m) * 9.)))
+            .with_holding(1500.)
+            .with_stage(MarketStage::Closed("Opens Monday at 9:00".into()))
+            .with_size(size)
+            .with_state(state)
+    });
+    everywhere_moving(false, |size, state| {
+        TickerCard::new("New", 0.).with_size(size).with_state(state)
+    });
+}
+
+#[test]
+fn a_price_that_is_late_or_final_says_so() {
+    for size in SIZES {
+        let late = morning().with_delay("15 min late");
+        let mut h = host(late.with_size(size), size);
+        assert!(hears(&mut h, "104.00, +4.0 %"));
+        assert!(hears(&mut h, "15 min late"));
+        let closed = MarketStage::Closed("Opens Mon 9:00".into());
+        h.widget.set_stage(closed);
+        assert!(hears(&mut h, "Closed, Opens Mon 9:00"));
+    }
+    // Without a price there is none, not a zero.
+    let size = GlanceSize::Small;
+    let mut h = host(TickerCard::new("New", 5.).with_size(size), size);
+    assert_eq!(h.widget.price(), None);
+    assert!(hears(&mut h, "New, –"));
+}
+
+#[test]
+fn going_along_the_day_shows_its_prices_and_then_the_newest_again() {
+    let size = GlanceSize::Large;
+    let mut h = host(morning().with_size(size), size);
+    h.press_key(Key::Tab);
+    h.press_key(Key::ArrowLeft);
+    h.press_key(Key::ArrowLeft);
+    assert_eq!(h.widget.looked_at(), Some((560, 99.)));
+    assert!(hears(&mut h, "99.00, −1.0 %"));
+    // A new price does not take the old one away from under the eyes.
+    h.widget.push(590, 105.);
+    assert_eq!(h.widget.looked_at(), Some((560, 99.)));
+    h.press_key(Key::End);
+    assert_eq!(h.widget.looked_at(), None);
+    assert!(hears(&mut h, "105.00, +5.0 %"));
+    // What came too late or is no number changes nothing.
+    h.widget.push(550, 1.);
+    h.widget.push(600, f64::NAN);
+    assert_eq!(h.widget.price(), Some(105.));
+}

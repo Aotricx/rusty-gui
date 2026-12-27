@@ -13,6 +13,7 @@ caption: Choose a candle and add a minute to it.
 | See when the next alarm rings, skip it once or snooze | [`AlarmCard`](#alarmcard) |
 | Know who can be called now, in several places | [`WorldHours`](#worldhours) |
 | See when the next meeting starts and when to leave | [`NextMeeting`](#nextmeeting) |
+| See what something costs, how its day went and what a holding is worth | [`TickerCard`](#tickercard) |
 
 Every card has a small, a medium and a large layout. `with_size` fixes one. Without
 it the rectangle decides. All values come from your app, and the card reports what a
@@ -199,3 +200,44 @@ before it is time. Large lists three more meetings and counts the rest.
 
 The minutes run down by themselves. Call `set_now` after the computer slept, and
 `set_travel` when the traffic changed.
+
+## TickerCard
+
+Yesterday's price is the level of the sea. Where the day went up there is land, and where
+it went down the land lies under water.
+
+```shot
+name: widget-ticker
+frame: window
+alt: A green ridge that rises out of a blue sea under a low sun, with a mark at its end for the newest price. The card says 86.30, plus 2.5 percent, 15 minutes late
+```
+
+```rust
+use rusty_gui::{MarketStage, TickerCard};
+
+let mut card = TickerCard::new("Lantern Works", 84.20)
+    .with_symbol("LNTN")
+    // When trading begins and ends, in minutes after midnight.
+    .with_hours(540, 1050)
+    .with_day([(540, 84.20), (600, 84.90), (660, 85.70)])
+    .with_holding(12.0)
+    .with_delay("15 min late");
+
+card.push(665, 86.10);
+assert_eq!(card.price(), Some(86.10));
+
+// The last price of the day stands from here on.
+card.set_stage(MarketStage::Closed("Opens Mon 9:00".into()));
+```
+
+Drag over the picture to read the price of an earlier minute. The newest one comes back
+when the finger leaves. With the keyboard, Left and Right go from price to price, Home to
+the first and End to the newest.
+
+`with_delay` puts your words on the picture in every size, and so does a closed market.
+Without prices the card shows a dash. The sun goes down with the trading day, so a morning
+and an evening look different.
+
+The large layout tells the lowest and the highest price of the day. With `with_holding`
+it also tells what the holding is worth and what that won or lost today. `TickerWords`
+holds the words and the formats for prices and percent. The card gives no advice.

@@ -123,6 +123,37 @@ fn call(size: GlanceSize, state: GlanceState) -> Box<dyn Widget> {
     let day = day([("Weekly call", 660, 690, "")]);
     Box::new(NextMeeting::new(656, day).with_size(size).with_state(state))
 }
+/// Prices of a day that never was, every five minutes from nine to `until`.
+fn prices(from: f64, slope: f64, until: u16) -> impl Iterator<Item = (u16, f64)> {
+    (540..=until).step_by(5).map(move |minute| {
+        let x = f64::from(minute - 540) / 60.;
+        let waves = (x * 1.7).sin() * 0.55 + (x * 4.3 + 1.).sin() * 0.28 + (x * 9.1).sin() * 0.12;
+        (minute, from + slope * x + waves - 0.236)
+    })
+}
+fn ticker(size: GlanceSize, state: GlanceState) -> Box<dyn Widget> {
+    Box::new(
+        TickerCard::new("Lantern Works", 84.2)
+            .with_symbol("LNTN")
+            .with_day(prices(84.2, 0.42, 875))
+            .with_holding(12.)
+            .with_delay("15 min late")
+            .with_size(size)
+            .with_state(state),
+    )
+}
+/// After the last trade of a day that went down.
+fn ticker_closed(size: GlanceSize, state: GlanceState) -> Box<dyn Widget> {
+    Box::new(
+        TickerCard::new("Harbor Boats", 31.6)
+            .with_symbol("HBOT")
+            .with_day(prices(31.6, -0.17, 1050))
+            .with_stage(MarketStage::Closed("Opens Mon 9:00".into()))
+            .with_size(size)
+            .with_state(state),
+    )
+}
+
 /// Subject and card.
 pub const SAMPLES: &[(&str, Make)] = &[
     ("timers", timers),
@@ -134,4 +165,6 @@ pub const SAMPLES: &[(&str, Make)] = &[
     ("world-hours-later", world_later),
     ("meeting", meeting),
     ("meeting-call", call),
+    ("ticker", ticker),
+    ("ticker-closed", ticker_closed),
 ];

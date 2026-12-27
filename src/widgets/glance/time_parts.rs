@@ -73,7 +73,11 @@ pub(super) fn slider(
     let half = r.height * 0.5;
     let x = |k: f32| r.x + half + (r.width - half * 2.) * k.clamp(0., 1.);
     let (a, b) = (x(from).min(x(at)), x(from).max(x(at)));
-    let (a, b) = if from <= 0. { (r.x, b) } else { (a, b) };
+    let (a, b) = match (from <= 0., at <= 0.) {
+        (true, true) => (r.x, r.x),
+        (true, false) => (r.x, b),
+        _ => (a, b),
+    };
     let filled = Rect::new(a, bar.y, b - a, high);
     c.fill_rounded_rect(filled, round, tone.with_alpha(seen));
     if from > 0. {
