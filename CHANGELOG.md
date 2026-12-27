@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **`Tabs::with_sideways_scroll()`** keeps full page names in one row on phones. Swipe to browse while the page stays open. The gallery uses it on compact screens.
 - **`List::set_row_avatar_pair`** places two overlapping faces in a group row. The row keeps its usual keyboard and pointer actions.
 - **`IconButton::with_avatar`** makes a button of a face, for the menu of the person who uses the app, and `set_avatar` changes it after a new photo or status.
 - **`Dialog::beside`** opens a dialog next to a control without darkening the window. On a phone it stays a sheet.

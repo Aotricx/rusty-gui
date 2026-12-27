@@ -50,6 +50,17 @@ fn section_tab<'a>(root: &'a LayoutNode, route: &str) -> &'a LayoutNode {
 }
 
 fn press_tab(host: &mut Host, route: &str) {
+    let root = host.layout();
+    let strip = find(&root, "Tabs").unwrap().bounds;
+    let page = section_tab(&root, route).bounds;
+    if page.x < strip.x || page.right() > strip.right() {
+        host.dispatch(&Event::Scroll {
+            pos: strip.center(),
+            delta_x: page.center().x - strip.center().x,
+            delta_y: 0.,
+            modifiers: Modifiers::default(),
+        });
+    }
     let pos = section_tab(&host.layout(), route).bounds.center();
     click_at(host, route, pos);
 }
@@ -861,8 +872,7 @@ fn desktop_folder_labels_use_host_text_and_clear_pointer_badge() {
     for width in [320, 390, 1200] {
         let mut h = mount("desktop", ThemeMode::Dark, width < 500);
         h.width = width;
-        // The rows of sections take more of the narrowest phone.
-        h.height = 900;
+
         let screen = bounds(&mut h, "DesktopView");
         for _ in 0..3 {
             let scene = h.record_scene();
@@ -1088,6 +1098,38 @@ fn tab_reaches_every_sample_of_every_page_and_shows_it() {
                     "{route}, compact {compact}, back {shift}: never at {missed:?}"
                 );
             }
+        }
+    }
+}
+#[test]
+fn compact_gallery_scrolls_one_row_of_full_names_and_opens_the_last_section() {
+    for mode in [ThemeMode::Dark, ThemeMode::Light] {
+        for width in [320, 390] {
+            let mut h = mount("themes", mode, true);
+            h.width = width;
+            let root = h.layout();
+            let tabs = find(&root, "Tabs").unwrap();
+            assert_eq!(
+                tabs.bounds.height,
+                h.widget.active_theme.control_heights.touch
+            );
+            for &(route, full, _) in gallery::SECTIONS.iter() {
+                let tab = section_tab(&root, route);
+                assert_eq!(tab.label, full);
+                assert_eq!(tab.bounds.y, tabs.bounds.y);
+            }
+            let last = gallery::SECTIONS.last().unwrap().0;
+            press_tab(&mut h, last);
+            let chosen = h.layout();
+            let tab = section_tab(&chosen, last);
+            assert!(tab.bounds.right() <= tabs.bounds.right() + 0.01);
+            assert_eq!(
+                tab.contrast.unwrap().fg,
+                h.widget.active_theme.palette.accent_ink
+            );
+            key(&mut h, Key::Home);
+            assert_eq!(section_tab(&h.layout(), "themes").bounds.x, tabs.bounds.x);
+            assert!(h.audit().is_empty(), "{:?}", h.audit());
         }
     }
 }
