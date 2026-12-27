@@ -143,6 +143,8 @@ pub mod themes;
 pub mod transfer;
 #[path = "updates.rs"]
 pub mod updates;
+#[path = "workspace.rs"]
+pub mod workspace;
 use data::*;
 use parts::*;
 use rusty_gui::{platform::headless::HeadlessHost, prelude::*};
@@ -185,6 +187,7 @@ pub const SCREENS: &[(&str, &str)] = &[
     ("console", "Developer console and event log"),
     ("models", "Choose the default assistant model"),
     ("transfer", "Preview archived assistant conversations"),
+    ("workspace", "Review edits to a private copy of a note"),
     ("advanced", "Managed preferences and automation"),
     ("spelling", "Spelling and personal dictionary"),
     ("updates", "Check for an app update"),
@@ -254,6 +257,7 @@ pub const PAGES: &[(&str, &str)] = &[
     ("console", "settings"),
     ("models", "assistant"),
     ("transfer", "assistant"),
+    ("workspace", "assistant"),
     ("advanced", "settings"),
     ("spelling", "settings"),
     ("updates", "settings"),
@@ -656,6 +660,7 @@ fn build(screen: &str, wake: Option<rusty_gui::platform::Waker>) -> App {
     let (console, console_view) = console::Console::new(desk.clone());
     let (models, models_view) = models::Models::new(desk.clone());
     let (transfer, transfer_view) = transfer::Transfer::new(desk.clone());
+    let (workspace, workspace_view) = workspace::Workspace::new(desk.clone());
     let (advanced, advanced_view) = advanced::Advanced::new(desk.clone());
     let (spelling, spelling_view) = spelling::Spelling::new(desk.clone());
     let (updates, updates_view) = updates::Updates::new(desk.clone());
@@ -683,6 +688,7 @@ fn build(screen: &str, wake: Option<rusty_gui::platform::Waker>) -> App {
             .push("console", console_view)
             .push("models", models_view)
             .push("transfer", transfer_view)
+            .push("workspace", workspace_view)
             .push("advanced", advanced_view)
             .push("providers", providers_view)
             .push("autopilot", autopilot_view)
@@ -780,6 +786,7 @@ fn build(screen: &str, wake: Option<rusty_gui::platform::Waker>) -> App {
             ("console", Box::new(console)),
             ("models", Box::new(models)),
             ("transfer", Box::new(transfer)),
+            ("workspace", Box::new(workspace)),
             ("advanced", Box::new(advanced)),
             ("providers", Box::new(providers)),
             ("autopilot", Box::new(autopilot)),
@@ -874,6 +881,7 @@ fn build(screen: &str, wake: Option<rusty_gui::platform::Waker>) -> App {
         "console" => desk.go(Target::Page("console", 0)),
         "models" => desk.go(Target::Page("models", 0)),
         "transfer" => desk.go(Target::Page("transfer", 0)),
+        "workspace" => desk.go(Target::Page("workspace", 0)),
         "advanced" => desk.go(Target::Page("advanced", 0)),
         "spelling" => desk.go(Target::Page("spelling", 0)),
         "updates" => desk.go(Target::Page("updates", 0)),

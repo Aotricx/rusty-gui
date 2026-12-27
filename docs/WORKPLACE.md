@@ -398,3 +398,10 @@ the switches in **Notifications** are respected; without previews the notice
 does not show the words. The example keeps its desktop in memory
 (`Notifier::fake`), so nothing appears on yours. An app of your own passes
 `Notifier::new` instead.
+
+## Work on a copy
+
+From **Sessions**, choose a note and write a question for visitors. **Prepare
+draft** shows the proposed addition in context. You can leave and return to
+the review, discard the draft or apply it with Undo. If the note has changed
+in the meantime, prepare a fresh draft against the latest text.
