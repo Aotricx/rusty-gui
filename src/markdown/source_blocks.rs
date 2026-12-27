@@ -62,6 +62,12 @@ impl SourceEdit {
         self.result.clone()
     }
 
+    pub(crate) fn selections(mut self, original: Range<usize>, result: Range<usize>) -> Self {
+        self.original = original;
+        self.result = result;
+        self
+    }
+
     /// Reverse this edit, including its selection. Applicable only to its result.
     pub fn inverse(&self) -> Self {
         Self {

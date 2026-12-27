@@ -4,9 +4,10 @@ use super::{
     card::{child_ctx, focus, full},
 };
 use crate::{
-    AccessAction, AccessRole, Canvas, ClipPolicy, Constraints, CornerRadii, Event, EventResponse,
-    Insets, Key, LayoutNode, MouseButton, Point, Rect, Semantics, Size, SourceBlocks, SourceEdit,
-    SourceKind, UiContext, Widget, WidgetId, WidgetRole, overlay::uncovered,
+    AccessAction, AccessRole, BlockEdit, Canvas, ClipPolicy, Constraints, CornerRadii, Event,
+    EventResponse, Insets, Key, LayoutNode, MouseButton, Point, Rect, Semantics, Size,
+    SourceBlocks, SourceEdit, SourceKind, UiContext, Widget, WidgetId, WidgetRole,
+    overlay::uncovered,
 };
 use std::{
     collections::{BTreeMap, VecDeque},
@@ -44,7 +45,10 @@ pub struct LiveNote {
     field: TextEditor,
     span: Option<Range<usize>>,
     pending: String,
+    restore_selection: Option<Range<usize>>,
     edits: VecDeque<SourceEdit>,
+    undo: Vec<SourceEdit>,
+    redo: Vec<SourceEdit>,
     link: Option<String>,
     bounds: Rect,
     first: usize,
@@ -75,7 +79,10 @@ impl LiveNote {
             field: TextEditor::new(),
             span: None,
             pending: String::new(),
+            restore_selection: None,
             edits: VecDeque::new(),
+            undo: Vec::new(),
+            redo: Vec::new(),
             link: None,
             bounds: Rect::ZERO,
             first: 0,
@@ -105,14 +112,124 @@ impl LiveNote {
         self.edits.pop_front()
     }
 
+    fn record(&mut self, edit: SourceEdit) {
+        self.redo.clear();
+        self.undo.push(edit.clone());
+        self.edits.push_back(edit);
+    }
+
+    fn restore(&mut self, edit: &SourceEdit) -> bool {
+        if self.mode == NoteMode::Reader
+            || self.field.composition().is_some()
+            || !self.doc.apply(edit)
+        {
+            return false;
+        }
+        let selection = edit.selection();
+        self.activate_at(selection.start);
+        if let Some(span) = &self.span {
+            if selection.end <= span.end {
+                if !selection.is_empty() {
+                    self.restore_selection = Some(selection);
+                }
+            }
+        }
+        true
+    }
+
+    /// Apply an edit returned by a source command, unless its revision is stale.
+    pub fn apply_edit(&mut self, edit: SourceEdit) -> bool {
+        if !self.restore(&edit) {
+            return false;
+        }
+        self.record(edit);
+        true
+    }
+
+    /// Current document for planning source commands.
+    pub fn document(&self) -> &SourceBlocks {
+        &self.doc
+    }
+
+    /// Undo one source change, even after switching blocks or presentation.
+    pub fn undo(&mut self) -> bool {
+        let Some(edit) = self.undo.pop() else {
+            return false;
+        };
+        let reverse = edit.inverse();
+        if !self.restore(&reverse) {
+            self.undo.push(edit);
+            return false;
+        }
+        self.edits.push_back(reverse);
+        self.redo.push(edit);
+        true
+    }
+
+    /// Reapply a source change removed by [Self::undo].
+    pub fn redo(&mut self) -> bool {
+        let Some(edit) = self.redo.pop() else {
+            return false;
+        };
+        if !self.restore(&edit) {
+            self.redo.push(edit);
+            return false;
+        }
+        self.edits.push_back(edit.clone());
+        self.undo.push(edit);
+        true
+    }
+
+    fn command(&mut self, key: Key, m: crate::Modifiers) -> bool {
+        if self.mode == NoteMode::Reader || self.field.composition().is_some() {
+            return false;
+        }
+        if m.primary() && !m.alt {
+            match key {
+                Key::Character('z' | 'Z') if !m.shift => return self.undo(),
+                Key::Character('z' | 'Z' | 'y' | 'Y') => return self.redo(),
+                _ => {}
+            }
+        }
+        if self.mode != NoteMode::Live || m != crate::Modifiers::default() {
+            return false;
+        }
+        let Some(selection) = self.selection() else {
+            return false;
+        };
+        if selection.is_empty() {
+            if let Some(to) = BlockEdit::destination(&self.doc, selection.start, key) {
+                return self.activate_at(to);
+            }
+        }
+        if !self.pending.is_empty() {
+            return false;
+        }
+        BlockEdit::plan(&self.doc, selection, key).is_some_and(|edit| self.apply_edit(edit))
+    }
+
     /// Take the latest link destination for host handling.
     pub fn take_activated_link(&mut self) -> Option<String> {
         self.link.take()
     }
 
+    // The parent can issue a command outside event dispatch. Deliver its
+    // selection through the field's UTF-8 editing channel at the next context.
+    fn restore_field(&mut self, ctx: &UiContext<'_>) {
+        if let (Some(r), Some(span)) = (self.restore_selection.take(), self.span.as_ref()) {
+            let id = self.field.id();
+            let action = AccessAction::SetTextSelection(r.start - span.start..r.end - span.start);
+            self.field
+                .handle_accessibility_action(id, &action, &child_ctx(ctx, self.id, id));
+        }
+    }
+
     /// Selection in the active field, in absolute UTF-8 bytes.
     pub fn selection(&self) -> Option<Range<usize>> {
         let start = self.span.as_ref()?.start;
+        if let Some(s) = &self.restore_selection {
+            return Some(s.clone());
+        }
         let (a, b) = self.field.selection().unwrap_or_else(|| {
             let end = self
                 .field
@@ -128,6 +245,9 @@ impl LiveNote {
     /// Text selected for copying in the current block.
     pub fn selected_text(&self) -> Option<&str> {
         if self.span.is_some() {
+            if let Some(r) = self.restore_selection.clone() {
+                return self.source().get(r);
+            }
             return Some(self.field.selected_text()).filter(|s| !s.is_empty());
         }
         self.rows.get(&self.current)?.view.selected_text()
@@ -175,6 +295,7 @@ impl LiveNote {
     }
 
     fn open(&mut self, range: Range<usize>, byte: usize) {
+        self.restore_selection = None;
         self.pending.clear();
         self.caret = byte;
         self.rows.clear();
@@ -249,7 +370,7 @@ impl LiveNote {
         text.push_str(&new[left..new.len() - right]);
         if let Some(edit) = self.doc.replace(span.start + left..span.end - right, &text) {
             self.span = Some(start..start + new.len());
-            self.edits.push_back(edit);
+            self.record(edit);
             self.rows.clear();
         }
     }
@@ -422,7 +543,7 @@ impl LiveNote {
                     .doc
                     .replace(at..at + 1, if checked { "x" } else { " " })
                 {
-                    self.edits.push_back(edit);
+                    self.record(edit);
                 }
             }
         }
@@ -579,6 +700,7 @@ impl Widget for LiveNote {
         )
     }
     fn layout(&mut self, r: Rect, ctx: &UiContext<'_>) -> LayoutNode {
+        self.restore_field(ctx);
         self.bounds = r;
         let children = if self.mode == NoteMode::Raw {
             let s = ctx.theme.spacing;
@@ -638,6 +760,12 @@ impl Widget for LiveNote {
             .ime_cursor_rect(&child_ctx(ctx, self.id, self.field.id()))
     }
     fn handle_event(&mut self, e: &Event, ctx: &UiContext<'_>) -> EventResponse {
+        self.restore_field(ctx);
+        if let Event::KeyDown { key, modifiers, .. } = *e {
+            if ctx.is_focused(self.id) && self.command(key, modifiers) {
+                return request();
+            }
+        }
         if self.mode == NoteMode::Raw {
             return self.to_field(e, ctx);
         }
@@ -709,6 +837,7 @@ impl Widget for LiveNote {
         action: &AccessAction,
         ctx: &UiContext<'_>,
     ) -> EventResponse {
+        self.restore_field(ctx);
         if target == self.id.derived(0)
             && self.mode == NoteMode::Live
             && matches!(action, AccessAction::Press)
