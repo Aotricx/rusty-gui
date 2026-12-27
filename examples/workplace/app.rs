@@ -16,6 +16,14 @@
 //!   snapshot waits for it. For other work over time call `root.request_tick()` in `react`.
 //! - `desk.go`, `say` (with an undo token), `trouble`, `ask` and `close` reach the frame.
 //!
+//! A page that is reached from another place, as the versions of a file, is a screen too. Its view
+//! is [`parts::beyond`], its name stands in [`PAGES`], and `desk.go(Target::Page(name, id))` opens
+//! it. A place of its own in the rail stands in [`data::PLACES`], at the end.
+//!
+//! What only one screen knows lives in its own file, as `pub struct Shares` with `Default`, and is
+//! one field of [`data::Data`]. Its methods are an `impl Data` there. The invented content comes
+//! from a function in the same file that [`sample`] calls.
+//!
 //! Then five lines here: the module, the screen and its page in [`open`], its name in
 //! [`SCREENS`], and the target that `--snapshot` opens. The test `workplace` checks every entry of
 //! [`SCREENS`] in both themes and both sizes. Add one test there for each thing a person does.
@@ -97,6 +105,8 @@ pub const SCREENS: &[(&str, &str)] = &[
     ("account", "Profile and availability"),
     ("shortcuts", "Keyboard shortcuts"),
 ];
+/// Pages that [`Target::Page`] opens from another place, and the place that stays marked.
+pub const PAGES: &[(&str, &str)] = &[("participants", "chat")];
 /// The places in the bar of a phone. The last one leads to all others.
 const BAR: [&str; 4] = ["home", "chat", "mail", "calendar"];
 
@@ -142,6 +152,8 @@ struct Frame {
     seen: u64,
     deep: Option<bool>,
     busy: Rc<Cell<bool>>,
+    /// Where the arrow of a page leads.
+    behind: Vec<&'static str>,
 }
 impl Frame {
     fn places(data: &Data) -> Vec<NavItem> {
@@ -153,6 +165,7 @@ impl Frame {
         };
         PLACES[..8]
             .iter()
+            .chain(&PLACES[10..])
             .map(|(id, name)| NavItem::new(*id, *name, icon(id)).with_count(count(id) as u32))
             .collect()
     }
@@ -164,13 +177,28 @@ impl Frame {
     fn show(&mut self, place: &'static str) {
         *self.place.borrow_mut() = place;
         self.pages.borrow_mut().show(place);
+        let of = PAGES.iter().find(|p| p.0 == place);
+        let place = of.map_or(place, |p| p.1);
         self.rail.borrow_mut().set_selected(place);
         self.foot.borrow_mut().set_selected(place);
         let spot = BAR.iter().position(|p| *p == place).unwrap_or(BAR.len());
         self.bar.borrow_mut().set_selected(spot);
     }
     fn go(&mut self, target: &Target) {
+        if let Target::Page(name, _) = target {
+            let from = *self.place.borrow();
+            if from != *name {
+                self.behind.push(from);
+            }
+            self.show(name);
+            if let Some(screen) = self.screen() {
+                screen.open(target);
+            }
+            return;
+        }
+        self.behind.clear();
         let place = match target {
+            Target::Page(..) => return,
             Target::Place(place) => place,
             Target::Chat(..) | Target::Person(_) => "chat",
             Target::Mail(_) => "mail",
@@ -295,6 +323,10 @@ impl Frame {
                     }
                     Wish::Go(Target::Command("theme")) => self.appearance.toggle(root),
                     Wish::Go(target) => self.go(&target),
+                    Wish::Back => {
+                        let to = self.behind.pop().unwrap_or("home");
+                        self.show(to);
+                    }
                     Wish::Say(words, undo) => {
                         let toast = match undo {
                             Some(token) => Toast::new(words)
@@ -453,6 +485,7 @@ pub fn open(screen: &str) -> App {
         seen: 0,
         deep: None,
         busy: Rc::default(),
+        behind: vec![],
     };
     let busy = frame.busy.clone();
     // Above the bar of a phone, a composer and the commands of a mail. At the top they would lie

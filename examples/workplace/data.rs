@@ -409,6 +409,8 @@ struct Undo {
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Target {
     Place(&'static str),
+    /// A page that is reached from another place and leads back there, with what it shows.
+    Page(&'static str, u64),
     Chat(&'static str, Option<u64>),
     Mail(u64),
     Note(u64),
@@ -1306,7 +1308,7 @@ impl Data {
 }
 
 /// The places of the app: how they are called inside, and their names.
-pub const PLACES: [(&str, &str); 10] = [
+pub const PLACES: &[(&str, &str)] = &[
     ("home", "Home"),
     ("chat", "Chat"),
     ("mail", "Mail"),

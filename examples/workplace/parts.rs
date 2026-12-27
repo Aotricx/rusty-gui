@@ -8,6 +8,8 @@ pub type Root = WindowRoot<ToastStack<Responsive>>;
 /// Something a screen wants from the frame around it.
 pub enum Wish {
     Go(Target),
+    /// Back from a page to where the person came from.
+    Back,
     /// A short message, with what "Undo" takes back.
     Say(String, Option<u64>),
     Trouble(String),
@@ -32,6 +34,9 @@ impl Desk {
     }
     pub fn go(&self, target: Target) {
         self.wish(Wish::Go(target));
+    }
+    pub fn back(&self) {
+        self.wish(Wish::Back);
     }
     /// A preview opens an existing file. Saving makes a separate copy in Files.
     pub fn attachment(&self, event: AttachmentEvent, files: &[Attached]) {
@@ -119,6 +124,25 @@ pub fn slot(widget: impl Widget + 'static) -> Slot {
 }
 pub fn put(slot: &Slot, widget: impl Widget + 'static) {
     *slot.borrow_mut() = Box::new(widget);
+}
+
+/// A page of [`Target::Page`]: its arrow, and the back gesture of a phone, lead to where the
+/// person came from. Ask [`went_back`] in `react`. The title and more columns begin at index 1.
+pub fn beyond(column: PageColumn) -> Shared<PageColumns> {
+    // Never fits beside another one, so the arrow is always there.
+    let origin = PageColumn::new("", Space::fixed(0., 0.)).with_width(f32::MAX, f32::MAX, f32::MAX);
+    let mut columns = PageColumns::new().column(origin).column(column);
+    columns.show(1);
+    shared(columns)
+}
+/// Goes back when the person asked for it.
+pub fn went_back(columns: &Shared<PageColumns>, desk: &Desk) -> bool {
+    let back = columns.borrow_mut().take_change() == Some(0);
+    if back {
+        columns.borrow_mut().show(1);
+        desk.back();
+    }
+    back
 }
 
 /// The distances of the theme, which both themes share.

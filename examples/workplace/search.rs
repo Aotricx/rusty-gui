@@ -361,7 +361,7 @@ impl Search {
                     Target::Event(_) => IconName::Calendar,
                     Target::Person(_) => IconName::Person,
                     Target::Thread(_) => IconName::Sparkles,
-                    Target::Place(id) => icon(id),
+                    Target::Place(id) | Target::Page(id, _) => icon(id),
                     Target::Command("compose") => IconName::Edit,
                     Target::Command("event") => IconName::Calendar,
                     Target::Command("note") => IconName::Note,
