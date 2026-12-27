@@ -719,6 +719,11 @@ with_scheduler(|s| {                       // runs once per seed
 
 ## SVG (`rusty_gui::svg`, `Svg` widget)
 
+For [diagram labels](../examples/diagram_layers.rs) above all shapes, pass
+`SvgLabels::parse(source, max_bytes)?` to `Svg::with_labels`. Supply equivalent alt text.
+Horizontal text and simple inline spans share the SVG tint and view transform.
+Check `warnings()` for unsupported positions. The shape parser still reports skipped text.
+
 `SvgDocument::parse(src)` handles `svg`, `g`, `path` (full `d` grammar, arcs to cubics), `rect`
 (`rx`/`ry`), `circle`, `ellipse`, `line`, `polyline`, `polygon`, `use` (local `href`), `transform`,
 presentation attributes and inline `style` (fill, stroke, widths, caps, joins, opacities,

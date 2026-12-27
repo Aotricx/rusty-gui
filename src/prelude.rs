@@ -80,7 +80,7 @@ pub use crate::runtime::{
     Subscription, SubscriptionId, Task, TaskSender, TestScheduler,
 };
 pub use crate::scene::{Damage, DamageTracker, DrawCommand, Primitive, Quad, Scene, SceneBuilder};
-pub use crate::svg::{SvgDocument, SvgError};
+pub use crate::svg::{SvgDocument, SvgError, SvgLabels};
 pub use crate::terminal::{
     Cell, CellFlags, ClipboardAccess, CursorStyle, Link, LinkKind, MemoryPty, Modes, MouseEncoding,
     MouseMode, MouseReport, Pty, SelectionKind, Snapshot, TermColor, TermEvent, TerminalGrid,

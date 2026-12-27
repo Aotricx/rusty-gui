@@ -14,7 +14,9 @@
 //! `opacity` is approximated by multiplying into each descendant paint.
 
 pub mod data;
+mod labels;
 pub mod xml;
+pub use labels::SvgLabels;
 
 use crate::graphics::{
     Fill, FillRule, Frame, LineCap, LineJoin, Path, PathBuilder, Stroke, Transform2D,

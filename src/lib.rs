@@ -120,7 +120,7 @@ pub use platform::{
 };
 pub use probe::{FindingKind, ProbeFinding, audit_tree};
 pub use runtime::{Application, ApplicationHost, TaskSender};
-pub use svg::{SvgDocument, SvgError};
+pub use svg::{SvgDocument, SvgError, SvgLabels};
 pub use theme::{
     ContrastViolation, ControlHeights, CornerStyle, Density, Motion, Palette, Radii, Scale,
     Spacing, Theme, ThemeMode, TypeScale,
