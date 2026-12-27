@@ -16,6 +16,7 @@ caption: Press a step of the route, hold a direction on the compass or point at 
 | Find a direction | [`CompassCard`](#compasscard) |
 | Look back at a run, a ride or a hike | [`TrackCard`](#trackcard) |
 | Show the weather | [`WeatherCard`](#weathercard) |
+| Say when to leave for a bus or a train | [`DepartureCard`](#departurecard) |
 
 A glance card answers one question. It has three layouts of their own: small for one number
 or shape, medium with what belongs around it, and large with the whole story and its controls.
@@ -282,3 +283,48 @@ rain of each hour.
 Temperatures come in Celsius and are written in the unit of the region unless you choose one.
 `WeatherWords` holds the words in your language. For a forecast to browse in a larger panel, use
 [`WeatherPanel`](scenes.md#weatherpanel). The hills are a drawing and not the place itself.
+
+## DepartureCard
+
+Say when to leave for the next bus, train or boat.
+
+```shot
+name: widget-departure
+frame: window
+alt: Twelve minutes until one has to leave for bus 7 to Harbor, small, medium and large, with the stops the bus still has to pass and the next departures
+```
+
+```rust
+use rusty_gui::prelude::*;
+
+let mut card = DepartureCard::new(
+    600., // ten o'clock
+    6.,   // minutes to the stop on foot
+    [
+        Departure::new("7", "Harbor", 618)
+            .with_platform("Stand B")
+            .with_stops(["Mill Lane", "Park", "Oak Avenue"], Some(1.4)),
+        Departure::new("12", "North Tor", 627).with_last(true),
+    ],
+);
+assert_eq!(card.leave_in(), Some(12));
+
+// Later the first one can no longer be reached on foot.
+card.set_now(613.);
+assert_eq!(card.chosen().map(Departure::line), Some("12"));
+```
+
+The dial begins at now and goes around in 30 minutes, or in 60 when more are left. The arc is the
+time you still have, the dots are the way on foot, and the ring at their end is the departure.
+
+A departure that is cancelled, or too close to reach on foot, makes room for the next one, and the
+card says why. Call `set_departures` when a delay arrives. Screen readers hear a new departure, a
+delay or a cancellation at once, but not every minute that passes.
+
+Press **I am on my way** in the large size, and the card stays with that departure and counts the
+minutes until it leaves. It lets go when that one has left or is cancelled. `take_change` tells
+your app about the press, for example to send a reminder.
+
+The card has no clock. Call `set_now` every few seconds with the time at the stop, in minutes after
+midnight, and go on counting past 1440 for departures after midnight. `DepartureWords` holds the
+words in your language.
