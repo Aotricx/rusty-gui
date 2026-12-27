@@ -139,6 +139,27 @@ impl Avatar {
         self.status_label = Some(label.into());
         self
     }
+    // A cloned suggestion shares photo pixels but owns a new node and photo binding.
+    pub(super) fn duplicate(&self) -> Self {
+        Self {
+            size: self.size,
+            status: self.status,
+            status_label: self.status_label.clone(),
+            image: self.image.clone(),
+            ..Self::new(&self.name)
+        }
+    }
+    pub(super) fn layout_row(&mut self, r: Rect, ctx: &UiContext<'_>) -> LayoutNode {
+        self.size = if ctx.compact {
+            AvatarSize::Lg
+        } else {
+            AvatarSize::Md
+        };
+        self.layout(r, ctx)
+    }
+    pub(super) fn presence(&self) -> Option<String> {
+        self.status.map(|_| self.description())
+    }
     fn description(&self) -> String {
         self.status_label
             .clone()

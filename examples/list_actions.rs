@@ -29,8 +29,12 @@ fn page() -> WindowRoot<ActionList> {
         .with_variant(ListVariant::Plain)
         .with_multiple(true)
         .with_actions();
-    for row in &rows {
-        list.set_row_icon(&row.id, IconName::File);
+    for (row, (name, status)) in rows.iter().zip([
+        ("Ada Lovelace", AvatarStatus::Online),
+        ("Grace Hopper", AvatarStatus::Busy),
+        ("Annie Easley", AvatarStatus::Idle),
+    ]) {
+        list.set_row_avatar(&row.id, Avatar::new(name).with_status(status));
         list.set_row_actions(
             &row.id,
             [

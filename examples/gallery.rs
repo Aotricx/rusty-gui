@@ -652,9 +652,9 @@ fn controls() -> Page {
                         Suggestion::new("field", "Field guide")
                             .with_icon(IconName::File)
                             .with_status("Draft"),
-                        Suggestion::new("map", "Island maps")
-                            .with_icon(IconName::Folder)
-                            .with_status("7 files"),
+                        Suggestion::new("ada", "Ada Lovelace").with_avatar(
+                            Avatar::new("Ada Lovelace").with_status(AvatarStatus::Online),
+                        ),
                     ])
                     .with_own_focus(true),
                 )],

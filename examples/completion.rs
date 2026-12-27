@@ -23,15 +23,24 @@ fn page() -> WindowRoot<Completion<TextEditor>> {
             return;
         };
         let matches = [
-            ("ada", "Ada Lovelace", "Field research"),
-            ("alan", "Alan Turing", "Analysis"),
-            ("annie", "Annie Easley", "Mapping"),
+            (
+                "ada",
+                "Ada Lovelace",
+                "Field research",
+                AvatarStatus::Online,
+            ),
+            ("alan", "Alan Turing", "Analysis", AvatarStatus::Idle),
+            ("annie", "Annie Easley", "Mapping", AvatarStatus::Busy),
         ]
         .into_iter()
-        .filter(|(_, name, _)| name.to_lowercase().starts_with(&query))
-        .map(|(id, name, detail)| {
-            CompletionItem::from_suggestion(Suggestion::new(id, name).with_detail(detail))
-                .with_text(format!("@{name} "))
+        .filter(|(_, name, _, _)| name.to_lowercase().starts_with(&query))
+        .map(|(id, name, detail, status)| {
+            CompletionItem::from_suggestion(
+                Suggestion::new(id, name)
+                    .with_avatar(Avatar::new(name).with_status(status))
+                    .with_detail(detail),
+            )
+            .with_text(format!("@{name} "))
         })
         .collect();
         field.supply(ticket, matches);

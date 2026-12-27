@@ -1,6 +1,6 @@
 //! Accessories belong to keys. Pointer and keyboard targets exist only for visible rows.
 use super::*;
-use crate::{IconName, LayerStack, MenuButton, MenuItem};
+use crate::{Avatar, IconName, LayerStack, MenuButton, MenuItem};
 use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
 /// An independently enabled command beside a list row.
@@ -28,9 +28,22 @@ impl ListAction {
         self
     }
 }
+#[derive(Debug)]
+pub(super) enum Leading {
+    Icon(IconName),
+    Avatar(Box<Avatar>),
+}
+impl Clone for Leading {
+    fn clone(&self) -> Self {
+        match self {
+            Self::Icon(icon) => Self::Icon(*icon),
+            Self::Avatar(face) => Self::Avatar(Box::new(face.duplicate())),
+        }
+    }
+}
 #[derive(Debug, Default)]
 pub(super) struct Accessory {
-    pub icon: Option<IconName>,
+    pub leading: Option<Leading>,
     pub unread: bool,
     actions: Vec<ListAction>,
     action_ids: Option<WidgetId>,
@@ -40,6 +53,7 @@ struct Target(usize, Option<usize>);
 #[derive(Debug, Default)]
 pub(super) struct Accessories {
     pub mark_column: bool,
+    pub avatars: usize,
     pub items: HashMap<String, Accessory>,
     focus: Option<Target>,
     hover: Option<Target>,
@@ -103,8 +117,10 @@ impl Accessories {
         self.reset();
         if !self.items.is_empty() {
             let mut old = std::mem::take(&mut self.items);
+            self.avatars = 0;
             for row in items {
                 if let Some(info) = old.remove(&row.id) {
+                    self.avatars += usize::from(matches!(info.leading, Some(Leading::Avatar(_))));
                     self.items.insert(row.id.clone(), info);
                 }
             }
@@ -136,9 +152,21 @@ impl List {
         self.accessories.mark_column |= unread;
         self.accessories.items.entry(id.into()).or_default().unread = unread;
     }
-    /// Shows an icon before the title.
+    pub(super) fn set_leading(&mut self, id: &str, leading: Leading) {
+        let a = self.accessories.items.entry(id.into()).or_default();
+        self.accessories.avatars -= usize::from(matches!(a.leading, Some(Leading::Avatar(_))));
+        self.accessories.avatars += usize::from(matches!(leading, Leading::Avatar(_)));
+        a.leading = Some(leading);
+    }
+    /// Shows an icon before the title, replacing any avatar for this key.
     pub fn set_row_icon(&mut self, id: &str, icon: IconName) {
-        self.accessories.items.entry(id.into()).or_default().icon = Some(icon);
+        self.set_leading(id, Leading::Icon(icon));
+    }
+    /// Shows a photo or initials with optional presence in the leading icon column.
+    /// The list sizes the avatar to 32 logical pixels, or 40 on compact layouts.
+    /// With excerpts it aligns with the top of the title. A later icon replaces it.
+    pub fn set_row_avatar(&mut self, id: &str, avatar: Avatar) {
+        self.set_leading(id, Leading::Avatar(Box::new(avatar)));
     }
     fn commands(&self, i: usize) -> &[ListAction] {
         self.accessory(i).map_or(&[], |a| &a.actions)
