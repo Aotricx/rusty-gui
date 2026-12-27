@@ -549,10 +549,13 @@ impl Mails {
             && self.filter.borrow().selected().unwrap_or("All") == "All"
             && !data.is_starting()
     }
+    fn more_inbox_mail(&self, data: &Data) -> bool {
+        self.unfiltered_inbox(data) && !data.older_mail.is_empty()
+    }
     /// The count and loading message share one line so the last conversation
     /// stays visible while the next page arrives.
     fn inbox_count(&self, data: &Data) {
-        if !self.unfiltered_inbox(data) {
+        if !self.unfiltered_inbox(data) || self.order.is_empty() {
             put(&self.footer, Space::fixed(0., 0.));
             return;
         }
@@ -580,9 +583,8 @@ impl Mails {
     }
     fn older_mail(&mut self, root: &mut Root, event: &Event) {
         let mut data = self.desk.store.borrow_mut();
-        let more = self.unfiltered_inbox(&data)
-            && !data.older_mail.is_empty()
-            && self.list.borrow().at_end();
+        let more =
+            self.more_inbox_mail(&data) && (self.order.is_empty() || self.list.borrow().at_end());
         if !more {
             if matches!(self.older, Older::Idle) {
                 return;
@@ -1675,6 +1677,25 @@ impl Screen for Mails {
         if data.is_starting() {
             let s = space();
             put(&self.nothing, padded(coming(8, true), s.s4, s.s3));
+        } else if empty && self.more_inbox_mail(&data) {
+            if data.online {
+                put(
+                    &self.nothing,
+                    padded(coming(4, true), space().s4, space().s3),
+                );
+            } else {
+                put(
+                    &self.nothing,
+                    padded(
+                        EmptyState::new(
+                            "Go online for older mail",
+                            "The next page will load automatically.",
+                        ),
+                        space().s3,
+                        space().s6,
+                    ),
+                );
+            }
         } else if empty {
             let (title, words) = if self.query.is_empty() && filter == "All" {
                 ("Nothing here", "Mails in this folder are listed here.")
