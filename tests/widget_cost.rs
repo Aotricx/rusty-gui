@@ -109,3 +109,25 @@ fn memory_search_reuses_matches_until_the_data_changes() {
         work
     });
 }
+
+#[test]
+fn search_progress_keeps_the_ranking_until_sources_change() {
+    same_page(|n| {
+        let hits = (0..n)
+            .map(|i| Passage::new(i.to_string(), "Book", "Page").with_score((i % 10) as f32 / 10.))
+            .collect();
+        let mut h = host(
+            RetrievalView::new("page", hits)
+                .with_filter(PassageUse::Read)
+                .with_searching(true),
+        );
+        h.layout();
+        h.dispatch(&Event::Tick { dt_ms: 16. });
+        let work = bytes(|| h.layout());
+        h.widget.set_use("2", PassageUse::Read);
+        h.widget.set_use("9", PassageUse::Used(1));
+        h.layout();
+        assert_eq!(h.widget.visible_ids(), ["9", "2"]);
+        work
+    });
+}
