@@ -121,6 +121,8 @@ pub mod extension_settings;
 pub mod extension_storage;
 #[path = "help.rs"]
 pub mod help;
+#[path = "preview.rs"]
+pub mod preview;
 #[path = "providers.rs"]
 pub mod providers;
 #[path = "spelling.rs"]
@@ -203,6 +205,7 @@ pub const SCREENS: &[(&str, &str)] = &[
     ("notifications", "Notifications and muted chats"),
     ("files", "Folders and recent files"),
     ("picture", "A picture in the exhibition"),
+    ("preview", "A picture that came with a mail"),
     ("pdf", "A guide with notes"),
     ("assistant", "Assistant threads"),
     ("approval", "A proposed mail"),
@@ -289,6 +292,7 @@ struct Frame {
     more: Shared<List>,
     search: Option<search::Search>,
     profile: Option<people::Profile>,
+    preview: Option<preview::Preview>,
     screens: Vec<(&'static str, Box<dyn Screen>)>,
     word_ms: f32,
     seen: u64,
@@ -463,6 +467,7 @@ impl Frame {
         }
         search::react(&mut self.search, root, &self.desk);
         people::Profile::react(&mut self.profile, root, &self.desk);
+        preview::Preview::react(&mut self.preview, root, &self.desk, event);
         self.reminders.react(&self.desk, root, event);
         chat::advance(&self.desk, root, event);
         updates::advance(&self.desk, root, event);
@@ -501,6 +506,9 @@ impl Frame {
                     }
                     Wish::Trouble(words) => {
                         root.child.push(Toast::new(words).with_tone(Tone::Danger))
+                    }
+                    Wish::Preview(files, at) => {
+                        self.preview = Some(preview::Preview::open(root, &self.desk, files, at));
                     }
                     Wish::Ask(name, dialog) => root.show(name, *dialog),
                     Wish::Close => root.close_dialog(),
@@ -711,6 +719,7 @@ fn build(screen: &str, wake: Option<rusty_gui::platform::Waker>) -> App {
         more,
         search: None,
         profile: None,
+        preview: None,
         screens: vec![
             ("background", Box::new(background)),
             ("extension-panel", Box::new(extension_panel)),
@@ -803,6 +812,13 @@ fn build(screen: &str, wake: Option<rusty_gui::platform::Waker>) -> App {
         "extension-storage" => desk.go(Target::Page("extension-storage", 0)),
         "background" => desk.go(Target::Page("background", 0)),
         "picture" => desk.go(Target::File(413)),
+        "preview" => {
+            let mut data = store.borrow_mut();
+            data.looked_at.push("Whale 1.png".into());
+            let files = data.mail(7).map(|m| m.files.clone()).unwrap_or_default();
+            desk.go(Target::Mail(7));
+            desk.wish(parts::Wish::Preview(files, 0));
+        }
         "pdf" => desk.go(Target::File(405)),
         "chat" => desk.go(Target::Chat("exhibition", None)),
         "new-chat" => {

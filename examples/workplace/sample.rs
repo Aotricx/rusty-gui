@@ -403,15 +403,18 @@ fn mails() -> Vec<Mail> {
                 at(-2, 12, 40),
             )
         },
-        mail(
-            8,
-            6,
-            "inbox",
-            ("Print shop", "orders@print.example.com"),
-            "Your order 5583 is on its way",
-            "Twelve boards, matt, 60 by 90 centimetres. They arrive on Friday before noon.",
-            at(-2, 9, 5),
-        ),
+        Mail {
+            files: vec![Attached::new("Boards, full size.pdf", 48_000_000)],
+            ..mail(
+                8,
+                6,
+                "inbox",
+                ("Print shop", "orders@print.example.com"),
+                "Your order 5583 is on its way",
+                "Twelve boards, matt, 60 by 90 centimetres. They arrive on Friday before noon.",
+                at(-2, 9, 5),
+            )
+        },
         mail(
             9,
             7,

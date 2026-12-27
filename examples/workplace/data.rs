@@ -468,6 +468,8 @@ pub struct Data {
     pub waiting_mail: Option<Mail>,
     pub notes: Vec<Note>,
     pub files: Vec<Entry>,
+    /// Attachments that are loaded already, so they also open without a connection.
+    pub looked_at: Vec<String>,
     /// What was deleted from the files and the notes.
     pub trash: super::trash::Bin,
     pub calendars: Vec<Calendar>,
@@ -517,6 +519,7 @@ impl Data {
             waiting_mail: None,
             notes: vec![],
             files: vec![],
+            looked_at: vec![],
             trash: Default::default(),
             calendars: vec![],
             events: vec![],

@@ -5,7 +5,7 @@ use std::sync::Arc;
 const SIZE: (f32, f32) = (640., 400.);
 
 /// The picture `Stored::Picture(which)` means: the ship model, room 3 at night, the tides of
-/// room 7, and the ship at dawn.
+/// room 7, the ship at dawn, and two whales that children painted.
 pub fn picture(which: usize) -> Arc<ImageData> {
     let mut pixmap = Pixmap::new(SIZE.0 as u32, SIZE.1 as u32, 2.);
     let c = &mut pixmap.canvas();
@@ -68,6 +68,25 @@ pub fn picture(which: usize) -> Arc<ImageData> {
                 c.fill_rect(Rect::new(x, 214., 24., 5.), Color::rgb(232, 236, 220));
             }
         }
+        4 => {
+            c.fill_rect(Rect::new(0., 0., SIZE.0, SIZE.1), Color::rgb(250, 246, 234));
+            whale(c, Point::new(300., 220.), 1.4, Color::rgb(66, 118, 190));
+            waves(c, 330., Color::rgb(178, 214, 234), Color::rgb(92, 152, 200));
+            c.fill_circle(Point::new(560., 74.), 38., Color::rgb(250, 200, 70));
+        }
+        5 => {
+            c.fill_rect(Rect::new(0., 0., SIZE.0, SIZE.1), Color::rgb(226, 240, 240));
+            whale(c, Point::new(250., 160.), 1.2, Color::rgb(96, 84, 150));
+            whale(c, Point::new(450., 290.), 0.6, Color::rgb(214, 108, 96));
+            for (x, y, r) in [
+                (90., 70., 9.),
+                (118., 44., 6.),
+                (560., 180., 8.),
+                (580., 150., 5.),
+            ] {
+                c.fill_circle(Point::new(x, y), r, Color::rgb(140, 190, 204));
+            }
+        }
         _ => {
             sky(c, Color::rgb(92, 82, 134), Color::rgb(250, 178, 128), 290.);
             c.fill_circle(Point::new(196., 276.), 46., Color::rgb(255, 226, 164));
@@ -86,6 +105,36 @@ pub fn picture(which: usize) -> Arc<ImageData> {
     Arc::new(image.unwrap_or_else(|| ImageData::from_solid(1, 1, Color::rgb(128, 128, 128))))
 }
 
+/// A whale as a child paints it, with its middle at `at`.
+fn whale(c: &mut Canvas<'_>, at: Point, scale: f32, color: Color) {
+    let to = |x: f32, y: f32| Point::new(at.x + x * scale, at.y + y * scale);
+    let mut body = vec![];
+    for i in 0..48 {
+        let turn = i as f32 / 48. * std::f32::consts::TAU;
+        // The back is round, the belly flat, and the end thin.
+        let thin = if turn.cos() > 0. {
+            1. - 0.55 * turn.cos()
+        } else {
+            1.
+        };
+        body.push(to(turn.cos() * 130., turn.sin() * 62. * thin));
+    }
+    c.fill_polygon(&body, color);
+    let tail = [to(112., 6.), to(176., -56.), to(164., -6.), to(184., 34.)];
+    c.fill_polygon(&tail, color);
+    let fin = [to(-24., 34.), to(26., 40.), to(18., 86.)];
+    c.fill_polygon(&fin, color.mix(Color::rgb(0, 0, 0), 0.2));
+    c.fill_circle(to(-84., -12.), 8. * scale, Color::rgb(255, 255, 255));
+    c.fill_circle(to(-86., -11.), 4. * scale, Color::rgb(24, 28, 40));
+    for (x, y) in [(-52., -104.), (-22., -112.), (-36., -126.)] {
+        c.draw_line(
+            to(-38., -60.),
+            to(x, y),
+            5. * scale,
+            Color::rgb(108, 176, 214),
+        );
+    }
+}
 fn sky(c: &mut Canvas<'_>, top: Color, low: Color, to: f32) {
     for y in 0..to as u32 {
         let line = Rect::new(0., y as f32, SIZE.0, 1.);

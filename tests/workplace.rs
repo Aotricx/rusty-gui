@@ -50,6 +50,8 @@ mod members;
 mod monitoring;
 #[path = "workplace/notes.rs"]
 mod notes;
+#[path = "workplace/preview.rs"]
+mod preview;
 #[path = "workplace/providers.rs"]
 mod providers;
 #[path = "workplace/search.rs"]

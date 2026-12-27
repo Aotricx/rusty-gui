@@ -14,6 +14,8 @@ pub enum Wish {
     Say(String, Option<u64>),
     Trouble(String),
     Ask(&'static str, Box<Dialog>),
+    /// Shows one of these files over the page.
+    Preview(Vec<Attached>, usize),
     Close,
 }
 /// Handed to every screen.
@@ -38,28 +40,25 @@ impl Desk {
     pub fn back(&self) {
         self.wish(Wish::Back);
     }
-    /// A preview opens an existing file. Saving makes a separate copy in Files.
+    /// A preview stands over the page. Saving makes a separate copy in Files.
     pub fn attachment(&self, event: AttachmentEvent, files: &[Attached]) {
         let (name, save) = match event {
             AttachmentEvent::Preview(name) => (name, false),
             AttachmentEvent::Save(name) => (name, true),
             _ => return,
         };
-        let Some(item) = files.iter().find(|f| f.name == name) else {
+        let Some(at) = files.iter().position(|f| f.name == name) else {
             return;
         };
+        if !save {
+            return self.wish(Wish::Preview(files.to_vec(), at));
+        }
+        let item = &files[at];
         let mut data = self.store.borrow_mut();
         let source = data
             .files
             .iter()
             .find(|f| f.name == name && f.what != Stored::Folder);
-        if !save {
-            match source {
-                Some(file) => self.go(Target::File(file.id)),
-                None => self.trouble(format!("No preview available for {name}")),
-            }
-            return;
-        }
         if !data.can_store(item.bytes) {
             self.trouble("Free up storage before saving this file.");
             self.go(Target::Page("storage", 0));
