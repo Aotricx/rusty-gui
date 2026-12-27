@@ -268,6 +268,7 @@ If the canvas returns false, draw the software image there. Browser recording ta
 that path too. Stop the clock on loss of visibility and show a still for reduced motion.
 
 ### Overlays & Native Desktop
+| Editable modal | [`Dialog::with_form`](../examples/form_modal.rs) | Give the child and initial field ID to `with_form`. Share a layer stack with pickers. In `WindowRoot`, read `take_answer`, validate, then `close_dialog()`. Set `set_dialog_dirty(true)` to confirm discard. |
 
 | Need | Widget / API | Notes |
 |---|---|---|
