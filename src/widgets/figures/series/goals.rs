@@ -64,12 +64,11 @@ impl Mark for Goal {
             Some(g) => format!("{} to go", f.value(g)),
         }
     }
-    fn cells(&self, f: &Numbers) -> Vec<String> {
+    fn fields(&self, f: &Numbers) -> Vec<(&'static str, String)> {
         vec![
-            format!("Actual {}", f.value(self.actual)),
-            self.goal
-                .map_or_else(|| "No goal".into(), |v| format!("Goal {}", f.value(v))),
-            self.note(f),
+            ("Actual", f.value(self.actual)),
+            ("Goal", self.goal.map_or_else(|| "—".into(), |g| f.value(g))),
+            ("", self.note(f)),
         ]
     }
     fn draw(&self, c: &mut Canvas<'_>, p: Plot<'_>) {

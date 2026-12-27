@@ -24,6 +24,8 @@
 - **Media cues** `RangeSlider::with_named_markers` identifies cuts and `with_kept_length` shows how much remains. [Studio](docs/site/studio.md)
 - **Group scheduling** `Availability::with_people` shows busy times by person and offers common openings. [Studio](docs/site/studio.md)
 - **`SeriesChart::funnel`** shows how many people go on from stage to stage, and names the stage that loses the most.
+- `SeriesChart::shown_csv()` gives the app clipboard-ready CSV of the current page with hidden series omitted.
+- `SeriesChart::with_legend()` puts a switch beside each series. Measurement hints line up the values in their own column.
 - Hover, press or use the arrows on a `SeriesChart` row to see the underlying measurements, even when a label abbreviates them.
 - `SeriesChart::waterfall` shows how gains and losses change a running balance. Box plot headers identify the range and median.
 - `SeriesChart::box_plot` compares medians, quartiles and ranges. Flow charts now match rows to ribbons with source dots and preview the largest routes first.

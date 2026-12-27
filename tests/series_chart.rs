@@ -343,3 +343,77 @@ fn pressing_a_rounded_value_reveals_the_full_measurement() {
         }
     }
 }
+
+#[test]
+fn legend_switches_a_series_without_changing_sibling_indices() {
+    for theme in [Theme::default_dark(), Theme::default_light()] {
+        for compact in [false, true] {
+            let chart = SeriesChart::trends(
+                "Visits",
+                [("Bay", vec![42., 17.]), ("Hill", vec![18., 24.])],
+            )
+            .with_legend();
+            let mut host = HeadlessHost::new(chart, theme.clone(), 320, 360, 2., compact);
+            assert!(host.audit().is_empty());
+            let tree = host.accessibility_tree();
+            let toggle = tree
+                .iter()
+                .find(|n| n.access_role == AccessRole::Checkbox && n.label == "Bay")
+                .unwrap();
+            let mut h = hand::Hand {
+                host,
+                at: Point::ZERO,
+                now: 1000,
+            };
+            h.tap(toggle.bounds.center());
+            assert!(!h.host.widget.series_visible(0));
+            assert!(
+                h.host
+                    .accessibility_tree()
+                    .find_by_name("Value 17")
+                    .is_none()
+            );
+            h.host.focused = Some(h.host.widget.id());
+            h.host.press_key(Key::Character(' '));
+            assert!(h.host.widget.series_visible(0));
+            h.host
+                .perform_accessibility_action(toggle.id, &AccessAction::Press);
+            assert!(!h.host.widget.series_visible(0));
+            h.click(h.host.widget.row_bounds(1).unwrap().center());
+            assert_eq!(h.host.widget.take_pressed(), Some(1));
+        }
+    }
+}
+
+#[test]
+fn csv_keeps_the_shown_page_order_and_escapes_names() {
+    let rows = (0..30).map(|i| {
+        (
+            if i == 0 {
+                "Bay, \"A\"".to_owned()
+            } else {
+                format!("Row {i}")
+            },
+            12345.678,
+            Some(20000.),
+        )
+    });
+    let mut h = hand::Hand::new(
+        SeriesChart::goals("Raised", rows)
+            .with_legend()
+            .with_format(|_| "12k".into()),
+    );
+    let tree = h.host.accessibility_tree();
+    let toggle = tree
+        .iter()
+        .find(|n| n.access_role == AccessRole::Checkbox && n.label == "Row 1")
+        .unwrap();
+    h.tap(toggle.bounds.center());
+    let csv = h.host.widget.shown_csv();
+    assert!(csv.starts_with("Name,Actual,Goal,Status\r\n\"Bay, \"\"A\"\"\",12345.678,20000,"));
+    assert!(!csv.contains("Row 1,") && !csv.contains("Row 29,"));
+    h.host.focused = Some(h.host.widget.id());
+    h.host.press_key(Key::End);
+    h.host.layout();
+    assert!(h.host.widget.shown_csv().contains("Row 29,"));
+}

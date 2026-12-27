@@ -13,11 +13,11 @@ impl Mark for Flow {
     fn summary(&self, f: &Numbers) -> String {
         f.value(self.amount)
     }
-    fn cells(&self, f: &Numbers) -> Vec<String> {
+    fn fields(&self, f: &Numbers) -> Vec<(&'static str, String)> {
         vec![
-            format!("From {}", self.from),
-            format!("To {}", self.to),
-            format!("Amount {}", f.value(self.amount)),
+            ("From", self.from.clone()),
+            ("To", self.to.clone()),
+            ("Amount", f.value(self.amount)),
         ]
     }
     fn draw(&self, _: &mut Canvas<'_>, _: Plot<'_>) {}
@@ -71,6 +71,7 @@ impl SeriesChart {
         let s = t.spacing;
         let edges: Vec<_> = self
             .page()
+            .filter(|&i| !self.rows[i].hidden)
             .filter_map(|i| Some((i, self.rows[i].mark.as_ref()?.flow()?)))
             .collect();
         let max = edges.iter().fold(0_f64, |m, (_, f)| m.max(f.amount));
