@@ -59,7 +59,7 @@ pub fn write(app: &str, name: &str, text: &str) -> io::Result<()> {
     }
 }
 
-/// A list as text for [`write`], a line for each row. The cells may hold anything, also line breaks.
+/// A list as text for [`write()`], a line for each row. The cells may hold anything, also line breaks.
 ///
 /// ```
 /// use rusty_gui::platform::saved::{rows_to_text, text_to_rows};

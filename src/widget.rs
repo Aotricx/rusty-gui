@@ -137,7 +137,7 @@ pub trait Widget {
     }
 
     /// Whether something in this widget should take all the width there is, such as a child of a
-    /// [`Row`](crate::widgets::Row) with [`Sizing::fill`](crate::Sizing::fill).
+    /// [`Row`](crate::widgets::Row) with [`Sizing::fill`](crate::layout_engine::Sizing::fill).
     ///
     /// A [`Column`](crate::widgets::Column) then gives it its whole width, although
     /// [`Self::measure`] tells the least it needs. A widget around another one hands the question on.
