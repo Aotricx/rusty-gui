@@ -1,5 +1,7 @@
 //! A variable-height, keyed viewport for arbitrary widgets.
+mod routing;
 use super::{RowAlign, RowPositions, row_gap, scrollable::report_wheel};
+use crate::{AccessAction, CornerRadii, input::Router};
 use crate::{
     AccessRole, Canvas, ClipPolicy, Constraints, Event, EventResponse, LayoutNode, Rect, Semantics,
     Size, UiContext, Widget, WidgetId, WidgetRole,
@@ -15,8 +17,12 @@ struct Live {
     id: WidgetId,
     widget: Box<dyn Widget>,
     rect: Rect,
+    visible: bool,
+    dirty: bool,
+    actions: Vec<WidgetId>,
 }
 
+type ActionName<K> = Box<dyn Fn(&K) -> String>;
 type Factory<K> = Box<dyn FnMut(&K) -> Box<dyn Widget>>;
 
 /// A single scrolling viewport for rows of different heights. Use
@@ -33,6 +39,12 @@ pub struct WidgetList<K> {
     rows: HashMap<K, Live>,
     visible: Vec<K>,
     overscan: usize,
+    frame: Rect,
+    router: Router<K>,
+    action_name: Option<ActionName<K>>,
+    activation: Option<K>,
+    pressed: Option<K>,
+    row_focus: bool,
     bounds: Rect,
     scroll: ScrollState,
     gap: f32,
@@ -55,6 +67,12 @@ impl<K: Clone + Eq + Hash> WidgetList<K> {
             rows: HashMap::new(),
             visible: vec![],
             overscan: 2,
+            frame: Rect::ZERO,
+            router: Router::new(),
+            action_name: None,
+            activation: None,
+            pressed: None,
+            row_focus: false,
             bounds: Rect::ZERO,
             scroll: ScrollState::default(),
             gap: 0.,
@@ -80,6 +98,14 @@ impl<K: Clone + Eq + Hash> WidgetList<K> {
     pub fn set_keys(&mut self, keys: impl IntoIterator<Item = K>) {
         let anchor = self.positions.anchor(self.scroll.offset_y);
         self.positions.replace(keys);
+        self.router.retain(|k| self.positions.index(k).is_some());
+        if self
+            .pressed
+            .as_ref()
+            .is_some_and(|k| self.positions.index(k).is_none())
+        {
+            self.pressed = None;
+        }
         self.rows.retain(|k, _| self.positions.index(k).is_some());
         self.visible.retain(|k| self.rows.contains_key(k));
         self.scroll.offset_y = anchor
@@ -91,7 +117,9 @@ impl<K: Clone + Eq + Hash> WidgetList<K> {
     /// Rebuilds a row from its source the next time it is needed. Its last
     /// measurement remains an estimate until then.
     pub fn invalidate(&mut self, key: &K) {
-        self.rows.remove(key);
+        if let Some(row) = self.rows.get_mut(key) {
+            row.dirty = true;
+        }
     }
 
     /// Requests alignment on the next layout. Returns false for unknown keys.
@@ -170,7 +198,14 @@ impl<K: Clone + Eq + Hash> WidgetList<K> {
                     id: WidgetId::next(),
                     widget: (self.make)(&key),
                     rect: Rect::ZERO,
+                    visible: false,
+                    dirty: false,
+                    actions: vec![],
                 });
+                if row.dirty && self.router.captured() != Some(&key) {
+                    row.widget = (self.make)(&key);
+                    row.dirty = false;
+                }
                 let size = row.widget.measure(
                     Constraints::loose(Size::new(self.bounds.width, f32::INFINITY)),
                     c,
@@ -184,8 +219,11 @@ impl<K: Clone + Eq + Hash> WidgetList<K> {
                 changed = true;
             }
             if !changed {
-                self.rows
-                    .retain(|k, _| self.positions.index(k).is_some_and(|i| keep.contains(&i)));
+                self.rows.retain(|k, _| {
+                    self.router.captured() == Some(k)
+                        || self.router.focused() == Some(k)
+                        || self.positions.index(k).is_some_and(|i| keep.contains(&i))
+                });
                 self.visible = self.positions.keys()[range].to_vec();
                 break;
             }
@@ -205,10 +243,14 @@ impl<K: Clone + Eq + Hash> Widget for WidgetList<K> {
         ))
     }
     fn layout(&mut self, mut r: Rect, c: &UiContext<'_>) -> LayoutNode {
+        self.frame = r;
         r.height = (r.height - crate::overlay::covered_below(r)).max(0.);
         self.bounds = r;
         self.measure_window(c);
         let mut nodes = Vec::new();
+        for row in self.rows.values_mut() {
+            row.visible = false;
+        }
         for key in &self.visible {
             let Some(i) = self.positions.index(key) else {
                 continue;
@@ -218,13 +260,20 @@ impl<K: Clone + Eq + Hash> Widget for WidgetList<K> {
             };
             let y = r.y + (self.positions.top(i) - self.scroll.offset_y);
             row.rect = Rect::new(r.x, y, r.width, self.positions.height(key) - self.gap);
-            let child = row.widget.layout(row.rect, c);
+            row.visible = true;
+            let ctx = self.router.child_ctx(self.id, key, row.widget.id(), c);
+            let child = row.widget.layout(row.rect, &ctx);
+            row.actions.clear();
+            routing::actions(&child, self.bounds, &mut row.actions);
+            let mut semantics =
+                Semantics::new(AccessRole::ListItem).with_place(i + 1, self.positions.keys().len());
+            if let Some(name) = &self.action_name {
+                semantics = semantics.named(name(key));
+            }
             nodes.push(
                 LayoutNode::new(row.id, "Item", WidgetRole::Container, row.rect)
-                    .with_semantics(
-                        Semantics::new(AccessRole::ListItem)
-                            .with_place(i + 1, self.positions.keys().len()),
-                    )
+                    .with_interactive(self.action_name.is_some())
+                    .with_semantics(semantics)
                     .with_children(vec![child]),
             );
         }
@@ -234,41 +283,58 @@ impl<K: Clone + Eq + Hash> Widget for WidgetList<K> {
             .with_children(nodes)
     }
     fn paint(&self, canvas: &mut Canvas<'_>, c: &UiContext<'_>) {
-        canvas.push_clip(self.bounds);
+        let room = c.theme.focus_width + c.theme.focus_offset;
+        canvas.push_clip(self.bounds.inflate(if c.is_focus_visible(self.id) {
+            room
+        } else {
+            0.
+        }));
         for key in &self.visible {
             if let Some(row) = self.rows.get(key) {
-                row.widget.paint(canvas, c);
+                let ctx = self.router.child_ctx(self.id, key, row.widget.id(), c);
+                let t = c.theme;
+                let radii = CornerRadii::all(t.radii.sm);
+                if self.action_name.is_some() {
+                    if self.pressed.as_ref() == Some(key) {
+                        canvas.fill_rounded_rect(row.rect, radii, t.palette.press);
+                    } else if self.router.hovered() == Some(key) {
+                        canvas.fill_rounded_rect(row.rect, radii, t.palette.hover);
+                    }
+                }
+                row.widget.paint(canvas, &ctx);
+                if self.row_focus && ctx.is_focus_visible(row.widget.id()) {
+                    canvas.draw_focus_ring(
+                        row.rect,
+                        radii,
+                        t.focus_width,
+                        t.focus_offset,
+                        t.palette.focus,
+                    );
+                }
             }
         }
         canvas.pop_clip();
     }
-    fn handle_event(&mut self, e: &Event, _: &UiContext<'_>) -> EventResponse {
-        if let Event::Scroll {
-            pos,
-            delta_x,
-            delta_y,
-            ..
-        } = *e
-        {
-            if self.bounds.contains_half_open(pos) {
-                let out = self
-                    .scroll
-                    .apply_wheel(delta_x, delta_y, ScrollAxes::VERTICAL);
-                report_wheel(out);
-                if out.consumed_any() {
-                    self.target = if self.at_end() {
-                        self.positions
-                            .keys()
-                            .last()
-                            .cloned()
-                            .map(|k| (k, RowAlign::End))
-                    } else {
-                        None
-                    };
-                    return EventResponse::HANDLED_REPAINT;
-                }
-            }
-        }
-        EventResponse::IGNORED
+    fn handle_event(&mut self, e: &Event, c: &UiContext<'_>) -> EventResponse {
+        self.input(e, c)
+    }
+    fn wants_tick(&self) -> bool {
+        self.rows
+            .values()
+            .any(|r| r.visible && r.widget.wants_tick())
+    }
+    fn ime_cursor_rect(&self, c: &UiContext<'_>) -> Option<Rect> {
+        let key = self.focused_key()?;
+        let row = self.rows.get(key).filter(|r| r.visible)?;
+        let ctx = self.router.child_ctx(self.id, key, row.widget.id(), c);
+        row.widget.ime_cursor_rect(&ctx)?.intersection(&self.bounds)
+    }
+    fn handle_accessibility_action(
+        &mut self,
+        target: WidgetId,
+        action: &AccessAction,
+        c: &UiContext<'_>,
+    ) -> EventResponse {
+        self.assist(target, action, c)
     }
 }
