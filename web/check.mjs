@@ -190,6 +190,8 @@ for (const compact of [0,1]) for (const dark of [0,1]) {
             press('Research');
             assert(nodes().some(n=>n.label==='Research'&&n.interactive));
             press('Controls view');
+            // On a phone the third run is below the fold.
+            if(compact){api.rg_event(4,195,700,0,300,0);api.rg_frame();}
             press('Retry Tests');
             assert(nodes().some(n=>n.label==='Stop Tests' && n.interactive));
         }
