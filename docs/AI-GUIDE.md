@@ -44,6 +44,7 @@ Pick the right built-in widget instead of hand-drawing chrome from scratch.
 | Keyed toolbar | `ActionStrip` | Chain `.action("open", "Open", Some(IconName::File), false)`, consume `take_action()`. For custom layouts call `start()`, `add()` or `tools()`, and include `nodes()` in the parent. Rows that scroll go between `scroll_in(Some(view))` and `scroll_in(None)`. See `examples/action_strip.rs`. |
 | Icon-only button | `IconButton` | `IconButton::new(IconName::Plus, "Add").with_variant(...)`, `was_clicked()` |
 | Single-line text input | `TextBox` | `TextBox::new().with_placeholder("...").with_value("...").with_error(true)`, `value()`, `set_value(...)`, `was_submitted()` for Enter, blinking caret + selection + IME + undo/redo |
+| Growing draft | `PromptInput` | `with_min_lines(2).with_max_lines(12).with_resizing(true)` adds a desktop handle. Drag or use Up and Down. Enter or double-click restores automatic growth. Compact layouts always grow automatically. See [draft](../examples/draft.rs). |
 | Multi-line text editor | `TextEditor` | `TextEditor::new().with_value("...")`, word wrap, vertical scroll, line/word navigation, undo/redo, clipboard |
 | Source code editor, read-only file viewer | `CodeEditor` | `CodeEditor::new(text, Lang::Rust)`, `read_only(true)`, `wrapped(true)`, `find_for("x")`, `goto_line`, `take_changed`; multi-cursor (Alt+click, Primary+D), find/replace (Primary+F/H), syntax colours from theme tokens |
 | File diff (unified / side by side) | `DiffView` | `DiffView::new(DiffModel::from_texts(old, new, DiffOptions::default()))` or `DiffModel::from_patch(&parse_patch(text)[0])`, `with_layout`, `next_hunk`, folds expand on Enter or click. A diff that updates while it is read: `show(path, model)` keeps the line being read in place and remembers each file; a view that is rebuilt: `reading_position()` then `restore_position(&position)` |
@@ -633,6 +634,11 @@ Install the two default bindings with `host.install_devtools_bindings()` (it ext
 macOS decodes most codecs, and its player (AVFoundation) refuses many of the files they come in. Before opening one, ask `media::plan(&mut file, Decoders::of_this_computer())`. On `Plan::Rewrap`, write a playable copy with `media::rewrap` on a worker thread, pass a `stop` closure that tells when the person closed the view, and delete the copy with the player. `MediaError` displays words for the person, such as "this computer has no decoder for Theora", and `Rewrapped::left_out` names tracks that are missing in the copy. VP8, and AV1 on a Mac without a processor for it, are decoded and coded again on the way. A minute of 720p takes a few seconds, so for a view that shows how far it is use `media::rewrap_telling`. The module documentation has the table of formats. `MediaPlayer` does all of this by itself.
 
 ## Editing and the clipboard
+
+For a bottom-aligned prompt use `fit_within(width, available_height, ctx)` to reserve
+room for the surrounding page. Save the inner height from `take_height_change()` after
+a drag or key press and restore it with `set_height_override`. A reset returns
+`Some(None)`. The handle, attachments and toolbar are measured separately.
 
 For a rich selection, `Editor::formatting_state(mark)` reports `On`, `Off` or `Mixed`.
 `clear_formatting(ClearScope::Inline)` removes styles and links in one undo step.
