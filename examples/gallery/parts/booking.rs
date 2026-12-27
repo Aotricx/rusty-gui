@@ -266,7 +266,7 @@ impl Booking {
             out = EventResponse::HANDLED_REPAINT;
         }
         if let Some(day) = self.times.with(SlotPicker::take_load) {
-            let slots = [10, 12, 15].map(|hour| TimeSlot::new(hour, 0));
+            let slots = [10, 12, 15].map(|hour| SlotTime::new(hour, 0));
             self.times.with(|t| t.set_slots(day, slots));
             out = EventResponse::HANDLED_REPAINT;
         }

@@ -242,7 +242,7 @@ pub fn days(from: SimpleDate, count: i32) -> Vec<SlotDay> {
         let full = |n: i32| i == 2 || (n * 7 + i * 5 + n * n) % 4 == 0 || i == 1 && n < 6;
         let hours = [9, 10, 11, 12, 13, 15, 16, 17, 18];
         let slots = hours.iter().zip(0..).map(|(hour, n)| {
-            TimeSlot::new(*hour, if n % 2 == 0 { 0 } else { 30 }).with_full(full(n))
+            SlotTime::new(*hour, if n % 2 == 0 { 0 } else { 30 }).with_full(full(n))
         });
         SlotDay::new(date, slots)
     };
@@ -279,7 +279,7 @@ pub fn book() -> Stage<Book> {
     let play = |s: &mut Book, _| {
         let formats = rusty_gui::locale::current();
         if let Some(day) = s.times.take_load() {
-            let slots = [9, 11, 14, 16].map(|hour| TimeSlot::new(hour, 30));
+            let slots = [9, 11, 14, 16].map(|hour| SlotTime::new(hour, 30));
             s.times.set_slots(day, slots);
         }
         let when = |(day, minute): (SimpleDate, u16)| {

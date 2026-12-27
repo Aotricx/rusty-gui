@@ -180,11 +180,11 @@ alt: Two weeks in a strip with one day chosen, and its times below. Taken times 
 ```
 
 ```rust
-use rusty_gui::{SimpleDate, TimeSlot, SlotDay, SlotPicker};
+use rusty_gui::{SimpleDate, SlotTime, SlotDay, SlotPicker};
 
 let monday = SimpleDate { year: 2027, month: 3, day: 8 };
 let mut times = SlotPicker::new([
-    SlotDay::new(monday, [TimeSlot::new(9, 0).with_full(true), TimeSlot::new(10, 30)]),
+    SlotDay::new(monday, [SlotTime::new(9, 0).with_full(true), SlotTime::new(10, 30)]),
     SlotDay::loading(monday.add_days(1)),
 ])
 .with_waiting_list();

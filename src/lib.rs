@@ -306,6 +306,8 @@ mod guide_pages {
     struct Fields;
     #[doc = include_str!("../docs/site/guides.md")]
     struct Guides;
+    #[doc = include_str!("../docs/site/parts.md")]
+    struct Parts;
     #[doc = include_str!("../docs/site/studio.md")]
     struct Studio;
 }

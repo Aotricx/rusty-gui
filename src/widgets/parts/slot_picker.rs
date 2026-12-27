@@ -8,12 +8,12 @@ use crate::{
 
 /// A time that can be booked on a [`SlotDay`].
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct TimeSlot {
+pub struct SlotTime {
     minute: u16,
     text: String,
     full: bool,
 }
-impl TimeSlot {
+impl SlotTime {
     /// A free time of the day.
     #[must_use]
     pub fn new(hour: u8, minute: u8) -> Self {
@@ -51,7 +51,7 @@ impl TimeSlot {
 enum Times {
     /// Nobody asked for them yet, or they are on their way.
     Loading,
-    Ready(Vec<TimeSlot>),
+    Ready(Vec<SlotTime>),
     Failed,
 }
 /// A day of a [`SlotPicker`] with its times.
@@ -63,7 +63,7 @@ pub struct SlotDay {
 impl SlotDay {
     /// A day with its times. Without any it is closed.
     #[must_use]
-    pub fn new(date: SimpleDate, slots: impl IntoIterator<Item = TimeSlot>) -> Self {
+    pub fn new(date: SimpleDate, slots: impl IntoIterator<Item = SlotTime>) -> Self {
         let mut slots: Vec<_> = slots.into_iter().collect();
         slots.sort_by_key(|s| s.minute);
         slots.dedup_by_key(|s| s.minute);
@@ -80,7 +80,7 @@ impl SlotDay {
             times: Times::Loading,
         }
     }
-    fn slots(&self) -> &[TimeSlot] {
+    fn slots(&self) -> &[SlotTime] {
         match &self.times {
             Times::Ready(slots) => slots,
             _ => &[],
@@ -255,7 +255,7 @@ impl SlotPicker {
     }
     /// Replaces the times of a day. A chosen time that is gone now is no longer chosen, and
     /// [`SlotPicker::take_change`] says so.
-    pub fn set_slots(&mut self, date: SimpleDate, slots: impl IntoIterator<Item = TimeSlot>) {
+    pub fn set_slots(&mut self, date: SimpleDate, slots: impl IntoIterator<Item = SlotTime>) {
         let Some(day) = self.days.iter_mut().find(|d| d.date == date) else {
             return;
         };
