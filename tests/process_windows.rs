@@ -9,6 +9,7 @@ use rusty_gui::platform::process::{
 };
 use std::ffi::c_void;
 use std::os::windows::io::AsRawHandle;
+use std::os::windows::process::CommandExt;
 use std::process::Command;
 use std::time::{Duration, Instant};
 
@@ -78,9 +79,9 @@ fn a_job_lists_its_programs_also_when_the_one_that_started_them_has_gone() {
     let mut leader = Command::new("cmd");
     let own = std::env::current_exe().expect("exe");
     leader
-        .args(["/d", "/s", "/c"])
-        .arg(format!(
-            "\"{}\" --exact starts_a_helper_and_ends & ping -n 60 127.0.0.1",
+        // Word for word: cmd does not know the quoting of other programs.
+        .raw_arg(format!(
+            "/d /s /c \"\"{}\" --exact starts_a_helper_and_ends & ping -n 60 127.0.0.1\"",
             own.display()
         ))
         .env("RUSTY_GUI_HELPERS", "1")
