@@ -1,5 +1,6 @@
 //! Selectable lists and shared scrolling geometry for tabular rows.
 mod actions;
+pub mod suggestion_list;
 use super::{
     card::{focus, full, ink, navigate, text_node, width},
     copy_size, label,
@@ -312,6 +313,8 @@ pub struct List {
     activated: bool,
     accessories: actions::Accessories,
     excerpts: bool,
+    headings: Vec<usize>,
+    reveal_selection: bool,
     descriptions: bool,
     label: Option<String>,
 }
@@ -329,6 +332,8 @@ impl List {
             activated: false,
             accessories: Default::default(),
             excerpts: false,
+            headings: Vec::new(),
+            reveal_selection: false,
             descriptions,
             label: None,
         }
@@ -539,6 +544,19 @@ impl Widget for List {
         let (h, g, pad) = self.metrics(r.width, ctx);
         self.rows
             .layout(r.inset(Insets::all(pad)), self.items.len(), h, g);
+        if std::mem::take(&mut self.reveal_selection) {
+            if let Some(i) = self.selected {
+                self.rows.reveal(i);
+                if i > 0
+                    && self.headings.binary_search(&(i - 1)).is_ok()
+                    && h * 2. + g <= self.rows.bounds.height
+                {
+                    self.rows.reveal(i - 1);
+                }
+            } else {
+                self.rows.scroll(-self.rows.offset);
+            }
+        }
         let mut root = self.rows.node(self.id, "List").with_semantics(
             Semantics::new(AccessRole::ListBox).named(self.label.as_deref().unwrap_or("Items")),
         );
@@ -550,6 +568,15 @@ impl Widget for List {
             let item = &self.items[i];
             let bg = self.style(i, ctx, cursor).fill;
             let muted = ink(p.muted, bg, t);
+            let before = self.headings.partition_point(|&at| at < i);
+            if self.headings.get(before) == Some(&i) {
+                root.children.push(
+                    LayoutNode::new(self.id, &item.title, WidgetRole::Text, self.rows.row(i))
+                        .with_semantics(Semantics::new(AccessRole::Heading(2)).named(&item.title))
+                        .with_contrast(muted, bg, false),
+                );
+                continue;
+            }
             let description = [
                 self.accessory(i).filter(|a| a.unread).map(|_| "Unread"),
                 item.description.as_deref(),
@@ -567,7 +594,7 @@ impl Widget for List {
                             .named(&item.title)
                             .described(description)
                             .selected(self.selected == Some(i))
-                            .with_place(i + 1, self.items.len())
+                            .with_place(i + 1 - before, self.items.len() - self.headings.len())
                             .disabled(item.disabled),
                     )
                     .with_interactive(!item.disabled);
@@ -602,6 +629,19 @@ impl Widget for List {
             let item = &self.items[i];
             let style = self.style(i, ctx, cursor);
             let muted = ink(p.muted, style.fill, t);
+            if self.headings.binary_search(&i).is_ok() {
+                let r = self.rows.row(i).inset(Insets::symmetric(t.spacing.s3, 0.));
+                super::line_label(
+                    c,
+                    r,
+                    &item.title,
+                    t.type_scale.label,
+                    crate::FontWeight::SemiBold,
+                    muted,
+                    false,
+                );
+                continue;
+            }
             self.rows.decorate(c, i, style, t);
             let [title, desc, meta, badge] = self.slots(i, ctx);
             let mut x = self.body(i, ctx).x + t.spacing.s3;
