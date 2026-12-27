@@ -1,9 +1,9 @@
 //! Editable local time with a list of nearby times.
 use super::{Control, icon::draw_icon};
 use crate::{
-    AccessAction, AccessRole, Canvas, Constraints, CornerRadii, Event, EventResponse, IconName,
+    AccessAction, AccessRole, Canvas, Constraints, Event, EventResponse, FontWeight, IconName,
     Insets, Key, LayerStack, LayoutNode, PickList, Rect, Semantics, Size, TextBox, UiContext,
-    Widget, WidgetId, WidgetRole, locale::Formats,
+    Widget, WidgetId, WidgetRole, font, locale::Formats,
 };
 use std::{cell::RefCell, rc::Rc};
 
@@ -178,7 +178,19 @@ impl Widget for TimeField {
         self.field.id()
     }
     fn measure(&self, c: Constraints, ctx: &UiContext<'_>) -> Size {
-        c.constrain(Size::new(ctx.theme.spacing.s8 * 5., ctx.control_height()))
+        let s = ctx.theme.spacing;
+        let size = super::copy_size(ctx);
+        let longest = [0, 600, 720, 1200, 1320]
+            .map(|m| {
+                let text = self.formats.minutes(m);
+                font::measure_text(&text, size, FontWeight::Regular).width
+            })
+            .into_iter()
+            .fold(0., f32::max);
+        // The caret stands behind the last letter.
+        let field = longest.ceil() + s.s3 * 2. + s.s1;
+        let width = field + s.touch_gap + ctx.control_height();
+        c.constrain(Size::new(width.max(s.s8 * 5.), ctx.control_height()))
     }
     fn layout(&mut self, r: Rect, ctx: &UiContext<'_>) -> LayoutNode {
         let h = ctx.control_height().min(r.height);
@@ -213,13 +225,7 @@ impl Widget for TimeField {
         let t = ctx.theme;
         let p = &t.palette;
         let b = &self.button;
-        if b.pressed || b.hovered {
-            c.fill_rounded_rect(
-                b.bounds,
-                CornerRadii::all(t.radii.sm),
-                if b.pressed { p.press } else { p.hover },
-            )
-        }
+        super::DatePicker::paint_button(c, b, ctx);
         let pad = (b.bounds.width - t.spacing.s4) / 2.;
         draw_icon(
             c,

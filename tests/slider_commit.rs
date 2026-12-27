@@ -71,3 +71,24 @@ fn check<const V: bool>(theme: Theme, compact: bool) {
     finger.finger(1, event::TouchPhase::Cancelled, finger.at);
     assert_eq!(finger.host.widget.take_committed(), None);
 }
+
+/// A download tells a new value at every picture. The bar stood at the start until it ended.
+#[test]
+fn a_progress_bar_follows_a_value_that_changes_all_the_time() {
+    let theme = Theme::default_light();
+    let bar = ProgressBar::new(0., 100.);
+    let mut h = HeadlessHost::new(bar, theme.clone(), 200, 8, 1., false);
+    h.layout();
+    for step in 1..=50 {
+        h.widget.set_value(step as f32);
+        h.dispatch(&Event::Tick { dt_ms: 16. });
+    }
+    let picture = h.render();
+    let accent = theme.palette.accent;
+    let near = |c: Color| {
+        (i32::from(c.r) - i32::from(accent.r)).abs() < 24
+            && (i32::from(c.g) - i32::from(accent.g)).abs() < 24
+    };
+    let filled = (0..200).filter(|&x| near(picture.pixel(x, 4))).count();
+    assert!((80..=102).contains(&filled), "{filled} of 100");
+}

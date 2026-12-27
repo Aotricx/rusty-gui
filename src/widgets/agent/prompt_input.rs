@@ -414,7 +414,8 @@ impl PromptInput {
             + text_w(name, ctx.theme.type_scale.label, FontWeight::Medium)
             + s.s1
             + Self::side(ctx);
-        w.min(max)
+        // Without a rest, as rounding would leave the name a hair too little room and shorten it.
+        (w.ceil() + s.s0_5).min(max)
     }
     fn flow_chips(&self, area: Rect, ctx: &UiContext<'_>) -> (Vec<Rect>, f32) {
         let side = Self::side(ctx);

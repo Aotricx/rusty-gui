@@ -378,9 +378,13 @@ pub fn open(screen: &str) -> App {
     ));
     let bar_slot = slot(bar.clone());
     let face = slot(Space::fixed(0., 0.));
+    let mut head = Container::new(face.clone());
+    head.spec = rusty_gui::layout_engine::ContainerSpec::new()
+        .with_padding(Insets::symmetric(0., s.s1))
+        .with_alignment(Alignment::Center, Alignment::Start);
     let side = Column::new()
         .with_gap(s.s2)
-        .push(padded(face.clone(), 0., s.s1))
+        .push_sized(head, Sizing::shrink().with_width(Length::Fill))
         .push_sized(rail.clone(), Sizing::shrink().with_height(Length::Fill))
         .push(foot.clone());
     let wide = Row::new()
@@ -424,8 +428,14 @@ pub fn open(screen: &str) -> App {
         busy: Rc::default(),
     };
     let busy = frame.busy.clone();
-    // Above, where they cover no button to send or to save.
-    let messages = ToastStack::new(Responsive::new(phone, wide)).with_place(ToastPlace::TopCenter);
+    // Above the bar of a phone, a composer and the commands of a mail. At the top they would lie
+    // over the first row of a list, which is what a person opens after the last one is gone.
+    let messages = ToastStack::new(Responsive::new(phone, wide))
+        .with_place(ToastPlace::BottomCenter)
+        .with_clear(Insets {
+            bottom: Theme::default_dark().control_heights.touch + s.s3,
+            ..Insets::ZERO
+        });
     let mut root: Root = WindowRoot::new(messages).with_margin(0.);
     match screen {
         "extension" | "failed-extension" => desk.go(Target::Place("extensions")),

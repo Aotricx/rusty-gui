@@ -10,6 +10,8 @@ mod assistant;
 mod calendar;
 #[path = "workplace/extensions.rs"]
 mod extensions;
+#[path = "workplace/mail.rs"]
+mod mail;
 #[path = "workplace/notes.rs"]
 mod notes;
 #[path = "workplace/settings.rs"]

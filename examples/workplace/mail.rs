@@ -41,6 +41,8 @@ impl Editor {
 
 pub struct Mails {
     desk: Desk,
+    /// Mails are dragged from the list onto the folders beside it.
+    area: Shared<DragArea>,
     columns: Shared<PageColumns>,
     tree: Shared<NavigationTree>,
     folded: bool,
@@ -48,6 +50,13 @@ pub struct Mails {
     search: Shared<TextBox>,
     query: String,
     list: Shared<ActionList>,
+    /// The search field, or what can be done with several mails while they are chosen.
+    above: Slot,
+    several: Shared<ActionStrip>,
+    choosing: usize,
+    /// The folders to move to, while somebody is asked, and what will go there.
+    places: Option<(Shared<List>, Vec<u64>)>,
+    empty_trash: Shared<Button>,
     nothing: Slot,
     order: Vec<Vec<u64>>,
     folder: &'static str,
@@ -76,29 +85,46 @@ impl Mails {
                 .with_label("Conversations")
                 .with_excerpts(true)
                 .with_variant(ListVariant::Inset)
+                .with_multiple(true)
                 .with_actions(),
         );
+        let above = slot(search.clone());
         let nothing = slot(Space::fixed(0., 0.));
         let reader = slot(Space::fill());
         let tools = shared(ActionStrip::new());
         let conversations = Column::new()
             .with_gap(0.)
-            .push_sized(padded(search.clone(), s.s3, s.s2), rest())
+            .push_sized(padded(above.clone(), s.s3, s.s2), rest())
             .push_sized(nothing.clone(), rest())
             .push_sized(list.clone(), Sizing::fill());
         let folders = padded(tree.clone(), s.s2, s.s2);
         let columns = shared(
             PageColumns::new()
+                .column(PageColumn::new("Mail", folders).with_width(190., 220., 320.))
                 .column(
-                    PageColumn::new("Mail", folders)
-                        .with_width(190., 220., 320.)
+                    PageColumn::new("Inbox", conversations)
+                        .with_width(300., 380., 560.)
                         .with_tools(write.clone()),
                 )
-                .column(PageColumn::new("Inbox", conversations).with_width(300., 380., 560.))
                 .column(PageColumn::new("", reader.clone()).with_width(440., 620., 2_000.)),
         );
         columns.borrow_mut().show(1);
+        let (rows, beside) = (list.clone(), columns.clone());
+        let source = move |at| {
+            // On a phone the folders are on another page, and a finger only scrolls.
+            if beside.borrow().visible().start > 0 {
+                return vec![];
+            }
+            rows.borrow().ids_at(at)
+        };
+        let folders = tree.clone();
+        let area = shared(DragArea::new(columns.clone(), source, move || {
+            let mut places = folders.borrow().drag_targets();
+            places.retain(|p| takes_mail(p.key()));
+            places
+        }));
         let mails = Self {
+            area: area.clone(),
             columns: columns.clone(),
             tree,
             folded: false,
@@ -106,6 +132,11 @@ impl Mails {
             search,
             query: String::new(),
             list,
+            above,
+            several: shared(ActionStrip::new()),
+            choosing: 0,
+            places: None,
+            empty_trash: shared(Button::new("Empty the trash")),
             nothing,
             order: vec![],
             folder: "inbox",
@@ -116,7 +147,7 @@ impl Mails {
             editor: None,
             desk,
         };
-        (mails, columns)
+        (mails, area)
     }
 
     // Ends the borrow, so that what follows may change the tree.
@@ -162,23 +193,111 @@ impl Mails {
                 return;
             }
             "reply" | "all" | "forward" => return self.answer(id, action),
+            "move" => return self.ask_where(ids.to_vec()),
+            "none" => return self.list.borrow_mut().clear_selection(),
             _ => return,
         };
-        let undo = store.borrow_mut().move_mail(ids, to);
-        let words = match (to, ids.len()) {
+        self.carry(ids, to);
+    }
+    /// Moves mails into a folder, and says so with a way back.
+    fn carry(&mut self, ids: &[u64], to: &str) {
+        let store = self.desk.store.clone();
+        let mut data = store.borrow_mut();
+        let Some((to, name)) = (data.folders.iter())
+            .find(|f| f.id == to)
+            .map(|f| (f.id, f.name.clone()))
+        else {
+            return;
+        };
+        let undo = data.move_mail(ids, to);
+        drop(data);
+        let what = match (to, ids.len()) {
             ("archive", 1) => "Archived".to_owned(),
             ("archive", n) => format!("{n} messages archived"),
-            ("trash", 1) => "Moved to the trash".to_owned(),
-            ("trash", n) => format!("{n} messages moved to the trash"),
-            ("junk", _) => "Moved to junk".to_owned(),
-            _ => "Moved to the inbox".to_owned(),
+            (_, 1) => format!("Moved to {name}"),
+            (_, n) => format!("{n} messages moved to {name}"),
         };
-        self.desk.say(words, undo);
+        self.desk.say(what, undo);
+        self.list.borrow_mut().clear_selection();
         if self.open.is_some_and(|open| ids.contains(&open)) {
             self.open = None;
             self.read();
             self.columns.borrow_mut().show(1);
         }
+    }
+    /// The messages of all chosen conversations.
+    fn chosen(&self) -> Vec<u64> {
+        let list = self.list.borrow();
+        let rows = list.selected_ids();
+        rows.iter().flat_map(|id| self.thread(id)).collect()
+    }
+    /// Asks for the folder. The pointer can also drag, which nobody can with a finger or by keys.
+    fn ask_where(&mut self, ids: Vec<u64>) {
+        let data = self.desk.store.borrow();
+        let rows = data.folders.iter().filter(|f| takes_mail(f.id));
+        let rows = rows.map(|f| {
+            let row = ListRowItem::new(f.id, &f.name);
+            match f
+                .parent
+                .and_then(|p| data.folders.iter().find(|q| q.id == p))
+            {
+                Some(parent) => row.with_description(format!("In {}", parent.name)),
+                None => row,
+            }
+        });
+        let list = shared(
+            List::new(rows.collect())
+                .with_label("Folders")
+                .with_variant(ListVariant::Plain),
+        );
+        let first = list.borrow().id();
+        let title = match ids.len() {
+            1 => "Move to".to_owned(),
+            n => format!("Move {n} messages to"),
+        };
+        let dialog = Dialog::new(title).with_content(list.clone(), Some(first));
+        self.desk.ask("move", dialog);
+        drop(data);
+        self.places = Some((list, ids));
+    }
+    /// The commands for several mails stand where the search was, while several are chosen.
+    fn show_several(&mut self) {
+        let list = self.list.borrow();
+        let count = if list.is_choosing() {
+            list.selected_ids().len()
+        } else {
+            0
+        };
+        drop(list);
+        if count == self.choosing {
+            return;
+        }
+        if count == 0 {
+            put(&self.above, self.search.clone());
+        } else {
+            let place = match self.folder {
+                "inbox" => ("archive", "Archive", IconName::Archive),
+                _ => ("inbox", "Move to the inbox", IconName::Inbox),
+            };
+            *self.several.borrow_mut() = ActionStrip::new()
+                .action(place.0, place.1, Some(place.2), false)
+                .action("delete", "Delete", Some(IconName::Trash), false)
+                .action("move", "Move to a folder", Some(IconName::Folder), false)
+                .action(
+                    "unread",
+                    "Mark as read or unread",
+                    Some(IconName::Mail),
+                    false,
+                )
+                .action("none", "Choose none", Some(IconName::Close), false);
+            let words = Text::new(format!("{count} chosen")).weight(FontWeight::SemiBold);
+            let bar = Row::new()
+                .with_gap(space().s2)
+                .push(words)
+                .push_sized(self.several.clone(), rest());
+            put(&self.above, bar);
+        }
+        self.choosing = count;
     }
     fn answer(&mut self, id: u64, how: &str) {
         let data = self.desk.store.borrow();
@@ -318,7 +437,8 @@ impl Mails {
             .action("all", "Reply to all", Some(IconName::ReplyAll), false)
             .action("forward", "Forward", Some(IconName::Forward), false)
             .action("archive", "Archive", Some(IconName::Archive), false)
-            .action("delete", "Delete", Some(IconName::Trash), false);
+            .action("delete", "Delete", Some(IconName::Trash), false)
+            .action("move", "Move to a folder", Some(IconName::Folder), false);
         self.columns.borrow_mut().set_title(2, &last.subject);
         let mut page_of = Column::new().with_gap(s.s6);
         for (i, mail) in all.iter().rev().enumerate() {
@@ -411,6 +531,10 @@ impl Mails {
     }
 }
 
+/// Nobody moves a mail to the drafts or among those that were sent.
+fn takes_mail(folder: &str) -> bool {
+    !matches!(folder, "drafts" | "sent")
+}
 fn attachments(files: &[Attached], own: bool) -> Vec<AttachmentItem> {
     let actions = if own {
         [AttachmentAction::Preview, AttachmentAction::Remove]
@@ -462,7 +586,40 @@ fn invitation(event: &Appointment, answer: Shared<SegmentedControl>) -> impl Wid
 }
 
 impl Screen for Mails {
-    fn react(&mut self, _root: &mut Root, _event: &rusty_gui::Event) {
+    fn react(&mut self, root: &mut Root, _event: &rusty_gui::Event) {
+        self.show_several();
+        let command = self.several.borrow_mut().take_action();
+        if let Some(action) = command {
+            self.act(&self.chosen(), &action);
+            self.show_several();
+        }
+        let dropped = self.area.borrow_mut().take_move();
+        if let Some((rows, folder)) = dropped {
+            let ids: Vec<_> = rows.iter().flat_map(|id| self.thread(id)).collect();
+            self.carry(&ids, &folder);
+        }
+        if self.area.borrow_mut().take_open().is_some() {
+            self.folded = false;
+            self.desk.store.borrow_mut().changed();
+        }
+        if let Some((list, ids)) = self.places.take() {
+            let chosen = list.borrow_mut().was_activated();
+            let rows = list.borrow();
+            let to = rows.selected_ids().first().map(|id| (*id).to_owned());
+            drop(rows);
+            if let Some(to) = to.filter(|_| chosen) {
+                root.close_dialog();
+                self.carry(&ids, &to);
+            } else if root.take_answer("move").is_none() {
+                self.places = Some((list, ids));
+            }
+        }
+        if self.empty_trash.borrow_mut().was_clicked() {
+            let undo = self.desk.store.borrow_mut().empty_trash();
+            self.open = None;
+            self.read();
+            self.desk.say("The trash is empty", undo);
+        }
         while let Some(event) = self.chosen_folder() {
             match event {
                 NavigationEvent::Open { destination, .. } => {
@@ -677,6 +834,7 @@ impl Screen for Mails {
                     ListAction::new("delete", "Delete", IconName::Trash),
                     ListAction::new("flag", flag.0, flag.1),
                     ListAction::new("unread", read, IconName::Mail),
+                    ListAction::new("move", "Move to a folder", IconName::Folder),
                     ListAction::new("junk", "This is junk", IconName::Warning),
                 ],
             );
@@ -689,6 +847,9 @@ impl Screen for Mails {
                 ("Nothing found", "Try fewer words, or search everywhere.")
             };
             put(&self.nothing, EmptyState::new(title, words));
+        } else if self.folder == "trash" {
+            let s = space();
+            put(&self.nothing, padded(self.empty_trash.clone(), s.s3, s.s1));
         } else {
             put(&self.nothing, Space::fixed(0., 0.));
         }

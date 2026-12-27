@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **A screen reader reads the words of a `MarkdownView`** and not only its links and boxes.
+- **A `CodeBlock` with lines wider than itself shows a mark at its lower edge** for how far they go, which on a phone nothing told.
+- **`SearchField::with_results`** keeps Up, Down and Enter for the list of results below, and `take_key` tells them, so the choice moves while the person goes on typing.
+- **`ToastStack::with_clear`** leaves room at the edges, so that messages cover neither a bar with a Back button nor a composer. `set_clear` changes it with the page.
+- **A `ProgressBar` whose value changes all the time follows it.** Every step started the movement anew, and a bar at 40 % still showed 2 %.
+- **A `DatePicker` asks for room below it only while the date is wrong**, a `TimeField` is as wide as its longest time also with large letters, and a `PromptInput` no longer shortens the name of a file that fits.
 - **`Dialog::with_content`** fills a dialog with something that scrolls itself, as a search field above its results, without buttons below. The scroll bar of `with_form` stands beside the fields and no longer over them.
 - **A dialog on a phone is pulled down by its head**, as a `Sheet` from below always was.
 - **`WindowRoot::focus`** gives the keyboard to a control and brings it into view, as to the field that is wrong when a form cannot be saved.
