@@ -195,3 +195,35 @@ fn shift_page_keys_move_by_year_and_keep_the_day_when_possible() {
     h.press_key(Key::Enter);
     assert_eq!(h.widget.date(), SimpleDate::new(2024, 2, 28));
 }
+
+#[test]
+fn every_day_stays_readable_at_double_text_size_on_a_phone() {
+    for width in [320, 390] {
+        let theme = Theme::default_dark().with_text_scale(2.);
+        let mut h = HeadlessHost::new(DatePicker::new(), theme, width, 720, 2., true);
+        h.widget.set_date(SimpleDate::new(2025, 2, 1).unwrap());
+        h.click_on("Show calendar").unwrap();
+        let range = DateRangePicker::new().with_today(SimpleDate::new(2025, 2, 1).unwrap());
+        let mut range = HeadlessHost::new(range, h.theme.clone(), width, 720, 2., true)
+            .with_padding(Insets::all(h.theme.spacing.s3));
+        for calendar in [h.record_scene(), range.record_scene()] {
+            let labels: Vec<_> = calendar
+                .commands
+                .iter()
+                .filter_map(|command| match &command.primitive {
+                    scene::Primitive::TextRun(run) => Some(run.text.as_str()),
+                    _ => None,
+                })
+                .collect();
+            assert!(!labels.iter().any(|text| text.contains('…')), "{labels:?}");
+            for day in 1..=28 {
+                assert!(
+                    labels.contains(&day.to_string().as_str()),
+                    "missing day {day} at width {width}"
+                );
+            }
+        }
+        assert!(range.audit().is_empty());
+        assert!(h.audit().is_empty());
+    }
+}

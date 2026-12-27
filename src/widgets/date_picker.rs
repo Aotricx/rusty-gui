@@ -788,7 +788,15 @@ impl DatePicker {
         }
         let formats = locale::current();
         let title = formats.month_year(self.cursor);
-        label(c, self.header, &title, t.type_scale.copy_lg, p.text, true);
+        let fits = |size| {
+            crate::font::measure_text(&title, size, crate::FontWeight::Medium).width
+                <= self.header.width
+        };
+        let size = [t.type_scale.copy_lg, t.type_scale.copy]
+            .into_iter()
+            .find(|size| fits(*size))
+            .unwrap_or(t.type_scale.label);
+        label(c, self.header, &title, size, p.text, true);
         for (day, r) in formats.week().into_iter().zip(self.weekdays) {
             label(c, r, WEEK[day as usize], t.type_scale.label, p.muted, true)
         }
@@ -799,7 +807,15 @@ impl DatePicker {
                 ..self.cursor
             };
             let selected = Some(date) == chosen;
-            let inset = if ctx.compact { s.s2 } else { s.s1 };
+            // When seven columns squeeze the day buttons, give the digits the
+            // space normally reserved for the gutters around the highlight.
+            let inset = if day.bounds.width < ctx.control_height() {
+                s.s0_5
+            } else if ctx.compact {
+                s.s2
+            } else {
+                s.s1
+            };
             let r = day.bounds.inset(Insets::all(inset));
             let radii = CornerRadii::all(if t.radii.circle {
                 t.radii.pill
@@ -826,9 +842,17 @@ impl DatePicker {
             if day.pressed {
                 c.stroke_rounded_rect(r, radii, t.focus_width, ink)
             }
-            label(c, r, &date.day.to_string(), copy_size(ctx), ink, true);
+            label(
+                c,
+                day.bounds,
+                &date.day.to_string(),
+                copy_size(ctx),
+                ink,
+                true,
+            );
             if self.marked.binary_search(&date).is_ok() {
-                c.fill_circle(Point::new(r.center().x, r.bottom() + s.s1), s.s0_5, p.text)
+                let y = (r.bottom() + s.s1).min(day.bounds.bottom() - s.s0_5);
+                c.fill_circle(Point::new(r.center().x, y), s.s0_5, p.text)
             }
         }
     }

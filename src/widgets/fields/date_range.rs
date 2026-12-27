@@ -546,8 +546,20 @@ impl Widget for DateRangePicker {
             let Some(first) = month.first else { continue };
             let title = formats.month_year(first);
             let weight = FontWeight::SemiBold;
-            line_label(c, month.title, &title, copy, weight, p.text, true);
             let d = month.grid.width / 7.;
+            // Leave the two outside columns free for the month arrows.
+            let size =
+                if font::measure_text(&title, copy, weight).width > month.title.width - 2. * d {
+                    t.type_scale.label
+                } else {
+                    copy
+                };
+            line_label(c, month.title, &title, size, weight, p.text, true);
+            let weekday_size = if d < Self::cell(ctx) {
+                t.type_scale.label
+            } else {
+                small
+            };
             for (i, day) in formats.week().into_iter().enumerate() {
                 // The third of May 2026 is a Sunday.
                 let sample = SimpleDate {
@@ -562,7 +574,7 @@ impl Widget for DateRangePicker {
                 }
                 let w = month.weekdays;
                 let place = Rect::new(w.x + i as f32 * d, w.y, d, w.height);
-                label(c, place, &name, small, p.muted, true);
+                label(c, place, &name, weekday_size, p.muted, true);
             }
             let last = SimpleDate {
                 day: SimpleDate::days_in_month(first.year, first.month),

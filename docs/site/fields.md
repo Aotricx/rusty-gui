@@ -20,7 +20,7 @@ caption: The gallery section, running here. The right code is 246 810. For the c
 | The first and the last day | [`DateRangePicker`](#daterangepicker) |
 | One of up to eight commands, quickly | [`CommandDial`](#commanddial) |
 
-For one line of text there is `TextBox`, for one day `DatePicker`, for one choice of many `PickList` and `ComboBox`.
+For one line of text there is `TextBox`, for one day `DatePicker`, for one choice of many `PickList` and `ComboBox`. On a narrow phone with large text, `DatePicker` and `Calendar` use the full width of each day to keep both digits visible.
 
 ## TagInput
 
