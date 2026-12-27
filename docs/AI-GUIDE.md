@@ -642,6 +642,11 @@ macOS decodes most codecs, and its player (AVFoundation) refuses many of the fil
 
 ## Editing and the clipboard
 
+For a rich selection, `Editor::formatting_state(mark)` reports `On`, `Off` or `Mixed`.
+`clear_formatting(ClearScope::Inline)` removes styles and links in one undo step.
+Use `ClearScope::All` to reset text blocks too. Mentions and images survive.
+With just a caret the inline command changes the style of the next word.
+
 Cut leaves the selection in place if the clipboard reports a failed write. In the code editor, Cut with selected text leaves unselected text at other carets alone. With no selection it cuts the current line. Pasting a single bracket or quote inserts it literally. Undo removes the paste separately from the preceding typing. What a held Backspace or Delete removed comes back with one undo.
 
 Code editor clicks, vertical navigation and soft wraps keep accents and joined emoji together. Enter in the replacement field replaces the current match and selects the next one. All replaces every match in one undo step, even when the counter shows `10000+`. The limit applies to highlights.

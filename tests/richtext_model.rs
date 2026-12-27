@@ -477,3 +477,61 @@ fn replacing_inside_a_character_does_not_panic() {
     e.replace_flat(2..3, "x");
     assert_eq!(e.doc().plain_text(), "ax\u{1F600}b");
 }
+
+#[test]
+fn clear_range_keeps_tokens_and_undo_restores_the_whole_selection() {
+    use rusty_gui::richtext::{ClearScope, FormatState};
+    let mut e = Editor::new(markdown::parse(
+        "> [**café**](https://example.com)\n\n1. *finish*",
+    ));
+    e.move_to(Pos::new(1, 0), false);
+    e.insert_mention(0..0, "ada", "Ada");
+    let sel = Selection {
+        anchor: e.doc().end(),
+        head: Pos::new(0, 1),
+    };
+    e.set_selection(sel);
+    let before = e.doc().clone();
+    assert_eq!(e.formatting_state(Mark::Bold), FormatState::Mixed);
+    assert!(e.clear_formatting(ClearScope::All));
+    assert_eq!(e.doc().plain_text(), before.plain_text());
+    assert_eq!(e.doc().mentions(), before.mentions());
+    assert_eq!(e.selection(), sel);
+    assert!(
+        e.doc()
+            .blocks
+            .iter()
+            .all(|b| b.kind == BlockKind::Paragraph && b.indent == 0)
+    );
+    assert_eq!(e.runs(0)[0].text, "c");
+    assert!(e.runs(0)[0].marks.link.is_some());
+    assert_eq!(e.runs(0)[1].marks, Default::default());
+    assert_eq!(e.formatting_state(Mark::Italic), FormatState::Off);
+    let after = e.doc().clone();
+    let rev = e.revision();
+    assert!(!e.clear_formatting(ClearScope::All));
+    assert_eq!(e.revision(), rev);
+    assert!(e.undo());
+    assert_eq!(e.doc(), &before);
+    assert_eq!(e.selection(), sel);
+    assert!(e.redo());
+    assert_eq!(e.doc(), &after);
+}
+
+#[test]
+fn clear_at_a_caret_changes_only_future_typing() {
+    use rusty_gui::richtext::{ClearScope, FormatState};
+    let mut e = Editor::new(markdown::parse("> **hello**"));
+    e.move_to(e.doc().end(), false);
+    e.toggle_mark(Mark::Italic);
+    assert!(e.clear_formatting(ClearScope::Inline));
+    assert_eq!(e.formatting_state(Mark::Bold), FormatState::Off);
+    assert!(e.undo());
+    assert!(e.is_active(Mark::Italic));
+    assert!(e.redo());
+    e.insert_text(" world");
+    assert_eq!(md(e.doc()), "> **hello** world");
+    let mut empty = Editor::new(Doc::default());
+    assert!(!empty.clear_formatting(ClearScope::All));
+    assert!(!empty.can_undo());
+}
