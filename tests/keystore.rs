@@ -928,15 +928,19 @@ fn a_secret_deleted_while_it_is_copied_does_not_come_back() {
 }
 
 /// Touches the real OS credential store with a throw-away service name and removes
-/// everything it created. Run by hand: `cargo test --test keystore -- --ignored`.
+/// everything it created. Windows asks nobody for it, so there it always runs. Elsewhere run it by
+/// hand: `cargo test --test keystore -- --ignored`.
 #[test]
-#[ignore = "touches the real OS credential store"]
+#[cfg_attr(not(windows), ignore = "touches the real OS credential store")]
 fn live_os_keystore_round_trip() {
     use rusty_gui::platform::keystore::os_keystore;
     let service = format!("rusty-gui-test-{}", std::process::id());
     let store = match os_keystore(&service) {
         Ok(s) => s,
         Err(e) => {
+            if cfg!(windows) {
+                panic!("Windows always has one: {e}");
+            }
             eprintln!("no OS keystore here: {e}");
             return;
         }
@@ -969,4 +973,32 @@ fn exercise_live(store: &dyn KeyStore) {
     store.delete("live-a").expect("delete twice");
     store.delete("live-b").expect("delete b");
     assert_eq!(store.get("live-a").expect("get"), None);
+}
+
+/// Windows takes 2560 bytes at most. A longer secret is an error, and never a shorter secret.
+#[cfg(windows)]
+#[test]
+fn the_store_of_windows_keeps_what_fits_and_refuses_what_does_not() {
+    use rusty_gui::platform::keystore::os_keystore;
+    let service = format!("rusty-gui-test-long-{}", std::process::id());
+    let store = os_keystore(&service).expect("store");
+    // Bytes count, not letters.
+    let longest = "ü".repeat(1280);
+    store.set("token", &longest).expect("2560 bytes");
+    let refused = store.set("token", &format!("{longest}x"));
+    let other = os_keystore(&format!("{service}-other")).expect("store");
+    let (again, elsewhere) = (os_keystore(&service).expect("store"), other.get("token"));
+    let back = again.get("token");
+    let listed = std::process::Command::new("cmdkey.exe")
+        .arg("/list")
+        .output();
+    store.delete("token").expect("delete");
+    let error = refused.expect_err("one byte more");
+    assert!(error.to_string().contains("2560"), "{error}");
+    assert!(back.expect("get") == Some(longest), "the old one stays");
+    assert_eq!(elsewhere.expect("get"), None);
+    // Under the name that the person sees in the Credential Manager.
+    let listed = String::from_utf8_lossy(&listed.expect("cmdkey").stdout).into_owned();
+    assert!(listed.contains(&format!("{service}/token")));
+    assert_eq!(again.get("token").expect("get"), None);
 }

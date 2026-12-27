@@ -68,6 +68,7 @@ fn group_alive_tracks_a_job_and_a_plain_process() {
 
 /// Starts two helpers behind a shell when the test below runs it, and ends at once.
 #[test]
+#[allow(clippy::zombie_processes)] // It is to outlive the one that started it.
 fn starts_a_helper_and_ends() {
     if std::env::var_os("RUSTY_GUI_HELPERS").is_some() {
         sleeper().spawn().expect("helper");
