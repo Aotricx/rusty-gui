@@ -453,3 +453,10 @@ The number shortcuts keep their destinations. In **Settings**, open
 **Appearance** and choose **Navigation** to move the rail to the right
 or choose the four places on the phone bar. Choosing a place already
 on the bar swaps positions. **More** keeps the remaining places in reach.
+
+## Work and Private
+
+Open your picture in the rail or choose your name under **More** on a phone.
+**Switch to Private** opens a separate inbox and chats. **Switch to Work**
+brings you back to the page you left, even an unfinished message. Each profile
+keeps its own drafts, settings and undo history while the app is open.

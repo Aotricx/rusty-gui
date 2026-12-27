@@ -127,6 +127,9 @@ pub mod help;
 pub mod me;
 #[path = "models.rs"]
 pub mod models;
+#[path = "profiles.rs"]
+mod profiles;
+use profiles::build;
 #[path = "navigation.rs"]
 pub mod navigation;
 #[path = "pdf_notes.rs"]
@@ -251,6 +254,7 @@ pub const SCREENS: &[(&str, &str)] = &[
     ("appearance", "Theme, spacing and text"),
     ("themes", "Every theme, favorites first"),
     ("me", "The menu of the own account"),
+    ("private", "The private inbox"),
     ("photo", "Choosing the own photo"),
     ("settings-alerts", "Alerts and quiet hours"),
     ("settings-mail", "Choose whose pictures are loaded"),
@@ -661,8 +665,13 @@ pub fn live(wake: rusty_gui::platform::Waker) -> Root {
     app.store.borrow_mut().starting = 700.;
     app.root
 }
-fn build(screen: &str, wake: Option<rusty_gui::platform::Waker>) -> App {
-    let store: Store = Rc::new(RefCell::new(sample::sample()));
+fn assemble(
+    screen: &str,
+    wake: Option<rusty_gui::platform::Waker>,
+    store: Store,
+    place: Rc<RefCell<&'static str>>,
+    busy: Rc<Cell<bool>>,
+) -> (Frame, Root) {
     let reminders = calendar::Reminders::new(screen, wake, &mut store.borrow_mut());
     let desk = Desk::new(store.clone());
     let s = space();
@@ -821,7 +830,6 @@ fn build(screen: &str, wake: Option<rusty_gui::platform::Waker>) -> App {
         .push_sized(content, Sizing::fill())
         .push_sized(bar_slot.clone(), rest());
 
-    let place = Rc::new(RefCell::new("home"));
     let mut frame = Frame {
         mail_jobs: mail.jobs.clone(),
         reminders,
@@ -887,10 +895,9 @@ fn build(screen: &str, wake: Option<rusty_gui::platform::Waker>) -> App {
         word_ms: 0.,
         seen: 0,
         deep: None,
-        busy: Rc::default(),
+        busy,
         behind: vec![],
     };
-    let busy = frame.busy.clone();
     // Above the bar of a phone, a composer and the commands of a mail. At the top they would lie
     // over the first row of a list, which is what a person opens after the last one is gone.
     let messages = ToastStack::new(Responsive::new(phone, wide))
@@ -1020,13 +1027,7 @@ fn build(screen: &str, wake: Option<rusty_gui::platform::Waker>) -> App {
         }
     }
     frame.react(&mut root, &Event::Wake);
-    let root = root.on_event(move |root, event| frame.react(root, event));
-    App {
-        root,
-        store,
-        place,
-        busy,
-    }
+    (frame, root)
 }
 
 /// Waits for what the screen in front loads in the background, as a page of a PDF.
@@ -1060,7 +1061,7 @@ pub fn arrive(host: &mut HeadlessHost<Root>, screen: &str) {
         }
         "pdf-notes" => host.click_on("Notes in this document"),
         "note-blocks" | "note-unsaved" => host.click_on("Append paragraph"),
-        "me" | "photo" => match host.click_on("Your account") {
+        "me" | "private" | "photo" => match host.click_on("Your account") {
             // On a phone the way to it is the last place in the bar.
             Err(_) => {
                 let _ = host.click_on("More");
@@ -1080,6 +1081,9 @@ pub fn arrive(host: &mut HeadlessHost<Root>, screen: &str) {
         for _ in 0..3 {
             settle(host);
         }
+    }
+    if screen == "private" {
+        let _ = host.click_on("Switch to Private");
     }
     if screen == "photo" {
         let _ = host.click_on("Change photo");

@@ -17,8 +17,8 @@ const SEEN: [(&str, Presence, &str); 3] = [
         "Others see you as offline. Messages still arrive.",
     ),
 ];
-const ROWS: [&str; 7] = [
-    "theme", "themes", "online", "settings", "accounts", "updates", "help",
+const ROWS: [&str; 8] = [
+    "switch", "theme", "themes", "online", "settings", "accounts", "updates", "help",
 ];
 /// A photo is kept this large, enough for the largest face on a sharp screen.
 const SIDE: u32 = 192;
@@ -167,6 +167,7 @@ pub struct Me {
     change: Shared<Button>,
     remove: Shared<Button>,
     rows: Shared<List>,
+    pub switch_profile: bool,
     open: bool,
     photo: Option<Photo>,
     dark: Option<bool>,
@@ -191,6 +192,7 @@ impl Me {
                     .with_label("Your account")
                     .with_variant(ListVariant::Plain),
             ),
+            switch_profile: false,
             open: false,
             photo: None,
             dark: None,
@@ -226,7 +228,13 @@ impl Me {
         } else {
             "Go online"
         };
+        let switch = if data.private {
+            "Switch to Work"
+        } else {
+            "Switch to Private"
+        };
         let rows = [
+            (switch, "", IconName::Person),
             ("Theme", theme, IconName::Moon),
             ("All themes", "", IconName::Palette),
             (online, "", IconName::Link),
@@ -280,8 +288,7 @@ impl Me {
             .push_sized(self.rows.clone(), rest());
         let dialog = Dialog::new(name)
             .with_size(DialogSize::Sm)
-            .with_body_height(s.s8 * 15.)
-            .with_content(Scrollable::new(page), Some(self.seen.id()))
+            .with_fitted_content(page, Some(self.seen.id()))
             .beside(self.button.borrow().bounds());
         root.show("me", dialog);
         self.open = true;
@@ -332,6 +339,12 @@ impl Me {
         let row = self.rows.borrow_mut().was_activated();
         let row = row.then(|| self.rows.borrow().selected_index()).flatten();
         let to = match row.and_then(|i| ROWS.get(i)).copied() {
+            Some("switch") => {
+                self.open = false;
+                root.close_dialog();
+                self.switch_profile = true;
+                return;
+            }
             Some("theme") => return look.toggle(root),
             Some("online") => {
                 let mut data = self.desk.store.borrow_mut();

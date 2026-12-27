@@ -454,6 +454,7 @@ pub struct Coming {
 }
 
 pub struct Data {
+    pub private: bool,
     pub first_steps: Option<super::home::FirstSteps>,
     pub usage: super::usage::Meter,
     pub tool_access: super::tool_access::Permissions,
@@ -519,6 +520,7 @@ pub struct Data {
 impl Data {
     pub(super) fn empty() -> Self {
         Self {
+            private: false,
             first_steps: None,
             usage: Default::default(),
             tool_access: Default::default(),

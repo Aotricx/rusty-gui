@@ -62,6 +62,8 @@ mod navigation;
 mod notes;
 #[path = "workplace/preview.rs"]
 mod preview;
+#[path = "workplace/profiles.rs"]
+mod profiles;
 #[path = "workplace/providers.rs"]
 mod providers;
 #[path = "workplace/search.rs"]
