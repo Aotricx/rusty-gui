@@ -102,6 +102,8 @@ pub struct Files {
     content: Slot,
     aside: Slot,
     aside_tools: Slot,
+    spaces: Slot,
+    cards: Vec<(u64, Shared<Card>)>,
     recent: Shared<List>,
     recent_ids: Vec<u64>,
     open: Option<u64>,
@@ -209,6 +211,8 @@ impl Files {
             content: slot(list),
             aside: slot(Space::fill()),
             aside_tools: slot(Space::fixed(0., 0.)),
+            spaces: slot(Space::fixed(0., 0.)),
+            cards: vec![],
             recent: shared(
                 List::new(vec![])
                     .with_label("Recent files")
@@ -292,6 +296,7 @@ impl Files {
         header = header.push(self.new_upload.clone());
         let body = Column::new()
             .with_gap(0.)
+            .push_sized(self.spaces.clone(), rest())
             .push_sized(padded(self.tools.clone(), s.s3, s.s2), rest())
             .push_sized(self.status.clone(), rest())
             .push_sized(self.content.clone(), Sizing::fill());
@@ -973,6 +978,39 @@ impl Screen for Files {
                 self.overview();
             }
         }
+        self.cards.clear();
+        if self.folder.is_none() {
+            let s = space();
+            let mut grid = Grid::fitting(144.).with_gap(s.s2);
+            for id in [401, 402] {
+                let Some(space) = data.file(id) else { continue };
+                let count = data
+                    .files
+                    .iter()
+                    .filter(|file| {
+                        file.what != Stored::Folder
+                            && data.path(file.parent).iter().any(|f| f.id == id)
+                    })
+                    .count();
+                let files = match count {
+                    0 => "No files".to_owned(),
+                    1 => "1 file".to_owned(),
+                    n => format!("{n} files"),
+                };
+                let card = shared(
+                    Card::new()
+                        .with_variant(CardVariant::Dense)
+                        .with_title(format!("{} space", space.name))
+                        .with_subtitle(files)
+                        .with_action(true),
+                );
+                grid = grid.push(card.clone());
+                self.cards.push((id, card));
+            }
+            put(&self.spaces, padded(grid, s.s3, s.s2));
+        } else {
+            put(&self.spaces, Space::fixed(0., 0.));
+        }
         let entries = data.files_in(self.folder);
         self.order = entries.iter().map(|f| f.id).collect();
         self.list.borrow_mut().set_keyed(entries.iter().map(|f| {
@@ -1033,6 +1071,16 @@ impl Screen for Files {
 
     fn react(&mut self, root: &mut Root, event: &Event) {
         super::sharing::Sharing::react(&mut self.sharing, &self.desk, root);
+        let space = self
+            .cards
+            .iter()
+            .find(|(_, card)| card.borrow_mut().was_clicked())
+            .map(|(id, _)| *id);
+        if let Some(id) = space {
+            self.show(id);
+            root.repaint();
+            return;
+        }
         if self.storage.borrow_mut().was_clicked() {
             self.desk.go(Target::Page("storage", 0));
         }

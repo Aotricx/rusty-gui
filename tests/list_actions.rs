@@ -230,3 +230,23 @@ fn a_person_before_a_row_tells_who_is_there_without_repeating_the_name() {
     assert_eq!(row.description.as_deref(), Some("Online, 09:44"));
     assert!(host.audit().is_empty());
 }
+
+#[test]
+fn two_faces_name_one_image_and_leave_the_row_in_charge() {
+    for theme in [Theme::default_light(), Theme::default_dark()] {
+        for compact in [false, true] {
+            let mut list = List::new(vec![ListRowItem::new("a", "Design")]);
+            let pair = AvatarPair::new(Avatar::new("Ada"), Avatar::new("Grace"));
+            list.set_row_avatar_pair("a", pair);
+            let mut host = HeadlessHost::new(list, theme.clone(), 320, 160, 2., compact);
+            let tree = host.accessibility_tree();
+            let pair = tree.find_by_name("Ada and Grace").unwrap();
+            assert!(pair.bounds.width > pair.bounds.height);
+            assert!(host.audit().is_empty());
+            host.click_on("Ada and Grace").unwrap();
+            assert!(host.widget.was_activated());
+            host.press_key(Key::Enter);
+            assert!(host.widget.was_activated());
+        }
+    }
+}

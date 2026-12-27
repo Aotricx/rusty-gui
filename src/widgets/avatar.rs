@@ -308,6 +308,13 @@ impl AvatarPair {
             label: None,
         }
     }
+    pub(super) fn duplicate(&self) -> Self {
+        let [a, b] = &self.members;
+        Self {
+            label: self.label.clone(),
+            ..Self::new(a.duplicate(), b.duplicate())
+        }
+    }
     /// Names the group instead of reading the members in order.
     #[must_use]
     pub fn with_label(mut self, label: impl Into<String>) -> Self {

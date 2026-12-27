@@ -308,8 +308,12 @@ impl Widget for Card {
                 ));
             }
         }
-        if let Some(Leading::Avatar(face)) = &mut self.leading {
-            let node = face.layout_row(slots[4], ctx);
+        let image = match &mut self.leading {
+            Some(Leading::Avatar(face)) => Some(face.layout_row(slots[4], ctx)),
+            Some(Leading::Pair(pair)) => Some(pair.layout(slots[4], ctx)),
+            _ => None,
+        };
+        if let Some(node) = image {
             if !self.action {
                 n.children.push(node);
             }
@@ -434,6 +438,7 @@ impl Widget for Card {
         }
         match &self.leading {
             Some(Leading::Avatar(face)) => face.paint(c, ctx),
+            Some(Leading::Pair(pair)) => pair.paint(c, ctx),
             Some(Leading::Icon(icon)) => {
                 let art = slots[4];
                 super::draw_icon(
