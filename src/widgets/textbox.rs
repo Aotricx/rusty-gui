@@ -65,22 +65,38 @@ fn check_bytes(rope: &crate::collections::Rope, a: usize, b: usize) -> Result<()
 /// Single-line input with horizontal scrolling and grapheme-aware editing.
 pub type TextBox = TextField<false>;
 
+/// A text field clipboard shared by its clones. Set it with [TextBox::with_clipboard].
 #[derive(Clone)]
-struct Backend(Rc<RefCell<dyn Clipboard>>);
+pub struct SharedClipboard(Rc<RefCell<dyn Clipboard>>);
 
-impl fmt::Debug for Backend {
+impl fmt::Debug for SharedClipboard {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str("Clipboard")
     }
 }
 
+impl Clipboard for SharedClipboard {
+    fn read_text(&mut self) -> Result<Option<String>, crate::ClipboardError> {
+        self.0.borrow_mut().read_text()
+    }
+    fn write_text(&mut self, text: &str) -> Result<(), crate::ClipboardError> {
+        self.0.borrow_mut().write_text(text)
+    }
+    fn offer_selection(&mut self, text: &str) {
+        self.0.borrow_mut().offer_selection(text);
+    }
+    fn read_selection(&mut self) -> Option<String> {
+        self.0.borrow_mut().read_selection()
+    }
+}
+
 /// Shared implementation of [`TextBox`] and [`super::TextEditor`].
 #[derive(Debug, Clone)]
-pub struct TextField<const MULTILINE: bool> {
+pub struct TextField<const MULTILINE: bool, C = SharedClipboard> {
     id: WidgetId,
     editor: EditorState,
     layout: Option<TextLayout>,
-    clipboard: Backend,
+    clipboard: C,
     caret_width: f32,
     blink: Blink,
     scroll_x: f32,
@@ -121,11 +137,27 @@ impl<const M: bool> TextField<M> {
     /// Creates an empty, enabled field with a fresh [`WidgetId`].
     #[must_use]
     pub fn new() -> Self {
+        Self::using(SharedClipboard(Rc::new(RefCell::new(
+            SystemClipboard::new(),
+        ))))
+    }
+
+    /// Injects a clipboard backend. Clones share the same backend.
+    #[must_use]
+    pub fn with_clipboard(mut self, clipboard: impl Clipboard + 'static) -> Self {
+        self.clipboard = SharedClipboard(Rc::new(RefCell::new(clipboard)));
+        self
+    }
+}
+
+impl<const M: bool, C: Clipboard> TextField<M, C> {
+    // Embedded controls can own their clipboard directly and remain transferable.
+    pub(super) fn using(clipboard: C) -> Self {
         Self {
             id: WidgetId::next(),
             editor: EditorState::new(M),
             layout: None,
-            clipboard: Backend(Rc::new(RefCell::new(SystemClipboard::new()))),
+            clipboard,
             caret_width: 0.,
             blink: Blink::default(),
             scroll_x: 0.,
@@ -165,13 +197,6 @@ impl<const M: bool> TextField<M> {
     #[must_use]
     pub fn with_tab_characters(mut self, tabs: bool) -> Self {
         self.tabs = tabs;
-        self
-    }
-
-    /// Injects a clipboard backend. Clones share the same backend.
-    #[must_use]
-    pub fn with_clipboard(mut self, clipboard: impl Clipboard + 'static) -> Self {
-        self.clipboard = Backend(Rc::new(RefCell::new(clipboard)));
         self
     }
 
@@ -887,7 +912,7 @@ impl<const M: bool> TextField<M> {
     fn offer_selection(&mut self) {
         if !self.editor.selection.is_empty() {
             let text = self.editor.selected_text();
-            self.clipboard.0.borrow_mut().offer_selection(text);
+            self.clipboard.offer_selection(text);
         }
     }
 
@@ -925,7 +950,6 @@ impl<const M: bool> TextField<M> {
         let (key, m) = super::text_editor::older_key(key, m, Os::current());
         if is_shortcut(m) {
             if let Key::Character(c) = key {
-                let mut clipboard = self.clipboard.0.borrow_mut();
                 match c.to_ascii_lowercase() {
                     'a' => {
                         self.editor.apply(Edit::SelectAll, None);
@@ -935,13 +959,13 @@ impl<const M: bool> TextField<M> {
                             .apply(if m.shift { Edit::Redo } else { Edit::Undo }, None);
                     }
                     'c' => {
-                        let _ = self.editor.copy(&mut *clipboard);
+                        let _ = self.editor.copy(&mut self.clipboard);
                     }
                     'x' => {
-                        let _ = self.editor.cut(&mut *clipboard);
+                        let _ = self.editor.cut(&mut self.clipboard);
                     }
                     'v' => {
-                        if let Ok(Some(text)) = clipboard.read_text() {
+                        if let Ok(Some(text)) = self.clipboard.read_text() {
                             let value = if M { text } else { one_line(&text, self.joint) };
                             if !value.is_empty() {
                                 self.editor.paste_text(&value);
@@ -1048,7 +1072,7 @@ fn draw_line(c: &mut Canvas<'_>, layout: &TextLayout, line: usize, at: Point, co
     c.draw_text(text, at, layout.font_size, layout.weight, color);
 }
 
-impl<const M: bool> Widget for TextField<M> {
+impl<const M: bool, C: Clipboard> Widget for TextField<M, C> {
     fn id(&self) -> WidgetId {
         self.id
     }
@@ -1367,7 +1391,7 @@ impl<const M: bool> Widget for TextField<M> {
                 button: MouseButton::Middle,
                 ..
             } if self.bounds.contains(*pos) => {
-                let marked = self.clipboard.0.borrow_mut().read_selection();
+                let marked = self.clipboard.read_selection();
                 let value = marked.map(|t| if M { t } else { one_line(&t, self.joint) });
                 let (Some(value), Some(layout)) = (value.filter(|v| !v.is_empty()), &self.layout)
                 else {

@@ -7,13 +7,16 @@ use super::{
         file_tree::{draw_explorer_icon, short_name},
         kit::RowList,
     },
+    card::child_ctx,
     label, line_label,
+    textbox::TextField,
     type_ahead::TypeAhead,
 };
 use crate::{
     AccessAction, AccessActionKind, AccessRole, Canvas, ClipPolicy, Color, Constraints,
-    CornerRadii, Event, EventResponse, FontWeight, Insets, Key, LayoutNode, MouseButton, Point,
-    Rect, Semantics, Size, Theme, UiContext, Widget, WidgetId, WidgetRole, font, scene::ImageData,
+    CornerRadii, DragTarget, Event, EventResponse, FontWeight, GroupRow, GroupSelection, Insets,
+    Key, LayoutNode, LivePoliteness, Modifiers, MouseButton, Point, Rect, Semantics, Size, Theme,
+    UiContext, Widget, WidgetId, WidgetRole, clipboard::SystemClipboard, font, scene::ImageData,
 };
 use std::{collections::HashMap, ops::Range, sync::Arc};
 
@@ -81,7 +84,7 @@ pub struct FileTarget {
     pub folder: bool,
 }
 
-/// Single-selection file browser surface. The default is an icon grid.
+/// File browser surface with optional multiple selection. The default is an icon grid.
 /// Click to select, double-click to open. One tap opens on
 /// touch. Arrow keys navigate, Home and End jump, Enter or Space opens, and typing
 /// the beginning of a name goes to it.
@@ -96,7 +99,13 @@ pub struct FileCollection {
     list: RowList,
     cols: usize,
     height: f32,
+    // The cursor can move independently of the chosen set.
     selected: Option<usize>,
+    multiple: Option<Box<GroupSelection<WidgetId>>>,
+    choosing: bool,
+    changed: bool,
+    rename: Option<Box<TextField<false, SystemClipboard>>>,
+    renamed: Option<(String, String)>,
     hover: Option<usize>,
     pressed: Option<usize>,
     opened: Option<usize>,
@@ -123,6 +132,11 @@ impl FileCollection {
             cols: 1,
             height: 0.,
             selected: None,
+            multiple: None,
+            choosing: false,
+            changed: false,
+            rename: None,
+            renamed: None,
             hover: None,
             pressed: None,
             opened: None,
@@ -133,28 +147,184 @@ impl FileCollection {
             tab_entry: false,
         }
     }
+    /// Enables ranges and separate choices with Shift and Cmd/Ctrl. On a
+    /// phone, hold an item to start choosing, then tap to toggle.
+    #[must_use]
+    pub fn with_multiple(mut self, enabled: bool) -> Self {
+        if enabled && self.multiple.is_none() {
+            self.multiple = Some(Box::default());
+            self.sync_choices();
+            if let Some(i) = self.selected {
+                let id = self.item_id(i);
+                if let Some(group) = &mut self.multiple {
+                    group.select(&id, Modifiers::default());
+                }
+            }
+        } else if !enabled {
+            self.changed |= self.count() > 1;
+            self.selected = self.selected();
+            self.multiple = None;
+            self.choosing = false;
+        }
+        self
+    }
+    // The same stable identity is used for selection and assistive actions.
+    fn sync_choices(&mut self) {
+        if let Some(group) = &mut self.multiple {
+            let keys = &self.keys;
+            let removed = group.sync((0..self.items.len()).map(|i| {
+                GroupRow::leaf(
+                    keys.get(i)
+                        .map_or_else(|| self.id.derived(i as u32), |(_, id)| *id),
+                )
+            }));
+            self.changed |= removed != 0;
+            if removed != 0 && group.explicit_keys().is_empty() {
+                self.choosing = false;
+            }
+        }
+    }
+    /// Chosen keys in display order, including offscreen items. Indexed
+    /// collections have no application keys.
+    #[must_use]
+    pub fn selected_keys(&self) -> Vec<&str> {
+        if let Some(group) = &self.multiple {
+            self.keys
+                .iter()
+                .filter(|(_, id)| group.is_explicit(id))
+                .map(|(key, _)| key.as_str())
+                .collect()
+        } else {
+            self.selected_key().into_iter().collect()
+        }
+    }
+    /// Returns true once per change to the chosen set. Reordering alone is silent.
+    pub fn take_selection_changed(&mut self) -> bool {
+        std::mem::take(&mut self.changed)
+    }
+    /// Removes all choices and leaves selection mode.
+    pub fn clear_selection(&mut self) {
+        self.changed |= self.count() != 0;
+        if let Some(group) = &mut self.multiple {
+            group.clear();
+        }
+        self.selected = None;
+        self.rename = None;
+        self.choosing = false;
+    }
+    /// Whether selection marks are shown.
+    #[must_use]
+    pub fn is_choosing(&self) -> bool {
+        self.choosing || self.count() > 1
+    }
+    /// Starts tap-to-toggle mode without a long press when multiple selection
+    /// is enabled. Leaving it keeps at most one chosen item.
+    pub fn set_choosing(&mut self, choosing: bool) {
+        if choosing && self.multiple.is_some() {
+            self.submit_rename();
+            self.choosing = true;
+        } else if !choosing && self.is_choosing() {
+            self.select(self.selected());
+        }
+    }
+    fn count(&self) -> usize {
+        self.multiple
+            .as_ref()
+            .map_or(usize::from(self.selected.is_some()), |g| {
+                g.explicit_keys().len()
+            })
+    }
+    fn chosen(&self, i: usize) -> bool {
+        self.multiple.as_ref().map_or_else(
+            || self.selected == Some(i),
+            |g| g.is_explicit(&self.item_id(i)),
+        )
+    }
+    fn choose(&mut self, i: usize, modifiers: Modifiers) {
+        let id = self.item_id(i);
+        if let Some(group) = &mut self.multiple {
+            let keys = group.explicit_keys();
+            let old = (modifiers.shift && !modifiers.primary()).then(|| keys.clone());
+            let len = keys.len();
+            let replaced = !keys.contains(&id);
+            group.select(&id, modifiers);
+            self.changed |= old.map_or_else(
+                || len != group.explicit_keys().len() || (!modifiers.shift && replaced),
+                |before| before != *group.explicit_keys(),
+            );
+            self.choosing &= !group.explicit_keys().is_empty();
+        } else {
+            self.changed |= self.selected != Some(i);
+        }
+        self.selected = Some(i);
+        self.reveal = true;
+        self.reveal_selection();
+    }
+    fn toggle(&mut self, i: usize) {
+        self.choose(
+            i,
+            Modifiers {
+                ctrl: true,
+                meta: true,
+                ..Default::default()
+            },
+        );
+    }
+    fn move_cursor(&mut self, i: usize) {
+        let id = self.item_id(i);
+        if let Some(group) = &mut self.multiple {
+            group.set_focus(&id);
+        }
+        self.selected = Some(i);
+        self.reveal = true;
+        self.reveal_selection();
+    }
+    fn select_all(&mut self) {
+        let cursor = self.selected.unwrap_or(0);
+        let first = self.item_id(0);
+        let last = self.item_id(self.items.len() - 1);
+        self.changed |= self.count() != self.items.len();
+        if let Some(group) = &mut self.multiple {
+            group.select(&first, Modifiers::default());
+            group.select(
+                &last,
+                Modifiers {
+                    shift: true,
+                    ..Default::default()
+                },
+            );
+        }
+        self.move_cursor(cursor);
+    }
     /// Replaces the visible directory, resetting selection, scroll and pending events.
     pub fn set_items(&mut self, items: Vec<FileItem>) {
+        self.clear_selection();
         self.keys.clear();
+        self.items = items;
+        self.renamed = None;
+        self.sync_choices();
+        self.list.scroll = 0.;
+        self.reset_input();
+    }
+    fn reset_input(&mut self) {
         self.context = None;
         self.secondary = None;
-        self.items = items;
-        self.selected = None;
         self.hover = None;
         self.pressed = None;
         self.opened = None;
         self.pulled = None;
         self.typed.clear();
-        self.list.scroll = 0.;
     }
     /// Refresh with unique, stable keys. Rename and reorder preserve selection
     /// and accessibility identity. The indexed APIs still use the new order.
     pub fn set_keyed<K: Into<String>>(&mut self, items: impl IntoIterator<Item = (K, FileItem)>) {
         let follow = self.reveal || self.selected.is_some_and(|i| self.visible().contains(&i));
-        let selected = self.selected_key().map(str::to_owned);
-        let scroll = self.list.scroll;
+        let selected = self
+            .selected
+            .and_then(|i| self.keys.get(i))
+            .map(|(_, id)| *id);
         let mut old: HashMap<_, _> = self.keys.drain(..).collect();
-        let (keys, files): (Vec<_>, Vec<_>) = items
+        let (keys, files): (Vec<_>, Vec<FileItem>) = items
             .into_iter()
             .map(|(key, item)| {
                 let key = key.into();
@@ -162,16 +332,33 @@ impl FileCollection {
                 ((key, id), item)
             })
             .unzip();
-        self.set_items(files);
+        self.reset_input();
         self.keys = keys;
-        self.list.scroll = scroll;
-        self.selected = selected.and_then(|key| self.keys.iter().position(|(k, _)| *k == key));
+        let cursor = selected.and_then(|id| self.keys.iter().position(|(_, k)| *k == id));
+        if self.rename.is_some()
+            && self
+                .selected
+                .zip(cursor)
+                .is_none_or(|(old, new)| self.items[old].name != files[new].name)
+        {
+            self.rename = None;
+        }
+        if self.multiple.is_none() && self.selected.is_some() && cursor.is_none() {
+            self.changed = true;
+        }
+        self.items = files;
+        self.sync_choices();
+        self.selected = cursor.or_else(|| {
+            self.multiple
+                .as_ref()
+                .and_then(|g| self.keys.iter().position(|(_, id)| g.is_explicit(id)))
+        });
         self.reveal = follow && self.selected.is_some();
     }
     /// Current selection in a keyed collection.
     #[must_use]
     pub fn selected_key(&self) -> Option<&str> {
-        self.keys.get(self.selected?).map(|(key, _)| key.as_str())
+        self.keys.get(self.selected()?).map(|(key, _)| key.as_str())
     }
     fn item_id(&self, i: usize) -> WidgetId {
         self.keys
@@ -195,6 +382,168 @@ impl FileCollection {
     pub fn item_at(&self, pos: Point) -> Option<FileTarget> {
         self.target(self.hit(pos)?)
     }
+    /// Edits a keyed item in place. The initial selection excludes the final
+    /// extension for files and includes the whole name for folders and dotfiles.
+    /// Returns false for an unknown key or a disabled collection.
+    pub fn start_rename(&mut self, key: &str) -> bool {
+        let Some(i) = self.keys.iter().position(|(k, _)| k == key) else {
+            return false;
+        };
+        self.rename_at(i)
+    }
+    fn rename_at(&mut self, i: usize) -> bool {
+        if self.disabled || self.keys.get(i).is_none() {
+            return false;
+        }
+        if self.rename.is_some() && self.selected == Some(i) {
+            return true;
+        }
+        self.select(Some(i));
+        self.typed.clear();
+        self.pressed = None;
+        let item = &self.items[i];
+        let name = edit_name(&item.name);
+        let end = name
+            .rfind('.')
+            .filter(|&n| !item.folder && n > 0 && n + 1 < name.len())
+            .unwrap_or(name.len());
+        let mut field = TextField::using(SystemClipboard::new())
+            .with_label("Rename")
+            .with_value(name);
+        if field.select_bytes(0, end).is_err() {
+            field.select_all();
+        }
+        self.rename = Some(Box::new(field));
+        true
+    }
+    /// Consumes a proposed (key, new name). Validate it and refresh with
+    /// [Self::set_keyed] after the rename succeeds. No files are modified here.
+    pub fn take_rename(&mut self) -> Option<(String, String)> {
+        self.renamed.take()
+    }
+    fn submit_rename(&mut self) {
+        let (Some(field), Some(i)) = (self.rename.take(), self.selected) else {
+            return;
+        };
+        let name = field.value();
+        if !name.trim().is_empty() && name != edit_name(&self.items[i].name) {
+            self.renamed = Some((self.keys[i].0.clone(), name.to_owned()));
+        }
+    }
+    fn edit_event(&mut self, event: &Event, ctx: &UiContext<'_>) -> Option<EventResponse> {
+        let field = self.rename.as_mut()?;
+        let mut child = child_ctx(ctx, self.id, field.id());
+        // A command can start editing before the first click in this view.
+        let entering = ctx.focused.is_none()
+            && matches!(
+                event,
+                Event::KeyDown { .. } | Event::TextInput(_) | Event::Ime(_)
+            );
+        if entering {
+            child.focused = Some(field.id());
+        }
+        let outside = match event {
+            Event::PointerDown { pos, .. }
+            | Event::MultiClick { pos, .. }
+            | Event::ContextMenu { pos }
+            | Event::LongPress { pos } => !field.bounds().contains_half_open(*pos),
+            _ => false,
+        };
+        if outside
+            || matches!(
+                event,
+                Event::FocusLost | Event::KeyDown { key: Key::Tab, .. }
+            )
+        {
+            field.handle_event(&Event::FocusLost, &child);
+            self.submit_rename();
+            let mut reply = self.file_event(event, ctx);
+            reply.needs_repaint = true;
+            return Some(reply);
+        }
+        if matches!(event, Event::Scroll { .. }) {
+            return None;
+        }
+        if matches!(
+            event,
+            Event::KeyDown {
+                key: Key::Escape,
+                ..
+            }
+        ) && field.composition().is_none()
+        {
+            self.rename = None;
+            return Some(EventResponse::HANDLED_REPAINT);
+        }
+        let mut reply = field.handle_event(event, &child);
+        reply.request_focus |= entering && reply.handled;
+        if field.was_submitted() {
+            self.submit_rename();
+            return Some(EventResponse::HANDLED_REPAINT);
+        }
+        Some(reply)
+    }
+    fn edit_bounds(&self, i: usize, ctx: &UiContext<'_>) -> Rect {
+        let r = self.rect(i);
+        let h = ctx.control_height();
+        let s = ctx.theme.spacing;
+        match self.layout {
+            FileLayout::Grid => Rect::new(
+                r.x + s.s1,
+                r.bottom() - h - s.s1,
+                (r.width - s.s2).max(0.),
+                h,
+            ),
+            FileLayout::List => {
+                let cols = Columns::new(r, ctx.theme);
+                let x = cols.name.x + ctx.theme.control_heights.xs + s.s2;
+                Rect::new(
+                    x,
+                    r.center().y - h * 0.5,
+                    (cols.size.right() - x).max(0.),
+                    h,
+                )
+            }
+        }
+    }
+    /// Returns the chosen keys in display order when the drag starts on a
+    /// chosen item, otherwise just the hit key. Gaps and the editor are inert.
+    #[must_use]
+    pub fn keys_at(&self, pos: Point) -> Vec<String> {
+        if self.disabled
+            || self
+                .rename
+                .as_ref()
+                .is_some_and(|field| field.bounds().contains_half_open(pos))
+        {
+            return vec![];
+        }
+        let Some(i) = self.hit(pos) else {
+            return vec![];
+        };
+        if self.chosen(i) {
+            self.selected_keys().into_iter().map(String::from).collect()
+        } else {
+            self.keys
+                .get(i)
+                .map(|(key, _)| vec![key.clone()])
+                .unwrap_or_default()
+        }
+    }
+    /// Visible, unselected keyed folders clipped to the collection viewport.
+    #[must_use]
+    pub fn drag_targets(&self) -> Vec<DragTarget<String>> {
+        if self.disabled {
+            return vec![];
+        }
+        self.visible()
+            .filter(|&i| self.items[i].folder && !self.chosen(i))
+            .filter_map(|i| {
+                let target = self.target(i)?;
+                Some(DragTarget::new(target.key?, &self.items[i].name, target.bounds).folder())
+            })
+            .collect()
+    }
     /// Visible part of the requested item, if present on screen.
     #[must_use]
     pub fn bounds_for(&self, key: &str) -> Option<Rect> {
@@ -211,10 +560,14 @@ impl FileCollection {
     }
     fn request_menu(&mut self, i: usize, reveal: bool) -> EventResponse {
         self.pressed = None;
-        if reveal {
-            self.select(Some(i));
+        let scroll = self.list.scroll;
+        if self.chosen(i) {
+            self.move_cursor(i);
         } else {
-            self.selected = Some(i);
+            self.select(Some(i));
+        }
+        if !reveal {
+            self.list.scroll = scroll;
         }
         self.context = self.target(i);
         EventResponse {
@@ -226,10 +579,13 @@ impl FileCollection {
     /// looked at stays, and so does the selection while a file of its name is there.
     pub fn update_items(&mut self, items: Vec<FileItem>) {
         let scroll = self.list.scroll;
-        let name = self.selected.and_then(|i| self.items.get(i));
+        let name = self.selected().and_then(|i| self.items.get(i));
         let selected = name.and_then(|old| items.iter().position(|new| new.name == old.name));
+        let changed =
+            self.changed || (self.selected().is_some() && selected.is_none()) || self.count() > 1;
         self.set_items(items);
-        self.selected = selected;
+        self.select(selected);
+        self.changed = changed;
         self.list.scroll = scroll;
     }
     /// Switches display mode, keeping the selected item visible on relayout.
@@ -251,19 +607,31 @@ impl FileCollection {
     /// Cancels pending presses and prevents user interaction while disabled.
     pub fn set_disabled(&mut self, disabled: bool) {
         self.disabled = disabled;
+        if disabled {
+            self.rename = None;
+        }
         self.hover = None;
         self.pressed = None;
     }
     /// Selects and reveals an item. Out-of-range indices clear selection.
     pub fn select(&mut self, index: Option<usize>) {
-        self.selected = index.filter(|&i| i < self.items.len());
-        self.reveal = true;
-        self.reveal_selection();
+        self.submit_rename();
+        self.choosing = false;
+        if let Some(i) = index.filter(|&i| i < self.items.len()) {
+            self.choose(i, Modifiers::default());
+        } else {
+            self.clear_selection();
+        }
     }
-    /// Selected index in the current directory.
+    /// Selected cursor index, or the first chosen item if the cursor is unselected.
     #[must_use]
     pub fn selected(&self) -> Option<usize> {
+        if self.count() == 0 {
+            return None;
+        }
         self.selected
+            .filter(|&i| self.chosen(i))
+            .or_else(|| (0..self.items.len()).find(|&i| self.chosen(i)))
     }
     /// Takes the latest activation request once.
     pub fn take_opened(&mut self) -> Option<usize> {
@@ -347,7 +715,7 @@ impl FileCollection {
         let p = &t.palette;
         if self.hover == Some(i) && self.pressed == Some(i) {
             p.press
-        } else if self.selected == Some(i) {
+        } else if self.chosen(i) {
             p.selected
         } else if self.hover == Some(i) {
             p.hover
@@ -423,7 +791,8 @@ impl FileCollection {
         let r = self.rect(i);
         let radii = CornerRadii::all(t.radii.md);
         let fill = self.fill(i, t);
-        let selected = self.selected == Some(i);
+        let selected = self.chosen(i);
+        let editing = self.rename.is_some() && self.selected == Some(i);
         let muted = if fill.contrast_ratio(p.muted) >= 4.5 {
             p.muted
         } else {
@@ -433,15 +802,26 @@ impl FileCollection {
         if fill != p.surface {
             c.fill_rounded_rect(r, radii, fill);
         }
-        if selected && !self.disabled {
+        if selected && !self.disabled && !editing {
             c.stroke_rounded_rect(r, radii, t.border_width(), p.accent_ink);
         }
-        if !self.disabled && ctx.is_focus_visible(self.id) && i == self.selected.unwrap_or(0) {
+        if !editing
+            && !self.disabled
+            && ctx.is_focus_visible(self.id)
+            && i == self.selected.unwrap_or(0)
+        {
             c.draw_focus_ring(r, radii, t.focus_width, t.focus_offset, p.focus);
         }
+        let checks = self.is_choosing();
         match self.layout {
             FileLayout::Grid => {
-                let d = s.s8 * 2.;
+                let d = if editing {
+                    (self.edit_bounds(i, ctx).y - r.y - s.s3)
+                        .min(s.s8 * 2.)
+                        .max(0.)
+                } else {
+                    s.s8 * 2.
+                };
                 let icon = Rect::new(r.center().x - d * 0.5, r.y + s.s2, d, d);
                 let preview = if item.thumbnail.is_some() && !item.folder {
                     Rect::new(r.x + s.s3, icon.y, (r.width - s.s3 * 2.).max(0.), d)
@@ -449,6 +829,9 @@ impl FileCollection {
                     icon
                 };
                 self.icon(c, item, preview, t);
+                if editing {
+                    return;
+                }
                 let title = Rect::new(
                     r.x + s.s1,
                     icon.bottom() + s.s1_5,
@@ -477,8 +860,12 @@ impl FileCollection {
             FileLayout::List => {
                 let cols = Columns::new(r, t);
                 let d = t.control_heights.xs;
-                let icon = Rect::new(cols.name.x, r.center().y - d * 0.5, d, d);
+                let x = cols.name.x + if checks { s.s5 + s.s2 } else { 0. };
+                let icon = Rect::new(x, r.center().y - d * 0.5, d, d);
                 self.icon(c, item, icon, t);
+                if editing {
+                    return;
+                }
                 let x = icon.right() + s.s2;
                 let mut title = Rect::new(x, r.y, cols.name.right() - x, r.height);
                 let mut detail = cols.size;
@@ -526,8 +913,39 @@ impl FileCollection {
                 );
             }
         }
+        // Paint the mark last so wide image previews cannot cover it.
+        if checks {
+            let y = if self.layout == FileLayout::Grid {
+                r.y + s.s2
+            } else {
+                r.center().y - s.s5 * 0.5
+            };
+            let mark = Rect::new(r.x + s.s2, y, s.s5, s.s5);
+            let circle = CornerRadii::all(t.radii.pill);
+            c.fill_rounded_rect(mark, circle, p.surface);
+            c.stroke_rounded_rect(
+                mark,
+                circle,
+                t.input_border_width(),
+                if selected { p.accent_ink } else { p.muted },
+            );
+            if selected {
+                super::draw_icon(
+                    c,
+                    mark.inset(Insets::all(s.s0_5)),
+                    super::IconName::Check,
+                    t.input_border_width(),
+                    p.accent_ink,
+                );
+            }
+        }
     }
 }
+// Use the same visible form for comparison on blur. A field cannot hold line breaks.
+fn edit_name(name: &str) -> String {
+    crate::untrusted::display_text(name).replace(['\r', '\n', '\t'], " ")
+}
+
 /// A file name. One that is too long loses its middle, because its end tells what kind of file it
 /// is and which of several.
 fn name_label(c: &mut Canvas<'_>, r: Rect, name: &str, size: f32, ink: Color, center: bool) {
@@ -545,7 +963,13 @@ impl Widget for FileCollection {
         self.id
     }
     fn wants_tick(&self) -> bool {
-        self.typed.is_active()
+        self.typed.is_active() || self.rename.as_ref().is_some_and(|f| f.wants_tick())
+    }
+    fn ime_cursor_rect(&self, ctx: &UiContext<'_>) -> Option<Rect> {
+        let field = self.rename.as_ref()?;
+        field
+            .ime_cursor_rect(&child_ctx(ctx, self.id, field.id()))?
+            .intersection(&self.list.bounds)
     }
     fn measure(&self, c: Constraints, ctx: &UiContext<'_>) -> Size {
         let unit = ctx.theme.spacing.s8;
@@ -571,21 +995,33 @@ impl Widget for FileCollection {
         } else {
             "Files"
         };
+        let mut semantics = Semantics::new(AccessRole::ListBox)
+            .named(title)
+            .disabled(!enabled);
+        if self.multiple.is_some() {
+            semantics = semantics
+                .with_text_value(format!("{} selected", self.count()))
+                .live(LivePoliteness::Polite);
+        }
         let mut root = LayoutNode::new(self.id, "FileCollection", WidgetRole::Control, r)
             .with_clip_policy(ClipPolicy::ScrollViewport)
             .with_interactive(enabled)
-            .with_semantics(
-                Semantics::new(AccessRole::ListBox)
-                    .named(title)
-                    .disabled(!enabled),
-            );
+            .with_semantics(semantics);
         for i in self.visible() {
+            if self.selected == Some(i) && self.rename.is_some() {
+                let bounds = self.edit_bounds(i, ctx);
+                if let Some(field) = &mut self.rename {
+                    root.children
+                        .push(field.layout(bounds, &child_ctx(ctx, self.id, field.id())));
+                    continue;
+                }
+            }
             let f = &self.items[i];
             let kind = if f.folder { "Folder" } else { "File" };
             let sem = Semantics::new(AccessRole::ListBoxOption)
                 .named(&f.name)
                 .described(format!("{kind}, {}, {}", f.detail, f.modified))
-                .selected(self.selected == Some(i))
+                .selected(self.chosen(i))
                 .with_place(i + 1, self.items.len())
                 .disabled(self.disabled)
                 .with_actions(&[
@@ -632,6 +1068,11 @@ impl Widget for FileCollection {
         }
         for i in self.visible() {
             self.draw_item(c, i, ctx);
+            if self.selected == Some(i) {
+                if let Some(field) = &self.rename {
+                    field.paint(c, &child_ctx(ctx, self.id, field.id()));
+                }
+            }
         }
         c.pop_clip();
         self.bar(t).thumb(c, self.rows(), self.height, t);
@@ -641,6 +1082,77 @@ impl Widget for FileCollection {
         if self.disabled || self.items.is_empty() {
             return EventResponse::IGNORED;
         }
+        if let Some(reply) = self.edit_event(event, ctx) {
+            return reply;
+        }
+        if let Event::KeyDown { key, modifiers, .. } = *event {
+            if ctx.is_focused(self.id) && !modifiers.alt {
+                if key == Key::function(2)
+                    && modifiers == Modifiers::default()
+                    && self.rename_at(self.selected.unwrap_or(0))
+                {
+                    return EventResponse {
+                        request_tick: true,
+                        ..EventResponse::HANDLED_REPAINT
+                    };
+                }
+                if self.multiple.is_some() {
+                    match key {
+                        Key::Character('a' | 'A') if modifiers.primary() => self.select_all(),
+                        Key::Character(' ') if modifiers.primary() => {
+                            self.toggle(self.selected.unwrap_or(0))
+                        }
+                        Key::Escape if self.is_choosing() => self.set_choosing(false),
+                        _ => return self.file_event(event, ctx),
+                    }
+                    self.typed.clear();
+                    return EventResponse::HANDLED_REPAINT;
+                }
+            }
+        }
+        self.file_event(event, ctx)
+    }
+    fn handle_accessibility_action(
+        &mut self,
+        target: WidgetId,
+        action: &AccessAction,
+        ctx: &UiContext<'_>,
+    ) -> EventResponse {
+        if self.disabled {
+            return EventResponse::IGNORED;
+        }
+        if let Some(field) = &mut self.rename {
+            if target == field.id() {
+                return field.handle_accessibility_action(
+                    target,
+                    action,
+                    &child_ctx(ctx, self.id, field.id()),
+                );
+            }
+        }
+        let Some(i) = self.visible().find(|&i| self.item_id(i) == target) else {
+            return crate::widget::keyboard_action(self, target, action, ctx);
+        };
+        self.submit_rename();
+        match action {
+            AccessAction::ShowMenu => return self.request_menu(i, true),
+            AccessAction::Press if self.is_choosing() => self.toggle(i),
+            AccessAction::Press => {
+                self.select(Some(i));
+                self.opened = Some(i);
+            }
+            AccessAction::Focus if self.is_choosing() => self.move_cursor(i),
+            AccessAction::Focus => self.select(Some(i)),
+            _ => return EventResponse::IGNORED,
+        }
+        EventResponse {
+            request_focus: true,
+            ..EventResponse::HANDLED_REPAINT
+        }
+    }
+}
+impl FileCollection {
+    fn file_event(&mut self, event: &Event, ctx: &UiContext<'_>) -> EventResponse {
         // Desktop hosts send both events for a right click. Report it once,
         // even when the host drains the request after the button goes down.
         match event {
@@ -656,6 +1168,19 @@ impl Widget for FileCollection {
             }
             Event::ContextMenu { pos } if self.secondary.take() == Some(*pos) => {
                 return EventResponse::IGNORED;
+            }
+            Event::LongPress { pos } if self.multiple.is_some() && one_tap(ctx) => {
+                if let Some(i) = self.hit(*pos) {
+                    self.pressed = None;
+                    if !self.choosing {
+                        self.select(Some(i));
+                        self.choosing = true;
+                    }
+                    return EventResponse {
+                        request_focus: true,
+                        ..EventResponse::HANDLED_REPAINT
+                    };
+                }
             }
             Event::LongPress { pos } | Event::ContextMenu { pos } => {
                 if let Some(i) = self.hit(*pos) {
@@ -750,15 +1275,23 @@ impl Widget for FileCollection {
             Event::PointerUp {
                 pos,
                 button: MouseButton::Left,
-                ..
+                modifiers,
             } => {
                 self.hover = self.hit(*pos);
                 if let Some(i) = self.pressed.take() {
                     if self.hover == Some(i) {
-                        if one_tap(ctx) {
-                            self.opened = Some(i);
+                        if self.choosing {
+                            self.toggle(i);
+                        } else if self.multiple.is_some()
+                            && (modifiers.primary() || modifiers.shift)
+                        {
+                            self.choose(i, *modifiers);
+                        } else {
+                            if one_tap(ctx) {
+                                self.opened = Some(i);
+                            }
+                            self.select(Some(i));
                         }
-                        self.select(Some(i));
                     }
                     return EventResponse::HANDLED_REPAINT;
                 }
@@ -790,6 +1323,11 @@ impl Widget for FileCollection {
                 if self.list.scroll_by(*delta_y, self.rows(), self.height) {
                     self.pressed = None;
                     self.hover = self.hit(*pos);
+                    if self.rename.is_some()
+                        && self.selected.is_some_and(|i| !self.visible().contains(&i))
+                    {
+                        self.submit_rename();
+                    }
                     return EventResponse::HANDLED_REPAINT;
                 }
             }
@@ -808,7 +1346,14 @@ impl Widget for FileCollection {
                 return focus;
             }
             Event::KeyDown { key, modifiers, .. }
-                if ctx.is_focused(self.id) && !modifiers.primary() && !modifiers.alt =>
+                if ctx.is_focused(self.id)
+                    && !modifiers.alt
+                    && (!modifiers.primary()
+                        || (self.multiple.is_some()
+                            && matches!(
+                                key,
+                                Key::ArrowDown | Key::ArrowUp | Key::ArrowLeft | Key::ArrowRight
+                            ))) =>
             {
                 let last = self.items.len() - 1;
                 let i = self.selected.unwrap_or(0);
@@ -854,7 +1399,16 @@ impl Widget for FileCollection {
                 };
                 self.pressed = None;
                 self.hover = None;
-                self.select(Some(next));
+                if modifiers.shift
+                    && self.multiple.is_some()
+                    && !matches!(key, Key::Enter | Key::Character(' '))
+                {
+                    self.choose(next, *modifiers);
+                } else if modifiers.primary() {
+                    self.move_cursor(next);
+                } else {
+                    self.select(Some(next));
+                }
                 return EventResponse::HANDLED_REPAINT;
             }
             _ => {}
@@ -864,30 +1418,6 @@ impl Widget for FileCollection {
             // Letting go of a key must not stop the clock that forgets the letters.
             request_tick: self.typed.is_active(),
             ..EventResponse::IGNORED
-        }
-    }
-    fn handle_accessibility_action(
-        &mut self,
-        target: WidgetId,
-        action: &AccessAction,
-        ctx: &UiContext<'_>,
-    ) -> EventResponse {
-        if self.disabled {
-            return EventResponse::IGNORED;
-        }
-        let Some(i) = self.visible().find(|&i| self.item_id(i) == target) else {
-            return crate::widget::keyboard_action(self, target, action, ctx);
-        };
-        match action {
-            AccessAction::ShowMenu => return self.request_menu(i, true),
-            AccessAction::Press => self.opened = Some(i),
-            AccessAction::Focus => {}
-            _ => return EventResponse::IGNORED,
-        }
-        self.select(Some(i));
-        EventResponse {
-            request_focus: true,
-            ..EventResponse::HANDLED_REPAINT
         }
     }
 }
