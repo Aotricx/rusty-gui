@@ -3,6 +3,7 @@ use crate::{
     AccessAction, AccessActionKind, AccessRole, Animated, Canvas, ClipPolicy, Constraints,
     CornerRadii, Easing, Event, EventResponse, Insets, Key, LayoutNode, MouseButton, Pace, Point,
     Rect, Semantics, Size, UiContext, Widget, WidgetId, WidgetRole,
+    layout::SCROLL_HANG,
     layout_engine::{ScrollAxes, ScrollState, ScrollbarGeometry, ScrollbarSpec, WheelOutcome},
     overlay::with_visible_area,
 };
@@ -212,14 +213,13 @@ impl<W: Widget> Scrollable<W> {
     }
     /// What the content may paint on: the view, and a little beyond where nothing is hidden, so
     /// that a focus ring or a button over the corner of a card is whole.
-    fn open_area(&self, c: &UiContext<'_>) -> Rect {
-        let hang = c.theme.spacing.s2;
+    fn open_area(&self) -> Rect {
         let state = &self.state;
         let (most_x, most_y) = (
             state.content_size.width - state.viewport_size.width,
             state.content_size.height - state.viewport_size.height,
         );
-        let side = |open: bool| if open { hang } else { 0. };
+        let side = |open: bool| if open { SCROLL_HANG } else { 0. };
         let (left, top) = (side(state.offset_x <= 0.), side(state.offset_y <= 0.));
         let v = self.bounds;
         Rect::new(
@@ -453,7 +453,7 @@ impl<W: Widget> Widget for Scrollable<W> {
                 t.palette.focus,
             );
         }
-        let open = self.open_area(c);
+        let open = self.open_area();
         canvas.push_clip(open);
         self.child.paint(canvas, &self.context(c));
         self.rail.paint(canvas, &self.bars(), c);
