@@ -96,3 +96,14 @@ fn clocks_keep_city_and_offset_readable_with_large_text() {
         assert!(words.iter().any(|w| w.0.contains(part)), "{words:?}");
     }
 }
+
+#[test]
+fn every_garden_column_keeps_a_weekday_at_large_text() {
+    let garden = HabitGarden::new([HabitWeek::new("Read", [10; 7], 15).with_first_weekday(1)]);
+    let words = phone(garden, 320., 2.).words();
+    let days: String = words
+        .iter()
+        .filter_map(|w| w.0.chars().next().filter(char::is_ascii_uppercase))
+        .collect();
+    assert!(days.contains("MTWTFSS"), "{words:?}");
+}
