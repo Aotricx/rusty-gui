@@ -386,7 +386,7 @@ impl Schedule {
                 .with_label("Agenda"),
         );
         let mut dialog = Dialog::new(locale::current().long_weekday_month_day(day))
-            .with_actions("Close", "New event");
+            .with_actions("Close", "Plan event");
         if ids.is_empty() {
             dialog = dialog.with_body("No events on this day.");
         } else {
@@ -502,10 +502,20 @@ impl Screen for Schedule {
     }
     fn react(&mut self, root: &mut Root, _event: &Event) {
         if let Some(editor) = &mut self.editor {
-            if editor.react(root, &self.desk) {
-                self.editor = None;
-                self.desk.close();
+            match editor.react(root, &self.desk) {
+                Edit::Stay => return,
+                Edit::Close => {}
+                Edit::Reveal(at) => {
+                    self.show(date(at.day()));
+                    if !self.month() && at.minute() > 0 {
+                        self.grid
+                            .borrow_mut()
+                            .reveal(at.minute().saturating_sub(60));
+                    }
+                }
             }
+            self.editor = None;
+            self.desk.close();
             return;
         }
         if root.take_answer("shared") == Some(DialogResult::Confirmed) {
@@ -597,6 +607,12 @@ const REPEATS: [Repeats; 4] = [
     Repeats::Monthly,
 ];
 const REMINDERS: [Option<u16>; 5] = [None, Some(0), Some(15), Some(60), Some(1440)];
+
+enum Edit {
+    Stay,
+    Close,
+    Reveal(At),
+}
 
 struct Editor {
     original: Appointment,
@@ -954,19 +970,19 @@ impl Editor {
         validate(event.from, event.to, event.repeats)?;
         Ok(event)
     }
-    fn react(&mut self, root: &mut Root, desk: &Desk) -> bool {
+    fn react(&mut self, root: &mut Root, desk: &Desk) -> Edit {
         let mut data = desk.store.borrow_mut();
         if self.delete.borrow_mut().was_clicked() && writable(&data, &self.original) {
             let undo = data.delete_event(self.original.id);
             desk.say("Removed from calendar", undo);
-            return true;
+            return Edit::Close;
         }
         let answer = root.take_answer("event");
         if matches!(
             answer,
             Some(DialogResult::Cancelled | DialogResult::Discarded)
         ) {
-            return true;
+            return Edit::Close;
         }
         // Keep the dates together for a single-day event. Leave a chosen end date alone.
         if let Some(day) = self.start.borrow().date() {
@@ -1009,7 +1025,7 @@ impl Editor {
             put(&self.error, Space::fixed(0., 0.));
         }
         if answer.is_none() {
-            return false;
+            return Edit::Stay;
         }
         let result = draft.and_then(|event| {
             if event.title.trim().is_empty() {
@@ -1025,16 +1041,22 @@ impl Editor {
         });
         match result {
             Ok(event) => {
+                let reveal = event.id == 0 || event.from != self.original.from;
+                let at = event.from;
                 if event != self.original {
                     let undo = data.save_event(event);
                     desk.say("Event saved", Some(undo));
                 }
-                true
+                if reveal {
+                    Edit::Reveal(at)
+                } else {
+                    Edit::Close
+                }
             }
             Err(message) => {
                 self.invalid = true;
                 put(&self.error, Text::new(message).tone(Tone::Danger));
-                false
+                Edit::Stay
             }
         }
     }

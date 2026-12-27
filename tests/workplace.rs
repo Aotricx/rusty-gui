@@ -266,6 +266,71 @@ fn calendar_offline_edit_keeps_the_event_without_promising_free_time() {
 }
 
 #[test]
+fn calendar_keyboard_reaches_the_last_entry_in_a_busy_agenda() {
+    let (mut host, store) = start("day", Theme::default_light(), true);
+    let mut event = store.borrow().event(202).unwrap().clone();
+    event.id = 0;
+    for i in 0..24 {
+        event.from = app::data::at(0, 17, 15 * i);
+        event.to = app::data::At(event.from.0 + 15);
+        event.title = format!("Visit {i}");
+        store.borrow_mut().save_event(event.clone());
+    }
+    settle(&mut host);
+    let title = calendar_item(&mut host, "Agenda ·").label;
+    press(&mut host, &title);
+    host.press_key(Key::End);
+    settle(&mut host);
+    assert!(host.audit().is_empty(), "{:?}", host.audit());
+    host.press_key(Key::Enter);
+    settle(&mut host);
+    let id = calendar_item(&mut host, "Delete event").id;
+    host.perform_accessibility_action(id, &rusty_gui::AccessAction::ScrollIntoView);
+    press(&mut host, "Delete event");
+    assert!(!store.borrow().events.iter().any(|e| e.title == "Visit 23"));
+}
+
+#[test]
+fn calendar_empty_day_can_be_booked_from_the_agenda() {
+    let (mut host, store) = wide("day");
+    for _ in 0..3 {
+        press(&mut host, "Next");
+    }
+    calendar_item(&mut host, "No events here");
+    let title = calendar_item(&mut host, "Agenda ·").label;
+    press(&mut host, &title);
+    press(&mut host, "Plan event");
+    host.type_text("Open house");
+    press(&mut host, "Save");
+    let day = app::data::today() + 3;
+    assert!(
+        store
+            .borrow()
+            .events_between(day, day)
+            .iter()
+            .any(|e| e.title == "Open house")
+    );
+}
+
+#[test]
+fn calendar_follows_a_new_event_to_the_chosen_date() {
+    let (mut host, store) = wide("event");
+    host.type_text("Meet the guide");
+    press(&mut host, "Start date");
+    host.press_key(Key::ArrowDown);
+    host.press_key(Key::ArrowRight);
+    host.press_key(Key::Enter);
+    press(&mut host, "Save");
+    let data = store.borrow();
+    let event = data.events.last().unwrap();
+    assert_eq!(event.from.day(), app::data::today() + 1);
+    assert_eq!(event.to.0 - event.from.0, 60);
+    drop(data);
+    press(&mut host, "Day");
+    calendar_item(&mut host, "Meet the guide,");
+}
+
+#[test]
 fn a_message_that_is_sent_stands_in_the_chat() {
     let (mut host, store) = wide("chat");
     let before = store.borrow().chat("exhibition").map(|c| c.said.len());
