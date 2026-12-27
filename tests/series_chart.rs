@@ -340,6 +340,16 @@ fn pressing_a_rounded_value_reveals_the_full_measurement() {
                     .iter()
                     .any(|n| n.access_role == AccessRole::Tooltip)
             );
+            // The reader hears what the hint shows, on the only and last row too.
+            let row = |h: &mut HeadlessHost<SeriesChart>| {
+                let tree = h.accessibility_tree();
+                let mut rows = tree.iter().filter(|n| n.access_role == AccessRole::Row);
+                format!("{:?}", rows.next().expect("row").value)
+            };
+            let short = row(&mut h);
+            assert!(short.contains("12k") && !short.contains("12,345"), "{short}");
+            h.press_key(Key::ArrowDown);
+            assert!(row(&mut h).contains("12,345.678"));
         }
     }
 }

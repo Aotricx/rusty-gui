@@ -540,6 +540,7 @@ impl Widget for SeriesChart {
                     .with_semantics(
                         Semantics::new(AccessRole::Row)
                             .named(&row.name)
+                            .with_text_value(self.spoken(i))
                             .selected(self.chosen && i == self.current)
                             .with_place(i + 1, self.rows.len())
                             .with_actions(if self.cursor.is_some() {

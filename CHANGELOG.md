@@ -29,7 +29,7 @@
 - **`SeriesChart::funnel`** shows how many people go on from stage to stage, and names the stage that loses the most.
 - `SeriesChart::shown_csv()` gives the app clipboard-ready CSV of the current page with hidden series omitted.
 - `SeriesChart::with_legend()` puts a switch beside each series. Measurement hints line up the values in their own column.
-- Hover, press or use the arrows on a `SeriesChart` row to see the underlying measurements, even when a label abbreviates them.
+- Hover, press or use the arrows on a `SeriesChart` row to see the underlying measurements, even when a label abbreviates them. A screen reader hears the same numbers with the row.
 - `SeriesChart::waterfall` shows how gains and losses change a running balance. Box plot headers identify the range and median.
 - `SeriesChart::box_plot` compares medians, quartiles and ranges. Flow charts now match rows to ribbons with source dots and preview the largest routes first.
 - `SeriesChart::flows` connects groups with ribbons sized by amount. Select a route to trace it through the crossing ribbons.

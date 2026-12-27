@@ -71,7 +71,7 @@ fn walk(section: &'static str) -> (usize, Vec<String>) {
         let id = all.split(' ').next().unwrap_or_default().to_owned();
         let visited = visits.entry(id).or_insert(0);
         *visited += 1;
-        if !seen.insert(all) || *visited > 40 {
+        if !seen.insert(all) || *visited > 8 {
             again += 1;
             continue;
         }

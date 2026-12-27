@@ -28,12 +28,45 @@ impl SeriesChart {
         self.details.layer.bind(layers);
         self
     }
+    /// The name of a row and all its numbers unabbreviated.
+    fn measurements(&self, i: usize) -> Vec<(&'static str, String)> {
+        let row = &self.rows[i];
+        let mut lines = vec![("", row.name.clone())];
+        if let Some(mark) = &row.mark {
+            let numbers = Numbers {
+                csv: false,
+                full: true,
+                signs: self.numbers.signs,
+                unit: self.numbers.unit.clone(),
+                custom: None,
+            };
+            if self.cursor.is_some() {
+                lines.push(("Position", self.caption()));
+            }
+            lines.extend(mark.fields(&numbers));
+            lines.dedup();
+        } else {
+            lines.push(("", "No data".into()));
+        }
+        lines
+    }
+    /// What a screen reader says after the name of a row: the numbers beside it, or all of them
+    /// while they stand in the open hint.
+    pub(super) fn spoken(&self, i: usize) -> String {
+        let row = &self.rows[i];
+        if self.details.index == Some(i) && !row.hidden {
+            let lines = self.measurements(i);
+            let lines = lines.iter().skip(1).map(|(k, v)| format!("{k} {v}"));
+            lines.collect::<Vec<_>>().join(", ").trim().to_owned()
+        } else {
+            row.summary(&self.numbers)
+        }
+    }
     pub(super) fn layout_details(&mut self, root: &mut LayoutNode, t: &Theme) {
-        let caption = self.cursor.as_ref().map(|_| self.caption());
-        let tip = &mut self.details;
-        tip.layer.remove();
-        tip.lines.clear();
-        let Some(i) = tip
+        self.details.layer.remove();
+        self.details.lines.clear();
+        let Some(i) = self
+            .details
             .index
             .filter(|i| *i >= self.first && *i < self.first + self.visible.len())
         else {
@@ -43,28 +76,14 @@ impl SeriesChart {
         if row.hidden {
             return;
         }
+        let lines = self.measurements(i);
+        let tip = &mut self.details;
         let anchor = self.visible[i - self.first];
         let area = self.control.bounds;
         let s = t.spacing;
         let size = t.type_scale.label;
         let height = font::line_height(size);
-        tip.lines.push(("", row.name.clone()));
-        if let Some(mark) = &row.mark {
-            let numbers = Numbers {
-                csv: false,
-                full: true,
-                signs: self.numbers.signs,
-                unit: self.numbers.unit.clone(),
-                custom: None,
-            };
-            if let Some(caption) = caption {
-                tip.lines.push(("Position", caption));
-            }
-            tip.lines.extend(mark.fields(&numbers));
-            tip.lines.dedup();
-        } else {
-            tip.lines.push(("", "No data".into()));
-        }
+        tip.lines = lines;
         let measure = |v: &str| font::measure_text(v, size, FontWeight::SemiBold).width;
         let left = tip.lines.iter().map(|(k, _)| measure(k)).fold(0., f32::max);
         let right = tip
