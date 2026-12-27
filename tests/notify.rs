@@ -264,6 +264,121 @@ mod fdo {
     }
 
     #[test]
+    fn activation_before_the_notify_reply_waits_for_the_route() {
+        let bus = Arc::new(server_bus());
+        let source = Arc::downgrade(&bus);
+        bus.set_handler(move |m| {
+            if m.member.as_deref() != Some("Notify") {
+                return FakeReply::Ignore;
+            }
+            if let Some(source) = source.upgrade() {
+                source.emit(signal(
+                    "ActivationToken",
+                    vec![Value::U32(73), Value::str("startup")],
+                ));
+                source.emit(signal(
+                    "ActionInvoked",
+                    vec![Value::U32(73), Value::str("default")],
+                ));
+            }
+            FakeReply::Return(vec![Value::U32(73)])
+        });
+        let (sink, rx) = channel_sink();
+        let conn = Connection::connect_address(&bus.address()).unwrap();
+        let notifier = Notifier::on_bus("Reader", sink, conn).unwrap();
+        notifier
+            .notify(&Notification::new("Reminder", "Review").with_token("first"))
+            .unwrap();
+        rx.recv_timeout(T).unwrap();
+        assert_eq!(
+            notifier.take_activation_context("first").unwrap().token(),
+            "startup"
+        );
+    }
+
+    #[test]
+    fn activation_context_follows_the_invoked_route_only_once() {
+        let bus = server_bus();
+        let (sink, rx) = channel_sink();
+        let conn = Connection::connect_address(&bus.address()).unwrap();
+        let notifier = Notifier::on_bus("Reader", sink, conn).unwrap();
+        for route in ["one", "two", "three"] {
+            notifier
+                .notify(&Notification::new("Reminder", "Review").with_token(route))
+                .unwrap();
+        }
+        for id in [41, 40, 999] {
+            bus.emit(signal(
+                "ActivationToken",
+                vec![Value::U32(id), Value::str(format!("context-{id}"))],
+            ));
+        }
+        bus.emit(signal(
+            "NotificationClosed",
+            vec![Value::U32(41), Value::U32(2)],
+        ));
+        bus.emit(signal(
+            "ActionInvoked",
+            vec![Value::U32(40), Value::str("default")],
+        ));
+        bus.emit(signal(
+            "ActionInvoked",
+            vec![Value::U32(42), Value::str("default")],
+        ));
+        bus.emit(signal(
+            "ActivationToken",
+            vec![Value::U32(42), Value::str("too-late")],
+        ));
+        for _ in 0..3 {
+            rx.recv_timeout(T).unwrap();
+        }
+        assert!(notifier.take_activation_context("two").is_none());
+        assert!(notifier.take_activation_context("three").is_none());
+        assert_eq!(
+            notifier.take_activation_context("one").unwrap().token(),
+            "context-40"
+        );
+        assert!(notifier.take_activation_context("one").is_none());
+    }
+
+    #[test]
+    fn a_restart_drops_old_context_and_tracks_the_new_owners_reply() {
+        let bus = server_bus();
+        let (sink, rx) = channel_sink();
+        let conn = Connection::connect_address(&bus.address()).unwrap();
+        let notifier = Notifier::on_bus("Reader", sink, conn).unwrap();
+        notifier
+            .notify(&Notification::new("Reminder", "Review").with_token("route"))
+            .unwrap();
+        bus.emit(signal(
+            "ActivationToken",
+            vec![Value::U32(40), Value::str("old")],
+        ));
+        bus.emit(signal(
+            "ActionInvoked",
+            vec![Value::U32(40), Value::str("default")],
+        ));
+        rx.recv_timeout(T).unwrap();
+        // Both replies in the fake bus carry the bus name. Simulate its loss and reacquisition.
+        let service = "org.freedesktop.DBus";
+        for (old, new) in [(service, ""), ("", service)] {
+            bus.emit(
+                Message::signal("/org/freedesktop/DBus", service, "NameOwnerChanged")
+                    .with_body(vec![Value::str(IFACE), Value::str(old), Value::str(new)]),
+            );
+        }
+        notifier
+            .notify(&Notification::new("Next", "Review"))
+            .unwrap();
+        bus.emit(signal(
+            "ActionInvoked",
+            vec![Value::U32(41), Value::str("default")],
+        ));
+        rx.recv_timeout(T).unwrap();
+        assert!(notifier.take_activation_context("route").is_none());
+    }
+
+    #[test]
     fn notify_sends_a_well_formed_call() {
         let bus = server_bus();
         let conn = Connection::connect_address(&bus.address()).expect("conn");

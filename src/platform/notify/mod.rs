@@ -404,7 +404,22 @@ impl Limiter {
     }
 }
 
+/// A short-lived desktop activation token supplied along with a notification action.
+/// Pass it directly to a compatible window backend. Do not log or persist it.
+pub struct ActivationContext(String);
+
+impl ActivationContext {
+    /// Opaque startup or activation token.
+    #[must_use]
+    pub fn token(&self) -> &str {
+        &self.0
+    }
+}
+
 pub(crate) trait Backend: Send + Sync {
+    fn take_activation_context(&self, _route: &str) -> Option<ActivationContext> {
+        None
+    }
     /// Shows `n`; keeps `slot` (when given) until the notification is activated or closed.
     fn show(&self, n: &Notification, slot: Option<Slot>) -> Result<(), NotifyError>;
     /// Forgets tracked notifications that are too old to be reported on.
@@ -547,6 +562,14 @@ impl Notifier {
         };
         self.backend.show(n, slot)?;
         Ok(delivery)
+    }
+
+    /// Consume the activation context immediately after receiving an activated event.
+    /// Supply its route token, unique per pending notification. Returns None for unsupported
+    /// desktops, expired context or repeated calls. Does not raise a window by itself.
+    #[must_use]
+    pub fn take_activation_context(&self, route: &str) -> Option<ActivationContext> {
+        self.backend.take_activation_context(route)
     }
 
     /// Takes the notifications with `token` off the screen and out of the notification list, for

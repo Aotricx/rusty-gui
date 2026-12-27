@@ -106,6 +106,10 @@ fn notify_demo() -> Result<(), String> {
         }
         pump(1.0);
         while let Ok(event) = rx.try_recv() {
+            if let NotificationEvent::Activated { token, .. } = &event {
+                let received = notifier.take_activation_context(token).is_some();
+                println!("Received activation context: {received}");
+            }
             println!("{second} s: {event:?}");
         }
     }
