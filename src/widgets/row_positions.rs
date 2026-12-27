@@ -34,9 +34,20 @@ impl Dimension<Extents> for RowIndex {
         self.0 += s.rows;
     }
 }
-/// Cumulative vertical offset dimension.
-#[derive(Clone, Copy, Default, PartialEq, PartialOrd)]
+/// Accumulate in double precision but compare in the same logical pixels as
+/// Rect and ScrollState. Otherwise a rounded row top can seek to its predecessor.
+#[derive(Clone, Copy, Default)]
 pub(super) struct Offset(pub(super) f64);
+impl PartialEq for Offset {
+    fn eq(&self, other: &Self) -> bool {
+        self.0 as f32 == other.0 as f32
+    }
+}
+impl PartialOrd for Offset {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        (self.0 as f32).partial_cmp(&(other.0 as f32))
+    }
+}
 impl Dimension<Extents> for Offset {
     fn add_summary(&mut self, s: &Extents) {
         self.0 += s.height;

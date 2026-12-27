@@ -380,6 +380,7 @@ pub mod pick_list;
 pub mod popover;
 pub mod qr_code;
 pub(crate) mod rail;
+pub mod reading_position;
 pub mod rich_editor;
 pub mod rich_text;
 pub mod row_positions;
@@ -504,6 +505,7 @@ pub use phone::{
 pub use pick_list::PickList;
 pub use popover::Popover;
 pub use qr_code::{DataTooLong, ErrorCorrection, QrCode};
+pub use reading_position::ReadingPosition;
 pub use rich_editor::{Mention, RichTextEditor};
 pub use rich_text::{Highlight, HighlightKind, RichText, TextSpan};
 pub use row_positions::{RowAlign, RowAnchor, RowPositions};

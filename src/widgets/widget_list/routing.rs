@@ -130,7 +130,18 @@ impl<K: Clone + Eq + Hash> WidgetList<K> {
         }
         let count = self.positions.keys().len();
         let i = current.as_ref().and_then(|k| self.positions.index(k));
-        let next = ring::next(count, i, back, |_| true);
+        // Enter where the reader is. Tabbing into a history must not jump
+        // from an unread entry to the beginning of the archive.
+        let next = if i.is_none() {
+            let edge = if back {
+                self.visible.last()
+            } else {
+                self.visible.first()
+            };
+            edge.and_then(|key| self.positions.index(key))
+        } else {
+            ring::next(count, i, back, |_| true)
+        };
         let Some(i) = next else {
             self.router.set_focused(None);
             return EventResponse {

@@ -38,8 +38,9 @@ fn journal(theme: &Theme) -> WidgetList<usize> {
             .push(Rule::horizontal());
         Container::new(note).with_padding(Insets::symmetric(s.s1, s.s2))
     })
-    .with_label("Field journal");
-    list.scroll_to(&99_984, RowAlign::Start);
+    .with_label("Field journal")
+    .with_reading_position(ReadingPosition::open(Some(99_984)));
+    list.arrived(99_997..100_000);
     list
 }
 

@@ -26,6 +26,10 @@ Use [`WidgetList`](../../examples/widget_list.rs) for rows made of widgets. The 
 
 Tab and Shift+Tab travel through controls across row boundaries. Use `focus_key(&key)` to reveal a specific row and `focused_key()` to track it. To give the row itself an action, supply an accessible name with `with_row_action` and consume `take_activation()`. A button inside the row handles its own press first.
 
+For a history, add `with_reading_position(ReadingPosition::open(first_unread))`. Pass `None` to follow the latest entry. When the marker comes from another request, start with `ReadingPosition::waiting()` and call `resolve_unread(first_unread)` once it arrives. The opening key can arrive on a later page. The list scrolls there once and puts an Unread divider above it.
+
+Use `set_keys` for the current order, then call `arrived` with the IDs of eligible new deliveries. Older pages and edits need only `set_keys` or `invalidate`. The history remembers reported IDs for its lifetime. When the reader scrolls up, the Jump to latest button shows the new count. Reaching the end clears it and resumes following. The End key goes to a focused editor first.
+
 For a custom view, `RowPositions` stores measured heights by key. Save `anchor(y)` before changing the order or width, then `restore(&anchor)` after measuring. If the row disappeared, the closest surviving neighbor takes its place. Include spacing in each measurement.
 
 ```demo

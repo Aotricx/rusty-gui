@@ -36,3 +36,13 @@ fn a_late_picture_and_reflow_keep_the_partial_row_in_place() {
     rows.replace([9]);
     assert_eq!(rows.restore(&anchor), None);
 }
+
+#[test]
+fn fractional_heights_round_trip_when_opening_far_into_a_history() {
+    let mut rows = RowPositions::new(48.1);
+    rows.replace(0..100_000);
+    let y = rows.reveal(&75_002, RowAlign::Start, 640.).unwrap();
+    let anchor = rows.anchor(y).unwrap();
+    assert_eq!((*anchor.key(), anchor.inset()), (75_002, 0.));
+    assert_eq!(rows.visible_range(y, rows.top(75_003) - y), 75_002..75_003);
+}

@@ -129,7 +129,6 @@ pub use theme_presets::{
     BUILTIN_PRESETS, DATA_PALETTE_LEN, ThemePreset, ThemeSelection, data_color,
 };
 pub use widget::{LayerEntry, LayerKind, LayerStack, Shared, UiContext, Widget, WidgetId, shared};
-pub use widgets::WidgetList;
 pub use widgets::agent::workbench::{
     AnswerState, AnswerVote, CatalogTool, CompareEvent, ComparedAnswer, ComputerStep,
     ComputerSteps, ComputerStepsEvent, CostEvent, CostMeter, CostOutlook, EvalBoard, EvalCase,
@@ -178,6 +177,7 @@ pub use widgets::{
     Tooltip, Transition, UptimeStatus, UptimeStrip, UsageLevel, VerticalSlider, VirtualList,
     VoiceCaption, VoiceEvent, VoiceSession, WindowRoot,
 };
+pub use widgets::{ReadingPosition, WidgetList};
 pub use widgets::{RowAlign, RowAnchor, RowPositions};
 // Sound made visible.
 pub use widgets::{
