@@ -71,3 +71,25 @@ fn pressing_the_open_popover_trigger_by_name_leaves_its_contents_alone() {
         assert!(!popup.borrow().is_open());
     });
 }
+
+#[test]
+fn leaving_or_cancelling_a_composition_never_replays_it_on_the_next_click() {
+    for (key, expected) in [(Key::Tab, "かな"), (Key::Escape, "")] {
+        let first = shared(TextBox::new().with_label("First"));
+        let next = shared(TextEditor::new().with_label("Next"));
+        let form = Column::new().push(first.clone()).push(next.clone());
+        let mut h = HeadlessHost::new(form, Theme::default_dark(), 320, 400, 2., false);
+        h.click_on("First").unwrap();
+        h.dispatch(&Event::Ime(ImeEvent::Start));
+        h.dispatch(&Event::Ime(ImeEvent::Preedit {
+            text: "かな".into(),
+            selection: None,
+            replacement: None,
+        }));
+        h.press_key(key);
+        h.click_on("Next").unwrap();
+        h.type_text("好");
+        assert_eq!(first.borrow().value(), expected);
+        assert_eq!(next.borrow().value(), "好");
+    }
+}
