@@ -225,9 +225,17 @@ impl ActionList {
     }
     /// Replaces a row's buttons. Pass an empty iterator to remove them.
     pub fn set_row_actions(&mut self, id: &str, actions: impl IntoIterator<Item = ListAction>) {
-        self.menu = None;
-        self.accessories.reset();
-        let info = self.accessories.items.entry(id.into()).or_default();
+        let owns = |i: usize| self.list.items.get(i).is_some_and(|row| row.id == id);
+        if self.menu.as_ref().is_some_and(|(i, ..)| owns(*i)) {
+            self.menu = None;
+        }
+        let a = &mut self.list.accessories;
+        for target in [&mut a.focus, &mut a.hover, &mut a.down] {
+            if target.is_some_and(|t| owns(t.0)) {
+                *target = None;
+            }
+        }
+        let info = a.items.entry(id.into()).or_default();
         info.actions = actions.into_iter().collect();
         info.action_ids = Some(WidgetId::next());
     }
