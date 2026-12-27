@@ -29,6 +29,16 @@ impl Group {
     }
 }
 
+/// Count conversations once, even if several messages arrived.
+pub fn unread(data: &Data) -> u32 {
+    let chats = data
+        .chats
+        .iter()
+        .filter(|c| !c.muted && c.unread > 0)
+        .count();
+    (chats + data.unread_in("inbox") + data.questions()) as u32
+}
+
 pub struct Notifications {
     desk: Desk,
     content: Slot,

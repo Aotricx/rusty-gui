@@ -61,20 +61,29 @@ use std::{
 
 /// The names `--snapshot` takes, and what each shows.
 pub const SCREENS: &[(&str, &str)] = &[
-    ("extensions", "The extension store"),
-    ("extension", "An extension and the access it needs"),
-    ("failed-extension", "An extension that could not load"),
-    ("assistant", "Assistant threads"),
-    ("approval", "A proposed mail"),
-    ("answer", "A long answer with code and a table"),
     ("home", "What today brings"),
     ("chat", "A group with a long history"),
     ("mail", "The inbox"),
     ("message", "A conversation"),
     ("compose", "An answer that is written"),
+    ("calendar", "The working week"),
+    ("month", "Six weeks of events"),
+    ("day", "Today in detail"),
+    ("clock", "The day the clocks go forward"),
+    ("event", "Plan an event"),
+    ("invitation", "An invitation and the guests' availability"),
+    ("notes", "Notes by folder"),
+    ("note", "The opening checklist"),
+    ("tides", "A note with a picture"),
     ("search", "Recent chats and commands"),
     ("results", "Search across the workplace"),
     ("notifications", "Notifications and muted chats"),
+    ("assistant", "Assistant threads"),
+    ("approval", "A proposed mail"),
+    ("answer", "A long answer with code and a table"),
+    ("extensions", "The extension store"),
+    ("extension", "An extension and the access it needs"),
+    ("failed-extension", "An extension that could not load"),
     ("settings", "Search the settings"),
     ("appearance", "Theme, spacing and text"),
     ("settings-alerts", "Alerts and quiet hours"),
@@ -82,15 +91,6 @@ pub const SCREENS: &[(&str, &str)] = &[
     ("sign-in", "Signing back in"),
     ("account", "Profile and availability"),
     ("shortcuts", "Keyboard shortcuts"),
-    ("notes", "Notes by folder"),
-    ("note", "The opening checklist"),
-    ("tides", "A note with a picture"),
-    ("calendar", "The working week"),
-    ("month", "Six weeks of events"),
-    ("day", "Today in detail"),
-    ("clock", "The day the clocks go forward"),
-    ("event", "Plan an event"),
-    ("invitation", "An invitation and the guests' availability"),
 ];
 /// The places in the bar of a phone. The last one leads to all others.
 const BAR: [&str; 4] = ["home", "chat", "mail", "calendar"];
@@ -149,11 +149,6 @@ impl Frame {
         PLACES[..8]
             .iter()
             .map(|(id, name)| NavItem::new(*id, *name, icon(id)).with_count(count(id) as u32))
-            .chain([NavItem::new(
-                "notifications",
-                "Notifications",
-                icon("notifications"),
-            )])
             .collect()
     }
     fn screen(&mut self) -> Option<&mut Box<dyn Screen>> {
@@ -237,6 +232,11 @@ impl Frame {
             Avatar::new(data.me().name).with_status(chat::status(here)),
         );
         self.rail.borrow_mut().set_items(Self::places(&data));
+        self.foot.borrow_mut().set_items([
+            NavItem::new("notifications", "Notification inbox", IconName::Bell)
+                .with_count(search::unread(&data)),
+            NavItem::new("settings", "Settings", IconName::Settings),
+        ]);
         let mut bar = self.bar.borrow_mut();
         bar.set_badge(1, data.unread_chats() as u32);
         bar.set_badge(2, data.unread_in("inbox") as u32);
