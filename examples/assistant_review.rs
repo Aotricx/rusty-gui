@@ -10,6 +10,11 @@ fn main() -> Result<(), String> {
         Theme::default_dark()
     };
     let (width, height) = if phone { (360, 740) } else { (580, 600) };
+    let mut previous = ToolCall::new("Send report", ToolState::Pending)
+        .with_summary("North shore survey.pdf")
+        .with_params([("Access", "Read only")])
+        .with_icon(IconName::File);
+    previous.set_not_run("A previous request expired.");
     let page = Column::new()
         .with_gap(theme.spacing.s4)
         .push(
@@ -17,6 +22,7 @@ fn main() -> Result<(), String> {
                 .with_scale(1.5)
                 .weight(FontWeight::SemiBold),
         )
+        .push(previous)
         .push(
             Confirmation::new(
                 "Share field notes?",

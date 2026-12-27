@@ -173,6 +173,7 @@ All of them treat text from a model as untrusted, queue what the person did (`wh
 | What an agent did on a screen | `ComputerSteps` | `ComputerSteps::new(vec![ComputerStep::new(StepAction::Open("...".into()))])`, `push` while it runs, `ComputerStepsEvent::{Stop, Selected}` |
 | Passages found and used | `RetrievalView` | `RetrievalView::new(query, vec![Passage::new("1", "Handbook", "...")])`, `PassageUse::{Found, Read, Used}`, `RetrievalEvent` |
 | Spend against a limit | `CostMeter` | `CostMeter::new("June", 200.0)`, `outlook()`, `CostEvent::{ChangeLimit, StopAtLimit}` |
+| Tool outcome | `ToolCall` | `with_icon(icon).with_summary(target)` keeps the target distinct. Use `set_not_run(reason)` for skipped work and `is_open()` to reveal a related diff. `set_state` clears the reason. |
 | Tools and their permissions | `ToolCatalog` | `ToolCatalog::new(vec![CatalogTool::new("mail.send", "Mail", "Send mail")])`, `ToolPermission::{Allow, Ask, Block}`, `ToolCatalogEvent` |
 
 ### Voice & Sound

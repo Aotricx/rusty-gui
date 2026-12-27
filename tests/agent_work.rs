@@ -1419,6 +1419,46 @@ fn one_time_detail_pages_without_moving_approve() {
     }
 }
 
+#[test]
+fn skipped_tool_keeps_the_target_and_history_without_claiming_success() {
+    let target = "Field survey / ".repeat(12) + "notes.pdf";
+    for theme in [Theme::default_light(), Theme::default_dark()] {
+        for (width, compact) in [(560, false), (320, true), (390, true)] {
+            let clip = Capture::default();
+            let mut tool = tool(clip.clone())
+                .with_summary(&target)
+                .with_icon(IconName::File);
+            tool.set_not_run("Permission expired");
+            let mut h = HeadlessHost::new(tool, theme.clone(), width, 900, 2., compact);
+            assert!(h.audit().is_empty(), "{:?}", h.audit());
+            let label = format!("search_files, Not run, {target}");
+            let header = node(&mut h, &label);
+            assert!(
+                node(&mut h, "Tool call: search_files")
+                    .description
+                    .unwrap()
+                    .contains("Permission expired")
+            );
+            if compact {
+                click(&mut h, header.bounds.center());
+            } else {
+                h.perform_accessibility_action(header.id, &AccessAction::Expand);
+            }
+            assert!(h.widget.is_open());
+            assert!(h.audit().is_empty(), "{:?}", h.audit());
+            click_node(&mut h, "Copy result");
+            assert_eq!(clip.0.borrow().as_deref(), Some("3 matches in 2 files"));
+            h.dispatch(&key(Key::Home));
+            h.dispatch(&key(Key::Enter));
+            assert!(!h.widget.is_open());
+            h.widget.set_state(ToolState::Error);
+            assert!(has(&mut h, &format!("search_files, Error, {target}")));
+            h.widget.set_state(ToolState::Completed);
+            assert!(has(&mut h, &format!("search_files, Completed, {target}")));
+        }
+    }
+}
+
 #[path = "common/finger.rs"]
 mod finger;
 
@@ -1431,4 +1471,14 @@ fn one_time_approval_responds_to_a_finger() {
     let at = f.app.host.widget.approve_bounds().unwrap().center();
     f.tap(at.x, at.y);
     assert_eq!(f.app.host.widget.take_decision(), Some(Decision::Approve));
+}
+
+#[test]
+fn a_finger_can_expand_a_skipped_step() {
+    let mut call = ToolCall::new("Inspect", ToolState::Pending).with_summary("Survey");
+    call.set_not_run("");
+    let mut f = finger::Finger::new(call, rusty_gui::platform::portable::TouchFeel::Ios);
+    let at = f.app.host.widget.header_bounds().center();
+    f.tap(at.x, at.y);
+    assert!(f.app.host.widget.is_open());
 }
