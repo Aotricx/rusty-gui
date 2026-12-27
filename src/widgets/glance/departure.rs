@@ -547,7 +547,9 @@ impl DepartureCard {
         if let Some(at) = vehicle {
             line(c, x(at), x(last as f32), blue);
         }
-        for (i, name) in stops.iter().enumerate() {
+        // From yours to the first one: a name takes its place, and the next one gives way.
+        let mut free = r.right();
+        for (i, name) in stops.iter().enumerate().rev() {
             let yours = i == last;
             let ahead = vehicle.is_some_and(|at| i as f32 >= at);
             let at = Point::new(x(i as f32), y);
@@ -558,18 +560,21 @@ impl DepartureCard {
                 if ahead { blue } else { track },
             );
             c.fill_circle(at, size - t.border_width() * 0.5, p.surface);
-            let row = Rect::new(0., y + s.s3, wide - s.s1, font::line_height(a.meta));
             let (weight, ink) = if yours {
                 (FontWeight::SemiBold, state.ink(t))
             } else {
                 (FontWeight::Regular, p.muted)
             };
-            let used = font::measure_text(name, a.meta, weight)
-                .width
-                .min(row.width)
-                + 1.;
-            let left = (at.x - used * 0.5).clamp(r.x, (r.right() - used).max(r.x));
-            let row = Rect::new(left, row.y, used, row.height);
+            let most = if yours { wide * 1.5 } else { wide - s.s1 };
+            let used = font::measure_text(name, a.meta, weight).width.min(most) + 1.;
+            let left = (at.x - used * 0.5).min(free - used).max(r.x);
+            let used = used.min(free - left);
+            // Too little for a word says nothing.
+            if used < s.s6 {
+                continue;
+            }
+            let row = Rect::new(left, y + s.s3, used, font::line_height(a.meta));
+            free = left - s.s2;
             line_label(c, row, name, a.meta, weight, ink.with_opacity(shown), false);
         }
         if let Some(at) = vehicle {
@@ -852,7 +857,9 @@ impl Widget for DepartureCard {
                     let x = dial.right() + s.s5;
                     let width = words.right() - x;
                     title = Rect::new(x, words.y, width, line(a.heading));
-                    self.button = Rect::new(x, dial.bottom() - button, width, button);
+                    // Beside the foot of the dial, and lower when a tall one meets the words.
+                    let foot = (words.y + height + s.s1).max(dial.bottom() - button);
+                    self.button = Rect::new(x, foot, width, button);
                 } else {
                     // The dial stands above the words.
                     y -= height;
