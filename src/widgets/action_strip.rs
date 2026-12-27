@@ -274,9 +274,10 @@ impl ActionStrip {
             })
             .collect()
     }
-    /// Paint the current placement, including its local keyboard focus.
+    /// Paint the current placement, including its local keyboard focus. While the keys go
+    /// elsewhere (`ctx.focused` is `None`) no control wears the ring; the place is kept.
     pub fn paint(&self, c: &mut Canvas<'_>, ctx: &UiContext<'_>) {
-        self.draw(c, ctx, self.keyboard);
+        self.draw(c, ctx, self.keyboard && ctx.focused.is_some());
     }
     fn draw(&self, c: &mut Canvas<'_>, ctx: &UiContext<'_>, ring: bool) {
         let t = ctx.theme;
@@ -428,10 +429,11 @@ impl ActionStrip {
         }
         None
     }
-    /// Build the context for an external field on this focus chain.
+    /// Build the context for an external field on this focus chain. The field has no focus
+    /// while the keys go elsewhere (`ctx.focused` is `None`).
     pub fn local<'a>(&self, ctx: &UiContext<'a>, key: &str, id: WidgetId) -> UiContext<'a> {
         UiContext {
-            focused: (self.focus == key).then_some(id),
+            focused: (ctx.focused.is_some() && self.focus == key).then_some(id),
             focus_visible: self.keyboard,
             ..*ctx
         }

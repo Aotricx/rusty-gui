@@ -273,3 +273,44 @@ fn tab_comes_to_a_field_where_it_stands() {
     assert_eq!(tab(&mut strip), "message");
     assert_eq!(tab(&mut strip), "undo");
 }
+
+/// A screen that places a strip itself keeps its place on it while the person types in another
+/// part of the window. The ring must not say that the keys still go there.
+#[test]
+fn the_ring_goes_while_the_keys_go_elsewhere_and_comes_back() {
+    let theme = Theme::default_dark();
+    let screen = WidgetId::next();
+    let field = WidgetId::next();
+    let away = UiContext {
+        theme: &theme,
+        focused: None,
+        scale_factor: 1.,
+        compact: false,
+        focus_visible: true,
+    };
+    let here = UiContext {
+        focused: Some(screen),
+        ..away
+    };
+    let strip = || {
+        let mut strip = ActionStrip::new();
+        strip.start();
+        strip.add("edit", "Edit", Rect::new(20., 20., 90., 32.), None, false);
+        strip
+    };
+    let picture = |strip: &ActionStrip, ctx: &UiContext<'_>| {
+        let mut pixmap = Pixmap::new(130, 72, 1.);
+        ActionStrip::paint(strip, &mut Canvas::new(&mut pixmap), ctx);
+        pixmap.data
+    };
+    let plain = picture(&strip(), &here);
+    let mut strip = strip();
+    strip.event(&key(Key::Tab), &[]);
+    assert_eq!(strip.focus, "edit");
+    assert!(picture(&strip, &here) != plain);
+    assert!(picture(&strip, &away) == plain);
+    assert_eq!(strip.local(&here, "edit", field).focused, Some(field));
+    assert_eq!(strip.local(&away, "edit", field).focused, None);
+    // The place is kept for when the keys come back.
+    assert_eq!(strip.focus, "edit");
+}
