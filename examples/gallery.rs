@@ -1961,7 +1961,7 @@ impl Widget for GalleryApp {
             self.samples.media.begin();
             self.pages[page] = media::page();
         }
-        let centered = matches!(page, 5 | 8 | 9 | 10);
+        let centered = matches!(page, 5 | 8 | 9 | 10) || SECTIONS[page].0 == "agents";
         let single = single || centered || page == 12;
         let available = width;
         let width = if centered {

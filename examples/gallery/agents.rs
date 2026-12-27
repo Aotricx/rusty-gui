@@ -1,9 +1,12 @@
 //! Examples shared by the gallery, the guide and the AI workbench.
 use rusty_gui::prelude::*;
+#[path = "agent_run.rs"]
+mod agent_run;
 
 /// Names accepted by the standalone example.
 #[allow(clippy::type_complexity)]
-pub const SAMPLES: [(&str, fn() -> Box<dyn Widget>); 7] = [
+pub const SAMPLES: [(&str, fn() -> Box<dyn Widget>); 8] = [
+    ("agent-run", agent_run::sample),
     ("revised-plan", || {
         let queued = |title: &str| PlanStep::new(title, ActivityState::Queued);
         let mut plan = Plan::new("Map the inlet").with_steps(vec![
