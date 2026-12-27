@@ -8,6 +8,7 @@ pub(crate) const SAMPLES: &[(&str, fn() -> Box<dyn Widget>)] = &[
     ("shortcut", shortcut),
     ("permissions", permissions),
     ("repeat", repeat),
+    ("contrast", contrast),
     ("group-schedule", meeting),
 ];
 fn meeting() -> Box<dyn Widget> {
@@ -69,7 +70,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 fn trim() -> Box<dyn Widget> {
     Box::new(
         Column::new()
-            .push(Text::new("Field recording   /   2:00").weight(FontWeight::SemiBold))
+            .push(Text::new("Recording · 2:00").weight(FontWeight::SemiBold))
             .push_sized(
                 RangeSlider::new(0., 120., 24., 92.)
                     .with_label("Recording")
@@ -147,4 +148,17 @@ fn repeat() -> Box<dyn Widget> {
         }),
         ..RepeatRule::default()
     }))
+}
+fn contrast() -> Box<dyn Widget> {
+    Box::new({
+        let palette = Theme::default_light().palette;
+        Column::new()
+            .push(Text::new("Caption color").weight(FontWeight::SemiBold))
+            .push_sized(
+                ColorPicker::new(palette.accent_ink)
+                    .with_label("Caption color")
+                    .with_contrast_against(palette.surface),
+                Sizing::new(Length::Fill, Length::Shrink),
+            )
+    })
 }

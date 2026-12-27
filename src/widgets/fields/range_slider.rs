@@ -36,6 +36,8 @@ pub struct RangeSlider {
     max: f32,
     low: f32,
     high: f32,
+    // Keep the unsnapped input while builders set the step and minimum gap.
+    requested: (f32, f32),
     step: f32,
     gap: f32,
     label: String,
@@ -67,6 +69,7 @@ impl RangeSlider {
             max,
             low: min,
             high: max,
+            requested: (low, high),
             step: 1.,
             gap: 0.,
             label: "Range".into(),
@@ -89,7 +92,7 @@ impl RangeSlider {
     pub fn with_step(mut self, step: f32) -> Self {
         if step.is_finite() && step > 0. {
             self.step = step;
-            self.set_range(self.low, self.high);
+            self.set_range(self.requested.0, self.requested.1);
         }
         self
     }
@@ -101,7 +104,7 @@ impl RangeSlider {
         } else {
             0.
         };
-        self.set_range(self.low, self.high);
+        self.set_range(self.requested.0, self.requested.1);
         self
     }
     /// What is chosen, for a screen reader: "Price".
@@ -167,6 +170,17 @@ impl RangeSlider {
     fn duration(&self) -> String {
         format!("{} kept", (self.format.0)(self.high - self.low))
     }
+    // Reserve room before focus or hover so the rail stays put while trimming.
+    fn split_caption(&self, width: f32, size: f32) -> bool {
+        if !self.kept || self.markers.is_empty() {
+            return false;
+        }
+        let duration = self.duration();
+        self.markers.iter().any(|(v, name)| {
+            let caption = format!("{duration}    ·    {}  {name}", (self.format.0)(*v));
+            font::measure_text(&caption, size, FontWeight::SemiBold).width > width
+        })
+    }
     fn footer(&self) -> bool {
         self.kept || self.markers.iter().any(|(_, n)| !n.is_empty())
     }
@@ -191,6 +205,7 @@ impl RangeSlider {
     pub fn set_range(&mut self, low: f32, high: f32) {
         let low = if low.is_finite() { low } else { self.min };
         let high = if high.is_finite() { high } else { self.max };
+        self.requested = (low, high);
         let (low, high) = (self.snap(low.min(high)), self.snap(low.max(high)));
         self.high = high.max((low + self.gap).min(self.max));
         self.low = low.min(self.high - self.gap).max(self.min);
@@ -210,9 +225,13 @@ impl RangeSlider {
         self.texts = [self.low, self.high].map(|v| (self.format.0)(v));
     }
     fn snap(&self, v: f32) -> f32 {
-        let v = self.min + ((v - self.min) / self.step).round() * self.step;
-        // The last value can be chosen even when it is no full step.
-        v.clamp(self.min, self.max)
+        let grid = self.min + ((v - self.min) / self.step).round() * self.step;
+        // The upper endpoint competes with the last full step.
+        if v >= self.max || self.max - v < (grid - v).abs() {
+            self.max
+        } else {
+            grid.clamp(self.min, self.max)
+        }
     }
     fn part(&self, v: f32) -> f32 {
         ((v - self.min) / (self.max - self.min)).clamp(0., 1.)
@@ -228,11 +247,13 @@ impl RangeSlider {
         let to = self.snap(to).min(self.high - self.gap).max(self.min);
         self.changed |= to != self.low;
         self.low = to;
+        self.requested = self.range();
     }
     fn move_high(&mut self, to: f32) {
         let to = self.snap(to).max(self.low + self.gap).min(self.max);
         self.changed |= to != self.high;
         self.high = to;
+        self.requested = self.range();
     }
     fn drag(&mut self, x: f32) {
         match self.hold {
@@ -242,9 +263,10 @@ impl RangeSlider {
                 let wide = self.high - self.low;
                 let low = self.min
                     + (x - off - self.rail.x) / self.rail.width.max(1.) * (self.max - self.min);
-                let low = self.snap(low.clamp(self.min, self.max - wide));
+                let low = self.snap(low).min(self.max - wide).max(self.min);
                 self.changed |= low != self.low;
                 (self.low, self.high) = (low, (low + wide).min(self.max));
+                self.requested = self.range();
             }
             None => {}
         }
@@ -274,7 +296,13 @@ impl Widget for RangeSlider {
     fn measure(&self, c: Constraints, ctx: &UiContext<'_>) -> Size {
         let high = self.bars_h(ctx) + ctx.control_height() + Self::words(ctx).1;
         let high = if self.footer() {
-            high + Self::words(ctx).1 + ctx.theme.spacing.s2
+            let (size, row) = Self::words(ctx);
+            let rows = if self.split_caption(c.max_width, size) {
+                2.
+            } else {
+                1.
+            };
+            high + row * rows + ctx.theme.spacing.s2
         } else {
             high
         };
@@ -294,10 +322,13 @@ impl Widget for RangeSlider {
             let i = usize::from(upper);
             let name = ["from", "to"][i];
             let (now, min, max) = if upper {
-                (self.high, self.low, self.max)
+                (self.high, self.low + self.gap, self.max)
             } else {
-                (self.low, self.min, self.high)
+                (self.low, self.min, self.high - self.gap)
             };
+            // An immovable handle still needs a non-empty numeric range for readers.
+            let min = f64::from(min.min(now));
+            let max = f64::from(max.max(now));
             let mut sem = Semantics::new(AccessRole::Slider);
             let mut description = Vec::new();
             if self.kept {
@@ -317,8 +348,8 @@ impl Widget for RangeSlider {
             sem.named(format!("{}, {name}", self.label))
                 .with_value(AccessValue::Number {
                     now: f64::from(now),
-                    min: f64::from(min),
-                    max: f64::from(max.max(min + f32::EPSILON)),
+                    min,
+                    max: max.max(min + f64::EPSILON * min.abs().max(1.)),
                     step: f64::from(self.step),
                     text: Some(self.cue(now).map_or_else(
                         || self.texts[i].clone(),
@@ -454,37 +485,43 @@ impl Widget for RangeSlider {
         xs[1] = xs[1].max(xs[0] + wide[0] + apart).min(right - wide[1]);
         let y = self.rail.bottom();
         if self.footer() {
-            let hovered = self
-                .hovered_cue
-                .and_then(|i| self.markers.get(i))
-                .map(|(v, n)| format!("{}  {n}", (self.format.0)(*v)));
-            let name = hovered.as_deref().or_else(|| {
-                if ctx.is_focused(self.id()) {
-                    self.cue(if self.upper { self.high } else { self.low })
-                } else {
-                    None
-                }
-            });
+            let hovered = self.hovered_cue.and_then(|i| self.markers.get(i));
             let mut caption = if self.kept {
                 self.duration()
             } else {
                 String::new()
             };
-            if let Some(n) = name {
+            let name = if let Some((v, name)) = hovered {
                 if self.kept {
                     caption.push_str("    ·    ");
                 }
-                caption.push_str(n);
+                caption.push_str(&(self.format.0)(*v));
+                Some(name.as_str())
+            } else if ctx.is_focused(self.id()) {
+                self.cue(if self.upper { self.high } else { self.low })
+            } else {
+                None
+            };
+            let mut line = Rect::new(r.x, y + row + s.s2, r.width, row);
+            if let Some(name) = name.filter(|n| !n.is_empty()) {
+                let sep = match (hovered.is_some(), self.kept) {
+                    (true, _) => "  ",
+                    (_, true) => "    ·    ",
+                    _ => "",
+                };
+                let combined = format!("{caption}{sep}{name}");
+                if self.kept
+                    && line.bottom() + row <= r.bottom()
+                    && font::measure_text(&combined, size, FontWeight::SemiBold).width > r.width
+                {
+                    line_label(c, line, &caption, size, FontWeight::SemiBold, p.text, true);
+                    line.y += row;
+                    caption = name.to_owned();
+                } else {
+                    caption = combined;
+                }
             }
-            line_label(
-                c,
-                Rect::new(r.x, y + row + s.s2, r.width, row),
-                &caption,
-                size,
-                FontWeight::SemiBold,
-                p.text,
-                true,
-            );
+            line_label(c, line, &caption, size, FontWeight::SemiBold, p.text, true);
         }
         for i in 0..2 {
             let place = Rect::new(xs[i], y, wide[i], row);
@@ -567,7 +604,11 @@ impl Widget for RangeSlider {
                 if strip.contains_half_open(*pos) {
                     if let Some(i) = self.nearest(pos.x) {
                         let cue = self.markers[i].0;
-                        self.upper = (cue - self.high).abs() < (cue - self.low).abs();
+                        self.upper = if self.low == self.high {
+                            cue > self.high
+                        } else {
+                            (cue - self.high).abs() < (cue - self.low).abs()
+                        };
                         if self.upper {
                             self.move_high(cue)
                         } else {
@@ -670,10 +711,16 @@ impl Widget for RangeSlider {
 }
 impl RangeSlider {
     fn nudge(&mut self, steps: f32) {
-        if self.upper {
-            self.move_high(self.high + steps * self.step);
+        let from = if self.upper { self.high } else { self.low };
+        let to = if from == self.max && steps < 0. {
+            self.min + (((self.max - self.min) / self.step).ceil() + steps) * self.step
         } else {
-            self.move_low(self.low + steps * self.step);
+            from + steps * self.step
+        };
+        if self.upper {
+            self.move_high(to);
+        } else {
+            self.move_low(to);
         }
         self.write();
     }

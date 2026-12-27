@@ -1,5 +1,6 @@
 use super::*;
 use crate::input::{Keystroke, Os};
+use crate::widgets::agent::common::{para_height, text_width};
 /// Captures one key combination while armed. Binding it is up to the application.
 pub struct ShortcutRecorder {
     shell: Shell,
@@ -125,11 +126,35 @@ impl Model for ShortcutRecorder {
         let mut y = o.y + m.pad;
         let width = (w - 2. * m.pad).max(0.);
 
-        y += d.para(x, y, width, &self.title, m.copy, p.text) + s.s3;
-        let face = Rect::new(x, y, width, m.row + s.s6);
-        d.rect(face, t.radii.md, Some(p.surface_sunken), None);
+        y += d.para(
+            x,
+            y,
+            width,
+            &self.title,
+            word_size(&self.title, width, ctx),
+            p.text,
+        ) + s.s3;
         let label = self.caption();
-        if let Some(k) = self.value.filter(|_| !self.armed) {
+        let inside = (width - s.s4).max(0.);
+        let face_size = word_size(&label, inside, ctx);
+        let split = text_width(&label, face_size) > inside;
+        let height = if split {
+            para_height(&label, face_size, inside).max(m.row)
+        } else {
+            m.row
+        };
+        let face = Rect::new(x, y, width, height + s.s6);
+        d.rect(face, t.radii.md, Some(p.surface_sunken), None);
+        if split {
+            d.para(
+                x + s.s2,
+                y + s.s3,
+                inside,
+                &label,
+                face_size,
+                if self.armed { p.accent_ink } else { p.text },
+            );
+        } else if let Some(k) = self.value.filter(|_| !self.armed) {
             let os = Os::current();
             let key = Keystroke::new(k.key, crate::Modifiers::default()).display(os);
             let prefix = label.strip_suffix(&key).unwrap_or_default();
@@ -143,8 +168,7 @@ impl Model for ShortcutRecorder {
                     .collect()
             };
             parts.push(key);
-            let key_width =
-                |v: &str| (crate::widgets::agent::common::text_width(v, m.copy) + s.s4).max(m.row);
+            let key_width = |v: &str| (text_width(v, m.copy) + s.s4).max(m.row);
             let total = parts.iter().map(|v| key_width(v) + s.s1_5).sum::<f32>() - s.s1_5;
             if total <= width - s.s3 {
                 let mut left = x + (width - total) * 0.5;
@@ -166,13 +190,13 @@ impl Model for ShortcutRecorder {
                     left += r.width + s.s1_5;
                 }
             } else {
-                d.text_center(face, &label, m.copy, p.text);
+                d.text_center(face, &label, face_size, p.text);
             }
         } else {
             d.text_center(
                 face,
                 &label,
-                m.copy,
+                face_size,
                 if self.armed { p.accent_ink } else { p.muted },
             );
         }
@@ -191,12 +215,17 @@ impl Model for ShortcutRecorder {
                     y,
                     (width - offset).max(0.),
                     message,
-                    m.copy,
+                    word_size(message, width - offset, ctx),
                     p.text,
                 )
                 .max(m.icon);
             d.icon(
-                Rect::new(x, y, m.icon, m.icon),
+                Rect::new(
+                    x,
+                    y + (crate::font::line_height(m.copy) - m.icon) * 0.5,
+                    m.icon,
+                    m.icon,
+                ),
                 crate::IconName::Warning,
                 p.muted,
             );
@@ -209,16 +238,30 @@ impl Model for ShortcutRecorder {
             );
             y += h + s.s3;
         }
-        let clear = (m.row * 2.).max(s.s8 * 2.);
+        let clear = (text_width("Clear", m.copy) + s.s6)
+            .max(m.row)
+            .max(s.s8 * 2.);
+        let stacked = text_width("Record shortcut", m.copy) + s.s4 + clear + s.touch_gap > width;
+        let first = if stacked {
+            width
+        } else {
+            width - clear - s.touch_gap
+        };
         let record = if self.armed {
             "Cancel"
         } else {
             "Record shortcut"
         };
         d.stop(
-            Stop::new(0, Rect::new(x, y, width - clear - s.s2, m.row), record)
+            Stop::new(0, Rect::new(x, y, first, m.row), record)
                 .chrome(Chrome::Button(ButtonVariant::Secondary)),
         );
+        let clear = if stacked {
+            y += m.row + s.touch_gap;
+            width
+        } else {
+            clear
+        };
         d.stop(
             Stop::new(
                 1,
@@ -243,19 +286,24 @@ impl Model for ShortcutRecorder {
             let mut left = x;
             for (i, k) in self.suggestions.iter().enumerate() {
                 let name = k.display(Os::current());
-                let wide = (crate::widgets::agent::common::text_width(&name, m.copy) + s.s6)
-                    .max(m.row)
-                    .min(width);
+                let wide = (text_width(&name, m.copy) + s.s6).max(m.row).min(width);
                 if left > x && left + wide > x + width {
                     y += m.row + s.s2;
                     left = x;
                 }
                 let on = Some(*k) == self.value;
-                d.stop(
-                    Stop::new(3 + i as u64, Rect::new(left, y, wide, m.row), name)
-                        .chrome(Chrome::Choice(on))
-                        .semantics(Semantics::new(AccessRole::Radio).checked(on)),
-                );
+                let box_r = Rect::new(left, y, wide, m.row);
+                let mut stop = Stop::new(3 + i as u64, box_r, &name)
+                    .chrome(Chrome::Choice(on))
+                    .semantics(Semantics::new(AccessRole::Radio).checked(on));
+                let narrow = text_width(&name, m.copy) > wide - s.s4;
+                if narrow {
+                    stop = stop.labelled("");
+                }
+                d.stop(stop);
+                if narrow {
+                    d.text_center(box_r, &name, m.label, p.text);
+                }
                 left += wide + s.s2;
             }
             y += m.row;

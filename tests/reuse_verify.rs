@@ -187,6 +187,8 @@ fn run_section(section: &'static str, dark: bool, compact: bool) -> (Vec<String>
     if let Some(l) = host.layout_node() {
         centers(l, &mut points);
     }
+    // A strip that scrolls has tabs beyond the window, where nobody can press.
+    points.retain(|p| (0. ..w as f32).contains(&p.x));
     points.truncate(40);
     for p in points {
         host.dispatch(&Event::PointerMove(p));
@@ -223,8 +225,13 @@ fn assert_no_silent_change(section: &'static str) {
     for (dark, compact) in [(true, false), (false, true)] {
         let (found, checks) = run_section(section, dark, compact);
         // The system's player on macOS and Windows moves the page on almost every frame once the
-        // keys start it, so little of it is kept and compared.
-        let least = if section == "media" { 1 } else { 21 };
+        // keys start it, and the characters never stand still, so little of them is kept and
+        // compared.
+        let least = if matches!(section, "media" | "characters") {
+            1
+        } else {
+            21
+        };
         assert!(
             checks >= least,
             "verification ran only {checks}x for section {section}"

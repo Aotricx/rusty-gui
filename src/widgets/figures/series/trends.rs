@@ -34,13 +34,15 @@ impl Cursor {
             .set(((x.clamp(0., 1.) as f64 * self.last as f64).round() as usize).min(self.last));
     }
     pub(super) fn step(&self, right: bool) {
-        self.active.set(true);
-        self.index.set(
-            self.index
-                .get()
-                .saturating_add_signed(if right { 1 } else { -1 })
-                .min(self.last),
-        );
+        let next = self
+            .index
+            .get()
+            .saturating_add_signed(if right { 1 } else { -1 })
+            .min(self.last);
+        // The line appears with the first move, not with a press at the end.
+        if self.index.replace(next) != next {
+            self.active.set(true);
+        }
     }
 }
 struct Trend {

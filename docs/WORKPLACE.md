@@ -157,9 +157,10 @@ that link. The links work inside the example only.
 
 Choose **Roles and invitations** in the details of the chat, or **Path** and
 **Members** in the Exhibition folder. Invite someone
-by name. Toggle **Manage members** beside their name to make them a manager.
-Locks explain the access everyone shares and why the owner stays a manager.
-Choose a name below the table to remove someone. Undo restores their previous role.
+by name. In **People**, change a role or remove someone beside their face. Undo
+restores the previous role. **Permissions** shows the whole space at once. Toggle
+**Manage members** there to change the same role. Locks explain the access
+everyone shares and why the owner stays a manager.
 The conversation and every item shared with this group follow the same roster.
 
 ## Shared with me

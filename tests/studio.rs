@@ -438,3 +438,28 @@ fn series_can_end_by_count_or_on_a_date() {
         },
     );
 }
+#[test]
+fn contrast_follows_shade_and_hex_without_accepting_invalid_drafts() {
+    exercise(
+        || ColorPicker::new(Color::BLACK).with_contrast_against(Color::WHITE),
+        |h, t| {
+            assert!((h.widget.contrast_ratio().unwrap() - 21.).abs() < 0.0001);
+            let r = h.widget.shade_bounds();
+            tap(h, t, Point::new(r.x, r.y));
+            assert_eq!(h.widget.contrast_ratio(), Some(1.));
+            assert!(
+                h.accessibility_tree()
+                    .iter()
+                    .any(|n| n.label.contains("Low contrast"))
+            );
+            h.press_key(Key::ArrowDown);
+            assert!(h.widget.contrast_ratio().unwrap() > 1.);
+            assert!(h.widget.set_hex("#767676"));
+            assert!(h.widget.contrast_ratio().unwrap() >= 4.5);
+            assert!(!h.widget.set_hex("bad!"));
+            assert!(h.widget.contrast_ratio().unwrap() >= 4.5);
+            h.widget.set_contrast_against(None);
+            assert_eq!(h.widget.contrast_ratio(), None);
+        },
+    );
+}

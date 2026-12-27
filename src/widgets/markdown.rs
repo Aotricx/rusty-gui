@@ -1310,7 +1310,8 @@ impl MarkdownView {
                 ..
             } => {
                 self.point(pos);
-                self.hover = self.hit(pos);
+                let hit = self.hit(pos);
+                let changed = hit != std::mem::replace(&mut self.hover, hit);
                 if std::mem::take(&mut self.choosing) && self.pressed.is_none() {
                     self.offer_chosen();
                     return repaint;
@@ -1321,7 +1322,10 @@ impl MarkdownView {
                     }
                     repaint
                 } else {
-                    ignored
+                    EventResponse {
+                        needs_repaint: changed,
+                        ..ignored
+                    }
                 }
             }
             Event::Scroll {
@@ -1334,7 +1338,12 @@ impl MarkdownView {
                 if self.scroll(self.offset + delta_y, ctx) {
                     repaint
                 } else {
-                    ignored
+                    // The wheel can be the first to tell where the pointer stands.
+                    let hit = self.hit(pos);
+                    EventResponse {
+                        needs_repaint: hit != std::mem::replace(&mut self.hover, hit),
+                        ..ignored
+                    }
                 }
             }
             Event::KeyDown {

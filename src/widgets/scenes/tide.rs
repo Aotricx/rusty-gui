@@ -106,11 +106,13 @@ impl ScenePage for TideLeg {
         for (x, when) in [(0.14, self.start), (0.86, self.end)] {
             let pos = curve(x);
             let w = (a.copy * 7.).min(r.width * 0.44);
+            // The pill grows with large text.
+            let h = s.s6.max(a.copy + s.s2);
             let label = Rect::new(
                 (pos.x - w * 0.5).clamp(r.x + s.s1, (r.right() - w - s.s1).max(r.x + s.s1)),
-                r.bottom() - s.s8,
+                r.bottom() - h - s.s2,
                 w,
-                s.s6,
+                h,
             );
             c.draw_line(pos, Point::new(pos.x, label.y), t.border_width(), p.text);
             c.fill_circle(pos, s.s1_5, water);

@@ -1,6 +1,10 @@
 //! Panel navigation, announcements, geometry and data.
 
-use rusty_gui::{AccessAction, platform::headless::HeadlessHost, prelude::*};
+use rusty_gui::{
+    AccessAction, platform::headless::HeadlessHost, platform::portable::PortableHost, prelude::*,
+};
+#[path = "common/finger.rs"]
+mod finger;
 
 fn exercise<T: ScenePage + Clone>(items: [T; 3], expected: [&str; 3]) {
     for theme in [Theme::default_dark(), Theme::default_light()] {
@@ -756,4 +760,39 @@ fn together_keeps_a_chosen_seat_and_never_crosses_the_aisle() -> Result<(), Stri
         }
     }
     Ok(())
+}
+
+/// Every word of the heading and detail is painted, none cut short.
+fn painted_whole<T: ScenePage + Clone>(pages: [T; 2]) {
+    // A phone with a margin, and a small phone with text at twice its size.
+    for (width, scale) in [(366., 1.), (320., 2.)] {
+        let theme = Theme::default_light().with_text_scale(scale);
+        let mut app = PortableHost::new(ScenePanel::new(pages.clone()), theme);
+        app.resize(width, 900., 2., true);
+        app.frame();
+        let at = (0., 0.);
+        let phone = finger::Finger { app, now: 0., at };
+        let words: Vec<String> = phone.words().into_iter().map(|w| w.0).collect();
+        let painted = words.join(" ");
+        let painted = painted.split_whitespace().collect::<Vec<_>>().join(" ");
+        for text in [pages[0].heading(), pages[0].detail()] {
+            let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+            assert!(
+                painted.contains(&text),
+                "{width} at {scale}: {text:?} in {words:?}"
+            );
+        }
+        let mut host = phone.app.host;
+        assert!(host.audit().is_empty(), "{:?}", host.audit());
+    }
+}
+
+#[test]
+fn a_panel_wraps_its_words_instead_of_cutting_them() {
+    let garden = HabitWeek::new("Reading minutes", [24, 9, 0, 16, 7, 21, 28], 15).with_unit("min");
+    painted_whole([garden.clone(), garden]);
+    let tide = TideLeg::new("Gull Sound", 430, 42, 815, 326);
+    painted_whole([tide.clone(), tide]);
+    let day = SunDay::new("Today", 351, 1162, 570);
+    painted_whole([day.clone(), day]);
 }

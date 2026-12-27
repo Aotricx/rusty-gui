@@ -66,3 +66,75 @@ fn a_hint_that_is_too_long_says_that_it_goes_on() {
         "{words:?}"
     );
 }
+
+#[test]
+fn a_reader_can_advance_past_the_visible_forecast_hours() {
+    let panel = WeatherPanel::new((0..24).map(|i| Forecast::new("Bay", i, 12, Sky::Clear)));
+    let mut h = phone(panel, 320., 2.).app.host;
+    let id = h.widget.id();
+    let tree = h.accessibility_tree();
+    for action in [AccessActionKind::Increment, AccessActionKind::Decrement] {
+        assert!(tree.find(id).is_some_and(|n| n.supports(action)));
+    }
+    for hour in 1..24 {
+        assert!(
+            h.perform_accessibility_action(id, &AccessAction::Increment)
+                .handled
+        );
+        assert_eq!(h.widget.take_changed(), Some(hour));
+    }
+    h.perform_accessibility_action(id, &AccessAction::Decrement);
+    assert_eq!(h.widget.take_changed(), Some(22));
+}
+
+#[test]
+fn clocks_keep_city_and_offset_readable_with_large_text() {
+    let zone = civil::TimeZone::fixed(20_700);
+    let clock = WorldClock::new([LocalClock::new("North Tor", &zone, 1_800_007_800)]);
+    let words = phone(clock, 320., 2.).words();
+    for part in ["North Tor", "+05:45", "Call hours"] {
+        assert!(words.iter().any(|w| w.0.contains(part)), "{words:?}");
+    }
+}
+
+#[test]
+fn every_garden_column_keeps_a_weekday_at_large_text() {
+    let garden = HabitGarden::new([HabitWeek::new("Read", [10; 7], 15).with_first_weekday(1)]);
+    let words = phone(garden, 320., 2.).words();
+    let days: String = words
+        .iter()
+        .filter_map(|w| w.0.chars().next().filter(char::is_ascii_uppercase))
+        .collect();
+    assert!(days.contains("MTWTFSS"), "{words:?}");
+}
+
+#[test]
+fn the_forecast_shows_both_extremes_and_rain_at_large_text() {
+    let panel = WeatherPanel::new([Forecast::new("Bay", 14, 12, Sky::Rain)
+        .with_range(-15., 22.)
+        .with_feels_like(9.)
+        .with_rain_chance(80)])
+    .with_unit(TemperatureUnit::Celsius);
+    let words = phone(panel, 320., 2.).words();
+    for part in ["-15°C", "22°C", "80%", "9°C"] {
+        assert!(words.iter().any(|w| w.0.contains(part)), "{words:?}");
+    }
+}
+
+#[test]
+fn the_focused_cue_and_kept_time_stay_readable_together() {
+    let clip = RangeSlider::new(0., 120., 24., 92.)
+        .with_kept_length(true)
+        .with_named_markers([(56., "Wind in the reeds")]);
+    let mut finger = phone(clip, 296., 2.);
+    for key in ["Tab", "PageUp"] {
+        finger.app.buffer(key.len()).copy_from_slice(key.as_bytes());
+        finger.app.event(7, 0., 0., 0., 0., 0);
+    }
+    assert_eq!(finger.app.host.widget.range(), (56., 92.));
+    finger.app.frame();
+    let words = finger.words();
+    for part in ["36 kept", "Wind in the reeds"] {
+        assert!(words.iter().any(|w| w.0.contains(part)), "{words:?}");
+    }
+}

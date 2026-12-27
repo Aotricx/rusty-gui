@@ -4,10 +4,14 @@
 
 - `RepeatEditor` wraps the weekday choices on narrow screens so every day stays visible and tappable. No caller changes are needed.
 
+- The Charts gallery opens with a library report. Change the range, retry a failed year and copy the visible loan goals as CSV. `SeriesChart::set_series_visible` restores branch choices across reports.
 - **`List::at_end`** tells an app when the last row comes fully into view so it can load another page. No changes are needed for existing lists.
+- **Large text on phones** stacks shortcut actions, keeps permission names above their checks and gives long repeat choices and group schedules room to wrap. [Making and choosing](docs/site/studio.md)
+- **`ColorPicker`** Preview a color against a background and see whether it has enough contrast for ordinary or large text. [Studio](docs/site/studio.md)
 - **`Tabs::with_sideways_scroll()`** keeps full page names in one row on phones. Swipe to browse while the page stays open. The gallery uses it on compact screens.
 - `SeriesChart` shows when results are empty, loading or unavailable. Screen readers announce the change and old values stay out of clipboard exports.
 - **`Dialog::with_fitted_content`** sizes a dialog or phone sheet to its own actions. They line up with the title and scroll when space is short.
+- A link in a `MarkdownView` shows its hover at once when the wheel turns over it at the end of a page.
 - **`List::set_row_avatar_pair`** places two overlapping faces in a group row. The row keeps its usual keyboard and pointer actions.
 - **`IconButton::with_avatar`** makes a button of a face, for the menu of the person who uses the app, and `set_avatar` changes it after a new photo or status.
 - **`Dialog::beside`** opens a dialog next to a control without darkening the window. On a phone it stays a sheet.
@@ -40,6 +44,7 @@
 - `SeriesChart::trends` lets one cursor compare the same sample across a table of sparklines.
 - `SeriesChart::periods` links earlier and later readings and shows the signed change. Funnel shares now use consistent precision.
 - `SeriesChart::goals` compares actuals with optional goals. A check means reached. Use `most_behind_first()` to order by shortfall. Selection indices still refer to the input.
+- **Scene panels keep their words whole.** On a narrow phone or with large text the heading and detail below a drawing wrap and the buttons move under them.
 - **`Scoreboard`** shows the leading team in bold, the margin and a breakdown by period, with optional team badges and an app-supplied game clock.
 - **`SeatPicker`** offers a side-by-side pair in one press, shows optional prices or classes and reports when a chosen seat becomes unavailable.
 - **`PhotoPicker`** compares edits with the original using `CompareSlider::set_after`. A thumbnail changes the preview and keeps the divider in place. The episode player now shows a small tooltip directly above each chapter mark.
