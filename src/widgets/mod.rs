@@ -395,6 +395,7 @@ pub mod pane_grid;
 mod pdf_view;
 pub mod phone;
 pub mod pick_list;
+pub mod picture_block;
 pub mod popover;
 pub mod qr_code;
 pub(crate) mod rail;
@@ -549,6 +550,7 @@ pub use phone::{
     SwipeTone, TabBar, TabBarItem,
 };
 pub use pick_list::PickList;
+pub use picture_block::{ImageState, PictureAction, PictureBlock, PictureToken};
 pub use popover::Popover;
 pub use qr_code::{DataTooLong, ErrorCorrection, QrCode};
 pub use reaction_strip::{ReactionItem, ReactionStrip};

@@ -729,6 +729,10 @@ fn surfaces() -> Page {
                 )))],
             ),
             panel(
+                "Picture",
+                vec![single(PictureBlock::new("map", "Map of the shoreline"))],
+            ),
+            panel(
                 "Collections",
                 vec![
                     single(TileStrip::new(

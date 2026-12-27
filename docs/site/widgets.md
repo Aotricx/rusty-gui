@@ -60,6 +60,14 @@ byte. In `NoteMode::Reader` checkboxes stay fixed and links still report
 their destination. Give the note its own viewport and save `source()`
 directly to preserve line endings and unknown markup.
 
+Use `PictureBlock` for an image that arrives later. Keep its `token()`
+with the request. Only a reply to that attempt can change the picture.
+Use `ImageState::Retryable` for a temporary failure. The Retry action
+carries a fresh ticket. Open and Copy report requests to your app, which
+manages addresses, storage and the clipboard. On a note page, attach each
+picture at the first byte of its Markdown block and drain
+`take_picture_action()`. Editing that image line retires the request.
+
 ```demo
 route: surfaces
 title: Surfaces
