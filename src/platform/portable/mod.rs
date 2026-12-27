@@ -1122,17 +1122,37 @@ impl<W: Widget> PortableHost<W> {
 /// How many lines of a program's output a page is told at most, the newest ones.
 const NEWS_LINES: usize = 20;
 
-/// Whether a text says more than the links and other parts in it.
+/// Whether a text says more than the links and other parts in it, or a group or picture was given
+/// a name with words that nothing in it says, such as who wrote a message or the numbers on a card.
 fn tells(node: &AccessibilityNode) -> bool {
-    let text = matches!(
-        node.access_role,
-        AccessRole::StaticText | AccessRole::Heading(_)
-    );
-    let mut rest = node.label.clone();
-    for part in &node.children {
-        rest = rest.replacen(&part.label, "", 1);
+    match node.access_role {
+        AccessRole::StaticText | AccessRole::Heading(_) => {
+            let mut rest = node.label.clone();
+            for part in &node.children {
+                rest = rest.replacen(&part.label, "", 1);
+            }
+            rest.chars().any(char::is_alphanumeric)
+        }
+        AccessRole::Group | AccessRole::ScrollArea | AccessRole::Image => {
+            let mut heard = HashSet::new();
+            let mut parts: Vec<_> = node.children.iter().collect();
+            while let Some(part) = parts.pop() {
+                parts.extend(&part.children);
+                let value = part.value.as_ref().map(AccessValue::display);
+                let said = [Some(&part.label), part.description.as_ref(), value.as_ref()];
+                for text in said.into_iter().flatten() {
+                    heard.extend(words(text).map(str::to_owned));
+                }
+            }
+            words(&node.label).any(|word| !heard.contains(word))
+        }
+        _ => false,
     }
-    text && rest.chars().any(char::is_alphanumeric)
+}
+
+fn words(text: &str) -> impl Iterator<Item = &str> {
+    text.split(|c: char| !c.is_alphanumeric())
+        .filter(|word| !word.is_empty())
 }
 
 /// Finds what a person who goes from one thing to the next would hear twice: what only holds other
