@@ -1,4 +1,4 @@
-//! Interactive gallery. Run with --section themes|controls|surfaces|data|overlays|composers|files|calendar|email|runs|desktop|code|browser|characters|workbench|media|voice|figures|fields|guides, --light and/or --snapshot FILE.
+//! Interactive gallery. Run with --section themes|controls|surfaces|data|overlays|composers|files|calendar|email|runs|desktop|code|browser|characters|workbench|media|voice|figures|fields|guides|studio, --light and/or --snapshot FILE.
 use rusty_gui::{platform::headless::HeadlessHost, *};
 use std::{cell::RefCell, rc::Rc};
 
@@ -47,6 +47,8 @@ mod messages;
 mod sound;
 #[path = "gallery/stage.rs"]
 mod stage;
+#[path = "studio.rs"]
+mod studio;
 #[path = "gallery/voice.rs"]
 pub(crate) mod voice;
 
@@ -1409,6 +1411,7 @@ impl GalleryApp {
                 [vec![], vec![]],
                 [vec![], vec![]],
                 [vec![], vec![]],
+                [vec![], vec![]],
             ],
             active_theme,
             text_scale: 1.,
@@ -1930,6 +1933,7 @@ impl Widget for GalleryApp {
             17 => Some((&figures::SAMPLES[..], 3)),
             18 => Some((&fields::SAMPLES[..], 4)),
             19 => Some((&guides::SAMPLES[..], 3)),
+            20 => Some((studio::SAMPLES, studio::SAMPLES.len().div_ceil(2))),
             _ => None,
         };
         if let Some((samples, first)) = samples.filter(|_| self.pages[page][0].is_empty()) {
