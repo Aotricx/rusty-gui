@@ -70,3 +70,26 @@ fn evaluation_reuses_case_widths_and_scores_between_results() {
         work
     });
 }
+
+#[test]
+fn browsing_a_test_run_does_not_rewrap_or_copy_offscreen_failures() {
+    same_page(|n| {
+        let cases = (0..n)
+            .map(|i| TestCase::failed(i.to_string(), 1., TestFailure::new("Missing file")))
+            .collect();
+        let mut h = host(TestResults::new(vec![TestSuite::new("Files", cases)]));
+        let r = h.layout().bounds;
+        h.focused = Some(h.widget.id());
+        let work = bytes(|| {
+            h.widget.measure(Constraints::tight(r.size()), &h.context());
+            h.press_key(Key::End);
+        });
+        assert!(
+            h.widget
+                .selected_label()
+                .unwrap()
+                .contains(&(n - 1).to_string())
+        );
+        work
+    });
+}
