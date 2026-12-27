@@ -66,7 +66,7 @@ Pick the right built-in widget instead of hand-drawing chrome from scratch.
 | [Save a slider edit](../examples/slider_commit.rs) | `Slider`, `VerticalSlider` | Read `value()` for live feedback. Drain `take_committed()` after each event to save on release, key steps or assistive edits. |
 | Horizontal slider | `Slider` | `Slider::new(0.0, 100.0, 50.0).with_step(1.0)`, `value()` |
 | Vertical slider | `VerticalSlider` | `VerticalSlider::new(0.0, 100.0, 68.0)`, `value()` |
-| HSB color picker | `ColorPicker` | `ColorPicker::new(color)`, live 2D shade + hue slider + hex input |
+| HSB color picker and text contrast checker | `ColorPicker` | `ColorPicker::new(color)`, live 2D shade + hue slider + hex input, `with_contrast_against(background)`, `contrast_ratio()` |
 | Full theme switcher | `ThemeSelector` | `ThemeSelector::new().with_selection(sel)`, `take_changed()`, `active_theme()` |
 | Preview and favorite an appearance | [`ThemeTile`](../examples/gallery/theme_tile.rs) | Pass the preview palette, optionally `with_alternate`. Apply `take_action()` in the host, then refresh selection and favorite with `set_flags`. |
 

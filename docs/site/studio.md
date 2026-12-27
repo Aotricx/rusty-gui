@@ -16,6 +16,7 @@ caption: Try the controls in the live gallery. Changes stay in the sample.
 | Record or clear a keyboard shortcut | [`ShortcutRecorder`](#shortcutrecorder) |
 | Review and edit permissions by role | [`PermissionMatrix`](#permissionmatrix) |
 | Set a repeating event or reminder | [`RepeatEditor`](#repeateditor) |
+| Check text contrast on a background | [`ColorPicker`](#colorpicker) |
 
 ## Availability
 
@@ -131,3 +132,24 @@ assert_eq!(dates[1].day, 15); // Third Wednesday of July
 Tap or use Tab and Space to pick a frequency, change the interval or toggle days. The week starts according to the current locale. `weekdays()` counts Monday as zero. The weekday strip slides sideways when seven touch targets do not fit. Monthly events can use the day number or the ordinal weekday of the start. Choose no end, an inclusive last date or an occurrence count. Arrow Down opens the calendar. Escape closes it.
 
 Check `is_valid()` before saving `value()`. Restore with `set_value`. Store the start separately. A saved rule remembers the first day of the week independently of later locale changes. A day number missing from a month moves to its last day, including February 29 in a common year. The next month uses the original number again. A fifth weekday skips months without one. Use `dates(start).take(n)` to preview the next dates. Apply local time and daylight saving rules in the app.
+
+## ColorPicker
+
+Preview a color against a background and see whether it has enough contrast for ordinary or large text.
+
+```shot
+name: widget-contrast
+frame: window
+alt: The live caption color, a sample on the chosen background and its contrast ratio
+```
+
+```rust
+use rusty_gui::prelude::*;
+
+let palette = Theme::default_light().palette;
+let picker = ColorPicker::new(palette.accent_ink)
+    .with_contrast_against(palette.surface);
+assert!(picker.contrast_ratio().is_some());
+```
+
+Drag the shade and hue, tap a preset or edit the hex value. Tab between controls and adjust with arrows. The spoken status and sample follow the last valid color. The check compares opaque RGB colors at 4.5 to 1 for ordinary text and 3 to 1 for large text. The app supplies the final background after compositing. Clear it with `set_contrast_against(None)` to hide the preview.

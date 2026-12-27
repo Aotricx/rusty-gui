@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **`ColorPicker`** Preview a color against a background and see whether it has enough contrast for ordinary or large text. [Studio](docs/site/studio.md)
 - **`Tabs::with_sideways_scroll()`** keeps full page names in one row on phones. Swipe to browse while the page stays open. The gallery uses it on compact screens.
 
 - **`Dialog::with_fitted_content`** sizes a dialog or phone sheet to its own actions. They line up with the title and scroll when space is short.

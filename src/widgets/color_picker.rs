@@ -103,6 +103,9 @@ enum Part {
 pub struct ColorPicker {
     id: WidgetId,
     preview_id: WidgetId,
+    report_id: WidgetId,
+    background: Option<Color>,
+    report: Rect,
     shade_id: WidgetId,
     hue_id: WidgetId,
     preset_ids: [WidgetId; COUNT],
@@ -131,6 +134,9 @@ impl ColorPicker {
         Self {
             id: WidgetId::next(),
             preview_id: WidgetId::next(),
+            report_id: WidgetId::next(),
+            background: None,
+            report: Rect::ZERO,
             shade_id: WidgetId::next(),
             hue_id: WidgetId::next(),
             preset_ids: std::array::from_fn(|_| WidgetId::next()),
@@ -158,6 +164,53 @@ impl ColorPicker {
     pub fn with_label(mut self, label: impl Into<String>) -> Self {
         self.label = Some(label.into());
         self
+    }
+    /// Preview the selected text color against this opaque background and show the
+    /// normal and large text contrast result. Alpha is ignored on both colors.
+    #[must_use]
+    pub fn with_contrast_against(mut self, background: Color) -> Self {
+        self.set_contrast_against(Some(background));
+        self
+    }
+    /// Replace the background or pass None to hide the preview.
+    pub fn set_contrast_against(&mut self, background: Option<Color>) {
+        self.background = background.map(|c| Color::rgb(c.r, c.g, c.b));
+    }
+    /// Unrounded contrast of the current valid color against the optional background.
+    #[must_use]
+    pub fn contrast_ratio(&self) -> Option<f32> {
+        self.background.map(|c| self.value().contrast_ratio(c))
+    }
+    fn report_height(&self, ctx: &UiContext<'_>) -> f32 {
+        if self.background.is_some() {
+            ctx.theme
+                .control_heights
+                .touch
+                .max(crate::font::line_height(ctx.theme.type_scale.copy) * 3.)
+                + ctx.theme.spacing.s4
+        } else {
+            0.
+        }
+    }
+    fn result(&self) -> String {
+        let Some(ratio) = self.contrast_ratio() else {
+            return String::new();
+        };
+        let message = if ratio >= 4.5 {
+            "Passes for text"
+        } else if ratio >= 3. {
+            "Large text only"
+        } else {
+            "Low contrast"
+        };
+        // Do not round a near miss up to the threshold.
+        let rounded = (ratio * 100.).round() / 100.;
+        let display = if [3., 4.5].iter().any(|&cut| rounded >= cut && ratio < cut) {
+            rounded - 0.01
+        } else {
+            rounded
+        };
+        format!("{display:.2}:1  ·  {message}")
     }
     /// Current opaque color.
     #[must_use]
@@ -513,7 +566,12 @@ impl Widget for ColorPicker {
         let (_, _, grid) = Self::grid(width, ctx);
         c.constrain(Size::new(
             width,
-            s.s8 * 4. + target(ctx) + grid + ctx.control_height() + 3. * s.touch_gap,
+            s.s8 * 4.
+                + target(ctx)
+                + grid
+                + ctx.control_height()
+                + 3. * s.touch_gap
+                + self.report_height(ctx),
         ))
     }
     fn layout(&mut self, r: Rect, ctx: &UiContext<'_>) -> LayoutNode {
@@ -521,7 +579,14 @@ impl Widget for ColorPicker {
         let side = target(ctx);
         let (cols, between, grid) = Self::grid(r.width, ctx);
         let h = ctx.control_height();
-        self.preview = Rect::new(r.x, r.bottom() - h, h, h);
+        let extra = self.report_height(ctx);
+        self.preview = Rect::new(r.x, r.bottom() - h - extra, h, h);
+        self.report = Rect::new(
+            r.x,
+            self.preview.bottom() + ctx.theme.spacing.s4,
+            r.width,
+            (extra - ctx.theme.spacing.s4).max(0.),
+        );
         let hex = Rect::new(
             self.preview.right() + gap,
             self.preview.y,
@@ -597,6 +662,17 @@ impl Widget for ColorPicker {
             self.preview,
         ));
         children.push(self.field.layout(hex, &self.child(ctx)));
+        if let Some(bg) = self.background {
+            let message = format!("Contrast on {}, {}", bg.to_hex(), self.result());
+            children.push(
+                LayoutNode::new(self.report_id, "Contrast", WidgetRole::Surface, self.report)
+                    .with_semantics(
+                        Semantics::new(AccessRole::Status)
+                            .named(message)
+                            .live(crate::LivePoliteness::Polite),
+                    ),
+            );
+        }
         let name = self.label.as_deref().unwrap_or("Choose color");
         LayoutNode::new(self.id, "Color picker", WidgetRole::Control, r)
             .with_semantics(Semantics::new(AccessRole::Button).named(name))
@@ -685,6 +761,36 @@ impl Widget for ColorPicker {
             value,
         );
         self.field.paint(c, &self.child(ctx));
+        if let Some(bg) = self.background {
+            let r = self.report;
+            let side = t.control_heights.touch;
+            let sample = Rect::new(r.x, r.center().y - side * 0.5, side + s.s4, side);
+            c.fill_rounded_rect(sample, radius, bg);
+            c.stroke_rounded_rect(sample, radius, t.focus_width * 0.5, p.border);
+            super::label(c, sample, "Aa", t.type_scale.display, value, true);
+            let left = sample.right() + s.s3;
+            let line = |i: f32| {
+                Rect::new(
+                    left,
+                    r.y + i * r.height / 3.,
+                    (r.right() - left).max(0.),
+                    r.height / 3.,
+                )
+            };
+            let result = self.result();
+            if let Some((number, meaning)) = result.split_once("  ·  ") {
+                super::label(c, line(0.), number, t.type_scale.copy, p.text, false);
+                super::label(c, line(1.), meaning, t.type_scale.label, p.text, false);
+            }
+            super::label(
+                c,
+                line(2.),
+                &format!("On {}", bg.to_hex()),
+                t.type_scale.label,
+                p.muted,
+                false,
+            );
+        }
     }
     fn ime_cursor_rect(&self, ctx: &UiContext<'_>) -> Option<Rect> {
         self.field.ime_cursor_rect(&self.child(ctx))
