@@ -11,6 +11,7 @@ caption: Choose an hour to see the sky change over the valley.
 | --- | --- |
 | Check the hourly forecast | [`WeatherPanel`](#weatherpanel) |
 | Compare local dates and clock faces across time zones | [`WorldClock`](#worldclock) |
+| Check sunrise, sunset and the hours of daylight | [`DaylightPanel`](#daylightpanel) |
 
 Readings come from your app. Call `set_pages` and redraw when they change.
 The panel keeps the same index where possible. Use `select` for a particular
@@ -73,3 +74,23 @@ let clock = WorldClock::new([
 Tap a row or use Up and Down to choose a city. Each row shows its local day, time and calling status. The default calling window is 09:00–20:00. Use `with_call_window` for different hours, including across midnight.
 
 Use a time zone with transition rules for places with daylight saving. Pass Unix seconds and call `set_instant(rusty_gui::civil::unix_now())` on visible minute changes. The dial marks day from 06:00 to 18:00.
+
+## DaylightPanel
+
+Check sunrise, sunset and the hours of daylight.
+
+```shot
+name: widget-daylight
+frame: window
+alt: A golden sun moving along an arc from sunrise to sunset
+```
+
+```rust
+use rusty_gui::prelude::*;
+
+let sun = DaylightPanel::new([SunDay::new("Today", 360, 1080, 570)]);
+```
+
+Tap the arrows or use Left and Right to compare days. A dotted line shows the rest of the path.
+
+Supply local minutes after midnight for days with both events. The arc illustrates progress through the daylight window. Its height is illustrative.

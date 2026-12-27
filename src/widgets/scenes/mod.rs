@@ -4,6 +4,8 @@ use crate::{AccessAction, LivePoliteness, prelude::*, untrusted::display_text};
 
 mod clock;
 pub use clock::*;
+mod daylight;
+pub use daylight::*;
 mod weather;
 pub use weather::{Forecast, Sky, TemperatureUnit, WeatherPanel};
 

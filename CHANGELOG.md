@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **`DaylightPanel`** draws the path from sunrise to sunset and counts daylight across midnight.
+
 - **`WorldClock`** compares local dates and analogue clocks with local calling hours. The weather strip uses softer clouds and hides the sun behind precipitation.
 
 - **`WeatherPanel`** shows the forecast in a strip of local hours. Choose an hour to see the sky and temperature in the local scale. See [Places and scenes](docs/site/scenes.md).
