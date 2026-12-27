@@ -28,6 +28,8 @@ Tabs and menus for moving around, containers for arranging children, and virtual
 
 Pressing the trigger of an open `MenuButton` or `Popover` again with a screen reader closes it. Press a menu item or a button inside the popover to run its command.
 
+When `FileTree::set_children` refreshes a folder, selection follows the file by path. If it has gone, the folder becomes selected. A refresh during a click cancels the press.
+
 ```demo
 route: browser
 title: File browser

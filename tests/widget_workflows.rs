@@ -93,3 +93,35 @@ fn leaving_or_cancelling_a_composition_never_replays_it_on_the_next_click() {
         assert_eq!(next.borrow().value(), "好");
     }
 }
+
+#[test]
+fn refreshing_a_folder_cannot_redirect_a_press_to_another_file() {
+    cases(|theme, compact| {
+        let folder = FileNode::folder("Reports", vec![FileNode::file("May")]).with_expanded(true);
+        let tree = FileTree::new(vec![folder]).with_explorer_style(true);
+        let mut h = HeadlessHost::new(tree, theme, 320, 340, 2., compact);
+        h.click_on("May").unwrap();
+        assert_eq!(h.widget.take_opened().as_deref(), Some("Reports/May"));
+        let pos = h.widget.row_bounds(1, &h.context()).center();
+        let button = MouseButton::Left;
+        let modifiers = Modifiers::default();
+        h.dispatch(&Event::PointerDown {
+            button,
+            pos,
+            modifiers,
+        });
+        h.widget.set_children(
+            "Reports",
+            vec![FileNode::file("April"), FileNode::file("May")],
+        );
+        assert!(h.audit().is_empty());
+        h.dispatch(&Event::PointerUp {
+            button,
+            pos,
+            modifiers,
+        });
+        assert_eq!(h.widget.take_opened(), None);
+        h.press_key(Key::Enter);
+        assert_eq!(h.widget.take_opened().as_deref(), Some("Reports/May"));
+    });
+}
