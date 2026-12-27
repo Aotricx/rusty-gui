@@ -36,12 +36,23 @@ impl Selection {
             kind,
         }
     }
-    /// Inclusive ordered start and end cells after applying word and line granularity.
+    /// Inclusive ordered cells. A simple drag includes both cells of a wide character.
     #[must_use]
     pub fn range(&self, t: &TerminalState) -> (Position, Position) {
         let (a, h) = (self.anchor, self.head);
         match self.kind {
-            SelectionKind::Simple | SelectionKind::Block => ordered(a, h),
+            SelectionKind::Simple => {
+                let (mut start, mut end) = ordered(a, h);
+                let width = |(x, y): Position| t.line(y).cells.get(x).map_or(1, |c| c.width);
+                if width(start) == 0 {
+                    start.0 = start.0.saturating_sub(1);
+                }
+                if width(end) == 2 {
+                    end.0 += 1;
+                }
+                (start, end)
+            }
+            SelectionKind::Block => ordered(a, h),
             SelectionKind::Word => {
                 let (a0, a1) = t.word_bounds(a);
                 let (h0, h1) = t.word_bounds(h);
