@@ -48,7 +48,7 @@ use object::{Dict, Lexer, Object};
 use page::{Job, Shared, words};
 use paint::{Area, Matrix, Surface};
 pub use quote::{PdfQuote, QuoteMatch};
-pub use source::{PdfAsk, PdfNews, PdfReader, PdfSource, PdfSummary};
+pub use source::{PageIssue, PageOperation, PdfAsk, PdfNews, PdfReader, PdfSource, PdfSummary};
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, OnceLock};
 pub use text::{PdfLetter, PdfText};

@@ -81,6 +81,8 @@ To reopen a note after edits, keep `pdf::PdfQuote::capture(page, &text, range)` 
 
 For a custom find bar call `view.search_session_mut().start(query, options)` and pass its token to `supply(token, page, Some(&text))` or `supply(token, page, None)` after a failed read. Count distinct replies with `progress()`, compare with `view.page_count()`, and redraw on delivery. The view paints the results and handles F3 or Enter on the pages, with Shift to reverse. A button can call `view.step_search(back)`. `cancel()` rejects late replies. This path sends no search request to the source.
 
+Custom `PdfSource` implementations can deliver a `pdf::PageIssue` from `take_page_issue()` without blocking. Use `PageOperation::Draw(part)`, `Read` or `Search(query)` for a known failure. Continue delivering other pages and finish a partial search with `PdfNews::Searched`. Existing sources inherit an empty channel.
+
 Without a view, `pdf::PdfDocument` gives you pages as pictures and text:
 
 ```rust,no_run

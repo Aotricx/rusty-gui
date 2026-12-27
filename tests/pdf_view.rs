@@ -769,3 +769,70 @@ fn custom_search_accepts_only_current_replies_and_wraps_in_page_order() {
     assert_eq!(session.progress().completed, 0);
     assert!(h.audit().is_empty());
 }
+
+/// First delivery of page zero fails while the remaining sheets are available.
+struct Interrupted {
+    desk: Desk,
+    fail: bool,
+    issues: VecDeque<PageIssue>,
+}
+impl Interrupted {
+    fn new() -> Self {
+        Self {
+            desk: Desk::new(SAMPLE),
+            fail: true,
+            issues: VecDeque::new(),
+        }
+    }
+}
+impl PdfSource for Interrupted {
+    fn news(&mut self) -> Option<PdfNews> {
+        self.desk.news()
+    }
+    fn take_page_issue(&mut self) -> Option<PageIssue> {
+        self.issues.pop_front()
+    }
+    fn ask(&mut self, mut ask: PdfAsk) {
+        if self.fail {
+            match &mut ask {
+                PdfAsk::Read(0) => {
+                    self.issues.push_back(PageIssue::new(
+                        0,
+                        PageOperation::Read,
+                        "Text unavailable",
+                    ));
+                    self.fail = false;
+                    return;
+                }
+                PdfAsk::Draw(parts) => parts.retain(|part| {
+                    if part.page != 0 {
+                        return true;
+                    }
+                    self.issues.push_back(PageIssue::new(
+                        0,
+                        PageOperation::Draw(*part),
+                        "Image unavailable",
+                    ));
+                    false
+                }),
+                _ => {}
+            }
+        }
+        self.desk.ask(ask);
+    }
+}
+
+#[test]
+fn page_errors_are_optional_and_separate_from_document_failures() {
+    let mut source = Interrupted::new();
+    assert!(source.desk.take_page_issue().is_none());
+    assert!(matches!(source.news(), Some(PdfNews::Opened(_))));
+    source.ask(PdfAsk::Read(0));
+    source.ask(PdfAsk::Read(1));
+    let issue = source.take_page_issue().unwrap();
+    assert_eq!((issue.page, issue.operation), (0, PageOperation::Read));
+    assert!(matches!(source.news(), Some(PdfNews::Read(1, _, _))));
+    source.ask(PdfAsk::Read(0));
+    assert!(matches!(source.news(), Some(PdfNews::Read(0, _, _))));
+    assert!(source.take_page_issue().is_none());
+}
