@@ -71,6 +71,7 @@ When fitting picker rows, use local heights for the header, search field and lis
 | Need | Widget | Key Constructors & Methods |
 |---|---|---|
 | Segmented switch | `SegmentedControl` | `SegmentedControl::new(vec![SegmentOption::new("day", "Day"), ...])`, `selected()`, `take_changed()` |
+| Reorderable icon strip | [`NavStrip`](../examples/nav_strip.rs) | Put fixed controls beside it in a `Row` or `Column`. Use `set_axis` to rotate. Handle `take_action()` for activation, relative moves (drag or Alt+arrow) and a placement or reset menu. Apply accepted changes with `set_selected` and `set_items`. |
 | Page tabs | `Tabs` | `Tabs::new(vec![TabItem::new("id", "Label")])`, `with_variant(TabsVariant::Pill)`, `selected()`, `set_selected("id")`, `take_changed()`. Equal parts of the width, or more room for longer names and more rows when they do not fit. Many long names in a `Pill` get cut on a phone, so give it few. `with_natural_widths()` for a page's own tabs: each as wide as its words, from the left, in more rows when they do not fit |
 | The page under the tabs | `Pages` | `Pages::new().push("books", page)`, `show("books")` when `tabs.take_changed()`, `shown()`. Hidden pages keep their state |
 | Closable document tabs | `DocumentTabs` | `DocumentTabs::new(vec![DocumentTab::new("id", "Index").with_dirty(true)])`, `open(...)`, `take_closed()`, `take_add_requested()`. Edges fade on overflow. Down or the chevron opens tab search. Use `with_layers(...)`, `set_viewport(...)`, and route events first and paint last while `is_open()`. |

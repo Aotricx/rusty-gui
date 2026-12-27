@@ -373,6 +373,7 @@ mod media_player;
 pub mod menu;
 pub mod model_picker;
 pub mod mouse_area;
+pub mod nav_strip;
 pub mod navigation;
 pub mod pane_grid;
 mod pdf_view;
@@ -492,6 +493,7 @@ pub use media_player::{MediaPlayer, MediaPlayerEvent};
 pub use menu::{Menu, MenuButton, MenuItem};
 pub use model_picker::{ModelPicker, ModelRoute, ModelSelection};
 pub use mouse_area::{Hover, MouseAction, MouseArea, Opaque};
+pub use nav_strip::{NavIntent, NavItem, NavStrip};
 pub use navigation::{
     Details, Eyebrow, KeyValue, KeyValueItem, PageHeader, SectionTitle, SplitView, Toolbar,
 };

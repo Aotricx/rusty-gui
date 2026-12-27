@@ -139,6 +139,7 @@ pub use widgets::agent::workbench::{
     ToolEffect, ToolPermission, VariableKind,
 };
 pub use widgets::drag_targets::{DragTarget, DragTargets};
+pub use widgets::nav_strip::{NavIntent, NavItem, NavStrip};
 pub use widgets::{
     ActionStrip, ActivityIndicator, ActivityRail, ActivityState, ActivityStep, AdaptivePanel,
     Agenda, AgendaAction, AgentAvatar, AgentCard, AgentPointer, AgentRun, AgentRunAction,
