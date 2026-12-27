@@ -873,10 +873,15 @@ impl Editor {
             let h = self.sel.head;
             let mut at = 0;
             let mut found = None;
-            for run in &self.doc.blocks[h.block].runs {
-                let end = at + run.text.len();
-                if run.marks.link.is_some() && h.offset > at && h.offset <= end {
+            // Inline formatting can split a single link into several runs.
+            for label in self.doc.blocks[h.block]
+                .runs
+                .chunk_by(|a, b| a.marks.link == b.marks.link)
+            {
+                let end = at + label.iter().map(|run| run.text.len()).sum::<usize>();
+                if label[0].marks.link.is_some() && h.offset > at && h.offset <= end {
                     found = Some((Pos::new(h.block, at), Pos::new(h.block, end)));
+                    break;
                 }
                 at = end;
             }

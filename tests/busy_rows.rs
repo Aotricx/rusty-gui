@@ -145,3 +145,24 @@ fn reading_the_next_page_button_does_not_turn_the_page() {
     assert_ne!(h.widget.focused_person(), Some("a"));
     assert_eq!(h.widget.take_person(), None);
 }
+
+#[test]
+fn an_incomplete_answer_marks_unknown_gaps_and_keeps_the_confirmed_interval() {
+    let mut rows = BusyRows::new(480..720);
+    rows.set_rows(vec![
+        BusyRow::new("a", "Ada").with_busy([(540, 600), (690, 660)]),
+    ]);
+    let mut h = HeadlessHost::new(rows, Theme::default_light(), 320, 160, 2., true);
+    let row = &h.layout().children[0];
+    let tree = h.accessibility_tree();
+    assert!(
+        tree.find(row.id)
+            .unwrap()
+            .label
+            .to_lowercase()
+            .contains("unknown")
+    );
+    tap(&mut h, row.bounds.center(), true);
+    assert_eq!(h.widget.active_interval(), Some(540..600));
+    check(&mut h);
+}

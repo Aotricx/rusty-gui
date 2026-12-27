@@ -438,7 +438,7 @@ impl LiveNote {
 
     // TextEditor owns typing, IME and clipboard. Only the changed middle
     // crosses into the source, including in whole-document mode.
-    fn flush(&mut self) {
+    fn flush(&mut self, before: Option<Range<usize>>) {
         let Some(span) = self.span.clone() else {
             return;
         };
@@ -469,6 +469,11 @@ impl LiveNote {
         if let Some(edit) = self.doc.replace(span.start + left..span.end - right, &text) {
             let end = start + new.len();
             self.span = Some(start..end);
+            // Repeated text can move the minimal splice away from the caret.
+            let edit = match (before, self.selection()) {
+                (Some(old), Some(new)) => edit.selections(old, new),
+                _ => edit,
+            };
             self.record(edit);
             self.rows.clear();
             // Removing a marker can join this line to its neighbours.
@@ -689,15 +694,21 @@ impl LiveNote {
     }
 
     fn forward(&mut self, e: &Event, ctx: &UiContext<'_>) -> EventResponse {
+        let editing = matches!(
+            e,
+            Event::KeyDown { .. } | Event::Ime(_) | Event::TextInput(_)
+        );
+        let before = if editing && self.field.composition().is_none() {
+            self.selection()
+        } else {
+            None
+        };
         let resp = self
             .field
             .handle_event(e, &child_ctx(ctx, self.id, self.field.id()));
         if resp.handled || matches!(e, Event::FocusLost) {
-            self.flush();
-            self.reveal |= matches!(
-                e,
-                Event::KeyDown { .. } | Event::Ime(_) | Event::TextInput(_)
-            );
+            self.flush(before);
+            self.reveal |= editing;
         }
         resp
     }
@@ -1063,12 +1074,15 @@ impl Widget for LiveNote {
             return request();
         }
         if target == self.field.id() && self.span.is_some() {
+            let before = self
+                .selection()
+                .filter(|_| self.field.composition().is_none());
             let resp = self.field.handle_accessibility_action(
                 target,
                 action,
                 &child_ctx(ctx, self.id, target),
             );
-            self.flush();
+            self.flush(before);
             self.reveal = true;
             return resp;
         }

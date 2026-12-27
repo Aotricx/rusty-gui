@@ -365,3 +365,57 @@ fn keyed_context_uses_the_hit_item_after_scrolling_and_survives_rename() {
         }
     }
 }
+
+#[test]
+fn a_keyed_refresh_does_not_pull_the_reader_back_to_an_offscreen_selection() {
+    let mut h = host(false);
+    let folder = || {
+        entries(200)
+            .into_iter()
+            .enumerate()
+            .map(|(i, file)| (i.to_string(), file))
+    };
+    h.widget.set_keyed(folder());
+    let p = h.layout().children[0].bounds.center();
+    click(&mut h, p, p);
+    h.dispatch(&Event::Scroll {
+        pos: p,
+        delta_x: 0.,
+        delta_y: 1800.,
+        modifiers: Default::default(),
+    });
+    let visible = h.layout().children[1].id;
+    assert!(h.widget.bounds_for("0").is_none());
+    h.widget.set_keyed(folder());
+    assert_eq!(h.layout().children[1].id, visible);
+    assert_eq!(h.widget.selected_key(), Some("0"));
+}
+
+#[test]
+fn a_large_text_phone_list_distinguishes_numbered_files() {
+    let render = |number| {
+        let mut files = FileCollection::new(vec![]);
+        files.set_layout(FileLayout::List);
+        files.set_keyed([(
+            "log",
+            FileItem {
+                name: format!("Log {number}"),
+                folder: false,
+                modified: "Today".into(),
+                detail: "2 KB".into(),
+                thumbnail: None,
+            },
+        )]);
+        let mut h = HeadlessHost::new(
+            files,
+            Theme::default_light().with_text_scale(2.),
+            320,
+            240,
+            2.,
+            true,
+        );
+        assert!(h.audit().is_empty());
+        h.render().data
+    };
+    assert!(render(99998) != render(99999));
+}

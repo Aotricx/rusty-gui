@@ -10,6 +10,8 @@ Buttons, text entry, pickers, toggles and sliders. Text fields have selection, u
 
 When a text field still shows a word being composed, Tab accepts it in that field before moving on. Escape cancels the composition and restores the previous selection.
 
+A `PromptInput` keeps a draft while a reply arrives. When Stop changes back to Send or an attachment disappears, a press on the old control cannot submit that draft.
+
 Use `SecureInput` for passwords and keys. Each dot stands for one character, including a joined emoji, and Backspace removes that whole character. **Show** reveals only the current value. Loading another with `set_value` hides it again.
 
 ```demo
@@ -66,11 +68,13 @@ Phones & Tablets
 
 Text, Markdown, code, tables, cards, status labels, images and vector drawings.
 
+At a caret, `set_link` updates the entire link, even across bold or italic words. Select text first to change only that portion.
+
 Use `LiveNote` for an editable Markdown file. Click a block to edit it,
 drag to select rendered words, or switch to `NoteMode::Raw` to see every
 byte. In `NoteMode::Reader` checkboxes stay fixed and links still report
 their destination. Give the note its own viewport and save `source()`
-directly to preserve line endings and unknown markup.
+directly to preserve line endings and unknown markup. Undo and redo restore the insertion point even when neighboring letters are identical.
 
 Use `PictureBlock` for an image that arrives later. Keep its `token()`
 with the request. Only a reply to that attempt can change the picture.
@@ -112,11 +116,11 @@ Use `Calendar` to choose a date and `Agenda` for invitations. For a schedule, sp
 
 `TimeGrid::new(days)` displays one day or a week with pinned dates, all-day bands and a scrollable timeline. Call `set_segments`, then `set_now` with the local time. Use `reveal` to start at a particular minute. On a phone, give the grid its own page. The date opens the full agenda through `GridHit::Agenda`, and the side buttons change day. Try `--week` in the schedule example.
 
-Drag on empty time to select a range. On touch, hold before dragging. Mark editable occurrences with `with_editable(true)` to drag them or resize from the lower edge. Space starts a range, Tab visits visible events, M moves and R resizes. Adjust with arrows, Enter confirms and Escape cancels. Read `take_intent()` before `take_action()` to receive slot clicks as creations. Validate the proposed civil times and permissions in the host before saving. A refresh cancels any drag in progress.
+Drag on empty time to select a range. On touch, hold before dragging. Mark editable occurrences with `with_editable(true)` to drag them or resize from the lower edge. Space starts a range, Tab visits visible events, M moves and R resizes. During resize, Down can extend an appointment to midnight at the start of the next day. Adjust with arrows, Enter confirms and Escape cancels. Read `take_intent()` before `take_action()` to receive slot clicks as creations. Validate the proposed civil times and permissions in the host before saving. A refresh cancels any drag in progress.
 
 `TimeField::new(formats)` keeps free text separate from committed local minutes. Enter accepts any valid minute. The clock button or Up and Down opens suggestions nearest the draft. Escape closes them first, then restores the previous time. Use `with_step` to change the 15-minute spacing and `with_layers` inside a dialog. Pair the field with a `DatePicker` and let the host resolve daylight saving transitions. Run the schedule example with `--time`.
 
-`BusyRows::new(start..end)` gives each guest a lane within a shared local time window. Pass a complete answer with `BusyRow::with_busy`, including an empty list for confirmed free time. A missing answer stays unknown. Up and Down move between guests, Left and Right between their busy intervals. Hover or tap for times and use `take_person` to open details. Give the widget its measured height in a scrolling editor. A constrained pane uses page buttons. See `--guests` in the schedule example.
+`BusyRows::new(start..end)` gives each guest a lane within a shared local time window. Pass a complete answer with `BusyRow::with_busy`, including an empty list for confirmed free time. A missing answer stays unknown. If an interval is invalid, **Partial** and a dashed line mark unknown gaps around the confirmed busy times. Up and Down move between guests, Left and Right between their busy intervals. Hover or tap for times and use `take_person` to open details. Give the widget its measured height in a scrolling editor. A constrained pane uses page buttons. See `--guests` in the schedule example.
 
 ## Characters and reactions
 
