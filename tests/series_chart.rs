@@ -266,3 +266,39 @@ fn flows_name_both_groups_and_the_amount() {
         "From Bay",
     );
 }
+
+#[test]
+fn boxes_interpolate_quartiles_after_ignoring_missing_samples() {
+    inspect(
+        |n| {
+            SeriesChart::box_plot(
+                "Results",
+                (0..n).map(|_| ("Pier", vec![90., 30., 10., f64::NAN, 40.])),
+            )
+        },
+        "Lower quartile 25",
+    );
+}
+
+#[test]
+fn show_all_reveals_smaller_routes_without_losing_input_indices() {
+    let mut h = hand::Hand::new(SeriesChart::flows(
+        "Trips",
+        (0..12).map(|i| ("Bay", format!("Pier {i}"), i as f64)),
+    ));
+    let tree = h.host.accessibility_tree();
+    let button = tree.find_by_name("Show all").unwrap();
+    assert!(h.host.widget.row_bounds(0).is_none());
+    h.tap(h.host.widget.row_bounds(11).unwrap().center());
+    assert_eq!(h.host.widget.take_pressed(), Some(11));
+    h.tap(button.bounds.center());
+    assert!(
+        h.host
+            .accessibility_tree()
+            .find_by_name("Show all")
+            .is_none()
+    );
+    h.host.focused = Some(h.host.widget.id());
+    h.host.press_key(Key::End);
+    assert_eq!(h.host.widget.active(), Some(0));
+}

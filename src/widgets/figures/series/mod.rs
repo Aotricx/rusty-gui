@@ -7,6 +7,7 @@ use crate::{
     theme_presets::data_color,
     widgets::{Control, label, line_label},
 };
+mod box_plot;
 mod flows;
 mod funnel;
 mod goals;
@@ -122,6 +123,7 @@ impl Plot<'_> {
 #[derive(Clone, Copy, PartialEq)]
 enum Hit {
     Row(usize),
+    ShowAll,
     Previous,
     Next,
 }
@@ -135,6 +137,8 @@ pub struct SeriesChart {
     legend: String,
     rows: Vec<Row>,
     numbers: Numbers,
+    preview: bool,
+    show_id: WidgetId,
     ribbons: Option<Rect>,
     cursor: Option<trends::Cursor>,
     chosen: bool,
@@ -159,6 +163,8 @@ impl SeriesChart {
             legend: legend.into(),
             rows,
             numbers: Numbers::default(),
+            preview: false,
+            show_id: WidgetId::next(),
             ribbons: None,
             cursor: None,
             chosen: false,
@@ -215,6 +221,9 @@ impl SeriesChart {
             .max(ctx.control_height())
             + t.spacing.s4
     }
+    fn shown(&self) -> usize {
+        if self.preview { 5 } else { self.rows.len() }
+    }
     fn height(&self, ctx: &UiContext<'_>) -> f32 {
         let t = ctx.theme;
         if self.ribbons.is_some() {
@@ -224,6 +233,9 @@ impl SeriesChart {
             .max(ctx.control_height())
     }
     fn hit(&self, p: Point) -> Option<Hit> {
+        if self.preview && self.pages[0].contains_half_open(p) {
+            return Some(Hit::ShowAll);
+        }
         if self.pages[0].contains_half_open(p) && self.first > 0 {
             return Some(Hit::Previous);
         }
@@ -237,6 +249,11 @@ impl SeriesChart {
     }
     fn action(&mut self, hit: Hit, activate: bool) {
         let n = self.visible.len();
+        if hit == Hit::ShowAll {
+            self.preview = false;
+            self.hover = None;
+            return;
+        }
         self.chosen = true;
         self.current = match hit {
             Hit::Row(i) => {
@@ -245,9 +262,13 @@ impl SeriesChart {
                 }
                 i
             }
+            Hit::ShowAll => self.current,
             Hit::Previous => self.current.saturating_sub(n),
             Hit::Next => (self.current + n).min(self.rows.len() - 1),
         };
+        if self.current >= n {
+            self.preview = false;
+        }
         self.hover = None;
     }
     fn row_id(&self, i: usize) -> WidgetId {
@@ -277,7 +298,7 @@ impl SeriesChart {
                 p.accent_ink,
             );
         }
-        let inner = r.inset(Insets::symmetric(
+        let mut inner = r.inset(Insets::symmetric(
             s.s3,
             if self.ribbons.is_some() {
                 (r.height - font::line_height(t.type_scale.copy)).max(0.) / 2.
@@ -285,6 +306,15 @@ impl SeriesChart {
                 s.s1_5
             },
         ));
+        if let Some(flow) = row.mark.as_ref().and_then(|m| m.flow()) {
+            c.fill_circle(
+                Point::new(inner.x + s.s1, inner.center().y),
+                s.s1,
+                data_color(t, flow.color),
+            );
+            inner.x += s.s4;
+            inner.width = (inner.width - s.s4).max(0.);
+        }
         let size = t.type_scale.copy;
         let text = row.summary(&self.numbers);
         let weight = FontWeight::SemiBold;
@@ -356,7 +386,7 @@ impl Widget for SeriesChart {
     }
     fn measure(&self, c: Constraints, ctx: &UiContext<'_>) -> Size {
         let s = ctx.theme.spacing;
-        let n = self.rows.len().max(1) as f32;
+        let n = self.shown().max(1) as f32;
         c.constrain(Size::new(
             if c.max_width.is_finite() {
                 c.max_width
@@ -373,7 +403,10 @@ impl Widget for SeriesChart {
         self.control.bounds = r;
         let y = r.y + Self::header(ctx);
         let room = (r.bottom() - y).max(0.);
-        let count = (((room + gap) / (self.height(ctx) + gap)).floor() as usize).max(1);
+        let count = self
+            .shown()
+            .max(1)
+            .min((((room + gap) / (self.height(ctx) + gap)).floor() as usize).max(1));
         self.first = self.current / count * count;
         let n = count.min(self.rows.len() - self.first);
         let h = ((room + gap) / count.min(self.rows.len().max(1)) as f32 - gap)
@@ -391,7 +424,13 @@ impl Widget for SeriesChart {
             .map(|j| Rect::new(r.x, y + j as f32 * (h + gap), r.width, h))
             .collect();
         let size = ctx.control_height();
-        self.pages = if count < self.rows.len() && r.width >= 2. * size + gap {
+        self.pages = if self.preview {
+            let width = (font::measure_text("Show all", t.type_scale.copy, FontWeight::Medium)
+                .width
+                + s.s6)
+                .min(r.width);
+            [Rect::new(r.right() - width, r.y, width, size), Rect::ZERO]
+        } else if count < self.rows.len() && r.width >= 2. * size + gap {
             [
                 Rect::new(r.right() - 2. * size - gap, r.y, size, size),
                 Rect::new(r.right() - size, r.y, size, size),
@@ -418,6 +457,17 @@ impl Widget for SeriesChart {
             .with_interactive(n > 0)
             .with_semantics(sem)
             .with_contrast(t.palette.text, t.palette.surface, false);
+        if self.preview {
+            root.children.push(
+                LayoutNode::new(self.show_id, "Show all", WidgetRole::Control, self.pages[0])
+                    .with_semantics(
+                        Semantics::new(AccessRole::Button)
+                            .named("Show all")
+                            .described("Show all routes with Page Down")
+                            .with_actions(&[AccessActionKind::Press]),
+                    ),
+            );
+        }
         for i in self.page() {
             let row = &self.rows[i];
             let bounds = self.visible[i - self.first];
@@ -507,6 +557,21 @@ impl Widget for SeriesChart {
         );
         for (j, b) in self.pages.iter().enumerate() {
             if b.is_empty() {
+                continue;
+            }
+            if self.preview {
+                c.fill_rounded_rect(
+                    *b,
+                    CornerRadii::all(t.radii.control()),
+                    if self.down == Some(Hit::ShowAll) {
+                        p.press
+                    } else if self.hover == Some(Hit::ShowAll) {
+                        p.hover
+                    } else {
+                        p.surface_sunken
+                    },
+                );
+                label(c, *b, "Show all", t.type_scale.copy, p.text, true);
                 continue;
             }
             let hit = if j == 0 { Hit::Previous } else { Hit::Next };
@@ -642,6 +707,7 @@ impl Widget for SeriesChart {
                     Key::ArrowDown | Key::ArrowRight => Hit::Row((self.current + 1).min(last)),
                     Key::ArrowUp | Key::ArrowLeft => Hit::Row(self.current.saturating_sub(1)),
                     Key::PageUp => Hit::Previous,
+                    Key::PageDown if self.preview => Hit::ShowAll,
                     Key::PageDown => Hit::Next,
                     Key::Home => Hit::Row(0),
                     Key::End => Hit::Row(last),
@@ -678,6 +744,10 @@ impl Widget for SeriesChart {
                 cursor.step(*a == AccessAction::Increment);
                 return EventResponse::HANDLED_REPAINT;
             }
+        }
+        if self.preview && target == self.show_id && *a == AccessAction::Press {
+            self.action(Hit::ShowAll, true);
+            return EventResponse::HANDLED_REPAINT;
         }
         let dest = if target == self.id() {
             match a {

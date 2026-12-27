@@ -84,4 +84,15 @@ pub const SAMPLES: &[Sample] = &[
             ],
         ))
     }),
+    ("box-plot", || {
+        Box::new(SeriesChart::box_plot(
+            "Queue time (min)",
+            [
+                ("Morning", vec![2., 3., 5., 6., 7., 10., 12., 14., 22.]),
+                ("Lunch", vec![6., 10., 12., 14., 17., 19., 21., 22., 28.]),
+                ("Afternoon", vec![1., 3., 5., 5., 6., 8., 10., 11., 15.]),
+                ("Evening", vec![3., 6., 8., 10., 12., 16., 18., 19., 26.]),
+            ],
+        ))
+    }),
 ];

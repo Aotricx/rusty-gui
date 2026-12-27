@@ -1,6 +1,7 @@
 use super::*;
 use std::collections::HashMap;
 pub(super) struct Flow {
+    pub(super) color: usize,
     from: String,
     to: String,
     amount: f64,
@@ -28,13 +29,21 @@ impl SeriesChart {
         title: impl Into<String>,
         data: impl IntoIterator<Item = (A, B, f64)>,
     ) -> Self {
+        let mut colors = HashMap::new();
         let rows = data
             .into_iter()
             .map(|(a, b, amount)| {
                 let (from, to) = (a.into(), b.into());
+                let next = colors.len();
+                let color = *colors.entry(from.clone()).or_insert(next);
                 Row::new(
                     format!("{from} → {to}"),
-                    (amount.is_finite() && amount >= 0.).then_some(Flow { from, to, amount }),
+                    (amount.is_finite() && amount >= 0.).then_some(Flow {
+                        from,
+                        to,
+                        amount,
+                        color,
+                    }),
                 )
             })
             .collect();
@@ -44,6 +53,16 @@ impl SeriesChart {
             rows,
         );
         chart.ribbons = Some(Rect::ZERO);
+        if chart.rows.len() >= 12 {
+            let amount = |row: &Row| {
+                row.mark
+                    .as_ref()
+                    .and_then(|m| m.flow())
+                    .map_or(-1., |f| f.amount)
+            };
+            chart.rows.sort_by(|a, b| amount(b).total_cmp(&amount(a)));
+            chart.preview = true;
+        }
         chart
     }
 
@@ -118,7 +137,7 @@ impl SeriesChart {
                 if (Some(*i) == selected) != active || f.amount == 0. {
                     continue;
                 }
-                let (group, a) = starts[j];
+                let (_, a) = starts[j];
                 let (_, b) = ends[j];
                 let h = depth(f);
                 let curve = |k: usize, d: f32| {
@@ -135,7 +154,7 @@ impl SeriesChart {
                 let ink = if active {
                     t.palette.accent_ink
                 } else {
-                    data_color(t, group).with_alpha(if selected.is_some() { 0.25 } else { 0.85 })
+                    data_color(t, f.color).with_alpha(if selected.is_some() { 0.25 } else { 0.85 })
                 };
                 c.fill_polygon(&points, ink);
             }

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `SeriesChart::box_plot` compares medians, quartiles and ranges. Flow charts now match rows to ribbons with source dots and preview the largest routes first.
 - `SeriesChart::flows` connects groups with ribbons sized by amount. Select a route to trace it through the crossing ribbons.
 - `SeriesChart::trends` lets one cursor compare the same sample across a table of sparklines.
 - `SeriesChart::periods` links earlier and later readings and shows the signed change. Funnel shares now use consistent precision.

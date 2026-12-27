@@ -243,6 +243,7 @@ Guide: [figures.md](site/figures.md). See `examples/figures.rs`.
 | [Period comparison · Which values rose or fell, and by how much?](site/charts.md#period-comparison) | `SeriesChart` | `SeriesChart::periods("Visits", ["May", "June"], [("Mill", 475., 870.)])` |
 | [Shared cursor · Did several series peak at the same time?](site/charts.md#shared-cursor) | `SeriesChart` | `SeriesChart::trends("Visits", [("Mill", vec![6., 15., 9.])])` |
 | [Flows · Where does each group send its share?](site/charts.md#flows) | `SeriesChart` | `SeriesChart::flows("Trips", [("Hill", "Port", 145.)])` |
+| [Box plot · Which groups have the widest spread around the median?](site/charts.md#box-plot) | `SeriesChart` | `SeriesChart::box_plot("Minutes", [("Lunch", vec![6., 10., 17., 22., 28.])])` |
 | A number that rolls to its new value | `AnimatedNumber` | `AnimatedNumber::new(1204.5).with_decimals(2).with_prefix("$")`, `set_value`, `with_announcements(true)` |
 | [Stacked bars](../examples/stacked_bars.rs) | `BarChart` | `BarChart::grouped(names, parts).with_stacked(true)`. Supply parts, e.g. 8 delivered and 2 failed. Read `active_total()` and `active_segment()`. Incomplete stacks have no total. |
 | Bars with a name and a number each, also in groups and below zero | `BarChart` | `BarChart::new([("May", 1430), ("June", 1512)]).with_label("Loans")`, `BarChart::grouped(names, [("2025", vec![18.2, 24.5])])`, `with_format`, `set_bars`, `take_pressed()` |
