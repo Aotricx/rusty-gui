@@ -77,10 +77,9 @@ impl BusyRow {
         self
     }
     fn status(&self) -> &'static str {
-        if !self.intervals.is_empty() {
-            return "Busy";
-        }
         match self.status {
+            BusyStatus::Unknown if !self.intervals.is_empty() => "Partial",
+            BusyStatus::Free if !self.intervals.is_empty() => "Busy",
             BusyStatus::Failed => "Failed",
             BusyStatus::Pending => "Pending",
             BusyStatus::Unknown => "Unknown",
@@ -88,7 +87,12 @@ impl BusyRow {
         }
     }
     fn description(&self) -> String {
-        let mut name = format!("{}, {}", self.name, self.status());
+        let status = if self.status == BusyStatus::Unknown && !self.intervals.is_empty() {
+            "Unknown gaps, busy"
+        } else {
+            self.status()
+        };
+        let mut name = format!("{}, {status}", self.name);
         let f = locale::current();
         for span in &self.intervals {
             name.push_str(", ");
@@ -413,10 +417,11 @@ impl Widget for BusyRows {
                 label(
                     c,
                     r,
-                    if b.part == Target::Page(true) {
-                        "Next guests"
-                    } else {
-                        "Previous guests"
+                    match (self.narrow, b.part == Target::Page(true)) {
+                        (true, true) => "Next",
+                        (true, false) => "Back",
+                        (false, true) => "Next guests",
+                        (false, false) => "Previous guests",
                     },
                     t.type_scale.copy,
                     p.text,
@@ -457,7 +462,10 @@ impl Widget for BusyRows {
             label(c, status_rect, &status, t.type_scale.label, p.text, false);
             let curve = CornerRadii::all(t.radii.xs);
             c.fill_rounded_rect(strip, curve, p.surface_sunken);
-            if row.status == BusyStatus::Free || !row.intervals.is_empty() {
+            if row.status != BusyStatus::Free {
+                c.stroke_dashed_rounded_rect(strip, curve, t.border_width(), p.muted, s.s1, s.s1);
+            }
+            if !row.intervals.is_empty() {
                 let x = |m: u16| {
                     strip.x
                         + strip.width * f32::from(m - self.window.start) / self.window.len() as f32
@@ -470,8 +478,6 @@ impl Widget for BusyRows {
                         c.stroke_rounded_rect(area, curve, t.focus_width, p.text)
                     }
                 }
-            } else {
-                c.stroke_dashed_rounded_rect(strip, curve, t.border_width(), p.muted, s.s1, s.s1);
             }
             if active && ctx.is_focus_visible(self.id) {
                 c.draw_focus_ring(
