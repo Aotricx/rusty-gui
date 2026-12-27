@@ -392,11 +392,14 @@ fn two_edits_to_a_pdf_mark_can_be_kept_separately_or_resolved() {
 
 #[test]
 fn a_removed_mark_is_not_silently_recreated() {
-    let (mut host, _) = wide("files");
+    let app = open("files");
+    let theme = Theme::default_dark();
+    let mut host =
+        HeadlessHost::new(app.root, theme, 1320, 860, 2., false).with_padding(Insets::ZERO);
     press(&mut host, "Exhibition space");
     press(&mut host, "Lighting plan.pdf");
     host.press_key(Key::Enter);
-    settle(&mut host);
+    app::wait(&mut host, &app.busy);
     press(&mut host, "Check the beam angles · Grace Hopper");
     host.press_key(Key::End);
     host.type_text(" again");
