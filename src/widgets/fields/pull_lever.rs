@@ -375,8 +375,10 @@ impl Widget for PullLever {
             let id = self.id().derived(0);
             said.push(LayoutNode::new(id, self.said(), WidgetRole::Text, line));
         }
+        let (at, half) = (self.place.grip(self.pull), ctx.control_height() * 0.5);
         LayoutNode::new(self.id(), &self.label, WidgetRole::Control, r)
             .with_interactive(on)
+            .with_grip(Rect::new(at.x - half, at.y - half, half * 2., half * 2.))
             .with_contrast(p.muted, p.surface, false)
             .with_semantics(says)
             .with_children(said)

@@ -482,3 +482,54 @@ fn the_rack_shows_the_machine_in_trouble_until_a_person_goes_to_another() {
     assert_eq!(h.widget.shown(), 0);
     assert!(hears(&mut h, "All running"));
 }
+
+/// A long page on a phone with one control in it, and how far it is scrolled.
+fn page<W: Widget + 'static>(card: W) -> Host<Scrollable<Column>> {
+    let rows = (0..30).map(|i| Text::new(format!("Line {i}")));
+    let column = rows.fold(Column::new().push(card), Column::push);
+    let theme = Theme::default_dark();
+    let mut h = HeadlessHost::new(Scrollable::new(column), theme, 340, 560, 1., true)
+        .with_padding(Insets::all(0.));
+    h.layout();
+    h
+}
+/// A finger that comes down, goes through the points and lifts at the last one.
+fn finger<W: Widget>(h: &mut Host<W>, way: &[Point]) {
+    let touch = |phase, pos| Event::Touch { id: 1, phase, pos };
+    h.dispatch(&touch(TouchPhase::Started, way[0]));
+    pass(h, 0.1);
+    for pos in way {
+        h.dispatch(&touch(TouchPhase::Moved, *pos));
+        pass(h, 0.04);
+    }
+    h.dispatch(&touch(TouchPhase::Ended, way[way.len() - 1]));
+    pass(h, 0.1);
+}
+
+#[test]
+fn the_first_touch_pulls_the_lever_inside_a_page_that_scrolls() {
+    let to = |p: Point, x: f32, y: f32| Point::new(p.x + x, p.y + y);
+    let top = |h: &mut Host<_>| {
+        let tree = h.accessibility_tree();
+        let line = tree.iter().find(|n| n.label == "Line 1");
+        line.map(|n| n.bounds.y)
+    };
+    let mut h = page(launch(3).with_size(GlanceSize::Large));
+    let (at, before) = (middle(&mut h, "Launch"), top(&mut h));
+    // Beside the lever the finger scrolls, and back.
+    let beside = to(at, -90., 0.);
+    finger(
+        &mut h,
+        &[beside, to(beside, 0., -40.), to(beside, 0., -90.)],
+    );
+    assert_ne!(top(&mut h), before);
+
+    let mut h = page(launch(3).with_size(GlanceSize::Large));
+    finger(
+        &mut h,
+        &[at, to(at, 45., -30.), to(at, 90., -10.), to(at, 200., 0.)],
+    );
+    pass(&mut h, 0.5);
+    assert_eq!(top(&mut h), before);
+    assert!(hears(&mut h, "On its way"));
+}

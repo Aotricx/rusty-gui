@@ -133,6 +133,8 @@ pub(crate) struct Under {
     pub scrolls: Vec<(Rect, bool, bool)>,
     editor: bool,
     slider: Option<Rect>,
+    /// A part that is held, see [`LayoutNode::with_grip`].
+    grip: bool,
     /// A tap here asks for the keyboard.
     types: bool,
     /// The words of a link.
@@ -728,6 +730,7 @@ fn look(node: &LayoutNode, pos: Point, cut: bool, up: &mut Vec<LayoutBrief>) -> 
             bounds: node.bounds,
             role: role.unwrap_or_else(|| AccessRole::from_widget_role(node.role)),
             interactive: node.interactive && inside,
+            grip: node.grip.is_some_and(|g| g.contains_half_open(pos)),
             longer: held.filter(|_| scrolls).map(|h| {
                 let b = node.bounds;
                 (
@@ -749,6 +752,7 @@ struct LayoutBrief {
     bounds: Rect,
     role: AccessRole,
     interactive: bool,
+    grip: bool,
     longer: Option<(bool, bool)>,
     name: String,
 }
@@ -855,6 +859,7 @@ impl<S: Surface> Hand<'_, S> {
                     .is_some_and(|c| n.bounds.contains(c.center()));
             out.link = n.role == Link;
             out.slider = (n.role == Slider).then_some(n.bounds);
+            out.grip = n.grip;
             let b = n.bounds;
             if b.width <= 64. && b.height <= 64. && !n.name.trim().is_empty() && !out.editor {
                 out.named = Some((b, n.name.clone()));
@@ -987,6 +992,11 @@ impl<S: Surface> Hand<'_, S> {
         self.touch.edge_in = edge && self.on.can_go_back();
         if self.raw(id, TouchPhase::Started, p) {
             self.touch.mode = Mode::Claimed;
+            return;
+        }
+        if self.touch.under.grip && !self.touch.caught {
+            self.touch.hold = None;
+            self.follow(p);
             return;
         }
         if wait == 0. {

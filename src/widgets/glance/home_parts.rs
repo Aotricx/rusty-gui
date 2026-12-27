@@ -275,9 +275,13 @@ impl Controls {
                         });
                     }
                 }
-                LayoutNode::new(self.ids[&p.key], &p.name, WidgetRole::Control, p.rect)
+                let node = LayoutNode::new(self.ids[&p.key], &p.name, WidgetRole::Control, p.rect)
                     .with_interactive(p.enabled)
-                    .with_semantics(s)
+                    .with_semantics(s);
+                match p.deed {
+                    Deed::Pull => node.with_grip(p.rect),
+                    _ => node,
+                }
             })
             .collect()
     }

@@ -339,8 +339,13 @@ impl Widget for PathSlider {
         } else {
             &self.label
         };
+        let (at, half) = (
+            self.placed.at(self.part(self.value)),
+            ctx.control_height() * 0.5,
+        );
         LayoutNode::new(self.id(), name, WidgetRole::Control, r)
             .with_interactive(on)
+            .with_grip(Rect::new(at.x - half, at.y - half, half * 2., half * 2.))
             .with_contrast(p.text, p.surface, false)
             .with_semantics(
                 Semantics::new(AccessRole::Slider)

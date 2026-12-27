@@ -101,6 +101,9 @@ pub struct LayoutNode {
     /// An [`WidgetRole::Overlay`] that only draws on top (tooltip, cover, pointer marker) and
     /// never takes input away from its siblings.
     pub passive: bool,
+    /// Where a finger takes hold at once, such as the grip of a lever. From
+    /// here the page does not scroll, and a rest is no long press. See [`Self::with_grip`].
+    pub grip: Option<Rect>,
     /// Child layout nodes.
     pub children: Vec<LayoutNode>,
 }
@@ -123,6 +126,7 @@ impl LayoutNode {
             semantics: None,
             focus: FocusPolicy::default(),
             passive: false,
+            grip: None,
             children: Vec::new(),
         }
     }
@@ -259,6 +263,17 @@ impl LayoutNode {
     #[must_use]
     pub fn with_focus_trap(mut self) -> Self {
         self.focus.trap = true;
+        self
+    }
+
+    /// Where a finger takes hold of this control at once. It gets the press when the finger comes
+    /// down, then every move in any direction, and the release, also inside a page that scrolls.
+    ///
+    /// Keep it as small as the part that is held: whoever wants to scroll the page puts the finger
+    /// beside it. A control that is only tapped or slid sideways does not need it.
+    #[must_use]
+    pub fn with_grip(mut self, grip: Rect) -> Self {
+        self.grip = Some(grip);
         self
     }
 
