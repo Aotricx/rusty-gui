@@ -312,3 +312,75 @@ fn a_night_past_midnight_tells_when_each_phase_began_and_ended() {
     }
     assert!(!h.is_tick_armed(), "a night rests once it is there");
 }
+
+fn workout(size: GlanceSize, state: GlanceState) -> Workout {
+    Workout::new("Evening run", 3600 + 24 * 60 + 6)
+        .with_measures([
+            WorkoutMeasure::new("Distance", "5.24", "km"),
+            WorkoutMeasure::new("Heart rate", "148", "bpm"),
+        ])
+        .with_goal("of 8 km", 0.6)
+        .with_splits([
+            WorkoutSplit::new("1", 12.2, "4:56"),
+            WorkoutSplit::new("2", 12.9, "4:39"),
+            WorkoutSplit::new("3", 12.5, "4:48"),
+        ])
+        .with_size(size)
+        .with_state(state)
+}
+
+#[test]
+fn a_workout_has_no_layout_faults_while_it_runs_and_during_a_break() {
+    audit(workout);
+    audit(|size, state| workout(size, state).with_paused(true));
+}
+
+#[test]
+fn a_workout_is_ended_only_during_a_break() {
+    let size = GlanceSize::Medium;
+    let make = || workout(size, GlanceState::Live);
+    let mut h = host(make(), size, Theme::default_dark(), true);
+    assert_eq!(
+        said(&mut h),
+        "Evening run: 1:24:06, Distance 5.24 km of 8 km, Heart rate 148 bpm"
+    );
+    assert!(h.click_on("End").is_err());
+    h.click_on("Pause").expect("a break is one press away");
+    assert_eq!(h.widget.take_action(), Some(WorkoutAction::Pause));
+    assert!(said(&mut h).starts_with("Evening run: Paused, 1:24:06"));
+    h.click_on("End").expect("the end is there during a break");
+    assert_eq!(h.widget.take_action(), Some(WorkoutAction::End));
+    h.click_on("Resume").expect("and so is the way back");
+    assert_eq!(h.widget.take_action(), Some(WorkoutAction::Resume));
+    assert!(!h.widget.is_paused());
+    // Nobody can stop a watch that is not connected.
+    h.widget
+        .set_state(GlanceState::Offline("Watch is off".into()));
+    h.layout();
+    let _ = h.click_on("Pause");
+    assert_eq!(h.widget.take_action(), None);
+}
+
+#[test]
+fn the_parts_of_a_workout_are_read_with_the_keyboard() {
+    let size = GlanceSize::Large;
+    let make = || workout(size, GlanceState::Live);
+    let mut h = host(make(), size, Theme::default_light(), false);
+    let splits = h.layout().children[1].id;
+    let value = |h: &mut HeadlessHost<Workout>| {
+        let tree = h.accessibility_tree();
+        format!("{:?}", tree.find(splits).and_then(|n| n.value.clone()))
+    };
+    h.press_key(Key::Tab);
+    h.press_key(Key::Tab);
+    h.press_key(Key::Home);
+    assert!(value(&mut h).contains("1  4:56"), "{}", value(&mut h));
+    h.press_key(Key::ArrowRight);
+    assert!(value(&mut h).contains("2  4:39"), "{}", value(&mut h));
+    h.widget.set_done(0.7);
+    assert!(h.widget.wants_tick());
+    for _ in 0..40 {
+        h.step_tick(16.);
+    }
+    assert!(!h.is_tick_armed(), "the runner stands until the next news");
+}

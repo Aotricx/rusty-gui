@@ -151,9 +151,36 @@ fn sleep_sample(size: GlanceSize, state: GlanceState) -> Box<dyn Widget> {
     Box::new(night.with_size(size).with_state(state))
 }
 
+fn workout_sample(size: GlanceSize, state: GlanceState) -> Box<dyn Widget> {
+    let split = |i: usize, seconds: u32| {
+        let text = format!("{}:{:02}", seconds / 60, seconds % 60);
+        WorkoutSplit::new(i.to_string(), 3600. / f64::from(seconds), text)
+    };
+    Box::new(
+        Workout::new("Evening run", 24 * 60 + 36)
+            .with_measures([
+                WorkoutMeasure::new("Distance", "5.24", "km"),
+                WorkoutMeasure::new("Pace", "4:41", "/km"),
+                WorkoutMeasure::new("Heart rate", "148", "bpm"),
+                WorkoutMeasure::new("Energy", "386", "kcal"),
+            ])
+            .with_goal("of 8 km", 5.24 / 8.)
+            .with_splits([
+                split(1, 296),
+                split(2, 288),
+                split(3, 279),
+                split(4, 291),
+                split(5, 272),
+            ])
+            .with_size(size)
+            .with_state(state),
+    )
+}
+
 /// Subject and card.
 pub const SAMPLES: &[(&str, Make)] = &[
     ("heart-rate", heart_sample),
     ("activity", rings_sample),
     ("sleep", sleep_sample),
+    ("workout", workout_sample),
 ];

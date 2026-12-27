@@ -14,6 +14,7 @@
 - **`Navigation`** gives directions turn by turn on a map drawn from your own streets. The arrow glides between positions, the map can turn with the heading, and a pressed step shows its place.
 - **`Thermostat`** sets the temperature of a room on a dome you drag, and shows the plan of the day. **`RoomLight`** switches, dims and tints a lamp in the color it gives. [Glance cards for the home](docs/site/glance-home.md)
 - **`CarCharge`** shows how far a car is charged by filling the car itself. Start, stop and set the limit on the card. [Glance cards for the home](docs/site/glance-home.md#carcharge)
+- **`Workout`** follows a run or ride inside a track that fills on the way to the goal, with a button for a break and a bar for each part that is over. [Body and health at a glance](docs/site/glance-body.md#workout)
 - **`SleepNight`** draws a night as one line through the depths of sleep, in the colors of dusk. Point at a phase to see when it began and ended. [Body and health at a glance](docs/site/glance-body.md#sleepnight)
 - **`ActivityRings`** shows up to four goals of the day as open rings, and up to seven days to look back at. A reached goal ends in a check mark. [Body and health at a glance](docs/site/glance-body.md#activityrings)
 - **`HomeEnergy`** shows a house with the power moving along its cables, from the sun, the battery and the grid. Drag through the day to see any hour of it. [Glance cards for the home](docs/site/glance-home.md#homeenergy)

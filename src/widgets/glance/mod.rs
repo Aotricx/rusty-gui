@@ -13,9 +13,11 @@ mod pulse;
 mod reading;
 mod scrub;
 mod sleep;
+mod workout;
 pub use activity_rings::{ActivityDay, ActivityGoal, ActivityRings, ActivityWords};
 pub use heart_rate::{HeartRate, HeartWords, HeartZone};
 pub use sleep::{SleepNight, SleepStage, SleepWords};
+pub use workout::{Workout, WorkoutAction, WorkoutMeasure, WorkoutSplit, WorkoutWords};
 
 mod line;
 mod navigation;

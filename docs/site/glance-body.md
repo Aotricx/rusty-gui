@@ -10,6 +10,7 @@ their new places.
 | Follow a heart rate live and through the day | [`HeartRate`](#heartrate) |
 | See how close the goals of the day are | [`ActivityRings`](#activityrings) |
 | Look back at a night and its phases | [`SleepNight`](#sleepnight) |
+| Follow a workout and take a break | [`Workout`](#workout) |
 
 Every reading comes from your app. `set_state` says how far it can be trusted:
 `GlanceState::Live`, `Stale`, `Offline` or `Missing`, the last three with your
@@ -148,3 +149,45 @@ and End go to the first and the last, and Escape lets go. A screen reader hears
 the same. `selected` tells your app which phase it is. The clock follows the
 person's format. `SleepWords` holds the names of the phases for another
 language, or if you prefer "REM" to "Dream".
+
+## Workout
+
+Follow a run, a ride or any other workout on its way to a goal.
+
+```shot
+name: widget-workout
+frame: window
+alt: An evening run after 24 minutes and 36 seconds, small, medium and large, inside a track that is filled two thirds of the way to 8 km
+```
+
+```rust
+use rusty_gui::{Workout, WorkoutMeasure, WorkoutSplit};
+
+let mut run = Workout::new("Evening run", 1476)
+    .with_measures([
+        WorkoutMeasure::new("Distance", "5.24", "km"),
+        WorkoutMeasure::new("Pace", "4:41", "/km"),
+    ])
+    .with_goal("of 8 km", 5.24 / 8.)
+    // The speed makes the bar, the pace is what it says.
+    .with_splits([WorkoutSplit::new("1", 12.2, "4:56")]);
+
+// Every second, and whenever there is news from the watch:
+run.set_elapsed(1477);
+run.set_done(5.243 / 8.);
+```
+
+The track fills from the middle of its top, and a runner stands where you are.
+A reached goal closes the track with a check mark. The first reading goes with
+the time in every size, and Large lists up to three more, with a bar for each
+part that is over. The best one tells its value.
+
+The card has no clock of its own, so the time never runs on when your watch
+stopped. Medium and Large have a button for a break. **End** appears beside it
+only during a break, so that nobody finishes by mistake. `take_action` returns
+`Pause`, `Resume` or `End`: the card shows a break at once, and ends when your
+app removes it. While the state is `Offline` or `Missing` the buttons rest.
+
+With the keyboard, Tab goes from the buttons to the bars, the arrow keys go from
+part to part, and Home and End go to the first and the last. Numbers and units
+are written by your app, and `WorkoutWords` holds the rest for another language.
