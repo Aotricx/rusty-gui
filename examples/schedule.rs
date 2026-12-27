@@ -14,13 +14,24 @@ fn show(
         Theme::default_dark()
     };
     let (w, h) = if compact { (390, 740) } else { (1120, 880) };
+    let (w, h) = if view == "time" {
+        (if compact { 320 } else { 420 }, 330)
+    } else {
+        (w, h)
+    };
     let widget: Box<dyn Widget> = match view {
+        "time" => Box::new(schedule::time()),
         "week" | "drag" => Box::new(schedule::grid()),
         _ => Box::new(schedule::month()),
     };
     if let Some(file) = path {
         let mut host =
             HeadlessHost::new(widget, theme, w, h, 2., compact).with_padding(Insets::ZERO);
+        if view == "time" {
+            host.padding = Insets::all(host.theme.spacing.s4);
+            host.focused = Some(host.widget.id());
+            host.press_key(Key::ArrowDown);
+        }
         if view == "drag" {
             host.layout();
             host.press_key(Key::Tab);
@@ -43,7 +54,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if has("--tour") {
         for (theme, light) in [("light", true), ("dark", false)] {
             for (size, compact) in [("phone", true), ("wide", false)] {
-                for view in ["month", "week", "drag"] {
+                for view in ["month", "week", "drag", "time"] {
                     show(
                         view,
                         light,
@@ -56,7 +67,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         Ok(())
     } else {
         show(
-            if has("--drag") {
+            if has("--time") {
+                "time"
+            } else if has("--drag") {
                 "drag"
             } else if has("--week") {
                 "week"

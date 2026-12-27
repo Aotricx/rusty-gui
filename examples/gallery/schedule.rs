@@ -72,3 +72,10 @@ pub fn grid() -> TimeGrid {
     grid.set_now(anchor(), 677);
     grid
 }
+
+pub fn time() -> TimeField {
+    let mut field =
+        TimeField::new((*rusty_gui::locale::current()).clone()).with_label("Start time");
+    field.set_time(547);
+    field
+}

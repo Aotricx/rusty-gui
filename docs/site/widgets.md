@@ -78,6 +78,8 @@ Use `Calendar` to choose a date and `Agenda` for invitations. For a schedule, sp
 
 Drag on empty time to select a range. On touch, hold before dragging. Mark editable occurrences with `with_editable(true)` to drag them or resize from the lower edge. Space starts a range, Tab visits visible events, M moves and R resizes. Adjust with arrows, Enter confirms and Escape cancels. Read `take_intent()` before `take_action()` to receive slot clicks as creations. Validate the proposed civil times and permissions in the host before saving. A refresh cancels any drag in progress.
 
+`TimeField::new(formats)` keeps free text separate from committed local minutes. Enter accepts any valid minute. The clock button or Up and Down opens suggestions nearest the draft. Escape closes them first, then restores the previous time. Use `with_step` to change the 15-minute spacing and `with_layers` inside a dialog. Pair the field with a `DatePicker` and let the host resolve daylight saving transitions. Run the schedule example with `--time`.
+
 ## Characters and reactions
 
 Small animated figures that act out what an agent does, and the marks people leave on what it says. The guide to [characters and reactions](characters.md) has an example, the states and the keys of each one.
