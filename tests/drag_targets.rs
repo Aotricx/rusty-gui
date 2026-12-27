@@ -176,3 +176,20 @@ fn the_window_routes_a_finger_into_a_subfolder_and_announces_the_move() {
     );
     assert!(h.audit().is_empty());
 }
+
+#[test]
+fn a_refresh_never_redirects_a_keyboard_move_to_another_folder() {
+    let mut d = DragTargets::new();
+    for targets in [vec![target(1)], vec![target(1), target(2).disabled()]] {
+        d.set_targets([target(1), target(2)]);
+        d.command([9]);
+        d.event(&key(Key::End));
+        assert_eq!(d.highlight(), Some(&2));
+        d.set_targets(targets);
+        d.event(&key(Key::Enter));
+        assert_eq!(d.take_move(), None);
+        d.event(&key(Key::Home));
+        d.event(&key(Key::Enter));
+        assert_eq!(d.take_move(), Some((vec![9], 1)));
+    }
+}
