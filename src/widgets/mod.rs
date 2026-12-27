@@ -392,6 +392,7 @@ pub mod segmented;
 pub mod sensor;
 pub mod slider;
 pub mod svg;
+pub mod symbol_grid;
 pub mod table;
 pub mod tabs;
 pub mod terminal;
@@ -516,6 +517,7 @@ pub use segmented::{SegmentOption, SegmentedControl};
 pub use sensor::{Observation, Sensor};
 pub use slider::{ProgressBar, ProgressTone, Slider};
 pub use svg::{Svg, SvgTint};
+pub use symbol_grid::{SymbolGrid, SymbolItem};
 pub use table::{
     ColumnAlign, SortDirection, Table, TableColumn, TableRow, TableSort, next_table_sort,
 };

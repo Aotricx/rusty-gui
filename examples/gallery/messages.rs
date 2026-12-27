@@ -5,6 +5,7 @@ use rusty_gui::prelude::*;
 pub const SAMPLES: &[(&str, fn() -> Box<dyn Widget>)] = &[
     ("attachment-tray", attachments),
     ("message-bubble", bubbles),
+    ("symbol-grid", symbols),
 ];
 
 fn bubbles() -> Box<dyn Widget> {
@@ -102,6 +103,36 @@ fn attachments() -> Box<dyn Widget> {
             AttachmentEvent::Reveal(_) => "Show in folder requested",
         };
         note.borrow_mut().set_text(status);
+        true
+    }))
+}
+
+fn symbols() -> Box<dyn Widget> {
+    let items = [
+        ("★", "Star"),
+        ("♥", "Heart"),
+        ("☀", "Sun"),
+        ("☂", "Umbrella"),
+        ("☕", "Coffee"),
+        ("✎", "Pencil"),
+        ("♫", "Music"),
+        ("⚑", "Flag"),
+        ("✓", "Check"),
+        ("✉", "Envelope"),
+        ("→", "Right"),
+        ("↗", "North east"),
+    ];
+    let grid =
+        shared(SymbolGrid::new(items.map(|(glyph, name)| {
+            SymbolItem::new(name, glyph, name, "Signs")
+        })));
+    let result = shared(Text::new("Pick a symbol"));
+    let page = Column::new().push(grid.clone()).push(result.clone());
+    Box::new(Demo(page, move |_: &mut Column| {
+        let Some(name) = grid.borrow_mut().take_picked() else {
+            return false;
+        };
+        result.borrow_mut().set_text(format!("Picked {name}"));
         true
     }))
 }
