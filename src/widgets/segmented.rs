@@ -172,23 +172,31 @@ impl SegmentedControl {
                 .collect();
         }
         let even: Vec<_> = (0..count).map(|i| row_slot(r, i, count, gap)).collect();
-        let needs = self.needs(true, ctx);
+        let (small, own) = (self.needs(false, ctx), self.needs(true, ctx));
         let room = r.width - gap * (count - 1) as f32;
-        let spare = room - needs.iter().sum::<f32>();
         let above = room - least * count as f32;
-        if above <= 0. || needs.iter().zip(&even).all(|(w, slot)| *w <= slot.width) {
+        if above <= 0. || own.iter().zip(&even).all(|(w, slot)| *w <= slot.width) {
             return even;
         }
-        let wide = |need: f32| match spare {
-            _ if spare >= 0. => need + spare / count as f32,
-            // Too little for all: what is above the least is shared by need.
-            _ => least + (need - least) * above / (above - spare),
+        let sum = |all: &[f32]| all.iter().sum::<f32>();
+        let (tight, whole) = (sum(&small), sum(&own));
+        // Between the sizes at which the words are whole, all of them shrink alike.
+        let part = |from: f32, to: f32, k: f32| from + (to - from) * k;
+        let wide = |(small, own): (f32, f32)| {
+            if room >= whole {
+                own + (room - whole) / count as f32
+            } else if room >= tight {
+                part(small, own, (room - tight) / (whole - tight))
+            } else {
+                part(least, small, above / (tight - least * count as f32))
+            }
         };
         let mut x = r.x;
-        needs
+        small
             .into_iter()
-            .map(|need| {
-                let slot = Rect::new(x, r.y, wide(need), r.height);
+            .zip(own)
+            .map(|needs| {
+                let slot = Rect::new(x, r.y, wide(needs), r.height);
                 x += slot.width + gap;
                 slot
             })

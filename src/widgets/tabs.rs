@@ -130,8 +130,9 @@ impl Caption<'_> {
     /// The width in which the words are whole: at the smallest size they get, and at their own.
     pub fn whole(&self, ctx: &UiContext<'_>) -> [f32; 2] {
         let (icon, text, badge) = self.metrics(ctx);
-        let small = (ctx.theme.type_scale.label / copy_size(ctx)).min(1.);
-        [small, 1.].map(|k| (icon + text * k + badge).ceil() + 2. * ctx.theme.spacing.s1)
+        let least = ctx.theme.type_scale.label.min(copy_size(ctx));
+        let small = font::measure_text(self.text, least, FontWeight::Medium).width;
+        [small, text].map(|text| (icon + text + badge).ceil() + 2. * ctx.theme.spacing.s1)
     }
     pub fn paint(&self, c: &mut Canvas<'_>, r: Rect, ink: Color, ctx: &UiContext<'_>) {
         let t = ctx.theme;
@@ -141,7 +142,12 @@ impl Caption<'_> {
         // Words that are too wide for their place get smaller, and only then end early.
         let room = (r.width - icon - badge).max(0.);
         let full = copy_size(ctx);
-        let size = (full * (room / text.max(1.)).min(1.)).max(t.type_scale.label.min(full));
+        let least = t.type_scale.label.min(full);
+        let mut size = (full * (room / text.max(1.)).min(1.)).max(least);
+        // Letters do not get narrower as evenly as their size, least of all in a browser.
+        while size > least && font::measure_text(self.text, size, FontWeight::Medium).width > room {
+            size = (size - 0.5).max(least);
+        }
         let text = text.min(room);
         let x = r.x + 0.5 * (r.width - icon - text - badge).max(0.);
         c.push_clip(r);
