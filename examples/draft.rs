@@ -2,12 +2,22 @@
 use rusty_gui::{platform::headless::HeadlessHost, prelude::*};
 
 fn draft(theme: &Theme) -> WindowRoot<Column> {
+    let heading = shared(
+        PageHeader::new("Reply")
+            .with_subtitle("Ada Lovelace")
+            .with_action("Add prefix"),
+    );
+    let subject = shared(
+        TextBox::new()
+            .with_label("Subject")
+            .with_value("Field notes"),
+    );
     let preview = shared(Text::new(
         "Please send the revised schedule before our meeting on Thursday.",
     ));
     let prompt = shared(
         PromptInput::new()
-            .with_label("Reply")
+            .with_label("Reply message")
             .with_placeholder("Write a reply")
             .with_value("I can send the new dates this afternoon.")
             .with_min_lines(2)
@@ -16,10 +26,22 @@ fn draft(theme: &Theme) -> WindowRoot<Column> {
     );
     let page = Column::new()
         .with_gap(theme.spacing.s3)
-        .push(PageHeader::new("Field notes").with_subtitle("Ada Lovelace"))
+        .push(heading.clone())
+        .push(FormRow::new("Subject", subject.clone()))
         .push_sized(preview.clone(), Sizing::fill())
         .push(prompt.clone());
     WindowRoot::new(page).on_event(move |_, _| {
+        if heading.borrow_mut().was_clicked() {
+            let mut field = subject.borrow_mut();
+            let prefix = "Re: ";
+            if !field.value().starts_with(prefix) {
+                let end = prefix.len();
+                // Keep the prefix selected so it can be replaced or undone.
+                if let Err(err) = field.replace_bytes(0..0, prefix, (0, end)) {
+                    preview.borrow_mut().set_text(err.to_string());
+                }
+            }
+        }
         if let Some(reply) = prompt.borrow_mut().take_submitted() {
             preview.borrow_mut().set_text(reply.text);
         }
@@ -44,7 +66,8 @@ fn main() -> Result<(), String> {
     {
         let mut h =
             HeadlessHost::new(view, theme, width, height, 2., compact).with_padding(Insets::ZERO);
-        h.click_on("Reply")?;
+        h.click_on("Add prefix")?;
+        h.click_on("Reply message")?;
         let findings = h.audit();
         if !findings.is_empty() {
             return Err(format!("{findings:?}"));

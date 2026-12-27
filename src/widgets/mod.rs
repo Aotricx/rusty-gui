@@ -520,7 +520,7 @@ pub use tabs::{DocumentTab, DocumentTabs, TabItem, Tabs, TabsVariant};
 pub use terminal::Terminal;
 pub use text::Text;
 pub use text_editor::TextEditor;
-pub use textbox::TextBox;
+pub use textbox::{EditError, TextBox};
 pub use theme_selector::ThemeSelector;
 pub use themer::Themer;
 pub use thread_sidebar::{ThreadEntry, ThreadGroup, ThreadSidebar};

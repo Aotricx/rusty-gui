@@ -139,6 +139,7 @@ pub use widgets::agent::workbench::{
     ToolEffect, ToolPermission, VariableKind,
 };
 pub use widgets::format_bar::{FormatBar, FormatCommand, FormattedEditor};
+pub use widgets::textbox::EditError;
 pub use widgets::{
     ActionStrip, ActivityIndicator, ActivityRail, ActivityState, ActivityStep, AdaptivePanel,
     Agenda, AgendaAction, AgentAvatar, AgentCard, AgentPointer, AgentRun, AgentRunAction,
