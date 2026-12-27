@@ -175,7 +175,7 @@ pub use widgets::{
     ThemeSelector, Themer, ThinkingKind, ThinkingState, ThreadEntry, ThreadGroup, ThreadSidebar,
     Tile, TileStrip, Timeline, TimelineEvent, TitleBar, Tone, ToolCall, ToolState, Toolbar,
     Tooltip, Transition, UptimeStatus, UptimeStrip, UsageLevel, VerticalSlider, VirtualList,
-    VoiceCaption, VoiceEvent, VoiceSession, WindowRoot,
+    VoiceCaption, VoiceEvent, VoiceSession, WindowRoot, WrapRow,
 };
 // Sound made visible.
 pub use widgets::{

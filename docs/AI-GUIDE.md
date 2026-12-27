@@ -88,6 +88,7 @@ When fitting picker rows, use local heights for the header, search field and lis
 | PDF documents | `PdfView` | `PdfView::open(&file)`, `find()`, `go_to()`, `set_zoom()`, `take_event()` (`Address` for links outside: check, then open). For a document elsewhere implement `PdfSource`. Pages as pictures or text without a view: `pdf::PdfDocument` |
 | Recursive split panes | `PaneGrid` | `PaneGrid::new(child)`, drag-resizable dividers, split/close/maximize/restore |
 | Master-detail split | `SplitView` | `SplitView::new(items)`, `set_items(items)`, `selected_index()`, responsive list/detail view |
+| [Wrapping controls](../examples/wrap_row.rs) | `WrapRow` | `WrapRow::new().with_gap(gap).with_line_gap(lines).push(child)` keeps insertion order. Give the surrounding page the measured height. |
 | Flex / Grid / Stack / Box | `Row`, `Column`, `Container`, `Stack`, `Grid`, `Responsive` | `Column::new().push(child).push_sized(child, Sizing::fill())`; `Grid::fitting(240.0)` picks the number of columns. They route events and move the focus. Wrap a child in `shared(..)` to ask it things later |
 | Dividers & spacers | `Rule`, `Space` | `Rule::horizontal()`, `Rule::vertical()`, `Space::new(w, h)` |
 | Root of a window | `WindowRoot<W>` | `WindowRoot::new(page).on_event(\|screen, event\| {})`: background, margin, Tab, phone width, `set_theme(theme)`, `show("ask", dialog)` and `take_answer("ask")` |

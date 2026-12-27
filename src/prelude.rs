@@ -143,7 +143,7 @@ pub use crate::widgets::{
     ThemeSelector, Themer, ThinkingKind, ThinkingState, ThreadEntry, ThreadGroup, ThreadSidebar,
     Tile, TileStrip, Timeline, TimelineEvent, TitleBar, Tone, ToolCall, ToolState, Toolbar,
     Tooltip, Transition, UptimeStatus, UptimeStrip, UsageLevel, VerticalSlider, VirtualList,
-    VoiceCaption, VoiceEvent, VoiceSession, WindowRoot,
+    VoiceCaption, VoiceEvent, VoiceSession, WindowRoot, WrapRow,
 };
 pub use crate::widgets::{
     AgentRun, AgentRunAction, AgentRunStatus, AgentRunStep, AgentRuns, AgentRunsDemo,

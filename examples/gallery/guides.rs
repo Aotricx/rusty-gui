@@ -164,7 +164,11 @@ pub fn tour() -> Stage<Tour> {
         .push_sized(SearchField::new().with_placeholder("Search photos"), fill())
         .push_sized(album, fill())
         .push_sized(photos, fill())
-        .push(Button::new("Share album").with_variant(ButtonVariant::Secondary));
+        .push(
+            WrapRow::new()
+                .push(Button::new("Share album"))
+                .push(Button::new("Copy link")),
+        );
     let steps = [
         TourStep::new(
             "Find anything",
