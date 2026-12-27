@@ -30,6 +30,8 @@ Because Linux loads X11 at run time, the crate compiles on machines with no X11 
 
 Windows ends clipboard text at the first null character. Copying text that contains one returns an error and leaves the clipboard alone. Cut keeps the selection in the document.
 
+On X11 and XWayland, Paste and middle-click accept Unicode text, plain text from a desktop bridge and Latin-1 text from older X11 applications. A clipboard manager must keep a copy if you want to paste after the source program exits.
+
 ### Touch screens
 
 On a Windows or Linux laptop with a touch screen, a finger scrolls and throws lists, holds for the menu, selects a word with handles, pinches, and moves what follows a pointer, such as sliders and dividers. Widgets need nothing for it. A window that Linux runs through XWayland gets fingers too. A pen works as a mouse. The on-screen keyboard is the one of the system, and the app is not told what it covers.
