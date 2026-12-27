@@ -2126,7 +2126,9 @@ impl Widget for PdfView {
         }
     }
     fn wants_tick(&self) -> bool {
+        // Waiting counts from the first moment, not only once it was laid out.
         self.shell.animating
+            || self.is_waiting()
             || matches!(&self.stage, Stage::Locked(l) if l.input.wants_tick() || l.button.wants_tick())
     }
     fn ime_cursor_rect(&self, ctx: &UiContext<'_>) -> Option<Rect> {

@@ -14,6 +14,7 @@
 - `Table` shows both directions beside a header that can be sorted and one arrow beside the one that is. On a phone the words of a header come first.
 - A `Text` without words is no longer read out as "Empty text", and `WaterDay` begins at "0 ml" instead of "-0 ml".
 - Slanted lines and circles are drawn with less work, pixel for pixel the same. Only what lies near them is looked at.
+- `PdfView::wants_tick` is true from the moment a document is given to it. Before, it was only true once the viewer had been laid out, so an app that asked at once took it for finished.
 - **Glance cards** keep everything inside while they grow or shrink, and what a size adds fades in where it belongs. Before, new rows of the weather and directions cards came flying from the corner of the window. A card of your own clips to `GlanceCard::open_area` and paints a part as strong as `GlanceCard::presence`.
 - What a held finger lifts, such as a card of a `KanbanBoard`, now lands where the finger lets go, also inside a page that scrolls, a `Column` or a `PaneGrid`.
 - `with_gap(0.)` on a `Row` or `Column` joins the parts on a phone too, as a page and the bar below it. Before, 8 pixels stayed between them.
