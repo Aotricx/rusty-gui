@@ -214,9 +214,13 @@ impl RangeSlider {
         self.texts = [self.low, self.high].map(|v| (self.format.0)(v));
     }
     fn snap(&self, v: f32) -> f32 {
-        let v = self.min + ((v - self.min) / self.step).round() * self.step;
-        // The last value can be chosen even when it is no full step.
-        v.clamp(self.min, self.max)
+        let grid = self.min + ((v - self.min) / self.step).round() * self.step;
+        // The upper endpoint competes with the last full step.
+        if v >= self.max || self.max - v < (grid - v).abs() {
+            self.max
+        } else {
+            grid.clamp(self.min, self.max)
+        }
     }
     fn part(&self, v: f32) -> f32 {
         ((v - self.min) / (self.max - self.min)).clamp(0., 1.)
@@ -248,7 +252,7 @@ impl RangeSlider {
                 let wide = self.high - self.low;
                 let low = self.min
                     + (x - off - self.rail.x) / self.rail.width.max(1.) * (self.max - self.min);
-                let low = self.snap(low.clamp(self.min, self.max - wide));
+                let low = self.snap(low).min(self.max - wide).max(self.min);
                 self.changed |= low != self.low;
                 (self.low, self.high) = (low, (low + wide).min(self.max));
                 self.requested = self.range();
@@ -677,10 +681,16 @@ impl Widget for RangeSlider {
 }
 impl RangeSlider {
     fn nudge(&mut self, steps: f32) {
-        if self.upper {
-            self.move_high(self.high + steps * self.step);
+        let from = if self.upper { self.high } else { self.low };
+        let to = if from == self.max && steps < 0. {
+            self.min + (((self.max - self.min) / self.step).ceil() + steps) * self.step
         } else {
-            self.move_low(self.low + steps * self.step);
+            from + steps * self.step
+        };
+        if self.upper {
+            self.move_high(to);
+        } else {
+            self.move_low(to);
         }
         self.write();
     }

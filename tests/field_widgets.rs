@@ -689,3 +689,22 @@ fn reopening_a_fractional_cut_keeps_the_saved_endpoints() {
     press(&mut h, Key::ArrowRight);
     assert_eq!(h.widget.range(), (1.5, 8.75));
 }
+
+#[test]
+fn the_final_cue_is_reachable_after_a_partial_step() {
+    let mut h = host(
+        RangeSlider::new(0., 121., 20., 120.)
+            .with_step(5.)
+            .with_named_markers([(121., "End")]),
+        448,
+        180,
+    );
+    tab(&mut h);
+    press(&mut h, Key::Tab);
+    press(&mut h, Key::PageUp);
+    assert_eq!(h.widget.range(), (20., 121.));
+    press(&mut h, Key::ArrowLeft);
+    assert_eq!(h.widget.range(), (20., 120.));
+    press(&mut h, Key::End);
+    assert_eq!(h.widget.range(), (20., 121.));
+}
