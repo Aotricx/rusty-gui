@@ -414,3 +414,10 @@ Edit the first note in **Lagoon guide.pdf** and save to see another person's
 revision. In **Lighting plan.pdf** the first note is removed instead. Choose
 which change to keep or choose **Keep both** and **Save a copy** to make a
 separate mark. **Back to editing** keeps your draft.
+
+## First steps on Home
+
+A fresh workplace opens with a short checklist. Visit Chat, Calendar and
+Files in any order, then return to Home to see the next step. **Skip** or
+**Finish** restores the usual actions for the rest of the session. The
+`welcome` snapshot shows the checklist and `home` shows the regular page.

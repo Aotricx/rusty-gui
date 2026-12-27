@@ -454,6 +454,7 @@ pub struct Coming {
 }
 
 pub struct Data {
+    pub first_steps: Option<super::home::FirstSteps>,
     pub usage: super::usage::Meter,
     pub models: super::models::Preferences,
     pub console: super::console::Diagnostics,
@@ -516,6 +517,7 @@ pub struct Data {
 impl Data {
     pub(super) fn empty() -> Self {
         Self {
+            first_steps: None,
             usage: Default::default(),
             models: Default::default(),
             console: Default::default(),

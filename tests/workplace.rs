@@ -42,6 +42,8 @@ mod files;
 mod help;
 #[path = "workplace/history.rs"]
 mod history;
+#[path = "workplace/home.rs"]
+mod home;
 #[path = "workplace/links.rs"]
 mod links;
 #[path = "workplace/mail.rs"]

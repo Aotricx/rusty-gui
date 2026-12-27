@@ -50,7 +50,46 @@ impl Block {
     }
 }
 
+const STEPS: [(&str, &str, &str); 3] = [
+    ("chat", "Visit the team chat", "Open Chat"),
+    ("calendar", "Check your calendar", "Open Calendar"),
+    ("files", "Browse shared files", "Open Files"),
+];
+
+#[derive(Default)]
+pub struct FirstSteps {
+    done: [bool; STEPS.len()],
+}
+impl FirstSteps {
+    fn next(&self) -> Option<usize> {
+        self.done.iter().position(|done| !done)
+    }
+}
+impl Data {
+    /// Visits from the rail, search or another screen count too.
+    pub fn visited(&mut self, place: &str) {
+        let Some(steps) = &mut self.first_steps else {
+            return;
+        };
+        let Some(i) = STEPS.iter().position(|step| step.0 == place) else {
+            return;
+        };
+        if !steps.done[i] {
+            steps.done[i] = true;
+            self.changed();
+        }
+    }
+    fn finish_intro(&mut self) {
+        self.first_steps = None;
+        self.changed();
+    }
+}
+
 pub struct Home {
+    actions: Slot,
+    tasks: Shared<TaskList>,
+    visit: Shared<Button>,
+    skip: Shared<Button>,
     desk: Desk,
     search: Shared<Button>,
     write: Shared<Button>,
@@ -83,7 +122,15 @@ impl Home {
                     .with_size(ButtonSize::Md),
             )
         };
+        let tasks = STEPS
+            .iter()
+            .map(|step| TaskItem::new(step.1, ActivityState::Queued))
+            .collect();
         let home = Self {
+            actions: slot(Space::fixed(0., 0.)),
+            tasks: shared(TaskList::new(tasks).with_title("First steps")),
+            visit: main_button(""),
+            skip: secondary("Skip"),
             search: secondary("Search"),
             write: main_button("Write a mail"),
             plan: secondary("Plan an event"),
@@ -115,11 +162,6 @@ impl Home {
             .push(home.summary.clone())
             .push_sized(home.offline.clone(), rest())
             .push_sized(home.update.clone(), rest());
-        let buttons = Row::new()
-            .with_gap(s.s2)
-            .push(home.write.clone())
-            .push(home.plan.clone())
-            .push(home.search.clone());
         let blocks = Grid::fitting(420.)
             .with_gap(s.s8)
             .push(home.today.view("Today"))
@@ -131,7 +173,7 @@ impl Home {
         let all = Column::new()
             .with_gap(s.s6)
             .push(head)
-            .push(buttons)
+            .push_sized(home.actions.clone(), rest())
             .push_sized(home.next.clone(), rest())
             .push_sized(blocks, rest());
         let view = Scrollable::new(page(all, 1_080.));
@@ -139,6 +181,43 @@ impl Home {
     }
 }
 impl Home {
+    fn show_actions(&self, steps: Option<&FirstSteps>) {
+        let s = space();
+        let buttons = Row::new().with_gap(s.s2);
+        let Some(steps) = steps else {
+            put(
+                &self.actions,
+                buttons
+                    .push(self.write.clone())
+                    .push(self.plan.clone())
+                    .push(self.search.clone()),
+            );
+            return;
+        };
+        let mut tasks = self.tasks.borrow_mut();
+        for (i, done) in steps.done.iter().enumerate() {
+            if *done {
+                tasks.set_task_state(i, ActivityState::Done);
+            }
+        }
+        drop(tasks);
+        let buttons = buttons.push(self.visit.clone());
+        let buttons = if let Some(i) = steps.next() {
+            self.visit.borrow_mut().set_label(STEPS[i].2);
+            buttons.push(self.skip.clone())
+        } else {
+            self.visit.borrow_mut().set_label("Finish");
+            buttons
+        };
+        put(
+            &self.actions,
+            Column::new()
+                .with_gap(s.s3)
+                .push_sized(self.tasks.clone(), rest())
+                .push(buttons),
+        );
+    }
+
     /// What a person has to be ready for next, with the way into it.
     fn show_next(&mut self, event: Option<&Appointment>, data: &Data) {
         self.coming = event.map(|e| e.id);
@@ -194,6 +273,16 @@ impl Screen for Home {
                 self.desk.go(target.clone());
             }
         }
+        if self.skip.borrow_mut().was_clicked() {
+            self.desk.store.borrow_mut().finish_intro();
+        }
+        if self.visit.borrow_mut().was_clicked() {
+            let mut data = self.desk.store.borrow_mut();
+            match data.first_steps.as_ref().and_then(FirstSteps::next) {
+                Some(i) => self.desk.go(Target::Place(STEPS[i].0)),
+                None => data.finish_intro(),
+            }
+        }
         if self.connect.borrow_mut().was_clicked() {
             self.desk.store.borrow_mut().set_online(true);
         }
@@ -228,6 +317,7 @@ impl Screen for Home {
     fn refresh(&mut self) {
         let data = self.desk.store.clone();
         let data = data.borrow();
+        self.show_actions(data.first_steps.as_ref());
         if data.is_starting() {
             self.summary.borrow_mut().set_text("Loading your day…");
             for block in [
@@ -259,10 +349,11 @@ impl Screen for Home {
         }
         let events = data.events_between(today(), today());
         let left = events.iter().filter(|e| !e.all_day && e.to > now()).count();
-        self.summary.borrow_mut().set_text(format!(
-            "{}, {left} events still to come",
-            rusty_gui::locale::current().long_weekday_month_day(now().civil())
-        ));
+        let date = rusty_gui::locale::current().long_weekday_month_day(now().civil());
+        let unit = if left == 1 { "event" } else { "events" };
+        self.summary
+            .borrow_mut()
+            .set_text(format!("{date} · {left} {unit} left"));
         let row = |e: &Appointment| {
             let row = ListRowItem::new(e.id.to_string(), &e.title);
             let row = if e.all_day {
