@@ -589,11 +589,12 @@ fn fragmented_damage_work_is_bounded_and_redraw_is_exact() {
         }
         let scene = b.finish();
         let (damage, comparisons) = DamageTracker::diff_with_comparisons(&empty, &scene);
-        assert_eq!(comparisons, if n == 32 { 496 } else { 528 });
+        // At most once past every region to find the nearest, and once more after joining it.
+        assert!(comparisons <= n * 64, "{comparisons} for {n}");
         let Damage::Regions(ref rs) = damage else {
             panic!("expected bounded damage")
         };
-        assert_eq!(rs.len(), if n == 32 { 32 } else { 1 });
+        assert!(!rs.is_empty() && rs.len() <= 32);
         for cmd in &scene.commands {
             assert!(
                 rs.iter()
@@ -607,4 +608,114 @@ fn fragmented_damage_work_is_bounded_and_redraw_is_exact() {
         cpu.render(&mut partial, &scene, &damage).unwrap();
         assert!(full.pixmap.data == partial.pixmap.data);
     }
+}
+
+/// Three columns of text lines, a header above and a footer below each.
+fn columns(lines: [usize; 3]) -> Scene {
+    let mut b = SceneBuilder::with_background(Color::BLACK);
+    for (column, lines) in lines.into_iter().enumerate() {
+        let x = column as f32 * 300.0;
+        for (y, height) in std::iter::once((0.0, 30.0))
+            .chain((0..lines).map(|line| (40.0 + line as f32 * 20.0, 10.0)))
+            .chain(std::iter::once((560.0, 30.0)))
+        {
+            b.quad(Quad::filled(
+                Rect::new(x, y, 280.0, height),
+                CornerRadii::ZERO,
+                Color::rgb(80 + column as u8 * 40, y as u8, 90),
+            ));
+        }
+    }
+    b.finish()
+}
+
+fn painted(damage: &Damage) -> f32 {
+    match damage {
+        Damage::None => 0.0,
+        Damage::Full => f32::INFINITY,
+        Damage::Regions(regions) => regions.iter().map(|r| r.width * r.height).sum(),
+    }
+}
+
+#[test]
+fn a_line_added_in_two_columns_at_once_paints_only_these_lines() {
+    use rusty_gui::renderer::{CpuRenderer, CpuSurface, Renderer};
+    let before = columns([10, 12, 8]);
+    for lines in [[11, 12, 9], [11, 11, 8], [12, 13, 7], [9, 12, 10]] {
+        let after = columns(lines);
+        let damage = DamageTracker::diff(&before, &after);
+        // At most five lines came or went, each 280 by 10 and its soft edge.
+        assert!(
+            painted(&damage) <= 5.0 * 284.0 * 24.0,
+            "{lines:?}: {damage:?}"
+        );
+        let mut cpu = CpuRenderer::new();
+        let mut partial = CpuSurface::new(900, 600, 1.);
+        let mut full = partial.clone();
+        cpu.render(&mut partial, &before, &Damage::Full).unwrap();
+        cpu.render(&mut partial, &after, &damage).unwrap();
+        cpu.render(&mut full, &after, &Damage::Full).unwrap();
+        assert!(full.pixmap.data == partial.pixmap.data, "{lines:?}");
+    }
+}
+
+#[test]
+fn what_changes_its_order_or_returns_twice_is_painted_again() {
+    use rusty_gui::renderer::{CpuRenderer, CpuSurface, Renderer};
+    let scene = |shades: &[u8]| {
+        let mut b = SceneBuilder::with_background(Color::BLACK);
+        for &shade in shades {
+            // Shades overlap, and each but the first two has a place of its own.
+            let x = f32::from(shade / 2) * 15.0;
+            b.quad(Quad::filled(
+                Rect::new(x, 5.0, 40.0, 40.0),
+                CornerRadii::ZERO,
+                Color::rgb(shade * 40, 255 - shade * 40, 90),
+            ));
+        }
+        b.finish()
+    };
+    let lists: [&[u8]; 7] = [
+        &[0, 1, 2, 3, 4],
+        &[1, 0, 2, 3, 4],
+        &[4, 3, 2, 1, 0],
+        &[0, 0, 1, 2, 2],
+        &[2, 0, 4, 0, 1],
+        &[3],
+        &[],
+    ];
+    let mut cpu = CpuRenderer::new();
+    for before in lists {
+        for after in lists {
+            let (old, new) = (scene(before), scene(after));
+            let mut partial = CpuSurface::new(120, 60, 1.);
+            let mut full = partial.clone();
+            cpu.render(&mut partial, &old, &Damage::Full).unwrap();
+            cpu.render(&mut partial, &new, &DamageTracker::diff(&old, &new))
+                .unwrap();
+            cpu.render(&mut full, &new, &Damage::Full).unwrap();
+            assert!(
+                full.pixmap.data == partial.pixmap.data,
+                "{before:?} to {after:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn many_small_changes_far_apart_do_not_paint_what_lies_between() {
+    let scene = |shade: u8| {
+        let mut b = SceneBuilder::with_background(Color::BLACK);
+        for i in 0..60 {
+            let x = if i % 2 == 0 { 0.0 } else { 1900.0 };
+            b.quad(Quad::filled(
+                Rect::new(x, i as f32 * 10.0, 100.0, 3.0),
+                CornerRadii::ZERO,
+                Color::rgb(shade, 90, 90),
+            ));
+        }
+        b.finish()
+    };
+    let damage = DamageTracker::diff(&scene(10), &scene(20));
+    assert!(painted(&damage) <= 2.0 * 104.0 * 610.0, "{damage:?}");
 }

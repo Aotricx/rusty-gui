@@ -152,23 +152,89 @@ impl DamageTracker {
         let prev_end = prev_cmds.len() - suffix;
         let curr_end = curr_cmds.len() - suffix;
 
-        // Independent edits (e.g. hover and a blinking caret) can bracket
-        // a whole unchanged panel. Aligned equal commands retain their
-        // relative order. Any insertion or removal that shifts the rest
-        // conservatively damages both sides until they line up again.
+        // Commands both pictures hold in the same order paint the same pixels wherever
+        // nothing between them changed, however many commands came or went before them.
+        // So a line that is added in one place leaves everything after it alone.
         let old = &prev_cmds[prefix..prev_end];
         let new = &curr_cmds[prefix..curr_end];
-        let changed = (0..old.len().max(new.len()))
-            .flat_map(|index| match (old.get(index), new.get(index)) {
-                (Some(a), Some(b)) if resolved_command_eq(previous, a, current, b) => [None, None],
-                (a, b) => [a, b],
-            })
-            .flatten()
+        let (kept_old, kept_new) = kept_in_order(previous, old, current, new);
+        let changed = old
+            .iter()
+            .zip(kept_old)
+            .chain(new.iter().zip(kept_new))
+            .filter(|(_, kept)| !kept)
+            .map(|(cmd, _)| cmd)
             .map(|cmd| cmd.bounds)
             .filter(|r| rect_is_finite(*r) && !r.is_empty())
             .map(|r| r.inflate(DAMAGE_AA_INFLATE));
         merge_damage_rects(changed)
     }
+}
+
+/// Marks the commands that stand in both lists in the same order.
+///
+/// The commands are paired by the place they paint, the first with the first where several
+/// paint the same one, and the longest run of pairs that keeps its order is taken. That
+/// costs `n log n` and may leave out a command that could have been kept, which only
+/// paints a little more.
+fn kept_in_order(
+    previous: &Scene,
+    old: &[DrawCommand],
+    current: &Scene,
+    new: &[DrawCommand],
+) -> (Vec<bool>, Vec<bool>) {
+    let (mut kept_old, mut kept_new) = (vec![false; old.len()], vec![false; new.len()]);
+    let (olds, news) = (by_place(old), by_place(new));
+    let mut pairs = Vec::with_capacity(old.len().min(new.len()));
+    let (mut a, mut b) = (0, 0);
+    while let (Some(x), Some(y)) = (olds.get(a), news.get(b)) {
+        match x.0.cmp(&y.0) {
+            std::cmp::Ordering::Less => a += 1,
+            std::cmp::Ordering::Greater => b += 1,
+            std::cmp::Ordering::Equal => {
+                if resolved_command_eq(previous, &old[x.1], current, &new[y.1]) {
+                    pairs.push((x.1, y.1));
+                }
+                a += 1;
+                b += 1;
+            }
+        }
+    }
+    pairs.sort_unstable();
+    // `ends[n]` is the pair with the lowest new index that ends an ordered run of `n + 1`.
+    let mut ends: Vec<usize> = Vec::new();
+    let mut before = vec![None; pairs.len()];
+    for (index, pair) in pairs.iter().enumerate() {
+        let length = ends.partition_point(|&end| pairs[end].1 < pair.1);
+        before[index] = length.checked_sub(1).map(|last| ends[last]);
+        if length == ends.len() {
+            ends.push(index);
+        } else {
+            ends[length] = index;
+        }
+    }
+    let mut next = ends.last().copied();
+    while let Some(index) = next {
+        let (a, b) = pairs[index];
+        kept_old[a] = true;
+        kept_new[b] = true;
+        next = before[index];
+    }
+    (kept_old, kept_new)
+}
+
+/// The commands' indices sorted by the place they paint, then by their order.
+fn by_place(commands: &[DrawCommand]) -> Vec<([u32; 4], usize)> {
+    let mut places: Vec<_> = commands
+        .iter()
+        .enumerate()
+        .map(|(index, cmd)| {
+            let r = cmd.bounds;
+            ([r.y, r.x, r.width, r.height].map(f32::to_bits), index)
+        })
+        .collect();
+    places.sort_unstable();
+    places
 }
 
 fn resolved_command_eq(
@@ -197,24 +263,40 @@ fn rects_touch_or_overlap(a: Rect, b: Rect) -> bool {
     a.x <= b.right() && b.x <= a.right() && a.y <= b.bottom() && b.y <= a.bottom()
 }
 
-fn merge_damage_rects(mut rects: impl Iterator<Item = Rect>) -> (Damage, usize) {
-    let mut regions = Vec::with_capacity(MAX_DAMAGE_REGIONS);
+/// Joins what touches. Beyond the most regions allowed, a rectangle joins the one that
+/// grows least by it, so changes far apart do not repaint everything between them.
+fn merge_damage_rects(rects: impl Iterator<Item = Rect>) -> (Damage, usize) {
+    let mut regions: Vec<Rect> = Vec::with_capacity(MAX_DAMAGE_REGIONS);
     let mut comparisons = 0;
-    while let Some(mut incoming) = rects.next() {
-        let mut index = 0;
-        while index < regions.len() {
-            comparisons += 1;
-            if rects_touch_or_overlap(incoming, regions[index]) {
-                incoming = rect_union(incoming, regions.swap_remove(index));
-                // Growth may bridge a region we previously skipped.
-                index = 0;
-            } else {
-                index += 1;
+    'rects: for mut incoming in rects {
+        loop {
+            let mut index = 0;
+            let mut nearest = (f32::INFINITY, 0);
+            while index < regions.len() {
+                comparisons += 1;
+                let region = regions[index];
+                let joined = rect_union(incoming, region);
+                if joined == region {
+                    continue 'rects;
+                }
+                if rects_touch_or_overlap(incoming, region) {
+                    incoming = joined;
+                    regions.swap_remove(index);
+                    // Growth may bridge a region we previously skipped.
+                    index = 0;
+                    nearest = (f32::INFINITY, 0);
+                } else {
+                    let growth = joined.width * joined.height - region.width * region.height;
+                    if growth < nearest.0 {
+                        nearest = (growth, index);
+                    }
+                    index += 1;
+                }
             }
-        }
-        if regions.len() == MAX_DAMAGE_REGIONS {
-            let total = regions.into_iter().chain(rects).fold(incoming, rect_union);
-            return (Damage::Regions(vec![total]), comparisons);
+            if regions.len() < MAX_DAMAGE_REGIONS {
+                break;
+            }
+            incoming = rect_union(incoming, regions.swap_remove(nearest.1));
         }
         regions.push(incoming);
     }
