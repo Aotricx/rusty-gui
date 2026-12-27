@@ -56,6 +56,18 @@ impl View {
     }
 }
 
+/// How an image preview responds to frame and display scale changes.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum ImageMode {
+    /// Show the whole image at the largest size that fits.
+    #[default]
+    Fit,
+    /// One display pixel per source pixel, even for a tiny image.
+    ActualPixels,
+    /// A positive, finite multiple of the size that fits the frame.
+    Factor(f32),
+}
+
 /// A retained preview with a fixed filename and metadata header.
 ///
 /// Use +, − and 0 to zoom or restore the fitted image. Drag, scroll or use the
@@ -117,6 +129,45 @@ impl FilePreview {
     #[must_use]
     pub fn with_tab_entry(mut self, enabled: bool) -> Self {
         self.tab_entry = enabled;
+        self
+    }
+
+    /// Change the image sizing policy. Returns false for non-images or invalid factors.
+    pub fn set_image_mode(&mut self, mode: ImageMode) -> bool {
+        let View::Image(photo) = &mut self.view else {
+            return false;
+        };
+        photo.set_mode(mode)
+    }
+    /// Current sizing policy, if this preview shows an image.
+    #[must_use]
+    pub fn image_mode(&self) -> Option<ImageMode> {
+        match &self.view {
+            View::Image(photo) => Some(photo.mode),
+            _ => None,
+        }
+    }
+    /// Full destination in logical window coordinates, before clipping.
+    #[must_use]
+    pub fn image_rect(&self) -> Option<Rect> {
+        match &self.view {
+            View::Image(photo) if !photo.frame.is_empty() => Some(photo.mapping()),
+            _ => None,
+        }
+    }
+    /// Fit-relative button and keyboard stops. Fit is always included.
+    /// Invalid stops are ignored. With no valid stops the default steps remain.
+    #[must_use]
+    pub fn with_image_steps(mut self, steps: impl IntoIterator<Item = f32>) -> Self {
+        if let View::Image(photo) = &mut self.view {
+            let mut steps: Vec<_> = steps.into_iter().filter(|s| Photo::valid(*s)).collect();
+            if !steps.is_empty() {
+                steps.push(1.);
+                steps.sort_by(f32::total_cmp);
+                steps.dedup();
+            }
+            photo.steps = steps;
+        }
         self
     }
 
@@ -256,7 +307,8 @@ impl Widget for FilePreview {
                     self.body.width,
                     area.y - self.body.y - s.touch_gap,
                 );
-                v.constrain();
+                v.device = ctx.scale_factor.max(f32::EPSILON);
+                v.refresh();
                 children.push(
                     LayoutNode::new(self.id.derived(3), &self.name, WidgetRole::Surface, v.frame)
                         .with_semantics(
@@ -410,12 +462,16 @@ impl Widget for FilePreview {
 const OUT: u64 = 1;
 const FIT: u64 = 2;
 const IN: u64 = 3;
+const ACTUAL: u64 = 4;
 const MAX_ZOOM: f32 = 8.;
 struct Photo {
     shell: Shell,
     data: Arc<ImageData>,
     frame: Rect,
     zoom: f32,
+    mode: ImageMode,
+    device: f32,
+    steps: Vec<f32>,
     pan: Point,
     drag: Option<Point>,
 }
@@ -428,15 +484,91 @@ impl Photo {
             data,
             frame: Rect::ZERO,
             zoom: 1.,
+            mode: ImageMode::Fit,
+            device: 1.,
+            steps: Vec::new(),
             pan: Point::ZERO,
             drag: None,
         }
     }
-    fn mapping(&self) -> Rect {
-        let base = ContentFit::Contain.bounds(
+    fn readout(&self) -> String {
+        if self.zoom < 0.01 {
+            "<0.01×".into()
+        } else if self.zoom < 1. {
+            format!("{:.2}×", self.zoom)
+        } else {
+            format!("{:.1}×", self.zoom)
+        }
+    }
+    fn valid(factor: f32) -> bool {
+        // Allow room for multiplication by a frame width and pinch ratios.
+        (f32::EPSILON..=1. / f32::EPSILON).contains(&factor)
+    }
+    fn set_mode(&mut self, mode: ImageMode) -> bool {
+        if matches!(mode, ImageMode::Factor(f) if !Self::valid(f)) {
+            return false;
+        }
+        self.mode = mode;
+        self.drag = None;
+        self.pan = Point::ZERO;
+        self.refresh();
+        true
+    }
+    fn refresh(&mut self) {
+        self.zoom = match self.mode {
+            ImageMode::Fit => 1.,
+            ImageMode::Factor(f) => f,
+            ImageMode::ActualPixels if !self.frame.is_empty() => {
+                self.data.width() as f32 / self.device / self.base().width
+            }
+            ImageMode::ActualPixels => 1.,
+        };
+        self.constrain();
+    }
+    fn step(&self, up: bool) -> Option<f32> {
+        if self.steps.is_empty() {
+            let next = if up {
+                if self.zoom < 1. {
+                    (self.zoom * 1.5).min(1.)
+                } else if self.zoom >= MAX_ZOOM {
+                    return None;
+                } else {
+                    (self.zoom * 1.5).min(MAX_ZOOM)
+                }
+            } else if self.zoom <= 1. {
+                return None;
+            } else {
+                (self.zoom / 1.5).max(1.)
+            };
+            Some(next)
+        } else if up {
+            self.steps
+                .get(self.steps.partition_point(|s| *s <= self.zoom))
+                .copied()
+        } else {
+            let n = self.steps.partition_point(|s| *s < self.zoom);
+            n.checked_sub(1).map(|i| self.steps[i])
+        }
+    }
+    fn base(&self) -> Rect {
+        ContentFit::Contain.bounds(
             Size::new(self.data.width() as f32, self.data.height() as f32),
             self.frame,
-        );
+        )
+    }
+    fn mapping(&self) -> Rect {
+        if self.mode == ImageMode::ActualPixels {
+            let w = self.data.width() as f32;
+            let h = self.data.height() as f32;
+            let center = self.frame.center();
+            return Rect::new(
+                ((center.x - self.pan.x) * self.device - w * 0.5).round() / self.device,
+                ((center.y - self.pan.y) * self.device - h * 0.5).round() / self.device,
+                w / self.device,
+                h / self.device,
+            );
+        }
+        let base = self.base();
         let w = base.width * self.zoom;
         let h = base.height * self.zoom;
         Rect::new(
@@ -469,7 +601,22 @@ impl Photo {
         if !zoom.is_finite() {
             return EventResponse::IGNORED;
         }
-        let zoom = zoom.clamp(1., MAX_ZOOM);
+        let low = self.steps.first().copied().unwrap_or(1.).min(self.zoom);
+        let high = self
+            .steps
+            .last()
+            .copied()
+            .unwrap_or(MAX_ZOOM)
+            .max(self.zoom);
+        let zoom = zoom.clamp(low, high);
+        if zoom == self.zoom {
+            return EventResponse::HANDLED_REPAINT;
+        }
+        self.mode = if zoom == 1. {
+            ImageMode::Fit
+        } else {
+            ImageMode::Factor(zoom)
+        };
         let delta = zoom / self.zoom - 1.;
         self.zoom = zoom;
         self.pan.x += (self.pan.x + at.x - self.frame.center().x) * delta;
@@ -489,14 +636,17 @@ impl Model for Photo {
         let mut d = Doc::new();
         let h = ctx.control_height();
         let s = ctx.theme.spacing;
-        let fit = ctx.theme.control_heights.lg * 2.;
         let gap = s.touch_gap;
-        let x = o.x + (width - 2. * h - fit - 2. * gap) * 0.5;
+        let actual_width = h.max(text_width("1:1", ctx.theme.type_scale.copy) + s.s4);
+        let fit = (ctx.theme.control_heights.lg * 2.)
+            .min(width - 2. * h - actual_width - 3. * gap)
+            .max(h);
+        let x = o.x + (width - 2. * h - actual_width - fit - 3. * gap) * 0.5;
         let mut minus = Stop::new(OUT, Rect::new(x, o.y, h, h), "Zoom out")
             .chrome(Chrome::Icon(IconName::Minus))
             .arrow()
             .shortcut("-");
-        minus.disabled = self.zoom <= 1.;
+        minus.disabled = self.step(false).is_none();
         d.stop(minus);
         let mut readout = Stop::new(FIT, Rect::new(x + h + gap, o.y, fit, h), "Fit image")
             .chrome(Chrome::Button(ButtonVariant::Secondary))
@@ -505,15 +655,26 @@ impl Model for Photo {
         readout.text = if self.zoom == 1. {
             "Fit".into()
         } else {
-            format!("{:.1}×", self.zoom)
+            self.readout()
         };
         d.stop(readout);
         let mut plus = Stop::new(IN, Rect::new(x + h + fit + 2. * gap, o.y, h, h), "Zoom in")
             .chrome(Chrome::Icon(IconName::Plus))
             .arrow()
             .shortcut("+");
-        plus.disabled = self.zoom >= MAX_ZOOM;
+        plus.disabled = self.step(true).is_none();
         d.stop(plus);
+        let actual = Rect::new(x + 2. * h + fit + 3. * gap, o.y, actual_width, h);
+        d.stop(
+            Stop::new(ACTUAL, actual, "Actual pixels")
+                .semantics(
+                    Semantics::new(AccessRole::Button)
+                        .pressed(self.mode == ImageMode::ActualPixels),
+                )
+                .labelled("1:1")
+                .chrome(Chrome::Choice(self.mode == ImageMode::ActualPixels))
+                .shortcut("1"),
+        );
         d.height = h;
         d
     }
@@ -523,16 +684,23 @@ impl Model for Photo {
     fn semantics(&self) -> Semantics {
         Semantics::new(AccessRole::Toolbar)
             .named("Image zoom")
-            .with_text_value(format!("{:.1}×", self.zoom))
+            .with_text_value(self.readout())
     }
     fn activate(&mut self, key: u64, _: &UiContext<'_>) -> EventResponse {
-        let zoom = match key {
-            OUT => self.zoom / 1.5,
-            IN => self.zoom * 1.5,
-            FIT => 1.,
-            _ => return EventResponse::IGNORED,
-        };
-        self.scale(zoom, self.frame.center())
+        match key {
+            OUT | IN => self.step(key == IN).map_or(EventResponse::IGNORED, |zoom| {
+                self.scale(zoom, self.frame.center())
+            }),
+            FIT | ACTUAL => {
+                self.set_mode(if key == FIT {
+                    ImageMode::Fit
+                } else {
+                    ImageMode::ActualPixels
+                });
+                EventResponse::HANDLED_REPAINT
+            }
+            _ => EventResponse::IGNORED,
+        }
     }
     fn pre_event(&mut self, e: &Event, ctx: &UiContext<'_>) -> Option<EventResponse> {
         let step = ctx.theme.spacing.s8;
@@ -548,7 +716,7 @@ impl Model for Photo {
                 ..
             } if self.frame.contains_half_open(pos) => {
                 self.drag = None;
-                Some(self.scale(if self.zoom > 1. { 1. } else { 2. }, pos))
+                Some(self.scale(if self.zoom != 1. { 1. } else { 2. }, pos))
             }
             Event::PointerDown {
                 pos,
@@ -593,6 +761,7 @@ impl Model for Photo {
                 Key::Character('+' | '=') => Some(self.activate(IN, ctx)),
                 Key::Character('-') => Some(self.activate(OUT, ctx)),
                 Key::Character('0') => Some(self.activate(FIT, ctx)),
+                Key::Character('1') => Some(self.activate(ACTUAL, ctx)),
                 Key::ArrowLeft => Some(self.move_by(-step, 0.)),
                 Key::ArrowRight => Some(self.move_by(step, 0.)),
                 Key::ArrowUp => Some(self.move_by(0., -step)),

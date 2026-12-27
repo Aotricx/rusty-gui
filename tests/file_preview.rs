@@ -179,3 +179,71 @@ fn wrapped_text_stays_clear_of_the_scrollbar_target() {
     let text = locate(&tree, "Selectable text").unwrap().bounds;
     assert!(viewport.right() - text.right() >= h.theme.control_heights.touch);
 }
+
+#[test]
+fn actual_pixels_follow_the_display_while_fit_and_custom_steps_follow_the_frame() {
+    for (width, height) in [(40, 20), (1600, 800)] {
+        let mut h = mount(FileContent::Image(Arc::new(ImageData::from_solid(
+            width,
+            height,
+            Theme::default_dark().palette.info,
+        ))));
+        let fitted = h.widget.image_rect().unwrap();
+        let actual = locate(&h.layout(), "Actual pixels").unwrap().id;
+        assert!(
+            h.perform_accessibility_action(actual, &AccessAction::Press)
+                .handled
+        );
+        assert_eq!(h.widget.image_mode(), Some(ImageMode::ActualPixels));
+        let one = h.widget.image_rect().unwrap();
+        assert_eq!(one.width, width as f32 / 2.);
+        assert_eq!(one.height, height as f32 / 2.);
+        assert_eq!(h.widget.image_zoom().unwrap() < 1., width == 40);
+        h.width = 390;
+        h.layout();
+        assert_eq!(h.widget.image_rect().unwrap().width, one.width);
+        h.scale_factor = 1.;
+        h.layout();
+        assert_eq!(h.widget.image_rect().unwrap().width, width as f32);
+        h.dispatch(&key(Key::ArrowRight));
+        assert!(h.widget.set_image_mode(ImageMode::Fit));
+        assert_eq!(h.widget.scroll_offset(), Point::ZERO);
+        assert!(h.widget.set_image_mode(ImageMode::Factor(0.5)));
+        assert_eq!(h.widget.image_zoom(), Some(0.5));
+        assert!(!h.widget.set_image_mode(ImageMode::Factor(f32::NAN)));
+        h.dispatch(&key(Key::Character('0')));
+        assert_eq!(h.widget.image_mode(), Some(ImageMode::Fit));
+        assert!(h.widget.image_rect().unwrap().width >= fitted.width);
+        assert!(h.audit().is_empty());
+    }
+    let mut other = mount(FileContent::Text(String::new()));
+    assert!(!other.widget.set_image_mode(ImageMode::ActualPixels));
+    assert!(other.widget.image_mode().is_none());
+    assert!(other.widget.image_rect().is_none());
+}
+
+#[test]
+fn touch_and_keyboard_share_zoom_stops_and_resizing_clamps_a_pan() {
+    use rusty_gui::input::{PointerInfo, PointerKind};
+    let mut h = mount(image());
+    h.widget = h.widget.with_image_steps([2., 0.25, 0., 2., f32::NAN, 3.]);
+    let minus = locate(&h.layout(), "Zoom out").unwrap().bounds.center();
+    for down in [true, false] {
+        h.dispatch_pointer(
+            &pointer(minus, down),
+            PointerInfo::new(if down { 1 } else { 2 }, PointerKind::Touch),
+        );
+    }
+    assert_eq!(h.widget.image_zoom(), Some(0.25));
+    for step in [1., 2., 3., 3.] {
+        h.dispatch(&key(Key::Character('+')));
+        assert_eq!(h.widget.image_zoom(), Some(step));
+    }
+    h.dispatch(&key(Key::ArrowRight));
+    assert!(h.widget.scroll_offset().x > 0.);
+    h.width = 1600;
+    h.layout();
+    assert_eq!(h.widget.scroll_offset().x, 0.);
+    h.dispatch(&key(Key::Character('1')));
+    assert_eq!(h.widget.image_mode(), Some(ImageMode::ActualPixels));
+}

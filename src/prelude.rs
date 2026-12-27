@@ -166,7 +166,8 @@ pub use crate::widgets::{
     Toast, ToastEvent, ToastPlace, ToastStack, TourEnd, TourStep,
 };
 pub use crate::widgets::{
-    PdfMark, PdfSearchHit, PdfSearchProgress, PdfSearchSession, PdfSelection, PdfVisibleHit,
+    ImageMode, PdfMark, PdfSearchHit, PdfSearchProgress, PdfSearchSession, PdfSelection,
+    PdfVisibleHit,
 };
 // Characters and reactions.
 pub use crate::widgets::{

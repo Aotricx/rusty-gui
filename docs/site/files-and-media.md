@@ -137,7 +137,7 @@ assert_eq!(browser.visible_count(), 2);
 - **Answer later** from another thread or a server just as well. `fail_folder` and `fail_preview` say why something did not come.
 - **Order.** Folders come first, and `Scan 9` comes before `Scan 10`.
 - **Keyboard.** The arrows move, Enter opens, typing the beginning of a name goes to it, and Alt with Left goes back.
-- **Only the files.** `FileCollection` is the grid or the list alone, for files you sorted yourself. `update_items` shows what changed in the folder and leaves the place and the selection as they are. `FilePreview` is the preview alone.
+- **Only the files.** `FileCollection` is the grid or the list alone, for files you sorted yourself. `update_items` shows what changed in the folder and leaves the place and the selection as they are. `FilePreview` is the preview alone. For images, press 1 or choose 1:1 to map source pixels to display pixels. Press 0 to fit. Use `set_image_mode(ImageMode::ActualPixels)`, `ImageMode::Fit` or `ImageMode::Factor(0.5)` to control sizing. The method returns false for other content or invalid factors. Set the stops for plus and minus with `with_image_steps([0.5, 1., 2., 4.])`. After layout, `image_zoom()` gives the factor relative to fit and `image_rect()` gives the full destination rectangle. See `file_preview --actual`.
 
 ## Choose, read, save
 

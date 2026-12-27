@@ -477,7 +477,7 @@ pub use drag_list::{DragItem, DragList, DropZone};
 pub use email::{EmailAction, EmailView};
 pub use file_browser::{BrowserEntry, BrowserRequest, FileBrowser};
 pub use file_collection::{FileCollection, FileItem, FileLayout};
-pub use file_preview::{FileContent, FilePreview};
+pub use file_preview::{FileContent, FilePreview, ImageMode};
 pub use form_row::FormRow;
 pub use icon::{Icon, IconButton, IconButtonSize, IconButtonVariant, IconName, draw_icon};
 pub use image::{ContentFit, Image};

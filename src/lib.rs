@@ -194,7 +194,8 @@ pub use widgets::{
     Toast, ToastEvent, ToastPlace, ToastStack, TourEnd, TourStep,
 };
 pub use widgets::{
-    PdfMark, PdfSearchHit, PdfSearchProgress, PdfSearchSession, PdfSelection, PdfVisibleHit,
+    ImageMode, PdfMark, PdfSearchHit, PdfSearchProgress, PdfSearchSession, PdfSelection,
+    PdfVisibleHit,
 };
 // Characters and reactions.
 pub use widgets::{
