@@ -220,3 +220,11 @@ In **Extensions**, choose **Refresh** to check the catalog. **Update all** inclu
 installed extensions hidden by a filter. The first batch loses the Quick polls
 download. Choose **Retry update** to finish that one. A disabled extension stays
 off after an update.
+
+## Extension panels
+
+Choose **Tide clock** and **Open panel** to see the harbour, choose a pier and
+add a reminder. For **Quick polls**, choose **Try again** before opening its
+panel. You can create a question even though one part cannot be shown. All
+entries stay in the example. The host chooses the available pictures and
+handles the controls locally. Turning an extension off closes access to its panel.

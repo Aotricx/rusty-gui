@@ -109,6 +109,8 @@ pub mod autopilot;
 pub mod advanced;
 #[path = "background.rs"]
 pub mod background;
+#[path = "extension_panel.rs"]
+pub mod extension_panel;
 #[path = "extension_storage.rs"]
 pub mod extension_storage;
 #[path = "help.rs"]
@@ -161,6 +163,7 @@ pub const SCREENS: &[(&str, &str)] = &[
     ("spelling", "Spelling and personal dictionary"),
     ("updates", "Check for an app update"),
     ("help", "Search the Workplace guide"),
+    ("extension-panel", "A harbour reminder from an extension"),
     ("extension-storage", "Space used by an extension"),
     ("background", "Picture and motion preferences"),
     ("home", "What today brings"),
@@ -209,6 +212,7 @@ pub const PAGES: &[(&str, &str)] = &[
     ("spelling", "settings"),
     ("updates", "settings"),
     ("help", "settings"),
+    ("extension-panel", "extensions"),
     ("extension-storage", "extensions"),
     ("background", "settings"),
     ("usage", "settings"),
@@ -575,12 +579,15 @@ pub fn open(screen: &str) -> App {
     let (spelling, spelling_view) = spelling::Spelling::new(desk.clone());
     let (updates, updates_view) = updates::Updates::new(desk.clone());
     let (help, help_view) = help::Help::new(desk.clone());
+    let (extension_panel, extension_panel_view) =
+        extension_panel::ExtensionPanel::new(desk.clone());
     let (extension_storage, extension_storage_view) =
         extension_storage::ExtensionStorage::new(desk.clone());
     let (background, background_view) = background::Background::new(desk.clone());
     let pages = shared(
         Pages::new()
             .push("background", background_view)
+            .push("extension-panel", extension_panel_view)
             .push("extension-storage", extension_storage_view)
             .push("help", help_view)
             .push("updates", updates_view)
@@ -667,6 +674,7 @@ pub fn open(screen: &str) -> App {
         profile: None,
         screens: vec![
             ("background", Box::new(background)),
+            ("extension-panel", Box::new(extension_panel)),
             ("extension-storage", Box::new(extension_storage)),
             ("help", Box::new(help)),
             ("updates", Box::new(updates)),
@@ -746,6 +754,7 @@ pub fn open(screen: &str) -> App {
         "spelling" => desk.go(Target::Page("spelling", 0)),
         "updates" => desk.go(Target::Page("updates", 0)),
         "help" => desk.go(Target::Page("help", 0)),
+        "extension-panel" => desk.go(Target::Page("extension-panel", 0)),
         "extension-storage" => desk.go(Target::Page("extension-storage", 0)),
         "background" => desk.go(Target::Page("background", 0)),
         "picture" => desk.go(Target::File(413)),

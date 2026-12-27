@@ -1,0 +1,38 @@
+use super::*;
+
+#[test]
+fn opening_a_panel_requires_a_running_extension_and_actions_stay_local() {
+    let (mut host, store) = start("extensions", Theme::default_dark(), true);
+    press(&mut host, "Tide clock");
+    press(&mut host, "Turn off");
+    assert!(!there(&mut host, "Open panel"));
+    press(&mut host, "Turn on");
+    press(&mut host, "Open panel");
+    press(&mut host, "West pier");
+    press(&mut host, "Reminder name");
+    host.type_text("Meet at the boat");
+    press(&mut host, "Add reminder");
+    assert!(there(&mut host, "Meet at the boat · West pier"));
+    press(&mut host, "Back");
+    press(&mut host, "Open panel");
+    assert!(there(&mut host, "Meet at the boat · West pier"));
+    store.borrow_mut().extensions[0].on = false;
+    store.borrow_mut().changed();
+    settle(&mut host);
+    assert!(!there(&mut host, "Add reminder"));
+    assert!(there(&mut host, "Panel unavailable"));
+}
+
+#[test]
+fn a_damaged_part_leaves_the_rest_of_the_panel_usable() {
+    let (mut host, _) = wide("extensions");
+    press(&mut host, "Quick polls");
+    press(&mut host, "Try again");
+    press(&mut host, "Open panel");
+    assert!(there(&mut host, "Some parts could not be displayed."));
+    press(&mut host, "Question");
+    host.type_text("Open after lunch?");
+    press(&mut host, "Create poll");
+    assert!(there(&mut host, "Open after lunch?"));
+    assert!(host.audit().is_empty());
+}

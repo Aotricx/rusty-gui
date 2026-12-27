@@ -203,6 +203,7 @@ pub struct Extensions {
     retry: Shared<Button>,
     enable: Shared<Button>,
     disable: Shared<Button>,
+    panel: Shared<Button>,
     storage: Shared<Button>,
     remove: Shared<Button>,
     cancel: Shared<Button>,
@@ -287,6 +288,7 @@ impl Extensions {
             retry: main_button("Try again"),
             enable: shared(Button::new("Turn on")),
             disable: shared(Button::new("Turn off")),
+            panel: shared(Button::new("Open panel")),
             storage: shared(Button::new("Manage storage")),
             remove: shared(Button::new("Remove").with_variant(ButtonVariant::Danger)),
             cancel: shared(Button::new("Cancel")),
@@ -387,14 +389,17 @@ impl Extensions {
                 } else if data.online && e.newer.is_some() {
                     actions = actions.push(self.update.clone());
                 }
+                if e.on && !self.failed(e) && matches!(e.id, "timer" | "polls") {
+                    actions = actions.push(self.panel.clone());
+                }
                 actions = actions
                     .push(if e.on {
                         self.disable.clone()
                     } else {
                         self.enable.clone()
                     })
-                    .push(self.remove.clone())
-                    .push(self.storage.clone());
+                    .push(self.storage.clone())
+                    .push(self.remove.clone());
             } else if data.online {
                 actions = actions.push(self.install.clone());
             }
@@ -600,7 +605,13 @@ impl Screen for Extensions {
             self.show(id);
         }
         if let Some(id) = self.selected {
-            if self.storage.borrow_mut().was_clicked() {
+            for (button, page) in [
+                (&self.panel, "extension-panel"),
+                (&self.storage, "extension-storage"),
+            ] {
+                if !button.borrow_mut().was_clicked() {
+                    continue;
+                }
                 if let Some(index) = self
                     .desk
                     .store
@@ -609,8 +620,7 @@ impl Screen for Extensions {
                     .iter()
                     .position(|e| e.id == id)
                 {
-                    self.desk
-                        .go(Target::Page("extension-storage", index as u64));
+                    self.desk.go(Target::Page(page, index as u64));
                 }
                 return;
             }

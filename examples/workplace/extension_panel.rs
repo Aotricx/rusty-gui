@@ -1,0 +1,189 @@
+//! The extension describes content. Only this host chooses which local actions to honour.
+use super::{data::*, parts::*, pictures};
+use rusty_gui::{ipc::JsonValue, prelude::*, untrusted::display_text};
+use std::collections::BTreeMap;
+
+const TIDES: &str = r#"[
+ {"type":"grid","children":[
+   {"type":"picture","key":"pier","label":"Water marks on the harbour posts"},
+   {"type":"svg","label":"Rising tide approaching high water","source":"<svg viewBox='0 0 240 120' width='240' height='120'><path fill='currentColor' opacity='.12' d='M8 98 C94 98 101 20 180 20 Q210 20 232 40 V110 H8 Z'/><path fill='none' stroke='currentColor' stroke-width='3' d='M8 98 C94 98 101 20 180 20 Q210 20 232 40'/><circle cx='180' cy='20' r='6' fill='currentColor'/></svg>"}
+ ]},
+ {"type":"text","label":"Rising toward high water · 3.8 m"},
+ {"type":"heading","label":"Where will you be?"},
+ {"type":"list","label":"Landing","id":"pier","items":["East pier","West pier"],"value":0},
+ {"type":"input","label":"Reminder name","id":"name"},
+ {"type":"button","id":"add","label":"Add reminder"}
+]"#;
+
+const POLLS: &str = r#"[
+ {"type":"text","label":"Prepare a question for a show of hands. It stays in this panel."},
+ {"type":"input","id":"name","label":"Question"},
+ {"type":"button","id":"create","label":"Create poll"},
+ {"type":"live-count"}
+]"#;
+
+pub struct ExtensionPanel {
+    desk: Desk,
+    columns: Shared<PageColumns>,
+    body: Slot,
+    entries: Slot,
+    selected: Option<&'static str>,
+    panel: DataPanel,
+}
+impl ExtensionPanel {
+    pub fn new(desk: Desk) -> (Self, impl Widget + 'static) {
+        let body = slot(Space::fill());
+        let columns = beyond(PageColumn::new(
+            "Extension panel",
+            Scrollable::new(page(body.clone(), 680.)),
+        ));
+        (
+            Self {
+                desk,
+                columns: columns.clone(),
+                body,
+                entries: slot(Space::fill()),
+                selected: None,
+                panel: DataPanel::default(),
+            },
+            columns,
+        )
+    }
+
+    fn unavailable(&mut self) {
+        self.selected = None;
+        self.panel = DataPanel::default();
+        put(
+            &self.body,
+            EmptyState::new(
+                "Panel unavailable",
+                "Return to Extensions and turn on the extension.",
+            ),
+        );
+    }
+}
+impl Screen for ExtensionPanel {
+    fn deep(&self) -> bool {
+        true
+    }
+    fn open(&mut self, target: &Target) {
+        let Target::Page(_, i) = target else { return };
+        let ext = self
+            .desk
+            .store
+            .borrow()
+            .extensions
+            .get(*i as usize)
+            .cloned();
+        let Some(ext) = ext.filter(|e| e.installed && e.on) else {
+            self.unavailable();
+            return;
+        };
+        let mut images = BTreeMap::new();
+        let source = match ext.id {
+            "timer" => {
+                images.insert("pier".to_owned(), pictures::picture(2));
+                TIDES
+            }
+            "polls" => POLLS,
+            _ => {
+                self.unavailable();
+                return;
+            }
+        };
+        let (panel, view) =
+            DataPanel::read(source, &Theme::default_dark(), &images, &BTreeMap::new());
+        self.panel = panel;
+        self.selected = Some(ext.id);
+        let page = Column::new()
+            .with_gap(space().s4)
+            .push_sized(PageHeader::new(ext.name), rest())
+            .push_sized(view, rest())
+            .push_sized(self.entries.clone(), rest());
+        put(&self.body, page);
+        self.refresh();
+    }
+    fn react(&mut self, root: &mut Root, _: &Event) {
+        if went_back(&self.columns, &self.desk) {
+            return;
+        }
+        let (Some(id), Some(action)) = (self.selected, self.panel.take_action()) else {
+            return;
+        };
+        if !self
+            .desk
+            .store
+            .borrow()
+            .extensions
+            .iter()
+            .any(|e| e.id == id && e.installed && e.on)
+        {
+            self.unavailable();
+            return;
+        }
+        let values = self.panel.values();
+        let name = values
+            .get("name")
+            .and_then(JsonValue::as_str)
+            .unwrap_or("")
+            .trim();
+        let error = match (id, action.as_str()) {
+            ("timer", "add") => "Give the reminder a name.",
+            ("polls", "create") => "Write a question.",
+            _ => return,
+        };
+        if name.is_empty() {
+            if let Some(field) = self.panel.set_error("name", error) {
+                root.focus(field);
+            }
+            return;
+        }
+        self.panel.set_error("name", "");
+        let name = display_text(name);
+        let entry = if id == "timer" {
+            let pier = match values.get("pier").and_then(JsonValue::as_i64) {
+                Some(0) => "East pier",
+                Some(1) => "West pier",
+                _ => return,
+            };
+            format!("{name} · {pier}")
+        } else {
+            name.into_owned()
+        };
+        self.desk.store.borrow_mut().add_record(id, entry);
+        self.desk.say(
+            if id == "timer" {
+                "Reminder added"
+            } else {
+                "Poll created"
+            },
+            None,
+        );
+    }
+    fn refresh(&mut self) {
+        let Some(id) = self.selected else { return };
+        let store = self.desk.store.clone();
+        let data = store.borrow();
+        if !data
+            .extensions
+            .iter()
+            .any(|e| e.id == id && e.installed && e.on)
+        {
+            self.unavailable();
+            return;
+        }
+        let mut entries = Column::new().with_gap(space().s2);
+        let records = data.extension_storage.records(id);
+        if !records.is_empty() {
+            entries = entries.push(SectionTitle::new(if id == "timer" {
+                "Reminders"
+            } else {
+                "Polls"
+            }));
+            for entry in records.iter().rev() {
+                entries = entries.push_sized(Text::new(entry), rest());
+            }
+        }
+        put(&self.entries, entries);
+    }
+}

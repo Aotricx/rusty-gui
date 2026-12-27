@@ -3,10 +3,11 @@ use super::{data::*, parts::*};
 use rusty_gui::prelude::*;
 use std::collections::BTreeMap;
 
-#[derive(Default, Clone, Copy)]
+#[derive(Default, Clone)]
 struct Files {
     cache: u64,
     preferences: u64,
+    records: Vec<String>,
 }
 #[derive(Default)]
 pub struct Storage(BTreeMap<&'static str, Files>);
@@ -17,6 +18,7 @@ pub fn sample() -> Storage {
             Files {
                 cache: 3_400_000,
                 preferences: 240_000,
+                ..Files::default()
             },
         ),
         (
@@ -24,25 +26,39 @@ pub fn sample() -> Storage {
             Files {
                 cache: 860_000,
                 preferences: 80_000,
+                ..Files::default()
             },
         ),
     ]))
 }
 impl Storage {
+    pub fn records(&self, id: &str) -> &[String] {
+        self.0.get(id).map_or(&[], |f| &f.records)
+    }
+
     pub fn bytes(&self, id: &str) -> u64 {
         self.0.get(id).map_or(0, |f| f.cache + f.preferences)
     }
 }
 impl Data {
+    pub fn add_record(&mut self, id: &'static str, text: String) {
+        let files = self.extension_storage.0.entry(id).or_default();
+        files.preferences += text.len() as u64;
+        files.records.push(text);
+        self.changed();
+    }
+
     fn clear_files(&mut self, id: &'static str, all: bool) -> Option<u64> {
         let files = self.extension_storage.0.get_mut(id)?;
-        let old = *files;
-        files.cache = 0;
         if all {
-            files.preferences = 0;
+            let old = std::mem::take(files);
+            return Some(self.undoable(move |data| {
+                data.extension_storage.0.insert(id, old);
+            }));
         }
+        let cache = std::mem::take(&mut files.cache);
         Some(self.undoable(move |data| {
-            data.extension_storage.0.insert(id, old);
+            data.extension_storage.0.entry(id).or_default().cache = cache;
         }))
     }
 }
@@ -112,7 +128,7 @@ impl Screen for ExtensionStorage {
             };
             self.pending = Some((ext.id, all));
             let body = if all {
-                "This removes cached files and resets local preferences."
+                "This removes cached files, saved entries and local preferences."
             } else {
                 "Only downloaded files will be removed. Your preferences will stay."
             };
@@ -132,12 +148,8 @@ impl Screen for ExtensionStorage {
         };
         let s = space();
         let used = data.extension_storage.bytes(ext.id);
-        let files = data
-            .extension_storage
-            .0
-            .get(ext.id)
-            .copied()
-            .unwrap_or_default();
+        let empty = Files::default();
+        let files = data.extension_storage.0.get(ext.id).unwrap_or(&empty);
         let mut content = Column::new()
             .with_gap(s.s4)
             .push(SectionTitle::new(ext.name))
