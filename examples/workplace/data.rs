@@ -162,7 +162,6 @@ pub struct Chat {
     pub unread: usize,
     pub muted: bool,
     pub pinned: bool,
-    pub draft: String,
 }
 impl Chat {
     pub fn last(&self) -> Option<&Said> {
@@ -571,7 +570,6 @@ impl Data {
             delivery,
         });
         chat.unread = 0;
-        chat.draft.clear();
         self.changed();
         Some(id)
     }

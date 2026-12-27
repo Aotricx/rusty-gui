@@ -195,6 +195,13 @@ enum Writing {
     Change(u64),
 }
 
+fn composer() -> Composer {
+    Composer::new(ComposerStyle::Minimal)
+        .with_placeholder("Write a message")
+        .with_audio(false)
+        .with_footer(false)
+}
+
 pub struct Chats {
     desk: Desk,
     columns: Shared<PageColumns>,
@@ -212,6 +219,7 @@ pub struct Chats {
     about: Slot,
     stop: Shared<IconButton>,
     composer: Shared<Composer>,
+    drafts: HashMap<&'static str, (Composer, Writing)>,
     info: Shared<IconButton>,
     details: Slot,
     mute: Shared<Switch>,
@@ -238,12 +246,7 @@ impl Chats {
         let history_slot = slot(Space::fill());
         let offline = slot(Space::fixed(0., 0.));
         let about = slot(Space::fixed(0., 0.));
-        let composer = shared(
-            Composer::new(ComposerStyle::Minimal)
-                .with_placeholder("Write a message")
-                .with_audio(false)
-                .with_footer(false),
-        );
+        let composer = shared(composer());
         let details = slot(Space::fill());
         let info = shared(IconButton::new(IconName::Info, "Show who takes part"));
         let chats = Column::new()
@@ -297,6 +300,7 @@ impl Chats {
                     .with_size(IconButtonSize::Sm),
             ),
             composer,
+            drafts: HashMap::new(),
             info,
             details,
             mute: shared(Switch::new("")),
@@ -311,7 +315,15 @@ impl Chats {
     fn show(&mut self, id: &'static str, at: Option<u64>) {
         let store = self.desk.store.clone();
         if self.open != id {
-            self.keep_draft();
+            // The composer also owns the attachments, selection and undo history.
+            let (next, writing) = self
+                .drafts
+                .remove(id)
+                .unwrap_or_else(|| (composer(), Writing::New));
+            let previous = std::mem::replace(&mut *self.composer.borrow_mut(), next);
+            if !self.open.is_empty() {
+                self.drafts.insert(self.open, (previous, self.writing));
+            }
             self.open = id;
             self.rows.borrow_mut().clear();
             let data = store.borrow();
@@ -335,11 +347,10 @@ impl Chats {
             put(&self.history_slot, history.clone());
             self.history = Some(history);
             self.known = chat.said.len();
-            self.composer.borrow_mut().set_value(chat.draft.clone());
             let mut columns = self.columns.borrow_mut();
             columns.set_title(1, &chat.title);
             drop((columns, data));
-            self.write(Writing::New);
+            self.write(writing);
         }
         if let (Some(message), Some(history)) = (at, &self.history) {
             history
@@ -352,15 +363,6 @@ impl Chats {
     fn read_what_is_shown(&self) {
         if self.columns.borrow().visible().contains(&1) {
             self.desk.store.borrow_mut().read_chat(self.open);
-        }
-    }
-    fn keep_draft(&mut self) {
-        let words = match self.writing {
-            Writing::Change(_) => String::new(),
-            _ => self.composer.borrow().value().to_owned(),
-        };
-        if let Some(chat) = self.desk.store.borrow_mut().chat_mut(self.open) {
-            chat.draft = words;
         }
     }
     /// Says above the field what the next message is.

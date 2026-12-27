@@ -75,7 +75,6 @@ fn chats() -> Vec<Chat> {
         unread: 0,
         muted: false,
         pinned: false,
-        draft: String::new(),
     };
     let mut long = long_history(&mut id);
     let i = &mut id;
