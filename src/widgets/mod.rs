@@ -355,6 +355,7 @@ pub mod dialog;
 pub mod diff_view;
 pub mod drag_list;
 pub mod email;
+pub mod event_month;
 pub mod fields;
 pub mod figures;
 pub mod file_browser;
@@ -477,6 +478,7 @@ pub use dialog::{
 pub use diff_view::DiffView;
 pub use drag_list::{DragItem, DragList, DropZone};
 pub use email::{EmailAction, EmailView};
+pub use event_month::{EventMonth, MonthAction};
 pub use file_browser::{BrowserEntry, BrowserRequest, FileBrowser};
 pub use file_collection::{FileCollection, FileItem, FileLayout};
 pub use file_preview::{FileContent, FilePreview};

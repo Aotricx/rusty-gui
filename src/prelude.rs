@@ -109,6 +109,7 @@ pub use crate::widgets::agent::workbench::{
     ToolEffect, ToolPermission, VariableKind,
 };
 pub use crate::widgets::day_segments::{DaySegment, Lane, SegmentError, SegmentState, arrange_day};
+pub use crate::widgets::event_month::{EventMonth, MonthAction};
 pub use crate::widgets::{
     ActionStrip, ActivityIndicator, ActivityRail, ActivityState, ActivityStep, AdaptivePanel,
     Agenda, AgendaAction, AgentAvatar, AgentCard, AgentPointer, AnimatedImage, ArtifactAction,

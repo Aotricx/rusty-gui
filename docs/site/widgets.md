@@ -72,6 +72,8 @@ Data Visualization & Agent Activity
 
 Use `Calendar` to choose a date and `Agenda` for invitations. For a schedule, split each occurrence at local midnight into `DaySegment` values with the same key. The end minute is exclusive and can be 1440. `arrange_day` separates overlapping timed events into columns and leaves all-day events for the date header.
 
+`EventMonth` shows six weeks. Move by day or week with the arrows and by month with Page Up or Page Down. Tab through the selected day's appointments and press Enter to open one. Select an empty space to start a draft. On a phone, tap the date first, then choose an event or New event. Handle `MonthAction::More` by opening the requested day or week. See `examples/schedule.rs`.
+
 ## Characters and reactions
 
 Small animated figures that act out what an agent does, and the marks people leave on what it says. The guide to [characters and reactions](characters.md) has an example, the states and the keys of each one.

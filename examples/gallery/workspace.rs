@@ -189,6 +189,7 @@ pub(super) fn calendar() -> Page {
                 ],
             ),
             panel("", vec![flow(vec![linked!(today), linked!(sample_day)])]),
+            panel("", vec![single(schedule::month())]),
             panel(
                 "",
                 vec![
