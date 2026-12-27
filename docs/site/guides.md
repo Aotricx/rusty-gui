@@ -21,6 +21,8 @@ caption: The gallery section, running here. Send a photo, start the tour and pul
 
 Put an `AttachmentTray` inside a `MessageBubble` and let the history scroll. Give each file a stable ID and use `AttachmentItem::with_actions` to choose its commands. At large text sizes, commands move below the preview when they would crowd the filename. Read `take_event()` to find the requested action and file ID.
 
+For a long conversation use a `WidgetList` with a `ReadingPosition`. When space is tight, the Jump to latest button shows a down arrow and the new message count. Its full name stays available to screen readers.
+
 ## ToastStack
 
 Short messages above your window. New ones come in at the edge and push the older ones back. Pointing at them spreads them out and stops their time. A title may take two lines, and on a phone the button goes below a longer message.

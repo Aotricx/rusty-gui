@@ -7,7 +7,6 @@ pub(super) struct History<K> {
     divider: WidgetId,
     line: Rect,
     jump: Button,
-    count: usize,
     button: Rect,
     focused: bool,
     held: bool,
@@ -20,7 +19,6 @@ impl<K: Clone + Eq + Hash> WidgetList<K> {
     pub fn with_reading_position(mut self, position: ReadingPosition<K>) -> Self {
         self.history = Some(History {
             jump: Button::new(position.jump_label()).with_round(true),
-            count: position.badge(),
             position,
             divider: WidgetId::next(),
             line: Rect::ZERO,
@@ -114,9 +112,16 @@ impl<K: Clone + Eq + Hash> WidgetList<K> {
             h.held = false;
             return None;
         }
-        if h.count != h.position.badge() && !h.held {
-            h.count = h.position.badge();
-            h.jump = Button::new(h.position.jump_label()).with_round(true);
+        let name = h.position.jump_label();
+        if !h.held {
+            h.jump.set_label(&name);
+            let natural = Constraints::loose(Size::new(f32::INFINITY, view.height));
+            if h.jump.measure(natural, c).width > view.width {
+                match h.position.badge() {
+                    0 => h.jump.set_label("↓ Latest"),
+                    count => h.jump.set_label(&format!("↓ {count} new")),
+                }
+            }
         }
         let size = h.jump.measure(Constraints::loose(view.size()), c);
         h.button = Rect::new(
@@ -132,7 +137,11 @@ impl<K: Clone + Eq + Hash> WidgetList<K> {
                 .is_some_and(|i| self.positions.top(i) - self.scroll.offset_y < self.bounds.height)
         });
         let ctx = h.context(self.id, c);
-        Some(h.jump.layout(h.button, &ctx))
+        let mut node = h.jump.layout(h.button, &ctx);
+        if let Some(semantics) = &mut node.semantics {
+            semantics.name = Some(name);
+        }
+        Some(node)
     }
 }
 
