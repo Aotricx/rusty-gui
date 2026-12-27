@@ -119,6 +119,8 @@ fn every_page_reflows_and_audits_at_both_scroll_limits(compact: bool) {
             ("fields", "TagInput"),
             ("guides", "KanbanBoard"),
             ("agents", "Plan"),
+            ("studio", "Availability"),
+            ("charts", "SeriesChart"),
         ] {
             let mut host = mount(section, mode, compact);
             if compact && matches!(section, "runs" | "desktop" | "browser" | "agents") {
@@ -694,6 +696,9 @@ fn every_page_audits_in_both_densities(width: u32, compact: bool) {
                 "fields",
                 "guides",
                 "agents",
+                "studio",
+                "charts",
+                "scenes",
             ] {
                 let mut host = mount(section, mode, compact);
                 host.width = width;

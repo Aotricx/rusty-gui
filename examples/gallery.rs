@@ -1,7 +1,4 @@
-//! Interactive gallery. Run with --section themes|controls|surfaces|data|overlays|composers|files|calendar|email|runs|desktop|code|browser|characters|workbench|media|voice|figures|fields|guides|studio, --light and/or --snapshot FILE.
-//! Interactive gallery. Run with --section themes|controls|surfaces|data|overlays|composers|files|calendar|email|runs|desktop|code|browser|characters|workbench|media|voice|figures|fields|guides|agents, --light and/or --snapshot FILE.
-//! Interactive gallery. Run with --section themes|controls|surfaces|data|overlays|composers|files|calendar|email|runs|desktop|code|browser|characters|workbench|media|voice|figures|fields|guides|charts, --light and/or --snapshot FILE.
-//! Interactive gallery. Run with --section themes|controls|surfaces|data|overlays|composers|files|calendar|email|runs|desktop|code|browser|characters|workbench|media|voice|figures|fields|guides|scenes, --light and/or --snapshot FILE.
+//! Interactive gallery. Run with --section and a name of `gallery/sections.rs` (themes, controls, data, agents…), --light and/or --snapshot FILE.
 use rusty_gui::{platform::headless::HeadlessHost, *};
 use std::{cell::RefCell, rc::Rc};
 
@@ -62,6 +59,8 @@ mod studio;
 pub(crate) mod voice;
 
 type Layers = Rc<RefCell<LayerStack>>;
+/// A widget to show, and its name.
+type Sample = (&'static str, fn() -> Box<dyn Widget>);
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Navigation {
@@ -94,11 +93,11 @@ impl Navigation {
             .fold(0., f32::max);
         Self::Short(if narrow <= single {
             SECTIONS.len()
-        } else if narrow <= slot(10, s.s3) {
+        } else if narrow <= slot(SECTIONS.len().div_ceil(2), s.s3) {
             // Two even rows.
-            10
+            SECTIONS.len().div_ceil(2)
         } else if narrow <= slot(5, s.s3) {
-            // Four even rows.
+            // Rows of five.
             5
         } else {
             4
@@ -1936,16 +1935,17 @@ impl Widget for GalleryApp {
             ));
         }
         // The samples of a page, and how many of them stand in its first column.
-        let samples = match page {
-            14 => Some((&workbench::SAMPLES[..], 6)),
-            16 => Some((&voice::SAMPLES[..], 2)),
-            17 => Some((&figures::SAMPLES[..], 3)),
-            18 => Some((&fields::SAMPLES[..], 4)),
-            19 => Some((&guides::SAMPLES[..], 3)),
-            20 => Some((studio::SAMPLES, studio::SAMPLES.len().div_ceil(2))),
-            20 => Some((&agents::SAMPLES[..], agents::SAMPLES.len().div_ceil(2))),
-            20 => Some((charts::SAMPLES, charts::SAMPLES.len().div_ceil(2))),
-            20 => Some((scenes::SAMPLES, 4)),
+        let half = |samples: &'static [Sample]| Some((samples, samples.len().div_ceil(2)));
+        let samples = match SECTIONS[page].0 {
+            "workbench" => Some((&workbench::SAMPLES[..], 6)),
+            "voice" => Some((&voice::SAMPLES[..], 2)),
+            "figures" => Some((&figures::SAMPLES[..], 3)),
+            "fields" => Some((&fields::SAMPLES[..], 4)),
+            "guides" => Some((&guides::SAMPLES[..], 3)),
+            "studio" => half(studio::SAMPLES),
+            "agents" => half(&agents::SAMPLES),
+            "charts" => half(charts::SAMPLES),
+            "scenes" => half(scenes::SAMPLES),
             _ => None,
         };
         if let Some((samples, first)) = samples.filter(|_| self.pages[page][0].is_empty()) {
