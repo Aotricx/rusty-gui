@@ -176,3 +176,18 @@ fn unfinished_mail_survives_opening_another_message_and_undoing_discard() {
             .any(|m| m.folder == "drafts" && !m.files.is_empty())
     );
 }
+
+#[test]
+fn forward_quotes_the_latest_message_in_a_conversation() {
+    let (mut host, store) = wide("message");
+    press(&mut host, "Forward");
+    press(&mut host, "To");
+    host.type_text("grace@example.com");
+    host.press_key(Key::Enter);
+    press(&mut host, "Send");
+    let data = store.borrow();
+    let sent = data.mails.last().unwrap();
+    assert_eq!(sent.folder, "sent");
+    assert!(sent.body.contains("thank you for the visit"));
+    assert_eq!(sent.files[0].name, "Offer 2041.pdf");
+}

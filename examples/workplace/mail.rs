@@ -313,7 +313,9 @@ impl Mails {
             }
         };
         let others = mail.to.iter().chain(&mail.cc);
-        let others = others.filter(|a| *a != me && **a != mail.from.1);
+        let others = others.filter(|a| {
+            *a != me && **a != mail.from.1 && !(mail.from.1 == me && Some(*a) == mail.to.first())
+        });
         let draft = match how {
             "forward" => Draft {
                 subject: subject("Fwd:"),
@@ -681,7 +683,7 @@ impl Screen for Mails {
         if let (Some(action), Some(open)) = (command, self.open) {
             let ids = match action.as_str() {
                 "reply" | "all" | "forward" => {
-                    vec![self.shown.last().map_or(open, |m| m.id)]
+                    vec![self.shown.first().map_or(open, |m| m.id)]
                 }
                 _ => {
                     let data = self.desk.store.borrow();
