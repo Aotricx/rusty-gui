@@ -49,6 +49,8 @@ plan.set_step_state(1, ActivityState::Done);
 
 Tap the title or press Enter or Space to fold the plan. After three dropped steps, tap Show more or reach it with Tab and press Enter. Changes last one revision. An empty reason clears all marks.
 
+When a run ends early, `set_stopped(Some("Cancelled by you"))` says so on the card, open or closed. Working and waiting steps show as stopped and queued ones as not started. `set_stopped(None)` shows their states again.
+
 Exact step text identifies a step. Repeated names match in order. Steps follow the incoming order. Matching steps keep their state. Use `set_step_state` to report progress separately.
 
 ## ContextMap
@@ -76,7 +78,7 @@ Tap a group with a preview or use Up, Down and Enter to read the opening lines. 
 
 ## ToolWaterfall
 
-`ToolWaterfall` uses each call’s start offset and parent to show which calls ran together and which child is waiting. A run step’s active duration alone cannot locate it on this clock. Blue bars have finished, a dot at the end marks running work and a cross marks failure. Use `push` for each `ToolSpan` and `under(parent_index)` to nest it. `set_wait` surfaces a known blocker. Call `update` when activity resumes. Expand a call for its parent and exact timings.
+`ToolWaterfall` uses each call’s start offset and parent to show which calls ran together and which child is waiting. A run step’s active duration alone cannot locate it on this clock. Blue bars have finished, a dot at the end marks running work and a cross marks failure. Use `push` for each `ToolSpan` and `under(parent_index)` to nest it. `set_wait` surfaces a known blocker. Call `update` when activity resumes. `set_error` marks a failed call and shows your short reason on its row. `set_stopped` ends a run early: finished calls keep their results, running ones show as stopped and pending ones as not started. Expand a call for its parent and exact timings.
 
 ```shot
 name: widget-tool-waterfall
@@ -95,11 +97,13 @@ calls.set_wait(i, "Waiting for departure times");
 assert_eq!(calls.elapsed_ms(), 900);
 ```
 
-Tap a call or use Up, Down and Enter. List each parent before its children and keep each branch together. An invalid parent leaves a root call. Supply observed durations because the widget never runs a clock. Try `--widget tool-waterfall`.
+Tap a call or use Up, Down and Enter. List each parent before its children and keep each branch together. An invalid parent leaves a root call. Supply observed durations because the widget never runs a clock.
+
+More than six calls are shown a page at a time, the newest first in view. The arrows move to earlier and later calls, and a page stays where it is while new calls arrive. When a call failed, **Failed** shows only the failures. Try `--widget tool-waterfall`.
 
 ## HandoffCard
 
-`HandoffCard` lets a person take over paused work and hand it back. The avatar and name identify who handed it over. Set `with_progress` and `with_next` for the briefing. Consume `take_request()` once and call `resolve` with the result. On failure the task stays with its owner and the person can retry. The host controls ownership and permissions.
+`HandoffCard` lets a person take over paused work and hand it back. The avatar and name identify who handed it over. Set `with_progress` and `with_next` for the briefing. Consume `take_request()` once and call `resolve` with the result. On failure the task stays with its owner, the card says what could not be done above the button and the person can retry. The host controls ownership and permissions.
 
 ```shot
 name: widget-human-handoff
@@ -121,7 +125,7 @@ Tap the action or use Tab and Enter. The card waits for a host reply. Resolve a 
 
 ## UsageStream
 
-`UsageStream` shows where a run spent tokens and which turn cost the most. Append a `UsageTurn` with input and output counts, then call `set_price` when the charge arrives. Prices are millionths of a shared currency. `total_micros` remains absent until every price arrives. Expand any turn for the running subtotal.
+`UsageStream` shows where a run spent tokens and which turn cost the most. Append a `UsageTurn` with input and output counts, then call `set_price` when the charge arrives. Prices are millionths of a shared currency. `total_micros` remains absent until every price arrives. With no price at all the card says that the cost is unknown and counts tokens only. Expand any turn for the running subtotal.
 
 ```shot
 name: widget-usage-stream

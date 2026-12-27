@@ -11,6 +11,7 @@
 - **`ColorPicker`** Preview a color against a background and see whether it has enough contrast for ordinary or large text. [Studio](docs/site/studio.md)
 - **`Tabs::with_sideways_scroll()`** keeps full page names in one row on phones. Swipe to browse while the page stays open. The gallery uses it on compact screens.
 - `SeriesChart` shows when results are empty, loading or unavailable. Screen readers announce the change and old values stay out of clipboard exports.
+- **A run that goes wrong reads better.** `ToolWaterfall::set_error` shows why a call failed on its row, and `set_stopped` on `ToolWaterfall` and `Plan` shows where a run ended early. More than six tool calls are now shown a page at a time, with arrows and a filter for failures. `UsageStream` says the cost is unknown instead of `$0.00` when no price has arrived. `HandoffCard` names the transfer that failed next to its button. `HandoffGraph` counts failed agents and shows a long name whole. No host changes are needed.
 - **`Dialog::with_fitted_content`** sizes a dialog or phone sheet to its own actions. They line up with the title and scroll when space is short.
 - A link in a `MarkdownView` shows its hover at once when the wheel turns over it at the end of a page.
 - **`List::set_row_avatar_pair`** places two overlapping faces in a group row. The row keeps its usual keyboard and pointer actions.

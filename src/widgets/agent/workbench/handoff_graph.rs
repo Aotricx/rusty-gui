@@ -34,7 +34,7 @@ pub enum HandoffState {
     Passing,
     /// The other agent has it.
     Accepted,
-    /// The other agent sent it back to be changed.
+    /// `from` sends it back to `to` to be changed.
     Returned,
 }
 
@@ -630,7 +630,7 @@ impl HandoffGraph {
         let name = index.map_or("a contributor", |i| self.agents[i].name.as_str());
         let reason = match delivery {
             Some(h) if h.state == HandoffState::Returned => {
-                format!("“{}” was sent back to {name}.", h.what)
+                format!("{name} sent “{}” back.", h.what)
             }
             Some(h) if h.state == HandoffState::Passing => {
                 format!("“{}” is on its way from {name}.", h.what)
@@ -673,10 +673,19 @@ impl HandoffGraph {
             .iter()
             .filter(|a| a.state == ActivityState::Working)
             .count();
-        format!(
+        let mut text = format!(
             "{}, {working} working",
             count(self.agents.len(), "agent", "agents")
-        )
+        );
+        let failed = self
+            .agents
+            .iter()
+            .filter(|a| a.state == ActivityState::Failed)
+            .count();
+        if failed > 0 {
+            text.push_str(&format!(", {failed} failed"));
+        }
+        text
     }
 
     fn paint_box(&self, d: &mut Doc, i: usize, r: Rect, m: &Metrics, t: &Theme) {
@@ -740,16 +749,25 @@ impl HandoffGraph {
         let button = "Open";
         let bw = super::button_width(button, m, ctx);
         let title = format!("{}, {}", a.name, a.state.label().to_lowercase());
-        let head = Rect::new(ix, yy, (iw - bw - s.s2).max(1.), m.row);
-        d.strong(head, &title, m.copy, p.text);
+        let beside = (iw - bw - s.s2).max(1.);
+        // A name too long to stand beside the button is shown whole, with the button below.
+        let fits = width_of(&title, m.copy, FontWeight::SemiBold) <= beside;
+        let open = if fits {
+            d.strong(Rect::new(ix, yy, beside, m.row), &title, m.copy, p.text);
+            Rect::new(ix + iw - bw, yy, bw, m.row)
+        } else {
+            yy += s.s1;
+            yy += d.para(ix, yy, iw, &title, m.copy, p.text) + s.s1;
+            Rect::new(ix, yy, bw, m.row)
+        };
         d.stop(
-            Stop::new(
-                OPEN,
-                Rect::new(ix + iw - bw, yy, bw, m.row),
-                format!("Open {}", a.name),
-            )
-            .labelled(button)
-            .chrome(Chrome::Button(ButtonVariant::Ghost)),
+            Stop::new(OPEN, open, format!("Open {}", a.name))
+                .labelled(button)
+                .chrome(Chrome::Button(if fits {
+                    ButtonVariant::Ghost
+                } else {
+                    ButtonVariant::Secondary
+                })),
         );
         yy += m.row + s.s1;
         if !a.task.is_empty() {
