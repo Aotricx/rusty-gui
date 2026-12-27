@@ -165,8 +165,10 @@ pub use crate::widgets::{
     AgentRunsVariant,
 };
 pub use crate::widgets::{
-    ConflictChoices, ConflictPart, ConflictSide, RowAlign, RowAnchor, RowPositions, Suggestion,
-    SuggestionGroup, SuggestionList,
+    ConflictChoices, ConflictPart, ConflictSide, ReadingPosition, WidgetList,
+};
+pub use crate::widgets::{
+    RowAlign, RowAnchor, RowPositions, Suggestion, SuggestionGroup, SuggestionList,
 };
 // Sound made visible.
 pub use crate::widgets::{

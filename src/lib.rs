@@ -194,10 +194,8 @@ pub use widgets::{
     ToolState, Toolbar, Tooltip, Transition, UptimeStatus, UptimeStrip, UsageLevel, VerticalSlider,
     VirtualList, VoiceCaption, VoiceEvent, VoiceSession, WindowRoot,
 };
-pub use widgets::{
-    ConflictChoices, ConflictPart, ConflictSide, RowAlign, RowAnchor, RowPositions, Suggestion,
-    SuggestionGroup, SuggestionList,
-};
+pub use widgets::{ConflictChoices, ConflictPart, ConflictSide, ReadingPosition, WidgetList};
+pub use widgets::{RowAlign, RowAnchor, RowPositions, Suggestion, SuggestionGroup, SuggestionList};
 // Sound made visible.
 pub use widgets::{
     ActivityCalendar, AnimatedNumber, BarChart, BarDirection, Gauge, GaugeZone, GlowFrame,

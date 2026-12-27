@@ -1,4 +1,5 @@
 //! A variable-height, keyed viewport for arbitrary widgets.
+mod reading;
 mod routing;
 use super::{RowAlign, RowPositions, row_gap, scrollable::report_wheel};
 use crate::{AccessAction, CornerRadii, input::Router};
@@ -39,6 +40,8 @@ pub struct WidgetList<K> {
     rows: HashMap<K, Live>,
     visible: Vec<K>,
     overscan: usize,
+    viewport_id: WidgetId,
+    history: Option<reading::History<K>>,
     frame: Rect,
     router: Router<K>,
     action_name: Option<ActionName<K>>,
@@ -67,6 +70,8 @@ impl<K: Clone + Eq + Hash> WidgetList<K> {
             rows: HashMap::new(),
             visible: vec![],
             overscan: 2,
+            viewport_id: WidgetId::next(),
+            history: None,
             frame: Rect::ZERO,
             router: Router::new(),
             action_name: None,
@@ -175,9 +180,12 @@ impl<K: Clone + Eq + Hash> WidgetList<K> {
             self.scroll.viewport_size = self.bounds.size();
             self.scroll.content_size =
                 Size::new(self.bounds.width, self.positions.top(count) - self.gap);
+            // Align above the jump button. ScrollState clamps the last
+            // page against the full height, where the button goes away.
+            let target_height = self.bounds.height - self.footer_height(c) + self.gap;
             let y = target
                 .as_ref()
-                .and_then(|(k, a)| self.positions.reveal(k, *a, self.bounds.height + self.gap))
+                .and_then(|(k, a)| self.positions.reveal(k, *a, target_height))
                 .or_else(|| anchor.as_ref().and_then(|a| self.positions.restore(a)))
                 .unwrap_or_default();
             self.scroll.set_offset(0., y);
@@ -215,7 +223,8 @@ impl<K: Clone + Eq + Hash> WidgetList<K> {
                 } else {
                     c.control_height()
                 };
-                self.positions.measure(&key, h + self.gap);
+                let divider = self.divider_height(&key, c);
+                self.positions.measure(&key, h + self.gap + divider);
                 changed = true;
             }
             if !changed {
@@ -246,7 +255,9 @@ impl<K: Clone + Eq + Hash> Widget for WidgetList<K> {
         self.frame = r;
         r.height = (r.height - crate::overlay::covered_below(r)).max(0.);
         self.bounds = r;
+        self.prepare_history();
         self.measure_window(c);
+        let jump = self.history_layout(c);
         let mut nodes = Vec::new();
         for row in self.rows.values_mut() {
             row.visible = false;
@@ -255,11 +266,19 @@ impl<K: Clone + Eq + Hash> Widget for WidgetList<K> {
             let Some(i) = self.positions.index(key) else {
                 continue;
             };
+            let divider = self.divider_height(key, c);
             let Some(row) = self.rows.get_mut(key) else {
                 continue;
             };
             let y = r.y + (self.positions.top(i) - self.scroll.offset_y);
-            row.rect = Rect::new(r.x, y, r.width, self.positions.height(key) - self.gap);
+            let full = Rect::new(r.x, y, r.width, self.positions.height(key) - self.gap);
+            row.rect = Rect::new(r.x, y + divider, r.width, full.height - divider);
+            let mut contents = Vec::new();
+            if divider > 0. {
+                if let Some(h) = &mut self.history {
+                    contents.push(h.divider_node(full, divider));
+                }
+            }
             row.visible = true;
             let ctx = self.router.child_ctx(self.id, key, row.widget.id(), c);
             let child = row.widget.layout(row.rect, &ctx);
@@ -270,12 +289,20 @@ impl<K: Clone + Eq + Hash> Widget for WidgetList<K> {
             if let Some(name) = &self.action_name {
                 semantics = semantics.named(name(key));
             }
+            contents.push(child);
             nodes.push(
-                LayoutNode::new(row.id, "Item", WidgetRole::Container, row.rect)
+                LayoutNode::new(row.id, "Item", WidgetRole::Container, full)
                     .with_interactive(self.action_name.is_some())
                     .with_semantics(semantics)
-                    .with_children(vec![child]),
+                    .with_children(contents),
             );
+        }
+        if let Some(jump) = jump {
+            let viewport =
+                LayoutNode::new(self.viewport_id, "Rows", WidgetRole::Container, self.bounds)
+                    .with_clip_policy(ClipPolicy::ScrollViewport)
+                    .with_children(nodes);
+            nodes = vec![viewport, jump];
         }
         LayoutNode::new(self.id, "WidgetList", WidgetRole::Container, r)
             .with_clip_policy(ClipPolicy::ScrollViewport)
@@ -313,10 +340,28 @@ impl<K: Clone + Eq + Hash> Widget for WidgetList<K> {
                 }
             }
         }
+        if let Some(h) = &self.history {
+            h.paint_line(canvas, c);
+        }
         canvas.pop_clip();
+        if let Some(h) = &self.history {
+            h.paint_jump(self.id, canvas, c);
+        }
     }
     fn handle_event(&mut self, e: &Event, c: &UiContext<'_>) -> EventResponse {
-        self.input(e, c)
+        let jump = self.jump_event(e, c).unwrap_or(EventResponse::IGNORED);
+        if jump.handled || jump.release_focus {
+            return jump;
+        }
+        let before = self.scroll.offset_y;
+        let result = jump.merge(self.input(e, c));
+        if before != self.scroll.offset_y {
+            let end = self.at_end();
+            if let Some(h) = &mut self.history {
+                h.position.observe(end);
+            }
+        }
+        result
     }
     fn wants_tick(&self) -> bool {
         self.rows
@@ -335,6 +380,9 @@ impl<K: Clone + Eq + Hash> Widget for WidgetList<K> {
         action: &AccessAction,
         c: &UiContext<'_>,
     ) -> EventResponse {
+        if let Some(response) = self.jump_action(target, action, c) {
+            return response;
+        }
         self.assist(target, action, c)
     }
 }
