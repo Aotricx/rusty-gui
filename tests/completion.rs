@@ -183,3 +183,14 @@ fn mouse_accepts_the_last_visible_command_from_a_large_catalog() {
     assert_eq!(h.widget.take_intent().unwrap().key, "99999");
     assert_eq!(h.widget.editor().value(), "é @Ada L→");
 }
+
+#[test]
+fn escape_while_waiting_cancels_a_late_result() {
+    let mut h = host(field());
+    let token = h.widget.begin(3..9).unwrap();
+    assert!(h.press_key(Key::Escape).handled);
+    assert!(!h.widget.supply(token, choices()));
+    assert!(h.widget.begin(3..9).is_none());
+    assert_eq!(h.focused, Some(h.widget.id()));
+    assert_eq!(h.widget.editor().value(), "é @Ada L→");
+}

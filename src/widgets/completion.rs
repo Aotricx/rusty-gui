@@ -378,6 +378,21 @@ impl<W: CompletionEditor> Widget for Completion<W> {
         {
             self.clear();
         }
+        // Escape can arrive before a provider has returned its first result.
+        if self.popup.is_none()
+            && self.query.is_some()
+            && ctx.is_focused(self.id())
+            && matches!(
+                e,
+                Event::KeyDown {
+                    key: Key::Escape,
+                    ..
+                }
+            )
+        {
+            self.dismiss();
+            return EventResponse::HANDLED_REPAINT;
+        }
         if self.popup.is_some() && !self.layer.top() {
             return EventResponse::IGNORED;
         }
