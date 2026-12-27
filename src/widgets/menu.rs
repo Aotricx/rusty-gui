@@ -390,6 +390,17 @@ impl Widget for MenuButton {
         action: &crate::AccessAction,
         ctx: &UiContext<'_>,
     ) -> EventResponse {
+        // Enter inside the open menu runs a command. A press named the trigger itself.
+        if target == self.id() && self.is_open() && matches!(action, crate::AccessAction::Press) {
+            if !self.layer.top() {
+                return EventResponse::IGNORED;
+            }
+            self.close();
+            return EventResponse {
+                request_focus: true,
+                ..EventResponse::HANDLED_REPAINT
+            };
+        }
         // ShowMenu opens the popup exactly like activating the trigger.
         let action = match action {
             crate::AccessAction::ShowMenu if !self.is_open() => &crate::AccessAction::Press,
