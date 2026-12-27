@@ -370,6 +370,15 @@ impl List {
     pub fn selected_index(&self) -> Option<usize> {
         self.selected
     }
+    /// Selects the row with this ID, as when the application opened something from elsewhere, and
+    /// brings it into view. `None`, or an ID that is not in the list, leaves nothing selected.
+    pub fn set_selected_id(&mut self, id: Option<&str>) {
+        self.selected = self
+            .items
+            .iter()
+            .position(|row| !row.disabled && Some(row.id.as_str()) == id);
+        self.reveal_selection = self.selected.is_some();
+    }
     /// Enabled row underneath the pointer.
     pub fn hovered_index(&self) -> Option<usize> {
         self.rows.hovered
