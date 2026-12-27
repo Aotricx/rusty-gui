@@ -150,6 +150,7 @@ impl FileCollection {
     /// Refresh with unique, stable keys. Rename and reorder preserve selection
     /// and accessibility identity. The indexed APIs still use the new order.
     pub fn set_keyed<K: Into<String>>(&mut self, items: impl IntoIterator<Item = (K, FileItem)>) {
+        let follow = self.reveal || self.selected.is_some_and(|i| self.visible().contains(&i));
         let selected = self.selected_key().map(str::to_owned);
         let scroll = self.list.scroll;
         let mut old: HashMap<_, _> = self.keys.drain(..).collect();
@@ -165,7 +166,7 @@ impl FileCollection {
         self.keys = keys;
         self.list.scroll = scroll;
         self.selected = selected.and_then(|key| self.keys.iter().position(|(k, _)| *k == key));
-        self.reveal = self.selected.is_some();
+        self.reveal = follow && self.selected.is_some();
     }
     /// Current selection in a keyed collection.
     #[must_use]

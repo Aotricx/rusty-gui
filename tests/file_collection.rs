@@ -365,3 +365,28 @@ fn keyed_context_uses_the_hit_item_after_scrolling_and_survives_rename() {
         }
     }
 }
+
+#[test]
+fn a_keyed_refresh_does_not_pull_the_reader_back_to_an_offscreen_selection() {
+    let mut h = host(false);
+    let folder = || {
+        entries(200)
+            .into_iter()
+            .enumerate()
+            .map(|(i, file)| (i.to_string(), file))
+    };
+    h.widget.set_keyed(folder());
+    let p = h.layout().children[0].bounds.center();
+    click(&mut h, p, p);
+    h.dispatch(&Event::Scroll {
+        pos: p,
+        delta_x: 0.,
+        delta_y: 1800.,
+        modifiers: Default::default(),
+    });
+    let visible = h.layout().children[1].id;
+    assert!(h.widget.bounds_for("0").is_none());
+    h.widget.set_keyed(folder());
+    assert_eq!(h.layout().children[1].id, visible);
+    assert_eq!(h.widget.selected_key(), Some("0"));
+}
