@@ -70,7 +70,9 @@ sync_to_remote() {
   ssh -o BatchMode=yes -o ConnectTimeout=8 "$REMOTE_HOST" \
     "mkdir -p \"\$HOME/${remote_rel}\" \"\$HOME/${remote_rel}/.private/evidence\"" || return
   # A line that breaks halfway leaves files of two states there: half a copy is never built.
-  rsync -az --delete \
+  # A changed file gets the time of its arrival. With the time it has here, which can be before the
+  # last build there, Cargo would take it for the one it already compiled.
+  rsync -az --no-times --checksum --delete \
     --exclude '/target/' \
     --exclude '/.git' \
     --exclude '/.private/' \
@@ -155,6 +157,7 @@ Commands:
   fmt [cargo args...]       Run `cargo fmt --check`
   build [cargo args...]     Run `cargo build --all-targets`
   check-all                 Run fmt, clippy, Rust 1.85 and all tests side by side
+  share HOST...             Let new worktrees on these hosts begin with this one's finished build
   snapshot <example> [...]  Compile & render headless PNGs (syncing `.private/evidence/` locally)
   preview <example> [...]   Compile & launch a live native interactive window locally
 
@@ -186,6 +189,18 @@ case "$CMD" in
     echo "local-rs:  $(rustc --version 2>&1 || echo 'not installed')"
     ;;
 
+  share)
+    # Returns when each host has its copy of the sources. The compilers go on there.
+    [[ $# -gt 0 ]] || { echo "usage: ./scripts/dev.sh share HOST..." >&2; exit 2; }
+    for REMOTE_HOST in "$@"; do
+      REMOTE_REL="$(sync_to_remote)" || exit 1
+      ssh -o BatchMode=yes -o ConnectTimeout=8 "$REMOTE_HOST" \
+        "cd \"\$HOME/$REMOTE_REL\" && export PATH=\"\$HOME/.cargo/bin:\$PATH\" && rm -f .private/share.log && { setsid nohup bash scripts/same-place.sh --share > .private/share.log 2>&1 < /dev/null & } ; for try in \$(seq 60); do if grep -q '^ready' .private/share.log 2>/dev/null; then exit 0; fi; sleep 1; done; cat .private/share.log; exit 1" ||
+        { echo "[dev.sh] could not begin on $REMOTE_HOST" >&2; exit 1; }
+      echo "[dev.sh] new worktrees on $REMOTE_HOST begin with this build in a few minutes"
+    done
+    ;;
+
   cargo|check|test|clippy|fmt|build|check-all)
     ARGS=("$@")
     case "$CMD" in
@@ -209,6 +224,10 @@ case "$CMD" in
       echo "[dev.sh] syncing to remote build host..."
       REMOTE_REL="$(sync_to_remote)" || exit 1
       echo "[dev.sh] running remotely: $CARGO_CMD"
+      case "$CMD ${1:-}" in
+        fmt*|check-all*) ;;
+        *) CARGO_CMD="bash ./scripts/same-place.sh $(printf '%q' "$CARGO_CMD")" ;;
+      esac
       run_remote "$REMOTE_REL" "$CARGO_CMD"
     else
       echo "[dev.sh] running locally: $CARGO_CMD"
@@ -231,7 +250,7 @@ case "$CMD" in
       echo "[dev.sh] syncing to remote build host..."
       REMOTE_REL="$(sync_to_remote)" || exit 1
       echo "[dev.sh] rendering snapshot remotely: $CARGO_CMD"
-      run_remote "$REMOTE_REL" "$CARGO_CMD"
+      run_remote "$REMOTE_REL" "bash ./scripts/same-place.sh $(printf '%q' "$CARGO_CMD")"
       sync_evidence_from_remote "$REMOTE_REL"
       echo "[dev.sh] synced snapshots into $REPO_ROOT/.private/evidence/"
     else
