@@ -725,3 +725,40 @@ fn a_line_that_waits_for_its_words_is_read_once_it_has_some() {
     status.borrow_mut().set_text("Saved.");
     assert_eq!(heard(&mut host), ["Saved."]);
 }
+
+#[test]
+fn a_button_and_a_line_follow_a_value_without_code_in_the_app() {
+    let water = shared(Checkbox::new("Water the plants"));
+    let start = shared(Button::new(""));
+    let (one, two) = (water.clone(), water.clone());
+    let page = Column::new()
+        .push(water)
+        .push(follow(start.clone(), move |button| {
+            let done = one.borrow().is_checked();
+            let words = if done { "All done" } else { "Start" };
+            button.borrow_mut().set_label(words);
+        }))
+        .push(follow(Text::new(""), move |line| {
+            line.set_text(if two.borrow().is_checked() {
+                "1 of 1"
+            } else {
+                ""
+            });
+        }));
+    let screen = WindowRoot::new(page);
+    let mut host = HeadlessHost::new(screen, Theme::default_dark(), 640, 300, 1., false);
+    let place = |h: &mut Host<Column>, name: &str| {
+        let tree = h.accessibility_tree();
+        let found = tree.iter().find(|n| n.label == name).map(|n| n.bounds);
+        found
+    };
+    let narrow = place(&mut host, "Start").unwrap();
+    assert!(place(&mut host, "1 of 1").is_none());
+    host.click_on("Water the plants").unwrap();
+    let wide = place(&mut host, "All done").unwrap();
+    assert!(wide.width > narrow.width, "it has room for the new words");
+    assert!(place(&mut host, "1 of 1").is_some());
+    host.click_on("All done").unwrap();
+    assert!(start.borrow_mut().was_clicked());
+    assert!(host.audit().is_empty());
+}

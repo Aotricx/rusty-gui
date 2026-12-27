@@ -6,6 +6,7 @@ What nearly every application does after its first window: a page that scrolls, 
 | --- | --- |
 | Place fields and buttons so that they use the width | [A page and its rows](#a-page-and-its-rows) |
 | Show controls for a list that grows and shrinks | [A list that changes](#a-list-that-changes) |
+| Let a text or a button say how things stand | [Words that follow a value](#words-that-follow-a-value) |
 | Keep data until the next start | [Keep a list](#keep-a-list) |
 | React to Ctrl+F or Delete | [Shortcuts](#shortcuts) |
 | Offer light and dark, or your own colors | [Light, dark and your colors](#light-dark-and-your-colors) |
@@ -65,6 +66,32 @@ assert_eq!(list.borrow().len(), 3);
 ```
 
 That is right for some dozens of controls. For rows of text take [`List`](../AI-GUIDE.md) and give it the new rows with `set_items`. For thousands take `VirtualList`, or `WidgetList` when each row has controls. They only build what is in view.
+
+## Words that follow a value
+
+`follow` keeps a widget up to date by itself. Give it the widget and what to do with it before it is shown:
+
+```rust
+use rusty_gui::prelude::*;
+
+let editing = shared(Checkbox::new("Arrange the cards"));
+let field = shared(TextBox::new());
+
+let page = Column::new()
+    .push(editing.clone())
+    .push(field.clone())
+    .push(follow(Text::new(""), {
+        let field = field.clone();
+        move |line| line.set_text(format!("{} letters", field.borrow().value().chars().count()))
+    }))
+    .push(follow(Button::new(""), move |button| {
+        let on = editing.borrow().is_checked();
+        button.set_label(if on { "Done" } else { "Arrange" });
+    }));
+# drop(page);
+```
+
+It runs after every event the window handles, so read a value there and leave slow work out. To ask such a button `was_clicked()`, follow a clone of its `shared` handle.
 
 ## Keep a list
 

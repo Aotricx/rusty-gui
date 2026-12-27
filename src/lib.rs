@@ -131,7 +131,10 @@ pub use theme::{
 pub use theme_presets::{
     BUILTIN_PRESETS, DATA_PALETTE_LEN, ThemePreset, ThemeSelection, data_color,
 };
-pub use widget::{LayerEntry, LayerKind, LayerStack, Shared, UiContext, Widget, WidgetId, shared};
+pub use widget::{
+    Following, LayerEntry, LayerKind, LayerStack, Shared, UiContext, Widget, WidgetId, follow,
+    shared,
+};
 pub use widgets::FileTarget;
 pub use widgets::MatrixView;
 pub use widgets::agent::quota_window::{QuotaWindow, ResetState};

@@ -98,7 +98,8 @@ pub use crate::tree::{
     DeclarativeWidget, Element, EventStatus, MessageSink, ReconcileReport, Tree, WidgetOperation,
 };
 pub use crate::widget::{
-    LayerEntry, LayerKind, LayerStack, Shared, UiContext, Widget, WidgetId, shared,
+    Following, LayerEntry, LayerKind, LayerStack, Shared, UiContext, Widget, WidgetId, follow,
+    shared,
 };
 pub use crate::widgets::FileTarget;
 pub use crate::widgets::MatrixView;

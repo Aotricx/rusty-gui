@@ -4,6 +4,7 @@
 
 - **[Everyday tasks](docs/site/everyday.md)** is a new guide for what comes after the first window: a page that scrolls, a list that changes and is kept, shortcuts, your own colors, and a table with a filter.
 - **`NumberField`** asks for a number: typed, or changed with two buttons that go on while they are held and with the arrow keys. [Fields for more than text](docs/site/fields.md#numberfield)
+- **`follow`** keeps a text, the label of a button or any other widget up to date with a value, without code after each event. [Everyday tasks](docs/site/everyday.md#words-that-follow-a-value)
 - **`WindowRoot::scrolling`** shows a page that may be longer than the window. Its margin scrolls along and the bar stands at the edge of the window. Focus rings at the edge of any `Scrollable` are whole.
 - A `Row` whose child has `Sizing::fill()` fills the width in every `Column`, where it stayed as narrow as its words. A widget of your own around another one hands this on with the new `Widget::fills_width`.
 - `Row`, `Column`, `Grid`, `Stack` and `WrapRow` have `add`, `remove`, `clear` and `len` for a list that changes while it is shown. The keyboard stays on its control.
