@@ -246,6 +246,8 @@ fn daylight_handles_a_sunset_after_midnight() {
         SunDay::new("North", 240, 60, 30),
         SunDay::new("Bay", 390, 1140, 1250),
     ];
+    assert!(days[0].detail().contains("Now "));
+    assert_eq!(SunDay::new("Sunday", 345, 1190, None).detail(), "Sunday");
     assert_eq!(days[1].duration_minutes(), 1260);
     assert!(days[1].is_daylight());
     assert!(!days[2].is_daylight());
