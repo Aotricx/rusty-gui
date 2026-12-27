@@ -127,7 +127,20 @@ impl NavStrip {
         }
     }
     /// Replace the visible order, preserving selection even while its key is hidden.
+    /// Updating labels, icons or badges alone keeps a press or drag in progress.
     pub fn set_items(&mut self, items: impl IntoIterator<Item = NavItem>) {
+        let items: Vec<_> = items.into_iter().collect();
+        if self
+            .items
+            .iter()
+            .map(|i| &i.key)
+            .eq(items.iter().map(|i| &i.key))
+        {
+            for (old, new) in self.items.iter_mut().zip(items) {
+                *old = NavItem { id: old.id, ..new };
+            }
+            return;
+        }
         let cursor = self.items.get(self.cursor).map(|item| item.id);
         let old: HashMap<_, _> = self.items.drain(..).map(|i| (i.key, i.id)).collect();
         self.items.extend(items.into_iter().map(|mut i| {
@@ -614,9 +627,16 @@ impl Widget for NavStrip {
                 } else {
                     delta_y
                 };
-                if let Some(n) = self.wheel.steps(0., delta, ctx) {
-                    self.scroll(n);
+                if (delta < 0. && !self.arrow(Slot::Back))
+                    || (delta > 0. && !self.arrow(Slot::Next))
+                {
+                    self.wheel = RowWheel::default();
+                    return EventResponse::IGNORED;
                 }
+                let Some(n) = self.wheel.steps(0., delta, ctx) else {
+                    return EventResponse::IGNORED;
+                };
+                self.scroll(n);
             }
             Event::ContextMenu { pos } | Event::LongPress { pos } => {
                 if let Some(Slot::Item(i)) = self.hit(pos) {

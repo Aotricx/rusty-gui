@@ -163,3 +163,19 @@ fn tab_from_jump_enters_the_unread_row_without_losing_the_reading_position() {
     assert_eq!(h.widget.focused_key(), Some(&9_000));
     assert_eq!(h.widget.visible_keys().first(), Some(&9_000));
 }
+
+#[test]
+fn large_text_keeps_the_new_message_count_visible_on_a_phone() {
+    let mut list = WidgetList::new(0..50, |i| Text::new(format!("Note {i}")))
+        .with_reading_position(ReadingPosition::open(Some(5)));
+    list.arrived(38..50);
+    let theme = Theme::default_dark().with_text_scale(2.);
+    let mut h = HeadlessHost::new(list, theme, 320, 640, 2., true);
+    let jump = h.layout().children.pop().unwrap();
+    assert!(jump.label.contains("12"));
+    let natural =
+        Button::new(&jump.label).measure(Constraints::loose(Size::new(1000., 640.)), &h.context());
+    assert!(natural.width <= jump.bounds.width);
+    h.click_on("Jump to latest · 12 new").unwrap();
+    assert!(h.widget.at_end());
+}

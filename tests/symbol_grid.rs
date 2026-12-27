@@ -125,3 +125,18 @@ fn moving_down_uses_the_current_column_count_and_shows_the_name() {
         next.label.strip_prefix("Pencil ")
     );
 }
+
+#[test]
+fn reordering_recent_symbols_keeps_the_keyboard_choice() {
+    let mut symbols = grid();
+    symbols.set_recent(["pen", "star"]);
+    symbols.show_recent();
+    let mut h = HeadlessHost::new(symbols, Theme::default_light(), 320, 380, 2., true);
+    h.press_key(Key::Tab);
+    h.press_key(Key::ArrowDown);
+    h.press_key(Key::ArrowRight);
+    h.widget.set_recent(["dev", "pen", "star"]);
+    h.layout();
+    h.press_key(Key::Enter);
+    assert_eq!(h.widget.take_picked().as_deref(), Some("star"));
+}

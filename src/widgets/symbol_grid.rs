@@ -171,7 +171,8 @@ impl SymbolGrid {
     pub fn query(&self) -> &str {
         self.search.value()
     }
-    /// Sets recents in caller order, ignoring unknown and repeated IDs.
+    /// Sets recents in caller order, keeping the focused symbol if it is still present.
+    /// Unknown and repeated IDs are ignored.
     pub fn set_recent(&mut self, ids: impl IntoIterator<Item = impl AsRef<str>>) {
         let by_id: HashMap<_, _> = self
             .items
@@ -186,7 +187,11 @@ impl SymbolGrid {
             .filter(|i| seen.insert(*i))
             .collect();
         if matches!(self.group, Group::Recent) {
-            self.filter()
+            let focused = self.cursor.map(|i| self.matches[i]);
+            self.filter();
+            if let Some(item) = focused {
+                self.cursor = self.matches.iter().position(|&i| i == item);
+            }
         }
     }
     /// Shows only recent symbols matching the query.

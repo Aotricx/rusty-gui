@@ -40,6 +40,10 @@ Pressing the trigger of an open `MenuButton` or `Popover` again with a screen re
 
 When `FileTree::set_children` refreshes a folder, selection follows the file by path. If it has gone, the folder becomes selected. A refresh during a click cancels the press.
 
+Use `NavigationTree` for destinations such as mailboxes, including aliases and unread counts. Give each occurrence its own key. If you scroll away from the keyboard cursor, a count refresh through `set_nodes` keeps the view in place. Call `select` to reveal a destination explicitly.
+
+Use `NavStrip` for a reorderable row or rail of destinations. You can update badges with `set_items` during a drag. Keep the keys in the same order until the person drops the item. A changed order cancels the drag. At either end of the strip, further wheel movement in that direction passes to the surrounding page.
+
 ```demo
 route: browser
 title: File browser
@@ -187,6 +191,8 @@ Fields for More Than Text
 ## Messages, tours and boards
 
 Use `MessageBubble` for grouped messages with selectable text, reply previews, cards and receipts. Run `cargo run --example messages` for the conversation controls.
+
+Use `ReactionPicker` for the built-in animated marks or `ReactionStrip` for your own symbols, counts and participant names. For a searchable catalog, put `SymbolGrid` in the page's `Scrollable`. Call `set_recent` with symbol IDs in display order and `show_recent` to open that group. Updating the order keeps the keyboard on the same symbol if it is still present.
 
 What leads a person through work. The guide to [messages, tours and boards](guides.md) has the examples.
 
