@@ -7,6 +7,7 @@ use crate::{
     theme_presets::data_color,
     widgets::{Control, label, line_label},
 };
+mod funnel;
 mod goals;
 
 #[derive(Default)]

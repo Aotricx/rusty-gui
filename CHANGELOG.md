@@ -19,6 +19,7 @@
 - **Media cues** `RangeSlider::with_named_markers` identifies cuts and `with_kept_length` shows how much remains. [Studio](docs/site/studio.md)
 - **Group scheduling** `Availability::with_people` shows busy times by person and offers common openings. [Studio](docs/site/studio.md)
 
+- `SeriesChart::funnel` — Which stage loses the most people?
 - `SeriesChart::goals` compares actuals with optional goals. A check means reached. Use `most_behind_first()` to order by shortfall. Selection indices still refer to the input.
 
 - **`WeatherPanel`** shows the forecast in a strip of local hours. Choose an hour to see the sky and temperature in the local scale. See [Places and scenes](docs/site/scenes.md).
