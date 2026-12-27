@@ -49,7 +49,6 @@ mod speed_trip;
 mod street_map;
 pub use flight::FlightCard;
 pub use navigation::{Navigation, RouteStep, RouteTurn, draw_turn};
-pub use street_map::{Ground, Street, StreetMap};
 
 mod car_charge;
 pub use car_charge::*;

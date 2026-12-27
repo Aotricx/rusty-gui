@@ -11,7 +11,7 @@ caption: Drag the dome of the thermostat, dim the lamp or press a step of the ro
 
 | Subjects | Guide |
 | --- | --- |
-| Directions, speed and trips | [Travel](glance-travel.md) |
+| Directions, speed, trips and flights | [Travel](glance-travel.md) |
 | Temperature, light, energy and the car | [Home](glance-home.md) |
 | Heart rate, goals of the day and sleep | [Body and health](glance-body.md) |
 
