@@ -57,6 +57,7 @@ Pick the right built-in widget instead of hand-drawing chrome from scratch.
 | Checkbox (tri-state) | `Checkbox` | `Checkbox::new("Alerts").with_checked(true)`, `is_checked()` |
 | Radio option | `Radio` | `Radio::new("Private").with_selected(true)`, `is_selected()`. Clear the others when one is chosen, or use `SegmentedControl` or `PickList`, which do it themselves |
 | Toggle switch | `Switch` | `Switch::new("Auto-save").with_checked(true)`, `is_checked()` |
+| [Save a slider edit](../examples/slider_commit.rs) | `Slider`, `VerticalSlider` | Read `value()` for live feedback. Drain `take_committed()` after each event to save on release, key steps or assistive edits. |
 | Horizontal slider | `Slider` | `Slider::new(0.0, 100.0, 50.0).with_step(1.0)`, `value()` |
 | Vertical slider | `VerticalSlider` | `VerticalSlider::new(0.0, 100.0, 68.0)`, `value()` |
 | HSB color picker | `ColorPicker` | `ColorPicker::new(color)`, live 2D shade + hue slider + hex input |

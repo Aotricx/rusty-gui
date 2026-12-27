@@ -107,6 +107,8 @@ pub struct OrientedSlider<const VERTICAL: bool> {
     value: f32,
     step: f32,
     label: Option<String>,
+    drag_start: Option<f32>,
+    committed: Option<f32>,
 }
 
 impl<const VERTICAL: bool> OrientedSlider<VERTICAL> {
@@ -126,6 +128,8 @@ impl<const VERTICAL: bool> OrientedSlider<VERTICAL> {
             value: value.max(min).min(max),
             step: 1.,
             label: None,
+            drag_start: None,
+            committed: None,
         }
     }
     /// Sets the accessible name announced by assistive technology.
@@ -161,6 +165,21 @@ impl<const VERTICAL: bool> OrientedSlider<VERTICAL> {
                 snapped
             }
         };
+    }
+    /// Drains the last changed value from a completed drag, key step or assistive edit.
+    /// Read after dispatch. Programmatic updates and cancelled drags do not commit.
+    pub fn take_committed(&mut self) -> Option<f32> {
+        self.committed.take()
+    }
+    fn commit_change(&mut self, previous: f32) {
+        if previous != self.value {
+            self.committed = Some(self.value);
+        }
+    }
+    fn discrete(&mut self, next: f32) {
+        let previous = self.value;
+        self.set_value(next);
+        self.commit_change(previous);
     }
     control_accessors!();
 
@@ -244,7 +263,7 @@ impl<const VERTICAL: bool> Widget for OrientedSlider<VERTICAL> {
         }
         match action {
             AccessAction::SetValueNumber(v) if v.is_finite() => {
-                self.set_value(*v as f32);
+                self.discrete(*v as f32);
                 EventResponse::HANDLED_REPAINT
             }
             _ => keyboard_action(self, target, action, ctx),
@@ -277,24 +296,46 @@ impl<const VERTICAL: bool> Widget for OrientedSlider<VERTICAL> {
                 Key::End => self.max,
                 _ => return EventResponse::IGNORED,
             };
-            self.set_value(next);
+            self.discrete(next);
             return EventResponse::HANDLED_REPAINT;
         }
         let dragging = self.is_pressed();
+        if matches!(event, Event::FocusLost) {
+            self.drag_start = None;
+        }
         let (response, _) = self.control.handle(event, ctx);
         match event {
             Event::PointerDown {
                 pos,
                 button: MouseButton::Left,
                 ..
-            } if self.is_pressed() => self.update(*pos, ctx),
+            } if self.is_pressed() => {
+                self.drag_start = Some(self.value);
+                self.update(*pos, ctx);
+            }
             Event::PointerMove(pos)
             | Event::PointerUp {
                 pos,
                 button: MouseButton::Left,
                 ..
             } if dragging => {
+                // The touch host ends cancelled presses with a synthetic release at
+                // OUTSIDE. A real mouse release beyond the rail still sets an endpoint.
+                if matches!(event, Event::PointerUp { .. })
+                    && *pos == crate::Point::new(-1., -1.)
+                    && event
+                        .pointer_info()
+                        .is_some_and(|p| p.kind == crate::input::PointerKind::Touch)
+                {
+                    self.drag_start = None;
+                    return EventResponse::HANDLED_REPAINT;
+                }
                 self.update(*pos, ctx);
+                if matches!(event, Event::PointerUp { .. }) {
+                    if let Some(start) = self.drag_start.take() {
+                        self.commit_change(start);
+                    }
+                }
                 return EventResponse::HANDLED_REPAINT;
             }
             _ => {}
