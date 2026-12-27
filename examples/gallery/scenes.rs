@@ -36,8 +36,8 @@ pub const SAMPLES: &[(&str, fn() -> Box<dyn Widget>)] = &[
     ("daylight", || {
         Box::new(DaylightPanel::new([
             SunDay::new("Today", 351, 1162, 637),
-            SunDay::new("Tomorrow", 348, 1164, 824),
-            SunDay::new("Friday", 347, 1166, 1310),
+            SunDay::new("Tomorrow", 348, 1164, None),
+            SunDay::new("Friday", 347, 1166, None),
         ]))
     }),
     ("tide", || {

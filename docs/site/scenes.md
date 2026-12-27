@@ -83,7 +83,7 @@ Check sunrise, sunset and the hours of daylight.
 ```shot
 name: widget-daylight
 frame: window
-alt: A golden sun moving along an arc from sunrise to sunset
+alt: An orange sun moving along an arc from sunrise to sunset
 ```
 
 ```rust
@@ -94,7 +94,7 @@ let sun = DaylightPanel::new([SunDay::new("Today", 360, 1080, 570)]);
 
 Tap the arrows or use Left and Right to compare days. A dotted line shows the rest of the path.
 
-Supply local minutes after midnight for days with both events. The arc illustrates progress through the daylight window. Its height is illustrative.
+Supply local minutes after midnight for days with both events. Pass `None` for the current time on other dates. The arc illustrates progress through the daylight window. Its height is illustrative.
 
 ## TideChart
 

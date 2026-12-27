@@ -4,7 +4,7 @@
 
 - **`TideChart`** compares consecutive tide turns by time and water level.
 
-- **`DaylightPanel`** draws the path from sunrise to sunset and counts daylight across midnight.
+- **`DaylightPanel`** draws the path from sunrise to sunset and counts daylight across midnight. Omit the current minute on other dates.
 
 - **`WorldClock`** compares local dates and analogue clocks with local calling hours. The weather strip uses softer clouds and hides the sun behind precipitation.
 
