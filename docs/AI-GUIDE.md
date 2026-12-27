@@ -42,6 +42,7 @@ Pick the right built-in widget instead of hand-drawing chrome from scratch.
 |---|---|---|
 | Standard button | `Button` | `Button::new("Save").with_variant(ButtonVariant::Primary \| Secondary \| Ghost \| Danger).with_size(ButtonSize::Sm \| Md \| Lg)`, `was_clicked()` |
 | Keyed toolbar | `ActionStrip` | Chain `.action("open", "Open", Some(IconName::File), false)`, consume `take_action()`. For custom layouts call `start()`, `add()` or `tools()`, and include `nodes()` in the parent. Rows that scroll go between `scroll_in(Some(view))` and `scroll_in(None)`. See `examples/action_strip.rs`. |
+| Commands on a row | [`RevealActions`](../examples/reveal_actions.rs) | `RevealActions::new(content, actions)` reserves room before hover or keyboard focus. Compact mode shows commands directly. Use `set_pinned(true)` through a confirmation and `ActionPlacement::Below` for long commands. |
 | Icon-only button | `IconButton` | `IconButton::new(IconName::Plus, "Add").with_variant(...)`, `was_clicked()` |
 | Single-line text input | `TextBox` | `TextBox::new().with_placeholder("...").with_value("...").with_error(true)`, `value()`, `set_value(...)`, `was_submitted()` for Enter, blinking caret + selection + IME + undo/redo |
 | Multi-line text editor | `TextEditor` | `TextEditor::new().with_value("...")`, word wrap, vertical scroll, line/word navigation, undo/redo, clipboard |

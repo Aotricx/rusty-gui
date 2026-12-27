@@ -3,6 +3,8 @@
 mod drag_targets;
 #[path = "nav_strip.rs"]
 mod nav_strip;
+#[path = "reveal_actions.rs"]
+mod reveal_actions;
 use super::stage::{Parts, Stage};
 use rusty_gui::{
     CompareSlider, ContentFit, GuidedTour, KanbanBoard, KanbanCard, KanbanColumn, List,
@@ -363,13 +365,14 @@ pub fn compare() -> Box<dyn Widget> {
 
 /// Every sample by the name the example takes, in the order the gallery shows them.
 #[allow(clippy::type_complexity)]
-pub const SAMPLES: [(&str, fn() -> Box<dyn Widget>); 8] = [
+pub const SAMPLES: [(&str, fn() -> Box<dyn Widget>); 9] = [
     ("toast-stack", || Box::new(toasts())),
     ("guided-tour", || Box::new(tour())),
     ("stepper", || Box::new(order())),
     ("stepper-vertical", setup),
     ("drag-targets", drag_targets::sample),
     ("nav-strip", nav_strip::sample),
+    ("reveal-actions", reveal_actions::sample),
     ("kanban-board", board),
     ("compare-slider", compare),
 ];

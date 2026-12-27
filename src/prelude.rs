@@ -110,6 +110,7 @@ pub use crate::widgets::agent::workbench::{
 };
 pub use crate::widgets::drag_targets::{DragTarget, DragTargets};
 pub use crate::widgets::nav_strip::{NavIntent, NavItem, NavStrip};
+pub use crate::widgets::reveal_actions::{ActionPlacement, RevealActions};
 pub use crate::widgets::{
     ActionStrip, ActivityIndicator, ActivityRail, ActivityState, ActivityStep, AdaptivePanel,
     Agenda, AgendaAction, AgentAvatar, AgentCard, AgentPointer, AnimatedImage, ArtifactAction,
