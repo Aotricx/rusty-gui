@@ -46,12 +46,6 @@ function respond(route) {
 
 async function checkLinks(page) {
     await page.setViewportSize({width: 390, height: 844});
-    const sections = {
-        controls: 'Input', themes: 'Style', surfaces: 'Cards', data: 'Data', overlays: 'Float',
-        composers: 'Chat', files: 'Files', calendar: 'Dates', email: 'Mail', runs: 'Runs',
-        desktop: 'Desk', code: 'Code', browser: 'Tree', characters: 'Pals', workbench: 'AI', media: 'Play',
-        voice: 'Voice', figures: 'Dials', fields: 'Fields', guides: 'Tour',
-    };
     async function selected(label) {
         await page.waitForSelector('#gallery[data-ready="true"]');
         const tab = page.locator('.rg-tree [role=tab][aria-selected=true]').first();
@@ -60,21 +54,25 @@ async function checkLinks(page) {
     await page.goto(base + 'site.html');
     const menu = page.locator('select[name=section]');
     assert.equal(await menu.inputValue(), 'controls');
-    const choices = await menu.locator('option').evaluateAll(options => options.map(o => o.value));
-    assert.deepEqual(choices.sort(), Object.keys(sections).sort());
+    // Phone tabs use the same full names as the site's section picker.
+    const sections = await menu.locator('option').evaluateAll(options => options.map(o => [o.value, o.label]));
+    assert.equal(new Set(sections.map(([id]) => id)).size, sections.length);
     await menu.selectOption('browser');
     await page.getByRole('button', {name: /Open gallery/}).click();
     await page.waitForURL(base + 'index.html?section=browser');
-    await selected('Tree');
+    await selected('Browser');
+    const tabs = page.locator('.rg-tree [role=tablist][aria-label="Gallery sections"] [role=tab]');
+    const labels = await tabs.evaluateAll(nodes => nodes.map(tab => tab.getAttribute('aria-label')));
+    assert.deepEqual(labels.sort(), sections.map(([, label]) => label).sort());
     // Exercise the entry module independently of the host fixture, including
     // unknown and oversized URL parameters that should use the default page.
-    for (const [id, label] of Object.entries(sections)) {
+    for (const [id, label] of sections) {
         await page.goto(base + 'index.html?section=' + id);
         await selected(label);
     }
     for (const id of ['unknown', 'a'.repeat(1025)]) {
         await page.goto(base + 'index.html?section=' + id);
-        await selected('Input');
+        await selected('Controls');
     }
 }
 

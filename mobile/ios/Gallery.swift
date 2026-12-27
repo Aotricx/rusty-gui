@@ -492,7 +492,8 @@ final class Surface: UIView {
     func updateElements(_ nodes: [Node]) {
         var next = [Int: Element]()
         ordered.removeAll(keepingCapacity: true)
-        for node in nodes where node.rect.intersects(bounds) && !node.label.isEmpty && node.hush != true {
+        for node in nodes where !node.label.isEmpty && node.hush != true
+            && (node.rect.intersects(bounds) || node.offscreenTab) {
             let element = elements[node.id] ?? Element(accessibilityContainer: self)
             element.update(node, owner: self)
             next[node.id] = element

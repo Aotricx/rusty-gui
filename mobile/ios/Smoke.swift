@@ -121,8 +121,8 @@ extension Surface {
             bounds = oldSize
             layoutIfNeeded()
             prepare()
-            guard let input = nodes.first(where: { $0.label == "Input" && $0.role == "Tab" }) else {
-                fail("Missing Input tab")
+            guard let input = try Node.read().first(where: { $0.label == "Controls" && $0.role == "Tab" }) else {
+                fail("Missing Controls tab")
             }
             tap(input)
             let start = CGPoint(x: bounds.midX, y: bounds.midY)
@@ -148,7 +148,7 @@ extension Surface {
             print("2x scroll (\(samples) frames), p50 \(times[samples/2]) ms p95 \(times[57]) ms")
             send(.endScroll, start)
             fflush(stdout)
-            for label in ["Tree", "Runs", "Code", "Desk", "Mail", "Dates", "Files", "Chat", "Float", "Data", "Cards", "Style", "Input"] {
+            for label in ["Browser", "Runs", "Code", "Desktop", "Email", "Calendar", "Files", "Composers", "Overlays", "Activity", "Surfaces", "Themes", "Controls"] {
                 try record("Testing gallery tab " + label)
                 print("Testing gallery tab", label)
                 fflush(stdout)
@@ -158,12 +158,18 @@ extension Surface {
                 guard let node = tree.first(where: { $0.label == label && $0.role == "Tab" }) else {
                     fail("Missing tab \(label)")
                 }
-                tap(node)
+                guard let tab = (accessibilityElements as? [Element])?.first(where: {
+                    $0.accessibilityIdentifier == "rg-\(node.id)"
+                }) else { fail("Missing accessible tab \(label)") }
+                tab.accessibilityElementDidBecomeFocused()
+                check(bounds.intersects(tab.accessibilityFrameInContainerSpace), "Tab did not slide into view: \(label)")
+                check(tab.accessibilityActivate(), "Could not activate \(label)")
+                prepare()
                 let next = try Node.read()
                 check(next.contains { $0.label == label && $0.selected == true }, "Tab did not select \(label)")
                 check(renderer.draw(paint, in: bounds), "Scene render failed at \(bounds)")
-                if label == "Desk" { try testDesktopControls(paint) }
-                if label == "Tree" {
+                if label == "Desktop" { try testDesktopControls(paint) }
+                if label == "Browser" {
                     guard let list = next.first(where: { $0.label == "List view" }) else {
                         fail("Missing browser modes")
                     }

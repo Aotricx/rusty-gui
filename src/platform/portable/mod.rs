@@ -936,6 +936,14 @@ impl<W: Widget> PortableHost<W> {
             let shown = n.viewport.map_or(Some(view), |v| v.intersection(&view));
             let part = shown.and_then(|shown| n.bounds.intersection(&shown));
             let place = part.or_else(|| {
+                // A sliding tab strip is one navigation control. Keep even its
+                // distant destinations addressable by ID while the row is visible.
+                if n.access_role == AccessRole::Tab
+                    && n.viewport.is_some()
+                    && shown.is_some_and(|v| n.bounds.y < v.bottom() && n.bounds.bottom() > v.y)
+                {
+                    return Some(n.bounds);
+                }
                 let v = n.viewport.filter(|_| self.beyond)?;
                 let near = v.inflate(v.width.max(v.height));
                 n.bounds.overlaps(&near, 0.).then_some(n.bounds)
