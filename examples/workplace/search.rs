@@ -4,7 +4,7 @@
 //! chats, commands and places. Move with the arrows, then press Enter.
 //! In Notifications, open a row or choose one of its actions. On narrow
 //! screens the actions share a menu. F8 moves to the latest toast for Undo.
-use super::{data::*, home::preview, parts::*};
+use super::{data::*, home::preview, icon, parts::*};
 use rusty_gui::prelude::*;
 use std::{cell::RefCell, rc::Rc};
 
@@ -264,5 +264,150 @@ impl Screen for Notifications {
             }
         }
         put(&self.content, page);
+    }
+}
+
+/// The dialog lives over the current page. Escape returns to the same spot,
+/// including an unfinished draft.
+pub struct Search {
+    field: Shared<SearchField>,
+    list: Shared<SuggestionList>,
+    body: Slot,
+    targets: Vec<Target>,
+    seen: u64,
+}
+
+impl Search {
+    pub fn open(root: &mut Root, desk: &Desk, query: &str) -> Self {
+        let field = shared(
+            SearchField::new()
+                .with_label("Search everywhere")
+                .with_placeholder("Search or run a command")
+                .with_value(query),
+        );
+        let mut search = Self {
+            field,
+            list: shared(SuggestionList::new(vec![]).with_wrap(true)),
+            body: slot(Space::fixed(0., 0.)),
+            targets: vec![],
+            seen: 0,
+        };
+        let data = desk.store.borrow();
+        search.results(&data, true);
+        let content = Column::new()
+            .with_gap(space().s2)
+            .push_sized(search.field.clone(), rest())
+            .push_sized(search.body.clone(), Sizing::fill());
+        let title = if data.online {
+            "Search"
+        } else {
+            "Search · Offline"
+        };
+        let dialog = Dialog::new(title)
+            .with_size(DialogSize::Lg)
+            .with_body_height(space().s8 * 18.)
+            .with_content(content, Some(search.field.borrow().id()));
+        root.show("search", dialog);
+        search
+    }
+
+    fn results(&mut self, data: &Data, edited: bool) {
+        self.seen = data.revision;
+        let field = self.field.borrow();
+        let query = field.value().trim();
+        let mut hits = data.search(query);
+        if query.is_empty() {
+            hits.sort_by_key(|hit| match hit.target {
+                Target::Command(_) => 1,
+                Target::Place(_) => 2,
+                _ => 0,
+            });
+        }
+        let mut groups = vec![];
+        let active = self
+            .list
+            .borrow()
+            .active_key()
+            .and_then(|key| self.targets.get(key.parse::<usize>().ok()?).cloned());
+        self.targets.clear();
+        for group in hits.chunk_by(|a, b| a.group == b.group) {
+            let mut rows = vec![];
+            for hit in group {
+                let symbol = match hit.target {
+                    Target::Chat(..) => IconName::Chat,
+                    Target::Mail(_) => IconName::Mail,
+                    Target::Note(_) => IconName::Note,
+                    Target::File(_) => IconName::File,
+                    Target::Event(_) => IconName::Calendar,
+                    Target::Person(_) => IconName::Person,
+                    Target::Thread(_) => IconName::Sparkles,
+                    Target::Place(id) => icon(id),
+                    Target::Command("compose") => IconName::Edit,
+                    Target::Command("event") => IconName::Calendar,
+                    Target::Command("note") => IconName::Note,
+                    Target::Command("theme") => IconName::Palette,
+                    Target::Command(_) => IconName::Laptop,
+                };
+                let mut row =
+                    Suggestion::new(self.targets.len().to_string(), &hit.title).with_icon(symbol);
+                if !hit.detail.is_empty() {
+                    row = row
+                        .with_detail(hit.detail.split_whitespace().collect::<Vec<_>>().join(" "));
+                }
+                if !hit.meta.is_empty() {
+                    row = row.with_status(&hit.meta);
+                }
+                self.targets.push(hit.target.clone());
+                rows.push(row);
+            }
+            groups.push(SuggestionGroup::new(group[0].group, rows));
+        }
+        let mut list = self.list.borrow_mut();
+        list.set_groups(groups);
+        list.set_query(query);
+        if self.targets.is_empty() {
+            put(
+                &self.body,
+                EmptyState::new("No results", "Try fewer words or check the spelling."),
+            );
+        } else {
+            let selected = if edited {
+                None
+            } else {
+                active.and_then(|target| self.targets.iter().position(|t| *t == target))
+            };
+            list.set_active_key(&selected.unwrap_or(0).to_string());
+            put(&self.body, self.list.clone());
+        }
+    }
+}
+
+pub fn react(search: &mut Option<Search>, root: &mut Root, desk: &Desk, event: &Event) {
+    let Some(open) = search else { return };
+    if root.take_answer("search").is_some() || !root.is_dialog_open() {
+        *search = None;
+        return;
+    }
+    if let Event::KeyDown { key, modifiers, .. } = event {
+        if *modifiers == Modifiers::default()
+            && matches!(key, Key::ArrowUp | Key::ArrowDown | Key::Enter)
+        {
+            open.list.borrow_mut().handle_key(*key);
+        }
+    }
+    let choice = open.list.borrow_mut().take_choice();
+    if let Some(key) = choice {
+        let target = key.parse::<usize>().ok().and_then(|i| open.targets.get(i));
+        if let Some(target) = target {
+            root.close_dialog();
+            desk.go(target.clone());
+            *search = None;
+            return;
+        }
+    }
+    let edited = open.field.borrow_mut().take_changed();
+    if edited || open.seen != desk.store.borrow().revision {
+        open.results(&desk.store.borrow(), edited);
+        root.repaint();
     }
 }

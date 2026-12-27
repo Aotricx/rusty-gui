@@ -56,6 +56,8 @@ pub const SCREENS: &[(&str, &str)] = &[
     ("mail", "The inbox"),
     ("message", "A conversation"),
     ("compose", "An answer that is written"),
+    ("search", "Recent chats and commands"),
+    ("results", "Search across the workplace"),
     ("notifications", "Notifications and muted chats"),
 ];
 /// The places in the bar of a phone. The last one leads to all others.
@@ -96,6 +98,7 @@ struct Frame {
     bar_slot: Slot,
     pages: Shared<Pages>,
     more: Shared<List>,
+    search: Option<search::Search>,
     screens: Vec<(&'static str, Box<dyn Screen>)>,
     seen: u64,
     deep: Option<bool>,
@@ -235,6 +238,7 @@ impl Frame {
         if let Some(screen) = self.screen() {
             screen.react(root, event);
         }
+        search::react(&mut self.search, root, &self.desk, event);
         while let Some(event) = root.child.take_event() {
             if let ToastEvent::Action(id) = event {
                 if let Ok(token) = id.parse() {
@@ -246,6 +250,9 @@ impl Frame {
         for _ in 0..3 {
             for wish in self.desk.take() {
                 match wish {
+                    Wish::Go(Target::Command("search")) => {
+                        self.search = Some(search::Search::open(root, &self.desk, ""));
+                    }
                     Wish::Go(target) => self.go(&target),
                     Wish::Say(words, undo) => {
                         let toast = match undo {
@@ -365,6 +372,7 @@ pub fn open(screen: &str) -> App {
         bar_slot,
         pages,
         more,
+        search: None,
         screens: vec![
             ("home", Box::new(home)),
             ("chat", Box::new(chat)),
@@ -383,6 +391,8 @@ pub fn open(screen: &str) -> App {
         "chat" => desk.go(Target::Chat("exhibition", None)),
         "message" => desk.go(Target::Mail(1)),
         "compose" => desk.go(Target::Command("compose")),
+        "search" => desk.go(Target::Command("search")),
+        "results" => frame.search = Some(search::Search::open(&mut root, &desk, "lamps")),
         name => {
             let place = PLACES.iter().map(|p| p.0).chain(["more"]);
             let place = place.into_iter().find(|p| *p == name).unwrap_or("home");
