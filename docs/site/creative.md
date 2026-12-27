@@ -1,6 +1,6 @@
 # Creative tools
 
-Ten tools for making things: cut a film, mix its sound, write a tune, develop a photo, draw, plan a flow of steps, move something along a curve, make a sticker, and turn a pot on a wheel. They work on a phone and on a desktop, by finger, mouse, pen, keyboard and screen reader, and in light and dark.
+Twelve tools for making things: cut a film, mix its sound, write a tune, develop a photo, draw, plan a flow of steps, move something along a curve, make a sticker, and turn a pot on a wheel. They work on a phone and on a desktop, by finger, mouse, pen, keyboard and screen reader, and in light and dark.
 
 Each one holds the work and lets a person change it. It opens no files, decodes nothing and plays nothing, so it goes with whatever you use for that. What a person did is taken with a `take_…` method after an event, and undo and redo are built in. No tool has a limit of its own: an hour of film and a thousand notes stay smooth, since only what is in view is drawn.
 

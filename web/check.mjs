@@ -5,6 +5,7 @@ const module = new WebAssembly.Module(readFileSync(process.argv[2]));
 const decoder = new TextDecoder('utf-8', {fatal:true});
 const encoder = new TextEncoder();
 let calls = 0;
+const letters = new Set();
 const api = new WebAssembly.Instance(module, {env:{
     rg_measure(ptr,len,size) {
         ++calls;
@@ -15,6 +16,7 @@ const api = new WebAssembly.Instance(module, {env:{
     // No files, films or fonts here: a film goes on opening, and a letter is a black box.
     rg_request:()=>{},rg_media:()=>0,
     rg_letter(letter,face,em,left,above,width,height,out){
+        if(out)letters.add(String.fromCodePoint(letter));
         if(out)new Uint8Array(api.memory.buffer,out,width*height).fill(255);
         return em*0.53;
     }
@@ -179,6 +181,8 @@ for (const compact of [0,1]) for (const dark of [0,1]) {
             i+=word(1);
         }
         assert.equal(i,scene.byteLength);
+        // The words on the rim of the sticker turn, so they are painted with letters of the page.
+        if(page==='film')for(const c of 'FILM')assert(letters.has(c),'Missing letter '+c);
         if(page==='media'){
             // The document is read in turns between the frames. On a phone it is below the fold.
             const down=()=>{if(compact)for(let n=0;n<4;n++)api.rg_event(4,8,600,0,400,0);api.rg_frame();};

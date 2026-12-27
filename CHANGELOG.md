@@ -4,6 +4,7 @@
 
 - **[Creative tools](docs/site/creative.md)**: `VideoTimeline`, `MixerDesk`, `PianoRoll`, `PhotoStage`, `AdjustStrip`, `ToneHistogram`, `GradingWheels`, `CurveEditor`, `NodeFlow`, `SketchPad`, `StickerMaker` and `PotteryWheel`, all with undo. A film studio made from seven of them runs in the guide. `PhotoLook` is a ready filter for pictures, also without a window.
 - **Pens say how hard they press.** `PointerInfo::pressure()` has it in the browser, on a Mac, an iPad and Android, and `None` elsewhere. An app that hosts the library through `mobile/` takes the new files from there; an older host goes on working without pressure.
+- In a browser, words on something that turns or flips are letters again. They were empty boxes. A page with a host of its own has to supply `rg_letter`, as `web/host.mjs` does.
 - `TabBar::set_selected` before the first frame starts at that place. The mark no longer slides there from the first one.
 - **[Parts of an app](docs/site/parts.md)**: `MapView`, `PullUpSheet`, `Shelf`, `PictureCard`, `SlotPicker`, `VariantPicker`, `Basket`, `PaymentField`, `SyncedLyrics`, `HouseModel` and `TearTicket`, for whole screens of a booking app, a shop, a music app and a home. A small booking app made only from them runs in the guide.
 - In a web page that scrolls, a finger that pulls a `PullLever`, moves along a `PathSlider` or carries something it picked up no longer scrolls the page. This holds for every control with `LayoutNode::with_grip`, without a change to the page.

@@ -4,6 +4,8 @@
 //! On macOS this automatically loads Apple San Francisco (`SFNS.ttf`), and on Linux it prefers
 //! Adwaita Sans (Inter), Noto Sans, Liberation Sans, or DejaVu Sans — zero third-party crates.
 
+#[cfg(target_arch = "wasm32")]
+pub(crate) mod browser;
 mod families;
 pub(crate) mod file;
 pub(crate) mod mixed;

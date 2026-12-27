@@ -176,6 +176,7 @@ mod native {
 #[cfg(target_arch = "wasm32")]
 mod browser {
     use super::{Face, Look};
+    use crate::font::browser::{letter_mask, letter_width};
     use crate::pdf::font::{Mask, Shape};
     use std::sync::Arc;
 
@@ -185,22 +186,6 @@ mod browser {
     const LEFT: u32 = 32;
     const ABOVE: u32 = 104;
     const HEIGHT: u32 = 148;
-
-    #[link(wasm_import_module = "env")]
-    unsafe extern "C" {
-        /// Paints one letter on its line and writes how much of each pixel it covers. Returns how
-        /// wide it is. Without a place to write to it only measures.
-        fn rg_letter(
-            letter: u32,
-            face: i32,
-            em: f32,
-            left: u32,
-            above: u32,
-            width: u32,
-            height: u32,
-            out: *mut u8,
-        ) -> f32;
-    }
 
     impl Face {
         fn number(&self) -> i32 {
@@ -212,10 +197,7 @@ mod browser {
             look + if self.italic { 2048 } else { 0 } + if self.bold { 700 } else { 400 }
         }
         pub fn width(&self, c: char) -> f32 {
-            let out = std::ptr::null_mut();
-            // SAFETY: a synchronous import that never calls back. Without a place it writes nothing.
-            let width = unsafe { rg_letter(c.into(), self.number(), EM, 0, 0, 0, 0, out) };
-            width / EM
+            letter_width(c, self.number(), EM) / EM
         }
     }
 
@@ -224,21 +206,7 @@ mod browser {
             return None;
         }
         let width = (face.width(c).clamp(0.2, 4.) * EM) as u32 + LEFT * 2;
-        let mut data = vec![0u8; (width * HEIGHT) as usize];
-        // SAFETY: a synchronous import that never calls back. It writes `width * HEIGHT` bytes at
-        // `data`, which is how long that is.
-        unsafe {
-            rg_letter(
-                c.into(),
-                face.number(),
-                EM,
-                LEFT,
-                ABOVE,
-                width,
-                HEIGHT,
-                data.as_mut_ptr(),
-            );
-        }
+        let data = letter_mask(c, face.number(), EM, (LEFT, ABOVE), (width, HEIGHT));
         Some(Shape::Mask(Arc::new(Mask {
             width: width as usize,
             height: HEIGHT as usize,

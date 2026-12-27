@@ -1398,6 +1398,11 @@ impl<'a> Raster<'a> {
             self.place_glyphs(&glyphs, origin, color);
             return;
         }
+        #[cfg(target_arch = "wasm32")]
+        if let Some(glyphs) = font::browser::line(text, font_size, scale, weight) {
+            self.place_glyphs(&glyphs, origin, color);
+            return;
+        }
 
         // Minimal fallback when running without any system TTF files.
         let u = font::unit_scale(font_size);

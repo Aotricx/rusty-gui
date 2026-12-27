@@ -130,7 +130,7 @@ fn weight(w: FontWeight) -> i32 {
     }
 }
 /// The weight, role and slant of a run, packed as hosts and the draw stream read them.
-fn face(w: FontWeight, role: font::FontRole, slant: font::FontStyle) -> i32 {
+pub(crate) fn face(w: FontWeight, role: font::FontRole, slant: font::FontStyle) -> i32 {
     let mono = if role == font::FontRole::Mono {
         MONO
     } else {
