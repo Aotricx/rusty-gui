@@ -62,6 +62,7 @@ pub struct SoundTrack {
     play: Rect,
     wave: Rect,
     time: Rect,
+    pub(crate) show_total: bool,
     hover: Option<Point>,
     /// Holding the play button, or drawing along the waveform.
     pressed: bool,
@@ -86,6 +87,7 @@ impl SoundTrack {
             play: Rect::ZERO,
             wave: Rect::ZERO,
             time: Rect::ZERO,
+            show_total: false,
             hover: None,
             pressed: false,
             dragging: false,
@@ -198,7 +200,7 @@ impl SoundTrack {
             SoundTrackEvent::Pause
         });
     }
-    fn seek(&mut self, to: Duration) {
+    pub(crate) fn seek(&mut self, to: Duration) {
         let to = to.min(self.length);
         if to != self.at {
             self.at = to;
@@ -210,6 +212,13 @@ impl SoundTrack {
             }
         }
     }
+    pub(crate) fn timeline(&self) -> (Rect, Option<Point>) {
+        (
+            self.wave,
+            self.hover
+                .filter(|h| self.wave.contains_half_open(*h) && !self.dragging),
+        )
+    }
     fn time_at(&self, x: f32) -> Duration {
         let k = ((x - self.wave.x) / self.wave.width.max(1.)).clamp(0., 1.);
         self.length.mul_f32(k)
@@ -219,7 +228,10 @@ impl SoundTrack {
     }
     fn draw_wave(&self, c: &mut Canvas<'_>, ctx: &UiContext<'_>) {
         let p = &ctx.theme.palette;
-        let r = self.wave;
+        let mut r = self.wave;
+        if self.show_total {
+            r = r.inset(crate::Insets::symmetric(0., ctx.theme.spacing.s2));
+        }
         let (bar, gap) = (3., 2.);
         let count = (((r.width + gap) / (bar + gap)) as usize).max(1);
         // Where the played part ends, also in the middle of a bar.
@@ -301,7 +313,13 @@ impl Widget for SoundTrack {
             .chars()
             .map(|c| if c.is_ascii_digit() { '0' } else { c })
             .collect();
-        let w = width(&digits) + s.s0_5;
+        let mut w = width(&digits) + s.s0_5;
+        if self.show_total {
+            let both = width(&format!("{digits} / {digits}")) + s.s1;
+            if r.right() - x - both - s.s2 >= t.control_heights.touch {
+                w = both;
+            }
+        }
         let right = r.right() - w;
         self.time = Rect::new(right, r.y, w, r.height);
         self.wave = Rect::new(x, r.y, (right - s.s2 - x).max(0.), r.height);
@@ -377,20 +395,51 @@ impl Widget for SoundTrack {
             _ if self.at.is_zero() && !self.playing && !self.dragging => self.length,
             _ => self.at,
         };
-        let words = clock(time);
-        let w = font::measure_text(&words, t.type_scale.meta, FontWeight::Medium).width;
-        let mut place = self.time;
-        place.x = place.right() - w.ceil().min(place.width);
-        place.width = w.ceil() + 1.;
-        line_label(
-            c,
-            place,
-            &words,
-            t.type_scale.meta,
-            FontWeight::Medium,
-            p.muted,
-            false,
-        );
+        if self.show_total {
+            let words = format!("{} / {}", clock(self.at), clock(self.length));
+            let size = t.type_scale.meta;
+            if font::measure_text(&words, size, FontWeight::Medium).width <= self.time.width {
+                line_label(
+                    c,
+                    self.time,
+                    &words,
+                    size,
+                    FontWeight::Medium,
+                    p.muted,
+                    true,
+                );
+            } else {
+                for (i, at) in [self.at, self.length].into_iter().enumerate() {
+                    let h = self.time.height * 0.5;
+                    let area =
+                        Rect::new(self.time.x, self.time.y + i as f32 * h, self.time.width, h);
+                    line_label(
+                        c,
+                        area,
+                        &clock(at),
+                        size,
+                        FontWeight::Medium,
+                        if i == 0 { p.text } else { p.muted },
+                        true,
+                    );
+                }
+            }
+        } else {
+            let words = clock(time);
+            let w = font::measure_text(&words, t.type_scale.meta, FontWeight::Medium).width;
+            let mut place = self.time;
+            place.x = place.right() - w.ceil().min(place.width);
+            place.width = w.ceil() + 1.;
+            line_label(
+                c,
+                place,
+                &words,
+                t.type_scale.meta,
+                FontWeight::Medium,
+                p.muted,
+                false,
+            );
+        }
         if ctx.is_focus_visible(self.id) {
             c.draw_focus_ring(
                 self.bounds,

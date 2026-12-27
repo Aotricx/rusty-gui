@@ -292,3 +292,368 @@ fn todays_seed_does_not_end_a_streak_or_sound_like_a_missed_day() {
     assert!(description.contains("Monday 24, Tuesday 9"));
     assert!(description.contains("Sunday 0 (today)"));
 }
+
+#[test]
+fn chapter_controls_seek_the_existing_waveform_and_follow_scrubbing() {
+    use std::time::Duration;
+    let sec = Duration::from_secs;
+    for theme in [Theme::default_dark(), Theme::default_light()] {
+        for touch in [false, true] {
+            let mut t = theme.clone();
+            t.motion.reduced = touch;
+            let track = || SoundTrack::new(vec![0.5; 100], sec(300));
+            let mut empty = HeadlessHost::new(
+                track().with_chapters("Story", []),
+                t.clone(),
+                320,
+                390,
+                2.,
+                touch,
+            );
+            assert!(empty.audit().is_empty());
+            assert_eq!(empty.widget.chapter(), None);
+            let player = track().with_chapters(
+                "Story",
+                [
+                    Chapter::new(sec(0), "Beginning"),
+                    Chapter::new(sec(120), "A surprise"),
+                    Chapter::new(sec(200), "Home"),
+                ],
+            );
+            let mut h = HeadlessHost::new(player, t, if touch { 320 } else { 560 }, 390, 2., touch);
+            let issues = h.audit();
+            assert!(issues.is_empty(), "{issues:?}");
+            let tree = h.accessibility_tree();
+            let next = tree
+                .find_by_name("Next chapter")
+                .unwrap_or_else(|| panic!("missing chapter button"));
+            let pos = next.bounds.center();
+            let button = MouseButton::Left;
+            let modifiers = Modifiers::default();
+            for e in [
+                Event::PointerDown {
+                    pos,
+                    button,
+                    modifiers,
+                },
+                Event::PointerUp {
+                    pos,
+                    button,
+                    modifiers,
+                },
+            ] {
+                h.dispatch_pointer(
+                    &e,
+                    PointerInfo::new(
+                        0,
+                        if touch {
+                            PointerKind::Touch
+                        } else {
+                            PointerKind::Mouse
+                        },
+                    ),
+                );
+            }
+            assert_eq!(h.widget.chapter().as_deref(), Some("A surprise"));
+            assert_eq!(h.widget.take_event(), Some(SoundTrackEvent::Seek(sec(120))));
+            h.press_key(Key::Enter);
+            assert_eq!(h.widget.take_event(), Some(SoundTrackEvent::Seek(sec(200))));
+            h.widget.set_position(sec(30));
+            assert_eq!(h.widget.chapter().as_deref(), Some("Beginning"));
+            h.press_key(Key::Tab); // Chapter list
+            h.press_key(Key::Tab); // Waveform
+            h.press_key(Key::End);
+            assert_eq!(h.widget.chapter().as_deref(), Some("Home"));
+            assert_eq!(h.widget.take_event(), Some(SoundTrackEvent::Seek(sec(300))));
+            assert!(!h.is_tick_armed());
+        }
+    }
+}
+
+#[test]
+fn choose_a_distant_chapter_or_close_without_seeking() -> Result<(), String> {
+    use std::time::Duration;
+    let sec = Duration::from_secs;
+    for theme in [Theme::default_dark(), Theme::default_light()] {
+        for touch in [false, true] {
+            let mut t = theme.clone();
+            t.motion.reduced = touch;
+            let book = SoundTrack::new(vec![], sec(900)).with_chapters(
+                "An orchard",
+                (0..30).map(|i| Chapter::new(sec(i * 30), format!("Path {}", i + 1))),
+            );
+            let mut h = HeadlessHost::new(book, t, if touch { 320 } else { 560 }, 420, 2., touch);
+            h.click_on("Choose chapter")?;
+            let issues = h.audit();
+            assert!(issues.is_empty(), "{issues:?}");
+            assert!(
+                h.accessibility_tree()
+                    .iter()
+                    .any(|node| node.label.contains("Path 2") && node.label.contains("0:30"))
+            );
+            if touch {
+                let tree = h.accessibility_tree();
+                let start = tree
+                    .iter()
+                    .find(|n| n.label.starts_with("Path 3 "))
+                    .ok_or("Missing third row")?
+                    .bounds
+                    .center();
+                let end = Point::new(start.x, start.y - 110.);
+                let button = MouseButton::Left;
+                let modifiers = Modifiers::default();
+                for e in [
+                    Event::PointerDown {
+                        pos: start,
+                        button,
+                        modifiers,
+                    },
+                    Event::PointerMove(end),
+                    Event::PointerUp {
+                        pos: end,
+                        button,
+                        modifiers,
+                    },
+                ] {
+                    h.dispatch_pointer(&e, PointerInfo::new(0, PointerKind::Touch));
+                }
+                assert!(
+                    !h.accessibility_tree()
+                        .iter()
+                        .any(|n| n.label.starts_with("Path 1 "))
+                );
+            }
+            h.press_key(Key::End);
+            h.press_key(Key::Escape);
+            assert_eq!(h.widget.take_event(), None);
+            h.press_key(Key::ArrowDown);
+            h.press_key(Key::End);
+            h.press_key(Key::Enter);
+            assert_eq!(h.widget.take_event(), Some(SoundTrackEvent::Seek(sec(870))));
+            assert_eq!(h.widget.chapter().as_deref(), Some("Path 30"));
+            h.click_on("Choose chapter")?;
+            let row = h
+                .accessibility_tree()
+                .iter()
+                .find(|node| node.label.contains("Path 29"))
+                .map(|node| node.bounds.center())
+                .ok_or("No penultimate chapter")?;
+            let button = MouseButton::Left;
+            let modifiers = Modifiers::default();
+            for event in [
+                Event::PointerDown {
+                    pos: row,
+                    button,
+                    modifiers,
+                },
+                Event::PointerUp {
+                    pos: row,
+                    button,
+                    modifiers,
+                },
+            ] {
+                h.dispatch_pointer(
+                    &event,
+                    PointerInfo::new(
+                        0,
+                        if touch {
+                            PointerKind::Touch
+                        } else {
+                            PointerKind::Mouse
+                        },
+                    ),
+                );
+            }
+            assert_eq!(h.widget.take_event(), Some(SoundTrackEvent::Seek(sec(840))));
+            assert!(h.audit().is_empty());
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn compare_edits_without_losing_the_divider() -> Result<(), String> {
+    use std::sync::Arc;
+    let image = Arc::new(
+        rusty_gui::scene::ImageData::new(160, 90, vec![255; 160 * 90 * 4]).ok_or("image")?,
+    );
+    for theme in [Theme::default_light(), Theme::default_dark()] {
+        for compact in [true, false] {
+            let mut t = theme.clone();
+            t.motion.reduced = compact;
+            let width = if compact { 320 } else { 560 };
+            let mut empty = HeadlessHost::new(
+                PhotoPicker::new(image.clone(), []),
+                t.clone(),
+                width,
+                360,
+                2.,
+                compact,
+            );
+            assert!(empty.audit().is_empty());
+            assert_eq!(empty.widget.current(), None);
+            let picker = PhotoPicker::new(
+                image.clone(),
+                ["Cool", "Deep", "Velvet", "Gold", "Air", "Mist"]
+                    .map(|name| PhotoEdit::new(name, image.clone())),
+            );
+            let mut h = HeadlessHost::new(picker, t, width, 440, 2., compact);
+            let findings = h.audit();
+            assert!(findings.is_empty(), "{findings:?}");
+            h.press_key(Key::Tab);
+            h.press_key(Key::ArrowRight);
+            assert!((h.widget.position() - 0.55).abs() < 0.001);
+            h.press_key(Key::Tab);
+            h.press_key(Key::End);
+            assert_eq!(h.widget.take_changed(), Some(5));
+            assert_eq!(h.widget.current().as_deref(), Some("Mist"));
+            let tree = h.accessibility_tree();
+            assert!(tree.find_by_name("Original and Mist").is_some());
+            let choice = tree.find_by_name("Deep").ok_or("missing thumbnail")?;
+            let pos = choice.bounds.center();
+            let button = MouseButton::Left;
+            let modifiers = Modifiers::default();
+            let device = if compact {
+                PointerKind::Touch
+            } else {
+                PointerKind::Mouse
+            };
+            for end in [Point::new(pos.x, 0.), pos] {
+                assert!(
+                    h.dispatch_pointer(
+                        &Event::PointerDown {
+                            pos,
+                            button,
+                            modifiers
+                        },
+                        PointerInfo::new(0, device)
+                    )
+                    .needs_repaint
+                );
+                h.dispatch_pointer(
+                    &Event::PointerUp {
+                        pos: end,
+                        button,
+                        modifiers,
+                    },
+                    PointerInfo::new(0, device),
+                );
+                assert_eq!(h.widget.take_changed(), (end == pos).then_some(1));
+            }
+            assert!((h.widget.position() - 0.55).abs() < 0.001);
+            let gold = tree.find_by_name("Gold").ok_or("missing gold")?;
+            assert!(
+                h.perform_accessibility_action(gold.id, &AccessAction::Press)
+                    .handled
+            );
+            assert_eq!(h.widget.take_changed(), Some(3));
+            assert_eq!(h.widget.current().as_deref(), Some("Gold"));
+            let slider = tree
+                .find_by_name("Original and Mist")
+                .ok_or("missing slider")?;
+            h.perform_accessibility_action(slider.id, &AccessAction::SetValueNumber(80.));
+            assert!((h.widget.position() - 0.8).abs() < 0.001);
+            if !compact {
+                h.step_tick(500.);
+            }
+            assert!(!h.is_tick_armed());
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn pick_a_window_and_aisle_without_booking_taken_seats() -> Result<(), String> {
+    for theme in [Theme::default_light(), Theme::default_dark()] {
+        for compact in [true, false] {
+            let mut t = theme.clone();
+            t.motion.reduced = compact;
+            let mut picker = SeatPicker::new(
+                "Juniper",
+                [["1A", "1B", "1C", "1D"], ["2A", "2B", "", "2D"]],
+            )
+            .with_party_size(2);
+            picker.set_taken(["1B", "2D"]);
+            let mut h =
+                HeadlessHost::new(picker, t, if compact { 320 } else { 560 }, 380, 2., compact);
+            let issues = h.audit();
+            assert!(issues.is_empty(), "{issues:?}");
+            h.press_key(Key::Tab);
+            h.press_key(Key::Character(' '));
+            assert_eq!(h.widget.take_changed(), Some(vec![String::from("1A")]));
+            h.press_key(Key::ArrowRight);
+            h.press_key(Key::Enter);
+            assert_eq!(h.widget.selected(), ["1A", "1C"]);
+            let tree = h.accessibility_tree();
+            let booked = tree
+                .find_by_name("1B, aisle, taken")
+                .ok_or("No booked seat")?;
+            assert!(
+                !h.perform_accessibility_action(booked.id, &AccessAction::Press)
+                    .handled
+            );
+            let window = tree.find_by_name("1A, window").ok_or("No window")?;
+            assert!(
+                h.perform_accessibility_action(window.id, &AccessAction::Press)
+                    .handled
+            );
+            let pos = tree
+                .find_by_name("2B, aisle")
+                .ok_or("No aisle")?
+                .bounds
+                .center();
+            let button = MouseButton::Left;
+            let modifiers = Modifiers::default();
+            for end in [booked.bounds.center(), pos] {
+                let kind = if compact {
+                    PointerKind::Touch
+                } else {
+                    PointerKind::Mouse
+                };
+                assert!(
+                    h.dispatch_pointer(
+                        &Event::PointerDown {
+                            pos,
+                            button,
+                            modifiers
+                        },
+                        PointerInfo::new(1, kind)
+                    )
+                    .needs_repaint
+                );
+                h.dispatch_pointer(
+                    &Event::PointerUp {
+                        pos: end,
+                        button,
+                        modifiers,
+                    },
+                    PointerInfo::new(2, kind),
+                );
+                assert_eq!(h.widget.selected().len(), if end == pos { 2 } else { 1 });
+            }
+            assert_eq!(h.widget.selected(), ["1C", "2B"]);
+            h.widget.set_taken(["1B", "1C", "2D"]);
+            assert_eq!(h.widget.take_changed(), Some(vec![String::from("2B")]));
+            assert!(h.widget.take_changed().is_none());
+            assert!(!h.is_tick_armed());
+        }
+    }
+    Ok(())
+}
+#[test]
+fn no_seats_and_all_taken_leave_no_active_control() {
+    for rows in [vec![], vec![["1A", "1B", "1C", "1D"]]] {
+        let mut seats = SeatPicker::new("Fern", rows);
+        seats.set_taken(["1A", "1B", "1C", "1D"]);
+        let mut h = HeadlessHost::new(seats, Theme::default_dark(), 320, 280, 2., true);
+        assert!(h.audit().is_empty());
+        h.press_key(Key::Tab);
+        h.press_key(Key::Enter);
+        assert!(h.widget.take_changed().is_none());
+        assert!(
+            h.accessibility_tree()
+                .iter()
+                .any(|n| n.label.contains("No seats"))
+        );
+    }
+}

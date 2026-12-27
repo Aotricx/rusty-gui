@@ -14,8 +14,11 @@ caption: Choose an hour to see the sky change over the valley.
 | Check sunrise, sunset and the hours of daylight | [`DaylightPanel`](#daylightpanel) |
 | Compare high and low tide times and heights | [`TideChart`](#tidechart) |
 | Grow a habit garden from seven daily totals | [`HabitGarden`](#habitgarden) |
+| Seek by chapter in a podcast or audiobook | [`EpisodePlayer`](#episodeplayer) |
+| Choose a photo edit and compare it with the original | [`PhotoPicker`](#photopicker) |
+| Choose train or bus seats together by the window or aisle | [`SeatPicker`](#seatpicker) |
 
-Readings come from your app. Call `set_pages` and redraw when they change.
+For the panels that compare readings, data comes from your app. Call `set_pages` and redraw when they change.
 The panel keeps the same index where possible. Use `select` for a particular
 index, `current` for the visible item and `take_changed` for the index a
 person chose. Empty collections explain what is missing. A single reading
@@ -136,3 +139,90 @@ let garden = HabitGarden::new([HabitWeek::new("Reading minutes", [24,9,0,16,7,21
 Tap an arrow or press Left or Right to change habits. A sprout grows with progress and blooms when the goal is met.
 
 Pass totals oldest first. Use `with_first_weekday(1)` for Monday or accept the region’s week start. Use `with_unit("min")` to name the goal unit and `through_today()` to keep the last day open. An incomplete day today preserves the streak. The streak counts consecutive successes ending on the last supplied day. Keep history in your app.
+
+## EpisodePlayer
+
+Seek by chapter in a podcast or audiobook.
+
+```shot
+name: widget-episode
+frame: window
+alt: Chapter two of The hidden orchard with its time range, waveform and elapsed and total time
+```
+
+```rust
+use rusty_gui::prelude::*;
+
+use std::time::Duration;
+
+let audio = SoundTrack::new(vec![], Duration::from_secs(90));
+let player = audio.with_chapters("Orchard", [
+    Chapter::new(Duration::ZERO, "Gate"),
+    Chapter::new(Duration::from_secs(42), "First harvest"),
+]);
+```
+
+Tap the title or focus it and press Enter to choose a chapter by name and start time.
+Scroll through the list, type the start of a title, or use Up, Down, Home and End.
+Enter jumps to the highlighted chapter. Escape keeps your place.
+Use the two arrows for adjacent chapters.
+
+The title shows the chapter’s start and end. Ticks below the waveform mark chapter
+starts. Hover near a tick for its name. Beside the wave, the elapsed time comes
+first and the total length second. Drag to seek or use Left and Right for five
+seconds at a time. Space plays or pauses when the waveform has focus.
+
+Pass known recording length and chapter starts. Connect `take_event` to your player and feed its status to `follow`. The example is silent. Use `Chapter::with_cover` to provide your own picture.
+
+## PhotoPicker
+
+Choose a photo edit and compare it with the original.
+
+```shot
+name: widget-photo
+frame: window
+alt: A sailboat seen in two treatments with a row of edit thumbnails
+```
+
+```rust
+use rusty_gui::prelude::*;
+
+use rusty_gui::scene::ImageData;
+use std::sync::Arc;
+
+fn choose(raw: Arc<ImageData>, cool: Arc<ImageData>, warm: Arc<ImageData>) -> PhotoPicker {
+    PhotoPicker::new(raw, [
+        PhotoEdit::new("Cool", cool),
+        PhotoEdit::new("Warm", warm),
+    ])
+}
+```
+
+Drag the divider or use Left and Right to reveal more of either picture. Tap a thumbnail or Tab to the edits and choose with the arrows, Home or End. The divider stays put as the edit changes.
+
+Pass aligned, pre-rendered previews with the same aspect ratio. The picker does not modify the original. Use the index from `take_changed` to look up the edit in your app. Extra thumbnails wrap so the page can scroll as a whole.
+
+## SeatPicker
+
+Choose train or bus seats together by the window or aisle.
+
+```shot
+name: widget-seats
+frame: window
+alt: Four rows in a coach with two adjacent seats selected and crosses on taken seats
+```
+
+```rust
+use rusty_gui::prelude::*;
+
+let mut coach = SeatPicker::new("Coach 4", [
+    ["6A", "6B", "6C", "6D"],
+    ["7A", "7B", "7C", "7D"],
+]).with_party_size(2);
+coach.set_taken(["6A", "7B"]);
+coach.select(["7C", "7D"]);
+```
+
+Tap a seat or move with the arrow keys and press Space or Enter to toggle it. Home and End find the first and last available seats. A single passenger can switch directly. For a full party, deselect one before adding another.
+
+Each row has two places on either side of the aisle. Use a unique short label per seat or an empty string for a gap. Refresh availability with `set_taken`. A lost seat also triggers `take_changed`. The app confirms reservations.

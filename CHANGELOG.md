@@ -28,6 +28,10 @@
 - `SeriesChart::periods` links earlier and later readings and shows the signed change. Funnel shares now use consistent precision.
 - `SeriesChart::goals` compares actuals with optional goals. A check means reached. Use `most_behind_first()` to order by shortfall. Selection indices still refer to the input.
 - **`HabitGarden`** grows one plant for each day and counts the run of goals reached.
+- **`SeatPicker`** lets passengers choose adjacent window and aisle seats and reports when a chosen seat becomes unavailable.
+- **`PhotoPicker`** compares edits with the original using `CompareSlider::set_after`. A thumbnail changes the preview and keeps the divider in place. The episode player now shows a small tooltip directly above each chapter mark.
+- **`EpisodePlayer`** brings the waveform into the card, shows chapter ranges and elapsed and total time, and opens a chapter list from the title. Hover over chapter marks for names.
+- **`SoundTrack::with_chapters`** adds podcast chapter navigation through the waveform’s existing seek queue.
 - **`HabitGarden`** names the days and goal unit and shows a seed while today is still open.
 - **`TideChart`** compares consecutive tide turns by time and water level.
 - **`DaylightPanel`** draws the path from sunrise to sunset and counts daylight across midnight. Omit the current minute on other dates.

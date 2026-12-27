@@ -17,7 +17,7 @@ pub(super) const FEWEST_ROWS: usize = 3;
 /// after siblings. Use [`Self::with_layers`] to share the host dismissal stack.
 #[derive(Debug)]
 pub struct PickList {
-    control: Control,
+    pub(super) control: Control,
     entrance: super::dialog::Entrance,
     options: Vec<(WidgetId, Rc<str>)>,
     /// The rows are search results, so only the ones on screen are measured.
@@ -420,6 +420,18 @@ impl PickList {
     pub(super) fn top(&self) -> bool {
         self.layers.borrow().top_interactive() == Some(self.id())
     }
+    pub(super) fn paint_options(&self, c: &mut Canvas<'_>, ctx: &UiContext<'_>) {
+        if let Some(menu) = self.menu {
+            if ctx.theme.motion.is_lively() {
+                self.entrance
+                    .paint_popup(c, self.control.bounds, menu, ctx, |c, _| {
+                        self.paint_popup(c, ctx)
+                    });
+            } else {
+                self.paint_popup(c, ctx)
+            }
+        }
+    }
     pub(super) fn paint_popup(&self, c: &mut Canvas<'_>, ctx: &UiContext<'_>) {
         let t = ctx.theme;
         let p = &t.palette;
@@ -583,16 +595,7 @@ impl Widget for PickList {
                 ink,
             );
         }
-        if let Some(menu) = self.menu {
-            if t.motion.is_lively() {
-                self.entrance
-                    .paint_popup(c, self.control.bounds, menu, ctx, |c, _| {
-                        self.paint_popup(c, ctx)
-                    });
-            } else {
-                self.paint_popup(c, ctx)
-            }
-        }
+        self.paint_options(c, ctx);
     }
     fn handle_accessibility_action(
         &mut self,
