@@ -16,6 +16,7 @@ mod day;
 mod glance;
 #[path = "gallery/sheet.rs"]
 mod sheet;
+#[allow(dead_code)]
 #[path = "gallery/stage.rs"]
 mod stage;
 
