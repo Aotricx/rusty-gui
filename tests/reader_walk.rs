@@ -29,14 +29,20 @@ fn still() -> Theme {
     theme
 }
 
-/// The role and name of the control with the keyboard, and all a reader knows of it.
+/// The role and name of the control with the keyboard, and all a reader knows of it, with what
+/// parts that speak by themselves say.
 fn told<W: Widget>(h: &mut HeadlessHost<W>) -> (AccessRole, String, String) {
     let tree = h.accessibility_tree();
     let Some(n) = tree.focused() else {
         return (AccessRole::Group, String::new(), String::new());
     };
+    let spoken: Vec<_> = tree
+        .iter()
+        .filter(|n| n.live != LivePoliteness::Off)
+        .map(|n| (&n.label, &n.value))
+        .collect();
     let all = format!(
-        "{:?} {:?} {:?} {:?} {:?}",
+        "{:?} {:?} {:?} {:?} {:?} {spoken:?}",
         n.id, n.label, n.value, n.states, n.text_selection
     );
     (n.access_role, n.label.clone(), all)
