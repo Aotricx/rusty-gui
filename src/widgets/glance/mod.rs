@@ -6,6 +6,11 @@
 use super::{draw_icon, line_label};
 use crate::{font, prelude::*};
 
+mod heart_rate;
+mod pulse;
+mod reading;
+pub use heart_rate::{HeartRate, HeartWords, HeartZone};
+
 /// The three layouts of a glance card. Each one is a design of its own.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum GlanceSize {

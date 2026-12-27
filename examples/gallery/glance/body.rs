@@ -1,4 +1,101 @@
+//! Samples of the glance cards about body and health. All readings are made up here, by the app.
 use super::Make;
+use rusty_gui::prelude::*;
+
+/// Plays the part of a sensor: it reports each beat with the time since the one before.
+struct Sensor {
+    heart: HeartRate,
+    until: f32,
+    count: usize,
+}
+/// Milliseconds between the beats of somebody who sits, breathing slowly.
+const INTERVALS: [f32; 9] = [842., 868., 851., 816., 790., 802., 829., 858., 835.];
+
+impl Widget for Sensor {
+    fn id(&self) -> WidgetId {
+        self.heart.id()
+    }
+    fn wants_tick(&self) -> bool {
+        self.heart.wants_tick()
+    }
+    fn measure(&self, c: Constraints, ctx: &UiContext<'_>) -> Size {
+        self.heart.measure(c, ctx)
+    }
+    fn layout(&mut self, r: Rect, ctx: &UiContext<'_>) -> LayoutNode {
+        self.heart.layout(r, ctx)
+    }
+    fn paint(&self, c: &mut Canvas<'_>, ctx: &UiContext<'_>) {
+        self.heart.paint(c, ctx);
+    }
+    fn handle_event(&mut self, e: &Event, ctx: &UiContext<'_>) -> EventResponse {
+        if let (Event::Tick { dt_ms }, true) = (e, self.heart.is_live()) {
+            self.until -= dt_ms;
+            while self.until <= 0. {
+                let interval = INTERVALS[self.count % INTERVALS.len()];
+                self.heart.beat(interval);
+                self.heart.set_bpm((60_000. / interval).round() as u16);
+                self.count += 1;
+                self.until += INTERVALS[self.count % INTERVALS.len()];
+            }
+        }
+        self.heart.handle_event(e, ctx)
+    }
+    fn handle_accessibility_action(
+        &mut self,
+        id: WidgetId,
+        action: &rusty_gui::AccessAction,
+        ctx: &UiContext<'_>,
+    ) -> EventResponse {
+        self.heart.handle_accessibility_action(id, action, ctx)
+    }
+}
+
+pub fn heart(size: GlanceSize) -> HeartRate {
+    let day = [
+        (54, 61),
+        (52, 58),
+        (51, 57),
+        (51, 56),
+        (52, 60),
+        (54, 66),
+        (58, 84),
+        (64, 102),
+        (66, 98),
+        (62, 81),
+        (61, 79),
+        (63, 88),
+        (68, 104),
+        (64, 86),
+        (62, 80),
+        (65, 92),
+        (70, 118),
+        (92, 156),
+        (74, 131),
+        (66, 90),
+        (62, 78),
+    ];
+    let day = day.iter().enumerate().map(|(i, h)| (i != 14).then_some(*h));
+    HeartRate::new(72)
+        .with_size(size)
+        .with_zones([
+            HeartZone::new("Rest", 0, 742),
+            HeartZone::new("Easy", 70, 318),
+            HeartZone::new("Steady", 95, 96),
+            HeartZone::new("Hard", 120, 34),
+            HeartZone::new("Peak", 145, 9),
+        ])
+        .with_resting(54)
+        .with_highest(156, 17 * 60 + 40)
+        .with_day(day, 20)
+        .with_beats(INTERVALS)
+}
+fn heart_sample(size: GlanceSize, state: GlanceState) -> Box<dyn Widget> {
+    Box::new(Sensor {
+        heart: heart(size).with_state(state),
+        until: INTERVALS[0],
+        count: 0,
+    })
+}
 
 /// Subject and card.
-pub const SAMPLES: &[(&str, Make)] = &[];
+pub const SAMPLES: &[(&str, Make)] = &[("heart-rate", heart_sample)];
