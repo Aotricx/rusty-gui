@@ -448,6 +448,8 @@ pub struct MarkdownView {
     offset: f32,
     limit: f32,
     active: Option<usize>,
+    /// The pointer, from the corner of the reader, so that a page that moves as a whole looks the
+    /// same drawn anew or moved.
     pointer: Option<Point>,
     hover: Option<usize>,
     pressed: Option<usize>,
@@ -1045,7 +1047,9 @@ impl MarkdownView {
                 .with_semantics(semantics.named(said));
             children.push(node);
         }
-        self.hover = self.pointer.and_then(|p| self.hit(p));
+        let corner = self.bounds;
+        let pointer = self.pointer;
+        self.hover = pointer.and_then(|p| self.hit(Point::new(p.x + corner.x, p.y + corner.y)));
         self.limit = (scrolled_height(height, inner) - inner.height).max(0.);
         children
     }
@@ -1129,6 +1133,10 @@ impl MarkdownView {
         self.compose(ctx);
         true
     }
+    fn point(&mut self, pos: Point) {
+        let corner = self.bounds;
+        self.pointer = Some(Point::new(pos.x - corner.x, pos.y - corner.y));
+    }
     pub(super) fn hit(&self, p: Point) -> Option<usize> {
         if !self.bounds.contains_half_open(p) {
             return None;
@@ -1207,7 +1215,7 @@ impl MarkdownView {
                 repaint
             }
             Event::PointerMove(pos) => {
-                self.pointer = Some(pos);
+                self.point(pos);
                 if let Some(chosen) = self.chosen.filter(|_| self.choosing) {
                     self.hover = self.hit(pos);
                     if !self.still.moved(pos) {
@@ -1265,7 +1273,7 @@ impl MarkdownView {
                 modifiers,
                 ..
             } => {
-                self.pointer = Some(pos);
+                self.point(pos);
                 self.active = self.hit(pos);
                 self.pressed = self.active;
                 self.hover = self.active;
@@ -1301,7 +1309,7 @@ impl MarkdownView {
                 button: MouseButton::Left,
                 ..
             } => {
-                self.pointer = Some(pos);
+                self.point(pos);
                 self.hover = self.hit(pos);
                 if std::mem::take(&mut self.choosing) && self.pressed.is_none() {
                     self.offer_chosen();
@@ -1322,7 +1330,7 @@ impl MarkdownView {
                 modifiers,
                 ..
             } if self.bounds.contains_half_open(pos) && !modifiers.shift => {
-                self.pointer = Some(pos);
+                self.point(pos);
                 if self.scroll(self.offset + delta_y, ctx) {
                     repaint
                 } else {

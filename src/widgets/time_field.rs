@@ -19,6 +19,8 @@ pub struct TimeField {
     commit: Option<u16>,
     bounds: Rect,
     viewport: Option<Rect>,
+    /// Up and Down go through the list, until another key moves the caret.
+    in_list: bool,
 }
 impl TimeField {
     /// Build a blank clock with quarter-hour suggestions.
@@ -35,6 +37,7 @@ impl TimeField {
             commit: None,
             bounds: Rect::ZERO,
             viewport: None,
+            in_list: false,
         }
     }
     /// Name the input, for example "Start time".
@@ -123,6 +126,7 @@ impl TimeField {
         }
     }
     fn edit(&mut self, event: &Event, ctx: &UiContext<'_>) -> EventResponse {
+        self.in_list &= !matches!(event, Event::KeyDown { .. });
         let revision = self.field.revision();
         let response = self.field.handle_event(event, ctx);
         if self.field.revision() != revision || self.field.composition().is_some() {
@@ -170,7 +174,8 @@ impl TimeField {
         .min(options.len() - 1);
         self.popup
             .show_results(self.id(), self.bounds, options, ctx);
-        self.popup.set_selected(nearest)
+        self.popup.set_selected(nearest);
+        self.in_list = true
     }
 }
 impl Widget for TimeField {
@@ -231,7 +236,12 @@ impl Widget for TimeField {
         self.popup.paint_popup(c, ctx)
     }
     fn ime_cursor_rect(&self, ctx: &UiContext<'_>) -> Option<Rect> {
-        self.field.ime_cursor_rect(ctx)
+        let caret = self.field.ime_cursor_rect(ctx)?;
+        // The reader follows the arrows through the list while the caret stays in the field.
+        if self.in_list {
+            self.popup.note_active();
+        }
+        Some(caret)
     }
     fn wants_tick(&self) -> bool {
         self.field.wants_tick() || self.popup.wants_tick()
@@ -257,6 +267,7 @@ impl Widget for TimeField {
             };
             if route {
                 let response = self.popup.handle_event(e, ctx);
+                self.in_list |= matches!(e, Event::KeyDown { .. });
                 if !self.is_open() {
                     match e {
                         Event::KeyDown {
