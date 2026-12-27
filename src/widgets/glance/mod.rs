@@ -36,9 +36,9 @@ mod line;
 mod navigation;
 mod speed_trip;
 mod street_map;
-pub use navigation::{Navigation, RouteStep, Turn, draw_turn};
+pub use navigation::{Navigation, RouteStep, RouteTurn, draw_turn};
 pub use speed_trip::SpeedTrip;
-pub use street_map::{Ground, Street, StreetMap};
+pub use street_map::{MapGround, MapStreet, StreetMap};
 
 /// The three layouts of a glance card. Each one is a design of its own.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]

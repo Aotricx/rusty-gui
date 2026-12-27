@@ -25,16 +25,16 @@ use rusty_gui::prelude::*;
 // Meters east and south of any fixed point.
 let at = |x: f32, y: f32| Point::new(x, y);
 let map = StreetMap::new([
-    Street::new("Elm Street", [at(0., -300.), at(0., 300.)]),
-    Street::new("Oak Avenue", [at(-300., -120.), at(400., -120.)]).with_width(16.),
+    MapStreet::new("Elm Street", [at(0., -300.), at(0., 300.)]),
+    MapStreet::new("Oak Avenue", [at(-300., -120.), at(400., -120.)]).with_width(16.),
 ])
-.with_ground(Ground::Park, [at(20., -90.), at(90., -90.), at(90., 0.), at(20., 0.)]);
+.with_ground(MapGround::Park, [at(20., -90.), at(90., -90.), at(90., 0.), at(20., 0.)]);
 
 let mut card = Navigation::new(map, [at(0., 200.), at(0., -120.), at(300., -120.)])
     .with_steps([
         // The number is the point of the route where it happens.
-        RouteStep::new(1, Turn::Right, "Turn right").with_street("Oak Avenue"),
-        RouteStep::new(2, Turn::Arrive, "Arrive").with_street("Harbor Hall"),
+        RouteStep::new(1, RouteTurn::Right, "Turn right").with_street("Oak Avenue"),
+        RouteStep::new(2, RouteTurn::Arrive, "Arrive").with_street("Harbor Hall"),
     ])
     .with_size(GlanceSize::Large);
 

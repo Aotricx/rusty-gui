@@ -58,7 +58,7 @@ pub fn town() -> StreetMap {
         ("Harbor Street", 372.),
     ];
     for (name, x) in avenues {
-        streets.push(Street::new(name, points(&[(x, -620.), (x, 560.)])).with_width(22.));
+        streets.push(MapStreet::new(name, points(&[(x, -620.), (x, 560.)])).with_width(22.));
     }
     let across = [
         ("North Row", -480.),
@@ -72,7 +72,7 @@ pub fn town() -> StreetMap {
     ];
     for (name, y) in across {
         let width = if name == "Oak Avenue" { 26. } else { 20. };
-        streets.push(Street::new(name, points(&[(-520., y), (560., y)])).with_width(width));
+        streets.push(MapStreet::new(name, points(&[(-520., y), (560., y)])).with_width(width));
     }
     let mut map = StreetMap::new(streets);
     // Houses stand in the corners of the blocks, never twice the same way.
@@ -86,17 +86,17 @@ pub fn town() -> StreetMap {
                 points(&[(a, b), (c, b), (c, d), (a, d)])
             };
             match (i * 3 + j * 5) % 7 {
-                0 => map = map.with_ground(Ground::Park, block(0., 0., 1., 1.)),
+                0 => map = map.with_ground(MapGround::Park, block(0., 0., 1., 1.)),
                 1 | 4 => {
                     map = map
-                        .with_ground(Ground::Building, block(0.1, 0.1, 0.5, 0.86))
-                        .with_ground(Ground::Building, block(0.62, 0.1, 0.9, 0.46));
+                        .with_ground(MapGround::Building, block(0.1, 0.1, 0.5, 0.86))
+                        .with_ground(MapGround::Building, block(0.62, 0.1, 0.9, 0.46));
                 }
-                2 | 5 => map = map.with_ground(Ground::Building, block(0.12, 0.12, 0.88, 0.44)),
+                2 | 5 => map = map.with_ground(MapGround::Building, block(0.12, 0.12, 0.88, 0.44)),
                 _ => {
                     map = map
-                        .with_ground(Ground::Building, block(0.1, 0.54, 0.44, 0.9))
-                        .with_ground(Ground::Building, block(0.56, 0.12, 0.88, 0.9));
+                        .with_ground(MapGround::Building, block(0.1, 0.54, 0.44, 0.9))
+                        .with_ground(MapGround::Building, block(0.56, 0.12, 0.88, 0.9));
                 }
             }
         }
@@ -116,12 +116,12 @@ pub fn navigation() -> Navigation {
     ]);
     Navigation::new(town(), route)
         .with_steps([
-            RouteStep::new(1, Turn::Right, "Turn right").with_street("Fern Lane"),
-            RouteStep::new(2, Turn::Left, "Turn left").with_street("Elm Street"),
-            RouteStep::new(3, Turn::Right, "Turn right").with_street("Oak Avenue"),
-            RouteStep::new(4, Turn::Left, "Turn left").with_street("Wren Street"),
-            RouteStep::new(5, Turn::Right, "Turn right").with_street("Mill Lane"),
-            RouteStep::new(6, Turn::Arrive, "Arrive").with_street("Harbor Hall"),
+            RouteStep::new(1, RouteTurn::Right, "Turn right").with_street("Fern Lane"),
+            RouteStep::new(2, RouteTurn::Left, "Turn left").with_street("Elm Street"),
+            RouteStep::new(3, RouteTurn::Right, "Turn right").with_street("Oak Avenue"),
+            RouteStep::new(4, RouteTurn::Left, "Turn left").with_street("Wren Street"),
+            RouteStep::new(5, RouteTurn::Right, "Turn right").with_street("Mill Lane"),
+            RouteStep::new(6, RouteTurn::Arrive, "Arrive").with_street("Harbor Hall"),
         ])
         .with_progress(610.)
         .with_speed("26", "km/h")
