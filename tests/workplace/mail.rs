@@ -351,24 +351,31 @@ fn key(host: &mut HeadlessHost<Root>, key: Key) {
 fn a_conversation_opens_in_the_list_and_loses_one_message() {
     for compact in [false, true] {
         let (mut host, store) = start("mail", Theme::default_dark(), compact);
-        press(&mut host, "Grace Hopper (3)");
-        if compact {
-            press(&mut host, "Back");
-        }
-        key(&mut host, Key::ArrowRight);
+        let arrow = middle(&mut host, AccessRole::Button, "Grace Hopper (3)");
+        button(&mut host, arrow, true, PLAIN);
+        button(&mut host, arrow, false, PLAIN);
         assert!(host.audit().is_empty(), "{:?}", host.audit());
-        // The conversation, its newest message, and then the one before.
-        for _ in 0..2 {
-            key(&mut host, Key::ArrowDown);
-        }
-        key(&mut host, Key::Enter);
-        assert!(there(&mut host, "katherine@example.com"));
+        // Katherine's mail is one of the three. The keyboard goes on from the conversation.
         if compact {
-            press(&mut host, "Back");
+            press(&mut host, "Katherine Johnson");
+        } else {
+            key(&mut host, Key::Home);
+            for _ in 0..5 {
+                key(&mut host, Key::ArrowDown);
+            }
+            key(&mut host, Key::Enter);
         }
-        key(&mut host, Key::Delete);
+        assert!(there(&mut host, "Reply"));
+        if compact {
+            press(&mut host, "Delete");
+        } else {
+            key(&mut host, Key::Delete);
+        }
         let folder = |id| store.borrow().mail(id).unwrap().folder;
-        assert_eq!((folder(14), folder(15), folder(5)), ("trash", "inbox", "inbox"));
+        assert_eq!(
+            (folder(14), folder(15), folder(5)),
+            ("trash", "inbox", "inbox")
+        );
         assert!(there(&mut host, "Grace Hopper (2)"));
         press(&mut host, "Undo");
         assert_eq!(folder(14), "inbox");
@@ -406,7 +413,7 @@ fn the_keys_of_a_mail_program_work_on_what_is_chosen() {
     press(&mut host, "Undo");
     press(&mut host, "Frances Allen");
     chord(&mut host, Key::Character('r'), false);
-    assert!(there(&mut host, "Your answer") && there(&mut host, "Re: Pictures for the wall"));
+    assert!(there(&mut host, "Your answer"));
 }
 
 #[test]

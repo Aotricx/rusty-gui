@@ -30,7 +30,7 @@ Each unsent reply has its own entry, even when conversations are grouped.
 
 Back saves unfinished changes, including a subject or attachment alone. If you discard
 a draft by mistake, **Undo** restores your latest changes. Reply and Forward act on
-the newest message. Check both address fields before sending. If the connection
+the newest message, or on the one you chose below its conversation. Check both address fields before sending. If the connection
 drops, the editor stays open so you can retry.
 
 Choose **Open in Calendar** on an invitation to see the event. After saving in
@@ -44,6 +44,23 @@ the search, choose to see only what is unread, flagged or has files.
 Pictures from outside are not loaded until you choose **Show pictures**, because loading them
 tells the sender that you read the mail. While writing, **Link** adds an address to the chosen
 words, changes a link or takes it away.
+
+A conversation with several messages has an arrow. It shows the messages below it, each with
+its own commands, so one of them can be opened, moved or deleted alone. In **Settings**,
+**Mail** turns the grouping off, lists the senders whose pictures are always loaded and takes
+them away again.
+
+The keys work on the chosen or open conversation, and never while you write in a field:
+
+| Keys | What they do |
+| --- | --- |
+| Cmd or Ctrl and N, R, Shift+R, Shift+F | New mail, reply, reply to all, forward |
+| Cmd or Ctrl and Shift+U, Shift+L, Shift+J | Unread, flag, junk |
+| Ctrl+Cmd+A on a Mac, else Ctrl+Alt+A | Archive |
+| Delete or Backspace | Move to the trash and choose the next one |
+| Up and Down, or K and J | The mail before and after |
+| Right and Left | Open and close a conversation in the list |
+| Space and Shift+Space, or Page Down and Page Up | Read on and back |
 
 ## Attachments
 

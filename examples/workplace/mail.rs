@@ -442,6 +442,19 @@ impl Mails {
         }
         ids
     }
+    /// The message chosen by itself, below its conversation.
+    fn single(&self) -> Option<u64> {
+        let list = self.list.borrow();
+        match list.selected_ids()[..] {
+            [id] => id.strip_prefix(ONE)?.parse().ok(),
+            _ => None,
+        }
+    }
+    /// An answer goes to the message chosen by itself, or to the newest of the conversation.
+    fn answered(&self) -> Option<u64> {
+        let newest = self.open.and(self.shown.first().map(|m| m.id));
+        self.single().or(newest)
+    }
     /// The messages of the open conversation that lie in this folder.
     fn open_here(&self) -> Vec<u64> {
         let data = self.desk.store.borrow();
@@ -492,6 +505,13 @@ impl Mails {
         if matches!(to, "archive" | "trash" | "junk" | "inbox") {
             self.next = self.list.borrow().selected_index();
             return self.carry(&ids, to);
+        }
+        if answers {
+            ids = self
+                .answered()
+                .or(ids.first().copied())
+                .into_iter()
+                .collect();
         }
         self.act(&ids, action);
     }
@@ -1057,8 +1077,13 @@ impl Screen for Mails {
             self.refresh();
         }
         if self.list.borrow_mut().was_activated() {
-            let row = self.list.borrow().selected_ids().first().map(|id| self.thread(id));
-                        if let Some(&id) = row.as_ref().and_then(|ids| ids.first()) {
+            let row = self
+                .list
+                .borrow()
+                .selected_ids()
+                .first()
+                .map(|id| self.thread(id));
+            if let Some(&id) = row.as_ref().and_then(|ids| ids.first()) {
                 match event {
                     Event::KeyDown {
                         key: Key::Character(' '),
@@ -1092,10 +1117,10 @@ impl Screen for Mails {
         let command = self.tools.borrow_mut().take_action();
         if let (Some(action), Some(open)) = (command, self.open) {
             let ids = match action.as_str() {
-                "reply" | "all" | "forward" => {
-                    vec![self.shown.first().map_or(open, |m| m.id)]
-                }
-                _ => self.open_here(),
+                "reply" | "all" | "forward" => vec![self.answered().unwrap_or(open)],
+                _ => self
+                    .single()
+                    .map_or_else(|| self.open_here(), |id| vec![id]),
             };
             self.act(&ids, &action);
         }

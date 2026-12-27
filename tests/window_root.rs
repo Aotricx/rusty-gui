@@ -490,29 +490,25 @@ fn enter_alone_deletes_nothing() {
 fn a_key_of_the_application_waits_until_nothing_else_took_it() {
     let field = shared(TextBox::new().with_label("Name"));
     let button = shared(Button::new("Save"));
-    let deleted = shared(Text::new("0"));
-    let (page, seen) = (
-        Column::new().push(field.clone()).push(button.clone()),
-        deleted.clone(),
-    );
-    let mut count = 0;
+    let page = Column::new().push(field.clone()).push(button.clone());
+    let deleted = std::rc::Rc::new(std::cell::Cell::new(0));
+    let count = deleted.clone();
     let root = WindowRoot::new(page).on_event(move |root, event| {
         if let Event::KeyDown {
             key: Key::Delete, ..
         } = event
         {
-            count += i32::from(!root.was_taken());
-            seen.borrow_mut().set_text(count.to_string());
+            count.set(count.get() + i32::from(!root.was_taken()));
         }
     });
     let mut host = HeadlessHost::new(root, Theme::default_dark(), 400, 300, 1., false);
     host.press_key(Key::Tab);
     // Also in an empty field there is nothing to delete behind it.
     host.press_key(Key::Delete);
-    assert_eq!(deleted.borrow().text(), "0");
+    assert_eq!(deleted.get(), 0);
     host.press_key(Key::Tab);
     host.press_key(Key::Delete);
-    assert_eq!(deleted.borrow().text(), "1");
+    assert_eq!(deleted.get(), 1);
 }
 
 #[test]
@@ -545,8 +541,8 @@ fn a_page_turns_and_opens_at_one_of_its_parts_from_outside() {
     assert_eq!(offset(&host), 0.);
     host.widget.scroll_to_widget(part.borrow().id());
     host.layout();
-    let top = host.accessibility_tree().find_by_name("Far down");
-    let top = top.map(|n| n.bounds.y);
+    let tree = host.accessibility_tree();
+    let top = tree.find_by_name("Far down").map(|n| n.bounds.y);
     assert_eq!(top, Some(host.padding.top));
     // It stays there and does not come back to it.
     host.widget.scroll_pages(0.1);

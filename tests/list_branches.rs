@@ -56,7 +56,7 @@ fn the_arrow_opens_a_row_without_choosing_it() {
                     .iter()
                     .find(|n| n.access_role == AccessRole::Button)
                     .unwrap();
-                assert_eq!(arrow.expanded, Some(!open));
+                assert_eq!(arrow.states.expanded, Some(!open));
                 let least = if compact { 44. } else { 24. };
                 assert!(arrow.bounds.width >= least && arrow.bounds.height >= least);
                 let at = arrow.bounds.center();

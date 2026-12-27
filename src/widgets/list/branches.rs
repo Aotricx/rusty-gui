@@ -35,7 +35,12 @@ impl List {
             return 0.;
         }
         let s = ctx.theme.spacing;
-        let arrow = if ctx.compact { s.s8 } else { s.s5 };
+        // A finger may also press the empty place of the mark beside it.
+        let arrow = if ctx.compact && !self.accessories.mark_column {
+            s.s8
+        } else {
+            s.s5
+        };
         arrow + s.s4 * self.items[i].depth as f32
     }
     /// The arrow, with the edge of the row beside it for a finger.
@@ -48,6 +53,11 @@ impl List {
             0.
         };
         let room = ctx.theme.spacing.s3 + self.branch_room(i, ctx);
+        let room = if ctx.compact {
+            room.max(ctx.control_height())
+        } else {
+            room
+        };
         Some(Rect::new(body.x + checks, body.y, room, body.height))
     }
     fn toggle(&mut self, i: usize) {
