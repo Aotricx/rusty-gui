@@ -42,6 +42,8 @@ When `FileTree::set_children` refreshes a folder, selection follows the file by 
 
 Use `NavigationTree` for destinations such as mailboxes, including aliases and unread counts. Give each occurrence its own key. If you scroll away from the keyboard cursor, a count refresh through `set_nodes` keeps the view in place. Call `select` to reveal a destination explicitly.
 
+Use `NavStrip` for a reorderable row or rail of destinations. You can update badges with `set_items` during a drag. Keep the keys in the same order until the person drops the item. A changed order cancels the drag.
+
 ```demo
 route: browser
 title: File browser

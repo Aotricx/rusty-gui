@@ -216,3 +216,20 @@ fn holding_a_place_on_touch_requests_its_menu_without_activating() {
     h.dispatch(&event(TouchPhase::Ended));
     assert_eq!(h.widget.take_action(), None);
 }
+
+#[test]
+fn new_activity_does_not_cancel_a_drag_between_destinations() {
+    let mut h = host();
+    let slots = h.layout().children;
+    let start = slots[0].bounds.center();
+    let end = slots[2].bounds.center();
+    h.dispatch(&pointer(start, true));
+    h.dispatch(&Event::PointerMove(end));
+    h.widget
+        .set_items([item("One"), item("Two").with_dot(), item("Three")]);
+    h.layout();
+    h.dispatch(&pointer(end, false));
+    assert!(
+        matches!(h.widget.take_action(), Some(NavIntent::Move {key, anchor, ..}) if key == "One" && anchor == "Three")
+    );
+}
