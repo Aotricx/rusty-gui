@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **`WeatherPanel`** shows a landscape for each local hour and condition. See [illustrated panels](docs/SCENES.md).
+
 - **A `List` with rows that open.** `ListRowItem::branch` gives a row an arrow and `at_depth` sets those below it further in, as the messages of a conversation. Right and Left open, close and go in and out, and `List::take_toggle` tells the application which rows to add. `ListRowItem` has two new fields, `depth` and `expanded`: code that lists all of them needs `..Default::default()`.
 - **`List::with_letter_keys`** lets J and K move like the arrows.
 - **`WindowRoot::was_taken`** tells whether a control took the event, so that Delete in a search field deletes no mail behind it.

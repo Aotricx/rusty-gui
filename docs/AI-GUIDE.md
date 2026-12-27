@@ -232,6 +232,10 @@ They open no microphone and play nothing: feed them, and take what the person as
 | Record a message | `RecordButton` | `with_mode(RecordMode::{Either, Toggle, Hold})`, `with_limit`, `RecordEvent::{Started, Stopped(length), Cancelled}` |
 | Captions word by word | `LiveCaptions` | `LiveCaptions::new([CaptionWord::new("Low", 0, 240)])`, `push`, `set_time`, `take_seek()` |
 
+### [Illustrated panels](SCENES.md)
+
+Use `WeatherPanel` for hourly forecasts. See `examples/scenes.rs` and the Scenes page in the gallery.
+
 ### Living Figures
 Guide: [figures.md](site/figures.md). See `examples/figures.rs`.
 
