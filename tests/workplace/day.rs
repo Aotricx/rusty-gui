@@ -84,3 +84,30 @@ fn undo_send_keeps_the_latest_reply_as_a_draft() {
             .any(|m| m.folder == "drafts" && m.subject.ends_with(" revised"))
     );
 }
+
+#[test]
+fn saving_a_chat_picture_puts_a_copy_in_files_for_a_note() {
+    let (mut host, store) = wide("chat");
+    press(&mut host, "Save Ship model.png");
+    let id = {
+        let data = store.borrow();
+        let file = data
+            .files_in(None)
+            .into_iter()
+            .find(|f| f.name == "Ship model (2).png")
+            .unwrap();
+        assert!(matches!(file.what, app::data::Stored::Picture(_)));
+        file.id
+    };
+    press(&mut host, "Notes");
+    press(&mut host, "New note");
+    press(&mut host, "Add");
+    press(&mut host, "Picture from Ship model (2).png");
+    assert!(
+        store
+            .borrow()
+            .notes
+            .iter()
+            .any(|n| n.source.contains(&format!("files/{id}")))
+    );
+}

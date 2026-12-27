@@ -589,18 +589,15 @@ impl Screen for Chats {
                 wanted.push((id, format!("sign {sign}")));
             }
             if let Some(event) = row.files.borrow_mut().take_event() {
-                match event {
-                    AttachmentEvent::Preview(name) => {
-                        let data = self.desk.store.borrow();
-                        match data.files.iter().find(|f| f.name == name) {
-                            Some(file) => self.desk.go(Target::File(file.id)),
-                            None => self
-                                .desk
-                                .say(format!("{name} is not in the files yet"), None),
-                        }
-                    }
-                    AttachmentEvent::Save(name) => self.desk.say(format!("{name} saved"), None),
-                    _ => {}
+                let files = self
+                    .desk
+                    .store
+                    .borrow()
+                    .chat(self.open)
+                    .and_then(|chat| chat.said.iter().find(|said| said.id == id))
+                    .map(|said| said.files.clone());
+                if let Some(files) = files {
+                    self.desk.attachment(event, &files);
                 }
             }
             let link = row
