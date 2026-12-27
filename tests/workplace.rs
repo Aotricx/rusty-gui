@@ -6,6 +6,8 @@ use rusty_gui::{platform::headless::HeadlessHost, prelude::*};
 
 #[path = "workplace/assistant.rs"]
 mod assistant;
+#[path = "workplace/autopilot.rs"]
+mod autopilot;
 #[path = "workplace/calendar.rs"]
 mod calendar;
 #[path = "workplace/day.rs"]

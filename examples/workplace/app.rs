@@ -72,6 +72,9 @@ pub mod sessions;
 #[path = "support.rs"]
 pub mod support;
 
+#[path = "autopilot.rs"]
+pub mod autopilot;
+
 use data::*;
 use parts::*;
 use rusty_gui::{platform::headless::HeadlessHost, prelude::*};
@@ -87,6 +90,7 @@ pub const SCREENS: &[(&str, &str)] = &[
     ("monitoring", "File service health"),
     ("sessions", "Find and resume assistant work"),
     ("support", "Help requests and replies"),
+    ("autopilot", "Prepare the opening handover"),
     ("home", "What today brings"),
     ("chat", "A group with a long history"),
     ("mail", "The inbox"),
@@ -125,6 +129,7 @@ pub const SCREENS: &[(&str, &str)] = &[
 pub const PAGES: &[(&str, &str)] = &[
     ("usage", "settings"),
     ("sessions", "assistant"),
+    ("autopilot", "assistant"),
     ("participants", "chat"),
 ];
 /// The places in the bar of a phone. The last one leads to all others.
@@ -431,8 +436,10 @@ pub fn open(screen: &str) -> App {
     let (monitoring, monitoring_view) = monitoring::Monitoring::new(desk.clone());
     let (sessions, sessions_view) = sessions::Sessions::new(desk.clone());
     let (support, support_view) = support::Support::new(desk.clone());
+    let (autopilot, autopilot_view) = autopilot::Autopilot::new(desk.clone());
     let pages = shared(
         Pages::new()
+            .push("autopilot", autopilot_view)
             .push("support", support_view)
             .push("sessions", sessions_view)
             .push("monitoring", monitoring_view)
@@ -500,6 +507,7 @@ pub fn open(screen: &str) -> App {
         more,
         search: None,
         screens: vec![
+            ("autopilot", Box::new(autopilot)),
             ("support", Box::new(support)),
             ("sessions", Box::new(sessions)),
             ("monitoring", Box::new(monitoring)),
@@ -537,6 +545,7 @@ pub fn open(screen: &str) -> App {
         "answer" => desk.go(Target::Thread(504)),
         "usage" => desk.go(Target::Page("usage", 0)),
         "sessions" => desk.go(Target::Page("sessions", 0)),
+        "autopilot" => desk.go(Target::Page("autopilot", 0)),
         "picture" => desk.go(Target::File(413)),
         "pdf" => desk.go(Target::File(405)),
         "chat" => desk.go(Target::Chat("exhibition", None)),

@@ -54,3 +54,11 @@ Open **New request**, enter a subject, and use **Picture** to include an image f
 Files. Send the message to start the conversation. Each request keeps its own
 unfinished reply, including pictures, even if the connection drops. **Resolve**
 closes a request. **Reopen** lets you reply again.
+
+## Autopilot
+
+Open **Autopilot** above the assistant’s threads. **Questions** asks once before
+checking today’s Work calendar. Find the result in **Findings**. In **Review**,
+edit the handover and accept it as a private note, or send it back to rebuild
+it from the current checklist. **Access** controls background revisions.
+**Pause** holds unfinished work and **Stop** cancels it. Saved notes stay in Notes.
