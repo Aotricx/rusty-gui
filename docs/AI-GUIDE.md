@@ -146,6 +146,7 @@ See [`examples/phone.rs`](../examples/phone.rs) for all of them in one app, and 
 | Sortable data table | `Table` | `Table::new(vec![TableColumn::new("pages", "Pages")], vec![TableRow::new("id", vec!["304".into()])])`, `selected_index()`, `set_rows(rows)` keeps sorting and the selected row. Numbers sort as numbers. `TableRow::with_order(..)` sorts `1.2M` by its worth, `with_sort(..)` starts in a chosen order. Draws only visible rows, so 10,000 are fine |
 | Badges, chips, banners | `Badge`, `Dot`, `Chip`, `Notice`, `EmptyState` | Semantic `Tone::{Neutral, Accent, Info, Success, Warning, Danger}` |
 | User avatar + presence | `Avatar` | `Avatar::new("Ada Lovelace").with_size(AvatarSize::Md).with_status(AvatarStatus::Online)` |
+| Photos and shared identities | `AvatarPair` | `Avatar::with_image` crops a shared image. Capture `image_key()` for a background load and apply it with `set_image_for`. Create one accessible group with `AvatarPair::new(first, second).with_label("Survey team")`. |
 | Headers & key-values | `PageHeader`, `SectionTitle`, `Eyebrow`, `Toolbar`, `Details` | Clean typographic hierarchy |
 | Image preview with pan and zoom | `FilePreview` | `FilePreview::new(name, detail, FileContent::Image(data))`, `with_image_steps([0.5, 1., 2.])`, `set_image_mode(ImageMode::ActualPixels)`, `image_rect()`. See [the example](../examples/file_preview.rs). |
 | Decoded image display | `Image` | `Image::new(Arc<ImageData>).with_fit(ContentFit::Contain \| Cover \| Fill \| ScaleDown \| None)` + `decode_image` for PNG, JPEG (turned the way the camera was held, so do not turn it again), BMP, PPM or the first GIF frame; `platform::pictures::decode` for WebP and AVIF on macOS (worker thread) |
@@ -233,6 +234,8 @@ Guide: [fields.md](site/fields.md). See `examples/fields.rs`.
 | Need | Widget | Key Constructors & Methods |
 |---|---|---|
 | Labels, people, addresses as tags | `TagInput` | `TagInput::new(["design"])`, `with_suggestions`, `with_check(fn)`, `tags()`, `take_changed()` |
+| Editable recipients | `TagInput` | `with_tokenizer(recipient_tokens)` respects quotes and escapes. Use `with_edit_on_backspace(true)`, `take_edit()` and `invalid_reason(index)`. Check `commit_draft()` for remaining input. See [people](../examples/people.rs). |
+| Directory choices | `IdentityToken` | `TagInput::with_identities` keeps the visible label separate from the submitted value. Use `accept` for a suggestion, `resolve` for a raw tag and `reconcile` after a directory refresh. Review `unresolved()` before submitting. |
 | A code from a message | `CodeInput` | `CodeInput::new(6).with_groups_of(3)`, `take_completed()`, `set_error` |
 | A rating, or an average | `StarRating` | `StarRating::new(3.5).with_halves(true)`, `with_read_only(true)`, `take_changed()` |
 | From and to on a scale | `RangeSlider` | `RangeSlider::new(min, max, low, high)`, `with_histogram`, `with_min_gap`, `range()` |

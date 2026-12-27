@@ -145,9 +145,11 @@ pub use widgets::agent::workbench::{
     ScoreChange, ScoredToken, StepAction, TokenEvent, TokenView, ToolCatalog, ToolCatalogEvent,
     ToolEffect, ToolPermission, VariableKind,
 };
+pub use widgets::avatar::AvatarPair;
 pub use widgets::day_segments::{DaySegment, Lane, SegmentError, SegmentState, arrange_day};
 pub use widgets::drag_targets::{DragTarget, DragTargets};
 pub use widgets::event_month::{EventMonth, MonthAction};
+pub use widgets::fields::{IdentityToken, recipient_tokens};
 pub use widgets::format_bar::{FormatBar, FormatCommand, FormattedEditor};
 pub use widgets::group_selection::{GroupRow, GroupSelection};
 pub use widgets::live_note::{LiveNote, NoteMode};

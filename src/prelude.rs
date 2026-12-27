@@ -113,9 +113,11 @@ pub use crate::widgets::agent::workbench::{
     ScoreChange, ScoredToken, StepAction, TokenEvent, TokenView, ToolCatalog, ToolCatalogEvent,
     ToolEffect, ToolPermission, VariableKind,
 };
+pub use crate::widgets::avatar::AvatarPair;
 pub use crate::widgets::day_segments::{DaySegment, Lane, SegmentError, SegmentState, arrange_day};
 pub use crate::widgets::drag_targets::{DragTarget, DragTargets};
 pub use crate::widgets::event_month::{EventMonth, MonthAction};
+pub use crate::widgets::fields::{IdentityToken, recipient_tokens};
 pub use crate::widgets::format_bar::{FormatBar, FormatCommand, FormattedEditor};
 pub use crate::widgets::group_selection::{GroupRow, GroupSelection};
 pub use crate::widgets::live_note::{LiveNote, NoteMode};

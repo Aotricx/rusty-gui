@@ -472,7 +472,7 @@ pub use agent_run_model::{AgentRun, AgentRunAction, AgentRunStatus, AgentRunStep
 pub use animated::{Collapse, Crossfade, Fade, Slide, SlideDirection};
 pub use animated_image::AnimatedImage;
 pub use attachment_tray::{AttachmentAction, AttachmentEvent, AttachmentItem, AttachmentTray};
-pub use avatar::{Avatar, AvatarSize, AvatarStatus, avatar_initials, avatar_tint};
+pub use avatar::{Avatar, AvatarPair, AvatarSize, AvatarStatus, avatar_initials, avatar_tint};
 pub use badge::{Badge, Chip, Dot, EmptyState, Notice, Tone};
 pub use balanced_grid::BalancedGrid;
 mod action_strip;
@@ -589,6 +589,7 @@ pub use window_root::WindowRoot;
 pub use fields::{
     CodeInput, CommandDial, DateRange, DateRangePicker, DialItem, RangeSlider, StarRating, TagInput,
 };
+pub use fields::{IdentityToken, recipient_tokens};
 pub use figures::{
     ActivityCalendar, AnimatedNumber, BarChart, BarDirection, Gauge, GaugeZone, GlowFrame,
     NumberSize, ZoneTone,
