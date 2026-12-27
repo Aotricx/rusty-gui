@@ -93,8 +93,11 @@ fn spread(s: &mut Stage, since: f32, from: (f32, f32), light: bool) {
     s.bloom = mix(0.045, 0., k);
 }
 
+/// Which card, and where it is at a time.
+type Flight = (usize, Box<dyn Fn(f32) -> Pose>);
+
 /// Shows cards from the farthest to the nearest.
-fn show_all(c: &mut Scene, s: &mut Stage, poses: Vec<(usize, Box<dyn Fn(f32) -> Pose>)>) {
+fn show_all(c: &mut Scene, s: &mut Stage, poses: Vec<Flight>) {
     let mut poses = poses;
     let t = s.now;
     poses.sort_by(|a, b| b.1(t).z.total_cmp(&a.1(t).z));
@@ -216,7 +219,7 @@ fn burst(look: Look) -> Scene {
                 }
             })
             .collect();
-        let mut poses: Vec<(usize, Box<dyn Fn(f32) -> Pose>)> = Vec::new();
+        let mut poses: Vec<Flight> = Vec::new();
         for (i, p) in c.places.iter().copied().enumerate() {
             let (dx, dy) = (p.0 - drum.0, p.1 - drum.1);
             let far = dx.hypot(dy);
@@ -352,7 +355,7 @@ fn tunnel(look: Look) -> Scene {
         };
         let beside = c.roles.len() - count;
         let apart = 3650. / (beside as f32 / (rows * 2) as f32);
-        let mut poses: Vec<(usize, Box<dyn Fn(f32) -> Pose>)> = Vec::new();
+        let mut poses: Vec<Flight> = Vec::new();
         for i in 0..beside {
             let ring = (i / (rows * 2)) as f32;
             let row = (i / 2 % rows) as f32 - (rows - 1) as f32 * 0.5;
@@ -521,7 +524,7 @@ fn round(look: Look) -> Scene {
         let far = if look.wide { 1250. } else { 1080. };
         let hy = if look.wide { 95. } else { look.hero.1 };
         let size = if look.wide { 2.1 } else { 2.3 };
-        let mut poses: Vec<(usize, Box<dyn Fn(f32) -> Pose>)> = Vec::new();
+        let mut poses: Vec<Flight> = Vec::new();
         for i in 0..c.roles.len() {
             poses.push((
                 i,
@@ -586,7 +589,7 @@ fn hand(look: Look) -> Scene {
                 ..Camera::default()
             }
         });
-        let mut poses: Vec<(usize, Box<dyn Fn(f32) -> Pose>)> = Vec::new();
+        let mut poses: Vec<Flight> = Vec::new();
         for i in 4..c.roles.len() {
             let n = i - 4;
             let left = n % 2 == 0;
@@ -675,8 +678,8 @@ fn pack(cols: usize, rows: usize, large: &[(usize, usize)]) -> Vec<(GlanceSize, 
             out.push(place(x, y, GlanceSize::Medium));
         }
     }
-    for i in 0..cols * rows {
-        if !taken[i] {
+    for (i, taken) in taken.iter().enumerate() {
+        if !taken {
             out.push(place(i % cols, i / cols, GlanceSize::Small));
         }
     }
@@ -773,7 +776,7 @@ fn lamp(look: Look) -> Scene {
                 night(s, "#4a7dff", hero, 0.);
             }
         }
-        let mut poses: Vec<(usize, Box<dyn Fn(f32) -> Pose>)> = Vec::new();
+        let mut poses: Vec<Flight> = Vec::new();
         for (i, p) in c.places.iter().copied().enumerate() {
             let far = (p.0 - hero.0).hypot(p.1 - hero.1);
             poses.push((
@@ -849,7 +852,7 @@ fn heart(_: Look) -> Scene {
         } else {
             (398., (look.ry - 265.).min(440.))
         };
-        let mut poses: Vec<(usize, Box<dyn Fn(f32) -> Pose>)> = vec![(
+        let mut poses: Vec<Flight> = vec![(
             0,
             Box::new(move |t| {
                 let size = if look.wide { 1.55 } else { 1.6 };
@@ -919,7 +922,7 @@ fn making(_: Look) -> Scene {
             let x = t - at(PRINT);
             260. * x + 130. * x * x
         };
-        let mut poses: Vec<(usize, Box<dyn Fn(f32) -> Pose>)> = vec![(
+        let mut poses: Vec<Flight> = vec![(
             0,
             Box::new(move |t| Pose::at(hx, hy, look.size * (1. + 0.015 * kick(t))).deep(-160.)),
         )];
@@ -1040,7 +1043,7 @@ fn wall(look: Look) -> Scene {
         c.lit = (0..c.roles.len())
             .map(|i| if i == 1 { 0.12 } else { 0.5 })
             .collect();
-        let mut poses: Vec<(usize, Box<dyn Fn(f32) -> Pose>)> = Vec::new();
+        let mut poses: Vec<Flight> = Vec::new();
         for (i, p) in c.places.iter().copied().enumerate() {
             let (dx, dy) = (p.0 - hero.0, p.1 - hero.1);
             let far = dx.hypot(dy);

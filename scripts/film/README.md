@@ -156,6 +156,7 @@ Before you post: check the account, the cover, the captions and the text. Post b
 | `kit/sound.rs` | Voices, drums, strings and bells, an exact loudness meter and a limiter |
 | `make.rs` | Frames on every processor, sound, captions, film files |
 | `episodes/friends/` | The film about the new widgets: `plan.rs` when, `cast.rs` who, `score.rs` sound, `mod.rs` where |
+| `episodes/live/` | All 42 glance cards at once, on the beat of the drum card; `scenes.rs` holds one scene after the other |
 
 To start one, copy `episodes/friends/plan.rs` and write down the times first. Picture and sound read the same numbers, so they cannot drift apart. An episode is one line in `episodes/mod.rs`. A shorter cut is a list of parts of the long one (`cuts`), as for `friends-teaser`.
 
