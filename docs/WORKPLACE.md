@@ -65,9 +65,23 @@ The keys work on the chosen or open conversation, and never while you write in a
 ## Attachments
 
 In Chat or Mail, **Save** puts a copy in the top level of Files. **Undo** removes
-that copy. In a note, use **Add** and choose the picture by name. **Preview** opens
-an available sample file without making a copy. Some sample attachments only have
-a name and size and cannot be previewed.
+that copy. In a note, use **Add** and choose the picture by name. **Preview** shows
+the file over the mail: pictures with a zoom, PDFs, text and tables, one after
+the other with **Previous file** and **Next file**. A file that was never loaded
+waits for the connection, and one over 12 MB can only be saved.
+
+## Notes
+
+Type `/` at the beginning of a line to choose a heading, a list, a checklist, a
+quote, code, a table or a divider, or the name of another note to link to it.
+Enter puts it in, Escape closes the list, and Undo brings back what you typed.
+The arrow above the note saves a copy to Files.
+
+## Notes in a document
+
+Open a PDF in Files and choose the speech bubble for all notes in it. Search for
+words, a name or a page and choose a note to go there. Untick a person to hide
+their notes in the list and on the pages. Yours always stay visible.
 
 ## Usage
 
