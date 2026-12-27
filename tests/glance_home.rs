@@ -5,6 +5,10 @@ const SIZES: [GlanceSize; 3] = GlanceSize::ALL;
 
 /// Lays a card out in every size, theme and way to touch it, and looks for faults.
 fn everywhere<W: Widget>(make: impl Fn(GlanceSize, GlanceState) -> W) {
+    everywhere_moving(false, make);
+}
+/// The same for a card that may move for as long as its reading is live.
+fn everywhere_moving<W: Widget>(moves: bool, make: impl Fn(GlanceSize, GlanceState) -> W) {
     let states = [
         GlanceState::Live,
         GlanceState::Stale("12 min ago".into()),
@@ -22,7 +26,9 @@ fn everywhere<W: Widget>(make: impl Fn(GlanceSize, GlanceState) -> W) {
                         .with_padding(Insets::all(0.));
                     let found = host.audit();
                     assert!(found.is_empty(), "{size:?} {state:?} {compact}: {found:#?}");
-                    assert!(!host.is_tick_armed(), "{size:?} {state:?} asks for frames");
+                    let may = moves && state.is_live();
+                    let armed = host.is_tick_armed();
+                    assert!(may || !armed, "{size:?} {state:?} asks for frames");
                     host.render();
                     if let Some(words) = state.words() {
                         let root = host.widget.id();
@@ -243,4 +249,88 @@ fn a_lamp_follows_the_hand_and_scenes_set_both() {
     let warmth = tree.find_by_name("Warmth").unwrap().id;
     h.perform_accessibility_action(warmth, &AccessAction::Increment);
     assert_eq!(h.widget.take_changes(), [LightChange::Kelvin(2500.)]);
+}
+
+fn home() -> HomeEnergy {
+    let night = EnergyReading::new(0.4)
+        .with_solar(0.)
+        .with_battery(40., -0.4)
+        .with_grid(0.);
+    let noon = EnergyReading::new(1.)
+        .with_solar(5.)
+        .with_battery(80., 2.5)
+        .with_grid(-1.5);
+    HomeEnergy::new("Home", noon).with_time(720).with_day([
+        (0, night),
+        (360, night),
+        (720, noon),
+        (1080, night),
+    ])
+}
+
+#[test]
+fn a_house_stands_right_in_every_size_and_state() {
+    everywhere_moving(true, |size, state| home().with_size(size).with_state(state));
+}
+
+#[test]
+fn a_house_names_what_feeds_it_most() {
+    let house = |now| {
+        let mut h = host(HomeEnergy::new("Home", now), GlanceSize::Small);
+        let root = h.widget.id();
+        let tree = h.accessibility_tree();
+        tree.find(root).map(|n| n.label.clone()).unwrap_or_default()
+    };
+    let used = EnergyReading::new(2.);
+    for (now, words) in [
+        (used.with_solar(3.).with_grid(-1.), "From the sun"),
+        (
+            used.with_solar(0.5).with_battery(50., -1.5),
+            "From the battery",
+        ),
+        (used.with_solar(0.5).with_grid(1.5), "From the grid"),
+        (
+            EnergyReading::new(0.).with_solar(1.).with_grid(-1.),
+            "Nothing in use",
+        ),
+    ] {
+        assert!(house(now).contains(words), "{now:?}: {}", house(now));
+    }
+}
+
+#[test]
+fn a_hand_goes_through_the_day_and_comes_back_to_now() {
+    let size = GlanceSize::Large;
+    let mut h = host(home().with_size(size), size);
+    let bar = h.accessibility_tree().find_by_name("Day").unwrap().bounds;
+    let six = Point::new(bar.x + bar.width * 0.26, bar.center().y);
+    h.dispatch(&down(six));
+    assert_eq!(h.widget.looked_at(), Some(360));
+    h.dispatch(&up(six));
+    assert_eq!(h.widget.looked_at(), None);
+    // With the keyboard the hour stays until Escape.
+    h.press_key(Key::ArrowRight);
+    assert_eq!(h.widget.looked_at(), Some(1080));
+    let tree = h.accessibility_tree();
+    let day = tree.find_by_name("Day").unwrap();
+    let said = day.value.clone().unwrap().display();
+    assert!(
+        said.contains("6:00 PM") && said.contains("Battery 40%"),
+        "{said}"
+    );
+    h.press_key(Key::Escape);
+    assert_eq!(h.widget.looked_at(), None);
+}
+
+#[test]
+fn light_runs_only_while_power_does() {
+    let mut h = host(home(), GlanceSize::Medium);
+    assert!(h.is_tick_armed());
+    h.widget
+        .set_reading(EnergyReading::new(0.).with_solar(0.).with_battery(100., 0.));
+    for _ in 0..40 {
+        h.dispatch(&Event::Tick { dt_ms: 20. });
+    }
+    h.layout();
+    assert!(!h.is_tick_armed());
 }

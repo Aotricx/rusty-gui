@@ -5,6 +5,7 @@
 - The Widgets page of the documentation has a named card for every widget, with new sections for conversations with agents, calendars, charts and scenes.
 - `Composer::attachments` lists the files still in a draft so a host can check limits before staging more. Existing callers need no changes.
 - **`QueryBuilder`** lets people combine All and Any conditions, move or undo whole groups and see the result in a sentence. A [live review form](docs/site/studio.md#querybuilder) filters a table with the same rule.
+- **A day trip** on the scenes page links an hourly forecast to an itinerary, daylight and tides. Choose seats, follow a captioned train guide and pick a cover photo. The standalone scenes example now opens the trip by default.
 - The Charts gallery opens with a library report. Change the range, retry a failed year and copy the visible loan goals as CSV. `SeriesChart::set_series_visible` restores branch choices across reports.
 - **`List::at_end`** tells an app when the last row comes fully into view so it can load another page. No changes are needed for existing lists.
 - **Large text on phones** stacks shortcut actions, keeps permission names above their checks and gives long repeat choices and group schedules room to wrap. [Making and choosing](docs/site/studio.md)
@@ -12,6 +13,10 @@
 - **Glance cards** answer one question in a small, a medium and a large layout, and move their shapes when the size changes. `GlanceState` marks an old, lost or missing reading. `GlanceCard` is the frame for your own. [Glance cards for travel](docs/site/glance-travel.md)
 - **`Navigation`** gives directions turn by turn on a map drawn from your own streets. The arrow glides between positions, the map can turn with the heading, and a pressed step shows its place.
 - **`SpeedTrip`** shows the speed on a dial with the limit of the road, the last minutes as a line and the trip.
+- **`Thermostat`** sets the temperature of a room on a dome you drag, and shows the plan of the day. **`RoomLight`** switches, dims and tints a lamp in the color it gives. [Glance cards for the home](docs/site/glance-home.md)
+- **`ActivityRings`** shows up to four goals of the day as open rings, and up to seven days to look back at. A reached goal ends in a check mark. [Body and health at a glance](docs/site/glance-body.md#activityrings)
+- **`HomeEnergy`** shows a house with the power moving along its cables, from the sun, the battery and the grid. Drag through the day to see any hour of it. [Glance cards for the home](docs/site/glance-home.md#homeenergy)
+- **`HeartRate`** draws every beat your sensor reports, the range of each hour and the time in each zone. A late signal turns into dots and never into a made-up line. [Body and health at a glance](docs/site/glance-body.md)
 - A link in a `MarkdownView` shows its hover at once when the wheel turns over it at the end of a page.
 - **`Tabs::with_sideways_scroll()`** keeps full page names in one row on phones. Swipe to browse while the page stays open. The gallery uses it on compact screens.
 - `SeriesChart` shows when results are empty, loading or unavailable. Screen readers announce the change and old values stay out of clipboard exports.

@@ -285,6 +285,8 @@ mod guide_pages {
     struct GlanceTravel;
     #[doc = include_str!("../docs/site/glance-home.md")]
     struct GlanceHome;
+    #[doc = include_str!("../docs/site/glance-body.md")]
+    struct GlanceBody;
     #[doc = include_str!("../docs/site/fields.md")]
     struct Fields;
     #[doc = include_str!("../docs/site/guides.md")]

@@ -168,3 +168,39 @@ fn pressing_a_tab_after_scrolling_keeps_it_under_the_finger_until_release() {
     });
     assert_eq!(h.widget.selected(), Some("More settings"));
 }
+
+#[test]
+fn portable_readers_can_focus_and_activate_a_distant_tab_after_resize() {
+    for beyond in [false, true] {
+        let mut h = platform::portable::PortableHost::new(
+            host(Theme::default_dark(), true, true).widget,
+            Theme::default_dark(),
+        );
+        h.access_beyond(beyond);
+        for height in [100., 60., 100.] {
+            h.resize(280., height, 2., true);
+            h.frame();
+        }
+        let tree = ipc::parse_json(std::str::from_utf8(h.access()).unwrap()).unwrap();
+        let tabs = tree
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|n| n.get("role").and_then(|v| v.as_str()) == Some("Tab"))
+            .collect::<Vec<_>>();
+        assert_eq!(tabs.len(), 10);
+        let last = tabs
+            .iter()
+            .find(|n| n.get("label").and_then(|v| v.as_str()) == Some("More settings"))
+            .unwrap();
+        assert_eq!(last.get("off").and_then(|v| v.as_bool()), Some(true));
+        let id = last.get("id").unwrap().as_f64().unwrap() as f32;
+        assert_ne!(h.event(21, 0., 0., id, 0., 0) & 1, 0);
+        h.frame();
+        assert_eq!(h.host.widget.selected(), Some("A"));
+        visible(&mut h.host, 9);
+        assert_ne!(h.event(16, 0., 0., id, 0., 0) & 1, 0);
+        h.frame();
+        assert_eq!(h.host.widget.selected(), Some("More settings"));
+    }
+}

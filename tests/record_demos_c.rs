@@ -556,3 +556,67 @@ fn thermostat() {
     assert_eq!(r.host.widget.target(), 15.);
     r.finish();
 }
+
+/// A day in a house with panels: from the morning into the night and back to now.
+#[test]
+#[ignore]
+fn home_energy() {
+    let mut level: f64 = 34.;
+    let day: Vec<_> = (0..48)
+        .map(|i| {
+            let hour = f64::from(i) * 0.5;
+            let up = (6.5..19.5).contains(&hour);
+            let sun = ((hour - 6.5) / 13. * std::f64::consts::PI).sin().max(0.);
+            let sun = if up { 5.4 * sun.powf(1.3) } else { 0. };
+            let near = |at: f64, wide: f64| (-((hour - at) / wide).powi(2)).exp();
+            let house = 0.35 + 1.5 * near(7.5, 1.1) + 0.7 * near(12.5, 1.) + 2.3 * near(19.2, 1.9);
+            let left = sun - house;
+            let battery = if left > 0. && level < 100. {
+                left.min(2.4)
+            } else if left < 0. && level > 12. {
+                left.max(-2.2)
+            } else {
+                0.
+            };
+            level = (level + battery * 0.5 / 13.5 * 100.).clamp(0., 100.);
+            let now = EnergyReading::new(house)
+                .with_solar(sun)
+                .with_battery(level, battery)
+                .with_grid(battery - left);
+            (i * 30, now)
+        })
+        .collect();
+    let card = HomeEnergy::new("Birch House", day[21].1)
+        .with_time(630)
+        .with_day(day)
+        .with_size(GlanceSize::Large);
+    let mut r = Recorder::centered("home-energy", card, 480, 420);
+    let bar = r.bounds("Day");
+    let at = |hour: f32| Point::new(bar.x + bar.width * hour / 24., bar.center().y);
+    r.wait(8);
+    r.approach(at(10.5));
+    r.pressed = true;
+    let (button, modifiers) = (MouseButton::Left, Modifiers::default());
+    r.host.dispatch(&Event::PointerDown {
+        pos: r.cursor,
+        button,
+        modifiers,
+    });
+    for i in 1..=80 {
+        let t = i as f32 / 80.;
+        r.cursor = at(10.5 + 11.5 * t * t * (3. - 2. * t));
+        r.host.dispatch(&Event::PointerMove(r.cursor));
+        r.wait(1);
+    }
+    r.wait(6);
+    assert_eq!(r.host.widget.looked_at(), Some(22 * 60));
+    r.pressed = false;
+    r.host.dispatch(&Event::PointerUp {
+        pos: r.cursor,
+        button,
+        modifiers,
+    });
+    r.leave();
+    r.wait(12);
+    r.finish();
+}

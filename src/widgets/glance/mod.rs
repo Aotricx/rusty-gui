@@ -31,6 +31,13 @@ macro_rules! glance_accessors {
         }
     };
 }
+mod activity_rings;
+mod days;
+mod heart_rate;
+mod pulse;
+mod reading;
+pub use activity_rings::{ActivityDay, ActivityGoal, ActivityRings, ActivityWords};
+pub use heart_rate::{HeartRate, HeartWords, HeartZone};
 
 mod line;
 mod navigation;
@@ -39,6 +46,8 @@ mod street_map;
 pub use navigation::{Navigation, RouteStep, RouteTurn, draw_turn};
 pub use speed_trip::SpeedTrip;
 pub use street_map::{MapGround, MapStreet, StreetMap};
+mod home_energy;
+pub use home_energy::*;
 mod home_parts;
 mod room_light;
 pub use room_light::*;

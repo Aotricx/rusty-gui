@@ -65,9 +65,60 @@ fn lamp(size: GlanceSize, state: GlanceState) -> Box<dyn Widget> {
     )
 }
 
+/// A clear day in spring, as a house with panels and a battery lives through it.
+fn a_day() -> Vec<(u32, EnergyReading)> {
+    let mut level: f64 = 34.;
+    (0..48)
+        .map(|i| {
+            let hour = f64::from(i) * 0.5;
+            let sun = ((hour - 6.5) / 13. * std::f64::consts::PI).sin().max(0.);
+            let sun = if (6.5..19.5).contains(&hour) {
+                5.4 * sun.powf(1.3)
+            } else {
+                0.
+            };
+            let near = |at: f64, wide: f64| (-((hour - at) / wide).powi(2)).exp();
+            let house = 0.35 + 1.5 * near(7.5, 1.1) + 0.7 * near(12.5, 1.) + 2.3 * near(19.2, 1.9);
+            let left = sun - house;
+            let battery = if left > 0. && level < 100. {
+                left.min(2.4)
+            } else if left < 0. && level > 12. {
+                left.max(-2.2)
+            } else {
+                0.
+            };
+            level = (level + battery * 0.5 / 13.5 * 100.).clamp(0., 100.);
+            let now = EnergyReading::new(house)
+                .with_solar(sun)
+                .with_battery(level, battery)
+                .with_grid(battery - left);
+            (i * 30, now)
+        })
+        .collect()
+}
+fn energy_at(minute: u32, size: GlanceSize, state: GlanceState) -> Box<dyn Widget> {
+    let day = a_day();
+    let now = day[(minute / 30) as usize].1;
+    Box::new(
+        HomeEnergy::new("Birch House", now)
+            .with_time(minute)
+            .with_day(day)
+            .with_size(size)
+            .with_state(state),
+    )
+}
+fn energy(size: GlanceSize, state: GlanceState) -> Box<dyn Widget> {
+    energy_at(630, size, state)
+}
+fn evening(size: GlanceSize, state: GlanceState) -> Box<dyn Widget> {
+    energy_at(1240, size, state)
+}
+
 /// Subject and card.
 pub const SAMPLES: &[(&str, Make)] = &[
     ("thermostat", thermostat),
     ("cooling", cooling),
     ("light", lamp),
+    ("energy", energy),
+    ("evening", evening),
 ];

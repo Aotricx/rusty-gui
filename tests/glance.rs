@@ -35,7 +35,8 @@ fn settle<W: Widget>(h: &mut HeadlessHost<W>) -> usize {
 #[test]
 fn every_card_passes_the_audit_in_every_size_state_and_theme() {
     for (name, make) in glance::samples().iter().chain(travel::MOMENTS) {
-        let own_state = *name == "missing";
+        // These samples show a state of their own instead.
+        let own_state = matches!(*name, "missing" | "cooling" | "light");
         for size in GlanceSize::ALL {
             for state in [
                 GlanceState::Live,
