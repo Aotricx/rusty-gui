@@ -129,6 +129,7 @@ See [`examples/phone.rs`](../examples/phone.rs) for all of them in one app, and 
 | Scannable QR code | `QrCode` | `QrCode::new("https://example.com")` (versions 1–10, L/M/Q/H) |
 | Custom 2D vector canvas | `VectorCanvas` | Implement `CanvasProgram` with `PathBuilder`, `Fill`, `Stroke`, `GeometryCache` |
 | Vector icons | `Icon` | `Icon::new(IconName::Search)` (crisp 24-unit strokes) |
+| Resolve competing text | [`ConflictChoices`](../examples/conflict_choices.rs) | Interleave `ConflictPart::clean` with keyed alternatives. `set_parts` keeps decisions on unchanged text. `result()` returns None until every decision is made. |
 
 ### Data Visualization & Agent Activity
 | Need | Widget | Key Constructors & Methods |

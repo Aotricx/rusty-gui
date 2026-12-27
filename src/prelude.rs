@@ -149,6 +149,7 @@ pub use crate::widgets::{
     AgentRun, AgentRunAction, AgentRunStatus, AgentRunStep, AgentRuns, AgentRunsDemo,
     AgentRunsVariant,
 };
+pub use crate::widgets::{ConflictChoices, ConflictPart, ConflictSide};
 // Sound made visible.
 pub use crate::widgets::{
     ActivityCalendar, AnimatedNumber, BarChart, BarDirection, Gauge, GaugeZone, GlowFrame,
