@@ -1437,7 +1437,19 @@ impl Widget for MarkdownView {
             children = self.compose(ctx);
         }
         let p = &ctx.theme.palette;
+        let words = self.page.text.trim_end();
+        let end = words.len();
+        let chosen = self.chosen.map_or(0..0, |c| {
+            c.anchor.min(c.head).min(end)..c.anchor.max(c.head).min(end)
+        });
         LayoutNode::new(self.id, "MarkdownView", WidgetRole::Container, r)
+            .with_semantics(
+                Semantics::new(AccessRole::Document)
+                    .named(super::rich_text::opening(words))
+                    .with_text_value(words)
+                    .with_text_selection(chosen)
+                    .read_only(true),
+            )
             .with_clip_policy(ClipPolicy::ScrollViewport)
             .with_contrast(p.text, p.bg, false)
             .with_children(children)

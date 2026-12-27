@@ -116,3 +116,35 @@ fn editing_a_draft_dismisses_the_old_suggestion_before_enter() {
     key(&mut h, Key::Enter);
     assert_eq!(h.widget.take_commit(), Some(789));
 }
+
+/// "20:00" ended as "20:0" with larger letters.
+#[test]
+fn the_longest_time_fits_with_large_letters() {
+    for twelve in [true, false] {
+        for scale in [1., 1.25, 1.75] {
+            let mut theme = Theme::default_light();
+            theme.type_scale.copy *= scale;
+            theme.type_scale.copy_lg *= scale;
+            for compact in [true, false] {
+                let mut w = field(twelve);
+                w.set_time(1200);
+                let mut h = HeadlessHost::new(w, theme.clone(), 600, 60, 1., compact);
+                let room = Constraints::loose(Size::new(600., 60.));
+                let width = h.widget.measure(room, &h.context()).width;
+                h.width = width as u32;
+                let input = h.layout().children[0].bounds;
+                let s = theme.spacing;
+                let size = if compact {
+                    theme.type_scale.copy_lg
+                } else {
+                    theme.type_scale.copy
+                };
+                let words = font::measure_text(h.widget.draft(), size, FontWeight::Regular).width;
+                assert!(
+                    words + s.s3 * 2. <= input.width,
+                    "{scale} {compact} {width}"
+                );
+            }
+        }
+    }
+}

@@ -531,7 +531,7 @@ impl RichText {
 }
 
 /// What a text is called: its own words, of a long one the first.
-fn opening(text: &str) -> &str {
+pub(super) fn opening(text: &str) -> &str {
     const MOST: usize = 160;
     let text = text.trim();
     match text.char_indices().nth(MOST) {

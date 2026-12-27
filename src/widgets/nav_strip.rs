@@ -437,14 +437,9 @@ impl Widget for NavStrip {
                 None
             };
             let at = r.center();
-            let dy = if badge.is_some_and(|n| n > 0) {
-                s.s1
-            } else {
-                0.
-            };
             symbol(
                 c,
-                Rect::new(at.x - s.s5 * 0.5, at.y - s.s5 * 0.5 + dy, s.s5, s.s5),
+                Rect::new(at.x - s.s5 * 0.5, at.y - s.s5 * 0.5, s.s5, s.s5),
                 icon,
                 ink,
                 ctx,

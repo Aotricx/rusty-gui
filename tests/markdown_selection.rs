@@ -287,3 +287,31 @@ fn wrapped_destination_moves_away_from_a_stationary_pointer() {
             .any(|n| n.description.as_deref() == Some("file:///etc/example"))
     );
 }
+
+/// Someone who listens heard the links of an answer and none of its words.
+#[test]
+fn a_reader_hears_the_words_around_the_links() {
+    let text = "# Tides\n\nSee the [map](https://example.com/map).\n\n- low water at six";
+    let mut host = HeadlessHost::new(
+        MarkdownView::new(text),
+        Theme::default_dark(),
+        400,
+        300,
+        1.,
+        false,
+    );
+    host.layout();
+    let tree = host.accessibility_tree();
+    let page = tree
+        .iter()
+        .find(|n| n.access_role == AccessRole::Document)
+        .expect("the page");
+    let said = format!("{:?}", page.value);
+    for words in ["Tides", "See the map.", "low water at six"] {
+        assert!(said.contains(words), "{words:?} in {said}");
+    }
+    assert!(
+        tree.iter().any(|n| n.label == "map"),
+        "the link is there too"
+    );
+}

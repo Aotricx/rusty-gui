@@ -447,7 +447,7 @@ impl DatePicker {
         }
         true
     }
-    fn paint_button(c: &mut Canvas<'_>, button: &Control, ctx: &UiContext<'_>) {
+    pub(super) fn paint_button(c: &mut Canvas<'_>, button: &Control, ctx: &UiContext<'_>) {
         let t = ctx.theme;
         let p = &t.palette;
         let r = button.bounds;
@@ -504,7 +504,12 @@ impl Widget for DatePicker {
     fn measure(&self, c: Constraints, ctx: &UiContext<'_>) -> Size {
         c.constrain(Size::new(
             ctx.theme.spacing.s8 * 8.,
-            ctx.control_height() + ctx.theme.spacing.s6,
+            // The line below the field is there only while the date is wrong.
+            if self.is_invalid() {
+                ctx.control_height() + ctx.theme.spacing.s6
+            } else {
+                ctx.control_height()
+            },
         ))
     }
     fn layout(&mut self, r: Rect, ctx: &UiContext<'_>) -> LayoutNode {

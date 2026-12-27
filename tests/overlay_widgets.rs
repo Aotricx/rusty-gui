@@ -337,7 +337,12 @@ fn calendar_pointer_keyboard_and_text() {
     w.handle_event(&Event::TextInput("2023-02-29".into()), &c);
     assert!(w.is_invalid());
     assert!(find(&w.layout(r, &c), "Invalid date (MM/DD/YYYY)").is_some());
+    let room = Constraints::loose(Size::new(400., 400.));
+    let wrong = w.measure(room, &c).height;
     w.set_date(date("2024-01-31"));
+    let right = w.measure(room, &c).height;
+    assert_eq!(right, c.control_height(), "no empty line in a form");
+    assert!(wrong > right, "room to say what is wrong");
     action(&mut w, r, "Calendar", &c);
     action(&mut w, r, "Next month", &c);
     assert_eq!(w.cursor(), date("2024-02-29"));

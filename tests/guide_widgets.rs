@@ -70,6 +70,39 @@ fn messages_pass_the_probe_in_every_setting() {
     }
 }
 
+/// They lay over the button that leads back, and over the field somebody was writing in.
+#[test]
+fn messages_leave_the_bars_of_a_page_alone() {
+    for (place, compact) in [
+        (ToastPlace::TopCenter, true),
+        (ToastPlace::BottomRight, false),
+    ] {
+        let clear = Insets {
+            top: 56.,
+            bottom: 90.,
+            ..Insets::ZERO
+        };
+        let stack = window(three()).with_place(place).with_clear(clear);
+        let mut h = host(stack, 420, 600);
+        h.compact = compact;
+        h.layout();
+        h.dispatch(&key(Key::function(8)));
+        wait(&mut h, 600.);
+        let shown = |h: &mut Host<Window>| {
+            let page = h.layout();
+            let rects = ["First", "Second", "Third"].map(|name| find(&page, name).unwrap().bounds);
+            let top = rects.iter().map(|r| r.y).fold(f32::MAX, f32::min);
+            (top, rects.iter().map(|r| r.bottom()).fold(0., f32::max))
+        };
+        let (top, bottom) = shown(&mut h);
+        assert!(top >= 56. && bottom <= 510., "{place:?}: {top}..{bottom}");
+        h.widget.set_clear(Insets::ZERO);
+        wait(&mut h, 600.);
+        let (top, bottom) = shown(&mut h);
+        assert!(top < 56. || bottom > 510., "{place:?}: {top}..{bottom}");
+    }
+}
+
 #[test]
 fn a_message_goes_after_its_time_and_nothing_ticks_after_it() {
     let mut h = host(window([Toast::new("Saved").with_id("s")]), 520, 420);
