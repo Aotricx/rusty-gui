@@ -1,6 +1,6 @@
 //! The heart rate: a heart that beats, the line its beats draw, and the range of the day.
 use super::pulse::{self, Beats, Trace};
-use super::{GlanceCard, GlanceEdge, GlanceFade, GlanceSize, GlanceState, line_label, reading};
+use super::{GlanceCard, GlanceSize, GlanceState, line_label, reading};
 use crate::theme_presets::data_color;
 use crate::{
     AccessAction, AccessActionKind, AccessValue, font, prelude::*, untrusted::display_text,
@@ -11,6 +11,7 @@ const HEART: usize = 0;
 const NUMBER: usize = 1;
 const DETAIL: usize = 2;
 const TRACE: usize = 3;
+const TODAY: usize = 4;
 /// How long a beat goes on in the rings around the heart, in milliseconds.
 const RING: f32 = 900.;
 /// The halo around the heart and the end of the rings, in widths of the heart.
@@ -51,6 +52,8 @@ pub struct HeartWords {
     pub spoken_unit: String,
     /// In front of the resting rate.
     pub resting: String,
+    /// In front of the lowest and highest rate of the day.
+    pub today: String,
     /// In front of the highest rate.
     pub highest: String,
     /// Spoken name of the range by hour.
@@ -69,6 +72,7 @@ impl Default for HeartWords {
             unit: "BPM".into(),
             spoken_unit: "beats per minute".into(),
             resting: "Resting".into(),
+            today: "Today".into(),
             highest: "Highest".into(),
             by_hour: "Range by hour".into(),
             no_reading: "No reading".into(),
@@ -103,6 +107,8 @@ pub struct HeartRate {
     beats: Beats,
     /// Time in the current beat while only the number is known, from 0 to 1.
     phase: f32,
+    /// The effort the color shows. It follows the rate softly.
+    warmth: f32,
     zones: Vec<HeartZone>,
     resting: Option<u16>,
     highest: Option<(u16, u16)>,
@@ -113,6 +119,8 @@ pub struct HeartRate {
     still: bool,
     chart: Rect,
     zone_row: Rect,
+    /// Lowest and highest rate of the day in words, or nothing.
+    today: String,
     /// Name of each hour, in the clock style of the last layout.
     hours: Vec<String>,
 }
@@ -127,6 +135,7 @@ impl HeartRate {
             bpm: bpm.into(),
             beats: Beats::default(),
             phase: 0.2,
+            warmth: 0.,
             zones: Vec::new(),
             resting: None,
             highest: None,
@@ -137,6 +146,7 @@ impl HeartRate {
             still: true,
             chart: Rect::ZERO,
             zone_row: Rect::ZERO,
+            today: String::new(),
             hours: Vec::new(),
         }
     }
@@ -262,6 +272,10 @@ impl HeartRate {
     fn shown(&self) -> Option<u16> {
         self.bpm.filter(|_| self.card.state().has_value())
     }
+    /// The effort of the current rate.
+    fn goal(&self) -> f32 {
+        self.shown().map_or(0., |b| self.effort(f32::from(b)))
+    }
     fn is_beating(&self) -> bool {
         self.card.state().is_live() && self.shown().is_some_and(|b| b > 0)
     }
@@ -284,32 +298,45 @@ impl HeartRate {
             _ => format!("{h}{} {m}{}", w.hours, w.minutes),
         }
     }
-    /// The color of a rate: the heart's own, paler by an even step for each zone below the highest.
-    fn tone(&self, bpm: f32, t: &Theme) -> Color {
+    /// How hard the heart works at a rate, from 0 to 1 in even steps from zone to zone.
+    fn effort(&self, bpm: f32) -> f32 {
         let (low, high) = self.range();
-        let mut part = (bpm - low) / (high - low);
         let steps = self.zones.len().saturating_sub(1);
-        if steps > 0 {
-            let from = |i: usize| f32::from(self.zones[i].from).max(low);
-            let zone = (1..=steps).rev().find(|i| from(*i) <= bpm).unwrap_or(0);
-            let to = if zone < steps { from(zone + 1) } else { high };
-            let inside = ((bpm - from(zone)) / (to - from(zone)).max(1.)).clamp(0., 1.);
-            part = (zone as f32 + inside) / steps as f32;
+        if steps == 0 {
+            return ((bpm - low) / (high - low)).clamp(0., 1.);
         }
+        let from = |i: usize| f32::from(self.zones[i].from).max(low);
+        let zone = (1..=steps).rev().find(|i| from(*i) <= bpm).unwrap_or(0);
+        let to = if zone < steps { from(zone + 1) } else { high };
+        let inside = ((bpm - from(zone)) / (to - from(zone)).max(1.)).clamp(0., 1.);
+        ((zone as f32 + inside) / steps as f32).min(1.)
+    }
+    /// The color of a rate in the picture of the day: paler the lower it is.
+    fn tone(&self, bpm: f32, t: &Theme) -> Color {
+        let effort = self.effort(bpm);
         let pale = if t.mode == ThemeMode::Dark {
             0.36
         } else {
             0.28
         };
-        let part = pale + (1. - pale) * part.clamp(0., 1.);
-        t.palette.surface.mix(ink(t), part)
+        let part = pale + (1. - pale) * effort;
+        t.palette.surface.mix(ink(effort, t), part)
     }
-    /// Lowest and highest rate of the day.
+    /// The color of the heart and its line now.
+    fn ink(&self, t: &Theme) -> Color {
+        ink(self.warmth, t)
+    }
+    /// Lowest and highest rate of the hours that have been.
+    fn extremes(&self) -> Option<(u16, u16)> {
+        let hours = self.day.iter().take(self.last_hour()).flatten();
+        let low = hours.clone().map(|h| h.0).min()?;
+        let high = hours.map(|h| h.1).chain(self.highest.map(|h| h.0)).max()?;
+        Some((low, high))
+    }
+    /// What the picture of the day has to show, the resting rate included.
     fn range(&self) -> (f32, f32) {
-        let hours = self.day.iter().flatten();
-        let low = hours.clone().map(|h| h.0).chain(self.resting).min();
-        let high = hours.map(|h| h.1).chain(self.highest.map(|h| h.0)).max();
-        let (low, high) = (low.unwrap_or(50), high.unwrap_or(120));
+        let (low, high) = self.extremes().unwrap_or((50, 120));
+        let low = self.resting.map_or(low, |r| r.min(low));
         (f32::from(low), f32::from(high.max(low + 10)))
     }
     /// How far what only Large has is there. It waits until the line has made room for it.
@@ -317,7 +344,7 @@ impl HeartRate {
         ((self.card.arrival() - 0.6) / 0.4).clamp(0., 1.)
     }
     fn has_chart(&self) -> bool {
-        !self.chart.is_empty() && self.day.iter().any(Option::is_some)
+        !self.chart.is_empty() && self.extremes().is_some()
     }
     /// The bars alone: without the labels above, below and to the right.
     fn plot(&self, t: &Theme) -> Rect {
@@ -329,9 +356,18 @@ impl HeartRate {
             self.chart.height - line * 2. - t.spacing.s1 - t.spacing.s1_5,
         )
     }
+    /// Room beside the bars for the resting rate and its word.
     fn gutter(&self, t: &Theme) -> f32 {
-        let resting = self.resting.map_or(String::new(), |r| r.to_string());
-        font::measure_text(&resting, t.type_scale.meta, FontWeight::Medium).width + t.spacing.s1_5
+        let Some(rate) = self.resting else {
+            return 0.;
+        };
+        let wide =
+            |text: &str| font::measure_text(text, t.type_scale.meta, FontWeight::Medium).width;
+        let most = self.chart.width * 0.3;
+        wide(&self.words.resting)
+            .max(wide(&rate.to_string()))
+            .min(most)
+            + t.spacing.s2
     }
     fn hour_at(&self, x: f32, t: &Theme) -> Option<usize> {
         let plot = self.plot(t);
@@ -366,6 +402,9 @@ impl HeartRate {
         if let Some(zone) = self.zone() {
             add(zone.name.clone());
         }
+        if self.card.size() == GlanceSize::Medium && !self.today.is_empty() {
+            add(self.today.clone());
+        }
         if self.card.size() == GlanceSize::Large {
             if let Some(bpm) = self.resting {
                 add(format!("{} {bpm}", w.resting));
@@ -385,7 +424,7 @@ impl HeartRate {
         let place = self.card.drawn(HEART);
         let (center, wide) = (place.center(), place.width);
         let paper = t.palette.surface;
-        let mut red = self.card.state().tint(ink(t), t);
+        let mut red = self.card.state().tint(self.ink(t), t);
         if !self.card.state().is_live() {
             red = red.mix(paper, 0.3);
         }
@@ -425,6 +464,17 @@ impl HeartRate {
         reading::figure(c, place, &text, &self.words.unit, ink, t);
     }
 
+    /// The lowest and highest rate of the day beside the heart, where there is no chart.
+    fn paint_today(&self, c: &mut Canvas<'_>, t: &Theme) {
+        if self.card.size() != GlanceSize::Medium || self.today.is_empty() {
+            return;
+        }
+        let (p, size) = (&t.palette, t.type_scale.meta);
+        let ink = p.surface.mix(p.muted, self.card.arrival());
+        let r = self.card.drawn(TODAY);
+        line_label(c, r, &self.today, size, FontWeight::Regular, ink, false);
+    }
+
     fn paint_trace(&self, c: &mut Canvas<'_>, t: &Theme) {
         let shown = if self.card.size() == GlanceSize::Small {
             1. - self.card.arrival()
@@ -435,16 +485,14 @@ impl HeartRate {
         if self.beats.is_empty() || !self.is_beating() || shown <= 0. || r.is_empty() {
             return;
         }
-        let (s, red, paper) = (t.spacing, ink(t), t.palette.surface);
-        // The beats disappear before they reach the number.
-        let fade = GlanceFade::new(GlanceEdge::Left, s.s2, r.width * 0.72);
+        let (s, red, paper) = (t.spacing, self.ink(t), t.palette.surface);
         self.card.paint_picture(c, r, None, t, |c, r| {
             let wash = if t.mode == ThemeMode::Dark {
                 0.13
             } else {
                 0.075
             };
-            c.fill_rect(r, paper.mix(red, wash * shown));
+            reading::wash(c, r, 0.72, paper, paper.mix(red, wash * shown));
             let line = Rect::new(r.x, r.y, r.width - s.s6, r.height);
             let trace = Trace {
                 ink: paper.mix(red, shown),
@@ -452,9 +500,9 @@ impl HeartRate {
                 gap: t.palette.muted,
                 width: s.s0_5 + t.border_width() * 0.5,
                 span: 3000.,
+                solid: 0.8,
             };
             let head = trace.paint(c, line, &self.beats);
-            fade.paint(c, r, paper);
             if !self.beats.is_silent() {
                 c.fill_circle(head, s.s3, red.with_alpha(0.16 * shown));
                 c.fill_circle(head, s.s1_5, paper);
@@ -491,9 +539,28 @@ impl HeartRate {
                 c.draw_line(a, b, t.border_width(), show(p.border_strong));
                 from += s.s2;
             }
-            let r = Rect::new(plot.right() + s.s1_5, at - line * 0.5, s.s8 * 2., line);
-            let text = rest.to_string();
-            line_label(c, r, &text, size, FontWeight::Medium, show(p.muted), false);
+            let left = plot.right() + s.s2;
+            let row = |y: f32| Rect::new(left, y, self.chart.right() - left, line);
+            let (word, number) = (row(at - line), row(at));
+            let (medium, bold) = (FontWeight::Regular, FontWeight::Medium);
+            line_label(
+                c,
+                word,
+                &self.words.resting,
+                size,
+                medium,
+                show(p.muted),
+                false,
+            );
+            line_label(
+                c,
+                number,
+                &rest.to_string(),
+                size,
+                bold,
+                show(p.text),
+                false,
+            );
         }
         for hour in 0..24 {
             let reading = self.day.get(hour).copied().flatten();
@@ -605,9 +672,14 @@ impl HeartRate {
     }
 }
 
-/// The color of the heart. Not the color of danger: a heart that beats is no warning.
-fn ink(t: &Theme) -> Color {
-    data_color(t, 7)
+/// The color of a heart at an effort from 0 to 1: rose at rest, red, and glowing at the top. It is
+/// not the color of danger. A heart that works hard is no warning.
+fn ink(effort: f32, t: &Theme) -> Color {
+    let [rose, red] = [4, 7].map(|i| glance_color(t, i));
+    // The deeper orange of the pictures would be brown on white.
+    let ember = data_color(t, 1);
+    let warm = rose.mix(red, (0.62 + effort).min(1.));
+    warm.mix(ember, ((effort - 0.55) * 1.5).clamp(0., 0.7))
 }
 
 impl Widget for HeartRate {
@@ -623,7 +695,11 @@ impl Widget for HeartRate {
     fn layout(&mut self, r: Rect, ctx: &UiContext<'_>) -> LayoutNode {
         let t = ctx.theme;
         let (s, a) = (t.spacing, t.type_scale);
+        let fresh = self.card.bounds().is_empty();
         self.still = t.motion.reduced;
+        if fresh || self.still || !self.is_beating() {
+            self.warmth = self.goal();
+        }
         let size = self.card.begin(r, ctx);
         let words = self.card.content(t);
         let margin = GlanceCard::margin(t);
@@ -667,7 +743,18 @@ impl Widget for HeartRate {
         );
         if !small {
             self.card.part(TRACE, trace, ctx);
+            let left = heart.right() + s.s4;
+            let line = font::line_height(a.meta);
+            let y = heart.center().y - line * 0.5;
+            let today = Rect::new(left, y, words.x + words.width * 0.5 - left, line);
+            self.card.part(TODAY, today, ctx);
         }
+        self.today = match self.extremes() {
+            Some((low, high)) if self.card.state().has_value() => {
+                format!("{} {low}\u{2013}{high}", self.words.today)
+            }
+            _ => String::new(),
+        };
         (self.chart, self.zone_row) = (Rect::ZERO, Rect::ZERO);
         if size == GlanceSize::Large {
             let zones = if self.zones.iter().any(|z| z.minutes > 0) {
@@ -729,6 +816,7 @@ impl Widget for HeartRate {
         self.paint_trace(c, t);
         self.paint_heart(c, t);
         self.paint_number(c, t);
+        self.paint_today(c, t);
         let small = self.card.size() == GlanceSize::Small;
         let size = if small {
             t.type_scale.meta
@@ -753,6 +841,8 @@ impl Widget for HeartRate {
                 let mut moved = self.card.advance(*dt_ms, &t.motion);
                 if self.is_beating() && !t.motion.reduced {
                     self.beats.advance(*dt_ms);
+                    let left = (-dt_ms.max(0.) / 500.).exp();
+                    self.warmth = self.goal() + (self.warmth - self.goal()) * left;
                     if let Some(bpm) = self.bpm {
                         let step = dt_ms.max(0.) * f32::from(bpm) / 60_000.;
                         self.phase = (self.phase + step).fract();

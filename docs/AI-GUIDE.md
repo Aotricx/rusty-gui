@@ -246,6 +246,13 @@ Guide: [scenes.md](site/scenes.md). See `examples/scenes.rs`.
 | Compare high and low tide times and heights | `TideChart` | `TideChart::new`, `select`, `current`, `take_changed` |
 | Grow a habit garden from seven daily totals | `HabitGarden` | `HabitGarden::new`, `select`, `current`, `take_changed` |
 
+### Glance Cards
+Cards in three sizes, `GlanceSize::{Small, Medium, Large}`, with `with_size`, `set_size` and `set_state(GlanceState::Stale("4 min ago".into()))`. Guide for the body: [glance-body.md](site/glance-body.md). See `examples/glance_body.rs`.
+
+| Need | Widget | Key Constructors & Methods |
+|---|---|---|
+| A heart rate with live beats, hours of the day and zones | `HeartRate` | `HeartRate::new(72)`, `with_zones([HeartZone::new("Easy", 70, 95)])`, `with_resting`, `with_day`, `beat(832.)`, `set_bpm`, `selected_hour()` |
+
 ### Living Figures
 
 Guide: [figures.md](site/figures.md). See `examples/figures.rs`.

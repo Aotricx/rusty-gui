@@ -79,6 +79,9 @@ fn heart_rate_says_the_number_its_zone_and_whether_it_is_current() {
         "Heart rate: 72 beats per minute, Easy, Resting 54, Highest 121, 17:40, Rest 12h 5m, \
          Easy 1h 35m"
     );
+    let medium = GlanceSize::Medium;
+    let mut h = host(heart(medium, GlanceState::Live), medium, theme(), false);
+    assert!(said(&mut h).ends_with("Today 55\u{2013}121"));
     let small = GlanceSize::Small;
     let mut h = host(heart(small, STATES[1]()), small, theme(), false);
     assert_eq!(

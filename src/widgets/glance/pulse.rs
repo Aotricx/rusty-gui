@@ -1,5 +1,5 @@
 //! Beats in time, the heart that shows them and the line they draw.
-use super::reading::line;
+use super::reading::{line, smooth};
 use crate::{Canvas, Color, Point, Rect};
 use std::collections::VecDeque;
 
@@ -10,6 +10,9 @@ const BEHIND: f64 = 1200.;
 const KEPT: usize = 64;
 /// Longer than this without a beat is a gap in the readings and not a slow heart.
 const GAP: f64 = 2600.;
+
+/// Width of the columns in which the line fades.
+const COLUMN: f32 = 4.;
 
 /// Beats on a time line of their own. The app reports how long after the one before each beat
 /// came, late and in groups as sensors do. The picture walks along at an even pace.
@@ -124,7 +127,7 @@ pub(super) fn swell(ms: f32) -> f32 {
     } else {
         1. - ((ms - 110.) / 420.).min(1.)
     };
-    part * part * (3. - 2. * part)
+    smooth(part)
 }
 
 /// The outline of a heart as wide as `width` around `center`.
@@ -172,8 +175,13 @@ pub(super) struct Trace {
     pub width: f32,
     /// Milliseconds from one side to the other.
     pub span: f32,
+    /// The part of the way from the old side on which the line comes out of the paper.
+    pub solid: f32,
 }
 impl Trace {
+    fn shown(&self, r: Rect, x: f32) -> f32 {
+        smooth((x - r.x) / (r.width * self.solid).max(1.))
+    }
     /// Draws the last `span` milliseconds in `r`, newest at the right, and returns the head.
     pub(super) fn paint(&self, c: &mut Canvas<'_>, r: Rect, beats: &Beats) -> Point {
         let base = r.y + r.height * 0.74;
@@ -212,11 +220,35 @@ impl Trace {
         for run in &runs {
             line(c, run, self.width * 2.8, self.paper);
         }
-        for run in &runs {
-            line(c, run, self.width, self.ink);
-        }
-        for dot in dots {
-            c.fill_circle(dot, self.width * 0.5, self.gap);
+        // The line fades by its own color, one narrow column after another. Whole pixels meet
+        // without a seam.
+        let solid = r.x + r.width * self.solid;
+        let count = ((solid - r.x) / COLUMN).ceil() as usize;
+        for i in 0..=count {
+            let left = r.x + COLUMN * i as f32;
+            let wide = if i < count { COLUMN } else { r.right() - left };
+            let shown = self.shown(r, left + wide.min(COLUMN) * 0.5);
+            let (ink, gap) = (
+                self.paper.mix(self.ink, shown),
+                self.paper.mix(self.gap, shown),
+            );
+            c.push_clip(Rect::new(left, r.y, wide, r.height));
+            let near = self.width * 2. + COLUMN;
+            for run in &runs {
+                // Newest first: the points go from right to left.
+                let from = run.partition_point(|p| p.x > left + wide + near);
+                let to = run.partition_point(|p| p.x > left - near);
+                line(
+                    c,
+                    &run[from.saturating_sub(1)..(to + 1).min(run.len())],
+                    self.width,
+                    ink,
+                );
+            }
+            for dot in dots.iter().filter(|d| (left..left + wide).contains(&d.x)) {
+                c.fill_circle(*dot, self.width * 0.5, gap);
+            }
+            c.pop_clip();
         }
         let now = beats.height(0.).unwrap_or(0.);
         Point::new(r.right(), base - now * high)

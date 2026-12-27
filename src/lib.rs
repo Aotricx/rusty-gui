@@ -278,6 +278,8 @@ mod guide_pages {
     struct Figures;
     #[doc = include_str!("../docs/site/scenes.md")]
     struct Scenes;
+    #[doc = include_str!("../docs/site/glance-body.md")]
+    struct GlanceBody;
     #[doc = include_str!("../docs/site/fields.md")]
     struct Fields;
     #[doc = include_str!("../docs/site/guides.md")]

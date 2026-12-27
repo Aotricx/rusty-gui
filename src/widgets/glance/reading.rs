@@ -101,3 +101,36 @@ pub(super) fn shaded_bar(c: &mut Canvas<'_>, r: Rect, tone: impl Fn(f32) -> Colo
         c.fill_rect(piece, tone((i as f32 + 0.5) / count as f32));
     }
 }
+
+/// From 0 to 1, slow at both ends.
+pub(super) fn smooth(part: f32) -> f32 {
+    let part = part.clamp(0., 1.);
+    part * part * (3. - 2. * part)
+}
+
+/// Fills `r` with `tint`, which comes out of `paper` on the way to `solid` (a part of the width).
+///
+/// Between two colors this close there are fewer steps than pixels, and each would show as a line.
+/// Columns of one device pixel take turns between two neighbors instead.
+pub(super) fn wash(c: &mut Canvas<'_>, r: Rect, solid: f32, paper: Color, tint: Color) {
+    const TURNS: [f32; 4] = [0.125, 0.625, 0.375, 0.875];
+    let scale = c.scale_factor().max(1.);
+    let count = (r.width * solid * scale).round();
+    let wide = 1. / scale;
+    for i in 0..count as usize {
+        let part = smooth((i as f32 + 0.5) / count);
+        let turn = TURNS[i % 4];
+        let of = |a: u8, b: u8| {
+            let value = f32::from(a) + (f32::from(b) - f32::from(a)) * part;
+            (value + turn).floor().clamp(0., 255.) as u8
+        };
+        let ink = Color::rgb(
+            of(paper.r, tint.r),
+            of(paper.g, tint.g),
+            of(paper.b, tint.b),
+        );
+        c.fill_rect(Rect::new(r.x + i as f32 * wide, r.y, wide, r.height), ink);
+    }
+    let left = count * wide;
+    c.fill_rect(Rect::new(r.x + left, r.y, r.width - left, r.height), tint);
+}
