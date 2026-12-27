@@ -84,27 +84,32 @@ impl Editor {
     }
 
     fn refresh_menu(&mut self, data: &Data) {
-        let mut options = vec![
-            MenuItem::action("task", "Checklist item"),
-            MenuItem::Separator,
-        ];
-        for item in data.notes.iter().filter(|n| n.id != self.id) {
-            options.push(MenuItem::action(
+        fn group(options: &mut Vec<MenuItem>, items: impl Iterator<Item = MenuItem>) {
+            let mut items = items.peekable();
+            if items.peek().is_some() {
+                options.push(MenuItem::Separator);
+                options.extend(items);
+            }
+        }
+        let mut options = vec![MenuItem::action("task", "Checklist item")];
+        let links = data.notes.iter().filter(|n| n.id != self.id).map(|item| {
+            MenuItem::action(
                 format!("notes/{}", item.id),
                 format!("Link to {}", item.title),
-            ));
-        }
-        options.push(MenuItem::Separator);
-        for file in data
+            )
+        });
+        let images = data
             .files
             .iter()
             .filter(|f| matches!(f.what, Stored::Picture(_)))
-        {
-            options.push(MenuItem::action(
-                format!("files/{}", file.id),
-                format!("Picture from {}", file.name),
-            ));
-        }
+            .map(|file| {
+                MenuItem::action(
+                    format!("files/{}", file.id),
+                    format!("Picture from {}", file.name),
+                )
+            });
+        group(&mut options, links);
+        group(&mut options, images);
         if options != self.options {
             *self.add.borrow_mut() = MenuButton::new("Add", options.clone());
             self.options = options;

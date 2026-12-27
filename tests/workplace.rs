@@ -367,3 +367,13 @@ fn note_checklist_item_can_be_added_with_the_keyboard() {
             .any(|n| n.source == "- [ ] Collect the key")
     );
 }
+
+#[test]
+fn note_picture_opens_in_files() {
+    let App { root, place, .. } = open("tides");
+    let mut host = HeadlessHost::new(root, Theme::default_dark(), 360, 844, 2., true)
+        .with_padding(Insets::ZERO);
+    settle(&mut host);
+    press(&mut host, "Open");
+    assert_eq!(*place.borrow(), "files");
+}
