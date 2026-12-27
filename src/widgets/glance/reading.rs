@@ -86,6 +86,41 @@ pub(super) fn duration(minutes: u32, hours_unit: &str, minutes_unit: &str) -> St
     }
 }
 
+/// Height of the two lines of [`fact`].
+pub(super) fn fact_height(t: &Theme) -> f32 {
+    font::line_height(t.type_scale.meta) + font::line_height(t.type_scale.copy_lg)
+}
+/// A small word with its value and unit below it. `shown` is how much of it is there while the
+/// layout changes.
+pub(super) fn fact(
+    c: &mut Canvas<'_>,
+    r: Rect,
+    (word, value, unit): (&str, &str, &str),
+    ink: Color,
+    shown: f32,
+    t: &Theme,
+) {
+    let (p, a) = (&t.palette, t.type_scale);
+    let show = |ink: Color| p.surface.mix(ink, shown);
+    let line = font::line_height(a.meta);
+    let row = Rect::new(r.x, r.y, r.width, line);
+    let regular = FontWeight::Regular;
+    line_label(c, row, word, a.meta, regular, show(p.muted), false);
+    let row = Rect::new(r.x, r.y + line, r.width, r.height - line);
+    line_label(
+        c,
+        row,
+        value,
+        a.copy_lg,
+        FontWeight::SemiBold,
+        show(ink),
+        false,
+    );
+    let wide = font::measure_text(value, a.copy_lg, FontWeight::SemiBold).width + t.spacing.s0_5;
+    let row = Rect::new(r.x + wide, row.y, (r.width - wide).max(0.), row.height);
+    line_label(c, row, unit, a.meta, regular, show(p.muted), false);
+}
+
 /// The width of [`pill`] with these words.
 pub(super) fn pill_width(words: &str, t: &Theme) -> f32 {
     let wide = font::measure_text(words, t.type_scale.copy, FontWeight::Medium).width;

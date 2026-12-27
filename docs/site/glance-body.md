@@ -13,6 +13,8 @@ their new places.
 | Follow a workout and take a break | [`Workout`](#workout) |
 | Breathe calmly for a minute | [`BreathingGuide`](#breathingguide) |
 | See and add the water of the day | [`WaterDay`](#waterday) |
+| See the next medicine and mark it as taken | [`DosesToday`](#dosestoday) |
+| See a temperature or the oxygen in the blood beside its usual range | [`VitalReading`](#vitalreading) |
 
 Every reading comes from your app. `set_state` says how far it can be trusted:
 `GlanceState::Live`, `Stale`, `Offline` or `Missing`, the last three with your
@@ -276,3 +278,83 @@ number and its unit, such as "1.35" and "L".
 With the keyboard, Tab goes from button to button, and Enter or Space presses.
 With reduced motion the water goes to its new level at once, without waves.
 `WaterWords` holds the words for another language.
+
+## DosesToday
+
+See what to take next, and mark it as taken.
+
+```shot
+name: widget-medicines
+frame: window
+alt: Medicines of today, small, medium and large, as a capsule in four pieces, two of them taken, and Vitamin C due at 1 PM
+```
+
+```rust
+use rusty_gui::{Dose, DosesToday};
+
+// The minute of the day, the name and the amount, in your own words.
+let mut today = DosesToday::new([
+    Dose::new(8 * 60, "Vitamin D", "1 tablet").with_taken(true),
+    Dose::new(21 * 60, "Magnesium", "2 tablets"),
+])
+.with_now(9 * 60);
+
+assert_eq!(today.next(), Some(1));
+
+if let Some((index, taken)) = today.take_changed() {
+    println!("{}: {taken}", today.doses()[index].name); // Save it.
+}
+```
+
+The capsule has a piece for each dose. A piece is filled and gets its check only
+after the dose was marked. The next one has an outline, and "Due" stands in front
+of its name once its time has come. The card has no clock: call `set_now` with the
+minute of the day.
+
+Medium and Large have the button "Mark taken". For the next five seconds the same
+button says "Undo", or for twenty with the keyboard on the card. A second press
+within half a second does nothing, so a double tap marks one dose and neither
+takes it back nor marks the next one. Large also lists up to four doses around the next one, and each can be
+marked and taken back at any time.
+
+With the keyboard, Tab goes from the button to each dose, and Enter or Space
+presses. While the state is `Offline`, the card shows what was known and nothing
+can be marked. The card counts and gives no advice.
+`DoseWords` holds the words for another language.
+
+## VitalReading
+
+See a reading of the body beside the range that is usual for the person.
+
+```shot
+name: widget-temperature
+frame: window
+alt: A temperature of 36.7 °C in its usual range, small, medium and large, with a line through the readings of a week and two days above the range
+```
+
+```rust
+use rusty_gui::{VitalPlace, VitalPoint, VitalReading};
+
+let oxygen = VitalReading::new("Blood oxygen", 98., "%")
+    .with_usual(95., 100.)
+    .with_points([
+        VitalPoint::new("Mon", "Monday", 97.),
+        VitalPoint::new("Tue", "Tuesday", None), // No reading that day.
+        VitalPoint::new("Wed", "Wednesday", 98.),
+    ])
+    .with_format(|v| format!("{v:.0}"));
+
+assert_eq!(oxygen.place(), Some(VitalPlace::Within));
+```
+
+The band is the usual range, which comes from your app, and the line runs through
+the earlier readings. A reading outside of the range is a ring instead of a
+point, and an arrow stands beside the newest one. A missing reading leaves a gap
+in the line. Large adds the lowest, the average and the highest reading.
+
+In Large, point at the picture or touch it to read a single reading. With the
+keyboard, the arrow keys go from one to the next, Home and End go to the first
+and the last, and Escape leaves it.
+
+The card says where a reading lies and not what it means. `with_color` picks
+another color of the theme, and `VitalWords` holds the words for another language.
