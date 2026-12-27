@@ -631,7 +631,7 @@ pub fn catalog() -> ToolCatalog {
 
 /// Every sample by the name the example takes, in the order the gallery shows them.
 #[allow(clippy::type_complexity)]
-pub const SAMPLES: [(&str, fn() -> Box<dyn Widget>); 15] = [
+pub const SAMPLES: [(&str, fn() -> Box<dyn Widget>); 16] = [
     ("response-compare", || Box::new(compare())),
     ("token-view", || Box::new(tokens())),
     ("prompt-template", || Box::new(template())),
@@ -657,6 +657,25 @@ pub const SAMPLES: [(&str, fn() -> Box<dyn Widget>); 15] = [
             "The two gauges disagree. Check the buoy before drawing the map.",
         );
         Box::new(plan)
+    }),
+    ("sentence-trail", || {
+        Box::new(
+            RetrievalView::new(
+                "Where did the birds nest?",
+                vec![
+                    Passage::new(
+                        "a",
+                        "Shore log",
+                        "We counted twelve nests above the tide line.",
+                    )
+                    .with_score(0.91)
+                    .with_use(PassageUse::Used(1)),
+                    Passage::new("b", "Forest log", "No nests this year.")
+                        .with_use(PassageUse::Used(2)),
+                ],
+            )
+            .with_claim("Twelve nests were found on the upper beach. [1]", [1]),
+        )
     }),
     ("cost-meter", || Box::new(cost())),
     ("quota-window", || {

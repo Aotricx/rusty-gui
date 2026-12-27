@@ -27,6 +27,9 @@ const STATUS: u64 = 1;
 const MORE: u64 = 2;
 const PICTURE: u64 = 3;
 const QUERY: u64 = 4;
+const CLAIM: u64 = 5;
+const EMPTY: u64 = 6;
+const EVIDENCE: u64 = FILTER + 3;
 const FILTER: u64 = 10;
 const OPEN: u64 = 20;
 const EXCLUDE: u64 = 21;
@@ -142,6 +145,8 @@ pub enum RetrievalEvent {
 pub struct RetrievalView {
     shell: Shell,
     query: String,
+    claim: Option<(String, HashSet<u32>)>,
+    evidence: bool,
     passages: Vec<Passage>,
     by_id: HashMap<String, usize>,
     ranked: OnceLock<Vec<usize>>,
@@ -162,6 +167,8 @@ impl RetrievalView {
     pub fn new(query: impl AsRef<str>, passages: Vec<Passage>) -> Self {
         let mut view = Self {
             shell: Shell::new(),
+            claim: None,
+            evidence: false,
             query: one_line(query.as_ref()),
             passages: Vec::with_capacity(passages.len()),
             by_id: HashMap::with_capacity(passages.len()),
@@ -180,10 +187,28 @@ impl RetrievalView {
         }
         view
     }
+    /// Start with just the sources cited by one sentence. Numbers match
+    /// [PassageUse::Used] exactly. The other filters still explore the full search.
+    #[must_use]
+    pub fn with_claim(
+        mut self,
+        sentence: impl AsRef<str>,
+        numbers: impl IntoIterator<Item = u32>,
+    ) -> Self {
+        self.claim = Some((
+            bounded(sentence.as_ref(), MAX_TEXT),
+            numbers.into_iter().collect(),
+        ));
+        self.evidence = true;
+        self.filtered.take();
+        self.shown = PAGE;
+        self
+    }
     /// Shows passages that got at least this far. The number in `Used` does not matter.
     #[must_use]
     pub fn with_filter(mut self, least: PassageUse) -> Self {
         self.filtered.take();
+        self.evidence = false;
         self.filter = Some(least);
         self
     }
@@ -226,6 +251,9 @@ impl RetrievalView {
     pub fn set_use(&mut self, id: &str, usage: PassageUse) {
         if let Some(&i) = self.by_id.get(id) {
             let previous = std::mem::replace(&mut self.passages[i].usage, usage);
+            if self.evidence && previous != usage {
+                self.filtered.take();
+            }
             if previous.rank() != usage.rank() {
                 self.filtered.take();
                 for (rank, n) in self.reached.iter_mut().enumerate() {
@@ -273,14 +301,19 @@ impl RetrievalView {
     }
     fn visible(&self) -> &[usize] {
         let least = self.least();
-        if least == 0 {
+        if least == 0 && !self.evidence {
             return self.sorted();
         }
         self.filtered.get_or_init(|| {
             self.sorted()
                 .iter()
                 .copied()
-                .filter(|&i| self.passages[i].usage.rank() >= least)
+                .filter(|&i| {
+                    let usage=self.passages[i].usage;
+                    if self.evidence{
+                        matches!((&self.claim,usage),(Some((_,numbers)),PassageUse::Used(n)) if numbers.contains(&n))
+                    }else{usage.rank()>=least}
+                })
                 .collect()
         })
     }
@@ -586,7 +619,7 @@ impl Model for RetrievalView {
             status_line(&mut d, STATUS, status, &summary, p.muted, &m);
         }
         y = status.bottom();
-        if self.passages.is_empty() {
+        if self.passages.is_empty() && self.claim.is_none() {
             if !self.searching {
                 y += s.s3;
                 let hint = "Try other words, or add a source that covers this.";
@@ -598,20 +631,40 @@ impl Model for RetrievalView {
             return d;
         }
         y += s.s4;
-        self.picture(&mut d, Rect::new(x, y, iw, s.s8 * 1.5), ctx);
-        y += s.s8 * 1.5 + s.s3;
+        if let Some((sentence, _)) = &self.claim {
+            let h = d.para(tx, y, qw, sentence, t.type_scale.copy_lg, p.text);
+            d.rect(Rect::new(x + s.s1, y, s.s1, h), s.s0_5, Some(p.muted), None);
+            d.stop(
+                Stop::new(CLAIM, Rect::new(tx, y, qw, h), sentence).passive(AccessRole::StaticText),
+            );
+            y += h + s.s3;
+        } else {
+            self.picture(&mut d, Rect::new(x, y, iw, s.s8 * 1.5), ctx);
+            y += s.s8 * 1.5 + s.s3;
+        }
 
         let gap = target_gap(ctx);
         let least = self.least();
         let mut fx = x;
-        for (rank, name) in [(2_u8, "Used"), (1, "Read"), (0, "Found")] {
-            let text = format!("{name} {}", self.reached(rank));
+        for (rank, name) in [(3_u8, "Evidence"), (2, "Used"), (1, "Read"), (0, "Found")] {
+            let text = if rank == 3 {
+                if self.claim.is_none() {
+                    continue;
+                }
+                name.to_owned()
+            } else {
+                format!("{name} {}", self.reached(rank))
+            };
             let bw = button_width(&text, &m, ctx);
             if fx > x && fx + bw > x + iw {
                 fx = x;
                 y += m.row + gap;
             }
-            let on = least == rank;
+            let on = if self.evidence {
+                rank == 3
+            } else {
+                least == rank
+            };
             d.stop(
                 Stop::new(FILTER + u64::from(rank), Rect::new(fx, y, bw, m.row), text)
                     .chrome(Chrome::Choice(on))
@@ -622,8 +675,14 @@ impl Model for RetrievalView {
         y += m.row + s.s2;
         let visible = self.visible();
         if visible.is_empty() {
-            let text = "No passage got this far.";
-            y += d.para(x, y + s.s1, iw, text, m.copy, p.muted) + s.s1;
+            let text = if self.evidence {
+                "No matching evidence"
+            } else {
+                "No passage got this far."
+            };
+            let h = d.para(x, y + s.s1, iw, text, m.copy, p.muted);
+            super::announce(&mut d, EMPTY, Rect::new(x, y + s.s1, iw, h), text);
+            y += s.s1 + h;
         }
         for &i in visible.iter().take(self.shown) {
             y += self.row(&mut d, i, x, y, iw, &m, ctx) + gap;
@@ -666,6 +725,7 @@ impl Model for RetrievalView {
             }
             _ => {
                 self.filtered.take();
+                self.evidence = key == EVIDENCE;
                 self.filter = Some(match key - FILTER {
                     2 => PassageUse::Used(0),
                     1 => PassageUse::Read,

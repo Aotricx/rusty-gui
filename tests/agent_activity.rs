@@ -48,3 +48,31 @@ fn plan_revision_keeps_the_reader_in_control() {
     fit(&mut h);
     assert!(h.audit().is_empty());
 }
+
+#[test]
+fn follow_one_sentence_even_when_citations_change() {
+    let make = || {
+        RetrievalView::new(
+            "Rain",
+            vec![
+                Passage::new("n", "North", "Dry").with_use(PassageUse::Used(1)),
+                Passage::new("s", "South", "Rain").with_use(PassageUse::Used(2)),
+            ],
+        )
+        .with_claim("It rained in the south.", [2])
+    };
+    exercise(make, "South", |v| v.open() == Some("s"));
+    let mut h = reduced(make());
+    assert_eq!(h.widget.visible_ids(), ["s"]);
+    h.widget.set_use("s", PassageUse::Used(3));
+    assert!(h.widget.visible_ids().is_empty());
+    fit(&mut h);
+    node(&mut h, "No matching evidence");
+    click_on(&mut h, "Used");
+    assert_eq!(h.widget.visible_ids().len(), 2);
+    click_on(&mut h, "Evidence");
+    assert!(h.widget.visible_ids().is_empty());
+    audit_all("unverified", || {
+        RetrievalView::new("", vec![]).with_claim("Rain", [])
+    });
+}
