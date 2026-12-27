@@ -178,6 +178,9 @@ impl Avatar {
         self.status = Some(status);
         self
     }
+    pub(super) fn bounds(&self) -> Rect {
+        self.bounds
+    }
     fn marker(&self, t: &Theme) -> Rect {
         let r = self.bounds;
         let d = match self.size {

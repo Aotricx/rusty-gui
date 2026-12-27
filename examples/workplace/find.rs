@@ -96,7 +96,7 @@ impl Find {
             (fits && words.iter().all(|w| low.contains(w))).then(|| {
                 let name = data.person(said.from).name;
                 Suggestion::new(said.id.to_string(), name)
-                    .with_avatar(Avatar::new(name))
+                    .with_avatar(data.face(name))
                     .with_detail(text.trim())
                     .with_status(said.at.short())
             })

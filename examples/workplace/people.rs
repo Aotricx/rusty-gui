@@ -135,7 +135,8 @@ impl Profile {
             .push(Text::new(person.role).weight(FontWeight::Medium))
             .push(Text::new(state).tone(Tone::Neutral))
             .push(Text::new(person.mail).tone(Tone::Neutral));
-        let face = Avatar::new(person.name)
+        let face = data
+            .face(person.name)
             .with_size(AvatarSize::Lg)
             .with_status(status(person.presence));
         let head = Row::new()

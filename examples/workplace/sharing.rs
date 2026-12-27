@@ -127,7 +127,7 @@ impl Grant {
         let s = space();
         let name = self.who.name(data);
         let avatar = match self.who {
-            Person(_) => slot(Avatar::new(name).with_size(AvatarSize::Sm)),
+            Person(_) => slot(data.face(name).with_size(AvatarSize::Sm)),
             Group(_) => slot(Icon::new(IconName::People)),
         };
         Row::new()

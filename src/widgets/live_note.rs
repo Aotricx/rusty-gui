@@ -968,6 +968,15 @@ impl LiveNote {
 }
 
 impl CompletionEditor for LiveNote {
+    fn completion_anchor(&self, ctx: &UiContext<'_>) -> Option<Rect> {
+        let mut caret = self.ime_cursor_rect(ctx)?;
+        // Below the last line the frame of the field begins right away.
+        let end = self.field.bounds().bottom() + ctx.theme.spacing.s1;
+        if self.mode == NoteMode::Live && end - caret.bottom() < caret.height {
+            caret.height = end - caret.y;
+        }
+        Some(caret)
+    }
     fn completion_revision(&self, range: Range<usize>) -> Option<u64> {
         let selected = self.selection()?;
         let ready = self.mode != NoteMode::Reader

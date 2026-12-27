@@ -766,7 +766,7 @@ impl Mails {
                 fields.push(DeliveryField::new("Copy to", mail.cc.iter()));
             }
             let head = MessageEnvelope::new(mail.id.to_string(), &mail.from.0, &mail.subject)
-                .with_avatar(Avatar::new(&mail.from.0))
+                .with_avatar(data.face(&mail.from.0))
                 .with_origin(&mail.from.1)
                 .with_timestamp(day_and_time(mail.at))
                 .with_subject_visible(false)
@@ -1309,7 +1309,7 @@ impl Screen for Mails {
             };
             let any = |f: fn(&Mail) -> bool| thread.iter().any(|&id| data.mail(id).is_some_and(f));
             list.set_unread(&id, any(|m| m.unread));
-            list.set_row_avatar(&id, Avatar::new(&mail.from.0));
+            list.set_row_avatar(&id, data.face(&mail.from.0));
             let flag = if any(|m| m.flagged) {
                 ("Remove the flag", IconName::Flag)
             } else {

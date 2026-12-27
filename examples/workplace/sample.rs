@@ -22,6 +22,7 @@ fn person(name: &'static str, role: &'static str, mail: &'static str, now: Prese
         role,
         mail,
         presence: now,
+        photo: None,
     }
 }
 

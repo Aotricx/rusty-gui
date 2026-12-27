@@ -44,6 +44,8 @@ mod history;
 mod links;
 #[path = "workplace/mail.rs"]
 mod mail;
+#[path = "workplace/me.rs"]
+mod me;
 #[path = "workplace/members.rs"]
 mod members;
 #[path = "workplace/monitoring.rs"]

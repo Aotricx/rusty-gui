@@ -121,6 +121,8 @@ pub mod extension_settings;
 pub mod extension_storage;
 #[path = "help.rs"]
 pub mod help;
+#[path = "me.rs"]
+pub mod me;
 #[path = "pdf_notes.rs"]
 pub mod pdf_notes;
 #[path = "preview.rs"]
@@ -129,6 +131,8 @@ pub mod preview;
 pub mod providers;
 #[path = "spelling.rs"]
 pub mod spelling;
+#[path = "themes.rs"]
+pub mod themes;
 #[path = "updates.rs"]
 pub mod updates;
 use data::*;
@@ -219,6 +223,9 @@ pub const SCREENS: &[(&str, &str)] = &[
     ("failed-extension", "An extension that could not load"),
     ("settings", "Search the settings"),
     ("appearance", "Theme, spacing and text"),
+    ("themes", "Every theme, favorites first"),
+    ("me", "The menu of the own account"),
+    ("photo", "Choosing the own photo"),
     ("settings-alerts", "Alerts and quiet hours"),
     ("settings-mail", "Choose whose pictures are loaded"),
     ("connections", "Accounts and services"),
@@ -238,6 +245,7 @@ pub const PAGES: &[(&str, &str)] = &[
     ("extension-log", "extensions"),
     ("extension-storage", "extensions"),
     ("background", "settings"),
+    ("themes", "settings"),
     ("usage", "settings"),
     ("sessions", "assistant"),
     ("autopilot", "assistant"),
@@ -287,7 +295,7 @@ struct Frame {
     appearance: settings::Appearance,
     desk: Desk,
     place: Rc<RefCell<&'static str>>,
-    face: Slot,
+    me: me::Me,
     rail: Shared<NavStrip>,
     foot: Shared<NavStrip>,
     bar: Shared<TabBar>,
@@ -419,15 +427,9 @@ impl Frame {
             return;
         }
         self.seen = data.revision;
-        let here = if data.online {
-            data.me().presence
-        } else {
-            Presence::Offline
-        };
-        put(
-            &self.face,
-            Avatar::new(data.me().name).with_status(chat::status(here)),
-        );
+        self.me.refresh();
+        let face = data.face(data.me().name);
+        self.more.borrow_mut().set_row_avatar("me", face);
         self.rail.borrow_mut().set_items(Self::places(&data));
         self.foot.borrow_mut().set_items([
             NavItem::new("notifications", "Notification inbox", IconName::Bell)
@@ -459,7 +461,10 @@ impl Frame {
         }
         if self.more.borrow_mut().was_activated() {
             let row = self.more.borrow().selected_index().unwrap_or(0);
-            self.desk.go(Target::Place(PLACES[BAR.len() + row].0));
+            match row.checked_sub(1) {
+                Some(row) => self.desk.go(Target::Place(PLACES[BAR.len() + row].0)),
+                None => self.me.show(root),
+            }
         }
         if let Event::KeyDown { key, modifiers, .. } = event {
             if modifiers.primary() && !modifiers.alt && !root.is_dialog_open() {
@@ -470,6 +475,7 @@ impl Frame {
             screen.react(root, event);
         }
         search::react(&mut self.search, root, &self.desk);
+        self.me.react(root, &self.appearance);
         people::Profile::react(&mut self.profile, root, &self.desk);
         preview::Preview::react(&mut self.preview, root, &self.desk, event);
         self.reminders.react(&self.desk, root, event);
@@ -522,7 +528,8 @@ impl Frame {
             self.refresh();
         }
         self.reminders.refresh(&self.desk, root);
-        self.appearance.sync_mode(root);
+        self.appearance
+            .sync_mode(root, &mut self.desk.store.borrow_mut());
         let busy = self.screen().is_some_and(|s| s.busy());
         self.busy.set(busy);
         if busy {
@@ -596,9 +603,9 @@ fn build(screen: &str, wake: Option<rusty_gui::platform::Waker>) -> App {
     }
     let more = shared(
         List::new(
-            PLACES[BAR.len()..]
-                .iter()
-                .map(|(id, name)| ListRowItem::new(*id, *name))
+            std::iter::once(("me", store.borrow().me().name))
+                .chain(PLACES[BAR.len()..].iter().copied())
+                .map(|(id, name)| ListRowItem::new(id, name))
                 .collect(),
         )
         .with_label("More places")
@@ -631,9 +638,11 @@ fn build(screen: &str, wake: Option<rusty_gui::platform::Waker>) -> App {
     let (extension_storage, extension_storage_view) =
         extension_storage::ExtensionStorage::new(desk.clone());
     let (background, background_view) = background::Background::new(desk.clone());
+    let (themes, themes_view) = themes::Themes::new(desk.clone(), settings.appearance.clone());
     let pages = shared(
         Pages::new()
             .push("background", background_view)
+            .push("themes", themes_view)
             .push("extension-panel", extension_panel_view)
             .push("extension-settings", extension_settings_view)
             .push("extension-log", extension_log_view)
@@ -684,8 +693,8 @@ fn build(screen: &str, wake: Option<rusty_gui::platform::Waker>) -> App {
         .chain([TabBarItem::new("More", IconName::Menu)]),
     ));
     let bar_slot = slot(bar.clone());
-    let face = slot(Space::fixed(0., 0.));
-    let mut head = Container::new(face.clone());
+    let me = me::Me::new(desk.clone());
+    let mut head = Container::new(me.button.clone());
     head.spec = rusty_gui::layout_engine::ContainerSpec::new()
         .with_padding(Insets::symmetric(0., s.s1))
         .with_alignment(Alignment::Center, Alignment::Start);
@@ -714,7 +723,7 @@ fn build(screen: &str, wake: Option<rusty_gui::platform::Waker>) -> App {
         appearance: settings.appearance.clone(),
         desk: desk.clone(),
         place: place.clone(),
-        face,
+        me,
         rail,
         foot,
         bar,
@@ -726,6 +735,7 @@ fn build(screen: &str, wake: Option<rusty_gui::platform::Waker>) -> App {
         preview: None,
         screens: vec![
             ("background", Box::new(background)),
+            ("themes", Box::new(themes)),
             ("extension-panel", Box::new(extension_panel)),
             ("extension-settings", Box::new(extension_settings)),
             ("extension-log", Box::new(extension_log)),
@@ -793,6 +803,7 @@ fn build(screen: &str, wake: Option<rusty_gui::platform::Waker>) -> App {
         "drafts" => desk.go(Target::Mail(11)),
         "history" => desk.go(Target::Page("history", 431)),
         "note-blocks" => desk.go(Target::Note(305)),
+        "themes" => desk.go(Target::Page("themes", 0)),
         "note-history" => desk.go(Target::Page("history", 301)),
         "conflict" => desk.go(Target::Page("conflict", 304)),
         "links" => desk.go(Target::Page("links", 0)),
@@ -896,10 +907,23 @@ pub fn arrive(host: &mut HeadlessHost<Root>, screen: &str) {
     let done = match screen {
         "pdf-notes" => host.click_on("Notes in this document"),
         "note-blocks" => host.click_on("Append paragraph"),
+        "me" | "photo" => match host.click_on("Your account") {
+            // On a phone the way to it is the last place in the bar.
+            Err(_) => {
+                let _ = host.click_on("More");
+                settle(host);
+                host.click_on("Ada Lovelace")
+            }
+            done => done,
+        },
         _ => return,
     };
+    settle(host);
     if done.is_ok() && screen == "note-blocks" {
         host.type_text("/");
+    }
+    if screen == "photo" {
+        let _ = host.click_on("Change photo");
     }
     settle(host);
 }

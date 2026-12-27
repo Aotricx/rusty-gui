@@ -30,6 +30,7 @@ fn helper(name: &'static str, handle: &'static str, about: &str, answer: &'stati
             role: "Automated",
             mail: handle,
             presence: Presence::Here,
+            photo: None,
         },
         about: about.into(),
         answer,
