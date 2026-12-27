@@ -269,3 +269,31 @@ fn the_compass_turns_the_short_way_leads_to_a_place_and_holds_a_direction() {
     h.press_key(Key::Enter);
     assert_eq!(h.widget.held(), None);
 }
+
+#[test]
+fn a_track_grows_while_one_runs_and_shows_the_place_one_looks_at() {
+    let hill = |n: usize| (0..=n).map(|i| TrackPoint::new(i as f32 * 10., 0., 100. + i as f32));
+    let mut h = large(TrackCard::new(hill(50)));
+    h.layout();
+    assert!(!h.is_tick_armed());
+    let nowhere = TrackPoint::new(f32::NAN, 0., 0.);
+    h.widget.set_track(hill(100).chain([nowhere]));
+    assert!((h.widget.distance() - 1000.).abs() < 0.1);
+    h.layout();
+    assert!(settle(&mut h) > 0);
+    h.press_key(Key::Tab);
+    h.press_key(Key::Home);
+    assert_eq!(h.widget.looked_at(), Some((0., 100.)));
+    h.press_key(Key::End);
+    let (far, height) = h.widget.looked_at().expect("a place");
+    assert!((far - 1000.).abs() < 0.1 && (height - 200.).abs() < 0.1);
+    assert!(format!("{:?}", h.accessibility_tree()).contains("1.0 km  ·  200 m"));
+    h.press_key(Key::Escape);
+    assert_eq!(h.widget.looked_at(), None);
+    // Without a track there is nothing to look at.
+    h.widget.set_track([]);
+    h.layout();
+    h.press_key(Key::Home);
+    assert_eq!(h.widget.looked_at(), None);
+    assert!(h.audit().is_empty());
+}

@@ -7,6 +7,7 @@
 | Follow a flight | [`FlightCard`](#flightcard) |
 | Follow a parcel, a meal or a ride | [`ArrivalCard`](#arrivalcard) |
 | Find a direction | [`CompassCard`](#compasscard) |
+| Look back at a run, a ride or a hike | [`TrackCard`](#trackcard) |
 
 A glance card answers one question. It has three layouts of their own: small for one number
 or shape, medium with what belongs around it, and large with the whole story and its controls.
@@ -118,7 +119,8 @@ card.set_progress(0.6);
 assert_eq!(card.progress(), 0.6);
 ```
 
-Times and places are your words, so each can be in the time of its own place. `set_progress`
+Times and places are your words, so each can be in the time of its own place.
+`locale::current().minutes(845)` writes 14:05 as the region of the person does. `set_progress`
 takes the part of the way that is done, from 0 at the gate to 1 after landing, and the plane
 glides there. Put the most important fact first: medium shows two and large three. A changed fact
 is read out by screen readers. The bell of the large size works by mouse, touch, Enter or Space;
@@ -196,3 +198,40 @@ The lock of the large size holds the direction one looks in. Until it is pressed
 shows how far one is off it. It works by mouse, touch, Enter or Space, and `take_change` tells your
 app. When the sensor needs to be calibrated, set `GlanceState::Stale` with your own words.
 `CompassWords` holds the letters of the dial and all other words in your language.
+
+## TrackCard
+
+Show where a run, a ride or a hike went and how high it climbed.
+
+```shot
+name: widget-track
+frame: window
+alt: A round of 8.4 kilometers over two hills, standing in space like a folded ribbon, small, medium and large, with its heights below
+```
+
+```rust
+use rusty_gui::prelude::*;
+
+let way = [(0., 0., 120.), (400., 0., 150.), (400., 300., 180.)];
+let way = way.map(|(east, south, height)| TrackPoint::new(east, south, height));
+let mut card = TrackCard::new(way)
+    .with_title("Morning run")
+    .with_headline("0.7 km", "Two hills round")
+    .with_facts([("Climb", "60 m"), ("Highest", "180 m"), ("Time", "4:10")]);
+assert_eq!(card.distance(), 700.);
+card.look_at(Some(400.));
+assert!(card.looked_at().is_some_and(|(_, height)| height > 149.));
+```
+
+Points are in meters, to the east and to the south of any place you choose, with the height above
+the sea. Pass the whole track again to `set_track` while it goes on, and its end glides along. A
+ring marks the start and a dot the end. `with_view` turns the track, for a way that hides behind
+itself. A flat way looks flat: heights are drawn larger only when there are at least 40 meters
+between the lowest and the highest place.
+
+Point at the heights of the large size, drag along them, or press Tab and use the arrow keys, Home
+and End. The place shows on both pictures with its way and height, and screen readers read them.
+Escape lets go. `with_format` writes the place in your units. `looked_at` and `look_at` keep
+another picture of the same track, such as your own map, at the same place. The track is read at
+120 even steps, so a place can be a few meters beside the one you asked for. The card is about the
+way; for times, pace and laps use [`Workout`](glance-body.md).
