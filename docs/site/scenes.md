@@ -12,6 +12,7 @@ caption: Choose an hour to see the sky change over the valley.
 | Check the hourly forecast | [`WeatherPanel`](#weatherpanel) |
 | Compare local dates and clock faces across time zones | [`WorldClock`](#worldclock) |
 | Check sunrise, sunset and the hours of daylight | [`DaylightPanel`](#daylightpanel) |
+| Compare high and low tide times and heights | [`TideChart`](#tidechart) |
 
 Readings come from your app. Call `set_pages` and redraw when they change.
 The panel keeps the same index where possible. Use `select` for a particular
@@ -94,3 +95,23 @@ let sun = DaylightPanel::new([SunDay::new("Today", 360, 1080, 570)]);
 Tap the arrows or use Left and Right to compare days. A dotted line shows the rest of the path.
 
 Supply local minutes after midnight for days with both events. The arc illustrates progress through the daylight window. Its height is illustrative.
+
+## TideChart
+
+Compare high and low tide times and heights.
+
+```shot
+name: widget-tide
+frame: window
+alt: A rising tide at Gull Sound from a morning low to an afternoon high
+```
+
+```rust
+use rusty_gui::prelude::*;
+
+let tides = TideChart::new([TideLeg::new("Gull Sound", 430, 42, 815, 326)]);
+```
+
+Tap the arrows or use Left and Right to visit consecutive tides.
+
+Supply observed or predicted turns in local minutes after midnight and centimetres above the same datum. The curve illustrates direction only. Use the original tables for navigation.
