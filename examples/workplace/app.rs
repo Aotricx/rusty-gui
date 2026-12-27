@@ -99,6 +99,8 @@ pub mod autopilot;
 
 #[path = "advanced.rs"]
 pub mod advanced;
+#[path = "extension_storage.rs"]
+pub mod extension_storage;
 #[path = "help.rs"]
 pub mod help;
 #[path = "providers.rs"]
@@ -141,6 +143,7 @@ pub const SCREENS: &[(&str, &str)] = &[
     ("spelling", "Spelling and personal dictionary"),
     ("updates", "Check for an app update"),
     ("help", "Search the Workplace guide"),
+    ("extension-storage", "Space used by an extension"),
     ("home", "What today brings"),
     ("chat", "A group with a long history"),
     ("new-chat", "Choose the people of a new chat"),
@@ -186,6 +189,7 @@ pub const PAGES: &[(&str, &str)] = &[
     ("spelling", "settings"),
     ("updates", "settings"),
     ("help", "settings"),
+    ("extension-storage", "extensions"),
     ("usage", "settings"),
     ("sessions", "assistant"),
     ("autopilot", "assistant"),
@@ -540,8 +544,11 @@ pub fn open(screen: &str) -> App {
     let (spelling, spelling_view) = spelling::Spelling::new(desk.clone());
     let (updates, updates_view) = updates::Updates::new(desk.clone());
     let (help, help_view) = help::Help::new(desk.clone());
+    let (extension_storage, extension_storage_view) =
+        extension_storage::ExtensionStorage::new(desk.clone());
     let pages = shared(
         Pages::new()
+            .push("extension-storage", extension_storage_view)
             .push("help", help_view)
             .push("updates", updates_view)
             .push("spelling", spelling_view)
@@ -624,6 +631,7 @@ pub fn open(screen: &str) -> App {
         search: None,
         profile: None,
         screens: vec![
+            ("extension-storage", Box::new(extension_storage)),
             ("help", Box::new(help)),
             ("updates", Box::new(updates)),
             ("spelling", Box::new(spelling)),
@@ -697,6 +705,7 @@ pub fn open(screen: &str) -> App {
         "spelling" => desk.go(Target::Page("spelling", 0)),
         "updates" => desk.go(Target::Page("updates", 0)),
         "help" => desk.go(Target::Page("help", 0)),
+        "extension-storage" => desk.go(Target::Page("extension-storage", 0)),
         "picture" => desk.go(Target::File(413)),
         "pdf" => desk.go(Target::File(405)),
         "chat" => desk.go(Target::Chat("exhibition", None)),

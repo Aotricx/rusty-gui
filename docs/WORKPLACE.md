@@ -171,3 +171,9 @@ reconnect and choose **Try again** to continue. Installation is simulated.
 Open **Help** in **Workspace**. Search across topic names and instructions,
 then select a topic to read the steps. The button under the instructions
 opens the part of Workplace where you can try them.
+
+## Extension storage
+
+Select an installed extension and choose **Manage storage**. Check how much
+space belongs to cached files and preferences. Confirm a cleanup of the cache
+or both sets of data. **Undo** restores the files for that extension.

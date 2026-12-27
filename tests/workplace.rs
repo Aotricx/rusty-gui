@@ -20,6 +20,8 @@ mod conflict;
 mod day;
 #[path = "workplace/drafts.rs"]
 mod drafts;
+#[path = "workplace/extension_storage.rs"]
+mod extension_storage;
 #[path = "workplace/extensions.rs"]
 mod extensions;
 #[path = "workplace/files.rs"]
