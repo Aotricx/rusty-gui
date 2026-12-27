@@ -146,7 +146,8 @@ impl WaterDay {
             .iter()
             .map(|d| d.1)
             .chain(self.pressed.iter().copied())
-            .sum()
+            // The sum of nothing is a negative zero, which people would read as "-0".
+            .fold(0., |all, much| all + much)
     }
     /// What a person did since the last call.
     pub fn take_action(&mut self) -> Option<WaterAction> {
