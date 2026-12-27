@@ -46,6 +46,7 @@
 - **`WorldHours`** puts several places on one small planet between day and night, with light in the windows of those who can be called. Drag it to go through the hours. [Glance cards for time and money](docs/site/glance-time.md#worldhours)
 - **`NextMeeting`** shows the day as a road with a sign for each meeting: the time until the next one, when to leave, what overlaps and the rest of the day. [Glance cards for time and money](docs/site/glance-time.md#nextmeeting)
 - **`TickerCard`** shows a price as land that rises out of the sea of yesterday's price. A closed market and prices that come late are marked in every size. Go along the day to read it. [Glance cards for time and money](docs/site/glance-time.md#tickercard)
+- **`BudgetCard`** shows what may still be spent until payday as a stack of coins for each day, without the money for bills. Try out a price and see what it leaves. [Glance cards for time and money](docs/site/glance-time.md#budgetcard)
 - When text grows in two places at once, only the changed lines are painted again and not everything between them.
 - A link in a `MarkdownView` shows its hover at once when the wheel turns over it at the end of a page.
 - **`Tabs::with_sideways_scroll()`** keeps full page names in one row on phones. Swipe to browse while the page stays open. The gallery uses it on compact screens.

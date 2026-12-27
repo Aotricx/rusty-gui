@@ -14,7 +14,7 @@ caption: Choose Travel, Body, Home or Time. Press a step of the route, take a gl
 | Directions, speed, flights, parcels, the next bus or train, a compass, past tours and the weather | [Travel](glance-travel.md) |
 | Temperature, light, energy, the car, air, washing machine, oven, door lock, music and batteries | [Home](glance-home.md) |
 | Heart rate, goals of the day, steps, sleep, workout, breathing, water, medicines and readings | [Body and health](glance-body.md) |
-| Timers, the next alarm and meeting, the hours of other places and a price | [Time and money](glance-time.md) |
+| Timers, the next alarm and meeting, the hours of other places, a price and a budget | [Time and money](glance-time.md) |
 
 ## Choose a size
 

@@ -154,6 +154,23 @@ fn ticker_closed(size: GlanceSize, state: GlanceState) -> Box<dyn Widget> {
     )
 }
 
+fn budget(size: GlanceSize, state: GlanceState) -> Box<dyn Widget> {
+    let words = BudgetWords {
+        money: |v| format!("{}${:.0}", if v < 0. { "−" } else { "" }, v.abs()),
+        ..BudgetWords::default()
+    };
+    Box::new(
+        BudgetCard::new(1180., 12)
+            .with_planned(50.)
+            .with_bills([
+                ComingBill::new("Rent", 620., 4),
+                ComingBill::new("Phone", 24., 8),
+            ])
+            .with_words(words)
+            .with_size(size)
+            .with_state(state),
+    )
+}
 /// Subject and card.
 pub const SAMPLES: &[(&str, Make)] = &[
     ("timers", timers),
@@ -167,4 +184,5 @@ pub const SAMPLES: &[(&str, Make)] = &[
     ("meeting-call", call),
     ("ticker", ticker),
     ("ticker-closed", ticker_closed),
+    ("budget", budget),
 ];

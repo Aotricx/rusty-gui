@@ -437,3 +437,58 @@ fn going_along_the_day_shows_its_prices_and_then_the_newest_again() {
     h.widget.push(600, f64::NAN);
     assert_eq!(h.widget.price(), Some(105.));
 }
+/// 300 for ten days, of which 100 are already gone.
+fn purse() -> BudgetCard {
+    BudgetCard::new(300., 10)
+        .with_planned(25.)
+        .with_bills([ComingBill::new("Rent", 100., 3)])
+}
+
+#[test]
+fn money_stands_right_in_every_size_and_state() {
+    everywhere_moving(false, |size, state| {
+        purse().with_size(size).with_state(state)
+    });
+    // Much money with many bills, and bills that are higher than what is there.
+    for (balance, days) in [(12_480_000., 45), (90., 1), (0., 0)] {
+        everywhere_moving(false, |size, state| {
+            let bills = (0..6).map(|i| ComingBill::new("A bill with a long name", 40., i * 4));
+            BudgetCard::new(balance, days)
+                .with_bills(bills)
+                .with_size(size)
+                .with_state(state)
+        });
+    }
+}
+
+#[test]
+fn bills_are_not_free_money_and_a_price_shows_what_it_leaves() {
+    let size = GlanceSize::Large;
+    let mut h = host(purse().with_size(size), size);
+    assert_eq!(h.widget.free(), 200.);
+    assert_eq!(h.widget.a_day(), 20.);
+    assert!(hears(&mut h, "Rent 100 in 3 days"));
+    h.press_key(Key::Tab);
+    for _ in 0..5 {
+        h.press_key(Key::ArrowRight);
+    }
+    assert_eq!(h.widget.tried(), 25.);
+    assert!(hears(&mut h, "18 a day"));
+    // Trying does not spend, and there is no more to try than what is free.
+    assert_eq!(h.widget.a_day(), 20.);
+    h.press_key(Key::End);
+    assert_eq!(h.widget.tried(), 200.);
+    h.widget.set_balance(150., 9);
+    assert_eq!(h.widget.tried(), 50.);
+}
+
+#[test]
+fn a_purse_that_is_too_small_for_its_bills_says_so() {
+    for size in SIZES {
+        let bill = ComingBill::new("Rent", 620., 1);
+        let card = BudgetCard::new(500., 5).with_bills([bill]);
+        let mut h = host(card.with_size(size), size);
+        assert_eq!(h.widget.a_day(), 0.);
+        assert!(hears(&mut h, "−120 Bills are higher, 0 a day"));
+    }
+}

@@ -14,6 +14,7 @@ caption: Choose a candle and add a minute to it.
 | Know who can be called now, in several places | [`WorldHours`](#worldhours) |
 | See when the next meeting starts and when to leave | [`NextMeeting`](#nextmeeting) |
 | See what something costs, how its day went and what a holding is worth | [`TickerCard`](#tickercard) |
+| Know what may still be spent until payday | [`BudgetCard`](#budgetcard) |
 
 Every card has a small, a medium and a large layout. `with_size` fixes one. Without
 it the rectangle decides. All values come from your app, and the card reports what a
@@ -241,3 +242,45 @@ and an evening look different.
 The large layout tells the lowest and the highest price of the day. With `with_holding`
 it also tells what the holding is worth and what that won or lost today. `TickerWords`
 holds the words and the formats for prices and percent. The card gives no advice.
+
+## BudgetCard
+
+A stack of coins for every day until payday. A slip of paper marks the days a bill comes.
+
+```shot
+name: widget-budget
+frame: window
+alt: Twelve stacks of gold coins side by side, each almost as high as a dashed line, two with a slip of paper above. The card says 536 dollars free to spend, 45 dollars a day, 12 days to payday
+```
+
+```rust
+use rusty_gui::{BudgetCard, BudgetWords, ComingBill};
+
+let mut card = BudgetCard::new(1180.0, 12)
+    .with_planned(50.0)
+    .with_bills([
+        ComingBill::new("Rent", 620.0, 4),
+        ComingBill::new("Phone", 24.0, 8),
+    ])
+    .with_words(BudgetWords {
+        money: |amount| format!("{amount:.0} kr"),
+        ..BudgetWords::default()
+    });
+
+// The bills are not free money.
+assert_eq!(card.free(), 536.0);
+println!("{:.0} for each day", card.a_day());
+
+// After a purchase, or on the next day.
+card.set_balance(1140.0, 11);
+```
+
+The large layout has a line to try out a price: the stacks sink, and the card says what
+is left for each day. Nothing is spent by that. It goes back when the finger leaves. With
+the keyboard, Left and Right change the price, and Home puts it back to nothing.
+`set_price` does the same from your app, and `tried` reads it.
+
+The dashed line is what you planned for a day with `with_planned`. When the bills are
+higher than the money there is, the stacks are gone and the card says so.
+
+The card divides the numbers you give it. It does not connect to a bank.
