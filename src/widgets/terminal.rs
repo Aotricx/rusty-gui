@@ -130,6 +130,70 @@ fn srgb(c: Color) -> (u8, u8, u8) {
     (c.r, c.g, c.b)
 }
 
+/// The shell receiving file paths at the prompt. Defaults to PowerShell on
+/// Windows and POSIX elsewhere. Choose the remote shell for a remote session.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum TerminalShell {
+    /// A POSIX-style shell such as sh or bash.
+    #[cfg_attr(not(windows), default)]
+    Posix,
+    /// PowerShell on any platform.
+    #[cfg_attr(windows, default)]
+    PowerShell,
+    /// The interactive Windows command prompt.
+    Cmd,
+}
+
+impl TerminalShell {
+    /// Format a file selection for a prompt, leaving a space after each argument.
+    /// Use the same string with [Terminal::paste] for a file drop as the terminal
+    /// uses for a clipboard paste. No command is submitted.
+    ///
+    /// Returns `None` for an empty selection, an empty or non-Unicode path,
+    /// control characters, or a double quote in a cmd path. In cmd, environment
+    /// references such as `%TEMP%` can still expand inside double quotes.
+    #[must_use]
+    pub fn quote_paths(self, paths: &[impl AsRef<Path>]) -> Option<String> {
+        let mut text = String::new();
+        for path in paths {
+            let path = path.as_ref().to_str()?;
+            if path.is_empty() || path.chars().any(char::is_control) {
+                return None;
+            }
+            let plain = |c: char| c.is_alphanumeric() || "/._-+@%:,=".contains(c);
+            // Literal PowerShell strings protect dollars and backticks. The
+            // parser recognises typographic quotes as delimiters too.
+            let (delimiter, escapes): (&str, &[(char, &str)]) = match self {
+                Self::Posix if path.chars().all(plain) => ("", &[]),
+                Self::Posix => ("'", &[('\'', r"'\''")]),
+                Self::PowerShell if path.contains(['$', '`', '"', '“', '”', '„', '‟']) => (
+                    "'",
+                    &[
+                        ('\'', "''"),
+                        ('‘', "‘‘"),
+                        ('’', "’’"),
+                        ('‚', "‚‚"),
+                        ('‛', "‛‛"),
+                    ],
+                ),
+                Self::Cmd if path.contains('"') => return None,
+                Self::PowerShell | Self::Cmd => ("\"", &[]),
+            };
+            text.push_str(delimiter);
+            for ch in path.chars() {
+                if let Some((_, replacement)) = escapes.iter().find(|(c, _)| *c == ch) {
+                    text.push_str(replacement);
+                } else {
+                    text.push(ch);
+                }
+            }
+            text.push_str(delimiter);
+            text.push(' ');
+        }
+        (!text.is_empty()).then_some(text)
+    }
+}
+
 /// Terminal viewport with optional PTY. Without a PTY, collect encoded keyboard
 /// input with [Self::take_input] and supply output with [Self::feed_bytes].
 pub struct Terminal {
@@ -137,6 +201,7 @@ pub struct Terminal {
     state: TerminalState,
     pty: Option<Box<dyn Pty>>,
     clipboard: Box<dyn Clipboard>,
+    shell: TerminalShell,
     input: Vec<u8>,
     error: Option<std::io::Error>,
     bounds: Rect,
@@ -213,6 +278,7 @@ impl Terminal {
             state: TerminalState::new(80, 24),
             pty: None,
             clipboard: Box::new(SystemClipboard::new()),
+            shell: TerminalShell::default(),
             input: Vec::new(),
             error: None,
             bounds: Rect::default(),
@@ -261,6 +327,20 @@ impl Terminal {
         self.state.set_windows_console(cfg!(windows));
         self.sync_size();
         self
+    }
+    /// Choose how to quote pasted file paths for this session.
+    pub fn with_shell(mut self, shell: TerminalShell) -> Self {
+        self.set_shell(shell);
+        self
+    }
+    /// Change the quoting rules when the session switches shells.
+    pub fn set_shell(&mut self, shell: TerminalShell) {
+        self.shell = shell;
+    }
+    /// The shell used for [Self::paste_clipboard] and [TerminalShell::quote_paths].
+    #[must_use]
+    pub fn shell(&self) -> TerminalShell {
+        self.shell
     }
     /// Override the system clipboard, for example for an isolated headless host.
     pub fn with_clipboard(mut self, clipboard: impl Clipboard + 'static) -> Self {
@@ -495,13 +575,16 @@ impl Terminal {
     /// paths, so a shell does not run the first of them as a command.
     ///
     /// # Errors
-    /// Returns an error when the clipboard cannot be read.
+    /// Returns an error when the clipboard cannot be read or a file path
+    /// cannot be represented on one line for the selected shell.
     pub fn paste_clipboard(&mut self) -> Result<(), ClipboardError> {
         let files = self.clipboard.read_files().unwrap_or_default();
         let text = if files.is_empty() {
             self.clipboard.read_text()?.unwrap_or_default()
         } else {
-            files.iter().map(|path| argument(path) + " ").collect()
+            self.shell.quote_paths(&files).ok_or_else(|| {
+                ClipboardError::Failed("Cannot paste these file names on one line.".into())
+            })?
         };
         if !text.is_empty() {
             self.paste(&text);
@@ -1541,17 +1624,6 @@ impl Widget for Terminal {
     }
     fn wants_tick(&self) -> bool {
         self.state.is_synchronized() || self.drag_scroll != 0 && self.drag.is_some()
-    }
-}
-
-/// `path` as one argument of a shell command.
-fn argument(path: &Path) -> String {
-    let path = path.to_string_lossy();
-    let plain = |c: char| c.is_alphanumeric() || "/._-+@%:,=".contains(c);
-    if path.chars().all(plain) {
-        path.into_owned()
-    } else {
-        format!("'{}'", path.replace('\'', r"'\''"))
     }
 }
 
