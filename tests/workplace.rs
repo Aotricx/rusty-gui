@@ -68,6 +68,8 @@ mod shared;
 mod sharing;
 #[path = "workplace/spelling.rs"]
 mod spelling;
+#[path = "workplace/starting.rs"]
+mod starting;
 #[path = "workplace/storage.rs"]
 mod storage;
 #[path = "workplace/support.rs"]

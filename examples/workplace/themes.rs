@@ -116,7 +116,7 @@ impl Themes {
             let hint = "Try another word, such as green or calm.";
             return put(&self.grid, EmptyState::new("No matching themes", hint));
         }
-        let mut grid = WrapRow::new().with_gap(space().touch_gap);
+        let mut grid = Grid::fitting(240.).with_gap(space().s3);
         for (_, tile) in &self.tiles {
             grid = grid.push(tile.clone());
         }

@@ -467,6 +467,10 @@ pub struct Data {
     pub background: super::background::Layers,
     /// A theme to use from the next frame on: the preset, and light or dark.
     pub wanted_look: Option<(usize, ThemeMode)>,
+    /// How long the first answer of the server still takes, in milliseconds.
+    pub starting: f32,
+    /// How often the server still refuses to save a note.
+    pub failing_saves: u8,
     pub people: Vec<Person>,
     pub chats: Vec<Chat>,
     pub folders: Vec<Folder>,
@@ -520,6 +524,8 @@ impl Data {
             extension_storage: Default::default(),
             background: Default::default(),
             wanted_look: None,
+            starting: 0.,
+            failing_saves: 0,
             people: vec![],
             chats: vec![],
             folders: vec![],
@@ -848,6 +854,10 @@ impl Data {
         }
     }
     /// With the connection back, what waited is sent.
+    /// Whether nothing has come from the server yet.
+    pub fn is_starting(&self) -> bool {
+        self.starting > 0.
+    }
     pub fn set_online(&mut self, online: bool) {
         self.online = online;
         if online {

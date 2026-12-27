@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **`IconButton::with_avatar`** makes a button of a face, for the menu of the person who uses the app, and `set_avatar` changes it after a new photo or status.
+- **`Dialog::beside`** opens a dialog next to a control without darkening the window. On a phone it stays a sheet.
 - **Commands after a slash in a `LiveNote`.** The note can stand in a `Completion`. `leading_query('/')` tells what is typed at the beginning of a line, and `insert_block` puts the chosen Markdown there in one step to undo.
 - **A widget made with `shared` can stand in a `Completion`**, so the application keeps its own handle to the field.
 - **A `List` with rows that open.** `ListRowItem::branch` gives a row an arrow and `at_depth` sets those below it further in, as the messages of a conversation. Right and Left open, close and go in and out, and `List::take_toggle` tells the application which rows to add. `ListRowItem` has two new fields, `depth` and `expanded`: code that lists all of them needs `..Default::default()`.

@@ -1340,7 +1340,10 @@ impl Screen for Mails {
             list.set_selected_id(next.as_deref());
         }
         drop(list);
-        if empty {
+        if data.is_starting() {
+            let s = space();
+            put(&self.nothing, padded(coming(8, true), s.s4, s.s3));
+        } else if empty {
             let (title, words) = if self.query.is_empty() && filter == "All" {
                 ("Nothing here", "Mails in this folder are listed here.")
             } else if self.query.is_empty() {

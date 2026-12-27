@@ -313,6 +313,27 @@ fn a_copy_of_a_note_goes_to_files_and_can_be_taken_back() {
     assert!(copy(&store).is_none());
 }
 
+#[test]
+fn a_note_the_server_refused_is_sent_again_until_it_has_it() {
+    let (mut host, store) = start("note-unsaved", Theme::default_dark(), true);
+    let notice = |host: &mut HeadlessHost<Root>| {
+        let tree = host.accessibility_tree();
+        tree.iter().any(|n| n.label.starts_with("Not saved."))
+    };
+    assert!(notice(&mut host) && there(&mut host, "Try now"));
+    assert!(host.audit().is_empty(), "{:?}", host.audit());
+    // The words are safe meanwhile, and the next try comes by itself.
+    let kept = |n: &app::data::Note| n.source.contains("Low water is at six");
+    assert!(store.borrow().notes.iter().any(kept));
+    for _ in 0..9 {
+        settle(&mut host);
+    }
+    assert!(notice(&mut host), "the second try fails too");
+    press(&mut host, "Try now");
+    settle(&mut host);
+    assert!(!notice(&mut host) && store.borrow().failing_saves == 0);
+}
+
 /// The one on the screen: the newest.
 fn open_note(store: &app::data::Store) -> u64 {
     let data = store.borrow();

@@ -71,6 +71,37 @@ struct Picture {
     index: Option<usize>,
 }
 
+/// The way of a changed note to the server. The text itself is safe on this device at once.
+#[derive(Clone, Copy, PartialEq)]
+enum Save {
+    /// Goes out after a pause of the writer.
+    Waiting(f32),
+    Sending(f32),
+    /// Did not arrive. Goes out again by itself.
+    Failed(f32),
+}
+impl Save {
+    const PAUSE: f32 = 1_500.;
+    const RETRY: f32 = 5_000.;
+    fn send() -> Self {
+        Self::Sending(400.)
+    }
+    /// The next state after some time, or None once the server has it.
+    fn after(self, dt_ms: f32, data: &mut Data) -> Option<Self> {
+        match self {
+            Self::Waiting(left) if left > dt_ms => Some(Self::Waiting(left - dt_ms)),
+            Self::Failed(left) if left > dt_ms => Some(Self::Failed(left - dt_ms)),
+            Self::Sending(left) if left > dt_ms => Some(Self::Sending(left - dt_ms)),
+            Self::Waiting(_) | Self::Failed(_) => Some(Self::send()),
+            Self::Sending(_) if data.failing_saves > 0 => {
+                data.failing_saves -= 1;
+                Some(Self::Failed(Self::RETRY))
+            }
+            Self::Sending(_) => None,
+        }
+    }
+}
+
 struct Editor {
     id: u64,
     note: Shared<LiveNote>,
@@ -422,6 +453,9 @@ pub struct Notes {
     body: Slot,
     sharing: Option<super::sharing::Sharing>,
     editor: Option<Editor>,
+    /// Notes that the server does not have yet.
+    unsaved: BTreeMap<u64, Save>,
+    again: Shared<Button>,
 }
 
 impl Notes {
@@ -473,8 +507,64 @@ impl Notes {
             body,
             sharing: None,
             editor: None,
+            unsaved: BTreeMap::new(),
+            again: shared(Button::new("Try now")),
         };
         (notes, columns)
+    }
+
+    /// Sends what is not saved yet, also what was written in a note one has left since.
+    fn save(&mut self, root: &mut Root, event: &Event) {
+        let store = self.desk.store.clone();
+        let mut data = store.borrow_mut();
+        let at_once = matches!(event, Event::KeyDown { key: Key::Character('s' | 'S'), modifiers, .. }
+            if modifiers.primary() && !modifiers.shift && !modifiers.alt);
+        if at_once || self.again.borrow_mut().was_clicked() {
+            for save in self.unsaved.values_mut() {
+                *save = Save::send();
+            }
+        }
+        if self.unsaved.is_empty() || !data.online {
+            return;
+        }
+        if let Event::Tick { dt_ms } = event {
+            let was = self.unsaved.clone();
+            self.unsaved
+                .retain(|_, save| match save.after(*dt_ms, &mut data) {
+                    Some(next) => {
+                        *save = next;
+                        true
+                    }
+                    None => false,
+                });
+            let kind = |saves: &BTreeMap<u64, Save>| {
+                let all = saves.iter();
+                let all = all.map(|(id, save)| (*id, std::mem::discriminant(save)));
+                all.collect::<Vec<_>>()
+            };
+            let changed = kind(&was) != kind(&self.unsaved);
+            drop(data);
+            if changed {
+                self.refresh();
+                root.repaint();
+            } else {
+                self.count_down();
+            }
+        }
+        root.request_tick();
+    }
+
+    /// The words change every second, the button beside them stays.
+    fn count_down(&self) {
+        let Some(editor) = &self.editor else { return };
+        if let Some(Save::Failed(left)) = self.unsaved.get(&editor.id) {
+            let seconds = (left / 1_000.).ceil();
+            let words = format!("Not saved. Next try in {seconds:.0} s");
+            let mut line = editor.byline.borrow_mut();
+            if line.display_text() != words {
+                line.set_text(words);
+            }
+        }
     }
 
     pub fn share(&mut self, id: u64) {
@@ -536,6 +626,7 @@ impl Notes {
 impl Screen for Notes {
     fn react(&mut self, root: &mut Root, event: &Event) {
         super::sharing::Sharing::react(&mut self.sharing, &self.desk, root);
+        self.save(root, event);
         if let Some(editor) = &self.editor {
             if editor.resolve.borrow_mut().was_clicked() {
                 self.desk.go(Target::Page("conflict", editor.id));
@@ -606,6 +697,9 @@ impl Screen for Notes {
         let edited = note.take_edit().is_some();
         if edited {
             while note.take_edit().is_some() {}
+            let wait = Save::Waiting(Save::PAUSE);
+            self.unsaved.insert(editor.id, wait);
+            root.request_tick();
             self.desk
                 .store
                 .borrow_mut()
@@ -676,7 +770,11 @@ impl Screen for Notes {
                     } else {
                         data.person(item.by).name
                     };
-                    format!("{author} · {}", item.changed.short())
+                    match self.unsaved.get(&item.id) {
+                        Some(Save::Waiting(_)) => format!("{author} · Editing"),
+                        Some(Save::Sending(_)) => format!("{author} · Saving…"),
+                        _ => format!("{author} · {}", item.changed.short()),
+                    }
                 };
                 let status = if data.online {
                     detail
@@ -686,11 +784,21 @@ impl Screen for Notes {
                 editor.byline.borrow_mut().set_text(status);
                 if data.incoming_edit.as_ref().is_some_and(|e| e.id == item.id) {
                     put(&editor.status, editor.resolve.clone());
+                } else if data.online && matches!(self.unsaved.get(&item.id), Some(Save::Failed(_)))
+                {
+                    let row = Row::new()
+                        .with_gap(space().s2)
+                        .with_align(Alignment::Center)
+                        .push(Icon::new(IconName::Warning))
+                        .push_sized(editor.byline.clone(), rest())
+                        .push(self.again.clone());
+                    put(&editor.status, row);
                 } else {
                     put(&editor.status, editor.byline.clone());
                 }
             }
             put(&self.collection, self.list.clone());
+            self.count_down();
         } else {
             put(
                 &self.collection,
@@ -725,7 +833,10 @@ impl Screen for Notes {
                 };
                 ListRowItem::new(n.id.to_string(), title)
                     .with_description(format!("{detail}\n{preview}"))
-                    .with_meta(n.changed.short())
+                    .with_meta(match self.unsaved.get(&n.id) {
+                        Some(Save::Failed(_)) => "Not saved".into(),
+                        _ => n.changed.short(),
+                    })
             })
             .collect();
         let mut list = self.list.borrow_mut();

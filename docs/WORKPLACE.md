@@ -335,3 +335,23 @@ Refresh after reconnecting to see the picture again.
 Use **Show** to check an example access key. **Discard changes** returns to
 the last save and clears the key field. Saving keeps only an indication that
 a key was entered. The key itself stays out of preferences and the log.
+
+## Your account
+
+Choose your face at the top of the bar, or **More** and your name on a phone.
+Say how others see you, switch between light and dark, work offline, or go to
+settings, accounts, updates and help. **Change photo** offers the pictures in
+Files. Choose the part that is shown with the slider. The photo appears
+wherever your face does, and **Undo** brings the earlier one back.
+
+## Themes
+
+Choose **All themes** in your account or in the settings. Search for a name or
+a color, show only dark or light ones, and choose a theme to use it at once.
+The star keeps a theme in front, and **Undo** goes back.
+
+## Saving a note
+
+What you type is safe on your device at once and goes to the server when you
+pause, or with Ctrl+S. If the server does not take it, the note says when it
+tries again. **Try now** does not wait.

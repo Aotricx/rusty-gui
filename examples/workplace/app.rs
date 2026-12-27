@@ -177,6 +177,10 @@ pub const SCREENS: &[(&str, &str)] = &[
     ("advanced", "Managed preferences and automation"),
     ("spelling", "Spelling and personal dictionary"),
     ("updates", "Check for an app update"),
+    ("home-update", "An update offered on the first page"),
+    ("home-loading", "The first page before the server answers"),
+    ("mail-loading", "Mail before the server answers"),
+    ("note-unsaved", "A note the server did not take yet"),
     ("help", "Search the Workplace guide"),
     ("extension-panel", "A harbour reminder from an extension"),
     ("extension-settings", "One extension’s preferences"),
@@ -481,6 +485,7 @@ impl Frame {
         self.reminders.react(&self.desk, root, event);
         chat::advance(&self.desk, root, event);
         updates::advance(&self.desk, root, event);
+        parts::advance_start(&self.desk, root, event);
         assistant::advance(&self.desk, root, event, &mut self.word_ms);
         while let Some(event) = root.child.take_event() {
             if let ToastEvent::Action(id) = event {
@@ -554,7 +559,9 @@ pub fn open(screen: &str) -> App {
 }
 #[allow(dead_code)] // Only a native window needs to wake itself.
 pub fn live(wake: rusty_gui::platform::Waker) -> Root {
-    build("home", Some(wake)).root
+    let app = build("home", Some(wake));
+    app.store.borrow_mut().starting = 700.;
+    app.root
 }
 fn build(screen: &str, wake: Option<rusty_gui::platform::Waker>) -> App {
     let store: Store = Rc::new(RefCell::new(sample::sample()));
@@ -804,6 +811,22 @@ fn build(screen: &str, wake: Option<rusty_gui::platform::Waker>) -> App {
         "history" => desk.go(Target::Page("history", 431)),
         "note-blocks" => desk.go(Target::Note(305)),
         "themes" => desk.go(Target::Page("themes", 0)),
+        "home-update" => {
+            store.borrow_mut().updates.find();
+            desk.go(Target::Place("home"));
+        }
+        "home-loading" => {
+            store.borrow_mut().starting = 9_000.;
+            desk.go(Target::Place("home"));
+        }
+        "mail-loading" => {
+            store.borrow_mut().starting = 9_000.;
+            desk.go(Target::Place("mail"));
+        }
+        "note-unsaved" => {
+            store.borrow_mut().failing_saves = 2;
+            desk.go(Target::Note(305));
+        }
         "note-history" => desk.go(Target::Page("history", 301)),
         "conflict" => desk.go(Target::Page("conflict", 304)),
         "links" => desk.go(Target::Page("links", 0)),
@@ -906,7 +929,7 @@ pub fn arrive(host: &mut HeadlessHost<Root>, screen: &str) {
     settle(host);
     let done = match screen {
         "pdf-notes" => host.click_on("Notes in this document"),
-        "note-blocks" => host.click_on("Append paragraph"),
+        "note-blocks" | "note-unsaved" => host.click_on("Append paragraph"),
         "me" | "photo" => match host.click_on("Your account") {
             // On a phone the way to it is the last place in the bar.
             Err(_) => {
@@ -921,6 +944,12 @@ pub fn arrive(host: &mut HeadlessHost<Root>, screen: &str) {
     settle(host);
     if done.is_ok() && screen == "note-blocks" {
         host.type_text("/");
+    }
+    if screen == "note-unsaved" {
+        host.type_text("Low water is at six");
+        for _ in 0..3 {
+            settle(host);
+        }
     }
     if screen == "photo" {
         let _ = host.click_on("Change photo");

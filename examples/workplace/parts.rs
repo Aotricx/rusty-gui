@@ -106,6 +106,36 @@ impl Desk {
     }
 }
 
+/// The first answer of the server, however long it takes.
+pub fn advance_start(desk: &Desk, root: &mut Root, event: &Event) {
+    let mut data = desk.store.borrow_mut();
+    if !data.is_starting() {
+        return;
+    }
+    if let Event::Tick { dt_ms } = event {
+        data.starting -= dt_ms;
+        if !data.is_starting() {
+            data.changed();
+            root.repaint();
+            return;
+        }
+    }
+    root.request_tick();
+}
+/// Rows that are still on their way, with a face or without.
+pub fn coming(rows: usize, face: bool) -> impl Widget + 'static {
+    let s = space();
+    let mut all = Column::new().with_gap(s.s4);
+    for _ in 0..rows {
+        let mut row = Row::new().with_gap(s.s3);
+        if face {
+            row = row.push_sized(Skeleton::new(), Sizing::fixed(s.s8, s.s8));
+        }
+        all = all.push_sized(row.push_sized(SkeletonText::new(2), rest()), rest());
+    }
+    all
+}
+
 /// A screen keeps handles to its widgets and asks them after each event what happened.
 pub trait Screen {
     fn react(&mut self, root: &mut Root, event: &Event);

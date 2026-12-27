@@ -3,7 +3,10 @@ use super::*;
 
 #[test]
 fn rows_take_the_place_of_what_was_still_loading() {
-    for (screen, row) in [("home-loading", "Grace Hopper"), ("mail-loading", "Harbour office")] {
+    for (screen, row) in [
+        ("home-loading", "Grace Hopper"),
+        ("mail-loading", "Harbour office"),
+    ] {
         let (mut host, store) = start(screen, Theme::default_light(), true);
         assert!(store.borrow().is_starting() && !there(&mut host, row));
         for _ in 0..15 {
