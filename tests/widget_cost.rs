@@ -176,3 +176,17 @@ fn memory_ticks_visit_only_pending_undo_rows() {
         Some(MemoryEvent::Forgotten("1".into()))
     );
 }
+
+#[test]
+fn moving_over_a_trace_does_not_rebuild_the_frame_list() {
+    same_page(|n| {
+        let frames = (0..n)
+            .map(|_| StackFrame::new("run", "main.rs", Some(10), None))
+            .collect();
+        let mut h = host(StackTrace::new("Error", "Missing file", frames));
+        let pos = h.layout().bounds.center();
+        let work = bytes(|| h.dispatch(&Event::PointerMove(pos)));
+        assert_eq!(h.widget.row_count(), n);
+        work
+    });
+}

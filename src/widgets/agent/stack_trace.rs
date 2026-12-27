@@ -110,6 +110,7 @@ pub struct StackTrace {
     message: String,
     frames: Vec<StackFrame>,
     show_internal: bool,
+    rows: Vec<Row>,
     /// 0 is the copy button; `n > 0` is row `n - 1`.
     cursor: usize,
     hover: Option<usize>,
@@ -132,6 +133,7 @@ impl StackTrace {
             id: WidgetId::next(),
             error: error.into(),
             message: message.into(),
+            rows: Self::rows_for(&frames, false),
             frames,
             show_internal: false,
             cursor: 1,
@@ -194,7 +196,7 @@ impl StackTrace {
     /// Starts with internal frames expanded.
     #[must_use]
     pub fn with_internal_shown(mut self, shown: bool) -> Self {
-        self.show_internal = shown;
+        self.set_internal(shown);
         self
     }
     /// Error type, e.g. `TypeError`.
@@ -220,7 +222,7 @@ impl StackTrace {
     /// Number of visible list rows (frames, summaries, and the hide control).
     #[must_use]
     pub fn row_count(&self) -> usize {
-        self.rows().len()
+        self.rows.len()
     }
     /// Plain-text rendering used by Copy.
     #[must_use]
@@ -245,11 +247,17 @@ impl StackTrace {
     pub fn take_open_request(&mut self) -> Option<StackFrame> {
         self.opened.take()
     }
-    fn rows(&self) -> Vec<Row> {
+    fn set_internal(&mut self, shown: bool) {
+        if self.show_internal != shown {
+            self.show_internal = shown;
+            self.rows = Self::rows_for(&self.frames, shown);
+        }
+    }
+    fn rows_for(frames: &[StackFrame], show_internal: bool) -> Vec<Row> {
         let mut rows = Vec::new();
         let mut run = 0;
-        for (i, f) in self.frames.iter().enumerate() {
-            if f.internal && !self.show_internal {
+        for (i, f) in frames.iter().enumerate() {
+            if f.internal && !show_internal {
                 run += 1;
                 continue;
             }
@@ -262,7 +270,7 @@ impl StackTrace {
         if run > 0 {
             rows.push(Row::Summary(run));
         }
-        if self.show_internal && self.frames.iter().any(|f| f.internal) {
+        if show_internal && frames.iter().any(|f| f.internal) {
             rows.push(Row::Hide);
         }
         rows
@@ -283,17 +291,17 @@ impl StackTrace {
     fn activate_row(&mut self, row: Row) {
         match row {
             Row::Frame(i) => self.opened = self.frames.get(i).cloned(),
-            Row::Summary(_) => self.show_internal = true,
-            Row::Hide => self.show_internal = false,
+            Row::Summary(_) => self.set_internal(true),
+            Row::Hide => self.set_internal(false),
         }
     }
     fn activate_cursor(&mut self) {
         if self.cursor == 0 {
             let text = self.to_text();
             self.copier.copy(&text);
-        } else if let Some(row) = self.rows().get(self.cursor - 1).copied() {
+        } else if let Some(row) = self.rows.get(self.cursor - 1).copied() {
             self.activate_row(row);
-            self.cursor = self.cursor.min(self.rows().len());
+            self.cursor = self.cursor.min(self.rows.len());
             if self.cursor == 0 {
                 self.cursor = 1;
             }
@@ -316,7 +324,7 @@ impl StackTrace {
         if self.copy_rect.contains_half_open(p) {
             return Some(0);
         }
-        let n = self.rows().len();
+        let n = self.rows.len();
         self.list.hit(p, n, ctx.control_height()).map(|i| i + 1)
     }
     fn row_fill(&self, cursor: usize, t: &Theme) -> crate::Color {
@@ -331,7 +339,7 @@ impl StackTrace {
     }
     fn reveal(&mut self, ctx: &UiContext<'_>) {
         if self.cursor > 0 {
-            let n = self.rows().len();
+            let n = self.rows.len();
             self.list.reveal(self.cursor - 1, n, ctx.control_height());
         }
     }
@@ -410,7 +418,7 @@ impl Widget for StackTrace {
             s.s8 * 14.,
             Self::header_h(ctx)
                 + RowList::height(
-                    self.rows().len(),
+                    self.rows.len(),
                     ctx.control_height(),
                     super::chat_kit::gap(ctx),
                 )
@@ -424,7 +432,7 @@ impl Widget for StackTrace {
         let ch = ctx.control_height();
         self.list.gap = super::chat_kit::gap(ctx);
         self.list.bounds = self.body(ctx);
-        let rows = self.rows();
+        let rows = &self.rows;
         self.list.clamp(rows.len(), ch);
         self.cursor = self.cursor.min(rows.len());
         let inner = r.inset(Insets::all(s.s1));
@@ -575,7 +583,7 @@ impl Widget for StackTrace {
             t.focus_width * 0.5,
             p.border_subtle,
         );
-        let rows = self.rows();
+        let rows = &self.rows;
         c.push_clip(self.list.bounds);
         for i in self.list.range(rows.len(), ch) {
             self.draw_row(c, i, inner_radii, ctx, rows[i]);
@@ -626,7 +634,7 @@ impl Widget for StackTrace {
                 }
             }
             Event::Scroll { pos, delta_y, .. } if self.list.bounds.contains(*pos) => {
-                let n = self.rows().len();
+                let n = self.rows.len();
                 if self.list.scroll_by(*delta_y, n, ch) {
                     self.hover = self.hit(*pos, ctx);
                     return EventResponse::HANDLED_REPAINT;
@@ -650,7 +658,7 @@ impl Widget for StackTrace {
                 };
             }
             Event::KeyDown { key, .. } if ctx.is_focused(self.id) => {
-                let last = self.rows().len();
+                let last = self.rows.len();
                 match key {
                     Key::ArrowDown => self.cursor = (self.cursor + 1).min(last),
                     Key::ArrowUp => self.cursor = self.cursor.saturating_sub(1),
@@ -684,7 +692,7 @@ impl Widget for StackTrace {
         action: &crate::AccessAction,
         ctx: &UiContext<'_>,
     ) -> EventResponse {
-        let n = self.rows().len();
+        let n = self.rows.len();
         let cursor = if target == self.id.derived(COPY_NODE) {
             Some(0)
         } else {
