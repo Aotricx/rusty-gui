@@ -13,6 +13,8 @@ mod thread_sidebar;
 
 const WIDTH: u32 = 1200;
 const HEIGHT: u32 = 840;
+#[path = "gallery/schedule.rs"]
+mod schedule;
 #[path = "gallery/sections.rs"]
 mod sections;
 pub(crate) use sections::SECTIONS;
