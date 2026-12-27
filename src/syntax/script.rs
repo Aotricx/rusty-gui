@@ -1,4 +1,4 @@
-//! Lexers for Python, Ruby, shell and SQL.
+//! Lexers for Python, Ruby, shell, SQL, Lua and R.
 
 use super::{Kind, Lang, Out, State, StrDelim, char_len, ident_end, number_end, string_end};
 
@@ -9,6 +9,10 @@ const RB_KW: &str = "alias and begin break case class def defined? do else elsif
 const RB_CONST: &str = "true false nil self";
 const SH_KW: &str = "case do done elif else esac export fi for function if in local readonly return select then time until while declare unset set shift source alias";
 const SH_BUILTIN: &str = "cd echo eval exec exit printf pwd read test trap type umask wait kill";
+const LUA_KW: &str = "and break do else elseif end for function goto if in local not or repeat return then until while";
+const LUA_LIB: &str = "coroutine debug io math os package string table utf8";
+const R_KW: &str = "break else for function if in next repeat return while library require";
+const R_CONST: &str = "TRUE FALSE NULL NA NA_integer_ NA_real_ NA_character_ Inf NaN T F";
 const SQL_KW: &str = "select distinct from where as join on left outer right inner full cross group by order limit offset asc desc and or not null true false with in is values insert into update set delete create drop table alter add column index view having union all case when then else end exists between like ilike primary key foreign references default unique constraint returning begin commit rollback if cascade using over partition";
 const SQL_TYPES: &str = "int integer bigint smallint serial text varchar char boolean bool date time timestamp timestamptz numeric decimal float double real json jsonb uuid blob";
 
@@ -20,6 +24,23 @@ fn has(list: &str, w: &str, fold: bool) -> bool {
             k == w
         }
     })
+}
+
+/// The body and level of a Lua long bracket, `[[` or `[==[`, that starts `s`.
+fn long_bracket(s: &str) -> Option<(usize, u8)> {
+    let level = s
+        .strip_prefix('[')?
+        .bytes()
+        .take_while(|&c| c == b'=')
+        .count();
+    let level = u8::try_from(level).ok()?;
+    let body = usize::from(level) + 2;
+    (s.as_bytes().get(body - 1) == Some(&b'[')).then_some((body, level))
+}
+
+fn close_bracket(s: &str, level: u8) -> Option<usize> {
+    let end = format!("]{}]", "=".repeat(usize::from(level)));
+    s.find(&end).map(|at| at + end.len())
 }
 
 fn close(line: &str, d: StrDelim) -> Option<usize> {
@@ -43,7 +64,12 @@ pub(super) fn lex(lang: Lang, state: State, s: &str, out: &mut Out) -> State {
     let b = s.as_bytes();
     let mut i = 0;
     match state {
-        State::Str(d) => match close(s, d) {
+        // A long bracket of Lua keeps its level in `hashes`.
+        State::Str(d) => match if d.quote == b']' {
+            close_bracket(s, d.hashes)
+        } else {
+            close(s, d)
+        } {
             Some(e) => {
                 out.push(0, e, Kind::String);
                 i = e;
@@ -57,6 +83,8 @@ pub(super) fn lex(lang: Lang, state: State, s: &str, out: &mut Out) -> State {
             // SQL `/* */`, Ruby `=begin`/`=end`.
             let end = if lang == Lang::Ruby {
                 s.starts_with("=end").then_some(s.len())
+            } else if lang == Lang::Lua {
+                close_bracket(s, depth - 1)
             } else {
                 s.find("*/").map(|n| n + 2)
             };
@@ -89,10 +117,38 @@ pub(super) fn lex(lang: Lang, state: State, s: &str, out: &mut Out) -> State {
         let hash_comment = c == b'#'
             && match lang {
                 Lang::Shell => i == 0 || b[i - 1].is_ascii_whitespace(),
-                Lang::Sql => false,
+                Lang::Sql | Lang::Lua => false,
                 _ => true,
             };
-        if hash_comment || (lang == Lang::Sql && rest.starts_with("--")) {
+        if lang == Lang::Lua {
+            let comment = rest.starts_with("--");
+            let at = i + if comment { 2 } else { 0 };
+            if let Some((body, level)) = long_bracket(&s[at..]) {
+                let kind = if comment { Kind::Comment } else { Kind::String };
+                match close_bracket(&s[at + body..], level) {
+                    Some(e) => {
+                        let e = at + body + e;
+                        out.push(i, e, kind);
+                        i = e;
+                        continue;
+                    }
+                    None => {
+                        out.push(i, s.len(), kind);
+                        return if comment {
+                            State::Block(level.saturating_add(1))
+                        } else {
+                            State::Str(StrDelim {
+                                quote: b']',
+                                count: 1,
+                                hashes: level,
+                                raw: true,
+                            })
+                        };
+                    }
+                }
+            }
+        }
+        if hash_comment || (matches!(lang, Lang::Sql | Lang::Lua) && rest.starts_with("--")) {
             out.push(i, s.len(), Kind::Comment);
             return State::Normal;
         }
@@ -109,7 +165,7 @@ pub(super) fn lex(lang: Lang, state: State, s: &str, out: &mut Out) -> State {
                 }
             }
         }
-        if c == b'"' || c == b'\'' || (c == b'`' && lang != Lang::Python) {
+        if c == b'"' || c == b'\'' || (c == b'`' && !matches!(lang, Lang::Python | Lang::Lua)) {
             let raw = c == b'\'' && matches!(lang, Lang::Shell | Lang::Sql);
             let triple = lang == Lang::Python && rest.starts_with(&s[i..i + 1].repeat(3));
             if triple {
@@ -133,14 +189,14 @@ pub(super) fn lex(lang: Lang, state: State, s: &str, out: &mut Out) -> State {
             }
             match string_end(s, i, c, raw || lang == Lang::Sql) {
                 Some(e) => {
-                    let ident = lang == Lang::Sql && c == b'"';
+                    let ident = (lang == Lang::Sql && c == b'"') || (lang == Lang::R && c == b'`');
                     out.push(i, e, if ident { Kind::Property } else { Kind::String });
                     i = e;
                 }
                 None => {
                     out.push(i, s.len(), Kind::String);
                     // Shell and Ruby strings may span lines; Python and SQL ones may not.
-                    return if matches!(lang, Lang::Shell | Lang::Ruby)
+                    return if matches!(lang, Lang::Shell | Lang::Ruby | Lang::R)
                         || (lang == Lang::Sql && c == b'\'')
                     {
                         State::Str(StrDelim {
@@ -276,13 +332,18 @@ pub(super) fn lex(lang: Lang, state: State, s: &str, out: &mut Out) -> State {
                 Lang::Python => (PY_KW, PY_CONST, PY_TYPES),
                 Lang::Ruby => (RB_KW, RB_CONST, ""),
                 Lang::Shell => (SH_KW, "true false", SH_BUILTIN),
+                Lang::Lua => (LUA_KW, "true false nil self", LUA_LIB),
+                Lang::R => (R_KW, R_CONST, ""),
                 _ => (SQL_KW, "", SQL_TYPES),
             };
             let kind = if has(kw, w, fold) {
                 Kind::Keyword
             } else if has(konst, w, fold) {
                 Kind::Constant
-            } else if matches!(prev, Some("def")) {
+            } else if matches!(prev, Some("def"))
+                || (lang == Lang::Lua && matches!(prev, Some("function")))
+                || (lang == Lang::R && names_function(after))
+            {
                 Kind::Function
             } else if matches!(prev, Some("class" | "module")) {
                 Kind::Type
@@ -321,6 +382,18 @@ pub(super) fn lex(lang: Lang, state: State, s: &str, out: &mut Out) -> State {
         i += 1;
     }
     State::Normal
+}
+
+/// Whether what follows a name in R makes it a function: `<- function(` or `= function(`.
+fn names_function(after: &str) -> bool {
+    after
+        .strip_prefix("<-")
+        .or_else(|| after.strip_prefix('='))
+        .is_some_and(|v| {
+            v.trim_start()
+                .strip_prefix("function")
+                .is_some_and(|v| v.trim_start().starts_with('('))
+        })
 }
 
 fn command_position_flag(b: &[u8], i: usize) -> bool {

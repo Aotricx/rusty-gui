@@ -113,6 +113,26 @@ const CSHARP: Cfg = Cfg {
     directive: true,
     ..JAVA
 };
+const DART: Cfg = Cfg {
+    keywords: "abstract as assert async await base break case catch class const continue covariant default deferred do else enum export extends extension external factory final finally for get if implements import in interface is late library mixin new on operator part required rethrow return sealed set show hide static super switch sync this throw try typedef var when while with yield",
+    types: "int double num bool String List Map Set Future Stream Iterable Object dynamic void Never Widget",
+    consts: "true false null",
+    nested_comments: true,
+    ..JAVA
+};
+const PHP: Cfg = Cfg {
+    keywords: "abstract and as break callable case catch class clone const continue declare default do echo else elseif empty enddeclare endfor endforeach endif endswitch endwhile enum extends final finally fn for foreach function global goto if implements include include_once instanceof insteadof interface isset list match namespace new or print private protected public readonly require require_once return static switch throw trait try unset use var while xor yield",
+    types: "array bool float int iterable mixed never object string void",
+    consts: "true false null TRUE FALSE NULL self parent",
+    triple: false,
+    at_attr: false,
+    backtick: true,
+    ..JAVA
+};
+const GROOVY: Cfg = Cfg {
+    keywords: "abstract as assert break case catch class const continue def default do else enum extends final finally for if implements import in instanceof interface new package private protected public return static super switch synchronized this throw throws trait try var volatile while",
+    ..JAVA
+};
 
 fn words(list: &str, w: &str) -> bool {
     list.split_ascii_whitespace().any(|k| k == w)
@@ -156,6 +176,9 @@ pub(super) fn lex(lang: Lang, mut state: State, s: &str, out: &mut Out) -> State
         Lang::Cpp => &CPP,
         Lang::Java => &JAVA,
         Lang::Kotlin => &KOTLIN,
+        Lang::Dart => &DART,
+        Lang::Php => &PHP,
+        Lang::Groovy => &GROOVY,
         _ => &CSHARP,
     };
     let b = s.as_bytes();
@@ -223,7 +246,7 @@ pub(super) fn lex(lang: Lang, mut state: State, s: &str, out: &mut Out) -> State
             i += 1;
             continue;
         }
-        if rest.starts_with("//") {
+        if rest.starts_with("//") || (lang == Lang::Php && c == b'#' && !rest.starts_with("#[")) {
             out.push(i, s.len(), Kind::Comment);
             return State::Normal;
         }
@@ -281,11 +304,32 @@ pub(super) fn lex(lang: Lang, mut state: State, s: &str, out: &mut Out) -> State
                 };
             }
         }
-        if c == b'"' || (c == b'`' && cfg.backtick) {
-            let triple = cfg.triple && c == b'"' && rest.starts_with("\"\"\"");
+        if lang == Lang::Php {
+            // Where the code starts and ends in a page.
+            if let Some(tag) = ["<?php", "<?=", "?>"]
+                .into_iter()
+                .find(|t| rest.starts_with(t))
+            {
+                out.push(i, i + tag.len(), Kind::Tag);
+                i += tag.len();
+                continue;
+            }
+            if c == b'$' {
+                let e = ident_end(s, i + 1);
+                if e > i + 1 {
+                    out.push(i, e, Kind::Variable);
+                    i = e;
+                    prev_kw = None;
+                    continue;
+                }
+            }
+        }
+        let single = c == b'\'' && matches!(lang, Lang::Dart | Lang::Groovy);
+        if c == b'"' || (c == b'`' && cfg.backtick) || (single && rest.starts_with("'''")) {
+            let triple = cfg.triple && (single || rest.starts_with("\"\"\""));
             if triple {
                 let d = StrDelim {
-                    quote: b'"',
+                    quote: c,
                     count: 3,
                     hashes: 0,
                     raw: false,

@@ -843,3 +843,81 @@ fn painted_monospace_accent_does_not_push_the_next_letter_past_the_caret() {
         assert!((width("e\u{301}x") - width("ex")).abs() < 0.1);
     });
 }
+
+const NESTED: &str = "fn a() {\n    if b {\n        c();\n    }\n}\nfn d() {\n    e();\n}\nend";
+
+#[test]
+fn a_press_beside_the_number_folds_a_block_and_its_mark_brings_it_back() {
+    let (mut e, theme) = setup(NESTED, Lang::Rust);
+    let c = ctx(&theme, Some(e.id()), false);
+    e.layout(R, &c);
+    let line = |e: &CodeEditor, text: &str| e.point_of(e.text().find(text).unwrap()).unwrap();
+    let (first, below) = (line(&e, "fn a"), line(&e, "fn d"));
+    let beside = Point::new(first.x - 16., first.y + 4.);
+    e.handle_event(&down(beside, Modifiers::default()), &c);
+    e.handle_event(&up(beside), &c);
+    e.layout(R, &c);
+    assert!(e.is_folded(1));
+    let row = line(&e, "}\nfn d").y - first.y;
+    assert_eq!(line(&e, "fn d").y, first.y + row * 2.);
+    assert_eq!(e.text(), NESTED, "nothing of the text is lost");
+    // The caret steps over what is hidden, up and down.
+    e.goto_line(1);
+    e.layout(R, &c);
+    e.handle_event(&key(Key::ArrowDown), &c);
+    assert_eq!(e.model().primary().head, NESTED.find("}\nfn d").unwrap());
+    e.handle_event(&key(Key::ArrowUp), &c);
+    assert_eq!(e.model().primary().head, 0);
+    // The mark after the line shows it again.
+    let end = e.point_of("fn a() {".len()).unwrap();
+    let mark = Point::new(end.x + 16., end.y + 4.);
+    e.handle_event(&down(mark, Modifiers::default()), &c);
+    e.handle_event(&up(mark), &c);
+    e.layout(R, &c);
+    assert!(!e.is_folded(1));
+    assert_eq!(line(&e, "fn d").y, below.y);
+}
+
+#[test]
+fn a_fold_moves_with_edits_and_opens_for_what_is_searched_in_it() {
+    let (mut e, theme) = setup(NESTED, Lang::Rust);
+    let c = ctx(&theme, Some(e.id()), false);
+    e.goto_line(7);
+    e.layout(R, &c);
+    let chord = |ch| Event::KeyDown {
+        keypad: false,
+        key: Key::Character(ch),
+        modifiers: Modifiers {
+            alt: cfg!(target_os = "macos"),
+            shift: !cfg!(target_os = "macos"),
+            ..primary()
+        },
+    };
+    // From inside of a block its head folds, and the caret comes out.
+    e.handle_event(&chord('['), &c);
+    e.layout(R, &c);
+    assert!(e.is_folded(6));
+    let head = NESTED.find("fn d() {").unwrap() + "fn d() {".len();
+    assert_eq!(e.model().primary().head, head);
+    // A line added above carries it along.
+    e.goto_line(1);
+    e.handle_event(&key(Key::Enter), &c);
+    e.layout(R, &c);
+    assert!(e.is_folded(7) && !e.is_folded(6));
+    // Finding text in it opens it, and only it.
+    e.toggle_fold(2);
+    e.find_for("e()");
+    e.layout(R, &c);
+    assert!(!e.is_folded(7) && e.is_folded(2));
+    e.unfold_all();
+    e.fold_all();
+    e.layout(R, &c);
+    assert!(e.is_folded(2) && e.is_folded(7) && !e.is_folded(3));
+    // Wrapped and folded lines are counted together.
+    e.set_wrap(true);
+    e.layout(Rect::new(8., 8., 160., 360.), &c);
+    e.goto_line(10);
+    e.layout(Rect::new(8., 8., 160., 360.), &c);
+    assert!(e.point_of(e.text().len()).is_some());
+    assert!(e.is_folded(7));
+}
