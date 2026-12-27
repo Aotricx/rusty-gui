@@ -157,7 +157,7 @@ fn workout_sample(size: GlanceSize, state: GlanceState) -> Box<dyn Widget> {
         WorkoutSplit::new(i.to_string(), 3600. / f64::from(seconds), text)
     };
     Box::new(
-        Workout::new("Evening run", 24 * 60 + 36)
+        WorkoutCard::new("Evening run", 24 * 60 + 36)
             .with_measures([
                 WorkoutMeasure::new("Distance", "5.24", "km"),
                 WorkoutMeasure::new("Pace", "4:41", "/km"),
@@ -214,6 +214,74 @@ fn water_sample(size: GlanceSize, state: GlanceState) -> Box<dyn Widget> {
     )
 }
 
+fn medicines_sample(size: GlanceSize, state: GlanceState) -> Box<dyn Widget> {
+    Box::new(
+        DosesToday::new([
+            MedicineDose::new(8 * 60, "Vitamin D", "1 tablet").with_taken(true),
+            MedicineDose::new(8 * 60, "Iron", "1 capsule").with_taken(true),
+            MedicineDose::new(13 * 60, "Vitamin C", "1 tablet"),
+            MedicineDose::new(21 * 60, "Magnesium", "2 tablets"),
+        ])
+        .with_now(13 * 60 + 5)
+        .with_size(size)
+        .with_state(state),
+    )
+}
+
+/// The days of a week with a reading of each, and `None` for a day without one.
+fn week(values: [Option<f64>; 7]) -> impl Iterator<Item = VitalPoint> {
+    let days = [
+        "Monday",
+        "Tuesday",
+        "Wednesday",
+        "Thursday",
+        "Friday",
+        "Saturday",
+        "Sunday",
+    ];
+    let point = |(day, value): (&str, _)| VitalPoint::new(&day[..3], day, value);
+    days.into_iter().zip(values).map(point)
+}
+fn temperature_sample(size: GlanceSize, state: GlanceState) -> Box<dyn Widget> {
+    let values = [36.5, 36.7, 36.6, 37.6, 37.2, 36.9, 36.7].map(Some);
+    Box::new(
+        VitalReading::new("Temperature", 36.7, "°C")
+            .with_usual(36.2, 37.1)
+            .with_points(week(values))
+            .with_color(1)
+            .with_size(size)
+            .with_state(state),
+    )
+}
+fn oxygen_sample(size: GlanceSize, state: GlanceState) -> Box<dyn Widget> {
+    let values = [97., 98., 96., 97., 99., 97., 98.].map(Some);
+    Box::new(
+        VitalReading::new("Blood oxygen", 98., "%")
+            .with_usual(95., 100.)
+            .with_points(week(values))
+            .with_format(|v| format!("{v:.0}"))
+            .with_size(size)
+            .with_state(state),
+    )
+}
+
+fn steps_sample(size: GlanceSize, state: GlanceState) -> Box<dyn Widget> {
+    let hours = [
+        120, 640, 1480, 310, 190, 260, 1720, 540, 230, 180, 420, 1130, 860,
+    ];
+    Box::new(
+        StepsToday::new(10_000)
+            .with_hours(6, hours)
+            .with_facts([
+                ("Distance", "5.9", "km"),
+                ("Floors", "12", ""),
+                ("On the move", "1h 24m", ""),
+            ])
+            .with_size(size)
+            .with_state(state),
+    )
+}
+
 /// Subject and card.
 pub const SAMPLES: &[(&str, Make)] = &[
     ("heart-rate", heart_sample),
@@ -222,4 +290,8 @@ pub const SAMPLES: &[(&str, Make)] = &[
     ("workout", workout_sample),
     ("breathing", breathing_sample),
     ("water", water_sample),
+    ("medicines", medicines_sample),
+    ("temperature", temperature_sample),
+    ("blood-oxygen", oxygen_sample),
+    ("steps", steps_sample),
 ];

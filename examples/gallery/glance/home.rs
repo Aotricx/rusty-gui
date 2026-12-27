@@ -191,7 +191,7 @@ fn haze(size: GlanceSize, state: GlanceState) -> Box<dyn Widget> {
 
 fn washer(size: GlanceSize, state: GlanceState) -> Box<dyn Widget> {
     Box::new(
-        Appliance::new(ApplianceKind::Washer, "Washer")
+        HomeAppliance::new(ApplianceKind::Washer, "Washer")
             .with_run(ApplianceRun::Running)
             .with_program([("Wash", 40.), ("Rinse", 22.), ("Spin", 14.)])
             .with_left(28.)
@@ -209,7 +209,7 @@ fn oven(size: GlanceSize, state: GlanceState) -> Box<dyn Widget> {
         ApplianceRun::Done
     };
     Box::new(
-        Appliance::new(ApplianceKind::Oven, "Oven")
+        HomeAppliance::new(ApplianceKind::Oven, "Oven")
             .with_run(run)
             .with_program([("Heat up", 10.), ("Bake", 35.)])
             .with_left(18.)
@@ -264,7 +264,7 @@ fn song() -> impl Iterator<Item = f32> {
 }
 fn music(size: GlanceSize, state: GlanceState) -> Box<dyn Widget> {
     // Beside the live ones: it waits.
-    let track = Track::new("Low Tide", "Paper Harbour")
+    let track = PlayingTrack::new("Low Tide", "Paper Harbour")
         .with_album("Slow Weather")
         .with_length(Duration::from_secs(235))
         .with_peaks(song());
@@ -277,13 +277,43 @@ fn music(size: GlanceSize, state: GlanceState) -> Box<dyn Widget> {
     )
 }
 fn radio(size: GlanceSize, state: GlanceState) -> Box<dyn Widget> {
-    let track = Track::new("Evening on the Coast", "Radio Lantern");
+    let track = PlayingTrack::new("Evening on the Coast", "Radio Lantern");
     Box::new(
         NowPlaying::new(track)
             .with_playing(true)
             .with_position(Duration::from_secs(1284))
             .with_size(size)
             .with_state(state),
+    )
+}
+
+fn batteries(size: GlanceSize, state: GlanceState) -> Box<dyn Widget> {
+    Box::new(
+        DeviceBatteries::new([
+            DeviceBattery::new(DeviceShape::Laptop, "Laptop", 64.)
+                .with_charging(true)
+                .with_note("Full at 7:10 PM"),
+            DeviceBattery::new(DeviceShape::Tablet, "Tablet", 91.),
+            DeviceBattery::new(DeviceShape::Phone, "Phone", 38.).with_note("Until tonight"),
+            DeviceBattery::new(DeviceShape::Watch, "Watch", 12.).with_note("About 1 hour"),
+            DeviceBattery::new(DeviceShape::Earbuds, "Earbuds", 77.).with_away("2 h ago"),
+        ])
+        .with_size(size)
+        .with_state(state),
+    )
+}
+fn desk(size: GlanceSize, state: GlanceState) -> Box<dyn Widget> {
+    Box::new(
+        DeviceBatteries::new([
+            DeviceBattery::new(DeviceShape::Speaker, "Speaker", 100.),
+            DeviceBattery::new(DeviceShape::Keyboard, "Keyboard", 57.),
+            DeviceBattery::new(DeviceShape::Mouse, "Mouse", 23.),
+            DeviceBattery::new(DeviceShape::Headphones, "Headset", 8.).with_charging(true),
+            DeviceBattery::new(DeviceShape::Other, "Power bank", None),
+            DeviceBattery::new(DeviceShape::Phone, "Phone", 88.),
+        ])
+        .with_size(size)
+        .with_state(state),
     )
 }
 
@@ -304,4 +334,6 @@ pub const SAMPLES: &[(&str, Make)] = &[
     ("unlocked", unlocked),
     ("music", music),
     ("radio", radio),
+    ("batteries", batteries),
+    ("desk", desk),
 ];

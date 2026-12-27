@@ -17,9 +17,12 @@ caption: Take a glass of water, breathe along or pause the workout.
 | Follow a heart rate live and through the day | [`HeartRate`](#heartrate) |
 | See how close the goals of the day are | [`ActivityRings`](#activityrings) |
 | Look back at a night and its phases | [`SleepNight`](#sleepnight) |
-| Follow a workout and take a break | [`Workout`](#workout) |
+| Follow a workout and take a break | [`WorkoutCard`](#workoutcard) |
 | Breathe calmly for a minute | [`BreathingGuide`](#breathingguide) |
 | See and add the water of the day | [`WaterDay`](#waterday) |
+| See the next medicine and mark it as taken | [`DosesToday`](#dosestoday) |
+| See a temperature or the oxygen in the blood beside its usual range | [`VitalReading`](#vitalreading) |
+| Follow the steps of the day to their goal | [`StepsToday`](#stepstoday) |
 
 Every reading comes from your app. `set_state` says how far it can be trusted:
 `GlanceState::Live`, `Stale`, `Offline` or `Missing`, the last three with your
@@ -159,7 +162,7 @@ the same. `selected` tells your app which phase it is. The clock follows the
 person's format. `SleepWords` holds the names of the phases for another
 language, or if you prefer "REM" to "Dream".
 
-## Workout
+## WorkoutCard
 
 Follow a run, a ride or any other workout on its way to a goal.
 
@@ -170,9 +173,9 @@ alt: An evening run after 24 minutes and 36 seconds, small, medium and large, in
 ```
 
 ```rust
-use rusty_gui::{Workout, WorkoutMeasure, WorkoutSplit};
+use rusty_gui::{WorkoutCard, WorkoutMeasure, WorkoutSplit};
 
-let mut run = Workout::new("Evening run", 1476)
+let mut run = WorkoutCard::new("Evening run", 1476)
     .with_measures([
         WorkoutMeasure::new("Distance", "5.24", "km"),
         WorkoutMeasure::new("Pace", "4:41", "/km"),
@@ -283,3 +286,120 @@ number and its unit, such as "1.35" and "L".
 With the keyboard, Tab goes from button to button, and Enter or Space presses.
 With reduced motion the water goes to its new level at once, without waves.
 `WaterWords` holds the words for another language.
+
+## DosesToday
+
+See what to take next, and mark it as taken.
+
+```shot
+name: widget-medicines
+frame: window
+alt: Medicines of today, small, medium and large, as a capsule in four pieces, two of them taken, and Vitamin C due at 1 PM
+```
+
+```rust
+use rusty_gui::{MedicineDose, DosesToday};
+
+// The minute of the day, the name and the amount, in your own words.
+let mut today = DosesToday::new([
+    MedicineDose::new(8 * 60, "Vitamin D", "1 tablet").with_taken(true),
+    MedicineDose::new(21 * 60, "Magnesium", "2 tablets"),
+])
+.with_now(9 * 60);
+
+assert_eq!(today.next(), Some(1));
+
+if let Some((index, taken)) = today.take_changed() {
+    println!("{}: {taken}", today.doses()[index].name); // Save it.
+}
+```
+
+The capsule has a piece for each dose. A piece is filled and gets its check only
+after the dose was marked. The next one has an outline, and "Due" stands in front
+of its name once its time has come. The card has no clock: call `set_now` with the
+minute of the day.
+
+Medium and Large have the button "Mark taken". For the next five seconds the same
+button says "Undo", or for twenty with the keyboard on the card. A second press
+within half a second does nothing, so a double tap marks one dose and neither
+takes it back nor marks the next one. Large also lists up to four doses around the next one, and each can be
+marked and taken back at any time.
+
+With the keyboard, Tab goes from the button to each dose, and Enter or Space
+presses. While the state is `Offline`, the card shows what was known and nothing
+can be marked. The card counts and gives no advice.
+`DoseWords` holds the words for another language.
+
+## VitalReading
+
+See a reading of the body beside the range that is usual for the person.
+
+```shot
+name: widget-temperature
+frame: window
+alt: A temperature of 36.7 °C in its usual range, small, medium and large, with a line through the readings of a week and two days above the range
+```
+
+```rust
+use rusty_gui::{VitalPlace, VitalPoint, VitalReading};
+
+let oxygen = VitalReading::new("Blood oxygen", 98., "%")
+    .with_usual(95., 100.)
+    .with_points([
+        VitalPoint::new("Mon", "Monday", 97.),
+        VitalPoint::new("Tue", "Tuesday", None), // No reading that day.
+        VitalPoint::new("Wed", "Wednesday", 98.),
+    ])
+    .with_format(|v| format!("{v:.0}"));
+
+assert_eq!(oxygen.place(), Some(VitalPlace::Within));
+```
+
+The band is the usual range, which comes from your app, and the line runs through
+the earlier readings. A reading outside of the range is a ring instead of a
+point, and an arrow stands beside the newest one. A missing reading leaves a gap
+in the line. Large adds the lowest, the average and the highest reading.
+
+In Large, point at the picture or touch it to read a single reading. With the
+keyboard, the arrow keys go from one to the next, Home and End go to the first
+and the last, and Escape leaves it.
+
+The card says where a reading lies and not what it means. `with_color` picks
+another color of the theme, and `VitalWords` holds the words for another language.
+
+## StepsToday
+
+Climb to the goal of the day, one hour after another.
+
+```shot
+name: widget-steps
+frame: window
+alt: 8,080 of 10,000 steps, small, medium and large, as stairs that climb from hour to hour to a dashed line for the goal
+```
+
+```rust
+use rusty_gui::StepsToday;
+
+// The first hour, and the steps of each hour until now.
+let mut day = StepsToday::new(8000)
+    .with_hours(7, [320, 1450, 90])
+    .with_facts([("Distance", "1.3", "km")]);
+
+assert_eq!(day.total(), 1860);
+
+// Later in the same hour. The last stair grows.
+day.set_hours(7, [320, 1450, 240]);
+```
+
+Every hour is a stair. It stands on all steps before it, and its own steps are
+the strong piece on top. An hour that is still to come is a dot on the ground,
+and the dashed line is the goal, which gets a check once it is reached. Large
+adds the hours of the day and up to three facts of yours.
+
+In Large, point at a stair or touch it to read its hour. With the keyboard, the
+arrow keys go from hour to hour, Home and End go to the first and the last, and
+Escape leaves them.
+
+Numbers are grouped as is usual in the language, or as you say with
+`with_format`. With reduced motion the stairs have their new height at once.
+`StepsWords` holds the words for another language.

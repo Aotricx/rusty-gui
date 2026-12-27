@@ -14,9 +14,10 @@ caption: Drag the dome of the thermostat, dim the lamp or lock the door.
 | See where the power of a house comes from | [`HomeEnergy`](#homeenergy) |
 | Watch and steer how a car charges | [`CarCharge`](#carcharge) |
 | See how good the air is | [`AirQuality`](#airquality) |
-| See how long a washing machine or an oven takes | [`Appliance`](#appliance) |
+| See how long a washing machine or an oven takes | [`HomeAppliance`](#homeappliance) |
 | See whether a door is locked, lock and unlock it | [`DoorLock`](#doorlock) |
 | See what plays, pause and skip | [`NowPlaying`](#nowplaying) |
+| See which device needs charging | [`DeviceBatteries`](#devicebatteries) |
 
 Every card has a small, a medium and a large layout. `with_size` fixes one. Without
 it the rectangle decides. All values come from your app, and the card reports what a
@@ -256,7 +257,7 @@ up to four parts and the advice. With `with_purifier` Tab reaches a button for t
 that cleans the air, and Enter or Space presses it. `AirWords` names it. The picture stands still in good air
 and with reduced motion.
 
-## Appliance
+## HomeAppliance
 
 Look into the machine and see that it works. The frame of its door is the time, strong
 for what is left and pale for what is done.
@@ -268,9 +269,9 @@ alt: An oven that bakes a loaf for another 18 minutes, small, medium and large w
 ```
 
 ```rust
-use rusty_gui::{Appliance, ApplianceChange, ApplianceKind, ApplianceRun};
+use rusty_gui::{HomeAppliance, ApplianceChange, ApplianceKind, ApplianceRun};
 
-let mut oven = Appliance::new(ApplianceKind::Oven, "Oven")
+let mut oven = HomeAppliance::new(ApplianceKind::Oven, "Oven")
     .with_run(ApplianceRun::Running)
     .with_program([("Heat up", 10.), ("Bake", 35.)])
     .with_left(18.)
@@ -350,10 +351,10 @@ alt: A song with a sunset over the sea on its cover and the record half out of i
 ```
 
 ```rust
-use rusty_gui::{NowPlaying, PlayChange, Track};
+use rusty_gui::{NowPlaying, PlayChange, PlayingTrack};
 use std::time::Duration;
 
-let song = Track::new("Low Tide", "Paper Harbour")
+let song = PlayingTrack::new("Low Tide", "Paper Harbour")
     .with_album("Slow Weather")
     .with_length(Duration::from_secs(235));
 let mut card = NowPlaying::new(song)
@@ -364,7 +365,7 @@ let mut card = NowPlaying::new(song)
 match card.take_change() {
     Some(PlayChange::Playing(on)) => println!("play: {on}"),
     Some(PlayChange::Seek(to)) => println!("go to {to:?}"),
-    Some(PlayChange::Next) => card.set_track(Track::new("Two Sails", "Paper Harbour")),
+    Some(PlayChange::Next) => card.set_track(PlayingTrack::new("Two Sails", "Paper Harbour")),
     Some(PlayChange::Previous) => card.set_position(Duration::ZERO),
     Some(PlayChange::Liked(liked)) => println!("favorite: {liked}"),
     None => {}
@@ -376,7 +377,7 @@ The card plays nothing itself, so it also fits a speaker in another room. With a
 `set_playing` and `set_position` when your source reports. In between, the card counts
 the seconds.
 
-`Track::with_cover` takes a picture. Without one the card draws a cover, always the same
+`PlayingTrack::with_cover` takes a picture. Without one the card draws a cover, always the same
 for one album. `with_peaks` takes the loudness from `media::peaks` and turns the line in
 Large into a waveform. Leave out `with_length` for a broadcast.
 
@@ -384,3 +385,44 @@ Small has the button to play and wait, with a ring that shows how far it is. Med
 the buttons to skip. Large adds the line to go anywhere, and the favorite when you call
 `with_liked`. With the keyboard, Left and Right on the line move by five seconds, Home
 and End go to the ends.
+
+## DeviceBatteries
+
+See all your devices side by side, each as full as its battery. The light is on the one
+that needs charging first.
+
+```shot
+name: widget-batteries
+frame: window
+alt: A laptop, a tablet, a phone, a watch and earphones side by side, each filled up to its level, with red light on the watch that has 12 percent left
+```
+
+```rust
+use rusty_gui::{DeviceBatteries, DeviceBattery, DeviceShape};
+
+let mut card = DeviceBatteries::new([
+    DeviceBattery::new(DeviceShape::Laptop, "Laptop", 64.)
+        .with_charging(true)
+        .with_note("Full at 7:10 PM"),
+    DeviceBattery::new(DeviceShape::Phone, "Phone", 38.),
+    DeviceBattery::new(DeviceShape::Watch, "Watch", 12.).with_note("About 1 hour"),
+    DeviceBattery::new(DeviceShape::Earbuds, "Earbuds", 77.).with_away("2 h ago"),
+]);
+assert_eq!(card.lowest(), Some(2));
+
+if let Some(device) = card.take_chosen() {
+    println!("show more about device {device}");
+}
+```
+
+Pass `None` as the level of a device that has not said how full it is. `with_away` is for
+one that is not in reach: it turns pale and keeps its last level. Call `set_devices` when
+something changes, and the levels glide. `with_low` sets from where a battery counts as
+low, 20 without it.
+
+Small shows the device that needs charging first. Medium has all of them with their
+levels, and Large adds your notes. Both have room for five. Of more they show the four
+that need charging first, and say how many there are besides. A screen reader hears all.
+
+Press a device to put the light on it. With the keyboard, Tab reaches the row, and the
+arrow keys go from one device to the next.

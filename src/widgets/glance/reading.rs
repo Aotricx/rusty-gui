@@ -86,6 +86,41 @@ pub(super) fn duration(minutes: u32, hours_unit: &str, minutes_unit: &str) -> St
     }
 }
 
+/// Height of the two lines of [`fact`].
+pub(super) fn fact_height(t: &Theme) -> f32 {
+    font::line_height(t.type_scale.meta) + font::line_height(t.type_scale.copy_lg)
+}
+/// A small word with its value and unit below it. `shown` is how much of it is there while the
+/// layout changes.
+pub(super) fn fact(
+    c: &mut Canvas<'_>,
+    r: Rect,
+    (word, value, unit): (&str, &str, &str),
+    ink: Color,
+    shown: f32,
+    t: &Theme,
+) {
+    let (p, a) = (&t.palette, t.type_scale);
+    let show = |ink: Color| p.surface.mix(ink, shown);
+    let line = font::line_height(a.meta);
+    let row = Rect::new(r.x, r.y, r.width, line);
+    let regular = FontWeight::Regular;
+    line_label(c, row, word, a.meta, regular, show(p.muted), false);
+    let row = Rect::new(r.x, r.y + line, r.width, r.height - line);
+    line_label(
+        c,
+        row,
+        value,
+        a.copy_lg,
+        FontWeight::SemiBold,
+        show(ink),
+        false,
+    );
+    let wide = font::measure_text(value, a.copy_lg, FontWeight::SemiBold).width + t.spacing.s0_5;
+    let row = Rect::new(r.x + wide, row.y, (r.width - wide).max(0.), row.height);
+    line_label(c, row, unit, a.meta, regular, show(p.muted), false);
+}
+
 /// The width of [`pill`] with these words.
 pub(super) fn pill_width(words: &str, t: &Theme) -> f32 {
     let wide = font::measure_text(words, t.type_scale.copy, FontWeight::Medium).width;
@@ -146,18 +181,22 @@ pub(super) fn bubble(c: &mut Canvas<'_>, within: Rect, y: f32, x: f32, text: &st
 
 /// A line of one color and even width through `points`, with round ends.
 pub(super) fn line(c: &mut Canvas<'_>, points: &[Point], width: f32, ink: Color) {
-    if points.len() < 2 {
-        return;
+    for area in stroked(points, width) {
+        c.fill_polygon(&area, ink);
     }
-    let mut pen = Stroke::new(width, ink);
+}
+/// The areas [`line`] fills.
+pub(super) fn stroked(points: &[Point], width: f32) -> Vec<Vec<Point>> {
+    if points.len() < 2 {
+        return Vec::new();
+    }
+    let mut pen = Stroke::new(width, Color::BLACK);
     (pen.join, pen.cap) = (LineJoin::Round, LineCap::Round);
     let way = Polyline {
         points: points.to_vec(),
         closed: false,
     };
-    for area in pen_contours(vec![way], pen, 4., 0.04) {
-        c.fill_polygon(&area, ink);
-    }
+    pen_contours(vec![way], pen, 4., 0.04)
 }
 
 /// The closed line around `points`.

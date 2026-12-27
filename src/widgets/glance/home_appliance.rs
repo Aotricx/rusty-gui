@@ -10,7 +10,7 @@ use crate::{
 };
 use std::f32::consts::{PI, TAU};
 
-/// What an [`Appliance`] looks like.
+/// What a [`HomeAppliance`] looks like.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ApplianceKind {
     /// A washing machine or a dryer, with a round door.
@@ -39,11 +39,11 @@ pub enum ApplianceRun {
 pub enum ApplianceChange {
     /// Go on or wait.
     Running(bool),
-    /// So many minutes more, as given to [`Appliance::with_more_time`].
+    /// So many minutes more, as given to [`HomeAppliance::with_more_time`].
     MoreTime(f64),
 }
 
-/// The words on an [`Appliance`].
+/// The words on a [`HomeAppliance`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ApplianceWords {
     /// It does nothing.
@@ -83,8 +83,8 @@ const MORE: usize = 4;
 /// makes it wait. Large adds the whole program, and more time for what is not done yet.
 ///
 /// ```
-/// use rusty_gui::{Appliance, ApplianceKind, ApplianceRun};
-/// let mut washer = Appliance::new(ApplianceKind::Washer, "Washing machine")
+/// use rusty_gui::{HomeAppliance, ApplianceKind, ApplianceRun};
+/// let mut washer = HomeAppliance::new(ApplianceKind::Washer, "Washing machine")
 ///     .with_run(ApplianceRun::Running)
 ///     .with_program([("Wash", 40.), ("Rinse", 20.), ("Spin", 12.)])
 ///     .with_left(24.);
@@ -93,7 +93,7 @@ const MORE: usize = 4;
 /// assert_eq!(washer.step(), Some("Spin"));
 /// ```
 #[derive(Debug)]
-pub struct Appliance {
+pub struct HomeAppliance {
     id: WidgetId,
     card: GlanceCard,
     controls: Controls,
@@ -118,7 +118,7 @@ pub struct Appliance {
     shown: bool,
     places: Story,
 }
-impl Appliance {
+impl HomeAppliance {
     /// A machine that is off.
     pub fn new(kind: ApplianceKind, name: impl Into<String>) -> Self {
         let still = || Animated::new(0., Pace::Slow, Easing::EaseOutCubic);
@@ -868,7 +868,7 @@ const LOAF_FOOT: &str =
 /// Milliseconds between two pictures of the work.
 const FRAME: f32 = 40.;
 
-impl Widget for Appliance {
+impl Widget for HomeAppliance {
     fn id(&self) -> WidgetId {
         self.id
     }
@@ -984,7 +984,7 @@ impl Widget for Appliance {
     }
     card_access!();
 }
-impl Appliance {
+impl HomeAppliance {
     /// Whether something is on its way to its place.
     fn moves(&self) -> bool {
         let (part, power) = self.aims();

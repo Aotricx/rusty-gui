@@ -135,6 +135,7 @@ fn the_methods_in_the_tables_exist() {
 fn every_widget_has_a_card_with_its_name() {
     let (mut group, mut table) = ("", false);
     let (mut names, mut faults) = (vec![], vec![]);
+    let page = PAGE.replace('\r', ""); // A Windows checkout may end its lines with it.
     let picker = GUIDE
         .split("\n## ")
         .find(|part| part.contains("Widget Picker"));
@@ -145,7 +146,7 @@ fn every_widget_has_a_card_with_its_name() {
             table = false;
         } else if line.starts_with("| Need | ") {
             table = !line.starts_with("| Need | API");
-            if table && !PAGE.contains(&format!("```widgets\n{group}\n```")) {
+            if table && !page.contains(&format!("```widgets\n{group}\n```")) {
                 faults.push(format!("The Widgets page does not show `{group}`"));
             }
         } else if table

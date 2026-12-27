@@ -445,8 +445,8 @@ fn the_purifier_switches_and_not_while_it_is_offline() {
     }
 }
 
-fn washer() -> Appliance {
-    Appliance::new(ApplianceKind::Washer, "Washer")
+fn washer() -> HomeAppliance {
+    HomeAppliance::new(ApplianceKind::Washer, "Washer")
         .with_run(ApplianceRun::Running)
         .with_program([("Wash", 40.), ("Rinse", 20.), ("Spin", 12.)])
         .with_left(24.)
@@ -459,7 +459,7 @@ fn washer() -> Appliance {
 fn machines_stand_right_in_every_size_and_state() {
     for kind in [ApplianceKind::Washer, ApplianceKind::Oven] {
         let make = |run, size, state| {
-            let machine = Appliance::new(kind, "Machine").with_run(run);
+            let machine = HomeAppliance::new(kind, "Machine").with_run(run);
             let machine = machine.with_program([("Heat up", 10.), ("Bake", 35.)]);
             let machine = machine.with_left(18.).with_ready(1122).with_more_time(5.);
             machine.with_size(size).with_state(state)
@@ -633,8 +633,8 @@ fn a_screen_reader_presses_twice_and_an_offline_lock_takes_nothing() {
 const fn seconds(s: u64) -> Duration {
     Duration::from_secs(s)
 }
-fn song() -> Track {
-    Track::new("Low Tide", "Paper Harbour")
+fn song() -> PlayingTrack {
+    PlayingTrack::new("Low Tide", "Paper Harbour")
         .with_album("Slow Weather")
         .with_length(seconds(200))
         .with_peaks(peaks(&[0.2, -0.5, 0.9, 0.4], 4))
@@ -644,15 +644,15 @@ fn song() -> Track {
 fn music_stands_right_in_every_size_and_state() {
     let cover = Arc::new(ImageData::from_solid(8, 4, Color::rgb(200, 40, 40)));
     let long = "A title of many words that no card has room for";
-    let make = |track: &Track, size, state| {
+    let make = |track: &PlayingTrack, size, state| {
         let card = NowPlaying::new(track.clone()).with_position(seconds(84));
         card.with_liked(true).with_size(size).with_state(state)
     };
     everywhere(|size, state| make(&song(), size, state));
     for track in [
         song().with_cover(cover),
-        Track::new(long, long).with_album(long),
-        Track::default(),
+        PlayingTrack::new(long, long).with_album(long),
+        PlayingTrack::default(),
     ] {
         everywhere_moving(true, |size, state| {
             make(&track, size, state).with_playing(true)
@@ -723,7 +723,7 @@ fn seconds_go_by_only_while_it_plays_and_stop_at_the_end() {
     pass(&mut h, 3000);
     assert_eq!(h.widget.position(), seconds(200));
     h.widget
-        .set_track(Track::new("Harbour Lights", "Paper Harbour"));
+        .set_track(PlayingTrack::new("Harbour Lights", "Paper Harbour"));
     h.widget.set_playing(false);
     pass(&mut h, 1000);
     assert_eq!(h.widget.position(), Duration::ZERO);
@@ -734,4 +734,83 @@ fn seconds_go_by_only_while_it_plays_and_stop_at_the_end() {
         .set_state(GlanceState::Offline("Not connected".into()));
     pass(&mut h, 1000);
     assert_eq!(h.widget.position(), Duration::ZERO);
+}
+
+fn devices() -> Vec<DeviceBattery> {
+    vec![
+        DeviceBattery::new(DeviceShape::Laptop, "Laptop", 9.).with_charging(true),
+        DeviceBattery::new(DeviceShape::Tablet, "Tablet", None),
+        DeviceBattery::new(DeviceShape::Phone, "Phone", 38.).with_note("Until tonight"),
+        DeviceBattery::new(DeviceShape::Watch, "Watch", 12.),
+        DeviceBattery::new(DeviceShape::Earbuds, "Earbuds", 3.).with_away("2 h ago"),
+    ]
+}
+
+#[test]
+fn batteries_stand_right_in_every_size_and_state_and_number() {
+    let many = [
+        DeviceShape::Headphones,
+        DeviceShape::Mouse,
+        DeviceShape::Keyboard,
+        DeviceShape::Speaker,
+        DeviceShape::Other,
+        DeviceShape::Laptop,
+        DeviceShape::Keyboard,
+    ];
+    let many = many.map(|shape| DeviceBattery::new(shape, "A device with a long name", 50.));
+    let one = devices().split_off(3);
+    for set in [Vec::new(), one, many.to_vec()] {
+        everywhere(|size, state| {
+            let card = DeviceBatteries::new(set.clone());
+            card.with_size(size).with_state(state)
+        });
+    }
+    everywhere_moving(true, |size, state| {
+        let card = DeviceBatteries::new(devices());
+        card.with_size(size).with_state(state)
+    });
+}
+
+#[test]
+fn the_light_is_on_the_device_that_needs_charging_first() {
+    // Not one that charges already, is away, or has not said how full it is.
+    let card = DeviceBatteries::new(devices());
+    assert_eq!(card.lowest(), Some(3));
+    let charging = devices().into_iter().map(|d| d.with_charging(true));
+    assert_eq!(DeviceBatteries::new(charging).lowest(), Some(4));
+    assert_eq!(DeviceBatteries::new([]).lowest(), None);
+}
+
+#[test]
+fn a_device_is_chosen_by_hand_and_arrow_and_not_while_offline() {
+    for size in [GlanceSize::Medium, GlanceSize::Large] {
+        let mut h = host(DeviceBatteries::new(devices()).with_size(size), size);
+        h.click_on("Phone 38%, Until tonight").unwrap();
+        assert_eq!(h.widget.take_chosen(), Some(2));
+        assert_eq!(h.widget.take_chosen(), None);
+        h.press_key(Key::ArrowRight);
+        assert_eq!(h.widget.take_chosen(), Some(3), "{size:?}");
+        h.widget
+            .set_state(GlanceState::Offline("Not connected".into()));
+        h.layout();
+        h.press_key(Key::ArrowRight);
+        assert_eq!(h.widget.take_chosen(), None);
+    }
+}
+
+#[test]
+fn a_screen_reader_hears_every_battery_also_those_without_room() {
+    let more = (0..8).map(|i| {
+        let level = 90. - f64::from(i);
+        DeviceBattery::new(DeviceShape::Other, format!("Lamp {i}"), level)
+    });
+    for size in SIZES {
+        let card = DeviceBatteries::new(more.clone()).with_size(size);
+        let mut h = host(card, size);
+        let root = h.widget.id();
+        let tree = h.accessibility_tree();
+        let said = &tree.find(root).unwrap().label;
+        assert!(said.starts_with("Lamp 7 83%"), "{said}");
+        assert!(said.contains("Lamp 0 90%"), "{said}");
+    }
 }

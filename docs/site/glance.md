@@ -12,8 +12,8 @@ caption: Choose Travel, Body or Home. Press a step of the route, take a glass of
 | Subjects | Guide |
 | --- | --- |
 | Directions, speed, flights, parcels, a compass and past tours | [Travel](glance-travel.md) |
-| Temperature, light, energy, the car, air, washing machine, oven and door lock | [Home](glance-home.md) |
-| Heart rate, goals of the day, sleep, workout, breathing and water | [Body and health](glance-body.md) |
+| Temperature, light, energy, the car, air, washing machine, oven, door lock, music and batteries | [Home](glance-home.md) |
+| Heart rate, goals of the day, steps, sleep, workout, breathing, water, medicines and readings | [Body and health](glance-body.md) |
 
 ## Choose a size
 

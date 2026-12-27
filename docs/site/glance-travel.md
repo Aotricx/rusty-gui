@@ -242,7 +242,7 @@ and End. The place shows on both pictures with its way and height, and screen re
 Escape lets go. `with_format` writes the place in your units. `looked_at` and `look_at` keep
 another picture of the same track, such as your own map, at the same place. The track is read at
 120 even steps, so a place can be a few meters beside the one you asked for. The card is about the
-way; for times, pace and laps use [`Workout`](glance-body.md).
+way; for times, pace and laps use [`WorkoutCard`](glance-body.md#workoutcard).
 
 ## WeatherCard
 

@@ -105,11 +105,16 @@ mod workspace;
 
 fn start(screen: &str, theme: Theme, compact: bool) -> (HeadlessHost<Root>, app::data::Store) {
     let App {
-        mut root, store, ..
+        mut root,
+        store,
+        busy,
+        ..
     } = open(screen);
     root.set_theme(theme.clone());
     let (w, h) = if compact { (390, 844) } else { (1320, 860) };
     let mut host = HeadlessHost::new(root, theme, w, h, 2., compact).with_padding(Insets::ZERO);
+    settle(&mut host);
+    app::wait(&mut host, &busy);
     app::arrive(&mut host, screen);
     (host, store)
 }
