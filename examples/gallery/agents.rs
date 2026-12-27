@@ -3,7 +3,7 @@ use rusty_gui::prelude::*;
 
 /// Names accepted by the standalone example.
 #[allow(clippy::type_complexity)]
-pub const SAMPLES: [(&str, fn() -> Box<dyn Widget>); 6] = [
+pub const SAMPLES: [(&str, fn() -> Box<dyn Widget>); 7] = [
     ("revised-plan", || {
         let queued = |title: &str| PlanStep::new(title, ActivityState::Queued);
         let mut plan = Plan::new("Map the inlet").with_steps(vec![
@@ -81,5 +81,36 @@ pub const SAMPLES: [(&str, fn() -> Box<dyn Widget>); 6] = [
             VoiceTurn::person(4500, 1500, "Wait, the bridge is closed.").interrupting(),
             VoiceTurn::agent(6400, 2400, "I’ll check the ferry instead."),
         ]))
+    }),
+    ("agent-join", || {
+        let done = |id, name, task| {
+            HandoffAgent::new(id, name)
+                .with_task(task)
+                .with_state(ActivityState::Done)
+        };
+        let given =
+            |from, to, what| Handoff::new(from, to, what).with_state(HandoffState::Accepted);
+        Box::new(
+            HandoffGraph::new(
+                vec![
+                    done("lead", "Planner", "Split the route"),
+                    done("land", "Roads", "Route ready"),
+                    HandoffAgent::new("sea", "Ferries")
+                        .with_state(ActivityState::NeedsInput)
+                        .with_task("Confirm sailing"),
+                    HandoffAgent::new("join", "Editor")
+                        .with_state(ActivityState::Queued)
+                        .with_task("Join the legs"),
+                ],
+                vec![
+                    given("lead", "land", "Road"),
+                    given("lead", "sea", "Sea"),
+                    given("land", "join", "Route"),
+                    Handoff::new("sea", "join", "Timetable").with_state(HandoffState::Waiting),
+                ],
+            )
+            .with_title("Crossing guide")
+            .with_join("join", ["land", "sea"]),
+        )
     }),
 ];
