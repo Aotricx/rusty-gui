@@ -17,6 +17,10 @@ caption: The gallery section, running here. Send a photo, start the tour and pul
 | Let work move from column to column | [`KanbanBoard`](#kanbanboard) |
 | Show before and after | [`CompareSlider`](#compareslider) |
 
+## Message attachments
+
+Put an `AttachmentTray` inside a `MessageBubble` and let the history scroll. Give each file a stable ID and use `AttachmentItem::with_actions` to choose its commands. At large text sizes, commands move below the preview when they would crowd the filename. Read `take_event()` to find the requested action and file ID.
+
 ## ToastStack
 
 Short messages above your window. New ones come in at the edge and push the older ones back. Pointing at them spreads them out and stops their time. A title may take two lines, and on a phone the button goes below a longer message.

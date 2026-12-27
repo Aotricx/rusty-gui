@@ -95,3 +95,29 @@ fn removal_is_separate_and_busy_tiles_are_inert() {
         assert!(h.audit().is_empty());
     })
 }
+
+#[test]
+fn large_text_leaves_room_for_the_filename_next_to_its_preview() {
+    let file = AttachmentItem::new("map", "מפה.pdf")
+        .with_size(1234)
+        .with_actions([AttachmentAction::Preview, AttachmentAction::Save]);
+    let mut h = HeadlessHost::new(
+        AttachmentTray::new([file]),
+        Theme::default_light().with_text_scale(2.),
+        320,
+        400,
+        2.,
+        true,
+    )
+    .with_padding(Insets::all(24.));
+    let tree = h.accessibility_tree();
+    let preview = tree.find_by_name("Preview מפה.pdf").unwrap().bounds;
+    let save = tree.find_by_name("Save מפה.pdf").unwrap().bounds;
+    assert!(save.y >= preview.bottom() + h.theme.spacing.touch_gap);
+    assert!(h.audit().is_empty());
+    activate(&mut h, "Save מפה.pdf");
+    assert_eq!(
+        h.widget.take_event(),
+        Some(AttachmentEvent::Save("map".into()))
+    );
+}

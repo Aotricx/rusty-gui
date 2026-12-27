@@ -228,7 +228,11 @@ impl AttachmentTray {
                     .filter(|&&a| a != AttachmentAction::Preview)
                     .count();
                 let reserve = n as f32 * (side + gap);
-                let stacked = n > 0 && inner - reserve < s.s8 * 4.;
+                // Leave the thumbnail and a readable text column when type grows.
+                // Keep the breakpoint independent of incoming progress and size updates.
+                let text_room = inner - reserve - main_h - s.s2;
+                let stacked = n > 0
+                    && (inner - reserve < s.s8 * 4. || text_room < c.theme.control_heights.md * 2.);
                 let main = Rect::new(
                     x + gap,
                     y + gap,
