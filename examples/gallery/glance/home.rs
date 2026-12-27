@@ -1,5 +1,6 @@
 use super::Make;
 use rusty_gui::prelude::*;
+use std::time::Duration;
 
 fn thermostat(size: GlanceSize, state: GlanceState) -> Box<dyn Widget> {
     let mut card = Thermostat::new("Living room", 22.5)
@@ -143,6 +144,149 @@ fn low_car(size: GlanceSize, state: GlanceState) -> Box<dyn Widget> {
     )
 }
 
+fn air_at(value: f64, size: GlanceSize, state: GlanceState) -> Box<dyn Widget> {
+    let bad = value > 100.;
+    let parts = if bad {
+        [
+            AirPart::new("Fine dust", "61 µg/m³", 0.82),
+            AirPart::new("Coarse dust", "94 µg/m³", 0.66),
+            AirPart::new("Ozone", "71 ppb", 0.5),
+            AirPart::new("CO₂", "640 ppm", 0.2),
+        ]
+    } else {
+        [
+            AirPart::new("Fine dust", "5 µg/m³", 0.12),
+            AirPart::new("Coarse dust", "11 µg/m³", 0.1),
+            AirPart::new("Ozone", "24 ppb", 0.24),
+            AirPart::new("CO₂", "980 ppm", 0.44),
+        ]
+    };
+    let scale = [
+        ("Good", 50.),
+        ("Fair", 100.),
+        ("Poor", 150.),
+        ("Bad", 200.),
+        ("Very bad", 300.),
+    ];
+    Box::new(
+        AirQuality::new(if bad { "Living room" } else { "Bedroom" }, value)
+            .with_scale(scale.map(|(name, up_to)| AirBand::new(name, up_to)))
+            .with_parts(parts)
+            .with_advice(if bad {
+                "Keep windows closed"
+            } else {
+                "Air the room soon"
+            })
+            .with_purifier(bad)
+            .with_size(size)
+            .with_state(state),
+    )
+}
+fn air(size: GlanceSize, state: GlanceState) -> Box<dyn Widget> {
+    air_at(32., size, state)
+}
+fn haze(size: GlanceSize, state: GlanceState) -> Box<dyn Widget> {
+    air_at(168., size, state)
+}
+
+fn washer(size: GlanceSize, state: GlanceState) -> Box<dyn Widget> {
+    Box::new(
+        Appliance::new(ApplianceKind::Washer, "Washer")
+            .with_run(ApplianceRun::Running)
+            .with_program([("Wash", 40.), ("Rinse", 22.), ("Spin", 14.)])
+            .with_left(28.)
+            .with_ready(1122)
+            .with_fact("40°", "Cotton")
+            .with_size(size)
+            .with_state(state),
+    )
+}
+fn oven(size: GlanceSize, state: GlanceState) -> Box<dyn Widget> {
+    // Beside the live ones: done.
+    let run = if state.is_live() {
+        ApplianceRun::Running
+    } else {
+        ApplianceRun::Done
+    };
+    Box::new(
+        Appliance::new(ApplianceKind::Oven, "Oven")
+            .with_run(run)
+            .with_program([("Heat up", 10.), ("Bake", 35.)])
+            .with_left(18.)
+            .with_ready(1122)
+            .with_fact("200°", "Top and bottom")
+            .with_more_time(5.)
+            .with_size(size),
+    )
+}
+
+fn locked(size: GlanceSize, state: GlanceState) -> Box<dyn Widget> {
+    Box::new(
+        DoorLock::new("Front door", LockState::Locked)
+            .with_since(1362)
+            .with_log([
+                LockEntry::new(1362, "Ada locked"),
+                LockEntry::new(1104, "Noor unlocked"),
+            ])
+            .with_size(size)
+            .with_state(state),
+    )
+}
+fn unlocked(size: GlanceSize, state: GlanceState) -> Box<dyn Widget> {
+    // Beside the live ones: the door stands open.
+    Box::new(
+        DoorLock::new("Garden door", LockState::Unlocked)
+            .with_open(!state.is_live())
+            .with_since(1104)
+            .with_log([
+                LockEntry::new(1104, "Noor unlocked"),
+                LockEntry::new(455, "Ada locked"),
+            ])
+            .with_size(size),
+    )
+}
+
+/// How loud a song is that begins quietly, has two loud parts and fades out.
+fn song() -> impl Iterator<Item = f32> {
+    (0..120).map(|i| {
+        let x = i as f32 / 120.;
+        let part = match i {
+            0..=17 => 0.3 + x * 1.2,
+            18..=43 => 0.58,
+            44..=63 => 0.92,
+            64..=79 => 0.46,
+            80..=107 => 0.98,
+            _ => 0.6 - (x - 0.9) * 4.6,
+        };
+        let beat = 0.62 + 0.38 * ((i * 7919 % 101) as f32 / 100.);
+        (part * beat).clamp(0.05, 1.)
+    })
+}
+fn music(size: GlanceSize, state: GlanceState) -> Box<dyn Widget> {
+    // Beside the live ones: it waits.
+    let track = Track::new("Low Tide", "Paper Harbour")
+        .with_album("Slow Weather")
+        .with_length(Duration::from_secs(235))
+        .with_peaks(song());
+    Box::new(
+        NowPlaying::new(track)
+            .with_playing(state.is_live())
+            .with_position(Duration::from_secs(84))
+            .with_liked(true)
+            .with_size(size),
+    )
+}
+fn radio(size: GlanceSize, state: GlanceState) -> Box<dyn Widget> {
+    let track = Track::new("Evening on the Coast", "Radio Lantern");
+    Box::new(
+        NowPlaying::new(track)
+            .with_playing(true)
+            .with_position(Duration::from_secs(1284))
+            .with_size(size)
+            .with_state(state),
+    )
+}
+
 /// Subject and card.
 pub const SAMPLES: &[(&str, Make)] = &[
     ("thermostat", thermostat),
@@ -152,4 +296,12 @@ pub const SAMPLES: &[(&str, Make)] = &[
     ("evening", evening),
     ("car", car),
     ("low-car", low_car),
+    ("air", air),
+    ("haze", haze),
+    ("washer", washer),
+    ("oven", oven),
+    ("locked", locked),
+    ("unlocked", unlocked),
+    ("music", music),
+    ("radio", radio),
 ];

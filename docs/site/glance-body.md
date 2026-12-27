@@ -5,11 +5,21 @@ large layout. Choose one with `with_size`, or give the card a rectangle and it
 picks the layout that fits. When the size changes, the same shapes move to
 their new places.
 
+```demo
+route: glance-body
+title: Body and health cards
+size: l
+caption: Take a glass of water, breathe along or pause the workout.
+```
+
 | You want to | Use |
 | --- | --- |
 | Follow a heart rate live and through the day | [`HeartRate`](#heartrate) |
 | See how close the goals of the day are | [`ActivityRings`](#activityrings) |
 | Look back at a night and its phases | [`SleepNight`](#sleepnight) |
+| Follow a workout and take a break | [`Workout`](#workout) |
+| Breathe calmly for a minute | [`BreathingGuide`](#breathingguide) |
+| See and add the water of the day | [`WaterDay`](#waterday) |
 
 Every reading comes from your app. `set_state` says how far it can be trusted:
 `GlanceState::Live`, `Stale`, `Offline` or `Missing`, the last three with your
@@ -148,3 +158,128 @@ and End go to the first and the last, and Escape lets go. A screen reader hears
 the same. `selected` tells your app which phase it is. The clock follows the
 person's format. `SleepWords` holds the names of the phases for another
 language, or if you prefer "REM" to "Dream".
+
+## Workout
+
+Follow a run, a ride or any other workout on its way to a goal.
+
+```shot
+name: widget-workout
+frame: window
+alt: An evening run after 24 minutes and 36 seconds, small, medium and large, inside a track that is filled two thirds of the way to 8 km
+```
+
+```rust
+use rusty_gui::{Workout, WorkoutMeasure, WorkoutSplit};
+
+let mut run = Workout::new("Evening run", 1476)
+    .with_measures([
+        WorkoutMeasure::new("Distance", "5.24", "km"),
+        WorkoutMeasure::new("Pace", "4:41", "/km"),
+    ])
+    .with_goal("of 8 km", 5.24 / 8.)
+    // The speed makes the bar, the pace is what it says.
+    .with_splits([WorkoutSplit::new("1", 12.2, "4:56")]);
+
+// Every second, and whenever there is news from the watch:
+run.set_elapsed(1477);
+run.set_done(5.243 / 8.);
+```
+
+The track fills from the middle of its top, and a runner stands where you are.
+A reached goal closes the track with a check mark. The first reading goes with
+the time in every size, and Large lists up to three more, with a bar for each
+part that is over. The highest one says "Fastest" and its value.
+
+The card has no clock of its own, so the time never runs on when your watch
+stopped. Medium and Large have a button for a break. **End** appears beside it
+only during a break, so that nobody finishes by mistake. `take_action` returns
+`Pause`, `Resume` or `End`: the card shows a break at once, and ends when your
+app removes it. While the state is `Offline` or `Missing` the buttons rest.
+
+With the keyboard, Tab goes from the buttons to the bars, the arrow keys go from
+part to part, and Home and End go to the first and the last. Numbers and units
+are written by your app, and `WorkoutWords` holds the rest for another language.
+
+## BreathingGuide
+
+Breathe along with rings of water that spread and gather.
+
+```shot
+name: widget-breathing
+frame: window
+alt: A breathing guide at the second of six breaths, small, medium and large, with two seconds left to breathe in
+```
+
+```rust
+use rusty_gui::{BreathEvent, BreathPattern, BreathingGuide};
+
+// Seconds in, held, out and at rest. A part of 0 is left out.
+let mut guide = BreathingGuide::new([
+    BreathPattern::new("Calm", [4., 1., 6., 1.]),
+    BreathPattern::new("Even", [5., 0., 5., 0.]),
+], 6);
+
+guide.start();
+assert!(guide.is_running());
+
+if guide.take_event() == Some(BreathEvent::Finished) {
+    // Note it down, or play a soft sound.
+}
+```
+
+Press the water to begin and to stop. It spreads while you breathe in and
+gathers while you breathe out, and the number counts the seconds that are left.
+The dial around it has a piece for each part of the breath, as long as the part
+itself. Large lets a person choose between up to three patterns, and a new one
+begins with its first breath.
+
+With the keyboard, Tab goes to the water and then to the patterns. Enter or
+Space begins and stops, and the arrow keys choose a pattern. With reduced motion
+the water stands still, while the word, the number and the point on the dial go
+on once a second.
+
+`take_event` tells your app when somebody started, stopped or finished.
+`BreathWords` holds the words for another language. The patterns are yours, and
+the card makes no promise about health.
+
+## WaterDay
+
+See how much you drank today, and add another glass.
+
+```shot
+name: widget-water
+frame: window
+alt: 1.35 of 2 liters of water, small, medium and large, as a vessel that is filled two thirds, with a drop for each drink
+```
+
+```rust
+use rusty_gui::{WaterAction, WaterDay};
+
+// Each drink with its minute of the day.
+let mut water = WaterDay::new(2000.)
+    .with_drinks([(490, 250.), (630, 400.)])
+    .with_amounts([200., 300., 500.])
+    .with_format(|v| (format!("{v:.0}"), "ml".into()));
+
+assert_eq!(water.total(), 650.);
+
+if let Some(WaterAction::Add(amount)) = water.take_action() {
+    // Write it down with its time, and give the card the new list.
+    water.set_drinks([(490, 250.), (630, 400.), (720, amount)]);
+}
+```
+
+The card is the vessel and fills on the way to the goal. The waves run for a
+moment after a drink, and then the water rests. Medium has a button for the
+first of your amounts. Large has a drop for each drink at its hour, larger for
+more, buttons for up to three amounts, and one that takes the last drink back.
+
+A pressed amount counts at once. `take_action` returns `Add` or `Undo` with the
+amount; save it and pass the new list to `set_drinks`, which takes the place of
+what was pressed. The amounts can be in any unit: `with_format` writes them as a
+number and its unit, such as "1.35" and "L".
+
+With the keyboard, Tab goes from button to button, and Enter or Space presses.
+With reduced motion the water goes to its new level at once, without waves.
+`WaterWords` holds the words for another language.

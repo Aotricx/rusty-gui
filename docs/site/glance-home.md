@@ -1,11 +1,22 @@
 # Glance cards for the home
 
+```demo
+route: glance-home
+title: Home cards
+size: l
+caption: Drag the dome of the thermostat, dim the lamp or lock the door.
+```
+
 | You want to | Use |
 | --- | --- |
 | Set the temperature of a room | [`Thermostat`](#thermostat) |
 | Switch, dim and tint a lamp | [`RoomLight`](#roomlight) |
 | See where the power of a house comes from | [`HomeEnergy`](#homeenergy) |
 | Watch and steer how a car charges | [`CarCharge`](#carcharge) |
+| See how good the air is | [`AirQuality`](#airquality) |
+| See how long a washing machine or an oven takes | [`Appliance`](#appliance) |
+| See whether a door is locked, lock and unlock it | [`DoorLock`](#doorlock) |
+| See what plays, pause and skip | [`NowPlaying`](#nowplaying) |
 
 Every card has a small, a medium and a large layout. `with_size` fixes one. Without
 it the rectangle decides. All values come from your app, and the card reports what a
@@ -203,3 +214,173 @@ five percent. The button does nothing without a cable or once the limit is reach
 
 Enter and Space press the button. Power and range are texts of your app, so that miles,
 kilometers and any number format work. `CarWords` holds all other words.
+
+## AirQuality
+
+A view over hills. In clear air the last mountain is sharp, and in bad air it is gone.
+
+```shot
+name: widget-air
+frame: window
+alt: The clear air of a bedroom as a view over hills to the last mountain, small, medium and large, with the scale and four parts of the air
+```
+
+```rust
+use rusty_gui::{AirBand, AirPart, AirQuality};
+
+let mut air = AirQuality::new("Bedroom", 42.)
+    .with_scale([
+        AirBand::new("Good", 50.),
+        AirBand::new("Fair", 100.),
+        AirBand::new("Poor", 200.),
+    ])
+    .with_parts([
+        AirPart::new("Fine dust", "8 µg/m³", 0.2),
+        AirPart::new("CO₂", "980 ppm", 0.44),
+    ])
+    .with_advice("Air the room soon")
+    .with_purifier(false);
+
+if let Some(on) = air.take_purifier_change() {
+    println!("switch the purifier: {on}");
+}
+```
+
+The scale is yours: its numbers, its steps and their names. A value belongs to the first
+step whose number it does not exceed. The first step is green and the last one red, with
+its name beside it. The level of a part goes from 0 for clean to 1 for the worst of your
+scale, and its value is a text of your app.
+
+Small says the number and the step. Medium adds the scale and the worst part. Large has
+up to four parts and the advice. With `with_purifier` Tab reaches a button for the device
+that cleans the air, and Enter or Space presses it. `AirWords` names it. The picture stands still in good air
+and with reduced motion.
+
+## Appliance
+
+Look into the machine and see that it works. The frame of its door is the time, strong
+for what is left and pale for what is done.
+
+```shot
+name: widget-oven
+frame: window
+alt: An oven that bakes a loaf for another 18 minutes, small, medium and large with the steps of its program, and a small one that is done
+```
+
+```rust
+use rusty_gui::{Appliance, ApplianceChange, ApplianceKind, ApplianceRun};
+
+let mut oven = Appliance::new(ApplianceKind::Oven, "Oven")
+    .with_run(ApplianceRun::Running)
+    .with_program([("Heat up", 10.), ("Bake", 35.)])
+    .with_left(18.)
+    .with_ready(18 * 60 + 42)
+    .with_fact("200°", "Top and bottom")
+    .with_more_time(5.);
+
+match oven.take_change() {
+    Some(ApplianceChange::Running(on)) => println!("work: {on}"),
+    Some(ApplianceChange::MoreTime(minutes)) => println!("{minutes} minutes more"),
+    None => {}
+}
+```
+
+`ApplianceKind::Washer` has a round door with clothes that tumble in the water, also for
+a dryer. The steps of the program add up to the whole time, and `with_left` tells which
+one it is in. Call `set_left` when the machine reports, and `set_run` when it is done.
+
+Small says how long it takes. Medium adds the button that makes it wait. Large adds the
+program, one fact of your own and, with `with_more_time`, a button that asks for more.
+Your app decides and answers with `set_left`. Tab goes through the buttons, Enter and
+Space press them.
+
+`with_format` writes the minutes your way. The picture stands still with reduced motion
+and while the machine waits.
+
+## DoorLock
+
+See from close up whether the bolt is in the frame. One press locks the door. To unlock
+it a person holds the button for a moment, so that nothing in a pocket opens the door.
+
+```shot
+name: widget-locked
+frame: window
+alt: The green lock of a front door with its bolt in the frame, small, medium and large with the last two events and the button to hold
+```
+
+```rust
+use rusty_gui::{DoorLock, LockChange, LockEntry, LockState};
+
+let mut door = DoorLock::new("Front door", LockState::Locked)
+    .with_since(22 * 60 + 42)
+    .with_log([
+        LockEntry::new(22 * 60 + 42, "Ada locked"),
+        LockEntry::new(18 * 60 + 24, "Noor unlocked"),
+    ]);
+
+match door.take_change() {
+    Some(LockChange::Lock) => println!("lock it"),
+    Some(LockChange::Unlock) => println!("unlock it"),
+    None => {}
+}
+// Later, when the lock has answered:
+door.set_lock(LockState::Unlocked);
+```
+
+After an order the ring turns until your app calls `set_lock` with what the lock says.
+If it does not answer, call `set_lock` with the old state or `set_state` with why. The
+card never shows a door as locked because somebody asked for it.
+
+`with_open` tells that the door stands open. It cannot be locked then. `with_hold` sets
+how long the hold takes, 900 milliseconds without it. Enter and Space work the same way:
+hold to unlock, press to lock. A screen reader presses twice.
+
+Small and Medium have a round button that says how to unlock when it is let go too early.
+Large adds the last two events and a button that fills up while it is held.
+
+## NowPlaying
+
+See what plays from across the room. The record comes out of its cover and turns, and
+slides back in while it waits. The card takes its colors from the cover.
+
+```shot
+name: widget-music
+frame: window
+alt: A song with a sunset over the sea on its cover and the record half out of it, small, medium and large with the waveform, and a small one that waits
+```
+
+```rust
+use rusty_gui::{NowPlaying, PlayChange, Track};
+use std::time::Duration;
+
+let song = Track::new("Low Tide", "Paper Harbour")
+    .with_album("Slow Weather")
+    .with_length(Duration::from_secs(235));
+let mut card = NowPlaying::new(song)
+    .with_playing(true)
+    .with_position(Duration::from_secs(84))
+    .with_liked(true);
+
+match card.take_change() {
+    Some(PlayChange::Playing(on)) => println!("play: {on}"),
+    Some(PlayChange::Seek(to)) => println!("go to {to:?}"),
+    Some(PlayChange::Next) => card.set_track(Track::new("Two Sails", "Paper Harbour")),
+    Some(PlayChange::Previous) => card.set_position(Duration::ZERO),
+    Some(PlayChange::Liked(liked)) => println!("favorite: {liked}"),
+    None => {}
+}
+```
+
+The card plays nothing itself, so it also fits a speaker in another room. With a
+[`Player`](files-and-media.md) of your own, pass its status to `follow`. Otherwise call
+`set_playing` and `set_position` when your source reports. In between, the card counts
+the seconds.
+
+`Track::with_cover` takes a picture. Without one the card draws a cover, always the same
+for one album. `with_peaks` takes the loudness from `media::peaks` and turns the line in
+Large into a waveform. Leave out `with_length` for a broadcast.
+
+Small has the button to play and wait, with a ring that shows how far it is. Medium adds
+the buttons to skip. Large adds the line to go anywhere, and the favorite when you call
+`with_liked`. With the keyboard, Left and Right on the line move by five seconds, Home
+and End go to the ends.

@@ -8,6 +8,7 @@ mod waveform;
 
 pub use live_captions::{CaptionWord, LiveCaptions};
 pub use record_button::{RecordButton, RecordEvent, RecordMode};
+pub(crate) use sound_track::peak_bars;
 pub use sound_track::{SoundTrack, SoundTrackEvent};
 pub use waveform::{Waveform, WaveformStyle};
 

@@ -232,8 +232,6 @@ impl SoundTrack {
         if self.show_total {
             r = r.inset(crate::Insets::symmetric(0., ctx.theme.spacing.s2));
         }
-        let (bar, gap) = (3., 2.);
-        let count = (((r.width + gap) / (bar + gap)) as usize).max(1);
         // Where the played part ends, also in the middle of a bar.
         let end = r.x + r.width * self.fraction();
         let aim = self
@@ -245,20 +243,8 @@ impl SoundTrack {
         } else {
             (p.accent, p.field_edge)
         };
-        let step = (r.width + gap) / count as f32;
-        for i in 0..count {
-            let loud = if self.peaks.is_empty() {
-                0.
-            } else {
-                // The loudest of the parts that fall on this bar.
-                let from = i * self.peaks.len() / count;
-                let to = ((i + 1) * self.peaks.len() / count).max(from + 1);
-                let part = &self.peaks[from..to.min(self.peaks.len())];
-                part.iter().fold(0_f32, |m, v| m.max(*v))
-            };
-            let x = r.x + i as f32 * step;
-            let h = (r.height * loud).max(bar);
-            let place = Rect::new(x, r.center().y - h * 0.5, bar, h);
+        for place in peak_bars(r, &self.peaks) {
+            let (x, bar) = (place.x, place.width);
             let round = CornerRadii::all(bar * 0.5);
             let between = aim.is_some_and(|aim| x + bar * 0.5 < aim && x + bar > end);
             if x + bar <= end {
@@ -281,6 +267,21 @@ impl SoundTrack {
             c.fill_rounded_rect(line, CornerRadii::all(w * 0.5), p.text);
         }
     }
+}
+/// The bars of a waveform that fill `r` from side to side.
+pub(crate) fn peak_bars(r: Rect, peaks: &[f32]) -> impl Iterator<Item = Rect> + '_ {
+    let (bar, gap) = (3., 2.);
+    let count = (((r.width + gap) / (bar + gap)) as usize).max(1);
+    let step = (r.width + gap) / count as f32;
+    (0..count).map(move |i| {
+        // The loudest of the parts that fall on this bar.
+        let from = i * peaks.len() / count;
+        let to = ((i + 1) * peaks.len() / count).max(from + 1);
+        let part = peaks.get(from..to.min(peaks.len())).unwrap_or_default();
+        let loud = part.iter().fold(0_f32, |m, v| m.max(*v));
+        let h = (r.height * loud).max(bar);
+        Rect::new(r.x + i as f32 * step, r.center().y - h * 0.5, bar, h)
+    })
 }
 impl Widget for SoundTrack {
     fn id(&self) -> WidgetId {

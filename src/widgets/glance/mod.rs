@@ -32,15 +32,21 @@ macro_rules! glance_accessors {
     };
 }
 mod activity_rings;
+mod breathing;
 mod days;
 mod heart_rate;
 mod pulse;
 mod reading;
 mod scrub;
 mod sleep;
+mod water;
+mod workout;
 pub use activity_rings::{ActivityDay, ActivityGoal, ActivityRings, ActivityWords};
+pub use breathing::{BreathEvent, BreathPattern, BreathPhase, BreathWords, BreathingGuide};
 pub use heart_rate::{HeartRate, HeartWords, HeartZone};
 pub use sleep::{SleepNight, SleepStage, SleepWords};
+pub use water::{WaterAction, WaterDay, WaterWords};
+pub use workout::{Workout, WorkoutAction, WorkoutMeasure, WorkoutSplit, WorkoutWords};
 
 mod arrival;
 mod compass;
@@ -56,15 +62,23 @@ pub use compass::{CompassCard, CompassWords};
 pub use flight::FlightCard;
 pub use navigation::{Navigation, RouteStep, RouteTurn, draw_turn};
 
+mod air_quality;
+pub use air_quality::*;
 mod car_charge;
 pub use car_charge::*;
 pub use speed_trip::SpeedTrip;
 pub use street_map::{MapGround, MapStreet, StreetMap};
+mod door_lock;
+pub use door_lock::*;
+mod home_appliance;
+pub use home_appliance::*;
 pub use track::{TrackCard, TrackPoint};
 pub use weather::{WeatherCard, WeatherWords};
 mod home_energy;
 pub use home_energy::*;
 mod home_parts;
+mod now_playing;
+pub use now_playing::*;
 mod room_light;
 pub use room_light::*;
 mod thermostat;

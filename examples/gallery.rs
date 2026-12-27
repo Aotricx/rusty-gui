@@ -251,6 +251,7 @@ pub(crate) struct Samples {
     reviews: [ChangeReview; 5],
     review_index: usize,
     pub(crate) selector: ThemeSelector,
+    shelf: SegmentedControl,
     pub(crate) picker: ColorPicker,
     drafts: [Composer; 4],
     model: ModelPicker,
@@ -353,6 +354,7 @@ impl Samples {
             agenda: Agenda::new(day, meetings),
             meeting_status: Badge::new("Local time"),
             selector: ThemeSelector::new().with_selection(selection),
+            shelf: glance::choice(0),
             picker: ColorPicker::new(Color::from_hex(seed).unwrap_or(theme.palette.accent))
                 .with_label("Accent color"),
             preview: ProgressBar::new(60., 100.).with_label("Preview progress"),
@@ -1325,9 +1327,13 @@ pub(crate) struct GalleryApp {
     pub(crate) samples: Samples,
     entrance: Animated<f32>,
     pages: [Page; SECTIONS.len()],
+    /// The glance cards of each shelf. The one that is shown stands in `pages`.
+    shelves: [Vec<Panel>; glance::SHELVES.len()],
+    shelf: Option<usize>,
     header: PageHeader,
     top_id: WidgetId,
     inline: bool,
+    one_shelf: bool,
     badge: Badge,
     badge_shown: bool,
     mode: Button,
@@ -1349,6 +1355,7 @@ impl GalleryApp {
     }
 
     /// Opens a route such as `controls` or `controls@ember`: a section, then an optional preset.
+    /// `glance-body` opens one shelf of a section.
     ///
     /// A page that embeds the gallery uses the preset to match its own theme. A missing or
     /// unknown section opens the controls, and an unknown preset keeps the default.
@@ -1357,6 +1364,8 @@ impl GalleryApp {
         let inline = route.starts_with("inline/");
         let route = route.strip_prefix("inline/").unwrap_or(route);
         let (section, preset) = route.split_once('@').unwrap_or((route, ""));
+        let shelf = glance::shelf(section);
+        let section = if shelf.is_some() { "glance" } else { section };
         let section = SECTIONS
             .iter()
             .find(|(id, _, _)| *id == section)
@@ -1372,7 +1381,12 @@ impl GalleryApp {
             ..Default::default()
         };
         let mut app = Self::themed(section, selection);
-        app.inline = inline && section == "scenes";
+        app.inline = inline && matches!(section, "scenes" | "glance");
+        if let Some(shelf) = shelf {
+            app.samples.shelf = glance::choice(shelf);
+        }
+        // A guide about one shelf shows that one alone.
+        app.one_shelf = app.inline && shelf.is_some();
         app
     }
 
@@ -1454,12 +1468,15 @@ impl GalleryApp {
                 [vec![], vec![]],
                 [vec![], vec![]],
             ],
+            shelves: Default::default(),
+            shelf: None,
             active_theme,
             text_scale: 1.,
             window: Rect::ZERO,
             header: PageHeader::new("rusty-gui Gallery"),
             top_id: WidgetId::next(),
             inline: false,
+            one_shelf: false,
             badge_shown: true,
             badge: Badge::new(preset.name)
                 .with_dot(true)
@@ -1549,6 +1566,33 @@ impl GalleryApp {
             theme: &self.active_theme,
             focused: host.focused.map(|_| self.samples.media.player.id()),
             ..*host
+        }
+    }
+    /// Puts the chosen glance cards on the page. Each shelf is built when it is first seen and
+    /// keeps what was done with its cards.
+    fn show_shelf(&mut self, page: usize) {
+        let chosen = self.samples.shelf.selected();
+        let at = glance::SHELVES
+            .iter()
+            .position(|(id, ..)| Some(*id) == chosen)
+            .unwrap_or_default();
+        if self.shelf == Some(at) {
+            return;
+        }
+        let [choice, cards] = &mut self.pages[page];
+        if choice.is_empty() && !self.one_shelf {
+            choice.push(panel("", vec![full(linked!(shelf))]));
+        }
+        if let Some(old) = self.shelf.replace(at) {
+            self.shelves[old] = std::mem::take(cards);
+        }
+        *cards = std::mem::take(&mut self.shelves[at]);
+        if cards.is_empty() {
+            let board = |&(_, make): &(&str, glance::Make)| {
+                let board = Item::Ambient(glance::Board::of(make), Rect::ZERO);
+                panel("", vec![full(board)])
+            };
+            cards.extend(glance::SHELVES[at].2.iter().map(board));
         }
     }
     fn sync_motion(&mut self, host: &UiContext<'_>) {
@@ -1867,6 +1911,9 @@ impl Widget for GalleryApp {
         if let Some(film) = self.film() {
             return film.layout(r.inflate(r.x.min(r.y)), host);
         }
+        if SECTIONS[self.page()].0 == "glance" {
+            self.show_shelf(self.page());
+        }
         // The native widget host insets its root on all sides. Own the full
         // window, including that gutter, so sheets and scrims reach the edges.
         let screen = r.inflate(r.x.min(r.y));
@@ -1996,12 +2043,6 @@ impl Widget for GalleryApp {
             }
         }
         let glance = SECTIONS[page].0 == "glance";
-        if glance && self.pages[page][0].is_empty() {
-            for (_, make) in glance::samples() {
-                let board = Item::Ambient(glance::Board::of(make), Rect::ZERO);
-                self.pages[page][0].push(panel("", vec![full(board)]));
-            }
-        }
         if page == 15 && self.pages[page][0].is_empty() {
             self.samples.media.begin();
             self.pages[page] = media::page();

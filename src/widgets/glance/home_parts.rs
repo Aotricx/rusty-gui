@@ -1,9 +1,10 @@
 //! What the cards for home and energy share: the controls inside one card, bands,
 //! light and small signs.
+use super::{GlanceCard, GlanceSize};
 use crate::scene::ImageData;
 use crate::{
     AccessAction, AccessRole, AccessValue, Animated, Canvas, Color, CornerRadii, Event,
-    EventResponse, FontWeight, Key, LayoutNode, MouseButton, Point, Rect, Semantics, Theme,
+    EventResponse, FontWeight, Insets, Key, LayoutNode, MouseButton, Point, Rect, Semantics, Theme,
     TouchPhase, UiContext, WidgetId, WidgetRole, color::Oklch, font, theme::ThemeMode,
     theme_presets::data_color,
 };
@@ -78,6 +79,8 @@ pub(super) enum Deed {
     Press,
     /// Is on or off.
     Toggle(bool),
+    /// Acts when it was held for a while. The card counts the time.
+    Hold,
     /// One of a row, of which one is chosen. Tab reaches the row as a whole.
     Pick(bool),
     /// A value between two ends: now, least, most, step, and how it is said.
@@ -145,6 +148,10 @@ pub(super) struct Controls {
     hover: Option<usize>,
     press: Option<usize>,
     finger: Option<u64>,
+    /// Held down by a key.
+    held: Option<usize>,
+    /// That key has done its work and is still down.
+    spent: bool,
 }
 impl Controls {
     /// Begins a new layout. What had the keyboard keeps it.
@@ -186,9 +193,34 @@ impl Controls {
             focus: self.focus == Some(key) && ctx.is_focused(id) && ctx.focus_visible,
         }
     }
+    /// The control that is held down, by whatever means.
+    pub fn holding(&self) -> Option<usize> {
+        let press = self.press.filter(|k| self.is_hold(*k));
+        press.or(self.held)
+    }
+    /// The hold has done its work. Letting go does nothing more.
+    pub fn let_go(&mut self) {
+        self.press = None;
+        self.spent |= self.held.take().is_some();
+    }
+    fn is_hold(&self, key: usize) -> bool {
+        self.part(key).is_some_and(|p| matches!(p.deed, Deed::Hold))
+    }
+    /// A pointer that leaves what it holds gives up.
+    fn slips(&mut self, key: usize, pos: Point) -> bool {
+        let slips = self.is_hold(key) && self.at(pos) != Some(key);
+        if slips {
+            self.press = None;
+        }
+        slips
+    }
     /// Where `key` can be pressed.
     pub fn rect(&self, key: usize) -> Rect {
         self.part(key).map_or(Rect::ZERO, |p| p.rect)
+    }
+    /// Whether `key` is in this layout.
+    pub fn has(&self, key: usize) -> bool {
+        self.part(key).is_some()
     }
     /// Whether `key` is there and can be used.
     pub fn enabled(&self, key: usize) -> bool {
@@ -208,13 +240,13 @@ impl Controls {
             .iter()
             .map(|p| {
                 let role = match p.deed {
-                    Deed::Press | Deed::Toggle(_) => AccessRole::Button,
+                    Deed::Press | Deed::Hold | Deed::Toggle(_) => AccessRole::Button,
                     Deed::Pick(_) => AccessRole::Radio,
                     Deed::Turn(..) => AccessRole::Slider,
                 };
                 let mut s = Semantics::new(role).named(&p.name).disabled(!p.enabled);
                 match &p.deed {
-                    Deed::Press => {}
+                    Deed::Press | Deed::Hold => {}
                     Deed::Toggle(on) => s = s.pressed(*on),
                     Deed::Pick(on) => {
                         place += 1;
@@ -266,7 +298,8 @@ impl Controls {
         let none = (EventResponse::IGNORED, None);
         match *e {
             Event::FocusLost => {
-                let act = self.press.take().map(Act::Undo);
+                let act = self.press.take().or(self.held.take()).map(Act::Undo);
+                self.spent = false;
                 self.focus = None;
                 self.hover = None;
                 self.finger = None;
@@ -278,6 +311,9 @@ impl Controls {
             }
             Event::PointerMove(pos) => {
                 if let Some(key) = self.press {
+                    if self.slips(key, pos) {
+                        return (REPAINT, Some(Act::Undo(key)));
+                    }
                     return (REPAINT, self.dragged(key, pos));
                 }
                 let hover = self.at(pos);
@@ -303,7 +339,7 @@ impl Controls {
             } if self.finger.is_none()
                 && self.at(pos).is_some_and(|k| {
                     self.part(k)
-                        .is_some_and(|p| matches!(p.deed, Deed::Turn(..)))
+                        .is_some_and(|p| matches!(p.deed, Deed::Turn(..) | Deed::Hold))
                 }) =>
             {
                 self.finger = Some(finger);
@@ -319,6 +355,7 @@ impl Controls {
                     return none;
                 };
                 match phase {
+                    _ if self.slips(key, pos) => (REPAINT, Some(Act::Undo(key))),
                     TouchPhase::Started | TouchPhase::Moved => (REPAINT, self.dragged(key, pos)),
                     TouchPhase::Ended => {
                         self.finger = None;
@@ -347,7 +384,7 @@ impl Controls {
                 // The touch host ends a press that became a scroll outside of the window.
                 let act = if turned && pos == Point::new(-1., -1.) {
                     Some(Act::Undo(key))
-                } else if turned {
+                } else if turned || self.is_hold(key) {
                     Some(Act::Drop(key))
                 } else {
                     (self.hover == Some(key)).then_some(Act::Press(key))
@@ -356,7 +393,7 @@ impl Controls {
             }
             Event::KeyDown { key, modifiers, .. } => {
                 if key == Key::Escape {
-                    let held = self.press.take();
+                    let held = self.press.take().or(self.held.take());
                     return held.map_or(none, |k| (REPAINT, Some(Act::Undo(k))));
                 }
                 let mine = ctx.is_focused(id);
@@ -369,12 +406,33 @@ impl Controls {
                 if !mine {
                     return none;
                 }
+                if matches!(key, Key::Enter | Key::Character(' ')) {
+                    // A key that stays down repeats itself.
+                    if self.spent || self.held.is_some() {
+                        return (REPAINT, None);
+                    }
+                    if let Some(at) = self.focus.filter(|k| self.is_hold(*k)) {
+                        if self.enabled(at) {
+                            self.held = Some(at);
+                            return (REPAINT, None);
+                        }
+                    }
+                }
                 self.key(key).map_or(none, |act| {
                     if let Act::Press(k) = act {
                         self.focus = Some(k);
                     }
                     (REPAINT, Some(act))
                 })
+            }
+            Event::KeyUp {
+                key: Key::Enter | Key::Character(' '),
+                ..
+            } => {
+                self.spent = false;
+                self.held
+                    .take()
+                    .map_or(none, |k| (REPAINT, Some(Act::Drop(k))))
             }
             _ => none,
         }
@@ -507,6 +565,20 @@ fn between(t: &Theme, [a, b]: [usize; 2], k: f32, light: f32) -> Color {
     let hue = hue(a) + (hue(b) - hue(a)) * k;
     Color::from_oklch(Oklch::new(light + more, 0.19, hue))
 }
+/// The color of a hue of its own, such as that of a picture.
+pub(super) fn of_hue(t: &Theme, hue: f32, light: f32, chroma: f32) -> Color {
+    let more = if t.mode == ThemeMode::Dark { 0.1 } else { 0. };
+    Color::from_oklch(Oklch::new(light + more, chroma, hue.rem_euclid(360.)))
+}
+/// From good at 0 over amber to bad at 1.
+pub(super) fn grade(t: &Theme, k: f32) -> Color {
+    let k = k.clamp(0., 1.) * 2.;
+    if k < 1. {
+        between(t, [5, 3], k * 1.25, 0.67 + k * 0.1)
+    } else {
+        between(t, [1, 7], (k - 1.) * 1.1, 0.77 - k.powi(2) * 0.035)
+    }
+}
 /// Warm light, from the amber of a candle at 0 to the red of a stove at 1.
 pub(super) fn warm(t: &Theme, k: f32) -> Color {
     let k = k.clamp(0., 1.);
@@ -638,6 +710,15 @@ pub(super) enum Sign {
     Fan,
     Battery,
     Bolt,
+    Lock,
+    LockOpen,
+    Play,
+    Pause,
+    Previous,
+    Next,
+    Heart,
+    HeartFull,
+    Note,
 }
 impl Sign {
     /// Closed shapes, and lines.
@@ -647,14 +728,45 @@ impl Sign {
                 "",
                 "M4.5 7H17.5A2 2 0 0 1 19.5 9V15A2 2 0 0 1 17.5 17H4.5A2 2 0 0 1 2.5 15V9A2 2 0 0 1 4.5 7ZM22 10.5V13.5M6.5 11V13M10 11V13",
             ),
+            Self::Lock => (
+                "",
+                "M6.5 10.5H17.5A1.5 1.5 0 0 1 19 12V19A1.5 1.5 0 0 1 17.5 20.5H6.5A1.5 1.5 0 0 1 5 19V12A1.5 1.5 0 0 1 6.5 10.5ZM8 10.5V7.5A4 4 0 0 1 16 7.5V10.5M12 14.5V16.5",
+            ),
+            Self::LockOpen => (
+                "",
+                "M6.5 10.5H17.5A1.5 1.5 0 0 1 19 12V19A1.5 1.5 0 0 1 17.5 20.5H6.5A1.5 1.5 0 0 1 5 19V12A1.5 1.5 0 0 1 6.5 10.5ZM8 10.5V6.5A4 4 0 0 1 15.6 4.8M12 14.5V16.5",
+            ),
+            Self::Play => (
+                "M7 5.4C7 4.2 8.3 3.5 9.3 4.2L19 10.8C19.9 11.4 19.9 12.6 19 13.2L9.3 19.8C8.3 20.5 7 19.8 7 18.6Z",
+                "",
+            ),
+            Self::Pause => (
+                "M7.4 4.5H8.6C9.4 4.5 10 5.1 10 5.9V18.1C10 18.9 9.4 19.5 8.6 19.5H7.4C6.6 19.5 6 18.9 6 18.1V5.9C6 5.1 6.6 4.5 7.4 4.5ZM15.4 4.5H16.6C17.4 4.5 18 5.1 18 5.9V18.1C18 18.9 17.4 19.5 16.6 19.5H15.4C14.6 19.5 14 18.9 14 18.1V5.9C14 5.1 14.6 4.5 15.4 4.5Z",
+                "",
+            ),
+            Self::Next => (
+                "M4.5 6.5C4.5 5.5 5.6 4.9 6.4 5.5L14.6 11C15.3 11.5 15.3 12.5 14.6 13L6.4 18.5C5.6 19.1 4.5 18.5 4.5 17.5ZM17.7 5.2H18.3C18.9 5.2 19.4 5.7 19.4 6.3V17.7C19.4 18.3 18.9 18.8 18.3 18.8H17.7C17.1 18.8 16.6 18.3 16.6 17.7V6.3C16.6 5.7 17.1 5.2 17.7 5.2Z",
+                "",
+            ),
+            Self::Previous => (
+                "M19.5 6.5C19.5 5.5 18.4 4.9 17.6 5.5L9.4 11C8.7 11.5 8.7 12.5 9.4 13L17.6 18.5C18.4 19.1 19.5 18.5 19.5 17.5ZM6.3 5.2H5.7C5.1 5.2 4.6 5.7 4.6 6.3V17.7C4.6 18.3 5.1 18.8 5.7 18.8H6.3C6.9 18.8 7.4 18.3 7.4 17.7V6.3C7.4 5.7 6.9 5.2 6.3 5.2Z",
+                "",
+            ),
+            Self::Heart => ("", HEART),
+            Self::HeartFull => (HEART, HEART),
+            Self::Note => (
+                "M9.5 17.5A3 2.6 0 1 1 3.5 17.5A3 2.6 0 1 1 9.5 17.5ZM19.5 15.5A3 2.6 0 1 1 13.5 15.5A3 2.6 0 1 1 19.5 15.5ZM7.7 6L19.5 3.5V6.8L7.7 9.3Z",
+                "M8.6 17.5V6.5M18.6 15.5V4.5",
+            ),
             Self::Bolt => ("", "M13 2.5L4.5 13.5H11L10 21.5L19.5 10H12.5Z"),
             Self::Fan => (
-                "M11.2 10C8.4 8.2 8 3 12 2.6C15.6 2.4 16.2 6.4 13.2 10ZM14 11.2C15.8 8.4 21 8 21.4 12C21.6 15.6 17.6 16.2 14 13.2ZM12.8 14C15.6 15.8 16 21 12 21.4C8.4 21.6 7.8 17.6 10.8 14ZM10 12.8C8.2 15.6 3 16 2.6 12C2.4 8.4 6.4 7.8 10 10.8Z",
+                "M11.2 9.9C9.2 7.2 9.6 2.6 13.4 2.2C16.6 1.9 18.2 4.9 16.8 7.2C15.8 8.8 13.9 9 13.1 9.9ZM14.2 12.4C17.6 12 21.3 14.6 19.8 18.1C18.4 21 15 20.9 13.8 18.6C12.9 16.9 13.6 15.1 13.3 14ZM10.6 13.7C9.2 16.8 5.1 18.8 2.8 15.7C1 13.1 2.8 10.2 5.4 10.2C7.3 10.3 8.5 11.9 9.6 12.1ZM12 10.4A1.6 1.6 0 1 1 12 13.6A1.6 1.6 0 1 1 12 10.4Z",
                 "",
             ),
         }
     }
 }
+const HEART: &str = "M12 20C11.7 20 11.4 19.9 11.2 19.7C6.5 15.8 3.4 12.9 3.4 9.2C3.4 6.4 5.5 4.4 8.1 4.4C9.7 4.4 11.1 5.2 12 6.5C12.9 5.2 14.3 4.4 15.9 4.4C18.5 4.4 20.6 6.4 20.6 9.2C20.6 12.9 17.5 15.8 12.8 19.7C12.6 19.9 12.3 20 12 20Z";
 /// Draws a sign in the middle of `r`.
 pub(super) fn draw_sign(c: &mut Canvas<'_>, r: Rect, sign: Sign, width: f32, color: Color) {
     let (shapes, lines) = sign.paths();
@@ -768,6 +880,52 @@ pub(super) fn round_button(
     );
 }
 
+/// A button with words, and with a sign before them if it has one. `tone` fills it while what it
+/// stands for is on.
+pub(super) fn word_button(
+    c: &mut Canvas<'_>,
+    r: Rect,
+    (sign, words): (Option<Sign>, &str),
+    (look, tone): (Look, Option<Color>),
+    usable: bool,
+    t: &Theme,
+    seen: f32,
+) {
+    let (p, s) = (&t.palette, t.spacing);
+    let round = CornerRadii::all(t.radii.control().min(r.height * 0.5));
+    let fill = match look {
+        Look { press: true, .. } => p.press,
+        Look { hover: true, .. } => p.hover,
+        _ => tone.unwrap_or_else(|| well(t)),
+    };
+    c.fill_rounded_rect(r, round, fill.with_alpha(seen));
+    if look.focus {
+        c.draw_focus_ring(r, round, t.focus_width, t.focus_offset, p.focus);
+    }
+    let ink = match (usable, tone) {
+        (false, _) => p.muted,
+        (_, Some(_)) => ink_on(fill, t),
+        _ => p.text,
+    };
+    let ink = ink.with_alpha(seen);
+    let font = (t.type_scale.copy, FontWeight::Medium);
+    let width = font::measure_text(words, font.0, font.1).width.ceil() + 1.;
+    let before = if sign.is_some() { s.s4 + s.s1_5 } else { 0. };
+    let left = r.center().x - (before + width) * 0.5;
+    if let Some(sign) = sign {
+        let place = Rect::new(left, r.center().y - s.s2, s.s4, s.s4);
+        draw_sign(c, place, sign, t.input_border_width(), ink);
+    }
+    let place = Rect::new(left + before, r.y, width, r.height);
+    text(c, place, words, font, ink, 0.);
+}
+/// How wide a [`word_button`] wants to be.
+pub(super) fn word_width(sign: bool, words: &str, t: &Theme) -> f32 {
+    let s = t.spacing;
+    let before = if sign { s.s4 + s.s1_5 } else { 0. };
+    let font = (t.type_scale.copy, FontWeight::Medium);
+    before + font::measure_text(words, font.0, font.1).width.ceil() + s.s6
+}
 /// A round button that stands on a picture or beside a title. While what it stands for is on, it
 /// is filled with `tone`.
 pub(super) fn sign_disc(
@@ -866,4 +1024,178 @@ pub(super) fn run_along(
 pub(super) fn smooth(t: f32) -> f32 {
     let t = t.clamp(0., 1.);
     t * t * (3. - 2. * t)
+}
+
+/// Parts of a [`Story`] in its card.
+pub(super) const PICTURE: usize = 0;
+pub(super) const TITLE: usize = 1;
+pub(super) const DETAIL: usize = 2;
+pub(super) const BUTTON: usize = 3;
+
+/// The layout of a card about one device: a picture, how far it is, facts and one round button.
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) struct Story {
+    /// The third line of Medium.
+    pub more: Rect,
+    /// Three columns in Large.
+    pub facts: Rect,
+    /// A control over the whole width in Large.
+    pub bar: Rect,
+    /// The round button, in Medium and Large.
+    pub button: Rect,
+    /// Room to the left of the button in Large, for a second one.
+    pub beside: Rect,
+}
+/// What a [`Story`] has besides its words.
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) struct Wants {
+    /// Height of the control over the whole width in Large.
+    pub bar: f32,
+    /// In Large: the round button, and how wide a second one beside it is.
+    pub beside: Option<f32>,
+    /// The round button in Small too.
+    pub small_button: bool,
+}
+/// The words of a [`Story`]. Each layout takes what it has room for.
+#[derive(Clone, Debug, Default)]
+pub(super) struct Told {
+    /// What the device is called.
+    pub name: String,
+    /// How far it is.
+    pub value: String,
+    /// Below the value in Small.
+    pub short: String,
+    /// The third line of Medium.
+    pub more: String,
+    /// Below the name in Large.
+    pub detail: String,
+}
+impl Story {
+    /// Gives every part its place.
+    pub fn arrange(card: &mut GlanceCard, r: Rect, ctx: &UiContext<'_>, wants: Wants) -> Self {
+        let Wants {
+            bar,
+            beside,
+            small_button,
+        } = wants;
+        let t = ctx.theme;
+        let (s, a) = (t.spacing, t.type_scale);
+        let size = card.begin(r, ctx);
+        let margin = GlanceCard::margin(t);
+        let (area, inner) = (r.inset(Insets::all(margin)), card.content(t));
+        let small = size == GlanceSize::Small;
+        let disc = t.control_heights.md;
+        let first = font::line_height(match size {
+            GlanceSize::Small => a.copy_lg,
+            GlanceSize::Medium => a.display,
+            GlanceSize::Large => a.heading,
+        });
+        let second = font::line_height(if small { a.meta } else { a.copy });
+        let words = first + s.s0_5 + second;
+        let mut p = Self::default();
+        let (picture, y, mut wide);
+        match size {
+            GlanceSize::Small => {
+                y = inner.bottom() - words;
+                wide = inner.width - if small_button { disc + s.s2 } else { 0. };
+                picture = Rect::new(area.x, area.y, area.width, y - s.s2 - area.y);
+                if small_button {
+                    let y = y + (words - disc) * 0.5;
+                    p.button = Rect::new(inner.right() - disc, y, disc, disc);
+                }
+            }
+            GlanceSize::Medium => {
+                let left = (area.width * 0.39).round();
+                picture = Rect::new(area.x + left, area.y, area.width - left, area.height);
+                y = inner.y;
+                wide = picture.x - s.s3 - inner.x;
+                p.more = Rect::new(inner.x, y + words + s.s0_5, wide, second);
+                p.button = Rect::new(inner.x, inner.bottom() - disc, disc, disc);
+            }
+            GlanceSize::Large => {
+                let mut bottom = inner.bottom();
+                if bar > 0. {
+                    p.bar = Rect::new(inner.x, bottom - bar, inner.width, bar);
+                    bottom = p.bar.y - s.s4;
+                }
+                let high = font::line_height(a.copy_lg) + font::line_height(a.meta);
+                p.facts = Rect::new(inner.x, bottom - high, inner.width, high);
+                y = p.facts.y - s.s3 - words;
+                wide = inner.width - beside.map_or(0., |_| disc + s.s3);
+                picture = Rect::new(area.x, area.y, area.width, y - s.s3 - area.y);
+                let beside = beside.unwrap_or(-1.);
+                if beside >= 0. {
+                    p.button =
+                        Rect::new(inner.right() - disc, y + (words - disc) * 0.5, disc, disc);
+                }
+                if beside > 0. {
+                    let gap = if ctx.compact { s.s4 } else { s.s2 };
+                    p.beside = Rect::new(
+                        p.button.x - gap - beside,
+                        p.button.y,
+                        beside,
+                        p.button.height,
+                    );
+                    wide -= beside + gap;
+                }
+            }
+        }
+        let title = Rect::new(inner.x, y, wide, first);
+        let detail = Rect::new(inner.x, y + first + s.s0_5, wide, second);
+        for (key, place) in [(PICTURE, picture), (TITLE, title), (DETAIL, detail)] {
+            card.part(key, place, ctx);
+        }
+        if !p.button.is_empty() {
+            card.part(BUTTON, p.button, ctx);
+        }
+        p
+    }
+    /// The words of the layout that is shown.
+    pub fn paint(&self, c: &mut Canvas<'_>, card: &GlanceCard, told: &Told, t: &Theme, seen: f32) {
+        let (p, a) = (&t.palette, t.type_scale);
+        let ink = card.state().ink(t);
+        let (first, font, ink, second, size) = match card.size() {
+            GlanceSize::Small => (&told.value, a.copy_lg, ink, &told.short, a.meta),
+            GlanceSize::Medium => (&told.value, a.display, ink, &told.name, a.copy),
+            GlanceSize::Large => (&told.name, a.heading, p.text, &told.detail, a.copy),
+        };
+        let place = card.drawn(TITLE);
+        // Long words are smaller, and not cut.
+        let wide = font::measure_text(first, font, FontWeight::SemiBold).width;
+        let font = if wide > place.width {
+            font.min(a.heading)
+        } else {
+            font
+        };
+        text(c, place, first, (font, FontWeight::SemiBold), ink, 0.);
+        card.paint_detail(c, card.drawn(DETAIL), second, size, p.muted, t);
+        if !self.more.is_empty() && card.state().has_value() {
+            let font = (a.copy, FontWeight::Regular);
+            text(c, self.more, &told.more, font, p.muted.with_alpha(seen), 0.);
+        }
+    }
+    /// Up to three values with a word below each.
+    pub fn paint_facts(
+        &self,
+        c: &mut Canvas<'_>,
+        card: &GlanceCard,
+        facts: &[(String, &str)],
+        t: &Theme,
+        seen: f32,
+    ) {
+        let (r, a) = (self.facts, t.type_scale);
+        if r.is_empty() {
+            return;
+        }
+        let ink = card.state().ink(t).with_alpha(seen);
+        let muted = t.palette.muted.with_alpha(seen);
+        let step = (r.width + t.spacing.s3) / 3.;
+        let high = font::line_height(a.copy_lg);
+        for (i, (value, word)) in facts.iter().take(3).enumerate() {
+            let cell = Rect::new(r.x + step * i as f32, r.y, step - t.spacing.s3, high);
+            text(c, cell, value, (a.copy_lg, FontWeight::SemiBold), ink, 0.);
+            let below = Rect::new(cell.x, cell.bottom(), cell.width, r.height - high);
+            text(c, below, word, (a.meta, FontWeight::Regular), muted, 0.);
+        }
+    }
 }

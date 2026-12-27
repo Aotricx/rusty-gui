@@ -1,6 +1,7 @@
 //! What the cards about the body share: the large number with its unit, and the words over a point
 //! of a picture.
-use super::{GlanceSize, line_label};
+use super::home_parts::{Look, text};
+use super::{GlanceSize, draw_icon, line_label};
 use crate::{
     font,
     graphics::{Polyline, pen_contours},
@@ -42,8 +43,14 @@ pub(super) fn figure(c: &mut Canvas<'_>, r: Rect, number: &str, unit: &str, ink:
 }
 
 /// Several numbers with their units in one row, such as hours and minutes. All get smaller together
-/// when they are too wide.
-pub(super) fn figures(c: &mut Canvas<'_>, r: Rect, parts: &[(&str, &str)], ink: Color, t: &Theme) {
+/// when they are too wide. `quiet` is the ink of the units.
+pub(super) fn figures(
+    c: &mut Canvas<'_>,
+    r: Rect,
+    parts: &[(&str, &str)],
+    [ink, quiet]: [Color; 2],
+    t: &Theme,
+) {
     let (bold, medium) = (FontWeight::SemiBold, FontWeight::Medium);
     let (mut large, mut small) = (r.height / 1.12, t.type_scale.heading.min(r.height * 0.42));
     let (near, far) = (t.spacing.s0_5, t.spacing.s1_5);
@@ -65,7 +72,7 @@ pub(super) fn figures(c: &mut Canvas<'_>, r: Rect, parts: &[(&str, &str)], ink: 
         c.draw_text(number, at, large, bold, ink);
         x += font::measure_text(number, large, bold).width + near;
         let at = Point::new(x, stand - foot(small));
-        c.draw_text(unit, at, small, medium, ink.mix(t.palette.muted, 0.6));
+        c.draw_text(unit, at, small, medium, quiet);
         x += font::measure_text(unit, small, medium).width + far;
     }
 }
@@ -76,6 +83,52 @@ pub(super) fn duration(minutes: u32, hours_unit: &str, minutes_unit: &str) -> St
         (0, m) => format!("{m}{minutes_unit}"),
         (h, 0) => format!("{h}{hours_unit}"),
         (h, m) => format!("{h}{hours_unit} {m}{minutes_unit}"),
+    }
+}
+
+/// The width of [`pill`] with these words.
+pub(super) fn pill_width(words: &str, t: &Theme) -> f32 {
+    let wide = font::measure_text(words, t.type_scale.copy, FontWeight::Medium).width;
+    (wide + t.spacing.s4 * 3. + t.spacing.s1).ceil()
+}
+/// A button with round ends that says what it does, with a sign in front of the words. `ground` is
+/// its color at rest, and how much of the button is there while the layout changes.
+pub(super) fn pill(
+    c: &mut Canvas<'_>,
+    r: Rect,
+    (icon, words): (Option<IconName>, &str),
+    (look, enabled): (Look, bool),
+    (ground, shown): (Color, f32),
+    t: &Theme,
+) {
+    let (s, p) = (t.spacing, &t.palette);
+    let show = |ink: Color| p.surface.mix(ink, shown);
+    let round = CornerRadii::all(r.height * 0.5);
+    let fill = match look {
+        Look { press: true, .. } => p.press,
+        Look { hover: true, .. } => p.hover,
+        _ => ground,
+    };
+    c.fill_rounded_rect(r, round, show(fill));
+    if t.mode == ThemeMode::Dark {
+        c.stroke_rounded_rect(r, round, t.border_width(), show(p.border_subtle));
+    }
+    let ink = show(if enabled { p.text } else { p.muted });
+    let font = (t.type_scale.copy, FontWeight::Medium);
+    if let Some(icon) = icon {
+        let side = s.s4;
+        let wide = font::measure_text(words, font.0, font.1).width + side + s.s1;
+        let left = r.center().x - wide * 0.5 - s.s0_5;
+        let sign = Rect::new(left, r.center().y - side * 0.5, side, side);
+        draw_icon(c, sign, icon, t.input_border_width(), ink);
+        let left = sign.right() + s.s1;
+        let row = Rect::new(left, r.y, r.right() - left - s.s1, r.height);
+        text(c, row, words, font, ink, 0.);
+    } else {
+        text(c, r, words, font, ink, 0.5);
+    }
+    if look.focus {
+        c.draw_focus_ring(r, round, t.focus_width, t.focus_offset, p.focus);
     }
 }
 
@@ -155,6 +208,17 @@ pub(super) fn light(c: &mut Canvas<'_>, r: Rect, paper: Color, tint: Color) {
     for i in 0..count as usize {
         let left = 1. - (i as f32 + 0.5) / count;
         let ink = between(paper, tint, left * left, TURNS[i % 4]);
+        c.fill_rect(Rect::new(r.x, r.y + i as f32 * high, r.width, high), ink);
+    }
+}
+
+/// Fills `r` with a color that goes from `from` at its top to `to` at its bottom.
+pub(super) fn deepen(c: &mut Canvas<'_>, r: Rect, from: Color, to: Color) {
+    let scale = c.scale_factor().max(1.);
+    let count = (r.height * scale).round();
+    let high = 1. / scale;
+    for i in 0..count as usize {
+        let ink = between(from, to, (i as f32 + 0.5) / count, TURNS[i % 4]);
         c.fill_rect(Rect::new(r.x, r.y + i as f32 * high, r.width, high), ink);
     }
 }

@@ -248,6 +248,13 @@ fn assert_no_silent_change(section: &'static str) {
     );
 }
 
+/// The page of the glance cards opens on the first of its three shelves.
+#[test]
+fn the_other_shelves_of_glance() {
+    assert_no_silent_change("glance-body");
+    assert_no_silent_change("glance-home");
+}
+
 /// One test for each section, so that they run beside each other.
 macro_rules! sections_free_of_silent_appearance_changes {
     ($($section:ident)*) => {

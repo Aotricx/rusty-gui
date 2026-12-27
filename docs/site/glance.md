@@ -6,14 +6,14 @@ One subject and one answer, seen in a second. Every card has three layouts drawn
 route: glance
 title: Glance cards
 size: l
-caption: Drag the dome of the thermostat, dim the lamp or press a step of the route.
+caption: Choose Travel, Body or Home. Press a step of the route, take a glass of water or drag the dome of the thermostat.
 ```
 
 | Subjects | Guide |
 | --- | --- |
-| Directions, speed, trips and flights | [Travel](glance-travel.md) |
-| Temperature, light, energy and the car | [Home](glance-home.md) |
-| Heart rate, goals of the day and sleep | [Body and health](glance-body.md) |
+| Directions, speed, flights, parcels, a compass and past tours | [Travel](glance-travel.md) |
+| Temperature, light, energy, the car, air, washing machine, oven and door lock | [Home](glance-home.md) |
+| Heart rate, goals of the day, sleep, workout, breathing and water | [Body and health](glance-body.md) |
 
 ## Choose a size
 

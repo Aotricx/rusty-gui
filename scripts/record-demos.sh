@@ -17,7 +17,7 @@ unset RUSTY_GUI_REMOTE_HOST
 # The names by the file that records them. A test has the clip's name with underscores.
 a=(animations dashboard gallery-themes gallery-controls gallery-overlays hello composable-workspace desktop-features)
 b=(markdown terminal image reactive canvas rich-text native-input scene)
-c=(companion companion-eyes companion-crew companion-peek companion-bubble reactions celebration image-generation handoff-graph computer-steps response-compare memory-list thermostat home-energy)
+c=(companion companion-eyes companion-crew companion-peek companion-bubble reactions celebration image-generation handoff-graph computer-steps response-compare memory-list thermostat home-energy door-lock now-playing)
 all=("${a[@]}" "${b[@]}" "${c[@]}")
 names=("$@")
 [[ $# -gt 0 ]] || names=("${all[@]}")

@@ -120,8 +120,11 @@ fn walk(section: &'static str) -> (usize, Vec<String>) {
 #[test]
 fn arrows_move_the_reader_with_the_picture() {
     let pages = SECTIONS.iter().filter(|(id, ..)| !MOVING.contains(id));
+    let shelves = ["glance-body", "glance-home"];
     let pages: Vec<_> = pages
-        .map(|&(id, ..)| std::thread::spawn(move || walk(id)))
+        .map(|&(id, ..)| id)
+        .chain(shelves)
+        .map(|id| std::thread::spawn(move || walk(id)))
         .collect();
     let mut met = 0;
     let mut silent = Vec::new();
