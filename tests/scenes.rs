@@ -796,3 +796,29 @@ fn a_panel_wraps_its_words_instead_of_cutting_them() {
     let day = SunDay::new("Today", 351, 1162, 570);
     painted_whole([day.clone(), day]);
 }
+
+#[test]
+fn nothing_darker_than_the_night_sky_covers_the_moon() {
+    for theme in [Theme::default_dark(), Theme::default_light()] {
+        for hour in [22, 0, 2] {
+            let panel = WeatherPanel::new([Forecast::new("Aster Vale", hour, 7., Sky::Clear)]);
+            let mut h = HeadlessHost::new(panel, theme.clone(), 360, 360, 2., false);
+            h.layout();
+            let picture = h.render();
+            let light = |x: u32, y: u32| {
+                let c = picture.pixel(x, y);
+                u32::from(c.r) + u32::from(c.g) + u32::from(c.b)
+            };
+            // A row of the sky has one color, from its edge to the glow around the moon.
+            let mut lit = 0;
+            for y in 90..230 {
+                let sky = light(90, y).min(light(630, y));
+                for x in 90..630 {
+                    assert!(light(x, y) + 9 >= sky, "{hour}: a dark spot at {x}, {y}");
+                    lit += usize::from(light(x, y) > sky + 200);
+                }
+            }
+            assert!(lit > 100, "{hour}: the moon is in the sky");
+        }
+    }
+}
