@@ -218,6 +218,10 @@ impl Controls {
     pub fn rect(&self, key: usize) -> Rect {
         self.part(key).map_or(Rect::ZERO, |p| p.rect)
     }
+    /// Whether `key` is in this layout.
+    pub fn has(&self, key: usize) -> bool {
+        self.part(key).is_some()
+    }
     /// Whether `key` is there and can be used.
     pub fn enabled(&self, key: usize) -> bool {
         self.part(key).is_some_and(|p| p.enabled)
@@ -561,6 +565,11 @@ fn between(t: &Theme, [a, b]: [usize; 2], k: f32, light: f32) -> Color {
     let hue = hue(a) + (hue(b) - hue(a)) * k;
     Color::from_oklch(Oklch::new(light + more, 0.19, hue))
 }
+/// The color of a hue of its own, such as that of a picture.
+pub(super) fn of_hue(t: &Theme, hue: f32, light: f32, chroma: f32) -> Color {
+    let more = if t.mode == ThemeMode::Dark { 0.1 } else { 0. };
+    Color::from_oklch(Oklch::new(light + more, chroma, hue.rem_euclid(360.)))
+}
 /// From good at 0 over amber to bad at 1.
 pub(super) fn grade(t: &Theme, k: f32) -> Color {
     let k = k.clamp(0., 1.) * 2.;
@@ -703,6 +712,13 @@ pub(super) enum Sign {
     Bolt,
     Lock,
     LockOpen,
+    Play,
+    Pause,
+    Previous,
+    Next,
+    Heart,
+    HeartFull,
+    Note,
 }
 impl Sign {
     /// Closed shapes, and lines.
@@ -720,6 +736,28 @@ impl Sign {
                 "",
                 "M6.5 10.5H17.5A1.5 1.5 0 0 1 19 12V19A1.5 1.5 0 0 1 17.5 20.5H6.5A1.5 1.5 0 0 1 5 19V12A1.5 1.5 0 0 1 6.5 10.5ZM8 10.5V6.5A4 4 0 0 1 15.6 4.8M12 14.5V16.5",
             ),
+            Self::Play => (
+                "M7 5.4C7 4.2 8.3 3.5 9.3 4.2L19 10.8C19.9 11.4 19.9 12.6 19 13.2L9.3 19.8C8.3 20.5 7 19.8 7 18.6Z",
+                "",
+            ),
+            Self::Pause => (
+                "M7.4 4.5H8.6C9.4 4.5 10 5.1 10 5.9V18.1C10 18.9 9.4 19.5 8.6 19.5H7.4C6.6 19.5 6 18.9 6 18.1V5.9C6 5.1 6.6 4.5 7.4 4.5ZM15.4 4.5H16.6C17.4 4.5 18 5.1 18 5.9V18.1C18 18.9 17.4 19.5 16.6 19.5H15.4C14.6 19.5 14 18.9 14 18.1V5.9C14 5.1 14.6 4.5 15.4 4.5Z",
+                "",
+            ),
+            Self::Next => (
+                "M4.5 6.5C4.5 5.5 5.6 4.9 6.4 5.5L14.6 11C15.3 11.5 15.3 12.5 14.6 13L6.4 18.5C5.6 19.1 4.5 18.5 4.5 17.5ZM17.7 5.2H18.3C18.9 5.2 19.4 5.7 19.4 6.3V17.7C19.4 18.3 18.9 18.8 18.3 18.8H17.7C17.1 18.8 16.6 18.3 16.6 17.7V6.3C16.6 5.7 17.1 5.2 17.7 5.2Z",
+                "",
+            ),
+            Self::Previous => (
+                "M19.5 6.5C19.5 5.5 18.4 4.9 17.6 5.5L9.4 11C8.7 11.5 8.7 12.5 9.4 13L17.6 18.5C18.4 19.1 19.5 18.5 19.5 17.5ZM6.3 5.2H5.7C5.1 5.2 4.6 5.7 4.6 6.3V17.7C4.6 18.3 5.1 18.8 5.7 18.8H6.3C6.9 18.8 7.4 18.3 7.4 17.7V6.3C7.4 5.7 6.9 5.2 6.3 5.2Z",
+                "",
+            ),
+            Self::Heart => ("", HEART),
+            Self::HeartFull => (HEART, HEART),
+            Self::Note => (
+                "M9.5 17.5A3 2.6 0 1 1 3.5 17.5A3 2.6 0 1 1 9.5 17.5ZM19.5 15.5A3 2.6 0 1 1 13.5 15.5A3 2.6 0 1 1 19.5 15.5ZM7.7 6L19.5 3.5V6.8L7.7 9.3Z",
+                "M8.6 17.5V6.5M18.6 15.5V4.5",
+            ),
             Self::Bolt => ("", "M13 2.5L4.5 13.5H11L10 21.5L19.5 10H12.5Z"),
             Self::Fan => (
                 "M11.2 9.9C9.2 7.2 9.6 2.6 13.4 2.2C16.6 1.9 18.2 4.9 16.8 7.2C15.8 8.8 13.9 9 13.1 9.9ZM14.2 12.4C17.6 12 21.3 14.6 19.8 18.1C18.4 21 15 20.9 13.8 18.6C12.9 16.9 13.6 15.1 13.3 14ZM10.6 13.7C9.2 16.8 5.1 18.8 2.8 15.7C1 13.1 2.8 10.2 5.4 10.2C7.3 10.3 8.5 11.9 9.6 12.1ZM12 10.4A1.6 1.6 0 1 1 12 13.6A1.6 1.6 0 1 1 12 10.4Z",
@@ -728,6 +766,7 @@ impl Sign {
         }
     }
 }
+const HEART: &str = "M12 20C11.7 20 11.4 19.9 11.2 19.7C6.5 15.8 3.4 12.9 3.4 9.2C3.4 6.4 5.5 4.4 8.1 4.4C9.7 4.4 11.1 5.2 12 6.5C12.9 5.2 14.3 4.4 15.9 4.4C18.5 4.4 20.6 6.4 20.6 9.2C20.6 12.9 17.5 15.8 12.8 19.7C12.6 19.9 12.3 20 12 20Z";
 /// Draws a sign in the middle of `r`.
 pub(super) fn draw_sign(c: &mut Canvas<'_>, r: Rect, sign: Sign, width: f32, color: Color) {
     let (shapes, lines) = sign.paths();

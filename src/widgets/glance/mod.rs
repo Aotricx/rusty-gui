@@ -75,6 +75,8 @@ pub use track::{TrackCard, TrackPoint};
 mod home_energy;
 pub use home_energy::*;
 mod home_parts;
+mod now_playing;
+pub use now_playing::*;
 mod room_light;
 pub use room_light::*;
 mod thermostat;

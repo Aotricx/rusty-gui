@@ -1,5 +1,8 @@
 //! The glance cards about the home: what a person does with them, and where everything stands.
-use rusty_gui::{AccessAction, platform::headless::HeadlessHost, prelude::*};
+use rusty_gui::{
+    AccessAction, media::peaks, platform::headless::HeadlessHost, prelude::*, scene::ImageData,
+};
+use std::{sync::Arc, time::Duration};
 
 const SIZES: [GlanceSize; 3] = GlanceSize::ALL;
 
@@ -506,7 +509,7 @@ fn door(lock: LockState) -> DoorLock {
         .with_log([LockEntry::new(1362, "Ada locked")])
 }
 /// Lets time go by in small steps.
-fn pass(h: &mut HeadlessHost<DoorLock>, ms: u32) {
+fn pass<W: Widget>(h: &mut HeadlessHost<W>, ms: u32) {
     for _ in 0..ms / 20 {
         h.dispatch(&Event::Tick { dt_ms: 20. });
     }
@@ -625,4 +628,110 @@ fn a_screen_reader_presses_twice_and_an_offline_lock_takes_nothing() {
     h.dispatch(&down(at));
     pass(&mut h, 1200);
     assert_eq!(h.widget.take_change(), None);
+}
+
+const fn seconds(s: u64) -> Duration {
+    Duration::from_secs(s)
+}
+fn song() -> Track {
+    Track::new("Low Tide", "Paper Harbour")
+        .with_album("Slow Weather")
+        .with_length(seconds(200))
+        .with_peaks(peaks(&[0.2, -0.5, 0.9, 0.4], 4))
+}
+
+#[test]
+fn music_stands_right_in_every_size_and_state() {
+    let cover = Arc::new(ImageData::from_solid(8, 4, Color::rgb(200, 40, 40)));
+    let long = "A title of many words that no card has room for";
+    let make = |track: &Track, size, state| {
+        let card = NowPlaying::new(track.clone()).with_position(seconds(84));
+        card.with_liked(true).with_size(size).with_state(state)
+    };
+    everywhere(|size, state| make(&song(), size, state));
+    for track in [
+        song().with_cover(cover),
+        Track::new(long, long).with_album(long),
+        Track::default(),
+    ] {
+        everywhere_moving(true, |size, state| {
+            make(&track, size, state).with_playing(true)
+        });
+    }
+}
+
+#[test]
+fn a_player_gets_every_wish_once() {
+    let size = GlanceSize::Large;
+    let card = NowPlaying::new(song()).with_liked(false).with_size(size);
+    let mut h = host(card, size);
+    for (name, wish) in [
+        ("Play", PlayChange::Playing(true)),
+        ("Pause", PlayChange::Playing(false)),
+        ("Previous", PlayChange::Previous),
+        ("Next", PlayChange::Next),
+        ("Favorite", PlayChange::Liked(true)),
+        ("Favorite", PlayChange::Liked(false)),
+    ] {
+        h.click_on(name).unwrap();
+        assert_eq!(h.widget.take_change(), Some(wish), "{name}");
+        assert_eq!(h.widget.take_change(), None);
+    }
+}
+
+#[test]
+fn a_hand_moves_the_music_when_it_lets_go_and_escape_takes_it_back() {
+    let size = GlanceSize::Large;
+    let card = NowPlaying::new(song()).with_position(seconds(20));
+    let mut h = host(card.with_size(size), size);
+    let line = h
+        .accessibility_tree()
+        .find_by_name("Position")
+        .unwrap()
+        .bounds;
+    let at = |part: f32| Point::new(line.x + line.width * part, line.center().y);
+    h.dispatch(&down(at(0.1)));
+    h.dispatch(&Event::PointerMove(at(0.5)));
+    assert_eq!(h.widget.take_change(), None, "before it lets go");
+    h.dispatch(&up(at(0.5)));
+    let Some(PlayChange::Seek(to)) = h.widget.take_change() else {
+        panic!("no place to go on from");
+    };
+    assert_eq!(to.as_secs_f32().round(), 100.);
+    h.dispatch(&down(at(0.9)));
+    h.press_key(Key::Escape);
+    h.dispatch(&up(at(0.9)));
+    assert_eq!(h.widget.take_change(), None);
+    assert_eq!(h.widget.position(), to);
+    // The line has the keyboard now.
+    h.press_key(Key::ArrowLeft);
+    let before = to - seconds(5);
+    assert_eq!(h.widget.take_change(), Some(PlayChange::Seek(before)));
+    h.press_key(Key::End);
+    let end = PlayChange::Seek(seconds(200));
+    assert_eq!(h.widget.take_change(), Some(end));
+}
+
+#[test]
+fn seconds_go_by_only_while_it_plays_and_stop_at_the_end() {
+    let size = GlanceSize::Medium;
+    let card = NowPlaying::new(song()).with_playing(true);
+    let mut h = host(card.with_size(size), size);
+    pass(&mut h, 2000);
+    assert_eq!(h.widget.position().as_secs_f32().round(), 2.);
+    h.widget.set_position(seconds(199));
+    pass(&mut h, 3000);
+    assert_eq!(h.widget.position(), seconds(200));
+    h.widget
+        .set_track(Track::new("Harbour Lights", "Paper Harbour"));
+    h.widget.set_playing(false);
+    pass(&mut h, 1000);
+    assert_eq!(h.widget.position(), Duration::ZERO);
+    assert!(!h.is_tick_armed(), "it waits and asks for frames");
+    // What is not connected does not play on.
+    h.widget.set_playing(true);
+    h.widget
+        .set_state(GlanceState::Offline("Not connected".into()));
+    pass(&mut h, 1000);
+    assert_eq!(h.widget.position(), Duration::ZERO);
 }

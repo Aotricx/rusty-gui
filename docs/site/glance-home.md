@@ -9,6 +9,7 @@
 | See how good the air is | [`AirQuality`](#airquality) |
 | See how long a washing machine or an oven takes | [`Appliance`](#appliance) |
 | See whether a door is locked, lock and unlock it | [`DoorLock`](#doorlock) |
+| See what plays, pause and skip | [`NowPlaying`](#nowplaying) |
 
 Every card has a small, a medium and a large layout. `with_size` fixes one. Without
 it the rectangle decides. All values come from your app, and the card reports what a
@@ -329,3 +330,50 @@ hold to unlock, press to lock. A screen reader presses twice.
 
 Small and Medium have a round button that says how to unlock when it is let go too early.
 Large adds the last two events and a button that fills up while it is held.
+
+## NowPlaying
+
+See what plays from across the room. The record comes out of its cover and turns, and
+slides back in while it waits. The card takes its colors from the cover.
+
+```shot
+name: widget-music
+frame: window
+alt: A song with a sunset over the sea on its cover and the record half out of it, small, medium and large with the waveform, and a small one that waits
+```
+
+```rust
+use rusty_gui::{NowPlaying, PlayChange, Track};
+use std::time::Duration;
+
+let song = Track::new("Low Tide", "Paper Harbour")
+    .with_album("Slow Weather")
+    .with_length(Duration::from_secs(235));
+let mut card = NowPlaying::new(song)
+    .with_playing(true)
+    .with_position(Duration::from_secs(84))
+    .with_liked(true);
+
+match card.take_change() {
+    Some(PlayChange::Playing(on)) => println!("play: {on}"),
+    Some(PlayChange::Seek(to)) => println!("go to {to:?}"),
+    Some(PlayChange::Next) => card.set_track(Track::new("Two Sails", "Paper Harbour")),
+    Some(PlayChange::Previous) => card.set_position(Duration::ZERO),
+    Some(PlayChange::Liked(liked)) => println!("favorite: {liked}"),
+    None => {}
+}
+```
+
+The card plays nothing itself, so it also fits a speaker in another room. With a
+[`Player`](files-and-media.md) of your own, pass its status to `follow`. Otherwise call
+`set_playing` and `set_position` when your source reports. In between, the card counts
+the seconds.
+
+`Track::with_cover` takes a picture. Without one the card draws a cover, always the same
+for one album. `with_peaks` takes the loudness from `media::peaks` and turns the line in
+Large into a waveform. Leave out `with_length` for a broadcast.
+
+Small has the button to play and wait, with a ring that shows how far it is. Medium adds
+the buttons to skip. Large adds the line to go anywhere, and the favorite when you call
+`with_liked`. With the keyboard, Left and Right on the line move by five seconds, Home
+and End go to the ends.
