@@ -350,6 +350,7 @@ pub mod context_menu;
 pub mod control_bar;
 pub mod data_viz;
 pub mod date_picker;
+pub mod day_segments;
 pub mod dialog;
 pub mod diff_view;
 pub mod drag_list;
@@ -469,6 +470,7 @@ pub use data_viz::{
     StatTile, Timeline, TimelineEvent, UptimeStatus, UptimeStrip, load_tone,
 };
 pub use date_picker::{Calendar, DatePicker, SimpleDate};
+pub use day_segments::{DaySegment, Lane, SegmentError, SegmentState, arrange_day};
 pub use dialog::{
     Dialog, DialogResult, DialogSize, Overlay, OverlayTone, PromptCard, Sheet, SheetSide,
 };

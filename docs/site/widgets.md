@@ -68,6 +68,10 @@ size: l
 Data Visualization & Agent Activity
 ```
 
+## Calendars and scheduling
+
+Use `Calendar` to choose a date and `Agenda` for invitations. For a schedule, split each occurrence at local midnight into `DaySegment` values with the same key. The end minute is exclusive and can be 1440. `arrange_day` separates overlapping timed events into columns and leaves all-day events for the date header.
+
 ## Characters and reactions
 
 Small animated figures that act out what an agent does, and the marks people leave on what it says. The guide to [characters and reactions](characters.md) has an example, the states and the keys of each one.
