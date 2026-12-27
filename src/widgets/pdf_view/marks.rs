@@ -153,7 +153,11 @@ impl PdfView {
                 entries: vec![i],
             });
         }
-        if !marks.pins.iter().any(|p| marks.chosen(p).is_some()) {
+        if !marks
+            .pins
+            .iter()
+            .any(|p| p.entries.len() > 1 && marks.chosen(p).is_some())
+        {
             marks.choice = None;
         }
     }
@@ -169,7 +173,8 @@ impl Marks {
             c.fill_rect(r, tone.color(ctx.theme).with_alpha(0.26));
         }
     }
-    pub(super) fn buttons(&self, doc: &mut Doc, view: Rect, nav: &Nav, ctx: &UiContext<'_>) {
+    pub(super) fn buttons(&self, doc: &mut Doc, view: Rect, shell: &Shell, ctx: &UiContext<'_>) {
+        let nav = &shell.nav;
         let t = ctx.theme;
         let p = &t.palette;
         let s = t.spacing;
@@ -179,8 +184,9 @@ impl Marks {
             let current = self.chosen(pin);
             let name = self.all[pin.entries[current.unwrap_or(0)]].name();
             let r = pin.rect;
-            let over = nav.hover == Some(key) || nav.focus == Some(key);
+            let over = nav.hover == Some(key) || nav.focus_key(ctx, shell.id) == Some(key);
             let mut left = r.x;
+            let mut cycle = None;
             if let Some(index) = current {
                 let next = Rect::new(r.x - r.width - s.touch_gap, r.y, r.width, r.height);
                 left = next.x;
@@ -190,7 +196,7 @@ impl Marks {
                     Some(p.surface_overlay),
                     Some((t.border_width(), p.border)),
                 );
-                doc.stop(
+                cycle = Some(
                     Stop::new(key + 1, next, "Next note")
                         .chrome(Chrome::Icon(IconName::ChevronRight))
                         .described(format!("{} of {count}", index + 1)),
@@ -234,6 +240,9 @@ impl Marks {
                 );
             } else {
                 doc.stop(Stop::new(key, r, name).chrome(Chrome::Icon(IconName::Chat)));
+            }
+            if let Some(next) = cycle {
+                doc.stop(next);
             }
         }
     }

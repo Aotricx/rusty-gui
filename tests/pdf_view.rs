@@ -692,8 +692,10 @@ fn grouped_notes_keep_their_author_and_follow_the_sheet() {
             let new_pin = h.widget.mark_anchor(1).unwrap();
             assert_ne!(new_pin, pin);
             click_at(&mut h, new_pin.center());
+            key(&mut h, Key::Tab);
             key(&mut h, Key::Enter);
-            assert_eq!(h.widget.take_mark_action(), Some((1, new_pin)));
+            key(&mut h, Key::Enter);
+            assert_eq!(h.widget.take_mark_action(), Some((2, new_pin)));
             h.widget.set_marks(vec![]);
             h.layout();
             assert_eq!(h.widget.mark_anchor(1), None);

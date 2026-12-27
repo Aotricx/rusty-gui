@@ -1589,7 +1589,9 @@ impl PdfView {
                 let mut r = self.shell.nav.handle(e, ctx, self.shell.id).0;
                 r.cursor = Some(if self.pane.on_bar(pos, ctx) {
                     CursorIcon::Default
-                } else if self.link_at(pos, slop).is_some() {
+                } else if self.shell.nav.hover.is_some_and(|k| k >= marks::FIRST)
+                    || self.link_at(pos, slop).is_some()
+                {
                     CursorIcon::Pointer
                 } else if self.on_text(pos) {
                     CursorIcon::Text
@@ -1860,7 +1862,7 @@ impl Model for PdfView {
                     .role(AccessRole::ScrollArea),
             );
             self.retry_buttons(&mut doc, ctx);
-            self.marks.buttons(&mut doc, view, &self.shell.nav, ctx);
+            self.marks.buttons(&mut doc, view, &self.shell, ctx);
         }
         doc
     }
