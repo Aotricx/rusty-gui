@@ -77,3 +77,36 @@ fn refreshing_results_keeps_the_question_in_progress() {
     press(&mut host, "Create poll");
     assert!(there(&mut host, "Thursday\nor Friday?"));
 }
+
+#[test]
+fn tapping_the_pier_picture_enlarges_it_without_losing_a_reminder() {
+    let (mut host, _) = start("extension-panel", Theme::default_light(), true);
+    press(&mut host, "Reminder name");
+    host.type_text("Check the ramp");
+    press(&mut host, "Water marks on the harbour posts");
+    assert!(host.accessibility_tree().iter().any(|n| {
+        n.value
+            .as_ref()
+            .is_some_and(|v| v.display() == "Actual pixels")
+    }));
+    press(&mut host, "Add reminder");
+    assert!(there(&mut host, "Check the ramp · East pier"));
+}
+
+#[test]
+fn a_picture_can_finish_loading_after_the_connection_returns() {
+    let (mut host, store) = wide("extension-panel");
+    store.borrow_mut().online = false;
+    host.click_on("Refresh picture").unwrap();
+    host.layout();
+    assert!(there(&mut host, "Loading picture…"));
+    host.step_tick(1000.);
+    settle(&mut host);
+    assert!(there(&mut host, "Picture unavailable"));
+    store.borrow_mut().online = true;
+    press(&mut host, "Refresh picture");
+    host.step_tick(1000.);
+    settle(&mut host);
+    assert!(!there(&mut host, "Picture unavailable"));
+    assert!(there(&mut host, "Water marks on the harbour posts"));
+}

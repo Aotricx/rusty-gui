@@ -1,13 +1,14 @@
 //! A small, closed vocabulary of ordinary widgets for panels supplied as data.
 use super::{
-    Badge, Button, ButtonVariant, CodeBlock, Column, Container, FormRow, Grid, Image, List,
-    ListRowItem, PickList, ProgressBar, SectionTitle, Svg, SvgTint, Switch, Table, TableColumn,
-    TableRow, TagInput, Text, TextBox, TextEditor, Tone, WrapRow,
+    Badge, Button, ButtonVariant, CodeBlock, Column, Container, FormRow, Grid, ImageState,
+    ImageViewport, List, ListRowItem, PickList, PictureBlock, ProgressBar, SectionTitle, Svg,
+    SvgTint, Switch, Table, TableColumn, TableRow, TagInput, Text, TextBox, TextEditor, Tone,
+    WrapRow,
 };
 use crate::{
     Insets, Shared, Size, SvgDocument, TextKind, Theme, Widget, WidgetId,
     ipc::{JsonValue as Value, parse_json},
-    layout_engine::{Length, Sizing},
+    layout_engine::{Alignment, Length, Sizing},
     markdown::Language,
     scene::ImageData,
     shared,
@@ -47,7 +48,7 @@ pub struct DataPanel {
 impl DataPanel {
     /// Read a description, using only images explicitly provided for this panel.
     /// Each node has a `type`. Use `grid` or `column` with `children`, or `text`,
-    /// `heading`, `picture` (a local `key`) and `svg` (inline `source`) with a
+    /// `heading`, `picture` (a local `key` and optional `caption`) and `svg` (inline `source`) with a
     /// `label`. A `badge` takes a `tone` (info, success, warning or danger).
     /// A `progress` value is a fraction from zero to one. A `table` has `columns`
     /// and rectangular `rows` of strings. A `code` part takes `source` and an
@@ -83,6 +84,46 @@ impl DataPanel {
         theme: &Theme,
         pictures: &BTreeMap<String, Arc<ImageData>>,
         saved: &BTreeMap<String, Value>,
+    ) -> Column {
+        self.build(
+            source,
+            theme,
+            &|key| pictures.get(key).cloned().map(ImageState::Ready),
+            saved,
+        )
+    }
+
+    /// As [Self::reread], with pending and failed pictures. The map is the
+    /// host's allowlist. The host owns retries and supplies the next state.
+    /// Ready pictures toggle between fit and actual pixels on press.
+    #[must_use]
+    pub fn reread_with_states(
+        &mut self,
+        source: &str,
+        theme: &Theme,
+        pictures: &BTreeMap<String, ImageState>,
+        saved: &BTreeMap<String, Value>,
+    ) -> Column {
+        self.build(
+            source,
+            theme,
+            &|key| {
+                Some(match pictures.get(key)? {
+                    ImageState::Ready(data) => ImageState::Ready(data.clone()),
+                    ImageState::Loading => ImageState::Loading,
+                    ImageState::Retryable | ImageState::Unavailable => ImageState::Unavailable,
+                })
+            },
+            saved,
+        )
+    }
+
+    fn build(
+        &mut self,
+        source: &str,
+        theme: &Theme,
+        pictures: &dyn Fn(&str) -> Option<ImageState>,
+        saved: &Values,
     ) -> Column {
         let mut panel = Self::default();
         let mut column = Column::new().with_gap(theme.spacing.s3);
@@ -200,7 +241,7 @@ struct Reader<'a> {
     panel: &'a mut DataPanel,
     previous: &'a BTreeMap<String, Part>,
     theme: &'a Theme,
-    pictures: &'a BTreeMap<String, Arc<ImageData>>,
+    pictures: &'a dyn Fn(&str) -> Option<ImageState>,
     saved: &'a Values,
     left: usize,
 }
@@ -321,9 +362,24 @@ impl Reader<'_> {
                 return Some(Box::new(Table::new(columns, rows).with_label(label)));
             }
             "picture" => {
-                return Some(Box::new(
-                    Image::new(self.pictures.get(string("key")?)?.clone()).with_alt(label),
-                ));
+                let key = string("key")?;
+                let mut column = Column::new().with_gap(s.s1).with_align(Alignment::Center);
+                column = match (self.pictures)(key)? {
+                    ImageState::Ready(data) if !data.is_empty() => column.push_sized(
+                        ImageViewport::new(data).with_alt(label),
+                        fill().with_height(Length::Fixed(s.s8 * 4.)),
+                    ),
+                    state => {
+                        let mut picture = PictureBlock::new(key, label);
+                        picture.set_state(picture.token(), state);
+                        column.push_sized(picture, fill())
+                    }
+                };
+                if let Some(caption) = node.get("caption") {
+                    column =
+                        column.push(Text::new(display_text(caption.as_str()?)).tone(Tone::Neutral));
+                }
+                return Some(Box::new(column));
             }
             "svg" => {
                 let doc = SvgDocument::parse(string("source")?).ok()?;

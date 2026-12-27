@@ -224,3 +224,57 @@ fn panel_edits_follow_the_same_field_across_a_refresh() {
     );
     assert_eq!(panel.values()["title"].as_str(), Some("2"));
 }
+
+#[test]
+fn panel_pictures_stay_local_and_can_be_enlarged() {
+    use std::{collections::BTreeMap, sync::Arc};
+    let source = r#"[
+        {"type":"picture","key":"map","label":"Bay map","caption":"Eastern shore\u202e"},
+        {"type":"picture","key":"missing","label":"Unapproved"}
+    ]"#;
+    let mut panel = DataPanel::default();
+    let theme = Theme::default_dark();
+    for (state, expected) in [
+        (ImageState::Loading, "Loading picture…"),
+        (ImageState::Unavailable, "Picture unavailable"),
+    ] {
+        let view = panel.reread_with_states(
+            source,
+            &theme,
+            &BTreeMap::from([("map".into(), state)]),
+            &Default::default(),
+        );
+        assert_eq!(panel.skipped(), 1);
+        let mut host = HeadlessHost::new(view, theme.clone(), 320, 680, 2., true);
+        host.layout();
+        let tree = host.accessibility_tree();
+        assert!(tree.find_by_name(expected).is_some());
+        assert!(tree.find_by_name("Unapproved").is_none());
+        assert!(tree.find_by_name("Eastern shore<U+202E>").is_some());
+        assert!(host.audit().is_empty());
+    }
+    let pixels = Arc::new(scene::ImageData::new(800, 600, vec![255; 800 * 600 * 4]).unwrap());
+    let view = panel.reread(
+        source,
+        &theme,
+        &BTreeMap::from([("map".into(), pixels)]),
+        &Default::default(),
+    );
+    let mut host = HeadlessHost::new(view, theme, 320, 680, 2., true);
+    host.layout();
+    host.click_on("Bay map").unwrap();
+    let mode = |h: &mut HeadlessHost<Column>| {
+        h.accessibility_tree()
+            .find_by_name("Bay map")
+            .unwrap()
+            .value
+            .as_ref()
+            .unwrap()
+            .display()
+            .to_string()
+    };
+    assert_eq!(mode(&mut host), "Actual pixels");
+    host.press_key(Key::Enter);
+    assert_eq!(mode(&mut host), "Fit");
+    assert_eq!(panel.take_action(), None);
+}

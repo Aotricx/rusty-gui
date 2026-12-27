@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 
 const TIDES: &str = r#"[
  {"type":"grid","children":[
-   {"type":"picture","key":"pier","label":"Water marks on the harbour posts"},
+   {"type":"picture","key":"pier","caption":"East pier · Zoom","label":"Water marks on the harbour posts"},
    {"type":"svg","label":"Rising tide approaching high water","source":"<svg viewBox='0 0 240 120' width='240' height='120'><path fill='currentColor' opacity='.12' d='M8 98 C94 98 101 20 180 20 Q210 20 232 40 V110 H8 Z'/><path fill='none' stroke='currentColor' stroke-width='3' d='M8 98 C94 98 101 20 180 20 Q210 20 232 40'/><circle cx='180' cy='20' r='6' fill='currentColor'/></svg>"}
  ]},
  {"type":"text","label":"Rising toward high water · 3.8 m"},
@@ -13,7 +13,8 @@ const TIDES: &str = r#"[
  {"type":"list","label":"Landing","id":"pier","items":["East pier","West pier"],"value":0},
  {"type":"input","label":"Reminder name","id":"name"},
  {"type":"button","id":"add","style":"main","label":"Add reminder"},
- {"type":"link","id":"guide","label":"Harbour guide","url":"https://example.com/harbour"}
+ {"type":"link","id":"guide","label":"Harbour guide","url":"https://example.com/harbour"},
+ {"type":"button","style":"quiet","id":"picture","label":"Refresh picture"}
 ]"#;
 
 const POLLS: &str = r#"[
@@ -38,6 +39,7 @@ pub struct ExtensionPanel {
     content: Slot,
     selected: Option<&'static str>,
     panel: DataPanel,
+    loading: Option<f32>,
 }
 impl ExtensionPanel {
     pub fn new(desk: Desk) -> (Self, impl Widget + 'static) {
@@ -55,12 +57,22 @@ impl ExtensionPanel {
                 content: slot(Space::fill()),
                 selected: None,
                 panel: DataPanel::default(),
+                loading: None,
             },
             columns,
         )
     }
 
+    fn picture(&mut self, state: ImageState) {
+        let images = BTreeMap::from([("pier".to_owned(), state)]);
+        let view =
+            self.panel
+                .reread_with_states(TIDES, &Theme::default_dark(), &images, &BTreeMap::new());
+        put(&self.content, view);
+    }
+
     fn unavailable(&mut self) {
+        self.loading = None;
         self.selected = None;
         self.panel = DataPanel::default();
         put(
@@ -76,7 +88,11 @@ impl Screen for ExtensionPanel {
     fn deep(&self) -> bool {
         true
     }
+    fn busy(&self) -> bool {
+        self.loading.is_some()
+    }
     fn open(&mut self, target: &Target) {
+        self.loading = None;
         let Target::Page(_, i) = target else { return };
         let ext = self
             .desk
@@ -114,9 +130,23 @@ impl Screen for ExtensionPanel {
         put(&self.body, page);
         self.refresh();
     }
-    fn react(&mut self, root: &mut Root, _: &Event) {
+    fn react(&mut self, root: &mut Root, event: &Event) {
         if went_back(&self.columns, &self.desk) {
+            self.loading = None;
             return;
+        }
+        if let (Some(left), Event::Tick { dt_ms }) = (&mut self.loading, event) {
+            *left -= dt_ms;
+            if *left <= 0. {
+                self.loading = None;
+                let state = if self.desk.store.borrow().online {
+                    ImageState::Ready(pictures::picture(2))
+                } else {
+                    ImageState::Unavailable
+                };
+                self.picture(state);
+                root.repaint();
+            }
         }
         root.take_answer("harbour-guide");
         if root.take_answer("visit-harbour") == Some(DialogResult::Confirmed) {
@@ -147,6 +177,12 @@ impl Screen for ExtensionPanel {
             .any(|e| e.id == id && e.installed && e.on)
         {
             self.unavailable();
+            return;
+        }
+        if id == "timer" && action == "picture" {
+            self.loading = Some(600.);
+            self.picture(ImageState::Loading);
+            root.repaint();
             return;
         }
         if id == "polls" && action == "refresh" {

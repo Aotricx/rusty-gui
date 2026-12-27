@@ -309,3 +309,9 @@ read a local guide, or cancel to keep working. No network request is made.
 
 Write a question over several lines. **Refresh results** replaces the results
 without losing the question, including line breaks.
+
+### Harbour picture
+
+Press the pier picture to switch between fit and actual pixels. **Refresh
+picture** shows a waiting message, then the picture or an offline message.
+Refresh after reconnecting to see the picture again.

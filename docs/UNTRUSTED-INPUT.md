@@ -108,3 +108,7 @@ UI before opening anything. Button styling grants no privileges.
 Use `reread` only for a new description of the same panel from the same owner.
 It carries edits by field ID and kind. Start with `read` for another owner.
 Refreshed descriptions go through the same checks as the first one.
+
+The host supplies a map of decoded images or image states. A picture can only
+name a key in that map. Pending and failed entries cannot start a request.
+Captions are plain display text and zoom uses the same decoded pixels.
