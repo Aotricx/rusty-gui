@@ -631,7 +631,7 @@ pub fn catalog() -> ToolCatalog {
 
 /// Every sample by the name the example takes, in the order the gallery shows them.
 #[allow(clippy::type_complexity)]
-pub const SAMPLES: [(&str, fn() -> Box<dyn Widget>); 15] = [
+pub const SAMPLES: [(&str, fn() -> Box<dyn Widget>); 16] = [
     ("response-compare", || Box::new(compare())),
     ("token-view", || Box::new(tokens())),
     ("prompt-template", || Box::new(template())),
@@ -677,6 +677,36 @@ pub const SAMPLES: [(&str, fn() -> Box<dyn Widget>); 15] = [
     ("handoff-graph", || Box::new(handoffs())),
     ("eval-board", || Box::new(evals())),
     ("memory-list", || Box::new(memory())),
+    ("answer-memory", || {
+        let list = MemoryList::new(vec![
+            MemoryEntry::new("slope", "Avoid steep paths")
+                .with_source("Walking notes")
+                .with_age("last spring")
+                .with_excerpt("While my ankle heals, can we stay on level ground?"),
+            MemoryEntry::new("water", "Prefer walks by the water")
+                .with_source("Trip plans")
+                .with_age("yesterday"),
+            MemoryEntry::new("lunch", "Pack lunch for two"),
+            MemoryEntry::new("train", "Take the early train"),
+        ])
+        .with_title("Why this route?")
+        .with_answer(
+            "Follow the flat towpath beside the river and skip the ridge.",
+            ["slope", "water"],
+        )
+        .with_open("slope");
+        Box::new(Live::new(list, |list, _| {
+            match list.take_retry_without().as_deref() {
+                Some("slope") => list.set_answer(
+                    "Climb to the ridge for the view, then return along the river.",
+                    ["water"],
+                ),
+                Some("water") => list.set_answer("Cross the meadow on the level path.", ["slope"]),
+                _ => return false,
+            }
+            true
+        }))
+    }),
     ("tool-call", || {
         let mut call = ToolCall::new("Share", ToolState::Pending)
             .with_summary("North shore survey.pdf")

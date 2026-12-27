@@ -11,7 +11,10 @@ use crate::{
     AccessRole, Event, EventResponse, FontWeight, Key, Point, Rect, Semantics, UiContext, font,
     widgets::{ButtonVariant, TextBox},
 };
-use std::{cell::OnceCell, collections::VecDeque};
+use std::{
+    cell::OnceCell,
+    collections::{HashSet, VecDeque},
+};
 
 /// Memories shown before "Show more".
 const PAGE: usize = 40;
@@ -29,6 +32,10 @@ const FORGET: u64 = 6;
 const MORE: u64 = 7;
 const SUMMARY: u64 = 8;
 const DETAIL: u64 = 9;
+const ANSWER: u64 = 10;
+const USED: u64 = 11;
+const ALL: u64 = 12;
+const NOTICE: u64 = 13;
 /// Keys of a memory's parts, plus its serial number. A position would hand the focus and the held
 /// clock to a neighbor as soon as a memory above is gone.
 const ROW: u64 = 1 << 40;
@@ -36,6 +43,7 @@ const PIN: u64 = 2 << 40;
 const UNDO: u64 = 3 << 40;
 const GONE: u64 = 4 << 40;
 const HEAD: u64 = 5 << 40;
+const RETRY: u64 = 6 << 40;
 
 /// One thing an agent remembers.
 #[derive(Clone, Debug, PartialEq)]
@@ -125,6 +133,19 @@ struct Matches {
     rows: Vec<usize>,
     kept: usize,
     found: usize,
+    used: usize,
+}
+
+#[derive(Debug)]
+struct Answer {
+    text: String,
+    // Only the original rows qualify. An id can be reused after a memory expires.
+    serials: HashSet<u64>,
+    reported: usize,
+    only_used: bool,
+    request: Option<String>,
+    waiting: bool,
+    error: String,
 }
 
 /// Everything an agent remembers, with where it comes from, a search, and the means to pin,
@@ -149,6 +170,7 @@ pub struct MemoryList {
     title: String,
     memories: Vec<MemoryEntry>,
     matches: OnceCell<Matches>,
+    answer: Option<Answer>,
     // Positions are stable until expire compacts the list.
     pending: Vec<usize>,
     fields: Vec<Field>,
@@ -178,6 +200,7 @@ impl MemoryList {
             title: "Memory".into(),
             memories,
             matches: OnceCell::new(),
+            answer: None,
             pending: Vec::new(),
             fields: vec![
                 Field {
@@ -199,6 +222,66 @@ impl MemoryList {
             events: VecDeque::new(),
         }
     }
+    /// Start with the memories the host reported using for one answer.
+    /// Pass the list as it was when the answer was made, with stable, distinct ids.
+    #[must_use]
+    pub fn with_answer<'a>(
+        mut self,
+        text: impl AsRef<str>,
+        ids: impl IntoIterator<Item = &'a str>,
+    ) -> Self {
+        self.set_answer(text, ids);
+        self
+    }
+
+    /// Show another answer and its reported memory ids. Missing records are counted,
+    /// never inferred. Keep an active edit in view until the person finishes.
+    pub fn set_answer<'a>(
+        &mut self,
+        text: impl AsRef<str>,
+        ids: impl IntoIterator<Item = &'a str>,
+    ) {
+        let ids: HashSet<_> = ids.into_iter().collect();
+        self.answer = Some(Answer {
+            text: bounded(text.as_ref(), MAX_TEXT),
+            serials: self
+                .memories
+                .iter()
+                .filter(|m| ids.contains(m.id.as_str()))
+                .map(|m| m.serial)
+                .collect(),
+            reported: ids.len(),
+            only_used: self.editing.is_none(),
+            request: None,
+            waiting: false,
+            error: String::new(),
+        });
+        self.matches.take();
+        if self.editing.is_none() {
+            self.open = None;
+            self.shown = PAGE;
+        }
+    }
+
+    /// Take one request to omit a memory for this retry only. The host performs the
+    /// retry and calls [Self::set_answer] or [Self::retry_failed]. Nothing is forgotten.
+    pub fn take_retry_without(&mut self) -> Option<String> {
+        self.answer.as_mut()?.request.take()
+    }
+
+    /// Keep the previous answer, explain a failed retry and allow another attempt.
+    pub fn retry_failed(&mut self, reason: impl AsRef<str>) {
+        if let Some(a) = self.answer.as_mut().filter(|a| a.waiting) {
+            a.waiting = false;
+            a.request = None;
+            a.error = super::named(reason.as_ref(), "Could not retry");
+        }
+    }
+
+    fn used_view(&self) -> Option<&Answer> {
+        self.answer.as_ref().filter(|a| a.only_used)
+    }
+
     /// Replaces the heading.
     #[must_use]
     pub fn with_title(mut self, title: impl AsRef<str>) -> Self {
@@ -226,6 +309,11 @@ impl MemoryList {
             if old.undo_ms.is_some() {
                 self.pending.retain(|&at| at != i);
             }
+            if old.text != memory.text {
+                if let Some(a) = &mut self.answer {
+                    a.serials.remove(&old.serial);
+                }
+            }
             memory.serial = old.serial;
             *old = memory;
         } else {
@@ -237,6 +325,10 @@ impl MemoryList {
     /// Starts editing a memory's text.
     pub fn edit(&mut self, id: &str) {
         if let Some(m) = self.memories.iter().find(|m| m.id == id) {
+            if let Some(a) = &mut self.answer {
+                a.only_used = false;
+                self.matches.take();
+            }
             // The field has one line, and lines must not run together in it.
             self.fields[1].input.set_value(flat(&m.text));
             self.initial = self.fields[1].input.value().to_owned();
@@ -300,7 +392,18 @@ impl MemoryList {
             for (i, m) in self.memories.iter().enumerate() {
                 let kept = usize::from(m.undo_ms.is_none());
                 found.kept += kept;
-                if q.is_empty()
+                let used = self
+                    .answer
+                    .as_ref()
+                    .is_some_and(|a| a.serials.contains(&m.serial));
+                if used {
+                    found.used += kept;
+                }
+                if self.used_view().is_some() {
+                    if used {
+                        found.rows.push(i);
+                    }
+                } else if q.is_empty()
                     || m.text.to_lowercase().contains(&q)
                     || m.source.to_lowercase().contains(&q)
                 {
@@ -346,6 +449,9 @@ impl MemoryList {
             let text = bounded(&text, MAX_TEXT);
             if !untouched && m.text != text {
                 self.matches.take();
+                if let Some(a) = &mut self.answer {
+                    a.serials.remove(&m.serial);
+                }
                 m.text.clone_from(&text);
                 self.events.push_back(MemoryEvent::Edited(id, text));
             }
@@ -397,7 +503,12 @@ impl MemoryList {
         let open = self.open.as_deref() == Some(&mem.id);
         let editing = self.editing.as_deref() == Some(&mem.id);
         let gap = target_gap(ctx);
-        let pin_w = m.row;
+        let answer = self.used_view();
+        let pin_w = if answer.is_some() {
+            m.icon + s.s2
+        } else {
+            m.row
+        };
         let text_x = x + s.s2;
         let text_w = (w - s.s2 - gap - pin_w - s.s1).max(1.);
         if editing {
@@ -413,7 +524,7 @@ impl MemoryList {
             label_h + s.s0_5
         };
         let h = (text_h + about_h + s.s2 * 2.).max(m.row);
-        let r = Rect::new(x, y, w - gap - pin_w, h);
+        let r = Rect::new(x, y, if answer.is_some() { w } else { w - gap - pin_w }, h);
         let folded = line_count(text, m.copy, text_w) > lines;
         let mut says = about.clone();
         if mem.pinned {
@@ -437,7 +548,7 @@ impl MemoryList {
             line: p.accent_ink,
         };
         let found = |text: &str| -> Vec<_> {
-            matches_in(text, self.query())
+            matches_in(text, if answer.is_some() { "" } else { self.query() })
                 .into_iter()
                 .map(|r| (r, mark))
                 .collect()
@@ -493,19 +604,37 @@ impl MemoryList {
                 d.text(line, &about, m.label, p.muted);
             }
         }
-        let pin = Rect::new(x + w - pin_w, y + (h - m.row) * 0.5, pin_w, m.row);
-        let pinned = mem.pinned;
-        d.stop(
-            Stop::new(PIN + k, pin, format!("Pin: {}", text))
-                .chrome(Chrome::Row)
-                .semantics(Semantics::new(AccessRole::Button).pressed(pinned)),
-        );
-        let hot = self.shell.nav.hover == Some(PIN + k);
-        let ink = if pinned || hot { p.text } else { p.muted };
-        d.draw(move |c, ctx| paint_pin(c, pin.center(), pinned, ink, ctx.theme));
+        if answer.is_some() {
+            let icon = if open {
+                crate::IconName::ChevronDown
+            } else {
+                crate::IconName::ChevronRight
+            };
+            d.icon(
+                Rect::new(
+                    r.right() - pin_w,
+                    r.center().y - m.icon * 0.5,
+                    m.icon,
+                    m.icon,
+                ),
+                icon,
+                p.muted,
+            );
+        } else {
+            let pin = Rect::new(x + w - pin_w, y + (h - m.row) * 0.5, pin_w, m.row);
+            let pinned = mem.pinned;
+            d.stop(
+                Stop::new(PIN + k, pin, format!("Pin: {}", text))
+                    .chrome(Chrome::Row)
+                    .semantics(Semantics::new(AccessRole::Button).pressed(pinned)),
+            );
+            let hot = self.shell.nav.hover == Some(PIN + k);
+            let ink = if pinned || hot { p.text } else { p.muted };
+            d.draw(move |c, ctx| paint_pin(c, pin.center(), pinned, ink, ctx.theme));
+        }
         let mut used = h;
         if open {
-            used += s.s1;
+            used += if mem.excerpt.is_empty() { gap } else { s.s1 };
             if !mem.excerpt.is_empty() {
                 let quote_x = text_x + s.s3;
                 let quote_w = (w - s.s2 * 2. - s.s3).max(1.);
@@ -519,6 +648,36 @@ impl MemoryList {
                         .passive(AccessRole::StaticText),
                 );
                 used += qh + s.s2;
+            }
+            if let Some(answer) = answer {
+                let label = "Try without this";
+                let width = if ctx.compact {
+                    w - s.s2 * 2.
+                } else {
+                    super::button_width(label, m, ctx).min(w - s.s2 * 2.)
+                };
+                let button = Rect::new(text_x, y + used, width, m.row);
+                let hint = "This memory stays saved.";
+                d.stop(
+                    Stop::new(RETRY + k, button, label)
+                        .described(format!("{text}. {hint}"))
+                        .chrome(Chrome::Button(ButtonVariant::Primary))
+                        .disabled(answer.waiting),
+                );
+                let remaining = w - s.s2 * 2. - width - s.s3;
+                if width_of(hint, m.label, FontWeight::Medium) <= remaining {
+                    d.text(
+                        Rect::new(button.right() + s.s3, button.y, remaining, m.row),
+                        hint,
+                        m.label,
+                        p.muted,
+                    );
+                } else {
+                    let below = Rect::new(text_x, button.bottom() + s.s1, w - s.s2 * 2., label_h);
+                    d.text_center(below, hint, m.label, p.muted);
+                    used += s.s1 + label_h;
+                }
+                return used + m.row + s.s2;
             }
             let (rects, bh) =
                 button_row(text_x, y + used, w - s.s2 * 2., &["Edit", "Forget"], m, ctx);
@@ -681,15 +840,21 @@ impl Model for MemoryList {
         let visible = &self.matches().rows;
         let total = self.memories.len();
         let head_h = font::line_height(m.copy).max(s.s6);
-        let summary = if self.query().is_empty() {
+        let summary = if self.query().is_empty() || self.used_view().is_some() {
             count(self.kept(), "memory", "memories")
         } else {
             let found = self.matches().found;
             format!("{found} of {} match", self.kept())
         };
-        let sw = width_of(&summary, m.label, FontWeight::Medium);
+        let show_count =
+            self.answer.is_none() || (self.used_view().is_none() && !self.query().is_empty());
+        let sw = if show_count {
+            width_of(&summary, m.label, FontWeight::Medium)
+        } else {
+            0.
+        };
         let title_w = width_of(&self.title, m.copy, FontWeight::SemiBold);
-        let beside = title_w + s.s2 + sw <= iw;
+        let beside = !show_count || title_w + s.s2 + sw <= iw;
         let line = if beside {
             d.strong(
                 Rect::new(x, y, iw - sw - s.s2, head_h),
@@ -705,7 +870,9 @@ impl Model for MemoryList {
             y += head_h;
             Rect::new(x, y, sw.min(iw), font::line_height(m.label))
         };
-        d.text(line, &summary, m.label, p.muted);
+        if show_count {
+            d.text(line, &summary, m.label, p.muted);
+        }
         let undo = total - self.kept();
         let says = if undo > 0 {
             let undo = count(undo, "forgotten memory", "forgotten memories");
@@ -713,29 +880,85 @@ impl Model for MemoryList {
         } else {
             summary
         };
-        announce(&mut d, SUMMARY, line, &says);
-        y += line.height + s.s2;
-        if total == 0 {
-            let text = "Nothing is remembered yet. What the agent learns shows up here, and you \
-                        decide what it keeps.";
-            let h = d.para(x, y, iw, text, m.copy, p.muted);
-            d.stop(Stop::new(DETAIL, Rect::new(x, y, iw, h), text).passive(AccessRole::StaticText));
-            y += h;
-        } else {
-            let active = self.shell.nav.focus_key(ctx, self.shell.id) == Some(SEARCH);
-            let state = (active, self.shell.nav.hover == Some(SEARCH));
-            let empty = self.query().is_empty();
-            let field = Rect::new(x, y, iw, m.row);
-            search_field(&mut d, SEARCH, field, "Search memory", empty, state, &m, t);
-            y += m.row + s.s2;
+        if show_count {
+            announce(&mut d, SUMMARY, line, &says);
+        } else if undo > 0 {
+            announce(&mut d, SUMMARY, Rect::new(x, y, iw, head_h), &says);
         }
-        if total > 0 && visible.is_empty() {
-            let text = format!("Nothing matches “{}”.", one_line(self.query()));
-            let h = d.para(x, y, iw, &text, m.copy, p.muted);
-            d.stop(
-                Stop::new(DETAIL, Rect::new(x, y, iw, h), &text).passive(AccessRole::StaticText),
-            );
-            y += h;
+        y += line.height + s.s2;
+        if let Some(a) = &self.answer {
+            let tx = x + s.s4;
+            let quote = if a.text.trim().is_empty() {
+                "Answer unavailable"
+            } else {
+                &a.text
+            };
+            let h = d.para(tx, y, iw - s.s4, quote, t.type_scale.copy_lg, p.text);
+            d.rect(Rect::new(x + s.s1, y, s.s1, h), s.s0_5, Some(p.muted), None);
+            announce(&mut d, ANSWER, Rect::new(tx, y, iw - s.s4, h), quote);
+            y += h + s.s3;
+            let used = self.matches().used;
+            let here = format!("Used here {used}");
+            let all = format!("All {}", self.kept());
+            let (buttons, bh) = button_row(x, y, iw, &[&here, &all], &m, ctx);
+            for (r, (key, label, on)) in buttons
+                .into_iter()
+                .zip([(USED, here, a.only_used), (ALL, all, !a.only_used)])
+            {
+                d.stop(
+                    Stop::new(key, r, label)
+                        .chrome(Chrome::Choice(on))
+                        .semantics(Semantics::new(AccessRole::Button).pressed(on))
+                        .disabled(self.editing.is_some()),
+                );
+            }
+            y += bh + s.s2;
+            let notice = if a.waiting {
+                "Trying again…".to_owned()
+            } else if !a.error.is_empty() {
+                a.error.clone()
+            } else if a.only_used && a.reported > used {
+                format!(
+                    "{} changed or unavailable.",
+                    count(a.reported - used, "memory", "memories")
+                )
+            } else if a.only_used && a.reported == 0 {
+                "No memories reported for this answer.".into()
+            } else {
+                String::new()
+            };
+            if !notice.is_empty() {
+                let h = d.para(x, y, iw, &notice, m.copy, p.muted);
+                announce(&mut d, NOTICE, Rect::new(x, y, iw, h), &notice);
+                y += h + s.s2;
+            }
+        }
+        if self.used_view().is_none() {
+            if total == 0 {
+                let text = "Nothing is remembered yet. What the agent learns shows up here, and you \
+                        decide what it keeps.";
+                let h = d.para(x, y, iw, text, m.copy, p.muted);
+                d.stop(
+                    Stop::new(DETAIL, Rect::new(x, y, iw, h), text).passive(AccessRole::StaticText),
+                );
+                y += h;
+            } else {
+                let active = self.shell.nav.focus_key(ctx, self.shell.id) == Some(SEARCH);
+                let state = (active, self.shell.nav.hover == Some(SEARCH));
+                let empty = self.query().is_empty();
+                let field = Rect::new(x, y, iw, m.row);
+                search_field(&mut d, SEARCH, field, "Search memory", empty, state, &m, t);
+                y += m.row + s.s2;
+            }
+            if total > 0 && visible.is_empty() {
+                let text = format!("Nothing matches “{}”.", one_line(self.query()));
+                let h = d.para(x, y, iw, &text, m.copy, p.muted);
+                d.stop(
+                    Stop::new(DETAIL, Rect::new(x, y, iw, h), &text)
+                        .passive(AccessRole::StaticText),
+                );
+                y += h;
+            }
         }
         // Pinned rows are always first.
         let split = visible.first().is_some_and(|&i| self.memories[i].pinned)
@@ -796,6 +1019,27 @@ impl Model for MemoryList {
                 self.save();
             }
             CANCEL => self.stop_editing(),
+            USED | ALL => {
+                if let Some(a) = &mut self.answer {
+                    a.only_used = key == USED;
+                    self.matches.take();
+                    self.shown = PAGE;
+                }
+            }
+            RETRY.. => {
+                if let (Some(a), Some(i)) = (&mut self.answer, at) {
+                    let mem = &self.memories[i];
+                    if a.only_used
+                        && !a.waiting
+                        && a.serials.contains(&mem.serial)
+                        && mem.undo_ms.is_none()
+                    {
+                        a.waiting = true;
+                        a.request = Some(mem.id.clone());
+                        a.error.clear();
+                    }
+                }
+            }
             MORE => self.shown += PAGE,
             EDIT | FORGET => {
                 if let Some(id) = self.open.clone() {

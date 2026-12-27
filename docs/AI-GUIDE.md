@@ -210,7 +210,7 @@ All of them treat text from a model as untrusted, queue what the person did (`wh
 | Two to four answers side by side | `ResponseCompare` | `ResponseCompare::new(vec![ComparedAnswer::new("a", "Swift 3")])`, `with_blind(true)`, `push_text` while it streams, `set_state`, `CompareEvent::{Voted, Stop, Retry}` |
 | How sure a model was of each word | `TokenView` | `TokenView::new(vec![ScoredToken::new("Paris", 0.92)])`, `with_branching(true)` for `TokenEvent` |
 | Prompt with variables to fill in | `PromptTemplate` | `PromptTemplate::new("Write to {{name}}")` `.with_variable(PromptVariable::new("name"))`, `problem(name)`, `rendered()`, `take_submitted()` |
-| What the agent remembers | `MemoryList` | `MemoryList::new(vec![MemoryEntry::new("food", "Eats no nuts")])`, `MemoryEvent::{Pinned, Edited, Forgotten}`; forgetting can be undone for 8 s |
+| Browse agent memory, inspect what an answer used and retry without a saved fact | `MemoryList` | `MemoryList::new(vec![MemoryEntry::new("food", "Eats no nuts")])`, `with_answer(text, ids)`, `take_retry_without()`, `set_answer`, `retry_failed`, `MemoryEvent::{Pinned, Edited, Forgotten}`. Forgetting can be undone for 8 s |
 | A picture being generated | `ImageGeneration` | `ImageGeneration::new(prompt)`, `set_state`, `set_progress`, `set_preview`, `finish(images)`, `with_pictures(images)` for a saved one, `ImageGenerationEvent` |
 | Test cases by models | `EvalBoard` | `EvalBoard::new(["Swift 3"]).with_cases(cases)`, `EvalScore::new(0.81).with_interval(0.74, 0.88).with_baseline(0.9)` |
 | Agent handoffs, parallel work and missing contributions at a join | `HandoffGraph` | `HandoffGraph::new(agents, handoffs)`, `with_join(recipient, contributors)`, `set_agent`, `set_handoff_state`, `take_opened()` |
