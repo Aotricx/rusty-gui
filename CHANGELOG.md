@@ -9,6 +9,7 @@
 - **`List::is_choosing`** tells when to offer commands for several rows.
 - **`Card::with_action(true)`** makes a card one accessible button. Add an icon or avatar and use `with_subtitle_lines` to wrap descriptions in a fitting grid.
 - **`SuggestionList::set_query`** marks each search word in titles and details and brings a distant match into view.
+- **`FileCollection`** supports choosing several files by mouse, keyboard or touch, renaming in rows and grids, and finding the files and visible folders for a drag. The application still makes every change to disk.
 - **A whole workplace app as an example.** `cargo run --release --example workplace` opens home, chat and mail with a reader and an editor, in a wide window and as on a phone (`--compact`). Everything works in memory. More screens follow.
 - **`TimeGrid::set_gap`** marks the missing hour when clocks move forward. The cursor skips it, presses and drags cannot start there, and screen readers announce the skipped times.
 - **`PageColumns`** shows folders, a list and what was chosen in it side by side, and one at a time on a phone.
