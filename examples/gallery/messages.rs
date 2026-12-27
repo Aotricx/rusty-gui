@@ -5,6 +5,7 @@ use rusty_gui::prelude::*;
 pub const SAMPLES: &[(&str, fn() -> Box<dyn Widget>)] = &[
     ("attachment-tray", attachments),
     ("message-bubble", bubbles),
+    ("operation-row", operations),
     ("reaction-strip", reactions),
     ("symbol-grid", symbols),
 ];
@@ -155,5 +156,43 @@ fn reactions() -> Box<dyn Widget> {
     ]);
     Box::new(Demo(strip, |s: &mut ReactionStrip| {
         s.take_toggle().is_some()
+    }))
+}
+
+fn operations() -> Box<dyn Widget> {
+    let mut upload = OperationRow::new("upload", "Sending field notes");
+    upload.set_state(OperationState::Working);
+    upload.set_progress(7, Some(10));
+    upload.set_actions([("cancel", "Cancel")]);
+    let mut sync = OperationRow::new("sync", "Updating maps");
+    sync.set_state(OperationState::Paused);
+    sync.set_progress(2, Some(4));
+    sync.set_detail("Connection lost. Your changes are saved on this device.");
+    sync.set_actions([("retry", "Try again"), ("later", "Later")]);
+    let upload = shared(upload);
+    let sync = shared(sync);
+    let page = Column::new().push(upload.clone()).push(sync.clone());
+    Box::new(Demo(page, move |_: &mut Column| {
+        for row in [&upload, &sync] {
+            let mut row = row.borrow_mut();
+            if let Some((_, key)) = row.take_action() {
+                row.set_pending(false);
+                if key == "retry" {
+                    row.set_state(OperationState::Complete);
+                    row.set_progress(4, Some(4));
+                    row.set_detail("Maps are up to date.");
+                } else {
+                    row.set_state(OperationState::Paused);
+                    row.set_detail(if key == "later" {
+                        "Update postponed."
+                    } else {
+                        "Transfer stopped."
+                    });
+                }
+                row.set_actions([] as [(&str, &str); 0]);
+                return true;
+            }
+        }
+        false
     }))
 }

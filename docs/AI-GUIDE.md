@@ -218,6 +218,7 @@ Guide: [guides.md](site/guides.md). See `examples/guides.rs`.
 | Draft and received attachments | `AttachmentTray` | Give each `AttachmentItem` a stable ID, optional size and thumbnail. Set `with_actions` for Preview, Save, Reveal or Remove. Apply `take_event()` to the matching draft and refresh with `set_items`. |
 | Searchable emoji and symbol catalog | `SymbolGrid` | Supply `SymbolItem::new(id, glyph, name, group).with_aliases(names)`. Use `set_group`, `set_recent`, `show_recent` and `take_picked`. Give the page one `Scrollable` for long catalogs. |
 | Reactions with people and counts | `ReactionStrip` | Supply `ReactionItem::new(id, glyph, count, mine).with_participants(names)`. `take_toggle()` returns the ID and desired state. Reconcile success or rejection with `set_counts`. |
+| Jobs and transfers with actions | `OperationRow` | Set `set_state`, `set_progress(done, total)`, `set_detail` and `set_actions`. After handling `take_action()`, acknowledge with `set_pending(false)`. Only state changes are live announcements. |
 | Messages with an undo, above a window | `ToastStack::new(root)` | `push(Toast::new("Archived").with_id("m1").with_action("Undo"))`, `Toast::working` then `update(id, toast)`, `ToastEvent::{Action, Closed}` |
 | A tour of a window | `GuidedTour::new(root, steps)` | `TourStep::new(title, text).at("label of a widget")`, `start()`, `take_ended()` |
 | The steps of a longer task | `Stepper` | `Stepper::new([Step::new("Cart")])`, `advance`, `back`, `set_error`, `with_vertical(true)`, `take_chosen()` |

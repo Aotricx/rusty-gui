@@ -195,6 +195,7 @@ pub use widgets::{
     CompareSlider, GuidedTour, KanbanBoard, KanbanCard, KanbanColumn, KanbanMove, Step, Stepper,
     Toast, ToastEvent, ToastPlace, ToastStack, TourEnd, TourStep,
 };
+pub use widgets::{OperationRow, OperationState};
 pub use widgets::{ReactionItem, ReactionStrip};
 pub use widgets::{SymbolGrid, SymbolItem};
 // Characters and reactions.

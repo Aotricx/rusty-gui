@@ -167,6 +167,7 @@ pub use crate::widgets::{
     CompareSlider, GuidedTour, KanbanBoard, KanbanCard, KanbanColumn, KanbanMove, Step, Stepper,
     Toast, ToastEvent, ToastPlace, ToastStack, TourEnd, TourStep,
 };
+pub use crate::widgets::{OperationRow, OperationState};
 pub use crate::widgets::{ReactionItem, ReactionStrip};
 pub use crate::widgets::{SymbolGrid, SymbolItem};
 // Characters and reactions.
