@@ -235,3 +235,10 @@ Open Morning round on a weekday, or move it with **M**, the arrow keys and
 **Enter**. Choose **This one**, **This and following** or **All events** when
 moving, saving or deleting. Cancel returns to the draft. **Undo** restores
 the previous dates and details together.
+
+## Updating extensions
+
+In **Extensions**, choose **Refresh** to check the catalog. **Update all** includes
+installed extensions hidden by a filter. The first batch loses the Quick polls
+download. Choose **Retry update** to finish that one. A disabled extension stays
+off after an update.

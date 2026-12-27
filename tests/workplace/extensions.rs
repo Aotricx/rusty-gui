@@ -209,3 +209,28 @@ fn extensions_empty_catalog_has_no_stale_actions() {
     assert!(!there(&mut host, "Remove"));
     assert!(host.audit().is_empty());
 }
+
+#[test]
+fn refreshing_and_updating_the_whole_catalog_keeps_successes_on_retry() {
+    let (mut host, store) = start("extensions", Theme::default_light(), true);
+    press(&mut host, "Refresh");
+    assert!(there(&mut host, "Checking for updates"));
+    settle(&mut host);
+    press(&mut host, "Search extensions");
+    host.type_text("tide");
+    settle(&mut host);
+    press(&mut host, "Update all");
+    assert!(there(&mut host, "Update progress"));
+    assert!(host.audit().is_empty());
+    host.step_tick(1500.);
+    settle(&mut host);
+    assert!(extension(&store, "timer").newer.is_none());
+    assert!(extension(&store, "polls").newer.is_some());
+    assert!(there(&mut host, "Quick polls could not update"));
+    press(&mut host, "Retry update");
+    host.step_tick(1500.);
+    settle(&mut host);
+    assert!(extension(&store, "polls").newer.is_none());
+    assert!(there(&mut host, "All up to date"));
+    assert!(!there(&mut host, "Update all"));
+}
