@@ -842,6 +842,8 @@ impl Widget for List {
                     let open = matches!(key, Key::Enter | Key::Character(' '));
                     if modifiers.shift && !open {
                         self.choose(i, modifiers);
+                    } else if modifiers.primary() && matches!(key, Key::ArrowUp | Key::ArrowDown) {
+                        self.move_cursor(i);
                     } else {
                         self.choose_one(i);
                     }
