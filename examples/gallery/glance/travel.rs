@@ -52,6 +52,17 @@ pub const MOMENTS: &[(&str, Make)] = &[
         let card = departures(7, false);
         Box::new(card.with_size(size).with_state(state))
     }),
+    ("moved", |size, state| {
+        let to = Departure::new("7", "Harbor", 10 * 60 + 42).with_platform("Stand D");
+        let next = Departure::new("12", "North Tor", 10 * 60 + 51);
+        let card = DepartureCard::new(624., 6., [to.with_platform_change(true), next]);
+        Box::new(card.with_size(size).with_state(state))
+    }),
+    ("plain", |size, state| {
+        let all = [42, 51, 62, 82].map(|m| Departure::new("7", "Harbor", 600 + m));
+        let card = DepartureCard::new(624., 6., all);
+        Box::new(card.with_size(size).with_state(state))
+    }),
     ("missed", |size, state| {
         let mut card = departures(0, true);
         card.set_now(10. * 60. + 27.5);

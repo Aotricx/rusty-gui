@@ -318,8 +318,9 @@ The dial begins at now and goes around in 30 minutes, or in 60 when more are lef
 time you still have, the dots are the way on foot, and the ring at their end is the departure.
 
 A departure that is cancelled, or too close to reach on foot, makes room for the next one, and the
-card says why. Call `set_departures` when a delay arrives. Screen readers hear a new departure, a
-delay or a cancellation at once, but not every minute that passes.
+card says why. Call `set_departures` when a delay arrives, and add
+`with_platform_change(true)` when it leaves from another platform. Screen readers hear a new
+departure, a delay, another platform or a cancellation at once, but not every minute that passes.
 
 Press **I am on my way** in the large size, and the card stays with that departure and counts the
 minutes until it leaves. It lets go when that one has left or is cancelled. `take_change` tells

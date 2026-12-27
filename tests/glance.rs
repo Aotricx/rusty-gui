@@ -383,6 +383,12 @@ fn a_departure_says_when_to_leave_and_goes_to_the_next_one_with_a_reason() {
     assert!(news(&mut h).contains("5 min late"));
     assert!(settle(&mut h) > 0);
 
+    // Another platform is told with its name.
+    let [first, second] = delayed(5, false);
+    let moved = first.with_platform("Stand D").with_platform_change(true);
+    h.widget.set_departures([moved, second]);
+    assert!(news(&mut h).contains("Now from Stand D"));
+
     // Too late on foot, and cancelled: the next one, with the reason.
     h.widget.set_departures(delayed(0, false));
     h.widget.set_now(605.);

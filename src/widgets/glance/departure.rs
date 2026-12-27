@@ -9,7 +9,7 @@ const MORE: usize = 3;
 const STOPS: usize = 4;
 const ROWS: usize = 5;
 const GOING: &str = "going";
-/// The list of the large size shows this many.
+/// The list of the large size shows this many, and one more where no stops need the room.
 const LISTED: usize = 3;
 /// The dial goes once around in this many minutes, or in twice as many.
 const ROUND: f32 = 30.;
@@ -22,6 +22,7 @@ pub struct Departure {
     planned: u16,
     delay: i16,
     from: String,
+    moved: bool,
     cancelled: bool,
     last: bool,
     stops: Vec<String>,
@@ -38,6 +39,7 @@ impl Departure {
             planned,
             delay: 0,
             from: String::new(),
+            moved: false,
             cancelled: false,
             last: false,
             stops: Vec::new(),
@@ -54,6 +56,13 @@ impl Departure {
     #[must_use]
     pub fn with_platform(mut self, name: impl Into<String>) -> Self {
         self.from = name.into();
+        self
+    }
+    /// Tells that the platform is not the usual or the announced one, so that nobody waits at the
+    /// wrong place. [`with_platform`](Self::with_platform) names the new one.
+    #[must_use]
+    pub fn with_platform_change(mut self, changed: bool) -> Self {
+        self.moved = changed;
         self
     }
     /// Marks a departure that does not take place.
@@ -97,7 +106,7 @@ impl Departure {
 }
 
 /// The words of a [`DepartureCard`], in English until the app sets others. `{time}` stands for a
-/// time and `{n}` for a number of minutes.
+/// time, `{n}` for a number of minutes and `{place}` for a platform.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DepartureWords {
     /// Spoken name of the card.
@@ -116,6 +125,8 @@ pub struct DepartureWords {
     pub departs: String,
     /// A delay.
     pub late: String,
+    /// Another platform than usual.
+    pub moved: String,
     /// Before the timetable.
     pub early: String,
     /// Why the card shows a later one.
@@ -146,6 +157,7 @@ impl Default for DepartureWords {
             now: "Now".into(),
             departs: "Departs {time}".into(),
             late: "{n} min late".into(),
+            moved: "Now from {place}".into(),
             early: "{n} min early".into(),
             was_cancelled: "{time} is cancelled".into(),
             missed: "Too late for {time}".into(),
@@ -369,6 +381,14 @@ impl DepartureCard {
         };
         Some(words.replace("{n}", &d.delay.unsigned_abs().to_string()))
     }
+    /// Where it leaves, and whether that is news.
+    fn place(&self, d: &Departure) -> (String, bool) {
+        if d.moved && !d.from.is_empty() {
+            (self.words.moved.replace("{place}", &d.from), true)
+        } else {
+            (d.from.clone(), false)
+        }
+    }
     /// Why the card does not show an earlier one: in full and in short.
     fn reason(&self) -> Option<Vec<String>> {
         let d = self.skipped()?;
@@ -384,6 +404,12 @@ impl DepartureCard {
     /// The one thing worth knowing about the chosen one, and whether it is bad news.
     fn note(&self) -> Option<(Vec<String>, bool)> {
         let chosen = self.chosen();
+        // The other sizes name the platform anyway.
+        if let Some(d) = chosen.filter(|_| self.card.size() == GlanceSize::Small) {
+            if let (place, true) = self.place(d) {
+                return Some((vec![place, d.from.clone()], true));
+            }
+        }
         if let Some(late) = chosen.and_then(|d| self.delay_words(d)) {
             return Some((vec![late], true));
         }
@@ -408,7 +434,7 @@ impl DepartureCard {
                         .replace("{time}", &Self::time(d.expected())),
                 );
             }
-            said.push(d.from.clone());
+            said.push(self.place(d).0);
             said.extend(self.delay_words(d));
             if d.last {
                 said.push(self.words.last.clone());
@@ -416,17 +442,21 @@ impl DepartureCard {
         }
         spoken(said.iter().map(String::as_str))
     }
+    fn has_stops(&self) -> bool {
+        self.chosen().is_some_and(|d| d.stops.len() > 1)
+    }
     /// The next departures that did not leave yet, with the chosen one among them.
     fn listed(&self) -> Vec<usize> {
+        let most = LISTED + usize::from(!self.has_stops());
         let mut all: Vec<_> = (0..self.departures.len())
             .filter(|i| !self.is_gone(&self.departures[*i]))
             .collect();
         if let Some(at) = self.pick().and_then(|i| all.iter().position(|k| *k == i)) {
-            if at >= LISTED {
-                all.drain(..=at - LISTED);
+            if at >= most {
+                all.drain(..=at - most);
             }
         }
-        all.truncate(LISTED);
+        all.truncate(most);
         all
     }
     fn paint_dial(&self, c: &mut Canvas<'_>, r: Rect, t: &Theme) {
@@ -683,23 +713,30 @@ impl DepartureCard {
             }
             let walk = (self.walk.ceil() as u32).to_string();
             let walk = self.words.walk.replace("{n}", &walk);
-            let where_from = match (d.from.is_empty(), self.going.is_some()) {
-                (true, true) => Vec::new(),
-                (true, false) => vec![walk],
-                (false, true) => vec![d.from.clone()],
-                (false, false) => {
-                    let both = format!("{}  \u{b7}  {walk}", d.from);
-                    let wide = font::measure_text(&both, a.meta, regular).width > r.width;
-                    // Without a note there is a line for each.
-                    if wide && self.note().is_none() {
-                        lines.push((vec![d.from.clone()], p.muted, regular));
-                        vec![walk]
-                    } else {
-                        vec![both, d.from.clone()]
-                    }
-                }
+            let (place, moved) = self.place(d);
+            let (ink, weight) = match moved {
+                true if state.is_live() => (p.warning, FontWeight::Medium),
+                true => (p.muted, FontWeight::Medium),
+                false => (p.muted, regular),
             };
-            lines.push((where_from, p.muted, regular));
+            let walks = self.going.is_none();
+            let mut own_line = true;
+            if walks && !moved && !place.is_empty() {
+                let both = format!("{place}  \u{b7}  {walk}");
+                // Without a note there is a line for each.
+                own_line = font::measure_text(&both, a.meta, regular).width > r.width;
+                if !own_line {
+                    lines.push((vec![both], ink, weight));
+                }
+            }
+            if own_line {
+                if !place.is_empty() {
+                    lines.push((vec![place, d.from.clone()], ink, weight));
+                }
+                if walks && (d.from.is_empty() || self.note().is_none()) {
+                    lines.push((vec![walk], p.muted, regular));
+                }
+            }
         }
         if let Some((note, bad)) = self.note() {
             let ink = if bad && state.is_live() {
@@ -709,7 +746,6 @@ impl DepartureCard {
             };
             lines.push((note, ink, FontWeight::Medium));
         }
-        lines.retain(|l| !l.0.is_empty());
         let step = row + t.spacing.s0_5;
         // Medium has them at the foot of the card, Large right below the advice.
         let top = if self.card.size() == GlanceSize::Medium {
@@ -822,8 +858,14 @@ impl Widget for DepartureCard {
                 more = Rect::new(x, words.bottom() - below, width, below);
             }
             GlanceSize::Large => {
-                let tall = s.s8 + s.s1;
                 let count = self.listed().len();
+                let has_stops = self.has_stops();
+                let mut tall = s.s8 + s.s1;
+                if !has_stops {
+                    // The rows take the room of the stops.
+                    let room = words.height - words.width * 0.5 - s.s3;
+                    tall = (room / count.max(1) as f32).clamp(tall, s.s8 + s.s6);
+                }
                 // One alone is already in the words, so it needs no list.
                 let list = count > 1;
                 let mut y = words.bottom();
@@ -832,7 +874,6 @@ impl Widget for DepartureCard {
                     rows = Rect::new(words.x, y + s.s2 - high, words.width, high);
                     y = rows.y - s.s3;
                 }
-                let has_stops = self.chosen().is_some_and(|d| d.stops.len() > 1);
                 let string = s.s2 + s.s3 + line(a.meta);
                 let button = ctx.control_height();
                 let any = self.chosen().is_some();
