@@ -1190,7 +1190,7 @@ fn letters() -> (Shared<Scrollable<Slot>>, Slot, Option<u64>) {
     (shared(Scrollable::new(inside.clone())), inside, None)
 }
 /// What a key does with the chosen or open conversation.
-fn command(key: Key, m: Modifiers) -> Option<&'static str> {
+pub(super) fn command(key: Key, m: Modifiers) -> Option<&'static str> {
     let Key::Character(c) = key else {
         let delete = matches!(key, Key::Delete | Key::Backspace) && m == Modifiers::default();
         return delete.then_some("delete");

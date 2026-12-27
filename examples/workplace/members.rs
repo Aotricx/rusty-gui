@@ -1,5 +1,5 @@
 //! Membership follows the same group in conversations and in the sharing dialog.
-use super::{data::*, parts::*, sharing::pick};
+use super::{data::*, parts::*};
 use rusty_gui::prelude::*;
 use std::collections::BTreeSet;
 
@@ -56,12 +56,6 @@ impl Data {
     }
 }
 
-struct Member {
-    person: usize,
-    role: Shared<PickList>,
-    remove: Shared<IconButton>,
-}
-
 pub struct Members {
     desk: Desk,
     columns: Shared<PageColumns>,
@@ -69,7 +63,10 @@ pub struct Members {
     name: Shared<ComboBox>,
     add: Shared<Button>,
     roster: Slot,
-    rows: Vec<Member>,
+    permissions: Shared<PermissionMatrix>,
+    remove: Shared<Button>,
+    person: Shared<PickList>,
+    people: Vec<usize>,
 }
 
 impl Members {
@@ -102,7 +99,13 @@ impl Members {
                 name,
                 add,
                 roster,
-                rows: vec![],
+                permissions: shared(PermissionMatrix::new(
+                    ["Shared files", "Manage members"],
+                    [] as [&str; 0],
+                )),
+                person: shared(PickList::new([] as [&str; 0])),
+                remove: shared(Button::new("Remove member")),
+                people: vec![],
             },
             columns,
         )
@@ -135,55 +138,47 @@ impl Screen for Members {
         self.columns
             .borrow_mut()
             .set_title(1, format!("{} members", chat.title));
-        self.rows.clear();
-        let mut content=Column::new().with_gap(s.s3)
-            .push(SectionTitle::new(format!("{} people",chat.people.len())))
-            .push(Text::new("Members get access to items shared with the group. Managers can also invite and remove people.").tone(Tone::Neutral))
-            .push(Rule::horizontal());
-        for &i in &chat.people {
-            let person = data.person(i);
-            let avatar = data
-                .face(person.name)
-                .with_status(super::chat::status(person.presence));
-            let words = Column::new()
-                .with_gap(0.)
-                .push(
-                    Text::new(person.name)
-                        .weight(FontWeight::Medium)
-                        .with_tab_stop(false),
-                )
-                .push(
-                    Text::new(person.role)
-                        .tone(Tone::Neutral)
-                        .with_tab_stop(false),
-                );
-            let mut row = Row::new()
-                .with_gap(s.s2)
-                .with_align(Alignment::Center)
-                .push(avatar)
-                .push_sized(words, rest());
+        let people: Vec<_> = chat.people.iter().copied().filter(|&i| i != ME).collect();
+        if self.people == people
+            && chat.people.iter().enumerate().all(|(row, &i)| {
+                self.permissions.borrow().granted(1, row) == Some(data.manages(chat.id, i))
+            })
+        {
+            return;
+        }
+        let names = chat.people.iter().map(|&i| data.person(i).name);
+        let mut permissions = PermissionMatrix::new(["Shared files", "Manage members"], names);
+        for (row, &i) in chat.people.iter().enumerate() {
+            permissions = permissions
+                .with_grant(0, row, true)
+                .with_lock_reason(0, row, "Everyone in this space can see its shared files.")
+                .with_grant(1, row, data.manages(chat.id, i));
             if i == ME {
-                row = row.push(Text::new("You · Owner").tone(Tone::Neutral));
-            } else {
-                let role = pick(
-                    &format!("Role for {}", person.name),
-                    ["Member", "Manager"],
-                    usize::from(data.manages(chat.id, i)),
-                );
-                let remove = shared(
-                    IconButton::new(IconName::Close, format!("Remove {}", person.name))
-                        .with_variant(IconButtonVariant::Ghost),
-                );
-                row = row
-                    .push_sized(role.clone(), wide(Length::Fixed(s.s8 * 4.)))
-                    .push(remove.clone());
-                self.rows.push(Member {
-                    person: i,
-                    role,
-                    remove,
-                });
+                permissions =
+                    permissions.with_lock_reason(1, row, "The owner always manages the space.");
             }
-            content = content.push_sized(row, rest());
+        }
+        self.people = people;
+        *self.person.borrow_mut() = PickList::new(self.people.iter().map(|&i| data.person(i).name))
+            .with_placeholder("Choose a member")
+            .with_label("Choose a member");
+        *self.permissions.borrow_mut() = permissions;
+        let mut content = Column::new()
+            .with_gap(s.s3)
+            .push(SectionTitle::new(format!("{} people", chat.people.len())))
+            .push(
+                Text::new("You own this space. Managers can invite and remove people.")
+                    .tone(Tone::Neutral),
+            )
+            .push_sized(self.permissions.clone(), rest());
+        if !self.people.is_empty() {
+            content = content.push_sized(Rule::horizontal(), rest()).push_sized(
+                Column::new()
+                    .with_gap(s.s2)
+                    .push_sized(self.person.clone(), rest())
+                    .push(self.remove.clone()),
+                rest(),
+            );
         }
         put(&self.roster, content);
     }
@@ -203,16 +198,32 @@ impl Screen for Members {
             self.name.borrow_mut().clear();
             root.focus(self.name.id());
         }
-        for member in &self.rows {
-            if let Some(choice) = member.role.borrow_mut().take_changed() {
-                data.manage(key, member.person, choice == 1);
+        let mut permissions = self.permissions.borrow_mut();
+        if permissions.take_changed() {
+            let members = data.chat(key).map(|c| c.people.clone()).unwrap_or_default();
+            for (row, person) in members.into_iter().enumerate() {
+                if person != ME {
+                    if let Some(on) = permissions.granted(1, row) {
+                        if on != data.manages(key, person) {
+                            data.manage(key, person, on);
+                        }
+                    }
+                }
             }
-            if member.remove.borrow_mut().was_clicked() {
-                let undo = data.remove_member(key, member.person);
-                self.desk
-                    .say(format!("{} removed", data.person(member.person).name), undo);
-                root.focus(self.name.id());
-            }
+        }
+        if self.remove.borrow_mut().was_clicked() {
+            let Some(&person) = self
+                .person
+                .borrow()
+                .selected()
+                .and_then(|i| self.people.get(i))
+            else {
+                return self.desk.trouble("Choose a member first.");
+            };
+            let undo = data.remove_member(key, person);
+            self.desk
+                .say(format!("{} removed", data.person(person).name), undo);
+            root.focus(self.name.id());
         }
     }
 }

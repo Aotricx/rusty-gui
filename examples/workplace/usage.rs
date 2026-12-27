@@ -107,7 +107,52 @@ impl Data {
     }
 }
 
+/// Each report copies just the rows still switched on, at the displayed position.
+#[derive(Default)]
+pub(super) struct Export {
+    chart: Option<Shared<SeriesChart>>,
+    button: Option<Shared<Button>>,
+}
+impl Export {
+    pub(super) fn view(&mut self, chart: SeriesChart) -> Column {
+        let chart = shared(chart.with_legend());
+        let button = shared(Button::new("Copy CSV"));
+        self.chart = Some(chart.clone());
+        self.button = Some(button.clone());
+        Column::new()
+            .with_gap(space().s2)
+            .push_sized(chart, rest())
+            .push(button)
+    }
+    pub(super) fn react(&self, desk: &Desk) {
+        let (Some(chart), Some(button)) = (&self.chart, &self.button) else {
+            return;
+        };
+        if !button.borrow_mut().was_clicked() {
+            return;
+        }
+        let csv = chart.borrow().shown_csv();
+        let rows = csv.lines().count().saturating_sub(1);
+        if rows == 0 {
+            return desk.trouble("Switch on a row to copy it.");
+        }
+        #[cfg(test)]
+        let mut clipboard = MemoryClipboard::new();
+        #[cfg(not(test))]
+        let mut clipboard = SystemClipboard::new();
+        if clipboard.write_text(&csv).is_err() {
+            return desk.trouble("Could not copy the report.");
+        }
+        desk.say(
+            format!("{rows} {} copied", if rows == 1 { "row" } else { "rows" }),
+            None,
+        );
+    }
+}
+
 pub struct Usage {
+    export: Export,
+    measure: Shared<SegmentedControl>,
     desk: Desk,
     columns: Shared<PageColumns>,
     update: Shared<Button>,
@@ -144,6 +189,14 @@ impl Usage {
                 update,
                 body,
                 displayed: None,
+                export: Export::default(),
+                measure: shared(
+                    SegmentedControl::new(vec![
+                        SegmentOption::new("actions", "Actions"),
+                        SegmentOption::new("tokens", "Tokens"),
+                    ])
+                    .with_label("Compare services by"),
+                ),
             },
             columns,
         )
@@ -154,7 +207,9 @@ impl Screen for Usage {
         if went_back(&self.columns, &self.desk) {
             return;
         }
-        let changed = self.period.borrow_mut().take_changed();
+        self.export.react(&self.desk);
+        let changed =
+            self.period.borrow_mut().take_changed() | self.measure.borrow_mut().take_changed();
         if self.update.borrow_mut().was_clicked() {
             if self.desk.store.borrow().online {
                 self.desk.store.borrow_mut().refresh_usage();
@@ -163,6 +218,7 @@ impl Screen for Usage {
             }
         }
         if changed {
+            self.displayed = None;
             self.refresh();
             root.repaint();
         }
@@ -206,20 +262,47 @@ impl Screen for Usage {
             .with_gap(s.s3)
             .push(quota("Hourly limit", report.hourly, 50, 60))
             .push(quota("Daily limit", report.daily, 650, 1440));
+        let tokens = self.measure.borrow().selected() == Some("tokens");
+        let plan = if tokens {
+            [220000., 60000., 36000.]
+        } else {
+            [250., 130., 270.]
+        };
+        let rows =
+            SERVICES
+                .into_iter()
+                .zip(report.services)
+                .zip(plan)
+                .map(|((name, total), goal)| {
+                    let used = if tokens { total.tokens } else { total.actions };
+                    (name, used as f64, Some(goal * days as f64))
+                });
+        let goals = SeriesChart::goals(
+            if tokens {
+                "Token budget"
+            } else {
+                "Planned actions"
+            },
+            rows,
+        )
+        .with_format(|n| count(n as u64));
+        let services = Column::new()
+            .with_gap(s.s3)
+            .push(SectionTitle::new("By service"))
+            .push(self.measure.clone())
+            .push_sized(self.export.view(goals), rest());
+        let people = breakdown(
+            "By person",
+            report
+                .people
+                .into_iter()
+                .enumerate()
+                .map(|(i, t)| (data.person(i).name, t)),
+        );
         let lists = Grid::fitting(320.)
             .with_gap(s.s6)
-            .push(breakdown(
-                "By person",
-                report
-                    .people
-                    .into_iter()
-                    .enumerate()
-                    .map(|(i, t)| (data.person(i).name, t)),
-            ))
-            .push(breakdown(
-                "By service",
-                SERVICES.into_iter().zip(report.services),
-            ));
+            .push(services)
+            .push(people);
         let date = |day| rusty_gui::locale::current().month_day(At(day * 1440).civil());
         let range = if days == 1 {
             date(end.day())

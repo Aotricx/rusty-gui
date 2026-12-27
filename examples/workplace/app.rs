@@ -488,25 +488,7 @@ impl Frame {
             screen.open(target);
         }
     }
-    /// Cmd or Ctrl with K searches, with 1 to 8 goes to a place of the rail and with a comma to the
-    /// settings. With Shift and a letter it gives a command.
-    fn shortcut(&self, key: Key, shift: bool) {
-        let Key::Character(c) = key else { return };
-        let c = c.to_ascii_uppercase();
-        let place = c.to_digit(10).and_then(|n| (n as usize).checked_sub(1));
-        let command = || COMMANDS.iter().find(|k| k.2.chars().eq([c]));
-        if shift {
-            if let Some(command) = command() {
-                self.desk.go(Target::Command(command.0));
-            }
-        } else if c == 'K' {
-            self.desk.go(Target::Command("search"));
-        } else if c == ',' {
-            self.desk.go(Target::Place("settings"));
-        } else if let Some(place) = place.and_then(|i| PLACES[..8].get(i)) {
-            self.desk.go(Target::Place(place.0));
-        }
-    }
+
     fn refresh(&mut self) {
         let store = self.desk.store.clone();
         let data = store.borrow();
@@ -588,8 +570,11 @@ impl Frame {
             }
         }
         if let Event::KeyDown { key, modifiers, .. } = event {
-            if modifiers.primary() && !modifiers.alt && !root.is_dialog_open() {
-                self.shortcut(*key, modifiers.shift);
+            if !root.is_dialog_open() {
+                let data = self.desk.store.borrow();
+                if let Some(target) = data.shortcuts.action(Keystroke::new(*key, *modifiers)) {
+                    self.desk.go(target);
+                }
             }
         }
         if let Some(screen) = self.screen() {

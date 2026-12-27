@@ -1,6 +1,7 @@
 //! The made-up team, and what lies in the app when it opens: a small group that prepares an
 //! exhibition about the sea.
 use super::data::*;
+use rusty_gui::{Frequency, RepeatRule};
 
 fn said(id: &mut u64, from: usize, at: At, text: &str) -> Said {
     *id += 1;
@@ -859,7 +860,7 @@ fn events() -> Vec<Appointment> {
         people: people.to_vec(),
         note: String::new(),
         online: false,
-        repeats: Repeats::Never,
+        repeats: RepeatRule::default(),
         answer: Answer::Yes,
         reminder: Some(15),
     };
@@ -878,7 +879,11 @@ fn events() -> Vec<Appointment> {
     };
     vec![
         Appointment {
-            repeats: Repeats::Daily,
+            repeats: RepeatRule {
+                frequency: Frequency::Weekly,
+                days: [true, true, true, true, true, false, false],
+                ..Default::default()
+            },
             ..event(
                 201,
                 "Morning round",
@@ -1003,7 +1008,10 @@ fn events() -> Vec<Appointment> {
             &[1],
         ),
         Appointment {
-            repeats: Repeats::Weekly,
+            repeats: RepeatRule {
+                frequency: Frequency::Weekly,
+                ..Default::default()
+            },
             ..event(
                 216,
                 "Round table",

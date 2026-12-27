@@ -29,15 +29,15 @@ fn calendar_saves_a_repeating_event_with_a_guest_and_undo_removes_the_series() {
     let (mut host, store) = wide("home");
     press(&mut host, "Plan an event");
     host.type_text("Check the lanterns");
-    press(&mut host, "Repeat");
-    for key in [Key::Home, Key::ArrowDown, Key::ArrowDown, Key::Enter] {
-        host.press_key(key);
-    }
     press(&mut host, "Guests");
     host.type_text("Grace Hopper");
     host.press_key(Key::Enter);
     settle(&mut host);
     calendar_item(&mut host, "Grace Hopper,");
+    let weekly = calendar_item(&mut host, "Weekly").id;
+    host.perform_accessibility_action(weekly, &rusty_gui::AccessAction::ScrollIntoView);
+    settle(&mut host);
+    press(&mut host, "Weekly");
     press(&mut host, "Save");
     let next = app::data::today() + 7;
     let meetings = store.borrow().events_between(next, next);
@@ -46,7 +46,7 @@ fn calendar_saves_a_repeating_event_with_a_guest_and_undo_removes_the_series() {
         .find(|e| e.title == "Check the lanterns")
         .unwrap();
     assert_eq!(saved.people, [1]);
-    assert_eq!(saved.repeats, app::data::Repeats::Weekly);
+    assert_eq!(saved.repeats.frequency, Frequency::Weekly);
     press(&mut host, "Undo");
     assert!(store.borrow().event(saved.id).is_none());
 }
@@ -283,6 +283,9 @@ fn calendar_all_day_event_can_be_removed_and_restored() {
     assert_eq!(event.to, app::data::at(1, 0, 0));
     let title = calendar_item(&mut host, "Gallery closed,").label;
     press(&mut host, &title);
+    let delete = calendar_item(&mut host, "Delete event").id;
+    host.perform_accessibility_action(delete, &rusty_gui::AccessAction::ScrollIntoView);
+    settle(&mut host);
     press(&mut host, "Delete event");
     assert!(store.borrow().event(event.id).is_none());
     press(&mut host, "Undo");
@@ -515,10 +518,10 @@ fn moving_one_date_out_of_a_series_keeps_its_dismissal() {
     let (mut host, _) = wide("day");
     let event = calendar_item(&mut host, "Lighting review,");
     press(&mut host, &event.label);
-    press(&mut host, "Repeat");
-    for key in [Key::Home, Key::ArrowDown, Key::ArrowDown, Key::Enter] {
-        host.press_key(key);
-    }
+    let weekly = calendar_item(&mut host, "Weekly").id;
+    host.perform_accessibility_action(weekly, &rusty_gui::AccessAction::ScrollIntoView);
+    settle(&mut host);
+    press(&mut host, "Weekly");
     settle(&mut host);
     press(&mut host, "Save");
     advance(&mut host, 21);
@@ -533,4 +536,31 @@ fn moving_one_date_out_of_a_series_keeps_its_dismissal() {
     press(&mut host, "Apply");
     advance(&mut host, 15);
     assert!(!there(&mut host, "Snooze"));
+}
+
+#[test]
+fn a_fortnightly_event_stops_after_two_dates() {
+    let (mut host, store) = wide("home");
+    press(&mut host, "Plan an event");
+    host.type_text("Water samples");
+    let weekly = calendar_item(&mut host, "Weekly").id;
+    host.perform_accessibility_action(weekly, &rusty_gui::AccessAction::ScrollIntoView);
+    settle(&mut host);
+    press(&mut host, "Weekly");
+    let after = calendar_item(&mut host, "After").id;
+    host.perform_accessibility_action(after, &rusty_gui::AccessAction::ScrollIntoView);
+    settle(&mut host);
+    press(&mut host, "Increase interval");
+    press(&mut host, "After");
+    assert!(host.audit().is_empty(), "{:?}", host.audit());
+    press(&mut host, "Save");
+    let day = app::data::today();
+    let dates = store
+        .borrow()
+        .events_between(day, day + 42)
+        .into_iter()
+        .filter(|e| e.title == "Water samples")
+        .map(|e| e.from.day())
+        .collect::<Vec<_>>();
+    assert_eq!(dates, [day, day + 14]);
 }

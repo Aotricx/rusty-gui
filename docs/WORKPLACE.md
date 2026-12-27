@@ -110,12 +110,15 @@ their notes in the list and on the pages. Yours always stay visible.
 
 In Settings, open Account and choose **View usage**. Pick a period to compare actions
 and tokens across people and services. The hourly and daily allowances always show
-the current window. **Refresh** advances the sample by a minute.
+the current window. Under **By service**, switch between actions and tokens
+to compare the period with the team's plan. Turn off rows to leave them out
+of **Copy CSV**. **Refresh** advances the sample by a minute.
 
 ## Monitoring
 
-Choose a time span to see file requests grouped by hour. Select a bar or use the
-arrow keys to inspect an operation. The error list names the people affected.
+Choose a time span and move along a line or use the arrow keys to compare
+operations at the same hour. **Copy CSV** takes the checked rows at that hour.
+The error list names the people affected.
 Retries count as separate failures. **Refresh** shows another minute of activity.
 
 ## Sessions
@@ -154,7 +157,9 @@ that link. The links work inside the example only.
 
 Choose **Roles and invitations** in the details of the chat, or **Path** and
 **Members** in the Exhibition folder. Invite someone
-by name, make them a manager or remove them. Undo restores their previous role.
+by name. Toggle **Manage members** beside their name to make them a manager.
+Locks explain the access everyone shares and why the owner stays a manager.
+Choose a name below the table to remove someone. Undo restores their previous role.
 The conversation and every item shared with this group follow the same roster.
 
 ## Shared with me
@@ -284,6 +289,10 @@ stay visible alongside Work. Edit Lunch with Grace to save a local change,
 then choose **Retry** and **Reconnect** to resume sync for that account.
 
 ## Changing a repeating event
+
+In the event form, **Repeat** sets the interval, weekdays and last date or
+number of occurrences. A monthly series can follow a day of the month or a
+weekday like the third Wednesday. Reminders follow the same dates.
 
 Open Morning round on a weekday, or move it with **M**, the arrow keys and
 **Enter**. Choose **This one**, **This and following** or **All events** when
@@ -527,3 +536,10 @@ At the foot of **Home**, **From extensions** shows the tide. Open **Tide clock**
 add a reminder and return to see it here. In **Extensions**, choose **Quick
 polls** and **Try again** to bring its panel to Home too. Only running panels
 appear. If none are available, the section says so.
+
+## Recording a shortcut
+
+Open **Settings → Shortcuts** and choose a command. Press **Record shortcut**
+and type a combination, or tap a suggestion. The new shortcut works immediately
+in this profile. A conflict leaves the old shortcut intact. **Clear** removes
+the assignment. The list below shows fixed controls and Mail shortcuts.

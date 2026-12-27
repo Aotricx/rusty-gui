@@ -13,12 +13,13 @@ fn invite_change_role_and_remove_a_space_member() {
     press(&mut host, "Invite");
     assert!(host.audit().is_empty());
     assert_eq!(store.borrow().access(421, 9), Some(Role::View));
-    press(&mut host, "Role for Barbara Liskov");
+    press(&mut host, "Manage members, Barbara Liskov");
+    assert!(store.borrow().manages("exhibition", 9));
+    press(&mut host, "Choose a member");
     host.press_key(Key::End);
     host.press_key(Key::Enter);
     settle(&mut host);
-    assert!(store.borrow().manages("exhibition", 9));
-    press(&mut host, "Remove Barbara Liskov");
+    press(&mut host, "Remove member");
     assert_eq!(store.borrow().access(421, 9), None);
     press(&mut host, "Undo");
     assert_eq!(store.borrow().access(421, 9), Some(Role::View));
@@ -31,7 +32,7 @@ fn the_space_owner_stays_and_back_returns_to_the_folder() {
     press(&mut host, "Exhibition");
     press(&mut host, "Path");
     press(&mut host, "Members");
-    assert!(!there(&mut host, "Remove Ada Lovelace"));
+    assert!(there(&mut host, "Manage members, Ada Lovelace"));
     assert!(there(&mut host, "Find a person"));
     press(&mut host, "Back");
     assert!(there(&mut host, "Rooms"));
