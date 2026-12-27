@@ -18,6 +18,8 @@ mod files;
 mod mail;
 #[path = "workplace/notes.rs"]
 mod notes;
+#[path = "workplace/search.rs"]
+mod search;
 #[path = "workplace/settings.rs"]
 mod settings;
 

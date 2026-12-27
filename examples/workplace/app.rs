@@ -47,6 +47,8 @@ pub mod parts;
 pub mod pictures;
 #[path = "sample.rs"]
 pub mod sample;
+#[path = "search.rs"]
+pub mod search;
 #[path = "settings.rs"]
 pub mod settings;
 
@@ -75,6 +77,9 @@ pub const SCREENS: &[(&str, &str)] = &[
     ("notes", "Notes by folder"),
     ("note", "The opening checklist"),
     ("tides", "A note with a picture"),
+    ("search", "Recent chats and commands"),
+    ("results", "Search across the workplace"),
+    ("notifications", "Notifications and muted chats"),
     ("files", "Folders and recent files"),
     ("picture", "A picture in the exhibition"),
     ("pdf", "A guide with notes"),
@@ -131,6 +136,7 @@ struct Frame {
     bar_slot: Slot,
     pages: Shared<Pages>,
     more: Shared<List>,
+    search: Option<search::Search>,
     screens: Vec<(&'static str, Box<dyn Screen>)>,
     word_ms: f32,
     seen: u64,
@@ -231,6 +237,11 @@ impl Frame {
             Avatar::new(data.me().name).with_status(chat::status(here)),
         );
         self.rail.borrow_mut().set_items(Self::places(&data));
+        self.foot.borrow_mut().set_items([
+            NavItem::new("notifications", "Notification inbox", IconName::Bell)
+                .with_count(search::unread(&data)),
+            NavItem::new("settings", "Settings", IconName::Settings),
+        ]);
         let mut bar = self.bar.borrow_mut();
         bar.set_badge(1, data.unread_chats() as u32);
         bar.set_badge(2, data.unread_in("inbox") as u32);
@@ -266,6 +277,7 @@ impl Frame {
         if let Some(screen) = self.screen() {
             screen.react(root, event);
         }
+        search::react(&mut self.search, root, &self.desk);
         assistant::advance(&self.desk, root, event, &mut self.word_ms);
         while let Some(event) = root.child.take_event() {
             if let ToastEvent::Action(id) = event {
@@ -278,6 +290,9 @@ impl Frame {
         for _ in 0..3 {
             for wish in self.desk.take() {
                 match wish {
+                    Wish::Go(Target::Command("search")) => {
+                        self.search = Some(search::Search::open(root, &self.desk, ""));
+                    }
                     Wish::Go(Target::Command("theme")) => self.appearance.toggle(root),
                     Wish::Go(target) => self.go(&target),
                     Wish::Say(words, undo) => {
@@ -335,6 +350,7 @@ pub fn open(screen: &str) -> App {
     let (home, home_view) = home::Home::new(desk.clone());
     let (chat, chat_view) = chat::Chats::new(desk.clone());
     let (mail, mail_view) = mail::Mails::new(desk.clone());
+    let (notifications, alerts) = search::Notifications::new(desk.clone());
     let (settings, settings_view) = settings::Settings::new(desk.clone(), screen);
     let (notes, notes_view) = notes::Notes::new(desk.clone());
     let (calendar, calendar_view) = calendar::Schedule::new(desk.clone(), screen);
@@ -365,6 +381,7 @@ pub fn open(screen: &str) -> App {
             .push("home", home_view)
             .push("chat", chat_view)
             .push("mail", mail_view)
+            .push("notifications", alerts)
             .push("settings", settings_view)
             .push("notes", notes_view)
             .push("calendar", calendar_view)
@@ -419,6 +436,7 @@ pub fn open(screen: &str) -> App {
         bar_slot,
         pages,
         more,
+        search: None,
         screens: vec![
             ("extensions", Box::new(extensions)),
             ("assistant", Box::new(assistant)),
@@ -426,6 +444,7 @@ pub fn open(screen: &str) -> App {
             ("home", Box::new(home)),
             ("chat", Box::new(chat)),
             ("mail", Box::new(mail)),
+            ("notifications", Box::new(notifications)),
             ("settings", Box::new(settings)),
             ("notes", Box::new(notes)),
             ("calendar", Box::new(calendar)),
@@ -454,6 +473,11 @@ pub fn open(screen: &str) -> App {
         "chat" => desk.go(Target::Chat("exhibition", None)),
         "message" => desk.go(Target::Mail(1)),
         "compose" => desk.go(Target::Command("compose")),
+        "search" | "results" => {
+            frame.show("home");
+            let query = if screen == "results" { "lamps" } else { "" };
+            frame.search = Some(search::Search::open(&mut root, &desk, query));
+        }
         name if settings::section(name).is_some() => desk.go(Target::Place("settings")),
         "note" => desk.go(Target::Note(301)),
         "tides" => desk.go(Target::Note(302)),
