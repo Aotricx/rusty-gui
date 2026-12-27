@@ -112,6 +112,7 @@ See [`examples/phone.rs`](../examples/phone.rs) for all of them in one app, and 
 | Need | Widget | Key Constructors & Methods |
 |---|---|---|
 | Selectable text | `Text` | `Text::new("...")`, `set_text("...")`, wrapping, ellipsis, drag select, `Cmd/Ctrl+C` |
+| Formatting controls | `FormatBar` | `FormatBar::new(commands).with_editor(editor)` wraps complete buttons. Use arrows within the bar, then Enter to apply and return to the selection. `with_shortcut` displays your binding. `take_link_request()` asks the host to edit a destination. See [rich_editor](../examples/rich_editor.rs). |
 | Formatted editing (notes, mail, messages) | `RichTextEditor` | `RichTextEditor::new().with_people(people)`, `set_markdown` / `set_html` / `set_prosemirror`, `markdown(ImageSyntax)` / `html()` / `prosemirror()`, `take_changed()`, `try_edit_committed(revision, command)` for toolbar commands and completions |
 | Excalidraw diagrams | `diagram::DiagramEditor` | `DiagramEditor::with_scene(Scene::parse(text)?)`, `state_mut()`, `scene.to_json_string()`, `export_png` / `export_svg` |
 | Styled text + links | `RichText` | `RichText::new([TextSpan::new("New: ").weight(FontWeight::Bold), TextSpan::new("Docs").link(7)])`, `take_activated()` returns the number of the link |
@@ -637,6 +638,10 @@ For a rich selection, `Editor::formatting_state(mark)` reports `On`, `Off` or `M
 `clear_formatting(ClearScope::Inline)` removes styles and links in one undo step.
 Use `ClearScope::All` to reset text blocks too. Mentions and images survive.
 With just a caret the inline command changes the style of the next word.
+
+A separate `FormatBar` can follow a document with `sync(&editor)` and return
+`take_command()` to a host. A solid underline means active, a broken one means
+mixed. The paired editor disables commands while composing or reading.
 
 Cut leaves the selection in place if the clipboard reports a failed write. In the code editor, Cut with selected text leaves unselected text at other carets alone. With no selection it cuts the current line. Pasting a single bracket or quote inserts it literally. Undo removes the paste separately from the preceding typing. What a held Backspace or Delete removed comes back with one undo.
 

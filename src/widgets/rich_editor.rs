@@ -404,6 +404,9 @@ impl RichTextEditor {
         self.seen_revision = self.editor.revision();
         changed
     }
+    pub(super) fn request_link(&mut self) {
+        self.link_requested = true;
+    }
     /// Whether the user asked to edit a link (Mod+K) since the last call.
     pub fn take_link_request(&mut self) -> bool {
         std::mem::take(&mut self.link_requested)

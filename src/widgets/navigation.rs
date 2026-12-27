@@ -264,6 +264,9 @@ impl Toolbar {
         self.spacer = Some(index);
         self
     }
+    pub(super) fn buttons_mut(&mut self) -> &mut [Button] {
+        &mut self.buttons
+    }
     /// Takes the index of the last activated action.
     pub fn take_action(&mut self) -> Option<usize> {
         self.action.take()

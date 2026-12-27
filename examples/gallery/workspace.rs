@@ -133,6 +133,21 @@ pub(super) fn composers() -> Page {
     [
         vec![
             panel(
+                "Formatting",
+                vec![single(
+                    rusty_gui::FormatBar::new([
+                        rusty_gui::FormatCommand::Toggle(rusty_gui::richtext::Mark::Bold),
+                        rusty_gui::FormatCommand::Toggle(rusty_gui::richtext::Mark::Italic),
+                        rusty_gui::FormatCommand::Block(rusty_gui::richtext::BlockKind::Quote),
+                        rusty_gui::FormatCommand::Clear(rusty_gui::richtext::ClearScope::All),
+                    ])
+                    .with_editor(
+                        rusty_gui::RichTextEditor::new()
+                            .with_markdown("Select a **word** and choose a style."),
+                    ),
+                )],
+            ),
+            panel(
                 "",
                 vec![
                     single(SectionTitle::new("Workspace")),
