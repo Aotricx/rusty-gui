@@ -64,6 +64,8 @@ Phones & Tablets
 
 Text, Markdown, code, tables, cards, status labels, images and vector drawings.
 
+At a caret, `set_link` updates the entire link, even across bold or italic words. Select text first to change only that portion.
+
 Use `LiveNote` for an editable Markdown file. Click a block to edit it,
 drag to select rendered words, or switch to `NoteMode::Raw` to see every
 byte. In `NoteMode::Reader` checkboxes stay fixed and links still report

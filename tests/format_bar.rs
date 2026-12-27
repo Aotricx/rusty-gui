@@ -122,3 +122,35 @@ fn unconfirmed_and_read_only_documents_disable_the_bar() {
     );
     assert!(h.audit().is_empty());
 }
+
+#[test]
+fn editing_a_link_at_the_caret_updates_the_whole_styled_label() {
+    let mut h = HeadlessHost::new(
+        editor("[one **two** three](https://example.com/old) [next](https://example.com/next)"),
+        Theme::default_dark(),
+        760,
+        480,
+        2.,
+        false,
+    );
+    h.widget
+        .editor_mut()
+        .editor_mut()
+        .move_to(richtext::Pos::new(0, 6), false);
+    h.click_on("Link").unwrap();
+    assert!(h.widget.take_link_request());
+    let editor = h.widget.editor_mut();
+    let rev = editor.editor().revision();
+    assert!(editor.try_edit_committed(rev, |e| e.set_link(Some("https://example.com/new".into()))));
+    let copy = richtext::plain::render(editor.doc(), Default::default());
+    assert_eq!(
+        copy,
+        "one two three <https://example.com/new> next <https://example.com/next>"
+    );
+    assert!(editor.editor_mut().undo());
+    assert!(editor.editor().is_active(Mark::Bold));
+    assert_eq!(
+        editor.editor().link_at_caret().as_deref(),
+        Some("https://example.com/old")
+    );
+}
