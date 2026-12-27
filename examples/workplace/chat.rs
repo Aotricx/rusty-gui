@@ -224,6 +224,7 @@ pub struct Chats {
     details: Slot,
     mute: Shared<Switch>,
     pin: Shared<Switch>,
+    shown_settings: (bool, bool),
     known: usize,
     query: String,
 }
@@ -305,6 +306,7 @@ impl Chats {
             details,
             mute: shared(Switch::new("")),
             pin: shared(Switch::new("")),
+            shown_settings: (false, false),
             known: 0,
             query: String::new(),
             desk,
@@ -593,9 +595,10 @@ impl Screen for Chats {
             self.mute.borrow().is_checked(),
             self.pin.borrow().is_checked(),
         );
-        let mut data = self.desk.store.borrow_mut();
-        if let Some(chat) = data.chat_mut(self.open) {
-            if (chat.muted, chat.pinned) != set {
+        // Until refresh the switches still describe the room we just left.
+        if set != self.shown_settings {
+            let mut data = self.desk.store.borrow_mut();
+            if let Some(chat) = data.chat_mut(self.open) {
                 (chat.muted, chat.pinned) = set;
                 data.changed();
             }
@@ -669,6 +672,7 @@ impl Screen for Chats {
             put(&self.offline, padded(row, s.s4, s.s2));
         }
         if let Some(chat) = data.chat(self.open) {
+            self.shown_settings = (chat.muted, chat.pinned);
             self.mute.borrow_mut().set_checked(chat.muted);
             self.pin.borrow_mut().set_checked(chat.pinned);
             put(&self.details, self.details(&data, chat));

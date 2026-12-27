@@ -19,3 +19,12 @@ fn a_chat_attachment_stays_with_its_intended_recipients() {
     press(&mut host, "Exhibition");
     assert!(there(&mut host, "Remove Room three.png"));
 }
+
+#[test]
+fn opening_another_chat_preserves_its_mute_and_pin_settings() {
+    let (mut host, store) = wide("chat");
+    press(&mut host, "Workshop");
+    let data = store.borrow();
+    let room = data.chat("workshop").unwrap();
+    assert!(room.muted && !room.pinned);
+}
