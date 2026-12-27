@@ -243,3 +243,26 @@ fn what_comes_drives_to_the_door_says_its_stage_and_has_two_buttons() {
     assert_eq!(h.widget.take_action(), Some(1));
     assert_eq!(h.widget.take_action(), None);
 }
+
+#[test]
+fn the_compass_turns_the_short_way_leads_to_a_place_and_holds_a_direction() {
+    let mut h = large(travel::compass());
+    h.layout();
+    assert!(!h.is_tick_armed());
+    assert_eq!(h.widget.turn(), Some(54.));
+    // From 312 over north to 20 is 68 degrees, so it never shows the south.
+    h.widget.set_heading(380.);
+    assert_eq!((h.widget.heading(), h.widget.turn()), (20., Some(-14.)));
+    h.layout();
+    assert!(settle(&mut h) > 0);
+    let said = format!("{:?}", h.accessibility_tree());
+    assert!(said.contains("20°, North") && said.contains("14° left"));
+    h.click_on("Hold this direction")
+        .expect("Large has the button");
+    assert_eq!(h.widget.held(), Some(20.));
+    assert!(h.widget.take_change() && !h.widget.take_change());
+    h.widget.set_heading(f32::NAN);
+    assert_eq!(h.widget.turn(), Some(20.));
+    h.press_key(Key::Enter);
+    assert_eq!(h.widget.held(), None);
+}

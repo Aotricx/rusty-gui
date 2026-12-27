@@ -43,12 +43,14 @@ pub use heart_rate::{HeartRate, HeartWords, HeartZone};
 pub use sleep::{SleepNight, SleepStage, SleepWords};
 
 mod arrival;
+mod compass;
 mod flight;
 mod line;
 mod navigation;
 mod speed_trip;
 mod street_map;
 pub use arrival::{ArrivalCard, ArrivalVehicle};
+pub use compass::{CompassCard, CompassWords};
 pub use flight::FlightCard;
 pub use navigation::{Navigation, RouteStep, RouteTurn, draw_turn};
 

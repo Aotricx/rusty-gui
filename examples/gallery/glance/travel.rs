@@ -15,6 +15,9 @@ pub const SAMPLES: &[(&str, Make)] = &[
     ("arrival", |size, state| {
         Box::new(parcel().with_size(size).with_state(state))
     }),
+    ("compass", |size, state| {
+        Box::new(compass().with_size(size).with_state(state))
+    }),
 ];
 
 /// Moments that a picture of the board does not show, for a look at them.
@@ -31,6 +34,15 @@ pub const MOMENTS: &[(&str, Make)] = &[
     }),
     ("fast", |size, state| {
         let card = speed().with_speed(58.);
+        Box::new(card.with_size(size).with_state(state))
+    }),
+    ("hold", |size, state| {
+        let mut card = compass().with_size(size).with_state(state);
+        card.set_held(Some(330.));
+        Box::new(card)
+    }),
+    ("bearing", |size, state| {
+        let card = CompassCard::new(96.).with_position("840 m above the sea");
         Box::new(card.with_size(size).with_state(state))
     }),
     ("meal", |size, state| {
@@ -205,4 +217,8 @@ pub fn parcel() -> ArrivalCard {
             (IconName::Chat, "Message Robin"),
             (IconName::Note, "Leave a note"),
         ])
+}
+
+pub fn compass() -> CompassCard {
+    CompassCard::new(312.).with_target(6., "Lake hut", "1.2 km")
 }

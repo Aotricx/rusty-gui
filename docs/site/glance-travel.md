@@ -6,6 +6,7 @@
 | Show the speed and the trip | [`SpeedTrip`](#speedtrip) |
 | Follow a flight | [`FlightCard`](#flightcard) |
 | Follow a parcel, a meal or a ride | [`ArrivalCard`](#arrivalcard) |
+| Find a direction | [`CompassCard`](#compasscard) |
 
 A glance card answers one question. It has three layouts of their own: small for one number
 or shape, medium with what belongs around it, and large with the whole story and its controls.
@@ -163,3 +164,35 @@ person on foot.
 Give two to four stages in short words. Medium names the one it is in, large names all, and screen
 readers hear a new one. The buttons of the large size work by mouse, touch and keyboard: Tab goes
 from one to the next, Enter or Space presses it, and `take_action` gives its number.
+
+## CompassCard
+
+Show which way one looks, the way to a place, and how far off a direction one is.
+
+```shot
+name: widget-compass
+frame: window
+alt: A compass at 312 degrees with an arc of 54 degrees to a hut, small, medium and large
+```
+
+```rust
+use rusty_gui::prelude::*;
+
+let mut card = CompassCard::new(312.)
+    .with_target(6., "Lake hut", "1.2 km")
+    .with_position("840 m");
+assert_eq!(card.turn(), Some(54.));
+card.set_heading(350.);
+card.set_held(Some(330.));
+assert_eq!(card.turn(), Some(-20.));
+```
+
+Degrees go clockwise from north. Call `set_heading` as often as your sensor reports, and the dial
+follows on the shorter way. `with_target` puts a place on the rim: work out its direction from your
+position and pass it again as you move. An arc and an arrow show the side to turn to, and
+"Straight ahead" replaces the degrees when less than three are left.
+
+The lock of the large size holds the direction one looks in. Until it is pressed again, the card
+shows how far one is off it. It works by mouse, touch, Enter or Space, and `take_change` tells your
+app. When the sensor needs to be calibrated, set `GlanceState::Stale` with your own words.
+`CompassWords` holds the letters of the dial and all other words in your language.
