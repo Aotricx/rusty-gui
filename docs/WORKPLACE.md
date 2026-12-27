@@ -222,3 +222,16 @@ Choose **Background** under **Appearance**. Preview a gallery picture, turn it
 on behind the pages and adjust its strength or add a soft tint. Changes can
 fade between pictures when reduced motion is off. **Reset background** puts
 the plain surface back.
+
+### A disconnected calendar
+
+In **Calendar**, the Private calendar needs a fresh sign-in. Its saved events
+stay visible alongside Work. Edit Lunch with Grace to save a local change,
+then choose **Retry** and **Reconnect** to resume sync for that account.
+
+### Changing a repeating event
+
+Open Morning round on a weekday, or move it with **M**, the arrow keys and
+**Enter**. Choose **This one**, **This and following** or **All events** when
+moving, saving or deleting. Cancel returns to the draft. **Undo** restores
+the previous dates and details together.

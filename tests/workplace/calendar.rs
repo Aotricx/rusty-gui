@@ -143,20 +143,101 @@ fn calendar_rejects_the_missing_hour_on_the_day_the_clock_moves_forward() {
 }
 
 #[test]
-fn calendar_keyboard_move_of_a_repeat_keeps_earlier_dates() {
-    let (mut host, store) = wide("day");
-    let first = store.borrow().event(201).unwrap().from;
-    let morning = calendar_item(&mut host, "Morning round,");
-    host.perform_accessibility_action(morning.id, &rusty_gui::AccessAction::Focus);
-    for key in [Key::Character('m'), Key::ArrowDown, Key::Enter] {
-        host.press_key(key);
+fn changing_one_repeat_a_tail_or_the_whole_series_can_be_undone() {
+    use app::data::today;
+    for action in ["Move", "Edit", "Delete"] {
+        for (scope, first, last) in [
+            ("This one", 0, 0),
+            ("This and following", 0, 1),
+            ("All events", -1, 1),
+        ] {
+            let (mut host, store) = wide("day");
+            let around = || {
+                store
+                    .borrow()
+                    .events_between(today() - 1, today() + 1)
+                    .into_iter()
+                    .filter(|e| e.title.starts_with("Morning round"))
+                    .collect::<Vec<_>>()
+            };
+            let original = around();
+            assert_eq!(original.len(), 3);
+            let morning = calendar_item(&mut host, "Morning round,");
+            if action == "Move" {
+                host.perform_accessibility_action(morning.id, &rusty_gui::AccessAction::Focus);
+                for key in [Key::Character('m'), Key::ArrowDown, Key::Enter] {
+                    host.press_key(key);
+                }
+                settle(&mut host);
+            } else {
+                press(&mut host, &morning.label);
+                if action == "Edit" {
+                    press(&mut host, "Title");
+                    host.press_key(Key::End);
+                    host.type_text(" outside");
+                    press(&mut host, "Save");
+                } else {
+                    let id = calendar_item(&mut host, "Delete event").id;
+                    host.perform_accessibility_action(id, &rusty_gui::AccessAction::ScrollIntoView);
+                    settle(&mut host);
+                    press(&mut host, "Delete event");
+                }
+            }
+            assert!(host.audit().is_empty(), "{:?}", host.audit());
+            assert_eq!(around(), original);
+            press(&mut host, scope);
+            press(
+                &mut host,
+                if action == "Delete" {
+                    "Delete"
+                } else {
+                    "Apply"
+                },
+            );
+            let changed = around();
+            for event in &original {
+                let day = event.from.day();
+                let affected = (first..=last).contains(&(day - today()));
+                let after = changed.iter().find(|e| e.from.day() == day);
+                if action == "Delete" && affected {
+                    assert!(after.is_none(), "{scope} {day}");
+                } else {
+                    let after = after.unwrap();
+                    let delta = if affected && action == "Move" { 15 } else { 0 };
+                    assert_eq!(after.from.0, event.from.0 + delta, "{action} {scope} {day}");
+                    assert_eq!(after.to.0, event.to.0 + delta);
+                    assert_eq!(
+                        after.title.ends_with(" outside"),
+                        action == "Edit" && affected
+                    );
+                }
+            }
+            press(&mut host, "Undo");
+            assert_eq!(around(), original);
+        }
     }
-    settle(&mut host);
-    let moved = store.borrow().event(201).unwrap().clone();
-    assert_eq!(moved.from.0, first.0 + 15);
-    assert_eq!(moved.to.0, first.0 + 30);
-    press(&mut host, "Undo");
-    assert_eq!(store.borrow().event(201).unwrap().from, first);
+}
+
+#[test]
+fn cancel_the_scope_and_continue_editing_the_clicked_date() {
+    let (mut host, store) = start("day", Theme::default_light(), true);
+    let morning = calendar_item(&mut host, "Morning round,");
+    press(&mut host, &morning.label);
+    press(&mut host, "Title");
+    host.press_key(Key::End);
+    host.type_text(" outside");
+    press(&mut host, "Save");
+    press(&mut host, "Cancel");
+    assert_eq!(store.borrow().event(201).unwrap().title, "Morning round");
+    press(&mut host, "Save");
+    press(&mut host, "Apply");
+    assert!(
+        store
+            .borrow()
+            .events_between(app::data::today(), app::data::today())
+            .iter()
+            .any(|e| e.title == "Morning round outside")
+    );
 }
 
 #[test]
@@ -286,4 +367,53 @@ fn calendar_follows_a_new_event_to_the_chosen_date() {
     drop(data);
     press(&mut host, "Day");
     calendar_item(&mut host, "Meet the guide,");
+}
+
+#[test]
+fn a_failed_calendar_keeps_its_events_and_retries_only_that_account() {
+    let (mut host, store) = start("day", Theme::default_light(), true);
+    let work = store.borrow().connections[0].state;
+    calendar_item(&mut host, "Private · Sign in");
+    calendar_item(&mut host, "Lunch with Grace,");
+    calendar_item(&mut host, "Lighting review,");
+    press(&mut host, "Retry");
+    press(&mut host, "Cancel");
+    press(&mut host, "Retry");
+    press(&mut host, "Reconnect");
+    assert!(!there(&mut host, "Retry"));
+    let data = store.borrow();
+    assert_eq!(data.connections[0].state, work);
+    assert_eq!(data.connections[1].state, app::data::Link::Connected);
+    assert!(data.connections[1].problem.is_none());
+    assert!(host.audit().is_empty());
+}
+
+#[test]
+fn changes_to_a_disconnected_calendar_stay_local_until_retry() {
+    let (mut host, store) = wide("day");
+    let title = calendar_item(&mut host, "Lunch with Grace,").label;
+    press(&mut host, &title);
+    press(&mut host, "Title");
+    host.press_key(Key::End);
+    host.type_text(" outside");
+    press(&mut host, "Save");
+    assert!(there(&mut host, "Saved on this device. Retry to sync."));
+    assert!(
+        store
+            .borrow()
+            .event(204)
+            .unwrap()
+            .title
+            .ends_with(" outside")
+    );
+    press(&mut host, "Retry");
+    press(&mut host, "Reconnect");
+    assert!(
+        store
+            .borrow()
+            .event(204)
+            .unwrap()
+            .title
+            .ends_with(" outside")
+    );
 }
