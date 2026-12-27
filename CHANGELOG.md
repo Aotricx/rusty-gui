@@ -2,9 +2,9 @@
 
 ## Unreleased
 
-- `ContextMap` previews which tokens will fall out. Supply `ContextPart` groups oldest first and mark fixed groups with `pinned()`. Use `set_reserve` for the next turn. Outlines show tokens lost, and `shortfall()` reports what still cannot fit.
+- `ContextMap` previews which tokens will fall out. Supply `ContextPart` groups oldest first and mark fixed groups with `pinned()`. Use `set_reserve` for the next turn. The summary names what falls out, previews show the opening lines, and `shortfall()` reports what still cannot fit.
 - `RetrievalView::with_claim(sentence, [1, 3])` traces a sentence to the passages cited under those numbers. Switch between Evidence and Used to compare its sources with the rest of the answer. A citation records attribution and makes no claim about truth.
-- `Plan::revise` replaces a checklist in place, keeps it open or closed and shows why the next steps changed. Steps with matching text keep their order and state. Use `set_step_state` for progress. New and dropped steps stay marked for one revision. An empty reason clears the marks.
+- `Plan::revise` replaces a checklist in place, keeps it open or closed and shows why the next steps changed. Steps take the new order and keep their state when the text matches. Use `set_step_state` for progress. New and dropped steps stay marked for one revision. An empty reason clears the marks.
 - Use `MoodMeter::unknown` for a missing reading. `reading()` distinguishes missing data from zero. Call `set_value` when the measurement arrives and `clear_reading` if it expires.
 - **A `List` with rows that open.** `ListRowItem::branch` gives a row an arrow and `at_depth` sets those below it further in, as the messages of a conversation. Right and Left open, close and go in and out, and `List::take_toggle` tells the application which rows to add. `ListRowItem` has two new fields, `depth` and `expanded`: code that lists all of them needs `..Default::default()`.
 - **`List::with_letter_keys`** lets J and K move like the arrows.
