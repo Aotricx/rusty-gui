@@ -39,6 +39,10 @@ impl Block {
         self.leads = leads;
         self.list.borrow_mut().set_items(rows);
     }
+    fn wait(&mut self) {
+        self.set(vec![]);
+        put(&self.empty, coming(3, false));
+    }
     fn chosen(&self) -> Option<&Target> {
         let mut list = self.list.borrow_mut();
         let row = list.was_activated().then(|| list.selected_index())??;
@@ -54,6 +58,10 @@ pub struct Home {
     summary: Shared<Text>,
     offline: Slot,
     connect: Shared<Button>,
+    /// An update that waits for an answer.
+    update: Slot,
+    get: Shared<Button>,
+    later: Shared<Button>,
     next: Slot,
     join: Shared<Button>,
     /// The event that `next` shows.
@@ -82,6 +90,13 @@ impl Home {
             summary: shared(Text::new("").tone(Tone::Neutral)),
             offline: slot(Space::fixed(0., 0.)),
             connect: secondary("Reconnect"),
+            update: slot(Space::fixed(0., 0.)),
+            get: secondary("See update"),
+            later: shared(
+                Button::new("Later")
+                    .with_variant(ButtonVariant::Ghost)
+                    .with_size(ButtonSize::Md),
+            ),
             next: slot(Space::fixed(0., 0.)),
             join: secondary("Join"),
             coming: None,
@@ -98,7 +113,8 @@ impl Home {
             .with_gap(s.s1)
             .push(PageHeader::new(title))
             .push(home.summary.clone())
-            .push_sized(home.offline.clone(), rest());
+            .push_sized(home.offline.clone(), rest())
+            .push_sized(home.update.clone(), rest());
         let buttons = Row::new()
             .with_gap(s.s2)
             .push(home.write.clone())
@@ -181,6 +197,13 @@ impl Screen for Home {
         if self.connect.borrow_mut().was_clicked() {
             self.desk.store.borrow_mut().set_online(true);
         }
+        if self.get.borrow_mut().was_clicked() {
+            self.desk.go(Target::Page("updates", 0));
+        }
+        if self.later.borrow_mut().was_clicked() {
+            self.desk.store.borrow_mut().defer_update();
+            self.desk.say("You find the update in Settings", None);
+        }
         if self.join.borrow_mut().was_clicked() {
             let store = self.desk.store.borrow();
             let event = self.coming.and_then(|id| store.event(id));
@@ -205,6 +228,35 @@ impl Screen for Home {
     fn refresh(&mut self) {
         let data = self.desk.store.clone();
         let data = data.borrow();
+        if data.is_starting() {
+            self.summary.borrow_mut().set_text("Loading your day…");
+            for block in [
+                &mut self.today,
+                &mut self.mail,
+                &mut self.chats,
+                &mut self.files,
+                &mut self.tomorrow,
+                &mut self.work,
+            ] {
+                block.wait();
+            }
+            return;
+        }
+        match data.updates.offer() {
+            None => put(&self.update, Space::fixed(0., 0.)),
+            Some(words) => {
+                let s = space();
+                let answers = Row::new()
+                    .with_gap(s.s2)
+                    .push(self.get.clone())
+                    .push(self.later.clone());
+                let row = WrapRow::new()
+                    .with_gap(s.s2)
+                    .push(Text::new(words))
+                    .push(answers);
+                put(&self.update, row);
+            }
+        }
         let events = data.events_between(today(), today());
         let left = events.iter().filter(|e| !e.all_day && e.to > now()).count();
         self.summary.borrow_mut().set_text(format!(

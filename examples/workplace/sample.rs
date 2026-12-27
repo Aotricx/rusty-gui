@@ -22,6 +22,7 @@ fn person(name: &'static str, role: &'static str, mail: &'static str, now: Prese
         role,
         mail,
         presence: now,
+        photo: None,
     }
 }
 
@@ -403,15 +404,18 @@ fn mails() -> Vec<Mail> {
                 at(-2, 12, 40),
             )
         },
-        mail(
-            8,
-            6,
-            "inbox",
-            ("Print shop", "orders@print.example.com"),
-            "Your order 5583 is on its way",
-            "Twelve boards, matt, 60 by 90 centimetres. They arrive on Friday before noon.",
-            at(-2, 9, 5),
-        ),
+        Mail {
+            files: vec![Attached::new("Boards, full size.pdf", 48_000_000)],
+            ..mail(
+                8,
+                6,
+                "inbox",
+                ("Print shop", "orders@print.example.com"),
+                "Your order 5583 is on its way",
+                "Twelve boards, matt, 60 by 90 centimetres. They arrive on Friday before noon.",
+                at(-2, 9, 5),
+            )
+        },
         mail(
             9,
             7,
@@ -744,7 +748,7 @@ fn files() -> Vec<Entry> {
             406,
             None,
             "House rules.md",
-            Words(RULES),
+            Words(RULES.into()),
             900,
             at(-90, 9, 0),
             2,
@@ -799,7 +803,7 @@ fn files() -> Vec<Entry> {
             431,
             Some(402),
             "Announcement.md",
-            Words(NEWS),
+            Words(NEWS.into()),
             1_300,
             at(-4, 9, 0),
             4,
@@ -817,7 +821,7 @@ fn files() -> Vec<Entry> {
             441,
             Some(403),
             "Letter.md",
-            Words("Dear …,\n\n\n\nKind regards\n"),
+            Words("Dear …,\n\n\n\nKind regards\n".into()),
             120,
             at(-40, 9, 0),
             ME,

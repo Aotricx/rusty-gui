@@ -14,6 +14,8 @@ pub enum Wish {
     Say(String, Option<u64>),
     Trouble(String),
     Ask(&'static str, Box<Dialog>),
+    /// Shows one of these files over the page.
+    Preview(Vec<Attached>, usize),
     Close,
 }
 /// Handed to every screen.
@@ -38,38 +40,37 @@ impl Desk {
     pub fn back(&self) {
         self.wish(Wish::Back);
     }
-    /// A preview opens an existing file. Saving makes a separate copy in Files.
+    /// A preview stands over the page. Saving makes a separate copy in Files.
     pub fn attachment(&self, event: AttachmentEvent, files: &[Attached]) {
         let (name, save) = match event {
             AttachmentEvent::Preview(name) => (name, false),
             AttachmentEvent::Save(name) => (name, true),
             _ => return,
         };
-        let Some(item) = files.iter().find(|f| f.name == name) else {
+        let Some(at) = files.iter().position(|f| f.name == name) else {
             return;
         };
-        let mut data = self.store.borrow_mut();
-        let source = data
+        if !save {
+            return self.wish(Wish::Preview(files.to_vec(), at));
+        }
+        let known = self
+            .store
+            .borrow()
             .files
             .iter()
-            .find(|f| f.name == name && f.what != Stored::Folder);
-        if !save {
-            match source {
-                Some(file) => self.go(Target::File(file.id)),
-                None => self.trouble(format!("No preview available for {name}")),
-            }
-            return;
-        }
-        if !data.can_store(item.bytes) {
+            .find_map(|f| (f.name == name && f.what != Stored::Folder).then(|| f.what.clone()));
+        self.keep(&name, known.unwrap_or(Stored::Other), files[at].bytes);
+    }
+    /// Puts a new file into Files, beside one that has the same name.
+    pub fn keep(&self, name: &str, what: Stored, bytes: u64) {
+        let mut data = self.store.borrow_mut();
+        if !data.can_store(bytes) {
             self.trouble("Free up storage before saving this file.");
             self.go(Target::Page("storage", 0));
             return;
         }
-        let what = source.map_or(Stored::Other, |f| f.what.clone());
-        let (base, extension) = name
-            .rfind('.')
-            .map_or((name.as_str(), ""), |i| name.split_at(i));
-        let mut copy = name.clone();
+        let (base, extension) = name.rfind('.').map_or((name, ""), |i| name.split_at(i));
+        let mut copy = name.to_owned();
         let mut n = 2;
         while data.files.iter().any(|f| f.name == copy) {
             copy = format!("{base} ({n}){extension}");
@@ -81,7 +82,7 @@ impl Desk {
             name: copy.clone(),
             parent: None,
             what,
-            bytes: item.bytes,
+            bytes,
             changed: now(),
             by: ME,
         });
@@ -103,6 +104,36 @@ impl Desk {
     pub fn take(&self) -> Vec<Wish> {
         std::mem::take(&mut *self.wishes.borrow_mut())
     }
+}
+
+/// The first answer of the server, however long it takes.
+pub fn advance_start(desk: &Desk, root: &mut Root, event: &Event) {
+    let mut data = desk.store.borrow_mut();
+    if !data.is_starting() {
+        return;
+    }
+    if let Event::Tick { dt_ms } = event {
+        data.starting -= dt_ms;
+        if !data.is_starting() {
+            data.changed();
+            root.repaint();
+            return;
+        }
+    }
+    root.request_tick();
+}
+/// Rows that are still on their way, with a face or without.
+pub fn coming(rows: usize, face: bool) -> impl Widget + 'static {
+    let s = space();
+    let mut all = Column::new().with_gap(s.s4);
+    for _ in 0..rows {
+        let mut row = Row::new().with_gap(s.s3);
+        if face {
+            row = row.push_sized(Skeleton::new(), Sizing::fixed(s.s8, s.s8));
+        }
+        all = all.push_sized(row.push_sized(SkeletonText::new(2), rest()), rest());
+    }
+    all
 }
 
 /// A screen keeps handles to its widgets and asks them after each event what happened.

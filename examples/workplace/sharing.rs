@@ -127,7 +127,7 @@ impl Grant {
         let s = space();
         let name = self.who.name(data);
         let avatar = match self.who {
-            Person(_) => slot(Avatar::new(name).with_size(AvatarSize::Sm)),
+            Person(_) => slot(data.face(name).with_size(AvatarSize::Sm)),
             Group(_) => slot(Icon::new(IconName::People)),
         };
         Row::new()
@@ -414,9 +414,9 @@ pub fn guest_content(data: &Data, id: u64) -> Slot {
     let Some(file) = data.file(id) else {
         return slot(Text::new("Item unavailable"));
     };
-    match file.what {
+    match &file.what {
         Stored::Words(words) => slot(MarkdownView::new(words)),
-        Stored::Picture(which) => slot(ImageViewport::new(picture(which)).with_alt(&file.name)),
+        Stored::Picture(which) => slot(ImageViewport::new(picture(*which)).with_alt(&file.name)),
         Stored::Folder => {
             let mut items = Column::new().with_gap(space().s3);
             let files = data.files_in(Some(id));

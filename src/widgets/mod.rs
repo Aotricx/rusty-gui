@@ -598,7 +598,7 @@ pub use table::{
     ColumnAlign, SortDirection, Table, TableColumn, TableRow, TableSort, next_table_sort,
 };
 pub use tabs::{DocumentTab, DocumentTabs, TabItem, Tabs, TabsVariant};
-pub use terminal::Terminal;
+pub use terminal::{Terminal, TerminalShell};
 pub use text::Text;
 pub use text_editor::TextEditor;
 pub use textbox::{EditError, TextBox};

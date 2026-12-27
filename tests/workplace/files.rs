@@ -255,6 +255,35 @@ fn files_search_a_pdf_and_save_a_mark_across_visits() {
 }
 
 #[test]
+fn notes_in_a_document_are_found_by_word_person_and_page() {
+    let (mut host, _) = start("pdf", Theme::default_light(), false);
+    let on_the_page = |host: &mut HeadlessHost<Root>, note: &str| {
+        let tree = host.accessibility_tree();
+        tree.iter().any(|n| n.label.starts_with(note))
+    };
+    assert!(on_the_page(&mut host, "Field guide"));
+    press(&mut host, "Notes in this document");
+    // Nobody hides the own notes.
+    assert!(!there(&mut host, "Ada Lovelace, 1 note"));
+    press(&mut host, "Grace Hopper, 2 notes");
+    assert!(there(&mut host, "2 notes hidden"));
+    assert!(!on_the_page(&mut host, "Show one under"));
+    press(&mut host, "Find in the notes");
+    host.type_text("page 1");
+    settle(&mut host);
+    assert!(there(&mut host, "No matching notes"));
+    press(&mut host, "Show all");
+    assert!(on_the_page(&mut host, "Field guide") && !there(&mut host, "2 notes hidden"));
+    press(&mut host, "Grace Hopper, 2 notes");
+    host.press_key(Key::Escape);
+    settle(&mut host);
+    assert!(
+        !on_the_page(&mut host, "Field guide"),
+        "hidden on the page as well"
+    );
+}
+
+#[test]
 fn files_jump_to_an_ancestor_from_the_path() {
     let (mut host, _) = start("files", Theme::default_dark(), true);
     host.width = 360;

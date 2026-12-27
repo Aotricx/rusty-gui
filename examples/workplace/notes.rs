@@ -6,6 +6,7 @@ use rusty_gui::{
     scene::ImageData,
 };
 use std::{
+    borrow::Cow,
     collections::{BTreeMap, BTreeSet},
     sync::Arc,
 };
@@ -18,12 +19,48 @@ fn tool(icon: IconName, label: &str) -> Shared<IconButton> {
     shared(IconButton::new(icon, label).with_variant(IconButtonVariant::Ghost))
 }
 
+/// What a slash at the beginning of a line offers: a key, its name, the Markdown a person could
+/// type instead, what is put into the note and which part of that is selected then.
+const BLOCKS: &[(&str, &str, &str, &str, std::ops::Range<usize>)] = &[
+    ("h1", "Heading 1", "#", "# ", 2..2),
+    ("h2", "Heading 2", "##", "## ", 3..3),
+    ("h3", "Heading 3", "###", "### ", 4..4),
+    ("bullets", "Bulleted list", "-", "- ", 2..2),
+    ("numbers", "Numbered list", "1.", "1. ", 3..3),
+    ("todo", "Checklist", "- [ ]", "- [ ] ", 6..6),
+    ("quote", "Quote", ">", "> ", 2..2),
+    ("code", "Code block", "```", "```\n\n```\n", 4..4),
+    (
+        "table",
+        "Table",
+        "| | |",
+        "| Column | Column |\n| --- | --- |\n|  |  |\n",
+        2..8,
+    ),
+    ("divider", "Divider", "---", "---\n\n", 5..5),
+];
+
 // Only files in this workspace may supply pixels. Pasted URLs never make a request.
 fn image_index(data: &Data, id: u64) -> Option<usize> {
     match data.file(id)?.what {
         Stored::Picture(index) => Some(index),
         _ => None,
     }
+}
+
+/// The Markdown of a link to a note, or of a picture in Files.
+fn link_to(key: &str, data: &Data) -> Option<String> {
+    let (kind, id) = key.split_once('/')?;
+    let id = id.parse().ok()?;
+    let (mark, label) = match kind {
+        "notes" => ("", &data.note(id)?.title),
+        "files" => ("!", &data.file(id)?.name),
+        _ => return None,
+    };
+    let url = format!("https://example.com/{key}");
+    let doc = SourceBlocks::parse(label.as_str());
+    let link = FormatEdit::plan(&doc, 0..label.len(), FormatStyle::Link(&url))?;
+    Some(format!("{mark}{}", link.text()))
 }
 
 #[derive(PartialEq)]
@@ -34,14 +71,48 @@ struct Picture {
     index: Option<usize>,
 }
 
+/// The way of a changed note to the server. The text itself is safe on this device at once.
+#[derive(Clone, Copy, PartialEq)]
+enum Save {
+    /// Goes out after a pause of the writer.
+    Waiting(f32),
+    Sending(f32),
+    /// Did not arrive. Goes out again by itself.
+    Failed(f32),
+}
+impl Save {
+    const PAUSE: f32 = 1_500.;
+    const RETRY: f32 = 5_000.;
+    fn send() -> Self {
+        Self::Sending(400.)
+    }
+    /// The next state after some time, or None once the server has it.
+    fn after(self, dt_ms: f32, data: &mut Data) -> Option<Self> {
+        match self {
+            Self::Waiting(left) if left > dt_ms => Some(Self::Waiting(left - dt_ms)),
+            Self::Failed(left) if left > dt_ms => Some(Self::Failed(left - dt_ms)),
+            Self::Sending(left) if left > dt_ms => Some(Self::Sending(left - dt_ms)),
+            Self::Waiting(_) | Self::Failed(_) => Some(Self::send()),
+            Self::Sending(_) if data.failing_saves > 0 => {
+                data.failing_saves -= 1;
+                Some(Self::Failed(Self::RETRY))
+            }
+            Self::Sending(_) => None,
+        }
+    }
+}
+
 struct Editor {
     id: u64,
     note: Shared<LiveNote>,
+    /// The note with the menu of blocks around it.
+    field: Shared<Completion<Shared<LiveNote>>>,
     byline: Shared<Text>,
     status: Slot,
     resolve: Shared<Button>,
     history: Shared<IconButton>,
     share: Shared<IconButton>,
+    download: Shared<IconButton>,
     delete: Shared<IconButton>,
     add: Shared<MenuButton>,
     options: Vec<MenuItem>,
@@ -61,10 +132,11 @@ impl Editor {
         let share = tool(IconName::People, "Share note");
         let delete = tool(IconName::Trash, "Delete note");
         let add = shared(MenuButton::new("Add", []));
-        let note = LiveNote::new(SourceBlocks::parse(&item.source));
+        let note = shared(LiveNote::new(SourceBlocks::parse(&item.source)));
         Self {
             id: item.id,
-            note: shared(note),
+            field: shared(Completion::new(note.clone())),
+            note,
             status: slot(Space::fill()),
             resolve: shared(Button::new("Resolve edits")),
             byline: shared(Text::new("").tone(Tone::Neutral).with_tab_stop(false)),
@@ -75,6 +147,7 @@ impl Editor {
                     .push(delete.clone()),
             ),
             history: tool(IconName::Clock, "Note history"),
+            download: tool(IconName::Download, "Save a copy to Files"),
             share,
             add,
             options: vec![],
@@ -127,6 +200,50 @@ impl Editor {
         }
     }
 
+    /// Offers blocks after a slash at the beginning of a line, and other notes to link to.
+    fn offer(&self, data: &Data) {
+        let mut field = self.field.borrow_mut();
+        if let Some(chosen) = field.take_intent() {
+            self.insert(&chosen, data);
+        }
+        let asked = {
+            let note = self.note.borrow();
+            let typed = note.leading_query('/');
+            typed.map(|r| (r.clone(), note.source()[r.start + 1..r.end].to_lowercase()))
+        };
+        let Some((range, query)) = asked else {
+            return field.dismiss();
+        };
+        let Some(token) = field.begin(range) else {
+            return;
+        };
+        let blocks = BLOCKS.iter().filter(|b| {
+            let name = b.1.to_lowercase();
+            b.0.starts_with(&query)
+                || name.split(' ').any(|w| w.starts_with(&query))
+                || name.starts_with(&query)
+        });
+        let blocks = blocks.map(|b| Suggestion::new(b.0, b.1).with_status(b.2));
+        let others = data.notes.iter().filter(|n| n.id != self.id);
+        let named = others.filter(|n| !query.is_empty() && n.title.to_lowercase().contains(&query));
+        let links = named.map(|n| {
+            Suggestion::new(format!("notes/{}", n.id), n.title.clone()).with_status("Link")
+        });
+        let rows = blocks.chain(links).map(CompletionItem::from_suggestion);
+        field.supply(token, rows.collect());
+    }
+
+    fn insert(&self, chosen: &CompletionIntent, data: &Data) {
+        let mut note = self.note.borrow_mut();
+        let range = chosen.range.clone();
+        if let Some(block) = BLOCKS.iter().find(|b| b.0 == chosen.key) {
+            note.insert_block(range, block.3, block.4.clone());
+        } else if let Some(link) = link_to(&chosen.key, data) {
+            let end = link.len();
+            note.insert_block(range, &link, end..end);
+        }
+    }
+
     // Append a block in a single undo step, without replacing any selected text.
     fn append(&self, key: &str, data: &Data) -> bool {
         let mut note = self.note.borrow_mut();
@@ -141,26 +258,10 @@ impl Editor {
         if key == "task" {
             text.push_str("- [ ] ");
         } else {
-            let Some((kind, id)) = key.split_once('/') else {
+            let Some(link) = link_to(key, data) else {
                 return false;
             };
-            let Ok(id) = id.parse() else { return false };
-            let Some(label) = (match kind {
-                "notes" => data.note(id).map(|n| n.title.as_str()),
-                "files" => data.file(id).map(|f| f.name.as_str()),
-                _ => None,
-            }) else {
-                return false;
-            };
-            if kind == "files" {
-                text.push('!');
-            }
-            let url = format!("https://example.com/{key}");
-            let doc = SourceBlocks::parse(label);
-            let Some(link) = FormatEdit::plan(&doc, 0..label.len(), FormatStyle::Link(&url)) else {
-                return false;
-            };
-            text.push_str(link.text());
+            text.push_str(&link);
             text.push_str("\n\n");
         }
         let end = note.source().len();
@@ -352,6 +453,9 @@ pub struct Notes {
     body: Slot,
     sharing: Option<super::sharing::Sharing>,
     editor: Option<Editor>,
+    /// Notes that the server does not have yet.
+    unsaved: BTreeMap<u64, Save>,
+    again: Shared<Button>,
 }
 
 impl Notes {
@@ -403,8 +507,64 @@ impl Notes {
             body,
             sharing: None,
             editor: None,
+            unsaved: BTreeMap::new(),
+            again: shared(Button::new("Try now")),
         };
         (notes, columns)
+    }
+
+    /// Sends what is not saved yet, also what was written in a note one has left since.
+    fn save(&mut self, root: &mut Root, event: &Event) {
+        let store = self.desk.store.clone();
+        let mut data = store.borrow_mut();
+        let at_once = matches!(event, Event::KeyDown { key: Key::Character('s' | 'S'), modifiers, .. }
+            if modifiers.primary() && !modifiers.shift && !modifiers.alt);
+        if at_once || self.again.borrow_mut().was_clicked() {
+            for save in self.unsaved.values_mut() {
+                *save = Save::send();
+            }
+        }
+        if self.unsaved.is_empty() || !data.online {
+            return;
+        }
+        if let Event::Tick { dt_ms } = event {
+            let was = self.unsaved.clone();
+            self.unsaved
+                .retain(|_, save| match save.after(*dt_ms, &mut data) {
+                    Some(next) => {
+                        *save = next;
+                        true
+                    }
+                    None => false,
+                });
+            let kind = |saves: &BTreeMap<u64, Save>| {
+                let all = saves.iter();
+                let all = all.map(|(id, save)| (*id, std::mem::discriminant(save)));
+                all.collect::<Vec<_>>()
+            };
+            let changed = kind(&was) != kind(&self.unsaved);
+            drop(data);
+            if changed {
+                self.refresh();
+                root.repaint();
+            } else {
+                self.count_down();
+            }
+        }
+        root.request_tick();
+    }
+
+    /// The words change every second, the button beside them stays.
+    fn count_down(&self) {
+        let Some(editor) = &self.editor else { return };
+        if let Some(Save::Failed(left)) = self.unsaved.get(&editor.id) {
+            let seconds = (left / 1_000.).ceil();
+            let words = format!("Not saved. Next try in {seconds:.0} s");
+            let mut line = editor.byline.borrow_mut();
+            if line.display_text() != words {
+                line.set_text(words);
+            }
+        }
     }
 
     pub fn share(&mut self, id: u64) {
@@ -436,13 +596,14 @@ impl Notes {
             .with_gap(space().s2)
             .with_align(Alignment::Center)
             .push_sized(editor.status.clone(), rest())
+            .push(editor.download.clone())
             .push(editor.history.clone())
             .push(editor.share.clone());
         put(&self.tools, editor.actions.clone());
         let page_content = Column::new()
             .with_gap(space().s2)
             .push_sized(padded(byline, space().s2, 0.), rest())
-            .push_sized(editor.note.clone(), Sizing::fill());
+            .push_sized(editor.field.clone(), Sizing::fill());
         put(&self.body, page(page_content, 800.));
         self.editor = Some(editor);
     }
@@ -465,6 +626,7 @@ impl Notes {
 impl Screen for Notes {
     fn react(&mut self, root: &mut Root, event: &Event) {
         super::sharing::Sharing::react(&mut self.sharing, &self.desk, root);
+        self.save(root, event);
         if let Some(editor) = &self.editor {
             if editor.resolve.borrow_mut().was_clicked() {
                 self.desk.go(Target::Page("conflict", editor.id));
@@ -509,10 +671,35 @@ impl Screen for Notes {
                 self.desk.trouble("Could not add this to the note.");
             }
         }
+        if editor.download.borrow_mut().was_clicked() {
+            let note = editor.note.borrow();
+            let title = self
+                .desk
+                .store
+                .borrow()
+                .note(editor.id)
+                .map(|n| n.title.clone());
+            let title = title.filter(|t| !t.trim().is_empty());
+            // A title may hold what a file name must not.
+            let name = title
+                .unwrap_or("Untitled".into())
+                .replace(['/', '\\', ':'], "-");
+            let words = note.source().to_owned();
+            let bytes = words.len() as u64;
+            self.desk.keep(
+                &format!("{name}.md"),
+                Stored::Words(Cow::Owned(words)),
+                bytes,
+            );
+        }
+        editor.offer(&self.desk.store.borrow());
         let mut note = editor.note.borrow_mut();
         let edited = note.take_edit().is_some();
         if edited {
             while note.take_edit().is_some() {}
+            let wait = Save::Waiting(Save::PAUSE);
+            self.unsaved.insert(editor.id, wait);
+            root.request_tick();
             self.desk
                 .store
                 .borrow_mut()
@@ -583,7 +770,11 @@ impl Screen for Notes {
                     } else {
                         data.person(item.by).name
                     };
-                    format!("{author} · {}", item.changed.short())
+                    match self.unsaved.get(&item.id) {
+                        Some(Save::Waiting(_)) => format!("{author} · Editing"),
+                        Some(Save::Sending(_)) => format!("{author} · Saving…"),
+                        _ => format!("{author} · {}", item.changed.short()),
+                    }
                 };
                 let status = if data.online {
                     detail
@@ -593,11 +784,21 @@ impl Screen for Notes {
                 editor.byline.borrow_mut().set_text(status);
                 if data.incoming_edit.as_ref().is_some_and(|e| e.id == item.id) {
                     put(&editor.status, editor.resolve.clone());
+                } else if data.online && matches!(self.unsaved.get(&item.id), Some(Save::Failed(_)))
+                {
+                    let row = Row::new()
+                        .with_gap(space().s2)
+                        .with_align(Alignment::Center)
+                        .push(Icon::new(IconName::Warning))
+                        .push_sized(editor.byline.clone(), rest())
+                        .push(self.again.clone());
+                    put(&editor.status, row);
                 } else {
                     put(&editor.status, editor.byline.clone());
                 }
             }
             put(&self.collection, self.list.clone());
+            self.count_down();
         } else {
             put(
                 &self.collection,
@@ -632,7 +833,10 @@ impl Screen for Notes {
                 };
                 ListRowItem::new(n.id.to_string(), title)
                     .with_description(format!("{detail}\n{preview}"))
-                    .with_meta(n.changed.short())
+                    .with_meta(match self.unsaved.get(&n.id) {
+                        Some(Save::Failed(_)) => "Not saved".into(),
+                        _ => n.changed.short(),
+                    })
             })
             .collect();
         let mut list = self.list.borrow_mut();

@@ -29,6 +29,19 @@ pub fn sample() -> Update {
     }
 }
 impl Update {
+    /// What to tell somebody who is not on the page of the updates.
+    pub fn offer(&self) -> Option<String> {
+        let bytes = size(self.size);
+        match self.step {
+            _ if self.later || self.failed => None,
+            Step::Found => Some(format!("An update is available ({bytes}).")),
+            Step::Ready => Some("An update is ready to install.".into()),
+            _ => None,
+        }
+    }
+    pub fn find(&mut self) {
+        self.step = Step::Found;
+    }
     fn duration(&self) -> Option<f32> {
         match self.step {
             Step::Checking => Some(1800.),
@@ -58,7 +71,7 @@ impl Data {
         update.later = false;
         self.changed();
     }
-    fn defer_update(&mut self) {
+    pub fn defer_update(&mut self) {
         self.updates.later = true;
         self.changed();
     }

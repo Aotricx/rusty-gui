@@ -3,8 +3,12 @@
 //!
 //! People, texts and addresses are made up.
 use super::participants::HELPER;
-use rusty_gui::civil::{CivilDateTime, civil_from_days, days_from_civil};
-use std::{cell::RefCell, rc::Rc};
+use rusty_gui::{
+    civil::{CivilDateTime, civil_from_days, days_from_civil},
+    prelude::ThemeMode,
+    scene::ImageData,
+};
+use std::{borrow::Cow, cell::RefCell, collections::BTreeSet, rc::Rc, sync::Arc};
 
 /// Everything is shared between the screens.
 pub type Store = Rc<RefCell<Data>>;
@@ -101,6 +105,7 @@ pub struct Person {
     pub role: &'static str,
     pub mail: &'static str,
     pub presence: Presence,
+    pub photo: Option<Arc<ImageData>>,
 }
 impl Person {
     pub fn first(&self) -> &'static str {
@@ -240,7 +245,7 @@ pub struct Note {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Stored {
     Folder,
-    Words(&'static str),
+    Words(Cow<'static, str>),
     Sheet(&'static [&'static [&'static str]]),
     Pdf,
     Picture(usize),
@@ -391,6 +396,7 @@ pub struct Settings {
     pub quiet_while_open: bool,
     pub quiet_from: u16,
     pub quiet_to: u16,
+    pub favorite_themes: BTreeSet<String>,
     pub previews: bool,
     pub group_mail: bool,
     pub remote_pictures: bool,
@@ -461,6 +467,12 @@ pub struct Data {
     pub help: super::help::Guide,
     pub extension_storage: super::extension_storage::Storage,
     pub background: super::background::Layers,
+    /// A theme to use from the next frame on: the preset, and light or dark.
+    pub wanted_look: Option<(usize, ThemeMode)>,
+    /// How long the first answer of the server still takes, in milliseconds.
+    pub starting: f32,
+    /// How often the server still refuses to save a note.
+    pub failing_saves: u8,
     pub people: Vec<Person>,
     pub chats: Vec<Chat>,
     pub folders: Vec<Folder>,
@@ -470,6 +482,8 @@ pub struct Data {
     pub waiting_mail: Option<Mail>,
     pub notes: Vec<Note>,
     pub files: Vec<Entry>,
+    /// Attachments that are loaded already, so they also open without a connection.
+    pub looked_at: Vec<String>,
     /// What was deleted from the files and the notes.
     pub trash: super::trash::Bin,
     pub calendars: Vec<Calendar>,
@@ -513,6 +527,9 @@ impl Data {
             help: Default::default(),
             extension_storage: Default::default(),
             background: Default::default(),
+            wanted_look: None,
+            starting: 0.,
+            failing_saves: 0,
             people: vec![],
             chats: vec![],
             folders: vec![],
@@ -521,6 +538,7 @@ impl Data {
             waiting_mail: None,
             notes: vec![],
             files: vec![],
+            looked_at: vec![],
             trash: Default::default(),
             calendars: vec![],
             events: vec![],
@@ -546,6 +564,7 @@ impl Data {
                 quiet_while_open: true,
                 quiet_from: 20 * 60,
                 quiet_to: 7 * 60,
+                favorite_themes: ["lagoon/dark".to_owned()].into(),
                 previews: true,
                 group_mail: true,
                 remote_pictures: false,
@@ -839,6 +858,10 @@ impl Data {
         }
     }
     /// With the connection back, what waited is sent.
+    /// Whether nothing has come from the server yet.
+    pub fn is_starting(&self) -> bool {
+        self.starting > 0.
+    }
     pub fn set_online(&mut self, online: bool) {
         self.online = online;
         if online {

@@ -1,12 +1,17 @@
 //! The folders of the team, with recent files and a reader alongside on a wide screen.
 //! As in Mail, an upload is a sample file. Nothing leaves the application.
-use super::{data::*, parts::*};
+use super::{
+    data::*,
+    parts::*,
+    pdf_notes::{self, Hidden, PdfNotes},
+};
 use rusty_gui::{
     pdf::{PdfDocument, PdfReader},
     prelude::*,
     scene::ImageData,
 };
 use std::{
+    borrow::Cow,
     collections::{HashMap, HashSet},
     sync::Arc,
 };
@@ -66,6 +71,8 @@ struct Reader {
     id: u64,
     view: Shared<PdfView>,
     mark: Shared<Button>,
+    list: Shared<IconButton>,
+    notes: Option<PdfNotes>,
     edit: Option<(Vec<PdfMark>, Shared<TextBox>)>,
 }
 
@@ -76,7 +83,7 @@ pub struct Files {
     parent: Option<u64>,
     sharing: Option<super::sharing::Sharing>,
     history: Shared<IconButton>,
-    displayed: Option<&'static str>,
+    displayed: Option<Cow<'static, str>>,
     share: Shared<IconButton>,
     storage: Shared<IconButton>,
     trash: Shared<IconButton>,
@@ -100,6 +107,8 @@ pub struct Files {
     open: Option<u64>,
     reader: Option<Reader>,
     marks: HashMap<u64, Vec<PdfMark>>,
+    /// Whose notes are not shown, in every document.
+    hidden: Hidden,
     close: Shared<IconButton>,
     close_slot: Slot,
     destinations: Shared<List>,
@@ -209,6 +218,7 @@ impl Files {
             open: None,
             reader: None,
             marks: HashMap::new(),
+            hidden: Hidden::new(),
             close_slot: slot(Space::fixed(0., 0.)),
             close: shared(
                 IconButton::new(IconName::Close, "Close preview")
@@ -347,9 +357,9 @@ impl Files {
         let mut tools = Row::new().with_gap(s.s2);
         match file.what {
             Stored::Pdf => {
-                let reader = Reader::new(id, &mut self.marks);
+                let reader = Reader::new(id, &mut self.marks, &self.hidden);
                 put(&self.aside, reader.view.clone());
-                tools = tools.push(reader.mark.clone());
+                tools = tools.push(reader.mark.clone()).push(reader.list.clone());
                 self.reader = Some(reader);
             }
             Stored::Picture(which) => {
@@ -364,7 +374,7 @@ impl Files {
             }
             Stored::Words(text) => {
                 tools = tools.push(self.history.clone());
-                put(&self.aside, MarkdownView::new(text));
+                put(&self.aside, MarkdownView::new(&*text));
                 self.displayed = Some(text);
             }
             Stored::Sheet(rows) => {
@@ -529,7 +539,7 @@ impl Files {
             id: self.desk.store.borrow_mut().id(),
             name: "Visitor guide.md".into(),
             parent: self.folder,
-            what: Stored::Words(VISITOR),
+            what: Stored::Words(VISITOR.into()),
             bytes: VISITOR.len() as u64,
             changed: now(),
             by: ME,
@@ -618,37 +628,84 @@ pub fn pdf(id: u64) -> PdfView {
 }
 
 impl Reader {
-    fn new(id: u64, marks: &mut HashMap<u64, Vec<PdfMark>>) -> Self {
+    fn new(id: u64, marks: &mut HashMap<u64, Vec<PdfMark>>, hidden: &Hidden) -> Self {
         let bytes = if id == 412 { LIGHTS } else { GUIDE };
         let mut view = pdf(id);
         let notes = marks.entry(id).or_insert_with(|| {
             let Ok(document) = PdfDocument::open(bytes.to_vec()) else {
                 return vec![];
             };
-            let (phrase, note) = if id == 412 {
-                ("Room 3", "Check the beam angles")
+            let written: &[(usize, &str, &str, &str)] = if id == 412 {
+                &[(0, "Room 3", "Check the beam angles", "Grace Hopper")]
             } else {
-                ("Lagoon", "Field guide")
+                &[
+                    (0, "Lagoon", "Field guide", "Grace Hopper"),
+                    (
+                        2,
+                        "fifty minutes",
+                        "Say this on the wall text too",
+                        "Alan Turing",
+                    ),
+                    (
+                        2,
+                        "the best hour",
+                        "Put these hours on a board",
+                        "Ada Lovelace",
+                    ),
+                    (
+                        3,
+                        "a red fish",
+                        "Show one under a blue lamp",
+                        "Grace Hopper",
+                    ),
+                ]
             };
-            let Some(text) = document.text(0) else {
-                return vec![];
-            };
-            let Some(range) = text.find(phrase).into_iter().next() else {
-                return vec![];
-            };
-            vec![PdfMark::new(0, 0, text.rects(range), note).with_author("Grace Hopper")]
+            let written = written.iter().enumerate();
+            let marks = written.filter_map(|(i, &(page, phrase, note, author))| {
+                let text = document.text(page)?;
+                let range = text.find(phrase).into_iter().next()?;
+                let mark = PdfMark::new(i as u64, page, text.rects(range), note);
+                Some(mark.with_author(author))
+            });
+            marks.collect()
         });
-        view.set_marks(notes.clone());
+        view.set_marks(pdf_notes::shown(notes, hidden));
         Self {
             id,
             view: shared(view),
             mark: shared(Button::new("Mark")),
+            list: shared(
+                IconButton::new(IconName::Chat, "Notes in this document")
+                    .with_variant(IconButtonVariant::Ghost),
+            ),
+            notes: None,
             edit: None,
         }
     }
 
-    fn react(&mut self, desk: &Desk, root: &mut Root, notes: &mut Vec<PdfMark>) {
+    fn react(
+        &mut self,
+        desk: &Desk,
+        root: &mut Root,
+        notes: &mut Vec<PdfMark>,
+        hidden: &mut Hidden,
+    ) {
+        let me = desk.store.borrow().me().name;
         let mut view = self.view.borrow_mut();
+        if self.list.borrow_mut().was_clicked() {
+            self.notes = Some(PdfNotes::open(root, notes, hidden, me));
+        }
+        let was = hidden.len();
+        let chosen = PdfNotes::react(&mut self.notes, root, notes, hidden, me);
+        if hidden.len() != was {
+            view.set_marks(pdf_notes::shown(notes, hidden));
+        }
+        if let Some(mark) = notes.iter().find(|m| Some(m.key) == chosen) {
+            // The passage with some of what comes before it.
+            let top = mark.lines.first().map(|line| line.y - 2. * line.height);
+            view.go_to(mark.page, top);
+            root.repaint();
+        }
         while let Some(event) = view.take_event() {
             if let PdfViewEvent::Address(address) = event {
                 desk.say(address, None);
@@ -667,7 +724,7 @@ impl Reader {
                         notes.push(mark);
                     }
                 }
-                view.set_marks(notes.clone());
+                view.set_marks(pdf_notes::shown(notes, hidden));
             } else if answer.is_none() {
                 return;
             }
@@ -680,10 +737,9 @@ impl Reader {
             notes.iter().filter(|m| m.key == key).cloned().collect()
         } else if self.mark.borrow_mut().was_clicked() {
             let key = desk.store.borrow_mut().id();
-            let author = desk.store.borrow().me().name;
             let highlight = |page, lines| {
                 PdfMark::new(key, page, lines, "")
-                    .with_author(author)
+                    .with_author(me)
                     .with_tone(Tone::Info)
             };
             let ranges = view.selection_ranges();
@@ -904,10 +960,10 @@ impl Screen for Files {
         }
         if let Some(id) = self.open {
             if let Some(file) = data.file(id).filter(|f| f.parent == self.folder) {
-                if let Stored::Words(text) = file.what {
-                    if self.displayed != Some(text) {
-                        put(&self.aside, MarkdownView::new(text));
-                        self.displayed = Some(text);
+                if let Stored::Words(text) = &file.what {
+                    if self.displayed.as_ref() != Some(text) {
+                        put(&self.aside, MarkdownView::new(&**text));
+                        self.displayed = Some(text.clone());
                     }
                 }
                 self.columns
@@ -1012,7 +1068,8 @@ impl Screen for Files {
             root.repaint();
         }
         if let Some(reader) = &mut self.reader {
-            reader.react(&self.desk, root, self.marks.entry(reader.id).or_default());
+            let notes = self.marks.entry(reader.id).or_default();
+            reader.react(&self.desk, root, notes, &mut self.hidden);
         }
         if let Some(answer) = root.take_answer("file-conflict") {
             if let Some(plan) = self.conflict.take() {

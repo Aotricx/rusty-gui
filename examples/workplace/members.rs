@@ -142,7 +142,9 @@ impl Screen for Members {
             .push(Rule::horizontal());
         for &i in &chat.people {
             let person = data.person(i);
-            let avatar = Avatar::new(person.name).with_status(super::chat::status(person.presence));
+            let avatar = data
+                .face(person.name)
+                .with_status(super::chat::status(person.presence));
             let words = Column::new()
                 .with_gap(0.)
                 .push(

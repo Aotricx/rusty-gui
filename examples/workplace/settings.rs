@@ -63,7 +63,7 @@ impl Appearance {
             size: choice(&["100%", "110%", "125%"]),
         }
     }
-    fn mode(root: &Root) -> ThemeMode {
+    pub fn mode(root: &Root) -> ThemeMode {
         root.theme().map_or(ThemeMode::Dark, |t| t.mode)
     }
     fn scale(&self) -> f32 {
@@ -99,7 +99,16 @@ impl Appearance {
         };
         self.apply(root, mode);
     }
-    pub fn sync_mode(&self, root: &Root) {
+    /// The preset, and light or dark.
+    pub fn now(&self, root: &Root) -> (usize, ThemeMode) {
+        let preset = self.accent.borrow().selected();
+        (preset.unwrap_or_default(), Self::mode(root))
+    }
+    pub fn sync_mode(&self, root: &mut Root, data: &mut Data) {
+        if let Some((preset, mode)) = data.wanted_look.take() {
+            self.accent.borrow_mut().set_selected(preset);
+            self.apply(root, mode);
+        }
         let mut theme = self.theme.borrow_mut();
         let current = usize::from(Self::mode(root) == ThemeMode::Dark);
         if !theme.is_open() && theme.selected() != Some(current) {
@@ -278,7 +287,7 @@ impl Settings {
         let me = data.me();
         let profile = Row::new()
             .with_gap(s.s3)
-            .push(Avatar::new(me.name))
+            .push(data.face(me.name))
             .push_sized(
                 Column::new()
                     .with_gap(s.s1)
@@ -411,6 +420,17 @@ impl Settings {
                 .aliases("background wallpaper layers"),
         );
         pages.push(("background", picture));
+        let themes = shared(Button::new("All themes"));
+        groups[0].insert(
+            2,
+            Item::field(
+                "Gallery",
+                "Try them and keep your favorites.",
+                themes.clone(),
+            )
+            .aliases("themes favorites dark light"),
+        );
+        pages.push(("themes", themes));
         drop(data);
         let initial = section(screen);
         let view = columns.clone();

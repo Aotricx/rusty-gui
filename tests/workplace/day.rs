@@ -227,6 +227,8 @@ fn mail_preview_does_not_save_and_save_is_reversible() {
     let count = store.borrow().files.len();
     press(&mut host, "Preview Offer 2041.pdf");
     assert_eq!(store.borrow().files.len(), count);
+    host.press_key(Key::Escape);
+    settle(&mut host);
     press(&mut host, "Save Offer 2041.pdf");
     assert!(
         store

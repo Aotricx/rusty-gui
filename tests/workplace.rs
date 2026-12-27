@@ -46,6 +46,8 @@ mod history;
 mod links;
 #[path = "workplace/mail.rs"]
 mod mail;
+#[path = "workplace/me.rs"]
+mod me;
 #[path = "workplace/members.rs"]
 mod members;
 #[path = "workplace/models.rs"]
@@ -54,6 +56,8 @@ mod models;
 mod monitoring;
 #[path = "workplace/notes.rs"]
 mod notes;
+#[path = "workplace/preview.rs"]
+mod preview;
 #[path = "workplace/providers.rs"]
 mod providers;
 #[path = "workplace/search.rs"]
@@ -68,6 +72,8 @@ mod shared;
 mod sharing;
 #[path = "workplace/spelling.rs"]
 mod spelling;
+#[path = "workplace/starting.rs"]
+mod starting;
 #[path = "workplace/storage.rs"]
 mod storage;
 #[path = "workplace/support.rs"]
@@ -90,7 +96,7 @@ fn start(screen: &str, theme: Theme, compact: bool) -> (HeadlessHost<Root>, app:
     root.set_theme(theme.clone());
     let (w, h) = if compact { (390, 844) } else { (1320, 860) };
     let mut host = HeadlessHost::new(root, theme, w, h, 2., compact).with_padding(Insets::ZERO);
-    settle(&mut host);
+    app::arrive(&mut host, screen);
     (host, store)
 }
 fn wide(screen: &str) -> (HeadlessHost<Root>, app::data::Store) {

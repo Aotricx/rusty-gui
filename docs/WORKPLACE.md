@@ -65,9 +65,23 @@ The keys work on the chosen or open conversation, and never while you write in a
 ## Attachments
 
 In Chat or Mail, **Save** puts a copy in the top level of Files. **Undo** removes
-that copy. In a note, use **Add** and choose the picture by name. **Preview** opens
-an available sample file without making a copy. Some sample attachments only have
-a name and size and cannot be previewed.
+that copy. In a note, use **Add** and choose the picture by name. **Preview** shows
+the file over the mail: pictures with a zoom, PDFs, text and tables, one after
+the other with **Previous file** and **Next file**. A file that was never loaded
+waits for the connection, and one over 12 MB can only be saved.
+
+## Notes
+
+Type `/` at the beginning of a line to choose a heading, a list, a checklist, a
+quote, code, a table or a divider, or the name of another note to link to it.
+Enter puts it in, Escape closes the list, and Undo brings back what you typed.
+The arrow above the note saves a copy to Files.
+
+## Notes in a document
+
+Open a PDF in Files and choose the speech bubble for all notes in it. Search for
+words, a name or a page and choose a note to go there. Untick a person to hide
+their notes in the list and on the pages. Yours always stay visible.
 
 ## Usage
 
@@ -321,6 +335,26 @@ Refresh after reconnecting to see the picture again.
 Use **Show** to check an example access key. **Discard changes** returns to
 the last save and clears the key field. Saving keeps only an indication that
 a key was entered. The key itself stays out of preferences and the log.
+
+## Your account
+
+Choose your face at the top of the bar, or **More** and your name on a phone.
+Say how others see you, switch between light and dark, work offline, or go to
+settings, accounts, updates and help. **Change photo** offers the pictures in
+Files. Choose the part that is shown with the slider. The photo appears
+wherever your face does, and **Undo** brings the earlier one back.
+
+## Themes
+
+Choose **All themes** in your account or in the settings. Search for a name or
+a color, show only dark or light ones, and choose a theme to use it at once.
+The star keeps a theme in front, and **Undo** goes back.
+
+## Saving a note
+
+What you type is safe on your device at once and goes to the server when you
+pause, or with Ctrl+S. If the server does not take it, the note says when it
+tries again. **Try now** does not wait.
 
 ## Developer console
 

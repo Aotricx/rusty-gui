@@ -1,6 +1,7 @@
 //! A Markdown page with one editable source span.
 use super::{
-    ImageState, MarkdownView, PictureAction, PictureBlock, PictureToken, TextEditor,
+    CompletionEditor, CompletionIntent, ImageState, MarkdownView, PictureAction, PictureBlock,
+    PictureToken, TextEditor,
     card::{child_ctx, focus, full},
 };
 use crate::{
@@ -64,6 +65,7 @@ pub struct LiveNote {
     field_visible: bool,
     caret: usize,
     own_stop: bool,
+    revision: u64,
 }
 
 fn reachable(node: &LayoutNode) -> bool {
@@ -104,6 +106,7 @@ impl LiveNote {
             field_visible: false,
             caret: 0,
             own_stop: false,
+            revision: 0,
         }
     }
 
@@ -168,6 +171,7 @@ impl LiveNote {
     // Move unaffected anchors by the splice delta. If an image is edited
     // or joins another block, drop its request along with the old source.
     fn shift_pictures(&mut self, edit: &SourceEdit) {
+        self.revision += 1;
         let r = edit.range();
         self.picture_focus = None;
         for (mut start, (mut end, image)) in std::mem::take(&mut self.pictures) {
@@ -221,6 +225,60 @@ impl LiveNote {
     /// Current document for planning source commands.
     pub fn document(&self) -> &SourceBlocks {
         &self.doc
+    }
+
+    /// The typed text from a `trigger` at the beginning of a line to the caret, such as `/list`.
+    /// Outside of code, and only while nothing is selected. A host puts a [`Completion`] around
+    /// the note, offers its commands for this range and puts the chosen block there with
+    /// [`Self::insert_block`].
+    ///
+    /// [`Completion`]: crate::widgets::Completion
+    pub fn leading_query(&self, trigger: char) -> Option<Range<usize>> {
+        let caret = self.selection().filter(|s| s.is_empty())?.end;
+        let before = self.source().get(..caret)?;
+        let line = before.rfind('\n').map_or(0, |i| i + 1);
+        let typed = before[line..].trim_start_matches(' ');
+        let start = caret - typed.len();
+        let code = self.doc.at(line).is_some_and(|i| {
+            let b = &self.doc.blocks()[i];
+            b.kind == SourceKind::Fence && b.range.contains(&line)
+        });
+        (typed.starts_with(trigger) && start - line < 4 && !code).then_some(start..caret)
+    }
+
+    /// Replaces `range`, which begins a line, with the Markdown of a block and selects `select`
+    /// inside of that text, in one step to undo. Empty lines keep the block apart from words
+    /// directly above it, and below it when `text` ends its line.
+    pub fn insert_block(&mut self, range: Range<usize>, text: &str, select: Range<usize>) -> bool {
+        let (Some(above), Some(below)) = (
+            self.source().get(..range.start),
+            self.source().get(range.end..),
+        ) else {
+            return false;
+        };
+        if text.get(select.clone()).is_none() {
+            return false;
+        }
+        let line = above.rfind('\n').map_or(0, |i| i + 1);
+        let joined = above[..line]
+            .lines()
+            .last()
+            .is_some_and(|l| !l.trim().is_empty());
+        let mut block = String::new();
+        if joined {
+            block.push('\n');
+        }
+        let start = range.start + block.len();
+        block.push_str(text);
+        let next = below.strip_prefix('\n').unwrap_or(below);
+        if text.ends_with('\n') && next.lines().next().is_some_and(|l| !l.trim().is_empty()) {
+            block.push('\n');
+        }
+        let Some(edit) = self.doc.plan(range.clone(), &block) else {
+            return false;
+        };
+        let was = self.selection().unwrap_or(range.end..range.end);
+        self.apply_edit(edit.selections(was, start + select.start..start + select.end))
     }
 
     /// Undo one source change, even after switching blocks or presentation.
@@ -906,6 +964,38 @@ impl LiveNote {
             }
         }
         if down && tail { request() } else { resp }
+    }
+}
+
+impl CompletionEditor for LiveNote {
+    fn completion_anchor(&self, ctx: &UiContext<'_>) -> Option<Rect> {
+        let mut caret = self.ime_cursor_rect(ctx)?;
+        // Below the last line the frame of the field begins right away.
+        let end = self.field.bounds().bottom() + ctx.theme.spacing.s1;
+        if self.mode == NoteMode::Live && end - caret.bottom() < caret.height {
+            caret.height = end - caret.y;
+        }
+        Some(caret)
+    }
+    fn completion_revision(&self, range: Range<usize>) -> Option<u64> {
+        let selected = self.selection()?;
+        let ready = self.mode != NoteMode::Reader
+            && self.picture_focus.is_none()
+            && self.field.composition().is_none()
+            && selected.is_empty()
+            && selected.end == range.end
+            && self.source().get(range).is_some();
+        ready.then_some(self.revision)
+    }
+    fn insert_completion(&mut self, intent: &CompletionIntent, text: &str, _mention: bool) -> bool {
+        if self.completion_revision(intent.range.clone()) != Some(intent.revision) {
+            return false;
+        }
+        let end = intent.range.start + text.len();
+        let was = intent.range.end..intent.range.end;
+        self.doc
+            .plan(intent.range.clone(), text)
+            .is_some_and(|edit| self.apply_edit(edit.selections(was, end..end)))
     }
 }
 

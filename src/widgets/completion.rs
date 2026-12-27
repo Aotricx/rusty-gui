@@ -5,8 +5,8 @@ use super::{
 };
 use crate::{
     AccessAction, Canvas, Constraints, CornerRadii, Event, EventResponse, Insets, Key, LayerKind,
-    LayerStack, LayoutNode, Rect, RichTextEditor, Size, Suggestion, SuggestionList, UiContext,
-    Widget, WidgetId, WidgetRole,
+    LayerStack, LayoutNode, Rect, RichTextEditor, Shared, Size, Suggestion, SuggestionList,
+    UiContext, Widget, WidgetId, WidgetRole,
     overlay::{AnchorPlacement, popup_area},
     text::is_grapheme_boundary,
 };
@@ -84,6 +84,18 @@ impl CompletionEditor for RichTextEditor {
                 editor.replace_flat(intent.range.clone(), text);
             }
         })
+    }
+}
+/// A field that the application holds as well, see [`shared`](crate::shared).
+impl<W: CompletionEditor> CompletionEditor for Shared<W> {
+    fn completion_revision(&self, range: Range<usize>) -> Option<u64> {
+        self.borrow().completion_revision(range)
+    }
+    fn completion_anchor(&self, ctx: &UiContext<'_>) -> Option<Rect> {
+        self.borrow().completion_anchor(ctx)
+    }
+    fn insert_completion(&mut self, intent: &CompletionIntent, text: &str, mention: bool) -> bool {
+        self.borrow_mut().insert_completion(intent, text, mention)
     }
 }
 

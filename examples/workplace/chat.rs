@@ -209,7 +209,7 @@ fn message(
             return row.push_sized(menu, rest());
         }
         let row = if first {
-            row.push(Avatar::new(who.name).with_size(AvatarSize::Sm))
+            row.push(data.face(who.name).with_size(AvatarSize::Sm))
         } else {
             row.push(Space::fixed(s.s6, s.s1))
         };
@@ -623,7 +623,7 @@ impl Chats {
             all.iter()
                 .filter(fits)
                 .map(|(p, who)| {
-                    let face = Avatar::new(who.name).with_status(status(who.presence));
+                    let face = data.face(who.name).with_status(status(who.presence));
                     let row = Suggestion::new(p.to_string(), who.name)
                         .with_avatar(face)
                         .with_detail(who.role);
@@ -807,7 +807,7 @@ impl Chats {
         people.set_items(rows.collect());
         for i in everybody() {
             let person = data.person(i);
-            let face = Avatar::new(person.name).with_status(status(person.presence));
+            let face = data.face(person.name).with_status(status(person.presence));
             people.set_row_avatar(&i.to_string(), face);
         }
         drop(people);
@@ -1118,7 +1118,7 @@ impl Screen for Chats {
             let face = || match other.filter(|_| !chat.group) {
                 Some(&other) => {
                     let who = data.person(other);
-                    Avatar::new(who.name).with_status(status(who.presence))
+                    data.face(who.name).with_status(status(who.presence))
                 }
                 None => Avatar::new(&chat.title),
             };
