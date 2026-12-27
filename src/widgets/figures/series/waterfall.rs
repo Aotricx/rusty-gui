@@ -49,11 +49,11 @@ impl Mark for Step {
     fn note(&self, f: &Numbers) -> String {
         f.value(self.after)
     }
-    fn cells(&self, f: &Numbers) -> Vec<String> {
+    fn fields(&self, f: &Numbers) -> Vec<(&'static str, String)> {
         vec![
-            format!("Before {}", f.value(self.before)),
-            format!("Change {}", self.summary(f)),
-            format!("Balance {}", self.note(f)),
+            ("Before", f.value(self.before)),
+            ("Change", self.summary(f)),
+            ("Balance", self.note(f)),
         ]
     }
     fn draw(&self, c: &mut Canvas<'_>, p: Plot<'_>) {

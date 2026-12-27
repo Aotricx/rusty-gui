@@ -12,6 +12,7 @@ mod details;
 mod flows;
 mod funnel;
 mod goals;
+mod legend;
 mod periods;
 mod trends;
 mod waterfall;
@@ -74,11 +75,12 @@ trait Mark {
         String::new()
     }
     fn summary(&self, f: &Numbers) -> String;
-    fn cells(&self, f: &Numbers) -> Vec<String>;
+    fn fields(&self, f: &Numbers) -> Vec<(&'static str, String)>;
     fn draw(&self, c: &mut Canvas<'_>, plot: Plot<'_>);
 }
 
 struct Row {
+    hidden: bool,
     source: usize,
     name: String,
     mark: Option<Box<dyn Mark>>,
@@ -86,12 +88,16 @@ struct Row {
 impl Row {
     fn new(name: impl Into<String>, mark: Option<impl Mark + 'static>) -> Self {
         Self {
+            hidden: false,
             source: 0,
             name: name.into(),
             mark: mark.map(|m| Box::new(m) as Box<dyn Mark>),
         }
     }
     fn summary(&self, f: &Numbers) -> String {
+        if self.hidden {
+            return "Hidden".into();
+        }
         self.mark
             .as_ref()
             .map_or_else(|| "No data".into(), |m| m.summary(f))
@@ -133,6 +139,7 @@ impl Plot<'_> {
 #[derive(Clone, Copy, PartialEq)]
 enum Hit {
     Row(usize),
+    Switch(usize),
     ShowAll,
     Previous,
     Next,
@@ -142,6 +149,10 @@ enum Hit {
 /// Arrows inspect, Home and End jump, Enter or a tap activates the current row.
 pub struct SeriesChart {
     control: Control,
+    legend_ids: WidgetId,
+    legend_enabled: bool,
+    key_width: f32,
+    key_offset: f32,
     row_ids: WidgetId,
     title: String,
     legend: String,
@@ -169,6 +180,10 @@ impl SeriesChart {
         }
         Self {
             control: Control::new(),
+            legend_ids: WidgetId::next(),
+            legend_enabled: false,
+            key_width: 0.,
+            key_offset: 0.,
             row_ids: WidgetId::next(),
             title: title.into(),
             legend: legend.into(),
@@ -220,7 +235,7 @@ impl SeriesChart {
     pub fn row_bounds(&self, index: usize) -> Option<Rect> {
         self.page()
             .find(|i| self.rows[*i].source == index)
-            .map(|i| self.visible[i - self.first])
+            .map(|i| self.content(self.visible[i - self.first]))
     }
     fn page(&self) -> std::ops::Range<usize> {
         self.first..self.first + self.visible.len()
@@ -254,10 +269,20 @@ impl SeriesChart {
         if self.pages[1].contains_half_open(p) && self.page().end < self.rows.len() {
             return Some(Hit::Next);
         }
-        self.visible
-            .iter()
-            .position(|r| r.contains_half_open(p))
-            .map(|i| Hit::Row(self.first + i))
+        self.visible.iter().enumerate().find_map(|(j, &r)| {
+            let i = self.first + j;
+            if self.legend_enabled && self.key_bounds(r).contains_half_open(p) {
+                Some(Hit::Switch(i))
+            } else if self.content(r).contains_half_open(p) {
+                Some(if self.rows[i].hidden {
+                    Hit::Switch(i)
+                } else {
+                    Hit::Row(i)
+                })
+            } else {
+                None
+            }
+        })
     }
     fn action(&mut self, hit: Hit, activate: bool) {
         let n = self.visible.len();
@@ -268,8 +293,13 @@ impl SeriesChart {
         }
         self.chosen = true;
         self.current = match hit {
+            Hit::Switch(i) => {
+                self.rows[i].hidden = !self.rows[i].hidden;
+                self.details.index = None;
+                i
+            }
             Hit::Row(i) => {
-                if activate {
+                if activate && !self.rows[i].hidden {
                     self.pressed = Some(self.rows[i].source);
                 }
                 i
@@ -288,6 +318,10 @@ impl SeriesChart {
     }
     fn paint_row(&self, c: &mut Canvas<'_>, i: usize, r: Rect, ctx: &UiContext<'_>) {
         let t = ctx.theme;
+        if self.legend_enabled {
+            self.paint_key(c, i, r, t);
+        }
+        let r = self.content(r);
         let row = &self.rows[i];
         let s = t.spacing;
         let p = &t.palette;
@@ -351,6 +385,9 @@ impl SeriesChart {
             if active { p.accent_ink } else { p.text },
             false,
         );
+        if row.hidden {
+            return;
+        }
         if let Some(mark) = &row.mark {
             let y = inner.y + h + s.s1;
             let mut r = Rect::new(inner.x, y, inner.width, (inner.bottom() - y).max(0.));
@@ -412,6 +449,16 @@ impl Widget for SeriesChart {
         let t = ctx.theme;
         let s = t.spacing;
         let gap = s.touch_gap;
+        self.key_width = if self.legend_enabled {
+            ctx.control_height()
+        } else {
+            0.
+        };
+        self.key_offset = if self.legend_enabled {
+            self.key_width + gap
+        } else {
+            0.
+        };
         self.control.bounds = r;
         let y = r.y + Self::header(ctx);
         let room = (r.bottom() - y).max(0.);
@@ -501,10 +548,36 @@ impl Widget for SeriesChart {
                                 &[AccessActionKind::Focus, AccessActionKind::Press]
                             }),
                     );
-            let cells = row
-                .mark
-                .as_ref()
-                .map_or_else(|| vec!["No data".into()], |m| m.cells(&self.numbers));
+            if self.legend_enabled {
+                node.children.push(
+                    LayoutNode::new(
+                        self.key_id(i),
+                        "Series visibility",
+                        WidgetRole::Control,
+                        self.key_bounds(bounds),
+                    )
+                    .with_semantics(
+                        Semantics::new(AccessRole::Checkbox)
+                            .named(&row.name)
+                            .checked(!row.hidden)
+                            .with_actions(&[AccessActionKind::Press]),
+                    ),
+                );
+            }
+            let bounds = self.content(bounds);
+            let cells = if row.hidden {
+                vec!["Hidden".into()]
+            } else {
+                row.mark.as_ref().map_or_else(
+                    || vec!["No data".into()],
+                    |m| {
+                        m.fields(&self.numbers)
+                            .into_iter()
+                            .map(|(k, v)| format!("{k} {v}").trim().to_owned())
+                            .collect()
+                    },
+                )
+            };
             let width = bounds.width / (cells.len() + 1) as f32;
             for (j, name) in std::iter::once(row.name.clone()).chain(cells).enumerate() {
                 let cell = Rect::new(bounds.x + j as f32 * width, bounds.y, width, bounds.height);
@@ -627,8 +700,8 @@ impl Widget for SeriesChart {
         for i in self.page() {
             self.paint_row(c, i, self.visible[i - self.first], ctx);
         }
-        self.paint_details(c, ctx);
         c.pop_clip();
+        self.paint_details(c, ctx);
         self.control.focus(c, ctx);
         if ctx.is_focused(self.id()) {
             if let Some(b) = self
@@ -691,8 +764,7 @@ impl Widget for SeriesChart {
                     ..
                 } if matches!(self.hit(*pos), Some(Hit::Row(_))) => {
                     let plot = self
-                        .control
-                        .bounds
+                        .content(self.control.bounds)
                         .inset(Insets::symmetric(ctx.theme.spacing.s3, 0.));
                     cursor.seek((pos.x - plot.x) / plot.width);
                 }
@@ -757,11 +829,13 @@ impl Widget for SeriesChart {
                     Key::PageDown => Hit::Next,
                     Key::Home => Hit::Row(0),
                     Key::End => Hit::Row(last),
+                    Key::Character(' ') if self.legend_enabled => Hit::Switch(self.current),
+                    Key::Enter if self.rows[self.current].hidden => Hit::Switch(self.current),
                     Key::Enter | Key::Character(' ') => Hit::Row(self.current),
                     _ => return EventResponse::IGNORED,
                 };
                 self.action(hit, click);
-                self.details.index = Some(self.current);
+                self.details.index = (!matches!(hit, Hit::Switch(_))).then_some(self.current);
                 return EventResponse::HANDLED_REPAINT;
             }
             _ => {}
@@ -790,6 +864,12 @@ impl Widget for SeriesChart {
                 && self.page().any(|i| self.row_id(i) == target)
             {
                 cursor.step(*a == AccessAction::Increment);
+                return EventResponse::HANDLED_REPAINT;
+            }
+        }
+        if self.legend_enabled && *a == AccessAction::Press {
+            if let Some(i) = self.page().find(|&i| self.key_id(i) == target) {
+                self.action(Hit::Switch(i), false);
                 return EventResponse::HANDLED_REPAINT;
             }
         }

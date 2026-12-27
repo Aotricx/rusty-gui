@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `SeriesChart::with_legend()` puts a switch beside each series. Measurement hints line up the values in their own column.
 - Hover, press or use the arrows on a `SeriesChart` row to see the underlying measurements, even when a label abbreviates them.
 - `SeriesChart::waterfall` shows how gains and losses change a running balance. Box plot headers identify the range and median.
 - `SeriesChart::box_plot` compares medians, quartiles and ranges. Flow charts now match rows to ribbons with source dots and preview the largest routes first.

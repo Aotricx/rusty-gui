@@ -79,16 +79,19 @@ impl Mark for Stage {
             self.rate(self.start, f)
         )
     }
-    fn cells(&self, f: &Numbers) -> Vec<String> {
+    fn fields(&self, f: &Numbers) -> Vec<(&'static str, String)> {
         vec![
-            format!("Count {}", f.value(self.count as f64)),
-            format!("Share of start {}", self.rate(self.start, f)),
-            format!("Share of previous {}", self.rate(self.previous, f)),
-            if self.count == self.previous {
-                "No change".into()
-            } else {
-                self.note(f)
-            },
+            ("Count", f.value(self.count as f64)),
+            ("Share of start", self.rate(self.start, f)),
+            ("Share of previous", self.rate(self.previous, f)),
+            (
+                "",
+                if self.count == self.previous {
+                    "No change".into()
+                } else {
+                    self.note(f)
+                },
+            ),
         ]
     }
     fn draw(&self, c: &mut Canvas<'_>, p: Plot<'_>) {

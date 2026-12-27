@@ -150,8 +150,8 @@ impl Mark for Trend {
     fn summary(&self, f: &Numbers) -> String {
         self.value(f)
     }
-    fn cells(&self, f: &Numbers) -> Vec<String> {
-        vec![format!("Value {}", self.value(f))]
+    fn fields(&self, f: &Numbers) -> Vec<(&'static str, String)> {
+        vec![("Value", self.value(f))]
     }
     fn draw(&self, c: &mut Canvas<'_>, p: Plot<'_>) {
         let fraction = |i: usize| i as f32 / self.cursor.last.max(1) as f32;

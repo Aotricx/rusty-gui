@@ -24,6 +24,7 @@ fn main() -> Result<(), String> {
                 ),
             ],
         )
+        .with_legend()
         .with_positions([
             "6 AM", "7 AM", "8 AM", "9 AM", "10 AM", "11 AM", "Noon", "1 PM", "2 PM", "3 PM",
             "4 PM", "5 PM",

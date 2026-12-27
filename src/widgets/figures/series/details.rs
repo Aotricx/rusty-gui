@@ -9,7 +9,7 @@ pub(super) struct Details {
     layer: Layer,
     pub(super) index: Option<usize>,
     bounds: Rect,
-    lines: Vec<String>,
+    lines: Vec<(&'static str, String)>,
 }
 impl Details {
     pub(super) fn new() -> Self {
@@ -40,12 +40,15 @@ impl SeriesChart {
             return;
         };
         let row = &self.rows[i];
+        if row.hidden {
+            return;
+        }
         let anchor = self.visible[i - self.first];
         let area = self.control.bounds;
         let s = t.spacing;
-        let size = t.type_scale.copy;
-        let height = font::line_height(size) + s.s0_5;
-        tip.lines.push(row.name.clone());
+        let size = t.type_scale.label;
+        let height = font::line_height(size);
+        tip.lines.push(("", row.name.clone()));
         if let Some(mark) = &row.mark {
             let numbers = Numbers {
                 full: true,
@@ -54,25 +57,29 @@ impl SeriesChart {
                 custom: None,
             };
             if let Some(caption) = caption {
-                tip.lines.push(caption);
+                tip.lines.push(("Position", caption));
             }
-            tip.lines.extend(mark.cells(&numbers));
+            tip.lines.extend(mark.fields(&numbers));
             tip.lines.dedup();
         } else {
-            tip.lines.push("No data".into());
+            tip.lines.push(("", "No data".into()));
         }
-        let width = (tip
+        let measure = |v: &str| font::measure_text(v, size, FontWeight::SemiBold).width;
+        let left = tip.lines.iter().map(|(k, _)| measure(k)).fold(0., f32::max);
+        let right = tip
             .lines
             .iter()
-            .map(|v| font::measure_text(v, size, FontWeight::SemiBold).width)
-            .fold(0., f32::max)
-            + 2. * s.s3)
-            .min(area.width);
+            .skip(1)
+            .map(|(_, v)| measure(v))
+            .fold(0., f32::max);
+        let width = (measure(&row.name).max(left + s.s4 + right) + 2. * s.s3).min(area.width);
         let h = (height * tip.lines.len() as f32 + 2. * s.s2).min(area.height);
         let top = anchor.y - s.s1 - h;
         let bottom = anchor.bottom() + s.s1;
-        let y = if top >= area.y {
-            top
+        let y = if top >= area.y
+            || (bottom + h > area.bottom() && anchor.y - area.y > area.bottom() - anchor.bottom())
+        {
+            top.max(area.y)
         } else {
             bottom.min(area.bottom() - h)
         };
@@ -82,7 +89,15 @@ impl SeriesChart {
         root.children.push(
             LayoutNode::new(tip.layer.id, "Details", WidgetRole::Overlay, bounds)
                 .with_passive()
-                .with_semantics(Semantics::new(AccessRole::Tooltip).named(tip.lines.join(", "))),
+                .with_semantics(
+                    Semantics::new(AccessRole::Tooltip).named(
+                        tip.lines
+                            .iter()
+                            .map(|(k, v)| format!("{k} {v}").trim().to_owned())
+                            .collect::<Vec<_>>()
+                            .join(", "),
+                    ),
+                ),
         );
     }
     pub(super) fn paint_details(&self, c: &mut Canvas<'_>, ctx: &UiContext<'_>) {
@@ -92,22 +107,37 @@ impl SeriesChart {
         }
         let t = ctx.theme;
         let s = t.spacing;
-        let size = t.type_scale.copy;
+        let size = t.type_scale.label;
         surface(c, tip.bounds, CornerRadii::all(t.radii.md), 3, ctx);
         c.push_clip(tip.bounds);
         let r = tip.bounds.inset(Insets::symmetric(s.s3, s.s2));
-        let h = font::line_height(size) + s.s0_5;
-        for (i, text) in tip.lines.iter().enumerate() {
+        let h = font::line_height(size);
+        for (i, (key, value)) in tip.lines.iter().enumerate() {
+            let y = r.y + i as f32 * h;
+            let w = font::measure_text(value, size, FontWeight::SemiBold)
+                .width
+                .min(r.width);
+            if !key.is_empty() {
+                label(
+                    c,
+                    Rect::new(r.x, y, (r.width - w - s.s2).max(0.), h),
+                    key,
+                    size,
+                    t.palette.muted,
+                    false,
+                );
+            }
+            let (x, width) = if i == 0 {
+                (r.x, r.width)
+            } else {
+                (r.right() - w, w)
+            };
             line_label(
                 c,
-                Rect::new(r.x, r.y + i as f32 * h, r.width, h),
-                text,
+                Rect::new(x, y, width, h),
+                value,
                 size,
-                if i == 0 {
-                    FontWeight::SemiBold
-                } else {
-                    FontWeight::Regular
-                },
+                FontWeight::SemiBold,
                 t.palette.text,
                 false,
             );

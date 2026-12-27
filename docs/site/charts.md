@@ -91,7 +91,7 @@ alt: Hourly arrivals in four sparklines with one shared cursor
 ```rust
 use rusty_gui::SeriesChart;
 
-let chart = SeriesChart::trends("Visits", [("Mill", vec![6., 15., 9.])]).with_positions(["Morning", "Noon", "Evening"]);
+let chart = SeriesChart::trends("Visits", [("Mill", vec![6., 15., 9.])]).with_legend().with_positions(["Morning", "Noon", "Evening"]);
 ```
 
 Tap a row or use the arrow keys and Enter to select it. Move across any line or use Left and Right to inspect the same sample in every row. Screen readers can increment or decrement a row. Samples start together at equal intervals. Missing tails have no value. Long lines use progressively smaller sets of extrema for drawing.
@@ -153,3 +153,7 @@ Tap a row or use the arrow keys and Enter to select it. Supply an opening value 
 ## Inspect a value
 
 Hover or press a row to see all its measurements, including values abbreviated by a custom formatter. The arrow keys show the same details. Escape dismisses the hint. Supply the window layer stack with `with_layers` when using other overlays. Detail values use the underlying units, with the regional separators and any suffix supplied by `with_unit`.
+
+## Switch series on and off
+
+Add `with_legend()` to put a checkbox beside each row. Tap the checkbox or move to a row and press Space. The name stays in place so it is easy to bring back. Use `series_visible(index)` with the original input index. Switching changes visibility only. Calculated balances and shares still include the full input.

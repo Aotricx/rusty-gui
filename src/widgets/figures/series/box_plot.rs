@@ -43,7 +43,7 @@ impl Mark for Spread {
             f.value(self.five[2])
         )
     }
-    fn cells(&self, f: &Numbers) -> Vec<String> {
+    fn fields(&self, f: &Numbers) -> Vec<(&'static str, String)> {
         let mut values: Vec<_> = [
             "Minimum",
             "Lower quartile",
@@ -53,9 +53,9 @@ impl Mark for Spread {
         ]
         .into_iter()
         .zip(self.five)
-        .map(|(k, v)| format!("{k} {}", f.value(v)))
+        .map(|(k, v)| (k, f.value(v)))
         .collect();
-        values.push(format!("Samples {}", f.number(self.n as f64)));
+        values.push(("Samples", f.number(self.n as f64)));
         values
     }
     fn draw(&self, c: &mut Canvas<'_>, p: Plot<'_>) {

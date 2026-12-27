@@ -42,11 +42,11 @@ impl Mark for Pair {
     fn note(&self, f: &Numbers) -> String {
         f.signed(self.b - self.a)
     }
-    fn cells(&self, f: &Numbers) -> Vec<String> {
+    fn fields(&self, f: &Numbers) -> Vec<(&'static str, String)> {
         vec![
-            format!("Earlier {}", f.value(self.a)),
-            format!("Later {}", f.value(self.b)),
-            format!("Change {}", self.note(f)),
+            ("Earlier", f.value(self.a)),
+            ("Later", f.value(self.b)),
+            ("Change", self.note(f)),
         ]
     }
     fn draw(&self, c: &mut Canvas<'_>, p: Plot<'_>) {
