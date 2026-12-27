@@ -13,6 +13,7 @@ caption: A field survey changes course.
 | --- | --- |
 | Follow a changing checklist | [`Plan`](#plan) |
 | Preview context window eviction and pinned tokens | [`ContextMap`](#contextmap) |
+| Find blocked and overlapping tool calls | [`ToolWaterfall`](#toolwaterfall) |
 
 ## Plan
 
@@ -65,6 +66,29 @@ assert_eq!(map.evicted(1), 15);
 ```
 
 Tap a group with a preview or use Up, Down and Enter to read the opening lines. Leave private text out of previews. Use `with_separator` to override the platform language’s grouping character. This preview assumes token-level trimming in the supplied order. Use the host’s own retention rules for actual removal. Try `--widget context-map`.
+
+## ToolWaterfall
+
+`ToolWaterfall` uses each call’s start offset and parent to show which calls ran together and which child is waiting. A run step’s active duration alone cannot locate it on this clock. Blue bars have finished, a dot at the end marks running work and a cross marks failure. Use `push` for each `ToolSpan` and `under(parent_index)` to nest it. `set_wait` surfaces a known blocker. Call `update` when activity resumes. Expand a call for its parent and exact timings.
+
+```shot
+name: widget-tool-waterfall
+frame: window
+alt: Nested calls share a time axis while the west ferry waits for departure times
+```
+
+```rust
+use rusty_gui::prelude::*;
+
+let mut calls = ToolWaterfall::new(vec![
+    ToolSpan::new("Find route", 0, 900, ToolState::Running),
+]);
+let i = calls.push(ToolSpan::new("Ferry", 100, 800, ToolState::Running).under(0));
+calls.set_wait(i, "Waiting for departure times");
+assert_eq!(calls.elapsed_ms(), 900);
+```
+
+Tap a call or use Up, Down and Enter. List each parent before its children and keep each branch together. An invalid parent leaves a root call. Supply observed durations because the widget never runs a clock. Try `--widget tool-waterfall`.
 
 ## Try it
 

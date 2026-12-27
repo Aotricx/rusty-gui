@@ -142,7 +142,8 @@ pub use widgets::agent::workbench::{
     ImageGeneration, ImageGenerationEvent, ImageGenerationState, MemoryEntry, MemoryEvent,
     MemoryList, Passage, PassageUse, PromptTemplate, PromptVariable, ResponseCompare,
     RetrievalEvent, RetrievalView, ScoreChange, ScoredToken, StepAction, TokenEvent, TokenView,
-    ToolCatalog, ToolCatalogEvent, ToolEffect, ToolPermission, VariableKind,
+    ToolCatalog, ToolCatalogEvent, ToolEffect, ToolPermission, ToolSpan, ToolWaterfall,
+    VariableKind,
 };
 pub use widgets::avatar::AvatarPair;
 pub use widgets::busy_rows::{BusyRow, BusyRows, BusyStatus};

@@ -469,7 +469,8 @@ pub use agent::workbench::{
     ImageGeneration, ImageGenerationEvent, ImageGenerationState, MemoryEntry, MemoryEvent,
     MemoryList, Passage, PassageUse, PromptTemplate, PromptVariable, ResponseCompare,
     RetrievalEvent, RetrievalView, ScoreChange, ScoredToken, StepAction, TokenEvent, TokenView,
-    ToolCatalog, ToolCatalogEvent, ToolEffect, ToolPermission, VariableKind,
+    ToolCatalog, ToolCatalogEvent, ToolEffect, ToolPermission, ToolSpan, ToolWaterfall,
+    VariableKind,
 };
 pub use agent::{
     ActivityIndicator, AgentAvatar, AgentRuns, AgentRunsVariant, ArtifactAction, ArtifactCard,

@@ -19,6 +19,7 @@ pub mod response_compare;
 pub mod retrieval_view;
 pub mod token_view;
 pub mod tool_catalog;
+pub mod tool_waterfall;
 
 pub use computer_steps::{ComputerStep, ComputerSteps, ComputerStepsEvent, StepAction};
 pub use context_map::{ContextMap, ContextPart};
@@ -34,6 +35,7 @@ pub use response_compare::{
 pub use retrieval_view::{Passage, PassageUse, RetrievalEvent, RetrievalView};
 pub use token_view::{ScoredToken, TokenEvent, TokenView};
 pub use tool_catalog::{CatalogTool, ToolCatalog, ToolCatalogEvent, ToolEffect, ToolPermission};
+pub use tool_waterfall::{ToolSpan, ToolWaterfall};
 
 use super::common::{Doc, Metrics, Stop};
 use crate::{

@@ -164,3 +164,32 @@ fn a_reordered_plan_follows_the_new_sequence_and_keeps_progress() {
     assert!(node(&mut h, "Check, Working").bounds.y < node(&mut h, "Read, Done").bounds.y);
     assert_eq!(h.widget.completed(), 1);
 }
+
+#[test]
+fn overlapping_calls_share_a_clock_and_keep_their_parent() {
+    let make = || {
+        ToolWaterfall::new(vec![
+            ToolSpan::new("Collect", 100, 900, ToolState::Running),
+            ToolSpan::new("Read", 200, 400, ToolState::Completed).under(0),
+            ToolSpan::new("Check", 300, 500, ToolState::Error).under(0),
+        ])
+    };
+    exercise(make, "Read", |v| v.open() == Some(1));
+    let mut h = reduced(make());
+    h.widget.set_wait(0, "Waiting on a field report");
+    fit(&mut h);
+    node(&mut h, "Collect, Waiting · 900\u{a0}ms");
+    assert!(
+        names(&mut h)
+            .iter()
+            .any(|s| s.contains("Waiting on a field report"))
+    );
+    click_on(&mut h, "Check");
+    node(&mut h, "Inside Collect");
+    h.widget.update(0, 1100, ToolState::Completed);
+    fit(&mut h);
+    node(&mut h, "Collect, Completed");
+    assert_eq!(h.widget.elapsed_ms(), 1200);
+    assert_eq!(h.widget.open(), Some(2));
+    audit_all("no calls", || ToolWaterfall::new(vec![]));
+}

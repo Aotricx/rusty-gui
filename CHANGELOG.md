@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `ToolWaterfall` shows nested calls on a shared clock with continuous branches, dots at the ends of live calls and a cross on failures. Use `push` for each `ToolSpan` and `under(parent_index)` to nest it. `set_wait` surfaces a known blocker. Call `update` when activity resumes. Expand a call for its parent and exact timings.
 - `ContextMap` previews which tokens will fall out. Supply `ContextPart` groups oldest first and mark fixed groups with `pinned()`. Use `set_reserve` for the next turn. The summary names what falls out, previews show the opening lines, and `shortfall()` reports what still cannot fit.
 - `RetrievalView::with_claim(sentence, [1, 3])` traces a sentence to the passages cited under those numbers. Switch between Evidence and Used to compare its sources with the rest of the answer. A citation records attribution and makes no claim about truth.
 - `Plan::revise` replaces a checklist in place, keeps it open or closed and shows why the next steps changed. Steps take the new order and keep their state when the text matches. Use `set_step_state` for progress. New and dropped steps stay marked for one revision. An empty reason clears the marks.
