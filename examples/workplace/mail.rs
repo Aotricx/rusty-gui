@@ -894,7 +894,7 @@ impl Mails {
         let actions = Column::new()
             .with_gap(s.s2)
             .push(new.status.clone())
-            .push(actions);
+            .push_sized(actions, rest());
         let form = Column::new()
             .with_gap(0.)
             .push_sized(Scrollable::new(page(form, 860.)), Sizing::fill())
