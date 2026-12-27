@@ -143,6 +143,51 @@ fn low_car(size: GlanceSize, state: GlanceState) -> Box<dyn Widget> {
     )
 }
 
+fn air_at(value: f64, size: GlanceSize, state: GlanceState) -> Box<dyn Widget> {
+    let bad = value > 100.;
+    let parts = if bad {
+        [
+            AirPart::new("Fine dust", "61 µg/m³", 0.82),
+            AirPart::new("Coarse dust", "94 µg/m³", 0.66),
+            AirPart::new("Ozone", "71 ppb", 0.5),
+            AirPart::new("CO₂", "640 ppm", 0.2),
+        ]
+    } else {
+        [
+            AirPart::new("Fine dust", "5 µg/m³", 0.12),
+            AirPart::new("Coarse dust", "11 µg/m³", 0.1),
+            AirPart::new("Ozone", "24 ppb", 0.24),
+            AirPart::new("CO₂", "980 ppm", 0.44),
+        ]
+    };
+    let scale = [
+        ("Good", 50.),
+        ("Fair", 100.),
+        ("Poor", 150.),
+        ("Bad", 200.),
+        ("Very bad", 300.),
+    ];
+    Box::new(
+        AirQuality::new(if bad { "Living room" } else { "Bedroom" }, value)
+            .with_scale(scale.map(|(name, up_to)| AirBand::new(name, up_to)))
+            .with_parts(parts)
+            .with_advice(if bad {
+                "Keep windows closed"
+            } else {
+                "Air the room soon"
+            })
+            .with_purifier(bad)
+            .with_size(size)
+            .with_state(state),
+    )
+}
+fn air(size: GlanceSize, state: GlanceState) -> Box<dyn Widget> {
+    air_at(32., size, state)
+}
+fn haze(size: GlanceSize, state: GlanceState) -> Box<dyn Widget> {
+    air_at(168., size, state)
+}
+
 /// Subject and card.
 pub const SAMPLES: &[(&str, Make)] = &[
     ("thermostat", thermostat),
@@ -152,4 +197,6 @@ pub const SAMPLES: &[(&str, Make)] = &[
     ("evening", evening),
     ("car", car),
     ("low-car", low_car),
+    ("air", air),
+    ("haze", haze),
 ];

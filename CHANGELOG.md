@@ -18,6 +18,7 @@
 - **`CarCharge`** shows how far a car is charged by filling the car itself. Start, stop and set the limit on the card. [Glance cards for the home](docs/site/glance-home.md#carcharge)
 - **`SleepNight`** draws a night as one line through the depths of sleep, in the colors of dusk. Point at a phase to see when it began and ended. [Body and health at a glance](docs/site/glance-body.md#sleepnight)
 - **`ActivityRings`** shows up to four goals of the day as open rings, and up to seven days to look back at. A reached goal ends in a check mark. [Body and health at a glance](docs/site/glance-body.md#activityrings)
+- **`AirQuality`** shows the air as a view over hills that bad air swallows. The scale, its steps and their names are yours. [Glance cards for the home](docs/site/glance-home.md#airquality)
 - **`HomeEnergy`** shows a house with the power moving along its cables, from the sun, the battery and the grid. Drag through the day to see any hour of it. [Glance cards for the home](docs/site/glance-home.md#homeenergy)
 - **`HeartRate`** draws every beat your sensor reports, the range of each hour and the time in each zone. A late signal turns into dots and never into a made-up line. [Body and health at a glance](docs/site/glance-body.md)
 - When text grows in two places at once, only the changed lines are painted again and not everything between them.

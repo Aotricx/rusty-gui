@@ -507,6 +507,15 @@ fn between(t: &Theme, [a, b]: [usize; 2], k: f32, light: f32) -> Color {
     let hue = hue(a) + (hue(b) - hue(a)) * k;
     Color::from_oklch(Oklch::new(light + more, 0.19, hue))
 }
+/// From good at 0 over amber to bad at 1.
+pub(super) fn grade(t: &Theme, k: f32) -> Color {
+    let k = k.clamp(0., 1.) * 2.;
+    if k < 1. {
+        between(t, [5, 3], k * 1.25, 0.67 + k * 0.1)
+    } else {
+        between(t, [1, 7], (k - 1.) * 1.1, 0.77 - k.powi(2) * 0.035)
+    }
+}
 /// Warm light, from the amber of a candle at 0 to the red of a stove at 1.
 pub(super) fn warm(t: &Theme, k: f32) -> Color {
     let k = k.clamp(0., 1.);

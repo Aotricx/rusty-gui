@@ -6,6 +6,7 @@
 | Switch, dim and tint a lamp | [`RoomLight`](#roomlight) |
 | See where the power of a house comes from | [`HomeEnergy`](#homeenergy) |
 | Watch and steer how a car charges | [`CarCharge`](#carcharge) |
+| See how good the air is | [`AirQuality`](#airquality) |
 
 Every card has a small, a medium and a large layout. `with_size` fixes one. Without
 it the rectangle decides. All values come from your app, and the card reports what a
@@ -203,3 +204,44 @@ five percent. The button does nothing without a cable or once the limit is reach
 
 Enter and Space press the button. Power and range are texts of your app, so that miles,
 kilometers and any number format work. `CarWords` holds all other words.
+
+## AirQuality
+
+A view over hills. In clear air the last mountain is sharp, and in bad air it is gone.
+
+```shot
+name: widget-air
+frame: window
+alt: The clear air of a bedroom as a view over hills to the last mountain, small, medium and large, with the scale and four parts of the air
+```
+
+```rust
+use rusty_gui::{AirBand, AirPart, AirQuality};
+
+let mut air = AirQuality::new("Bedroom", 42.)
+    .with_scale([
+        AirBand::new("Good", 50.),
+        AirBand::new("Fair", 100.),
+        AirBand::new("Poor", 200.),
+    ])
+    .with_parts([
+        AirPart::new("Fine dust", "8 µg/m³", 0.2),
+        AirPart::new("CO₂", "980 ppm", 0.44),
+    ])
+    .with_advice("Air the room soon")
+    .with_purifier(false);
+
+if let Some(on) = air.take_purifier_change() {
+    println!("switch the purifier: {on}");
+}
+```
+
+The scale is yours: its numbers, its steps and their names. A value belongs to the first
+step whose number it does not exceed. The first step is green and the last one red, with
+its name beside it. The level of a part goes from 0 for clean to 1 for the worst of your
+scale, and its value is a text of your app.
+
+Small says the number and the step. Medium adds the scale and the worst part. Large has
+up to four parts and the advice. With `with_purifier` Tab reaches a button for the device
+that cleans the air, and Enter or Space presses it. The picture stands still in good air
+and with reduced motion.

@@ -395,3 +395,49 @@ fn the_limit_counts_once_when_the_hand_lets_go() {
     h.press_key(Key::ArrowDown);
     assert_eq!(h.widget.take_change(), None);
 }
+
+fn air(value: f64) -> AirQuality {
+    AirQuality::new("Bedroom", value)
+        .with_scale([
+            AirBand::new("Good", 50.),
+            AirBand::new("Fair", 100.),
+            AirBand::new("Bad", 200.),
+        ])
+        .with_parts([
+            AirPart::new("Fine dust", "8 µg/m³", 0.2),
+            AirPart::new("CO₂", "900 ppm", 0.5),
+            AirPart::new("Ozone", "24 ppb", 0.1),
+        ])
+        .with_advice("Air the room soon")
+        .with_purifier(false)
+}
+
+#[test]
+fn air_stands_right_in_every_size_and_state() {
+    everywhere(|size, state| air(30.).with_size(size).with_state(state));
+    everywhere_moving(true, |size, state| {
+        air(180.).with_size(size).with_state(state)
+    });
+}
+
+#[test]
+fn a_value_belongs_to_the_step_it_does_not_exceed() {
+    for (value, name) in [(0., "Good"), (50., "Good"), (50.5, "Fair"), (900., "Bad")] {
+        assert_eq!(air(value).band(), Some(name), "{value}");
+    }
+    assert_eq!(AirQuality::new("Bedroom", 40.).band(), None);
+}
+
+#[test]
+fn the_purifier_switches_and_not_while_it_is_offline() {
+    for size in [GlanceSize::Medium, GlanceSize::Large] {
+        let mut h = host(air(30.).with_size(size), size);
+        h.click_on("Air purifier").unwrap();
+        assert_eq!(h.widget.take_purifier_change(), Some(true));
+        h.widget
+            .set_state(GlanceState::Offline("Not connected".into()));
+        h.layout();
+        let _ = h.click_on("Air purifier");
+        assert_eq!(h.widget.take_purifier_change(), None);
+    }
+}
