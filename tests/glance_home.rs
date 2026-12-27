@@ -445,8 +445,8 @@ fn the_purifier_switches_and_not_while_it_is_offline() {
     }
 }
 
-fn washer() -> Appliance {
-    Appliance::new(ApplianceKind::Washer, "Washer")
+fn washer() -> HomeAppliance {
+    HomeAppliance::new(ApplianceKind::Washer, "Washer")
         .with_run(ApplianceRun::Running)
         .with_program([("Wash", 40.), ("Rinse", 20.), ("Spin", 12.)])
         .with_left(24.)
@@ -459,7 +459,7 @@ fn washer() -> Appliance {
 fn machines_stand_right_in_every_size_and_state() {
     for kind in [ApplianceKind::Washer, ApplianceKind::Oven] {
         let make = |run, size, state| {
-            let machine = Appliance::new(kind, "Machine").with_run(run);
+            let machine = HomeAppliance::new(kind, "Machine").with_run(run);
             let machine = machine.with_program([("Heat up", 10.), ("Bake", 35.)]);
             let machine = machine.with_left(18.).with_ready(1122).with_more_time(5.);
             machine.with_size(size).with_state(state)

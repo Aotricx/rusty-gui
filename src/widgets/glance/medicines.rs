@@ -21,7 +21,7 @@ const UNDO_KEYS: f32 = 20_000.;
 
 /// Something to take at a time of the day.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Dose {
+pub struct MedicineDose {
     /// Minutes after midnight.
     pub time: u16,
     /// "Vitamin D".
@@ -31,7 +31,7 @@ pub struct Dose {
     /// Whether it was taken.
     pub taken: bool,
 }
-impl Dose {
+impl MedicineDose {
     /// A dose that was not taken yet, `time` minutes after midnight.
     #[must_use]
     pub fn new(time: u16, name: impl Into<String>, amount: impl Into<String>) -> Self {
@@ -95,10 +95,10 @@ impl Default for DoseWords {
 /// is simply due.
 ///
 /// ```
-/// use rusty_gui::{Dose, DosesToday};
+/// use rusty_gui::{MedicineDose, DosesToday};
 /// let day = DosesToday::new([
-///     Dose::new(8 * 60, "Vitamin D", "1 tablet").with_taken(true),
-///     Dose::new(20 * 60, "Magnesium", "2 capsules"),
+///     MedicineDose::new(8 * 60, "Vitamin D", "1 tablet").with_taken(true),
+///     MedicineDose::new(20 * 60, "Magnesium", "2 capsules"),
 /// ])
 /// .with_now(9 * 60);
 /// assert_eq!(day.next(), Some(1));
@@ -107,7 +107,7 @@ pub struct DosesToday {
     id: WidgetId,
     card: GlanceCard,
     words: DoseWords,
-    doses: Vec<Dose>,
+    doses: Vec<MedicineDose>,
     fills: Vec<Fill>,
     now: Option<u16>,
     controls: Controls,
@@ -121,10 +121,10 @@ impl DosesToday {
     card_methods!();
     /// The doses of today. They are shown in the order of their times.
     #[must_use]
-    pub fn new(doses: impl IntoIterator<Item = Dose>) -> Self {
+    pub fn new(doses: impl IntoIterator<Item = MedicineDose>) -> Self {
         let mut doses: Vec<_> = doses.into_iter().collect();
         doses.sort_by_key(|d| d.time);
-        let fill = |d: &Dose| Fill::new(f32::from(u8::from(d.taken)));
+        let fill = |d: &MedicineDose| Fill::new(f32::from(u8::from(d.taken)));
         Self {
             id: WidgetId::next(),
             card: GlanceCard::new(),
@@ -156,7 +156,7 @@ impl DosesToday {
     }
     /// The doses in their order.
     #[must_use]
-    pub fn doses(&self) -> &[Dose] {
+    pub fn doses(&self) -> &[MedicineDose] {
         &self.doses
     }
     /// Says of the dose at `index` whether it was taken.
@@ -182,7 +182,7 @@ impl DosesToday {
     fn known(&self) -> bool {
         self.card.state().has_value() && !self.doses.is_empty()
     }
-    fn is_due(&self, dose: &Dose) -> bool {
+    fn is_due(&self, dose: &MedicineDose) -> bool {
         !dose.taken && self.now.is_some_and(|now| now >= dose.time)
     }
     fn taken(&self) -> usize {
@@ -233,7 +233,7 @@ impl DosesToday {
         from..(from + ROWS).min(count)
     }
     /// Name and amount: "Vitamin D · 1 tablet".
-    fn about(&self, dose: &Dose) -> String {
+    fn about(&self, dose: &MedicineDose) -> String {
         if dose.amount.is_empty() {
             dose.name.clone()
         } else {

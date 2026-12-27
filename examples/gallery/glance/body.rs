@@ -157,7 +157,7 @@ fn workout_sample(size: GlanceSize, state: GlanceState) -> Box<dyn Widget> {
         WorkoutSplit::new(i.to_string(), 3600. / f64::from(seconds), text)
     };
     Box::new(
-        Workout::new("Evening run", 24 * 60 + 36)
+        WorkoutCard::new("Evening run", 24 * 60 + 36)
             .with_measures([
                 WorkoutMeasure::new("Distance", "5.24", "km"),
                 WorkoutMeasure::new("Pace", "4:41", "/km"),
@@ -217,10 +217,10 @@ fn water_sample(size: GlanceSize, state: GlanceState) -> Box<dyn Widget> {
 fn medicines_sample(size: GlanceSize, state: GlanceState) -> Box<dyn Widget> {
     Box::new(
         DosesToday::new([
-            Dose::new(8 * 60, "Vitamin D", "1 tablet").with_taken(true),
-            Dose::new(8 * 60, "Iron", "1 capsule").with_taken(true),
-            Dose::new(13 * 60, "Vitamin C", "1 tablet"),
-            Dose::new(21 * 60, "Magnesium", "2 tablets"),
+            MedicineDose::new(8 * 60, "Vitamin D", "1 tablet").with_taken(true),
+            MedicineDose::new(8 * 60, "Iron", "1 capsule").with_taken(true),
+            MedicineDose::new(13 * 60, "Vitamin C", "1 tablet"),
+            MedicineDose::new(21 * 60, "Magnesium", "2 tablets"),
         ])
         .with_now(13 * 60 + 5)
         .with_size(size)

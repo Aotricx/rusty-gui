@@ -14,7 +14,7 @@ caption: Drag the dome of the thermostat, dim the lamp or lock the door.
 | See where the power of a house comes from | [`HomeEnergy`](#homeenergy) |
 | Watch and steer how a car charges | [`CarCharge`](#carcharge) |
 | See how good the air is | [`AirQuality`](#airquality) |
-| See how long a washing machine or an oven takes | [`Appliance`](#appliance) |
+| See how long a washing machine or an oven takes | [`HomeAppliance`](#homeappliance) |
 | See whether a door is locked, lock and unlock it | [`DoorLock`](#doorlock) |
 | See what plays, pause and skip | [`NowPlaying`](#nowplaying) |
 | See which device needs charging | [`DeviceBatteries`](#devicebatteries) |
@@ -257,7 +257,7 @@ up to four parts and the advice. With `with_purifier` Tab reaches a button for t
 that cleans the air, and Enter or Space presses it. `AirWords` names it. The picture stands still in good air
 and with reduced motion.
 
-## Appliance
+## HomeAppliance
 
 Look into the machine and see that it works. The frame of its door is the time, strong
 for what is left and pale for what is done.
@@ -269,9 +269,9 @@ alt: An oven that bakes a loaf for another 18 minutes, small, medium and large w
 ```
 
 ```rust
-use rusty_gui::{Appliance, ApplianceChange, ApplianceKind, ApplianceRun};
+use rusty_gui::{HomeAppliance, ApplianceChange, ApplianceKind, ApplianceRun};
 
-let mut oven = Appliance::new(ApplianceKind::Oven, "Oven")
+let mut oven = HomeAppliance::new(ApplianceKind::Oven, "Oven")
     .with_run(ApplianceRun::Running)
     .with_program([("Heat up", 10.), ("Bake", 35.)])
     .with_left(18.)

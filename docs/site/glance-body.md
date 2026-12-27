@@ -17,7 +17,7 @@ caption: Take a glass of water, breathe along or pause the workout.
 | Follow a heart rate live and through the day | [`HeartRate`](#heartrate) |
 | See how close the goals of the day are | [`ActivityRings`](#activityrings) |
 | Look back at a night and its phases | [`SleepNight`](#sleepnight) |
-| Follow a workout and take a break | [`Workout`](#workout) |
+| Follow a workout and take a break | [`WorkoutCard`](#workoutcard) |
 | Breathe calmly for a minute | [`BreathingGuide`](#breathingguide) |
 | See and add the water of the day | [`WaterDay`](#waterday) |
 | See the next medicine and mark it as taken | [`DosesToday`](#dosestoday) |
@@ -161,7 +161,7 @@ the same. `selected` tells your app which phase it is. The clock follows the
 person's format. `SleepWords` holds the names of the phases for another
 language, or if you prefer "REM" to "Dream".
 
-## Workout
+## WorkoutCard
 
 Follow a run, a ride or any other workout on its way to a goal.
 
@@ -172,9 +172,9 @@ alt: An evening run after 24 minutes and 36 seconds, small, medium and large, in
 ```
 
 ```rust
-use rusty_gui::{Workout, WorkoutMeasure, WorkoutSplit};
+use rusty_gui::{WorkoutCard, WorkoutMeasure, WorkoutSplit};
 
-let mut run = Workout::new("Evening run", 1476)
+let mut run = WorkoutCard::new("Evening run", 1476)
     .with_measures([
         WorkoutMeasure::new("Distance", "5.24", "km"),
         WorkoutMeasure::new("Pace", "4:41", "/km"),
@@ -297,12 +297,12 @@ alt: Medicines of today, small, medium and large, as a capsule in four pieces, t
 ```
 
 ```rust
-use rusty_gui::{Dose, DosesToday};
+use rusty_gui::{MedicineDose, DosesToday};
 
 // The minute of the day, the name and the amount, in your own words.
 let mut today = DosesToday::new([
-    Dose::new(8 * 60, "Vitamin D", "1 tablet").with_taken(true),
-    Dose::new(21 * 60, "Magnesium", "2 tablets"),
+    MedicineDose::new(8 * 60, "Vitamin D", "1 tablet").with_taken(true),
+    MedicineDose::new(21 * 60, "Magnesium", "2 tablets"),
 ])
 .with_now(9 * 60);
 

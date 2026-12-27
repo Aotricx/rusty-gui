@@ -61,7 +61,7 @@ impl WorkoutSplit {
     }
 }
 
-/// What a person asked of a [`Workout`].
+/// What a person asked of a [`WorkoutCard`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum WorkoutAction {
     /// Take a break. The card shows it at once.
@@ -72,7 +72,7 @@ pub enum WorkoutAction {
     End,
 }
 
-/// The words of [`Workout`], in English until the app sets others.
+/// The words of [`WorkoutCard`], in English until the app sets others.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WorkoutWords {
     /// On the button that takes a break.
@@ -111,13 +111,13 @@ impl Default for WorkoutWords {
 /// own, so that it never runs on when the workout does not.
 ///
 /// ```
-/// use rusty_gui::{Workout, WorkoutMeasure};
-/// let run = Workout::new("Evening run", 1476)
+/// use rusty_gui::{WorkoutCard, WorkoutMeasure};
+/// let run = WorkoutCard::new("Evening run", 1476)
 ///     .with_measures([WorkoutMeasure::new("Distance", "5.24", "km")])
 ///     .with_goal("of 8 km", 5.24 / 8.);
 /// assert!(!run.is_paused());
 /// ```
-pub struct Workout {
+pub struct WorkoutCard {
     id: WidgetId,
     card: GlanceCard,
     words: WorkoutWords,
@@ -132,7 +132,7 @@ pub struct Workout {
     at: Option<usize>,
     action: Option<WorkoutAction>,
 }
-impl Workout {
+impl WorkoutCard {
     card_methods!();
     /// A workout with its name, `elapsed` seconds after it began.
     #[must_use]
@@ -659,7 +659,7 @@ impl Way {
     }
 }
 
-impl Widget for Workout {
+impl Widget for WorkoutCard {
     fn id(&self) -> WidgetId {
         self.id
     }
@@ -785,7 +785,7 @@ impl Widget for Workout {
     }
     card_access!();
 }
-impl Workout {
+impl WorkoutCard {
     fn measures_height(&self, t: &Theme) -> f32 {
         if self.measures.len() < 2 {
             return 0.;

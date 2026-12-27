@@ -313,8 +313,8 @@ fn a_night_past_midnight_tells_when_each_phase_began_and_ended() {
     assert!(!h.is_tick_armed(), "a night rests once it is there");
 }
 
-fn workout(size: GlanceSize, state: GlanceState) -> Workout {
-    Workout::new("Evening run", 3600 + 24 * 60 + 6)
+fn workout(size: GlanceSize, state: GlanceState) -> WorkoutCard {
+    WorkoutCard::new("Evening run", 3600 + 24 * 60 + 6)
         .with_measures([
             WorkoutMeasure::new("Distance", "5.24", "km"),
             WorkoutMeasure::new("Heart rate", "148", "bpm"),
@@ -367,7 +367,7 @@ fn the_parts_of_a_workout_are_read_with_the_keyboard() {
     let make = || workout(size, GlanceState::Live);
     let mut h = host(make(), size, Theme::default_light(), false);
     let splits = h.layout().children[1].id;
-    let value = |h: &mut HeadlessHost<Workout>| {
+    let value = |h: &mut HeadlessHost<WorkoutCard>| {
         let tree = h.accessibility_tree();
         format!("{:?}", tree.find(splits).and_then(|n| n.value.clone()))
     };
@@ -520,9 +520,9 @@ fn the_water_comes_to_rest_and_stands_still_with_reduced_motion() {
 fn doses(size: GlanceSize, state: GlanceState) -> DosesToday {
     let known = state.has_value();
     let list = [
-        Dose::new(21 * 60, "Magnesium", "2 tablets"),
-        Dose::new(8 * 60, "Vitamin D", "1 tablet").with_taken(true),
-        Dose::new(13 * 60, "Vitamin C", ""),
+        MedicineDose::new(21 * 60, "Magnesium", "2 tablets"),
+        MedicineDose::new(8 * 60, "Vitamin D", "1 tablet").with_taken(true),
+        MedicineDose::new(13 * 60, "Vitamin C", ""),
     ];
     DosesToday::new(list.into_iter().filter(|_| known))
         .with_now(13 * 60 + 5)
@@ -534,7 +534,8 @@ fn doses(size: GlanceSize, state: GlanceState) -> DosesToday {
 fn the_doses_of_a_day_have_no_layout_faults_in_any_size_and_state() {
     audit(doses);
     audit(|size, state| {
-        let many = (0..9).map(|i| Dose::new(420 + i * 90, format!("Medicine {i}"), "1 tablet"));
+        let many =
+            (0..9).map(|i| MedicineDose::new(420 + i * 90, format!("Medicine {i}"), "1 tablet"));
         DosesToday::new(many).with_size(size).with_state(state)
     });
 }

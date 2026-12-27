@@ -191,7 +191,7 @@ fn haze(size: GlanceSize, state: GlanceState) -> Box<dyn Widget> {
 
 fn washer(size: GlanceSize, state: GlanceState) -> Box<dyn Widget> {
     Box::new(
-        Appliance::new(ApplianceKind::Washer, "Washer")
+        HomeAppliance::new(ApplianceKind::Washer, "Washer")
             .with_run(ApplianceRun::Running)
             .with_program([("Wash", 40.), ("Rinse", 22.), ("Spin", 14.)])
             .with_left(28.)
@@ -209,7 +209,7 @@ fn oven(size: GlanceSize, state: GlanceState) -> Box<dyn Widget> {
         ApplianceRun::Done
     };
     Box::new(
-        Appliance::new(ApplianceKind::Oven, "Oven")
+        HomeAppliance::new(ApplianceKind::Oven, "Oven")
             .with_run(run)
             .with_program([("Heat up", 10.), ("Bake", 35.)])
             .with_left(18.)
