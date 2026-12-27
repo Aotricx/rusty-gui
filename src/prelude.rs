@@ -150,6 +150,7 @@ pub use crate::widgets::{
     AgentRun, AgentRunAction, AgentRunStatus, AgentRunStep, AgentRuns, AgentRunsDemo,
     AgentRunsVariant,
 };
+pub use crate::widgets::{Completion, CompletionEditor, CompletionIntent, CompletionItem};
 pub use crate::widgets::{Suggestion, SuggestionGroup, SuggestionList};
 // Sound made visible.
 pub use crate::widgets::{

@@ -178,6 +178,7 @@ pub use widgets::{
     Tooltip, Transition, UptimeStatus, UptimeStrip, UsageLevel, VerticalSlider, VirtualList,
     VoiceCaption, VoiceEvent, VoiceSession, WindowRoot,
 };
+pub use widgets::{Completion, CompletionEditor, CompletionIntent, CompletionItem};
 pub use widgets::{Suggestion, SuggestionGroup, SuggestionList};
 // Sound made visible.
 pub use widgets::{
