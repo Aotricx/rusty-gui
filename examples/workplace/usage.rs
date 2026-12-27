@@ -64,7 +64,7 @@ impl Reading {
     }
 }
 
-fn count(n: u64) -> String {
+pub fn count(n: u64) -> String {
     let mut digits = n.to_string();
     for i in (1..digits.len()).rev().skip(2).step_by(3) {
         digits.insert(i, ',');
@@ -77,7 +77,7 @@ fn breakdown(title: &str, rows: impl Iterator<Item = (&'static str, Total)>) -> 
     let mut group = Column::new().with_gap(s.s3).push(SectionTitle::new(title));
     for (name, total) in rows {
         let words = Column::new()
-            .with_gap(s.s1)
+            .with_gap(0.)
             .push(Text::new(name).weight(FontWeight::SemiBold))
             .push(Text::new(format!("{} tokens", count(total.tokens))).tone(Tone::Neutral));
         let row = Row::new()

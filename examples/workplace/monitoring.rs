@@ -1,5 +1,5 @@
 //! One set of hourly readings feeds the chart, totals and incident list.
-use super::{data::*, parts::*};
+use super::{data::*, parts::*, usage::count};
 use rusty_gui::prelude::*;
 use std::collections::BTreeSet;
 
@@ -102,7 +102,7 @@ impl Monitoring {
         let mut series = [vec![], vec![], vec![]];
         for hour in start..=end.0 / 60 {
             let h = hour % 24;
-            labels.push(format!("{h:02}:00"));
+            labels.push(rusty_gui::locale::current().hour(h as u8));
             let minutes = (end.0 - hour * 60 + 1).min(60);
             let rate = match h {
                 0..=5 => 1,
@@ -113,12 +113,12 @@ impl Monitoring {
             let requests = (minutes * rate) as u32;
             let uploads = requests / 5;
             let previews = requests / 3;
-            for (i, count) in [requests - uploads - previews, uploads, previews]
+            for (i, n) in [requests - uploads - previews, uploads, previews]
                 .into_iter()
                 .enumerate()
             {
-                counts[i] += count;
-                series[i].push(count);
+                counts[i] += n;
+                series[i].push(n);
             }
         }
         let mut errors = [0; 3];
@@ -150,7 +150,7 @@ impl Monitoring {
             );
             issues = issues.push_sized(Rule::horizontal(), rest()).push_sized(
                 Column::new()
-                    .with_gap(s.s1)
+                    .with_gap(0.)
                     .push(Text::new(incident.problem).weight(FontWeight::SemiBold))
                     .push(Text::new(summary).tone(Tone::Neutral))
                     .push(Text::new(names)),
@@ -166,8 +166,12 @@ impl Monitoring {
         for (i, name) in OPERATIONS.iter().enumerate() {
             let row = Row::new()
                 .with_gap(s.s2)
+                .with_align(Alignment::Center)
                 .push_sized(Text::new(*name).weight(FontWeight::SemiBold), rest())
-                .push(Text::new(format!("{} requests", counts[i])))
+                .push(Text::new(format!(
+                    "{} requests",
+                    count(u64::from(counts[i]))
+                )))
                 .push(
                     Badge::new(format!("{} failed", errors[i])).with_tone(if errors[i] == 0 {
                         Tone::Neutral
@@ -183,7 +187,7 @@ impl Monitoring {
         let summary = Grid::new(2)
             .with_gap(s.s3)
             .push(pair(
-                StatTile::new("Requests", total.to_string()),
+                StatTile::new("Requests", count(u64::from(total))),
                 StatTile::new(
                     "Success",
                     format!("{:.2}%", 100. - 100. * failed as f64 / total as f64),

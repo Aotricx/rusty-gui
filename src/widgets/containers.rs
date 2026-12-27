@@ -43,6 +43,7 @@ struct Group {
     flow: Flow,
     items: Vec<Item>,
     gap: Option<f32>,
+    align: Alignment,
     focus: Option<usize>,
     hover: Option<usize>,
     capture: Option<usize>,
@@ -68,6 +69,7 @@ impl Group {
             flow,
             items: vec![],
             gap: None,
+            align: Alignment::Start,
             focus: None,
             hover: None,
             capture: None,
@@ -108,6 +110,7 @@ impl Group {
     fn flex(&self, a: Axis, l: Constraints, c: &UiContext<'_>) -> (FlexSpec, Vec<FlexItem>) {
         let spec = FlexSpec {
             axis: a,
+            align_items: self.align,
             ..FlexSpec::row().with_spacing(self.gap(c))
         };
         let mut items: Vec<_> = self
@@ -474,6 +477,24 @@ impl WrapRow {
 }
 group!(Row, "Horizontal flex layout.", Flow::Flex(Axis::Horizontal));
 group!(Column, "Vertical flex layout.", Flow::Flex(Axis::Vertical));
+impl Row {
+    /// Where children lower than the row stand. They begin at its top unless told otherwise.
+    /// `Alignment::Center` puts a name in the middle of the button beside it.
+    #[must_use]
+    pub fn with_align(mut self, align: Alignment) -> Self {
+        self.0.align = align;
+        self
+    }
+}
+impl Column {
+    /// Where children narrower than the column stand. They begin at its left edge unless told
+    /// otherwise.
+    #[must_use]
+    pub fn with_align(mut self, align: Alignment) -> Self {
+        self.0.align = align;
+        self
+    }
+}
 group!(Stack, "Overlapping layers, back to front.", Flow::Stack);
 group!(
     Grid,

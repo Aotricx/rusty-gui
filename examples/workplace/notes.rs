@@ -36,6 +36,10 @@ struct Editor {
     id: u64,
     note: Shared<LiveNote>,
     byline: Shared<Text>,
+    status: Slot,
+    resolve: Shared<Button>,
+    history: Shared<IconButton>,
+    share: Shared<IconButton>,
     delete: Shared<IconButton>,
     add: Shared<MenuButton>,
     options: Vec<MenuItem>,
@@ -52,12 +56,15 @@ struct Editor {
 
 impl Editor {
     fn new(item: &Note) -> Self {
+        let share = tool(IconName::People, "Share note");
         let delete = tool(IconName::Trash, "Delete note");
         let add = shared(MenuButton::new("Add", []));
         let note = LiveNote::new(SourceBlocks::parse(&item.source));
         Self {
             id: item.id,
             note: shared(note),
+            status: slot(Space::fill()),
+            resolve: shared(Button::new("Resolve edits")),
             byline: shared(Text::new("").tone(Tone::Neutral).with_tab_stop(false)),
             actions: slot(
                 Row::new()
@@ -65,6 +72,8 @@ impl Editor {
                     .push(add.clone())
                     .push(delete.clone()),
             ),
+            history: tool(IconName::Clock, "Note history"),
+            share,
             add,
             options: vec![],
             pictures: vec![],
@@ -339,6 +348,7 @@ pub struct Notes {
     header: Slot,
     tools: Slot,
     body: Slot,
+    sharing: Option<super::sharing::Sharing>,
     editor: Option<Editor>,
 }
 
@@ -389,9 +399,14 @@ impl Notes {
             header,
             tools,
             body,
+            sharing: None,
             editor: None,
         };
         (notes, columns)
+    }
+
+    pub fn share(&mut self, id: u64) {
+        self.sharing = Some(super::sharing::Sharing::open(&self.desk, id, false));
     }
 
     fn show(&mut self, id: u64) {
@@ -415,10 +430,16 @@ impl Notes {
     fn edit(&mut self, item: &Note) {
         let editor = Editor::new(item);
         put(&self.header, editor.find.clone());
+        let byline = Row::new()
+            .with_gap(space().s2)
+            .with_align(Alignment::Center)
+            .push_sized(editor.status.clone(), rest())
+            .push(editor.history.clone())
+            .push(editor.share.clone());
         put(&self.tools, editor.actions.clone());
         let page_content = Column::new()
             .with_gap(space().s2)
-            .push_sized(padded(editor.byline.clone(), space().s2, 0.), rest())
+            .push_sized(padded(byline, space().s2, 0.), rest())
             .push_sized(editor.note.clone(), Sizing::fill());
         put(&self.body, page(page_content, 800.));
         self.editor = Some(editor);
@@ -441,6 +462,20 @@ impl Notes {
 
 impl Screen for Notes {
     fn react(&mut self, root: &mut Root, event: &Event) {
+        super::sharing::Sharing::react(&mut self.sharing, &self.desk, root);
+        if let Some(editor) = &self.editor {
+            if editor.resolve.borrow_mut().was_clicked() {
+                self.desk.go(Target::Page("conflict", editor.id));
+                return;
+            }
+            if editor.history.borrow_mut().was_clicked() {
+                self.desk.go(Target::Page("history", editor.id));
+                return;
+            }
+            if editor.share.borrow_mut().was_clicked() {
+                self.share(editor.id);
+            }
+        }
         let folder = self.folders.borrow_mut().take_event();
         if let Some(NavigationEvent::Open { destination, .. }) = folder {
             self.folder = self.names.get(destination.as_str()).copied().unwrap_or(ALL);
@@ -549,6 +584,11 @@ impl Screen for Notes {
                     format!("Offline · {detail}")
                 };
                 editor.byline.borrow_mut().set_text(status);
+                if data.incoming_edit.as_ref().is_some_and(|e| e.id == item.id) {
+                    put(&editor.status, editor.resolve.clone());
+                } else {
+                    put(&editor.status, editor.byline.clone());
+                }
             }
             put(&self.collection, self.list.clone());
         } else {

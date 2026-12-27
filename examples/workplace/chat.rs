@@ -3,6 +3,7 @@ use super::{
     data::*,
     emoji::{self, Picker, Purpose},
     home::preview,
+    links,
     participants::HELPER,
     parts::*,
     people::NewChat,
@@ -109,6 +110,9 @@ fn message(
         None if emoji::only(&said.text) => body.push(Text::new(&said.text).with_scale(2.)),
         None => body.push(Text::new(&said.text)),
     };
+    if let Some(card) = links::preview(data, &said.text) {
+        body = body.push(card.with_variant(CardVariant::Dense));
+    }
     if !said.files.is_empty() {
         body = body.push(files.clone());
     }
@@ -322,7 +326,7 @@ pub struct Chats {
     asked: Option<&'static str>,
     typing: Slot,
     members: Shared<List>,
-    helpers: Shared<Button>,
+    leads: Shared<List>,
     /// The message a quote or a search led to, for a moment.
     marked: Rc<Cell<Option<u64>>>,
     marked_ms: f32,
@@ -446,8 +450,10 @@ impl Chats {
                     .with_label("Who takes part")
                     .with_variant(ListVariant::Plain),
             ),
-            helpers: shared(
-                Button::new("Automated participants").with_variant(ButtonVariant::Secondary),
+            leads: shared(
+                List::new(vec![])
+                    .with_label("More about this chat")
+                    .with_variant(ListVariant::Plain),
             ),
             marked: Rc::default(),
             marked_ms: 0.,
@@ -755,6 +761,18 @@ impl Chats {
             people.set_row_avatar(&i.to_string(), face);
         }
         drop(people);
+        let more = [
+            ("links", "Links", IconName::Link),
+            ("members", "Roles and invitations", IconName::People),
+            ("participants", "Automated participants", IconName::Sparkles),
+        ];
+        let more = more.iter().filter(|m| m.0 != "members" || chat.group);
+        let mut leads = self.leads.borrow_mut();
+        leads.set_items(more.clone().map(|m| ListRowItem::new(m.0, m.1)).collect());
+        for m in more {
+            leads.set_row_icon(m.0, m.2);
+        }
+        drop(leads);
         let all = Column::new()
             .with_gap(s.s5)
             .push(Text::new(chat.topic).tone(Tone::Neutral))
@@ -762,7 +780,8 @@ impl Chats {
             .push(FormRow::new("Keep at the top", self.pin.clone()))
             .push(SectionTitle::new(format!("{} people", chat.people.len())))
             .push_sized(self.members.clone(), rest())
-            .push(self.helpers.clone());
+            .push(SectionTitle::new("More"))
+            .push_sized(self.leads.clone(), rest());
         padded(all, s.s4, s.s2)
     }
 }
@@ -865,8 +884,19 @@ impl Screen for Chats {
                 None => {}
             }
         }
-        if self.helpers.borrow_mut().was_clicked() {
-            self.desk.go(Target::Page("participants", 0));
+        if self.leads.borrow_mut().was_activated() {
+            let list = self.leads.borrow();
+            let place = {
+                let data = self.desk.store.borrow();
+                data.chats.iter().position(|c| c.id == self.open)
+            };
+            let place = place.unwrap_or(0) as u64;
+            match list.selected_ids().first().copied() {
+                Some("links") => self.desk.go(Target::Page("links", place)),
+                Some("members") => self.desk.go(Target::Page("members", place)),
+                Some(_) => self.desk.go(Target::Page("participants", 0)),
+                None => {}
+            }
         }
         if self.list.borrow_mut().was_activated() {
             let row = self.list.borrow().selected_index();

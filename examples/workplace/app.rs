@@ -33,6 +33,22 @@ pub mod assistant;
 pub mod calendar;
 #[path = "chat.rs"]
 pub mod chat;
+#[path = "conflict.rs"]
+pub mod conflict;
+#[path = "drafts.rs"]
+pub mod drafts;
+#[path = "history.rs"]
+pub mod history;
+#[path = "links.rs"]
+pub mod links;
+#[path = "members.rs"]
+pub mod members;
+#[path = "shared.rs"]
+pub mod shared;
+#[path = "sharing.rs"]
+pub mod sharing;
+#[path = "storage.rs"]
+pub mod storage;
 // The model answers for all screens. Not each program that uses it needs all of it.
 #[allow(dead_code)]
 #[path = "data.rs"]
@@ -97,6 +113,19 @@ pub const SCREENS: &[(&str, &str)] = &[
     ("sessions", "Find and resume assistant work"),
     ("support", "Help requests and replies"),
     ("autopilot", "Prepare the opening handover"),
+    ("sharing", "Share an announcement"),
+    ("guest", "The announcement as a guest sees it"),
+    ("share-folder", "Share a folder"),
+    ("share-note", "Share a note"),
+    ("members", "People in the exhibition space"),
+    ("shared", "Incoming invitations"),
+    ("drafts", "Review competing drafts"),
+    ("history", "Compare an announcement"),
+    ("note-history", "Compare a checklist"),
+    ("conflict", "Resolve a change to the meeting notes"),
+    ("links", "Links from a conversation"),
+    ("storage", "Check available storage"),
+    ("storage-full", "Free up space for uploads"),
     ("home", "What today brings"),
     ("chat", "A group with a long history"),
     ("new-chat", "Choose the people of a new chat"),
@@ -140,6 +169,13 @@ pub const PAGES: &[(&str, &str)] = &[
     ("usage", "settings"),
     ("sessions", "assistant"),
     ("autopilot", "assistant"),
+    ("members", "chat"),
+    ("shared", "files"),
+    ("drafts", "mail"),
+    ("history", "files"),
+    ("conflict", "notes"),
+    ("links", "chat"),
+    ("storage", "files"),
     ("participants", "chat"),
 ];
 /// The places in the bar of a phone. The last one leads to all others.
@@ -216,7 +252,10 @@ impl Frame {
         *self.place.borrow_mut() = place;
         self.pages.borrow_mut().show(place);
         let of = PAGES.iter().find(|p| p.0 == place);
-        let place = of.map_or(place, |p| p.1);
+        self.mark(of.map_or(place, |p| p.1));
+    }
+    /// Shows where in the app the page belongs.
+    fn mark(&mut self, place: &'static str) {
         self.rail.borrow_mut().set_selected(place);
         self.foot.borrow_mut().set_selected(place);
         let spot = BAR.iter().position(|p| *p == place).unwrap_or(BAR.len());
@@ -229,6 +268,12 @@ impl Frame {
                 self.behind.push(from);
             }
             self.show(name);
+            if let Target::Page("history", id) = *target {
+                // Notes and files share the page that compares their versions.
+                if self.desk.store.borrow().note(id).is_some() {
+                    self.mark("notes");
+                }
+            }
             if let Some(screen) = self.screen() {
                 screen.open(target);
             }
@@ -423,15 +468,28 @@ pub fn open(screen: &str) -> App {
         _ => {}
     }
     let (assistant, assistant_view) = assistant::Assistant::new(desk.clone());
-    let (files, files_view) = files::Files::new(desk.clone());
+    let (mut files, files_view) = files::Files::new(desk.clone());
+    let (members, members_view) = members::Members::new(desk.clone());
+    let (incoming, shared_view) = shared::Incoming::new(desk.clone());
+    let (drafts, drafts_view) = drafts::Drafts::new(desk.clone());
+    let (history, history_view) = history::History::new(desk.clone());
+    let (conflict, conflict_view) = conflict::Conflict::new(desk.clone());
+    let (links, links_view) = links::Links::new(desk.clone());
+    let (storage, storage_view) = storage::Storage::new(desk.clone());
     let (home, home_view) = home::Home::new(desk.clone());
     let (chat, chat_view) = chat::Chats::new(desk.clone());
     let (participants, participants_view) = participants::Participants::new(desk.clone());
     let (mail, mail_view) = mail::Mails::new(desk.clone());
     let (notifications, alerts) = search::Notifications::new(desk.clone());
     let (settings, settings_view) = settings::Settings::new(desk.clone(), screen);
-    let (notes, notes_view) = notes::Notes::new(desk.clone());
+    let (mut notes, notes_view) = notes::Notes::new(desk.clone());
     let (calendar, calendar_view) = calendar::Schedule::new(desk.clone(), screen);
+    match screen {
+        "sharing" | "guest" => files.share(431, screen == "guest"),
+        "share-folder" => files.share(401, false),
+        "share-note" => notes.share(301),
+        _ => {}
+    }
     let more = shared(
         List::new(
             PLACES[BAR.len()..]
@@ -466,6 +524,13 @@ pub fn open(screen: &str) -> App {
             .push("extensions", store_view)
             .push("assistant", assistant_view)
             .push("files", files_view)
+            .push("members", members_view)
+            .push("shared", shared_view)
+            .push("drafts", drafts_view)
+            .push("history", history_view)
+            .push("conflict", conflict_view)
+            .push("links", links_view)
+            .push("storage", storage_view)
             .push("home", home_view)
             .push("chat", chat_view)
             .push("participants", participants_view)
@@ -536,6 +601,13 @@ pub fn open(screen: &str) -> App {
             ("extensions", Box::new(extensions)),
             ("assistant", Box::new(assistant)),
             ("files", Box::new(files)),
+            ("members", Box::new(members)),
+            ("shared", Box::new(incoming)),
+            ("drafts", Box::new(drafts)),
+            ("history", Box::new(history)),
+            ("conflict", Box::new(conflict)),
+            ("links", Box::new(links)),
+            ("storage", Box::new(storage)),
             ("home", Box::new(home)),
             ("chat", Box::new(chat)),
             ("participants", Box::new(participants)),
@@ -568,6 +640,22 @@ pub fn open(screen: &str) -> App {
         "usage" => desk.go(Target::Page("usage", 0)),
         "sessions" => desk.go(Target::Page("sessions", 0)),
         "autopilot" => desk.go(Target::Page("autopilot", 0)),
+        "sharing" => desk.go(Target::File(431)),
+        "guest" => desk.go(Target::File(431)),
+        "share-folder" => desk.go(Target::File(401)),
+        "share-note" => desk.go(Target::Note(301)),
+        "members" => desk.go(Target::Page("members", 0)),
+        "shared" => desk.go(Target::Page("shared", 0)),
+        "drafts" => desk.go(Target::Mail(11)),
+        "history" => desk.go(Target::Page("history", 431)),
+        "note-history" => desk.go(Target::Page("history", 301)),
+        "conflict" => desk.go(Target::Page("conflict", 304)),
+        "links" => desk.go(Target::Page("links", 0)),
+        "storage" => desk.go(Target::Page("storage", 0)),
+        "storage-full" => {
+            store.borrow_mut().save_proofs();
+            desk.go(Target::Page("storage", 0))
+        }
         "picture" => desk.go(Target::File(413)),
         "pdf" => desk.go(Target::File(405)),
         "chat" => desk.go(Target::Chat("exhibition", None)),

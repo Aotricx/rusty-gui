@@ -53,7 +53,7 @@ pub enum CardVariant {
     /// Comfortable padding and a raised surface.
     #[default]
     Default,
-    /// Reduced padding.
+    /// Less padding and a title as large as a text, for a grid of many or a card in a message.
     Dense,
     /// Edge-to-edge content.
     Flush,
@@ -175,8 +175,12 @@ impl Card {
         }
     }
     fn lines(&self, t: &Theme) -> [Option<(&str, f32)>; 3] {
+        let title = match self.variant {
+            CardVariant::Dense => t.type_scale.copy_lg,
+            _ => t.type_scale.heading,
+        };
         [
-            self.title.as_deref().map(|s| (s, t.type_scale.heading)),
+            self.title.as_deref().map(|s| (s, title)),
             self.subtitle.as_deref().map(|s| (s, t.type_scale.copy)),
             self.footer_text.as_deref().map(|s| (s, t.type_scale.label)),
         ]

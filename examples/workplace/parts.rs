@@ -60,6 +60,11 @@ impl Desk {
             }
             return;
         }
+        if !data.can_store(item.bytes) {
+            self.trouble("Free up storage before saving this file.");
+            self.go(Target::Page("storage", 0));
+            return;
+        }
         let what = source.map_or(Stored::Other, |f| f.what.clone());
         let (base, extension) = name
             .rfind('.')

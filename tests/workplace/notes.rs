@@ -208,7 +208,8 @@ fn note_keyboard_can_start_an_empty_page() {
     let (mut host, store) = start("notes", Theme::default_dark(), true);
     press(&mut host, "New note");
     press(&mut host, "Find in note");
-    for _ in 0..3 {
+    // Add, delete, history, share, then the writing area.
+    for _ in 0..5 {
         host.press_key(Key::Tab);
     }
     host.press_key(Key::Enter);

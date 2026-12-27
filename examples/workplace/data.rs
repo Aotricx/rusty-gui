@@ -450,6 +450,7 @@ pub struct Data {
     pub chats: Vec<Chat>,
     pub folders: Vec<Folder>,
     pub mails: Vec<Mail>,
+    pub other_draft: Option<Mail>,
     pub notes: Vec<Note>,
     pub files: Vec<Entry>,
     pub calendars: Vec<Calendar>,
@@ -457,6 +458,12 @@ pub struct Data {
     pub threads: Vec<Thread>,
     pub connections: Vec<Connection>,
     pub extensions: Vec<Extension>,
+    pub shares: super::sharing::Shares,
+    pub managers: super::members::Managers,
+    pub invitations: super::shared::Invitations,
+    pub versions: super::history::Versions,
+    pub incoming_edit: Option<super::conflict::IncomingEdit>,
+    pub quota: super::storage::Quota,
     pub settings: Settings,
     /// Programs that take part in chats.
     pub helpers: super::participants::Helpers,
@@ -480,6 +487,7 @@ impl Data {
             chats: vec![],
             folders: vec![],
             mails: vec![],
+            other_draft: None,
             notes: vec![],
             files: vec![],
             calendars: vec![],
@@ -489,6 +497,12 @@ impl Data {
             extensions: vec![],
             helpers: Default::default(),
             coming: vec![],
+            shares: Default::default(),
+            managers: Default::default(),
+            invitations: Default::default(),
+            versions: Default::default(),
+            incoming_edit: Default::default(),
+            quota: Default::default(),
             settings: Settings {
                 text: 1.,
                 desktop_alerts: true,
@@ -934,14 +948,18 @@ impl Data {
         }))
     }
     fn written(&self, id: u64, folder: &'static str, draft: &Draft) -> Mail {
-        let me = self.me();
+        let from = if draft.press {
+            ("Press office".into(), PRESS.into())
+        } else {
+            (self.me().name.into(), self.me().mail.into())
+        };
         let answers = draft.answers.and_then(|a| self.mail(a));
         Mail {
             id,
             thread: answers.map_or(id, |m| m.thread),
             answers: draft.answers,
             folder,
-            from: (me.name.into(), me.mail.into()),
+            from,
             to: draft.to.clone(),
             cc: draft.cc.clone(),
             subject: draft.subject.clone(),
@@ -1548,11 +1566,15 @@ fn falls_on(event: &Appointment, day: i64) -> bool {
     }
 }
 
+/// The second mailbox this person can send from.
+pub const PRESS: &str = "press@example.com";
+
 /// A mail that is being written.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Draft {
     /// The saved one it goes on with.
     pub id: Option<u64>,
+    pub press: bool,
     pub answers: Option<u64>,
     pub to: Vec<String>,
     pub cc: Vec<String>,

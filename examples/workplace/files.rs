@@ -74,6 +74,13 @@ pub struct Files {
     columns: Shared<PageColumns>,
     folder: Option<u64>,
     parent: Option<u64>,
+    sharing: Option<super::sharing::Sharing>,
+    history: Shared<IconButton>,
+    displayed: Option<&'static str>,
+    share: Shared<IconButton>,
+    storage: Shared<IconButton>,
+    incoming: Shared<IconButton>,
+    folder_share: Shared<IconButton>,
     path: Shared<MenuButton>,
     list: Shared<FileCollection>,
     order: Vec<u64>,
@@ -173,6 +180,13 @@ impl Files {
             columns: columns.clone(),
             folder: None,
             parent: None,
+            sharing: None,
+            history: shared(IconButton::new(IconName::Clock, "File history")),
+            displayed: None,
+            share: shared(IconButton::new(IconName::People, "Share file")),
+            storage: shared(IconButton::new(IconName::Archive, "Storage")),
+            incoming: shared(IconButton::new(IconName::People, "Shared with me")),
+            folder_share: shared(IconButton::new(IconName::People, "Share folder")),
             path: shared(MenuButton::new("Path", [])),
             list: list.clone(),
             order: vec![],
@@ -244,8 +258,23 @@ impl Files {
                     .into_iter()
                     .map(|f| MenuItem::action(f.id.to_string(), &f.name)),
             );
-            *self.path.borrow_mut() = MenuButton::new("Path", choices);
-            header = header.push(self.path.clone());
+            let space_actions = folder
+                .filter(|_| data.path(folder).iter().any(|f| f.id == 401))
+                .into_iter()
+                .flat_map(|_| {
+                    [
+                        MenuItem::action("members", "Members"),
+                        MenuItem::action("links", "Links"),
+                    ]
+                });
+            *self.path.borrow_mut() = MenuButton::new("Path", choices.chain(space_actions));
+            header = header
+                .push(self.path.clone())
+                .push(self.folder_share.clone());
+        } else {
+            header = header
+                .push(self.incoming.clone())
+                .push(self.storage.clone());
         }
         header = header.push(self.new_upload.clone());
         let body = Column::new()
@@ -271,6 +300,9 @@ impl Files {
         self.refresh();
     }
 
+    pub fn share(&mut self, id: u64, guest: bool) {
+        self.sharing = Some(super::sharing::Sharing::open(&self.desk, id, guest));
+    }
     fn index(&self) -> usize {
         usize::from(self.folder.is_some())
     }
@@ -327,7 +359,11 @@ impl Files {
                     ImageViewport::new(pixels.clone()).with_alt(&file.name),
                 );
             }
-            Stored::Words(text) => put(&self.aside, MarkdownView::new(text)),
+            Stored::Words(text) => {
+                tools = tools.push(self.history.clone());
+                put(&self.aside, MarkdownView::new(text));
+                self.displayed = Some(text);
+            }
             Stored::Sheet(rows) => {
                 let shape = (rows.len(), rows.first().map_or(0, |r| r.len()));
                 put(
@@ -345,7 +381,10 @@ impl Files {
                 ),
             ),
         }
-        put(&self.aside_tools, tools.push(self.close_slot.clone()));
+        put(
+            &self.aside_tools,
+            tools.push(self.share.clone()).push(self.close_slot.clone()),
+        );
         let mut columns = self.columns.borrow_mut();
         columns.set_title(self.index() + 1, file.name);
         columns.show(self.index() + 1);
@@ -417,7 +456,15 @@ impl Files {
                     .filter_map(|id| data.file(*id).map(|f| f.name.clone()))
                     .collect()
             }
-            Change::Upload(file) => vec![file.name.clone()],
+            Change::Upload(file) => {
+                if !data.can_store(file.bytes) {
+                    self.desk.go(Target::Page("storage", 0));
+                    self.desk
+                        .trouble("Not enough storage. Free up space and retry the upload.");
+                    return;
+                }
+                vec![file.name.clone()]
+            }
         };
         let mut taken: HashSet<_> = data.files_in(dest).iter().map(|f| f.name.clone()).collect();
         let mut resolved = vec![];
@@ -470,6 +517,11 @@ impl Files {
     }
 
     fn start_upload(&mut self) {
+        if !self.desk.store.borrow().can_store(VISITOR.len() as u64) {
+            self.desk.go(Target::Page("storage", 0));
+            self.desk.trouble("Free up storage before uploading.");
+            return;
+        }
         let file = Entry {
             id: self.desk.store.borrow_mut().id(),
             name: "Visitor guide.md".into(),
@@ -557,10 +609,15 @@ fn count(n: usize) -> String {
     }
 }
 
+pub fn pdf(id: u64) -> PdfView {
+    let bytes = if id == 412 { LIGHTS } else { GUIDE };
+    PdfView::new(PdfReader::from_bytes(bytes.to_vec()))
+}
+
 impl Reader {
     fn new(id: u64, marks: &mut HashMap<u64, Vec<PdfMark>>) -> Self {
         let bytes = if id == 412 { LIGHTS } else { GUIDE };
-        let mut view = PdfView::new(PdfReader::from_bytes(bytes.to_vec()));
+        let mut view = pdf(id);
         let notes = marks.entry(id).or_insert_with(|| {
             let Ok(document) = PdfDocument::open(bytes.to_vec()) else {
                 return vec![];
@@ -844,6 +901,12 @@ impl Screen for Files {
         }
         if let Some(id) = self.open {
             if let Some(file) = data.file(id).filter(|f| f.parent == self.folder) {
+                if let Stored::Words(text) = file.what {
+                    if self.displayed != Some(text) {
+                        put(&self.aside, MarkdownView::new(text));
+                        self.displayed = Some(text);
+                    }
+                }
                 self.columns
                     .borrow_mut()
                     .set_title(self.index() + 1, &file.name);
@@ -910,6 +973,28 @@ impl Screen for Files {
     }
 
     fn react(&mut self, root: &mut Root, event: &Event) {
+        super::sharing::Sharing::react(&mut self.sharing, &self.desk, root);
+        if self.storage.borrow_mut().was_clicked() {
+            self.desk.go(Target::Page("storage", 0));
+        }
+        if self.incoming.borrow_mut().was_clicked() {
+            self.desk.go(Target::Page("shared", 0));
+        }
+        if self.history.borrow_mut().was_clicked() {
+            if let Some(id) = self.open {
+                self.desk.go(Target::Page("history", id));
+            }
+        }
+        if self.share.borrow_mut().was_clicked() {
+            if let Some(id) = self.open {
+                self.share(id, false);
+            }
+        }
+        if self.folder_share.borrow_mut().was_clicked() {
+            if let Some(id) = self.folder {
+                self.share(id, false);
+            }
+        }
         // The built-in Back button already closes a full-page preview.
         let beside = self.columns.borrow().visible().len() > 1;
         if beside != (self.close_slot.id() == self.close.id()) {
@@ -943,7 +1028,13 @@ impl Screen for Files {
         }
         let up = self.path.borrow_mut().take_activated();
         if let Some(key) = up {
-            self.browse(key.parse().ok());
+            if key == "links" {
+                self.desk.go(Target::Page("links", 0));
+            } else if key == "members" {
+                self.desk.go(Target::Page("members", 0));
+            } else {
+                self.browse(key.parse().ok());
+            }
         }
         if self.new_upload.borrow_mut().was_clicked() {
             self.start_upload();

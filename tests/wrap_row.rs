@@ -77,3 +77,37 @@ fn a_row_is_as_high_as_its_narrowed_text() {
         assert!(place("Below").y >= text.bottom() + 12., "{text:?}");
     }
 }
+
+#[test]
+fn a_centered_row_puts_words_in_the_middle_of_the_button_beside_them() {
+    use rusty_gui::layout_engine::{Alignment, Length, Sizing};
+    let fill = Sizing::shrink().with_width(Length::Fill);
+    let row = |align| {
+        Row::new()
+            .with_align(align)
+            .push(Button::new("Save"))
+            .push_sized(Text::new("Not saved yet"), fill)
+    };
+    let mut h = HeadlessHost::new(
+        row(Alignment::Center),
+        Theme::default_dark(),
+        400,
+        200,
+        1.,
+        true,
+    );
+    let n = h.layout();
+    let [button, words] = [n.children[0].bounds, n.children[1].bounds];
+    assert!(words.height < button.height, "{button:?} {words:?}");
+    assert!((words.center().y - button.center().y).abs() <= 0.5);
+    let mut h = HeadlessHost::new(
+        row(Alignment::Start),
+        Theme::default_dark(),
+        400,
+        200,
+        1.,
+        true,
+    );
+    let n = h.layout();
+    assert_eq!(n.children[1].bounds.y, n.children[0].bounds.y);
+}

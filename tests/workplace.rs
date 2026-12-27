@@ -12,14 +12,24 @@ mod autopilot;
 mod calendar;
 #[path = "workplace/chat.rs"]
 mod chat;
+#[path = "workplace/conflict.rs"]
+mod conflict;
 #[path = "workplace/day.rs"]
 mod day;
+#[path = "workplace/drafts.rs"]
+mod drafts;
 #[path = "workplace/extensions.rs"]
 mod extensions;
 #[path = "workplace/files.rs"]
 mod files;
+#[path = "workplace/history.rs"]
+mod history;
+#[path = "workplace/links.rs"]
+mod links;
 #[path = "workplace/mail.rs"]
 mod mail;
+#[path = "workplace/members.rs"]
+mod members;
 #[path = "workplace/monitoring.rs"]
 mod monitoring;
 #[path = "workplace/notes.rs"]
@@ -30,6 +40,12 @@ mod search;
 mod sessions;
 #[path = "workplace/settings.rs"]
 mod settings;
+#[path = "workplace/shared.rs"]
+mod shared;
+#[path = "workplace/sharing.rs"]
+mod sharing;
+#[path = "workplace/storage.rs"]
+mod storage;
 #[path = "workplace/support.rs"]
 mod support;
 #[path = "workplace/usage.rs"]

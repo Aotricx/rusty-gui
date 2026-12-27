@@ -18,6 +18,7 @@ struct Invitation {
 struct Editor {
     draft: Draft,
     attached: Vec<Attached>,
+    from: Shared<PickList>,
     to: Shared<TagInput>,
     cc: Shared<TagInput>,
     subject: Shared<TextBox>,
@@ -36,6 +37,7 @@ impl Editor {
         };
         let body = self.body.borrow().editor().markdown(ImageSyntax::Markdown);
         Draft {
+            press: self.from.borrow().selected() == Some(1),
             to: tags(&self.to),
             cc: tags(&self.cc),
             subject: self.subject.borrow().value().trim().to_owned(),
@@ -309,7 +311,8 @@ impl Mails {
     fn answer(&mut self, id: u64, how: &str) {
         let data = self.desk.store.borrow();
         let Some(mail) = data.mail(id) else { return };
-        let me = data.me().mail;
+        let mine = |address: &str| address == data.me().mail || address == PRESS;
+        let outgoing = mine(&mail.from.1);
         let subject = |start: &str| {
             if mail.subject.starts_with(start) {
                 mail.subject.clone()
@@ -319,7 +322,7 @@ impl Mails {
         };
         let others = mail.to.iter().chain(&mail.cc);
         let others = others.filter(|a| {
-            *a != me && **a != mail.from.1 && !(mail.from.1 == me && Some(*a) == mail.to.first())
+            !mine(a) && **a != mail.from.1 && !(outgoing && Some(*a) == mail.to.first())
         });
         let draft = match how {
             "forward" => Draft {
@@ -334,7 +337,9 @@ impl Mails {
             },
             _ => Draft {
                 answers: Some(id),
-                to: vec![if mail.from.1 == me {
+                press: mail.from.1 == PRESS
+                    || !outgoing && mail.to.iter().chain(&mail.cc).any(|a| a == PRESS),
+                to: vec![if outgoing {
                     mail.to.first().cloned().unwrap_or_default()
                 } else {
                     mail.from.1.clone()
@@ -387,7 +392,10 @@ impl Mails {
             FormatCommand::Undo,
             FormatCommand::Redo,
         ]);
+        let mut from = PickList::new([data.me().mail, PRESS]).with_label("From");
+        from.set_selected(usize::from(draft.press));
         let new = Editor {
+            from: shared(from),
             to: field(&draft.to, "To"),
             cc: field(&draft.cc, "Copy to"),
             subject: shared(TextBox::new().with_value(&draft.subject)),
@@ -407,6 +415,7 @@ impl Mails {
         };
         let form = Column::new()
             .with_gap(s.s3)
+            .push(FormRow::new("From", new.from.clone()).with_label_above())
             .push(FormRow::new("To", new.to.clone()).with_label_above())
             .push(FormRow::new("Copy to", new.cc.clone()).with_label_above())
             .push(FormRow::new("Subject", new.subject.clone()).with_label_above())
@@ -537,8 +546,18 @@ impl Mails {
         let Some(mail) = mail else { return };
         if mail.folder == "drafts" {
             self.open = None;
+            if store
+                .borrow()
+                .other_draft
+                .as_ref()
+                .is_some_and(|m| m.id == id)
+            {
+                self.desk.go(Target::Page("drafts", id));
+                return;
+            }
             return self.compose(Draft {
                 id: Some(mail.id),
+                press: mail.from.1 == PRESS,
                 answers: mail.answers,
                 to: mail.to,
                 cc: mail.cc,
@@ -860,13 +879,19 @@ impl Screen for Mails {
                 .with_description(format!("{subject}\n{}", mail.excerpt()))
                 .with_meta(mail.at.short())
                 .with_selected(self.open.is_some_and(|id| thread.contains(&id)));
-            rows.push(if mail.invites.is_some() {
-                row.with_badge("Invitation")
-            } else if mail.replied {
-                row.with_badge("Answered")
-            } else {
-                row
-            });
+            rows.push(
+                if self.folder == "drafts"
+                    && data.other_draft.as_ref().is_some_and(|m| m.id == mail.id)
+                {
+                    row.with_badge("Two copies")
+                } else if mail.invites.is_some() {
+                    row.with_badge("Invitation")
+                } else if mail.replied {
+                    row.with_badge("Answered")
+                } else {
+                    row
+                },
+            );
         }
         let empty = rows.is_empty();
         let mut list = self.list.borrow_mut();

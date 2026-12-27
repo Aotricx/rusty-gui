@@ -5,6 +5,8 @@
 - **A `Composer` and a `PromptInput` can stand in a `Completion`**, which offers names after an `@` or commands after a `/` while a message is written. `insert` puts an emoji where the caret stands and `editor` tells the caret.
 - **`Composer::with_tool`** adds a button of the application beside the one for files.
 - **A draft put back into a `PromptInput` is continued at its end.** Typing went in front of it.
+- **`Row::with_align` and `Column::with_align`** put a name in the middle of the button beside it, without a container around each child.
+- **A `CardVariant::Dense` has a smaller title**, as large as a text, so a card in a message or in a grid of many is not louder than what stands around it.
 - **`MessageBubble::with_marked`** marks the message a quote or a search led to.
 - **A screen reader reads the words of a `MarkdownView`** and not only its links and boxes.
 - **A `CodeBlock` with lines wider than itself shows a mark at its lower edge** for how far they go, which on a phone nothing told.
