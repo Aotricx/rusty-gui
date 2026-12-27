@@ -26,7 +26,7 @@ impl Multiple {
         self.group.select(key, modifiers);
         if modifiers.shift {
             let after = self.group.explicit_keys();
-            before.map_or_else(|| count != after.len(), |old| &old != after)
+            before.map_or(count != after.len(), |old| &old != after)
         } else {
             modifiers.primary() || changed
         }
