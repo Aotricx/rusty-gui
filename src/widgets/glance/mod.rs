@@ -40,6 +40,7 @@ mod pulse;
 mod reading;
 mod scrub;
 mod sleep;
+mod steps;
 mod vital;
 mod water;
 mod workout;
@@ -48,6 +49,7 @@ pub use breathing::{BreathEvent, BreathPattern, BreathPhase, BreathWords, Breath
 pub use heart_rate::{HeartRate, HeartWords, HeartZone};
 pub use medicines::{DoseWords, DosesToday, MedicineDose};
 pub use sleep::{SleepNight, SleepStage, SleepWords};
+pub use steps::{StepsToday, StepsWords};
 pub use vital::{VitalPlace, VitalPoint, VitalReading, VitalWords};
 pub use water::{WaterAction, WaterDay, WaterWords};
 pub use workout::{WorkoutAction, WorkoutCard, WorkoutMeasure, WorkoutSplit, WorkoutWords};
