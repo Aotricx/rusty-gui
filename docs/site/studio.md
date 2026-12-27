@@ -13,6 +13,7 @@ caption: Try the controls in the live gallery. Changes stay in the sample.
 | --- | --- |
 | Find time for a group | [`Availability`](#availability) |
 | Trim a clip at a marked time | [`RangeSlider`](#rangeslider) |
+| Record or clear a keyboard shortcut | [`ShortcutRecorder`](#shortcutrecorder) |
 
 ## Availability
 
@@ -60,3 +61,22 @@ assert_eq!(clip.range(), (24., 92.));
 ```
 
 Hover a cue to read its name. Tap the strip to move the closer end to the nearest cue, or drag the rail between the handles to move both. Tab switches ends, Page Up and Page Down jump between cues and arrows fine-tune. The step and minimum gap still apply. Use the same units for peaks along the strip, cues and range. The app applies the cut.
+
+## ShortcutRecorder
+
+Capture a key combination or choose a suggested shortcut by touch.
+
+```shot
+name: widget-shortcut
+frame: window
+alt: An outline command with three keycaps, Record and Clear actions and suggested shortcuts
+```
+
+```rust
+use rusty_gui::prelude::*;
+
+let shortcut = ShortcutRecorder::new("Show outline", None);
+assert!(!shortcut.recording());
+```
+
+Choose Record shortcut by touch, click or Enter, then press a combination on a hardware keyboard. Escape, Tab, Cancel and loss of focus leave the old value intact. Supply `with_suggestions` for touch alone. Forward keys before application shortcuts while `recording()` is true. After `take_changed()`, check `value()` for conflicts before binding it. System shortcuts may never reach the app.

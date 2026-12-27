@@ -129,6 +129,7 @@ pub use crate::widgets::nav_strip::{NavIntent, NavItem, NavStrip};
 pub use crate::widgets::navigation_tree::{NavigationEvent, NavigationNode, NavigationTree};
 pub use crate::widgets::picture_block::{ImageState, PictureAction, PictureBlock, PictureToken};
 pub use crate::widgets::reveal_actions::{ActionPlacement, RevealActions};
+pub use crate::widgets::studio::*;
 pub use crate::widgets::textbox::EditError;
 pub use crate::widgets::time_field::TimeField;
 pub use crate::widgets::time_gesture::{ScheduleIntent, TimeGesture};
