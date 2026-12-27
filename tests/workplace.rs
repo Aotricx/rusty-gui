@@ -179,6 +179,7 @@ fn extensions_cancel_an_install_without_changing_access() {
 
 #[test]
 fn extensions_back_gesture_keeps_the_filter() {
+    use rusty_gui::{AccessAction, AccessActionKind, BackPhase};
     let (mut host, _) = start("extensions", Theme::default_light(), true);
     press(&mut host, "Search extensions");
     host.type_text("printer");

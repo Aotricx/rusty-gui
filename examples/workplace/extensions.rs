@@ -132,7 +132,7 @@ fn previews(id: Id) -> Grid {
         if let Ok(doc) = SvgDocument::parse(&source) {
             let picture = Svg::new(doc.into(), title)
                 .with_tint(SvgTint::Info)
-                .with_size(Size::new(s.s8 * 6., s.s8 * 4.));
+                .with_size(Size::new(s.s8 * 12., s.s8 * 8.));
             grid = grid.push(
                 Column::new()
                     .with_gap(s.s2)
@@ -155,14 +155,22 @@ fn history(e: &Extension) -> Timeline {
         "minutes" => "List next steps",
         _ => "Mark rooms on a plan",
     };
-    Timeline::new(vec![
+    let mut events = vec![
         TimelineEvent::new(format!("May · {change}"), ActivityState::Done),
         TimelineEvent::new("March · First release", ActivityState::Done),
-    ])
-    .with_label("Release history")
+    ];
+    if e.id == "timer" {
+        events.insert(
+            0,
+            TimelineEvent::new("June · Show low water", ActivityState::Done),
+        );
+    }
+    Timeline::new(events).with_label("Release history")
 }
 
-const DOWNLOAD_MS: f32 = 1_600.;
+// Eight chunks arrive from the sample store.
+const CHUNK_MS: f32 = 200.;
+const DOWNLOAD_MS: f32 = CHUNK_MS * 8.;
 
 struct Download {
     id: Id,
@@ -295,13 +303,13 @@ impl Extensions {
     fn read(&self) {
         let data = self.desk.store.borrow();
         let Some(e) = self.selected.and_then(|id| data.extension(id)) else {
-            put(
-                &self.detail,
-                EmptyState::new("No extension selected", "Choose a card to see details."),
-            );
+            self.columns.borrow_mut().show(0);
+            self.columns.borrow_mut().set_hidden(1, true);
+            put(&self.detail, Space::fill());
             return;
         };
         let s = space();
+        self.columns.borrow_mut().set_hidden(1, false);
         let by = format!("{}  ·  {}", e.author, e.kind);
         let mut details = Column::new()
             .with_gap(s.s4)
@@ -318,7 +326,7 @@ impl Extensions {
             );
         } else if e.installed {
             let state = if e.on { "On" } else { "Off" };
-            let label = if e.newer.is_some() {
+            let label = if e.newer.is_some() && !self.downloads.iter().any(|d| d.id == e.id) {
                 format!("{state}  ·  Update available")
             } else {
                 format!("Installed  ·  {state}")
@@ -377,14 +385,15 @@ impl Extensions {
     }
 
     fn advance(&mut self, root: &mut Root, event: &Event) {
-        if self.downloads.is_empty() {
+        if self.downloads.is_empty() || !self.desk.store.borrow().online {
             return;
         }
         if let Event::Tick { dt_ms } = event {
             let mut data = self.desk.store.borrow_mut();
             self.downloads.retain_mut(|job| {
                 job.elapsed += dt_ms;
-                job.bar.borrow_mut().set_value(job.elapsed);
+                let received = (job.elapsed / CHUNK_MS).floor() * CHUNK_MS;
+                job.bar.borrow_mut().set_value(received);
                 if job.elapsed < DOWNLOAD_MS {
                     return true;
                 }
@@ -392,7 +401,6 @@ impl Extensions {
                     self.failed = None;
                 }
                 data.change_extension(job.id, |e| {
-                    let action = if e.installed { "updated" } else { "installed" };
                     if let Some(next) = e.newer.take() {
                         e.version = next;
                     }
@@ -400,7 +408,6 @@ impl Extensions {
                         e.installed = true;
                         e.on = true;
                     }
-                    self.desk.say(format!("{} {action}", e.name), None);
                 });
                 false
             });
@@ -487,7 +494,7 @@ impl Screen for Extensions {
         }
         let query = self.search.borrow().value().trim().to_lowercase();
         let kind = self.kind.borrow().selected().unwrap_or(0);
-        let mut grid = Grid::fitting(300.).with_gap(space().s3);
+        let mut grid = Grid::fitting(320.).with_gap(space().s3);
         self.cards.clear();
         for e in &data.extensions {
             if kind != 0 && self.kinds[kind] != e.kind {
@@ -502,6 +509,7 @@ impl Screen for Extensions {
             }
             let card = shared(
                 Card::new()
+                    .with_variant(CardVariant::Dense)
                     .with_action(true)
                     .with_title(e.name)
                     .with_avatar(Avatar::new(e.name))
