@@ -104,6 +104,10 @@ pub(super) fn formats(region: &str) -> Formats {
         _ => "HH:mm",
     };
     let mut result = Formats::from_patterns(numeric, spelled, time);
+    result.fahrenheit = matches!(
+        region,
+        "US" | "BS" | "BZ" | "KY" | "PW" | "GU" | "VI" | "AS" | "MP"
+    );
     result.first_weekday = if lists(SUNDAY, region) {
         0
     } else if lists(SATURDAY, region) {

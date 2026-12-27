@@ -93,6 +93,7 @@ pub struct Formats {
     time: Pattern,
     periods: [String; 2],
     first_weekday: u8,
+    fahrenheit: bool,
 }
 
 impl Default for Formats {
@@ -132,7 +133,13 @@ impl Formats {
             time: part(time),
             periods: ["AM".into(), "PM".into()],
             first_weekday: 0,
+            fahrenheit: false,
         }
+    }
+
+    /// Whether forecasts default to Fahrenheit in this region.
+    pub fn uses_fahrenheit(&self) -> bool {
+        self.fahrenheit
     }
 
     /// The same region with a 12 or 24-hour clock.

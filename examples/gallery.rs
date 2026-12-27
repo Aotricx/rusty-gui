@@ -44,7 +44,7 @@ pub(crate) mod guides;
 #[path = "gallery/messages.rs"]
 mod messages;
 #[path = "gallery/scenes.rs"]
-mod scenes;
+pub(crate) mod scenes;
 #[path = "gallery/sound.rs"]
 mod sound;
 #[path = "gallery/stage.rs"]

@@ -1,0 +1,51 @@
+# Places, media and small pleasures
+
+```demo
+route: scenes
+title: Places and scenes
+size: l
+caption: Choose an hour to see the sky change over the valley.
+```
+
+| You want to | Use |
+| --- | --- |
+| Check the hourly forecast | [`WeatherPanel`](#weatherpanel) |
+
+Readings come from your app. Call `set_pages` and redraw when they change.
+The panel keeps the same index where possible. Use `select` for a particular
+index, `current` for the visible item and `take_changed` for the index a
+person chose. Empty collections explain what is missing. A single reading
+needs no navigation. Nothing requests a frame while idle or hidden.
+
+## WeatherPanel
+
+Check the temperature and see where the sun or moon will be at each hour.
+
+```shot
+name: widget-weather
+frame: window
+alt: Sunset over Aster Vale with hourly temperatures and weather symbols
+```
+
+```rust
+use rusty_gui::{Forecast, Sky, TemperatureUnit, WeatherPanel};
+
+let panel = WeatherPanel::new([
+    Forecast::new("High Fell", 16, 13.5, Sky::PartlyCloudy)
+        .with_daylight(330, 1190)
+        .with_range(6., 15.),
+    Forecast::new("High Fell", 17, 12, Sky::Rain)
+        .with_rain_chance(80)
+        .with_feels_like(10.),
+]).with_unit(TemperatureUnit::Celsius);
+```
+
+Tap an hour or use Tab and the left and right keys. Home and End jump to
+the ends. Drag the strip sideways or use the wheel to browse further.
+The screen reader gets the time, sky and temperature together.
+
+Supply temperatures in Celsius. The panel converts before rounding and follows
+the current region unless you choose a scale. Use `locale::follow_system()`
+at startup to follow the device. Daylight defaults to 06:00 through 18:00.
+Pass sunrise and sunset in local minutes after midnight for each reading.
+The landscape is illustrative and precipitation stays still in every motion mode.

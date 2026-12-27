@@ -27,6 +27,7 @@ page /docs/concepts/ docs/site/concepts.md
 page /docs/builders-guide/ docs/AI-GUIDE.md Builder's guide
 
 group Widgets
+page /docs/scenes/ docs/site/scenes.md Places and scenes
 page /docs/characters/ docs/site/characters.md Characters and reactions
 page /docs/ai-widgets/ docs/site/ai-widgets.md For AI models
 page /docs/voice/ docs/site/voice.md Voice and sound

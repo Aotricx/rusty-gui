@@ -3,7 +3,7 @@ use super::line_label;
 use crate::{AccessAction, LivePoliteness, prelude::*, untrusted::display_text};
 
 mod weather;
-pub use weather::{Forecast, Sky, WeatherPanel};
+pub use weather::{Forecast, Sky, TemperatureUnit, WeatherPanel};
 
 /// One reading in a [ScenePanel]. Supply a short heading, full spoken description
 /// and a drawing. Drawings are clipped to the area above the heading.
@@ -113,6 +113,86 @@ impl<T: ScenePage> ScenePanel<T> {
         };
         Rect::new(f.right() - width, y, width, h)
     }
+    fn paint_content(&self, c: &mut Canvas<'_>, ctx: &UiContext<'_>) {
+        let t = ctx.theme;
+        let (s, p, a) = (t.spacing, &t.palette, t.type_scale);
+        let r = self.bounds;
+        let Some(item) = self.current() else {
+            line_label(
+                c,
+                r,
+                &self.summary(),
+                a.copy,
+                FontWeight::Medium,
+                p.muted,
+                true,
+            );
+            return;
+        };
+        let f = self.footer(ctx);
+        let art = Rect::new(f.x, r.y + s.s4, f.width, f.y - r.y - s.s4 * 2.);
+        if !art.is_empty() {
+            c.push_clip(art);
+            item.draw(c, art, t);
+            // The canvas clip is rectangular. Mask the four outer wedges back to the surface.
+            let radius = CornerRadii::all(t.radii.xxl)
+                .inner(s.s4)
+                .top_left
+                .min(art.height.min(art.width) * 0.5);
+            if radius > 0. {
+                for (x, y) in [(0., 0.), (1., 0.), (0., 1.), (1., 1.)] {
+                    let corner = at(art, x, y);
+                    let mut mask = vec![corner];
+                    for i in 0..=12 {
+                        let angle = std::f32::consts::FRAC_PI_2 * i as f32 / 12.;
+                        mask.push(Point::new(
+                            corner.x + (1. - 2. * x) * radius * (1. - angle.cos()),
+                            corner.y + (1. - 2. * y) * radius * (1. - angle.sin()),
+                        ));
+                    }
+                    c.fill_polygon(&mask, p.surface);
+                }
+            }
+            c.pop_clip();
+        }
+        let b = self.buttons(ctx);
+        let width = if b.y >= f.bottom() {
+            line_label(
+                c,
+                Rect::new(f.x, b.y, b.x - f.x - s.s2, b.height),
+                &format!("{} of {}", self.at + 1, self.pages.len()),
+                a.copy,
+                FontWeight::Medium,
+                p.muted,
+                false,
+            );
+            f.width
+        } else {
+            b.x - f.x - s.s2
+        };
+        let h = a.heading + s.s1;
+        line_label(
+            c,
+            Rect::new(f.x, f.y, width, h),
+            &item.heading(),
+            a.heading,
+            FontWeight::SemiBold,
+            p.text,
+            false,
+        );
+        line_label(
+            c,
+            Rect::new(f.x, f.y + h, width, f.height - h),
+            &item.detail(),
+            a.copy,
+            FontWeight::Regular,
+            p.muted,
+            false,
+        );
+        if self.pages.len() > 1 {
+            Widget::paint(&self.nav, c, ctx);
+        }
+    }
     fn summary(&self) -> String {
         let Some(p) = self.current() else {
             return format!("No {} available", T::NAME);
@@ -166,67 +246,12 @@ impl<T: ScenePage> Widget for ScenePanel<T> {
     }
     fn paint(&self, c: &mut Canvas<'_>, ctx: &UiContext<'_>) {
         let t = ctx.theme;
-        let (s, p, a) = (t.spacing, &t.palette, t.type_scale);
+        let p = &t.palette;
         let r = self.bounds;
         let corners = CornerRadii::all(t.radii.xxl);
         c.fill_rounded_rect(r, corners, p.surface);
         c.stroke_rounded_rect(r, corners, t.border_width(), p.border);
-        let Some(item) = self.current() else {
-            line_label(
-                c,
-                r,
-                &self.summary(),
-                a.copy,
-                FontWeight::Medium,
-                p.muted,
-                true,
-            );
-            return;
-        };
-        let f = self.footer(ctx);
-        let art = Rect::new(f.x, r.y + s.s4, f.width, f.y - r.y - s.s4 * 2.);
-        if !art.is_empty() {
-            c.push_clip(art);
-            item.draw(c, art, t);
-            c.pop_clip();
-        }
-        let b = self.buttons(ctx);
-        let width = if b.y >= f.bottom() {
-            line_label(
-                c,
-                Rect::new(f.x, b.y, b.x - f.x - s.s2, b.height),
-                &format!("{} of {}", self.at + 1, self.pages.len()),
-                a.copy,
-                FontWeight::Medium,
-                p.muted,
-                false,
-            );
-            f.width
-        } else {
-            b.x - f.x - s.s2
-        };
-        let h = a.heading + s.s1;
-        line_label(
-            c,
-            Rect::new(f.x, f.y, width, h),
-            &item.heading(),
-            a.heading,
-            FontWeight::SemiBold,
-            p.text,
-            false,
-        );
-        line_label(
-            c,
-            Rect::new(f.x, f.y + h, width, f.height - h),
-            &item.detail(),
-            a.copy,
-            FontWeight::Regular,
-            p.muted,
-            false,
-        );
-        if self.pages.len() > 1 {
-            Widget::paint(&self.nav, c, ctx);
-        }
+        self.paint_content(c, ctx);
     }
     fn handle_event(&mut self, e: &Event, ctx: &UiContext<'_>) -> EventResponse {
         if self.pages.len() < 2 {

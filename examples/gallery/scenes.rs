@@ -1,10 +1,23 @@
 use rusty_gui::prelude::*;
 
+pub fn weather(hour: usize) -> WeatherPanel {
+    let mut panel = WeatherPanel::new((0..24).map(|i| {
+        let sky = match i {
+            6 => Sky::Fog,
+            7 => Sky::Snow,
+            9 => Sky::Rain,
+            10 => Sky::Thunderstorm,
+            11 => Sky::Cloudy,
+            13 | 15 | 18 => Sky::PartlyCloudy,
+            _ => Sky::Clear,
+        };
+        let temp = [
+            3, 3, 2, 2, 1, 1, 0, 0, 3, 6, 8, 10, 13, 16, 18, 19, 19, 18, 15, 12, 11, 9, 7, 6,
+        ][usize::from(i)];
+        Forecast::new("Aster Vale", i, temp, sky).with_range(0., 19.)
+    }));
+    panel.select(hour);
+    panel
+}
 #[allow(clippy::type_complexity)]
-pub const SAMPLES: &[(&str, fn() -> Box<dyn Widget>)] = &[("weather", || {
-    Box::new(WeatherPanel::new([
-        Forecast::new("Aster Vale", 17, 18, Sky::Clear),
-        Forecast::new("Aster Vale", 18, 14, Sky::Rain),
-        Forecast::new("Aster Vale", 22, 10, Sky::Clear),
-    ]))
-})];
+pub const SAMPLES: &[(&str, fn() -> Box<dyn Widget>)] = &[("weather", || Box::new(weather(17)))];
