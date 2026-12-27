@@ -27,6 +27,8 @@ pub mod data;
 pub mod home;
 #[path = "mail.rs"]
 pub mod mail;
+#[path = "notes.rs"]
+pub mod notes;
 #[allow(dead_code)] // A screen takes from it what it needs.
 #[path = "parts.rs"]
 pub mod parts;
@@ -45,6 +47,9 @@ pub const SCREENS: &[(&str, &str)] = &[
     ("mail", "The inbox"),
     ("message", "A conversation"),
     ("compose", "An answer that is written"),
+    ("notes", "Notes by folder"),
+    ("note", "The opening checklist"),
+    ("tides", "A note with a picture"),
 ];
 /// The places in the bar of a phone. The last one leads to all others.
 const BAR: [&str; 4] = ["home", "chat", "mail", "calendar"];
@@ -233,6 +238,7 @@ pub fn open(screen: &str) -> App {
     let (home, home_view) = home::Home::new(desk.clone());
     let (chat, chat_view) = chat::Chats::new(desk.clone());
     let (mail, mail_view) = mail::Mails::new(desk.clone());
+    let (notes, notes_view) = notes::Notes::new(desk.clone());
     let more = shared(
         List::new(
             PLACES[BAR.len()..]
@@ -257,6 +263,7 @@ pub fn open(screen: &str) -> App {
             .push("home", home_view)
             .push("chat", chat_view)
             .push("mail", mail_view)
+            .push("notes", notes_view)
             .push("more", more_view),
     );
     let rail = shared(NavStrip::new(Frame::places(&store.borrow())).with_axis(Axis::Vertical));
@@ -309,6 +316,7 @@ pub fn open(screen: &str) -> App {
             ("home", Box::new(home)),
             ("chat", Box::new(chat)),
             ("mail", Box::new(mail)),
+            ("notes", Box::new(notes)),
         ],
         seen: 0,
         deep: None,
@@ -319,6 +327,8 @@ pub fn open(screen: &str) -> App {
         "chat" => desk.go(Target::Chat("exhibition", None)),
         "message" => desk.go(Target::Mail(1)),
         "compose" => desk.go(Target::Command("compose")),
+        "note" => desk.go(Target::Note(301)),
+        "tides" => desk.go(Target::Note(302)),
         name => {
             let place = PLACES.iter().map(|p| p.0).chain(["more"]);
             let place = place.into_iter().find(|p| *p == name).unwrap_or("home");

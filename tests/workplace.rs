@@ -113,3 +113,124 @@ fn a_phone_goes_from_the_bar_into_a_chat_and_back() {
     press(&mut host, "Back");
     assert!(there(&mut host, "More"));
 }
+
+#[test]
+fn note_folders_lead_to_the_list_and_back_on_a_phone() {
+    let (mut host, _) = start("notes", Theme::default_light(), true);
+    host.width = 360;
+    press(&mut host, "Back");
+    press(&mut host, "Meetings");
+    assert!(!there(&mut host, "Opening checklist"));
+    press(&mut host, "Round table, 15 June");
+    assert!(there(&mut host, "Delete note"));
+    assert!(!there(&mut host, "More"));
+    let tree = host.accessibility_tree();
+    let page = tree
+        .iter()
+        .find(|n| n.actions.contains(&rusty_gui::AccessActionKind::Back))
+        .unwrap();
+    host.perform_accessibility_action(
+        page.id,
+        &rusty_gui::AccessAction::Back(rusty_gui::BackPhase::Done),
+    );
+    settle(&mut host);
+    assert!(there(&mut host, "New note"));
+    assert!(there(&mut host, "More"));
+}
+
+#[test]
+fn note_typing_offline_survives_leaving_the_folder() {
+    let (mut host, store) = wide("notes");
+    store.borrow_mut().set_online(false);
+    press(&mut host, "Meetings");
+    press(&mut host, "New note");
+    press(&mut host, "Append paragraph");
+    host.type_text("# Harbour walk");
+    host.press_key(Key::Enter);
+    host.type_text("Bring a map");
+    press(&mut host, "Private");
+    press(&mut host, "Meetings");
+    press(&mut host, "Harbour walk");
+    assert!(there(&mut host, "Bring a map"));
+    assert!(
+        store
+            .borrow()
+            .notes
+            .iter()
+            .any(|n| n.folder == "Meetings" && n.title == "Harbour walk")
+    );
+}
+
+#[test]
+fn note_checklist_changes_are_saved_immediately() {
+    let (mut host, store) = wide("note");
+    press(&mut host, "Collect the bell at gate 4");
+    assert!(
+        store
+            .borrow()
+            .note(301)
+            .unwrap()
+            .source
+            .contains("[x] Collect the bell")
+    );
+}
+
+#[test]
+fn note_deletion_and_undo_work_even_for_the_last_note_in_a_folder() {
+    let (mut host, store) = wide("notes");
+    press(&mut host, "Private");
+    press(&mut host, "Books to read");
+    press(&mut host, "Delete note");
+    assert!(store.borrow().note(305).is_none());
+    assert!(there(&mut host, "No notes yet"));
+    press(&mut host, "Undo");
+    press(&mut host, "Books to read");
+    assert!(
+        store
+            .borrow()
+            .note(305)
+            .unwrap()
+            .source
+            .contains("A history of maps")
+    );
+    assert!(there(&mut host, "Delete note"));
+}
+
+#[test]
+fn note_search_steps_through_matches_without_changing_the_text() {
+    let (mut host, store) = start("note", Theme::default_dark(), true);
+    host.width = 360;
+    let original = store.borrow().note(301).unwrap().source.clone();
+    press(&mut host, "Find in note");
+    host.type_text("week");
+    assert!(there(&mut host, "1 of 2"));
+    press(&mut host, "Next match");
+    assert!(there(&mut host, "2 of 2"));
+    assert!(host.audit().is_empty(), "{:#?}", host.audit());
+    press(&mut host, "Previous match");
+    assert!(there(&mut host, "1 of 2"));
+    assert_eq!(store.borrow().note(301).unwrap().source, original);
+}
+
+#[test]
+fn note_keyboard_can_reach_the_oldest_note_in_a_long_list() {
+    let (mut host, store) = wide("notes");
+    for i in 0..80 {
+        let mut data = store.borrow_mut();
+        let id = data.new_note("Meetings");
+        data.write_note(id, &format!("# Meeting {i}"));
+    }
+    settle(&mut host);
+    press(&mut host, "Meetings");
+    press(&mut host, "Meeting 79");
+    host.press_key(Key::End);
+    host.press_key(Key::Enter);
+    settle(&mut host);
+    assert!(there(&mut host, "Round table, 15 June"));
+    assert!(
+        host.accessibility_tree()
+            .iter()
+            .any(|n| n.label.contains("Grace collects the bell"))
+    );
+    assert!(host.audit().is_empty(), "{:#?}", host.audit());
+}
