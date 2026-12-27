@@ -206,7 +206,7 @@ pub fn work() -> Stage<Work> {
 
 /// Every sample by the name the example takes, in the order the gallery shows them.
 #[allow(clippy::type_complexity)]
-pub const SAMPLES: [(&str, fn() -> Box<dyn Widget>); 10] = [
+pub const SAMPLES: [(&str, fn() -> Box<dyn Widget>); 9] = [
     ("animated-number", || Box::new(sales())),
     ("glow-frame", || Box::new(work())),
     ("gauge", || Box::new(heat())),
@@ -225,22 +225,6 @@ pub const SAMPLES: [(&str, fn() -> Box<dyn Widget>); 10] = [
             )
             .with_stacked(true)
             .with_label("Deliveries"),
-        )
-    }),
-    ("goals", || {
-        Box::new(
-            SeriesChart::goals(
-                "Funds raised",
-                [
-                    ("North", 92300., Some(85000.)),
-                    ("Harbor", 63000., Some(90000.)),
-                    ("Central", 108000., Some(100000.)),
-                    ("East", 48000., Some(80000.)),
-                    ("West", 78000., None),
-                ],
-            )
-            .with_format(|v| format!("€{:.1}k", v / 1000.))
-            .most_behind_first(),
         )
     }),
     ("activity-calendar", year),

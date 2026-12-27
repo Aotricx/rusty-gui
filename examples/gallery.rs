@@ -1,5 +1,6 @@
 //! Interactive gallery. Run with --section themes|controls|surfaces|data|overlays|composers|files|calendar|email|runs|desktop|code|browser|characters|workbench|media|voice|figures|fields|guides|studio, --light and/or --snapshot FILE.
 //! Interactive gallery. Run with --section themes|controls|surfaces|data|overlays|composers|files|calendar|email|runs|desktop|code|browser|characters|workbench|media|voice|figures|fields|guides|agents, --light and/or --snapshot FILE.
+//! Interactive gallery. Run with --section themes|controls|surfaces|data|overlays|composers|files|calendar|email|runs|desktop|code|browser|characters|workbench|media|voice|figures|fields|guides|charts, --light and/or --snapshot FILE.
 use rusty_gui::{platform::headless::HeadlessHost, *};
 use std::{cell::RefCell, rc::Rc};
 
@@ -36,6 +37,8 @@ pub(crate) use sections::SECTIONS;
 // These are shared with the examples of the same names.
 #[path = "gallery/agents.rs"]
 pub(crate) mod agents;
+#[path = "gallery/charts.rs"]
+pub(crate) mod charts;
 #[path = "gallery/document.rs"]
 mod document;
 #[path = "gallery/fields.rs"]
@@ -1938,6 +1941,7 @@ impl Widget for GalleryApp {
             19 => Some((&guides::SAMPLES[..], 3)),
             20 => Some((studio::SAMPLES, studio::SAMPLES.len().div_ceil(2))),
             20 => Some((&agents::SAMPLES[..], agents::SAMPLES.len().div_ceil(2))),
+            20 => Some((charts::SAMPLES, charts::SAMPLES.len().div_ceil(2))),
             _ => None,
         };
         if let Some((samples, first)) = samples.filter(|_| self.pages[page][0].is_empty()) {
