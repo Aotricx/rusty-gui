@@ -215,6 +215,7 @@ All of them treat text from a model as untrusted, queue what the person did (`wh
 | Work passing between agents | `HandoffGraph` | `HandoffGraph::new(agents, handoffs)`, `set_agent`, `set_handoff_state`, `take_opened()` |
 | What an agent did on a screen | `ComputerSteps` | `ComputerSteps::new(vec![ComputerStep::new(StepAction::Open("...".into()))])`, `push` while it runs, `ComputerStepsEvent::{Stop, Selected}` |
 | Follow a live plan, new and dropped steps | `Plan` | `Plan::new("Survey").with_steps(steps)`, `revise(steps, reason)`, `set_step_state(index, state)` |
+| Preview context window eviction and pinned tokens | `ContextMap` | `ContextMap::new(limit, parts).with_reserve(tokens)`, `ContextPart::new(name, tokens).pinned()` |
 | Trace a sentence to evidence and cited passages | `RetrievalView` | `RetrievalView::new(query, vec![Passage::new("1", "Handbook", "...")])`, `PassageUse::{Found, Read, Used}`, `with_claim(sentence, [1])`, `RetrievalEvent` |
 | Remaining quota | `QuotaWindow` | `set_usage(32, Some(50))`, `set_reset("in 3 hours · 16:00", ResetState::Current)`. Report stale or elapsed readings until fresh data arrives. |
 | Spend against a limit | `CostMeter` | `CostMeter::new("June", 200.0)`, `outlook()`, `CostEvent::{ChangeLimit, StopAtLimit}` |

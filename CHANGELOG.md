@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `ContextMap` previews which tokens will fall out. Supply `ContextPart` groups oldest first and mark fixed groups with `pinned()`. Use `set_reserve` for the next turn. Outlines show tokens lost, and `shortfall()` reports what still cannot fit.
 - `RetrievalView::with_claim(sentence, [1, 3])` traces a sentence to the passages cited under those numbers. Switch between Evidence and Used to compare its sources with the rest of the answer. A citation records attribution and makes no claim about truth.
 - `Plan::revise` replaces a checklist in place, keeps it open or closed and shows why the next steps changed. Steps with matching text keep their order and state. Use `set_step_state` for progress. New and dropped steps stay marked for one revision. An empty reason clears the marks.
 - Use `MoodMeter::unknown` for a missing reading. `reading()` distinguishes missing data from zero. Call `set_value` when the measurement arrives and `clear_reading` if it expires.

@@ -117,3 +117,26 @@ fn revision_marks_last_delta_and_folds_dropped_work() {
     assert!(find(&mut h, "Plan changed").is_none());
     assert!(find(&mut h, "Next, Queued, New").is_none());
 }
+
+#[test]
+fn context_reserves_space_without_discarding_pinned_sections() {
+    let make = || {
+        ContextMap::new(
+            100,
+            vec![
+                ContextPart::new("Rules", 20).pinned(),
+                ContextPart::new("Notes", 40),
+                ContextPart::new("Draft", 35),
+            ],
+        )
+        .with_reserve(25)
+    };
+    exercise(make, "Notes", |v| v.open() == Some(1));
+    let mut map = make();
+    assert_eq!(map.evicted(0), 0);
+    assert_eq!(map.evicted(1), 20);
+    map.set_reserve(95);
+    assert_eq!(map.evicted(2), 35);
+    assert_eq!(map.shortfall(), 15);
+    audit_all("empty map", || ContextMap::new(0, vec![]));
+}
