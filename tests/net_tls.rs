@@ -355,3 +355,45 @@ fn a_dripping_server_cannot_outlast_the_connect_timeout() {
     assert!(started.elapsed() < Duration::from_secs(5));
     fake.finish();
 }
+
+/// An app quits while a thread of it just opens a connection. OpenSSL's own clean-up at the end of
+/// the program took away what that thread was using, and the program crashed instead of ending.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_program_ends_well_while_it_opens_connections() {
+    let me = std::env::current_exe().expect("test program");
+    for round in 0..40 {
+        let ended = std::process::Command::new(&me)
+            .args(["--exact", "ends_while_connecting", "--ignored"])
+            .env("ENDS_WHILE_CONNECTING", round.to_string())
+            .output()
+            .expect("child");
+        assert!(ended.status.success(), "round {round}: {}", ended.status);
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "helper process for a_program_ends_well_while_it_opens_connections"]
+fn ends_while_connecting() {
+    let Ok(round) = std::env::var("ENDS_WHILE_CONNECTING") else {
+        return;
+    };
+    let server = std::net::TcpListener::bind("127.0.0.1:0").expect("server");
+    let port = server.local_addr().expect("address").port();
+    std::thread::spawn(move || for _ in server.incoming() {});
+    let (tell, told) = std::sync::mpsc::channel();
+    for _ in 0..4 {
+        let tell = tell.clone();
+        std::thread::spawn(move || {
+            loop {
+                let _ = tls::connect("localhost", port, &TlsConfig::new());
+                let _ = tell.send(());
+            }
+        });
+    }
+    // After a few connections, each time at another moment.
+    let connections = 4 + round.parse::<usize>().expect("round") % 8;
+    assert_eq!(told.iter().take(connections).count(), connections);
+    std::process::exit(0);
+}
