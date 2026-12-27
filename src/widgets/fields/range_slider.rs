@@ -170,6 +170,17 @@ impl RangeSlider {
     fn duration(&self) -> String {
         format!("{} kept", (self.format.0)(self.high - self.low))
     }
+    // Reserve room before focus or hover so the rail stays put while trimming.
+    fn split_caption(&self, width: f32, size: f32) -> bool {
+        if !self.kept || self.markers.is_empty() {
+            return false;
+        }
+        let duration = self.duration();
+        self.markers.iter().any(|(v, name)| {
+            let caption = format!("{duration}    ·    {}  {name}", (self.format.0)(*v));
+            font::measure_text(&caption, size, FontWeight::SemiBold).width > width
+        })
+    }
     fn footer(&self) -> bool {
         self.kept || self.markers.iter().any(|(_, n)| !n.is_empty())
     }
@@ -285,7 +296,13 @@ impl Widget for RangeSlider {
     fn measure(&self, c: Constraints, ctx: &UiContext<'_>) -> Size {
         let high = self.bars_h(ctx) + ctx.control_height() + Self::words(ctx).1;
         let high = if self.footer() {
-            high + Self::words(ctx).1 + ctx.theme.spacing.s2
+            let (size, row) = Self::words(ctx);
+            let rows = if self.split_caption(c.max_width, size) {
+                2.
+            } else {
+                1.
+            };
+            high + row * rows + ctx.theme.spacing.s2
         } else {
             high
         };
@@ -468,37 +485,43 @@ impl Widget for RangeSlider {
         xs[1] = xs[1].max(xs[0] + wide[0] + apart).min(right - wide[1]);
         let y = self.rail.bottom();
         if self.footer() {
-            let hovered = self
-                .hovered_cue
-                .and_then(|i| self.markers.get(i))
-                .map(|(v, n)| format!("{}  {n}", (self.format.0)(*v)));
-            let name = hovered.as_deref().or_else(|| {
-                if ctx.is_focused(self.id()) {
-                    self.cue(if self.upper { self.high } else { self.low })
-                } else {
-                    None
-                }
-            });
+            let hovered = self.hovered_cue.and_then(|i| self.markers.get(i));
             let mut caption = if self.kept {
                 self.duration()
             } else {
                 String::new()
             };
-            if let Some(n) = name {
+            let name = if let Some((v, name)) = hovered {
                 if self.kept {
                     caption.push_str("    ·    ");
                 }
-                caption.push_str(n);
+                caption.push_str(&(self.format.0)(*v));
+                Some(name.as_str())
+            } else if ctx.is_focused(self.id()) {
+                self.cue(if self.upper { self.high } else { self.low })
+            } else {
+                None
+            };
+            let mut line = Rect::new(r.x, y + row + s.s2, r.width, row);
+            if let Some(name) = name.filter(|n| !n.is_empty()) {
+                let sep = match (hovered.is_some(), self.kept) {
+                    (true, _) => "  ",
+                    (_, true) => "    ·    ",
+                    _ => "",
+                };
+                let combined = format!("{caption}{sep}{name}");
+                if self.kept
+                    && line.bottom() + row <= r.bottom()
+                    && font::measure_text(&combined, size, FontWeight::SemiBold).width > r.width
+                {
+                    line_label(c, line, &caption, size, FontWeight::SemiBold, p.text, true);
+                    line.y += row;
+                    caption = name.to_owned();
+                } else {
+                    caption = combined;
+                }
             }
-            line_label(
-                c,
-                Rect::new(r.x, y + row + s.s2, r.width, row),
-                &caption,
-                size,
-                FontWeight::SemiBold,
-                p.text,
-                true,
-            );
+            line_label(c, line, &caption, size, FontWeight::SemiBold, p.text, true);
         }
         for i in 0..2 {
             let place = Rect::new(xs[i], y, wide[i], row);
