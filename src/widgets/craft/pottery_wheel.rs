@@ -1,6 +1,7 @@
 use super::*;
 use crate::color::Oklch;
 use std::f32::consts::{PI, TAU};
+use std::sync::OnceLock;
 
 /// How many rings the wall of a pot has.
 const RINGS: usize = 64;
@@ -221,7 +222,7 @@ pub struct PotteryWheel {
     field: Rect,
     picture: Option<(Rect, Arc<ImageData>)>,
     /// What the picture shows.
-    drawn: Option<(Pot, f32, f32, Size, bool)>,
+    drawn: Option<(Pot, f32, f32, Size, bool, bool)>,
 }
 impl PotteryWheel {
     /// A wheel with this pot on it.
@@ -510,8 +511,12 @@ impl PotteryWheel {
         let size = Size::new(self.field.width, self.field.height);
         let dark = t.mode == crate::ThemeMode::Dark;
         let baked = self.oven.value();
+        let moves = self.spins && !t.motion.reduced;
         let still = self.drawn.as_ref().is_some_and(|d| {
-            d.0 == self.pot && (d.1, d.2) == (self.turn, baked) && d.3 == size && d.4 == dark
+            d.0 == self.pot
+                && (d.1, d.2) == (self.turn, baked)
+                && d.3 == size
+                && (d.4, d.5) == (dark, moves)
         });
         if still {
             return;
@@ -529,9 +534,10 @@ impl PotteryWheel {
             turn: self.turn,
             baked,
             dark,
+            moves,
         };
         self.picture = Some((r, look.picture(Size::new(r.width, r.height), k, o)));
-        self.drawn = Some((self.pot.clone(), self.turn, baked, size, dark));
+        self.drawn = Some((self.pot.clone(), self.turn, baked, size, dark, moves));
     }
 }
 fn linear(c: Color) -> [f32; 3] {
@@ -545,6 +551,8 @@ struct Kiln<'a> {
     turn: f32,
     baked: f32,
     dark: bool,
+    /// It turns, so that nobody sees the finest pixels.
+    moves: bool,
 }
 /// A ring of the wall: how far out, how high, which way it faces (out and up), the place on the
 /// wall from 0 to 1, and whether it is the inside.
@@ -610,7 +618,8 @@ impl Kiln<'_> {
     }
     fn picture(&self, size: Size, k: f32, o: Point) -> Arc<ImageData> {
         // As fine as a sharp screen, up to a size that still turns smoothly.
-        let fine = (680. / size.width.max(size.height)).clamp(0.5, 2.);
+        let most = if self.moves { 480. } else { 680. };
+        let fine = (most / size.width.max(size.height)).clamp(0.5, 2.);
         let (w, h) = (
             (size.width * fine).round().max(1.) as usize,
             (size.height * fine).round().max(1.) as usize,
@@ -624,7 +633,7 @@ impl Kiln<'_> {
             (o.x - widest * k).floor().max(0.) as usize,
             ((o.x + widest * k).ceil() as usize + 1).min(w),
         );
-        let noise = self.grain();
+        let (noise, tones) = (self.grain(), tones());
         for px in from..to {
             depth.fill(f32::NEG_INFINITY);
             let x = (px as f32 + 0.5 - o.x) / k;
@@ -651,6 +660,14 @@ impl Kiln<'_> {
                         o.y - (p.1 * ALONG - z0 * DOWN) * k,
                         o.y - (q.1 * ALONG - z1 * DOWN) * k,
                     );
+                    // The far wall is hidden by the near one, except through the mouth.
+                    let away = |ring: &Ring, z: f32, r: f32| {
+                        ring.up * DOWN + ring.out * z / r.max(1e-3) * ALONG < -0.05
+                    };
+                    let hidden = away(&a, z0, p.2) && away(&b, z0, p.2);
+                    if hidden && away(&a, z1, q.2) && away(&b, z1, q.2) {
+                        continue;
+                    }
                     let (d0, d1) = (p.1 * DOWN + z0 * ALONG, q.1 * DOWN + z1 * ALONG);
                     let (low, high) = (y0.min(y1), y0.max(y1));
                     let first = (low - 0.5).ceil().max(0.) as usize;
@@ -681,7 +698,7 @@ impl Kiln<'_> {
                             h: mix(a.h, b.h),
                             ..a
                         };
-                        let color = self.color(face, &ring, (cos, sin), &noise);
+                        let color = self.color(face, &ring, (cos, sin), &noise, tones);
                         let i = (py * w + px) * 4;
                         rgba[i..i + 3].copy_from_slice(&color);
                         rgba[i + 3] = 255;
@@ -703,11 +720,21 @@ impl Kiln<'_> {
         }
         all
     }
-    fn color(&self, n: [f32; 3], ring: &Ring, (cos, sin): (f32, f32), grain: &[f32]) -> [u8; 3] {
+    fn color(
+        &self,
+        n: [f32; 3],
+        ring: &Ring,
+        (cos, sin): (f32, f32),
+        grain: &[f32],
+        tones: &[u8],
+    ) -> [u8; 3] {
         let baked = self.baked;
-        let around = (sin.atan2(cos) / TAU + self.turn).rem_euclid(1.);
+        // This runs for every pixel of every frame, also on a phone in a browser. So there are no
+        // powers and no angles here but the ones below.
+        let part = |v: f32| v - v.floor();
+        let around = part(around(cos, sin) + self.turn);
         let spot = |u: f32, v: f32| {
-            let (x, y) = (u.rem_euclid(1.) * 128., (v * 24.).rem_euclid(64.));
+            let (x, y) = (part(u) * 128., part(v * 0.375) * 64.);
             let (i, j) = (x as usize % 128, y as usize % 64);
             let (fx, fy) = (smooth(x.fract(), 0., 1.), smooth(y.fract(), 0., 1.));
             let at = |i: usize, j: usize| grain[(j % 64) * 128 + i % 128];
@@ -725,7 +752,11 @@ impl Kiln<'_> {
         let mut shine = bare_shine;
         let mut tight = 26.;
         // Glaze runs a little in the oven, so that its edge is never quite straight.
-        let run = baked * (0.012 + 0.03 * cloud + 0.012 * (around * TAU * 5.).sin());
+        let run = if baked > 0. {
+            baked * (0.012 + 0.03 * cloud + 0.012 * (around * TAU * 5.).sin())
+        } else {
+            0.
+        };
         let along = (ring.place + run).clamp(0., 1.) * (RINGS - 1) as f32;
         let at = (along as usize).min(RINGS - 2);
         // Two bands meet in a soft line between their rings.
@@ -771,22 +802,58 @@ impl Kiln<'_> {
             let long = dot(v, v).sqrt();
             v.map(|x| x / long)
         };
-        let gloss = dot(n, half).max(0.).powf(tight) * shine * deep;
-        let window = dot(n, side).max(0.).powf(tight * 0.5) * shine * 0.22 * deep;
+        // Close to `near` to the power of `tight`.
+        let spark = |near: f32, tight: f32| {
+            let v = (1. - (1. - near) * tight / 16.).max(0.);
+            let v = v * v;
+            let v = v * v;
+            let v = v * v;
+            v * v
+        };
+        let gloss = spark(dot(n, half), tight) * shine * deep;
+        let window = spark(dot(n, side), tight * 0.5) * shine * 0.22 * deep;
         // The heat of the oven.
-        let heat = (baked * PI).sin().max(0.) * f32::from(u8::from(self.pot.fired));
+        let heat = if self.pot.fired && baked < 1. {
+            (baked * PI).sin().max(0.)
+        } else {
+            0.
+        };
         let glow = [1.5, 0.42, 0.06];
         std::array::from_fn(|i| {
             let v = base[i] * lit * dim + gloss + window + glow[i] * heat * (0.55 + 0.45 * sky);
-            // Bright light bends instead of breaking off.
-            let v = if v > 0.7 {
-                0.7 + 0.3 * (1. - (-(v - 0.7) / 0.3).exp())
-            } else {
-                v
-            };
-            (v.max(0.).powf(1. / 2.2) * 255. + 0.5) as u8
+            tones[((v.max(0.).sqrt() * TONES) as usize).min(tones.len() - 1)]
         })
     }
+}
+/// Steps of [`tones`] for light of one.
+const TONES: f32 = 1024.;
+/// How bright a pixel is for the square root of its light, up to four.
+fn tones() -> &'static [u8] {
+    static ALL: OnceLock<Vec<u8>> = OnceLock::new();
+    ALL.get_or_init(|| {
+        (0..=TONES as usize * 2)
+            .map(|i| {
+                let v = (i as f32 / TONES).powi(2);
+                // Bright light bends instead of breaking off.
+                let v = if v > 0.7 {
+                    0.7 + 0.3 * (1. - (-(v - 0.7) / 0.3).exp())
+                } else {
+                    v
+                };
+                (v.powf(1. / 2.2) * 255. + 0.5) as u8
+            })
+            .collect()
+    })
+}
+/// The part of a whole turn at which a point lies, from -0.5 to 0.5, closer than a speck of clay.
+fn around(x: f32, y: f32) -> f32 {
+    let (wide, high) = (x.abs(), y.abs());
+    let k = wide.min(high) / wide.max(high).max(1e-6);
+    let q = k * k;
+    let a = k * (0.159_155 + q * (-0.052_1 + q * (0.026_2 - q * 0.008_2)));
+    let a = if high > wide { 0.25 - a } else { a };
+    let a = if x < 0. { 0.5 - a } else { a };
+    if y < 0. { -a } else { a }
 }
 /// Pixels at the edge of the pot let some of the ground through.
 fn soften(rgba: &mut [u8], w: usize, h: usize) {

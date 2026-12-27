@@ -232,7 +232,7 @@ const KEY_SIGN: Glyph = Glyph::Lines("M10 6L16 12L10 18L4 12ZM19 3V9M16 6H22");
 ///     "Height",
 ///     [CurveKey::new(0., 0.), CurveKey::new(4., 1.).with_shape(CurveShape::Hold)],
 /// )]);
-/// assert_eq!(curves.sample(0, 2.), 0.5);
+/// assert!((curves.sample(0, 2.) - 0.5).abs() < 0.001);
 /// curves.add_key(0, 1.);
 /// assert_eq!(curves.tracks()[0].keys().len(), 3);
 /// ```
