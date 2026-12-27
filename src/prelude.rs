@@ -115,12 +115,14 @@ pub use crate::widgets::agent::workbench::{
 pub use crate::widgets::day_segments::{DaySegment, Lane, SegmentError, SegmentState, arrange_day};
 pub use crate::widgets::drag_targets::{DragTarget, DragTargets};
 pub use crate::widgets::event_month::{EventMonth, MonthAction};
+pub use crate::widgets::format_bar::{FormatBar, FormatCommand, FormattedEditor};
 pub use crate::widgets::group_selection::{GroupRow, GroupSelection};
 pub use crate::widgets::live_note::{LiveNote, NoteMode};
 pub use crate::widgets::message_envelope::{DeliveryField, EnvelopeEvent, MessageEnvelope};
 pub use crate::widgets::nav_strip::{NavIntent, NavItem, NavStrip};
 pub use crate::widgets::navigation_tree::{NavigationEvent, NavigationNode, NavigationTree};
 pub use crate::widgets::reveal_actions::{ActionPlacement, RevealActions};
+pub use crate::widgets::textbox::EditError;
 pub use crate::widgets::time_grid::{GridHit, TimeGrid, TimeSlot};
 pub use crate::widgets::{
     ActionStrip, ActivityIndicator, ActivityRail, ActivityState, ActivityStep, AdaptivePanel,

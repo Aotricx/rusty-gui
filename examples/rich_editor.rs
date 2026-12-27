@@ -6,8 +6,10 @@
 
 use std::{env, process};
 
+use FormatCommand::{Block, Clear, Toggle};
 use rusty_gui::platform::headless::HeadlessHost;
 use rusty_gui::prelude::*;
+use rusty_gui::richtext::{BlockKind, ClearScope, Mark};
 use rusty_gui::widgets::rich_editor::{Mention, RichTextEditor};
 use rusty_gui::{WindowConfig, run_window};
 
@@ -43,17 +45,39 @@ fn main() {
     if !flag("--empty") {
         editor.set_markdown(NOTE);
     }
+    if flag("--plain") {
+        println!(
+            "{}",
+            rusty_gui::richtext::plain::render(editor.doc(), Default::default())
+        );
+        return;
+    }
+    let commands = [
+        Toggle(Mark::Bold),
+        Toggle(Mark::Italic),
+        Toggle(Mark::Underline),
+        Block(BlockKind::Bullet),
+        Block(BlockKind::Numbered),
+        Block(BlockKind::Quote),
+        Clear(ClearScope::All),
+    ];
+    let bar =
+        FormatBar::new(commands.into_iter().filter(|cmd| {
+            !compact || !matches!(cmd, Block(BlockKind::Numbered | BlockKind::Quote))
+        }));
+    let editor = bar.with_editor(editor);
     if let Some(path) = args
         .iter()
         .position(|a| a == "--snapshot")
         .and_then(|i| args.get(i + 1))
     {
-        let (w, h) = if compact { (400, 760) } else { (760, 640) };
+        let (w, h) = if compact { (360, 760) } else { (760, 640) };
         let mut host = HeadlessHost::new(editor, theme, w, h, 2., compact);
         host.layout();
-        host.focused = Some(host.widget.id());
+        host.press_key(Key::Tab);
+        host.press_key(Key::Tab);
         if flag("--mention") {
-            host.widget.editor_mut().insert_text("\n");
+            host.widget.editor_mut().editor_mut().insert_text("\n");
             host.dispatch(&Event::TextInput("@a".into()));
             host.layout();
         }

@@ -45,7 +45,8 @@ Pick the right built-in widget instead of hand-drawing chrome from scratch.
 | Commands on a row | [`RevealActions`](../examples/reveal_actions.rs) | `RevealActions::new(content, actions)` reserves room before hover or keyboard focus. Compact mode shows commands directly. Use `set_pinned(true)` through a confirmation and `ActionPlacement::Below` for long commands. |
 | Icon-only button | `IconButton` | `IconButton::new(IconName::Plus, "Add").with_variant(...)`, `was_clicked()` |
 | Single-line text input | `TextBox` | `TextBox::new().with_placeholder("...").with_value("...").with_error(true)`, `value()`, `set_value(...)`, `was_submitted()` for Enter, blinking caret + selection + IME + undo/redo |
-| Multi-line text editor | `TextEditor` | `TextEditor::new().with_value("...")`, word wrap, vertical scroll, line/word navigation, undo/redo, clipboard |
+| Growing draft | `PromptInput` | `with_min_lines(2).with_max_lines(12).with_resizing(true)` adds a desktop handle. Drag or use Up and Down. Enter or double-click restores automatic growth. Compact layouts always grow automatically. See [draft](../examples/draft.rs). |
+| Multi-line text editor | `TextEditor` | `TextEditor::new().with_value("...")`, word wrap, vertical scroll, line/word navigation, undo/redo, clipboard, `select_bytes(anchor, head)` and `replace_bytes(range, text, (anchor, head))` |
 | Source code editor, read-only file viewer | `CodeEditor` | `CodeEditor::new(text, Lang::Rust)`, `read_only(true)`, `wrapped(true)`, `find_for("x")`, `goto_line`, `take_changed`; multi-cursor (Alt+click, Primary+D), find/replace (Primary+F/H), syntax colours from theme tokens |
 | File diff (unified / side by side) | `DiffView` | `DiffView::new(DiffModel::from_texts(old, new, DiffOptions::default()))` or `DiffModel::from_patch(&parse_patch(text)[0])`, `with_layout`, `next_hunk`, folds expand on Enter or click. A diff that updates while it is read: `show(path, model)` keeps the line being read in place and remembers each file; a view that is rebuilt: `reading_position()` then `restore_position(&position)` |
 | Commit history with lanes | `CommitGraph` | `CommitGraph::new(Vec<Commit>).with_has_more(true)`, `selected_ids`, `take_activated`, `take_load_more`, `append`, `set_filter` |
@@ -120,6 +121,7 @@ See [`examples/phone.rs`](../examples/phone.rs) for all of them in one app, and 
 | Need | Widget | Key Constructors & Methods |
 |---|---|---|
 | Selectable text | `Text` | `Text::new("...")`, `set_text("...")`, wrapping, ellipsis, drag select, `Cmd/Ctrl+C` |
+| Formatting controls | `FormatBar` | `FormatBar::new(commands).with_editor(editor)` wraps complete buttons. Use arrows within the bar, then Enter to apply and return to the selection. `with_shortcut` displays your binding. `take_link_request()` asks the host to edit a destination. See [rich_editor](../examples/rich_editor.rs). |
 | Formatted editing (notes, mail, messages) | `RichTextEditor` | `RichTextEditor::new().with_people(people)`, `set_markdown` / `set_html` / `set_prosemirror`, `markdown(ImageSyntax)` / `html()` / `prosemirror()`, `take_changed()`, `try_edit_committed(revision, command)` for toolbar commands and completions |
 | Excalidraw diagrams | `diagram::DiagramEditor` | `DiagramEditor::with_scene(Scene::parse(text)?)`, `state_mut()`, `scene.to_json_string()`, `export_png` / `export_svg` |
 | Styled text + links | `RichText` | `RichText::new([TextSpan::new("New: ").weight(FontWeight::Bold), TextSpan::new("Docs").link(7)])`, `take_activated()` returns the number of the link |
@@ -661,10 +663,31 @@ macOS decodes most codecs, and its player (AVFoundation) refuses many of the fil
 
 ## Editing and the clipboard
 
+Both `TextBox` and `TextEditor` take directional UTF-8 byte offsets in `select_bytes`
+and `replace_bytes`. For replacement, pass a range in the old text and the anchor
+and moving end in the new text. Equal ends leave a caret. Undo restores the original
+selection and redo restores the new one. Check `EditError` for disabled fields,
+composition, split characters or graphemes and single-line restrictions.
+`caret()` and `set_caret()` still count characters.
+
+For a plain message body, use `richtext::plain::render(doc, Default::default())`.
+The result keeps list numbering, quotes, task states, picture descriptions and
+safe destinations. Set `Options { include_links: false }` to omit destinations.
+Use `Doc::plain_text()` for editor offsets. Try the `rich_editor` example with `--plain`.
+
+For a bottom-aligned prompt use `fit_within(width, available_height, ctx)` to reserve
+room for the surrounding page. Save the inner height from `take_height_change()` after
+a drag or key press and restore it with `set_height_override`. A reset returns
+`Some(None)`. The handle, attachments and toolbar are measured separately.
+
 For a rich selection, `Editor::formatting_state(mark)` reports `On`, `Off` or `Mixed`.
 `clear_formatting(ClearScope::Inline)` removes styles and links in one undo step.
 Use `ClearScope::All` to reset text blocks too. Mentions and images survive.
 With just a caret the inline command changes the style of the next word.
+
+A separate `FormatBar` can follow a document with `sync(&editor)` and return
+`take_command()` to a host. A solid underline means active, a broken one means
+mixed. The paired editor disables commands while composing or reading.
 
 Cut leaves the selection in place if the clipboard reports a failed write. In the code editor, Cut with selected text leaves unselected text at other carets alone. With no selection it cuts the current line. Pasting a single bracket or quote inserts it literally. Undo removes the paste separately from the preceding typing. What a held Backspace or Delete removed comes back with one undo.
 

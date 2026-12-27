@@ -147,12 +147,14 @@ pub use widgets::agent::workbench::{
 pub use widgets::day_segments::{DaySegment, Lane, SegmentError, SegmentState, arrange_day};
 pub use widgets::drag_targets::{DragTarget, DragTargets};
 pub use widgets::event_month::{EventMonth, MonthAction};
+pub use widgets::format_bar::{FormatBar, FormatCommand, FormattedEditor};
 pub use widgets::group_selection::{GroupRow, GroupSelection};
 pub use widgets::live_note::{LiveNote, NoteMode};
 pub use widgets::message_envelope::{DeliveryField, EnvelopeEvent, MessageEnvelope};
 pub use widgets::nav_strip::{NavIntent, NavItem, NavStrip};
 pub use widgets::navigation_tree::{NavigationEvent, NavigationNode, NavigationTree};
 pub use widgets::reveal_actions::{ActionPlacement, RevealActions};
+pub use widgets::textbox::EditError;
 pub use widgets::time_grid::{GridHit, TimeGrid, TimeSlot};
 pub use widgets::{
     ActionStrip, ActivityIndicator, ActivityRail, ActivityState, ActivityStep, AdaptivePanel,

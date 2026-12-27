@@ -1247,3 +1247,117 @@ fn enter_in_a_field_can_send_the_form() {
     assert!(!host.widget.was_submitted(), "once");
     assert_eq!(host.widget.value(), "Ada");
 }
+
+#[test]
+fn formatting_one_word_preserves_direction_through_undo_and_redo() {
+    use rusty_gui::{AccessAction, PointerInfo, PointerKind};
+    for theme in [Theme::default_light(), Theme::default_dark()] {
+        for compact in [false, true] {
+            let mut h = HeadlessHost::new(
+                TextEditor::new().with_label("Draft"),
+                theme.clone(),
+                320,
+                220,
+                2.,
+                compact,
+            );
+            let pos = h.layout().bounds.center();
+            let kind = if compact {
+                PointerKind::Touch
+            } else {
+                PointerKind::Mouse
+            };
+            h.dispatch_pointer(&pointer_down(pos), PointerInfo::new(1, kind));
+            h.dispatch_pointer(&pointer_up(pos), PointerInfo::new(2, kind));
+            h.type_text("café");
+            h.widget.select_bytes(5, 0).unwrap();
+            h.widget.replace_bytes(0..5, "**café**", (7, 2)).unwrap();
+            assert_eq!(h.widget.selected_text(), "café");
+            assert_eq!(h.widget.caret(), 2);
+            let tree = h.accessibility_tree();
+            let field = tree.find_by_name("Draft").unwrap();
+            assert_eq!(field.text_selection, Some(2..7));
+            assert!(h.audit().is_empty());
+            let history = |shift| Event::KeyDown {
+                key: Key::Character('z'),
+                keypad: false,
+                modifiers: Modifiers {
+                    ctrl: true,
+                    shift,
+                    ..Default::default()
+                },
+            };
+            h.dispatch(&history(false));
+            assert_eq!(h.widget.value(), "café");
+            assert_eq!(h.widget.selection(), Some((5, 0)));
+            h.dispatch(&history(true));
+            assert_eq!(h.widget.selection(), Some((7, 2)));
+            assert_eq!(h.widget.value(), "**café**");
+            assert!(
+                h.perform_accessibility_action(
+                    field.id,
+                    &AccessAction::SetSelectedText("tea".into())
+                )
+                .handled
+            );
+            assert_eq!(h.widget.value(), "**tea**");
+            assert!(!h.widget.was_submitted());
+        }
+    }
+}
+
+#[test]
+fn replacement_rejects_bad_ranges_and_preedit_without_partial_changes() {
+    use rusty_gui::{EditError, ImeEvent};
+    let mut h = HeadlessHost::new(
+        TextBox::new().with_value("é🙌"),
+        Theme::default_dark(),
+        320,
+        110,
+        2.,
+        false,
+    );
+    h.layout();
+    h.focused = Some(h.widget.id());
+    h.widget.select_bytes(6, 2).unwrap();
+    for (range, text, sel) in [
+        (1..2, "a", (1, 1)),
+        (0..2, "é", (1, 1)),
+        (0..2, "e", (6, 6)),
+        (0..6, "\n", (0, 0)),
+        (0..6, "e\u{301}", (1, 1)),
+    ] {
+        assert!(h.widget.replace_bytes(range, text, sel).is_err());
+        assert_eq!(h.widget.selection(), Some((6, 2)));
+        assert_eq!(h.widget.value(), "é🙌");
+    }
+    h.widget.set_disabled(true);
+    assert_eq!(h.widget.select_bytes(0, 0), Err(EditError::Disabled));
+    h.widget.set_disabled(false);
+    h.dispatch(&Event::Ime(ImeEvent::Preedit {
+        text: "仮".into(),
+        selection: None,
+        replacement: None,
+    }));
+    assert_eq!(
+        h.widget.replace_bytes(0..0, "!", (1, 1)),
+        Err(EditError::Composing)
+    );
+    h.dispatch(&Event::Ime(ImeEvent::Cancel));
+    h.widget.replace_bytes(0..2, "Ada", (3, 3)).unwrap();
+    assert_eq!(h.widget.value(), "Ada🙌");
+    assert_eq!(h.widget.caret(), 3);
+    assert!(!h.widget.was_submitted());
+}
+
+#[test]
+fn replacing_at_the_end_reveals_the_new_caret() {
+    let mut h = HeadlessHost::new(TextEditor::new(), Theme::default_dark(), 320, 160, 2., true);
+    h.layout();
+    let lines = "line\n".repeat(100_000);
+    let end = lines.len();
+    h.widget.replace_bytes(0..0, &lines, (end, end)).unwrap();
+    assert!(h.widget.scroll_y() > 0.);
+    h.widget.select_bytes(0, 0).unwrap();
+    assert_eq!(h.widget.scroll_y(), 0.);
+}
