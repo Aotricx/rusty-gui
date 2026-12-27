@@ -195,13 +195,18 @@ extension Surface {
                 }
             }
             try record("Checking texture reuse, resize, and idle behavior")
-            // Scroll the Controls page to the document strip's textured overflow fades.
-            send(.scroll, start, b: 900)
-            prepare()
-            renderer.trim()
-            let before = renderer.textureLoads
-            check(renderer.draw(paint, in: bounds), "Scene render failed at \(bounds)")
-            let warmed = renderer.textureLoads
+            // Scroll the Controls page until something with a texture shows, such as the fades
+            // of a strip that overflows. Where it stands changes with what the page holds.
+            var before = renderer.textureLoads
+            var warmed = before
+            for _ in 0..<60 where warmed == before {
+                send(.scroll, start, b: 300)
+                prepare()
+                renderer.trim()
+                before = renderer.textureLoads
+                check(renderer.draw(paint, in: bounds), "Scene render failed at \(bounds)")
+                warmed = renderer.textureLoads
+            }
             check(warmed > before, "No out-of-line texture drawn")
             check(renderer.draw(paint, in: bounds), "Scene render failed at \(bounds)")
             check(renderer.textureLoads == warmed, "Texture was copied twice")
