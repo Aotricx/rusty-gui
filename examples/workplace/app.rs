@@ -60,6 +60,9 @@ pub mod search;
 #[path = "settings.rs"]
 pub mod settings;
 
+#[path = "usage.rs"]
+pub mod usage;
+
 use data::*;
 use parts::*;
 use rusty_gui::{platform::headless::HeadlessHost, prelude::*};
@@ -71,6 +74,7 @@ use std::{
 
 /// The names `--snapshot` takes, and what each shows.
 pub const SCREENS: &[(&str, &str)] = &[
+    ("usage", "Team usage and limits"),
     ("home", "What today brings"),
     ("chat", "A group with a long history"),
     ("mail", "The inbox"),
@@ -106,7 +110,7 @@ pub const SCREENS: &[(&str, &str)] = &[
     ("shortcuts", "Keyboard shortcuts"),
 ];
 /// Pages that [`Target::Page`] opens from another place, and the place that stays marked.
-pub const PAGES: &[(&str, &str)] = &[("participants", "chat")];
+pub const PAGES: &[(&str, &str)] = &[("usage", "settings"), ("participants", "chat")];
 /// The places in the bar of a phone. The last one leads to all others.
 const BAR: [&str; 4] = ["home", "chat", "mail", "calendar"];
 
@@ -405,8 +409,10 @@ pub fn open(screen: &str) -> App {
             .push_sized(more.clone(), Sizing::fill()),
         560.,
     );
+    let (usage, usage_view) = usage::Usage::new(desk.clone());
     let pages = shared(
         Pages::new()
+            .push("usage", usage_view)
             .push("extensions", store_view)
             .push("assistant", assistant_view)
             .push("files", files_view)
@@ -470,6 +476,7 @@ pub fn open(screen: &str) -> App {
         more,
         search: None,
         screens: vec![
+            ("usage", Box::new(usage)),
             ("extensions", Box::new(extensions)),
             ("assistant", Box::new(assistant)),
             ("files", Box::new(files)),
@@ -501,6 +508,7 @@ pub fn open(screen: &str) -> App {
         "extension" | "failed-extension" => desk.go(Target::Place("extensions")),
         "approval" => desk.go(Target::Thread(501)),
         "answer" => desk.go(Target::Thread(504)),
+        "usage" => desk.go(Target::Page("usage", 0)),
         "picture" => desk.go(Target::File(413)),
         "pdf" => desk.go(Target::File(405)),
         "chat" => desk.go(Target::Chat("exhibition", None)),

@@ -430,6 +430,7 @@ pub struct Found {
 }
 
 pub struct Data {
+    pub usage: super::usage::Meter,
     pub people: Vec<Person>,
     pub chats: Vec<Chat>,
     pub folders: Vec<Folder>,
@@ -452,6 +453,7 @@ pub struct Data {
 impl Data {
     pub(super) fn empty() -> Self {
         Self {
+            usage: Default::default(),
             people: vec![],
             chats: vec![],
             folders: vec![],

@@ -1087,6 +1087,7 @@ pub fn sample() -> Data {
         ),
         person("Barbara Liskov", "Sound", "barbara@example.com", Here),
     ];
+    data.usage = super::usage::sample();
     data.chats = chats();
     data.folders = folders();
     data.mails = mails();

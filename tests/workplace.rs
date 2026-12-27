@@ -22,6 +22,8 @@ mod notes;
 mod search;
 #[path = "workplace/settings.rs"]
 mod settings;
+#[path = "workplace/usage.rs"]
+mod usage;
 
 fn start(screen: &str, theme: Theme, compact: bool) -> (HeadlessHost<Root>, app::data::Store) {
     let App {

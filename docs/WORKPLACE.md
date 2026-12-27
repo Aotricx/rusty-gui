@@ -28,3 +28,9 @@ In Chat or Mail, **Save** puts a copy in the top level of Files. **Undo** remove
 that copy. In a note, use **Add** and choose the picture by name. **Preview** opens
 an available sample file without making a copy. Some sample attachments only have
 a name and size and cannot be previewed.
+
+## Usage
+
+In Settings, open Account and choose **View usage**. Pick a period to compare actions
+and tokens across people and services. The hourly and daily allowances always show
+the current window. **Refresh** advances the sample by a minute.
