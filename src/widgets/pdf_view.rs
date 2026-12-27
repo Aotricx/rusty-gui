@@ -29,6 +29,9 @@ use std::{
     sync::Arc,
 };
 
+mod marks;
+pub use marks::PdfMark;
+
 const PAGES: u64 = 1;
 const BACK: u64 = 2;
 const ON: u64 = 3;
@@ -167,6 +170,7 @@ enum Unit {
 /// ```
 pub struct PdfView {
     shell: Shell,
+    marks: marks::Marks,
     source: Box<dyn PdfSource>,
     stage: Stage,
     summary: PdfSummary,
@@ -250,6 +254,7 @@ impl PdfView {
         shell.nav.focus_on(PAGES);
         Self {
             shell,
+            marks: marks::Marks::default(),
             source: Box::new(source),
             stage: Stage::Opening,
             summary: PdfSummary::default(),
@@ -1327,6 +1332,7 @@ impl PdfView {
                 }
             }
         }
+        self.marks.highlights(c, ctx);
         if ctx.is_focused(self.shell.id) {
             self.mark(c.current_clip());
         }
@@ -1625,6 +1631,10 @@ impl PdfView {
             }
         }
         if key == Key::Escape {
+            if self.marks.cancel() {
+                self.shell.nav.focus_on(PAGES);
+                return Some(EventResponse::HANDLED_REPAINT);
+            }
             if self.finding {
                 return Some(self.close_find());
             }
@@ -1800,11 +1810,13 @@ impl Model for PdfView {
                     .described(at)
                     .role(AccessRole::ScrollArea),
             );
+            self.marks.buttons(&mut doc, view, &self.shell.nav, ctx);
         }
         doc
     }
     fn activate(&mut self, key: u64, _: &UiContext<'_>) -> EventResponse {
         match key {
+            marks::FIRST.. => self.marks.activate(key, &mut self.shell.nav),
             BACK => self.hop(false),
             ON => self.hop(true),
             SMALLER => self.step_zoom(false, None),
@@ -1848,6 +1860,24 @@ impl Model for PdfView {
             self.pressed_link = None;
             self.link = None;
             self.pane.handle(e, ScrollAxes::BOTH, ctx);
+            return None;
+        }
+        if let Event::PointerDown { pos, .. } | Event::MultiClick { pos, .. } = e {
+            if self
+                .shell
+                .nav
+                .stops()
+                .iter()
+                .any(|s| s.key >= marks::FIRST && s.rect.contains_half_open(*pos))
+            {
+                self.link = None;
+                return None;
+            }
+            self.marks.cancel();
+        }
+        if matches!(e, Event::PointerUp { .. })
+            && self.shell.nav.pressed.is_some_and(|k| k >= marks::FIRST)
+        {
             return None;
         }
         self.pointer(e, ctx)
@@ -1930,6 +1960,7 @@ impl Widget for PdfView {
             self.moved();
             self.need();
         }
+        self.project_marks(ctx);
         let lock = self.lay_lock(view, ctx);
         let mut node = model_layout(self, r, ctx);
         if !lock.is_empty() {

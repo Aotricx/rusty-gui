@@ -5,6 +5,8 @@
 //!
 //! `--snapshot PATH` saves a picture instead of opening a window. With it, `--page N` shows a page,
 //! `--find TEXT` what a search looks like, and `--locked` the question for a password.
+#[path = "pdf_view/notes.rs"]
+mod notes;
 use rusty_gui::{
     Event, Theme, WindowConfig,
     files::PickedFile,
@@ -57,7 +59,7 @@ fn main() -> Result<(), String> {
             PdfView::open(&file)
         }
         None if locked => PdfView::new(PdfReader::from_bytes(LOCKED.to_vec())),
-        None => PdfView::new(PdfReader::from_bytes(SAMPLE.to_vec())),
+        None => notes::annotated(SAMPLE),
     };
     let (width, height) = if compact { (390, 720) } else { (860, 720) };
     if let Some(path) = snapshot {

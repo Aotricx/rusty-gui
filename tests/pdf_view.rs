@@ -397,6 +397,9 @@ fn a_drag_selects_letters_a_double_press_a_word_and_copy_takes_them() {
     let k = (pages.width - pad * 2.) / size.width;
     let top = pages.y + pad;
     let on = |x: f32| Point::new(pages.x + pad + x * k, top + (line.center().y - 140.) * k);
+    h.widget
+        .set_marks(vec![PdfMark::new(7, 2, vec![line], "Highlight")]);
+    h.layout();
     pointer(&mut h, on(line.x + 0.5), true);
     h.dispatch(&Event::PointerMove(on(line.right() - 0.5)));
     assert!(h.widget.is_selecting());
@@ -648,4 +651,73 @@ fn page_geometry_tracks_a_rotated_selection_through_zoom_and_resize() {
         assert!(h.widget.fit_scale().unwrap() > 0.);
         assert!(h.widget.page_rect(99, line).is_none());
     }
+}
+
+#[test]
+fn grouped_notes_keep_their_author_and_follow_the_sheet() {
+    let text = PdfDocument::open(SAMPLE.to_vec()).unwrap().text(2).unwrap();
+    let lines = text.rects(text.find("the sea fills")[0].clone());
+    for theme in [Theme::default_dark(), Theme::default_light()] {
+        for (compact, width) in [(true, 320), (true, 390), (false, 860)] {
+            let mut h = mount(
+                PdfView::new(Desk::new(SAMPLE)),
+                theme.clone(),
+                (width, 700),
+                compact,
+            );
+            h.widget.set_marks(vec![
+                PdfMark::new(1, 2, lines.clone(), "Check tides").with_author("Ada Lovelace"),
+                PdfMark::new(2, 2, lines.clone(), "Check date"),
+                PdfMark::new(3, 5, lines.clone(), "Later"),
+            ]);
+            h.widget.go_to(2, None);
+            settle(&mut h);
+            assert!(h.widget.mark_anchor(3).is_none());
+            let pin = place(&mut h, "2 notes");
+            assert!(pin.height >= if compact { 44. } else { 24. });
+            click_at(&mut h, pin.center());
+            place(&mut h, "Check tides · Ada Lovelace");
+            assert!(h.audit().is_empty(), "{:?}", h.audit());
+            click(&mut h, "Next note");
+            let id = h
+                .accessibility_tree()
+                .find_by_name("Check date")
+                .unwrap()
+                .id;
+            h.perform_accessibility_action(id, &AccessAction::Press);
+            assert_eq!(h.widget.take_mark_action(), Some((2, pin)));
+            h.widget.turn();
+            h.widget.set_zoom(PdfZoom::Page);
+            settle(&mut h);
+            let new_pin = h.widget.mark_anchor(1).unwrap();
+            assert_ne!(new_pin, pin);
+            click_at(&mut h, new_pin.center());
+            key(&mut h, Key::Enter);
+            assert_eq!(h.widget.take_mark_action(), Some((1, new_pin)));
+            h.widget.set_marks(vec![]);
+            h.layout();
+            assert_eq!(h.widget.mark_anchor(1), None);
+        }
+    }
+}
+
+#[test]
+fn a_touch_pin_over_a_long_document_opens_only_its_own_note() {
+    let mut view = PdfView::new(Desk::new(SAMPLE));
+    let marks = (0..100_000)
+        .map(|i| {
+            PdfMark::new(
+                i,
+                i as usize,
+                vec![Rect::new(50., 80., 90., 24.)],
+                "Note".repeat(10),
+            )
+        })
+        .collect();
+    view.set_marks(marks);
+    let mut finger = finger::Finger::new(view, platform::portable::TouchFeel::Ios);
+    finger.wait(12);
+    let at = finger.app.host.widget.mark_anchor(0).unwrap();
+    finger.tap(at.center().x, at.center().y);
+    assert_eq!(finger.app.host.widget.take_mark_action(), Some((0, at)));
 }

@@ -73,6 +73,8 @@ fn after_each_event(view: &mut PdfView) {
 
 After layout, use `visible_pages()` and `page_rect(page, rect)` to place an annotation. The result is clipped to the visible sheet. `reading_position()` gives the page and original point a third down the view. `fit_scale()` gives its effective zoom, with 1 at actual size. Both return `None` until a page is available. `selection_ranges()` returns page numbers, UTF-8 byte ranges and unrotated line boxes for loaded pages. Wait until `is_selecting()` is false before showing selection actions.
 
+`PdfView::set_marks` accepts `PdfMark::new(key, page, lines, label)` with optional `with_author` and `with_tone`. Pass the lines from a selection or `PdfText::rects`. Only the pin takes a press, so highlighted text remains selectable. A numbered pin opens an inline choice. Use Next note to cycle, then press the bubble to choose. `take_mark_action()` returns the key and pin rectangle. Use `mark_anchor(key)` after each layout to move or hide your editor.
+
 Without a view, `pdf::PdfDocument` gives you pages as pictures and text:
 
 ```rust,no_run
