@@ -211,6 +211,7 @@ pub const SCREENS: &[(&str, &str)] = &[
     ("participants", "Programs that take part in chats"),
     ("mail", "The inbox"),
     ("message", "A conversation"),
+    ("receipt", "A missing delivery receipt"),
     ("compose", "An answer that is written"),
     ("reminder", "An event about to start"),
     ("reminders", "Two reminders over the inbox"),
@@ -929,7 +930,7 @@ fn build(screen: &str, wake: Option<rusty_gui::platform::Waker>) -> App {
             desk.go(Target::Page("participants", 0));
         }
         "message" => desk.go(Target::Mail(1)),
-        "compose" => desk.go(Target::Command("compose")),
+        "receipt" | "compose" => desk.go(Target::Command("compose")),
         "search" | "results" => {
             frame.show("home");
             let query = if screen == "results" { "lamps" } else { "" };
@@ -977,6 +978,12 @@ pub fn wait(host: &mut HeadlessHost<Root>, busy: &Cell<bool>) {
 pub fn arrive(host: &mut HeadlessHost<Root>, screen: &str) {
     settle(host);
     let done = match screen {
+        "receipt" => {
+            let _ = host.click_on("To");
+            host.type_text("ferry@example.com");
+            host.press_key(Key::Enter);
+            host.click_on("Send")
+        }
         "pdf-conflict" => {
             let _ = host.click_on("Field guide · Grace Hopper");
             settle(host);

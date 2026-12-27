@@ -448,3 +448,10 @@ A fresh workplace opens with a short checklist. Visit Chat, Calendar and
 Files in any order, then return to Home to see the next step. **Skip** or
 **Finish** restores the usual actions for the rest of the session. The
 `welcome` snapshot shows the checklist and `home` shows the regular page.
+
+## Saving and checking a mail
+
+A message shows **Saving…** and then **Saved** as you write. Send to
+`ferry@example.com` to try a missing receipt. **Check again** looks up
+the original delivery. **Send again** warns about a possible duplicate
+and waits for confirmation. You can keep the draft and decide later.

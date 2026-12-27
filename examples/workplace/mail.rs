@@ -26,6 +26,8 @@ struct Invitation {
     open: Shared<Button>,
 }
 struct Editor {
+    status: Shared<Text>,
+    saving: f32,
     draft: Draft,
     attached: Vec<Attached>,
     from: Shared<PickList>,
@@ -58,9 +60,159 @@ impl Editor {
     }
 }
 
+// A draft is saved locally before the simulated service acknowledges the change.
+impl Editor {
+    fn autosave(&mut self, desk: &Desk, root: &mut Root, event: &Event) {
+        if let Event::Tick { dt_ms } = event {
+            if self.saving > 0. {
+                self.saving -= dt_ms;
+                if self.saving <= 0. {
+                    self.status.borrow_mut().set_text("Saved");
+                    root.repaint();
+                } else {
+                    root.request_tick();
+                }
+            }
+            return;
+        }
+        if matches!(
+            event,
+            Event::PointerMove(_) | Event::Scroll { .. } | Event::Resize(_)
+        ) {
+            return;
+        }
+        let mut draft = self.draft();
+        if draft != self.draft {
+            draft.id = Some(desk.store.borrow_mut().save_draft(&draft));
+            self.draft = draft;
+            self.status.borrow_mut().set_text("Saving…");
+            self.saving = 500.;
+            root.request_tick();
+            root.repaint();
+        }
+    }
+}
+
+const FERRY: &str = "ferry@example.com";
+
+struct Receipt {
+    check: Shared<Button>,
+    retry: Shared<Button>,
+    keep: Shared<Button>,
+    warning: bool,
+}
+
+impl Receipt {
+    fn new() -> Self {
+        Self {
+            check: main_button("Check again"),
+            retry: shared(Button::new("Send again").with_variant(ButtonVariant::Secondary)),
+            keep: shared(Button::new("Keep as draft").with_variant(ButtonVariant::Secondary)),
+            warning: false,
+        }
+    }
+    fn show(&self, desk: &Desk) {
+        let actions = WrapRow::new()
+            .with_gap(space().s2)
+            .push(self.check.clone())
+            .push(self.retry.clone())
+            .push(self.keep.clone());
+        desk.ask(
+            "receipt",
+            Dialog::new("We don’t know whether this arrived")
+                .with_description(
+                    "The mail service did not confirm delivery. Your message is safe in Drafts.",
+                )
+                .with_body_height(space().s8 * 3.)
+                .with_content(actions, Some(self.check.id())),
+        );
+    }
+}
+
+impl Mails {
+    fn finish_writing(&mut self) {
+        self.editor = None;
+        self.read();
+        self.columns.borrow_mut().show(1);
+    }
+    fn receipt(&mut self, root: &mut Root) {
+        let Some(receipt) = &mut self.receipt else {
+            return;
+        };
+        let check = if receipt.warning {
+            let Some(answer) = root.take_answer("resend") else {
+                return;
+            };
+            receipt.warning = false;
+            if answer != DialogResult::Confirmed {
+                receipt.show(&self.desk);
+                return;
+            }
+            false
+        } else if receipt.retry.borrow_mut().was_clicked() {
+            receipt.warning = true;
+            self.desk.ask(
+                "resend",
+                Dialog::new("Send another copy?")
+                    .with_description(
+                        "The first message may have arrived. The recipient could get two copies.",
+                    )
+                    .with_actions("Cancel", "Send another copy")
+                    .with_danger(),
+            );
+            return;
+        } else if receipt.keep.borrow_mut().was_clicked()
+            || root.take_answer("receipt").is_some()
+            || !root.is_dialog_open()
+        {
+            self.receipt = None;
+            self.desk.close();
+            self.finish_writing();
+            self.desk.say("Kept in Drafts", None);
+            return;
+        } else if receipt.check.borrow_mut().was_clicked() {
+            true
+        } else {
+            return;
+        };
+        if !self.desk.store.borrow().online {
+            receipt.show(&self.desk);
+            self.desk
+                .trouble("No connection. Try again when you’re online.");
+            return;
+        }
+        let Some(editor) = &self.editor else { return };
+        let draft = editor.draft();
+        let Some(index) = self.pending.iter().position(|d| d.id == draft.id) else {
+            return;
+        };
+        let pending = self.pending.remove(index);
+        self.receipt = None;
+        self.desk.close();
+        if check {
+            // A receipt describes the original message. Never send the draft on a check.
+            let mut data = self.desk.store.borrow_mut();
+            if pending != draft {
+                data.save_draft(&Draft { id: None, ..draft });
+                self.desk
+                    .say("Delivery confirmed. Changes kept in Drafts.", None);
+            } else {
+                self.desk.say("Delivery confirmed", None);
+            }
+            data.record_sent(&pending);
+        } else {
+            let undo = self.desk.store.borrow_mut().send_mail(&draft);
+            self.desk.say("Mail sent", undo);
+        }
+        self.finish_writing();
+    }
+}
+
 const READING_SIZES: [u16; 7] = [85, 100, 110, 125, 150, 175, 200];
 
 pub struct Mails {
+    pending: Vec<Draft>,
+    receipt: Option<Receipt>,
     zoom: Shared<PickList>,
     zoom_slot: Slot,
     reading_theme: Option<Theme>,
@@ -198,6 +350,8 @@ impl Mails {
             places
         }));
         let mails = Self {
+            pending: vec![],
+            receipt: None,
             area: area.clone(),
             columns: columns.clone(),
             tree,
@@ -657,7 +811,13 @@ impl Mails {
     fn compose(&mut self, draft: Draft) {
         let s = space();
         let data = self.desk.store.borrow();
-        let known: Vec<_> = data.people.iter().skip(1).map(|p| p.mail).collect();
+        let known: Vec<_> = data
+            .people
+            .iter()
+            .skip(1)
+            .map(|p| p.mail)
+            .chain([FERRY])
+            .collect();
         let field = |tags: &[String], label: &str| {
             shared(
                 TagInput::new(tags.iter().cloned())
@@ -694,6 +854,10 @@ impl Mails {
         let mut from = PickList::new([data.me().mail, PRESS]).with_label("From");
         from.set_selected(usize::from(draft.press));
         let new = Editor {
+            status: shared(
+                Text::new(if draft.id.is_some() { "Saved" } else { "" }).tone(Tone::Neutral),
+            ),
+            saving: 0.,
             from: shared(from),
             to: field(&draft.to, "To"),
             cc: field(&draft.cc, "Copy to"),
@@ -724,7 +888,9 @@ impl Mails {
         let actions = Row::new()
             .with_gap(s.s2)
             .push(new.send.clone())
-            .push_sized(Row::new().push(new.attach.clone()), rest())
+            .with_align(Alignment::Center)
+            .push(new.attach.clone())
+            .push_sized(new.status.clone(), rest())
             .push(new.discard.clone());
         let form = Column::new()
             .with_gap(0.)
@@ -1028,6 +1194,10 @@ fn invitation(invite: &Invitation) -> impl Widget + 'static {
 
 impl Screen for Mails {
     fn react(&mut self, root: &mut Root, event: &Event) {
+        if self.receipt.is_some() {
+            self.receipt(root);
+            return;
+        }
         let changed = self.zoom.borrow_mut().take_changed().is_some();
         let percent = READING_SIZES[self.zoom.borrow().selected().unwrap_or(1)];
         if changed || percent != 100 {
@@ -1239,11 +1409,22 @@ impl Screen for Mails {
                     .trouble("No connection. Send again when you’re online.");
                 return;
             }
+            let pending = draft.id.is_some() && self.pending.iter().any(|d| d.id == draft.id);
+            if pending || draft.to.iter().any(|to| to == FERRY) {
+                if !pending {
+                    let mut original = draft;
+                    original.id = Some(self.desk.store.borrow_mut().save_draft(&original));
+                    editor.draft = original.clone();
+                    self.pending.push(original);
+                }
+                let receipt = Receipt::new();
+                receipt.show(&self.desk);
+                self.receipt = Some(receipt);
+                return;
+            }
             let undo = self.desk.store.borrow_mut().send_mail(&draft);
             self.desk.say("Mail sent", undo);
-            self.editor = None;
-            self.read();
-            self.columns.borrow_mut().show(1);
+            self.finish_writing();
             return;
         }
         if editor.discard.borrow_mut().was_clicked() {
@@ -1259,6 +1440,8 @@ impl Screen for Mails {
             self.desk.say("Draft thrown away", undo);
             self.read();
             self.columns.borrow_mut().show(1);
+        } else {
+            editor.autosave(&self.desk, root, event);
         }
     }
     fn refresh(&mut self) {

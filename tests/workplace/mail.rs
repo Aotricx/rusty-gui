@@ -485,3 +485,66 @@ fn reader_zoom_reflows_the_body_without_loading_remote_pictures() {
         }
     }
 }
+
+#[test]
+fn autosave_updates_one_draft_and_sending_reuses_it() {
+    let (mut host, store) = wide("compose");
+    let count = || mails_in(&store.borrow(), "drafts");
+    let before = count();
+    press(&mut host, "To");
+    host.type_text("team@example.com");
+    host.press_key(Key::Enter);
+    press(&mut host, "Subject");
+    host.type_text("Meeting");
+    assert!(there(&mut host, "Saving…"));
+    settle(&mut host);
+    assert!(there(&mut host, "Saved"));
+    let id = store.borrow().mails.last().unwrap().id;
+    host.type_text(" today");
+    settle(&mut host);
+    assert_eq!(store.borrow().mail(id).unwrap().subject, "Meeting today");
+    assert_eq!(count(), before + 1);
+    press(&mut host, "Send");
+    assert_eq!(count(), before);
+    assert_eq!(store.borrow().mail(id).unwrap().folder, "sent");
+}
+
+#[test]
+fn a_missing_receipt_never_causes_an_automatic_retry() {
+    for choice in ["Keep as draft", "Send again", "Check again"] {
+        let (mut host, store) = start("compose", Theme::default_light(), choice == "Send again");
+        let count = || mails_in(&store.borrow(), "sent");
+        let before = count();
+        press(&mut host, "To");
+        host.type_text("ferry@example.com");
+        host.press_key(Key::Enter);
+        press(&mut host, "Send");
+        host.step_tick(30000.);
+        settle(&mut host);
+        assert_eq!(count(), before);
+        let id = store.borrow().mails.last().unwrap().id;
+        assert_eq!(store.borrow().mail(id).unwrap().folder, "drafts");
+        assert!(host.audit().is_empty(), "{:?}", host.audit());
+        press(&mut host, choice);
+        if choice == "Keep as draft" {
+            assert_eq!(count(), before);
+            let folder = middle(&mut host, AccessRole::TreeItem, "Drafts");
+            button(&mut host, folder, true, PLAIN);
+            button(&mut host, folder, false, PLAIN);
+            press(&mut host, "To ferry@example.com");
+            press(&mut host, "Send");
+            assert!(there(&mut host, "Check again"));
+            assert_eq!(count(), before);
+            continue;
+        }
+        if choice == "Send again" {
+            assert_eq!(count(), before);
+            press(&mut host, "Cancel");
+            assert_eq!(count(), before);
+            press(&mut host, "Send again");
+            press(&mut host, "Send another copy");
+        }
+        assert_eq!(count(), before + 1);
+        assert_eq!(store.borrow().mail(id).unwrap().folder, "sent");
+    }
+}
