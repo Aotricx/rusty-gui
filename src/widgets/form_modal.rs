@@ -5,7 +5,7 @@ use crate::{AccessAction, Container, Scrollable};
 /// What a dialog shows between its title and its lower edge.
 enum Page {
     /// Scrolls as one page above the buttons.
-    Form(Scrollable<Container<Box<dyn Widget>>>),
+    Form(Box<Scrollable<Container<Box<dyn Widget>>>>),
     /// Has all the room, scrolls itself and needs no buttons.
     Whole(Container<Box<dyn Widget>>),
 }
@@ -26,7 +26,7 @@ impl std::ops::Deref for Page {
     type Target = dyn Widget;
     fn deref(&self) -> &Self::Target {
         match self {
-            Self::Form(page) => page,
+            Self::Form(page) => &**page,
             Self::Whole(page) => page,
         }
     }
@@ -34,7 +34,7 @@ impl std::ops::Deref for Page {
 impl std::ops::DerefMut for Page {
     fn deref_mut(&mut self) -> &mut Self::Target {
         match self {
-            Self::Form(page) => page,
+            Self::Form(page) => &mut **page,
             Self::Whole(page) => page,
         }
     }
@@ -130,7 +130,7 @@ impl Dialog {
     pub fn with_form(mut self, body: impl Widget + 'static, first: Option<WidgetId>) -> Self {
         self.body.clear();
         self.form = Some(Form {
-            page: Page::Form(Scrollable::new(Container::new(Box::new(body)))),
+            page: Page::Form(Box::new(Scrollable::new(Container::new(Box::new(body))))),
             first,
             fresh: true,
             editing: true,

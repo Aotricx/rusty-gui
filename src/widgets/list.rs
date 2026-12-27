@@ -1,5 +1,6 @@
 //! Selectable lists and shared scrolling geometry for tabular rows.
 mod actions;
+mod branches;
 mod multiple;
 mod query;
 pub mod suggestion_list;
@@ -10,7 +11,9 @@ use super::{
 use crate::{
     AccessRole, Canvas, ClipPolicy, Color, Constraints, CornerRadii, Event, EventResponse, Insets,
     Key, LayoutNode, MouseButton, Point, Rect, Semantics, Size, Theme, UiContext, Widget, WidgetId,
-    WidgetRole, font,
+    WidgetRole,
+    event::is_shortcut,
+    font,
     overlay::{scrolled_height, uncovered},
 };
 pub(super) use actions::Leading;
@@ -33,6 +36,10 @@ pub struct ListRowItem {
     pub selected: bool,
     /// Excludes the row from pointer and keyboard selection.
     pub disabled: bool,
+    /// How far the row is set in. See [`Self::at_depth`].
+    pub depth: usize,
+    /// Whether a row with others below it is open. See [`Self::branch`].
+    pub expanded: Option<bool>,
 }
 impl ListRowItem {
     /// Creates an enabled row.
@@ -315,6 +322,7 @@ pub struct List {
     // Reader presses target the displayed row, even if the list has a different cursor.
     // An old snapshot must not target a new item at the same index.
     row_ids: WidgetId,
+    arrow_ids: WidgetId,
     items: Vec<ListRowItem>,
     variant: ListVariant,
     rows: Rows,
@@ -329,15 +337,22 @@ pub struct List {
     reveal_selection: bool,
     descriptions: bool,
     label: Option<String>,
+    /// Some row opens, so all leave room for the arrow.
+    branches: bool,
+    arrow_down: Option<usize>,
+    toggled: Option<(String, bool)>,
+    letters: bool,
 }
 impl List {
     /// Uses the first enabled row marked selected, if any.
     pub fn new(items: Vec<ListRowItem>) -> Self {
         let selected = items.iter().position(|x| x.selected && !x.disabled);
         let descriptions = items.iter().any(|x| x.description.is_some());
+        let branches = items.iter().any(|x| x.expanded.is_some());
         Self {
             id: WidgetId::next(),
             row_ids: WidgetId::next(),
+            arrow_ids: WidgetId::next(),
             items,
             variant: ListVariant::Default,
             rows: Rows::default(),
@@ -352,6 +367,10 @@ impl List {
             reveal_selection: false,
             descriptions,
             label: None,
+            branches,
+            arrow_down: None,
+            toggled: None,
+            letters: false,
         }
     }
     /// Sets the accessible name of the list (`"Collections"`).
@@ -370,9 +389,12 @@ impl List {
     /// is still there, and the list stays where it was scrolled to.
     pub fn set_items(&mut self, items: Vec<ListRowItem>) {
         self.row_ids = WidgetId::next();
+        self.arrow_ids = WidgetId::next();
         self.accessories.refresh(&items);
         self.refresh_selection(&items);
         self.descriptions = items.iter().any(|row| row.description.is_some());
+        self.branches = items.iter().any(|row| row.expanded.is_some());
+        self.arrow_down = None;
         self.items = items;
         self.rows.forget();
     }
@@ -496,7 +518,8 @@ impl List {
         let item = &self.items[i];
         let mut r = self.body(i, ctx).inset(Insets::symmetric(s.s3, 0.));
         let leading = self.accessory(i).and_then(|a| a.leading.as_ref());
-        let marks = if self.show_checks() { s.s5 + s.s2 } else { 0. }
+        let marks = self.branch_room(i, ctx)
+            + if self.show_checks() { s.s5 + s.s2 } else { 0. }
             + if self.accessories.mark_column {
                 s.s4
             } else {
@@ -626,20 +649,22 @@ impl Widget for List {
             .flatten()
             .collect::<Vec<_>>()
             .join(", ");
+            let mut state = Semantics::new(AccessRole::ListBoxOption)
+                .named(&item.title)
+                .described(description)
+                .selected(self.is_chosen(i))
+                .with_place(i + 1 - before, self.items.len() - self.headings.len())
+                .disabled(item.disabled);
+            if self.branches {
+                state = state.with_level(item.depth + 1);
+            }
             let mut row = LayoutNode::new(
                 self.row_ids.derived(i as u32),
                 &item.id,
                 WidgetRole::Control,
                 self.body(i, ctx),
             )
-            .with_semantics(
-                Semantics::new(AccessRole::ListBoxOption)
-                    .named(&item.title)
-                    .described(description)
-                    .selected(self.is_chosen(i))
-                    .with_place(i + 1 - before, self.items.len() - self.headings.len())
-                    .disabled(item.disabled),
-            )
+            .with_semantics(state)
             .with_interactive(!item.disabled);
             let [title, desc, meta, badge, art] = self.slots(i, ctx);
             row.children.push(text_node(
@@ -657,6 +682,19 @@ impl Widget for List {
             if let Some(s) = &item.badge {
                 row.children
                     .push(text_node(self.id, s, badge, p.text, p.surface_sunken));
+            }
+            if let (Some(r), Some(open)) = (self.arrow(i, ctx), item.expanded) {
+                // It has a name and a place of its own, so that a screen reader can press it.
+                let id = self.arrow_ids.derived(i as u32);
+                let arrow = Semantics::new(AccessRole::Button)
+                    .named(&item.title)
+                    .expanded(open)
+                    .disabled(item.disabled);
+                row.children.push(
+                    LayoutNode::new(id, "arrow", WidgetRole::Control, r)
+                        .with_semantics(arrow)
+                        .with_interactive(!item.disabled),
+                );
             }
             if let Some(Leading::Avatar(face)) = self
                 .accessories
@@ -709,6 +747,10 @@ impl Widget for List {
                 }
                 x += size + t.spacing.s2;
             }
+            if let Some(r) = self.arrow(i, ctx) {
+                self.paint_arrow(c, i, muted, t, r);
+            }
+            x += self.branch_room(i, ctx);
             let unread = self.accessory(i).is_some_and(|a| a.unread);
             if unread {
                 c.fill_circle(
@@ -811,9 +853,16 @@ impl Widget for List {
         }
         if let Event::KeyDown { key, modifiers, .. } = *e {
             if focused {
-                if self.selection_key(key, modifiers) {
+                if self.selection_key(key, modifiers) || self.branch_key(key, modifiers) {
                     return EventResponse::HANDLED_REPAINT;
                 }
+                let key = match key {
+                    Key::Character('j') if self.letters && !is_shortcut(modifiers) => {
+                        Key::ArrowDown
+                    }
+                    Key::Character('k') if self.letters && !is_shortcut(modifiers) => Key::ArrowUp,
+                    key => key,
+                };
                 let next = match key {
                     Key::Home | Key::End | Key::ArrowUp | Key::ArrowDown => {
                         navigate(self.selected, self.items.len(), key, |i| {
@@ -843,6 +892,9 @@ impl Widget for List {
                     return EventResponse::HANDLED_REPAINT;
                 }
             }
+        }
+        if let Some(response) = self.branch_pointer(e, ctx) {
+            return response;
         }
         let (resp, clicked) = self.rows.pointer(e, focused, |i| !self.items[i].disabled);
         if let Some(i) = clicked {

@@ -202,6 +202,7 @@ pub const SCREENS: &[(&str, &str)] = &[
     ("settings", "Search the settings"),
     ("appearance", "Theme, spacing and text"),
     ("settings-alerts", "Alerts and quiet hours"),
+    ("settings-mail", "Choose whose pictures are loaded"),
     ("connections", "Accounts and services"),
     ("sign-in", "Signing back in"),
     ("account", "Profile and availability"),

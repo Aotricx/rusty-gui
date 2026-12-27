@@ -112,6 +112,14 @@ pub struct Scrollable<W> {
     child_focus: bool,
     /// Union of the child's open overlay layers (dropdown popups), which escape the viewport.
     overlay: Option<Rect>,
+    ahead: Option<Ahead>,
+}
+
+/// Where to scroll once the size is known.
+#[derive(Clone, Copy, Debug)]
+enum Ahead {
+    Pages(f32),
+    Widget(WidgetId),
 }
 
 /// Union of every `Overlay` node's bounds below `node`.
@@ -154,6 +162,7 @@ impl<W: Widget> Scrollable<W> {
             inside: false,
             child_focus: false,
             overlay: None,
+            ahead: None,
         }
     }
     /// Sets the permitted directions.
@@ -172,6 +181,17 @@ impl<W: Widget> Scrollable<W> {
     /// with one of its controls focused; until then keys scroll the page and typing is lost.
     pub fn focus_content(&mut self) {
         self.child_focus = true;
+    }
+    /// Scrolls down by this share of what is in sight, or up when it is negative, at the next
+    /// picture. For a key of the application, as Space in a list that turns the page of the mail
+    /// beside it: 0.88 keeps the last lines in sight.
+    pub fn scroll_pages(&mut self, pages: f32) {
+        self.ahead = Some(Ahead::Pages(pages));
+    }
+    /// Brings the top of the widget `id` to the top at the next picture, without giving it the
+    /// keyboard. For a page that opens at one of its parts.
+    pub fn scroll_to_widget(&mut self, id: WidgetId) {
+        self.ahead = Some(Ahead::Widget(id));
     }
     /// Current offset and clamped extents.
     pub fn state(&self) -> ScrollState {
@@ -326,13 +346,23 @@ impl<W: Widget> Widget for Scrollable<W> {
         self.state.viewport_size = r.size();
         self.state.clamp();
         self.smooth.advance(&mut self.state, 0., c);
+        let mut content = self.arrange(c);
+        if let Some(ahead) = self.ahead.take() {
+            let by = match ahead {
+                Ahead::Pages(pages) => pages * r.height,
+                Ahead::Widget(id) => find_rect(&content, id).map_or(0., |to| to.y - r.y),
+            };
+            if self.scroll_by(0., by, c).consumed_any() {
+                content = self.arrange(c);
+            }
+        }
         LayoutNode::new(self.id, "Scrollable", WidgetRole::Container, r)
             .with_semantics(
                 Semantics::new(AccessRole::ScrollArea)
                     .with_actions(&[AccessActionKind::ScrollIntoView]),
             )
             .with_clip_policy(ClipPolicy::ScrollViewport)
-            .with_children(vec![self.arrange(c)])
+            .with_children(vec![content])
     }
     fn paint(&self, canvas: &mut Canvas<'_>, c: &UiContext<'_>) {
         let t = c.theme;

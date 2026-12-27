@@ -91,9 +91,15 @@ pub struct Mails {
     empty_trash: Shared<Button>,
     nothing: Slot,
     order: Vec<Vec<u64>>,
+    /// Conversations whose messages stand below them in the list.
+    unfolded: Vec<u64>,
+    /// The row to choose when the chosen one has gone by a key.
+    next: Option<usize>,
     folder: &'static str,
     open: Option<u64>,
     reader: Slot,
+    /// What is read, and the conversation it belongs to.
+    letters: (Shared<Scrollable<Slot>>, Slot, Option<u64>),
     shown: Vec<Shown>,
     tools: Shared<ActionStrip>,
     editor: Option<Editor>,
@@ -118,6 +124,7 @@ impl Mails {
                 .with_excerpts(true)
                 .with_variant(ListVariant::Inset)
                 .with_multiple(true)
+                .with_letter_keys(true)
                 .with_actions(),
         );
         let button = |icon, name: &str| {
@@ -198,9 +205,12 @@ impl Mails {
             empty_trash: shared(Button::new("Empty the trash")),
             nothing,
             order: vec![],
+            unfolded: vec![],
+            next: None,
             folder: "inbox",
             open: None,
             reader,
+            letters: letters(),
             shown: vec![],
             tools,
             editor: None,
@@ -209,6 +219,39 @@ impl Mails {
         (mails, area)
     }
 
+    /// A conversation of `count` messages in the list, told by its newest, or one message.
+    fn row(&self, data: &Data, mail: &Mail, id: String, count: usize) -> ListRowItem {
+        let outgoing = matches!(self.folder, "sent" | "drafts");
+        let mut who = if outgoing {
+            match mail.to.first() {
+                Some(to) => format!("To {to}"),
+                None => "Nobody yet".into(),
+            }
+        } else {
+            mail.from.0.clone()
+        };
+        if count > 1 {
+            who = format!("{who} ({count})");
+        }
+        let subject = if mail.subject.is_empty() {
+            "No subject"
+        } else {
+            &mail.subject
+        };
+        let row = ListRowItem::new(id, who)
+            .with_description(format!("{subject}\n{}", mail.excerpt()))
+            .with_meta(mail.at.short());
+        let copies = data.other_draft.as_ref().is_some_and(|m| m.id == mail.id);
+        if self.folder == "drafts" && copies {
+            row.with_badge("Two copies")
+        } else if mail.invites.is_some() {
+            row.with_badge("Invitation")
+        } else if mail.replied {
+            row.with_badge("Answered")
+        } else {
+            row
+        }
+    }
     // Ends the borrow, so that what follows may change the tree.
     fn chosen_folder(&self) -> Option<NavigationEvent> {
         self.tree.borrow_mut().take_event()
@@ -325,6 +368,9 @@ impl Mails {
     }
     /// The messages a command on a row is for.
     fn thread(&self, id: &str) -> Vec<u64> {
+        if let Some(one) = id.strip_prefix(ONE) {
+            return one.parse().into_iter().collect();
+        }
         let first = id.parse().ok();
         let mut all = self.order.iter();
         all.find(|t| t.first().copied() == first)
@@ -366,6 +412,9 @@ impl Mails {
         else {
             return;
         };
+        if ids.is_empty() {
+            return;
+        }
         let undo = data.move_mail(ids, to);
         drop(data);
         let what = match (to, ids.len()) {
@@ -382,11 +431,73 @@ impl Mails {
             self.columns.borrow_mut().show(1);
         }
     }
-    /// The messages of all chosen conversations.
+    /// The messages of all chosen conversations, and single ones of others.
     fn chosen(&self) -> Vec<u64> {
         let list = self.list.borrow();
-        let rows = list.selected_ids();
-        rows.iter().flat_map(|id| self.thread(id)).collect()
+        let mut ids = vec![];
+        for id in list.selected_ids().iter().flat_map(|id| self.thread(id)) {
+            if !ids.contains(&id) {
+                ids.push(id);
+            }
+        }
+        ids
+    }
+    /// The messages of the open conversation that lie in this folder.
+    fn open_here(&self) -> Vec<u64> {
+        let data = self.desk.store.borrow();
+        let all = self.open.map_or(vec![], |id| data.conversation(id));
+        let here = all.iter().filter(|m| m.folder == self.folder);
+        here.map(|m| m.id).collect()
+    }
+    /// The keys of a mail program. Without Ctrl or Command only what nothing else took.
+    fn keys(&mut self, root: &Root, event: &Event) {
+        let Event::KeyDown { key, modifiers, .. } = *event else {
+            return;
+        };
+        if root.is_dialog_open() || self.editor.is_some() {
+            return;
+        }
+        if modifiers == Modifiers::default() || modifiers == SHIFT {
+            if root.was_taken() {
+                return;
+            }
+            match (key, modifiers.shift) {
+                (Key::Character(' ') | Key::PageDown, false) => return self.turn(1.),
+                (Key::Character(' '), true) | (Key::PageUp, false) => return self.turn(-1.),
+                _ => {}
+            }
+        }
+        let Some(action) = command(key, modifiers) else {
+            return;
+        };
+        if action == "write" {
+            return self.compose(Draft::default());
+        }
+        let mut ids = self.chosen();
+        if ids.is_empty() {
+            ids = self.open_here();
+        }
+        let answers = matches!(action, "reply" | "all" | "forward");
+        if answers && (self.choosing > 0 || self.folder == "drafts") {
+            return;
+        }
+        let to = match action {
+            "delete" => "trash",
+            "junk" if self.folder == "junk" => "inbox",
+            other => other,
+        };
+        if to == self.folder {
+            return;
+        }
+        if matches!(to, "archive" | "trash" | "junk" | "inbox") {
+            self.next = self.list.borrow().selected_index();
+            return self.carry(&ids, to);
+        }
+        self.act(&ids, action);
+    }
+    /// Turns the page of what is read. The last lines stay in sight.
+    fn turn(&self, way: f32) {
+        self.letters.0.borrow_mut().scroll_pages(0.88 * way);
     }
     /// Asks for the folder. The pointer can also drag, which nobody can with a finger or by keys.
     fn ask_where(&mut self, ids: Vec<u64>) {
@@ -680,9 +791,15 @@ impl Mails {
             self.shown.push(shown);
         }
         let below = padded(self.tools.clone(), s.s4, s.s2);
+        // What changes in the same conversation leaves it where it was scrolled to.
+        if self.letters.2 != Some(last.thread) {
+            self.letters = letters();
+            self.letters.2 = Some(last.thread);
+        }
+        put(&self.letters.1, page(page_of, 760.));
         let view = Column::new()
             .with_gap(0.)
-            .push_sized(Scrollable::new(page(page_of, 760.)), Sizing::fill())
+            .push_sized(self.letters.0.clone(), Sizing::fill())
             .push(Rule::horizontal())
             .push_sized(below, rest());
         put(&self.reader, view);
@@ -726,10 +843,89 @@ impl Mails {
         self.read();
         store.borrow_mut().mark_mail(&thread, false);
         self.columns.borrow_mut().show(2);
-        let first = self.order.iter().find(|t| t.contains(&id));
-        let first = first.and_then(|t| t.first()).map(u64::to_string);
-        self.list.borrow_mut().set_selected_id(first.as_deref());
+        let row = self.order.iter().find(|t| t.contains(&id)).map(|t| {
+            let first = t.first().copied().unwrap_or(id);
+            if first != id && self.unfolded.contains(&mail.thread) {
+                format!("{ONE}{id}")
+            } else {
+                first.to_string()
+            }
+        });
+        self.list.borrow_mut().set_selected_id(row.as_deref());
+        // An older message of the conversation stands further down.
+        if let Some(shown) = self.shown.iter().skip(1).find(|m| m.id == id) {
+            let head = shown.head.borrow().id();
+            self.letters.0.borrow_mut().scroll_to_widget(head);
+        }
     }
+}
+
+/// Begins the row of a single message, below its conversation.
+const ONE: &str = "one-";
+const SHIFT: Modifiers = Modifiers {
+    shift: true,
+    ctrl: false,
+    alt: false,
+    meta: false,
+};
+
+fn letters() -> (Shared<Scrollable<Slot>>, Slot, Option<u64>) {
+    let inside = slot(Space::fill());
+    (shared(Scrollable::new(inside.clone())), inside, None)
+}
+/// What a key does with the chosen or open conversation.
+fn command(key: Key, m: Modifiers) -> Option<&'static str> {
+    let Key::Character(c) = key else {
+        let delete = matches!(key, Key::Delete | Key::Backspace) && m == Modifiers::default();
+        return delete.then_some("delete");
+    };
+    let c = c.to_ascii_lowercase();
+    // On a Mac Option writes other letters.
+    let archive = if cfg!(target_os = "macos") {
+        m.ctrl && m.meta && !m.alt
+    } else {
+        m.ctrl && m.alt && !m.meta
+    };
+    if archive {
+        return (c == 'a' && !m.shift).then_some("archive");
+    }
+    if !m.primary() || m.alt || m.ctrl && m.meta {
+        return None;
+    }
+    Some(match (c, m.shift) {
+        ('n', false) => "write",
+        ('r', false) => "reply",
+        ('r', true) => "all",
+        ('f', true) => "forward",
+        ('u', true) => "unread",
+        ('l', true) => "flag",
+        ('j', true) => "junk",
+        _ => return None,
+    })
+}
+/// The same keys for the list of shortcuts.
+pub fn shortcuts() -> Vec<(&'static str, String)> {
+    let archive = if cfg!(target_os = "macos") {
+        "⌃⌘A"
+    } else {
+        "Ctrl+Alt+A"
+    };
+    vec![
+        ("New mail, in Mail", keys(false, "N")),
+        ("Reply", keys(false, "R")),
+        ("Reply to all", keys(true, "R")),
+        ("Forward", keys(true, "F")),
+        ("Mark as read or unread", keys(true, "U")),
+        ("Flag a mail", keys(true, "L")),
+        ("Mark as junk", keys(true, "J")),
+        ("Archive a mail", archive.into()),
+        ("Delete a mail", "Delete".into()),
+        ("Show the messages of a conversation", "Right".into()),
+        ("Next mail", "J".into()),
+        ("Previous mail", "K".into()),
+        ("Read on", "Space".into()),
+        ("Read back", "Shift+Space".into()),
+    ]
 }
 
 const FILTERS: [&str; 4] = ["All", "Unread", "Flagged", "With files"];
@@ -861,12 +1057,33 @@ impl Screen for Mails {
             self.refresh();
         }
         if self.list.borrow_mut().was_activated() {
-            let row = self.list.borrow().selected_index();
-            let id = row.and_then(|i| self.order.get(i)?.first().copied());
-            if let Some(id) = id {
-                self.open_mail(id);
+            let row = self.list.borrow().selected_ids().first().map(|id| self.thread(id));
+                        if let Some(&id) = row.as_ref().and_then(|ids| ids.first()) {
+                match event {
+                    Event::KeyDown {
+                        key: Key::Character(' '),
+                        modifiers,
+                        ..
+                    } if self.open == Some(id) => {
+                        self.turn(if *modifiers == SHIFT { -1. } else { 1. });
+                    }
+                    _ => self.open_mail(id),
+                }
             }
         }
+        let toggled = self.list.borrow_mut().take_toggle();
+        if let Some((row, open)) = toggled {
+            let first = self.thread(&row).first().copied();
+            let thread = first.and_then(|id| Some(self.desk.store.borrow().mail(id)?.thread));
+            if let Some(thread) = thread {
+                self.unfolded.retain(|t| *t != thread);
+                if open {
+                    self.unfolded.push(thread);
+                }
+                self.refresh();
+            }
+        }
+        self.keys(root, event);
         let command = self.list.borrow_mut().take_row_action();
         if let Some((row, action)) = command {
             let ids = self.thread(&row);
@@ -878,12 +1095,7 @@ impl Screen for Mails {
                 "reply" | "all" | "forward" => {
                     vec![self.shown.first().map_or(open, |m| m.id)]
                 }
-                _ => {
-                    let data = self.desk.store.borrow();
-                    let all = data.conversation(open);
-                    let here = all.iter().filter(|m| m.folder == self.folder);
-                    here.map(|m| m.id).collect()
-                }
+                _ => self.open_here(),
             };
             self.act(&ids, &action);
         }
@@ -1040,53 +1252,36 @@ impl Screen for Mails {
             (self.order).retain(|t| t.iter().any(|&id| data.mail(id).is_some_and(shows)));
         }
         let mut rows = vec![];
-        for thread in &self.order {
-            let Some(mail) = thread.first().and_then(|&id| data.mail(id)) else {
-                continue;
-            };
-            let outgoing = matches!(self.folder, "sent" | "drafts");
-            let mut who = if outgoing {
-                match mail.to.first() {
-                    Some(to) => format!("To {to}"),
-                    None => "Nobody yet".into(),
-                }
-            } else {
-                mail.from.0.clone()
-            };
-            if thread.len() > 1 {
-                who = format!("{who} ({})", thread.len());
-            }
-            let subject = if mail.subject.is_empty() {
-                "No subject"
-            } else {
-                &mail.subject
-            };
-            let row = ListRowItem::new(mail.id.to_string(), who)
-                .with_description(format!("{subject}\n{}", mail.excerpt()))
-                .with_meta(mail.at.short())
-                .with_selected(self.open.is_some_and(|id| thread.contains(&id)));
-            rows.push(
-                if self.folder == "drafts"
-                    && data.other_draft.as_ref().is_some_and(|m| m.id == mail.id)
-                {
-                    row.with_badge("Two copies")
-                } else if mail.invites.is_some() {
-                    row.with_badge("Invitation")
-                } else if mail.replied {
-                    row.with_badge("Answered")
-                } else {
-                    row
-                },
-            );
-        }
-        let empty = rows.is_empty();
-        let mut list = self.list.borrow_mut();
-        list.set_items(rows);
+        let mut lines: Vec<(String, Vec<u64>)> = vec![];
         for thread in &self.order {
             let Some(mail) = thread.first().and_then(|&id| data.mail(id)) else {
                 continue;
             };
             let id = mail.id.to_string();
+            let row = self.row(&data, mail, id.clone(), thread.len());
+            let row = row.with_selected(self.open.is_some_and(|id| thread.contains(&id)));
+            let unfolded = self.unfolded.contains(&mail.thread);
+            let several = thread.len() > 1;
+            rows.push(if several { row.branch(unfolded) } else { row });
+            lines.push((id, thread.clone()));
+            for mail in thread.iter().filter_map(|&id| data.mail(id)) {
+                if several && unfolded {
+                    let id = format!("{ONE}{}", mail.id);
+                    rows.push(self.row(&data, mail, id.clone(), 1).at_depth(1));
+                    lines.push((id, vec![mail.id]));
+                }
+            }
+        }
+        let empty = rows.is_empty();
+        let mut list = self.list.borrow_mut();
+        list.set_items(rows);
+        let next = self.next.take();
+        let next = next.and_then(|i| lines.get(i).or(lines.last()));
+        let next = next.map(|line| line.0.clone());
+        for (id, thread) in lines {
+            let Some(mail) = thread.first().and_then(|&id| data.mail(id)) else {
+                continue;
+            };
             let any = |f: fn(&Mail) -> bool| thread.iter().any(|&id| data.mail(id).is_some_and(f));
             list.set_unread(&id, any(|m| m.unread));
             list.set_row_avatar(&id, Avatar::new(&mail.from.0));
@@ -1115,6 +1310,9 @@ impl Screen for Mails {
                     ListAction::new("junk", "This is junk", IconName::Warning),
                 ],
             );
+        }
+        if next.is_some() {
+            list.set_selected_id(next.as_deref());
         }
         drop(list);
         if empty {

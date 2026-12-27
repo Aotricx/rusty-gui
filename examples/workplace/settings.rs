@@ -6,7 +6,7 @@ use super::{
 };
 use rusty_gui::{locale, prelude::*};
 
-const GROUPS: [(&str, IconName, &str); 6] = [
+const GROUPS: [(&str, IconName, &str); 7] = [
     ("Appearance", IconName::Palette, "Theme, density and text"),
     (
         "Notifications",
@@ -17,6 +17,7 @@ const GROUPS: [(&str, IconName, &str); 6] = [
     ("Account", IconName::Person, "Profile and availability"),
     ("Shortcuts", IconName::Laptop, "Keyboard shortcuts"),
     ("Workspace", IconName::Settings, "Tools, help and updates"),
+    ("Mail", IconName::Mail, "Conversations and pictures"),
 ];
 
 pub fn section(name: &str) -> Option<usize> {
@@ -31,6 +32,8 @@ pub fn section(name: &str) -> Option<usize> {
         "connections",
         "account",
         "shortcuts",
+        "workspace",
+        "settings-mail",
     ]
     .iter()
     .position(|&key| key == name)
@@ -194,7 +197,7 @@ pub struct Settings {
     list: Shared<List>,
     index: Slot,
     detail: Slot,
-    groups: [Vec<Item>; 6],
+    groups: [Vec<Item>; 7],
     results: Vec<usize>,
     current: usize,
     pub appearance: Appearance,
@@ -206,6 +209,10 @@ pub struct Settings {
     online: Shared<Button>,
     usage: Shared<Button>,
     pages: Vec<(&'static str, Shared<Button>)>,
+    group_mail: Shared<Switch>,
+    pictures: Shared<Switch>,
+    /// Senders whose pictures are loaded.
+    trusted: Shared<TagInput>,
     services: Vec<Service>,
     accounts: super::accounts::Actions,
 }
@@ -281,6 +288,15 @@ impl Settings {
                 rest(),
             );
         let usage = shared(Button::new("View usage"));
+        let group_mail = shared(Switch::new("").with_checked(data.settings.group_mail));
+        let pictures = shared(Switch::new("").with_checked(data.settings.remote_pictures));
+        let trusted = shared(
+            TagInput::new(data.settings.pictures_from.clone())
+                .with_label("Trusted senders")
+                .with_placeholder("Nobody yet. Add an address")
+                .with_suggestions(data.people.iter().skip(1).map(|p| p.mail))
+                .with_check(is_address),
+        );
         let mut groups = [
             vec![
                 Item::field("Theme", "Light or dark", appearance.theme.clone()),
@@ -345,6 +361,27 @@ impl Settings {
             ],
             shortcuts(),
             vec![],
+            vec![
+                Item::field(
+                    "Group conversations",
+                    "Answers stand with the mail they belong to.",
+                    group_mail.clone(),
+                )
+                .aliases("thread"),
+                Item::field(
+                    "Load pictures from outside",
+                    "Their sender can then see that you opened the mail.",
+                    pictures.clone(),
+                )
+                .aliases("remote images privacy tracking"),
+                Item::new(
+                    "Trusted senders",
+                    FormRow::new("Trusted senders", trusted.clone())
+                        .with_description("Pictures in their mails are always loaded.")
+                        .with_label_above(),
+                )
+                .aliases("remote images privacy"),
+            ],
         ];
         let mut pages = vec![];
         for (id, title, hint, words) in [
@@ -395,6 +432,9 @@ impl Settings {
             offline,
             usage,
             pages,
+            group_mail,
+            pictures,
+            trusted,
             online: shared(Button::new("Go online")),
             services: vec![],
             accounts: super::accounts::Actions::new(),
@@ -453,6 +493,13 @@ impl Settings {
             self.columns.borrow_mut().set_title(1, "");
             put(&self.detail, Space::fill());
         }
+    }
+
+    /// The addresses in the field, without what is not one yet.
+    fn trusted_now(&self) -> Vec<String> {
+        let field = self.trusted.borrow();
+        let all = field.tags().filter(|a| is_address(a));
+        all.map(String::from).collect()
     }
 
     fn show(&self) {
@@ -604,6 +651,20 @@ impl Screen for Settings {
         }
 
         let mut data = self.desk.store.borrow_mut();
+        if self.trusted.borrow_mut().take_changed() {
+            let now = self.trusted_now();
+            let before = std::mem::replace(&mut data.settings.pictures_from, now);
+            let gone = before.iter();
+            let gone = gone.filter(|a| !data.settings.pictures_from.contains(a));
+            let gone: Vec<_> = gone.cloned().collect();
+            if gone.is_empty() {
+                data.changed();
+            } else {
+                let undo = data.undoable(move |data| data.settings.pictures_from = before);
+                let words = format!("{} is no longer trusted", gone.join(", "));
+                self.desk.say(words, Some(undo));
+            }
+        }
         let prefs = &mut data.settings;
         let mut changed = false;
         let flags = [
@@ -612,8 +673,11 @@ impl Screen for Settings {
             &mut prefs.previews,
             &mut prefs.quiet_while_open,
             &mut prefs.sounds,
+            &mut prefs.group_mail,
+            &mut prefs.remote_pictures,
         ];
-        for (control, flag) in self.alerts.iter().zip(flags) {
+        let switches = self.alerts.iter().chain([&self.group_mail, &self.pictures]);
+        for (control, flag) in switches.zip(flags) {
             let checked = control.borrow().is_checked();
             if checked != *flag {
                 *flag = checked;
@@ -680,6 +744,15 @@ impl Screen for Settings {
         let store = self.desk.store.clone();
         let data = store.borrow();
         self.offline.borrow_mut().set_checked(!data.online);
+        if self.trusted_now() != data.settings.pictures_from {
+            let mut field = self.trusted.borrow_mut();
+            while field.remove(0).is_some() {}
+            for sender in &data.settings.pictures_from {
+                field.add(sender);
+            }
+            // Only what the person changes is told.
+            field.take_changed();
+        }
         if let Some(i) = PRESENCE.iter().position(|&p| p == data.me().presence) {
             self.presence.borrow_mut().set_selected(i);
         }
@@ -692,6 +765,11 @@ impl Screen for Settings {
     fn deep(&self) -> bool {
         self.columns.borrow().shown() == 1
     }
+}
+
+fn is_address(text: &str) -> bool {
+    text.split_once('@')
+        .is_some_and(|(name, host)| !name.is_empty() && !host.is_empty() && !host.contains('@'))
 }
 
 fn shortcuts() -> Vec<Item> {
@@ -728,6 +806,9 @@ fn shortcuts() -> Vec<Item> {
         ("Close a menu", "Esc"),
     ] {
         rows.push(shortcut(name, key.into()));
+    }
+    for (name, key) in super::mail::shortcuts() {
+        rows.push(shortcut(name, key));
     }
     rows
 }

@@ -364,6 +364,29 @@ fn mails() -> Vec<Mail> {
             at(-1, 14, 2),
         ),
         Mail {
+            cc: vec!["grace@example.com".into()],
+            ..mail(
+                14,
+                4,
+                "inbox",
+                ("Katherine Johnson", "katherine@example.com"),
+                "Wall texts, second round",
+                "The numbers in room 3 are checked: the tide rises **four metres**, not five. \
+                 Everything else is right.",
+                at(-1, 15, 45),
+            )
+        },
+        mail(
+            15,
+            4,
+            "inbox",
+            grace,
+            "Wall texts, second round",
+            "Both are changed. The sentence in room 6 is gone, and the tide has its four metres. \
+             The texts go to the print shop tonight.",
+            at(-1, 17, 10),
+        ),
+        Mail {
             files: vec![
                 Attached::new("Whale 1.png", 1_100_000),
                 Attached::new("Whale 2.png", 980_000),

@@ -211,7 +211,8 @@ impl List {
                 self.rows.reveal(i);
                 true
             }
-            Key::Character('a' | 'A') if m.primary() && !m.alt => {
+            // Control with Command is for the application, as to archive a mail.
+            Key::Character('a' | 'A') if m.primary() && !m.alt && !(m.ctrl && m.meta) => {
                 let Some(first) = self.items.iter().position(|r| !r.disabled) else {
                     return false;
                 };

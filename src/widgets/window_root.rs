@@ -66,6 +66,7 @@ pub struct WindowRoot<W> {
     repaint: bool,
     tick: bool,
     focus: Option<WidgetId>,
+    taken: bool,
 }
 
 impl<W: Widget> WindowRoot<W> {
@@ -84,6 +85,7 @@ impl<W: Widget> WindowRoot<W> {
             repaint: false,
             tick: false,
             focus: None,
+            taken: false,
         }
     }
     /// Runs `react` after each event, once the content has handled it. Clicks of assistive
@@ -147,6 +149,12 @@ impl<W: Widget> WindowRoot<W> {
     pub fn take_answer(&mut self, name: &str) -> Option<DialogResult> {
         let place = self.answers.iter().position(|(of, _)| of == name)?;
         self.answers.remove(place).map(|(_, answer)| answer)
+    }
+    /// Whether the content took the event that [`Self::on_event`] runs for, as a text field takes
+    /// a Backspace. A shortcut of the application without Ctrl or Command, such as Delete for the
+    /// chosen mail, asks this first.
+    pub fn was_taken(&self) -> bool {
+        self.taken
     }
     /// Paints the window anew. Only needed for what changes while the pointer moves or time goes
     /// by, everything else in [`Self::on_event`] is painted anyway.
@@ -330,6 +338,7 @@ impl<W: Widget> Widget for WindowRoot<W> {
         } else if !is_input(e) && !result.handled {
             result = result.merge(self.child.handle_event(e, &ctx));
         }
+        self.taken = result.handled;
         result.merge(self.react(e, &theme, c))
     }
     fn handle_accessibility_action(
@@ -352,6 +361,7 @@ impl<W: Widget> Widget for WindowRoot<W> {
                 self.child.handle_accessibility_action(target, action, &ctx)
             }
         };
+        self.taken = result.handled;
         result.merge(self.react(&Event::Wake, &theme, c))
     }
     fn ime_cursor_rect(&self, c: &UiContext<'_>) -> Option<Rect> {

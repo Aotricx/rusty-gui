@@ -327,3 +327,127 @@ fn a_link_is_added_and_changed() {
         "[the plan](mailto:grace@example.com)"
     );
 }
+
+fn chord(host: &mut HeadlessHost<Root>, key: Key, shift: bool) {
+    let modifiers = Modifiers {
+        meta: cfg!(target_os = "macos"),
+        ctrl: !cfg!(target_os = "macos"),
+        shift,
+        alt: false,
+    };
+    host.dispatch(&Event::KeyDown {
+        key,
+        modifiers,
+        keypad: false,
+    });
+    settle(host);
+}
+fn key(host: &mut HeadlessHost<Root>, key: Key) {
+    host.press_key(key);
+    settle(host);
+}
+
+#[test]
+fn a_conversation_opens_in_the_list_and_loses_one_message() {
+    for compact in [false, true] {
+        let (mut host, store) = start("mail", Theme::default_dark(), compact);
+        press(&mut host, "Grace Hopper (3)");
+        if compact {
+            press(&mut host, "Back");
+        }
+        key(&mut host, Key::ArrowRight);
+        assert!(host.audit().is_empty(), "{:?}", host.audit());
+        // The conversation, its newest message, and then the one before.
+        for _ in 0..2 {
+            key(&mut host, Key::ArrowDown);
+        }
+        key(&mut host, Key::Enter);
+        assert!(there(&mut host, "katherine@example.com"));
+        if compact {
+            press(&mut host, "Back");
+        }
+        key(&mut host, Key::Delete);
+        let folder = |id| store.borrow().mail(id).unwrap().folder;
+        assert_eq!((folder(14), folder(15), folder(5)), ("trash", "inbox", "inbox"));
+        assert!(there(&mut host, "Grace Hopper (2)"));
+        press(&mut host, "Undo");
+        assert_eq!(folder(14), "inbox");
+    }
+}
+
+#[test]
+fn the_keys_of_a_mail_program_work_on_what_is_chosen() {
+    let (mut host, store) = wide("mail");
+    let of = |id: u64| store.borrow().mail(id).unwrap().clone();
+    press(&mut host, "Radia Perlman");
+    chord(&mut host, Key::Character('L'), true);
+    assert!(of(1).flagged);
+    chord(&mut host, Key::Character('U'), true);
+    assert!(of(1).unread);
+    key(&mut host, Key::Delete);
+    assert_eq!(of(1).folder, "trash");
+    // The next one is chosen, and not opened.
+    assert!(there(&mut host, "Nothing chosen") && of(3).unread);
+    let archive = Modifiers {
+        ctrl: true,
+        meta: cfg!(target_os = "macos"),
+        alt: !cfg!(target_os = "macos"),
+        shift: false,
+    };
+    host.dispatch(&Event::KeyDown {
+        key: Key::Character('a'),
+        modifiers: archive,
+        keypad: false,
+    });
+    settle(&mut host);
+    assert_eq!(of(3).folder, "archive");
+    chord(&mut host, Key::Character('J'), true);
+    assert_eq!(of(4).folder, "junk");
+    press(&mut host, "Undo");
+    press(&mut host, "Frances Allen");
+    chord(&mut host, Key::Character('r'), false);
+    assert!(there(&mut host, "Your answer") && there(&mut host, "Re: Pictures for the wall"));
+}
+
+#[test]
+fn writing_in_a_field_deletes_no_mail() {
+    let (mut host, store) = wide("mail");
+    let before = mails_in(&store.borrow(), "inbox");
+    press(&mut host, "Radia Perlman");
+    press(&mut host, "Search in this folder");
+    host.type_text("a");
+    for _ in 0..3 {
+        key(&mut host, Key::Backspace);
+        key(&mut host, Key::Delete);
+    }
+    assert_eq!(mails_in(&store.borrow(), "inbox"), before);
+    chord(&mut host, Key::Character('n'), false);
+    assert!(there(&mut host, "New mail"));
+    key(&mut host, Key::Delete);
+    assert_eq!(mails_in(&store.borrow(), "inbox"), before);
+}
+
+#[test]
+fn a_trusted_sender_is_taken_back_in_the_settings() {
+    for compact in [false, true] {
+        let (mut host, store) = start("settings-mail", Theme::default_light(), compact);
+        assert!(there(&mut host, "Trusted senders"));
+        let from = |list: &[&str]| {
+            let store = store.borrow();
+            store.settings.pictures_from == list
+        };
+        press(&mut host, "Trusted senders");
+        host.type_text("radia@example.com");
+        key(&mut host, Key::Enter);
+        host.type_text("nobody");
+        key(&mut host, Key::Enter);
+        assert!(from(&["radia@example.com"]), "a name is no address");
+        for _ in 0..4 {
+            key(&mut host, Key::Backspace);
+        }
+        assert!(from(&[]));
+        assert!(host.audit().is_empty(), "{:?}", host.audit());
+        press(&mut host, "Undo");
+        assert!(from(&["radia@example.com"]));
+    }
+}
