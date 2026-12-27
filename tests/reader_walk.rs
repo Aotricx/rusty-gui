@@ -17,10 +17,24 @@ fn press<W: Widget>(h: &mut HeadlessHost<W>, key: Key) {
         modifiers: Modifiers::default(),
         keypad: false,
     });
+    wait(h);
+}
+
+fn wait<W: Widget>(h: &mut HeadlessHost<W>) {
     for _ in 0..3 {
         h.dispatch(&Event::Tick { dt_ms: 16. });
     }
     h.layout();
+}
+
+/// Whether the picture changes within two seconds without a key, as while a recording plays or a
+/// heart beats.
+fn moves<W: Widget>(h: &mut HeadlessHost<W>) -> bool {
+    let before = h.render().data;
+    (0..40).any(|_| {
+        wait(h);
+        before != h.render().data
+    })
 }
 
 fn still() -> Theme {
@@ -88,7 +102,7 @@ fn walk(section: &'static str) -> (usize, Vec<String>) {
                     now.0,
                     AccessRole::ScrollArea | AccessRole::Document | AccessRole::Group
                 );
-                if before != after && was.2 == now.2 && !scrolls {
+                if before != after && was.2 == now.2 && !scrolls && !moves(&mut h) {
                     silent.push(format!(
                         "{section}: {role:?} {name:?}, open {open}, {key:?} at {:?}",
                         was.1
