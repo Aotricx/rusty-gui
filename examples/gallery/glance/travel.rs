@@ -1,4 +1,115 @@
 use super::Make;
+use rusty_gui::prelude::*;
 
 /// Subject and card.
-pub const SAMPLES: &[(&str, Make)] = &[];
+pub const SAMPLES: &[(&str, Make)] = &[("navigation", |size, state| {
+    Box::new(navigation().with_size(size).with_state(state))
+})];
+
+/// Moments that a picture of the board does not show, for a look at them.
+#[allow(dead_code)]
+pub const MOMENTS: &[(&str, Make)] = &[
+    ("heading", |size, state| {
+        let card = navigation().with_heading_up(true).with_progress(790.);
+        Box::new(card.with_size(size).with_state(state))
+    }),
+    ("arrived", |size, state| {
+        let card = navigation().with_progress(5000.);
+        let card = card
+            .with_summary("7 min", "1.6 km  ·  10:46")
+            .with_speed("0", "km/h");
+        Box::new(card.with_size(size).with_state(state))
+    }),
+    ("missing", |size, _| {
+        let none = GlanceState::Missing("No position yet".into());
+        let card = navigation().with_summary("Harbor Hall", "");
+        Box::new(card.with_size(size).with_state(none))
+    }),
+];
+
+fn points(all: &[(f32, f32)]) -> Vec<Point> {
+    all.iter().map(|&(x, y)| Point::new(x, y)).collect()
+}
+
+/// A few blocks of an invented town, in meters.
+pub fn town() -> StreetMap {
+    let mut streets = Vec::new();
+    let avenues = [
+        ("Quill Street", -360.),
+        ("Tansy Street", -240.),
+        ("Maple Street", -120.),
+        ("Elm Street", 0.),
+        ("Pine Street", 118.),
+        ("Wren Street", 240.),
+        ("Harbor Street", 372.),
+    ];
+    for (name, x) in avenues {
+        streets.push(Street::new(name, points(&[(x, -620.), (x, 560.)])).with_width(22.));
+    }
+    let across = [
+        ("North Row", -480.),
+        ("Mill Lane", -372.),
+        ("Lantern Way", -246.),
+        ("Oak Avenue", -120.),
+        ("Copper Lane", 6.),
+        ("Fern Lane", 126.),
+        ("Orchard Row", 250.),
+        ("South Row", 372.),
+    ];
+    for (name, y) in across {
+        let width = if name == "Oak Avenue" { 26. } else { 20. };
+        streets.push(Street::new(name, points(&[(-520., y), (560., y)])).with_width(width));
+    }
+    let mut map = StreetMap::new(streets);
+    // Houses stand in the corners of the blocks, never twice the same way.
+    for (i, pair) in avenues.windows(2).enumerate() {
+        for (j, rows) in across.windows(2).enumerate() {
+            let (x, y) = (pair[0].1 + 11., rows[0].1 + 11.);
+            let (w, h) = (pair[1].1 - pair[0].1 - 22., rows[1].1 - rows[0].1 - 22.);
+            let block = |x0: f32, y0: f32, x1: f32, y1: f32| {
+                let (a, b) = (x + w * x0, y + h * y0);
+                let (c, d) = (x + w * x1, y + h * y1);
+                points(&[(a, b), (c, b), (c, d), (a, d)])
+            };
+            match (i * 3 + j * 5) % 7 {
+                0 => map = map.with_ground(Ground::Park, block(0., 0., 1., 1.)),
+                1 | 4 => {
+                    map = map
+                        .with_ground(Ground::Building, block(0.1, 0.1, 0.5, 0.86))
+                        .with_ground(Ground::Building, block(0.62, 0.1, 0.9, 0.46));
+                }
+                2 | 5 => map = map.with_ground(Ground::Building, block(0.12, 0.12, 0.88, 0.44)),
+                _ => {
+                    map = map
+                        .with_ground(Ground::Building, block(0.1, 0.54, 0.44, 0.9))
+                        .with_ground(Ground::Building, block(0.56, 0.12, 0.88, 0.9));
+                }
+            }
+        }
+    }
+    map
+}
+
+pub fn navigation() -> Navigation {
+    let route = points(&[
+        (-240., 372.),
+        (-240., 126.),
+        (0., 126.),
+        (0., -120.),
+        (240., -120.),
+        (240., -372.),
+        (330., -372.),
+    ]);
+    Navigation::new(town(), route)
+        .with_steps([
+            RouteStep::new(1, Turn::Right, "Turn right").with_street("Fern Lane"),
+            RouteStep::new(2, Turn::Left, "Turn left").with_street("Elm Street"),
+            RouteStep::new(3, Turn::Right, "Turn right").with_street("Oak Avenue"),
+            RouteStep::new(4, Turn::Left, "Turn left").with_street("Wren Street"),
+            RouteStep::new(5, Turn::Right, "Turn right").with_street("Mill Lane"),
+            RouteStep::new(6, Turn::Arrive, "Arrive").with_street("Harbor Hall"),
+        ])
+        .with_progress(610.)
+        .with_speed("26", "km/h")
+        .with_summary("4 min", "710 m  ·  10:42")
+}

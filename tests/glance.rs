@@ -1,0 +1,182 @@
+//! The glance cards: the frame they share, and what a person does with each of them.
+use rusty_gui::{AccessAction, platform::headless::HeadlessHost, prelude::*};
+
+#[path = "../examples/gallery/glance.rs"]
+#[allow(dead_code)]
+mod glance;
+use glance::travel;
+
+fn host<W: Widget>(widget: W, size: Size, theme: Theme, compact: bool) -> HeadlessHost<W> {
+    HeadlessHost::new(
+        widget,
+        theme,
+        size.width as u32,
+        size.height as u32,
+        1.,
+        compact,
+    )
+    .with_padding(Insets::all(0.))
+}
+fn large<W: Widget>(widget: W) -> HeadlessHost<W> {
+    let size = GlanceSize::Large.ideal_size();
+    host(widget, size, Theme::default_light(), false)
+}
+/// Runs until nothing moves, and says how many frames that took.
+fn settle<W: Widget>(h: &mut HeadlessHost<W>) -> usize {
+    for i in 0..400 {
+        if h.step_tick(16.).is_none() {
+            return i;
+        }
+        h.layout();
+    }
+    panic!("it never comes to rest");
+}
+
+#[test]
+fn every_card_passes_the_audit_in_every_size_state_and_theme() {
+    for (name, make) in glance::samples().iter().chain(travel::MOMENTS) {
+        let own_state = *name == "missing";
+        for size in GlanceSize::ALL {
+            for state in [
+                GlanceState::Live,
+                GlanceState::Stale("12 min ago".into()),
+                GlanceState::Offline("Not connected".into()),
+                GlanceState::Missing("No reading yet".into()),
+            ] {
+                for theme in [Theme::default_light(), Theme::default_dark()] {
+                    for compact in [false, true] {
+                        // Also a phone of 320, less its margins.
+                        let mut room = size.ideal_size();
+                        if compact && size != GlanceSize::Small {
+                            room.width = 296.;
+                        }
+                        let card = make(size, state.clone());
+                        let mut h = host(card, room, theme.clone(), compact);
+                        let found = h.audit();
+                        assert!(found.is_empty(), "{name} {size:?} {state:?}: {found:?}");
+                        let words = state.words().filter(|_| !own_state).unwrap_or("");
+                        let said = h.accessibility_tree();
+                        assert!(
+                            said.iter().any(|n| format!("{n:?}").contains(words)),
+                            "{name} {size:?} does not say {words:?}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn the_rectangle_picks_the_layout_and_a_chosen_size_stays() {
+    for size in GlanceSize::ALL {
+        let ideal = size.ideal_size();
+        let rect = Rect::from_origin_size(Point::ZERO, ideal);
+        assert_eq!(GlanceSize::for_rect(rect), size);
+    }
+    let phone = Rect::new(0., 0., 296., 360.);
+    assert_eq!(GlanceSize::for_rect(phone), GlanceSize::Large);
+    let theme = Theme::default_light();
+    let mut h = large(travel::navigation());
+    let ctx = UiContext {
+        theme: &theme,
+        ..h.context()
+    };
+    let mut card = GlanceCard::new();
+    assert_eq!(card.begin(phone, &ctx), GlanceSize::Large);
+    card.set_size(Some(GlanceSize::Small));
+    assert_eq!(card.begin(phone, &ctx), GlanceSize::Small);
+    h.layout();
+}
+
+#[test]
+fn parts_move_to_their_new_place_and_stand_still_with_reduced_motion() {
+    for reduced in [false, true] {
+        let mut theme = Theme::default_light();
+        theme.motion.reduced = reduced;
+        let room = GlanceSize::Large.ideal_size();
+        let mut h = host(
+            travel::navigation().with_size(GlanceSize::Small),
+            room,
+            theme,
+            false,
+        );
+        h.layout();
+        assert!(!h.is_tick_armed());
+        h.widget.set_size(Some(GlanceSize::Large));
+        h.layout();
+        let frames = settle(&mut h);
+        assert_eq!(frames == 0, reduced, "{frames} frames");
+        assert!(frames < 60, "{frames} frames");
+        assert!(!h.is_tick_armed());
+    }
+}
+
+#[test]
+fn the_position_glides_to_each_fix_and_then_rests() {
+    let mut h = large(travel::navigation());
+    let count = |h: &mut HeadlessHost<Navigation>| {
+        let tree = h.accessibility_tree();
+        let step = tree.iter().find(|n| n.label.contains("Oak Avenue"));
+        step.map(|n| n.label.clone()).unwrap_or_default()
+    };
+    assert!(count(&mut h).starts_with("120 m, Turn right"));
+    h.widget.set_progress(670.);
+    h.layout();
+    h.step_tick(500.);
+    assert!(count(&mut h).starts_with("90 m"), "{}", count(&mut h));
+    settle(&mut h);
+    assert!(count(&mut h).starts_with("60 m"));
+    // Past the turn the next one leads the list, and the old one is gone.
+    h.widget.set_progress(760.);
+    h.layout();
+    settle(&mut h);
+    assert_eq!(count(&mut h), "");
+    h.widget.set_progress(f32::NAN);
+    h.widget.set_progress(1e9);
+    h.layout();
+    settle(&mut h);
+    assert_eq!(h.widget.progress(), h.widget.route_length());
+}
+
+#[test]
+fn a_step_shows_its_place_and_goes_back_by_mouse_keyboard_and_screen_reader() {
+    let mut h = large(travel::navigation());
+    let tree = h.accessibility_tree();
+    let step = tree.iter().find(|n| n.label.contains("Wren Street"));
+    let step = step.expect("the list has the second step").id;
+    let press = |h: &mut HeadlessHost<Navigation>| {
+        h.perform_accessibility_action(step, &AccessAction::Press);
+    };
+    press(&mut h);
+    assert_eq!(h.widget.take_preview(), Some(Some(3)));
+    settle(&mut h);
+    press(&mut h);
+    assert_eq!(h.widget.take_preview(), Some(None));
+    settle(&mut h);
+    h.press_key(Key::ArrowDown);
+    h.press_key(Key::ArrowDown);
+    assert_eq!(h.widget.preview(), Some(3));
+    h.press_key(Key::Escape);
+    assert_eq!(h.widget.preview(), None);
+    let name = h.accessibility_tree();
+    let name = name.find(step).expect("still there").label.clone();
+    h.click_on(&name).expect("it can be pressed");
+    assert_eq!(h.widget.preview(), Some(3));
+    // Once the position has passed the place, the map follows the position again.
+    h.widget.set_progress(1000.);
+    h.layout();
+    settle(&mut h);
+    assert_eq!(h.widget.preview(), None);
+}
+
+#[test]
+fn the_compass_turns_the_map_with_the_heading() {
+    let mut h = large(travel::navigation().with_progress(800.));
+    h.layout();
+    h.click_on("Turn the map with the heading")
+        .expect("Large has a compass");
+    assert!(h.widget.heading_up());
+    assert!(settle(&mut h) > 0);
+    assert!(!h.is_tick_armed());
+}

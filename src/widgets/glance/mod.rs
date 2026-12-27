@@ -11,6 +11,12 @@ mod pulse;
 mod reading;
 pub use heart_rate::{HeartRate, HeartWords, HeartZone};
 
+mod line;
+mod navigation;
+mod street_map;
+pub use navigation::{Navigation, RouteStep, Turn, draw_turn};
+pub use street_map::{Ground, Street, StreetMap};
+
 /// The three layouts of a glance card. Each one is a design of its own.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum GlanceSize {
@@ -113,6 +119,26 @@ impl GlanceState {
         } else {
             theme.palette.muted
         }
+    }
+}
+
+/// A color of [`theme_presets::data_color`](crate::theme_presets::data_color) deepened for the one
+/// strong shape of a picture. It keeps 3:1 to the card.
+#[must_use]
+pub fn glance_color(theme: &Theme, index: usize) -> Color {
+    let base = crate::theme_presets::data_color(theme, index);
+    let mut deep = base.to_oklch();
+    let (light, chroma) = match theme.mode {
+        ThemeMode::Light => (0.9, 1.3),
+        ThemeMode::Dark => (0.92, 1.2),
+    };
+    deep.l *= light;
+    deep.c *= chroma;
+    let deep = Color::from_oklch(deep.to_srgb_gamut());
+    if deep.contrast_ratio(theme.palette.surface) >= 3. {
+        deep
+    } else {
+        base
     }
 }
 
@@ -423,24 +449,22 @@ impl GlanceCard {
         let r =
             Rect::from_origin_size(Point::new(self.bounds.x, self.bounds.y), self.frame.value());
         let corners = CornerRadii::all(theme.radii.xxl);
+        let mut edge = theme.palette.border_subtle;
         if theme.mode == ThemeMode::Light {
-            c.draw_elevation_shadow(r, corners, 1, theme.mode);
+            // On white the shadow holds the card together, and a full line would be hard.
+            c.draw_elevation_shadow(r, corners, 2, theme.mode);
+            edge = edge.mix(theme.palette.surface, 0.55);
         }
         c.fill_rounded_rect(r, corners, theme.palette.surface);
-        c.stroke_rounded_rect(
-            r,
-            corners,
-            theme.border_width(),
-            theme.palette.border_subtle,
-        );
+        c.stroke_rounded_rect(r, corners, theme.border_width(), edge);
     }
     /// Paints `draw` cut to `rect` with corners that share their center with those of the card.
-    /// `fade` lets one side melt into the card.
+    /// `fades` lets sides melt into the card: `None`, `Some(fade)` or several.
     pub fn paint_picture(
         &self,
         c: &mut Canvas<'_>,
         rect: Rect,
-        fade: Option<GlanceFade>,
+        fades: impl IntoIterator<Item = GlanceFade>,
         theme: &Theme,
         draw: impl FnOnce(&mut Canvas<'_>, Rect),
     ) {
@@ -455,7 +479,7 @@ impl GlanceCard {
         let onto = theme.palette.surface;
         c.push_clip(rect);
         draw(c, rect);
-        if let Some(fade) = fade {
+        for fade in fades {
             fade.paint(c, rect, onto);
         }
         let radius = CornerRadii::all(theme.radii.xxl)
@@ -510,7 +534,7 @@ impl GlanceCard {
             let side = size;
             draw_icon(
                 c,
-                Rect::new(row.x, row.center().y - side * 0.5, side, side),
+                Rect::new(row.x - side * 0.1, row.center().y - side * 0.5, side, side),
                 icon,
                 theme.input_border_width(),
                 theme.palette.muted,
