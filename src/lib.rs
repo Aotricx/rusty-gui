@@ -201,6 +201,8 @@ pub use widgets::{
     ActivityCalendar, AnimatedNumber, BarChart, BarDirection, Gauge, GaugeZone, GlowFrame,
     NumberSize, ZoneTone,
 };
+pub use widgets::{AttachmentAction, AttachmentEvent, AttachmentItem, AttachmentTray};
+pub use widgets::{BubbleGroup, BubbleSide, MessageBubble};
 pub use widgets::{
     CaptionWord, LiveCaptions, RecordButton, RecordEvent, RecordMode, SoundTrack, SoundTrackEvent,
     Waveform, WaveformStyle,
