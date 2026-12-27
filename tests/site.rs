@@ -170,29 +170,9 @@ fn example_links_to_all_gallery_sections_without_a_script() {
         .render_external("./site.css")
         .unwrap();
     assert!(markup.contains(r#"<form method="get" action="./index.html">"#));
-    assert_eq!(markup.matches("<option ").count(), 20);
-    for key in [
-        "themes",
-        "controls",
-        "surfaces",
-        "data",
-        "overlays",
-        "composers",
-        "files",
-        "calendar",
-        "email",
-        "runs",
-        "desktop",
-        "code",
-        "browser",
-        "characters",
-        "workbench",
-        "media",
-        "voice",
-        "figures",
-        "fields",
-        "guides",
-    ] {
+    let sections = example::sections::SECTIONS;
+    assert_eq!(markup.matches("<option ").count(), sections.len());
+    for (key, ..) in sections {
         assert!(markup.contains(&format!(r#"<option value="{key}">"#)));
     }
     assert_eq!(markup.matches("<h1>").count(), 1);

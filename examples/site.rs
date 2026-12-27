@@ -6,7 +6,7 @@ use rusty_gui::{
 use std::{env, fs, path::PathBuf};
 
 #[path = "gallery/sections.rs"]
-mod sections;
+pub(crate) mod sections;
 
 /// The website can be served from any subdirectory with its assets and the gallery.
 pub fn site() -> Result<Page, InvalidUrl> {
