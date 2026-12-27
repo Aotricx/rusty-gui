@@ -4,7 +4,14 @@
 
 - **[Creative tools](docs/site/creative.md)**: `VideoTimeline`, `MixerDesk`, `PianoRoll`, `PhotoStage`, `AdjustStrip`, `ToneHistogram`, `GradingWheels`, `CurveEditor`, `NodeFlow`, `SketchPad`, `StickerMaker` and `PotteryWheel`, all with undo. A film studio made from seven of them runs in the guide. `PhotoLook` is a ready filter for pictures, also without a window.
 - **Pens say how hard they press.** `PointerInfo::pressure()` has it in the browser, on a Mac, an iPad and Android, and `None` elsewhere. An app that hosts the library through `mobile/` takes the new files from there; an older host goes on working without pressure.
-- In a browser, words on something that turns or flips are letters again. They were empty boxes. A page with a host of its own has to supply `rg_letter`, as `web/host.mjs` does.
+- In a browser, words on something that turns or flips are letters again. They were empty boxes.
+- **Upgrading a page with a host of its own: supply `rg_letter`.** Every module that draws needs it now, where only PDF pages did before. Without it the browser refuses to start the module. A page that uses `web/host.mjs` takes the new file and has nothing to do. The import, in the module `env`:
+
+  ```rust
+  fn rg_letter(letter: u32, face: i32, em: f32, left: u32, above: u32, width: u32, height: u32, out: *mut u8) -> f32;
+  ```
+
+  `letter` is a code point and `face` the CSS weight plus flags, 1024 for monospaced, 2048 for italic, 4096 for serifs and 8192 without them. With `out` 0 return only how wide the letter is at `em` pixels. Otherwise paint it into `width` by `height` pixels, its left edge at `left` and its line `above` pixels below the top, write how much of each pixel it covers as one byte each to `out`, and return the width too. `web/host.mjs` does it in nine lines. [All imports](docs/PORTABLE-RUNTIME.md)
 - `TabBar::set_selected` before the first frame starts at that place. The mark no longer slides there from the first one.
 - **[Parts of an app](docs/site/parts.md)**: `MapView`, `PullUpSheet`, `Shelf`, `PictureCard`, `SlotPicker`, `VariantPicker`, `Basket`, `PaymentField`, `SyncedLyrics`, `HouseModel` and `TearTicket`, for whole screens of a booking app, a shop, a music app and a home. A small booking app made only from them runs in the guide.
 - In a web page that scrolls, a finger that pulls a `PullLever`, moves along a `PathSlider` or carries something it picked up no longer scrolls the page. This holds for every control with `LayoutNode::with_grip`, without a change to the page.

@@ -38,13 +38,18 @@ Code that uses `offscreen::Painting` also imports these three. The host keeps a 
 
 Draw command 8 puts the canvas on the screen, pixel on pixel.
 
+Code that draws words also imports this one.
+
+| Import | Contract |
+| --- | --- |
+| `rg_letter(letter: u32, face: i32, em: f32, left: u32, above: u32, width: u32, height: u32, out: *mut u8) -> f32` | Paint one letter in a font of the browser, `em` pixels large, on a line `above` pixels below the top, and write how much of each pixel it covers, one byte each. Return its width. Only measure when `out` is 0. `face` is the CSS weight, plus 1024 for monospaced, 2048 for italic, 4096 for a font with serifs and 8192 for one without. Words on something that turns ask for this, and a PDF whose fonts are not in the file |
+
 Code that uses `files`, `media::Player` or `pdf` also imports these. The [portable ABI](../mobile/ABI.md#requests) has their numbers.
 
 | Import | Contract |
 | --- | --- |
 | `rg_request(number, what, id, a: f64, b: f64, ptr, len)` | Begin work on files, or wait, or open a film. Copy the data, return at once and answer later with event 30 |
 | `rg_media(id, what, value: f64) -> f64` | Tell a player what to do, or ask it one number |
-| `rg_letter(letter, face, em, left, above, width, height, out) -> f32` | Paint one letter in a font of the browser, `em` pixels large, on a line `above` pixels below the top, and write how much of each pixel it covers, one byte each. Return its width. Only measure when `out` is 0. Words on something that turns ask for this, and a PDF whose fonts are not in the file |
 
 The supplied host sends event 28 for a runtime wake, including when animation is idle. The driver rechecks deadlines so an early wake cannot fire a timer early. When a turn finishes with nothing ready, it requests only the next deadline. With no remaining deadlines it stops requesting work. Presentation uses the browser's frame clock and only runs for invalidated surfaces.
 
