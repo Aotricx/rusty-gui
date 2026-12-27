@@ -397,9 +397,19 @@ fn a_drag_selects_letters_a_double_press_a_word_and_copy_takes_them() {
     let k = (pages.width - pad * 2.) / size.width;
     let top = pages.y + pad;
     let on = |x: f32| Point::new(pages.x + pad + x * k, top + (line.center().y - 140.) * k);
+    h.widget
+        .set_marks(vec![PdfMark::new(7, 2, vec![line], "Highlight")]);
+    h.layout();
     pointer(&mut h, on(line.x + 0.5), true);
     h.dispatch(&Event::PointerMove(on(line.right() - 0.5)));
+    assert!(h.widget.is_selecting());
     pointer(&mut h, on(line.right() - 0.5), false);
+    assert!(!h.widget.is_selecting());
+    let ranges = h.widget.selection_ranges();
+    assert_eq!(ranges.len(), 1);
+    assert_eq!(ranges[0].page, 2);
+    assert_eq!(text.slice(ranges[0].range.clone()), "the sea fills");
+    assert_eq!(ranges[0].lines, [line]);
     settle(&mut h);
     assert_eq!(h.widget.selected_text(), "the sea fills");
     command(&mut h, 'c');
@@ -465,6 +475,9 @@ fn a_locked_document_asks_until_the_password_is_right() {
         false,
     );
     assert_eq!(h.widget.page_count(), 0);
+    assert!(h.widget.reading_position().is_none());
+    assert!(h.widget.fit_scale().is_none());
+    assert!(h.widget.visible_pages().is_empty());
     write(&mut h, "guess");
     key(&mut h, Key::Enter);
     let shown = format!("{:?}", h.layout());
@@ -599,4 +612,318 @@ fn a_held_finger_takes_a_word_drags_on_and_gets_the_menu_to_copy() {
         less.len() < more.len() && !less.is_empty(),
         "{more}: {less}"
     );
+}
+
+#[test]
+fn page_geometry_tracks_a_rotated_selection_through_zoom_and_resize() {
+    let view = PdfView::new(Desk::new(SAMPLE));
+    assert!(view.fit_scale().is_none());
+    assert!(view.reading_position().is_none());
+    let mut h = mount(view, Theme::default_dark(), (860, 700), false);
+    h.widget.go_to(2, None);
+    settle(&mut h);
+    let text = PdfDocument::open(SAMPLE.to_vec()).unwrap().text(2).unwrap();
+    let line = text.rects(text.find("the sea fills")[0].clone())[0];
+    let pos = h.widget.page_rect(2, line).unwrap().center();
+    h.dispatch(&Event::LongPress { pos });
+    let selection = h.widget.selected_text();
+    assert!(!selection.is_empty());
+    for _ in 0..4 {
+        key(&mut h, Key::Character('r'));
+        key(&mut h, Key::Character('9'));
+        h.width -= 50;
+        settle(&mut h);
+        let (page, point) = h.widget.reading_position().unwrap();
+        assert!(h.widget.visible_pages().contains(&page));
+        let view = place(&mut h, "Pages");
+        let projected = h
+            .widget
+            .page_rect(page, Rect::new(point.x, point.y, 1., 1.))
+            .unwrap();
+        assert!((projected.y - view.y - view.height / 3.).abs() < 3.);
+        let selected = &h.widget.selection_ranges()[0];
+        assert_eq!(text.slice(selected.range.clone()), selection);
+        let r = h
+            .widget
+            .page_rect(selected.page, selected.lines[0])
+            .unwrap();
+        assert!(view.contains(r.center()));
+        assert!(h.widget.fit_scale().unwrap() > 0.);
+        assert!(h.widget.page_rect(99, line).is_none());
+    }
+}
+
+#[test]
+fn grouped_notes_keep_their_author_and_follow_the_sheet() {
+    let text = PdfDocument::open(SAMPLE.to_vec()).unwrap().text(2).unwrap();
+    let lines = text.rects(text.find("the sea fills")[0].clone());
+    for theme in [Theme::default_dark(), Theme::default_light()] {
+        for (compact, width) in [(true, 320), (true, 390), (false, 860)] {
+            let mut h = mount(
+                PdfView::new(Desk::new(SAMPLE)),
+                theme.clone(),
+                (width, 700),
+                compact,
+            );
+            h.widget.set_marks(vec![
+                PdfMark::new(1, 2, lines.clone(), "Check tides").with_author("Ada Lovelace"),
+                PdfMark::new(2, 2, lines.clone(), "Check date"),
+                PdfMark::new(3, 5, lines.clone(), "Later"),
+            ]);
+            h.widget.go_to(2, None);
+            settle(&mut h);
+            assert!(h.widget.mark_anchor(3).is_none());
+            let pin = place(&mut h, "2 notes");
+            assert!(pin.height >= if compact { 44. } else { 24. });
+            click_at(&mut h, pin.center());
+            place(&mut h, "Check tides · Ada Lovelace");
+            assert!(h.audit().is_empty(), "{:?}", h.audit());
+            let next = place(&mut h, "Next note");
+            let highlight = h.widget.page_rect(2, lines[0]).unwrap();
+            assert!(next.bottom() <= highlight.y || next.y >= highlight.bottom());
+            click(&mut h, "Next note");
+            let id = h
+                .accessibility_tree()
+                .find_by_name("Check date")
+                .unwrap()
+                .id;
+            h.perform_accessibility_action(id, &AccessAction::Press);
+            assert_eq!(h.widget.take_mark_action(), Some((2, pin)));
+            h.widget.turn();
+            h.widget.set_zoom(PdfZoom::Page);
+            settle(&mut h);
+            let new_pin = h.widget.mark_anchor(1).unwrap();
+            assert_ne!(new_pin, pin);
+            click_at(&mut h, new_pin.center());
+            key(&mut h, Key::Tab);
+            key(&mut h, Key::Enter);
+            key(&mut h, Key::Enter);
+            assert_eq!(h.widget.take_mark_action(), Some((2, new_pin)));
+            h.widget.set_marks(vec![]);
+            h.layout();
+            assert_eq!(h.widget.mark_anchor(1), None);
+        }
+    }
+}
+
+#[test]
+fn a_touch_pin_over_a_long_document_opens_only_its_own_note() {
+    let mut view = PdfView::new(Desk::new(SAMPLE));
+    let marks = (0..100_000)
+        .map(|i| {
+            PdfMark::new(
+                i,
+                i as usize,
+                vec![Rect::new(50., 80., 90., 24.)],
+                "Note".repeat(10),
+            )
+        })
+        .collect();
+    view.set_marks(marks);
+    let mut finger = finger::Finger::new(view, platform::portable::TouchFeel::Ios);
+    finger.wait(12);
+    let at = finger.app.host.widget.mark_anchor(0).unwrap();
+    finger.tap(at.center().x, at.center().y);
+    assert_eq!(finger.app.host.widget.take_mark_action(), Some((0, at)));
+}
+
+#[test]
+fn custom_search_accepts_only_current_replies_and_wraps_in_page_order() {
+    let (mut h, _) = desktop();
+    let doc = PdfDocument::open(SAMPLE.to_vec()).unwrap();
+    let text = doc.text(2).unwrap();
+    let session = h.widget.search_session_mut();
+    let old = session.start("the sea fills", SearchOptions::default());
+    let now = session.start(
+        "the sea fills",
+        SearchOptions {
+            case_sensitive: true,
+            join_hyphens: false,
+        },
+    );
+    assert!(!session.supply(old, 0, Some(&text)));
+    assert!(session.supply(now, 4, Some(&text)));
+    session.supply(now, 3, None);
+    session.supply(now, 2, Some(&text));
+    session.supply(now, 1, Some(&PdfText::default()));
+    session.supply(now, 2, Some(&text));
+    let p = session.progress();
+    assert_eq!((p.completed, p.searchable, p.failed, p.total), (4, 2, 1, 2));
+    key(&mut h, Key::function(3));
+    assert_eq!(h.widget.search_session().current().unwrap().page, 2);
+    assert_eq!(h.widget.search_session().progress().current, Some(1));
+    assert!(
+        h.widget
+            .search_session()
+            .visible_hits(&h.widget)
+            .iter()
+            .any(|hit| hit.active)
+    );
+    press(&mut h, Key::function(3), SHIFT);
+    assert_eq!(h.widget.search_session().current().unwrap().page, 4);
+    key(&mut h, Key::Enter);
+    assert_eq!(h.widget.search_session().current().unwrap().page, 2);
+    let session = h.widget.search_session_mut();
+    session.supply(now, 2, None);
+    assert_eq!(session.progress().total, 1);
+    assert!(session.current().is_none());
+    session.cancel();
+    assert!(!session.supply(now, 3, Some(&text)));
+    let blank = session.start("　", SearchOptions::default());
+    assert!(!session.supply(blank, 3, Some(&text)));
+    assert_eq!(session.progress().completed, 0);
+    assert!(h.audit().is_empty());
+}
+
+/// First delivery of page zero fails while the remaining sheets are available.
+struct Interrupted {
+    desk: Desk,
+    fail: bool,
+    issues: VecDeque<PageIssue>,
+}
+impl Interrupted {
+    fn new() -> Self {
+        Self {
+            desk: Desk::new(SAMPLE),
+            fail: true,
+            issues: VecDeque::new(),
+        }
+    }
+}
+impl PdfSource for Interrupted {
+    fn news(&mut self) -> Option<PdfNews> {
+        self.desk.news()
+    }
+    fn take_page_issue(&mut self) -> Option<PageIssue> {
+        self.issues.pop_front()
+    }
+    fn ask(&mut self, mut ask: PdfAsk) {
+        if let PdfAsk::Find(what) = &ask {
+            if what == "the sea fills" {
+                self.issues.push_back(PageIssue::new(
+                    2,
+                    PageOperation::Search(what.clone()),
+                    "Search interrupted",
+                ));
+                self.desk.news.push_back(PdfNews::Searched(what.clone()));
+                return;
+            }
+        }
+        if self.fail {
+            match &mut ask {
+                PdfAsk::Read(0) => {
+                    self.issues.push_back(PageIssue::new(
+                        0,
+                        PageOperation::Read,
+                        "Text unavailable",
+                    ));
+                    self.fail = false;
+                    return;
+                }
+                PdfAsk::Draw(parts) => parts.retain(|part| {
+                    if part.page != 0 {
+                        return true;
+                    }
+                    self.issues.push_back(PageIssue::new(
+                        0,
+                        PageOperation::Draw(*part),
+                        "Image unavailable",
+                    ));
+                    false
+                }),
+                _ => {}
+            }
+        }
+        self.desk.ask(ask);
+    }
+}
+
+#[test]
+fn page_errors_are_optional_and_separate_from_document_failures() {
+    let mut source = Interrupted::new();
+    assert!(source.desk.take_page_issue().is_none());
+    assert!(matches!(source.news(), Some(PdfNews::Opened(_))));
+    source.ask(PdfAsk::Read(0));
+    source.ask(PdfAsk::Read(1));
+    let issue = source.take_page_issue().unwrap();
+    assert_eq!((issue.page, issue.operation), (0, PageOperation::Read));
+    assert!(matches!(source.news(), Some(PdfNews::Read(1, _, _))));
+    source.ask(PdfAsk::Read(0));
+    assert!(matches!(source.news(), Some(PdfNews::Read(0, _, _))));
+    assert!(source.take_page_issue().is_none());
+}
+
+#[test]
+fn a_failed_page_stops_polling_and_retry_restores_just_that_page() {
+    for theme in [Theme::default_dark(), Theme::default_light()] {
+        for (width, compact) in [(320, true), (390, true), (860, false)] {
+            let mut h = mount(
+                PdfView::new(Interrupted::new()),
+                theme.clone(),
+                (width, 700),
+                compact,
+            );
+            assert!(h.widget.take_issue_change());
+            assert!(!h.widget.take_issue_change());
+            assert!(!h.widget.wants_tick());
+            assert_eq!(h.widget.page_issues().count(), 2);
+            assert!(!h.widget.retry_page(1));
+            assert!(h.audit().is_empty(), "{:?}", h.audit());
+            if compact {
+                click(&mut h, "Retry page 1");
+            } else {
+                let id = h
+                    .accessibility_tree()
+                    .find_by_name("Retry page 1")
+                    .unwrap()
+                    .id;
+                h.perform_accessibility_action(id, &AccessAction::Press);
+                settle(&mut h);
+            }
+            assert!(h.widget.take_issue_change());
+            assert_eq!(h.widget.page_issues().count(), 0);
+            assert!(!h.widget.wants_tick());
+            assert!(
+                h.accessibility_tree()
+                    .find_by_name("Retry page 1")
+                    .is_none()
+            );
+            command(&mut h, 'a');
+            assert!(h.widget.selected_text().contains("Lagoon"));
+        }
+    }
+}
+
+#[test]
+fn a_turn_replaces_the_failed_image_and_search_retries_read_just_one_sheet() {
+    let mut h = mount(
+        PdfView::new(Interrupted::new()),
+        Theme::default_dark(),
+        (860, 700),
+        false,
+    );
+    h.widget.turn();
+    settle(&mut h);
+    assert_eq!(
+        h.widget
+            .page_issues()
+            .map(|i| &i.operation)
+            .collect::<Vec<_>>(),
+        [&PageOperation::Read]
+    );
+    key(&mut h, Key::Tab);
+    key(&mut h, Key::Enter);
+    assert_eq!(h.widget.page_issues().count(), 0);
+    h.widget.find("the sea fills");
+    settle(&mut h);
+    assert!(h.widget.retry_page(2));
+    settle(&mut h);
+    place(&mut h, "1 of 1");
+    assert_eq!(h.widget.page_issues().count(), 0);
+    h.widget.find("");
+    h.widget.find("the sea fills");
+    h.widget.find("high tide");
+    settle(&mut h);
+    assert_eq!(h.widget.page_issues().count(), 0);
+    place(&mut h, "1 of 2");
 }

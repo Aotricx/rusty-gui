@@ -77,6 +77,9 @@ pub struct ToolCall {
     shell: Shell,
     name: String,
     state: ToolState,
+    summary: String,
+    not_run: Option<String>,
+    icon: Option<IconName>,
     duration: Option<String>,
     params: Vec<(String, String)>,
     code: Option<String>,
@@ -98,6 +101,9 @@ impl ToolCall {
             shell: Shell::new(),
             name: name.into(),
             state,
+            summary: String::new(),
+            not_run: None,
+            icon: None,
             duration: None,
             params: Vec::new(),
             code: None,
@@ -107,6 +113,39 @@ impl ToolCall {
             copier: Copier::new(),
             copy_key: COPY_INPUT,
             full: [false; 3],
+        }
+    }
+    /// A target or short description, separate from the tool name. Expanding wraps it in full.
+    #[must_use]
+    pub fn with_summary(mut self, text: impl Into<String>) -> Self {
+        self.summary = text.into();
+        self
+    }
+    /// Show this icon beside the name in place of the default activity glyph.
+    #[must_use]
+    pub fn with_icon(mut self, icon: IconName) -> Self {
+        self.icon = Some(icon);
+        self
+    }
+    /// Present the call as skipped until the next `set_state`, preserving the last lifecycle state.
+    pub fn set_not_run(&mut self, reason: impl Into<String>) {
+        let reason = reason.into();
+        self.not_run = Some(if reason.trim().is_empty() {
+            "No reason supplied".into()
+        } else {
+            reason
+        });
+    }
+    /// Why this call was skipped, if applicable.
+    #[must_use]
+    pub fn not_run_reason(&self) -> Option<&str> {
+        self.not_run.as_deref()
+    }
+    fn status(&self) -> &'static str {
+        if self.not_run.is_some() {
+            "Not run"
+        } else {
+            self.state.label()
         }
     }
     /// Shows the elapsed time, e.g. `1.2s`.
@@ -161,6 +200,7 @@ impl ToolCall {
     }
     /// Updates the lifecycle state.
     pub fn set_state(&mut self, state: ToolState) {
+        self.not_run = None;
         self.state = state;
     }
     /// Current lifecycle state.
@@ -274,19 +314,19 @@ impl Model for ToolCall {
         let m = metrics(ctx);
         let mut d = Doc::new();
         let head = Rect::new(o.x + s.s1, o.y + s.s1, (w - s.s2).max(1.), m.row);
-        let title = d.disclosure(
-            head,
-            HEADER,
-            &format!("{}, {}", self.name, self.state.label()),
-            self.open,
-            ctx,
-        );
-        let state = self.state.label();
+        let state = self.status();
+        let mut label = format!("{}, {state}", self.name);
+        if !self.summary.is_empty() {
+            label.push_str(", ");
+            label.push_str(&self.summary);
+        }
+        let title = d.disclosure(head, HEADER, &label, self.open, ctx);
         let sw = text_width(state, m.label);
         let dw = self
             .duration
             .as_deref()
-            .map_or(0., |x| text_width(x, m.label) + s.s3);
+            .map_or(0., |x| text_width(x, m.label) + s.s3)
+            .min((title.width - sw - s.s8 * 3.).max(0.));
         let right = title.right();
         d.text(
             Rect::new(right - sw, title.y, sw, title.height),
@@ -294,7 +334,7 @@ impl Model for ToolCall {
             m.label,
             p.muted,
         );
-        if let Some(dur) = &self.duration {
+        if let Some(dur) = self.duration.as_ref().filter(|_| dw > s.s3) {
             d.text(
                 Rect::new(right - sw - dw, title.y, dw - s.s3, title.height),
                 dur,
@@ -302,11 +342,23 @@ impl Model for ToolCall {
                 p.muted,
             );
         }
-        d.status(
-            Point::new(title.x + s.s2, title.center().y),
-            self.state.activity(),
-        );
-        let nx = title.x + s.s2 + s.s3;
+        let nx = if let Some(icon) = self
+            .icon
+            .or_else(|| self.not_run.as_ref().map(|_| IconName::Minus))
+        {
+            d.icon(
+                Rect::new(title.x, title.center().y - m.icon * 0.5, m.icon, m.icon),
+                icon,
+                p.muted,
+            );
+            title.x + m.icon + s.s2
+        } else {
+            d.status(
+                Point::new(title.x + s.s2, title.center().y),
+                self.state.activity(),
+            );
+            title.x + s.s2 + s.s3
+        };
         d.text(
             Rect::new(
                 nx,
@@ -319,9 +371,27 @@ impl Model for ToolCall {
             p.text,
         );
         let mut y = head.bottom() + s.s1;
-        if self.open {
-            let ix = o.x + m.pad;
-            let iw = (w - m.pad * 2.).max(1.);
+        let ix = o.x + m.pad;
+        let iw = (w - m.pad * 2.).max(1.);
+        if !self.summary.is_empty() {
+            if self.open {
+                y += d.para(ix, y, iw, &self.summary, m.copy, p.text);
+            } else {
+                let h = font::line_height(m.copy);
+                d.text(Rect::new(ix, y, iw, h), &self.summary, m.copy, p.text);
+                y += h;
+            }
+            y += s.s2;
+        }
+        if let Some(reason) = &self.not_run {
+            y += d.para(ix, y, iw, reason, m.label, p.muted) + s.s2;
+        }
+        if self.open
+            && (self.code.is_some()
+                || !self.params.is_empty()
+                || self.output.is_some()
+                || self.error.is_some())
+        {
             d.line(
                 Point::new(o.x + m.pad, y),
                 Point::new(o.x + w - m.pad, y),
@@ -470,9 +540,18 @@ impl Model for ToolCall {
         d
     }
     fn semantics(&self) -> Semantics {
+        let mut description = self.status().to_owned();
+        for detail in [Some(self.summary.as_str()), self.not_run_reason()]
+            .into_iter()
+            .flatten()
+            .filter(|s| !s.is_empty())
+        {
+            description.push_str(". ");
+            description.push_str(detail);
+        }
         Semantics::new(AccessRole::Group)
             .named(format!("Tool call: {}", self.name))
-            .described(self.state.label())
+            .described(description)
     }
     fn node_name(&self) -> &'static str {
         "ToolCall"

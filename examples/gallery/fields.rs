@@ -16,8 +16,14 @@ fn day(month: u8, day: u8) -> SimpleDate {
 /// People to invite; an address without an @ is marked.
 pub fn tags() -> Box<dyn Widget> {
     Box::new(
-        TagInput::new(["ada@example.com", "grace@example.com", "linus"])
+        TagInput::new(["grace@example.com", "linus"])
+            .with_identities(
+                [IdentityToken::new("ada", "Ada Lovelace", "ada@example.com")
+                    .with_avatar(Avatar::new("Ada Lovelace"))],
+            )
             .with_label("Invite people")
+            .with_edit_on_backspace(true)
+            .with_tokenizer(recipient_tokens)
             .with_placeholder("Add an address")
             .with_suggestions([
                 "alan@example.com",

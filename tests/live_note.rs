@@ -1,0 +1,145 @@
+//! Reading, editing and switching modes on a single page.
+#![allow(clippy::unwrap_used)]
+#[path = "common/finger.rs"]
+mod finger;
+use rusty_gui::{
+    platform::{headless::HeadlessHost, portable::TouchFeel},
+    *,
+};
+type Host = HeadlessHost<LiveNote>;
+const NOTE: &str = "# Research\r\n\r\nRead [guide](https://example.com).\r\n\r\n- [ ] Review\r\n\r\nA|B\r\n-|-\r\n1|2\r\n\r\n:::keep　";
+fn host(s: &str) -> Host {
+    let mut h = HeadlessHost::new(
+        LiveNote::new(SourceBlocks::parse(s)),
+        Theme::default_dark(),
+        390,
+        600,
+        2.,
+        false,
+    );
+    h.layout();
+    h
+}
+fn pointer(h: &mut Host, from: Point, to: Point) {
+    let button = MouseButton::Left;
+    let modifiers = Modifiers::default();
+    h.dispatch(&Event::PointerDown {
+        pos: from,
+        button,
+        modifiers,
+    });
+    h.dispatch(&Event::PointerMove(to));
+    h.dispatch(&Event::PointerUp {
+        pos: to,
+        button,
+        modifiers,
+    });
+    h.layout();
+}
+#[test]
+fn selection_link_task_and_plain_click_are_distinct() {
+    let mut h = host(NOTE);
+    let r = h.layout().children[0].bounds;
+    let at = Point::new(r.x + 10., r.center().y);
+    pointer(&mut h, at, Point::new(at.x + 68., at.y));
+    assert!(h.widget.selected_text().is_some());
+    assert_eq!(h.widget.selection(), None);
+    h.click_on("guide").unwrap();
+    assert_eq!(
+        h.widget.take_activated_link().as_deref(),
+        Some("https://example.com")
+    );
+    h.click_on("Review").unwrap();
+    assert_eq!(h.widget.source(), NOTE.replace("[ ]", "[x]"));
+    assert_eq!(h.widget.take_edit().unwrap().text(), "x");
+    assert_eq!(h.widget.selection(), None);
+    pointer(&mut h, at, at);
+    assert!(h.widget.selection().is_some());
+    assert!(h.accessibility_tree().find_by_name("Edit block").is_some());
+}
+#[test]
+fn raw_and_live_share_one_source_and_caret_next_to_a_table() {
+    let mut h = host(NOTE);
+    h.focused = Some(h.widget.id());
+    let i = NOTE.find("1|2").unwrap() + 1;
+    assert!(h.widget.activate_at(i));
+    h.layout();
+    h.type_text("0");
+    assert_eq!(h.widget.take_edit().unwrap().range(), i..i);
+    h.widget.set_mode(NoteMode::Raw);
+    h.layout();
+    assert_eq!(h.widget.selection(), Some(i + 1..i + 1));
+    h.type_text("9");
+    h.widget.set_mode(NoteMode::Live);
+    assert_eq!(h.widget.selection(), Some(i + 2..i + 2));
+    assert_eq!(h.widget.source(), NOTE.replace("1|2", "109|2"));
+}
+#[test]
+fn reader_keeps_links_but_rejects_editing_including_assistive_actions() {
+    let mut h = host(NOTE);
+    h.widget.set_mode(NoteMode::Reader);
+    let task = h.accessibility_tree().find_by_name("Review").unwrap().id;
+    h.perform_accessibility_action(task, &AccessAction::Press);
+    h.click_on("Review").unwrap();
+    h.click_on("guide").unwrap();
+    assert!(h.widget.take_activated_link().is_some());
+    assert!(!h.widget.activate_at(0));
+    h.press_key(Key::Enter);
+    h.type_text("draft");
+    assert_eq!(h.widget.source(), NOTE);
+    assert!(h.widget.take_edit().is_none());
+}
+#[test]
+fn a_tap_on_empty_space_appends_only_when_typing() {
+    for text in ["", "One\r\n"] {
+        let mut f = finger::Finger::new(LiveNote::new(SourceBlocks::parse(text)), TouchFeel::Ios);
+        f.tap(60., 140.);
+        f.wait(8);
+        let h = &mut f.app.host;
+        assert_eq!(h.widget.source(), text);
+        assert_eq!(h.widget.selection(), Some(text.len()..text.len()));
+        h.type_text("New");
+        assert_eq!(
+            h.widget.source(),
+            if text.is_empty() {
+                "New"
+            } else {
+                "One\r\n\r\nNew"
+            }
+        );
+    }
+}
+#[test]
+fn only_visible_rows_are_built_and_the_last_caret_is_revealed() {
+    let mut h = host(&"- row\n".repeat(100_000));
+    assert!(h.layout().children.len() < 50);
+    h.focused = Some(h.widget.id());
+    assert!(h.widget.activate_at(h.widget.source().len() - 1));
+    h.layout();
+    assert!(
+        h.viewport()
+            .contains(h.widget.ime_cursor_rect(&h.context()).unwrap().center())
+    );
+}
+#[test]
+fn reading_and_editing_fit_both_themes_and_both_target_sizes() {
+    for theme in [Theme::default_light(), Theme::default_dark()] {
+        for compact in [false, true] {
+            let mut h = host(NOTE);
+            h.theme = theme.clone();
+            h.width = 320;
+            h.compact = compact;
+            for mode in [NoteMode::Reader, NoteMode::Live, NoteMode::Raw] {
+                h.widget.set_mode(mode);
+                if mode == NoteMode::Live {
+                    let block = h.layout().children[0].id;
+                    assert!(
+                        h.perform_accessibility_action(block, &AccessAction::Press)
+                            .handled
+                    );
+                }
+                assert!(h.audit().is_empty(), "{:?}", h.audit());
+            }
+        }
+    }
+}

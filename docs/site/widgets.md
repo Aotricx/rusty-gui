@@ -22,6 +22,16 @@ Inputs & Actions
 
 Tabs and menus for moving around, containers for arranging children, and virtualized lists for long content. `VirtualList` lays out only the rows on screen, so a hundred thousand rows scroll smoothly.
 
+Use [`WidgetList`](../../examples/widget_list.rs) for rows made of widgets. The factory receives a key. Keep drafts and other lasting state in the app, since a row far from the viewport is dropped. A row that changes height is measured again on layout. Call `invalidate(&key)` to build it again from the model. Give the list its own viewport on a phone.
+
+Tab and Shift+Tab travel through controls across row boundaries. Use `focus_key(&key)` to reveal a specific row and `focused_key()` to track it. To give the row itself an action, supply an accessible name with `with_row_action` and consume `take_activation()`. A button inside the row handles its own press first.
+
+For a history, add `with_reading_position(ReadingPosition::open(first_unread))`. Pass `None` to follow the latest entry. When the marker comes from another request, start with `ReadingPosition::waiting()` and call `resolve_unread(first_unread)` once it arrives. The opening key can arrive on a later page. The list scrolls there once and puts an Unread divider above it.
+
+Use `set_keys` for the current order, then call `arrived` with the IDs of eligible new deliveries. Older pages and edits need only `set_keys` or `invalidate`. The history remembers reported IDs for its lifetime. When the reader scrolls up, the Jump to latest button shows the new count. Reaching the end clears it and resumes following. The End key goes to a focused editor first.
+
+For a custom view, `RowPositions` stores measured heights by key. Save `anchor(y)` before changing the order or width, then `restore(&anchor)` after measuring. If the row disappeared, the closest surviving neighbor takes its place. Include spacing in each measurement.
+
 ```demo
 route: browser
 title: File browser
@@ -43,6 +53,12 @@ Phones & Tablets
 ## Content, surfaces and rich media
 
 Text, Markdown, code, tables, cards, status labels, images and vector drawings.
+
+Use `LiveNote` for an editable Markdown file. Click a block to edit it,
+drag to select rendered words, or switch to `NoteMode::Raw` to see every
+byte. In `NoteMode::Reader` checkboxes stay fixed and links still report
+their destination. Give the note its own viewport and save `source()`
+directly to preserve line endings and unknown markup.
 
 ```demo
 route: surfaces
@@ -67,6 +83,14 @@ size: l
 ```widgets
 Data Visualization & Agent Activity
 ```
+
+## Calendars and scheduling
+
+Use `Calendar` to choose a date and `Agenda` for invitations. For a schedule, split each occurrence at local midnight into `DaySegment` values with the same key. The end minute is exclusive and can be 1440. `arrange_day` separates overlapping timed events into columns and leaves all-day events for the date header.
+
+`EventMonth` shows six weeks. Move by day or week with the arrows and by month with Page Up or Page Down. Tab through the selected day's appointments and press Enter to open one. Select an empty space to start a draft. On a phone, tap the date first, then choose an event or New event. Handle `MonthAction::More` by opening the requested day or week. See `examples/schedule.rs`.
+
+`TimeGrid::new(days)` displays one day or a week with pinned dates, all-day bands and a scrollable timeline. Call `set_segments`, then `set_now` with the local time. Use `reveal` to start at a particular minute. On a phone, give the grid its own page. The date opens the full agenda through `GridHit::Agenda`, and the side buttons change day. Try `--week` in the schedule example.
 
 ## Characters and reactions
 
@@ -140,6 +164,8 @@ Fields for More Than Text
 
 ## Messages, tours and boards
 
+Use `MessageBubble` for grouped messages with selectable text, reply previews, cards and receipts. Run `cargo run --example messages` for the conversation controls.
+
 What leads a person through work. The guide to [messages, tours and boards](guides.md) has the examples.
 
 ```demo
@@ -154,7 +180,7 @@ Messages, Tours & Boards
 
 ## Files, media and documents
 
-Play a film or a sound, read a PDF, and move files in and out with progress and cancel. All of it works in a browser with the same code. The guide to [files, media and documents](files-and-media.md) has the examples and what each browser does differently.
+Use `PdfView` to read, search and mark a PDF or retry an interrupted page. In `FilePreview`, fit an image to the window or inspect it pixel for pixel. You can also play a film or a sound and move files in and out with progress and cancel. All of it works in a browser with the same code. The guide to [files, media and documents](files-and-media.md) has the examples and what each browser does differently.
 
 ```demo
 route: media

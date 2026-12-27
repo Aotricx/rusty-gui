@@ -48,7 +48,7 @@ pub(crate) fn panel(c: &mut Canvas<'_>, r: Rect, t: &Theme) -> CornerRadii {
 
 /// Lay out a group of controls with the same height. Used for both
 /// measurement and placement so wrapping always reserves the next row.
-pub(super) fn flow(
+pub(in crate::widgets) fn flow(
     origin: Point,
     width: f32,
     height: f32,

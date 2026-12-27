@@ -3,10 +3,11 @@ pub mod doc;
 pub mod editor;
 pub mod html;
 pub mod markdown;
+pub mod plain;
 pub mod prosemirror;
 
 pub use doc::{Block, BlockKind, Doc, MAX_INDENT, Mark, Marks, Pos, Run};
-pub use editor::{Editor, Selection};
+pub use editor::{ClearScope, Editor, FormatState, Selection};
 pub use markdown::ImageSyntax;
 
 /// Longest link or picture address a document keeps.

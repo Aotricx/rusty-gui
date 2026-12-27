@@ -7,6 +7,7 @@ use crate::{
     untrusted::display_text,
 };
 mod html;
+pub use html::{BodyPart, ImageReference, body_parts};
 
 /// Bytes of a body or quote that are read; a message is not allowed to stall the reader.
 const MAX_BODY: usize = 512 * 1024;
@@ -79,6 +80,7 @@ impl EmailView {
             Document {
                 blocks: body
                     .lines()
+                    .take(MAX_BLOCKS + 1)
                     .map(|s| Block::Paragraph(vec![Inline::Text(shown(s))]))
                     .collect(),
             },

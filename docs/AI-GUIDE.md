@@ -42,9 +42,11 @@ Pick the right built-in widget instead of hand-drawing chrome from scratch.
 |---|---|---|
 | Standard button | `Button` | `Button::new("Save").with_variant(ButtonVariant::Primary \| Secondary \| Ghost \| Danger).with_size(ButtonSize::Sm \| Md \| Lg)`, `was_clicked()` |
 | Keyed toolbar | `ActionStrip` | Chain `.action("open", "Open", Some(IconName::File), false)`, consume `take_action()`. For custom layouts call `start()`, `add()` or `tools()`, and include `nodes()` in the parent. Rows that scroll go between `scroll_in(Some(view))` and `scroll_in(None)`. See `examples/action_strip.rs`. |
+| Commands on a row | [`RevealActions`](../examples/reveal_actions.rs) | `RevealActions::new(content, actions)` reserves room before hover or keyboard focus. Compact mode shows commands directly. Use `set_pinned(true)` through a confirmation and `ActionPlacement::Below` for long commands. |
 | Icon-only button | `IconButton` | `IconButton::new(IconName::Plus, "Add").with_variant(...)`, `was_clicked()` |
 | Single-line text input | `TextBox` | `TextBox::new().with_placeholder("...").with_value("...").with_error(true)`, `value()`, `set_value(...)`, `was_submitted()` for Enter, blinking caret + selection + IME + undo/redo |
-| Multi-line text editor | `TextEditor` | `TextEditor::new().with_value("...")`, word wrap, vertical scroll, line/word navigation, undo/redo, clipboard |
+| Growing draft | `PromptInput` | `with_min_lines(2).with_max_lines(12).with_resizing(true)` adds a desktop handle. Drag or use Up and Down. Enter or double-click restores automatic growth. Compact layouts always grow automatically. See [draft](../examples/draft.rs). |
+| Multi-line text editor | `TextEditor` | `TextEditor::new().with_value("...")`, word wrap, vertical scroll, line/word navigation, undo/redo, clipboard, `select_bytes(anchor, head)` and `replace_bytes(range, text, (anchor, head))` |
 | Source code editor, read-only file viewer | `CodeEditor` | `CodeEditor::new(text, Lang::Rust)`, `read_only(true)`, `wrapped(true)`, `find_for("x")`, `goto_line`, `take_changed`; multi-cursor (Alt+click, Primary+D), find/replace (Primary+F/H), syntax colours from theme tokens |
 | File diff (unified / side by side) | `DiffView` | `DiffView::new(DiffModel::from_texts(old, new, DiffOptions::default()))` or `DiffModel::from_patch(&parse_patch(text)[0])`, `with_layout`, `next_hunk`, folds expand on Enter or click. A diff that updates while it is read: `show(path, model)` keeps the line being read in place and remembers each file; a view that is rebuilt: `reading_position()` then `restore_position(&position)` |
 | Commit history with lanes | `CommitGraph` | `CommitGraph::new(Vec<Commit>).with_has_more(true)`, `selected_ids`, `take_activated`, `take_load_more`, `append`, `set_filter` |
@@ -64,6 +66,7 @@ Pick the right built-in widget instead of hand-drawing chrome from scratch.
 | Vertical slider | `VerticalSlider` | `VerticalSlider::new(0.0, 100.0, 68.0)`, `value()` |
 | HSB color picker | `ColorPicker` | `ColorPicker::new(color)`, live 2D shade + hue slider + hex input |
 | Full theme switcher | `ThemeSelector` | `ThemeSelector::new().with_selection(sel)`, `take_changed()`, `active_theme()` |
+| Preview and favorite an appearance | [`ThemeTile`](../examples/gallery/theme_tile.rs) | Pass the preview palette, optionally `with_alternate`. Apply `take_action()` in the host, then refresh selection and favorite with `set_flags`. |
 
 Every host tells popups where the window ends, so menus, dropdowns, calendars, tooltips and popovers flip and scroll to stay inside it. Call `set_viewport(rect)` only to keep a popup inside a smaller pane; those bounds then win, however small, so never pass the bounds of a form or a scroll area. A widget with its own popup reads `overlay::window_viewport()`.
 
@@ -74,6 +77,8 @@ When fitting picker rows, use local heights for the header, search field and lis
 | Need | Widget | Key Constructors & Methods |
 |---|---|---|
 | Segmented switch | `SegmentedControl` | `SegmentedControl::new(vec![SegmentOption::new("day", "Day"), ...])`, `selected()`, `take_changed()` |
+| Nested destinations | `NavigationTree` | Pass `NavigationNode` rows in preorder. Use `branch(true)` on open parents and `at_depth(1)` on their children. `with_destination` lets two keys reach one place. For asynchronous children show a disabled loading row or an enabled retry row, then call `set_nodes`. |
+| Reorderable icon strip | [`NavStrip`](../examples/nav_strip.rs) | Put fixed controls beside it in a `Row` or `Column`. Use `set_axis` to rotate. Handle `take_action()` for activation, relative moves (drag or Alt+arrow) and a placement or reset menu. Apply accepted changes with `set_selected` and `set_items`. |
 | Page tabs | `Tabs` | `Tabs::new(vec![TabItem::new("id", "Label")])`, `with_variant(TabsVariant::Pill)`, `selected()`, `set_selected("id")`, `take_changed()`. Equal parts of the width, or more room for longer names and more rows when they do not fit. Many long names in a `Pill` get cut on a phone, so give it few. `with_natural_widths()` for a page's own tabs: each as wide as its words, from the left, in more rows when they do not fit |
 | The page under the tabs | `Pages` | `Pages::new().push("books", page)`, `show("books")` when `tabs.take_changed()`, `shown()`. Hidden pages keep their state |
 | Closable document tabs | `DocumentTabs` | `DocumentTabs::new(vec![DocumentTab::new("id", "Index").with_dirty(true)])`, `open(...)`, `take_closed()`, `take_add_requested()`. Edges fade on overflow. Down or the chevron opens tab search. Use `with_layers(...)`, `set_viewport(...)`, and route events first and paint last while `is_open()`. |
@@ -82,14 +87,20 @@ When fitting picker rows, use local heights for the header, search field and lis
 | Dropdown menu button | `MenuButton` | `MenuButton::new("Actions", items)`, `take_activated()` |
 | Scrollable viewport | `Scrollable<W>` | `Scrollable::new(child)`, clipped viewport, scrollbars (a tap in their wide hit area goes to the control below, a drag scrolls), nested wheel remainder, `scroll_to_smooth` / `scroll_to_rect_smooth` |
 | 100k+ row virtual list | `VirtualList` | `VirtualList::new(100_000, \|row\| format!("Row {row}"))`, `set_row_height(key, height)`, `selected_key()`, `scroll_to_row_smooth`; lays out only what is visible |
+| Variable-height live rows | [`WidgetList`](../examples/widget_list.rs) | `WidgetList::new(keys, make_row)`, `set_keys`, `invalidate(&key)`, `scroll_to(&key, RowAlign::Start)`, `visible_keys()` |
+| History with unread divider and jump action | `ReadingPosition` | `list.with_reading_position(ReadingPosition::open(Some(key)))`, `list.arrived(new_ids)`, `list.jump_to_latest()` |
 | Reorderable drag list | `DragList` | `DragList::new(vec![DragItem::new("id", "Title")])`, pointer + `Alt+Up/Down`, `take_reordered()` |
+| Drag between views | [`DragTargets<K>`](../examples/drag_targets.rs) | Call `set_targets` each layout with visible `DragTarget`s. Use `begin(keys, event)` on a grip or `command(keys)` from the keyboard. Route `event` first, forward `wants_tick`, handle `take_open()` for folders and validate `take_move()` before writing. |
 | Folder navigation and preview | `FileBrowser::new(root, entries)` or `FileBrowser::lazy(root)`, `take_request()`, `supply_folder()`, `supply_preview()`. Compose separately with `FileTree::new(nodes).with_explorer_style(true)`, `FileCollection` and `FilePreview`. |
 | Code review across threads | `ThreadSidebar::new(groups)`, `take_opened()`, `ChangeReview::new(files)`, `take_event()` |
 | Desktop sharing display | `DesktopView::new(name, AgentPointer::new(agent))`, `set_frame()`, `take_click()`, `ControlBar::new()`, `take_action()` |
 | OS file drop zone | `DropZone` | `DropZone::new("Drop files here")`, handles `Event::FileDrop`, `take_dropped()` |
 | Video and sound | `MediaPlayer` | `MediaPlayer::open("Reef", &file)` or `new(title, Player::open_address(url))`, `with_full_screen()`, `sound_only()`, `take_event()`. Decoders of the system or browser, pictures drawn as part of the widget |
-| PDF documents | `PdfView` | `PdfView::open(&file)`, `find()`, `go_to()`, `set_zoom()`, `take_event()` (`Address` for links outside: check, then open). For a document elsewhere implement `PdfSource`. Pages as pictures or text without a view: `pdf::PdfDocument` |
+| [PDF reading and notes](site/files-and-media.md) | `PdfView` | `PdfView::open(&file)`, `find()`, `go_to()`, `set_zoom()`, `selection_ranges()`, `set_marks(Vec<PdfMark>)`, `search_session_mut()`, `page_issues()`, `retry_page(page)`, `take_event()` (`Address` for links outside: check, then open). For a document elsewhere implement `PdfSource`. Pages as pictures or text without a view: `pdf::PdfDocument` |
 | Recursive split panes | `PaneGrid` | `PaneGrid::new(child)`, drag-resizable dividers, split/close/maximize/restore |
+| Grouped choices | `GroupSelection` | Supply `GroupRow` values in tree order, including folded items. Call `select(&key, modifiers)` then `selected_leaves()`. See [mailbox](../examples/mailbox.rs). |
+| PDF documents | `PdfView` | `PdfView::open(&file)`, `find()`, `go_to()`, `set_zoom()`, `take_event()` (`Address` for links outside: check, then open). For a document elsewhere implement `PdfSource`. Pages as pictures or text without a view: `pdf::PdfDocument` |
+| Recursive split panes | [`PaneGrid`](../examples/pane_grid.rs) | `PaneGrid::new(child)`, split, close, maximize and restore. Use `set_limits(id, Limits { min, max })` and `size_to(id, axis, px)` before layout. Read `extent(id, axis)` to save a size or `unsatisfied_limits()` to choose a narrower view. Drag a divider or use arrows, Home and End. |
 | Master-detail split | `SplitView` | `SplitView::new(items)`, `set_items(items)`, `selected_index()`, responsive list/detail view |
 | Flex / Grid / Stack / Box | `Row`, `Column`, `Container`, `Stack`, `Grid`, `Responsive` | `Column::new().push(child).push_sized(child, Sizing::fill())`; `Grid::fitting(240.0)` picks the number of columns. They route events and move the focus. Wrap a child in `shared(..)` to ask it things later |
 | Dividers & spacers | `Rule`, `Space` | `Rule::horizontal()`, `Rule::vertical()`, `Space::new(w, h)` |
@@ -98,6 +109,7 @@ When fitting picker rows, use local heights for the header, search field and lis
 | Pointer / hover / opaque | `MouseArea<W>`, `Hover<W>`, `Opaque<W>` | Custom pointer actions, cursor overrides, event absorption |
 | Animations & wrappers | `Fade<W>`, `Slide<W>`, `Collapse<W>`, `Crossfade<A, B>`, `Transition` | Calm 120–240ms bounce-free wrappers, analytical `Spring`, `Keyframe`/`AnimationTimeline`, `stagger_delay`, `motion.reduced` |
 | Viewport & memoization | `Sensor`, `Lazy`, `Kept<W>`, `Component` | Viewport observation, memoized subtrees, kept panels of a window you draw yourself, local component state |
+| Keyed file actions | [`FileCollection`](../examples/gallery/file_collection.rs) | `set_keyed` preserves selection on rename and reorder. Use `item_at`, `bounds_for` and `take_context` for drag or menu targets. Existing indexed calls still work. |
 
 ### Phones & Tablets
 | Need | Widget | Key Constructors & Methods |
@@ -115,24 +127,36 @@ See [`examples/phone.rs`](../examples/phone.rs) for all of them in one app, and 
 | Need | Widget | Key Constructors & Methods |
 |---|---|---|
 | Selectable text | `Text` | `Text::new("...")`, `set_text("...")`, wrapping, ellipsis, drag select, `Cmd/Ctrl+C` |
+| Formatting controls | `FormatBar` | `FormatBar::new(commands).with_editor(editor)` wraps complete buttons. Use arrows within the bar, then Enter to apply and return to the selection. `with_shortcut` displays your binding. `take_link_request()` asks the host to edit a destination. See [rich_editor](../examples/rich_editor.rs). |
 | Formatted editing (notes, mail, messages) | `RichTextEditor` | `RichTextEditor::new().with_people(people)`, `set_markdown` / `set_html` / `set_prosemirror`, `markdown(ImageSyntax)` / `html()` / `prosemirror()`, `take_changed()`, `try_edit_committed(revision, command)` for toolbar commands and completions |
 | Excalidraw diagrams | `diagram::DiagramEditor` | `DiagramEditor::with_scene(Scene::parse(text)?)`, `state_mut()`, `scene.to_json_string()`, `export_png` / `export_svg` |
 | Styled text + links | `RichText` | `RichText::new([TextSpan::new("New: ").weight(FontWeight::Bold), TextSpan::new("Docs").link(7)])`, `take_activated()` returns the number of the link |
+| Markdown formatting | `FormatEdit` | `note.format(FormatStyle::Bold)` or `FormatEdit::plan(doc, bytes, style)` for marks, whole lines, escaped links and host templates. Primary+B, I, Shift+X and E use this path. |
+| Markdown keyboard commands | `BlockEdit` | Use the arrow destination at block edges. Enter continues lists or quotes and preserves table and fenced code breaks. Backspace and Delete join adjacent blocks. LiveNote handles these and undo/redo automatically. |
+| Live Markdown page | `LiveNote` | `LiveNote::new(SourceBlocks::parse(text))`, `set_mode(NoteMode::Reader)`, `Live` or `Raw`, `activate_at(byte)`, `source()`, `take_edit()`, `take_activated_link()`. Give the page the available height. See [live note](../examples/live_note.rs). |
+| Lossless Markdown edits | `SourceBlocks` | `SourceBlocks::parse(text)`, `blocks()`, `at(byte)`, `replace(range, text)`. Save `source()` directly. Apply `edit.inverse()` to undo. Stale plans fail without changing the source. |
 | Full Markdown document | `MarkdownView` | `MarkdownView::new(markdown_str)`, headings, tables, nested lists, tasks and quotes, links and bare web addresses, embedded `CodeBlock`s. For a reply that arrives in chunks use `StreamingText`, which reads each line once |
+| Inspect mail before displaying images | [`widgets::email::body_parts`](../examples/mail_reader.rs) | Walk ordered text, quoted regions, image references and explicit omissions. Resolve embedded IDs only against this message. Leave remote images blocked until allowed. |
+| Full Markdown document | `MarkdownView` | Preview `hovered_link()` separately from `take_activated_link()`. `MarkdownView::new(markdown_str)`, headings, tables, nested lists, tasks and quotes, links and bare web addresses, embedded `CodeBlock`s. For a reply that arrives in chunks use `StreamingText`, which reads each line once |
 | Syntax-highlighted code | `CodeBlock` | `CodeBlock::new(Language::Rust, source)`, line numbers + Copy button |
 | Full terminal emulator | `Terminal` | `Terminal::new()` + `with_pty(pty)` / `with_clipboard`; alternate screen, scroll regions, wide/emoji/combining cells, SGR + truecolor, mouse 1000/1002/1003 (legacy, 1005, 1015, SGR 1006), bracketed paste, focus events, kitty keyboard flags, OSC 0/2/4/7/8/10-12/52 (52 denied unless `ClipboardAccess` allows it), DA/DSR/CPR/DECRQM/DECRQSS/XTVERSION replies, reflow resize, search, link detection, `serialize()`/`restore()` (including a held 2026 frame), keypad-aware `encode_key_at` (`KeyDown.keypad`). `FontRole::Mono` defaults to a fixed-pitch system face (`font::default_mono_family`); `font::set_family(FontRole::Mono, ..)` picks another. Custom painters draw box and block glyphs with `widgets::terminal::boxdraw::draw`. Headless-test via `TerminalState::feed_bytes` |
 | Card / Tiles | `Card`, `Tile`, `TileStrip` | `Card::new().with_title("...").with_subtitle("...").with_footer_text("...")`. It holds text, not other widgets |
 | Rows with independent actions | [`List`](../examples/list_actions.rs) | Use unique row IDs. Add `with_excerpts(true)`, `set_row_icon`, `set_unread` and `set_row_actions(id, [ListAction::new("star", "Star", IconName::Star)])`. Tab reaches actions on the current row. Read `take_row_action()` for the row and command keys and `was_activated()` for the main target. |
+| Message header | `MessageEnvelope` | `MessageEnvelope::new(id, sender, subject).with_fields([DeliveryField::new("To", ["Ada"])])`. Mark always-visible lines with `.required()`. Supply authorized fields only. |
 | Structured list | `List` | `List::new(vec![ListRowItem::new("id", "Title")])`, `with_variant(ListVariant::Dense)`, `selected_index()`, `was_activated()`, `set_items(items)` keeps the selected row |
 | Sortable data table | `Table` | `Table::new(vec![TableColumn::new("pages", "Pages")], vec![TableRow::new("id", vec!["304".into()])])`, `selected_index()`, `set_rows(rows)` keeps sorting and the selected row. Numbers sort as numbers. `TableRow::with_order(..)` sorts `1.2M` by its worth, `with_sort(..)` starts in a chosen order. Draws only visible rows, so 10,000 are fine |
 | Badges, chips, banners | `Badge`, `Dot`, `Chip`, `Notice`, `EmptyState` | Semantic `Tone::{Neutral, Accent, Info, Success, Warning, Danger}` |
 | User avatar + presence | `Avatar` | `Avatar::new("Ada Lovelace").with_size(AvatarSize::Md).with_status(AvatarStatus::Online)` |
+| Photos and shared identities | `AvatarPair` | `Avatar::with_image` crops a shared image. Capture `image_key()` for a background load and apply it with `set_image_for`. Create one accessible group with `AvatarPair::new(first, second).with_label("Survey team")`. |
 | Headers & key-values | `PageHeader`, `SectionTitle`, `Eyebrow`, `Toolbar`, `Details` | Clean typographic hierarchy |
+| Image preview with pan and zoom | `FilePreview` | `FilePreview::new(name, detail, FileContent::Image(data))`, `with_image_steps([0.5, 1., 2.])`, `set_image_mode(ImageMode::ActualPixels)`, `image_rect()`. See [the example](../examples/file_preview.rs). |
 | Decoded image display | `Image` | `Image::new(Arc<ImageData>).with_fit(ContentFit::Contain \| Cover \| Fill \| ScaleDown \| None)` + `decode_image` for PNG, JPEG (turned the way the camera was held, so do not turn it again), BMP, PPM or the first GIF frame; `platform::pictures::decode` for WebP and AVIF on macOS (worker thread) |
 | Animated GIF | [`AnimatedImage`](../examples/gif.rs) | `AnimatedImage::new(bytes)?.with_alt("...")`, `set_paused(bool)`, `set_viewport(rect)`. Forward ticks and merge responses. For custom painting, `decode_gif(bytes)?.next_frame()?` returns an optional `GifFrame` with shared RGBA pixels and raw delay. |
 | Scannable QR code | `QrCode` | `QrCode::new("https://example.com")` (versions 1–10, L/M/Q/H) |
 | Custom 2D vector canvas | `VectorCanvas` | Implement `CanvasProgram` with `PathBuilder`, `Fill`, `Stroke`, `GeometryCache` |
 | Vector icons | `Icon` | `Icon::new(IconName::Search)` (crisp 24-unit strokes) |
+| Resolve competing text | [`ConflictChoices`](../examples/gallery/conflict_choices.rs) | Interleave `ConflictPart::clean` with keyed alternatives. `set_parts` keeps decisions on unchanged text. `result()` returns None until every decision is made. |
+| Read a large sheet | [`MatrixView`](../examples/gallery/matrix_view.rs) | Supply `(rows, columns)` and a cell lookup. Use `reveal` to navigate, `take_selection()` to open a wrapping row reader, and `replace` for a new sheet. |
 
 ### Data Visualization & Agent Activity
 | Need | Widget | Key Constructors & Methods |
@@ -145,6 +169,7 @@ See [`examples/phone.rs`](../examples/phone.rs) for all of them in one app, and 
 | Heatmap / Uptime / Timeline | `Heatmap`, `UptimeStrip`, `Timeline` | Keyboard-navigable, WCAG-verified |
 | Loading placeholders | `Skeleton`, `SkeletonText` | Calm shimmer respecting `motion.reduced` |
 | Agent status & activity | `StatusDot`, `StatusPill`, `ActivityRail`, `AgentCard` | `ActivityState::{Idle, Queued, Working, NeedsInput, Done, Failed}` |
+| Follow an activity stream | [`LogView`](../examples/gallery/log_view.rs) | `append` new arrivals, `set_records` after a filter or expiry. Scrolling away pauses. `take_action` reports a detail or copy request with its key. |
 
 ### Characters & Reactions
 
@@ -166,6 +191,7 @@ All of them treat text from a model as untrusted, queue what the person did (`wh
 
 | Need | Widget | Key Constructors & Methods |
 |---|---|---|
+| One-time approval | `Confirmation` | `Confirmation::new(title, detail).with_always_allowed(false).with_autofocus(true)` keeps Deny first. Consume `take_decision()` once per card. See [review](../examples/assistant_review.rs). |
 | Two to four answers side by side | `ResponseCompare` | `ResponseCompare::new(vec![ComparedAnswer::new("a", "Swift 3")])`, `with_blind(true)`, `push_text` while it streams, `set_state`, `CompareEvent::{Voted, Stop, Retry}` |
 | How sure a model was of each word | `TokenView` | `TokenView::new(vec![ScoredToken::new("Paris", 0.92)])`, `with_branching(true)` for `TokenEvent` |
 | Prompt with variables to fill in | `PromptTemplate` | `PromptTemplate::new("Write to {{name}}")` `.with_variable(PromptVariable::new("name"))`, `problem(name)`, `rendered()`, `take_submitted()` |
@@ -175,7 +201,9 @@ All of them treat text from a model as untrusted, queue what the person did (`wh
 | Work passing between agents | `HandoffGraph` | `HandoffGraph::new(agents, handoffs)`, `set_agent`, `set_handoff_state`, `take_opened()` |
 | What an agent did on a screen | `ComputerSteps` | `ComputerSteps::new(vec![ComputerStep::new(StepAction::Open("...".into()))])`, `push` while it runs, `ComputerStepsEvent::{Stop, Selected}` |
 | Passages found and used | `RetrievalView` | `RetrievalView::new(query, vec![Passage::new("1", "Handbook", "...")])`, `PassageUse::{Found, Read, Used}`, `RetrievalEvent` |
+| Remaining quota | `QuotaWindow` | `set_usage(32, Some(50))`, `set_reset("in 3 hours · 16:00", ResetState::Current)`. Report stale or elapsed readings until fresh data arrives. |
 | Spend against a limit | `CostMeter` | `CostMeter::new("June", 200.0)`, `outlook()`, `CostEvent::{ChangeLimit, StopAtLimit}` |
+| Tool outcome | `ToolCall` | `with_icon(icon).with_summary(target)` keeps the target distinct. Use `set_not_run(reason)` for skipped work and `is_open()` to reveal a related diff. `set_state` clears the reason. |
 | Tools and their permissions | `ToolCatalog` | `ToolCatalog::new(vec![CatalogTool::new("mail.send", "Mail", "Send mail")])`, `ToolPermission::{Allow, Ask, Block}`, `ToolCatalogEvent` |
 
 ### Voice & Sound
@@ -207,6 +235,8 @@ Guide: [fields.md](site/fields.md). See `examples/fields.rs`.
 | Need | Widget | Key Constructors & Methods |
 |---|---|---|
 | Labels, people, addresses as tags | `TagInput` | `TagInput::new(["design"])`, `with_suggestions`, `with_check(fn)`, `tags()`, `take_changed()` |
+| Editable recipients | `TagInput` | `with_tokenizer(recipient_tokens)` respects quotes and escapes. Use `with_edit_on_backspace(true)`, `take_edit()` and `invalid_reason(index)`. Check `commit_draft()` for remaining input. See [people](../examples/people.rs). |
+| Directory choices | `IdentityToken` | `TagInput::with_identities` keeps the visible label separate from the submitted value. Use `accept` for a suggestion, `resolve` for a raw tag and `reconcile` after a directory refresh. Review `unresolved()` before submitting. |
 | A code from a message | `CodeInput` | `CodeInput::new(6).with_groups_of(3)`, `take_completed()`, `set_error` |
 | A rating, or an average | `StarRating` | `StarRating::new(3.5).with_halves(true)`, `with_read_only(true)`, `take_changed()` |
 | From and to on a scale | `RangeSlider` | `RangeSlider::new(min, max, low, high)`, `with_histogram`, `with_min_gap`, `range()` |
@@ -218,6 +248,11 @@ Guide: [guides.md](site/guides.md). See `examples/guides.rs`.
 
 | Need | Widget | Key Constructors & Methods |
 |---|---|---|
+| Aligned messages with cards and receipts | `MessageBubble` | `MessageBubble::new(BubbleSide::Incoming, body).with_header(author).with_quote(reply).with_footer(receipt).with_actions(actions)`. Set `with_group(BubbleGroup::Last)` to omit repeated identity. See [messages](../examples/messages.rs). |
+| Draft and received attachments | `AttachmentTray` | Give each `AttachmentItem` a stable ID, optional size and thumbnail. Set `with_actions` for Preview, Save, Reveal or Remove. Apply `take_event()` to the matching draft and refresh with `set_items`. |
+| Searchable emoji and symbol catalog | `SymbolGrid` | Supply `SymbolItem::new(id, glyph, name, group).with_aliases(names)`. Use `set_group`, `set_recent`, `show_recent` and `take_picked`. Give the page one `Scrollable` for long catalogs. |
+| Reactions with people and counts | `ReactionStrip` | Supply `ReactionItem::new(id, glyph, count, mine).with_participants(names)`. `take_toggle()` returns the ID and desired state. Reconcile success or rejection with `set_counts`. |
+| Jobs and transfers with actions | `OperationRow` | Set `set_state`, `set_progress(done, total)`, `set_detail` and `set_actions`. After handling `take_action()`, acknowledge with `set_pending(false)`. Only state changes are live announcements. |
 | Messages with an undo, above a window | `ToastStack::new(root)` | `push(Toast::new("Archived").with_id("m1").with_action("Undo"))`, `Toast::working` then `update(id, toast)`, `ToastEvent::{Action, Closed}` |
 | A tour of a window | `GuidedTour::new(root, steps)` | `TourStep::new(title, text).at("label of a widget")`, `start()`, `take_ended()` |
 | The steps of a longer task | `Stepper` | `Stepper::new([Step::new("Cart")])`, `advance`, `back`, `set_error`, `with_vertical(true)`, `take_chosen()` |
@@ -277,6 +312,7 @@ that path too. Stop the clock on loss of visibility and show a still for reduced
 |---|---|---|
 | Anchored popover | `Popover<T, C>` | Collision flipping/clamping + `LayerStack` |
 | Modal dialog / sheet | `Dialog`, `Sheet`, `PromptCard`, `Overlay` | Dirty-guard support, Escape/outside dismiss via `LayerStack`, smooth `open_animated(ctx)` entrances. As high as its words; `with_body_height(128.0)` keeps room for content you draw at `body_bounds()` |
+| Editable modal | [`Dialog::with_form`](../examples/gallery/form_modal.rs) | Give the child and initial field ID to `with_form`. Share a layer stack with pickers. In `WindowRoot`, read `take_answer`, validate, then `close_dialog()`. Set `set_dialog_dirty(true)` to confirm discard. |
 | Passive tooltip | `Tooltip` | Desktop hover + `:focus-visible`, never blocks clicks |
 | Files in a desktop app and in a browser | `FileDialog::new().choose_files()` -> `Reply<Vec<PickedFile>>`, `PickedFile::read(offset, len)`, `DropPayload::into_files()`, `SaveFile::in_downloads(name, size)`, `Transfer` for parts at once, progress, cancel and another try after a lost connection |
 | Native file picker | `FileDialog::new().pick_file()` / `save_file()` | macOS `NSOpenPanel`/`NSSavePanel` FFI |
@@ -636,6 +672,32 @@ Install the two default bindings with `host.install_devtools_bindings()` (it ext
 macOS decodes most codecs, and its player (AVFoundation) refuses many of the files they come in. Before opening one, ask `media::plan(&mut file, Decoders::of_this_computer())`. On `Plan::Rewrap`, write a playable copy with `media::rewrap` on a worker thread, pass a `stop` closure that tells when the person closed the view, and delete the copy with the player. `MediaError` displays words for the person, such as "this computer has no decoder for Theora", and `Rewrapped::left_out` names tracks that are missing in the copy. VP8, and AV1 on a Mac without a processor for it, are decoded and coded again on the way. A minute of 720p takes a few seconds, so for a view that shows how far it is use `media::rewrap_telling`. The module documentation has the table of formats. `MediaPlayer` does all of this by itself.
 
 ## Editing and the clipboard
+
+Both `TextBox` and `TextEditor` take directional UTF-8 byte offsets in `select_bytes`
+and `replace_bytes`. For replacement, pass a range in the old text and the anchor
+and moving end in the new text. Equal ends leave a caret. Undo restores the original
+selection and redo restores the new one. Check `EditError` for disabled fields,
+composition, split characters or graphemes and single-line restrictions.
+`caret()` and `set_caret()` still count characters.
+
+For a plain message body, use `richtext::plain::render(doc, Default::default())`.
+The result keeps list numbering, quotes, task states, picture descriptions and
+safe destinations. Set `Options { include_links: false }` to omit destinations.
+Use `Doc::plain_text()` for editor offsets. Try the `rich_editor` example with `--plain`.
+
+For a bottom-aligned prompt use `fit_within(width, available_height, ctx)` to reserve
+room for the surrounding page. Save the inner height from `take_height_change()` after
+a drag or key press and restore it with `set_height_override`. A reset returns
+`Some(None)`. The handle, attachments and toolbar are measured separately.
+
+For a rich selection, `Editor::formatting_state(mark)` reports `On`, `Off` or `Mixed`.
+`clear_formatting(ClearScope::Inline)` removes styles and links in one undo step.
+Use `ClearScope::All` to reset text blocks too. Mentions and images survive.
+With just a caret the inline command changes the style of the next word.
+
+A separate `FormatBar` can follow a document with `sync(&editor)` and return
+`take_command()` to a host. A solid underline means active, a broken one means
+mixed. The paired editor disables commands while composing or reading.
 
 Cut leaves the selection in place if the clipboard reports a failed write. In the code editor, Cut with selected text leaves unselected text at other carets alone. With no selection it cuts the current line. Pasting a single bracket or quote inserts it literally. Undo removes the paste separately from the preceding typing. What a held Backspace or Delete removed comes back with one undo.
 

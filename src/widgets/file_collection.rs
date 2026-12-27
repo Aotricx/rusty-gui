@@ -15,7 +15,7 @@ use crate::{
     CornerRadii, Event, EventResponse, FontWeight, Insets, Key, LayoutNode, MouseButton, Point,
     Rect, Semantics, Size, Theme, UiContext, Widget, WidgetId, WidgetRole, font, scene::ImageData,
 };
-use std::{ops::Range, sync::Arc};
+use std::{collections::HashMap, ops::Range, sync::Arc};
 
 /// Presentation style of a [FileCollection].
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -67,6 +67,20 @@ impl Columns {
     }
 }
 
+/// A hit in a file collection, suitable for anchoring a menu or starting a drag.
+/// Keep the key across refreshes and ask for fresh bounds after a scroll.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FileTarget {
+    /// Index in the current order.
+    pub index: usize,
+    /// Opaque application identity, absent for indexed collections.
+    pub key: Option<String>,
+    /// The portion inside the viewport, in window coordinates.
+    pub bounds: Rect,
+    /// Whether this target is a folder.
+    pub folder: bool,
+}
+
 /// Single-selection file browser surface. The default is an icon grid.
 /// Click to select, double-click to open. One tap opens on
 /// touch. Arrow keys navigate, Home and End jump, Enter or Space opens, and typing
@@ -74,6 +88,9 @@ impl Columns {
 pub struct FileCollection {
     id: WidgetId,
     items: Vec<FileItem>,
+    keys: Vec<(String, WidgetId)>,
+    context: Option<FileTarget>,
+    secondary: Option<Point>,
     layout: FileLayout,
     bounds: Rect,
     list: RowList,
@@ -97,6 +114,9 @@ impl FileCollection {
         Self {
             id: WidgetId::next(),
             items,
+            keys: vec![],
+            context: None,
+            secondary: None,
             layout: FileLayout::Grid,
             bounds: Rect::ZERO,
             list: RowList::default(),
@@ -115,6 +135,9 @@ impl FileCollection {
     }
     /// Replaces the visible directory, resetting selection, scroll and pending events.
     pub fn set_items(&mut self, items: Vec<FileItem>) {
+        self.keys.clear();
+        self.context = None;
+        self.secondary = None;
         self.items = items;
         self.selected = None;
         self.hover = None;
@@ -123,6 +146,80 @@ impl FileCollection {
         self.pulled = None;
         self.typed.clear();
         self.list.scroll = 0.;
+    }
+    /// Refresh with unique, stable keys. Rename and reorder preserve selection
+    /// and accessibility identity. The indexed APIs still use the new order.
+    pub fn set_keyed<K: Into<String>>(&mut self, items: impl IntoIterator<Item = (K, FileItem)>) {
+        let selected = self.selected_key().map(str::to_owned);
+        let scroll = self.list.scroll;
+        let mut old: HashMap<_, _> = self.keys.drain(..).collect();
+        let (keys, files): (Vec<_>, Vec<_>) = items
+            .into_iter()
+            .map(|(key, item)| {
+                let key = key.into();
+                let id = old.remove(&key).unwrap_or_else(WidgetId::next);
+                ((key, id), item)
+            })
+            .unzip();
+        self.set_items(files);
+        self.keys = keys;
+        self.list.scroll = scroll;
+        self.selected = selected.and_then(|key| self.keys.iter().position(|(k, _)| *k == key));
+        self.reveal = self.selected.is_some();
+    }
+    /// Current selection in a keyed collection.
+    #[must_use]
+    pub fn selected_key(&self) -> Option<&str> {
+        self.keys.get(self.selected?).map(|(key, _)| key.as_str())
+    }
+    fn item_id(&self, i: usize) -> WidgetId {
+        self.keys
+            .get(i)
+            .map_or_else(|| self.id.derived(i as u32), |(_, id)| *id)
+    }
+    fn target(&self, i: usize) -> Option<FileTarget> {
+        let bounds = self.rect(i).intersection(&self.list.bounds)?;
+        if bounds.is_empty() {
+            return None;
+        }
+        Some(FileTarget {
+            index: i,
+            key: self.keys.get(i).map(|(key, _)| key.clone()),
+            bounds,
+            folder: self.items.get(i)?.folder,
+        })
+    }
+    /// Hit-test the last layout. Gaps, headers and clipped portions miss.
+    #[must_use]
+    pub fn item_at(&self, pos: Point) -> Option<FileTarget> {
+        self.target(self.hit(pos)?)
+    }
+    /// Visible part of the requested item, if present on screen.
+    #[must_use]
+    pub fn bounds_for(&self, key: &str) -> Option<Rect> {
+        let i = self
+            .visible()
+            .find(|&i| self.keys.get(i).is_some_and(|(k, _)| k == key))?;
+        self.rect(i)
+            .intersection(&self.list.bounds)
+            .filter(|r| !r.is_empty())
+    }
+    /// Consume a secondary click, long press or keyboard menu request.
+    pub fn take_context(&mut self) -> Option<FileTarget> {
+        self.context.take()
+    }
+    fn request_menu(&mut self, i: usize, reveal: bool) -> EventResponse {
+        self.pressed = None;
+        if reveal {
+            self.select(Some(i));
+        } else {
+            self.selected = Some(i);
+        }
+        self.context = self.target(i);
+        EventResponse {
+            request_focus: true,
+            ..EventResponse::HANDLED_REPAINT
+        }
     }
     /// Shows what became of the same directory, such as after a file was added. The place that is
     /// looked at stays, and so does the selection while a file of its name is there.
@@ -482,17 +579,16 @@ impl Widget for FileCollection {
                 .selected(self.selected == Some(i))
                 .with_place(i + 1, self.items.len())
                 .disabled(self.disabled)
-                .with_actions(&[AccessActionKind::Focus, AccessActionKind::Press]);
+                .with_actions(&[
+                    AccessActionKind::Focus,
+                    AccessActionKind::Press,
+                    AccessActionKind::ShowMenu,
+                ]);
             root.children.push(
-                LayoutNode::new(
-                    self.id.derived(i as u32),
-                    &f.name,
-                    WidgetRole::Control,
-                    self.rect(i),
-                )
-                .with_semantics(sem)
-                .with_interactive(enabled)
-                .with_contrast(t.palette.text, self.fill(i, t), false),
+                LayoutNode::new(self.item_id(i), &f.name, WidgetRole::Control, self.rect(i))
+                    .with_semantics(sem)
+                    .with_interactive(enabled)
+                    .with_contrast(t.palette.text, self.fill(i, t), false),
             );
         }
         root
@@ -535,6 +631,39 @@ impl Widget for FileCollection {
     fn handle_event(&mut self, event: &Event, ctx: &UiContext<'_>) -> EventResponse {
         if self.disabled || self.items.is_empty() {
             return EventResponse::IGNORED;
+        }
+        // Desktop hosts send both events for a right click. Report it once,
+        // even when the host drains the request after the button goes down.
+        match event {
+            Event::PointerDown {
+                button: MouseButton::Right,
+                pos,
+                ..
+            } => {
+                self.secondary = Some(*pos);
+                if let Some(i) = self.hit(*pos) {
+                    return self.request_menu(i, false);
+                }
+            }
+            Event::ContextMenu { pos } if self.secondary.take() == Some(*pos) => {
+                return EventResponse::IGNORED;
+            }
+            Event::LongPress { pos } | Event::ContextMenu { pos } => {
+                if let Some(i) = self.hit(*pos) {
+                    return self.request_menu(i, false);
+                }
+            }
+            Event::KeyDown { key, modifiers, .. }
+                if key.opens_context_menu(*modifiers) && ctx.is_focused(self.id) =>
+            {
+                if let Some(i) = self.selected {
+                    return self.request_menu(i, true);
+                }
+            }
+            Event::PointerUp { .. } | Event::PointerDown { .. } | Event::FocusLost => {
+                self.secondary = None
+            }
+            _ => {}
         }
         let before = (self.hover, self.pressed);
         let focus = EventResponse {
@@ -737,13 +866,11 @@ impl Widget for FileCollection {
         if self.disabled {
             return EventResponse::IGNORED;
         }
-        let Some(i) = self
-            .visible()
-            .find(|&i| self.id.derived(i as u32) == target)
-        else {
+        let Some(i) = self.visible().find(|&i| self.item_id(i) == target) else {
             return crate::widget::keyboard_action(self, target, action, ctx);
         };
         match action {
+            AccessAction::ShowMenu => return self.request_menu(i, true),
             AccessAction::Press => self.opened = Some(i),
             AccessAction::Focus => {}
             _ => return EventResponse::IGNORED,

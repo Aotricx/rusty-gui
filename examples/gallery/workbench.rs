@@ -631,16 +631,30 @@ pub fn catalog() -> ToolCatalog {
 
 /// Every sample by the name the example takes, in the order the gallery shows them.
 #[allow(clippy::type_complexity)]
-pub const SAMPLES: [(&str, fn() -> Box<dyn Widget>); 11] = [
+pub const SAMPLES: [(&str, fn() -> Box<dyn Widget>); 13] = [
     ("response-compare", || Box::new(compare())),
     ("token-view", || Box::new(tokens())),
     ("prompt-template", || Box::new(template())),
     ("computer-steps", || Box::new(steps())),
     ("cost-meter", || Box::new(cost())),
+    ("quota-window", || {
+        let mut meter = QuotaWindow::new("Daily allowance").with_unit("actions");
+        meter.set_usage(40, Some(50));
+        meter.set_reset("in 3 hours · 16:00", ResetState::Current);
+        Box::new(meter)
+    }),
     ("retrieval-view", || Box::new(retrieval())),
     ("image-generation", || Box::new(image())),
     ("handoff-graph", || Box::new(handoffs())),
     ("eval-board", || Box::new(evals())),
     ("memory-list", || Box::new(memory())),
+    ("tool-call", || {
+        let mut call = ToolCall::new("Share", ToolState::Pending)
+            .with_summary("North shore survey.pdf")
+            .with_icon(IconName::File)
+            .with_params([("Access", "Read only")]);
+        call.set_not_run("The request expired.");
+        Box::new(call)
+    }),
     ("tool-catalog", || Box::new(catalog())),
 ];

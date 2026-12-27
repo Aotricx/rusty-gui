@@ -79,7 +79,7 @@ pub(super) fn state_fill(ctx: &UiContext<'_>, hover: bool, down: bool, selected:
 
 /// A flat set of focusable pointer targets with roving keyboard focus.
 #[derive(Debug, Default)]
-pub(super) struct Targets {
+pub(in crate::widgets) struct Targets {
     pub ids: Vec<WidgetId>,
     pub rects: Vec<Rect>,
     pub enabled: Vec<bool>,

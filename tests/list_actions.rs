@@ -167,3 +167,24 @@ fn old_action_cannot_trigger_the_same_label_on_a_different_row() {
     h.perform_accessibility_action(id, &AccessAction::Press);
     assert!(h.widget.take_row_action().is_none());
 }
+
+#[test]
+fn the_application_selects_a_row_that_was_opened_elsewhere() {
+    let rows = (0..200).map(|i| ListRowItem::new(i.to_string(), format!("Row {i}")));
+    let mut host = HeadlessHost::new(
+        List::new(rows.collect()),
+        Theme::default_dark(),
+        320,
+        300,
+        1.,
+        false,
+    );
+    host.layout();
+    host.widget.set_selected_id(Some("150"));
+    let tree = host.accessibility_tree();
+    assert!(tree.find_by_name("Row 150").is_some());
+    assert_eq!(host.widget.selected_index(), Some(150));
+    assert!(!host.widget.was_activated());
+    host.widget.set_selected_id(None);
+    assert_eq!(host.widget.selected_index(), None);
+}
