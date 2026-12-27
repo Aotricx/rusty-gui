@@ -11,6 +11,52 @@ use rusty_gui::{
     },
 };
 
+use rusty_gui::scene::ImageData;
+use std::{cell::RefCell, collections::BTreeMap, sync::Arc};
+
+/// Only the reader, after checking the sender, may look up a picture.
+/// Remember missing images too, so reflow doesn't keep requesting them.
+#[derive(Default)]
+pub struct PictureCache(RefCell<BTreeMap<String, Option<Arc<ImageData>>>>);
+
+impl PictureCache {
+    fn load(&self, url: &str) -> Option<Arc<ImageData>> {
+        self.0
+            .borrow_mut()
+            .entry(url.to_owned())
+            .or_insert_with(|| from_the_web(url).map(picture))
+            .clone()
+    }
+    pub fn summary(&self) -> String {
+        let entries = self.0.borrow();
+        let count = entries.values().flatten().count();
+        let bytes = entries
+            .values()
+            .flatten()
+            .map(|image| image.size_bytes() as u64)
+            .sum();
+        let mut text = match count {
+            0 => "No pictures cached".to_owned(),
+            1 => format!("1 picture · {}", size(bytes)),
+            _ => format!("{count} pictures · {}", size(bytes)),
+        };
+        let failed = entries.len() - count;
+        if failed > 0 {
+            text.push_str(&format!(" · {failed} failed"));
+        }
+        text
+    }
+    pub fn is_empty(&self) -> bool {
+        self.0.borrow().is_empty()
+    }
+}
+impl Data {
+    pub fn clear_picture_cache(&mut self) {
+        self.picture_cache.0.get_mut().clear();
+        self.changed();
+    }
+}
+
 /// The body of a mail. A picture from outside tells its sender that the mail was read, so it is
 /// only loaded for those a person allows it.
 pub struct Letter {
@@ -22,6 +68,7 @@ impl Letter {
     pub fn new(
         mail: &Mail,
         pictures: bool,
+        cache: &PictureCache,
         reading: Option<&Theme>,
     ) -> (Self, impl Widget + 'static) {
         let s = space();
@@ -72,19 +119,24 @@ impl Letter {
                 }
                 BodyPart::Image { source, alt } => {
                     let shown = match &source {
-                        ImageReference::Web(url) if pictures => from_the_web(url),
+                        ImageReference::Web(url) if pictures => cache.load(url),
                         _ => None,
                     };
                     page = match shown {
-                        Some(which) => {
-                            let image = Image::new(picture(which)).with_alt(alt);
+                        Some(image) => {
+                            let image = Image::new(image).with_alt(alt);
                             let radii = CornerRadii::all(space().s2);
                             page.push_sized(image.with_radii(radii), rest())
                         }
                         None => {
                             let row = Row::new().with_gap(s.s2);
                             let row = row.push(Icon::new(IconName::Picture));
-                            let words = Text::new(alt).tone(Tone::Neutral);
+                            let words = if pictures && matches!(source, ImageReference::Web(_)) {
+                                format!("{alt} · Picture unavailable")
+                            } else {
+                                alt
+                            };
+                            let words = Text::new(words).tone(Tone::Neutral);
                             page.push_sized(row.push_sized(words, Sizing::fill()), rest())
                         }
                     };

@@ -56,6 +56,8 @@ fn several_mails_are_deleted_and_come_back_together() {
     choose_two(&mut host);
     assert!(host.audit().is_empty(), "{:?}", host.audit());
     press(&mut host, "Delete");
+    host.step_tick(3000.);
+    settle(&mut host);
     let gone = inbox - count("inbox");
     assert!(gone >= 2);
     assert_eq!(count("trash"), trash + gone);
@@ -74,6 +76,8 @@ fn a_dialog_asks_for_the_folder() {
     let at = middle(&mut host, AccessRole::ListBoxOption, "Archive");
     button(&mut host, at, true, PLAIN);
     button(&mut host, at, false, PLAIN);
+    host.step_tick(3000.);
+    settle(&mut host);
     assert!(mails_in(&store.borrow(), "archive") >= before + 2);
 }
 
@@ -96,6 +100,8 @@ fn the_trash_is_emptied_and_brought_back() {
     let (mut host, store) = wide("mail");
     choose_two(&mut host);
     press(&mut host, "Delete");
+    host.step_tick(3000.);
+    settle(&mut host);
     press(&mut host, "Close message");
     let before = mails_in(&store.borrow(), "trash");
     assert!(before > 0);
@@ -547,4 +553,197 @@ fn a_missing_receipt_never_causes_an_automatic_retry() {
         assert_eq!(count(), before + 1);
         assert_eq!(store.borrow().mail(id).unwrap().folder, "sent");
     }
+}
+
+#[test]
+fn a_stopped_or_interrupted_batch_only_undoes_completed_moves() {
+    for stop in [true, false] {
+        let (mut host, store) = wide("mail");
+        let count = || mails_in(&store.borrow(), "inbox");
+        let before = count();
+        choose_two(&mut host);
+        press(&mut host, "Delete");
+        assert_eq!(count(), before - 1);
+        assert!(there(&mut host, "Stop"));
+        if stop {
+            press(&mut host, "Stop");
+        } else {
+            store.borrow_mut().set_online(false);
+            host.step_tick(4000.);
+            settle(&mut host);
+            press(&mut host, "Failures");
+            assert!(
+                host.accessibility_tree()
+                    .iter()
+                    .any(|n| n.label.contains("Offline"))
+            );
+            host.press_key(Key::Escape);
+            settle(&mut host);
+        }
+        assert_eq!(count(), before - 1);
+        press(&mut host, "Undo");
+        assert_eq!(count(), before);
+    }
+}
+
+#[test]
+fn a_mail_job_keeps_going_while_reading_chat() {
+    let (mut host, store) = wide("mail");
+    let before = mails_in(&store.borrow(), "inbox");
+    choose_two(&mut host);
+    press(&mut host, "Delete");
+    press(&mut host, "Chat");
+    host.step_tick(1300.);
+    assert_eq!(mails_in(&store.borrow(), "inbox"), before - 2);
+    press(&mut host, "Undo");
+    assert_eq!(mails_in(&store.borrow(), "inbox"), before);
+}
+
+#[test]
+fn reaching_the_end_loads_one_older_page_and_waits_for_a_connection() {
+    for compact in [false, true] {
+        let (mut host, store) = start("mail", Theme::default_dark(), compact);
+        let before = mails_in(&store.borrow(), "inbox");
+        let bottom = |host: &mut HeadlessHost<Root>| {
+            let pos = host
+                .accessibility_tree()
+                .find_by_name("Conversations")
+                .unwrap()
+                .bounds
+                .center();
+            host.dispatch(&Event::Scroll {
+                pos,
+                delta_x: 0.,
+                delta_y: 10000.,
+                modifiers: Modifiers::default(),
+            });
+            settle(host);
+        };
+        bottom(&mut host);
+        assert!(there(&mut host, "Loading older mail…"));
+        assert!(host.audit().is_empty());
+        store.borrow_mut().set_online(false);
+        host.step_tick(3000.);
+        settle(&mut host);
+        assert_eq!(mails_in(&store.borrow(), "inbox"), before);
+        store.borrow_mut().set_online(true);
+        settle(&mut host);
+        host.step_tick(2000.);
+        settle(&mut host);
+        let next = mails_in(&store.borrow(), "inbox");
+        assert!(next > before);
+        assert!(!there(&mut host, "Loading older mail…"));
+        bottom(&mut host);
+        host.step_tick(2000.);
+        settle(&mut host);
+        assert!(mails_in(&store.borrow(), "inbox") > next);
+        bottom(&mut host);
+        assert!(!there(&mut host, "Loading older mail…"));
+    }
+}
+
+#[test]
+fn clearing_cached_mail_pictures_leaves_sender_permissions_alone() {
+    let (mut host, store) = wide("message");
+    press(&mut host, "Always from Radia Perlman");
+    press(&mut host, "Settings");
+    press(&mut host, "Search settings");
+    host.type_text("picture cache");
+    settle(&mut host);
+    assert!(there(&mut host, "1 picture · 4.1 MB"));
+    press(&mut host, "Clear cache");
+    assert!(there(&mut host, "No pictures cached"));
+    assert!(!store.borrow().settings.pictures_from.is_empty());
+}
+
+#[test]
+fn only_requested_pictures_count_as_failed() {
+    let (mut host, store) = wide("older-mail");
+    host.step_tick(1500.);
+    settle(&mut host);
+    press(&mut host, "Search in this folder");
+    host.type_text("old seating chart");
+    settle(&mut host);
+    press(&mut host, "Grace Hopper");
+    assert!(there(&mut host, "Pictures are not loaded"));
+    assert!(store.borrow().picture_cache.is_empty());
+    press(&mut host, "Show pictures");
+    assert!(there(&mut host, "Seating chart · Picture unavailable"));
+    assert!(store.borrow().picture_cache.summary().contains("1 failed"));
+}
+
+#[test]
+fn an_empty_local_inbox_can_still_reach_older_mail() {
+    let (mut host, store) = wide("mail");
+    store.borrow_mut().set_online(false);
+    let ids: Vec<_> = store
+        .borrow()
+        .mails
+        .iter()
+        .filter(|m| m.folder == "inbox")
+        .map(|m| m.id)
+        .collect();
+    store.borrow_mut().move_mail(&ids, "archive");
+    settle(&mut host);
+    assert!(there(&mut host, "Go online for older mail"));
+    assert!(!there(&mut host, "Nothing here"));
+    store.borrow_mut().set_online(true);
+    settle(&mut host);
+    host.step_tick(2000.);
+    settle(&mut host);
+    assert!(mails_in(&store.borrow(), "inbox") > 0);
+}
+
+#[test]
+fn attachment_limits_keep_the_draft_and_let_me_choose_another_file() {
+    let (mut host, store) = start("compose", Theme::default_light(), true);
+    press(&mut host, "To");
+    host.type_text("grace@example.com");
+    host.press_key(Key::Enter);
+    press(&mut host, "Attach a file");
+    for (file, why) in [("Panorama.jpg", "16.4 MB"), ("Layout.exe", "type")] {
+        press(&mut host, file);
+        assert!(
+            host.accessibility_tree()
+                .iter()
+                .any(|n| n.label.contains(why))
+        );
+        assert!(host.audit().is_empty());
+    }
+    press(&mut host, "Lighting plan.pdf");
+    press(&mut host, "Send");
+    let data = store.borrow();
+    assert!(data.mails.iter().any(|m| m.folder == "sent"
+        && m.to == ["grace@example.com"]
+        && m.files == [app::data::Attached::new("Lighting plan.pdf", 1_840_000)]));
+}
+
+#[test]
+fn forwarding_a_large_file_needs_a_smaller_copy_before_send() {
+    let (mut host, store) = wide("message");
+    let before = mails_in(&store.borrow(), "sent");
+    press(&mut host, "Search in this folder");
+    host.type_text("5583");
+    settle(&mut host);
+    press(&mut host, "Print shop");
+    press(&mut host, "Forward");
+    assert!(
+        host.accessibility_tree()
+            .iter()
+            .any(|n| n.label.contains("10 MB"))
+    );
+    press(&mut host, "To");
+    host.type_text("grace@example.com");
+    host.press_key(Key::Enter);
+    assert!(
+        host.accessibility_tree()
+            .find_by_name("Send")
+            .unwrap()
+            .states
+            .disabled
+    );
+    assert_eq!(mails_in(&store.borrow(), "sent"), before);
+    press(&mut host, "Remove Boards, full size.pdf");
+    press(&mut host, "Send");
+    assert_eq!(mails_in(&store.borrow(), "sent"), before + 1);
 }

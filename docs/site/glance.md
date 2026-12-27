@@ -1,0 +1,41 @@
+# Glance cards
+
+One subject and one answer, seen in a second. Every card has three layouts drawn for their size: **small** for one number or shape, **medium** with what belongs around it, and **large** with the whole story and its controls.
+
+```demo
+route: glance
+title: Glance cards
+size: l
+caption: Drag the dome of the thermostat, dim the lamp or press a step of the route.
+```
+
+| Subjects | Guide |
+| --- | --- |
+| Directions, speed and trips | [Travel](glance-travel.md) |
+| Temperature, light and energy | [Home](glance-home.md) |
+
+## Choose a size
+
+Give the card a rectangle and it takes the layout that fits, or fix one with `with_size`. When the size changes, the same shapes move to their new places, so nobody loses sight of the number.
+
+| Size | Drawn for | Shows |
+| --- | --- | --- |
+| `GlanceSize::Small` | 160 by 160 | One number or shape and a word |
+| `GlanceSize::Medium` | 340 by 160 | The answer and what belongs around it |
+| `GlanceSize::Large` | 340 by 360 | The whole story with its controls |
+
+```rust
+use rusty_gui::prelude::*;
+
+let hall = Thermostat::new("Hall", 21.5).with_size(GlanceSize::Small);
+assert_eq!(GlanceSize::for_rect(Rect::new(0., 0., 340., 160.)), GlanceSize::Medium);
+# let _ = hall;
+```
+
+## Say how far a reading can be trusted
+
+A card never makes up a value. Pass a `GlanceState` with your own words: `Live`, `Stale` with the age of the reading, `Offline`, or `Missing` when there was none yet. An old picture turns gray and says why, and a missing number is a dash and not a zero.
+
+## Make your own
+
+`GlanceCard` is the frame of all of them. `begin` tells which layout to draw, `part` moves a piece from one size to the next, and `paint_card`, `paint_picture` and `paint_words` draw the surface, the picture and the two lines of text. It asks for frames only while something moves and stands still with reduced motion.

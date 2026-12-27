@@ -1,6 +1,7 @@
 //! The made-up team, and what lies in the app when it opens: a small group that prepares an
 //! exhibition about the sea.
 use super::data::*;
+use rusty_gui::{Frequency, RepeatRule};
 
 fn said(id: &mut u64, from: usize, at: At, text: &str) -> Said {
     *id += 1;
@@ -257,7 +258,7 @@ const OFFER: &str = "<p>Dear Ada,</p><p>thank you for the visit. As promised, he
     Thursday between 9:00 and 12:00. The offer is valid until 30 June.</p><p>Kind regards<br>\
     Radia Perlman</p>";
 
-fn mails() -> Vec<Mail> {
+fn mails() -> (Vec<Mail>, Vec<Mail>) {
     let ada = "ada@example.com";
     let mail = |id, thread, folder, from: (&str, &str), subject: &str, body: &str, at| Mail {
         id,
@@ -485,7 +486,8 @@ fn mails() -> Vec<Mail> {
         ),
         (("Ken Thompson", "ken@example.com"), "Sound for the storm"),
     ];
-    for i in 0..60 {
+    let mut server = Vec::new();
+    for i in 0..96 {
         let (from, subject) = older[(i * 5) % older.len()];
         let when = at(
             -5 - (i as i64) * 2,
@@ -496,9 +498,21 @@ fn mails() -> Vec<Mail> {
                     and nothing has to be done now.";
         let id = 1_000 + i as u64;
         let folder = if i % 4 == 3 { "archive" } else { "inbox" };
-        all.push(mail(id, id, folder, from, subject, body, when));
+        if i < 60 {
+            all.push(mail(id, id, folder, from, subject, body, when));
+        } else {
+            let mut item = mail(id, id, "inbox", from, subject, body, when);
+            if i == 60 {
+                item.subject = "The old seating chart".into();
+                item.body = "The archive has the last plan of the hall.".into();
+                item.html = Some(
+                    r#"<p>The archive has the last plan of the hall.</p><img src="https://pictures.example.com/old-plan.png" alt="Seating chart">"#,
+                );
+            }
+            server.push(item);
+        }
     }
-    all
+    (all, server)
 }
 
 /// Comes when somebody looks for new mail.
@@ -846,7 +860,7 @@ fn events() -> Vec<Appointment> {
         people: people.to_vec(),
         note: String::new(),
         online: false,
-        repeats: Repeats::Never,
+        repeats: RepeatRule::default(),
         answer: Answer::Yes,
         reminder: Some(15),
     };
@@ -865,7 +879,11 @@ fn events() -> Vec<Appointment> {
     };
     vec![
         Appointment {
-            repeats: Repeats::Daily,
+            repeats: RepeatRule {
+                frequency: Frequency::Weekly,
+                days: [true, true, true, true, true, false, false],
+                ..Default::default()
+            },
             ..event(
                 201,
                 "Morning round",
@@ -990,7 +1008,10 @@ fn events() -> Vec<Appointment> {
             &[1],
         ),
         Appointment {
-            repeats: Repeats::Weekly,
+            repeats: RepeatRule {
+                frequency: Frequency::Weekly,
+                ..Default::default()
+            },
             ..event(
                 216,
                 "Round table",
@@ -1137,6 +1158,7 @@ pub fn sample() -> Data {
         person("Barbara Liskov", "Sound", "barbara@example.com", Here),
     ];
     data.helpers = super::participants::sample();
+    data.tool_access = super::tool_access::sample();
     data.usage = super::usage::sample();
     data.console = super::console::sample();
     data.monitoring = super::monitoring::sample();
@@ -1151,7 +1173,7 @@ pub fn sample() -> Data {
     data.background = super::background::sample();
     data.chats = chats();
     data.folders = folders();
-    data.mails = mails();
+    (data.mails, data.older_mail) = mails();
     data.waiting_mail = Some(waiting_mail(data.mails[2].clone()));
     data.notes = notes();
     data.files = files();
@@ -1224,6 +1246,7 @@ fn extensions() -> Vec<Extension> {
         newer: None,
         installed,
         on: installed,
+        state: super::extensions::State::Ready,
     };
     vec![
         Extension {
@@ -1240,6 +1263,7 @@ fn extensions() -> Vec<Extension> {
         },
         Extension {
             newer: Some("Summer"),
+            state: super::extensions::State::Failed,
             ..ext(
                 "polls",
                 "Quick polls",
@@ -1305,4 +1329,110 @@ fn extensions() -> Vec<Extension> {
             false,
         ),
     ]
+}
+
+pub fn private() -> Data {
+    let mut data = sample();
+    data.private = true;
+    let address = "ada@home.example.com";
+    data.people[ME] = person("Ada Byron", "Member", address, Presence::Here);
+    data.connections.retain(|link| link.account == address);
+    for link in &mut data.connections {
+        link.state = Link::Connected;
+        link.problem = None;
+    }
+    data.folders.retain(|f| f.kind != FolderKind::Own);
+    data.other_draft = None;
+    data.waiting_mail = None;
+    data.older_mail.clear();
+    data.threads.clear();
+    data.tool_access = Default::default();
+    data.events.retain(|e| e.calendar == 1);
+    let mut id = 0;
+    data.chats = vec![
+        Chat {
+            id: "books",
+            title: "Book club".into(),
+            topic: "Next meeting",
+            people: vec![ME, 1, 3],
+            group: true,
+            said: vec![
+                said(
+                    &mut id,
+                    1,
+                    at(0, 9, 15),
+                    "Can we meet in the garden on Saturday?",
+                ),
+                said(&mut id, 3, at(0, 9, 22), "Yes, I will bring the books."),
+            ],
+            unread: 1,
+            muted: false,
+            pinned: false,
+        },
+        Chat {
+            id: "alan",
+            title: "Alan Turing".into(),
+            topic: "Weekend",
+            people: vec![ME, 2],
+            group: false,
+            said: vec![said(
+                &mut id,
+                2,
+                at(-1, 18, 24),
+                "The path along the river is open again.",
+            )],
+            unread: 0,
+            muted: false,
+            pinned: false,
+        },
+    ];
+    data.mails = [
+        (
+            "Bookshop",
+            "books@example.com",
+            "Your order is ready",
+            "Dear Ada, your books are ready to collect. We are open until six today.",
+            at(0, 9, 12),
+        ),
+        (
+            "Garden club",
+            "garden@example.com",
+            "Seeds for the summer",
+            "Bring an envelope to the seed exchange on Saturday.",
+            at(-1, 16, 4),
+        ),
+        (
+            "Library",
+            "library@example.com",
+            "Reading room hours",
+            "The reading room opens at nine on weekdays.",
+            at(-2, 9, 0),
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    .map(|(i, (from, email, subject, body, at))| {
+        let id = i as u64 + 1;
+        Mail {
+            id,
+            thread: id,
+            answers: None,
+            folder: "inbox",
+            from: (from.into(), email.into()),
+            to: vec![address.into()],
+            cc: vec![],
+            subject: subject.into(),
+            body: body.into(),
+            html: None,
+            quote: None,
+            at,
+            unread: i == 0,
+            flagged: false,
+            replied: false,
+            files: vec![],
+            invites: None,
+        }
+    })
+    .collect();
+    data
 }

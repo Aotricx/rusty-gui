@@ -9,6 +9,7 @@ pub mod computer_steps;
 pub mod context_map;
 pub mod cost_meter;
 pub mod eval_board;
+pub mod handoff_card;
 pub mod handoff_graph;
 pub mod image_generation;
 mod marked;
@@ -19,11 +20,15 @@ pub mod response_compare;
 pub mod retrieval_view;
 pub mod token_view;
 pub mod tool_catalog;
+pub mod tool_waterfall;
+pub mod usage_stream;
+pub mod voice_turns;
 
 pub use computer_steps::{ComputerStep, ComputerSteps, ComputerStepsEvent, StepAction};
 pub use context_map::{ContextMap, ContextPart};
 pub use cost_meter::{CostEvent, CostMeter, CostOutlook};
 pub use eval_board::{EvalBoard, EvalCase, EvalEvent, EvalScore, ScoreChange};
+pub use handoff_card::{HandoffCard, HandoffRequest};
 pub use handoff_graph::{Handoff, HandoffAgent, HandoffGraph, HandoffState};
 pub use image_generation::{ImageGeneration, ImageGenerationEvent, ImageGenerationState};
 pub use memory_list::{MemoryEntry, MemoryEvent, MemoryList};
@@ -34,6 +39,9 @@ pub use response_compare::{
 pub use retrieval_view::{Passage, PassageUse, RetrievalEvent, RetrievalView};
 pub use token_view::{ScoredToken, TokenEvent, TokenView};
 pub use tool_catalog::{CatalogTool, ToolCatalog, ToolCatalogEvent, ToolEffect, ToolPermission};
+pub use tool_waterfall::{ToolSpan, ToolWaterfall};
+pub use usage_stream::{UsageStream, UsageTurn};
+pub use voice_turns::{VoiceTurn, VoiceTurns};
 
 use super::common::{Doc, Metrics, Stop};
 use crate::{

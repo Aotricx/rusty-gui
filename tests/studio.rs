@@ -14,7 +14,11 @@ fn exercise<W: Widget>(make: impl Fn() -> W, check: impl Fn(&mut HeadlessHost<W>
             assert!(h.audit().is_empty(), "{:?}", h.audit());
             check(&mut h, touch);
             assert!(h.audit().is_empty(), "{:?}", h.audit());
-            assert!(!h.is_tick_armed());
+            assert!(
+                !h.is_tick_armed(),
+                "width {width}, tick requested by widget: {}",
+                h.widget.wants_tick()
+            );
         }
     }
 }
@@ -202,6 +206,260 @@ fn suggested_shortcuts_work_without_a_physical_keyboard() {
             assert_eq!(h.widget.value(), Some(stroke));
             assert!(h.widget.take_changed());
             assert!(!h.widget.take_changed());
+        },
+    );
+}
+#[test]
+fn permission_changes_are_scoped_to_one_role_and_respect_locks() {
+    exercise(
+        || {
+            PermissionMatrix::new(["Reader", "Editor"], ["Read", "Edit", "Invite"])
+                .with_grant(0, 0, true)
+                .with_lock(0, 0)
+        },
+        |h, t| {
+            press(h, t, "Reader, Read");
+            assert_eq!(h.widget.granted(0, 0), Some(true));
+            press(h, t, "Editor, Edit");
+            assert_eq!(h.widget.granted(1, 1), Some(true));
+            h.press_key(Key::Enter);
+            assert_eq!(h.widget.granted(1, 1), Some(false));
+            assert_eq!(h.widget.granted(0, 1), Some(false));
+        },
+    );
+    exercise(
+        || PermissionMatrix::new(["Reader"], Vec::<String>::new()),
+        |h, _| assert_eq!(h.widget.granted(0, 0), None),
+    );
+}
+
+#[test]
+fn recorder_protects_typing_and_announces_host_conflicts() {
+    let default = input::Keystroke::parse("secondary-s").unwrap();
+    exercise(
+        || ShortcutRecorder::new("Save", None),
+        |h, t| {
+            h.widget.set_value(Some(default));
+            assert!(!h.widget.take_changed());
+            h.widget.set_conflict(Some("Used by Search"));
+            let tree = h.accessibility_tree();
+            assert_eq!(
+                tree.find_by_name("Used by Search").unwrap().live,
+                LivePoliteness::Assertive
+            );
+            press(h, t, "Record shortcut");
+            h.press_key(Key::Character('s'));
+            assert!(
+                h.accessibility_tree()
+                    .find_by_name("Add Ctrl, Alt or Cmd")
+                    .is_some()
+            );
+            assert_eq!(h.widget.value(), Some(default));
+            assert!(!h.widget.take_changed());
+            h.press_key(Key::function(6));
+            assert!(h.widget.take_changed());
+            assert_eq!(h.widget.value().unwrap().key, Key::function(6));
+            assert!(
+                h.accessibility_tree()
+                    .find_by_name("Used by Search")
+                    .is_none()
+            );
+        },
+    );
+    exercise(
+        || ShortcutRecorder::new("Tool", None).with_plain_keys(true),
+        |h, t| {
+            press(h, t, "Record shortcut");
+            h.press_key(Key::Character('v'));
+            assert_eq!(h.widget.value().unwrap().key, Key::Character('v'));
+        },
+    );
+}
+#[test]
+fn weekly_rule_is_readable_and_never_silently_loses_days() {
+    exercise(
+        || RepeatEditor::new().with_weekdays([0, 2]),
+        |h, t| {
+            assert_eq!(h.widget.summary(), "Every week on Monday and Wednesday");
+            for day in ["Sunday", "Saturday"] {
+                let bounds = h.accessibility_tree().find_by_name(day).unwrap().bounds;
+                assert!(
+                    bounds.x >= 0. && bounds.right() <= h.width as f32,
+                    "{day} off screen: {bounds:?}"
+                );
+            }
+            press(h, t, "Tuesday");
+            press(h, t, "Increase interval");
+            assert_eq!(
+                h.widget.summary(),
+                "Every 2 weeks on Monday, Tuesday and Wednesday"
+            );
+            h.press_key(Key::Enter);
+            assert_eq!(h.widget.interval(), 3);
+            if t {
+                press(h, t, "Frequency");
+            }
+            press(h, t, "Never");
+            assert_eq!(h.widget.summary(), "Does not repeat");
+            if t {
+                press(h, t, "Frequency");
+            }
+            press(h, t, "Weekly");
+            h.step_tick(240.);
+            assert_eq!(h.widget.weekdays().collect::<Vec<_>>(), [0, 1, 2]);
+        },
+    );
+    exercise(
+        || RepeatEditor::new().with_weekdays(0..7),
+        |h, t| {
+            if t {
+                press(h, t, "Frequency");
+            }
+            press(h, t, "Daily");
+            h.step_tick(240.);
+            assert_eq!(h.widget.summary(), "Every day");
+        },
+    );
+}
+#[test]
+fn locks_explain_the_policy_and_bulk_changes_skip_them() {
+    exercise(
+        || {
+            PermissionMatrix::new(["Guest", "Editor"], ["Read", "Invite", "Edit"]).with_lock_reason(
+                0,
+                1,
+                "Only editors can invite",
+            )
+        },
+        |h, t| {
+            let why = "Only editors can invite";
+            let tree = h.accessibility_tree();
+            assert!(
+                tree.find_by_name("Guest, Invite")
+                    .unwrap()
+                    .description
+                    .as_deref()
+                    .unwrap()
+                    .contains(why)
+            );
+            press(h, t, "Guest, Invite");
+            assert_eq!(
+                h.accessibility_tree()
+                    .find_by_name(why)
+                    .unwrap()
+                    .access_role,
+                AccessRole::Tooltip
+            );
+            press(h, t, "Guest");
+            press(h, t, "Allow all for Guest");
+            assert_eq!(h.widget.granted(0, 1), Some(false));
+            assert_eq!(h.widget.granted(0, 2), Some(true));
+            assert_eq!(h.widget.granted(1, 2), Some(false));
+            press(h, t, "Guest");
+            press(h, t, "Allow none for Guest");
+            assert_eq!(h.widget.granted(0, 2), Some(false));
+        },
+    );
+}
+
+#[test]
+fn recurring_calendar_dates_anchor_month_ends_and_leap_years_without_clock_math() {
+    let date = |s: &str| SimpleDate::parse_iso(s).unwrap();
+    for (frequency, start, next, last) in [
+        (Frequency::Monthly, "2024-01-31", "2024-02-29", "2024-03-31"),
+        (Frequency::Yearly, "2024-02-29", "2025-02-28", "2026-02-28"),
+        (Frequency::Daily, "2026-03-07", "2026-03-08", "2026-03-09"),
+        (
+            Frequency::MonthlyWeekday,
+            "2026-06-17",
+            "2026-07-15",
+            "2026-08-19",
+        ),
+    ] {
+        let rule = RepeatRule {
+            frequency,
+            end: RepeatEnd::After(3),
+            ..Default::default()
+        };
+        assert_eq!(
+            rule.dates(date(start)).collect::<Vec<_>>(),
+            [date(start), date(next), date(last)]
+        );
+    }
+    let start = date("2026-06-17");
+    let mut editor = RepeatEditor::new()
+        .with_start(start)
+        .with_frequency("Monthly");
+    assert!(editor.summary().contains("on the 17th"));
+    editor.set_value(RepeatRule {
+        frequency: Frequency::MonthlyWeekday,
+        end: RepeatEnd::Until(date("2026-06-30")),
+        ..Default::default()
+    });
+    assert!(editor.summary().contains("third Wednesday"));
+    assert!(editor.summary().contains("June 30"));
+    assert_eq!(editor.value().dates(start).collect::<Vec<_>>(), [start]);
+    let rule = RepeatEditor::new()
+        .with_start(start)
+        .with_weekdays([0, 2])
+        .with_interval(2)
+        .value();
+    assert_eq!(
+        rule.dates(start).take(3).collect::<Vec<_>>(),
+        [start, date("2026-06-29"), date("2026-07-01")]
+    );
+}
+#[test]
+fn series_can_end_by_count_or_on_a_date() {
+    let start = SimpleDate::new(2026, 6, 17).unwrap();
+    exercise(
+        || {
+            RepeatEditor::new()
+                .with_start(start)
+                .with_frequency("Monthly")
+        },
+        |h, t| {
+            press(h, t, "On the third Wednesday");
+            press(h, t, "After");
+            press(h, t, "Increase count");
+            assert_eq!(h.widget.value().end, RepeatEnd::After(3));
+            press(h, t, "On date");
+            assert!(h.accessibility_tree().find_by_name("Last date").is_some());
+            assert!(matches!(h.widget.value().end, RepeatEnd::Until(_)));
+            press(h, t, "Show calendar");
+            assert!(h.widget.is_open());
+            h.press_key(Key::Escape);
+            assert!(!h.widget.is_open());
+            press(h, t, "No end");
+            assert_eq!(h.widget.value().end, RepeatEnd::Never);
+            h.press_key(Key::ArrowRight);
+            assert!(matches!(h.widget.value().end, RepeatEnd::Until(_)));
+            h.step_tick(240.);
+        },
+    );
+}
+#[test]
+fn contrast_follows_shade_and_hex_without_accepting_invalid_drafts() {
+    exercise(
+        || ColorPicker::new(Color::BLACK).with_contrast_against(Color::WHITE),
+        |h, t| {
+            assert!((h.widget.contrast_ratio().unwrap() - 21.).abs() < 0.0001);
+            let r = h.widget.shade_bounds();
+            tap(h, t, Point::new(r.x, r.y));
+            assert_eq!(h.widget.contrast_ratio(), Some(1.));
+            assert!(
+                h.accessibility_tree()
+                    .iter()
+                    .any(|n| n.label.contains("Low contrast"))
+            );
+            h.press_key(Key::ArrowDown);
+            assert!(h.widget.contrast_ratio().unwrap() > 1.);
+            assert!(h.widget.set_hex("#767676"));
+            assert!(h.widget.contrast_ratio().unwrap() >= 4.5);
+            assert!(!h.widget.set_hex("bad!"));
+            assert!(h.widget.contrast_ratio().unwrap() >= 4.5);
+            h.widget.set_contrast_against(None);
+            assert_eq!(h.widget.contrast_ratio(), None);
         },
     );
 }

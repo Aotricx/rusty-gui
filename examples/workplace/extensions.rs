@@ -5,6 +5,13 @@ use rusty_gui::prelude::*;
 type Id = &'static str;
 
 impl Data {
+    pub(super) fn extension_updates(&self) -> usize {
+        self.extensions
+            .iter()
+            .filter(|e| e.installed && e.newer.is_some())
+            .count()
+    }
+
     fn extension(&self, id: Id) -> Option<&Extension> {
         self.extensions.iter().find(|e| e.id == id)
     }
@@ -179,7 +186,71 @@ struct Download {
     interrupt: bool,
 }
 
+/// Shared by Home, the store and the panel. A test or restart can finish
+/// while the person is looking at Home.
+#[derive(Clone, Copy, Debug)]
+pub enum State {
+    Ready,
+    Failed,
+    Checking {
+        label: &'static str,
+        done: &'static str,
+        remaining: f32,
+    },
+}
+
+impl Extension {
+    fn failed(&self) -> bool {
+        self.installed && self.on && matches!(self.state, State::Failed)
+    }
+    pub fn panel_offer(&self) -> Option<&'static str> {
+        if !self.installed || !self.on || !matches!(self.state, State::Ready) {
+            return None;
+        }
+        match self.id {
+            "timer" => Some("Rising toward high water · 3.8 m"),
+            "polls" => Some("Best day to meet · Voting closed"),
+            _ => None,
+        }
+    }
+}
+
+impl Data {
+    fn checking_extension(&self) -> bool {
+        self.extensions
+            .iter()
+            .any(|e| matches!(e.state, State::Checking { .. }))
+    }
+}
+
+pub fn advance_check(desk: &Desk, root: &mut Root, event: &Event) {
+    let Event::Tick { dt_ms } = event else { return };
+    let mut data = desk.store.borrow_mut();
+    for ext in &mut data.extensions {
+        let State::Checking {
+            remaining, done, ..
+        } = &mut ext.state
+        else {
+            continue;
+        };
+        *remaining -= dt_ms;
+        if *remaining > 0. {
+            root.request_tick();
+            return;
+        }
+        let (id, name, done) = (ext.id, ext.name, *done);
+        ext.state = State::Ready;
+        data.extension_storage.record(id, done, false);
+        data.changed();
+        desk.say(format!("{name} · {done}"), None);
+        root.repaint();
+        return;
+    }
+}
+
 pub struct Extensions {
+    test: Shared<Button>,
+    restart: Shared<Button>,
     desk: Desk,
     columns: Shared<PageColumns>,
     check: Shared<Button>,
@@ -197,7 +268,6 @@ pub struct Extensions {
     empty: Shared<EmptyState>,
     detail: Slot,
     selected: Option<Id>,
-    failed: Option<Id>,
     install: Shared<Button>,
     update: Shared<Button>,
     retry: Shared<Button>,
@@ -284,7 +354,8 @@ impl Extensions {
             ),
             detail,
             selected: None,
-            failed: Some("polls"),
+            test: shared(Button::new("Test extension")),
+            restart: shared(Button::new("Restart")),
             install: main_button("Install"),
             update: main_button("Update"),
             retry: main_button("Try again"),
@@ -307,18 +378,17 @@ impl Extensions {
         self.read();
     }
 
-    fn failed(&self, e: &Extension) -> bool {
-        self.failed == Some(e.id) && e.installed && e.on
-    }
-
     fn status(&self, e: &Extension) -> &'static str {
+        if let State::Checking { label, .. } = e.state {
+            return label;
+        }
         if self.downloads.iter().any(|d| d.id == e.id) {
             if e.installed {
                 "Updating"
             } else {
                 "Installing"
             }
-        } else if self.failed(e) {
+        } else if e.failed() {
             "Failed to load"
         } else if !e.installed {
             "Available"
@@ -346,7 +416,7 @@ impl Extensions {
             .with_gap(s.s4)
             .push_sized(PageHeader::new(e.name).with_subtitle(by), rest())
             .push_sized(Text::new(e.about), rest());
-        if self.failed(e) {
+        if e.failed() {
             details = details.push_sized(
                 Notice::new(
                     "Quick polls failed to load",
@@ -380,7 +450,16 @@ impl Extensions {
             access = access.push_sized(Text::new(*ask), rest());
         }
         details = details.push_sized(access, rest());
-        if let Some(d) = self.downloads.iter().find(|d| d.id == e.id) {
+        if let State::Checking { label, .. } = e.state {
+            details = details.push_sized(
+                Row::new()
+                    .with_gap(s.s2)
+                    .with_align(Alignment::Center)
+                    .push(ProgressRing::new(None).with_label(label))
+                    .push(Text::new(label)),
+                rest(),
+            );
+        } else if let Some(d) = self.downloads.iter().find(|d| d.id == e.id) {
             details = details
                 .push(Text::new(self.status(e)))
                 .push_sized(d.bar.clone(), rest())
@@ -388,13 +467,16 @@ impl Extensions {
         } else {
             let mut actions = WrapRow::new().with_gap(s.s2);
             if e.installed {
-                if self.failed(e) && data.online {
+                if e.failed() && data.online {
                     actions = actions.push(self.retry.clone());
                 } else if data.online && e.newer.is_some() {
                     actions = actions.push(self.update.clone());
                 }
-                if e.on && !self.failed(e) && matches!(e.id, "timer" | "polls") {
+                if e.panel_offer().is_some() {
                     actions = actions.push(self.panel.clone());
+                }
+                if e.on && !e.failed() && !data.checking_extension() && self.downloads.is_empty() {
+                    actions = actions.push(self.test.clone()).push(self.restart.clone());
                 }
                 actions = actions
                     .push(if e.on {
@@ -457,6 +539,9 @@ impl Extensions {
             self.checking = Some(0.);
             self.refresh();
         }
+        if self.desk.store.borrow().checking_extension() {
+            return;
+        }
         if self.update_all.borrow_mut().was_clicked() {
             let ids: Vec<_> = self
                 .desk
@@ -506,11 +591,7 @@ impl Extensions {
                 )
                 .push(self.retry_update.clone());
         } else {
-            let count = data
-                .extensions
-                .iter()
-                .filter(|e| e.installed && e.newer.is_some())
-                .count();
+            let count = data.extension_updates();
             if count == 0 {
                 return if self.checked {
                     content.push(Text::new("All up to date").tone(Tone::Neutral))
@@ -565,9 +646,6 @@ impl Extensions {
                     return false;
                 }
                 self.checked = true;
-                if self.failed == Some(job.id) {
-                    self.failed = None;
-                }
                 let installed = data.extension(job.id).is_some_and(|e| e.installed);
                 data.extension_storage.record(
                     job.id,
@@ -579,6 +657,7 @@ impl Extensions {
                     false,
                 );
                 data.change_extension(job.id, |e| {
+                    e.state = State::Ready;
                     if let Some(next) = e.newer.take() {
                         e.version = next;
                     }
@@ -644,6 +723,21 @@ impl Screen for Extensions {
                 }
                 return;
             }
+            for (button, label, done) in [
+                (&self.test, "Testing", "Test passed"),
+                (&self.restart, "Restarting", "Restarted"),
+            ] {
+                if button.borrow_mut().was_clicked() {
+                    self.desk.store.borrow_mut().change_extension(id, |e| {
+                        e.state = State::Checking {
+                            label,
+                            done,
+                            remaining: 1600.,
+                        }
+                    });
+                    root.request_tick();
+                }
+            }
             if self.remove.borrow_mut().was_clicked() {
                 let mut data = self.desk.store.borrow_mut();
                 if let Some(token) = data.remove_extension(id) {
@@ -655,16 +749,16 @@ impl Screen for Extensions {
             let retry = self.retry.borrow_mut().was_clicked();
             let on = self.enable.borrow_mut().was_clicked() || retry;
             if on || self.disable.borrow_mut().was_clicked() {
-                if self.failed == Some(id) {
-                    self.failed = None;
-                }
                 let mut data = self.desk.store.borrow_mut();
                 data.extension_storage.record(
                     id,
                     if on { "Turned on" } else { "Turned off" },
                     false,
                 );
-                data.change_extension(id, |e| e.on = on);
+                data.change_extension(id, |e| {
+                    e.on = on;
+                    e.state = State::Ready;
+                });
             }
             if self.install.borrow_mut().was_clicked() || self.update.borrow_mut().was_clicked() {
                 self.download(id, false);
@@ -688,6 +782,12 @@ impl Screen for Extensions {
             self.desk
                 .trouble("Download stopped. Reconnect and try again.");
         }
+        self.update_all
+            .borrow_mut()
+            .set_disabled(data.checking_extension());
+        self.retry_update
+            .borrow_mut()
+            .set_disabled(data.checking_extension());
         self.check
             .borrow_mut()
             .set_disabled(!data.online || self.checking.is_some() || !self.downloads.is_empty());

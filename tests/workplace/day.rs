@@ -5,6 +5,7 @@ use super::*;
 fn a_chat_attachment_stays_with_its_intended_recipients() {
     let (mut host, store) = wide("chat");
     press(&mut host, "Attach file");
+    press(&mut host, "Room 3.png");
     press(&mut host, "Workshop");
     press(&mut host, "Message");
     host.type_text("Good morning");
@@ -17,7 +18,7 @@ fn a_chat_attachment_stays_with_its_intended_recipients() {
         assert!(message.files.is_empty());
     }
     press(&mut host, "Exhibition");
-    assert!(there(&mut host, "Remove Room three.png"));
+    assert!(there(&mut host, "Remove Room 3.png"));
 }
 
 #[test]
@@ -167,6 +168,7 @@ fn unfinished_mail_survives_opening_another_message_and_undoing_discard() {
     );
     press(&mut host, "Write a mail");
     press(&mut host, "Attach a file");
+    press(&mut host, "Lighting plan.pdf");
     press(&mut host, "Throw this draft away");
     press(&mut host, "Undo");
     assert!(

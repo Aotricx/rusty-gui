@@ -398,6 +398,17 @@ impl List {
         self.items = items;
         self.rows.forget();
     }
+    /// Whether the bottom of the last row has come into view after layout or scrolling.
+    /// False for an empty list. Useful for requesting another page before calling
+    /// [`set_items`](Self::set_items) with the longer list.
+    #[must_use]
+    pub fn at_end(&self) -> bool {
+        let rows = &self.rows;
+        !self.items.is_empty()
+            && rows.len == self.items.len()
+            && rows.bounds.height > 0.
+            && rows.offset >= Rows::extent(rows.len, rows.height, rows.gap) - rows.bounds.height
+    }
     /// Selected cursor row, or the first chosen row when the cursor was toggled off.
     pub fn selected_index(&self) -> Option<usize> {
         self.selected.filter(|&i| self.is_chosen(i)).or_else(|| {

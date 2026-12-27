@@ -822,7 +822,6 @@ impl Screen for Notes {
                     .map_or(n.source.as_str(), |heading| {
                         heading.split_once('\n').map_or("", |(_, body)| body)
                     });
-                let preview = parse_markdown(text).plain_text(140);
                 let detail = if self.folder == ALL {
                     n.folder
                 } else if n.by == ME {
@@ -836,7 +835,11 @@ impl Screen for Notes {
                     &n.title
                 };
                 ListRowItem::new(n.id.to_string(), title)
-                    .with_description(format!("{detail}\n{preview}"))
+                    .with_description(if data.settings.note_previews {
+                        format!("{detail}\n{}", parse_markdown(text).plain_text(140))
+                    } else {
+                        detail.to_owned()
+                    })
                     .with_meta(match self.unsaved.get(&n.id) {
                         Some(Save::Failed(_)) => "Not saved".into(),
                         _ => n.changed.short(),

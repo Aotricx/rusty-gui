@@ -19,6 +19,12 @@ for a frame while nothing moves, and with reduced motion everything stands in it
 
 Give directions turn by turn on a map drawn from your own streets.
 
+```shot
+name: widget-navigation
+frame: window
+alt: Directions to turn right in 120 meters, small, medium and large, on a map with the way in blue
+```
+
 ```rust
 use rusty_gui::prelude::*;
 
@@ -61,6 +67,12 @@ own service. Do not use it as the only guide on the road.
 ## SpeedTrip
 
 Show how fast it goes, the limit of the road, the last minutes and the trip so far.
+
+```shot
+name: widget-speed
+frame: window
+alt: A dial at 42 kilometers an hour below a limit of 50, small, medium and large, with the last minutes as a line
+```
 
 ```rust
 use rusty_gui::prelude::*;

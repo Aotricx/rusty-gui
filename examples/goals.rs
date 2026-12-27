@@ -2,7 +2,14 @@
 mod widget_demo;
 use rusty_gui::prelude::*;
 fn main() -> Result<(), String> {
-    widget_demo::show("Funds raised", 464, |_| {
+    let state = std::env::args().find_map(|arg| match arg.as_str() {
+        "--loading" => Some(SeriesState::Loading),
+        "--empty" => Some(SeriesState::Empty("Try a wider date range.".into())),
+        "--failed" => Some(SeriesState::Failed("Reconnect and try again.".into())),
+        _ => None,
+    });
+    let height = if state.is_some() { 244 } else { 464 };
+    widget_demo::show("Funds raised", height, |_| {
         SeriesChart::goals(
             "Funds raised",
             [
@@ -15,5 +22,6 @@ fn main() -> Result<(), String> {
         )
         .with_format(|v| format!("€{:.1}k", v / 1000.))
         .most_behind_first()
+        .with_state(state.clone().unwrap_or_default())
     })
 }

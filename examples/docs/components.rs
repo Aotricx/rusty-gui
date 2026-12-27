@@ -27,15 +27,21 @@ fn leading_name(code: &str) -> &str {
     &code[..end]
 }
 
+/// Code spans of a cell. A name is often a link to its example.
+fn codes<'a>(parts: &'a [Inline], out: &mut Vec<&'a str>) {
+    for part in parts {
+        match part {
+            Inline::Code(code) => out.push(code),
+            Inline::Link { label, .. } => codes(label, out),
+            _ => {}
+        }
+    }
+}
+
 /// Names for a picker row. A cell that also lists calls becomes part of the usage text.
 fn entry(need: &[Inline], widget: &[Inline], usage: &[Inline]) -> Entry {
-    let spans: Vec<&str> = widget
-        .iter()
-        .filter_map(|part| match part {
-            Inline::Code(code) => Some(code.as_str()),
-            _ => None,
-        })
-        .collect();
+    let mut spans = Vec::new();
+    codes(widget, &mut spans);
     let is_type = |name: &&str| name.starts_with(|c: char| c.is_ascii_uppercase());
     let mut names: Vec<String> = Vec::new();
     let types = spans.iter().map(|code| leading_name(code)).filter(is_type);
@@ -448,17 +454,21 @@ impl Cx<'_> {
         let page = std::mem::replace(&mut self.source, GUIDE.to_owned());
         let mut html = String::from("<div class=\"widgets\">");
         for entry in &category.entries {
-            let id = format!(
-                "w-{}",
-                markdown::slug(
-                    &entry
-                        .names
-                        .first()
-                        .cloned()
-                        .unwrap_or_else(|| plain(&entry.need))
-                )
-            );
             let need = plain(&entry.need);
+            let name = entry.names.first().cloned().unwrap_or_default();
+            if name.is_empty() {
+                self.problem(format!("the card `{need}` has no widget name"));
+            }
+            let mut id = format!("w-{}", markdown::slug(&name));
+            // One widget may answer several needs. Each card keeps its own address.
+            let first = site
+                .catalog
+                .iter()
+                .flat_map(|category| &category.entries)
+                .find(|other| other.names.first() == Some(&name));
+            if first.is_some_and(|other| !std::ptr::eq(other, entry)) {
+                id = format!("{id}-{}", markdown::slug(&need));
+            }
             let _ = write!(
                 html,
                 "<article class=\"widget\" id=\"{}\"><h3>",

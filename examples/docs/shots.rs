@@ -1,5 +1,7 @@
 //! Pictures for the site: every gallery section, and single widgets for the guides.
-use crate::gallery::{self, characters, charts, fields, figures, guides, scenes, voice, workbench};
+use crate::gallery::{
+    self, characters, charts, fields, figures, glance, guides, scenes, voice, workbench,
+};
 use rusty_gui::platform::headless::HeadlessHost;
 use rusty_gui::{
     Canvas, Celebration, CommandDial, Companion, CompanionPeek, CompanionState, Constraints,
@@ -302,9 +304,18 @@ pub fn render(out: &Path) -> Result<(), String> {
         }
         println!("docs: rendered {section}");
     }
+    type Picture = (&'static str, u32, Box<dyn Fn() -> Box<dyn Widget>>);
+    let mut all: Vec<Picture> = vec![];
     for (widget, make) in widgets() {
+        all.push((widget, WIDTHS[0].0, Box::new(make)));
+    }
+    // Three sizes stand side by side.
+    for (subject, make) in glance::samples() {
+        all.push((subject, 760, Box::new(move || glance::Board::of(make))));
+    }
+    for (widget, desktop, make) in all {
         for (mode, name) in MODES {
-            for (width, suffix) in WIDTHS {
+            for (width, suffix) in [(desktop, WIDTHS[0].1), WIDTHS[1]] {
                 let theme = match mode {
                     ThemeMode::Dark => Theme::default_dark(),
                     ThemeMode::Light => Theme::default_light(),

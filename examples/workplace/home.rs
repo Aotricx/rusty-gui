@@ -111,6 +111,7 @@ pub struct Home {
     files: Block,
     tomorrow: Block,
     work: Block,
+    offers: Block,
 }
 impl Home {
     pub fn new(desk: Desk) -> (Self, impl Widget + 'static) {
@@ -151,6 +152,7 @@ impl Home {
             mail: Block::new("Unread mail", "Everything is read.", true),
             chats: Block::new("Unread messages", "Nobody is waiting for you.", false),
             tomorrow: Block::new("Tomorrow", "Nothing planned.", false),
+            offers: Block::new("From extensions", "No extension panels available.", false),
             work: Block::new("Assistant", "No conversations yet.", false),
             files: Block::new("Changed files", "No file was changed lately.", false),
             desk,
@@ -175,7 +177,8 @@ impl Home {
             .push(head)
             .push_sized(home.actions.clone(), rest())
             .push_sized(home.next.clone(), rest())
-            .push_sized(blocks, rest());
+            .push_sized(blocks, rest())
+            .push_sized(home.offers.view("From extensions"), rest());
         let view = Scrollable::new(page(all, 1_080.));
         (home, view)
     }
@@ -268,6 +271,7 @@ impl Screen for Home {
             &self.files,
             &self.tomorrow,
             &self.work,
+            &self.offers,
         ] {
             if let Some(target) = block.chosen() {
                 self.desk.go(target.clone());
@@ -327,6 +331,7 @@ impl Screen for Home {
                 &mut self.files,
                 &mut self.tomorrow,
                 &mut self.work,
+                &mut self.offers,
             ] {
                 block.wait();
             }
@@ -436,11 +441,36 @@ impl Screen for Home {
             (row, Target::File(f.id))
         });
         self.files.set(rows.collect());
+        let offers = data
+            .extensions
+            .iter()
+            .enumerate()
+            .filter_map(|(index, ext)| {
+                let description = ext.panel_offer()?;
+                let latest = data
+                    .extension_storage
+                    .records(ext.id)
+                    .last()
+                    .map(String::as_str)
+                    .unwrap_or(description);
+                let row = ListRowItem::new(ext.id, ext.name)
+                    .with_description(rusty_gui::untrusted::display_text(latest).into_owned())
+                    .with_meta("Open panel");
+                Some((row, Target::Page("extension-panel", index as u64)))
+            });
+        self.offers.set(offers.collect());
     }
 }
 
 /// The last message of a chat on one line.
 pub fn preview(data: &Data, chat: &Chat) -> String {
+    if !data.settings.chat_previews {
+        return if chat.group {
+            format!("{} members", chat.people.len())
+        } else {
+            "Direct message".into()
+        };
+    }
     let Some(last) = chat.last() else {
         return "No messages yet".into();
     };

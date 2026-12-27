@@ -14,7 +14,7 @@ pub use waveform::{Waveform, WaveformStyle};
 use std::time::Duration;
 
 /// Minutes and seconds, with hours only when there are any.
-fn clock(at: Duration) -> String {
+pub(crate) fn clock(at: Duration) -> String {
     let s = at.as_secs();
     if s >= 3600 {
         format!("{}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60)

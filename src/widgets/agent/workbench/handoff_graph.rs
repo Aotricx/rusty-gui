@@ -20,6 +20,8 @@ const TRAVEL_MS: f32 = 2000.;
 const STATUS: u64 = 1;
 const OPEN: u64 = 2;
 const NOTE: u64 = 3;
+// One stable action per contributor so an update cannot redirect a press.
+const INSPECT: u64 = 10;
 const AGENT: u64 = 100;
 const LINE: u64 = 1000;
 
@@ -32,7 +34,7 @@ pub enum HandoffState {
     Passing,
     /// The other agent has it.
     Accepted,
-    /// The other agent sent it back to be changed.
+    /// `from` sends it back to `to` to be changed.
     Returned,
 }
 
@@ -130,6 +132,13 @@ pub struct HandoffGraph {
     selected: Option<String>,
     opened: Option<String>,
     travel: f32,
+    join: Option<Join>,
+}
+
+#[derive(Debug)]
+struct Join {
+    recipient: String,
+    contributors: Vec<String>,
 }
 
 /// A connection between two agents with everything that went over it.
@@ -169,6 +178,7 @@ impl HandoffGraph {
             selected: None,
             opened: None,
             travel: 0.,
+            join: None,
         };
         for a in agents {
             this.push_agent(a);
@@ -182,6 +192,27 @@ impl HandoffGraph {
     #[must_use]
     pub fn with_title(mut self, title: impl AsRef<str>) -> Self {
         self.title = one_line(title.as_ref());
+        self
+    }
+    /// Track one expected delivery from each distinct contributor. Only the newest
+    /// retained handoff to this recipient counts. A missing handoff remains outstanding.
+    /// The first outstanding contributor can be inspected directly from the heading.
+    #[must_use]
+    pub fn with_join(
+        mut self,
+        recipient: &str,
+        contributors: impl IntoIterator<Item = impl AsRef<str>>,
+    ) -> Self {
+        let mut seen = HashSet::new();
+        let contributors: Vec<_> = contributors
+            .into_iter()
+            .map(|id| id.as_ref().to_owned())
+            .filter(|id| id != recipient && seen.insert(id.clone()))
+            .collect();
+        self.join = (!contributors.is_empty()).then(|| Join {
+            recipient: recipient.to_owned(),
+            contributors,
+        });
         self
     }
     /// Selects an agent.
@@ -570,16 +601,65 @@ impl HandoffGraph {
             .collect();
         (skipped, last)
     }
+    fn join_status(&self) -> Option<(String, Option<usize>)> {
+        let join = self.join.as_ref()?;
+        let target = &self.agents[self.agent(&join.recipient)?].name;
+        let mut latest = HashMap::new();
+        for h in &self.handoffs {
+            if h.to == join.recipient {
+                latest.insert(&h.from, h);
+            }
+        }
+        let mut received = 0;
+        let mut first = None;
+        for source in &join.contributors {
+            let delivery = latest.get(source).copied();
+            if delivery.is_some_and(|h| h.state == HandoffState::Accepted) {
+                received += 1;
+            } else if first.is_none() {
+                first = Some((self.agent(source), delivery));
+            }
+        }
+        let mut text = format!(
+            "{target} received {received} of {}.",
+            join.contributors.len()
+        );
+        let Some((index, delivery)) = first else {
+            return Some((text, None));
+        };
+        let name = index.map_or("a contributor", |i| self.agents[i].name.as_str());
+        let reason = match delivery {
+            Some(h) if h.state == HandoffState::Returned => {
+                format!("{name} sent “{}” back.", h.what)
+            }
+            Some(h) if h.state == HandoffState::Passing => {
+                format!("“{}” is on its way from {name}.", h.what)
+            }
+            Some(h) => format!("Waiting for “{}” from {name}.", h.what),
+            None => format!("Waiting for {name}."),
+        };
+        text.push(' ');
+        text.push_str(&reason);
+        Some((text, index))
+    }
+
+    // The graph paints only the latest parcel per wire. Earlier parcels must not keep
+    // a settled window alive or appear as the current work in the heading.
+    fn moving(&self) -> Option<&Handoff> {
+        let mut seen = HashSet::new();
+        self.handoffs.iter().rev().find(|h| {
+            seen.insert((&h.from, &h.to))
+                && h.state == HandoffState::Passing
+                && h.from != h.to
+                && self.agent(&h.from).is_some()
+                && self.agent(&h.to).is_some()
+        })
+    }
     fn summary(&self) -> String {
         if self.agents.is_empty() {
             return "No agents yet".into();
         }
-        let moving = self.handoffs.iter().rev().find(|h| {
-            h.state == HandoffState::Passing
-                && self.agent(&h.from).is_some()
-                && self.agent(&h.to).is_some()
-        });
-        if let Some(h) = moving {
+        if let Some(h) = self.moving() {
             let name = |id| self.agent(id).map_or("", |i| &self.agents[i].name);
             return format!(
                 "{} is passing “{}” to {}",
@@ -593,10 +673,19 @@ impl HandoffGraph {
             .iter()
             .filter(|a| a.state == ActivityState::Working)
             .count();
-        format!(
+        let mut text = format!(
             "{}, {working} working",
             count(self.agents.len(), "agent", "agents")
-        )
+        );
+        let failed = self
+            .agents
+            .iter()
+            .filter(|a| a.state == ActivityState::Failed)
+            .count();
+        if failed > 0 {
+            text.push_str(&format!(", {failed} failed"));
+        }
+        text
     }
 
     fn paint_box(&self, d: &mut Doc, i: usize, r: Rect, m: &Metrics, t: &Theme) {
@@ -660,16 +749,25 @@ impl HandoffGraph {
         let button = "Open";
         let bw = super::button_width(button, m, ctx);
         let title = format!("{}, {}", a.name, a.state.label().to_lowercase());
-        let head = Rect::new(ix, yy, (iw - bw - s.s2).max(1.), m.row);
-        d.strong(head, &title, m.copy, p.text);
+        let beside = (iw - bw - s.s2).max(1.);
+        // A name too long to stand beside the button is shown whole, with the button below.
+        let fits = width_of(&title, m.copy, FontWeight::SemiBold) <= beside;
+        let open = if fits {
+            d.strong(Rect::new(ix, yy, beside, m.row), &title, m.copy, p.text);
+            Rect::new(ix + iw - bw, yy, bw, m.row)
+        } else {
+            yy += s.s1;
+            yy += d.para(ix, yy, iw, &title, m.copy, p.text) + s.s1;
+            Rect::new(ix, yy, bw, m.row)
+        };
         d.stop(
-            Stop::new(
-                OPEN,
-                Rect::new(ix + iw - bw, yy, bw, m.row),
-                format!("Open {}", a.name),
-            )
-            .labelled(button)
-            .chrome(Chrome::Button(ButtonVariant::Ghost)),
+            Stop::new(OPEN, open, format!("Open {}", a.name))
+                .labelled(button)
+                .chrome(Chrome::Button(if fits {
+                    ButtonVariant::Ghost
+                } else {
+                    ButtonVariant::Secondary
+                })),
         );
         yy += m.row + s.s1;
         if !a.task.is_empty() {
@@ -895,9 +993,38 @@ impl Model for HandoffGraph {
         let line = font::line_height(m.copy);
         d.strong(Rect::new(x, y, iw, line), &self.title, m.copy, p.text);
         y += line;
-        let status = Rect::new(x, y, iw, font::line_height(m.label));
-        status_line(&mut d, STATUS, status, &self.summary(), p.muted, &m);
-        y = status.bottom() + s.s4;
+        if let Some((text, inspect)) = self.join_status() {
+            y += s.s1;
+            let button = inspect.map(|i| (i, format!("Inspect {}", self.agents[i].name)));
+            let bw = button
+                .as_ref()
+                .map_or(0., |(_, label)| super::button_width(label, &m, ctx).min(iw));
+            let beside = button.is_some()
+                && iw - bw - s.s3
+                    >= (s.s8 * 10.).max(width_of(&self.title, m.copy, FontWeight::Medium));
+            let width = if beside { iw - bw - s.s3 } else { iw };
+            let h = d.para(x, y, width, &text, m.copy, p.muted);
+            super::announce(&mut d, STATUS, Rect::new(x, y, width, h), &text);
+            if let Some((i, label)) = button {
+                let r = if beside {
+                    Rect::new(x + iw - bw, y - line, bw, m.row)
+                } else {
+                    Rect::new(x, y + h + s.s2, if ctx.compact { iw } else { bw }, m.row)
+                };
+                d.stop(
+                    Stop::new(INSPECT + i as u64, r, label)
+                        .chrome(Chrome::Button(ButtonVariant::Secondary)),
+                );
+                y = (y + h).max(r.bottom());
+            } else {
+                y += h;
+            }
+            y += s.s4;
+        } else {
+            let status = Rect::new(x, y, iw, font::line_height(m.label));
+            status_line(&mut d, STATUS, status, &self.summary(), p.muted, &m);
+            y = status.bottom() + s.s4;
+        }
 
         let wires = self.wires();
         let box_h = (line + font::line_height(m.label) + s.s2 * 2.).max(m.row);
@@ -1054,7 +1181,13 @@ impl Model for HandoffGraph {
         Some(EventResponse::HANDLED_REPAINT)
     }
     fn activate(&mut self, key: u64, _ctx: &UiContext<'_>) -> EventResponse {
-        if key == OPEN {
+        if (INSPECT..AGENT).contains(&key) {
+            let i = key - INSPECT;
+            if let Some(agent) = self.agents.get(i as usize) {
+                self.selected = Some(agent.id.clone());
+                self.shell.nav.focus_on(AGENT + i);
+            }
+        } else if key == OPEN {
             self.opened.clone_from(&self.selected);
         } else if let Some(a) = key
             .checked_sub(AGENT)
@@ -1080,13 +1213,7 @@ impl Model for HandoffGraph {
         }
     }
     fn animating(&self, ctx: &UiContext<'_>) -> bool {
-        !ctx.theme.motion.reduced
-            && self.handoffs.iter().any(|h| {
-                h.state == HandoffState::Passing
-                    && h.from != h.to
-                    && self.agent(&h.from).is_some()
-                    && self.agent(&h.to).is_some()
-            })
+        !ctx.theme.motion.reduced && self.moving().is_some()
     }
 }
 model_widget!(HandoffGraph);

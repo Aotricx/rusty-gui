@@ -42,9 +42,14 @@ fn waiting(turn: &Turn) -> bool {
     )
 }
 
-type Approvals = Rc<RefCell<HashMap<usize, Shared<Confirmation>>>>;
+pub(super) type Approvals = Rc<RefCell<HashMap<usize, Shared<Confirmation>>>>;
 
-fn turn_view(thread: &Thread, i: usize, approvals: &Approvals, stopped: bool) -> Box<dyn Widget> {
+pub(super) fn turn_view(
+    thread: &Thread,
+    i: usize,
+    approvals: Option<&Approvals>,
+    stopped: bool,
+) -> Box<dyn Widget> {
     let s = space();
     match &thread.turns[i] {
         Turn::Me { text, files, .. } => {
@@ -84,7 +89,9 @@ fn turn_view(thread: &Thread, i: usize, approvals: &Approvals, stopped: bool) ->
             if !text.is_empty() {
                 reply = reply.push_sized(MarkdownView::new(text).with_natural_size(true), rest());
             }
-            if *coming {
+            if *coming && approvals.is_none() {
+                reply = reply.push(Text::new("Answer in progress when opened").tone(Tone::Neutral));
+            } else if *coming {
                 reply = reply.push(StatusPill::new(ActivityState::Working));
             } else if stopped {
                 reply = reply.push(Text::new("Stopped").tone(Tone::Neutral));
@@ -101,6 +108,15 @@ fn turn_view(thread: &Thread, i: usize, approvals: &Approvals, stopped: bool) ->
                 Verdict::Waiting => ConfirmationState::Pending,
                 Verdict::Approved => ConfirmationState::Approved,
                 Verdict::Denied => ConfirmationState::Denied,
+            };
+            let Some(approvals) = approvals else {
+                return Box::new(
+                    Column::new()
+                        .with_gap(s.s1)
+                        .push(Text::new(title).weight(FontWeight::Medium))
+                        .push(Text::new(about))
+                        .push(Text::new(state.label()).tone(Tone::Neutral)),
+                );
             };
             let card = shared(
                 Confirmation::new(title, about)
@@ -122,6 +138,8 @@ pub struct Assistant {
     list: Shared<List>,
     new: Shared<Button>,
     sessions: Shared<Button>,
+    transcript: Shared<IconButton>,
+    access: Shared<IconButton>,
     models: Shared<IconButton>,
     autopilot: Shared<Button>,
     search: Shared<SearchField>,
@@ -136,6 +154,7 @@ pub struct Assistant {
     files: HashMap<u64, Attached>,
     again: Shared<Button>,
     offline: Slot,
+    warning: Slot,
     connect: Shared<Button>,
     model: Shared<ModelPicker>,
     attach: Shared<MenuButton>,
@@ -155,8 +174,14 @@ impl Assistant {
         );
         let new = shared(Button::new("New thread"));
         let autopilot = shared(Button::new("Autopilot"));
+        let access = shared(
+            IconButton::new(IconName::Lock, "Tool access").with_variant(IconButtonVariant::Ghost),
+        );
         let models = shared(IconButton::new(IconName::Settings, "Model settings"));
         let sessions = shared(Button::new("Sessions"));
+        let transcript = shared(
+            IconButton::new(IconName::Note, "Transcript").with_variant(IconButtonVariant::Ghost),
+        );
         let search = shared(
             SearchField::new()
                 .with_label("Find a thread")
@@ -185,6 +210,7 @@ impl Assistant {
         let attach = shared(MenuButton::new("Attach", []));
         let approvals = Approvals::default();
         let again = shared(Button::new("Try again").with_variant(ButtonVariant::Ghost));
+        let warning = slot(Space::fixed(0., 0.));
         let offline = slot(Space::fixed(0., 0.));
         let draft = slot(Space::fixed(0., 0.));
         let history = shared(WidgetList::new([], |_: &usize| Space::fill()));
@@ -192,16 +218,23 @@ impl Assistant {
             .with_gap(0.)
             .push_sized(offline.clone(), rest())
             .push_sized(history.clone(), Sizing::fill())
+            .push_sized(warning.clone(), rest())
             .push_sized(padded(draft.clone(), s.s4, s.s3), rest());
         let columns = shared(
             PageColumns::new()
                 .column(
                     PageColumn::new("Assistant", threads)
-                        .with_tools(new.clone())
+                        .with_tools(
+                            Row::new()
+                                .with_gap(s.s2)
+                                .push(access.clone())
+                                .push(new.clone()),
+                        )
                         .with_width(280., 340., 480.),
                 )
                 .column(
                     PageColumn::new("", Container::new(talk).with_max_width(820.).with_fill())
+                        .with_tools(transcript.clone())
                         .with_width(360., 720., 2000.),
                 ),
         );
@@ -211,6 +244,8 @@ impl Assistant {
             list,
             new,
             sessions,
+            transcript,
+            access,
             models,
             autopilot,
             search,
@@ -225,6 +260,7 @@ impl Assistant {
             files: HashMap::new(),
             again,
             offline,
+            warning,
             connect: shared(Button::new("Reconnect")),
             model,
             attach,
@@ -239,7 +275,7 @@ impl Assistant {
     fn routes(&self, thread: &Thread) {
         let mut model = self.model.borrow_mut();
         model.set_options(self.desk.store.borrow().models.routes(&thread.model));
-        model.set_selection("acme", &thread.model, "");
+        model.set_selection(super::models::provider_id(&thread.model), &thread.model, "");
     }
 
     fn show(&mut self, thread: &Thread) {
@@ -248,6 +284,7 @@ impl Assistant {
             return;
         }
         self.open = Some(id);
+        put(&self.warning, Space::fixed(0., 0.));
         self.approvals.borrow_mut().clear();
         self.routes(thread);
         self.turns = 0;
@@ -286,7 +323,12 @@ impl Assistant {
             } else if i == thread.turns.len() {
                 Box::new(Row::new().push(again.clone()))
             } else {
-                turn_view(thread, i, &approvals, stopped.borrow().contains(&(id, i)))
+                turn_view(
+                    thread,
+                    i,
+                    Some(&approvals),
+                    stopped.borrow().contains(&(id, i)),
+                )
             };
             Box::new(padded(row, s.s4, s.s1))
         };
@@ -376,6 +418,9 @@ impl Screen for Assistant {
             self.desk.go(Target::Page("autopilot", 0));
             return;
         }
+        if self.access.borrow_mut().was_clicked() {
+            self.desk.go(Target::Page("tool-access", 0));
+        }
         if self.models.borrow_mut().was_clicked() {
             self.desk.go(Target::Page("models", 0));
             return;
@@ -410,6 +455,10 @@ impl Screen for Assistant {
             root.repaint();
         }
         let Some(id) = self.open else { return };
+        if self.transcript.borrow_mut().was_clicked() {
+            self.desk.go(Target::Page("transcript", id));
+            return;
+        }
         if let Some(pick) = self.model.borrow_mut().take_changed() {
             let mut data = self.desk.store.borrow_mut();
             if let Some(thread) = data.thread_mut(id) {
@@ -425,7 +474,13 @@ impl Screen for Assistant {
         if let Some(key) = picked {
             if let Some(file) = self.files.get(&key) {
                 let mut input = self.input.borrow_mut();
-                if !input.attachments().contains(&file.name) {
+                if let Err(why) = file.check(input.attachments().len()) {
+                    put(
+                        &self.warning,
+                        padded(Text::new(why).tone(Tone::Warning), space().s4, 0.),
+                    );
+                } else if !input.attachments().contains(&file.name) {
+                    put(&self.warning, Space::fixed(0., 0.));
                     self.staged.entry(id).or_default().push(file.clone());
                     input.add_attachment(&file.name);
                 }
@@ -434,6 +489,7 @@ impl Screen for Assistant {
         }
         let question = self.input.borrow_mut().take_submitted();
         if let Some(question) = question {
+            put(&self.warning, Space::fixed(0., 0.));
             self.send(id, question);
         } else if self.again.borrow_mut().was_clicked() {
             self.retry(id);
@@ -466,7 +522,11 @@ impl Screen for Assistant {
         });
         let input = self.input.borrow();
         if let Some(files) = self.staged.get_mut(&id) {
+            let before = files.len();
             files.retain(|file| input.attachments().contains(&file.name));
+            if before != files.len() {
+                put(&self.warning, Space::fixed(0., 0.));
+            }
         }
         if let Some(thread) = data.thread_mut(id) {
             if thread.draft != input.value() {

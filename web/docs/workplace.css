@@ -1,4 +1,10 @@
 [data-demo-workplace] .work-phone { display: none; }
+[data-demo-workplace] .work-preview .shot {
+  overflow: hidden;
+  border: var(--stroke) solid var(--border);
+  border-radius: var(--r-lg);
+}
+[data-demo-workplace] .work-preview .demo__action { margin-top: var(--s2); }
 [data-demo-workplace] .demo__action { height: var(--h-touch); }
 [data-demo-workplace] .demo__action[hidden] { display: none; }
 [data-demo-workplace] .demo__bar { height: auto; padding: var(--s2); }

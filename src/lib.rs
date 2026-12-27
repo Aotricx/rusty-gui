@@ -138,11 +138,12 @@ pub use widgets::agent::quota_window::{QuotaWindow, ResetState};
 pub use widgets::agent::workbench::{
     AnswerState, AnswerVote, CatalogTool, CompareEvent, ComparedAnswer, ComputerStep,
     ComputerSteps, ComputerStepsEvent, ContextMap, ContextPart, CostEvent, CostMeter, CostOutlook,
-    EvalBoard, EvalCase, EvalEvent, EvalScore, Handoff, HandoffAgent, HandoffGraph, HandoffState,
-    ImageGeneration, ImageGenerationEvent, ImageGenerationState, MemoryEntry, MemoryEvent,
-    MemoryList, Passage, PassageUse, PromptTemplate, PromptVariable, ResponseCompare,
-    RetrievalEvent, RetrievalView, ScoreChange, ScoredToken, StepAction, TokenEvent, TokenView,
-    ToolCatalog, ToolCatalogEvent, ToolEffect, ToolPermission, VariableKind,
+    EvalBoard, EvalCase, EvalEvent, EvalScore, Handoff, HandoffAgent, HandoffCard, HandoffGraph,
+    HandoffRequest, HandoffState, ImageGeneration, ImageGenerationEvent, ImageGenerationState,
+    MemoryEntry, MemoryEvent, MemoryList, Passage, PassageUse, PromptTemplate, PromptVariable,
+    ResponseCompare, RetrievalEvent, RetrievalView, ScoreChange, ScoredToken, StepAction,
+    TokenEvent, TokenView, ToolCatalog, ToolCatalogEvent, ToolEffect, ToolPermission, ToolSpan,
+    ToolWaterfall, UsageStream, UsageTurn, VariableKind, VoiceTurn, VoiceTurns,
 };
 pub use widgets::avatar::AvatarPair;
 pub use widgets::busy_rows::{BusyRow, BusyRows, BusyStatus};
@@ -220,7 +221,7 @@ pub use widgets::{ThemeTile, ThemeTileAction};
 // Sound made visible.
 pub use widgets::{
     ActivityCalendar, AnimatedNumber, BarChart, BarDirection, Gauge, GaugeZone, GlowFrame,
-    NumberSize, SeriesChart, ZoneTone,
+    NumberSize, SeriesChart, SeriesState, ZoneTone,
 };
 pub use widgets::{AttachmentAction, AttachmentEvent, AttachmentItem, AttachmentTray, file_size};
 pub use widgets::{BubbleGroup, BubbleSide, MessageBubble};
@@ -278,8 +279,12 @@ mod guide_pages {
     struct Figures;
     #[doc = include_str!("../docs/site/scenes.md")]
     struct Scenes;
+    #[doc = include_str!("../docs/site/glance.md")]
+    struct Glance;
     #[doc = include_str!("../docs/site/glance-travel.md")]
     struct GlanceTravel;
+    #[doc = include_str!("../docs/site/glance-home.md")]
+    struct GlanceHome;
     #[doc = include_str!("../docs/site/fields.md")]
     struct Fields;
     #[doc = include_str!("../docs/site/guides.md")]

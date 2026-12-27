@@ -18,7 +18,7 @@ const TIDES: &str = r#"[
 ]"#;
 
 const POLLS: &str = r#"[
- {"type":"text","label":"Prepare a question for a show of hands. It stays in this panel."},
+ {"type":"text","label":"Your latest poll question also appears on Home."},
  {"type":"multiline","id":"name","label":"Question"},
  {"type":"button","id":"create","style":"main","label":"Create poll"},
  {"type":"button","id":"refresh","label":"Refresh results","style":"quiet"},
@@ -101,7 +101,7 @@ impl Screen for ExtensionPanel {
             .extensions
             .get(*i as usize)
             .cloned();
-        let Some(ext) = ext.filter(|e| e.installed && e.on) else {
+        let Some(ext) = ext.filter(|e| e.panel_offer().is_some()) else {
             self.unavailable();
             return;
         };
@@ -174,7 +174,7 @@ impl Screen for ExtensionPanel {
             .borrow()
             .extensions
             .iter()
-            .any(|e| e.id == id && e.installed && e.on)
+            .any(|e| e.id == id && e.panel_offer().is_some())
         {
             self.unavailable();
             return;
@@ -246,7 +246,7 @@ impl Screen for ExtensionPanel {
         if !data
             .extensions
             .iter()
-            .any(|e| e.id == id && e.installed && e.on)
+            .any(|e| e.id == id && e.panel_offer().is_some())
         {
             self.unavailable();
             return;

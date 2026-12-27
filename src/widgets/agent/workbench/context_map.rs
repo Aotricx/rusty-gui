@@ -60,7 +60,7 @@ impl ContextMap {
         Self {
             shell: Shell::new(),
             limit,
-            group: group_separator(),
+            group: super::report::group_separator(),
             parts,
             reserve: 0,
             used,
@@ -77,13 +77,7 @@ impl ContextMap {
         self
     }
     fn number(&self, n: u128) -> String {
-        let mut text = n.to_string();
-        let mut i = text.len();
-        while i > 3 {
-            i -= 3;
-            text.insert(i, self.group);
-        }
-        text
+        super::report::grouped(n, self.group)
     }
     fn summary(&self) -> String {
         let mut losses = self.loss.iter().enumerate().filter(|(_, n)| **n > 0);
@@ -147,16 +141,6 @@ impl ContextMap {
     #[must_use]
     pub fn open(&self) -> Option<usize> {
         self.open
-    }
-}
-// The platform supplies a language tag. Apps with a regional override can set it directly.
-fn group_separator() -> char {
-    let tag = crate::platform::locale::language().unwrap_or_default();
-    match tag.split(['_', '-', '.']).next().unwrap_or_default() {
-        "de" | "it" | "es" | "pt" | "nl" | "da" | "el" | "tr" => '.',
-        "fr" => '\u{202f}',
-        "pl" | "ru" | "sv" | "fi" | "nb" | "cs" => '\u{a0}',
-        _ => ',',
     }
 }
 impl Model for ContextMap {

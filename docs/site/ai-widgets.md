@@ -20,10 +20,10 @@ caption: The gallery section, running here. A script stands in for the model.
 | Compare two to four answers | [`ResponseCompare`](#responsecompare) |
 | See how sure a model was of each word | [`TokenView`](#tokenview) |
 | Fill in a prompt with gaps | [`PromptTemplate`](#prompttemplate) |
-| Look after what an agent remembers | [`MemoryList`](#memorylist) |
+| See which memories shaped an answer and retry without one | [`MemoryList`](#memorylist) |
 | Follow a picture being generated | [`ImageGeneration`](#imagegeneration) |
 | Compare test scores of models | [`EvalBoard`](#evalboard) |
-| See who gives work to whom | [`HandoffGraph`](#handoffgraph) |
+| See who gives work to whom and which delivery is missing | [`HandoffGraph`](#handoffgraph) |
 | Replay what an agent did on a screen | [`ComputerSteps`](#computersteps) |
 | See what a search found and what was used | [`RetrievalView`](#retrievalview) |
 | Watch spending against a limit | [`CostMeter`](#costmeter) |
@@ -185,6 +185,38 @@ assert_eq!(memories.take_event(), Some(MemoryEvent::Forgotten("food".into())));
 - **Events.** `MemoryEvent::Pinned`, `Edited` with the new text, and `Forgotten`, which is sent when the time to undo has passed and never before.
 - **Keyboard.** Enter opens a row. While editing, Enter saves and Escape keeps the old text. In the search, Escape clears it.
 
+### Try an answer without one memory
+
+A route skips the ridge. Open **Avoid steep paths** to see when you asked for level ground. If that preference only applied to an earlier trip, choose **Try without this**. The next request leaves it out once. The saved preference stays available.
+
+```shot
+name: widget-answer-memory
+frame: window
+alt: A route suggestion with two memories used, the original request for level ground and a button to retry without that preference
+```
+
+```rust
+use rusty_gui::prelude::*;
+
+let mut list = MemoryList::new(vec![
+    MemoryEntry::new("slope", "Avoid steep paths"),
+    MemoryEntry::new("water", "Prefer walks by the water"),
+]).with_answer("Stay on the towpath.", ["slope", "water"]);
+
+if let Some(omit) = list.take_retry_without() {
+    // The application supplies a new answer using only the remaining memories.
+    if omit == "slope" {
+        list.set_answer("Return along the river after the climb.", ["water"]);
+    } else {
+        list.set_answer("Take the level meadow path.", ["slope"]);
+    }
+}
+```
+
+Tap a row or use Tab and Enter to open it, then activate **Try without this**. After the retry, **Without** names the omitted memory. **Put back** restores the preceding answer locally while that memory is still available and unchanged. It keeps one previous answer. Tap the segmented control or press Left and Right to switch between **Used here** and **All**. The full list supports search, edits and forgetting. A retry emits no deletion event. Call `retry_failed` if the request fails so the person can try again.
+
+Supply the memories as they were when the answer was made and the IDs the app recorded. The list cannot infer which facts mattered. It counts missing or changed entries without attributing new text to the old answer. Try `--widget answer-memory`.
+
 ## ImageGeneration
 
 A picture on its way: a field of tiles that fills with the progress, then the picture going from coarse to sharp, then its variants to choose from. The number of filled tiles is the progress, so a still image tells it too.
@@ -310,6 +342,35 @@ if let Some(id) = graph.take_opened() {
 - **States.** An agent has an `ActivityState` and a few words about its task. A handoff is `Waiting`, `Passing`, `Accepted` or `Returned`. Selecting an agent brings out its connections and lists what it got and gave.
 - **Events.** `take_opened()` returns the agent the person asked to see.
 - **Keyboard.** The arrow keys go to the nearest agent in that direction and select it. Enter opens it.
+
+### When several agents contribute to one task
+
+The editor needs both legs of a journey. The graph names the first missing delivery, even when the sender has yet to report a handoff. Select **Inspect Ferries** to see what the agent is working on and what it has exchanged.
+
+```shot
+name: widget-agent-join
+frame: window
+alt: The editor has the road route and still needs a timetable from Ferries
+```
+
+```rust
+use rusty_gui::prelude::*;
+
+let mut graph = HandoffGraph::new(
+    vec![
+        HandoffAgent::new("land", "Roads"),
+        HandoffAgent::new("sea", "Ferries"),
+        HandoffAgent::new("join", "Editor"),
+    ],
+    vec![
+        Handoff::new("land", "join", "Route").with_state(HandoffState::Accepted),
+        Handoff::new("sea", "join", "Timetable").with_state(HandoffState::Waiting),
+    ],
+).with_join("join", ["land", "sea"]);
+graph.set_handoff_state("sea", "join", HandoffState::Accepted);
+```
+
+Tap Inspect or press Tab and Enter to select the contributor. Enter again requests their page. Each distinct contributor counts once. The newest retained handoff to the recipient must be accepted. Missing records stay outstanding. The graph displays up to 48 agents and keeps the last 400 handoffs. The host decides when work can continue. Try `--widget agent-join`.
 
 ## ComputerSteps
 

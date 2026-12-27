@@ -11,9 +11,13 @@ caption: Try the controls in the live gallery. Changes stay in the sample.
 
 | You want to | Use |
 | --- | --- |
+| Filter a table or reveal follow-up fields | [`QueryBuilder`](#querybuilder) |
 | Find time for a group | [`Availability`](#availability) |
 | Trim a clip at a marked time | [`RangeSlider`](#rangeslider) |
 | Record or clear a keyboard shortcut | [`ShortcutRecorder`](#shortcutrecorder) |
+| Review and edit permissions by role | [`PermissionMatrix`](#permissionmatrix) |
+| Set a repeating event or reminder | [`RepeatEditor`](#repeateditor) |
+| Check text contrast on a background | [`ColorPicker`](#colorpicker) |
 
 ## Availability
 
@@ -60,7 +64,7 @@ let clip = RangeSlider::new(0., 120., 24., 92.)
 assert_eq!(clip.range(), (24., 92.));
 ```
 
-Hover a cue to read its name. Tap the strip to move the closer end to the nearest cue, or drag the rail between the handles to move both. Tab switches ends, Page Up and Page Down jump between cues and arrows fine-tune. The step and minimum gap still apply. Use the same units for peaks along the strip, cues and range. The app applies the cut.
+Hover a cue to read its name. Tap the strip to move the closer end to the nearest cue, or drag the rail between the handles to move both. Tab switches ends, Page Up and Page Down jump between cues and arrows fine-tune. The step and minimum gap still apply. A final cue at the maximum is selectable even when the last step is only partial. Use the same units for peaks along the strip, cues and range. The app applies the cut.
 
 ## ShortcutRecorder
 
@@ -80,3 +84,112 @@ assert!(!shortcut.recording());
 ```
 
 Choose Record shortcut by touch, click or Enter, then press a combination on a hardware keyboard. Escape, Tab, Cancel and loss of focus leave the old value intact. Supply `with_suggestions` for touch alone. Forward keys before application shortcuts while `recording()` is true. After `take_changed()`, check `value()` for conflicts before binding it. System shortcuts may never reach the app.
+
+Call `set_conflict(Some("Used by Search"))` to announce a collision or `set_conflict(None)` to clear it. A different shortcut clears the warning automatically. `set_value` restores a default without reporting an edit. Printable keys need Ctrl, Alt or Command unless you opt in with `with_plain_keys(true)`. Function keys work on their own.
+
+## PermissionMatrix
+
+Compare what each role can do and change individual grants without disturbing locked settings.
+
+```shot
+name: widget-permissions
+frame: window
+alt: Guest, editor and owner columns with checks, dashes and locks across five actions
+```
+
+```rust
+use rusty_gui::prelude::*;
+
+let draft = PermissionMatrix::new(["Guest", "Editor"], ["Read", "Edit"])
+    .with_grant(0, 0, true).with_lock(0, 1);
+assert_eq!(draft.granted(0, 0), Some(true));
+```
+
+Tap a cell or use Tab and Space to toggle a grant. At large text sizes each permission sits above the row of roles. A check means allowed, a dash means off and a lock keeps the current setting. Tap a role name to reveal All and None. These only affect unlocked cells in that role. Use `with_lock_reason` to explain a policy on hover, tap and keyboard focus. Wide tables break into groups of columns. The indices in `granted(role, action)` start at zero. After `take_changed()` validate and authorize the draft in the host before saving it.
+
+## RepeatEditor
+
+Read a repeat rule in plain words as you choose a frequency, interval, weekdays and when the series ends.
+
+```shot
+name: widget-repeat
+frame: window
+alt: A reminder every two weeks on Monday, Wednesday and Friday
+```
+
+```rust
+use rusty_gui::prelude::*;
+
+let start = SimpleDate { year: 2026, month: 6, day: 17 };
+let editor = RepeatEditor::new().with_start(start).with_rule(RepeatRule {
+    frequency: Frequency::MonthlyWeekday,
+    end: RepeatEnd::After(3),
+    ..RepeatRule::default()
+});
+let dates: Vec<_> = editor.value().dates(start).collect();
+assert_eq!(dates[1].day, 15); // Third Wednesday of July
+```
+
+Tap or use Tab and Space to pick a frequency, change the interval or toggle days. The week starts according to the current locale. `weekdays()` counts Monday as zero. When the end choices need more room, use the Ends menu. Weekdays wrap onto another row when seven touch targets do not fit. Monthly events can use the day number or the ordinal weekday of the start. Choose no end, an inclusive last date or an occurrence count. Arrow Down opens the calendar. Escape closes it.
+
+Check `is_valid()` before saving `value()`. Restore with `set_value`. Store the start separately. A saved rule remembers the first day of the week independently of later locale changes. A day number missing from a month moves to its last day, including February 29 in a common year. The next month uses the original number again. A fifth weekday skips months without one. Use `dates(start).take(n)` to preview the next dates. Apply local time and daylight saving rules in the app.
+
+## ColorPicker
+
+Preview a color against a background and see whether it has enough contrast for ordinary or large text.
+
+```shot
+name: widget-contrast
+frame: window
+alt: The live caption color, a sample on the chosen background and its contrast ratio
+```
+
+```rust
+use rusty_gui::prelude::*;
+
+let palette = Theme::default_light().palette;
+let picker = ColorPicker::new(palette.accent_ink)
+    .with_contrast_against(palette.surface);
+assert!(picker.contrast_ratio().is_some());
+```
+
+Drag the shade and hue, tap a preset or edit the hex value. Tab between controls and adjust with arrows. The spoken status and sample follow the last valid color. The check compares opaque RGB colors at 4.5 to 1 for ordinary text and 3 to 1 for large text. The app supplies the final background after compositing. Clear it with `set_contrast_against(None)` to hide the preview.
+
+## QueryBuilder
+
+Describe when a review needs a follow-up, then use the same rule to show extra form fields and filter the table.
+
+```shot
+name: widget-review-rule
+frame: window
+alt: Open reviews with either no owner or a due date before June 17, followed by the matching reviews
+```
+
+```rust
+use rusty_gui::prelude::*;
+
+let fields = [
+    QueryField::new("status", "Status", QueryKind::Choice(vec!["Open".into(), "Closed".into()])),
+    QueryField::new("owner", "Owner", QueryKind::Text),
+    QueryField::new("due", "Due date", QueryKind::Date),
+];
+let rule = QueryRule::All(vec![
+    QueryRule::test("status", QueryOp::Is, "Open"),
+    QueryRule::Any(vec![
+        QueryRule::test("owner", QueryOp::Empty, ""),
+        QueryRule::test("due", QueryOp::Before, "2026-06-17"),
+    ]),
+]);
+let editor = QueryBuilder::new(fields).with_value(rule);
+assert!(editor.matches(|key| match key {
+    "status" => Some("Open"),
+    "due" => Some("2026-06-20"),
+    _ => None, // No owner
+}));
+```
+
+For a long filter, choose **Full rule** to read the whole sentence. Choose **All** to require every condition or **Any** to allow alternatives. Use **Add** on the group you want to extend. Under **Edit**, move a row up or down, into a neighboring group or out one level. Removing a group removes its children too. **Undo** restores them together. Tap a control or use Tab, arrow keys and Enter. Escape closes the current menu or calendar. Give the editor its measured height in the page's scrolling column.
+
+Use stable field IDs. The field kind chooses the editor and comparisons. Narrow the list with `QueryField::with_comparisons` and replace the standard labels with `QueryBuilder::with_words`. Supply dates as `YYYY-MM-DD`, numbers as finite decimal strings and yes/no values as `true` or `false`. Text and choices are case-sensitive. An absent or blank value counts as empty.
+
+Save `value().clone()` after `take_changed()` and load with `set_value`. The tree keeps missing field IDs and their operands. Empty groups, unfinished tests and unavailable fields block matching across the whole rule, even in **Any**. Check `is_valid()` before applying a draft. The app supplies the reference date and handles storage.

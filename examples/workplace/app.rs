@@ -31,6 +31,8 @@
 pub mod accounts;
 #[path = "assistant.rs"]
 pub mod assistant;
+#[path = "attachments.rs"]
+mod attachments;
 #[path = "calendar.rs"]
 pub mod calendar;
 #[path = "chat.rs"]
@@ -129,6 +131,15 @@ pub mod me;
 pub mod models;
 #[path = "notices.rs"]
 pub mod notices;
+#[path = "profiles.rs"]
+mod profiles;
+#[path = "provider_setup.rs"]
+pub mod provider_setup;
+#[path = "transcript.rs"]
+pub mod transcript;
+use profiles::build;
+#[path = "navigation.rs"]
+pub mod navigation;
 #[path = "pdf_notes.rs"]
 pub mod pdf_notes;
 #[path = "preview.rs"]
@@ -139,6 +150,8 @@ pub mod providers;
 pub mod spelling;
 #[path = "themes.rs"]
 pub mod themes;
+#[path = "tool_access.rs"]
+pub mod tool_access;
 #[path = "transfer.rs"]
 pub mod transfer;
 #[path = "updates.rs"]
@@ -147,7 +160,10 @@ pub mod updates;
 pub mod workspace;
 use data::*;
 use parts::*;
-use rusty_gui::{platform::headless::HeadlessHost, prelude::*};
+use rusty_gui::{
+    platform::{headless::HeadlessHost, notify::FakeNotifications},
+    prelude::*,
+};
 use std::{
     cell::{Cell, RefCell},
     rc::Rc,
@@ -185,6 +201,10 @@ pub const SCREENS: &[(&str, &str)] = &[
     ("storage-full", "Free up space for uploads"),
     ("providers", "Sample provider keys"),
     ("console", "Developer console and event log"),
+    ("tool-access", "Folder access and past decisions"),
+    ("navigation", "Choose the rail side and phone places"),
+    ("provider-setup", "Set up an assistant provider"),
+    ("transcript", "Read a session from the start"),
     ("models", "Choose the default assistant model"),
     ("transfer", "Preview archived assistant conversations"),
     ("workspace", "Review edits to a private copy of a note"),
@@ -202,6 +222,7 @@ pub const SCREENS: &[(&str, &str)] = &[
     ("extension-storage", "Space used by an extension"),
     ("background", "Picture and motion preferences"),
     ("home", "What today brings"),
+    ("home-extensions", "Extension panels on Home"),
     ("welcome", "First steps on the team"),
     ("chat", "A group with a long history"),
     ("new-chat", "Choose the people of a new chat"),
@@ -210,6 +231,8 @@ pub const SCREENS: &[(&str, &str)] = &[
     ("person", "Who somebody is"),
     ("participants", "Programs that take part in chats"),
     ("mail", "The inbox"),
+    ("older-mail", "Loading older mail"),
+    ("mail-job", "Moving mail to the archive"),
     ("message", "A conversation"),
     ("receipt", "A missing delivery receipt"),
     ("compose", "An answer that is written"),
@@ -234,6 +257,8 @@ pub const SCREENS: &[(&str, &str)] = &[
     ("picture", "A picture in the exhibition"),
     ("preview", "A picture that came with a mail"),
     ("pdf", "A guide with notes"),
+    ("pdf-contents", "Chapters of the guide"),
+    ("attachment-limit", "Choose a smaller attachment"),
     ("pdf-notes", "All notes in a document"),
     ("pdf-conflict", "Two edits to a document note"),
     ("assistant", "Assistant threads"),
@@ -246,8 +271,10 @@ pub const SCREENS: &[(&str, &str)] = &[
     ("appearance", "Theme, spacing and text"),
     ("themes", "Every theme, favorites first"),
     ("me", "The menu of the own account"),
+    ("private", "The private inbox"),
     ("photo", "Choosing the own photo"),
     ("settings-alerts", "Alerts and quiet hours"),
+    ("settings-previews", "Choose chat and note previews"),
     ("settings-mail", "Choose whose pictures are loaded"),
     ("connections", "Accounts and services"),
     ("sign-in", "Signing back in"),
@@ -258,6 +285,10 @@ pub const SCREENS: &[(&str, &str)] = &[
 pub const PAGES: &[(&str, &str)] = &[
     ("providers", "settings"),
     ("console", "settings"),
+    ("tool-access", "assistant"),
+    ("navigation", "settings"),
+    ("provider-setup", "settings"),
+    ("transcript", "assistant"),
     ("models", "assistant"),
     ("transfer", "assistant"),
     ("workspace", "assistant"),
@@ -286,7 +317,30 @@ pub const PAGES: &[(&str, &str)] = &[
     ("participants", "chat"),
 ];
 /// The places in the bar of a phone. The last one leads to all others.
-const BAR: [&str; 4] = ["home", "chat", "mail", "calendar"];
+fn phone_bar(keys: [&'static str; 4]) -> TabBar {
+    TabBar::new(
+        keys.map(|id| {
+            let name = PLACES.iter().find(|q| q.0 == id).map_or(id, |q| q.1);
+            TabBarItem::new(name, icon(id))
+        })
+        .into_iter()
+        .chain([TabBarItem::new("More", IconName::Menu)]),
+    )
+}
+
+fn more_places(data: &Data) -> List {
+    let others = PLACES
+        .iter()
+        .filter(|(key, _)| !data.navigation.bar.contains(key));
+    let rows = std::iter::once(("me", data.me().name)).chain(others.clone().copied());
+    let mut more = List::new(rows.map(|(id, name)| ListRowItem::new(id, name)).collect())
+        .with_label("More places")
+        .with_variant(ListVariant::Plain);
+    for (id, _) in others {
+        more.set_row_icon(id, icon(id));
+    }
+    more
+}
 
 pub fn icon(place: &str) -> IconName {
     match place {
@@ -314,10 +368,11 @@ pub struct App {
     /// Whether the screen in front still loads something, see [`wait`].
     pub busy: Rc<Cell<bool>>,
     /// The desktop that shows the notices.
-    pub desktop: rusty_gui::platform::notify::FakeNotifications,
+    pub desktop: FakeNotifications,
 }
 
 struct Frame {
+    mail_jobs: Shared<mail::Jobs>,
     reminders: calendar::Reminders,
     notices: notices::Notices,
     appearance: settings::Appearance,
@@ -327,6 +382,8 @@ struct Frame {
     rail: Shared<NavStrip>,
     foot: Shared<NavStrip>,
     bar: Shared<TabBar>,
+    bar_keys: [&'static str; 4],
+    sides: Shared<Pages>,
     bar_slot: Slot,
     pages: Shared<Pages>,
     more: Shared<List>,
@@ -342,17 +399,22 @@ struct Frame {
     behind: Vec<&'static str>,
 }
 impl Frame {
-    fn places(data: &Data) -> Vec<NavItem> {
-        let count = |place: &str| match place {
+    fn count(data: &Data, place: &str) -> usize {
+        match place {
             "chat" => data.unread_chats(),
             "mail" => data.unread_in("inbox"),
             "assistant" => data.questions(),
+            "extensions" => data.extension_updates(),
             _ => 0,
-        };
-        PLACES[..8]
+        }
+    }
+    fn places(data: &Data) -> Vec<NavItem> {
+        data.navigation
+            .order
             .iter()
-            .chain(&PLACES[10..])
-            .map(|(id, name)| NavItem::new(*id, *name, icon(id)).with_count(count(id) as u32))
+            .map(|(id, name)| {
+                NavItem::new(*id, *name, icon(id)).with_count(Self::count(data, id) as u32)
+            })
             .collect()
     }
     fn screen(&mut self) -> Option<&mut Box<dyn Screen>> {
@@ -371,7 +433,11 @@ impl Frame {
     fn mark(&mut self, place: &'static str) {
         self.rail.borrow_mut().set_selected(place);
         self.foot.borrow_mut().set_selected(place);
-        let spot = BAR.iter().position(|p| *p == place).unwrap_or(BAR.len());
+        let spot = self
+            .bar_keys
+            .iter()
+            .position(|p| *p == place)
+            .unwrap_or(self.bar_keys.len());
         self.bar.borrow_mut().set_selected(spot);
     }
     fn go(&mut self, target: &Target) {
@@ -407,7 +473,7 @@ impl Frame {
             Target::Event(_) | Target::Occurrence(..) => "calendar",
             Target::Thread(_) => "assistant",
             Target::Command(name) => match *name {
-                "compose" => "mail",
+                "compose" | "mail-job" => "mail",
                 "event" => "calendar",
                 "note" => "notes",
                 "chat" | "emoji" | "find" => "chat",
@@ -430,25 +496,7 @@ impl Frame {
             screen.open(target);
         }
     }
-    /// Cmd or Ctrl with K searches, with 1 to 8 goes to a place of the rail and with a comma to the
-    /// settings. With Shift and a letter it gives a command.
-    fn shortcut(&self, key: Key, shift: bool) {
-        let Key::Character(c) = key else { return };
-        let c = c.to_ascii_uppercase();
-        let place = c.to_digit(10).and_then(|n| (n as usize).checked_sub(1));
-        let command = || COMMANDS.iter().find(|k| k.2.chars().eq([c]));
-        if shift {
-            if let Some(command) = command() {
-                self.desk.go(Target::Command(command.0));
-            }
-        } else if c == 'K' {
-            self.desk.go(Target::Command("search"));
-        } else if c == ',' {
-            self.desk.go(Target::Place("settings"));
-        } else if let Some(place) = place.and_then(|i| PLACES[..8].get(i)) {
-            self.desk.go(Target::Place(place.0));
-        }
-    }
+
     fn refresh(&mut self) {
         let store = self.desk.store.clone();
         let data = store.borrow();
@@ -457,6 +505,18 @@ impl Frame {
         }
         self.seen = data.revision;
         self.me.refresh();
+        self.sides.borrow_mut().show(if data.navigation.right {
+            "right"
+        } else {
+            "left"
+        });
+        if self.bar_keys != data.navigation.bar {
+            self.bar_keys = data.navigation.bar;
+            *self.bar.borrow_mut() = phone_bar(self.bar_keys);
+            *self.more.borrow_mut() = more_places(&data);
+            let place = *self.place.borrow();
+            self.mark(PAGES.iter().find(|p| p.0 == place).map_or(place, |p| p.1));
+        }
         let face = data.face(data.me().name);
         self.more.borrow_mut().set_row_avatar("me", face);
         self.rail.borrow_mut().set_items(Self::places(&data));
@@ -466,9 +526,23 @@ impl Frame {
             NavItem::new("settings", "Settings", IconName::Settings),
         ]);
         let mut bar = self.bar.borrow_mut();
-        bar.set_badge(1, data.unread_chats() as u32);
-        bar.set_badge(2, data.unread_in("inbox") as u32);
-        bar.set_badge(4, data.questions() as u32);
+        let mut hidden = 0;
+        for &(key, _) in PLACES {
+            let count = Self::count(&data, key) as u32;
+            if let Some(i) = self.bar_keys.iter().position(|k| *k == key) {
+                bar.set_badge(
+                    i,
+                    if key == "notifications" {
+                        search::unread(&data)
+                    } else {
+                        count
+                    },
+                );
+            } else {
+                hidden += count;
+            }
+        }
+        bar.set_badge(self.bar_keys.len(), hidden);
         drop((bar, data));
         for (_, screen) in &mut self.screens {
             screen.refresh();
@@ -477,7 +551,12 @@ impl Frame {
     fn react(&mut self, root: &mut Root, event: &Event) {
         let chosen = [&self.rail, &self.foot].map(|r| r.borrow_mut().take_action());
         for intent in chosen.into_iter().flatten() {
-            if let NavIntent::Activate(key) = intent {
+            if let NavIntent::Move { key, anchor, after } = intent {
+                self.desk
+                    .store
+                    .borrow_mut()
+                    .move_place(&key, &anchor, after);
+            } else if let NavIntent::Activate(key) = intent {
                 if let Some(place) = PLACES.iter().find(|p| p.0 == key) {
                     self.desk.go(Target::Place(place.0));
                 }
@@ -485,19 +564,25 @@ impl Frame {
         }
         let tapped = self.bar.borrow_mut().take_choice();
         if let Some(i) = tapped {
-            let place = BAR.get(i).copied().unwrap_or("more");
+            let place = self.bar_keys.get(i).copied().unwrap_or("more");
             self.desk.go(Target::Place(place));
         }
         if self.more.borrow_mut().was_activated() {
-            let row = self.more.borrow().selected_index().unwrap_or(0);
-            match row.checked_sub(1) {
-                Some(row) => self.desk.go(Target::Place(PLACES[BAR.len() + row].0)),
-                None => self.me.show(root),
+            let list = self.more.borrow();
+            if let Some(&key) = list.selected_ids().first() {
+                if let Some(&(place, _)) = PLACES.iter().find(|p| p.0 == key) {
+                    self.desk.go(Target::Place(place));
+                } else if key == "me" {
+                    self.me.show(root);
+                }
             }
         }
         if let Event::KeyDown { key, modifiers, .. } = event {
-            if modifiers.primary() && !modifiers.alt && !root.is_dialog_open() {
-                self.shortcut(*key, modifiers.shift);
+            if !root.is_dialog_open() {
+                let data = self.desk.store.borrow();
+                if let Some(target) = data.shortcuts.action(Keystroke::new(*key, *modifiers)) {
+                    self.desk.go(target);
+                }
             }
         }
         if let Some(screen) = self.screen() {
@@ -511,7 +596,9 @@ impl Frame {
         self.notices.react(event);
         chat::advance(&self.desk, root, event);
         updates::advance(&self.desk, root, event);
+        extensions::advance_check(&self.desk, root, event);
         parts::advance_start(&self.desk, root, event);
+        self.mail_jobs.borrow_mut().advance(&self.desk, root, event);
         assistant::advance(&self.desk, root, event, &mut self.word_ms);
         while let Some(event) = root.child.take_event() {
             if let ToastEvent::Action(id) = event {
@@ -590,8 +677,14 @@ pub fn live(wake: rusty_gui::platform::Waker) -> Root {
     app.store.borrow_mut().starting = 700.;
     app.root
 }
-fn build(screen: &str, wake: Option<rusty_gui::platform::Waker>) -> App {
-    let store: Store = Rc::new(RefCell::new(sample::sample()));
+fn assemble(
+    screen: &str,
+    wake: Option<rusty_gui::platform::Waker>,
+    store: Store,
+    place: Rc<RefCell<&'static str>>,
+    busy: Rc<Cell<bool>>,
+) -> (Frame, Root, FakeNotifications) {
+    let preview = wake.is_none();
     let reminders = calendar::Reminders::new(screen, wake, &mut store.borrow_mut());
     let desk = Desk::new(store.clone());
     let (notices, desktop) = notices::Notices::new(desk.clone());
@@ -636,19 +729,7 @@ fn build(screen: &str, wake: Option<rusty_gui::platform::Waker>) -> App {
         "share-note" => notes.share(301),
         _ => {}
     }
-    let more = shared(
-        List::new(
-            std::iter::once(("me", store.borrow().me().name))
-                .chain(PLACES[BAR.len()..].iter().copied())
-                .map(|(id, name)| ListRowItem::new(id, name))
-                .collect(),
-        )
-        .with_label("More places")
-        .with_variant(ListVariant::Plain),
-    );
-    for (id, _) in &PLACES[BAR.len()..] {
-        more.borrow_mut().set_row_icon(id, icon(id));
-    }
+    let more = shared(more_places(&store.borrow()));
     let more_view = page(
         Column::new()
             .push(PageHeader::new("More"))
@@ -662,11 +743,15 @@ fn build(screen: &str, wake: Option<rusty_gui::platform::Waker>) -> App {
     let (autopilot, autopilot_view) = autopilot::Autopilot::new(desk.clone());
     let (providers, providers_view) = providers::Providers::new(desk.clone());
     let (console, console_view) = console::Console::new(desk.clone());
+    let (tool_access, tool_access_view) = tool_access::Access::new(desk.clone());
+    let (navigation, navigation_view) = navigation::Navigation::new(desk.clone());
+    let (provider_setup, provider_setup_view) = provider_setup::Setup::new(desk.clone());
+    let (transcript, transcript_view) = transcript::Transcript::new(desk.clone());
     let (models, models_view) = models::Models::new(desk.clone());
     let (transfer, transfer_view) = transfer::Transfer::new(desk.clone());
     let (workspace, workspace_view) = workspace::Workspace::new(desk.clone());
     let (advanced, advanced_view) = advanced::Advanced::new(desk.clone());
-    let (spelling, spelling_view) = spelling::Spelling::new(desk.clone());
+    let (spelling, spelling_view) = spelling::Spelling::new(desk.clone(), preview);
     let (updates, updates_view) = updates::Updates::new(desk.clone());
     let (help, help_view) = help::Help::new(desk.clone());
     let (extension_panel, extension_panel_view) =
@@ -690,6 +775,10 @@ fn build(screen: &str, wake: Option<rusty_gui::platform::Waker>) -> App {
             .push("updates", updates_view)
             .push("spelling", spelling_view)
             .push("console", console_view)
+            .push("tool-access", tool_access_view)
+            .push("navigation", navigation_view)
+            .push("provider-setup", provider_setup_view)
+            .push("transcript", transcript_view)
             .push("models", models_view)
             .push("transfer", transfer_view)
             .push("workspace", workspace_view)
@@ -727,14 +816,8 @@ fn build(screen: &str, wake: Option<rusty_gui::platform::Waker>) -> App {
         NavStrip::new([NavItem::new("settings", "Settings", IconName::Settings)])
             .with_axis(Axis::Vertical),
     );
-    let bar = shared(TabBar::new(
-        BAR.map(|p| {
-            let name = PLACES.iter().find(|q| q.0 == p).map_or(p, |q| q.1);
-            TabBarItem::new(name, icon(p))
-        })
-        .into_iter()
-        .chain([TabBarItem::new("More", IconName::Menu)]),
-    ));
+    let bar_keys = store.borrow().navigation.bar;
+    let bar = shared(phone_bar(bar_keys));
     let bar_slot = slot(bar.clone());
     let me = me::Me::new(desk.clone());
     let mut head = Container::new(me.button.clone());
@@ -747,21 +830,26 @@ fn build(screen: &str, wake: Option<rusty_gui::platform::Waker>) -> App {
         .push_sized(rail.clone(), Sizing::shrink().with_height(Length::Fill))
         .push(foot.clone());
     let content = background::behind(&desk, pages.clone());
-    let wide = Row::new()
+    let side = shared(padded(side, s.s2, s.s3));
+    let height = Sizing::shrink().with_height(Length::Fill);
+    let left = Row::new()
         .with_gap(0.)
-        .push_sized(
-            padded(side, s.s2, s.s3),
-            Sizing::shrink().with_height(Length::Fill),
-        )
+        .push_sized(side.clone(), height)
         .push(Rule::vertical())
         .push_sized(content.clone(), Sizing::fill());
+    let right = Row::new()
+        .with_gap(0.)
+        .push_sized(content.clone(), Sizing::fill())
+        .push(Rule::vertical())
+        .push_sized(side, height);
+    let wide = shared(Pages::new().push("left", left).push("right", right));
     let phone = Column::new()
         .with_gap(0.)
         .push_sized(content, Sizing::fill())
         .push_sized(bar_slot.clone(), rest());
 
-    let place = Rc::new(RefCell::new("home"));
     let mut frame = Frame {
+        mail_jobs: mail.jobs.clone(),
         reminders,
         notices,
         appearance: settings.appearance.clone(),
@@ -771,6 +859,8 @@ fn build(screen: &str, wake: Option<rusty_gui::platform::Waker>) -> App {
         rail,
         foot,
         bar,
+        sides: wide.clone(),
+        bar_keys,
         bar_slot,
         pages,
         more,
@@ -788,6 +878,10 @@ fn build(screen: &str, wake: Option<rusty_gui::platform::Waker>) -> App {
             ("updates", Box::new(updates)),
             ("spelling", Box::new(spelling)),
             ("console", Box::new(console)),
+            ("tool-access", Box::new(tool_access)),
+            ("navigation", Box::new(navigation)),
+            ("provider-setup", Box::new(provider_setup)),
+            ("transcript", Box::new(transcript)),
             ("models", Box::new(models)),
             ("transfer", Box::new(transfer)),
             ("workspace", Box::new(workspace)),
@@ -822,10 +916,9 @@ fn build(screen: &str, wake: Option<rusty_gui::platform::Waker>) -> App {
         word_ms: 0.,
         seen: 0,
         deep: None,
-        busy: Rc::default(),
+        busy,
         behind: vec![],
     };
-    let busy = frame.busy.clone();
     // Above the bar of a phone, a composer and the commands of a mail. At the top they would lie
     // over the first row of a list, which is what a person opens after the last one is gone.
     let messages = ToastStack::new(Responsive::new(phone, wide))
@@ -887,6 +980,10 @@ fn build(screen: &str, wake: Option<rusty_gui::platform::Waker>) -> App {
         }
         "providers" => desk.go(Target::Page("providers", 0)),
         "console" => desk.go(Target::Page("console", 0)),
+        "tool-access" => desk.go(Target::Page("tool-access", 0)),
+        "navigation" => desk.go(Target::Page("navigation", 0)),
+        "provider-setup" => desk.go(Target::Page("provider-setup", 0)),
+        "transcript" => desk.go(Target::Page("transcript", 504)),
         "models" => desk.go(Target::Page("models", 0)),
         "transfer" => desk.go(Target::Page("transfer", 0)),
         "workspace" => desk.go(Target::Page("workspace", 0)),
@@ -907,7 +1004,7 @@ fn build(screen: &str, wake: Option<rusty_gui::platform::Waker>) -> App {
             desk.go(Target::Mail(7));
             desk.wish(parts::Wish::Preview(files, 0));
         }
-        "pdf" | "pdf-notes" | "pdf-conflict" => desk.go(Target::File(405)),
+        "pdf" | "pdf-contents" | "pdf-notes" | "pdf-conflict" => desk.go(Target::File(405)),
         "chat" => desk.go(Target::Chat("exhibition", None)),
         "new-chat" => {
             desk.go(Target::Chat("grace", None));
@@ -929,8 +1026,11 @@ fn build(screen: &str, wake: Option<rusty_gui::platform::Waker>) -> App {
             desk.go(Target::Place("chat"));
             desk.go(Target::Page("participants", 0));
         }
+        "home-extensions" => desk.go(Target::Place("home")),
+        "older-mail" => desk.go(Target::Place("mail")),
         "message" => desk.go(Target::Mail(1)),
-        "receipt" | "compose" => desk.go(Target::Command("compose")),
+        "mail-job" => desk.go(Target::Command("mail-job")),
+        "attachment-limit" | "receipt" | "compose" => desk.go(Target::Command("compose")),
         "search" | "results" => {
             frame.show("home");
             let query = if screen == "results" { "lamps" } else { "" };
@@ -952,14 +1052,7 @@ fn build(screen: &str, wake: Option<rusty_gui::platform::Waker>) -> App {
         }
     }
     frame.react(&mut root, &Event::Wake);
-    let root = root.on_event(move |root, event| frame.react(root, event));
-    App {
-        root,
-        store,
-        place,
-        busy,
-        desktop,
-    }
+    (frame, root, desktop)
 }
 
 /// Waits for what the screen in front loads in the background, as a page of a PDF.
@@ -978,6 +1071,28 @@ pub fn wait(host: &mut HeadlessHost<Root>, busy: &Cell<bool>) {
 pub fn arrive(host: &mut HeadlessHost<Root>, screen: &str) {
     settle(host);
     let done = match screen {
+        "home-extensions" => {
+            host.dispatch(&Event::Scroll {
+                pos: Point::new(host.width as f32 / 2., host.height as f32 / 2.),
+                delta_y: 10000.,
+                delta_x: 0.,
+                modifiers: Modifiers::default(),
+            });
+            settle(host);
+            return;
+        }
+        "older-mail" => {
+            if let Some(list) = host.accessibility_tree().find_by_name("Conversations") {
+                host.dispatch(&Event::Scroll {
+                    pos: list.bounds.center(),
+                    delta_y: 10000.,
+                    delta_x: 0.,
+                    modifiers: Modifiers::default(),
+                });
+                settle(host);
+            }
+            return;
+        }
         "receipt" => {
             let _ = host.click_on("To");
             host.type_text("ferry@example.com");
@@ -991,9 +1106,16 @@ pub fn arrive(host: &mut HeadlessHost<Root>, screen: &str) {
             host.type_text(" for children");
             host.click_on("Save")
         }
+        "attachment-limit" => {
+            let _ = host.click_on("Attach a file");
+            settle(host);
+            host.click_on("Panorama.jpg")
+        }
+        "spelling" => host.click_on("Try spelling"),
+        "pdf-contents" => host.click_on("Document contents"),
         "pdf-notes" => host.click_on("Notes in this document"),
         "note-blocks" | "note-unsaved" => host.click_on("Append paragraph"),
-        "me" | "photo" => match host.click_on("Your account") {
+        "me" | "private" | "photo" => match host.click_on("Your account") {
             // On a phone the way to it is the last place in the bar.
             Err(_) => {
                 let _ = host.click_on("More");
@@ -1013,6 +1135,9 @@ pub fn arrive(host: &mut HeadlessHost<Root>, screen: &str) {
         for _ in 0..3 {
             settle(host);
         }
+    }
+    if screen == "private" {
+        let _ = host.click_on("Switch to Private");
     }
     if screen == "photo" {
         let _ = host.click_on("Change photo");

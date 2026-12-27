@@ -36,7 +36,7 @@ fn number(d: SimpleDate) -> i64 {
 fn local(d: SimpleDate, minute: u16) -> At {
     At(number(d) * DAY + i64::from(minute))
 }
-fn validate(from: At, to: At, repeats: Repeats) -> Result<(), &'static str> {
+fn validate(from: At, to: At, repeats: RepeatRule) -> Result<(), &'static str> {
     if [from, to]
         .iter()
         .any(|at| date(at.day()) == CLOCK && (120..180).contains(&at.minute()))
@@ -46,8 +46,8 @@ fn validate(from: At, to: At, repeats: Repeats) -> Result<(), &'static str> {
     if to <= from {
         return Err("Choose an end after the start.");
     }
-    if repeats == Repeats::Daily && matches!(date(from.day()).weekday(), 0 | 6) {
-        return Err("Choose a weekday for the first event.");
+    if repeats.dates(date(from.day())).next().is_none() {
+        return Err("Choose a repeat day before the series ends.");
     }
     Ok(())
 }
@@ -390,7 +390,7 @@ impl Schedule {
             people: vec![],
             note: String::new(),
             online: false,
-            repeats: Repeats::Never,
+            repeats: RepeatRule::default(),
             answer: Answer::Yes,
             reminder: Some(15),
         });
@@ -512,7 +512,7 @@ impl Schedule {
         if event == original {
             return;
         }
-        if event.repeats != Repeats::Never {
+        if event.repeats.frequency != Frequency::Never {
             drop(data);
             return self.ask_scope(Change {
                 original,
@@ -714,12 +714,6 @@ impl Screen for Schedule {
     }
 }
 
-const REPEATS: [Repeats; 4] = [
-    Repeats::Never,
-    Repeats::Daily,
-    Repeats::Weekly,
-    Repeats::Monthly,
-];
 const REMINDERS: [Option<u16>; 5] = [None, Some(0), Some(15), Some(60), Some(1440)];
 
 enum Edit {
@@ -740,7 +734,7 @@ struct Editor {
     end_time: Shared<TimeField>,
     all_day: Shared<Checkbox>,
     untimed: bool,
-    repeat: Shared<PickList>,
+    repeat: Shared<RepeatEditor>,
     calendar: Shared<PickList>,
     calendars: Vec<usize>,
     place: Shared<TextBox>,
@@ -823,9 +817,11 @@ impl Editor {
             end_time: time(event.to, "End time"),
             all_day: shared(Checkbox::new("All day").with_checked(event.all_day)),
             untimed: event.all_day,
-            repeat: choice(
-                &["Never", "Weekdays", "Weekly", "Monthly"],
-                REPEATS.iter().position(|&r| r == event.repeats),
+            repeat: shared(
+                RepeatEditor::new()
+                    .with_layers(layers.clone())
+                    .with_start(date(event.from.day()))
+                    .with_rule(event.repeats),
             ),
             calendar: choice(&names, calendars.iter().position(|&i| i == event.calendar)),
             calendars,
@@ -874,7 +870,7 @@ impl Editor {
     fn dialog(editor: &Self) -> Dialog {
         let s = space();
         let event = &editor.original;
-        let series = event.repeats != Repeats::Never;
+        let series = event.repeats.frequency != Frequency::Never;
         let heading = if event.id == 0 {
             "New event"
         } else if series {
@@ -908,12 +904,7 @@ impl Editor {
                 rest(),
             )
             .push_sized(editor.times.clone(), rest())
-            .push_sized(
-                pair()
-                    .push(field("Repeat", editor.repeat.clone()))
-                    .push(field("Reminder", editor.reminder.clone())),
-                rest(),
-            )
+            .push_sized(field("Reminder", editor.reminder.clone()), rest())
             .push_sized(
                 pair()
                     .push(field("Calendar", editor.calendar.clone()))
@@ -924,6 +915,7 @@ impl Editor {
             .push_sized(editor.when.clone(), rest())
             .push_sized(editor.busy.clone(), rest())
             .push_sized(editor.suggestions.clone(), rest())
+            .push_sized(editor.repeat.clone(), rest())
             .push_sized(field("Notes", editor.note.clone()), rest());
         if event.id != 0 {
             form = form.push(editor.delete.clone());
@@ -1063,9 +1055,20 @@ impl Editor {
             event.from = local(start, minute(&self.start_time)?);
             event.to = local(end, minute(&self.end_time)?);
         }
-        if let Some(i) = self.repeat.borrow().selected() {
-            event.repeats = REPEATS[i];
+        let repeat = self.repeat.borrow();
+        if !repeat.is_valid() {
+            return Err("Choose a valid last date on or after the start.");
         }
+        let mut rule = repeat.value();
+        if rule.frequency == Frequency::Never {
+            rule = RepeatRule::default();
+        } else if rule.frequency != Frequency::Weekly
+            || (rule.days.iter().filter(|&&d| d).count() == 1
+                && rule.days[((start.weekday() + 6) % 7) as usize])
+        {
+            rule.days = [false; 7];
+        }
+        event.repeats = rule;
         if let Some(i) = self.reminder.borrow().selected() {
             event.reminder = REMINDERS[i];
         }
@@ -1080,10 +1083,10 @@ impl Editor {
         validate(
             event.from,
             event.to,
-            if self.original.repeats == Repeats::Never {
+            if self.original.repeats.frequency == Frequency::Never {
                 event.repeats
             } else {
-                Repeats::Never
+                RepeatRule::default()
             },
         )?;
         Ok(event)
@@ -1091,7 +1094,7 @@ impl Editor {
     fn react(&mut self, root: &mut Root, desk: &Desk) -> Edit {
         let mut data = desk.store.borrow_mut();
         if self.delete.borrow_mut().was_clicked() && writable(&data, &self.original) {
-            if self.original.repeats != Repeats::Never {
+            if self.original.repeats.frequency != Frequency::Never {
                 return Edit::Choose(Box::new(Change {
                     original: self.original.clone(),
                     after: None,
@@ -1113,6 +1116,18 @@ impl Editor {
         if let Some(day) = self.start.borrow().date() {
             if day != self.first_date && self.end.borrow().date() == Some(self.first_date) {
                 self.end.borrow_mut().set_date(day);
+            }
+            if day != self.first_date {
+                let mut rule = self.repeat.borrow().value();
+                if rule.days.iter().filter(|&&d| d).count() == 1
+                    && rule.days[((self.first_date.weekday() + 6) % 7) as usize]
+                {
+                    rule.days = [false; 7];
+                }
+                *self.repeat.borrow_mut() = RepeatEditor::new()
+                    .with_layers(self.layers.clone())
+                    .with_start(day)
+                    .with_rule(rule);
             }
             self.first_date = day;
         }
@@ -1171,7 +1186,7 @@ impl Editor {
                 let reveal = event.id == 0 || event.from != self.original.from;
                 let at = event.from;
                 if event != self.original {
-                    if self.original.repeats != Repeats::Never {
+                    if self.original.repeats.frequency != Frequency::Never {
                         return Edit::Choose(Box::new(Change {
                             original: self.original.clone(),
                             after: Some(event),
@@ -1275,7 +1290,16 @@ impl Data {
         if let Some(event) = after.as_mut() {
             let shift = event.from.day() - day;
             if scope == Scope::One {
-                event.repeats = Repeats::Never;
+                event.repeats = RepeatRule::default();
+            } else if scope == Scope::Following && event.repeats.end == change.original.repeats.end
+            {
+                if let RepeatEnd::After(total) = event.repeats.end {
+                    let past = self.events[index]
+                        .dates()
+                        .take_while(|&date| date < day)
+                        .count();
+                    event.repeats.end = RepeatEnd::After(total.saturating_sub(past as u32));
+                }
             }
             validate(event.from, event.to, event.repeats)?;
             if scope == Scope::All {
@@ -1287,7 +1311,7 @@ impl Data {
                 event.id = self.id();
                 added = Some(event.id);
             }
-            if event.repeats != Repeats::Never {
+            if event.repeats.frequency != Frequency::Never {
                 self.series.0.insert(event.id, old_span.shifted(id, shift));
             } else {
                 let origin = self.series.key(&change.original);
@@ -1452,7 +1476,7 @@ impl Series {
         (
             id,
             offset
-                + if event.repeats == Repeats::Never {
+                + if event.repeats.frequency == Frequency::Never {
                     0
                 } else {
                     event.from.day()
@@ -1636,17 +1660,12 @@ impl Reminders {
                 continue;
             }
             let span = data.series.0.get(&event.id);
-            let mut day = event
-                .from
-                .day()
-                .max(current.day() - (event.to.0 - event.from.0) / DAY - 1);
-            while span.and_then(|s| s.until).is_none_or(|end| day < end) {
-                if event.repeats == Repeats::Never && day > event.from.day() {
+            let earliest = current.day() - (event.to.0 - event.from.0) / DAY - 1;
+            for date in event.dates() {
+                if span.and_then(|s| s.until).is_some_and(|end| date >= end) {
                     break;
                 }
-                let date = day;
-                day += 1;
-                if !falls_on(event, date) || !data.series.includes(event.id, date) {
+                if date < earliest || !data.series.includes(event.id, date) {
                     continue;
                 }
                 let shift = (date - event.from.day()) * DAY;

@@ -68,6 +68,11 @@ its own commands, so one of them can be opened, moved or deleted alone. In **Set
 **Mail** turns the grouping off, lists the senders whose pictures are always loaded and takes
 them away again.
 
+Hold a conversation on a phone, then tap others to include them. On a computer
+use Ctrl or Cmd while choosing. Move or delete them together and follow the
+count above the list. **Stop** leaves the remaining messages alone. **Failures**
+lists each subject and reason, and one **Undo** restores the messages that moved.
+
 The keys work on the chosen or open conversation, and never while you write in a field:
 
 | Keys | What they do |
@@ -81,6 +86,11 @@ The keys work on the chosen or open conversation, and never while you write in a
 | Space and Shift+Space, or Page Down and Page Up | Read on and back |
 
 ## Attachments
+
+Use the paperclip in Mail or the plus in Chat to choose a sample file. Try
+**Panorama.jpg** or **Layout.exe**. The picker explains what to change and keeps
+what you wrote. Mail, Chat and Assistant allow up to three files of 10 MB each.
+When forwarding a message with a larger file, remove it before sending.
 
 In Chat or Mail, **Save** puts a copy in the top level of Files. **Undo** removes
 that copy. In a note, use **Add** and choose the picture by name. **Preview** shows
@@ -105,12 +115,15 @@ their notes in the list and on the pages. Yours always stay visible.
 
 In Settings, open Account and choose **View usage**. Pick a period to compare actions
 and tokens across people and services. The hourly and daily allowances always show
-the current window. **Refresh** advances the sample by a minute.
+the current window. Under **By service**, switch between actions and tokens
+to compare the period with the team's plan. Turn off rows to leave them out
+of **Copy CSV**. **Refresh** advances the sample by a minute.
 
 ## Monitoring
 
-Choose a time span to see file requests grouped by hour. Select a bar or use the
-arrow keys to inspect an operation. The error list names the people affected.
+Choose a time span and move along a line or use the arrow keys to compare
+operations at the same hour. **Copy CSV** takes the checked rows at that hour.
+The error list names the people affected.
 Retries count as separate failures. **Refresh** shows another minute of activity.
 
 ## Sessions
@@ -119,6 +132,10 @@ Choose **Sessions** above the assistant’s threads. Search by title or model an
 switch between rows and cards without losing the search. **Active** includes
 unfinished drafts and running answers. **Waiting** shows decisions you can make
 by opening the conversation. **New session** opens a fresh thread.
+
+Choose **Transcript** beside a thread title to read the session as it stood
+when you opened it. Start at the first question and use **Jump to latest** to
+reach the last reply. Return to the conversation to answer a request.
 
 ## Support
 
@@ -149,7 +166,10 @@ that link. The links work inside the example only.
 
 Choose **Roles and invitations** in the details of the chat, or **Path** and
 **Members** in the Exhibition folder. Invite someone
-by name, make them a manager or remove them. Undo restores their previous role.
+by name. In **People**, change a role or remove someone beside their face. Undo
+restores the previous role. **Permissions** shows the whole space at once. Toggle
+**Manage members** there to change the same role. Locks explain the access
+everyone shares and why the owner stays a manager.
 The conversation and every item shared with this group follow the same roster.
 
 ## Shared with me
@@ -247,6 +267,12 @@ the cross and choose **Undo** to put it back in the original language.
 The switch controls checking throughout the app. These example lists stay
 in memory and leave the system dictionaries unchanged.
 
+In the browser and in headless previews, select the sample sentence to see
+a spelling mark. The local checker knows one mistake for each language.
+Try correcting **recieve** to **receive**, or add the marked word to the
+personal dictionary and remove it again. Native windows use the system
+checker when available.
+
 ## App updates
 
 Open **Updates** in **Workspace**. Check for an update, then download it or
@@ -279,6 +305,10 @@ stay visible alongside Work. Edit Lunch with Grace to save a local change,
 then choose **Retry** and **Reconnect** to resume sync for that account.
 
 ## Changing a repeating event
+
+In the event form, **Repeat** sets the interval, weekdays and last date or
+number of occurrences. A monthly series can follow a day of the month or a
+weekday like the third Wednesday. Reminders follow the same dates.
 
 Open Morning round on a weekday, or move it with **M**, the arrow keys and
 **Enter**. Choose **This one**, **This and following** or **All events** when
@@ -438,6 +468,10 @@ rename, deletion or undo.
 
 ## Simultaneous edits in a PDF
 
+Open **Document contents** in **Lagoon guide.pdf** to see its chapters and
+page numbers. Choose a chapter to turn to that page, or fold the list to keep
+reading where you were.
+
 Edit the first note in **Lagoon guide.pdf** and save to see another person's
 revision. In **Lighting plan.pdf** the first note is removed instead. Choose
 which change to keep or choose **Keep both** and **Save a copy** to make a
@@ -456,3 +490,76 @@ A message shows **Saving…** and then **Saved** as you write. Send to
 `ferry@example.com` to try a missing receipt. **Check again** looks up
 the original delivery. **Send again** warns about a possible duplicate
 and waits for confirmation. You can keep the draft and decide later.
+
+## Assistant tool access
+
+Open the lock beside **New thread**. Choose a folder and ask the assistant
+to **List files** or **Save checklist**. **Approve** applies once. **Always allow**
+and **Deny** apply only to that action in that folder, including after a rename.
+The history shows who decided and when, including one-time mail decisions.
+**Revoke** makes the assistant ask again. It leaves completed actions alone.
+
+## Navigation
+
+Drag a place in the main rail, or use Alt with the up and down arrows.
+The number shortcuts keep their destinations. In **Settings**, open
+**Appearance** and choose **Navigation** to move the rail to the right
+or choose the four places on the phone bar. Choosing a place already
+on the bar swaps positions. **More** keeps the remaining places in reach.
+
+## Work and Private
+
+Open your picture in the rail or choose your name under **More** on a phone.
+**Switch to Private** opens a separate inbox and chats. **Switch to Work**
+brings you back to the page you left, even an unfinished message. Each profile
+keeps its own drafts, settings and undo history while the app is open.
+
+## Set up a provider
+
+In **Settings → Workspace**, choose **Set up provider**. Sign in with the
+sample account, pick a model and review both choices. Try **Expired session**
+to see how to recover. Nothing leaves the app. Only **Finish setup** changes
+the sample key and the default for new conversations. **Undo** restores both.
+**Model settings** also lets you change the default on its own.
+
+In **Connections**, a notice explains why an account needs attention.
+Sign in again to resume delivery or cancel while the check runs.
+
+## Chat and note previews
+
+In **Settings → Chat and notes**, choose whether to see the latest message
+in a chat row and the first lines of a note below its title. Hiding chat
+previews also hides those messages on Home.
+
+## Checking an extension
+
+The number on **Extensions** counts installed extensions with an update
+available. Open **Tide clock** and choose **Test extension** or **Restart**.
+The card shows what is happening. When the panel is ready again, **View log**
+shows the result.
+
+## Older mail and saved pictures
+
+Scroll to the end of the unfiltered **Inbox**. The count gives way to a
+loading message while the sample server supplies another page. If you go
+offline, the list waits for a connection and keeps your place.
+
+Show pictures in **Offer for the lamps**. Under **Settings → Mail**, the
+picture cache shows how many pictures it holds and how much memory they use.
+**The old seating chart** in the next page of mail has a missing picture.
+Allow it to load to see the failure count. **Clear cache** removes the cached
+pictures and failures and keeps the list of trusted senders.
+
+## Extension panels on Home
+
+At the foot of **Home**, **From extensions** shows the tide. Open **Tide clock**,
+add a reminder and return to see it here. In **Extensions**, choose **Quick
+polls** and **Try again** to bring its panel to Home too. Only running panels
+appear. If none are available, the section says so.
+
+## Recording a shortcut
+
+Open **Settings → Shortcuts** and choose a command. Press **Record shortcut**
+and type a combination, or tap a suggestion. The new shortcut works immediately
+in this profile. A conflict leaves the old shortcut intact. **Clear** removes
+the assignment. The list below shows fixed controls and Mail shortcuts.

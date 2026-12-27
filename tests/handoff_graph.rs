@@ -206,3 +206,74 @@ fn rests_at_once_when_the_last_parcel_arrives() {
     h.dispatch(&Event::Tick { dt_ms: 16. });
     assert!(!h.widget.wants_tick());
 }
+
+#[test]
+fn a_join_tracks_missing_work_and_opens_the_contributor() {
+    let make = || {
+        let mut g = graph().with_join("review", ["api", "docs", "api"]);
+        g.push_handoff(
+            Handoff::new("api", "review", "Revision").with_state(HandoffState::Accepted),
+        );
+        g
+    };
+    audit_all("join", make);
+    audit_all("empty join", || {
+        HandoffGraph::new(vec![], vec![]).with_join("review", ["api"])
+    });
+    for compact in [false, true] {
+        let mut theme = Theme::default_light();
+        theme.motion.reduced = true;
+        let mut h = host_at(make(), theme, if compact { 320 } else { 720 }, compact);
+        node(&mut h, "Reviewer received 1 of 2");
+        focus(&mut h);
+        keys(&mut h, &[Key::Enter]);
+        assert_eq!(h.widget.selected(), Some("docs"));
+        keys(&mut h, &[Key::Enter]);
+        assert_eq!(h.widget.take_opened().as_deref(), Some("docs"));
+        h.widget.select("api");
+        click_on(&mut h, "Inspect Writer");
+        assert_eq!(h.widget.selected(), Some("docs"));
+        h.widget.push_handoff(
+            Handoff::new("docs", "review", "Outline").with_state(HandoffState::Returned),
+        );
+        fit(&mut h);
+        assert!(
+            node(&mut h, "Reviewer received")
+                .label
+                .contains("Writer sent “Outline” back")
+        );
+        h.widget.select("api");
+        assistive_press(&mut h, "Inspect Writer");
+        assert_eq!(h.widget.selected(), Some("docs"));
+        let updates = announced(&mut h, |h| {
+            h.widget
+                .set_handoff_state("docs", "review", HandoffState::Accepted)
+        });
+        assert!(
+            updates.iter().any(|text| text.contains("received 2 of 2")),
+            "{updates:?}"
+        );
+        assert!(find(&mut h, "Inspect Writer").is_none());
+        assert_still(&mut h);
+    }
+    // The older patch in transit has been superseded on this wire.
+    assert_still(&mut host(make()));
+}
+
+#[test]
+fn a_failed_agent_is_counted_and_its_long_name_shows_whole_on_a_phone() {
+    let name = "North Coast Passenger Services and Accessible Travel Coordinator";
+    let graph = HandoffGraph::new(
+        vec![
+            HandoffAgent::new("plan", "Planner"),
+            HandoffAgent::new("coast", name).with_state(ActivityState::Failed),
+        ],
+        vec![Handoff::new("plan", "coast", "Times").with_state(HandoffState::Accepted)],
+    )
+    .with_selected("coast");
+    let mut h = host_at(graph, Theme::default_light(), 320, true);
+    node(&mut h, "2 agents, 0 working, 1 failed");
+    assert!(h.audit().is_empty());
+    let shown: Vec<String> = drawn(&mut h).into_iter().map(|(text, _)| text).collect();
+    assert!(shown.join(" ").contains("Coordinator, failed"), "{shown:?}");
+}

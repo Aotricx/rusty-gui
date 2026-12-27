@@ -10,6 +10,9 @@ use rusty_gui::{prelude::*, richtext::ImageSyntax, widgets::recipient_tokens};
 
 /// How long the mail server takes to say what is new.
 const LOOK_MS: f32 = 900.;
+#[path = "mail_job.rs"]
+mod mail_job;
+pub use mail_job::Jobs;
 
 /// One message of the conversation that is read.
 struct Shown {
@@ -27,6 +30,7 @@ struct Invitation {
 }
 struct Editor {
     status: Shared<Text>,
+    warning: Slot,
     saving: f32,
     draft: Draft,
     attached: Vec<Attached>,
@@ -38,9 +42,24 @@ struct Editor {
     files: Shared<AttachmentTray>,
     send: Shared<Button>,
     attach: Shared<IconButton>,
+    picker: Option<super::attachments::Picker>,
     discard: Shared<IconButton>,
 }
 impl Editor {
+    // Forwards and saved drafts can already have files from someone else.
+    fn check_files(&self) {
+        let problem = self
+            .attached
+            .iter()
+            .enumerate()
+            .find_map(|(i, file)| file.check(i).err());
+        self.send.borrow_mut().set_disabled(problem.is_some());
+        if let Some(why) = problem {
+            put(&self.warning, Text::new(why).tone(Tone::Warning));
+        } else {
+            put(&self.warning, Space::fixed(0., 0.));
+        }
+    }
     fn draft(&self) -> Draft {
         let tags = |field: &Shared<TagInput>| -> Vec<String> {
             let field = field.borrow();
@@ -107,12 +126,12 @@ impl Receipt {
         Self {
             check: main_button("Check again"),
             retry: shared(Button::new("Send again").with_variant(ButtonVariant::Secondary)),
-            keep: shared(Button::new("Keep as draft").with_variant(ButtonVariant::Secondary)),
+            keep: shared(Button::new("Keep as draft").with_variant(ButtonVariant::Ghost)),
             warning: false,
         }
     }
     fn show(&self, desk: &Desk) {
-        let actions = WrapRow::new()
+        let actions = Grid::fitting(212.)
             .with_gap(space().s2)
             .push(self.check.clone())
             .push(self.retry.clone())
@@ -123,8 +142,8 @@ impl Receipt {
                 .with_description(
                     "The mail service did not confirm delivery. Your message is safe in Drafts.",
                 )
-                .with_body_height(space().s8 * 3.)
-                .with_content(actions, Some(self.check.id())),
+                .with_size(DialogSize::Lg)
+                .with_fitted_content(actions, Some(self.check.id())),
         );
     }
 }
@@ -210,7 +229,24 @@ impl Mails {
 
 const READING_SIZES: [u16; 7] = [85, 100, 110, 125, 150, 175, 200];
 
+enum Older {
+    Idle,
+    Loading(f32),
+    Offline,
+}
+
+impl Data {
+    fn fetch_older(&mut self) {
+        let n = self.older_mail.len().min(18);
+        self.mails.extend(self.older_mail.drain(..n));
+        self.changed();
+    }
+}
+
 pub struct Mails {
+    older: Older,
+    footer: Slot,
+    pub jobs: Shared<Jobs>,
     pending: Vec<Draft>,
     receipt: Option<Receipt>,
     zoom: Shared<PickList>,
@@ -305,12 +341,16 @@ impl Mails {
         zoom.borrow_mut().set_selected(1);
         let zoom_slot = slot(Space::fixed(0., 0.));
         let tools = shared(ActionStrip::new());
+        let operation = slot(Space::fixed(0., 0.));
+        let footer = slot(Space::fixed(0., 0.));
         let conversations = Column::new()
             .with_gap(0.)
             .push_sized(padded(above.clone(), s.s3, s.s2), rest())
             .push_sized(padded(filter.clone(), s.s3, s.s1), rest())
+            .push_sized(operation.clone(), rest())
             .push_sized(nothing.clone(), rest())
-            .push_sized(pull.clone(), Sizing::fill());
+            .push_sized(pull.clone(), Sizing::fill())
+            .push_sized(footer.clone(), rest());
         let above_list = Row::new()
             .with_gap(s.s1)
             .push(check.clone())
@@ -350,6 +390,7 @@ impl Mails {
             places
         }));
         let mails = Self {
+            jobs: std::rc::Rc::new(std::cell::RefCell::new(Jobs::new(operation))),
             pending: vec![],
             receipt: None,
             area: area.clone(),
@@ -367,6 +408,8 @@ impl Mails {
             pull,
             check,
             checking: None,
+            older: Older::Idle,
+            footer,
             seen_pictures: vec![],
             above,
             several: shared(ActionStrip::new()),
@@ -418,7 +461,7 @@ impl Mails {
         if self.folder == "drafts" && copies {
             row.with_badge("Two copies")
         } else if mail.invites.is_some() {
-            row.with_badge("Invitation")
+            row.with_badge("RSVP")
         } else if mail.replied {
             row.with_badge("Answered")
         } else {
@@ -516,6 +559,75 @@ impl Mails {
             None,
         );
     }
+    fn unfiltered_inbox(&self, data: &Data) -> bool {
+        self.folder == "inbox"
+            && self.query.is_empty()
+            && self.filter.borrow().selected().unwrap_or("All") == "All"
+            && !data.is_starting()
+    }
+    fn more_inbox_mail(&self, data: &Data) -> bool {
+        self.unfiltered_inbox(data) && !data.older_mail.is_empty()
+    }
+    /// The count and loading message share one line so the last conversation
+    /// stays visible while the next page arrives.
+    fn inbox_count(&self, data: &Data) {
+        if !self.unfiltered_inbox(data) || self.order.is_empty() {
+            put(&self.footer, Space::fixed(0., 0.));
+            return;
+        }
+        let label = match self.older {
+            Older::Offline => "Go online for older mail".to_owned(),
+            Older::Loading(_) => "Loading older mail…".to_owned(),
+            Older::Idle => {
+                let n = self.order.len();
+                let noun = if n == 1 {
+                    "conversation"
+                } else {
+                    "conversations"
+                };
+                format!(
+                    "{} {noun} · {} unread",
+                    super::usage::count(n as u64),
+                    super::usage::count(data.unread_in("inbox") as u64)
+                )
+            }
+        };
+        put(
+            &self.footer,
+            padded(Text::new(label).tone(Tone::Neutral), space().s3, space().s2),
+        );
+    }
+    fn older_mail(&mut self, root: &mut Root, event: &Event) {
+        let mut data = self.desk.store.borrow_mut();
+        let more =
+            self.more_inbox_mail(&data) && (self.order.is_empty() || self.list.borrow().at_end());
+        if !more {
+            if matches!(self.older, Older::Idle) {
+                return;
+            }
+            self.older = Older::Idle;
+        } else if !data.online {
+            if matches!(self.older, Older::Offline) {
+                return;
+            }
+            self.older = Older::Offline;
+        } else if let Older::Loading(left) = &mut self.older {
+            if let Event::Tick { dt_ms } = event {
+                *left -= dt_ms;
+            }
+            if *left > 0. {
+                root.request_tick();
+                return;
+            }
+            self.older = Older::Idle;
+            data.fetch_older();
+        } else {
+            self.older = Older::Loading(LOOK_MS);
+            root.request_tick();
+        }
+        self.inbox_count(&data);
+        root.repaint();
+    }
     fn loads_pictures(&self, data: &Data, mail: &Mail) -> bool {
         data.settings.remote_pictures
             || data.settings.pictures_from.contains(&mail.from.1)
@@ -588,15 +700,22 @@ impl Mails {
         if ids.is_empty() {
             return;
         }
-        let undo = data.move_mail(ids, to);
+        if ids.len() > 1 {
+            if !self.jobs.borrow_mut().start(&data, ids, to, &name) {
+                self.desk
+                    .trouble("Finish or dismiss the current move first.");
+                return;
+            }
+        } else {
+            let undo = data.move_mail(ids, to);
+            let what = if to == "archive" {
+                "Archived".to_owned()
+            } else {
+                format!("Moved to {name}")
+            };
+            self.desk.say(what, undo);
+        }
         drop(data);
-        let what = match (to, ids.len()) {
-            ("archive", 1) => "Archived".to_owned(),
-            ("archive", n) => format!("{n} messages archived"),
-            (_, 1) => format!("Moved to {name}"),
-            (_, n) => format!("{n} messages moved to {name}"),
-        };
-        self.desk.say(what, undo);
         self.list.borrow_mut().clear_selection();
         if self.open.is_some_and(|open| ids.contains(&open)) {
             self.open = None;
@@ -811,13 +930,7 @@ impl Mails {
     fn compose(&mut self, draft: Draft) {
         let s = space();
         let data = self.desk.store.borrow();
-        let known: Vec<_> = data
-            .people
-            .iter()
-            .skip(1)
-            .map(|p| p.mail)
-            .chain([FERRY])
-            .collect();
+        let known: Vec<_> = data.people.iter().skip(1).map(|p| p.mail).collect();
         let field = |tags: &[String], label: &str| {
             shared(
                 TagInput::new(tags.iter().cloned())
@@ -854,6 +967,7 @@ impl Mails {
         let mut from = PickList::new([data.me().mail, PRESS]).with_label("From");
         from.set_selected(usize::from(draft.press));
         let new = Editor {
+            warning: slot(Space::fixed(0., 0.)),
             status: shared(
                 Text::new(if draft.id.is_some() { "Saved" } else { "" }).tone(Tone::Neutral),
             ),
@@ -865,12 +979,14 @@ impl Mails {
             body: shared(bar.with_editor(editor)),
             files: shared(AttachmentTray::new(attachments(&draft.files, true))),
             send: main_button("Send"),
+            picker: None,
             attach: shared(IconButton::new(IconName::Attachment, "Attach a file")),
             discard: shared(IconButton::new(IconName::Trash, "Throw this draft away")),
             attached: draft.files.clone(),
             draft,
         };
         drop(data);
+        new.check_files();
         let title = if new.draft.answers.is_some() {
             "Your answer"
         } else {
@@ -893,7 +1009,13 @@ impl Mails {
         // The state has a line of its own, so that large text leaves the buttons their room.
         let actions = Column::new()
             .with_gap(s.s2)
-            .push(new.status.clone())
+            .push_sized(
+                Column::new()
+                    .with_gap(0.)
+                    .push_sized(new.warning.clone(), rest())
+                    .push(new.status.clone()),
+                rest(),
+            )
             .push_sized(actions, rest());
         let form = Column::new()
             .with_gap(0.)
@@ -954,7 +1076,12 @@ impl Mails {
         let mut page_of = Column::new().with_gap(s.s6);
         for (i, mail) in all.iter().rev().enumerate() {
             let pictures = self.loads_pictures(&data, mail);
-            let (letter, body) = Letter::new(mail, pictures, self.reading_theme.as_ref());
+            let (letter, body) = Letter::new(
+                mail,
+                pictures,
+                &data.picture_cache,
+                self.reading_theme.as_ref(),
+            );
             let mut fields = vec![DeliveryField::new("To", mail.to.iter())];
             if !mail.cc.is_empty() {
                 fields.push(DeliveryField::new("Copy to", mail.cc.iter()));
@@ -1088,7 +1215,7 @@ fn letters() -> (Shared<Scrollable<Slot>>, Slot, Option<u64>) {
     (shared(Scrollable::new(inside.clone())), inside, None)
 }
 /// What a key does with the chosen or open conversation.
-fn command(key: Key, m: Modifiers) -> Option<&'static str> {
+pub(super) fn command(key: Key, m: Modifiers) -> Option<&'static str> {
     let Key::Character(c) = key else {
         let delete = matches!(key, Key::Delete | Key::Backspace) && m == Modifiers::default();
         return delete.then_some("delete");
@@ -1258,6 +1385,7 @@ impl Screen for Mails {
         Naming::react(&mut self.naming, root, &self.desk);
         LinkForm::react(&mut self.link, root);
         self.look_for_mail(root, event);
+        self.older_mail(root, event);
         if self.filter.borrow_mut().take_changed() {
             self.refresh();
         }
@@ -1383,15 +1511,20 @@ impl Screen for Mails {
         }
         if let Some(AttachmentEvent::Remove(name)) = removed {
             editor.attached.retain(|f| f.name != name);
+            editor.check_files();
             let files = attachments(&editor.attached, true);
             editor.files.borrow_mut().set_items(files);
         }
-        if editor.attach.borrow_mut().was_clicked() {
+        let names = editor.attached.iter().map(|f| f.name.as_str());
+        if let Some(file) = super::attachments::Picker::take(&mut editor.picker, root, names) {
+            editor.attached.push(file);
             editor
-                .attached
-                .push(Attached::new("Lighting plan.pdf", 1_840_000));
-            let files = attachments(&editor.attached, true);
-            editor.files.borrow_mut().set_items(files);
+                .files
+                .borrow_mut()
+                .set_items(attachments(&editor.attached, true));
+        }
+        if editor.attach.borrow_mut().was_clicked() {
+            editor.picker = Some(super::attachments::Picker::open(&self.desk));
         }
         if editor.send.borrow_mut().was_clicked() {
             for field in [&editor.to, &editor.cc] {
@@ -1492,6 +1625,7 @@ impl Screen for Mails {
         drop(tree);
 
         self.order = data.threads_in(self.folder, &self.query);
+        self.inbox_count(&data);
         let filter = self.filter.borrow().selected().unwrap_or("All").to_owned();
         if filter != "All" {
             // What is read stays in sight, though it stops being unread by that.
@@ -1573,6 +1707,25 @@ impl Screen for Mails {
         if data.is_starting() {
             let s = space();
             put(&self.nothing, padded(coming(8, true), s.s4, s.s3));
+        } else if empty && self.more_inbox_mail(&data) {
+            if data.online {
+                put(
+                    &self.nothing,
+                    padded(coming(4, true), space().s4, space().s3),
+                );
+            } else {
+                put(
+                    &self.nothing,
+                    padded(
+                        EmptyState::new(
+                            "Go online for older mail",
+                            "The next page will load automatically.",
+                        ),
+                        space().s3,
+                        space().s6,
+                    ),
+                );
+            }
         } else if empty {
             let (title, words) = if self.query.is_empty() && filter == "All" {
                 ("Nothing here", "Mails in this folder are listed here.")
@@ -1610,6 +1763,18 @@ impl Screen for Mails {
     fn open(&mut self, target: &Target) {
         match target {
             Target::Mail(id) => self.open_mail(*id),
+            Target::Command("mail-job") => {
+                let ids: Vec<_> = self
+                    .desk
+                    .store
+                    .borrow()
+                    .mails
+                    .iter()
+                    .filter(|m| m.folder == "inbox")
+                    .map(|m| m.id)
+                    .collect();
+                self.carry(&ids, "archive");
+            }
             Target::Command(_) => {
                 self.keep_draft();
                 self.compose(Draft::default());

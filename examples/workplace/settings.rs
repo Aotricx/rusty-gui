@@ -1,12 +1,12 @@
 //! Settings share the window theme and the workplace's in-memory accounts.
 //! On a phone the index and each group are separate pages, each with one scroll owner.
 use super::{
-    data::{COMMANDS, Data, Link, ME, PLACES, Presence, Target, keys},
+    data::{COMMANDS, Data, Link, ME, PLACES, Presence, Target},
     parts::*,
 };
 use rusty_gui::{locale, prelude::*};
 
-const GROUPS: [(&str, IconName, &str); 7] = [
+const GROUPS: [(&str, IconName, &str); 8] = [
     ("Appearance", IconName::Palette, "Theme, density and text"),
     (
         "Notifications",
@@ -18,6 +18,7 @@ const GROUPS: [(&str, IconName, &str); 7] = [
     ("Shortcuts", IconName::Laptop, "Keyboard shortcuts"),
     ("Workspace", IconName::Settings, "Tools, help and updates"),
     ("Mail", IconName::Mail, "Conversations and pictures"),
+    ("Chat and notes", IconName::Chat, "List previews"),
 ];
 
 pub fn section(name: &str) -> Option<usize> {
@@ -34,6 +35,7 @@ pub fn section(name: &str) -> Option<usize> {
         "shortcuts",
         "workspace",
         "settings-mail",
+        "settings-previews",
     ]
     .iter()
     .position(|&key| key == name)
@@ -200,13 +202,14 @@ struct Service {
 }
 
 pub struct Settings {
+    bindings: Bindings,
     desk: Desk,
     columns: Shared<PageColumns>,
     search: Shared<SearchField>,
     list: Shared<List>,
     index: Slot,
     detail: Slot,
-    groups: [Vec<Item>; 7],
+    groups: [Vec<Item>; GROUPS.len()],
     results: Vec<usize>,
     current: usize,
     pub appearance: Appearance,
@@ -218,10 +221,14 @@ pub struct Settings {
     online: Shared<Button>,
     usage: Shared<Button>,
     pages: Vec<(&'static str, Shared<Button>)>,
+    chat_previews: Shared<Switch>,
+    note_previews: Shared<Switch>,
     group_mail: Shared<Switch>,
     pictures: Shared<Switch>,
     /// Senders whose pictures are loaded.
     trusted: Shared<TagInput>,
+    cache: Slot,
+    clear_cache: Shared<Button>,
     services: Vec<Service>,
     accounts: super::accounts::Actions,
 }
@@ -297,8 +304,12 @@ impl Settings {
                 rest(),
             );
         let usage = shared(Button::new("View usage"));
+        let chat_previews = shared(Switch::new("").with_checked(prefs.chat_previews));
+        let note_previews = shared(Switch::new("").with_checked(prefs.note_previews));
         let group_mail = shared(Switch::new("").with_checked(data.settings.group_mail));
         let pictures = shared(Switch::new("").with_checked(data.settings.remote_pictures));
+        let cache = slot(Space::fill());
+        let clear_cache = shared(Button::new("Clear cache"));
         let trusted = shared(
             TagInput::new(data.settings.pictures_from.clone())
                 .with_label("Trusted senders")
@@ -306,6 +317,7 @@ impl Settings {
                 .with_suggestions(data.people.iter().skip(1).map(|p| p.mail))
                 .with_check(is_address),
         );
+        let bindings = Bindings::new(&data.shortcuts);
         let mut groups = [
             vec![
                 Item::field("Theme", "Light or dark", appearance.theme.clone()),
@@ -368,7 +380,7 @@ impl Settings {
                     offline.clone(),
                 ),
             ],
-            shortcuts(),
+            bindings.items(&data.shortcuts),
             vec![],
             vec![
                 Item::field(
@@ -390,10 +402,37 @@ impl Settings {
                         .with_label_above(),
                 )
                 .aliases("remote images privacy"),
+                Item::new("Picture cache", cache.clone()).aliases("clear storage remote images"),
+            ],
+            vec![
+                Item::field(
+                    "Chat previews",
+                    "Show the last message in the chat list and on Home.",
+                    chat_previews.clone(),
+                )
+                .aliases("privacy"),
+                Item::field(
+                    "Note previews",
+                    "Show the first lines below each title in the notes list.",
+                    note_previews.clone(),
+                )
+                .aliases("privacy"),
             ],
         ];
         let mut pages = vec![];
         for (id, title, hint, words) in [
+            (
+                "provider-setup",
+                "Set up provider",
+                "Assistant access",
+                "model sign in",
+            ),
+            (
+                "models",
+                "Model settings",
+                "New conversations",
+                "assistant default",
+            ),
             ("providers", "Providers", "Sample access keys", "api"),
             (
                 "advanced",
@@ -431,6 +470,12 @@ impl Settings {
             .aliases("themes favorites dark light"),
         );
         pages.push(("themes", themes));
+        let nav = shared(Button::new("Navigation"));
+        groups[0].push(
+            Item::field("Rail and phone bar", "", nav.clone())
+                .aliases("navigation places order right left"),
+        );
+        pages.push(("navigation", nav));
         drop(data);
         let initial = section(screen);
         let view = columns.clone();
@@ -442,6 +487,7 @@ impl Settings {
             index,
             detail,
             groups,
+            bindings,
             results: vec![],
             current: initial.unwrap_or(0),
             appearance,
@@ -452,9 +498,13 @@ impl Settings {
             offline,
             usage,
             pages,
+            chat_previews,
+            note_previews,
             group_mail,
             pictures,
             trusted,
+            cache,
+            clear_cache,
             online: shared(Button::new("Go online")),
             services: vec![],
             accounts: super::accounts::Actions::new(),
@@ -604,7 +654,10 @@ impl Settings {
                 .problem
                 .filter(|_| service.state != Link::Connecting)
             {
-                block = block.push(Text::new(problem).tone(Tone::Danger));
+                block = block.push_sized(
+                    Notice::new("Sign in needed", problem).with_tone(Tone::Warning),
+                    rest(),
+                );
             }
             let mut buttons = Row::new()
                 .with_align(Alignment::Center)
@@ -671,6 +724,11 @@ impl Screen for Settings {
         }
 
         let mut data = self.desk.store.borrow_mut();
+        self.bindings.react(&mut data);
+        if self.clear_cache.borrow_mut().was_clicked() {
+            data.clear_picture_cache();
+            self.desk.say("Picture cache cleared", None);
+        }
         if self.trusted.borrow_mut().take_changed() {
             let now = self.trusted_now();
             let before = std::mem::replace(&mut data.settings.pictures_from, now);
@@ -693,10 +751,17 @@ impl Screen for Settings {
             &mut prefs.previews,
             &mut prefs.quiet_while_open,
             &mut prefs.sounds,
+            &mut prefs.chat_previews,
+            &mut prefs.note_previews,
             &mut prefs.group_mail,
             &mut prefs.remote_pictures,
         ];
-        let switches = self.alerts.iter().chain([&self.group_mail, &self.pictures]);
+        let switches = self.alerts.iter().chain([
+            &self.chat_previews,
+            &self.note_previews,
+            &self.group_mail,
+            &self.pictures,
+        ]);
         for (control, flag) in switches.zip(flags) {
             let checked = control.borrow().is_checked();
             if checked != *flag {
@@ -745,6 +810,7 @@ impl Screen for Settings {
                         continue;
                     }
                     root.repaint();
+                    self.desk.say(format!("Signed in to {}", link.name), None);
                     link.problem = None;
                     Link::Connected
                 }
@@ -760,9 +826,21 @@ impl Screen for Settings {
             data.changed();
         }
     }
+    fn open(&mut self, _: &Target) {
+        // A trusted image can enter the cache just by opening a message.
+        self.refresh();
+    }
     fn refresh(&mut self) {
         let store = self.desk.store.clone();
         let data = store.borrow();
+        self.clear_cache
+            .borrow_mut()
+            .set_disabled(data.picture_cache.is_empty());
+        put(
+            &self.cache,
+            FormRow::new("Picture cache", self.clear_cache.clone())
+                .with_description(data.picture_cache.summary()),
+        );
         self.offline.borrow_mut().set_checked(!data.online);
         if self.trusted_now() != data.settings.pictures_from {
             let mut field = self.trusted.borrow_mut();
@@ -792,43 +870,206 @@ fn is_address(text: &str) -> bool {
         .is_some_and(|(name, host)| !name.is_empty() && !host.is_empty() && !host.contains('@'))
 }
 
-fn shortcuts() -> Vec<Item> {
-    let shortcut = |name: &str, key: String| {
-        Item::new(
-            name,
-            Row::new()
-                .with_gap(space().s3)
-                .push_sized(Text::new(name), rest())
-                .push(Badge::new(&key)),
-        )
-        .aliases(&key)
-    };
-    let mut rows = vec![
-        shortcut("Search Workplace", keys(false, "K")),
-        shortcut("Open settings", keys(false, ",")),
-    ];
-    for (_, name, letter) in COMMANDS {
-        if !letter.is_empty() {
-            rows.push(shortcut(name, keys(true, letter)));
+struct Binding {
+    name: String,
+    target: Target,
+    default: Option<Keystroke>,
+    key: Option<Keystroke>,
+}
+pub struct Shortcuts {
+    actions: Vec<Binding>,
+    recording: bool,
+}
+fn chord(c: char, shift: bool) -> Keystroke {
+    Keystroke::new(
+        Key::Character(c),
+        Modifiers {
+            ctrl: !cfg!(target_os = "macos"),
+            meta: cfg!(target_os = "macos"),
+            shift,
+            ..Default::default()
+        },
+    )
+}
+impl Default for Shortcuts {
+    fn default() -> Self {
+        let mut actions = vec![];
+        let mut add = |name: &str, target, key| {
+            actions.push(Binding {
+                name: name.to_owned(),
+                target,
+                default: key,
+                key,
+            })
+        };
+        add(
+            "Search Workplace",
+            Target::Command("search"),
+            Some(chord('k', false)),
+        );
+        add(
+            "Open settings",
+            Target::Place("settings"),
+            Some(chord(',', false)),
+        );
+        for (id, name, letter) in COMMANDS {
+            add(
+                name,
+                Target::Command(id),
+                letter.chars().next().map(|c| chord(c, true)),
+            );
+        }
+        for (i, &(id, name)) in PLACES[..8].iter().enumerate() {
+            add(
+                &format!("Go to {name}"),
+                Target::Place(id),
+                Some(chord(char::from(b'1' + i as u8), false)),
+            );
+        }
+        Self {
+            actions,
+            recording: false,
         }
     }
-    for (i, (_, name)) in PLACES[..8].iter().enumerate() {
-        rows.push(shortcut(
-            &format!("Go to {name}"),
-            keys(false, &(i + 1).to_string()),
-        ));
+}
+impl Shortcuts {
+    pub fn caption(&self, target: &Target) -> String {
+        self.actions
+            .iter()
+            .find(|a| &a.target == target)
+            .and_then(|a| a.key)
+            .map(|k| k.display(Os::current()))
+            .unwrap_or_default()
     }
-    for (name, key) in [
-        ("Next control", "Tab"),
-        ("Previous control", "Shift+Tab"),
-        ("Open selection", "Enter"),
-        ("Toggle a switch", "Space"),
-        ("Close a menu", "Esc"),
-    ] {
-        rows.push(shortcut(name, key.into()));
+    pub fn action(&self, key: Keystroke) -> Option<Target> {
+        if self.recording {
+            return None;
+        }
+        self.actions
+            .iter()
+            .find(|a| a.key == Some(key))
+            .map(|a| a.target.clone())
     }
-    for (name, key) in super::mail::shortcuts() {
-        rows.push(shortcut(name, key));
+    fn conflict(&self, index: usize, k: Keystroke) -> Option<String> {
+        if let Some((_, other)) = self
+            .actions
+            .iter()
+            .enumerate()
+            .find(|(i, a)| *i != index && a.key == Some(k))
+        {
+            return Some(format!("Already used by {}.", other.name));
+        }
+        let m = k.modifiers;
+        if super::mail::command(k.key, m).is_some() {
+            return Some("Already used in Mail.".into());
+        }
+        if (!m.ctrl && !m.alt && !m.meta && k.key.function_number().is_none())
+            || (m.primary()
+                && !m.alt
+                && matches!(
+                    k.key,
+                    Key::Character('a' | 'x' | 'c' | 'v' | 'z' | 'y' | 's' | 'f' | 'w' | 'q')
+                )
+                && !m.shift)
+        {
+            return Some(
+                "Choose a combination outside the standard editing and window shortcuts.".into(),
+            );
+        }
+        None
     }
-    rows
+}
+struct Bindings {
+    choose: Shared<PickList>,
+    record: Shared<ShortcutRecorder>,
+}
+impl Bindings {
+    fn options(keys: &Shortcuts) -> Vec<String> {
+        keys.actions
+            .iter()
+            .map(|a| {
+                format!(
+                    "{}  ·  {}",
+                    a.name,
+                    a.key
+                        .map(|k| k.display(Os::current()))
+                        .unwrap_or_else(|| "Unassigned".into())
+                )
+            })
+            .collect()
+    }
+    fn recorder(a: &Binding) -> ShortcutRecorder {
+        ShortcutRecorder::new(&a.name, a.key).with_suggestions(
+            a.default
+                .into_iter()
+                .chain([chord('9', false), chord('0', false)]),
+        )
+    }
+    fn new(keys: &Shortcuts) -> Self {
+        let mut choose = PickList::new(Self::options(keys)).with_label("Command");
+        choose.set_selected(0);
+        Self {
+            choose: shared(choose),
+            record: shared(Self::recorder(&keys.actions[0])),
+        }
+    }
+    fn react(&self, data: &mut Data) {
+        let keys = &mut data.shortcuts;
+        let mut choose = self.choose.borrow_mut();
+        let mut record = self.record.borrow_mut();
+        if let Some(i) = choose.take_changed() {
+            *record = Self::recorder(&keys.actions[i]);
+        }
+        keys.recording = record.recording();
+        if !record.take_changed() {
+            return;
+        }
+        let i = choose.selected().unwrap_or_default();
+        let value = record.value();
+        if let Some(warning) = value.and_then(|k| keys.conflict(i, k)) {
+            record.set_value(keys.actions[i].key);
+            record.set_conflict(Some(&warning));
+            return;
+        }
+        keys.actions[i].key = value;
+        choose.set_options(Self::options(keys));
+        choose.set_selected(i);
+        data.changed();
+    }
+    fn items(&self, keys: &Shortcuts) -> Vec<Item> {
+        let shortcut = |name: &str, key: String| {
+            Item::new(
+                name,
+                Row::new()
+                    .with_gap(space().s3)
+                    .push_sized(Text::new(name), rest())
+                    .push(Badge::new(&key)),
+            )
+            .aliases(&key)
+        };
+        let labels = Self::options(keys).join(" ");
+        let mut rows = vec![
+            Item::new(
+                "Command",
+                Column::new()
+                    .with_gap(space().s3)
+                    .push_sized(self.choose.clone(), rest())
+                    .push_sized(self.record.clone(), rest()),
+            )
+            .aliases(&labels),
+        ];
+        for (name, key) in [
+            ("Next control", "Tab"),
+            ("Previous control", "Shift+Tab"),
+            ("Open selection", "Enter"),
+            ("Toggle a switch", "Space"),
+            ("Close a menu", "Esc"),
+        ] {
+            rows.push(shortcut(name, key.into()));
+        }
+        for (name, key) in super::mail::shortcuts() {
+            rows.push(shortcut(name, key));
+        }
+        rows
+    }
 }

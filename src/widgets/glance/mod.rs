@@ -39,6 +39,11 @@ mod street_map;
 pub use navigation::{Navigation, RouteStep, RouteTurn, draw_turn};
 pub use speed_trip::SpeedTrip;
 pub use street_map::{MapGround, MapStreet, StreetMap};
+mod home_parts;
+mod room_light;
+pub use room_light::*;
+mod thermostat;
+pub use thermostat::*;
 
 /// The three layouts of a glance card. Each one is a design of its own.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -472,13 +477,11 @@ impl GlanceCard {
         let r =
             Rect::from_origin_size(Point::new(self.bounds.x, self.bounds.y), self.frame.value());
         let corners = CornerRadii::all(theme.radii.xxl);
-        let mut edge = theme.palette.border_subtle;
         if theme.mode == ThemeMode::Light {
-            // On white the shadow holds the card together, and a full line would be hard.
-            c.draw_elevation_shadow(r, corners, 2, theme.mode);
-            edge = edge.mix(theme.palette.surface, 0.55);
+            c.draw_elevation_shadow(r, corners, 1, theme.mode);
         }
         c.fill_rounded_rect(r, corners, theme.palette.surface);
+        let edge = theme.palette.border_subtle;
         c.stroke_rounded_rect(r, corners, theme.border_width(), edge);
     }
     /// Paints `draw` cut to `rect` with corners that share their center with those of the card.

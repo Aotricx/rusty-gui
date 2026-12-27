@@ -249,5 +249,67 @@ fn settings_theme_shortcut_works_while_reading_mail() {
     assert!(there(&mut host, "Reply"));
     press(&mut host, "Settings");
     press(&mut host, "Shortcuts");
-    assert!(there(&mut host, &app::data::keys(true, "D")));
+    press(&mut host, "Command");
+    assert!(there(
+        &mut host,
+        &format!(
+            "Change between light and dark  ·  {}",
+            app::data::keys(true, "D")
+        )
+    ));
+}
+
+#[test]
+fn hiding_previews_removes_message_and_note_text_from_list_rows() {
+    fn description(host: &mut HeadlessHost<Root>, name: &str) -> String {
+        host.accessibility_tree()
+            .iter()
+            .find(|n| n.label == name && n.access_role == rusty_gui::AccessRole::ListBoxOption)
+            .unwrap()
+            .description
+            .clone()
+            .unwrap_or_default()
+    }
+    let (mut host, _) = wide("chat");
+    let chat = description(&mut host, "Exhibition");
+    press(&mut host, "Notes");
+    let note = description(&mut host, "Opening checklist");
+    assert!(chat.contains("model from this morning"));
+    assert!(note.contains("Everything that"));
+    press(&mut host, "Settings");
+    press(&mut host, "Chat and notes");
+    press(&mut host, "Chat previews");
+    press(&mut host, "Note previews");
+    press(&mut host, "Chat");
+    assert!(!description(&mut host, "Exhibition").contains("model from this morning"));
+    press(&mut host, "Notes");
+    assert!(!description(&mut host, "Opening checklist").contains("Everything that"));
+}
+
+#[test]
+fn recording_a_global_shortcut_checks_conflicts_before_it_can_run() {
+    let (mut host, _) = wide("shortcuts");
+    let chord = |host: &mut HeadlessHost<Root>, letter| {
+        host.dispatch(&Event::KeyDown {
+            key: Key::Character(letter),
+            keypad: false,
+            modifiers: Modifiers {
+                ctrl: !cfg!(target_os = "macos"),
+                meta: cfg!(target_os = "macos"),
+                ..Default::default()
+            },
+        });
+        settle(host);
+    };
+    press(&mut host, "Record shortcut");
+    chord(&mut host, '3');
+    assert!(there(&mut host, "Already used by Go to Mail."));
+    assert!(!there(&mut host, "Conversations"));
+    press(&mut host, "Record shortcut");
+    chord(&mut host, '9');
+    assert!(!there(&mut host, "Already used by Go to Mail."));
+    chord(&mut host, '3');
+    assert!(there(&mut host, "Conversations"));
+    chord(&mut host, '9');
+    assert!(there(&mut host, "Search everywhere"));
 }

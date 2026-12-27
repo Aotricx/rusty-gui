@@ -36,3 +36,21 @@ fn the_space_owner_stays_and_back_returns_to_the_folder() {
     press(&mut host, "Back");
     assert!(there(&mut host, "Rooms"));
 }
+
+#[test]
+fn a_manager_can_be_changed_in_either_view() {
+    let (mut host, store) = start("members", Theme::default_light(), true);
+    assert!(there(&mut host, "Remove Grace Hopper"));
+    press(&mut host, "Permissions");
+    assert!(!there(&mut host, "Remove Grace Hopper"));
+    assert!(!there(&mut host, "Find a person"));
+    assert!(host.audit().is_empty(), "{:#?}", host.audit());
+    press(&mut host, "Manage members, Grace Hopper");
+    assert!(store.borrow().manages("exhibition", 1));
+    press(&mut host, "People");
+    press(&mut host, "Role for Grace Hopper");
+    host.press_key(Key::Home);
+    host.press_key(Key::Enter);
+    settle(&mut host);
+    assert!(!store.borrow().manages("exhibition", 1));
+}

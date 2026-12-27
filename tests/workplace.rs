@@ -56,12 +56,18 @@ mod members;
 mod models;
 #[path = "workplace/monitoring.rs"]
 mod monitoring;
+#[path = "workplace/navigation.rs"]
+mod navigation;
 #[path = "workplace/notes.rs"]
 mod notes;
 #[path = "workplace/notices.rs"]
 mod notices;
 #[path = "workplace/preview.rs"]
 mod preview;
+#[path = "workplace/profiles.rs"]
+mod profiles;
+#[path = "workplace/provider_setup.rs"]
+mod provider_setup;
 #[path = "workplace/providers.rs"]
 mod providers;
 #[path = "workplace/search.rs"]
@@ -82,6 +88,10 @@ mod starting;
 mod storage;
 #[path = "workplace/support.rs"]
 mod support;
+#[path = "workplace/tool_access.rs"]
+mod tool_access;
+#[path = "workplace/transcript.rs"]
+mod transcript;
 #[path = "workplace/transfer.rs"]
 mod transfer;
 #[path = "workplace/trash.rs"]
