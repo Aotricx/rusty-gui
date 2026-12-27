@@ -122,6 +122,8 @@ pub struct WindowChrome {
     pub title_bar_color: Option<Color>,
     /// Whether the title text is shown.
     pub show_title: bool,
+    /// Habits of Linux desktops, see [`Self::with_desktop_habits`].
+    pub desktop_habits: bool,
 }
 
 impl Default for WindowChrome {
@@ -132,6 +134,7 @@ impl Default for WindowChrome {
             controls_style: ControlsStyle::Native,
             title_bar_color: None,
             show_title: true,
+            desktop_habits: false,
         }
     }
 }
@@ -186,6 +189,15 @@ impl WindowChrome {
     #[must_use]
     pub fn with_show_title(mut self, show: bool) -> Self {
         self.show_title = show;
+        self
+    }
+
+    /// Draws [`Glyphs`](ControlsStyle::Glyphs) the way windows of Linux desktops do: while the
+    /// window is maximized the middle button shows that it goes back to its size, and Close is at
+    /// the corner of the window on either side.
+    #[must_use]
+    pub fn with_desktop_habits(mut self, on: bool) -> Self {
+        self.desktop_habits = on;
         self
     }
 

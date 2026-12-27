@@ -3352,6 +3352,14 @@ mod x11 {
                         if event.property.atom == self.window.c.state {
                             (self.maximized, self.fullscreen, self.minimized) =
                                 self.window.read_state();
+                            // The button that maximizes shows the way back then.
+                            let told = self.host.handle();
+                            if let Some(handle) =
+                                told.filter(|h| h.is_maximized() != self.maximized)
+                            {
+                                handle.set_maximized(self.maximized);
+                                self.host.invalidate();
+                            }
                         } else {
                             let host = &mut self.host;
                             self.drag.part(&self.window, event.property.atom, |event| {

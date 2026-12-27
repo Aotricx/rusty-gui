@@ -68,7 +68,21 @@ pub(crate) fn point(x: f32, y: f32) -> Point {
     Point::new(x / scale, y / scale)
 }
 
+/// The text the desktop publishes for programs under `name`.
+#[cfg(target_os = "linux")]
+pub(crate) fn published(name: &[u8]) -> Option<String> {
+    let [_, settings] = properties()?;
+    crate::platform::motion::xsettings_text(&settings, name).map(str::to_owned)
+}
+
 fn read() -> Option<f32> {
+    let [resources, settings] = properties()?;
+    let wish = std::env::var("GDK_SCALE").ok();
+    Some(decide(&resources, &settings, wish.as_deref()))
+}
+
+/// The bytes of the resource database and of the settings program, empty where there is none.
+fn properties() -> Option<[Vec<u8>; 2]> {
     std::env::var_os("DISPLAY")?;
     let x = Xlib::load().ok()?;
     let property = |display: Display, window: c_ulong, name: &str| -> Option<Vec<u8>> {
@@ -121,11 +135,7 @@ fn read() -> Option<f32> {
         (x.XCloseDisplay)(display);
         (resources, settings)
     };
-    Some(decide(
-        resources.as_deref().unwrap_or_default(),
-        settings.as_deref().unwrap_or_default(),
-        std::env::var("GDK_SCALE").ok().as_deref(),
-    ))
+    Some([resources, settings].map(Option::unwrap_or_default))
 }
 
 /// The factor these settings ask for. The daemon's word is newer than the resource database's.

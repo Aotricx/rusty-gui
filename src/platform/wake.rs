@@ -322,14 +322,15 @@ impl WindowHandle {
     }
 
     /// Whether the system shows the window maximized, so its size is not the one it goes back to.
-    /// Known before the layout in the new size. Only Windows says so: elsewhere this is `false`.
+    /// Known before the layout in the new size on Windows and soon after it on Linux. Elsewhere this
+    /// is `false`.
     #[must_use]
     pub fn is_maximized(&self) -> bool {
         self.lock().maximized
     }
 
-    #[cfg_attr(not(windows), allow(dead_code))]
-    pub(crate) fn set_maximized(&self, maximized: bool) {
+    /// Called by backends when the system shows the window maximized or back at its size.
+    pub fn set_maximized(&self, maximized: bool) {
         self.lock().maximized = maximized;
     }
 

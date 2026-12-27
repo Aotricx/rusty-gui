@@ -24,34 +24,51 @@ pub(super) fn xsettings_reduced(data: &[u8]) -> Option<bool> {
 
 /// The whole number an XSETTINGS property holds for `wanted`.
 #[cfg(any(target_os = "linux", target_os = "android", target_os = "ios", test))]
-pub(super) fn xsettings_integer(mut data: &[u8], wanted: &[u8]) -> Option<i32> {
-    let big = match data.first()? {
-        0 => false,
-        1 => true,
-        _ => return None,
-    };
-    let read = |bytes: &[u8]| -> Option<u32> {
-        let raw = bytes.get(..4)?.try_into().ok()?;
-        Some(if big {
-            u32::from_be_bytes(raw)
-        } else {
-            u32::from_le_bytes(raw)
-        })
-    };
-    let count = read(data.get(8..)?)?;
-    data = data.get(12..)?;
+pub(super) fn xsettings_integer(data: &[u8], wanted: &[u8]) -> Option<i32> {
+    let (kind, value) = xsettings_value(data, wanted)?;
+    (kind == 0).then(|| xsettings_word(data, value).map(|n| n as i32))?
+}
+
+/// The text an XSETTINGS property holds for `wanted`.
+#[cfg(any(target_os = "linux", test))]
+pub(super) fn xsettings_text<'a>(data: &'a [u8], wanted: &[u8]) -> Option<&'a str> {
+    let (kind, value) = xsettings_value(data, wanted)?;
+    let len = xsettings_word(data, value)? as usize;
+    let text = value.get(4..)?.get(..len)?;
+    (kind == 1).then(|| std::str::from_utf8(text).ok())?
+}
+
+/// The number at the start of `bytes`, in the byte order `data` names in its first byte.
+#[cfg(any(target_os = "linux", target_os = "android", target_os = "ios", test))]
+fn xsettings_word(data: &[u8], bytes: &[u8]) -> Option<u32> {
+    let raw = bytes.get(..4)?.try_into().ok()?;
+    match data.first()? {
+        0 => Some(u32::from_le_bytes(raw)),
+        1 => Some(u32::from_be_bytes(raw)),
+        _ => None,
+    }
+}
+
+/// The kind of the setting `wanted` and the bytes from its value on.
+#[cfg(any(target_os = "linux", target_os = "android", target_os = "ios", test))]
+fn xsettings_value<'a>(all: &'a [u8], wanted: &[u8]) -> Option<(u8, &'a [u8])> {
+    let read = |bytes| xsettings_word(all, bytes);
+    let count = read(all.get(8..)?)?;
+    let mut data = all.get(12..)?;
     for _ in 0..count {
         let kind = *data.first()?;
         let raw = data.get(2..4)?.try_into().ok()?;
-        let len = usize::from(if big {
+        let len = usize::from(if all.first() == Some(&1) {
             u16::from_be_bytes(raw)
         } else {
             u16::from_le_bytes(raw)
         });
         let name = data.get(4..4 + len)?;
         data = data.get(8 + len.next_multiple_of(4)..)?;
+        if name == wanted {
+            return Some((kind, data));
+        }
         let skip = match kind {
-            0 if name == wanted => return Some(read(data)? as i32),
             0 => 4,
             1 => 4usize.checked_add((read(data)? as usize).checked_next_multiple_of(4)?)?,
             2 => 8,
@@ -112,6 +129,9 @@ mod tests {
             for end in 0..bytes.len() {
                 assert_eq!(xsettings_reduced(&bytes[..end]), None);
             }
+            assert_eq!(xsettings_text(&bytes, b"Gtk/FontName"), Some("ABC"));
+            assert_eq!(xsettings_text(&bytes, b"Gtk/EnableAnimations"), None);
+            assert_eq!(xsettings_text(&bytes[..30], b"Gtk/FontName"), None);
             assert_eq!(xsettings_reduced(&bytes), Some(true));
             bytes.truncate(bytes.len() - 4);
             bytes.extend(word(1));
