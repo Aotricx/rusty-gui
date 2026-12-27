@@ -879,6 +879,37 @@ fn a_press_beside_the_number_folds_a_block_and_its_mark_brings_it_back() {
 }
 
 #[test]
+fn a_finger_folds_with_the_number_and_gets_no_keyboard_for_it() {
+    let (mut e, theme) = setup(NESTED, Lang::Rust);
+    let c = ctx(&theme, None, true);
+    let tall = |e: &CodeEditor| {
+        let room = Constraints::loose(Size::new(300., f32::INFINITY));
+        e.measure(room, &c).height
+    };
+    let new = tall(&e);
+    e.layout(R, &c);
+    let before = tall(&e);
+    assert_eq!(new, before, "the same height before it was ever shown");
+    let first = e.point_of(0).unwrap();
+    let number = Point::new(R.x + 6., first.y + 4.);
+    let answer = e.handle_event(&down(number, Modifiers::default()), &c);
+    e.handle_event(&up(number), &c);
+    e.layout(R, &c);
+    assert!(e.is_folded(1) && !answer.request_focus);
+    assert!(
+        tall(&e) < before,
+        "a page gets the room of the hidden lines"
+    );
+    // A line with nothing under it is still selected by its number.
+    let last = e.point_of(NESTED.len()).unwrap();
+    e.handle_event(
+        &down(Point::new(R.x + 6., last.y + 4.), Modifiers::default()),
+        &c,
+    );
+    assert_eq!(e.model().primary().range(), NESTED.len() - 3..NESTED.len());
+}
+
+#[test]
 fn a_fold_moves_with_edits_and_opens_for_what_is_searched_in_it() {
     let (mut e, theme) = setup(NESTED, Lang::Rust);
     let c = ctx(&theme, Some(e.id()), false);

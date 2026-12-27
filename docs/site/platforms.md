@@ -32,6 +32,41 @@ Windows ends clipboard text at the first null character. Copying text that conta
 
 On X11 and XWayland, Paste and middle-click accept Unicode text, plain text from a desktop bridge and Latin-1 text from older X11 applications. A clipboard manager must keep a copy if you want to paste after the source program exits.
 
+### Links to your app
+
+A web page or a message can hold a link such as `acme://note/7` that opens your application. On macOS name the scheme under `CFBundleURLTypes` in the `Info.plist` of the app bundle, and listen before the window opens:
+
+```rust,no_run
+use rusty_gui::platform::{WindowHandle, opened::on_open_address};
+use rusty_gui::prelude::*;
+use std::sync::Arc;
+
+const LINK: u64 = 1; // your own number for this news
+
+fn main() -> Result<(), String> {
+    let handle = WindowHandle::new();
+    let window = handle.clone();
+    on_open_address(Arc::new(move |address| {
+        window.post_user_event(LINK, address);
+    }));
+    let place = shared(Text::new("No note is open"));
+    let words = place.clone();
+    let screen = WindowRoot::new(place).on_event(move |_, event| {
+        if let Event::User(news) = event {
+            // Anybody can write such a link. Take only what you know.
+            let note = news.data.strip_prefix("acme://note/").and_then(|n| n.parse::<u32>().ok());
+            if let (LINK, Some(note)) = (news.tag, note) {
+                words.borrow_mut().set_text(format!("Note {note}"));
+            }
+        }
+    });
+    let config = WindowConfig::desktop("Notes", 600, 320, Theme::default_dark());
+    run_window(config.with_handle(handle), screen)
+}
+```
+
+The link that started the program comes too. On Windows and Linux the system starts the program with the link as an argument. `platform::single_instance` hands it to the one that already runs. A link should only show something. Ask before it changes, sends or deletes.
+
 ### Touch screens
 
 On a Windows or Linux laptop with a touch screen, a finger scrolls and throws lists, holds for the menu, selects a word with handles, pinches, and moves what follows a pointer, such as sliders and dividers. Widgets need nothing for it. A window that Linux runs through XWayland gets fingers too. A pen works as a mouse. The on-screen keyboard is the one of the system, and the app is not told what it covers.

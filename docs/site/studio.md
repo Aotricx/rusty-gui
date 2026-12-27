@@ -18,6 +18,7 @@ caption: Try the controls in the live gallery. Changes stay in the sample.
 | Review and edit permissions by role | [`PermissionMatrix`](#permissionmatrix) |
 | Set a repeating event or reminder | [`RepeatEditor`](#repeateditor) |
 | Check text contrast on a background | [`ColorPicker`](#colorpicker) |
+| Write or read source code | [`CodeEditor`](#codeeditor) |
 
 ## Availability
 
@@ -193,3 +194,41 @@ For a long filter, choose **Full rule** to read the whole sentence. Choose **All
 Use stable field IDs. The field kind chooses the editor and comparisons. Narrow the list with `QueryField::with_comparisons` and replace the standard labels with `QueryBuilder::with_words`. Supply dates as `YYYY-MM-DD`, numbers as finite decimal strings and yes/no values as `true` or `false`. Text and choices are case-sensitive. An absent or blank value counts as empty.
 
 Save `value().clone()` after `take_changed()` and load with `set_value`. The tree keeps missing field IDs and their operands. Empty groups, unfinished tests and unavailable fields block matching across the whole rule, even in **Any**. Check `is_valid()` before applying a draft. The app supplies the reference date and handles storage.
+
+## CodeEditor
+
+Write code, or read it with `read_only(true)`. Lines indented under another fold away, so a long file shows its outline.
+
+```shot
+name: widget-code-editor
+frame: window
+alt: A build file with colored words, line numbers and one folded block with three dots after its first line
+```
+
+```rust
+use rusty_gui::{CodeEditor, syntax::Lang};
+
+let source = "fn main() {\n    greet();\n}\n\nfn greet() {\n    println!(\"Hello\");\n}\n";
+let mut editor = CodeEditor::new(source, Lang::from_path("src/main.rs"));
+assert!(editor.toggle_fold(1)); // the first line is 1
+assert!(editor.is_folded(1));
+assert_eq!(editor.text(), source); // nothing is lost
+editor.find_for("greet"); // opens what hides the match
+if editor.take_changed() {
+    println!("save {}", editor.text());
+}
+```
+
+Press the arrow beside a number to fold, and press it or the three dots to open. The arrows show while the pointer is over the numbers. On a phone they always show, and a tap anywhere on the number does it.
+
+| Keys | macOS | Windows, Linux |
+| --- | --- | --- |
+| Fold, unfold at the caret | Option+Cmd+`[`, `]` | Ctrl+Shift+`[`, `]` |
+| Find, replace | Cmd+F, Cmd+H | Ctrl+F, Ctrl+H |
+| Add the next match to the selection | Cmd+D | Ctrl+D |
+| Turn lines into a comment and back | Cmd+`/` | Ctrl+`/` |
+| Undo, redo | Cmd+Z, Shift+Cmd+Z | Ctrl+Z, Ctrl+Shift+Z |
+
+- **Folds** follow the text while it is edited. A match, an undone change or `goto_line` in a hidden line opens its fold. `fold_all` leaves the outermost lines, `unfold_all` shows everything.
+- **Height.** Without a height of its own the editor is as high as its lines, up to 40. In a pane it fills the room and scrolls.
+- **Languages.** `Lang::from_path` takes a file name or an ending: Rust, TypeScript, JavaScript, Python, Go, Swift, Java, Kotlin, C, C++, C#, Ruby, Dart, PHP, Groovy with Gradle, Lua, R, SQL, shell scripts, HTML, CSS, JSON, YAML, TOML, Markdown and patches. Others stay plain. `DiffView`, `CodeBlock` and Markdown use the same ones.

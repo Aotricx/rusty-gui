@@ -36,6 +36,7 @@ Outside means a network peer, a website, terminal output, a pasted or loaded fil
 | `web`, `mobile` hosts | Text and attributes only, never markup. Input is validated by length and kind. See the page policy in [PORTABLE.md](PORTABLE.md). |
 | `platform::synth`, `platform::capture` | Desktop control and screenshots with bounded input and the system's own consent. **No authorization of their own.** |
 | `platform::safe_open` | Reveals a file that could run instead of opening it |
+| `platform::opened` | Links any web page can send to a Mac app. Control characters and more than 64 KiB never arrive. What a link may do is up to the app: show something, and ask before anything else |
 | `platform::single_instance` | An owner-only socket, or a loopback port with a token |
 | `platform::web --serve` | A developer's preview: loopback only, reads the built page and nothing else |
 

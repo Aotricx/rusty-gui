@@ -1,7 +1,7 @@
 //! Run with --widget group-schedule --compact --light --snapshot FILE or --proof group-schedule for all four.
 #[path = "gallery/sheet.rs"]
 mod sheet;
-use rusty_gui::{Availability, Meeting, SimpleDate, prelude::*};
+use rusty_gui::{Availability, CodeEditor, Meeting, SimpleDate, prelude::*, syntax::Lang};
 #[allow(clippy::type_complexity)]
 pub(crate) const SAMPLES: &[(&str, fn() -> Box<dyn Widget>)] = &[
     ("trim-range", trim),
@@ -11,7 +11,32 @@ pub(crate) const SAMPLES: &[(&str, fn() -> Box<dyn Widget>)] = &[
     ("contrast", contrast),
     ("group-schedule", meeting),
     ("review-rule", reviews),
+    ("code-editor", code),
 ];
+/// A build file with one part folded away.
+fn code() -> Box<dyn Widget> {
+    let source = "\
+plugins {
+    id 'application'
+}
+
+// What the program needs
+dependencies {
+    implementation 'com.example:tides:2.4'
+    testImplementation 'com.example:checks:1.9'
+}
+
+application {
+    mainClass = 'com.example.Harbor'
+    if (project.hasProperty('demo')) {
+        applicationDefaultJvmArgs = ['-Ddemo=true']
+    }
+}
+";
+    let mut editor = CodeEditor::new(source, Lang::Groovy);
+    editor.toggle_fold(6);
+    Box::new(editor)
+}
 fn meeting() -> Box<dyn Widget> {
     let Some(day) = SimpleDate::new(2026, 5, 4) else {
         return Box::new(Text::new("Invalid day"));

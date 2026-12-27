@@ -80,9 +80,12 @@ struct Bar {
 /// Shortcuts use the platform primary key (Cmd on macOS, Ctrl elsewhere):
 /// A, C, X, V, Z (Shift redoes), F find, H replace, G / Shift+G next and previous
 /// match, D add next occurrence, Shift+L select all occurrences, `/` toggle
-/// comment, `]` and `[` indent and outdent, and with Alt or Shift unfold and fold; Primary+Alt+Up/Down adds a cursor
-/// above or below; Alt+click adds a cursor; Alt+C and Alt+W toggle match case and
-/// whole word while the find bar has focus.
+/// comment, `]` and `[` indent and outdent, and with Alt or Shift unfold and fold;
+/// Primary+Alt+Up/Down adds a cursor above or below; Alt+click adds a cursor; Alt+C and
+/// Alt+W toggle match case and whole word while the find bar has focus.
+///
+/// Lines indented under another fold away with the arrow beside its number, on a phone with a
+/// tap anywhere on the number. What a fold hides stays in the text, and finding it opens the fold.
 pub struct CodeEditor {
     id: WidgetId,
     bounds: Rect,
@@ -727,7 +730,7 @@ impl CodeEditor {
     }
 
     /// The line a press at `pos` folds or unfolds.
-    fn fold_pressed(&self, pos: Point) -> Option<usize> {
+    fn fold_pressed(&self, pos: Point, ctx: &UiContext<'_>) -> Option<usize> {
         let v = self.pane.viewport;
         let row = ((pos.y - v.y + self.pane.offset().y).max(0.) / self.m.row) as usize;
         if row >= self.wrap_map.total_rows() {
@@ -736,8 +739,14 @@ impl CodeEditor {
         let (line, sub) = self.wrap_map.line_at_row(row);
         let folded = self.is_folded(line + 1);
         let gutter = v.x + self.gutter;
+        // A finger gets the number as well.
+        let from = if ctx.compact {
+            v.x
+        } else {
+            gutter - self.m.cw * 3.0
+        };
         let beside = self.numbers
-            && (gutter - self.m.cw * 3.0..gutter).contains(&pos.x)
+            && (from..gutter).contains(&pos.x)
             && sub == 0
             && (folded || self.can_fold(line));
         let rest = folded && pos.x >= gutter && self.rest_mark(line).contains_half_open(pos);
@@ -1009,7 +1018,8 @@ impl Widget for CodeEditor {
         let h = if c.max_height.is_finite() {
             c.max_height
         } else {
-            self.m.row * self.model.doc().line_count().min(40) as f32
+            // As high as what folds leave of it, and its border.
+            metrics(ctx).row * self.wrap_map.total_rows().min(40) as f32 + ctx.theme.focus_width
         };
         c.constrain(Size::new(w, h.max(ctx.control_height() * 2.)))
     }
@@ -1416,8 +1426,9 @@ impl Widget for CodeEditor {
             };
             if sub + 1 == self.wrap_map.rows_in(line) && self.is_folded(line + 1) {
                 let mark = self.rest_mark(line);
+                let mark_fill = p.surface_sunken.mix(p.text, 0.12);
                 let shape = mark.inset(crate::Insets::all(t.spacing.s0_5));
-                c.fill_rounded_rect(shape, CornerRadii::all(t.radii.sm), p.surface_raised);
+                c.fill_rounded_rect(shape, CornerRadii::all(t.radii.sm), mark_fill);
                 for i in -1..=1 {
                     let x = shape.center().x + i as f32 * self.m.cw * 0.6;
                     let dot = (self.m.cw * 0.16).max(1.);
@@ -1887,7 +1898,7 @@ impl CodeEditor {
                 let over_gutter = inside && self.numbers && pos.x < v.x + self.gutter;
                 let changed = self.over_gutter != over_gutter;
                 self.over_gutter = over_gutter;
-                let cursor = if inside && self.fold_pressed(*pos).is_some() {
+                let cursor = if inside && self.fold_pressed(*pos, ctx).is_some() {
                     Some(CursorIcon::Pointer)
                 } else {
                     (inside && pos.x >= v.x + self.gutter).then_some(CursorIcon::Text)
@@ -1907,10 +1918,11 @@ impl CodeEditor {
                 self.settle_composition();
                 self.bar.focus = FindFocus::None;
                 self.blink.restart();
-                if let Some(line) = self.fold_pressed(*pos) {
+                if let Some(line) = self.fold_pressed(*pos, ctx) {
                     self.toggle_fold(line + 1);
                     return EventResponse {
-                        request_focus: true,
+                        // Folding on a phone must not bring up its keyboard.
+                        request_focus: !ctx.compact,
                         ..repaint
                     };
                 }
