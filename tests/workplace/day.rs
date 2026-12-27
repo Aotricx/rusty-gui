@@ -245,3 +245,38 @@ fn switching_folders_clears_the_previous_reader() {
     assert!(!there(&mut host, "Reply"));
     assert!(there(&mut host, "Nothing chosen"));
 }
+
+#[test]
+fn large_text_leaves_room_to_write_and_send_on_a_phone() {
+    for theme in [Theme::default_dark(), Theme::default_light()] {
+        let (mut host, _) = start("compose", theme.with_text_scale(2.), true);
+        for width in [390, 320] {
+            host.width = width;
+            settle(&mut host);
+            let findings = host.audit();
+            assert!(findings.is_empty(), "{width}: {findings:?}");
+            host.dispatch(&Event::Scroll {
+                pos: host.viewport().center(),
+                delta_x: 0.,
+                delta_y: 2000.,
+                modifiers: Modifiers::default(),
+            });
+            settle(&mut host);
+            let tree = host.accessibility_tree();
+            let body = tree.find_by_name("Rich text editor").unwrap();
+            assert!(body.bounds.height >= 44.);
+            let send = tree.find_by_name("Send").unwrap();
+            assert!(send.bounds.bottom() <= host.height as f32);
+            assert!(send.bounds.height >= 44.);
+            assert!(body.bounds.bottom() <= send.bounds.y);
+            press(&mut host, "Rich text editor");
+            host.type_text("Readable");
+            let tree = host.accessibility_tree();
+            let body = tree.find_by_name("Rich text editor").unwrap();
+            assert!(
+                matches!(&body.value, Some(rusty_gui::AccessValue::Text(text)) if text.contains("Readable"))
+            );
+            assert!(host.audit().is_empty());
+        }
+    }
+}

@@ -411,13 +411,15 @@ impl Mails {
             .push(FormRow::new("Copy to", new.cc.clone()).with_label_above())
             .push(FormRow::new("Subject", new.subject.clone()).with_label_above())
             .push_sized(new.files.clone(), rest())
-            .push_sized(new.body.clone(), Sizing::fill())
+            .push_sized(new.body.clone(), Sizing::fill());
+        let form = Column::new()
+            .with_gap(s.s3)
+            .push_sized(Scrollable::new(form), Sizing::fill())
             .push_sized(
                 Row::new()
                     .with_gap(s.s2)
                     .push(new.send.clone())
-                    .push(new.attach.clone())
-                    .push_sized(Space::fixed(0., 0.), rest())
+                    .push_sized(Row::new().push(new.attach.clone()), rest())
                     .push(new.discard.clone()),
                 rest(),
             );
