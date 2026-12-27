@@ -3,6 +3,7 @@ pub mod highlight;
 pub(crate) mod html;
 mod inline;
 pub mod parser;
+mod plain;
 
 pub use highlight::{HighlightSpan, Language, TokenKind, highlight, highlight_line, token_color};
 pub(crate) use parser::Stream;

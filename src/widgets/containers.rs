@@ -50,7 +50,7 @@ struct Group {
 }
 /// Whether Tab stops somewhere in `n`: at a control, or at an area whose words can only be read by
 /// scrolling it.
-fn focusable(n: &LayoutNode) -> bool {
+pub(super) fn focusable(n: &LayoutNode) -> bool {
     let scrolls = || {
         n.clip_policy == ClipPolicy::ScrollViewport
             && n.children.iter().any(|content| {
