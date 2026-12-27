@@ -85,6 +85,8 @@ pub struct WorkoutWords {
     pub paused: String,
     /// Spoken name of the bars.
     pub splits: String,
+    /// Beside the value of the highest bar.
+    pub best: String,
     /// Said without a reading.
     pub no_reading: String,
 }
@@ -96,6 +98,7 @@ impl Default for WorkoutWords {
             end: "End".into(),
             paused: "Paused".into(),
             splits: "Splits".into(),
+            best: "Fastest".into(),
             no_reading: "No reading".into(),
         }
     }
@@ -292,6 +295,12 @@ impl Workout {
     }
     fn shown_splits(&self) -> &[WorkoutSplit] {
         &self.splits[self.splits.len().saturating_sub(10)..]
+    }
+    /// The highest of the bars.
+    fn best(&self) -> Option<usize> {
+        let splits = self.shown_splits();
+        let most = splits.iter().map(|s| s.value).fold(f64::MIN, f64::max);
+        splits.iter().position(|s| s.value >= most)
     }
     fn split_at(&self, at: Point) -> Option<usize> {
         let (r, count) = (self.controls.rect(SPLITS), self.shown_splits().len());
@@ -490,7 +499,7 @@ impl Workout {
         let color = self.color(t);
         let least = splits.iter().map(|s| s.value).fold(f64::MAX, f64::min);
         let most = splits.iter().map(|s| s.value).fold(f64::MIN, f64::max);
-        let best = splits.iter().position(|s| s.value >= most);
+        let best = self.best();
         let marked = self.at.or(best);
         let plot = Rect::new(
             r.x,
@@ -522,10 +531,22 @@ impl Workout {
             let font = (size, FontWeight::Regular);
             text(c, row, &split.label, font, show(ink), 0.5);
             if on {
-                let bold = FontWeight::SemiBold;
-                let wide = font::measure_text(&split.text, size, bold).width + 1.;
+                // The word says that higher is better, as a bar alone does not.
+                let (normal, bold) = (FontWeight::Regular, FontWeight::SemiBold);
+                let word = if best == Some(i) {
+                    &self.words.best
+                } else {
+                    ""
+                };
+                let mut before = font::measure_text(word, size, normal).width;
+                if before > 0. {
+                    before += s.s1;
+                }
+                let wide = before + font::measure_text(&split.text, size, bold).width + 1.;
                 let left = (middle - wide * 0.5).clamp(r.x, (r.right() - wide).max(r.x));
-                let row = Rect::new(left, bar.y - line - s.s0_5, wide, line);
+                let mut row = Rect::new(left, bar.y - line - s.s0_5, wide, line);
+                text(c, row, word, (size, normal), show(p.muted), 0.);
+                (row.x, row.width) = (left + before, wide - before);
                 text(c, row, &split.text, (size, bold), show(p.text), 0.);
             }
         }
@@ -698,7 +719,10 @@ impl Widget for Workout {
             if !shown.is_empty() && self.card.state().has_value() {
                 let last = shown.len() - 1;
                 let at = self.at.unwrap_or(last).min(last);
-                let text = format!("{}  {}", shown[at].label, shown[at].text);
+                let mut text = format!("{}  {}", shown[at].label, shown[at].text);
+                if self.best() == Some(at) {
+                    text = format!("{text}, {}", self.words.best);
+                }
                 let text = display_text(&text).into_owned();
                 let deed = Deed::Turn([at as f64, 0., last as f64, 1.], text);
                 let name = self.words.splits.clone();

@@ -11,6 +11,7 @@ their new places.
 | See how close the goals of the day are | [`ActivityRings`](#activityrings) |
 | Look back at a night and its phases | [`SleepNight`](#sleepnight) |
 | Follow a workout and take a break | [`Workout`](#workout) |
+| Breathe calmly for a minute | [`BreathingGuide`](#breathingguide) |
 
 Every reading comes from your app. `set_state` says how far it can be trusted:
 `GlanceState::Live`, `Stale`, `Offline` or `Missing`, the last three with your
@@ -180,7 +181,7 @@ run.set_done(5.243 / 8.);
 The track fills from the middle of its top, and a runner stands where you are.
 A reached goal closes the track with a check mark. The first reading goes with
 the time in every size, and Large lists up to three more, with a bar for each
-part that is over. The best one tells its value.
+part that is over. The highest one says "Fastest" and its value.
 
 The card has no clock of its own, so the time never runs on when your watch
 stopped. Medium and Large have a button for a break. **End** appears beside it
@@ -191,3 +192,45 @@ app removes it. While the state is `Offline` or `Missing` the buttons rest.
 With the keyboard, Tab goes from the buttons to the bars, the arrow keys go from
 part to part, and Home and End go to the first and the last. Numbers and units
 are written by your app, and `WorkoutWords` holds the rest for another language.
+
+## BreathingGuide
+
+Breathe along with rings of water that spread and gather.
+
+```shot
+name: widget-breathing
+frame: window
+alt: A breathing guide at the second of six breaths, small, medium and large, with two seconds left to breathe in
+```
+
+```rust
+use rusty_gui::{BreathEvent, BreathPattern, BreathingGuide};
+
+// Seconds in, held, out and at rest. A part of 0 is left out.
+let mut guide = BreathingGuide::new([
+    BreathPattern::new("Calm", [4., 1., 6., 1.]),
+    BreathPattern::new("Even", [5., 0., 5., 0.]),
+], 6);
+
+guide.start();
+assert!(guide.is_running());
+
+if guide.take_event() == Some(BreathEvent::Finished) {
+    // Note it down, or play a soft sound.
+}
+```
+
+Press the water to begin and to stop. It spreads while you breathe in and
+gathers while you breathe out, and the number counts the seconds that are left.
+The dial around it has a piece for each part of the breath, as long as the part
+itself. Large lets a person choose between up to three patterns, and a new one
+begins with its first breath.
+
+With the keyboard, Tab goes to the water and then to the patterns. Enter or
+Space begins and stops, and the arrow keys choose a pattern. With reduced motion
+the water stands still, while the word, the number and the point on the dial go
+on once a second.
+
+`take_event` tells your app when somebody started, stopped or finished.
+`BreathWords` holds the words for another language. The patterns are yours, and
+the card makes no promise about health.

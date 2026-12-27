@@ -177,10 +177,26 @@ fn workout_sample(size: GlanceSize, state: GlanceState) -> Box<dyn Widget> {
     )
 }
 
+fn breathing_sample(size: GlanceSize, state: GlanceState) -> Box<dyn Widget> {
+    let patterns = [
+        BreathPattern::new("Calm", [4., 1., 6., 1.]),
+        BreathPattern::new("Even", [5., 0., 5., 0.]),
+        BreathPattern::new("Box", [4., 4., 4., 4.]),
+    ];
+    let mut guide = BreathingGuide::new(patterns, 6)
+        .with_size(size)
+        .with_state(state.clone());
+    if state.is_live() {
+        guide.seek(14.6);
+    }
+    Box::new(guide)
+}
+
 /// Subject and card.
 pub const SAMPLES: &[(&str, Make)] = &[
     ("heart-rate", heart_sample),
     ("activity", rings_sample),
     ("sleep", sleep_sample),
     ("workout", workout_sample),
+    ("breathing", breathing_sample),
 ];

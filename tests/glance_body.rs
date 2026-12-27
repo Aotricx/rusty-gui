@@ -376,11 +376,89 @@ fn the_parts_of_a_workout_are_read_with_the_keyboard() {
     h.press_key(Key::Home);
     assert!(value(&mut h).contains("1  4:56"), "{}", value(&mut h));
     h.press_key(Key::ArrowRight);
-    assert!(value(&mut h).contains("2  4:39"), "{}", value(&mut h));
+    assert!(
+        value(&mut h).contains("2  4:39, Fastest"),
+        "{}",
+        value(&mut h)
+    );
     h.widget.set_done(0.7);
     assert!(h.widget.wants_tick());
     for _ in 0..40 {
         h.step_tick(16.);
     }
     assert!(!h.is_tick_armed(), "the runner stands until the next news");
+}
+
+fn breathing(size: GlanceSize, state: GlanceState) -> BreathingGuide {
+    let patterns = [
+        BreathPattern::new("Short", [2., 1., 2., 0.]),
+        BreathPattern::new("Even", [5., 0., 5., 0.]),
+    ];
+    BreathingGuide::new(patterns, 2)
+        .with_size(size)
+        .with_state(state)
+}
+
+#[test]
+fn a_breathing_guide_has_no_layout_faults_at_rest_and_while_it_runs() {
+    audit(breathing);
+    audit(|size, state| {
+        let mut guide = breathing(size, state);
+        guide.seek(1.4);
+        guide
+    });
+}
+
+#[test]
+fn a_breathing_guide_leads_through_every_breath_and_comes_to_rest() {
+    let size = GlanceSize::Small;
+    let make = || breathing(size, GlanceState::Live);
+    let mut h = host(make(), size, Theme::default_light(), false);
+    assert!(!h.is_tick_armed());
+    h.press_key(Key::Tab);
+    h.press_key(Key::Enter);
+    assert_eq!(h.widget.take_event(), Some(BreathEvent::Started));
+    let mut heard = Vec::new();
+    for _ in 0..104 {
+        if let Some(phase) = h.widget.phase() {
+            if heard.last() != Some(&phase) {
+                heard.push(phase);
+            }
+        }
+        h.dispatch(&Event::Tick { dt_ms: 100. });
+    }
+    use BreathPhase::{Hold, In, Out};
+    assert_eq!(heard, [In, Hold, Out, In, Hold, Out]);
+    assert_eq!(h.widget.take_event(), Some(BreathEvent::Finished));
+    assert_eq!(said(&mut h), "Breathe: Finished, 2 breaths");
+    assert!(!h.widget.wants_tick());
+}
+
+#[test]
+fn another_breathing_pattern_begins_with_its_first_breath() {
+    let size = GlanceSize::Large;
+    let make = || breathing(size, GlanceState::Live);
+    let mut h = host(make(), size, Theme::default_dark(), true);
+    h.widget.seek(6.);
+    assert_eq!(said(&mut h), "Breathe: Breathe in, Breath 2 of 2");
+    h.click_on("Even 5 \u{b7} 5").expect("a pattern to choose");
+    assert_eq!(h.widget.chosen(), 1);
+    assert_eq!(said(&mut h), "Breathe: Breathe in, Breath 1 of 2");
+    h.click_on("Stop").expect("the water stops it");
+    assert_eq!(h.widget.take_event(), Some(BreathEvent::Stopped));
+    assert!(!h.widget.is_running());
+}
+
+#[test]
+fn with_reduced_motion_the_breath_is_told_in_whole_seconds() {
+    let mut theme = Theme::default_dark();
+    theme.motion.reduced = true;
+    let size = GlanceSize::Medium;
+    let mut h = host(breathing(size, GlanceState::Live), size, theme, false);
+    h.layout();
+    h.widget.start();
+    let painted = (0..20)
+        .filter(|_| h.dispatch(&Event::Tick { dt_ms: 100. }).needs_repaint)
+        .count();
+    assert_eq!(painted, 2, "two seconds, two pictures");
 }
