@@ -318,8 +318,8 @@ pub enum Turn {
     Me {
         text: String,
         files: Vec<Attached>,
-        /// One of [`MODELS`].
-        model: &'static str,
+        /// The model used when this question was sent.
+        model: String,
     },
     /// Words of the assistant, and whether they are still coming.
     Reply(String, bool),
@@ -355,7 +355,7 @@ pub struct Thread {
     pub coming: Vec<String>,
     pub draft: String,
     /// The model for the next question.
-    pub model: &'static str,
+    pub model: String,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -455,6 +455,8 @@ pub struct Coming {
 
 pub struct Data {
     pub usage: super::usage::Meter,
+    pub models: super::models::Preferences,
+    pub console: super::console::Diagnostics,
     pub monitoring: super::monitoring::Readings,
     pub support: super::support::Requests,
     pub autopilot: super::autopilot::Work,
@@ -513,6 +515,8 @@ impl Data {
     pub(super) fn empty() -> Self {
         Self {
             usage: Default::default(),
+            models: Default::default(),
+            console: Default::default(),
             monitoring: Default::default(),
             support: Default::default(),
             autopilot: Default::default(),
@@ -1344,7 +1348,9 @@ impl Data {
     }
     pub fn new_thread(&mut self) -> u64 {
         // One that was never used is good enough.
-        if let Some(thread) = self.threads.iter().find(|t| t.turns.is_empty()) {
+        if let Some(thread) = self.threads.iter().find(|t| {
+            t.turns.is_empty() && t.draft.is_empty() && t.model == self.models.default_model()
+        }) {
             return thread.id;
         }
         let id = self.id();
@@ -1355,7 +1361,7 @@ impl Data {
             turns: vec![],
             coming: vec![],
             draft: String::new(),
-            model: MODELS[1].0,
+            model: self.models.default_model().to_owned(),
         };
         self.threads.insert(0, thread);
         self.changed();
@@ -1381,7 +1387,7 @@ impl Data {
         thread.turns.push(Turn::Me {
             text: text.into(),
             files,
-            model: thread.model,
+            model: thread.model.clone(),
         });
         thread.draft.clear();
         thread.at = now();

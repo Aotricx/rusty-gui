@@ -111,6 +111,8 @@ pub mod autopilot;
 pub mod advanced;
 #[path = "background.rs"]
 pub mod background;
+#[path = "console.rs"]
+pub mod console;
 #[path = "extension_log.rs"]
 pub mod extension_log;
 #[path = "extension_panel.rs"]
@@ -123,6 +125,8 @@ pub mod extension_storage;
 pub mod help;
 #[path = "me.rs"]
 pub mod me;
+#[path = "models.rs"]
+pub mod models;
 #[path = "pdf_notes.rs"]
 pub mod pdf_notes;
 #[path = "preview.rs"]
@@ -133,6 +137,8 @@ pub mod providers;
 pub mod spelling;
 #[path = "themes.rs"]
 pub mod themes;
+#[path = "transfer.rs"]
+pub mod transfer;
 #[path = "updates.rs"]
 pub mod updates;
 use data::*;
@@ -174,6 +180,9 @@ pub const SCREENS: &[(&str, &str)] = &[
     ("storage", "Check available storage"),
     ("storage-full", "Free up space for uploads"),
     ("providers", "Sample provider keys"),
+    ("console", "Developer console and event log"),
+    ("models", "Choose the default assistant model"),
+    ("transfer", "Preview archived assistant conversations"),
     ("advanced", "Managed preferences and automation"),
     ("spelling", "Spelling and personal dictionary"),
     ("updates", "Check for an app update"),
@@ -240,6 +249,9 @@ pub const SCREENS: &[(&str, &str)] = &[
 /// Pages that [`Target::Page`] opens from another place, and the place that stays marked.
 pub const PAGES: &[(&str, &str)] = &[
     ("providers", "settings"),
+    ("console", "settings"),
+    ("models", "assistant"),
+    ("transfer", "assistant"),
     ("advanced", "settings"),
     ("spelling", "settings"),
     ("updates", "settings"),
@@ -633,6 +645,9 @@ fn build(screen: &str, wake: Option<rusty_gui::platform::Waker>) -> App {
     let (support, support_view) = support::Support::new(desk.clone());
     let (autopilot, autopilot_view) = autopilot::Autopilot::new(desk.clone());
     let (providers, providers_view) = providers::Providers::new(desk.clone());
+    let (console, console_view) = console::Console::new(desk.clone());
+    let (models, models_view) = models::Models::new(desk.clone());
+    let (transfer, transfer_view) = transfer::Transfer::new(desk.clone());
     let (advanced, advanced_view) = advanced::Advanced::new(desk.clone());
     let (spelling, spelling_view) = spelling::Spelling::new(desk.clone());
     let (updates, updates_view) = updates::Updates::new(desk.clone());
@@ -657,6 +672,9 @@ fn build(screen: &str, wake: Option<rusty_gui::platform::Waker>) -> App {
             .push("help", help_view)
             .push("updates", updates_view)
             .push("spelling", spelling_view)
+            .push("console", console_view)
+            .push("models", models_view)
+            .push("transfer", transfer_view)
             .push("advanced", advanced_view)
             .push("providers", providers_view)
             .push("autopilot", autopilot_view)
@@ -750,6 +768,9 @@ fn build(screen: &str, wake: Option<rusty_gui::platform::Waker>) -> App {
             ("help", Box::new(help)),
             ("updates", Box::new(updates)),
             ("spelling", Box::new(spelling)),
+            ("console", Box::new(console)),
+            ("models", Box::new(models)),
+            ("transfer", Box::new(transfer)),
             ("advanced", Box::new(advanced)),
             ("providers", Box::new(providers)),
             ("autopilot", Box::new(autopilot)),
@@ -841,6 +862,9 @@ fn build(screen: &str, wake: Option<rusty_gui::platform::Waker>) -> App {
             desk.go(Target::Page("storage", 0))
         }
         "providers" => desk.go(Target::Page("providers", 0)),
+        "console" => desk.go(Target::Page("console", 0)),
+        "models" => desk.go(Target::Page("models", 0)),
+        "transfer" => desk.go(Target::Page("transfer", 0)),
         "advanced" => desk.go(Target::Page("advanced", 0)),
         "spelling" => desk.go(Target::Page("spelling", 0)),
         "updates" => desk.go(Target::Page("updates", 0)),

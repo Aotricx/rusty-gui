@@ -19,7 +19,11 @@ pub struct Letter {
     missing: Option<(Shared<Button>, Shared<Button>)>,
 }
 impl Letter {
-    pub fn new(mail: &Mail, pictures: bool) -> (Self, impl Widget + 'static) {
+    pub fn new(
+        mail: &Mail,
+        pictures: bool,
+        reading: Option<&Theme>,
+    ) -> (Self, impl Widget + 'static) {
         let s = space();
         let mut page = Column::new().with_gap(s.s3);
         let mut letter = Self {
@@ -60,7 +64,11 @@ impl Letter {
             match part {
                 BodyPart::Text(words) => {
                     let words = letter.text(words);
-                    page = page.push_sized(words, rest());
+                    page = if let Some(theme) = reading {
+                        page.push_sized(Themer::new(words, theme.clone()), rest())
+                    } else {
+                        page.push_sized(words, rest())
+                    };
                 }
                 BodyPart::Image { source, alt } => {
                     let shown = match &source {

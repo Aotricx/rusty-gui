@@ -58,7 +58,12 @@ impl Editor {
     }
 }
 
+const READING_SIZES: [u16; 7] = [85, 100, 110, 125, 150, 175, 200];
+
 pub struct Mails {
+    zoom: Shared<PickList>,
+    zoom_slot: Slot,
+    reading_theme: Option<Theme>,
     desk: Desk,
     /// Mails are dragged from the list onto the folders beside it.
     area: Shared<DragArea>,
@@ -140,6 +145,13 @@ impl Mails {
         let above = slot(search.clone());
         let nothing = slot(Space::fixed(0., 0.));
         let reader = slot(Space::fill());
+        let zoom = shared(
+            PickList::new(READING_SIZES.map(|n| format!("{n}%")))
+                .with_quiet(true)
+                .with_label("Reading size"),
+        );
+        zoom.borrow_mut().set_selected(1);
+        let zoom_slot = slot(Space::fixed(0., 0.));
         let tools = shared(ActionStrip::new());
         let conversations = Column::new()
             .with_gap(0.)
@@ -164,7 +176,11 @@ impl Mails {
                         .with_width(300., 380., 560.)
                         .with_tools(above_list),
                 )
-                .column(PageColumn::new("", reader.clone()).with_width(440., 620., 2_000.)),
+                .column(
+                    PageColumn::new("", reader.clone())
+                        .with_tools(zoom_slot.clone())
+                        .with_width(440., 620., 2_000.),
+                ),
         );
         columns.borrow_mut().show(1);
         let (rows, beside) = (list.clone(), columns.clone());
@@ -209,6 +225,9 @@ impl Mails {
             next: None,
             folder: "inbox",
             open: None,
+            zoom,
+            zoom_slot,
+            reading_theme: None,
             reader,
             letters: letters(),
             shown: vec![],
@@ -717,6 +736,7 @@ impl Mails {
                 }),
                 rest(),
             );
+        put(&self.zoom_slot, Space::fixed(0., 0.));
         put(&self.reader, form);
         self.shown.clear();
         let mut columns = self.columns.borrow_mut();
@@ -743,6 +763,7 @@ impl Mails {
         let data = store.borrow();
         let Some(id) = self.open else {
             let words = EmptyState::new("Nothing chosen", "Choose a conversation to read it here.");
+            put(&self.zoom_slot, Space::fixed(0., 0.));
             put(&self.reader, words);
             self.columns.borrow_mut().set_title(2, "");
             return;
@@ -757,10 +778,14 @@ impl Mails {
             .action("delete", "Delete", Some(IconName::Trash), false)
             .action("move", "Move to a folder", Some(IconName::Folder), false);
         self.columns.borrow_mut().set_title(2, &last.subject);
+        put(
+            &self.zoom_slot,
+            Container::new(self.zoom.clone()).with_max_width(s.s8 * 3.),
+        );
         let mut page_of = Column::new().with_gap(s.s6);
         for (i, mail) in all.iter().rev().enumerate() {
             let pictures = self.loads_pictures(&data, mail);
-            let (letter, body) = Letter::new(mail, pictures);
+            let (letter, body) = Letter::new(mail, pictures, self.reading_theme.as_ref());
             let mut fields = vec![DeliveryField::new("To", mail.to.iter())];
             if !mail.cc.is_empty() {
                 fields.push(DeliveryField::new("Copy to", mail.cc.iter()));
@@ -1003,6 +1028,21 @@ fn invitation(invite: &Invitation) -> impl Widget + 'static {
 
 impl Screen for Mails {
     fn react(&mut self, root: &mut Root, event: &Event) {
+        let changed = self.zoom.borrow_mut().take_changed().is_some();
+        let percent = READING_SIZES[self.zoom.borrow().selected().unwrap_or(1)];
+        if changed || percent != 100 {
+            let theme = root
+                .theme()
+                .filter(|_| percent != 100)
+                .map(|theme| theme.clone().with_text_scale(f32::from(percent) / 100.));
+            if self.reading_theme != theme {
+                self.reading_theme = theme;
+                if self.editor.is_none() {
+                    self.read();
+                    root.repaint();
+                }
+            }
+        }
         let back = self.columns.borrow_mut().take_change();
         if back.is_some() && self.editor.is_some() {
             self.keep_draft();

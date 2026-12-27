@@ -355,3 +355,36 @@ The star keeps a theme in front, and **Undo** goes back.
 What you type is safe on your device at once and goes to the server when you
 pause, or with Ctrl+S. If the server does not take it, the note says when it
 tries again. **Try now** does not wait.
+
+## Developer console
+
+Open **Advanced** in Settings and choose **Developer console**. Pick a report
+to inspect memory, requests, mail, stored data, background work or extensions.
+Sort a column or open a row for details. **Refresh** adds a sample and an event.
+Drag the divider or hide the log to give the report more room. On phones switch
+between **Inspect** and **Log**. Filter events, pause following, inspect or copy
+an entry. All readings belong to the example.
+
+## Reading size
+
+Choose the percentage next to a mail subject to change the size of the text
+throughout the conversation. Choose **100%** to return to your usual size.
+The choice carries over to other mail and leaves image permissions alone.
+
+## Chat shortcuts
+
+Use the columns button next to search to see a strip of faces alongside
+the conversation. Choose a face to switch chats while keeping each draft.
+Use the button again to restore the usual layout.
+
+## Assistant models
+
+Open **Model settings** beside Autopilot. Choose a standard model or enter a
+name and turn on **Use custom model**. **Save model** sets the default for new
+threads. The menu beside the question changes one conversation at a time.
+
+## Session archive
+
+In **Sessions**, choose **Import sessions** to inspect an invented archive in
+memory. Open a row to read the exchange. Import adds only conversations with
+new titles. Undo keeps any that you have since continued.

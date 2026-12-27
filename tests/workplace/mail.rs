@@ -458,3 +458,30 @@ fn a_trusted_sender_is_taken_back_in_the_settings() {
         assert!(from(&["radia@example.com"]));
     }
 }
+
+#[test]
+fn reader_zoom_reflows_the_body_without_loading_remote_pictures() {
+    for compact in [true, false] {
+        let (mut host, _) = start("message", Theme::default_light(), compact);
+        let offset = |h: &mut HeadlessHost<Root>| {
+            h.accessibility_tree()
+                .find_by_name("Formatted text")
+                .unwrap()
+                .bounds
+                .height
+        };
+        let initial = offset(&mut host);
+        for key in [Key::ArrowDown, Key::ArrowUp] {
+            press(&mut host, "Reading size");
+            host.press_key(key);
+            host.press_key(Key::Enter);
+            settle(&mut host);
+            if key == Key::ArrowDown {
+                assert!(offset(&mut host) > initial);
+            } else {
+                assert_eq!(offset(&mut host), initial);
+            }
+            assert!(host.audit().is_empty(), "{:?}", host.audit());
+        }
+    }
+}

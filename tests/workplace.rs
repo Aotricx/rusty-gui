@@ -20,6 +20,8 @@ mod calendar;
 mod chat;
 #[path = "workplace/conflict.rs"]
 mod conflict;
+#[path = "workplace/console.rs"]
+mod console;
 #[path = "workplace/day.rs"]
 mod day;
 #[path = "workplace/drafts.rs"]
@@ -48,6 +50,8 @@ mod mail;
 mod me;
 #[path = "workplace/members.rs"]
 mod members;
+#[path = "workplace/models.rs"]
+mod models;
 #[path = "workplace/monitoring.rs"]
 mod monitoring;
 #[path = "workplace/notes.rs"]
@@ -74,6 +78,8 @@ mod starting;
 mod storage;
 #[path = "workplace/support.rs"]
 mod support;
+#[path = "workplace/transfer.rs"]
+mod transfer;
 #[path = "workplace/trash.rs"]
 mod trash;
 #[path = "workplace/updates.rs"]

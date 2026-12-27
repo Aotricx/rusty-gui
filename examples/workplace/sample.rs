@@ -1015,12 +1015,12 @@ fn threads() -> Vec<Thread> {
         turns,
         coming: vec![],
         draft: String::new(),
-        model: MODELS[1].0,
+        model: MODELS[1].0.into(),
     };
     let me = |text: &str| Turn::Me {
         text: text.into(),
         files: vec![],
-        model: MODELS[1].0,
+        model: MODELS[1].0.into(),
     };
     vec![
         thread(
@@ -1102,7 +1102,7 @@ fn threads() -> Vec<Thread> {
                 Turn::Me {
                     text: "How should the storm in room 9 sound? Show me the code for it, too.".into(),
                     files: vec![Attached::new("Storm, 90 seconds.wav", 8_600_000)],
-                    model: MODELS[2].0,
+                    model: MODELS[2].0.into(),
                 },
                 Turn::Reply(LONG_ANSWER.into(), false),
             ],
@@ -1138,6 +1138,7 @@ pub fn sample() -> Data {
     ];
     data.helpers = super::participants::sample();
     data.usage = super::usage::sample();
+    data.console = super::console::sample();
     data.monitoring = super::monitoring::sample();
     data.support = super::support::sample();
     data.autopilot = super::autopilot::sample();

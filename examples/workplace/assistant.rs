@@ -122,6 +122,7 @@ pub struct Assistant {
     list: Shared<List>,
     new: Shared<Button>,
     sessions: Shared<Button>,
+    models: Shared<IconButton>,
     autopilot: Shared<Button>,
     search: Shared<SearchField>,
     empty: Slot,
@@ -154,6 +155,7 @@ impl Assistant {
         );
         let new = shared(Button::new("New thread"));
         let autopilot = shared(Button::new("Autopilot"));
+        let models = shared(IconButton::new(IconName::Settings, "Model settings"));
         let sessions = shared(Button::new("Sessions"));
         let search = shared(
             SearchField::new()
@@ -168,7 +170,8 @@ impl Assistant {
                     Row::new()
                         .with_gap(s.s2)
                         .push_sized(sessions.clone(), rest())
-                        .push_sized(autopilot.clone(), rest()),
+                        .push_sized(autopilot.clone(), rest())
+                        .push(models.clone()),
                     s.s3,
                     s.s1,
                 ),
@@ -178,15 +181,7 @@ impl Assistant {
             .push_sized(empty.clone(), rest())
             .push_sized(list.clone(), Sizing::fill());
         let layers = Rc::new(RefCell::new(LayerStack::default()));
-        let model = shared(
-            ModelPicker::new(
-                MODELS
-                    .iter()
-                    .map(|&(key, name, _)| ModelRoute::new("acme", "Acme", key, name))
-                    .collect(),
-            )
-            .with_layers(layers.clone()),
-        );
+        let model = shared(ModelPicker::new(vec![]).with_layers(layers.clone()));
         let attach = shared(MenuButton::new("Attach", []));
         let approvals = Approvals::default();
         let again = shared(Button::new("Try again").with_variant(ButtonVariant::Ghost));
@@ -216,6 +211,7 @@ impl Assistant {
             list,
             new,
             sessions,
+            models,
             autopilot,
             search,
             empty,
@@ -240,6 +236,12 @@ impl Assistant {
         (view, columns)
     }
 
+    fn routes(&self, thread: &Thread) {
+        let mut model = self.model.borrow_mut();
+        model.set_options(self.desk.store.borrow().models.routes(&thread.model));
+        model.set_selection("acme", &thread.model, "");
+    }
+
     fn show(&mut self, thread: &Thread) {
         let id = thread.id;
         if self.open == Some(id) {
@@ -247,9 +249,7 @@ impl Assistant {
         }
         self.open = Some(id);
         self.approvals.borrow_mut().clear();
-        self.model
-            .borrow_mut()
-            .set_selection("acme", thread.model, "");
+        self.routes(thread);
         self.turns = 0;
         self.streaming = false;
         self.input = shared(
@@ -376,6 +376,10 @@ impl Screen for Assistant {
             self.desk.go(Target::Page("autopilot", 0));
             return;
         }
+        if self.models.borrow_mut().was_clicked() {
+            self.desk.go(Target::Page("models", 0));
+            return;
+        }
         if self.sessions.borrow_mut().was_clicked() {
             self.desk.go(Target::Page("sessions", 0));
             return;
@@ -407,10 +411,10 @@ impl Screen for Assistant {
         }
         let Some(id) = self.open else { return };
         if let Some(pick) = self.model.borrow_mut().take_changed() {
-            if let Some(&(key, _, _)) = MODELS.iter().find(|m| m.0 == pick.model) {
-                if let Some(thread) = self.desk.store.borrow_mut().thread_mut(id) {
-                    thread.model = key;
-                }
+            let mut data = self.desk.store.borrow_mut();
+            if let Some(thread) = data.thread_mut(id) {
+                thread.model = pick.model;
+                data.changed();
             }
         }
         let picked = self
@@ -536,6 +540,7 @@ impl Screen for Assistant {
             if self.open != Some(thread.id) {
                 self.show(thread);
             } else {
+                self.routes(thread);
                 self.sync(thread);
             }
         }
