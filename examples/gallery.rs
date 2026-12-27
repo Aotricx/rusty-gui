@@ -109,8 +109,6 @@ impl Navigation {
             SECTIONS.len().div_ceil(2)
         } else if narrow <= slot(5, s.s3) {
             // Rows of five.
-            SECTIONS.len().div_ceil(2)
-        } else if narrow <= slot(5, s.s3) {
             5
         } else {
             4
