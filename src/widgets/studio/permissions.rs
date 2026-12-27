@@ -103,17 +103,39 @@ impl Model for PermissionMatrix {
         } else {
             let gap = s.touch_gap;
             let min = m.row.max(t.control_heights.touch);
-            let capacity = (((width * 0.69 + gap) / (min + gap)) as usize).max(1);
+            // At large text sizes, give the permission its own line. Keep
+            // comparable roles side by side instead of breaking words into fragments.
+            let stacked = width * 0.31 < m.copy * 4.;
+            let share = if stacked { width } else { width * 0.69 };
+            let role_width = if stacked {
+                self.roles
+                    .iter()
+                    .flat_map(|r| r.split_whitespace())
+                    .map(|word| crate::widgets::agent::common::text_width(word, m.label))
+                    .fold(min, f32::max)
+            } else {
+                min
+            };
+            let capacity = (((share + gap) / (role_width + gap)) as usize).max(1);
             let columns = self
                 .roles
                 .len()
                 .div_ceil(self.roles.len().div_ceil(capacity));
             for (page, roles) in self.roles.chunks(columns).enumerate() {
-                let pitch = ((width * 0.69 + gap) / roles.len() as f32)
+                let pitch = ((share + gap) / roles.len() as f32)
                     .max(min + gap)
-                    .min(s.s8 * 4.);
-                let label = width - pitch * roles.len() as f32;
-                let col = |i: usize| x + label + gap + i as f32 * pitch;
+                    .min(if stacked { width + gap } else { s.s8 * 4. });
+                let label = if stacked {
+                    width
+                } else {
+                    width - pitch * roles.len() as f32
+                };
+                let start = if stacked {
+                    x + (width + gap - pitch * roles.len() as f32) * 0.5
+                } else {
+                    x + label + gap
+                };
+                let col = |i: usize| start + i as f32 * pitch;
                 let mut high = m.row;
                 for role in roles {
                     high = high.max(
@@ -177,8 +199,13 @@ impl Model for PermissionMatrix {
                         p.border_subtle,
                     );
                     let text = crate::widgets::agent::common::para_height(action, m.copy, label);
-                    let h = text.max(m.row);
-                    d.para(x, y + (h - text) * 0.5, label, action, m.copy, p.text);
+                    let h = if stacked { m.row } else { text.max(m.row) };
+                    if stacked {
+                        y += d.para(x, y, label, action, word_size(action, label, ctx), p.text)
+                            + s.s1;
+                    } else {
+                        d.para(x, y + (h - text) * 0.5, label, action, m.copy, p.text);
+                    }
                     for (i, role) in roles.iter().enumerate() {
                         let r = page * columns + i;
                         let on = self.grants.contains(&(r, a));
@@ -199,8 +226,9 @@ impl Model for PermissionMatrix {
                         d.stop(stop);
                         let icon = if on { IconName::Check } else { IconName::Minus };
                         let center = cell.center();
-                        let size = m.icon;
-                        let side = m.row.min(t.control_heights.md) - s.s1;
+                        let size = m.icon.max(m.label);
+                        let side = (m.row.min(t.control_heights.md) - s.s1)
+                            .min(cell.width - m.label - s.s1);
                         let shift = if lock { (m.label + s.s1) * 0.5 } else { 0. };
                         if on {
                             d.rect(

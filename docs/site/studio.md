@@ -63,7 +63,7 @@ let clip = RangeSlider::new(0., 120., 24., 92.)
 assert_eq!(clip.range(), (24., 92.));
 ```
 
-Hover a cue to read its name. Tap the strip to move the closer end to the nearest cue, or drag the rail between the handles to move both. Tab switches ends, Page Up and Page Down jump between cues and arrows fine-tune. The step and minimum gap still apply. Use the same units for peaks along the strip, cues and range. The app applies the cut.
+Hover a cue to read its name. Tap the strip to move the closer end to the nearest cue, or drag the rail between the handles to move both. Tab switches ends, Page Up and Page Down jump between cues and arrows fine-tune. The step and minimum gap still apply. A final cue at the maximum is selectable even when the last step is only partial. Use the same units for peaks along the strip, cues and range. The app applies the cut.
 
 ## ShortcutRecorder
 
@@ -104,7 +104,7 @@ let draft = PermissionMatrix::new(["Guest", "Editor"], ["Read", "Edit"])
 assert_eq!(draft.granted(0, 0), Some(true));
 ```
 
-Tap a cell or use Tab and Space to toggle a grant. A check means allowed, a dash means off and a lock keeps the current setting. Tap a role name to reveal All and None. These only affect unlocked cells in that role. Use `with_lock_reason` to explain a policy on hover, tap and keyboard focus. Wide tables break into groups of columns. The indices in `granted(role, action)` start at zero. After `take_changed()` validate and authorize the draft in the host before saving it.
+Tap a cell or use Tab and Space to toggle a grant. At large text sizes each permission sits above the row of roles. A check means allowed, a dash means off and a lock keeps the current setting. Tap a role name to reveal All and None. These only affect unlocked cells in that role. Use `with_lock_reason` to explain a policy on hover, tap and keyboard focus. Wide tables break into groups of columns. The indices in `granted(role, action)` start at zero. After `take_changed()` validate and authorize the draft in the host before saving it.
 
 ## RepeatEditor
 
@@ -129,7 +129,7 @@ let dates: Vec<_> = editor.value().dates(start).collect();
 assert_eq!(dates[1].day, 15); // Third Wednesday of July
 ```
 
-Tap or use Tab and Space to pick a frequency, change the interval or toggle days. The week starts according to the current locale. `weekdays()` counts Monday as zero. The weekday strip slides sideways when seven touch targets do not fit. Monthly events can use the day number or the ordinal weekday of the start. Choose no end, an inclusive last date or an occurrence count. Arrow Down opens the calendar. Escape closes it.
+Tap or use Tab and Space to pick a frequency, change the interval or toggle days. The week starts according to the current locale. `weekdays()` counts Monday as zero. When the end choices need more room, use the Ends menu. The weekday strip slides sideways when seven touch targets do not fit. Monthly events can use the day number or the ordinal weekday of the start. Choose no end, an inclusive last date or an occurrence count. Arrow Down opens the calendar. Escape closes it.
 
 Check `is_valid()` before saving `value()`. Restore with `set_value`. Store the start separately. A saved rule remembers the first day of the week independently of later locale changes. A day number missing from a month moves to its last day, including February 29 in a common year. The next month uses the original number again. A fifth weekday skips months without one. Use `dates(start).take(n)` to preview the next dates. Apply local time and daylight saving rules in the app.
 
