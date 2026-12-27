@@ -195,6 +195,7 @@ Guide: [figures.md](site/figures.md). See `examples/figures.rs`.
 | Need | Widget | Key Constructors & Methods |
 |---|---|---|
 | A number that rolls to its new value | `AnimatedNumber` | `AnimatedNumber::new(1204.5).with_decimals(2).with_prefix("$")`, `set_value`, `with_announcements(true)` |
+| [Stacked bars](../examples/stacked_bars.rs) | `BarChart` | `BarChart::grouped(names, parts).with_stacked(true)`. Supply parts, e.g. 8 delivered and 2 failed. Read `active_total()` and `active_segment()`. Incomplete stacks have no total. |
 | Bars with a name and a number each, also in groups and below zero | `BarChart` | `BarChart::new([("May", 1430), ("June", 1512)]).with_label("Loans")`, `BarChart::grouped(names, [("2025", vec![18.2, 24.5])])`, `with_format`, `set_bars`, `take_pressed()` |
 | Every day of a year by how busy it was | `ActivityCalendar` | `ActivityCalendar::new(last_day, counts)`, `with_unit("commit", "commits")`, `take_pressed()` |
 | A dial with zones and a goal | `Gauge` | `Gauge::new(min, max, value)`, `with_zones([GaugeZone::new(70., "Normal", ZoneTone::Good)])`, `with_goal` |

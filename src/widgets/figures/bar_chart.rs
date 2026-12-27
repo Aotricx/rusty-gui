@@ -102,6 +102,9 @@ pub struct BarChart {
     active: Option<(usize, usize)>,
     pressed: Option<(usize, usize)>,
     plan: Plan,
+    stacked: bool,
+    // Cumulative ends in category order. Missing categories have no drawn segments.
+    ends: Vec<Option<f64>>,
 }
 
 impl BarChart {
@@ -120,6 +123,8 @@ impl BarChart {
             active: None,
             pressed: None,
             plan: Plan::default(),
+            stacked: false,
+            ends: Vec::new(),
         };
         chart.set_bars(bars);
         chart
@@ -163,6 +168,7 @@ impl BarChart {
             Group { name, values }
         };
         self.groups = groups.into_iter().map(group).collect();
+        self.rebuild_stacks();
         // As many digits behind the point as the values have, up to three.
         let exact = |v: f64, digits: usize| {
             let unit = 10_f64.powi(digits as i32);
@@ -215,6 +221,72 @@ impl BarChart {
         self.pressed.take()
     }
 
+    /// Stacks nonnegative parts of each category. Supply successes and failures separately.
+    /// A missing or negative part leaves a gap rather than implying a measured total.
+    #[must_use]
+    pub fn with_stacked(mut self, stacked: bool) -> Self {
+        self.stacked = stacked;
+        self.rebuild_stacks();
+        self
+    }
+    fn rebuild_stacks(&mut self) {
+        self.ends.clear();
+        if !self.stacked {
+            return;
+        }
+        for n in 0..self.names.len() {
+            let mut sum = Some(0.);
+            for group in &self.groups {
+                sum = sum
+                    .zip(group.values[n])
+                    .and_then(|(a, b)| (b >= 0. && (a + b).is_finite()).then_some(a + b));
+                self.ends.push(sum);
+            }
+        }
+    }
+    fn lanes(&self) -> f32 {
+        if self.stacked {
+            1.
+        } else {
+            self.groups.len().max(1) as f32
+        }
+    }
+    fn total(&self, n: usize) -> Option<f64> {
+        let len = self.groups.len();
+        self.ends
+            .get(((n + 1) * len).checked_sub(1)?)
+            .copied()
+            .flatten()
+    }
+    /// Sum of the active stack, absent for grouped mode or incomplete data.
+    pub fn active_total(&self) -> Option<f64> {
+        self.total(self.active()?.0)
+    }
+    /// The individual value under the pointer or keyboard cursor.
+    pub fn active_segment(&self) -> Option<f64> {
+        let (n, g) = self.active()?;
+        self.value(n, g)
+    }
+    /// Segment rectangle from the latest layout, for a caller-owned tooltip.
+    pub fn segment_bounds(&self, n: usize, g: usize) -> Option<Rect> {
+        self.value(n, g)?;
+        self.plan.names.get(n)?;
+        if self.stacked {
+            self.total(n)?;
+        }
+        Some(self.bar((n, g)))
+    }
+    fn plotted(&self) -> impl Iterator<Item = f64> + '_ {
+        self.all()
+            .filter(|_| !self.stacked)
+            .chain((0..self.names.len()).filter_map(|n| self.total(n)))
+    }
+    fn category(&self, n: usize) -> String {
+        let total = self
+            .total(n)
+            .map_or_else(|| "No total".into(), |v| self.write(v));
+        format!("{} · {total}", self.names[n])
+    }
     fn all(&self) -> impl Iterator<Item = f64> {
         self.groups
             .iter()
@@ -235,6 +307,16 @@ impl BarChart {
 
     /// A bar in words: "May, 2026: 143".
     fn words(&self, at: (usize, usize)) -> String {
+        if self.stacked {
+            let parts = self
+                .groups
+                .iter()
+                .enumerate()
+                .map(|(g, group)| format!("{} {}", group.name, self.written((at.0, g))))
+                .collect::<Vec<_>>()
+                .join(", ");
+            return format!("{}, {parts}", self.category(at.0));
+        }
         let name = &self.names[at.0];
         let value = self.written(at);
         match self.groups[at.1].name.as_str() {
@@ -324,21 +406,22 @@ impl BarChart {
     /// The smallest and the largest value, with zero between them or at one end.
     fn range(&self) -> (f64, f64) {
         let (low, high) = self
-            .all()
+            .plotted()
             .fold((0., 0.), |(l, h): (f64, f64), v| (l.min(v), h.max(v)));
         if low == high { (0., 1.) } else { (low, high) }
     }
 
     /// How wide the numbers at the bars are: the ones above zero and the ones below.
     fn number_widths(&self, t: &Theme) -> (f32, f32) {
-        self.all().fold((0., 0.), |(above, below): (f32, f32), v| {
-            let w = Self::wide(&self.write(v), t);
-            if v < 0. {
-                (above, below.max(w))
-            } else {
-                (above.max(w), below)
-            }
-        })
+        self.plotted()
+            .fold((0., 0.), |(above, below): (f32, f32), v| {
+                let w = Self::wide(&self.write(v), t);
+                if v < 0. {
+                    (above, below.max(w))
+                } else {
+                    (above.max(w), below)
+                }
+            })
     }
 
     /// Whether lying bars have their names above them instead of beside, the width of the names
@@ -352,7 +435,7 @@ impl BarChart {
             .map(|n| Self::wide(n, t))
             .fold(0., f32::max);
         let above = names > width * 0.36;
-        let count = self.groups.len().max(1) as f32;
+        let count = self.lanes();
         let bar = if count > 1. { s.s3 } else { s.s4 };
         let bars = count * (bar + s.s0_5) - s.s0_5;
         let high = if above {
@@ -397,7 +480,7 @@ impl BarChart {
         let t = ctx.theme;
         let s = t.spacing;
         let count = self.names.len().max(1) as f32;
-        let groups = self.groups.len().max(1) as f32;
+        let groups = self.lanes();
         let (above, below) = self.number_widths(t);
         let pitch = width / count;
         let slot = if groups > 1. {
@@ -458,7 +541,7 @@ impl BarChart {
             .collect();
         let (above, below) = self.number_widths(t);
         let count = self.names.len().max(1) as f32;
-        let groups = self.groups.len().max(1) as f32;
+        let groups = self.lanes();
         let high = (r.bottom() - top).max(0.);
         let room = |width: f32| if width > 0. { width + s.s1 } else { 0. };
         let mut plan = Plan {
@@ -569,9 +652,20 @@ impl BarChart {
     /// The box of a bar. One with no value is a line at zero.
     fn bar(&self, (name, group): (usize, usize)) -> Rect {
         let plan = &self.plan;
-        let groups = self.groups.len() as f32;
-        let zero = self.along(0.);
-        let end = self.along(self.value(name, group).unwrap_or(0.));
+        let groups = self.lanes();
+        let (base, end, group) = if self.stacked {
+            let i = name * self.groups.len() + group;
+            let base = if group == 0 {
+                0.
+            } else {
+                self.ends[i - 1].unwrap_or(0.)
+            };
+            (base, self.ends[i].unwrap_or(base), 0)
+        } else {
+            (0., self.value(name, group).unwrap_or(0.), group)
+        };
+        let zero = self.along(base);
+        let end = self.along(end);
         let (from, to) = (zero.min(end), zero.max(end));
         let start = name as f32 * plan.pitch + group as f32 * plan.step;
         if plan.across {
@@ -612,6 +706,12 @@ impl BarChart {
             return None;
         }
         let name = (0..self.names.len()).find(|&i| self.band(i).contains_half_open(pos))?;
+        if self.stacked {
+            let group = (0..self.groups.len())
+                .find(|&g| self.bar((name, g)).contains_half_open(pos))
+                .unwrap_or(0);
+            return Some((name, group));
+        }
         let first = self.bar((name, 0));
         let from = if plan.across {
             pos.y - first.y
@@ -642,7 +742,13 @@ impl BarChart {
             let gap = if many { s.s4 } else { 0. };
             square + Self::wide(name, t) + gap + bold(value)
         };
-        let name = &self.names[at.0];
+        let heading;
+        let name = if self.stacked {
+            heading = self.category(at.0);
+            &heading
+        } else {
+            &self.names[at.0]
+        };
         let inner = lines.iter().map(line).fold(Self::wide(name, t), f32::max);
         let r = self.control.bounds;
         let wide = (inner + 2. * s.s3).min(r.width);
@@ -809,11 +915,22 @@ impl Widget for BarChart {
         let zero = self.along(0.);
         for (n, (place, lines)) in plan.names.iter().enumerate() {
             for (g, group) in self.groups.iter().enumerate() {
+                if self.stacked && self.total(n).is_none() {
+                    break;
+                }
                 let Some(value) = group.values[n] else {
                     continue;
                 };
                 let bar = self.bar((n, g));
-                let corner = t.radii.xs.min(plan.bar * 0.5);
+                let last = g + 1 == self.groups.len();
+                // A trailing measured zero has no surface of its own to round.
+                let reaches_end =
+                    self.stacked && self.ends[n * self.groups.len() + g] == self.total(n);
+                let corner = if self.stacked && !reaches_end {
+                    0.
+                } else {
+                    t.radii.xs.min(plan.bar * 0.5)
+                };
                 let mut round = CornerRadii::all(0.);
                 let far = if plan.across { value > 0. } else { value < 0. };
                 // Round where it ends, straight where it starts.
@@ -828,9 +945,10 @@ impl Widget for BarChart {
                     let edge = t.focus_width * 0.75;
                     c.stroke_rounded_rect(bar, round, edge, p.text);
                 }
-                if !plan.ticks.is_empty() {
+                if !plan.ticks.is_empty() || (self.stacked && !last) {
                     continue;
                 }
+                let value = self.total(n).unwrap_or(value);
                 let text = self.write(value);
                 let w = Self::wide(&text, t);
                 let at = match (plan.across, value < 0.) {
@@ -875,6 +993,13 @@ impl Widget for BarChart {
         let (mut r, _) = self.control.handle(e, ctx);
         let old = (self.hover, self.active);
         match e {
+            Event::PointerDown {
+                pos,
+                button: MouseButton::Left,
+                ..
+            } if self.stacked => {
+                self.hover = self.hit(*pos);
+            }
             Event::PointerMove(pos) => {
                 self.hover = self.hit(*pos);
                 r.cursor = self.hover.map(|_| CursorIcon::Pointer);
