@@ -57,7 +57,7 @@ pub use crate::layout_engine::{
 };
 pub use crate::markdown::{
     Block as MarkdownBlock, Document as MarkdownDocument, Inline as MarkdownInline, Language,
-    TokenKind, parse as parse_markdown,
+    SourceBlock, SourceBlocks, SourceEdit, SourceKind, TokenKind, parse as parse_markdown,
 };
 pub use crate::offscreen::{render_to_pixmap, render_widget};
 pub use crate::overlay::{
