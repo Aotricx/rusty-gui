@@ -724,7 +724,7 @@ impl SketchPad {
         (at.bottom().max(bottom), all, at)
     }
     fn row_high(ctx: &UiContext<'_>) -> f32 {
-        ctx.theme.spacing.s8 + ctx.theme.spacing.s4
+        (ctx.theme.spacing.s8 + ctx.theme.spacing.s4).max(target(ctx) + ctx.theme.spacing.s1)
     }
     fn panel_high(&self, ctx: &UiContext<'_>) -> f32 {
         let s = ctx.theme.spacing;

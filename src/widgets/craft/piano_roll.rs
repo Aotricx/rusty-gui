@@ -1113,7 +1113,14 @@ impl Widget for PianoRoll {
         let wide = c.max_width.min(s.s8 * 32.);
         let tools = Tools::height(&self.tool_list(), wide, ctx);
         let rows = Self::row_height(ctx) * f32::from(self.rows);
-        let high = tools + s.s2 + target(ctx) + rows + s.s1 + s.s8 * 1.75 + s.s1 + target(ctx);
+        let high = tools
+            + s.s2
+            + target(ctx)
+            + rows
+            + s.s1
+            + (s.s8 * 1.75).max(target(ctx))
+            + s.s1
+            + target(ctx);
         c.constrain(Size::new(wide, high))
     }
     fn fills_width(&self) -> bool {
@@ -1132,7 +1139,12 @@ impl Widget for PianoRoll {
         self.ruler = Rect::new(left, tools.bottom() + s.s2, wide, target(ctx));
         let rows = Self::row_height(ctx) * f32::from(self.rows);
         self.lane = Rect::new(left, self.ruler.bottom(), wide, rows);
-        self.force = Rect::new(left, self.lane.bottom() + s.s1, wide, s.s8 * 1.75);
+        self.force = Rect::new(
+            left,
+            self.lane.bottom() + s.s1,
+            wide,
+            (s.s8 * 1.75).max(target(ctx)),
+        );
         self.strip = Rect::new(left, self.force.bottom() + s.s1, wide, target(ctx));
         let (lane, whole) = (self.lane, self.length());
         if self.view.fresh {

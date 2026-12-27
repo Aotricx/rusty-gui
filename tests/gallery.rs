@@ -924,7 +924,7 @@ fn desktop_tabs_use_one_row_when_short_labels_fit_and_keep_focus_on_resize() {
     for mode in [ThemeMode::Light, ThemeMode::Dark] {
         let mut host = mount("themes", mode, false);
         // Wide enough for the full names.
-        host.width = 2400;
+        host.width = 2800;
         press(&mut host, "Themes");
         for width in [1200, 1400, 2000] {
             host.width = width;
