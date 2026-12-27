@@ -2,8 +2,46 @@
 use super::*;
 use crate::{AccessAction, Container, Scrollable};
 
+/// What a dialog shows between its title and its lower edge.
+enum Page {
+    /// Scrolls as one page above the buttons.
+    Form(Scrollable<Container<Box<dyn Widget>>>),
+    /// Has all the room, scrolls itself and needs no buttons.
+    Whole(Container<Box<dyn Widget>>),
+}
+impl Page {
+    fn focus_content(&mut self) {
+        if let Self::Form(page) = self {
+            page.focus_content();
+        }
+    }
+    fn pad(&mut self, room: Insets) {
+        match self {
+            Self::Form(page) => page.child.spec.padding = room,
+            Self::Whole(page) => page.spec.padding = room,
+        }
+    }
+}
+impl std::ops::Deref for Page {
+    type Target = dyn Widget;
+    fn deref(&self) -> &Self::Target {
+        match self {
+            Self::Form(page) => page,
+            Self::Whole(page) => page,
+        }
+    }
+}
+impl std::ops::DerefMut for Page {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        match self {
+            Self::Form(page) => page,
+            Self::Whole(page) => page,
+        }
+    }
+}
+
 pub(super) struct Form {
-    page: Scrollable<Container<Box<dyn Widget>>>,
+    page: Page,
     first: Option<WidgetId>,
     fresh: bool,
     editing: bool,
@@ -18,13 +56,23 @@ impl Form {
     }
     pub(super) fn measure(&mut self, width: f32, c: &UiContext<'_>) -> f32 {
         let inset = c.theme.focus_offset + c.theme.focus_width;
-        self.page.child.spec.padding = Insets::all(inset);
+        self.page.pad(Insets::all(inset));
         self.page
             .measure(Constraints::loose(Size::new(width, f32::INFINITY)), c)
             .height
     }
     pub(super) fn layout(&mut self, r: Rect, c: &UiContext<'_>) -> LayoutNode {
-        let mut node = self.page.layout(r, &self.context(c));
+        // The bar stands in the margin of the panel, beside the fields and not over them.
+        let (s, inset) = (c.theme.spacing, c.theme.focus_offset + c.theme.focus_width);
+        let mut room = Insets::all(inset);
+        let mut r = r;
+        if matches!(self.page, Page::Form(_)) {
+            room.right += s.s3;
+            r.width += s.s3;
+        }
+        self.page.pad(room);
+        let ctx = self.context(c);
+        let mut node = self.page.layout(r, &ctx);
         if std::mem::take(&mut self.fresh) {
             self.editing = true;
             self.page.focus_content();
@@ -82,12 +130,33 @@ impl Dialog {
     pub fn with_form(mut self, body: impl Widget + 'static, first: Option<WidgetId>) -> Self {
         self.body.clear();
         self.form = Some(Form {
-            page: Scrollable::new(Container::new(Box::new(body))),
+            page: Page::Form(Scrollable::new(Container::new(Box::new(body)))),
             first,
             fresh: true,
             editing: true,
         });
         self
+    }
+    /// Fills the dialog with content that scrolls itself, as a search field above its results. There
+    /// are no buttons below: the cross, Escape and a press outside close it. It is as high as
+    /// [`Self::with_body_height`] asks for, on a phone as high as the window. `first` is the field
+    /// that gets the keyboard, or None for the first one.
+    #[must_use]
+    pub fn with_content(mut self, content: impl Widget + 'static, first: Option<WidgetId>) -> Self {
+        self.body.clear();
+        self.form = Some(Form {
+            page: Page::Whole(Container::new(Box::new(content) as Box<dyn Widget>).with_fill()),
+            first,
+            fresh: true,
+            editing: true,
+        });
+        self.relabel();
+        self
+    }
+    /// Whether there are no buttons below.
+    pub(super) fn bare(&self) -> bool {
+        let whole = |f: &Form| matches!(f.page, Page::Whole(_));
+        !self.guarding && self.form.as_ref().is_some_and(whole)
     }
     pub(super) fn editing(&self) -> bool {
         !self.guarding && self.form.as_ref().is_some_and(|f| f.editing)
@@ -97,6 +166,7 @@ impl Dialog {
             return None;
         }
         let covered = !self.layer.top();
+        let bare = self.bare();
         let form = self.form.as_mut()?;
         let tab = match e {
             Event::KeyDown {
@@ -108,12 +178,13 @@ impl Dialog {
         };
         if let Some(back) = tab {
             if !form.editing {
-                if (back && self.active != 0) || (!back && self.active != 2) {
+                if !bare && ((back && self.active != 0) || (!back && self.active != 2)) {
                     return None;
                 }
                 form.editing = true;
                 form.page.focus_content();
-                form.page.handle_event(e, &form.context(c));
+                let ctx = form.context(c);
+                form.page.handle_event(e, &ctx);
                 return Some(EventResponse::HANDLED_REPAINT);
             }
         }
@@ -125,7 +196,8 @@ impl Dialog {
         {
             return None;
         }
-        let mut result = form.page.handle_event(e, &form.context(c));
+        let ctx = form.context(c);
+        let mut result = form.page.handle_event(e, &ctx);
         if result.request_focus {
             form.editing = true
         }
@@ -150,7 +222,7 @@ impl Dialog {
         }
         if let Some(back) = tab {
             form.leave(c);
-            self.active = if back { 2 } else { 0 };
+            self.active = if back || bare { 2 } else { 0 };
             return Some(EventResponse::HANDLED_REPAINT);
         }
         if matches!(e, Event::PointerDown { .. }) {
@@ -176,9 +248,9 @@ impl Dialog {
         if !self.open {
             return EventResponse::IGNORED;
         }
-        if let Some(index) = self.actions[..self.count()]
-            .iter()
-            .position(|a| a.id() == target)
+        if let Some(index) = self
+            .buttons_shown()
+            .find(|&i| self.actions[i].id() == target)
         {
             if !self.layer.top() || !matches!(action, AccessAction::Focus | AccessAction::Press) {
                 return EventResponse::IGNORED;
@@ -198,9 +270,8 @@ impl Dialog {
         }
         if !self.guarding {
             if let Some(form) = &mut self.form {
-                let result =
-                    form.page
-                        .handle_accessibility_action(target, action, &form.context(c));
+                let ctx = form.context(c);
+                let result = form.page.handle_accessibility_action(target, action, &ctx);
                 if result.request_focus {
                     form.editing = true;
                 }

@@ -302,3 +302,161 @@ fn work_over_time_goes_on_until_it_is_done() {
     assert_eq!(ticks, 3);
     assert!(host.accessibility_tree().find_by_name("3 of 3").is_some());
 }
+fn long_form() -> (Host<Column>, Shared<TextBox>) {
+    let last = shared(TextBox::new().with_label("Last"));
+    let mut form = Column::new();
+    for i in 0..20 {
+        form = form.push(TextBox::new().with_label(format!("Field {i}")));
+    }
+    let form = form.push(last.clone());
+    let (save, field) = (last.clone(), last.clone());
+    let mut asked = false;
+    let mut form = Some(form);
+    let root = WindowRoot::new(Column::new().push(Button::new("Edit"))).on_event(move |root, _| {
+        if let Some(form) = form.take() {
+            root.show("edit", Dialog::new("Event").with_form(form, None));
+        }
+        if root.take_answer("edit") == Some(DialogResult::Confirmed) && !asked {
+            asked = true;
+            root.focus(field.borrow().id());
+        }
+    });
+    let host = HeadlessHost::new(root, Theme::default_light(), 390, 600, 1., true);
+    (host, save)
+}
+#[test]
+fn a_form_that_cannot_be_saved_goes_to_the_field_that_is_wrong() {
+    let (mut host, last) = long_form();
+    host.layout();
+    host.dispatch(&Event::Wake);
+    for _ in 0..30 {
+        host.dispatch(&Event::Tick { dt_ms: 16. });
+        host.layout();
+    }
+    assert!(host.audit().is_empty(), "{:#?}", host.audit());
+    host.click_on("Confirm").unwrap();
+    host.layout();
+    host.type_text("now");
+    assert_eq!(last.borrow().value(), "now");
+    let tree = host.accessibility_tree();
+    let seen = tree.find_by_name("Last").unwrap().bounds;
+    assert!(seen.y > 0. && seen.bottom() < 600., "{seen:?}");
+}
+
+#[test]
+fn a_dialog_filled_by_a_search_has_no_buttons_and_closes_by_escape() {
+    for compact in [false, true] {
+        for theme in [Theme::default_dark(), Theme::default_light()] {
+            let find = shared(TextBox::new().with_label("Find"));
+            let rows = (0..60).map(|i| ListRowItem::new(i.to_string(), format!("Result {i}")));
+            let list = shared(List::new(rows.collect()).with_label("Results"));
+            let body = Column::new()
+                .push(find.clone())
+                .push_sized(list.clone(), Sizing::fill());
+            let mut body = Some(body);
+            let first = find.borrow().id();
+            let root = WindowRoot::new(Text::new("Page")).on_event(move |root, _| {
+                if let Some(body) = body.take() {
+                    root.show(
+                        "find",
+                        Dialog::new("Search").with_content(body, Some(first)),
+                    );
+                }
+            });
+            let (w, h) = if compact { (390, 700) } else { (1100, 800) };
+            let mut host = HeadlessHost::new(root, theme, w, h, 1., compact);
+            host.layout();
+            host.dispatch(&Event::Wake);
+            for _ in 0..30 {
+                host.dispatch(&Event::Tick { dt_ms: 16. });
+                host.layout();
+            }
+            let found = host.audit();
+            assert!(found.is_empty(), "{found:#?}");
+            let tree = host.accessibility_tree();
+            assert!(
+                tree.find_by_name("Confirm").is_none() && tree.find_by_name("Cancel").is_none()
+            );
+            host.type_text("bell");
+            assert_eq!(find.borrow().value(), "bell");
+            // Through the list and the cross, and round again.
+            for _ in 0..3 {
+                host.press_key(Key::Tab);
+            }
+            host.type_text("s");
+            assert_eq!(find.borrow().value(), "bells");
+            host.press_key(Key::Escape);
+            if host.widget.is_dialog_open() {
+                host.press_key(Key::Escape);
+            }
+            assert!(!host.widget.is_dialog_open());
+        }
+    }
+}
+#[test]
+fn a_dialog_on_a_phone_is_pulled_down_by_its_head() {
+    let mouse = |pos, down| {
+        let (button, modifiers) = (MouseButton::Left, Modifiers::default());
+        if down {
+            Event::PointerDown {
+                pos,
+                button,
+                modifiers,
+            }
+        } else {
+            Event::PointerUp {
+                pos,
+                button,
+                modifiers,
+            }
+        }
+    };
+    for form in [false, true] {
+        let mut asked = false;
+        let root = WindowRoot::new(Text::new("Page")).on_event(move |root, _| {
+            if !std::mem::replace(&mut asked, true) {
+                let dialog = Dialog::new("Event");
+                root.show(
+                    "edit",
+                    if form {
+                        dialog.with_form(TextBox::new().with_label("Name"), None)
+                    } else {
+                        dialog.with_body("Words")
+                    },
+                );
+            }
+            if root.take_answer("edit") == Some(DialogResult::Cancelled) {
+                root.close_dialog();
+            }
+        });
+        let mut host = HeadlessHost::new(root, Theme::default_dark(), 390, 700, 1., true);
+        host.layout();
+        host.dispatch(&Event::Wake);
+        let rest = |host: &mut Host<Text>| {
+            for _ in 0..40 {
+                host.dispatch(&Event::Tick { dt_ms: 16. });
+                host.layout();
+            }
+        };
+        rest(&mut host);
+        let head = |host: &mut Host<Text>| {
+            let tree = host.accessibility_tree();
+            tree.find_by_name("Event").unwrap().bounds
+        };
+        let at = Point::new(120., head(&mut host).y + 8.);
+        host.dispatch(&mouse(at, true));
+        host.dispatch(&Event::PointerMove(Point::new(120., at.y + 12.)));
+        host.layout();
+        host.dispatch(&mouse(Point::new(120., at.y + 12.), false));
+        rest(&mut host);
+        assert!(host.widget.is_dialog_open(), "a short pull goes back");
+        host.dispatch(&mouse(at, true));
+        for i in 1..12 {
+            host.dispatch(&Event::PointerMove(Point::new(120., at.y + i as f32 * 20.)));
+            host.layout();
+        }
+        host.dispatch(&mouse(Point::new(120., at.y + 240.), false));
+        rest(&mut host);
+        assert!(!host.widget.is_dialog_open(), "form {form}");
+    }
+}

@@ -418,7 +418,8 @@ impl PageColumns {
         if head > 0. {
             if lead {
                 self.back_rect = Rect::new(r.x + s.s1, y, high, high);
-                let start = self.back_rect.right() + s.s1;
+                let gap = if ctx.compact { s.touch_gap } else { s.s1 };
+                let start = self.back_rect.right() + gap;
                 line = Rect::new(start, line.y, (line.right() - start).max(0.), line.height);
                 let mut back = self.back.layout(self.back_rect, &sub);
                 back.semantics.get_or_insert_default().name = Some("Back".into());
