@@ -241,6 +241,7 @@ One subject in three real layouts: small (160 by 160), medium (340 by 160) and l
 | Need | Widget | Key Constructors & Methods |
 |---|---|---|
 | Directions turn by turn on a drawn map | `Navigation` | `Navigation::new(StreetMap::new(streets), route).with_steps(steps)`, `set_progress(meters)` with every position, `set_speed`, `set_summary`, `with_heading_up(true)`, `take_preview()` |
+| Speed with the limit, the last minutes and the trip | `SpeedTrip` | `SpeedTrip::new(120.)`, `set_speed`, `set_limit(Some((50., "Limit 50".into())))`, `set_trace(speeds)`, `set_trip("12.4 km", "32 min")`, `is_over()`, `take_reset()` |
 | Your own subject in the same frame | `GlanceCard` | `begin(bounds, ctx)` returns the size, `part(key, place, ctx)` moves a part between sizes, `paint_card`, `paint_picture`, `paint_words`, `advance` on a tick |
 
 ### Places and scenes

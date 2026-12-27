@@ -180,3 +180,21 @@ fn the_compass_turns_the_map_with_the_heading() {
     assert!(settle(&mut h) > 0);
     assert!(!h.is_tick_armed());
 }
+
+#[test]
+fn the_speed_glides_warns_above_the_limit_and_starts_a_new_trip() {
+    let mut h = large(travel::speed());
+    h.layout();
+    assert!(!h.widget.is_over() && !h.is_tick_armed());
+    h.widget.set_speed(58.);
+    assert!(h.widget.is_over());
+    h.layout();
+    assert!(settle(&mut h) > 0);
+    h.widget.set_speed(f32::NAN);
+    assert_eq!(h.widget.speed(), 0.);
+    h.layout();
+    h.click_on("New trip").expect("Large has the button");
+    assert!(h.widget.take_reset() && !h.widget.take_reset());
+    h.press_key(Key::Enter);
+    assert!(h.widget.take_reset());
+}

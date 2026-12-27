@@ -2,9 +2,14 @@ use super::Make;
 use rusty_gui::prelude::*;
 
 /// Subject and card.
-pub const SAMPLES: &[(&str, Make)] = &[("navigation", |size, state| {
-    Box::new(navigation().with_size(size).with_state(state))
-})];
+pub const SAMPLES: &[(&str, Make)] = &[
+    ("navigation", |size, state| {
+        Box::new(navigation().with_size(size).with_state(state))
+    }),
+    ("speed", |size, state| {
+        Box::new(speed().with_size(size).with_state(state))
+    }),
+];
 
 /// Moments that a picture of the board does not show, for a look at them.
 #[allow(dead_code)]
@@ -18,10 +23,14 @@ pub const MOMENTS: &[(&str, Make)] = &[
         card.set_preview(Some(5));
         Box::new(card)
     }),
+    ("fast", |size, state| {
+        let card = speed().with_speed(58.);
+        Box::new(card.with_size(size).with_state(state))
+    }),
     ("arrived", |size, state| {
         let card = navigation().with_progress(5000.);
         let card = card
-            .with_summary("7 min", "1.6 km  ·  10:46")
+            .with_summary("Trip 7 min", "1.6 km  ·  until 10:46")
             .with_speed("0", "km/h");
         Box::new(card.with_size(size).with_state(state))
     }),
@@ -117,4 +126,17 @@ pub fn navigation() -> Navigation {
         .with_progress(610.)
         .with_speed("26", "km/h")
         .with_summary("4 min", "710 m  ·  10:42")
+}
+
+pub fn speed() -> SpeedTrip {
+    // A start, a wait at a crossing, and then the open road.
+    let trace = [
+        0., 4., 12., 21., 28., 31., 30., 26., 14., 3., 0., 0., 6., 17., 27., 34., 38., 41., 40.,
+        36., 33., 37., 43., 46., 44., 42.,
+    ];
+    SpeedTrip::new(120.)
+        .with_speed(42.)
+        .with_limit(50., "Limit 50")
+        .with_trace(trace)
+        .with_trip("12.4 km", "32 min  ·  average 23")
 }

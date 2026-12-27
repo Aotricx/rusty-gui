@@ -3,6 +3,7 @@
 | You want to | Use |
 | --- | --- |
 | Give directions turn by turn | [`Navigation`](#navigation) |
+| Show the speed and the trip | [`SpeedTrip`](#speedtrip) |
 
 A glance card answers one question. It has three layouts of their own: small for one number
 or shape, medium with what belongs around it, and large with the whole story and its controls.
@@ -46,7 +47,8 @@ assert_eq!(card.route_length(), 620.);
 
 The arrow glides from one position to the next in the time you set with `with_fix_interval`,
 a second by default. The map goes out by itself until the next turn is in the picture.
-`with_distance_format` writes distances your way, for example in miles.
+At the end change the summary to one about the whole trip, such as "Trip 7 min", because it
+stands where the time left stood. `with_distance_format` writes distances your way, for example in miles.
 
 In the large size press a step to see its place on the map, and press it again to go back to the
 position. Up and Down walk through the steps, and Escape goes back. `take_preview` tells your app
@@ -55,3 +57,24 @@ changes and get the distance, the time and the speed as the description.
 
 The card knows no roads and looks for no way: pass the streets, the route and the steps of your
 own service. Do not use it as the only guide on the road.
+
+## SpeedTrip
+
+Show how fast it goes, the limit of the road, the last minutes and the trip so far.
+
+```rust
+use rusty_gui::prelude::*;
+
+let mut card = SpeedTrip::new(120.)
+    .with_limit(50., "Limit 50")
+    .with_trip("12.4 km", "32 min · average 23")
+    .with_trace([0., 12., 28., 31., 26., 3., 0., 17., 34., 41., 37., 42.]);
+card.set_speed(58.);
+assert!(card.is_over());
+```
+
+The number is the top of the dial in your unit; `with_unit` names it and `with_format` writes it.
+Call `set_speed` with each reading and `set_trace` with the last ones, evenly apart. Above the
+limit the end of the arc turns red and the words get a warning sign. Pass `None` to `set_limit`
+where no limit is known. The large size has a button for a new trip, by mouse, touch, Enter or
+Space: `take_reset` says when it was pressed, and your app clears the numbers.

@@ -189,26 +189,7 @@ impl Navigation {
             laid: false,
         }
     }
-    /// Chooses one of the three layouts. Without this the rectangle decides.
-    #[must_use]
-    pub fn with_size(mut self, size: GlanceSize) -> Self {
-        self.card.set_size(Some(size));
-        self
-    }
-    /// Changes the layout. The same shapes move to their new places.
-    pub fn set_size(&mut self, size: Option<GlanceSize>) {
-        self.card.set_size(size);
-    }
-    /// Says whether the position is current, old, or not there yet.
-    #[must_use]
-    pub fn with_state(mut self, state: GlanceState) -> Self {
-        self.card.set_state(state);
-        self
-    }
-    /// Changes how far the position can be trusted.
-    pub fn set_state(&mut self, state: GlanceState) {
-        self.card.set_state(state);
-    }
+    glance_accessors!();
     /// The instructions in the order of the route.
     #[must_use]
     pub fn with_steps(mut self, steps: impl IntoIterator<Item = RouteStep>) -> Self {
@@ -819,22 +800,12 @@ impl Widget for Navigation {
             self.card
                 .paint_words(c, (places.title, places.detail), summary, t);
             if let Some((value, unit)) = self.speed.as_ref().filter(|_| state.has_value()) {
-                for (row, text, size, weight, ink) in [
-                    (
-                        places.title,
-                        value,
-                        a.heading,
-                        FontWeight::SemiBold,
-                        state.ink(t),
-                    ),
-                    (places.detail, unit, a.copy, FontWeight::Regular, p.muted),
-                ] {
-                    let wide = font::measure_text(text, size, weight).width.ceil() + 1.;
-                    let rest = places.rest;
-                    let wide = wide.min(rest.width);
-                    let row = Rect::new(rest.right() - wide, row.y, wide, row.height);
-                    line_label(c, row, text, size, weight, ink, false);
-                }
+                let across =
+                    |row: Rect| Rect::new(places.rest.x, row.y, places.rest.width, row.height);
+                let bold = (a.heading, FontWeight::SemiBold);
+                right_label(c, across(places.title), value, bold, state.ink(t));
+                let plain = (a.copy, FontWeight::Regular);
+                right_label(c, across(places.detail), unit, plain, p.muted);
             }
         }
         let Some(i) = self.current() else {
