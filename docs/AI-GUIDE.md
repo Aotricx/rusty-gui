@@ -112,7 +112,8 @@ When fitting picker rows, use local heights for the header, search field and lis
 | Pointer / hover / opaque | `MouseArea<W>`, `Hover<W>`, `Opaque<W>` | Custom pointer actions, cursor overrides, event absorption |
 | Animations & wrappers | `Fade<W>`, `Slide<W>`, `Collapse<W>`, `Crossfade<A, B>`, `Transition` | Calm 120–240ms bounce-free wrappers, analytical `Spring`, `Keyframe`/`AnimationTimeline`, `stagger_delay`, `motion.reduced` |
 | Viewport & memoization | `Sensor`, `Lazy`, `Kept<W>`, `Component` | Viewport observation, memoized subtrees, kept panels of a window you draw yourself, local component state |
-| Keyed file actions | [`FileCollection`](../examples/gallery/file_collection.rs) | `set_keyed` preserves selection on rename and reorder. Use `item_at`, `bounds_for` and `take_context` for drag or menu targets. Existing indexed calls still work. |
+| Keyed file actions | [`FileCollection`](../examples/gallery/file_collection.rs) | `set_keyed` preserves selection on rename and reorder. Use `item_at`, `bounds_for` and `take_context` for menus. For a drag, use `keys_at(point)` and `drag_targets()`. Existing indexed calls still work. |
+| Select and rename files | [`FileCollection`](../examples/gallery/file_collection.rs) | Enable `with_multiple(true)`. Hold an item on a phone or call `set_choosing(true)` to toggle by tapping. Read `is_choosing()`, `selected_keys()` and `take_selection_changed()`. Use `clear_selection()` to reset. F2 or `start_rename(key)` edits the name. Validate the pair from `take_rename()` before applying it and refreshing with `set_keyed`. |
 
 ### Phones & Tablets
 | Need | Widget | Key Constructors & Methods |

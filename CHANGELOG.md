@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **`FileCollection`** supports choosing several files by mouse, keyboard or touch, renaming in rows and grids, and finding the files and visible folders for a drag. The application still makes every change to disk.
 - **A whole workplace app as an example.** `cargo run --release --example workplace` opens home, chat and mail with a reader and an editor, in a wide window and as on a phone (`--compact`). Everything works in memory. More screens follow.
 - **`PageColumns`** shows folders, a list and what was chosen in it side by side, and one at a time on a phone.
 - **`MarkdownView::with_natural_size`** makes formatted text as large as its words, for messages and cards.

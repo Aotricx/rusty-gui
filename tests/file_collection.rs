@@ -419,3 +419,360 @@ fn a_large_text_phone_list_distinguishes_numbered_files() {
     };
     assert!(render(99998) != render(99999));
 }
+
+type FileHost = HeadlessHost<FileCollection>;
+fn keyed(layout: FileLayout, compact: bool, theme: Theme) -> FileHost {
+    let mut items = files(&[
+        "Reports",
+        "Résumé.final.pdf",
+        "Notes",
+        ".profile",
+        "April.txt",
+    ]);
+    items[0].folder = true;
+    items[2].folder = true;
+    let mut view = FileCollection::new(vec![]).with_multiple(true);
+    view.set_keyed(["r", "p", "n", "d", "a"].into_iter().zip(items));
+    view.set_layout(layout);
+    let mut h = HeadlessHost::new(
+        view,
+        theme,
+        if compact { 320 } else { 660 },
+        420,
+        2.,
+        compact,
+    )
+    .with_padding(Insets::ZERO);
+    h.layout();
+    h
+}
+fn primary() -> Modifiers {
+    Modifiers {
+        ctrl: !cfg!(target_os = "macos"),
+        meta: cfg!(target_os = "macos"),
+        ..Default::default()
+    }
+}
+fn shift() -> Modifiers {
+    Modifiers {
+        shift: true,
+        ..Default::default()
+    }
+}
+fn shortcut(h: &mut FileHost, key: Key, modifiers: Modifiers) {
+    assert!(
+        h.dispatch(&Event::KeyDown {
+            key,
+            modifiers,
+            keypad: false
+        })
+        .handled
+    );
+}
+fn choose(h: &mut FileHost, id: &str, modifiers: Modifiers, held: bool) {
+    let pos = h.widget.bounds_for(id).unwrap().center();
+    let button = MouseButton::Left;
+    let touch = PointerInfo::new(2, PointerKind::Touch);
+    let down = Event::PointerDown {
+        pos,
+        button,
+        modifiers,
+    };
+    let up = Event::PointerUp {
+        pos,
+        button,
+        modifiers,
+    };
+    if h.compact {
+        h.dispatch_pointer(&down, touch);
+        if held {
+            assert!(h.dispatch_pointer(&Event::LongPress { pos }, touch).handled);
+        }
+        h.dispatch_pointer(&up, touch);
+    } else {
+        h.dispatch(&down);
+        h.dispatch(&up);
+    }
+}
+
+#[test]
+fn mouse_ranges_follow_keys_and_drag_only_the_chosen_files() {
+    for layout in [FileLayout::List, FileLayout::Grid] {
+        let mut h = keyed(layout, false, Theme::default_dark());
+        choose(&mut h, "p", Modifiers::default(), false);
+        choose(&mut h, "d", shift(), false);
+        choose(&mut h, "n", primary(), false);
+        assert_eq!(h.widget.selected_keys(), ["p", "d"]);
+        assert!(h.widget.take_selection_changed());
+        assert!(!h.widget.take_selection_changed());
+        let p = h.widget.bounds_for("p").unwrap();
+        assert_eq!(h.widget.keys_at(p.center()), ["p", "d"]);
+        assert_eq!(
+            h.widget.keys_at(h.widget.bounds_for("a").unwrap().center()),
+            ["a"]
+        );
+        assert!(
+            h.widget
+                .keys_at(Point::new(p.right(), p.center().y))
+                .is_empty()
+        );
+        assert!(h.widget.keys_at(Point::new(p.x, 0.)).is_empty());
+        h.widget.set_keyed(
+            ["d", "n", "p"]
+                .into_iter()
+                .zip(files(&["Dot", "Notes", "New.pdf"])),
+        );
+        assert_eq!(h.widget.selected_keys(), ["d", "p"]);
+        assert!(!h.widget.take_selection_changed());
+        h.widget.set_keyed([("p", files(&["New.pdf"]).remove(0))]);
+        assert!(h.widget.take_selection_changed());
+        assert_eq!(h.widget.selected_key(), Some("p"));
+        h.widget.clear_selection();
+        assert!(h.widget.selected_keys().is_empty());
+        assert!(h.widget.take_selection_changed());
+    }
+}
+
+#[test]
+fn keyboard_moves_the_cursor_extends_and_toggles_then_opens_one() {
+    let mut h = keyed(FileLayout::List, false, Theme::default_dark());
+    choose(&mut h, "p", Modifiers::default(), false);
+    shortcut(&mut h, Key::ArrowDown, shift());
+    assert_eq!(h.widget.selected_keys(), ["p", "n"]);
+    assert!(h.widget.take_selection_changed());
+    shortcut(&mut h, Key::ArrowUp, primary());
+    shortcut(&mut h, Key::ArrowUp, primary());
+    assert!(!h.widget.take_selection_changed());
+    shortcut(&mut h, Key::Character(' '), primary());
+    assert_eq!(h.widget.selected_keys(), ["r", "p", "n"]);
+    assert_eq!(h.widget.take_opened(), None);
+    shortcut(&mut h, Key::Character('a'), primary());
+    assert_eq!(h.widget.selected_keys(), ["r", "p", "n", "d", "a"]);
+    assert!(h.press_key(Key::Escape).handled);
+    assert_eq!(h.widget.selected_keys(), ["r"]);
+    assert!(!h.widget.is_choosing());
+    choose(&mut h, "a", primary(), false);
+    h.press_key(Key::Enter);
+    assert_eq!(h.widget.take_opened(), Some(4));
+    assert_eq!(h.widget.selected_keys(), ["a"]);
+    choose(&mut h, "p", primary(), false);
+    h.dispatch(&Event::MultiClick {
+        pos: h.widget.bounds_for("a").unwrap().center(),
+        button: MouseButton::Left,
+        count: 2,
+        modifiers: Default::default(),
+    });
+    assert_eq!(h.widget.take_opened(), Some(4));
+    assert_eq!(h.widget.selected_keys(), ["a"]);
+}
+
+#[test]
+fn phone_hold_and_select_button_toggle_without_opening_and_announce_count() {
+    for layout in [FileLayout::Grid, FileLayout::List] {
+        let mut h = keyed(layout, true, Theme::default_light());
+        choose(&mut h, "p", Modifiers::default(), true);
+        assert!(h.widget.is_choosing());
+        assert!(h.widget.take_context().is_none());
+        choose(&mut h, "r", Modifiers::default(), false);
+        let tree = h.accessibility_tree();
+        assert_eq!(
+            tree.find_by_name("Files").unwrap().value,
+            Some(AccessValue::Text("2 selected".into()))
+        );
+        let row = tree.find_by_name("Reports").unwrap();
+        assert_eq!(row.states.selected, Some(true));
+        assert!(
+            h.perform_accessibility_action(row.id, &AccessAction::Press)
+                .handled
+        );
+        assert_eq!(h.widget.selected_keys(), ["p"]);
+        choose(&mut h, "p", Modifiers::default(), false);
+        assert!(!h.widget.is_choosing());
+        h.widget.set_choosing(true);
+        assert!(h.widget.is_choosing());
+        choose(&mut h, "n", Modifiers::default(), false);
+        assert_eq!(h.widget.selected_keys(), ["n"]);
+        assert_eq!(h.widget.take_opened(), None);
+        h.widget.set_choosing(false);
+        assert!(!h.widget.is_choosing());
+        choose(&mut h, "r", Modifiers::default(), false);
+        assert_eq!(h.widget.take_opened(), Some(0));
+    }
+}
+
+#[test]
+fn rename_edits_the_stem_and_leaves_the_actual_name_to_the_host() {
+    for layout in [FileLayout::Grid, FileLayout::List] {
+        let mut h = keyed(layout, false, Theme::default_dark());
+        choose(&mut h, "p", Modifiers::default(), false);
+        assert!(h.press_key(Key::function(2)).handled);
+        let tree = h.accessibility_tree();
+        let field = tree.find_by_name("Rename").unwrap();
+        assert!(h.widget.keys_at(field.bounds.center()).is_empty());
+        assert!(
+            h.perform_accessibility_action(field.id, &AccessAction::SetSelectedText("Ada".into()))
+                .handled
+        );
+        h.press_key(Key::Enter);
+        assert_eq!(h.widget.take_rename(), Some(("p".into(), "Ada.pdf".into())));
+        assert!(h.widget.take_rename().is_none());
+        assert!(h.widget.take_opened().is_none());
+        assert!(
+            h.accessibility_tree()
+                .find_by_name("Résumé.final.pdf")
+                .is_some()
+        );
+        assert!(!h.widget.start_rename("missing"));
+        assert!(h.widget.start_rename("d"));
+        h.layout();
+        h.dispatch(&Event::TextInput("Settings".into()));
+        choose(&mut h, "r", Modifiers::default(), false);
+        assert_eq!(
+            h.widget.take_rename(),
+            Some(("d".into(), "Settings".into()))
+        );
+        assert_eq!(h.widget.selected_key(), Some("r"));
+    }
+}
+
+#[test]
+fn rename_cancels_empty_unchanged_escaped_and_removed_items_and_submits_on_blur() {
+    let mut h = keyed(FileLayout::List, true, Theme::default_light());
+    h.focused = Some(h.widget.id());
+    for key in [Key::Enter, Key::Backspace, Key::Escape] {
+        assert!(h.widget.start_rename("r"));
+        h.layout();
+        if key == Key::Escape {
+            h.dispatch(&Event::TextInput("Discard".into()));
+        }
+        h.press_key(key);
+        if key == Key::Backspace {
+            h.press_key(Key::Enter);
+        }
+        assert!(h.widget.take_rename().is_none());
+        assert!(h.accessibility_tree().find_by_name("Rename").is_none());
+    }
+    assert!(h.widget.start_rename("p"));
+    h.layout();
+    h.dispatch(&Event::TextInput("Grace".into()));
+    h.widget.set_keyed(
+        ["r", "p"]
+            .into_iter()
+            .zip(files(&["Reports", "Résumé.final.pdf"])),
+    );
+    h.layout();
+    h.dispatch(&Event::FocusLost);
+    assert_eq!(
+        h.widget.take_rename(),
+        Some(("p".into(), "Grace.pdf".into()))
+    );
+    h.dispatch(&Event::FocusGained);
+    assert!(h.widget.start_rename("p"));
+    h.widget.set_keyed([("r", files(&["Reports"]).remove(0))]);
+    assert!(h.accessibility_tree().find_by_name("Rename").is_none());
+    assert!(h.widget.take_rename().is_none());
+}
+
+#[test]
+fn drag_targets_only_cover_visible_unselected_folder_pixels() {
+    let mut h = keyed(FileLayout::List, false, Theme::default_light());
+    h.height = 175;
+    h.layout();
+    choose(&mut h, "n", Modifiers::default(), false);
+    let pos = h.widget.bounds_for("r").unwrap().center();
+    h.dispatch(&Event::Scroll {
+        pos,
+        delta_y: 16.,
+        delta_x: 0.,
+        modifiers: Default::default(),
+    });
+    h.layout();
+    let clipped = h.widget.bounds_for("r").unwrap();
+    assert!(clipped.height < h.widget.bounds_for("n").unwrap().height);
+    let targets = h.widget.drag_targets();
+    assert_eq!(targets.len(), 1);
+    let mut drag = DragTargets::new();
+    drag.set_targets(targets);
+    drag.begin(
+        ["p".to_owned()],
+        &Event::PointerDown {
+            pos: h.widget.bounds_for("p").unwrap().center(),
+            button: MouseButton::Left,
+            modifiers: Default::default(),
+        },
+    );
+    drag.event(&Event::PointerMove(Point::new(clipped.x, clipped.y - 1.)));
+    assert_eq!(drag.highlight(), None);
+    drag.event(&Event::PointerMove(clipped.center()));
+    assert_eq!(drag.highlight().map(String::as_str), Some("r"));
+    drag.event(&Event::Tick { dt_ms: 700. });
+    assert_eq!(drag.take_open().as_deref(), Some("r"));
+}
+
+#[test]
+fn choosing_and_rename_fit_both_layouts_and_themes() {
+    for theme in [Theme::default_light(), Theme::default_dark()] {
+        for compact in [false, true] {
+            for layout in [FileLayout::Grid, FileLayout::List] {
+                let mut h = keyed(layout, compact, theme.clone());
+                h.widget.set_choosing(true);
+                choose(&mut h, "p", Modifiers::default(), false);
+                choose(&mut h, "n", Modifiers::default(), false);
+                assert!(h.audit().is_empty(), "{:?}", h.audit());
+                assert!(h.widget.start_rename("p"));
+                assert!(h.audit().is_empty(), "{:?}", h.audit());
+            }
+        }
+    }
+}
+
+#[test]
+fn collections_can_still_cross_threads() {
+    fn transferable<T: Send + Sync>() {}
+    transferable::<FileCollection>();
+}
+
+#[test]
+fn select_all_includes_offscreen_keys_and_rename_reveals_one_of_them() {
+    let mut view = FileCollection::new(vec![]).with_multiple(true);
+    view.set_keyed(
+        entries(100_000)
+            .into_iter()
+            .enumerate()
+            .map(|(i, f)| (i.to_string(), f)),
+    );
+    let mut h = HeadlessHost::new(view, Theme::default_dark(), 320, 280, 2., true);
+    h.layout();
+    h.focused = Some(h.widget.id());
+    shortcut(&mut h, Key::Character('a'), primary());
+    assert_eq!(h.widget.selected_keys().len(), 100_000);
+    assert!(h.layout().children.len() < 12);
+    assert!(h.widget.start_rename("99999"));
+    assert!(h.accessibility_tree().find_by_name("Rename").is_some());
+    assert!(h.widget.drag_targets().is_empty());
+    assert!(h.audit().is_empty(), "{:?}", h.audit());
+}
+
+#[test]
+fn a_rename_command_can_start_typing_before_the_first_click() {
+    let mut h = keyed(FileLayout::Grid, false, Theme::default_light());
+    assert!(h.widget.start_rename("p"));
+    h.layout();
+    h.dispatch(&Event::TextInput("Notes".into()));
+    h.press_key(Key::Tab);
+    assert_eq!(
+        h.widget.take_rename(),
+        Some(("p".into(), "Notes.pdf".into()))
+    );
+}
+
+#[test]
+fn leaving_a_name_with_invisible_characters_alone_never_proposes_a_change() {
+    let mut h = keyed(FileLayout::List, false, Theme::default_light());
+    h.widget
+        .set_keyed([("p", files(&["Ada\nNotes.pdf"]).remove(0))]);
+    assert!(h.widget.start_rename("p"));
+    h.layout();
+    h.press_key(Key::Enter);
+    assert_eq!(h.widget.take_rename(), None);
+}
