@@ -95,6 +95,8 @@ struct Node: Decodable {
     let selected, expanded: Bool?
     // Would be heard twice, because it only holds or repeats something else.
     let hush: Bool?
+    let off: Bool?
+    var offscreenTab: Bool { role == "Tab" && off == true }
     // What it says by itself when it changes, and whether that may interrupt.
     let live, news: String?
 
@@ -110,12 +112,14 @@ final class Element: UIAccessibilityElement {
     weak var owner: Surface?
     private var id = 0
     private var disabled = false
+    private var offscreenTab = false
     func update(_ node: Node, owner: Surface) {
         self.owner = owner
         id = node.id
         disabled = node.disabled
         accessibilityIdentifier = "rg-\(id)"
-        accessibilityFrameInContainerSpace = node.rect.intersection(owner.bounds)
+        offscreenTab = node.offscreenTab
+        accessibilityFrameInContainerSpace = offscreenTab ? node.rect : node.rect.intersection(owner.bounds)
         accessibilityLabel = node.label
         var values = [String]()
         if let value = node.value, !value.isEmpty, value != node.label { values.append(value) }
@@ -135,6 +139,14 @@ final class Element: UIAccessibilityElement {
         accessibilityHint = hints.isEmpty ? nil : hints.joined(separator: ". ")
         if node.selected == true { accessibilityTraits.insert(.selected) }
         if node.disabled { accessibilityTraits.insert(.notEnabled) }
+    }
+
+    override func accessibilityElementDidBecomeFocused() {
+        super.accessibilityElementDidBecomeFocused()
+        guard offscreenTab, let owner, owner.send(.focusNode, a: CGFloat(id)) else { return }
+        owner.prepare()
+        // Refresh this same element's frame before the focus ring is drawn.
+        _ = owner.accessibilityElements
     }
 
     override func accessibilityActivate() -> Bool {
