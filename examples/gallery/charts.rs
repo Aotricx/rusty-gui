@@ -72,4 +72,16 @@ pub const SAMPLES: &[Sample] = &[
             ]),
         )
     }),
+    ("flows", || {
+        Box::new(SeriesChart::flows(
+            "Morning transfers",
+            [
+                ("River", "Market", 360.),
+                ("River", "Park", 125.),
+                ("Hill", "Market", 75.),
+                ("Hill", "Park", 240.),
+                ("Hill", "Port", 145.),
+            ],
+        ))
+    }),
 ];

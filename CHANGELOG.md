@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `SeriesChart::flows` connects groups with ribbons sized by amount. Select a route to trace it through the crossing ribbons.
 - `SeriesChart::trends` lets one cursor compare the same sample across a table of sparklines.
 - `SeriesChart::periods` links earlier and later readings and shows the signed change. Funnel shares now use consistent precision.
 - `SeriesChart::funnel` — Which stage loses the most people?

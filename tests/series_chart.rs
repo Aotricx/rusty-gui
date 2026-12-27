@@ -258,3 +258,11 @@ fn one_header_names_the_shared_hour_and_resets_on_leave() {
     h.host.dispatch(&Event::FocusLost);
     assert_eq!(h.host.widget.sample(), Some(1));
 }
+
+#[test]
+fn flows_name_both_groups_and_the_amount() {
+    inspect(
+        |n| SeriesChart::flows("Results", (0..n).map(|i| ("Bay", format!("Pier {i}"), 12.))),
+        "From Bay",
+    );
+}

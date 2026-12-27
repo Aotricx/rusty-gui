@@ -13,6 +13,7 @@ caption: Tap a row or use the arrow keys to inspect it.
 | Which stage loses the most people? | [Funnel](#funnel) |
 | Which values rose or fell, and by how much? | [Period comparison](#period-comparison) |
 | Did several series peak at the same time? | [Shared cursor](#shared-cursor) |
+| Where does each group send its share? | [Flows](#flows) |
 
 Each `SeriesChart` exposes a table with named cells for screen readers. Give a large chart a finite height to page through the data without a second scroll area. Only visible rows are laid out and painted. Page Up, Page Down or the header arrows turn pages. Home and End jump to the ends. Read `active()` for the current selection and `take_pressed()` for activation. Both return the original zero-based index.
 
@@ -92,3 +93,21 @@ let chart = SeriesChart::trends("Visits", [("Mill", vec![6., 15., 9.])]).with_po
 ```
 
 Tap a row or use the arrow keys and Enter to select it. Move across any line or use Left and Right to inspect the same sample in every row. Screen readers can increment or decrement a row. Samples start together at equal intervals. Missing tails have no value. Long lines use progressively smaller sets of extrema for drawing.
+
+## Flows
+
+Where does each group send its share?
+
+```shot
+name: widget-flows
+frame: window
+alt: Passengers moving from River and Hill to three destinations in ribbons sized by volume
+```
+
+```rust
+use rusty_gui::SeriesChart;
+
+let chart = SeriesChart::flows("Trips", [("Hill", "Port", 145.)]);
+```
+
+Tap a row or use the arrow keys and Enter to select it. Each ribbon joins a source to a destination. The scale covers the routes on the current page. Only finite nonnegative amounts contribute.

@@ -7,6 +7,7 @@ use crate::{
     theme_presets::data_color,
     widgets::{Control, label, line_label},
 };
+mod flows;
 mod funnel;
 mod goals;
 mod periods;
@@ -52,6 +53,9 @@ impl Numbers {
 }
 
 trait Mark {
+    fn flow(&self) -> Option<&flows::Flow> {
+        None
+    }
     fn gap(&self) -> Option<f64> {
         None
     }
@@ -131,6 +135,7 @@ pub struct SeriesChart {
     legend: String,
     rows: Vec<Row>,
     numbers: Numbers,
+    ribbons: Option<Rect>,
     cursor: Option<trends::Cursor>,
     chosen: bool,
     note_width: bool,
@@ -154,6 +159,7 @@ impl SeriesChart {
             legend: legend.into(),
             rows,
             numbers: Numbers::default(),
+            ribbons: None,
             cursor: None,
             chosen: false,
             note_width: false,
@@ -209,8 +215,11 @@ impl SeriesChart {
             .max(ctx.control_height())
             + t.spacing.s4
     }
-    fn height(ctx: &UiContext<'_>) -> f32 {
+    fn height(&self, ctx: &UiContext<'_>) -> f32 {
         let t = ctx.theme;
+        if self.ribbons.is_some() {
+            return ctx.control_height() + t.spacing.s8 + t.spacing.s2;
+        }
         (font::line_height(t.type_scale.copy) + t.spacing.s6 + t.spacing.s4)
             .max(ctx.control_height())
     }
@@ -268,18 +277,20 @@ impl SeriesChart {
                 p.accent_ink,
             );
         }
-        let inner = r.inset(Insets::symmetric(s.s3, s.s1_5));
+        let inner = r.inset(Insets::symmetric(
+            s.s3,
+            if self.ribbons.is_some() {
+                (r.height - font::line_height(t.type_scale.copy)).max(0.) / 2.
+            } else {
+                s.s1_5
+            },
+        ));
         let size = t.type_scale.copy;
         let text = row.summary(&self.numbers);
         let weight = FontWeight::SemiBold;
-        let measure = || font::measure_text(&text, size, weight);
-        let w = if self.cursor.is_some() {
-            font::with_text_style(font::FontRole::Mono, font::FontStyle::Normal, measure)
-        } else {
-            measure()
-        }
-        .width
-        .min(inner.width * 0.7);
+        let w = font::measure_text(&text, size, weight)
+            .width
+            .min(inner.width * 0.7);
         let h = font::line_height(size).min(inner.height);
         label(
             c,
@@ -289,22 +300,15 @@ impl SeriesChart {
             p.text,
             false,
         );
-        let mut draw = || {
-            line_label(
-                c,
-                Rect::new(inner.right() - w, inner.y, w, h),
-                &text,
-                size,
-                weight,
-                if active { p.accent_ink } else { p.text },
-                false,
-            )
-        };
-        if self.cursor.is_some() {
-            font::with_text_style(font::FontRole::Mono, font::FontStyle::Normal, draw);
-        } else {
-            draw();
-        }
+        line_label(
+            c,
+            Rect::new(inner.right() - w, inner.y, w, h),
+            &text,
+            size,
+            weight,
+            if active { p.accent_ink } else { p.text },
+            false,
+        );
         if let Some(mark) = &row.mark {
             let y = inner.y + h + s.s1;
             let mut r = Rect::new(inner.x, y, inner.width, (inner.bottom() - y).max(0.));
@@ -359,7 +363,7 @@ impl Widget for SeriesChart {
             } else {
                 s.s8 * 14.
             },
-            Self::header(ctx) + n * Self::height(ctx) + (n - 1.) * s.touch_gap,
+            Self::header(ctx) + n * self.height(ctx) + (n - 1.) * s.touch_gap,
         ))
     }
     fn layout(&mut self, r: Rect, ctx: &UiContext<'_>) -> LayoutNode {
@@ -369,12 +373,20 @@ impl Widget for SeriesChart {
         self.control.bounds = r;
         let y = r.y + Self::header(ctx);
         let room = (r.bottom() - y).max(0.);
-        let count = (((room + gap) / (Self::height(ctx) + gap)).floor() as usize).max(1);
+        let count = (((room + gap) / (self.height(ctx) + gap)).floor() as usize).max(1);
         self.first = self.current / count * count;
         let n = count.min(self.rows.len() - self.first);
         let h = ((room + gap) / count.min(self.rows.len().max(1)) as f32 - gap)
-            .min(Self::height(ctx) + s.s4)
+            .min(self.height(ctx) + s.s4)
             .max(0.);
+        let (y, h) = if self.ribbons.is_some() {
+            let row = ctx.control_height().min(h);
+            let height = (h - row) * n as f32;
+            self.ribbons = Some(Rect::new(r.x, y, r.width, (height - gap).max(0.)));
+            (y + height, row)
+        } else {
+            (y, h)
+        };
         self.visible = (0..n)
             .map(|j| Rect::new(r.x, y + j as f32 * (h + gap), r.width, h))
             .collect();
@@ -530,6 +542,9 @@ impl Widget for SeriesChart {
                 p.muted,
                 true,
             );
+        }
+        if let Some(area) = self.ribbons.filter(|r| !r.is_empty()) {
+            self.draw_flows(c, ctx, area);
         }
         for i in self.page() {
             self.paint_row(c, i, self.visible[i - self.first], ctx);
