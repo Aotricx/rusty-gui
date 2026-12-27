@@ -11,7 +11,7 @@ use crate::{
     AccessRole, Event, EventResponse, FontWeight, Key, Point, Rect, Semantics, UiContext, font,
     widgets::{ButtonVariant, TextBox},
 };
-use std::collections::VecDeque;
+use std::{cell::OnceCell, collections::VecDeque};
 
 /// Memories shown before "Show more".
 const PAGE: usize = 40;
@@ -120,6 +120,13 @@ pub enum MemoryEvent {
     Forgotten(String),
 }
 
+#[derive(Debug, Default)]
+struct Matches {
+    rows: Vec<usize>,
+    kept: usize,
+    found: usize,
+}
+
 /// Everything an agent remembers, with where it comes from, a search, and the means to pin,
 /// correct and forget.
 ///
@@ -141,6 +148,7 @@ pub struct MemoryList {
     shell: Shell,
     title: String,
     memories: Vec<MemoryEntry>,
+    matches: OnceCell<Matches>,
     fields: Vec<Field>,
     open: Option<String>,
     editing: Option<String>,
@@ -167,6 +175,7 @@ impl MemoryList {
             shell: Shell::new(),
             title: "Memory".into(),
             memories,
+            matches: OnceCell::new(),
             fields: vec![
                 Field {
                     key: SEARCH,
@@ -196,6 +205,7 @@ impl MemoryList {
     /// Starts with a search.
     #[must_use]
     pub fn with_query(mut self, query: &str) -> Self {
+        self.matches.take();
         self.fields[0].input.set_value(query);
         self
     }
@@ -207,6 +217,7 @@ impl MemoryList {
     }
     /// Adds a memory at the end, or replaces the one with the same id.
     pub fn push(&mut self, mut memory: MemoryEntry) {
+        self.matches.take();
         if let Some(old) = self.memories.iter_mut().find(|m| m.id == memory.id) {
             memory.serial = old.serial;
             *old = memory;
@@ -232,6 +243,7 @@ impl MemoryList {
     /// Forgets a memory, with the usual time to undo it.
     pub fn forget(&mut self, id: &str) {
         if let Some(m) = self.memories.iter_mut().find(|m| m.id == id) {
+            self.matches.take();
             m.undo_ms = Some(UNDO_MS);
             if self.editing.as_deref() == Some(id) {
                 self.editing = None;
@@ -248,9 +260,10 @@ impl MemoryList {
     /// Ids of the memories the search shows, in the order they appear.
     #[must_use]
     pub fn visible_ids(&self) -> Vec<&str> {
-        self.visible()
-            .into_iter()
-            .map(|i| self.memories[i].id.as_str())
+        self.matches()
+            .rows
+            .iter()
+            .map(|&i| self.memories[i].id.as_str())
             .collect()
     }
     /// The next change the person made.
@@ -268,21 +281,29 @@ impl MemoryList {
     fn query(&self) -> &str {
         self.fields[0].input.value().trim()
     }
-    fn visible(&self) -> Vec<usize> {
-        let q = self.query().to_lowercase();
-        let hit = |m: &MemoryEntry| {
-            q.is_empty()
-                || m.text.to_lowercase().contains(&q)
-                || m.source.to_lowercase().contains(&q)
-        };
-        let mut out: Vec<usize> = (0..self.memories.len())
-            .filter(|&i| hit(&self.memories[i]))
-            .collect();
-        out.sort_by_key(|&i| !self.memories[i].pinned);
-        out
+    // Keep only the current search, including the counts spoken above it.
+    fn matches(&self) -> &Matches {
+        self.matches.get_or_init(|| {
+            let q = self.query().to_lowercase();
+            let mut found = Matches::default();
+            for (i, m) in self.memories.iter().enumerate() {
+                let kept = usize::from(m.undo_ms.is_none());
+                found.kept += kept;
+                if q.is_empty()
+                    || m.text.to_lowercase().contains(&q)
+                    || m.source.to_lowercase().contains(&q)
+                {
+                    found.found += kept;
+                    found.rows.push(i);
+                }
+            }
+            found.rows.sort_by_key(|&i| !self.memories[i].pinned);
+            found
+        })
     }
     fn expire(&mut self) {
         let events = &mut self.events;
+        let before = self.memories.len();
         self.memories.retain(|m| {
             let gone = m.undo_ms.is_some_and(|ms| ms <= 0.);
             if gone {
@@ -290,6 +311,9 @@ impl MemoryList {
             }
             !gone
         });
+        if self.memories.len() != before {
+            self.matches.take();
+        }
     }
     fn save(&mut self) -> bool {
         let value = self.fields[1].input.value();
@@ -306,6 +330,7 @@ impl MemoryList {
             let m = &mut self.memories[i];
             let text = bounded(&text, MAX_TEXT);
             if !untouched && m.text != text {
+                self.matches.take();
                 m.text.clone_from(&text);
                 self.events.push_back(MemoryEvent::Edited(id, text));
             }
@@ -325,7 +350,7 @@ impl MemoryList {
     }
     /// How many are remembered, without those that can still be brought back.
     fn kept(&self) -> usize {
-        self.memories.iter().filter(|m| m.undo_ms.is_none()).count()
+        self.matches().kept
     }
     /// Whether the clock of a forgotten memory stands still, because someone is about to undo it.
     /// A press moves focus there too, so focus only counts for someone using the keyboard.
@@ -627,6 +652,7 @@ impl Model for MemoryList {
     }
     fn edited(&mut self, key: u64, _ctx: &UiContext<'_>) {
         if key == SEARCH {
+            self.matches.take();
             self.shown = PAGE;
         }
     }
@@ -637,16 +663,13 @@ impl Model for MemoryList {
         let mut d = Doc::new();
         let (x, iw) = (o.x + m.pad, (w - m.pad * 2.).max(1.));
         let mut y = o.y + m.pad;
-        let visible = self.visible();
+        let visible = &self.matches().rows;
         let total = self.memories.len();
         let head_h = font::line_height(m.copy).max(s.s6);
         let summary = if self.query().is_empty() {
             count(self.kept(), "memory", "memories")
         } else {
-            let found = visible
-                .iter()
-                .filter(|&&i| self.memories[i].undo_ms.is_none())
-                .count();
+            let found = self.matches().found;
             format!("{found} of {} match", self.kept())
         };
         let sw = width_of(&summary, m.label, FontWeight::Medium);
@@ -699,8 +722,9 @@ impl Model for MemoryList {
             );
             y += h;
         }
-        let split = visible.iter().any(|&i| self.memories[i].pinned)
-            && visible.iter().any(|&i| !self.memories[i].pinned);
+        // Pinned rows are always first.
+        let split = visible.first().is_some_and(|&i| self.memories[i].pinned)
+            && visible.last().is_some_and(|&i| !self.memories[i].pinned);
         let gap = target_gap(ctx);
         let mut last = None;
         for (n, &i) in visible.iter().take(self.shown).enumerate() {
@@ -738,6 +762,7 @@ impl Model for MemoryList {
         };
         match (key, self.shell.nav.focus_key(ctx, self.shell.id)?) {
             (Key::Escape, SEARCH) if !self.query().is_empty() => {
+                self.matches.take();
                 self.fields[0].input.set_value("");
                 self.shown = PAGE;
             }
@@ -779,6 +804,7 @@ impl Model for MemoryList {
             }
             PIN..UNDO => {
                 if let Some(m) = at.map(|i| &mut self.memories[i]) {
+                    self.matches.take();
                     m.pinned = !m.pinned;
                     self.events
                         .push_back(MemoryEvent::Pinned(m.id.clone(), m.pinned));
@@ -786,6 +812,7 @@ impl Model for MemoryList {
             }
             UNDO..GONE => {
                 if let Some(m) = at.map(|i| &mut self.memories[i]) {
+                    self.matches.take();
                     m.undo_ms = None;
                     self.shell.nav.focus_on(ROW + m.serial);
                 }

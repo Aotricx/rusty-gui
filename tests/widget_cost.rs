@@ -93,3 +93,19 @@ fn browsing_a_test_run_does_not_rewrap_or_copy_offscreen_failures() {
         work
     });
 }
+
+#[test]
+fn memory_search_reuses_matches_until_the_data_changes() {
+    same_page(|n| {
+        let rows = (0..n)
+            .map(|i| MemoryEntry::new(i.to_string(), "Travel"))
+            .collect();
+        let mut h = host(MemoryList::new(rows).with_query("mail"));
+        h.layout();
+        let work = bytes(|| h.layout());
+        h.widget.push(MemoryEntry::new("12", "Mail"));
+        h.layout();
+        assert_eq!(h.widget.visible_ids(), ["12"]);
+        work
+    });
+}
