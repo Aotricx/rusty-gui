@@ -92,6 +92,9 @@ fn main() -> Result<(), String> {
     let (width, height) = if compact { (390, 720) } else { (860, 720) };
     if let Some(path) = snapshot {
         let mut h = HeadlessHost::new(view, theme, width, height, 2., compact);
+        if compact {
+            h.padding = rusty_gui::Insets::ZERO;
+        }
         h.layout();
         settle(&mut h)?;
         h.widget.go_to(page.max(1) - 1, None);
