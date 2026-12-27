@@ -23,7 +23,9 @@ pub fn show<W: Widget + 'static>(
             host.layout();
             prepare(&mut host);
             assert!(host.audit().is_empty(), "{:?}", host.audit());
-            host.render_to_png(path).unwrap();
+            if let Err(error) = host.render_to_png(path) {
+                panic!("{error}")
+            }
         } else if let Err(error) =
             run_window(WindowConfig::desktop(title, width, height, theme), build())
         {

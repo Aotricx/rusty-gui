@@ -196,9 +196,13 @@ pub use widgets::{
     ToolState, Toolbar, Tooltip, Transition, UptimeStatus, UptimeStrip, UsageLevel, VerticalSlider,
     VirtualList, VoiceCaption, VoiceEvent, VoiceSession, WindowRoot,
 };
+pub use widgets::{
+    Completion, CompletionEditor, CompletionIntent, CompletionItem, RowAlign, RowAnchor,
+    RowPositions,
+};
 pub use widgets::{ConflictChoices, ConflictPart, ConflictSide, ReadingPosition, WidgetList};
 pub use widgets::{LogAction, LogRecord, LogView};
-pub use widgets::{RowAlign, RowAnchor, RowPositions, Suggestion, SuggestionGroup, SuggestionList};
+pub use widgets::{Suggestion, SuggestionGroup, SuggestionList};
 pub use widgets::{ThemeTile, ThemeTileAction};
 // Sound made visible.
 pub use widgets::{

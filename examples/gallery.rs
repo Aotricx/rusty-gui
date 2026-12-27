@@ -596,6 +596,18 @@ fn controls() -> Page {
                             .with_label("Title")
                             .with_value("Coastal survey"),
                     ),
+                    single({
+                        let mut field =
+                            Completion::new(TextBox::new().with_label("Mention").with_value("@a"));
+                        field.editor_mut().set_caret(2);
+                        if let Some(token) = field.begin(0..2) {
+                            field.supply(
+                                token,
+                                vec![CompletionItem::new("ada", "Ada Lovelace").with_text("@Ada ")],
+                            );
+                        }
+                        field
+                    }),
                     full(linked!(editor)),
                 ],
             ),

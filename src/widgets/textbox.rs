@@ -302,6 +302,22 @@ impl<const M: bool> TextField<M> {
         self
     }
 
+    // Unlike a local revision, this also distinguishes replacement documents.
+    pub(super) fn completion_version(&self) -> u64 {
+        self.editor.buffer.version
+    }
+
+    pub(super) fn replace_completion(&mut self, range: Range<usize>, text: &str) {
+        self.stop_drag();
+        self.editor
+            .apply(Edit::Replace(range, text.to_owned()), None);
+        if let Some(layout) = &self.layout {
+            self.reflow(layout.font_size);
+        }
+        self.blink.restart();
+        self.reveal();
+    }
+
     pub(super) fn revision(&self) -> u64 {
         self.editor.buffer.revision()
     }

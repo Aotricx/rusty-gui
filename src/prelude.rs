@@ -167,12 +167,14 @@ pub use crate::widgets::{
     AgentRunsVariant,
 };
 pub use crate::widgets::{
+    Completion, CompletionEditor, CompletionIntent, CompletionItem, RowAlign, RowAnchor,
+    RowPositions,
+};
+pub use crate::widgets::{
     ConflictChoices, ConflictPart, ConflictSide, ReadingPosition, WidgetList,
 };
 pub use crate::widgets::{LogAction, LogRecord, LogView};
-pub use crate::widgets::{
-    RowAlign, RowAnchor, RowPositions, Suggestion, SuggestionGroup, SuggestionList,
-};
+pub use crate::widgets::{Suggestion, SuggestionGroup, SuggestionList};
 pub use crate::widgets::{ThemeTile, ThemeTileAction};
 // Sound made visible.
 pub use crate::widgets::{
