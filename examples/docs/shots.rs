@@ -1,7 +1,5 @@
 //! Pictures for the site: every gallery section, and single widgets for the guides.
-use crate::gallery::{
-    self, characters, charts, fields, figures, guides, scenes, voice, workbench,
-};
+use crate::gallery::{self, characters, charts, fields, figures, guides, scenes, voice, workbench};
 use rusty_gui::platform::headless::HeadlessHost;
 use rusty_gui::{
     Canvas, Celebration, CommandDial, Companion, CompanionPeek, CompanionState, Constraints,

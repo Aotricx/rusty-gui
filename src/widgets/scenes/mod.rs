@@ -6,6 +6,8 @@ mod clock;
 pub use clock::*;
 mod daylight;
 pub use daylight::*;
+mod tide;
+pub use tide::*;
 mod weather;
 pub use weather::{Forecast, Sky, TemperatureUnit, WeatherPanel};
 

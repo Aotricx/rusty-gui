@@ -251,3 +251,14 @@ fn daylight_handles_a_sunset_after_midnight() {
     assert!(!days[2].is_daylight());
     exercise(days, ["12h 00m", "21h 00m", "12h 30m"]);
 }
+
+#[test]
+fn tide_turns_show_the_incoming_or_outgoing_water() {
+    let readings = [
+        TideLeg::new("Sandbar", 180, 20, 552, 340),
+        TideLeg::new("Quay", 610, 328, 973, -30),
+        TideLeg::new("Reef", 1310, 50, 259, 218),
+    ];
+    assert_eq!(readings[2].duration_minutes(), 389);
+    exercise(readings, ["Rising", "−0.30 m", "2.18 m"]);
+}

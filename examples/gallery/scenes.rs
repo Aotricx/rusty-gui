@@ -40,4 +40,11 @@ pub const SAMPLES: &[(&str, fn() -> Box<dyn Widget>)] = &[
             SunDay::new("Friday", 347, 1166, 1310),
         ]))
     }),
+    ("tide", || {
+        Box::new(TideChart::new([
+            TideLeg::new("Gull Sound", 430, 42, 815, 326),
+            TideLeg::new("Gull Sound", 815, 326, 1179, 62),
+            TideLeg::new("Gull Sound", 1179, 62, 112, 312),
+        ]))
+    }),
 ];
