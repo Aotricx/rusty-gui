@@ -172,7 +172,7 @@ impl DiagramState {
         );
         let spot = rot(spot, center, c.angle);
         (e.x, e.y, e.angle) = (spot.0 - w / 2., spot.1 - h / 2., c.angle);
-        (h > high + 0.01).then(|| (h + 2. * PADDING) * c.height / (high + 2. * PADDING))
+        (h > high + 0.01).then_some((h + 2. * PADDING) * c.height / (high + 2. * PADDING))
     }
     /// Lays the text `id` out again after it, its font or its shape changed. A shape grows with
     /// the text in it.

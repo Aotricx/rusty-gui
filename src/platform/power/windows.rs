@@ -109,30 +109,6 @@ impl Drop for Hold {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn status(ac_line: u8, battery_flag: u8, battery_percent: u8) -> Option<Supply> {
-        SystemPowerStatus {
-            ac_line,
-            battery_flag,
-            battery_percent,
-            ..SystemPowerStatus::default()
-        }
-        .read()
-    }
-
-    #[test]
-    fn a_desktop_a_laptop_and_a_silent_machine_are_told_apart() {
-        let seen = |s: Option<Supply>| s.map(|s| (s.on_battery, s.percent, s.battery));
-        assert_eq!(seen(status(0, 1, 64)), Some((true, Some(64), true)));
-        assert_eq!(seen(status(1, 8, 100)), Some((false, Some(100), true)));
-        assert_eq!(seen(status(1, 128, 255)), Some((false, None, false)));
-        assert_eq!(seen(status(255, 255, 255)), None);
-    }
-}
-
 pub(super) fn wait_through_sleep(time: std::time::Duration) -> bool {
     use std::ffi::c_void;
     #[link(name = "kernel32")]
@@ -178,5 +154,29 @@ pub(super) fn wait_through_sleep(time: std::time::Duration) -> bool {
         let over = set != 0 && WaitForSingleObject(timer, u32::MAX) == 0;
         CloseHandle(timer);
         over
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn status(ac_line: u8, battery_flag: u8, battery_percent: u8) -> Option<Supply> {
+        SystemPowerStatus {
+            ac_line,
+            battery_flag,
+            battery_percent,
+            ..SystemPowerStatus::default()
+        }
+        .read()
+    }
+
+    #[test]
+    fn a_desktop_a_laptop_and_a_silent_machine_are_told_apart() {
+        let seen = |s: Option<Supply>| s.map(|s| (s.on_battery, s.percent, s.battery));
+        assert_eq!(seen(status(0, 1, 64)), Some((true, Some(64), true)));
+        assert_eq!(seen(status(1, 8, 100)), Some((false, Some(100), true)));
+        assert_eq!(seen(status(1, 128, 255)), Some((false, None, false)));
+        assert_eq!(seen(status(255, 255, 255)), None);
     }
 }
