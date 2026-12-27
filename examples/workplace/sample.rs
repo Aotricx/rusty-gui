@@ -1089,6 +1089,7 @@ pub fn sample() -> Data {
     ];
     data.usage = super::usage::sample();
     data.monitoring = super::monitoring::sample();
+    data.support = super::support::sample();
     data.chats = chats();
     data.folders = folders();
     data.mails = mails();

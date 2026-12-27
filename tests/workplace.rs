@@ -26,6 +26,8 @@ mod search;
 mod sessions;
 #[path = "workplace/settings.rs"]
 mod settings;
+#[path = "workplace/support.rs"]
+mod support;
 #[path = "workplace/usage.rs"]
 mod usage;
 

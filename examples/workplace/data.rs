@@ -432,6 +432,7 @@ pub struct Found {
 pub struct Data {
     pub usage: super::usage::Meter,
     pub monitoring: super::monitoring::Readings,
+    pub support: super::support::Requests,
     pub people: Vec<Person>,
     pub chats: Vec<Chat>,
     pub folders: Vec<Folder>,
@@ -456,6 +457,7 @@ impl Data {
         Self {
             usage: Default::default(),
             monitoring: Default::default(),
+            support: Default::default(),
             people: vec![],
             chats: vec![],
             folders: vec![],
@@ -1324,6 +1326,7 @@ pub const PLACES: &[(&str, &str)] = &[
     ("settings", "Settings"),
     ("notifications", "Notifications"),
     ("monitoring", "Monitoring"),
+    ("support", "Support"),
 ];
 /// The key, the name, and the letter that calls it together with Cmd or Ctrl and Shift.
 pub const COMMANDS: [(&str, &str, &str); 5] = [

@@ -69,6 +69,9 @@ pub mod monitoring;
 #[path = "sessions.rs"]
 pub mod sessions;
 
+#[path = "support.rs"]
+pub mod support;
+
 use data::*;
 use parts::*;
 use rusty_gui::{platform::headless::HeadlessHost, prelude::*};
@@ -83,6 +86,7 @@ pub const SCREENS: &[(&str, &str)] = &[
     ("usage", "Team usage and limits"),
     ("monitoring", "File service health"),
     ("sessions", "Find and resume assistant work"),
+    ("support", "Help requests and replies"),
     ("home", "What today brings"),
     ("chat", "A group with a long history"),
     ("mail", "The inbox"),
@@ -129,6 +133,7 @@ const BAR: [&str; 4] = ["home", "chat", "mail", "calendar"];
 pub fn icon(place: &str) -> IconName {
     match place {
         "monitoring" => IconName::Waveform,
+        "support" => IconName::Inbox,
         "home" => IconName::Home,
         "chat" => IconName::Chat,
         "mail" => IconName::Mail,
@@ -425,8 +430,10 @@ pub fn open(screen: &str) -> App {
     let (usage, usage_view) = usage::Usage::new(desk.clone());
     let (monitoring, monitoring_view) = monitoring::Monitoring::new(desk.clone());
     let (sessions, sessions_view) = sessions::Sessions::new(desk.clone());
+    let (support, support_view) = support::Support::new(desk.clone());
     let pages = shared(
         Pages::new()
+            .push("support", support_view)
             .push("sessions", sessions_view)
             .push("monitoring", monitoring_view)
             .push("usage", usage_view)
@@ -493,6 +500,7 @@ pub fn open(screen: &str) -> App {
         more,
         search: None,
         screens: vec![
+            ("support", Box::new(support)),
             ("sessions", Box::new(sessions)),
             ("monitoring", Box::new(monitoring)),
             ("usage", Box::new(usage)),

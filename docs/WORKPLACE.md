@@ -47,3 +47,10 @@ Choose **Sessions** above the assistant’s threads. Search by title or model an
 switch between rows and cards without losing the search. **Active** includes
 unfinished drafts and running answers. **Waiting** shows decisions you can make
 by opening the conversation. **New session** opens a fresh thread.
+
+## Support
+
+Open **New request**, enter a subject, and use **Picture** to include an image from
+Files. Send the message to start the conversation. Each request keeps its own
+unfinished reply, including pictures, even if the connection drops. **Resolve**
+closes a request. **Reopen** lets you reply again.
