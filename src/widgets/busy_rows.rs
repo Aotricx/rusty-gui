@@ -342,6 +342,14 @@ impl Widget for BusyRows {
                 rect.right() - s.s8 * 4. - pad
             };
             let strip = Rect::new(left, y, right - left, strip_h);
+            let mut sem = Semantics::new(AccessRole::Button)
+                .selected(i == self.active)
+                .with_place(i + 1, self.rows.len());
+            let chosen = row.intervals.get(self.interval);
+            if let Some(span) = chosen.filter(|_| i == self.active) {
+                // Left and Right go from one time to the next.
+                sem = sem.with_text_value(locale::current().time_range(span.start, span.end));
+            }
             add(
                 RowBox {
                     part: Target::Person(i),
@@ -350,9 +358,7 @@ impl Widget for BusyRows {
                     id: row.id,
                 },
                 row.description(),
-                Semantics::new(AccessRole::Button)
-                    .selected(i == self.active)
-                    .with_place(i + 1, self.rows.len()),
+                sem,
             )
         }
         if pages {

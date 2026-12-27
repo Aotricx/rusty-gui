@@ -31,6 +31,8 @@ pub mod chat;
 pub mod data;
 #[path = "extensions.rs"]
 pub mod extensions;
+#[path = "files.rs"]
+pub mod files;
 #[path = "home.rs"]
 pub mod home;
 #[path = "mail.rs"]
@@ -78,6 +80,9 @@ pub const SCREENS: &[(&str, &str)] = &[
     ("search", "Recent chats and commands"),
     ("results", "Search across the workplace"),
     ("notifications", "Notifications and muted chats"),
+    ("files", "Folders and recent files"),
+    ("picture", "A picture in the exhibition"),
+    ("pdf", "A guide with notes"),
     ("assistant", "Assistant threads"),
     ("approval", "A proposed mail"),
     ("answer", "A long answer with code and a table"),
@@ -341,6 +346,7 @@ pub fn open(screen: &str) -> App {
         _ => {}
     }
     let (assistant, assistant_view) = assistant::Assistant::new(desk.clone());
+    let (files, files_view) = files::Files::new(desk.clone());
     let (home, home_view) = home::Home::new(desk.clone());
     let (chat, chat_view) = chat::Chats::new(desk.clone());
     let (mail, mail_view) = mail::Mails::new(desk.clone());
@@ -371,6 +377,7 @@ pub fn open(screen: &str) -> App {
         Pages::new()
             .push("extensions", store_view)
             .push("assistant", assistant_view)
+            .push("files", files_view)
             .push("home", home_view)
             .push("chat", chat_view)
             .push("mail", mail_view)
@@ -395,9 +402,13 @@ pub fn open(screen: &str) -> App {
     ));
     let bar_slot = slot(bar.clone());
     let face = slot(Space::fixed(0., 0.));
+    let mut head = Container::new(face.clone());
+    head.spec = rusty_gui::layout_engine::ContainerSpec::new()
+        .with_padding(Insets::symmetric(0., s.s1))
+        .with_alignment(Alignment::Center, Alignment::Start);
     let side = Column::new()
         .with_gap(s.s2)
-        .push(padded(face.clone(), 0., s.s1))
+        .push_sized(head, Sizing::shrink().with_width(Length::Fill))
         .push_sized(rail.clone(), Sizing::shrink().with_height(Length::Fill))
         .push(foot.clone());
     let wide = Row::new()
@@ -429,6 +440,7 @@ pub fn open(screen: &str) -> App {
         screens: vec![
             ("extensions", Box::new(extensions)),
             ("assistant", Box::new(assistant)),
+            ("files", Box::new(files)),
             ("home", Box::new(home)),
             ("chat", Box::new(chat)),
             ("mail", Box::new(mail)),
@@ -443,13 +455,21 @@ pub fn open(screen: &str) -> App {
         busy: Rc::default(),
     };
     let busy = frame.busy.clone();
-    // Above, where they cover no button to send or to save.
-    let messages = ToastStack::new(Responsive::new(phone, wide)).with_place(ToastPlace::TopCenter);
+    // Above the bar of a phone, a composer and the commands of a mail. At the top they would lie
+    // over the first row of a list, which is what a person opens after the last one is gone.
+    let messages = ToastStack::new(Responsive::new(phone, wide))
+        .with_place(ToastPlace::BottomCenter)
+        .with_clear(Insets {
+            bottom: Theme::default_dark().control_heights.touch + s.s3,
+            ..Insets::ZERO
+        });
     let mut root: Root = WindowRoot::new(messages).with_margin(0.);
     match screen {
         "extension" | "failed-extension" => desk.go(Target::Place("extensions")),
         "approval" => desk.go(Target::Thread(501)),
         "answer" => desk.go(Target::Thread(504)),
+        "picture" => desk.go(Target::File(413)),
+        "pdf" => desk.go(Target::File(405)),
         "chat" => desk.go(Target::Chat("exhibition", None)),
         "message" => desk.go(Target::Mail(1)),
         "compose" => desk.go(Target::Command("compose")),

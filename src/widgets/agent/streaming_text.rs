@@ -147,7 +147,10 @@ impl Widget for StreamingText {
         let fc = child_ctx(ctx, self.id, Some(self.view.id()));
         let mut children = Vec::new();
         if !self.text.is_empty() {
-            children.push(self.view.layout(body, &fc));
+            // The answer around it says the words, once they are all there.
+            let mut view = self.view.layout(body, &fc);
+            view.semantics = None;
+            children.push(view);
         }
         let value = if self.streaming {
             ""

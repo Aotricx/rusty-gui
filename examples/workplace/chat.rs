@@ -195,6 +195,13 @@ enum Writing {
     Change(u64),
 }
 
+fn composer() -> Composer {
+    Composer::new(ComposerStyle::Minimal)
+        .with_placeholder("Write a message")
+        .with_audio(false)
+        .with_footer(false)
+}
+
 pub struct Chats {
     desk: Desk,
     columns: Shared<PageColumns>,
@@ -212,10 +219,13 @@ pub struct Chats {
     about: Slot,
     stop: Shared<IconButton>,
     composer: Shared<Composer>,
+    drafts: HashMap<&'static str, (Composer, Writing)>,
+    before_edit: HashMap<&'static str, (Composer, Writing)>,
     info: Shared<IconButton>,
     details: Slot,
     mute: Shared<Switch>,
     pin: Shared<Switch>,
+    shown_settings: (bool, bool),
     known: usize,
     query: String,
 }
@@ -238,12 +248,7 @@ impl Chats {
         let history_slot = slot(Space::fill());
         let offline = slot(Space::fixed(0., 0.));
         let about = slot(Space::fixed(0., 0.));
-        let composer = shared(
-            Composer::new(ComposerStyle::Minimal)
-                .with_placeholder("Write a message")
-                .with_audio(false)
-                .with_footer(false),
-        );
+        let composer = shared(composer());
         let details = slot(Space::fill());
         let info = shared(IconButton::new(IconName::Info, "Show who takes part"));
         let chats = Column::new()
@@ -297,10 +302,13 @@ impl Chats {
                     .with_size(IconButtonSize::Sm),
             ),
             composer,
+            drafts: HashMap::new(),
+            before_edit: HashMap::new(),
             info,
             details,
             mute: shared(Switch::new("")),
             pin: shared(Switch::new("")),
+            shown_settings: (false, false),
             known: 0,
             query: String::new(),
             desk,
@@ -311,7 +319,15 @@ impl Chats {
     fn show(&mut self, id: &'static str, at: Option<u64>) {
         let store = self.desk.store.clone();
         if self.open != id {
-            self.keep_draft();
+            // The composer also owns the attachments, selection and undo history.
+            let (next, writing) = self
+                .drafts
+                .remove(id)
+                .unwrap_or_else(|| (composer(), Writing::New));
+            let previous = std::mem::replace(&mut *self.composer.borrow_mut(), next);
+            if !self.open.is_empty() {
+                self.drafts.insert(self.open, (previous, self.writing));
+            }
             self.open = id;
             self.rows.borrow_mut().clear();
             let data = store.borrow();
@@ -335,11 +351,10 @@ impl Chats {
             put(&self.history_slot, history.clone());
             self.history = Some(history);
             self.known = chat.said.len();
-            self.composer.borrow_mut().set_value(chat.draft.clone());
             let mut columns = self.columns.borrow_mut();
             columns.set_title(1, &chat.title);
             drop((columns, data));
-            self.write(Writing::New);
+            self.write(writing);
         }
         if let (Some(message), Some(history)) = (at, &self.history) {
             history
@@ -352,15 +367,6 @@ impl Chats {
     fn read_what_is_shown(&self) {
         if self.columns.borrow().visible().contains(&1) {
             self.desk.store.borrow_mut().read_chat(self.open);
-        }
-    }
-    fn keep_draft(&mut self) {
-        let words = match self.writing {
-            Writing::Change(_) => String::new(),
-            _ => self.composer.borrow().value().to_owned(),
-        };
-        if let Some(chat) = self.desk.store.borrow_mut().chat_mut(self.open) {
-            chat.draft = words;
         }
     }
     /// Says above the field what the next message is.
@@ -390,6 +396,12 @@ impl Chats {
             .push(self.stop.clone());
         put(&self.about, row);
     }
+    fn finish_edit(&mut self) {
+        if let Some((draft, writing)) = self.before_edit.remove(self.open) {
+            *self.composer.borrow_mut() = draft;
+            self.write(writing);
+        }
+    }
     fn act(&mut self, message: u64, action: &str) {
         let store = self.desk.store.clone();
         let text = || {
@@ -399,7 +411,10 @@ impl Chats {
             Some(said.text.clone())
         };
         match action {
-            "reply" => self.write(Writing::Answer(message)),
+            "reply" => {
+                self.finish_edit();
+                self.write(Writing::Answer(message));
+            }
             "like" => store.borrow_mut().react(self.open, message, "👍"),
             "copy" => {
                 if let Some(text) = text() {
@@ -409,11 +424,18 @@ impl Chats {
             }
             "edit" => {
                 if let Some(text) = text() {
+                    if !matches!(self.writing, Writing::Change(_)) {
+                        let draft = std::mem::replace(&mut *self.composer.borrow_mut(), composer());
+                        self.before_edit.insert(self.open, (draft, self.writing));
+                    }
                     self.composer.borrow_mut().set_value(text);
                     self.write(Writing::Change(message));
                 }
             }
             "unsend" => {
+                if self.writing == Writing::Change(message) {
+                    self.finish_edit();
+                }
                 let undo = store.borrow_mut().unsend(self.open, message);
                 self.desk.say("Message deleted", undo);
             }
@@ -429,7 +451,8 @@ impl Chats {
         let sent = match self.writing {
             Writing::Change(id) => {
                 data.edit(self.open, id, &submission.text);
-                None
+                drop(data);
+                return self.finish_edit();
             }
             writing => {
                 let answers = match writing {
@@ -531,9 +554,10 @@ impl Screen for Chats {
         }
         if self.stop.borrow_mut().was_clicked() {
             if matches!(self.writing, Writing::Change(_)) {
-                self.composer.borrow_mut().set_value("");
+                self.finish_edit();
+            } else {
+                self.write(Writing::New);
             }
-            self.write(Writing::New);
         }
         if self.connect.borrow_mut().was_clicked() {
             self.desk.store.borrow_mut().set_online(true);
@@ -542,6 +566,9 @@ impl Screen for Chats {
         let action = self.composer.borrow_mut().take_action();
         match action {
             Some(ComposerAction::Send(submission)) => self.send(submission),
+            Some(ComposerAction::Attach) if matches!(self.writing, Writing::Change(_)) => {
+                self.desk.say("Only the text can be edited", None);
+            }
             Some(ComposerAction::Attach) => {
                 let mut composer = self.composer.borrow_mut();
                 composer.add_attachment("Room three.png");
@@ -562,18 +589,15 @@ impl Screen for Chats {
                 wanted.push((id, format!("sign {sign}")));
             }
             if let Some(event) = row.files.borrow_mut().take_event() {
-                match event {
-                    AttachmentEvent::Preview(name) => {
-                        let data = self.desk.store.borrow();
-                        match data.files.iter().find(|f| f.name == name) {
-                            Some(file) => self.desk.go(Target::File(file.id)),
-                            None => self
-                                .desk
-                                .say(format!("{name} is not in the files yet"), None),
-                        }
-                    }
-                    AttachmentEvent::Save(name) => self.desk.say(format!("{name} saved"), None),
-                    _ => {}
+                let files = self
+                    .desk
+                    .store
+                    .borrow()
+                    .chat(self.open)
+                    .and_then(|chat| chat.said.iter().find(|said| said.id == id))
+                    .map(|said| said.files.clone());
+                if let Some(files) = files {
+                    self.desk.attachment(event, &files);
                 }
             }
             let link = row
@@ -591,9 +615,10 @@ impl Screen for Chats {
             self.mute.borrow().is_checked(),
             self.pin.borrow().is_checked(),
         );
-        let mut data = self.desk.store.borrow_mut();
-        if let Some(chat) = data.chat_mut(self.open) {
-            if (chat.muted, chat.pinned) != set {
+        // Until refresh the switches still describe the room we just left.
+        if set != self.shown_settings {
+            let mut data = self.desk.store.borrow_mut();
+            if let Some(chat) = data.chat_mut(self.open) {
                 (chat.muted, chat.pinned) = set;
                 data.changed();
             }
@@ -667,6 +692,7 @@ impl Screen for Chats {
             put(&self.offline, padded(row, s.s4, s.s2));
         }
         if let Some(chat) = data.chat(self.open) {
+            self.shown_settings = (chat.muted, chat.pinned);
             self.mute.borrow_mut().set_checked(chat.muted);
             self.pin.borrow_mut().set_checked(chat.pinned);
             put(&self.details, self.details(&data, chat));

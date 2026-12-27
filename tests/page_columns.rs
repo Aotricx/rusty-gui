@@ -211,3 +211,45 @@ fn a_page_taken_away_leaves_no_line_to_drag_beside_the_one_that_is_left() {
     assert!(!tree.iter().any(|n| n.label.starts_with("Resize")));
     assert!(host.audit().is_empty());
 }
+
+#[test]
+fn what_stands_in_place_of_a_title_gets_its_own_line_when_there_is_no_room() {
+    for (scale, below) in [(1., false), (2., true)] {
+        let tools = Row::new()
+            .push(IconButton::new(IconName::Trash, "Delete"))
+            .push(IconButton::new(IconName::Edit, "Write"));
+        let columns = shared(
+            PageColumns::new()
+                .column(PageColumn::new("Notes", Text::new("Tides")).with_width(200., 200., 300.))
+                .column(
+                    PageColumn::new("Note", Column::new().push(Button::new("Below")))
+                        .with_width(320., 320., 900.)
+                        .with_header(TextBox::new().with_label("Search"))
+                        .with_tools(tools),
+                ),
+        );
+        columns.borrow_mut().show(1);
+        let theme = Theme::default_dark().with_text_scale(scale);
+        let mut host = HeadlessHost::new(
+            WindowRoot::new(columns).with_margin(0.),
+            theme,
+            360,
+            640,
+            1.,
+            true,
+        )
+        .with_padding(Insets::ZERO);
+        settle(&mut host);
+        assert!(host.audit().is_empty(), "{scale}: {:?}", host.audit());
+        let tree = host.accessibility_tree();
+        let place = |name: &str| tree.find_by_name(name).unwrap().bounds;
+        let search = place("Search");
+        assert_eq!(search.y >= place("Back").bottom(), below, "{scale}");
+        assert!(search.width > 80. && place("Below").y >= search.bottom());
+        host.click_on("Search").unwrap();
+        host.type_text("moon");
+        let tree = host.accessibility_tree();
+        let value = tree.find_by_name("Search").unwrap().value.clone();
+        assert!(format!("{value:?}").contains("moon"));
+    }
+}

@@ -21,12 +21,15 @@ fn unit(x: f32) -> f32 {
 pub(super) struct Fill {
     pub(super) target: f32,
     sample: Animated<f32>,
+    /// The target that `sample` is on its way to.
+    aimed: f32,
 }
 impl Fill {
     pub(super) fn new(target: f32) -> Self {
         Self {
             target,
             sample: Animated::new(target, Pace::Normal, Easing::EaseInOutCubic),
+            aimed: target,
         }
     }
     pub(super) fn value(&self, t: &Theme) -> f32 {
@@ -37,6 +40,17 @@ impl Fill {
         self.sample.value() != self.target
     }
     pub(super) fn tick(&mut self, event: &Event, ctx: &UiContext<'_>) -> EventResponse {
+        // A value that goes on changing, as of a download, is followed at once. A slow start
+        // anew with every step would never get anywhere.
+        if self.target != self.aimed {
+            self.aimed = self.target;
+            let easing = if self.sample.active() {
+                Easing::EaseOutCubic
+            } else {
+                Easing::EaseInOutCubic
+            };
+            self.sample = Animated::new(self.sample.value(), Pace::Normal, easing);
+        }
         super::button::animate(&mut self.sample, self.target, event, ctx, false)
     }
 }

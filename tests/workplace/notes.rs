@@ -249,3 +249,10 @@ fn note_picture_opens_in_files() {
     press(&mut host, "Open");
     assert_eq!(*place.borrow(), "files");
 }
+
+#[test]
+fn the_search_in_a_note_has_room_beside_large_letters_on_a_phone() {
+    let theme = Theme::default_dark().with_text_scale(2.);
+    let (mut host, _) = start("note", theme, true);
+    assert!(host.audit().is_empty(), "{:?}", host.audit());
+}

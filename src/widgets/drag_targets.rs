@@ -28,6 +28,10 @@ impl<K> DragTarget<K> {
             id: WidgetId::next(),
         }
     }
+    /// The destination, as the application named it.
+    pub fn key(&self) -> &K {
+        &self.key
+    }
     /// Request navigation when a drag rests here.
     #[must_use]
     pub fn folder(mut self) -> Self {

@@ -339,6 +339,14 @@ impl PickList {
         self.rows(ctx)
             .find_map(|(i, r)| (self.options[i].0 == id).then_some(r))
     }
+    /// Names the marked row of the open list as the place of the keyboard, for a field that keeps
+    /// the caret meanwhile. Ask after the field has answered `ime_cursor_rect`.
+    pub(super) fn note_active(&self) {
+        let row = self.options.get(self.active);
+        if let Some((id, _)) = row.filter(|_| self.is_open() && !self.empty_feedback) {
+            crate::input::note_editor(*id);
+        }
+    }
     fn row_at(&self, pos: Point, ctx: &UiContext<'_>) -> Option<usize> {
         if self.empty_feedback {
             return None;

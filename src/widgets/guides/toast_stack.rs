@@ -3,9 +3,9 @@ use super::{Glide, Wrap};
 use crate::widgets::{data_viz, dialog::surface, icon::draw_icon, line_label};
 use crate::{
     AccessAction, AccessActionKind, AccessRole, Canvas, Color, Constraints, CornerRadii, Event,
-    EventResponse, FontWeight, IconName, Key, LayoutNode, LivePoliteness, MouseButton, Point, Rect,
-    ScrollPhase, Semantics, Size, Theme, Tone, UiContext, Widget, WidgetId, WidgetRole, font,
-    input::CursorIcon, text::TextLayout, untrusted::display_text,
+    EventResponse, FontWeight, IconName, Insets, Key, LayoutNode, LivePoliteness, MouseButton,
+    Point, Rect, ScrollPhase, Semantics, Size, Theme, Tone, UiContext, Widget, WidgetId,
+    WidgetRole, font, input::CursorIcon, text::TextLayout, untrusted::display_text,
 };
 use std::collections::VecDeque;
 
@@ -168,6 +168,8 @@ pub struct ToastStack<W> {
     /// The newest first.
     items: Vec<Item>,
     place: ToastPlace,
+    /// Room at the edges that belongs to something else.
+    clear: Insets,
     /// From zero for a closed stack to one for messages next to each other.
     open: Glide,
     hovered: bool,
@@ -191,6 +193,7 @@ impl<W: Widget> ToastStack<W> {
             bounds: Rect::ZERO,
             items: Vec::new(),
             place: ToastPlace::default(),
+            clear: Insets::ZERO,
             open: Glide::default(),
             hovered: false,
             pinned: false,
@@ -208,6 +211,22 @@ impl<W: Widget> ToastStack<W> {
     pub fn with_place(mut self, place: ToastPlace) -> Self {
         self.place = place;
         self
+    }
+    /// Leaves room at the edges, so that messages cover neither a bar with a Back button above nor
+    /// a composer or a tab bar below.
+    #[must_use]
+    pub fn with_clear(mut self, clear: Insets) -> Self {
+        self.set_clear(clear);
+        self
+    }
+    /// Changes the room of [`Self::with_clear`], as when a page with other bars opens. What is
+    /// shown moves there.
+    pub fn set_clear(&mut self, clear: Insets) {
+        self.clear = clear;
+    }
+    /// The part of the window for messages.
+    fn room(&self) -> Rect {
+        self.bounds.inset(self.clear)
     }
     /// The widget inside.
     #[must_use]
@@ -341,7 +360,7 @@ impl<W: Widget> ToastStack<W> {
     }
     fn wide(&self, ctx: &UiContext<'_>) -> f32 {
         let s = ctx.theme.spacing;
-        let room = (self.bounds.width - self.margin(ctx) * 2.).max(0.);
+        let room = (self.room().width - self.margin(ctx) * 2.).max(0.);
         if ctx.compact {
             room.min(s.s8 * 14.)
         } else {
@@ -462,7 +481,7 @@ impl<W: Widget> ToastStack<W> {
             self.items.retain(|i| !i.leaving);
         }
         let wide = self.wide(ctx);
-        let r = self.bounds;
+        let r = self.room();
         let right = matches!(self.place, ToastPlace::BottomRight | ToastPlace::TopRight);
         let x = if right && !ctx.compact {
             r.right() - margin - wide
@@ -630,7 +649,7 @@ impl<W: Widget> ToastStack<W> {
         let side = s.s5;
         let sign = Rect::new(r.x + s.s3, y + (first - side) * 0.5, side, side);
         if item.toast.working {
-            let place = sign.inset(crate::Insets::all(s.s0_5));
+            let place = sign.inset(Insets::all(s.s0_5));
             data_viz::arc(c, place, t.focus_width, 0., 1., p.border);
             data_viz::arc(c, place, t.focus_width, self.turn, 0.3, p.accent);
         } else {
@@ -688,7 +707,7 @@ impl<W: Widget> ToastStack<W> {
         if hot(Spot::Close) || held(Spot::Close) {
             c.fill_rounded_rect(place, small, fill(Spot::Close, p.hover));
         }
-        let cross = place.inset(crate::Insets::all((flat - s.s4) * 0.5));
+        let cross = place.inset(Insets::all((flat - s.s4) * 0.5));
         let ink = if hot(Spot::Close) { p.text } else { p.muted };
         let ink = ink.with_alpha(alpha);
         draw_icon(c, cross, IconName::Close, t.focus_width, ink);

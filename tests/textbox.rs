@@ -1361,3 +1361,39 @@ fn replacing_at_the_end_reveals_the_new_caret() {
     h.widget.select_bytes(0, 0).unwrap();
     assert_eq!(h.widget.scroll_y(), 0.);
 }
+
+/// The list of results below a search field is walked while the person goes on typing.
+#[test]
+fn a_search_field_hands_up_down_and_enter_to_its_results() {
+    use rusty_gui::{ImeEvent, SearchField};
+    let field = SearchField::new().with_results(true).with_value("lake");
+    let id = field.id();
+    let mut h = HeadlessHost::new(field, Theme::default_dark(), 300, 60, 1., false);
+    h.layout();
+    h.dispatch(&key_down(Key::ArrowDown));
+    assert_eq!(h.widget.take_key(), None, "the keyboard is elsewhere");
+    h.focused = Some(id);
+    for key in [Key::ArrowDown, Key::ArrowUp, Key::Enter] {
+        assert!(h.dispatch(&key_down(key)).handled);
+        assert_eq!(h.widget.take_key(), Some(key));
+        assert_eq!(h.widget.take_key(), None, "{key:?} counts once");
+    }
+    h.dispatch(&key_down(Key::ArrowDown));
+    h.dispatch(&Event::TextInput("s".into()));
+    assert_eq!(h.widget.take_key(), None, "a key nobody took is gone");
+    assert_eq!(h.widget.value(), "lakes", "the caret stayed at the end");
+    let shift = Modifiers {
+        shift: true,
+        ..Default::default()
+    };
+    h.dispatch(&modified(Key::ArrowUp, shift));
+    assert_eq!(h.widget.take_key(), None);
+    h.dispatch(&Event::Ime(ImeEvent::Start));
+    h.dispatch(&Event::Ime(ImeEvent::Preedit {
+        text: "みず".into(),
+        selection: Some(2..2),
+        replacement: None,
+    }));
+    h.dispatch(&key_down(Key::Enter));
+    assert_eq!(h.widget.take_key(), None, "Enter ends the word");
+}

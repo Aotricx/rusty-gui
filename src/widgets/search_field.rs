@@ -7,8 +7,8 @@ use super::{
 };
 use crate::{
     AccessAction, AccessActionKind, AccessRole, Canvas, Constraints, CornerRadii, Event,
-    EventResponse, Insets, Key, LayoutNode, MouseButton, Rect, Semantics, Size, UiContext, Widget,
-    WidgetId, WidgetRole, widget::keyboard_action,
+    EventResponse, Insets, Key, LayoutNode, Modifiers, MouseButton, Rect, Semantics, Size,
+    UiContext, Widget, WidgetId, WidgetRole, widget::keyboard_action,
 };
 
 /// Single-line search with a persistent leading symbol and a conditional clear action.
@@ -21,6 +21,8 @@ pub struct SearchField {
     clear: Control,
     changed: bool,
     label: Option<String>,
+    results: bool,
+    key: Option<Key>,
 }
 impl Default for SearchField {
     fn default() -> Self {
@@ -40,6 +42,8 @@ impl SearchField {
             clear: Control::new(),
             changed: false,
             label: None,
+            results: false,
+            key: None,
         }
     }
     /// Sets the accessible name (`"Search projects"`); the placeholder is only a hint.
@@ -84,6 +88,32 @@ impl SearchField {
     /// Consumes the user edit flag.
     pub fn take_changed(&mut self) -> bool {
         std::mem::take(&mut self.changed)
+    }
+    /// Keeps Up, Down and Enter for a list of results below, which shows its marked row while the
+    /// person goes on typing here. [`Self::take_key`] tells them.
+    ///
+    /// ```
+    /// use rusty_gui::prelude::*;
+    ///
+    /// fn after_each_event(field: &mut SearchField, results: &mut SuggestionList) {
+    ///     if let Some(key) = field.take_key() {
+    ///         results.handle_key(key);
+    ///     }
+    /// }
+    /// # after_each_event(
+    /// #     &mut SearchField::new().with_results(true),
+    /// #     &mut SuggestionList::new(vec![]),
+    /// # );
+    /// ```
+    #[must_use]
+    pub fn with_results(mut self, results: bool) -> Self {
+        self.results = results;
+        self
+    }
+    /// Up, Down or Enter, if the last event was that key, pressed alone in this field and not
+    /// meant for a word still being composed. Only with [`Self::with_results`].
+    pub fn take_key(&mut self) -> Option<Key> {
+        self.key.take()
     }
     /// Selected bytes of the query, in document order.
     pub(super) fn selected_range(&self) -> std::ops::Range<usize> {
@@ -234,6 +264,7 @@ impl Widget for SearchField {
         Some(caret)
     }
     fn handle_event(&mut self, e: &Event, ctx: &UiContext<'_>) -> EventResponse {
+        self.key = None;
         if self.field.is_disabled() {
             return EventResponse {
                 cursor: match e {
@@ -244,6 +275,18 @@ impl Widget for SearchField {
                 },
                 ..EventResponse::IGNORED
             };
+        }
+        if let Event::KeyDown {
+            key: key @ (Key::ArrowUp | Key::ArrowDown | Key::Enter),
+            modifiers,
+            ..
+        } = *e
+        {
+            let typing = ctx.is_focused(self.id) && self.field.composition().is_none();
+            if self.results && typing && modifiers == Modifiers::default() {
+                self.key = Some(key);
+                return EventResponse::HANDLED_REPAINT;
+            }
         }
         if let Some(clear) = self.clear_bounds() {
             match *e {

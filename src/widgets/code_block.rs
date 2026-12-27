@@ -502,6 +502,18 @@ impl Widget for CodeBlock {
                 c.pop_clip();
             }
             c.pop_clip();
+            if self.limit.x > 0. {
+                // Longer lines go on at the side: a thin mark shows how far.
+                let all = body.width + self.limit.x;
+                let wide = (body.width * body.width / all).max(s.s6).min(body.width);
+                let x = body.x + (body.width - wide) * self.offset.x / self.limit.x;
+                let y = r.bottom() - s.s1 - s.s0_5;
+                c.fill_rounded_rect(
+                    Rect::new(x, y, wide, s.s0_5),
+                    CornerRadii::all(t.radii.pill),
+                    p.muted,
+                );
+            }
             c.stroke_rounded_rect(r, radius, border, p.border);
             c.pop_clip();
             if ctx.is_focus_visible(self.id) {
