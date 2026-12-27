@@ -1899,6 +1899,8 @@ mod x11 {
         placed: bool,
         min: Option<crate::Size>,
         max: Option<crate::Size>,
+        /// The person cannot change the size, so what the program chose is a limit too.
+        fixed: bool,
     }
 
     impl Limits {
@@ -1909,6 +1911,16 @@ mod x11 {
                 placed: settings.position.is_some(),
                 min: settings.min_size.or(fixed),
                 max: fixed.filter(|_| !matches!(settings.kind, WindowKind::Panel(_))),
+                fixed: fixed.is_some() && settings.min_size.is_none(),
+            }
+        }
+
+        /// The program gives a window of a fixed size another one. Desktops would refuse to make it
+        /// smaller than the first.
+        fn follow(&mut self, size: crate::Size) {
+            if self.fixed {
+                self.min = Some(size);
+                self.max = self.max.map(|_| size);
             }
         }
 
@@ -2865,7 +2877,11 @@ mod x11 {
     /// A click on a window behind another brings it the focus. Other systems say that before the
     /// click. Desktops with X11 do so because of the click, most often between press and release,
     /// and the click was lost. So the press ([`BUTTON_PRESS`]) counts as getting the focus.
+    ///
+    /// A panel that takes no focus is never given one. It takes clicks from the start, and again
+    /// when it is back on the screen.
     fn follow_focus(host: &mut Host, keyboard: &mut Keyboard, kind: i32) {
+        let back = kind == MAP && keyboard.off_screen;
         match kind {
             UNMAP => keyboard.off_screen = true,
             MAP => keyboard.off_screen = false,
@@ -2874,7 +2890,8 @@ mod x11 {
         let told = kind != BUTTON_PRESS && std::mem::take(&mut keyboard.pressed);
         match kind {
             FOCUS_IN if !keyboard.off_screen && !told => _ = host.dispatch(Event::FocusGained),
-            BUTTON_PRESS if host.input.blurred => {
+            MAP if back && keyboard.never => _ = host.dispatch(Event::FocusGained),
+            BUTTON_PRESS if host.input.blurred && !keyboard.never => {
                 keyboard.pressed = true;
                 host.dispatch(Event::FocusGained);
             }
@@ -2890,6 +2907,8 @@ mod x11 {
         off_screen: bool,
         /// A press brought the focus, and the desktop has not said so yet.
         pressed: bool,
+        /// A panel that takes no focus.
+        never: bool,
     }
 
     /// X server timestamp (milliseconds) widened to 64 bits.
@@ -3524,6 +3543,7 @@ mod x11 {
             }
             let id = settings.id.unwrap_or_else(WindowId::next);
             let resizable = settings.resizable;
+            let never = matches!(&settings.kind, WindowKind::Panel(style) if !style.focusable);
             let shown = self.conn.fit(
                 (settings.width as f32, settings.height as f32),
                 matches!(settings.kind, WindowKind::Panel(_)),
@@ -3578,7 +3598,10 @@ mod x11 {
                 guarded: false,
                 hide_on_close: false,
                 hidden: None,
-                keyboard: Keyboard::default(),
+                keyboard: Keyboard {
+                    never,
+                    ..Keyboard::default()
+                },
             });
             Ok(id)
         }
@@ -4047,15 +4070,20 @@ mod x11 {
             let flush = || unsafe { (c.x.XFlush)(c.display) };
             match action {
                 WindowAction::Close => slot.closing = true,
-                WindowAction::Resize(size) => unsafe {
-                    (c.x.XResizeWindow)(
-                        c.display,
-                        win,
-                        x11_scale::pixels(size.width).max(1) as u32,
-                        x11_scale::pixels(size.height).max(1) as u32,
-                    );
+                WindowAction::Resize(size) => {
+                    slot.window.limits.follow(size);
+                    slot.window.set_sizes();
+                    // SAFETY: a plain call on a live connection and window.
+                    unsafe {
+                        (c.x.XResizeWindow)(
+                            c.display,
+                            win,
+                            x11_scale::pixels(size.width).max(1) as u32,
+                            x11_scale::pixels(size.height).max(1) as u32,
+                        );
+                    }
                     flush();
-                },
+                }
                 WindowAction::SetTitle(title) => {
                     slot.window.set_title(&title);
                     slot.host.set_title(&title);
@@ -4302,8 +4330,18 @@ mod x11 {
                     }
                 }
                 assert_eq!(clicks.get(), nth + 1, "{order:?}");
-                assert!(!host.input.blurred && !keyboard.pressed || order[0] == FOCUS_IN);
+                assert!(!host.input.blurred && !keyboard.pressed, "{order:?}");
             }
+            // A panel such as the jar takes no focus: a press on it means none, and it works again
+            // after it was away.
+            keyboard.never = true;
+            follow_focus(&mut host, &mut keyboard, UNMAP);
+            follow_focus(&mut host, &mut keyboard, BUTTON_PRESS);
+            assert!(host.input.blurred && !keyboard.pressed);
+            follow_focus(&mut host, &mut keyboard, MAP);
+            button(&mut host, press(BUTTON_PRESS), &mut last);
+            button(&mut host, press(BUTTON_RELEASE), &mut last);
+            assert_eq!(clicks.get(), 4);
         }
 
         #[test]
@@ -4317,6 +4355,28 @@ mod x11 {
             assert_eq!((at(2.).min_width, at(2.).min_height), (1640, 960));
             assert_eq!((at(1.).min_width, at(1.).min_height), (820, 480));
             assert_eq!(at(1.).flags, 1 << 4, "it has no largest size");
+        }
+
+        /// The jar made way by getting smaller. The desktop kept its size and only moved it, over the
+        /// edge of the screen.
+        #[test]
+        fn the_program_can_shrink_a_window_the_person_cannot() {
+            let sizes = |resizable, kind| {
+                let mut limits = Limits::of(&WindowSettings {
+                    width: 173,
+                    height: 153,
+                    resizable,
+                    kind,
+                    ..WindowSettings::default()
+                });
+                limits.follow(crate::Size::new(130., 115.));
+                let hints = limits.hints(|points| points as i32);
+                (hints.min_width, hints.min_height, hints.max_width)
+            };
+            let panel = WindowKind::Panel(PanelStyle::overlay());
+            assert_eq!(sizes(false, panel), (130, 115, 0));
+            assert_eq!(sizes(false, WindowKind::Normal), (130, 115, 130));
+            assert_eq!(sizes(true, WindowKind::Normal), (0, 0, 0));
         }
 
         /// Plasma opens a window that is taller than the screen maximized in height. Turning both ways
