@@ -409,3 +409,35 @@ fn the_page_follows_the_keyboard_to_a_card_below() {
         .bounds;
     assert!(last.bottom() <= 500. && last.y >= 0., "{last:?}");
 }
+
+#[test]
+fn a_finger_brings_a_card_in_and_a_swipe_over_it_only_scrolls() {
+    let (board, mut f) = page();
+    board.borrow_mut().remove("heat");
+    board.borrow_mut().remove("water");
+    board.borrow_mut().set_editing(true);
+    f.settle();
+    let top = |key: &str| board.borrow().card_rect(key).expect(key).y;
+    // To the end of the page, where the shelf is, and twice over it.
+    for _ in 0..3 {
+        let before = top("lamp");
+        f.down(100., 560.);
+        f.pull(0., -260.);
+        f.settle();
+        assert!(top("lamp") <= before);
+    }
+    assert_eq!(board.borrow().away().count(), 2, "nothing came in");
+    let shelf = |key: &str| {
+        let board = board.borrow();
+        let last = board.card_rect("lamp").expect("lamp");
+        let small = board.card_rect("speed").expect("speed").width;
+        // Water comes first on the shelf, the heating beside it.
+        let x = if key == "water" { 0. } else { small + 12. };
+        Point::new(last.x + x + 60., last.bottom() + 120.)
+    };
+    let at = shelf("heat");
+    f.down(at.x, at.y);
+    f.up();
+    f.settle();
+    assert!(look(&board.borrow()).ends_with("medium heat"));
+}

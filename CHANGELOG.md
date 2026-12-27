@@ -4,6 +4,7 @@
 
 - What a held finger lifts, such as a card of a `KanbanBoard`, now lands where the finger lets go, also inside a page that scrolls, a `Column` or a `PaneGrid`.
 - `with_gap(0.)` on a `Row` or `Column` joins the parts on a phone too, as a page and the bar below it. Before, 8 pixels stayed between them.
+- A field beside an `ActionStrip` and the strip itself no longer keep the focus ring while the keyboard is elsewhere.
 - `DiffView` says how tall its lines are at a width before it was laid out there, so a page that measures first no longer cuts off the end of a diff with long lines.
 - On Linux a program no longer crashes when it ends while one of its threads opens an encrypted connection.
 - An application in a web page can take the height it needs with `mount(…, {fit: true})`, so that only the page scrolls. The live examples of the documentation do so on phones, and examples no longer show the lines that a doc test hides.
