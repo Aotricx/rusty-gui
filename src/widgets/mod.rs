@@ -360,6 +360,7 @@ pub mod file_browser;
 pub mod file_collection;
 pub mod file_preview;
 pub mod form_row;
+pub mod group_selection;
 pub mod guides;
 pub mod icon;
 pub mod image;
@@ -370,10 +371,12 @@ pub mod list;
 pub mod markdown;
 mod media_player;
 pub mod menu;
+pub mod message_envelope;
 pub mod model_picker;
 pub mod mouse_area;
 pub mod navigation;
 pub mod page_columns;
+pub mod navigation_tree;
 pub mod pane_grid;
 mod pdf_view;
 pub mod phone;
@@ -411,38 +414,13 @@ pub mod voice;
 pub mod widget_list;
 mod window_root;
 
-pub use activity::{
-    ActivityRail, ActivityState, ActivityStep, AgentCard, ProgressRing, StatusDot, StatusPill,
-};
+pub use activity::{ActivityRail, ActivityState, ActivityStep, AgentCard, ProgressRing, StatusDot, StatusPill};
 pub use adaptive_panel::AdaptivePanel;
 pub use agenda::{Agenda, AgendaAction, Availability, Meeting, Rsvp};
-pub use agent::workbench::{
-    AnswerState, AnswerVote, CatalogTool, CompareEvent, ComparedAnswer, ComputerStep,
-    ComputerSteps, ComputerStepsEvent, CostEvent, CostMeter, CostOutlook, EvalBoard, EvalCase,
-    EvalEvent, EvalScore, Handoff, HandoffAgent, HandoffGraph, HandoffState, ImageGeneration,
-    ImageGenerationEvent, ImageGenerationState, MemoryEntry, MemoryEvent, MemoryList, Passage,
-    PassageUse, PromptTemplate, PromptVariable, ResponseCompare, RetrievalEvent, RetrievalView,
-    ScoreChange, ScoredToken, StepAction, TokenEvent, TokenView, ToolCatalog, ToolCatalogEvent,
-    ToolEffect, ToolPermission, VariableKind,
-};
-pub use agent::{
-    ActivityIndicator, AgentAvatar, AgentRuns, AgentRunsVariant, ArtifactAction, ArtifactCard,
-    ArtifactKind, ChainOfThought, ChainStep, Checkpoint, Citation, Confirmation, ConfirmationState,
-    ContextUsage, Conversation, Decision, EffortLevel, FileChange, FileNode, FileTree,
-    IndicatorSize, IndicatorStyle, InlineCitation, Message, MessageAction, MessageActionEvent,
-    MessageActions, MessageRole, ModelOption, ModelSelector, Orb, OrbSize, OrbState, OrbStyle,
-    OrbTint, Plan, PlanStep, PromptInput, Queue, QueueItem, QueueMove, QueueSection, Rating,
-    Reasoning, ReasoningEffort, RiskLevel, SecureInput, Sources, StackFrame, StackTrace,
-    StatusFilter, StreamingText, Subagent, Submission, Suggestions, TalkMode, TaskItem, TaskList,
-    TestCase, TestFailure, TestResults, TestStatus, TestSuite, TextResponse, ThinkingKind,
-    ThinkingState, ToolCall, ToolState, UsageLevel, VoiceCaption, VoiceEvent, VoiceSession,
-};
+pub use agent::workbench::{AnswerState, AnswerVote, CatalogTool, CompareEvent, ComparedAnswer, ComputerStep, ComputerSteps, ComputerStepsEvent, CostEvent, CostMeter, CostOutlook, EvalBoard, EvalCase, EvalEvent, EvalScore, Handoff, HandoffAgent, HandoffGraph, HandoffState, ImageGeneration, ImageGenerationEvent, ImageGenerationState, MemoryEntry, MemoryEvent, MemoryList, Passage, PassageUse, PromptTemplate, PromptVariable, ResponseCompare, RetrievalEvent, RetrievalView, ScoreChange, ScoredToken, StepAction, TokenEvent, TokenView, ToolCatalog, ToolCatalogEvent, ToolEffect, ToolPermission, VariableKind};
+pub use agent::{ActivityIndicator, AgentAvatar, AgentRuns, AgentRunsVariant, ArtifactAction, ArtifactCard, ArtifactKind, ChainOfThought, ChainStep, Checkpoint, Citation, Confirmation, ConfirmationState, ContextUsage, Conversation, Decision, EffortLevel, FileChange, FileNode, FileTree, IndicatorSize, IndicatorStyle, InlineCitation, Message, MessageAction, MessageActionEvent, MessageActions, MessageRole, ModelOption, ModelSelector, Orb, OrbSize, OrbState, OrbStyle, OrbTint, Plan, PlanStep, PromptInput, Queue, QueueItem, QueueMove, QueueSection, Rating, Reasoning, ReasoningEffort, RiskLevel, SecureInput, Sources, StackFrame, StackTrace, StatusFilter, StreamingText, Subagent, Submission, Suggestions, TalkMode, TaskItem, TaskList, TestCase, TestFailure, TestResults, TestStatus, TestSuite, TextResponse, ThinkingKind, ThinkingState, ToolCall, ToolState, UsageLevel, VoiceCaption, VoiceEvent, VoiceSession};
 // Characters and reactions.
-pub use agent::{
-    Celebration, Companion, CompanionBubble, CompanionCrew, CompanionPeek, CompanionSize,
-    CompanionState, CrewEvent, CrewMember, HandOff, MoodMeter, MoodReason, MoodScale, Reaction,
-    ReactionBurst, ReactionChange, ReactionCount, ReactionPicker, Species,
-};
+pub use agent::{Celebration, Companion, CompanionBubble, CompanionCrew, CompanionPeek, CompanionSize, CompanionState, CrewEvent, CrewMember, HandOff, MoodMeter, MoodReason, MoodScale, Reaction, ReactionBurst, ReactionChange, ReactionCount, ReactionPicker, Species};
 pub use agent_pointer::{AgentPointer, DesktopView, PointerStyle};
 pub use agent_run_model::{AgentRun, AgentRunAction, AgentRunStatus, AgentRunStep, AgentRunsDemo};
 pub use animated::{Collapse, Crossfade, Fade, Slide, SlideDirection};
@@ -467,14 +445,9 @@ pub use composer::{Composer, ComposerAction, ComposerSetting, ComposerStyle};
 pub use containers::{Column, Container, Grid, Pages, Responsive, Row, Stack};
 pub use context_menu::{ContextMenu, MenuBar};
 pub use control_bar::{ControlAction, ControlBar, ControlState};
-pub use data_viz::{
-    Bars, DualRing, Heatmap, Meter, MeterPart, RingGauge, Skeleton, SkeletonText, Sparkline,
-    StatTile, Timeline, TimelineEvent, UptimeStatus, UptimeStrip, load_tone,
-};
+pub use data_viz::{Bars, DualRing, Heatmap, Meter, MeterPart, RingGauge, Skeleton, SkeletonText, Sparkline, StatTile, Timeline, TimelineEvent, UptimeStatus, UptimeStrip, load_tone};
 pub use date_picker::{Calendar, DatePicker, SimpleDate};
-pub use dialog::{
-    Dialog, DialogResult, DialogSize, Overlay, OverlayTone, PromptCard, Sheet, SheetSide,
-};
+pub use dialog::{Dialog, DialogResult, DialogSize, Overlay, OverlayTone, PromptCard, Sheet, SheetSide};
 pub use diff_view::DiffView;
 pub use drag_list::{DragItem, DragList, DropZone};
 pub use email::{EmailAction, EmailView};
@@ -482,6 +455,7 @@ pub use file_browser::{BrowserEntry, BrowserRequest, FileBrowser};
 pub use file_collection::{FileCollection, FileItem, FileLayout};
 pub use file_preview::{FileContent, FilePreview};
 pub use form_row::FormRow;
+pub use group_selection::{GroupRow, GroupSelection};
 pub use icon::{Icon, IconButton, IconButtonSize, IconButtonVariant, IconName, draw_icon};
 pub use image::{ContentFit, Image};
 pub use kept::Kept;
@@ -492,18 +466,17 @@ pub use list::{List, ListAction, ListRow, ListRowItem, ListVariant};
 pub use markdown::MarkdownView;
 pub use media_player::{MediaPlayer, MediaPlayerEvent};
 pub use menu::{Menu, MenuButton, MenuItem};
+pub use message_envelope::{DeliveryField, EnvelopeEvent, MessageEnvelope};
 pub use model_picker::{ModelPicker, ModelRoute, ModelSelection};
 pub use mouse_area::{Hover, MouseAction, MouseArea, Opaque};
-pub use navigation::{
-    Details, Eyebrow, KeyValue, KeyValueItem, PageHeader, SectionTitle, SplitView, Toolbar,
-};
-pub use page_columns::{PageColumn, PageColumns};
+pub use navigation::{Details, Eyebrow, KeyValue, KeyValueItem, PageHeader, SectionTitle, SplitView, Toolbar};
+pub use page_columns::{
+@@PageColumn,
+@@PageColumns,
+pub use navigation_tree::{NavigationEvent, NavigationNode, NavigationTree};
 pub use pane_grid::PaneGrid;
 pub use pdf_view::{PdfView, PdfViewEvent, PdfZoom};
-pub use phone::{
-    BarKey, KeyBar, PageStack, Pager, PullToRefresh, SwipeAction, SwipeActions, SwipeSide,
-    SwipeTone, TabBar, TabBarItem,
-};
+pub use phone::{BarKey, KeyBar, PageStack, Pager, PullToRefresh, SwipeAction, SwipeActions, SwipeSide, SwipeTone, TabBar, TabBarItem};
 pub use pick_list::PickList;
 pub use popover::Popover;
 pub use qr_code::{DataTooLong, ErrorCorrection, QrCode};
@@ -517,9 +490,7 @@ pub use segmented::{SegmentOption, SegmentedControl};
 pub use sensor::{Observation, Sensor};
 pub use slider::{ProgressBar, ProgressTone, Slider};
 pub use svg::{Svg, SvgTint};
-pub use table::{
-    ColumnAlign, SortDirection, Table, TableColumn, TableRow, TableSort, next_table_sort,
-};
+pub use table::{ColumnAlign, SortDirection, Table, TableColumn, TableRow, TableSort, next_table_sort};
 pub use tabs::{DocumentTab, DocumentTabs, TabItem, Tabs, TabsVariant};
 pub use terminal::Terminal;
 pub use text::Text;
@@ -537,18 +508,7 @@ pub use virtual_list::VirtualList;
 pub use widget_list::WidgetList;
 pub use window_root::WindowRoot;
 // Sound made visible.
-pub use fields::{
-    CodeInput, CommandDial, DateRange, DateRangePicker, DialItem, RangeSlider, StarRating, TagInput,
-};
-pub use figures::{
-    ActivityCalendar, AnimatedNumber, BarChart, BarDirection, Gauge, GaugeZone, GlowFrame,
-    NumberSize, ZoneTone,
-};
-pub use guides::{
-    CompareSlider, GuidedTour, KanbanBoard, KanbanCard, KanbanColumn, KanbanMove, Step, Stepper,
-    Toast, ToastEvent, ToastPlace, ToastStack, TourEnd, TourStep,
-};
-pub use voice::{
-    CaptionWord, LiveCaptions, RecordButton, RecordEvent, RecordMode, SoundTrack, SoundTrackEvent,
-    Waveform, WaveformStyle,
-};
+pub use fields::{CodeInput, CommandDial, DateRange, DateRangePicker, DialItem, RangeSlider, StarRating, TagInput};
+pub use figures::{ActivityCalendar, AnimatedNumber, BarChart, BarDirection, Gauge, GaugeZone, GlowFrame, NumberSize, ZoneTone};
+pub use guides::{CompareSlider, GuidedTour, KanbanBoard, KanbanCard, KanbanColumn, KanbanMove, Step, Stepper, Toast, ToastEvent, ToastPlace, ToastStack, TourEnd, TourStep};
+pub use voice::{CaptionWord, LiveCaptions, RecordButton, RecordEvent, RecordMode, SoundTrack, SoundTrackEvent, Waveform, WaveformStyle};

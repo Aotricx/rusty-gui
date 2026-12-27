@@ -215,6 +215,27 @@ pub(super) fn email() -> Page {
                 vec![full(linked!(mail)), flow(vec![linked!(mail_status)])],
             ),
             panel("", vec![full(linked!(drafts[3]))]),
+            panel(
+                "Folders",
+                vec![single(NavigationTree::new([
+                    NavigationNode::new("account", "Research").branch(true),
+                    NavigationNode::new("inbox", "Inbox")
+                        .at_depth(1)
+                        .with_unread(3),
+                    NavigationNode::new("archive", "Archive").at_depth(1),
+                ]))],
+            ),
+            panel(
+                "Recipients",
+                vec![single(
+                    MessageEnvelope::new("ada", "Ada Lovelace", "Field notes")
+                        .with_avatar(Avatar::new("Ada Lovelace"))
+                        .with_timestamp("10:30")
+                        .with_origin("Research")
+                        .with_unread(true)
+                        .with_fields([DeliveryField::new("To", ["Grace Hopper", "Mary Jackson"])]),
+                )],
+            ),
         ],
         vec![],
     ]
