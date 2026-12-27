@@ -16,6 +16,9 @@ alt: The first page of the day with events, unread mail, messages and changed fi
 ```shot
 name: mail-wide
 alt: Folders, a list of mails and an open conversation side by side
+
+```demo
+route: workplace
 ```
 
 ## Chat

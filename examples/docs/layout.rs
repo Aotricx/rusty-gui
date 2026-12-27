@@ -287,6 +287,13 @@ pub fn document(
             "<link rel=\"stylesheet\" href=\"{root}assets/host.css\">"
         );
     }
+    if rendered.body.contains("data-demo-workplace") {
+        let _ = writeln!(
+            html,
+            "<link rel=\"stylesheet\" href=\"{root}assets/workplace.css\">\n\
+             <script type=\"module\" src=\"{root}assets/workplace.js\"></script>"
+        );
+    }
     let layout = if rendered.app {
         "app"
     } else if rendered.wide {
