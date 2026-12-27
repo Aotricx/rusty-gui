@@ -516,3 +516,182 @@ fn the_water_comes_to_rest_and_stands_still_with_reduced_motion() {
         assert!(!h.widget.wants_tick());
     }
 }
+
+fn doses(size: GlanceSize, state: GlanceState) -> DosesToday {
+    let known = state.has_value();
+    let list = [
+        Dose::new(21 * 60, "Magnesium", "2 tablets"),
+        Dose::new(8 * 60, "Vitamin D", "1 tablet").with_taken(true),
+        Dose::new(13 * 60, "Vitamin C", ""),
+    ];
+    DosesToday::new(list.into_iter().filter(|_| known))
+        .with_now(13 * 60 + 5)
+        .with_size(size)
+        .with_state(state)
+}
+
+#[test]
+fn the_doses_of_a_day_have_no_layout_faults_in_any_size_and_state() {
+    audit(doses);
+    audit(|size, state| {
+        let many = (0..9).map(|i| Dose::new(420 + i * 90, format!("Medicine {i}"), "1 tablet"));
+        DosesToday::new(many).with_size(size).with_state(state)
+    });
+}
+
+/// Lets time pass until it is `ms` later or nothing asks for it any more.
+fn wait<W: Widget>(h: &mut HeadlessHost<W>, ms: u32) -> u32 {
+    (0..ms / 10)
+        .take_while(|_| h.step_tick(10.).is_some())
+        .count() as u32
+        * 10
+}
+
+#[test]
+fn a_double_press_marks_a_dose_once_and_undo_is_always_meant() {
+    let _locale = rusty_gui::locale::scoped(rusty_gui::locale::Formats::for_tag("en-GB"));
+    let size = GlanceSize::Medium;
+    let make = || doses(size, GlanceState::Live);
+    let mut h = host(make(), size, Theme::default_light(), true);
+    let due = "Medicines: 13:00 Vitamin C, Due, 1 of 3 taken";
+    let taken = "Medicines: 13:00 Vitamin C, Taken, 2 of 3 taken";
+    let next = "Medicines: 21:00 Magnesium \u{b7} 2 tablets, 2 of 3 taken";
+    assert_eq!(said(&mut h), due);
+    // Twice in a row, by finger and by key.
+    h.click_on("Mark taken: Vitamin C").expect("the button");
+    wait(&mut h, 200);
+    h.click_on("Undo: Vitamin C").expect("the same button");
+    h.press_key(Key::Enter);
+    assert_eq!(h.widget.take_changed(), Some((1, true)));
+    assert_eq!(said(&mut h), taken);
+    wait(&mut h, 400);
+    h.click_on("Undo: Vitamin C").expect("the way back");
+    assert_eq!(h.widget.take_changed(), Some((1, false)));
+    assert_eq!(said(&mut h), due);
+    // Left alone, the card goes on to the next dose. Who wanted to undo just then marks nothing.
+    wait(&mut h, 600);
+    h.click_on("Mark taken: Vitamin C").expect("the button");
+    while said(&mut h) == taken {
+        assert!(h.step_tick(10.).is_some(), "the card stays on the old dose");
+    }
+    assert_eq!(said(&mut h), next);
+    h.click_on("Mark taken: Magnesium").expect("the button");
+    assert_eq!(said(&mut h), next);
+    // Then nothing asks for frames any more.
+    assert!(wait(&mut h, 5000) < 1000);
+    assert!(!h.widget.wants_tick());
+}
+
+#[test]
+fn every_dose_of_the_list_can_be_marked_and_taken_back() {
+    let size = GlanceSize::Large;
+    let mut h = host(
+        doses(size, GlanceState::Live),
+        size,
+        Theme::default_dark(),
+        false,
+    );
+    h.layout();
+    let taken = |h: &HeadlessHost<DosesToday>| -> Vec<bool> {
+        h.widget.doses().iter().map(|d| d.taken).collect()
+    };
+    // The button, then the list in the order of the times.
+    h.press_key(Key::Tab);
+    h.press_key(Key::Tab);
+    h.press_key(Key::Character(' '));
+    assert_eq!(h.widget.take_changed(), Some((0, false)));
+    assert_eq!(taken(&h), [false, false, false]);
+    h.press_key(Key::Character(' '));
+    assert_eq!(taken(&h), [false, false, false], "a double press");
+    wait(&mut h, 600);
+    h.press_key(Key::Character(' '));
+    assert_eq!(taken(&h), [true, false, false]);
+    // Without a connection the card tells what was known, and nothing can be marked.
+    h.widget.set_state(STATES[2]());
+    h.layout();
+    wait(&mut h, 600);
+    h.press_key(Key::Character(' '));
+    assert_eq!(taken(&h), [true, false, false]);
+}
+
+fn temperature(size: GlanceSize, state: GlanceState) -> VitalReading {
+    let days = [Some(36.5), None, Some(37.9), Some(37.2), Some(36.8)];
+    let days = days.into_iter().enumerate();
+    let points =
+        days.map(|(i, v)| VitalPoint::new(format!("{}", i + 1), format!("{} May", i + 1), v));
+    VitalReading::new("Temperature", state.has_value().then_some(36.8), "°C")
+        .with_usual(36.2, 37.1)
+        .with_points(points)
+        .with_size(size)
+        .with_state(state)
+}
+
+#[test]
+fn a_reading_has_no_layout_faults_in_any_size_and_state() {
+    audit(temperature);
+    audit(|size, state| {
+        VitalReading::new("Blood oxygen", 97., "%")
+            .with_size(size)
+            .with_state(state)
+    });
+}
+
+#[test]
+fn a_reading_says_where_it_lies_and_an_old_one_says_its_age() {
+    let size = GlanceSize::Small;
+    let theme = Theme::default_light;
+    let mut h = host(temperature(size, GlanceState::Live), size, theme(), false);
+    let usual = "Usual range 36.2\u{2013}37.1 °C";
+    assert_eq!(
+        said(&mut h),
+        format!("Temperature: 36.8 °C, Usual, {usual}")
+    );
+    for (value, place) in [
+        (36.1, "Below usual"),
+        (37.1, "Usual"),
+        (38.4, "Above usual"),
+    ] {
+        h.widget.set_value(value);
+        assert_eq!(
+            said(&mut h),
+            format!("Temperature: {value:.1} °C, {place}, {usual}")
+        );
+    }
+    let mut h = host(temperature(size, STATES[1]()), size, theme(), false);
+    assert!(said(&mut h).starts_with("Temperature: 4 min ago, 36.8 °C"));
+    let mut h = host(temperature(size, STATES[3]()), size, theme(), false);
+    assert_eq!(
+        said(&mut h),
+        format!("Temperature: Put on the sensor, No reading, {usual}")
+    );
+    assert_eq!(h.widget.place(), None);
+}
+
+#[test]
+fn earlier_readings_are_read_one_by_one_and_a_missing_one_says_so() {
+    let size = GlanceSize::Large;
+    let make = temperature(size, GlanceState::Live);
+    let mut h = host(make, size, Theme::default_dark(), true);
+    let id = h.widget.id().derived(0);
+    let value = |h: &mut HeadlessHost<VitalReading>| {
+        let tree = h.accessibility_tree();
+        match tree.find(id).and_then(|n| n.value.clone()) {
+            Some(AccessValue::Number { text, .. }) => text.unwrap_or_default(),
+            other => format!("{other:?}"),
+        }
+    };
+    assert_eq!(value(&mut h), "5 May  36.8 °C");
+    h.press_key(Key::Tab);
+    for (key, at, text) in [
+        (Key::Home, 0, "1 May  36.5 °C"),
+        (Key::ArrowRight, 1, "2 May  No reading"),
+        (Key::ArrowRight, 2, "3 May  37.9 °C"),
+        (Key::End, 4, "5 May  36.8 °C"),
+    ] {
+        h.press_key(key);
+        assert_eq!(h.widget.selected(), Some(at));
+        assert_eq!(value(&mut h), text);
+    }
+    h.press_key(Key::Escape);
+    assert_eq!(h.widget.selected(), None);
+}

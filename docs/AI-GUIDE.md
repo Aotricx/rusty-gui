@@ -333,6 +333,8 @@ One subject in three real layouts: small (160 by 160), medium (340 by 160) and l
 | A workout in progress with a goal, a break and splits | `Workout` | `Workout::new("Evening run", seconds)`, `with_measures([WorkoutMeasure::new("Distance", "5.24", "km")])`, `with_goal("of 8 km", 0.65)`, `with_splits`, `set_elapsed`, `set_done`, `take_action()` |
 | A guide for calm breathing | `BreathingGuide` | `BreathingGuide::new([BreathPattern::new("Calm", [4., 1., 6., 1.])], 6)`, `start()`, `stop()`, `choose(1)`, `phase()`, `take_event()` |
 | Water through the day, with amounts to add | `WaterDay` | `WaterDay::new(2000.).with_drinks([(490, 250.)])`, `with_amounts([200., 300.])`, `with_format`, `set_drinks`, `total()`, `take_action()` |
+| Medicines due today | `DosesToday` | `DosesToday::new([Dose::new(8 * 60, "Vitamin D", "1 tablet")])`, `with_now(minutes)`, `set_now`, `set_taken(index, true)`, `next()`, `take_changed()` |
+| A reading of the body beside its usual range | `VitalReading` | `VitalReading::new("Temperature", 36.7, "°C").with_usual(36.2, 37.1)`, `with_points([VitalPoint::new("Mon", "Monday", 36.5)])`, `with_format`, `set_value`, `place()`, `selected()` |
 | Your own subject in the same frame | `GlanceCard` | `begin(bounds, ctx)` returns the size, `part(key, place, ctx)` moves a part between sizes, `paint_card`, `paint_picture`, `paint_words`, `advance` on a tick |
 
 ### Living Figures
