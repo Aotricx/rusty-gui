@@ -623,9 +623,16 @@ impl Widget for NavStrip {
                 } else {
                     delta_y
                 };
-                if let Some(n) = self.wheel.steps(0., delta, ctx) {
-                    self.scroll(n);
+                if (delta < 0. && !self.arrow(Slot::Back))
+                    || (delta > 0. && !self.arrow(Slot::Next))
+                {
+                    self.wheel = RowWheel::default();
+                    return EventResponse::IGNORED;
                 }
+                let Some(n) = self.wheel.steps(0., delta, ctx) else {
+                    return EventResponse::IGNORED;
+                };
+                self.scroll(n);
             }
             Event::ContextMenu { pos } | Event::LongPress { pos } => {
                 if let Some(Slot::Item(i)) = self.hit(pos) {

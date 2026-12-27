@@ -233,3 +233,21 @@ fn new_activity_does_not_cancel_a_drag_between_destinations() {
         matches!(h.widget.take_action(), Some(NavIntent::Move {key, anchor, ..}) if key == "One" && anchor == "Three")
     );
 }
+
+#[test]
+fn wheel_at_the_end_of_the_strip_reaches_the_page() {
+    let mut h = host();
+    h.widget.set_items((0..30).map(|i| item(&i.to_string())));
+    let pos = h.layout().children[1].bounds.center();
+    let scroll = |delta_y| Event::Scroll {
+        pos,
+        delta_x: 0.,
+        delta_y,
+        modifiers: Modifiers::default(),
+    };
+    assert!(!h.dispatch(&scroll(-90.)).handled);
+    assert!(h.dispatch(&scroll(90.)).handled);
+    h.widget.set_selected("29");
+    h.layout();
+    assert!(!h.dispatch(&scroll(90.)).handled);
+}
