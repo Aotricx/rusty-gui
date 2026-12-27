@@ -124,5 +124,36 @@ fn rings_sample(size: GlanceSize, state: GlanceState) -> Box<dyn Widget> {
     )
 }
 
+fn sleep_sample(size: GlanceSize, state: GlanceState) -> Box<dyn Widget> {
+    use SleepStage::{Awake, Deep, Dream, Light};
+    let night = [
+        (Awake, 9),
+        (Light, 24),
+        (Deep, 48),
+        (Light, 21),
+        (Dream, 14),
+        (Light, 38),
+        (Deep, 31),
+        (Light, 17),
+        (Awake, 4),
+        (Light, 26),
+        (Dream, 27),
+        (Light, 44),
+        (Deep, 14),
+        (Light, 31),
+        (Dream, 36),
+        (Awake, 6),
+        (Light, 29),
+        (Dream, 33),
+        (Awake, 4),
+    ];
+    let night = SleepNight::new(23 * 60 + 12, night);
+    Box::new(night.with_size(size).with_state(state))
+}
+
 /// Subject and card.
-pub const SAMPLES: &[(&str, Make)] = &[("heart-rate", heart_sample), ("activity", rings_sample)];
+pub const SAMPLES: &[(&str, Make)] = &[
+    ("heart-rate", heart_sample),
+    ("activity", rings_sample),
+    ("sleep", sleep_sample),
+];

@@ -41,6 +41,44 @@ pub(super) fn figure(c: &mut Canvas<'_>, r: Rect, number: &str, unit: &str, ink:
     line_label(c, row, unit, small, weight, ink, false);
 }
 
+/// Several numbers with their units in one row, such as hours and minutes. All get smaller together
+/// when they are too wide.
+pub(super) fn figures(c: &mut Canvas<'_>, r: Rect, parts: &[(&str, &str)], ink: Color, t: &Theme) {
+    let (bold, medium) = (FontWeight::SemiBold, FontWeight::Medium);
+    let (mut large, mut small) = (r.height / 1.12, t.type_scale.heading.min(r.height * 0.42));
+    let (near, far) = (t.spacing.s0_5, t.spacing.s1_5);
+    let wide = |large: f32, small: f32| {
+        parts.iter().fold(-far, |sum, (number, unit)| {
+            let number = font::measure_text(number, large, bold).width;
+            sum + number + near + font::measure_text(unit, small, medium).width + far
+        })
+    };
+    let room = r.width / wide(large, small).max(1.);
+    if room < 1. {
+        (large, small) = (large * room, small * room);
+    }
+    let foot = |size: f32| font::line_height(size) * 0.5 + size * 0.36;
+    let stand = r.center().y + large * 0.36;
+    let mut x = r.x;
+    for (number, unit) in parts {
+        let at = Point::new(x, stand - foot(large));
+        c.draw_text(number, at, large, bold, ink);
+        x += font::measure_text(number, large, bold).width + near;
+        let at = Point::new(x, stand - foot(small));
+        c.draw_text(unit, at, small, medium, ink.mix(t.palette.muted, 0.6));
+        x += font::measure_text(unit, small, medium).width + far;
+    }
+}
+
+/// `7h 24m`, with the units of the app.
+pub(super) fn duration(minutes: u32, hours_unit: &str, minutes_unit: &str) -> String {
+    match (minutes / 60, minutes % 60) {
+        (0, m) => format!("{m}{minutes_unit}"),
+        (h, 0) => format!("{h}{hours_unit}"),
+        (h, m) => format!("{h}{hours_unit} {m}{minutes_unit}"),
+    }
+}
+
 /// A small label over the picture, centered on `x` and kept inside `within`.
 pub(super) fn bubble(c: &mut Canvas<'_>, within: Rect, y: f32, x: f32, text: &str, t: &Theme) {
     let (s, p, size) = (t.spacing, &t.palette, t.type_scale.meta);
@@ -108,27 +146,40 @@ pub(super) fn smooth(part: f32) -> f32 {
     part * part * (3. - 2. * part)
 }
 
+/// Light that falls from the top of `r`, where it has the color `tint`, and is gone at its bottom.
+/// Rows of one device pixel take turns between neighbors, as in [`wash`].
+pub(super) fn light(c: &mut Canvas<'_>, r: Rect, paper: Color, tint: Color) {
+    let scale = c.scale_factor().max(1.);
+    let count = (r.height * scale).round();
+    let high = 1. / scale;
+    for i in 0..count as usize {
+        let left = 1. - (i as f32 + 0.5) / count;
+        let ink = between(paper, tint, left * left, TURNS[i % 4]);
+        c.fill_rect(Rect::new(r.x, r.y + i as f32 * high, r.width, high), ink);
+    }
+}
+
+/// When a row or column of pixels goes on to the next of the few colors between two others.
+const TURNS: [f32; 4] = [0.125, 0.625, 0.375, 0.875];
+fn between(from: Color, to: Color, part: f32, turn: f32) -> Color {
+    let of = |a: u8, b: u8| {
+        let value = f32::from(a) + (f32::from(b) - f32::from(a)) * part;
+        (value + turn).floor().clamp(0., 255.) as u8
+    };
+    Color::rgb(of(from.r, to.r), of(from.g, to.g), of(from.b, to.b))
+}
+
 /// Fills `r` with `tint`, which comes out of `paper` on the way to `solid` (a part of the width).
 ///
 /// Between two colors this close there are fewer steps than pixels, and each would show as a line.
 /// Columns of one device pixel take turns between two neighbors instead.
 pub(super) fn wash(c: &mut Canvas<'_>, r: Rect, solid: f32, paper: Color, tint: Color) {
-    const TURNS: [f32; 4] = [0.125, 0.625, 0.375, 0.875];
     let scale = c.scale_factor().max(1.);
     let count = (r.width * solid * scale).round();
     let wide = 1. / scale;
     for i in 0..count as usize {
         let part = smooth((i as f32 + 0.5) / count);
-        let turn = TURNS[i % 4];
-        let of = |a: u8, b: u8| {
-            let value = f32::from(a) + (f32::from(b) - f32::from(a)) * part;
-            (value + turn).floor().clamp(0., 255.) as u8
-        };
-        let ink = Color::rgb(
-            of(paper.r, tint.r),
-            of(paper.g, tint.g),
-            of(paper.b, tint.b),
-        );
+        let ink = between(paper, tint, part, TURNS[i % 4]);
         c.fill_rect(Rect::new(r.x + i as f32 * wide, r.y, wide, r.height), ink);
     }
     let left = count * wide;

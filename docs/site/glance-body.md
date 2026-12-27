@@ -9,6 +9,7 @@ their new places.
 | --- | --- |
 | Follow a heart rate live and through the day | [`HeartRate`](#heartrate) |
 | See how close the goals of the day are | [`ActivityRings`](#activityrings) |
+| Look back at a night and its phases | [`SleepNight`](#sleepnight) |
 
 Every reading comes from your app. `set_state` says how far it can be trusted:
 `GlanceState::Live`, `Stale`, `Offline` or `Missing`, the last three with your
@@ -107,3 +108,43 @@ the arrow keys choose one, and Home and End go to the first and the last. A
 screen reader hears each day with all its values. `take_changed` tells your app
 which day a person chose. Use `with_format` for grouped digits and
 `ActivityWords` for another language.
+
+## SleepNight
+
+See how long the night was, when you slept deeply and when you were awake.
+
+```shot
+name: widget-sleep
+frame: window
+alt: A night of 7 hours and 13 minutes, small, medium and large, as a line through the depths of sleep in the colors of dusk
+```
+
+```rust
+use rusty_gui::{SleepNight, SleepStage::*};
+
+// From 23:12 on, each phase with its length in minutes.
+let night = SleepNight::new(23 * 60 + 12, [
+    (Light, 24),
+    (Deep, 48),
+    (Light, 21),
+    (Dream, 14),
+    (Awake, 4),
+    (Light, 38),
+]);
+
+assert_eq!(night.asleep(), 145);
+assert_eq!(night.minutes(Light), 83);
+```
+
+The line runs through four depths, from awake at the top to deep sleep at the
+bottom. Phases may go past midnight. Neighbors of the same kind become one, and
+a phase of a few minutes stays wide enough to be seen. The large number is the
+time asleep, without the minutes awake. Medium adds when the night began and
+ended, and Large the time in each phase next to its depth.
+
+In Large, point at the line to see when a phase began and ended. With the
+keyboard, Tab goes to the picture, the arrow keys go from phase to phase, Home
+and End go to the first and the last, and Escape lets go. A screen reader hears
+the same. `selected` tells your app which phase it is. The clock follows the
+person's format. `SleepWords` holds the names of the phases for another
+language, or if you prefer "REM" to "Dream".
