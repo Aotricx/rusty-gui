@@ -204,6 +204,36 @@ fn countdown_near(size: GlanceSize, state: GlanceState) -> Box<dyn Widget> {
     Box::new(CountdownCard::new(on(4, 8), [day]).with_size(size))
 }
 
+fn game(size: GlanceSize, state: GlanceState) -> Box<dyn Widget> {
+    Box::new(
+        ScoreCard::new(
+            MatchScore::new("2nd half", "Harbor", 2, "Ridge", 1).with_time_left(minutes(23, 0)),
+        )
+        .with_progress(0.74)
+        .with_moments([
+            MatchMoment::new(1, 0.13, "12'", "Ito"),
+            MatchMoment::new(0, 0.42, "38'", "Moreau"),
+            MatchMoment::new(0, 0.68, "61'", "Okafor"),
+        ])
+        .with_size(size)
+        .with_state(state),
+    )
+}
+/// Before a match, and one that is over beside it.
+fn game_before(size: GlanceSize, state: GlanceState) -> Box<dyn Widget> {
+    let (phase, score) = match state.is_live() {
+        true => (
+            MatchPhase::Before(minutes(84, 0)),
+            MatchScore::new("Cup final", "Harbor", 0, "Ridge", 0),
+        ),
+        false => (
+            MatchPhase::Finished,
+            MatchScore::new("Full time", "Harbor", 3, "Ridge", 1),
+        ),
+    };
+    Box::new(ScoreCard::new(score).with_phase(phase).with_size(size))
+}
+
 /// Subject and card.
 pub const SAMPLES: &[(&str, Make)] = &[
     ("timers", timers),
@@ -220,4 +250,6 @@ pub const SAMPLES: &[(&str, Make)] = &[
     ("budget", budget),
     ("countdown", countdown),
     ("countdown-near", countdown_near),
+    ("match", game),
+    ("match-before", game_before),
 ];

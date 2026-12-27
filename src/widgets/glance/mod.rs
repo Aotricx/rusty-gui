@@ -102,6 +102,8 @@ mod countdown_card;
 pub use countdown_card::*;
 mod next_meeting;
 pub use next_meeting::*;
+mod score_card;
+pub use score_card::*;
 mod ticker_card;
 pub use ticker_card::*;
 mod time_parts;

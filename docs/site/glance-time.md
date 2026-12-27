@@ -16,6 +16,7 @@ caption: Choose a candle and add a minute to it.
 | See what something costs, how its day went and what a holding is worth | [`TickerCard`](#tickercard) |
 | Know what may still be spent until payday | [`BudgetCard`](#budgetcard) |
 | Look forward to a day that matters | [`CountdownCard`](#countdowncard) |
+| Follow a match, before it, live and after it | [`ScoreCard`](#scorecard) |
 
 Every card has a small, a medium and a large layout. `with_size` fixes one. Without
 it the rectangle decides. All values come from your app, and the card reports what a
@@ -322,3 +323,46 @@ The next day is on the card, and those that are over are left out. In the large 
 a person chooses another one from the list, with a finger or with Tab and Enter.
 
 It counts whole days. For minutes and seconds there is [`TimerCard`](#timercard).
+
+## ScoreCard
+
+A match on a board with leaves that turn over, in the light of both sides.
+
+```shot
+name: widget-match
+frame: window
+alt: Two dark leaves with the numbers 2 and 1 between blue and red light, the names Harbor and Ridge above them. Below are the second half with 23 minutes left, a line with three marks and the three goals
+```
+
+```rust
+use rusty_gui::{MatchMoment, MatchPhase, MatchScore, ScoreCard};
+use std::time::Duration;
+
+let mut card = ScoreCard::new(MatchScore::new("Cup final", "Harbor", 0, "Ridge", 0))
+    .with_phase(MatchPhase::Before(Duration::from_secs(84 * 60)));
+
+// It begins.
+card.set_phase(MatchPhase::Live);
+card.set_score(MatchScore::new("1st half", "Harbor", 1, "Ridge", 0));
+card.set_progress(0.25);
+card.add_moment(MatchMoment::new(0, 0.25, "23'", "Moreau"));
+
+card.set_phase(MatchPhase::Finished);
+```
+
+| Phase | What the card shows |
+| --- | --- |
+| `Before` | The time until it begins, on the leaves. There is no score yet |
+| `Live` | The score under floodlights, and a small red lamp |
+| `Break` | The score, with the floodlights and the lamp out |
+| `Finished` | The final score, with the light on the side that won |
+
+Only the time before a match runs by itself. The score, the stage and the time that is
+left in it come from your app with `set_score`, and a leaf turns over when its number
+changed. A screen reader says a new score once.
+
+`with_colors` gives the sides their own colors. The card makes them lighter or darker
+where they would be hard to see. Marks on the line stand for what happened, the first
+side above it and the second below, and the large layout lists the last three.
+
+[`Scoreboard`](scenes.md#scoreboard) takes the same `MatchScore`, with the points of each period.

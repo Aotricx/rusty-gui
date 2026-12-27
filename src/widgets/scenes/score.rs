@@ -4,11 +4,11 @@ use super::*;
 pub type Scoreboard = ScenePanel<MatchScore>;
 
 /// One pair of teams and their score at the named stage of a match.
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub struct MatchScore {
-    stage: String,
-    remaining: Option<std::time::Duration>,
-    sides: [(String, u32); 2],
+    pub(in crate::widgets) stage: String,
+    pub(in crate::widgets) remaining: Option<std::time::Duration>,
+    pub(in crate::widgets) sides: [(String, u32); 2],
     periods: Vec<(String, [u32; 2])>,
     badges: Option<[std::sync::Arc<crate::scene::ImageData>; 2]>,
 }

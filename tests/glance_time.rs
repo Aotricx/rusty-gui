@@ -555,3 +555,67 @@ fn the_next_big_day_comes_first_and_makes_room_when_it_is_over() {
     h.widget.set_today(on(9, 2));
     assert_eq!(h.widget.days_left(), None);
 }
+fn harbor(a: u32, b: u32) -> MatchScore {
+    MatchScore::new("2nd half", "Harbor", a, "Ridge", b)
+}
+
+#[test]
+fn a_match_stands_right_in_every_size_and_state() {
+    for phase in [
+        MatchPhase::Before(secs(5040)),
+        MatchPhase::Before(secs(9 * 86_400)),
+        MatchPhase::Live,
+        MatchPhase::Break,
+        MatchPhase::Finished,
+    ] {
+        everywhere_moving(true, |size, state| {
+            let moments = (0..5).map(|i| {
+                let at = i as f32 * 0.2;
+                MatchMoment::new(i, at, format!("{i}'"), "A player with a long name")
+            });
+            ScoreCard::new(harbor(112, 98))
+                .with_phase(phase)
+                .with_progress(0.7)
+                .with_moments(moments)
+                .with_size(size)
+                .with_state(state)
+        });
+    }
+    // Long names give way, on the board too.
+    everywhere_moving(true, |size, state| {
+        let score = MatchScore::new("", "Harbor and Lantern United", 0, "The Ridge Walkers", 0);
+        ScoreCard::new(score).with_size(size).with_state(state)
+    });
+}
+
+#[test]
+fn a_new_score_turns_the_leaf_and_then_the_board_is_still() {
+    let size = GlanceSize::Medium;
+    let mut h = host(ScoreCard::new(harbor(2, 1)).with_size(size), size);
+    assert!(hears(&mut h, "Harbor 2, Ridge 1, 2nd half, Live"));
+    assert!(!h.is_tick_armed());
+    h.widget.set_score(harbor(3, 1));
+    h.layout();
+    assert!(hears(&mut h, "Harbor 3, Ridge 1"));
+    assert!(h.widget.wants_tick());
+    pass(&mut h, 1);
+    assert!(!h.widget.wants_tick());
+    h.widget.set_phase(MatchPhase::Finished);
+    assert!(!hears(&mut h, "Live"));
+}
+
+#[test]
+fn before_a_match_there_is_no_score_and_the_time_runs_down() {
+    let size = GlanceSize::Large;
+    let before = MatchPhase::Before(secs(5040));
+    let mut h = host(
+        ScoreCard::new(harbor(0, 0))
+            .with_phase(before)
+            .with_size(size),
+        size,
+    );
+    assert!(hears(&mut h, "Harbor – Ridge, 2nd half · In 1 h 24 min"));
+    assert!(!hears(&mut h, "Harbor 0"));
+    pass(&mut h, 61);
+    assert!(hears(&mut h, "In 1 h 23 min"));
+}
