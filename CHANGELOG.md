@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Large text on phones** stacks shortcut actions, keeps permission names above their checks and gives long repeat choices and group schedules room to wrap. [Making and choosing](docs/site/studio.md)
+
 - **`ColorPicker`** Preview a color against a background and see whether it has enough contrast for ordinary or large text. [Studio](docs/site/studio.md)
 - **`Tabs::with_sideways_scroll()`** keeps full page names in one row on phones. Swipe to browse while the page stays open. The gallery uses it on compact screens.
 

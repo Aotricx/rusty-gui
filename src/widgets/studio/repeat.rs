@@ -1,4 +1,5 @@
 use super::*;
+use crate::widgets::agent::common::{para_height, text_width};
 use crate::{
     AccessAction, Canvas, Constraints, DatePicker, IconName, LayerStack, LayoutNode, PickList,
     Router, Scrollable, SegmentOption, SegmentedControl, SimpleDate, Size, Widget, WidgetId,
@@ -56,7 +57,15 @@ impl Model for Week {
         Semantics::new(AccessRole::Group).named("Weekdays")
     }
     fn preferred_width(&self, ctx: &UiContext<'_>) -> f32 {
-        7. * ctx.control_height() + 6. * ctx.theme.spacing.touch_gap
+        // Abbreviations need less width than a scaled square button.
+        let target = if ctx.compact {
+            crate::ControlHeights::default()
+                .touch
+                .max(text_width("We", metrics(ctx).label) + ctx.theme.spacing.s1)
+        } else {
+            ctx.control_height()
+        };
+        7. * target + 6. * ctx.theme.spacing.touch_gap
     }
     fn build(&self, o: Point, w: f32, ctx: &UiContext<'_>) -> Doc {
         let mut d = Doc::new();
@@ -84,18 +93,29 @@ impl Model for Week {
             );
             if on {
                 d.rect(
-                    Rect::new(r.center().x - s.s2, r.bottom() - s.s1, s.s4, s.s0_5),
+                    Rect::new(
+                        r.center().x - s.s2,
+                        r.bottom()
+                            - if t.type_scale.copy_lg > t.spacing.s6 {
+                                s.s3
+                            } else {
+                                s.s1
+                            },
+                        s.s4,
+                        s.s0_5,
+                    ),
                     t.radii.pill,
                     Some(p.accent_ink),
                     None,
                 );
             }
-            d.text_center(
-                r,
-                &name[..if ctx.compact { 2 } else { 3 }],
-                metrics(ctx).copy,
-                if on { p.accent_ink } else { p.muted },
-            );
+            let short = &name[..if ctx.compact { 2 } else { 3 }];
+            let size = if ctx.compact && text_width("We", metrics(ctx).copy) > r.width {
+                metrics(ctx).label
+            } else {
+                metrics(ctx).copy
+            };
+            d.text_center(r, short, size, if on { p.accent_ink } else { p.muted });
         }
         d.height = ctx.control_height();
         d
@@ -122,9 +142,13 @@ fn counter(n: u32, frequency: Option<Frequency>, d: &mut Doc, r: Rect, ctx: &UiC
     let count = frequency.is_none();
     let key = if count { 10 } else { 0 };
     let side = m.row;
+    let before = if count { "After" } else { "Every" };
+    let unit = frequency.map_or("time", |f| ["", "day", "week", "month", "year"][unit(f)]);
+    let after = format!("{unit}{}", if n == 1 { "" } else { "s" });
     let value = n.to_string();
-    let middle = (crate::widgets::agent::common::text_width(&value, m.copy) + s.s2)
+    let middle = (text_width(&value, m.copy) + s.s2)
         .max(side)
+        .max(text_width(&after, m.label))
         .min((r.width - side * 2. - s.touch_gap * 2.).max(0.));
     let width = middle + 2. * (side + s.touch_gap);
     let x = r.center().x - width * 0.5;
@@ -142,21 +166,28 @@ fn counter(n: u32, frequency: Option<Frequency>, d: &mut Doc, r: Rect, ctx: &UiC
                 .disabled(if i == 0 { n == 1 } else { n == u32::MAX }),
         );
     }
-    d.text_center(
-        Rect::new(x + side + s.touch_gap, r.y, middle, side),
-        &value,
-        m.copy,
-        p.text,
-    );
-    let before = if count { "After" } else { "Every" };
-    let unit = frequency.map_or("time", |f| ["", "day", "week", "month", "year"][unit(f)]);
-    let after = format!("{unit}{}", if n == 1 { "" } else { "s" });
     let space = (x - r.x - s.s2).max(0.);
-    if space
-        >= crate::widgets::agent::common::text_width(before, m.copy)
-            .max(crate::widgets::agent::common::text_width(&after, m.copy))
-    {
-        let label_w = crate::widgets::agent::common::text_width(before, m.copy) + s.s0_5;
+    let box_x = x + side + s.touch_gap;
+    if space < text_width(before, m.copy).max(text_width(&after, m.copy)) {
+        let mid = r.center().x;
+        let top = crate::font::line_height(m.copy);
+        let label_h = crate::font::line_height(m.label);
+        let at = r.center().y - (top + label_h) * 0.5;
+        d.text_center(Rect::new(box_x, at, middle, top), &value, m.copy, p.text);
+        d.text_center(
+            Rect::new(
+                mid - (middle + s.touch_gap) * 0.5,
+                at + top,
+                middle + s.touch_gap,
+                label_h,
+            ),
+            &after,
+            m.label,
+            p.muted,
+        );
+    } else {
+        d.text_center(Rect::new(box_x, r.y, middle, side), &value, m.copy, p.text);
+        let label_w = text_width(before, m.copy) + s.s0_5;
         d.text(
             Rect::new(x - s.s2 - label_w, r.y, label_w, side),
             before,
@@ -201,13 +232,24 @@ impl Model for Details {
         if unit(self.f) == 3 {
             for (i, title) in month_names(self.start).into_iter().enumerate() {
                 let on = (i == 1) == (self.f == Frequency::MonthlyWeekday);
-                d.stop(
-                    Stop::new(2 + i as u64, Rect::new(o.x, y, w, m.row), title)
-                        .chrome(Chrome::Choice(on))
-                        .semantics(Semantics::new(AccessRole::Radio).checked(on))
-                        .arrow(),
-                );
-                y += m.row + s.s2;
+                let inside = (w - s.s4).max(0.);
+                let wrap = text_width(&title, m.copy) > inside;
+                let h = if wrap {
+                    (para_height(&title, m.copy, inside) + s.s4).max(m.row)
+                } else {
+                    m.row
+                };
+                let stop = Stop::new(2 + i as u64, Rect::new(o.x, y, w, h), &title)
+                    .chrome(Chrome::Choice(on))
+                    .semantics(Semantics::new(AccessRole::Radio).checked(on))
+                    .arrow();
+                if wrap {
+                    d.stop(stop.labelled(""));
+                    d.para(o.x + s.s2, y + s.s2, inside, &title, m.copy, p.text);
+                } else {
+                    d.stop(stop);
+                }
+                y += h + s.s2;
             }
         }
         d.strong(
@@ -282,6 +324,8 @@ pub struct RepeatEditor {
     week: Scrollable<Week>,
     details: Details,
     ends: SegmentedControl,
+    end_picker: PickList,
+    short_end: bool,
     count: Count,
     date: DatePicker,
     until: SimpleDate,
@@ -307,6 +351,8 @@ impl RepeatEditor {
         date.set_date(until);
         let mut picker = PickList::new(UNITS).with_label("Frequency");
         picker.set_selected(0);
+        let mut end_picker = PickList::new(ENDS).with_label("Ends");
+        end_picker.set_selected(0);
         let mut days = [false; 7];
         days[((start.weekday() + 6) % 7) as usize] = true;
         Self {
@@ -326,6 +372,8 @@ impl RepeatEditor {
                 every: 1,
             },
             ends: endings(0),
+            end_picker,
+            short_end: false,
             count: Count {
                 shell: Shell::new(),
                 value: 2,
@@ -345,6 +393,7 @@ impl RepeatEditor {
     #[must_use]
     pub fn with_layers(mut self, layers: Rc<RefCell<LayerStack>>) -> Self {
         self.picker = self.picker.with_layers(layers.clone());
+        self.end_picker = self.end_picker.with_layers(layers.clone());
         self.date = self.date.with_layers(layers);
         self
     }
@@ -352,11 +401,23 @@ impl RepeatEditor {
     pub fn set_viewport(&mut self, r: Rect) {
         self.date.set_viewport(r);
         self.picker.set_viewport(r);
+        self.end_picker.set_viewport(r);
     }
-    /// Whether the frequency menu or calendar is open.
+    /// Whether a menu or calendar is open.
     #[must_use]
     pub fn is_open(&self) -> bool {
-        self.date.is_open() || self.picker.is_open()
+        self.front().is_some()
+    }
+    fn front(&self) -> Option<usize> {
+        if self.picker.is_open() {
+            Some(0)
+        } else if self.end_picker.is_open() {
+            Some(3)
+        } else if self.date.is_open() {
+            Some(4)
+        } else {
+            None
+        }
     }
     /// Set the event anchor before loading a rule. This seeds the weekday and proposed end.
     #[must_use]
@@ -399,6 +460,7 @@ impl RepeatEditor {
             }
         };
         self.ends = endings(ending);
+        self.end_picker.set_selected(ending);
         self.tabs = segments(unit(r.frequency));
         self.picker.set_selected(unit(r.frequency));
         self.changed = false;
@@ -542,7 +604,11 @@ impl RepeatEditor {
             },
             &self.week,
             &self.details,
-            &self.ends,
+            if self.short_end {
+                &self.end_picker
+            } else {
+                &self.ends
+            },
             if self.ends.selected() == Some("After") {
                 &self.count
             } else {
@@ -554,14 +620,25 @@ impl RepeatEditor {
         let id = self.router.focused().map(|i| self.parts()[*i].id());
         self.router.paint_ctx(self.id, id, ctx)
     }
+    fn short_end(width: f32, ctx: &UiContext<'_>) -> bool {
+        let s = ctx.theme.spacing;
+        let min = ENDS
+            .iter()
+            .map(|v| text_width(v, ctx.theme.type_scale.label) + s.s4)
+            .fold(ctx.control_height(), f32::max);
+        min * 3. + 2. * s.touch_gap > width
+    }
     fn plan(&self, r: Rect, ctx: &UiContext<'_>) -> (Doc, [Rect; 5], bool) {
         let m = metrics(ctx);
         let t = ctx.theme;
         let s = t.spacing;
         let p = &t.palette;
         let mut d = Doc::new();
-        let x = r.x + m.pad;
-        let width = (r.width - 2. * m.pad).max(0.);
+        // Leave room for a ten-character date and the calendar button.
+        let date_width = text_width("12/31/2026", m.copy) + 2. * s.s3 + m.row + s.touch_gap;
+        let pad = m.pad.min(((r.width - date_width) * 0.5).max(s.s1_5));
+        let x = r.x + pad;
+        let width = (r.width - 2. * pad).max(0.);
         let mut y = r.y + m.pad;
         d.strong(
             Rect::new(x, y, width, m.row),
@@ -588,7 +665,12 @@ impl RepeatEditor {
             let room = Constraints::loose(Size::new(width, f32::INFINITY));
             rects[2] = Rect::new(x, y + s.s3, width, self.details.measure(room, ctx).height);
             y = rects[2].bottom();
-            rects[3] = Rect::new(x, y + s.s2, width, self.ends.measure(room, ctx).height);
+            let end_h = if Self::short_end(width, ctx) {
+                m.row
+            } else {
+                self.ends.measure(room, ctx).height
+            };
+            rects[3] = Rect::new(x, y + s.s2, width, end_h);
             y = rects[3].bottom();
             if self.ends.selected() == Some("After") {
                 rects[4] = Rect::new(x, y + s.s2, width, m.row);
@@ -633,7 +715,11 @@ impl RepeatEditor {
             },
             &mut self.week,
             &mut self.details,
-            &mut self.ends,
+            if self.short_end {
+                &mut self.end_picker
+            } else {
+                &mut self.ends
+            },
             if count {
                 &mut self.count
             } else {
@@ -648,7 +734,13 @@ impl RepeatEditor {
             .map(|(i, (w, r))| RouteItem::leaf(i, r, w))
             .collect::<Vec<_>>();
         let mut response = deliver(&mut self.router, &mut items, &child);
-        self.ends.take_changed();
+        if let Some(i) = self.end_picker.take_changed() {
+            self.ends = endings(i);
+        } else if self.ends.take_changed() {
+            if let Some(i) = ENDS.iter().position(|s| Some(*s) == self.ends.selected()) {
+                self.end_picker.set_selected(i);
+            }
+        }
         if let Some(i) = self.picker.take_changed() {
             self.tabs = segments(i);
             self.details.f = UNITS_TYPED[i];
@@ -691,6 +783,11 @@ impl Widget for RepeatEditor {
             self.picker.close();
         }
         self.compact = compact;
+        let short_end = Self::short_end(rects[3].width, ctx);
+        if !short_end || rects[3].is_empty() {
+            self.end_picker.close();
+        }
+        self.short_end = short_end;
         let child = self.child(ctx);
         let count = self.ends.selected() == Some("After");
         let parts: [&mut dyn Widget; 5] = [
@@ -701,7 +798,11 @@ impl Widget for RepeatEditor {
             },
             &mut self.week,
             &mut self.details,
-            &mut self.ends,
+            if self.short_end {
+                &mut self.end_picker
+            } else {
+                &mut self.ends
+            },
             if count {
                 &mut self.count
             } else {
@@ -727,7 +828,9 @@ impl Widget for RepeatEditor {
         self.header
             .paint(c, ctx, &self.details.shell.nav, self.id, self.bounds);
         let parts = self.parts();
-        for i in [1, 2, 3, 4, 0] {
+        // A menu or calendar may open above or below its field.
+        let front = self.front();
+        for i in (0..parts.len()).filter(|&i| Some(i) != front).chain(front) {
             if !self.rects[i].is_empty() {
                 parts[i].paint(c, &child);
             }
@@ -748,13 +851,7 @@ impl Widget for RepeatEditor {
     }
     fn handle_event(&mut self, e: &Event, ctx: &UiContext<'_>) -> EventResponse {
         let id = self.id;
-        let front = if self.picker.is_open() {
-            Some(0)
-        } else if self.date.is_open() {
-            Some(4)
-        } else {
-            None
-        };
+        let front = self.front();
         self.route(ctx, |router, items, child| {
             if !matches!(e, Event::Tick { .. }) {
                 if let Some(top) = items.iter_mut().find(|x| Some(x.key) == front) {

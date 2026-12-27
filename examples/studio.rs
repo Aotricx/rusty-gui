@@ -70,7 +70,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 fn trim() -> Box<dyn Widget> {
     Box::new(
         Column::new()
-            .push(Text::new("Field recording   /   2:00").weight(FontWeight::SemiBold))
+            .push(Text::new("Recording · 2:00").weight(FontWeight::SemiBold))
             .push_sized(
                 RangeSlider::new(0., 120., 24., 92.)
                     .with_label("Recording")

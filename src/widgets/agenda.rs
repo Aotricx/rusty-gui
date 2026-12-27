@@ -532,12 +532,18 @@ impl Model for Availability {
             y += m.row + s.s1;
             y += d.para(x, y, width, &formats.full_date(self.day), m.copy, p.text) + s.s1;
         }
-        let label = format!(
-            "{}    ·    {} min slots",
-            formats.time_range(self.hours.start, self.hours.end),
-            self.duration
-        );
-        y += d.para(x, y, width, &label, m.copy, p.muted) + s.s4;
+        let hours = formats.time_range(self.hours.start, self.hours.end);
+        let duration = format!("{} min slots", self.duration);
+        let mut label = format!("{hours}    ·    {duration}");
+        if text_width(&label, m.copy) > width {
+            label = format!("{hours}\n{duration}");
+        }
+        let label_size = if text_width(&hours, m.copy) > width {
+            m.label
+        } else {
+            m.copy
+        };
+        y += d.para(x, y, width, &label, label_size, p.muted) + s.s4;
         let slots = self.openings();
         let group = !self.people.is_empty();
         let beside = group && !ctx.compact && width >= s.s8 * 13.;
@@ -652,12 +658,13 @@ impl Model for Availability {
                 );
             }
             y += m.copy + s.s3;
-            d.strong(
-                Rect::new(x, y, width, m.row),
-                "Free for everyone",
-                m.copy,
-                p.text,
-            );
+            let heading = "Free for everyone";
+            let size = if text_width(heading, m.copy) + s.s2 <= width {
+                m.copy
+            } else {
+                m.label
+            };
+            d.strong(Rect::new(x, y, width, m.row), heading, size, p.text);
             y += m.row + s.s1;
         }
         let mut left = x;
@@ -670,8 +677,12 @@ impl Model for Availability {
                     .map(|r| text_width(&formats.minutes(r.start), m.copy) + s.s6)
                     .fold(m.row, f32::max);
                 let capacity = (((width + s.s2) / (desired + s.s2)) as usize).max(1);
-                let columns = slots.len().div_ceil(slots.len().div_ceil(capacity));
-                Some(((width + s.s2) / columns as f32 - s.s2).min(desired + s.s8))
+                if capacity == 1 {
+                    Some(width)
+                } else {
+                    let columns = slots.len().div_ceil(slots.len().div_ceil(capacity));
+                    Some(((width + s.s2) / columns as f32 - s.s2).min(desired + s.s8))
+                }
             } else {
                 None
             };
