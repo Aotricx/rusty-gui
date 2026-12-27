@@ -103,11 +103,11 @@ let draft = PermissionMatrix::new(["Guest", "Editor"], ["Read", "Edit"])
 assert_eq!(draft.granted(0, 0), Some(true));
 ```
 
-Tap a cell or use Tab and Space to toggle a grant. A check means allowed, a dash means off and a lock keeps the current setting. Wide tables break into groups of columns. The indices in `granted(role, action)` start at zero. After `take_changed()` validate and authorize the draft in the host before saving it.
+Tap a cell or use Tab and Space to toggle a grant. A check means allowed, a dash means off and a lock keeps the current setting. Tap a role name to reveal All and None. These only affect unlocked cells in that role. Use `with_lock_reason` to explain a policy on hover, tap and keyboard focus. Wide tables break into groups of columns. The indices in `granted(role, action)` start at zero. After `take_changed()` validate and authorize the draft in the host before saving it.
 
 ## RepeatEditor
 
-Read a repeat rule in plain words as you choose a frequency, interval and weekdays.
+Read a repeat rule in plain words as you choose a frequency, interval, weekdays and when the series ends.
 
 ```shot
 name: widget-repeat
@@ -118,8 +118,16 @@ alt: A reminder every two weeks on Monday, Wednesday and Friday
 ```rust
 use rusty_gui::prelude::*;
 
-let repeat = RepeatEditor::new().with_weekdays([0, 2, 4]).with_interval(2);
-assert_eq!(repeat.frequency(), "Weekly");
+let start = SimpleDate { year: 2026, month: 6, day: 17 };
+let editor = RepeatEditor::new().with_start(start).with_rule(RepeatRule {
+    frequency: Frequency::MonthlyWeekday,
+    end: RepeatEnd::After(3),
+    ..RepeatRule::default()
+});
+let dates: Vec<_> = editor.value().dates(start).collect();
+assert_eq!(dates[1].day, 15); // Third Wednesday of July
 ```
 
-Tap or use Tab and Space to pick a frequency, change the interval or toggle days. A weekly rule needs at least one day. `weekdays()` counts from Monday at zero. Switching to Never keeps the previous interval and days available. The English summary describes a rule. The app supplies the starting date and handles calendar exceptions.
+Tap or use Tab and Space to pick a frequency, change the interval or toggle days. The week starts according to the current locale. `weekdays()` counts Monday as zero. The weekday strip slides sideways when seven touch targets do not fit. Monthly events can use the day number or the ordinal weekday of the start. Choose no end, an inclusive last date or an occurrence count. Arrow Down opens the calendar. Escape closes it.
+
+Check `is_valid()` before saving `value()`. Restore with `set_value`. Store the start separately. A saved rule remembers the first day of the week independently of later locale changes. A day number missing from a month moves to its last day, including February 29 in a common year. The next month uses the original number again. A fifth weekday skips months without one. Use `dates(start).take(n)` to preview the next dates. Apply local time and daylight saving rules in the app.

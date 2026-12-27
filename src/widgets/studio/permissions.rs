@@ -1,13 +1,15 @@
 use super::*;
 use crate::{IconName, untrusted::display_text};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
+const BULK: u64 = 1 << 63;
 /// Local permission draft. The host is responsible for authorizing and saving changes.
 pub struct PermissionMatrix {
     shell: Shell,
     roles: Vec<String>,
     actions: Vec<String>,
     grants: BTreeSet<(usize, usize)>,
-    locked: BTreeSet<(usize, usize)>,
+    locked: BTreeMap<(usize, usize), String>,
+    bulk: Option<usize>,
     changed: bool,
 }
 impl PermissionMatrix {
@@ -28,7 +30,8 @@ impl PermissionMatrix {
                 .map(|n| display_text(n.as_ref()).into_owned())
                 .collect(),
             grants: BTreeSet::new(),
-            locked: BTreeSet::new(),
+            locked: BTreeMap::new(),
+            bulk: None,
             changed: false,
         }
     }
@@ -44,8 +47,14 @@ impl PermissionMatrix {
     }
     /// Make one cell read-only.
     #[must_use]
-    pub fn with_lock(mut self, role: usize, action: usize) -> Self {
-        self.locked.insert((role, action));
+    pub fn with_lock(self, role: usize, action: usize) -> Self {
+        self.with_lock_reason(role, action, "This permission is managed by policy")
+    }
+    /// Explain why a cell cannot change, both visually and to assistive technology.
+    #[must_use]
+    pub fn with_lock_reason(mut self, role: usize, action: usize, reason: impl AsRef<str>) -> Self {
+        self.locked
+            .insert((role, action), display_text(reason.as_ref()).into_owned());
         self
     }
     /// Whether a role may perform this action in the draft. Missing coordinates give None.
@@ -105,33 +114,107 @@ impl Model for PermissionMatrix {
                     .min(s.s8 * 4.);
                 let label = width - pitch * roles.len() as f32;
                 let col = |i: usize| x + label + gap + i as f32 * pitch;
-                let mut high = m.copy;
-                for (i, role) in roles.iter().enumerate() {
-                    high = high.max(d.para(col(i), y, pitch - gap, role, m.label, p.muted));
+                let mut high = m.row;
+                for role in roles {
+                    high = high.max(
+                        crate::widgets::agent::common::para_height(role, m.label, pitch - gap)
+                            + s.s1,
+                    );
                 }
-                y += high + s.s2;
+                for (i, role) in roles.iter().enumerate() {
+                    let index = page * columns + i;
+                    let header = Rect::new(col(i), y, pitch - gap, high);
+                    d.stop(
+                        Stop::new(u64::MAX - index as u64, header, role)
+                            .chrome(Chrome::Row)
+                            .expanded(self.bulk == Some(index))
+                            .described("Change all unlocked permissions"),
+                    );
+                    if crate::widgets::agent::common::text_width(role, m.label) <= header.width {
+                        d.text_center(header, role, m.label, p.muted);
+                    } else {
+                        d.para(header.x, y, header.width, role, m.label, p.muted);
+                    }
+                }
+                y += high + gap;
+                if let Some(r) = self.bulk.filter(|r| *r / columns == page) {
+                    let role = &self.roles[r];
+                    y += d.para(
+                        x,
+                        y,
+                        width,
+                        &format!("Unlocked permissions for {role}"),
+                        m.copy,
+                        p.text,
+                    ) + s.s2;
+                    let half = (width - gap) * 0.5;
+                    for (i, title) in ["All", "None"].iter().enumerate() {
+                        d.stop(
+                            Stop::new(
+                                BULK + i as u64,
+                                Rect::new(x + i as f32 * (half + gap), y, half, m.row),
+                                format!("Allow {} for {role}", title.to_lowercase()),
+                            )
+                            .labelled(*title)
+                            .chrome(Chrome::Button(ButtonVariant::Secondary)),
+                        );
+                    }
+                    y += m.row + gap;
+                }
+                let nav = &self.shell.nav;
+                let active = if ctx.is_focused(self.shell.id)
+                    && (ctx.is_focus_visible(self.shell.id) || ctx.compact)
+                {
+                    nav.focus_key(ctx, self.shell.id)
+                } else {
+                    nav.hover
+                };
+                let mut hint = None;
                 for (a, action) in self.actions.iter().enumerate() {
+                    d.line(
+                        Point::new(x, y - gap * 0.5),
+                        Point::new(x + width, y - gap * 0.5),
+                        p.border_subtle,
+                    );
                     let text = crate::widgets::agent::common::para_height(action, m.copy, label);
                     let h = text.max(m.row);
                     d.para(x, y + (h - text) * 0.5, label, action, m.copy, p.text);
                     for (i, role) in roles.iter().enumerate() {
                         let r = page * columns + i;
                         let on = self.grants.contains(&(r, a));
-                        let lock = self.locked.contains(&(r, a));
+                        let reason = self.locked.get(&(r, a));
+                        let lock = reason.is_some();
                         let cell = Rect::new(col(i), y, pitch - gap, h);
                         let id = (r * self.actions.len() + a) as u64;
-                        d.stop(
-                            Stop::new(id, cell, format!("{role}, {action}"))
-                                .labelled("")
-                                .chrome(Chrome::Choice(on))
-                                .disabled(lock)
-                                .arrow()
-                                .semantics(Semantics::new(AccessRole::Checkbox).checked(on)),
-                        );
+                        let mut stop = Stop::new(id, cell, format!("{role}, {action}"))
+                            .chrome(Chrome::Row)
+                            .arrow()
+                            .semantics(Semantics::new(AccessRole::Checkbox).checked(on));
+                        if let Some(reason) = reason {
+                            stop = stop.described(format!("Locked. {reason}"));
+                            if active == Some(id) {
+                                hint = Some(reason);
+                            }
+                        }
+                        d.stop(stop);
                         let icon = if on { IconName::Check } else { IconName::Minus };
                         let center = cell.center();
                         let size = m.icon;
                         let shift = if lock { s.s2 } else { 0. };
+                        if on {
+                            let side = m.row.min(t.control_heights.md) - s.s1;
+                            d.rect(
+                                Rect::new(
+                                    center.x - shift - side * 0.5,
+                                    center.y - side * 0.5,
+                                    side,
+                                    side,
+                                ),
+                                t.radii.pill,
+                                Some(p.selected),
+                                None,
+                            );
+                        }
                         d.icon(
                             Rect::new(
                                 center.x - size * 0.5 - shift,
@@ -157,6 +240,16 @@ impl Model for PermissionMatrix {
                     }
                     y += h + gap;
                 }
+                if let Some(reason) = hint {
+                    let height =
+                        crate::widgets::agent::common::para_height(reason, m.copy, width - s.s4)
+                            + s.s4;
+                    let box_r = Rect::new(x, y, width, height);
+                    d.rect(box_r, t.radii.md, Some(p.surface_sunken), None);
+                    d.para(x + s.s2, y + s.s2, width - s.s4, reason, m.copy, p.text);
+                    d.stop(Stop::new(BULK + 2, box_r, reason).passive(AccessRole::Tooltip));
+                    y += height + gap;
+                }
                 y += s.s2;
             }
             y -= s.s2 + gap;
@@ -166,11 +259,44 @@ impl Model for PermissionMatrix {
         d.card_behind(Rect::new(o.x, o.y, w, d.height), t);
         d
     }
+    fn pre_event(&mut self, e: &Event, ctx: &UiContext<'_>) -> Option<EventResponse> {
+        if ctx.is_focused(self.shell.id)
+            && matches!(
+                e,
+                Event::KeyDown {
+                    key: Key::Escape,
+                    ..
+                }
+            )
+        {
+            let role = self.bulk.take()?;
+            self.shell.nav.focus_on(u64::MAX - role as u64);
+            return Some(EventResponse::HANDLED_REPAINT);
+        }
+        None
+    }
     fn activate(&mut self, key: u64, _ctx: &UiContext<'_>) -> EventResponse {
-        if !self.actions.is_empty() {
+        if key == BULK || key == BULK + 1 {
+            if let Some(role) = self.bulk.take() {
+                for a in 0..self.actions.len() {
+                    let cell = (role, a);
+                    if !self.locked.contains_key(&cell) {
+                        self.changed |= if key == BULK {
+                            self.grants.insert(cell)
+                        } else {
+                            self.grants.remove(&cell)
+                        };
+                    }
+                }
+                self.shell.nav.focus_on(u64::MAX - role as u64);
+            }
+        } else if key > BULK {
+            let role = (u64::MAX - key) as usize;
+            self.bulk = (self.bulk != Some(role)).then_some(role);
+        } else if !self.actions.is_empty() {
             let i = key as usize;
             let cell = (i / self.actions.len(), i % self.actions.len());
-            if !self.locked.contains(&cell) && cell.0 < self.roles.len() {
+            if !self.locked.contains_key(&cell) && cell.0 < self.roles.len() {
                 if !self.grants.remove(&cell) {
                     self.grants.insert(cell);
                 }

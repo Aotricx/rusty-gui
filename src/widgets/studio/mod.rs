@@ -9,3 +9,5 @@ mod permissions;
 pub use permissions::PermissionMatrix;
 mod repeat;
 pub use repeat::RepeatEditor;
+mod rule;
+pub use rule::{Frequency, RepeatEnd, RepeatRule};

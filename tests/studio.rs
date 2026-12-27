@@ -14,7 +14,11 @@ fn exercise<W: Widget>(make: impl Fn() -> W, check: impl Fn(&mut HeadlessHost<W>
             assert!(h.audit().is_empty(), "{:?}", h.audit());
             check(&mut h, touch);
             assert!(h.audit().is_empty(), "{:?}", h.audit());
-            assert!(!h.is_tick_armed());
+            assert!(
+                !h.is_tick_armed(),
+                "width {width}, tick requested by widget: {}",
+                h.widget.wants_tick()
+            );
         }
     }
 }
@@ -277,25 +281,150 @@ fn weekly_rule_is_readable_and_never_silently_loses_days() {
         || RepeatEditor::new().with_weekdays([0, 2]),
         |h, t| {
             assert_eq!(h.widget.summary(), "Every week on Monday and Wednesday");
-            press(h, t, "Friday");
+            press(h, t, "Tuesday");
             press(h, t, "Increase interval");
             assert_eq!(
                 h.widget.summary(),
-                "Every 2 weeks on Monday, Wednesday and Friday"
+                "Every 2 weeks on Monday, Tuesday and Wednesday"
             );
             h.press_key(Key::Enter);
             assert_eq!(h.widget.interval(), 3);
+            if t {
+                press(h, t, "Frequency");
+            }
             press(h, t, "Never");
             assert_eq!(h.widget.summary(), "Does not repeat");
+            if t {
+                press(h, t, "Frequency");
+            }
             press(h, t, "Weekly");
-            assert_eq!(h.widget.weekdays().collect::<Vec<_>>(), [0, 2, 4]);
+            h.step_tick(240.);
+            assert_eq!(h.widget.weekdays().collect::<Vec<_>>(), [0, 1, 2]);
         },
     );
     exercise(
         || RepeatEditor::new().with_weekdays(0..7),
         |h, t| {
+            if t {
+                press(h, t, "Frequency");
+            }
             press(h, t, "Daily");
+            h.step_tick(240.);
             assert_eq!(h.widget.summary(), "Every day");
+        },
+    );
+}
+#[test]
+fn locks_explain_the_policy_and_bulk_changes_skip_them() {
+    exercise(
+        || {
+            PermissionMatrix::new(["Guest", "Editor"], ["Read", "Invite", "Edit"]).with_lock_reason(
+                0,
+                1,
+                "Only editors can invite",
+            )
+        },
+        |h, t| {
+            let why = "Only editors can invite";
+            let tree = h.accessibility_tree();
+            assert!(
+                tree.find_by_name("Guest, Invite")
+                    .unwrap()
+                    .description
+                    .as_deref()
+                    .unwrap()
+                    .contains(why)
+            );
+            press(h, t, "Guest, Invite");
+            assert_eq!(
+                h.accessibility_tree()
+                    .find_by_name(why)
+                    .unwrap()
+                    .access_role,
+                AccessRole::Tooltip
+            );
+            press(h, t, "Guest");
+            press(h, t, "Allow all for Guest");
+            assert_eq!(h.widget.granted(0, 1), Some(false));
+            assert_eq!(h.widget.granted(0, 2), Some(true));
+            assert_eq!(h.widget.granted(1, 2), Some(false));
+            press(h, t, "Guest");
+            press(h, t, "Allow none for Guest");
+            assert_eq!(h.widget.granted(0, 2), Some(false));
+        },
+    );
+}
+
+#[test]
+fn recurring_calendar_dates_anchor_month_ends_and_leap_years_without_clock_math() {
+    let date = |s: &str| SimpleDate::parse_iso(s).unwrap();
+    for (frequency, start, next, last) in [
+        (Frequency::Monthly, "2024-01-31", "2024-02-29", "2024-03-31"),
+        (Frequency::Yearly, "2024-02-29", "2025-02-28", "2026-02-28"),
+        (Frequency::Daily, "2026-03-07", "2026-03-08", "2026-03-09"),
+        (
+            Frequency::MonthlyWeekday,
+            "2026-06-17",
+            "2026-07-15",
+            "2026-08-19",
+        ),
+    ] {
+        let rule = RepeatRule {
+            frequency,
+            end: RepeatEnd::After(3),
+            ..Default::default()
+        };
+        assert_eq!(
+            rule.dates(date(start)).collect::<Vec<_>>(),
+            [date(start), date(next), date(last)]
+        );
+    }
+    let start = date("2026-06-17");
+    let mut editor = RepeatEditor::new()
+        .with_start(start)
+        .with_frequency("Monthly");
+    assert!(editor.summary().contains("on the 17th"));
+    editor.set_value(RepeatRule {
+        frequency: Frequency::MonthlyWeekday,
+        end: RepeatEnd::Until(date("2026-06-30")),
+        ..Default::default()
+    });
+    assert!(editor.summary().contains("third Wednesday"));
+    assert!(editor.summary().contains("June 30"));
+    assert_eq!(editor.value().dates(start).collect::<Vec<_>>(), [start]);
+    let rule = RepeatEditor::new()
+        .with_start(start)
+        .with_weekdays([0, 2])
+        .with_interval(2)
+        .value();
+    assert_eq!(
+        rule.dates(start).take(3).collect::<Vec<_>>(),
+        [start, date("2026-06-29"), date("2026-07-01")]
+    );
+}
+#[test]
+fn series_can_end_by_count_or_on_a_date() {
+    let start = SimpleDate::new(2026, 6, 17).unwrap();
+    exercise(
+        || {
+            RepeatEditor::new()
+                .with_start(start)
+                .with_frequency("Monthly")
+        },
+        |h, t| {
+            press(h, t, "On the third Wednesday");
+            press(h, t, "After");
+            press(h, t, "Increase count");
+            assert_eq!(h.widget.value().end, RepeatEnd::After(3));
+            press(h, t, "On date");
+            assert!(h.accessibility_tree().find_by_name("Last date").is_some());
+            assert!(matches!(h.widget.value().end, RepeatEnd::Until(_)));
+            press(h, t, "Show calendar");
+            assert!(h.widget.is_open());
+            h.press_key(Key::Escape);
+            assert!(!h.widget.is_open());
+            press(h, t, "No end");
+            assert_eq!(h.widget.value().end, RepeatEnd::Never);
         },
     );
 }

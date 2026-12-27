@@ -126,14 +126,25 @@ fn permissions() -> Box<dyn Widget> {
         .with_grant(2, 2, true)
         .with_grant(2, 3, true)
         .with_grant(2, 4, true)
-        .with_lock(2, 4)
-        .with_lock(0, 4),
+        .with_lock_reason(2, 4, "An owner must be able to delete the document.")
+        .with_lock_reason(0, 4, "Guests cannot delete documents."),
     )
 }
 fn repeat() -> Box<dyn Widget> {
-    Box::new(
-        RepeatEditor::new()
-            .with_weekdays([0, 2, 4])
-            .with_interval(2),
-    )
+    let start = SimpleDate {
+        year: 2026,
+        month: 6,
+        day: 17,
+    };
+    Box::new(RepeatEditor::new().with_start(start).with_rule(RepeatRule {
+        frequency: Frequency::Weekly,
+        interval: 2,
+        days: [true, false, true, false, true, false, false],
+        end: RepeatEnd::Until(SimpleDate {
+            year: 2026,
+            month: 9,
+            day: 30,
+        }),
+        ..RepeatRule::default()
+    }))
 }
