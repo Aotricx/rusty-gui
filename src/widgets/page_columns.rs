@@ -237,14 +237,16 @@ impl PageColumns {
             return 0..0;
         }
         let at = self.at.min(n - 1);
-        let room = |range: Range<usize>| -> f32 {
-            let shown = self.columns[range].iter().filter(|c| !c.hidden);
-            shown.map(|c| c.least).sum()
+        let shown = |range: &Range<usize>| self.columns[range.clone()].iter().filter(|c| !c.hidden);
+        let room = |range: &Range<usize>| -> f32 { shown(range).map(|c| c.least).sum() };
+        // One page beside hidden ones is alone, and nothing hidden stands behind the last line.
+        let fits = |range: &Range<usize>| {
+            !self.columns[range.end - 1].hidden && shown(range).count() > 1 && room(range) <= width
         };
         for count in (2..=n).rev() {
             for first in (0..=n - count).rev() {
                 let range = first..first + count;
-                if range.contains(&at) && room(range.clone()) <= width {
+                if range.contains(&at) && fits(&range) {
                     return range;
                 }
             }

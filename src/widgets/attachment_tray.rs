@@ -63,6 +63,38 @@ pub struct AttachmentItem {
     busy: bool,
     identity: WidgetId,
 }
+/// The size of a file in the words of a file manager, counting in thousands.
+///
+/// ```
+/// use rusty_gui::file_size;
+/// assert_eq!(file_size(1), "1 byte");
+/// assert_eq!(file_size(999), "999 bytes");
+/// assert_eq!(file_size(2_310_000), "2.3 MB");
+/// assert_eq!(file_size(212_400), "212 KB");
+/// ```
+#[must_use]
+pub fn file_size(bytes: u64) -> String {
+    match bytes {
+        1 => return "1 byte".into(),
+        0..=999 => return format!("{bytes} bytes"),
+        _ => {}
+    }
+    let mut size = bytes as f64;
+    let mut unit = "";
+    for next in ["KB", "MB", "GB", "TB", "PB"] {
+        // What would be written as 1000 takes the next unit.
+        if size < 999.5 {
+            break;
+        }
+        size /= 1000.;
+        unit = next;
+    }
+    if size < 9.95 && unit != "KB" {
+        format!("{size:.1} {unit}")
+    } else {
+        format!("{size:.0} {unit}")
+    }
+}
 impl AttachmentItem {
     /// Uses the safe final filename for display. Supply a unique ID independent of it.
     pub fn new(id: impl Into<String>, name: impl AsRef<str>) -> Self {
@@ -126,8 +158,7 @@ impl AttachmentItem {
     }
     fn detail(&self) -> String {
         let size = match self.size {
-            Some(1) => "1 byte".to_owned(),
-            Some(n) => format!("{n} bytes"),
+            Some(n) => file_size(n),
             None => "Size unknown".to_owned(),
         };
         if self.busy {

@@ -68,10 +68,10 @@ impl NavigationNode {
         self.icon = icon;
         self
     }
-    /// Shows a count at the trailing edge.
+    /// Shows a count at the trailing edge. Zero shows none.
     #[must_use]
     pub fn with_unread(mut self, count: usize) -> Self {
-        self.unread = Some(count);
+        self.unread = (count > 0).then_some(count);
         self
     }
     /// Skips an unavailable destination or a loading placeholder. A retry row stays enabled.

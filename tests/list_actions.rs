@@ -197,3 +197,17 @@ fn the_application_selects_a_row_that_was_opened_elsewhere() {
     host.widget.set_selected_id(None);
     assert_eq!(host.widget.selected_index(), None);
 }
+
+#[test]
+fn a_person_before_a_row_tells_who_is_there_without_repeating_the_name() {
+    let mut list = List::new(vec![
+        ListRowItem::new("a", "Ada Lovelace").with_meta("09:44"),
+    ]);
+    let face = Avatar::new("Ada Lovelace").with_status(AvatarStatus::Online);
+    list.set_row_avatar("a", face);
+    let mut host = HeadlessHost::new(list, Theme::default_dark(), 320, 200, 1., false);
+    let tree = host.accessibility_tree();
+    let row = tree.find_by_name("Ada Lovelace").unwrap();
+    assert_eq!(row.description.as_deref(), Some("Online, 09:44"));
+    assert!(host.audit().is_empty());
+}

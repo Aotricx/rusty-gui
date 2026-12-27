@@ -53,6 +53,7 @@ pub struct MessageEnvelope {
     sender_id: String,
     sender: Shared<Button>,
     subject: String,
+    subject_shown: bool,
     avatar: Option<Shared<Avatar>>,
     timestamp: String,
     origin: String,
@@ -86,6 +87,7 @@ impl MessageEnvelope {
             } else {
                 display_text(subject).into_owned()
             },
+            subject_shown: true,
             avatar: None,
             timestamp: String::new(),
             origin: String::new(),
@@ -101,11 +103,14 @@ impl MessageEnvelope {
         header
     }
     fn compose(&mut self) {
-        let mut page = Column::new().push(
-            Text::new(&self.subject)
-                .weight(FontWeight::SemiBold)
-                .with_scale(1.35),
-        );
+        let mut page = Column::new();
+        if self.subject_shown {
+            page = page.push(
+                Text::new(&self.subject)
+                    .weight(FontWeight::SemiBold)
+                    .with_scale(1.35),
+            );
+        }
         let mut from = Row::new();
         if let Some(avatar) = &self.avatar {
             from = from.push_sized(avatar.clone(), Sizing::new(Length::Shrink, Length::Fill));
@@ -136,6 +141,13 @@ impl MessageEnvelope {
         self.page = page;
     }
 
+    /// Leaves the subject out where the page around it already says it, as in a conversation.
+    #[must_use]
+    pub fn with_subject_visible(mut self, visible: bool) -> Self {
+        self.subject_shown = visible;
+        self.compose();
+        self
+    }
     /// Places an optional face next to the sender.
     #[must_use]
     pub fn with_avatar(mut self, avatar: Avatar) -> Self {

@@ -408,22 +408,21 @@ impl List {
         self.selected
             .or_else(|| self.items.iter().position(|x| !x.disabled))
     }
-    fn stacked(&self, w: f32, ctx: &UiContext<'_>) -> bool {
-        self.excerpts && w < ctx.theme.spacing.s8 * 15.
+    /// Height of the words beside a title. With excerpts they share its line.
+    fn trailing_height(&self, ctx: &UiContext<'_>) -> f32 {
+        if self.excerpts {
+            font::line_height(copy_size(ctx))
+        } else {
+            ctx.theme.control_heights.xs
+        }
     }
-    fn metrics(&self, w: f32, ctx: &UiContext<'_>) -> (f32, f32, f32) {
+    fn metrics(&self, ctx: &UiContext<'_>) -> (f32, f32, f32) {
         let t = ctx.theme;
         let s = t.spacing;
         let dense = self.variant == ListVariant::Dense;
         let line = font::line_height(copy_size(ctx))
             + if self.descriptions {
                 s.s0_5 + font::line_height(t.type_scale.label) * if self.excerpts { 2. } else { 1. }
-            } else {
-                0.
-            };
-        let line = line
-            + if self.stacked(w, ctx) {
-                s.s1 + t.control_heights.xs
             } else {
                 0.
             };
@@ -483,75 +482,55 @@ impl List {
             } else {
                 0.
             }
-            + if mark.is_some_and(|a| a.icon.is_some()) {
-                s.s5 + s.s2
-            } else {
-                0.
-            };
+            + mark.map_or(0., |a| match (&a.avatar, a.icon) {
+                (Some(_), _) => t.control_heights.md + s.s3,
+                (None, Some(_)) => s.s5 + s.s2,
+                _ => 0.,
+            });
         r.x += start;
         r.width = (r.width - start).max(0.);
-        let stack = self.stacked(
-            self.rows.bounds.width
-                + if self.variant == ListVariant::Inset {
-                    2. * s.s2
-                } else {
-                    0.
-                },
-            ctx,
-        );
-        if stack {
-            r.height -= s.s1 + t.control_heights.xs;
-        }
+        let h = font::line_height(copy_size(ctx));
+        // One line of an excerpt stands in the middle, not where two would begin.
+        let two = item.description.as_ref().is_some_and(|v| {
+            self.excerpts && (v.contains('\n') || width(v, t.type_scale.label) > r.width)
+        });
+        let lines = if two { 2. } else { 1. };
+        let (gap_y, d) = if item.description.is_some() {
+            (s.s0_5, font::line_height(t.type_scale.label) * lines)
+        } else {
+            (0., 0.)
+        };
+        let top = r.center().y - (h + gap_y + d) * 0.5;
+        let middle = if self.excerpts {
+            top + h * 0.5
+        } else {
+            r.center().y
+        };
+        let high = self.trailing_height(ctx);
         let mut end = r.right();
-        let mut trailing = |text: &Option<String>, pad: f32| {
+        let mut trailing = |text: &Option<String>, pad: f32, most: f32| {
             let w = text.as_ref().map_or(0., |v| {
-                (width(v, t.type_scale.label) + pad).min(r.width * 0.25)
+                (width(v, t.type_scale.label).ceil() + pad).min(r.width * most)
             });
-            let slot = Rect::new(
-                end - w,
-                r.center().y - t.control_heights.xs * 0.5,
-                w,
-                t.control_heights.xs,
-            );
+            let slot = Rect::new(end - w, middle - high * 0.5, w, high);
             if w > 0. {
                 end -= w + s.s2;
             }
             slot
         };
-        let mut badge = trailing(&item.badge, s.s4);
-        let mut meta = trailing(&item.meta, 0.);
-        if stack {
-            end = r.right();
-            meta.width = item
-                .meta
-                .as_ref()
-                .map_or(0., |v| width(v, t.type_scale.label).min(r.width * 0.45));
-            badge.width = item.badge.as_ref().map_or(0., |v| {
-                (width(v, t.type_scale.label) + s.s4).min((r.width - meta.width - s.s2).max(0.))
-            });
-            meta.x = r.x;
-            badge.x = r.x
-                + if meta.width > 0. {
-                    meta.width + s.s2
-                } else {
-                    0.
-                };
-            meta.y = r.bottom() + s.s1 - r.height.min(s.s2);
-            badge.y = meta.y;
-        }
-        let h = font::line_height(copy_size(ctx));
-        let (gap_y, d) = if item.description.is_some() {
-            (
-                s.s0_5,
-                font::line_height(t.type_scale.label) * if self.excerpts { 2. } else { 1. },
-            )
+        // The time of a message ends its first line, so the status stands before it.
+        let (meta, badge) = if self.excerpts {
+            let meta = trailing(&item.meta, 0., 0.3);
+            (meta, trailing(&item.badge, s.s4, 0.3))
         } else {
-            (0., 0.)
+            let badge = trailing(&item.badge, s.s4, 0.25);
+            (trailing(&item.meta, 0., 0.4), badge)
         };
-        let title = Rect::new(r.x, r.center().y - (h + gap_y + d) * 0.5, end - r.x, h);
+        let title = Rect::new(r.x, top, end - r.x, h);
+        let below = if self.excerpts { r.width } else { title.width };
         [
             title,
-            Rect::new(r.x, title.bottom() + gap_y, title.width, d),
+            Rect::new(r.x, title.bottom() + gap_y, below, d),
             meta,
             badge,
         ]
@@ -562,11 +541,11 @@ impl Widget for List {
         self.id
     }
     fn measure(&self, c: Constraints, ctx: &UiContext<'_>) -> Size {
-        let (h, g, p) = self.metrics(c.max_width, ctx);
+        let (h, g, p) = self.metrics(ctx);
         full(c, Rows::extent(self.items.len(), h, g) + p * 2., ctx.theme)
     }
     fn layout(&mut self, r: Rect, ctx: &UiContext<'_>) -> LayoutNode {
-        let (h, g, pad) = self.metrics(r.width, ctx);
+        let (h, g, pad) = self.metrics(ctx);
         self.rows
             .layout(r.inset(Insets::all(pad)), self.items.len(), h, g);
         if std::mem::take(&mut self.reveal_selection) {
@@ -582,6 +561,7 @@ impl Widget for List {
                 self.rows.scroll(-self.rows.offset);
             }
         }
+        self.place_avatars(ctx);
         let mut root = self
             .rows
             .node(self.id, "List")
@@ -603,8 +583,11 @@ impl Widget for List {
                 );
                 continue;
             }
+            let face = self.accessory(i).and_then(|a| a.avatar.as_ref());
+            let presence = face.map(|a| a.description()).filter(|s| !s.is_empty());
             let description = [
                 self.accessory(i).filter(|a| a.unread).map(|_| "Unread"),
+                presence.as_deref(),
                 item.description.as_deref(),
                 item.meta.as_deref(),
                 item.badge.as_deref(),
@@ -699,7 +682,9 @@ impl Widget for List {
             if self.accessories.mark_column {
                 x += t.spacing.s4;
             }
-            if let Some(icon) = self.accessory(i).and_then(|a| a.icon) {
+            if let Some(face) = self.accessory(i).and_then(|a| a.avatar.as_ref()) {
+                face.paint(c, ctx);
+            } else if let Some(icon) = self.accessory(i).and_then(|a| a.icon) {
                 let side = t.spacing.s5;
                 super::draw_icon(
                     c,
@@ -739,12 +724,16 @@ impl Widget for List {
                             crate::FontWeight::Medium,
                             r.width,
                         );
-                        for j in 0..words.lines.len().min(2) {
+                        for j in 0..words
+                            .lines
+                            .len()
+                            .min((r.height / font::line_height(size)).round() as usize)
+                        {
                             let line = Rect::new(
                                 r.x,
-                                r.y + j as f32 * r.height * 0.5,
+                                r.y + j as f32 * font::line_height(size),
                                 r.width,
-                                r.height * 0.5,
+                                font::line_height(size),
                             );
                             if j == 1 && words.lines.len() > 2 {
                                 super::cut_line(c, line, &words, j, muted)

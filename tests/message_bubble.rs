@@ -50,3 +50,16 @@ fn grouped_messages_hide_identity_and_route_actions() {
         assert!(reply.borrow_mut().was_clicked());
     });
 }
+
+#[test]
+fn formatted_words_make_the_bubble_no_larger_than_plain_ones() {
+    let height = |body: Box<dyn Widget>| {
+        let bubble = MessageBubble::new(BubbleSide::Incoming, body);
+        let page = Column::new().push(bubble);
+        let mut host = HeadlessHost::new(page, Theme::default_dark(), 640, 480, 1., false);
+        host.layout().children[0].bounds.height
+    };
+    let plain = height(Box::new(Text::new("See the plan.")));
+    let view = MarkdownView::new("See the **plan**.").with_natural_size(true);
+    assert!((height(Box::new(view)) - plain).abs() < 8.);
+}

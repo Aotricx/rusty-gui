@@ -34,7 +34,7 @@ fn duplicate_names_and_late_size_keep_the_right_file() {
         assert!(
             h.accessibility_tree()
                 .iter()
-                .any(|n| n.description.as_deref() == Some("8192 bytes"))
+                .any(|n| n.description.as_deref() == Some("8 KB"))
         );
         h.perform_accessibility_action(second, &AccessAction::Press);
         assert_eq!(

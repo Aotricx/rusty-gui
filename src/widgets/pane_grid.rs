@@ -470,6 +470,11 @@ impl Widget for PaneGrid {
         } else {
             self.root.plan(&self.options, self.minimum, thickness);
             self.root.arrange(r, &mut self.panes, &mut self.handles);
+            // A divider that cannot move only separates.
+            self.handles.retain(|h| {
+                let (min, max) = h.travel();
+                max - min > 0.001
+            });
         }
         let ctx = self.context(c);
         let mut root = LayoutNode::new(self.id, "PaneGrid", WidgetRole::Container, r);

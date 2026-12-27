@@ -482,6 +482,7 @@ pub struct Container<W> {
     pub child: W,
     /// Padding, alignment and size limits.
     pub spec: ContainerSpec,
+    fill: bool,
 }
 impl<W: Widget> Container<W> {
     /// Creates an unpadded container.
@@ -489,7 +490,15 @@ impl<W: Widget> Container<W> {
         Self {
             child,
             spec: ContainerSpec::new(),
+            fill: false,
         }
+    }
+    /// Gives the content all the room inside the padding, as a page or a field needs. Without it
+    /// the content is as large as it wants to be. What the container asks for stays the same.
+    #[must_use]
+    pub fn with_fill(mut self) -> Self {
+        self.fill = true;
+        self
     }
     /// Sets content insets.
     #[must_use]
@@ -505,13 +514,13 @@ impl<W: Widget> Container<W> {
         self.spec.align_x = Alignment::Center;
         self
     }
-    fn item(&self, size: Size, c: &UiContext<'_>) -> ContainerChild {
+    fn item(&self, size: Size, sizing: Sizing, c: &UiContext<'_>) -> ContainerChild {
         let mut inner = Limits::loose(size).pad(self.spec.padding);
         if let Some(width) = self.spec.max_width {
             inner = inner.max_width(width);
         }
         ContainerChild::new(self.child.id(), "", WidgetRole::Container)
-            .with_sizing(Sizing::shrink())
+            .with_sizing(sizing)
             .with_intrinsic(self.child.measure(Constraints::loose(inner.max), c))
     }
 }
@@ -525,19 +534,24 @@ impl<W: Widget> Widget for Container<W> {
     }
     fn measure(&self, l: Constraints, c: &UiContext<'_>) -> Size {
         let size = Size::new(l.max_width, l.max_height);
+        let item = self.item(size, Sizing::shrink(), c);
         l.constrain(
-            measure_container(&self.spec, Limits::loose(size), Some(&self.item(size, c)))
-                .unwrap_or_default(),
+            measure_container(&self.spec, Limits::loose(size), Some(&item)).unwrap_or_default(),
         )
     }
     fn layout(&mut self, r: Rect, c: &UiContext<'_>) -> LayoutNode {
+        let sizing = if self.fill {
+            Sizing::fill()
+        } else {
+            Sizing::shrink()
+        };
         let child_rect = solve_container(
             self.id(),
             "Container",
             WidgetRole::Container,
             &self.spec,
             r,
-            Some(&self.item(r.size(), c)),
+            Some(&self.item(r.size(), sizing, c)),
         )
         .map_or(r, |o| o.child_rect);
         LayoutNode::new(self.id(), "Container", WidgetRole::Container, r)

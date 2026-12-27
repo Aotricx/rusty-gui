@@ -477,7 +477,9 @@ pub use agent_pointer::{AgentPointer, DesktopView, PointerStyle};
 pub use agent_run_model::{AgentRun, AgentRunAction, AgentRunStatus, AgentRunStep, AgentRunsDemo};
 pub use animated::{Collapse, Crossfade, Fade, Slide, SlideDirection};
 pub use animated_image::AnimatedImage;
-pub use attachment_tray::{AttachmentAction, AttachmentEvent, AttachmentItem, AttachmentTray};
+pub use attachment_tray::{
+    AttachmentAction, AttachmentEvent, AttachmentItem, AttachmentTray, file_size,
+};
 pub use avatar::{Avatar, AvatarPair, AvatarSize, AvatarStatus, avatar_initials, avatar_tint};
 pub use badge::{Badge, Chip, Dot, EmptyState, Notice, Tone};
 pub use balanced_grid::BalancedGrid;

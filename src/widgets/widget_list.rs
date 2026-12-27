@@ -276,7 +276,7 @@ impl<K: Clone + Eq + Hash> Widget for WidgetList<K> {
             let mut contents = Vec::new();
             if divider > 0. {
                 if let Some(h) = &mut self.history {
-                    contents.push(h.divider_node(full, divider));
+                    contents.push(h.divider_node(full, divider, c));
                 }
             }
             row.visible = true;

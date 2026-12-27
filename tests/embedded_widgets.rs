@@ -163,7 +163,7 @@ fn icons_pass_four_mode_probes() {
     for theme in [Theme::default_dark(), Theme::default_light()] {
         for compact in [false, true] {
             let grid = Grid(NEW.iter().map(|&n| Icon::new(n)).collect());
-            let mut host = HeadlessHost::new(grid, theme.clone(), 640, 120, 2.0, compact);
+            let mut host = HeadlessHost::new(grid, theme.clone(), 1_300, 120, 2.0, compact);
             assert!(host.audit().is_empty(), "compact={compact}");
         }
     }

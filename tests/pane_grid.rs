@@ -188,3 +188,19 @@ fn incompatible_maxima_are_reported_and_tiny_views_never_go_negative() {
         assert!(n.bounds.width >= 0. && n.bounds.right() <= 12.);
     }
 }
+
+#[test]
+fn a_divider_without_room_to_move_offers_no_slider() {
+    let mut grid = PaneGrid::new(Text::new("Places"));
+    let first = grid.first_pane();
+    assert!(grid.split(first, H, Text::new("Page")).is_some());
+    grid.set_limits(first, limits(200., 200.));
+    let mut h = host(grid);
+    h.layout();
+    near(h.widget.extent(first, H), 200.);
+    assert!(h.accessibility_tree().find_by_name("Resize").is_none());
+    assert!(h.audit().is_empty());
+    h.widget.set_limits(first, limits(200., 300.));
+    h.layout();
+    assert!(h.accessibility_tree().find_by_name("Resize").is_some());
+}

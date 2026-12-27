@@ -1,6 +1,6 @@
 //! Accessories belong to keys. Pointer and keyboard targets exist only for visible rows.
 use super::*;
-use crate::{IconName, LayerStack, MenuButton, MenuItem};
+use crate::{Avatar, AvatarSize, IconName, LayerStack, MenuButton, MenuItem};
 use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
 /// An independently enabled command beside a list row.
@@ -31,6 +31,7 @@ impl ListAction {
 #[derive(Debug, Default)]
 pub(super) struct Accessory {
     pub icon: Option<IconName>,
+    pub avatar: Option<Avatar>,
     pub unread: bool,
     actions: Vec<ListAction>,
     action_ids: Option<WidgetId>,
@@ -125,7 +126,8 @@ impl List {
             menu: None,
         }
     }
-    /// Reserves two lines for excerpts. On narrow rows status and time move below them.
+    /// Reserves two lines below the title for an excerpt. Status and time end the title's line, as
+    /// in a list of mails.
     #[must_use]
     pub fn with_excerpts(mut self, enabled: bool) -> Self {
         self.excerpts = enabled;
@@ -139,6 +141,33 @@ impl List {
     /// Shows an icon before the title.
     pub fn set_row_icon(&mut self, id: &str, icon: IconName) {
         self.accessories.items.entry(id.into()).or_default().icon = Some(icon);
+    }
+    /// Shows a person before the title, in place of an icon. The row reads the title and what the
+    /// status means, so the name on the avatar is not repeated.
+    pub fn set_row_avatar(&mut self, id: &str, avatar: Avatar) {
+        let avatar = avatar.with_size(AvatarSize::Md);
+        self.accessories.items.entry(id.into()).or_default().avatar = Some(avatar);
+    }
+    /// Places the faces of the rows that are seen.
+    pub(super) fn place_avatars(&mut self, ctx: &UiContext<'_>) {
+        let s = ctx.theme.spacing;
+        let side = ctx.theme.control_heights.md;
+        let before = s.s3
+            + if self.show_checks() { s.s5 + s.s2 } else { 0. }
+            + if self.accessories.mark_column {
+                s.s4
+            } else {
+                0.
+            };
+        for i in self.rows.visible() {
+            let row = self.body(i, ctx);
+            let side = side.min(row.height - s.s1);
+            let place = Rect::new(row.x + before, row.center().y - side * 0.5, side, side);
+            let info = self.accessories.items.get_mut(&self.items[i].id);
+            if let Some(face) = info.and_then(|a| a.avatar.as_mut()) {
+                face.layout(place, ctx);
+            }
+        }
     }
     fn commands(&self, i: usize) -> &[ListAction] {
         self.accessory(i).map_or(&[], |a| &a.actions)

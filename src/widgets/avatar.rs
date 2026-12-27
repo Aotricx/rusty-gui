@@ -139,7 +139,7 @@ impl Avatar {
         self.status_label = Some(label.into());
         self
     }
-    fn description(&self) -> String {
+    pub(super) fn description(&self) -> String {
         self.status_label
             .clone()
             .filter(|s| !s.trim().is_empty())

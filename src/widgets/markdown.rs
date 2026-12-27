@@ -122,6 +122,14 @@ fn target(ctx: &UiContext<'_>) -> f32 {
 }
 
 impl Page {
+    /// Where the content ends that reaches furthest to the right.
+    fn right(&self, code: &[Rect]) -> f32 {
+        let fills = self.fills.iter().map(|(r, _)| r);
+        let words = self.fragments.iter().map(|f| &f.rect);
+        let hits = self.hits.iter().map(|(r, _)| r);
+        let all = fills.chain(words).chain(hits).chain(code);
+        all.map(|r| r.right()).fold(0., f32::max)
+    }
     fn mark(&self, y: f32, tasks: usize) -> Mark {
         Mark {
             y,
@@ -434,6 +442,9 @@ pub struct MarkdownView {
     code: Vec<CodeBlock>,
     tasks: Vec<bool>,
     pub(super) fixed_tasks: bool,
+    /// Whether it is as large as its text, and what it measured last.
+    natural: bool,
+    measured: RefCell<Option<(Setting, f32)>>,
     offset: f32,
     limit: f32,
     active: Option<usize>,
@@ -774,6 +785,8 @@ impl MarkdownView {
             code,
             tasks,
             fixed_tasks: false,
+            natural: false,
+            measured: RefCell::new(None),
             offset: 0.,
             limit: 0.,
             active: None,
@@ -792,6 +805,7 @@ impl MarkdownView {
     /// position, ticked tasks and unchanged code blocks. Recompose before the next paint.
     pub(crate) fn set_document(&mut self, document: Document) {
         let old = std::mem::replace(&mut self.document, document);
+        self.measured.take();
         let mut previous = std::mem::take(&mut self.code)
             .into_iter()
             .zip(code_sources(&old));
@@ -839,6 +853,30 @@ impl MarkdownView {
         }
         self.clipboard = Some(shared);
         self
+    }
+    /// Makes the reader as large as its text, without room around it, for a message or a card
+    /// among other things on a page that scrolls. Without it the reader fills the room it gets
+    /// and scrolls by itself.
+    ///
+    /// ```
+    /// use rusty_gui::prelude::*;
+    ///
+    /// let words = MarkdownView::new("See the **plan**.").with_natural_size(true);
+    /// let _message = MessageBubble::new(BubbleSide::Incoming, words);
+    /// ```
+    #[must_use]
+    pub fn with_natural_size(mut self, natural: bool) -> Self {
+        self.natural = natural;
+        self.setting = None;
+        self.measured.take();
+        self
+    }
+    fn pad(&self, ctx: &UiContext<'_>) -> f32 {
+        if self.natural {
+            0.
+        } else {
+            ctx.theme.spacing.s2
+        }
     }
     /// Whether the last layout offered a link.
     pub(crate) fn has_links(&self) -> bool {
@@ -889,27 +927,52 @@ impl MarkdownView {
         self.bounds = Rect::new(0., 0., width, 0.);
         self.offset = 0.;
         self.compose(ctx);
-        self.limit + ctx.theme.spacing.s2 * 2.
+        self.limit + self.pad(ctx) * 2.
     }
 
     // Parents measuring a continuous page must leave selection and scroll intact.
     // Only the first measure or a reflow needs a scratch layout.
     pub(super) fn natural_height(&self, width: f32, ctx: &UiContext<'_>) -> f32 {
-        let pad = ctx.theme.spacing.s2 * 2.;
+        self.natural_size(width, ctx).height
+    }
+    fn natural_size(&self, width: f32, ctx: &UiContext<'_>) -> Size {
+        let pad = self.pad(ctx) * 2.;
         let inner = (width - pad).max(0.);
-        if let Some(s) = self.setting.as_ref() {
-            if s.whole && s.matches(inner, ctx, font::generation()) {
-                return s.height + pad;
+        let fonts = font::generation();
+        if !self.natural {
+            if let Some(s) = self.setting.as_ref() {
+                if s.whole && s.matches(inner, ctx, fonts) {
+                    return Size::new(width, s.height + pad);
+                }
             }
         }
-        Self::from_document(self.document.clone()).content_height(width, ctx)
+        if let Some((s, wide)) = self.measured.borrow().as_ref() {
+            if s.matches(inner, ctx, fonts) {
+                return Size::new(wide + pad, s.height + pad);
+            }
+        }
+        let mut scratch = Self::from_document(self.document.clone());
+        scratch.natural = self.natural;
+        scratch.content_height(width, ctx);
+        let left = self.pad(ctx);
+        let wide = if self.natural {
+            scratch.page.right(&scratch.code_rects) - left
+        } else {
+            inner
+        };
+        let Some(setting) = scratch.setting else {
+            return Size::new(width, pad);
+        };
+        let size = Size::new(wide + pad, setting.height + pad);
+        *self.measured.borrow_mut() = Some((setting, wide));
+        size
     }
 
     /// Brings the page to the current bounds and offset and returns its layout nodes. The
     /// document is only set again when something that shapes it changed.
     fn compose(&mut self, ctx: &UiContext<'_>) -> Vec<LayoutNode> {
         let t = ctx.theme;
-        let inner = self.bounds.inset(Insets::all(t.spacing.s2));
+        let inner = self.bounds.inset(Insets::all(self.pad(ctx)));
         let to = Point::new(inner.x, inner.y - self.offset);
         let fonts = font::generation();
         let kept = self
@@ -1338,6 +1401,16 @@ impl Widget for MarkdownView {
         self.id
     }
     fn measure(&self, c: Constraints, ctx: &UiContext<'_>) -> Size {
+        if self.natural {
+            let widest = ctx.theme.control_heights.md * 24.;
+            let width = if c.max_width.is_finite() {
+                c.max_width
+            } else {
+                widest
+            };
+            let size = self.natural_size(width, ctx);
+            return c.constrain(Size::new(size.width.ceil(), size.height.ceil()));
+        }
         full(
             c,
             if c.max_height.is_finite() {

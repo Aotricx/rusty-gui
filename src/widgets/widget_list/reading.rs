@@ -137,8 +137,14 @@ impl<K: Clone + Eq + Hash> WidgetList<K> {
 }
 
 impl<K: Eq + Hash> History<K> {
-    pub(super) fn divider_node(&mut self, mut r: Rect, height: f32) -> LayoutNode {
-        r.height = height;
+    pub(super) fn divider_node(
+        &mut self,
+        mut r: Rect,
+        height: f32,
+        c: &UiContext<'_>,
+    ) -> LayoutNode {
+        let edge = c.theme.spacing.s4.min(r.width * 0.25);
+        r = Rect::new(r.x + edge, r.y, r.width - 2. * edge, height);
         self.line = r;
         LayoutNode::new(self.divider, "Unread", WidgetRole::Text, r)
             .with_semantics(Semantics::new(AccessRole::Separator).named("Unread"))

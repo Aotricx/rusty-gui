@@ -444,7 +444,11 @@ impl Widget for NavStrip {
                 c.fill_rounded_rect(
                     a.pack_rect(
                         a.main_origin(r) + s.s3,
-                        a.cross_origin(r) + a.cross_size(r.size()) - s.s1,
+                        match a {
+                            // At the outer edge, clear of the count.
+                            Axis::Vertical => a.cross_origin(r) + s.s0_5,
+                            Axis::Horizontal => a.cross_origin(r) + a.cross_size(r.size()) - s.s1,
+                        },
                         a.main_size(r.size()) - s.s6,
                         s.s0_5,
                     ),

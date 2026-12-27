@@ -28,7 +28,7 @@ fn mailbox(width: u32, compact: bool, theme: Theme) -> (Host, Shared<PageColumns
             .column(
                 PageColumn::new(
                     "The bell",
-                    Column::new().push(TextBox::new().with_value("Hi")),
+                    Column::new().push(TextBox::new().with_label("Answer").with_value("Hi")),
                 )
                 .with_width(320., 320., 900.),
             ),
@@ -199,4 +199,15 @@ fn every_width_is_clean_in_both_themes() {
             }
         }
     }
+}
+
+#[test]
+fn a_page_taken_away_leaves_no_line_to_drag_beside_the_one_that_is_left() {
+    let (mut host, columns) = mailbox(390, true, Theme::default_dark());
+    columns.borrow_mut().set_hidden(2, true);
+    columns.borrow_mut().show(1);
+    host.layout();
+    let tree = host.accessibility_tree();
+    assert!(!tree.iter().any(|n| n.label.starts_with("Resize")));
+    assert!(host.audit().is_empty());
 }
