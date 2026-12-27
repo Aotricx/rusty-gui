@@ -257,7 +257,7 @@ const OFFER: &str = "<p>Dear Ada,</p><p>thank you for the visit. As promised, he
     Thursday between 9:00 and 12:00. The offer is valid until 30 June.</p><p>Kind regards<br>\
     Radia Perlman</p>";
 
-fn mails() -> Vec<Mail> {
+fn mails() -> (Vec<Mail>, Vec<Mail>) {
     let ada = "ada@example.com";
     let mail = |id, thread, folder, from: (&str, &str), subject: &str, body: &str, at| Mail {
         id,
@@ -485,7 +485,8 @@ fn mails() -> Vec<Mail> {
         ),
         (("Ken Thompson", "ken@example.com"), "Sound for the storm"),
     ];
-    for i in 0..60 {
+    let mut server = Vec::new();
+    for i in 0..96 {
         let (from, subject) = older[(i * 5) % older.len()];
         let when = at(
             -5 - (i as i64) * 2,
@@ -496,9 +497,21 @@ fn mails() -> Vec<Mail> {
                     and nothing has to be done now.";
         let id = 1_000 + i as u64;
         let folder = if i % 4 == 3 { "archive" } else { "inbox" };
-        all.push(mail(id, id, folder, from, subject, body, when));
+        if i < 60 {
+            all.push(mail(id, id, folder, from, subject, body, when));
+        } else {
+            let mut item = mail(id, id, "inbox", from, subject, body, when);
+            if i == 60 {
+                item.subject = "The old seating chart".into();
+                item.body = "The archive has the last plan of the hall.".into();
+                item.html = Some(
+                    r#"<p>The archive has the last plan of the hall.</p><img src="https://pictures.example.com/old-plan.png" alt="Seating chart">"#,
+                );
+            }
+            server.push(item);
+        }
     }
-    all
+    (all, server)
 }
 
 /// Comes when somebody looks for new mail.
@@ -1152,7 +1165,7 @@ pub fn sample() -> Data {
     data.background = super::background::sample();
     data.chats = chats();
     data.folders = folders();
-    data.mails = mails();
+    (data.mails, data.older_mail) = mails();
     data.waiting_mail = Some(waiting_mail(data.mails[2].clone()));
     data.notes = notes();
     data.files = files();
@@ -1321,6 +1334,7 @@ pub fn private() -> Data {
     data.folders.retain(|f| f.kind != FolderKind::Own);
     data.other_draft = None;
     data.waiting_mail = None;
+    data.older_mail.clear();
     data.threads.clear();
     data.tool_access = Default::default();
     data.events.retain(|e| e.calendar == 1);

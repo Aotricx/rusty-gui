@@ -249,3 +249,21 @@ fn row_commands_do_not_change_a_batch_selection() {
     assert_eq!(h.widget.selected_ids(), ["Grace", "Dorothy"]);
     assert!(!h.widget.was_activated());
 }
+
+#[test]
+fn reaching_the_end_and_appending_a_page_keeps_the_reader_in_place() {
+    let mut h = host(Theme::default_light(), true);
+    h.height = 170;
+    h.layout();
+    assert!(!h.widget.at_end());
+    h.click_on("Ada").unwrap();
+    h.press_key(Key::End);
+    h.layout();
+    assert!(h.widget.at_end());
+    let mut next = rows();
+    next.extend(["Evelyn", "Florence", "Betty"].map(|name| ListRowItem::new(name, name)));
+    h.widget.set_items(next);
+    h.layout();
+    assert!(!h.widget.at_end());
+    assert!(h.accessibility_tree().find_by_name("Dorothy").is_some());
+}

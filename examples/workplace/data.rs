@@ -496,6 +496,8 @@ pub struct Data {
     pub other_draft: Option<Mail>,
     /// A message on the server, until somebody looks for new mail.
     pub waiting_mail: Option<Mail>,
+    pub older_mail: Vec<Mail>,
+    pub picture_cache: super::letter::PictureCache,
     pub notes: Vec<Note>,
     pub files: Vec<Entry>,
     /// Attachments that are loaded already, so they also open without a connection.
@@ -558,6 +560,8 @@ impl Data {
             mails: vec![],
             other_draft: None,
             waiting_mail: None,
+            older_mail: Vec::new(),
+            picture_cache: Default::default(),
             notes: vec![],
             files: vec![],
             looked_at: vec![],

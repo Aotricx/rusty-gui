@@ -225,6 +225,7 @@ pub const SCREENS: &[(&str, &str)] = &[
     ("person", "Who somebody is"),
     ("participants", "Programs that take part in chats"),
     ("mail", "The inbox"),
+    ("older-mail", "Loading older mail"),
     ("mail-job", "Moving mail to the archive"),
     ("message", "A conversation"),
     ("receipt", "A missing delivery receipt"),
@@ -1025,6 +1026,7 @@ fn assemble(
             desk.go(Target::Place("chat"));
             desk.go(Target::Page("participants", 0));
         }
+        "older-mail" => desk.go(Target::Place("mail")),
         "message" => desk.go(Target::Mail(1)),
         "mail-job" => desk.go(Target::Command("mail-job")),
         "receipt" | "compose" => desk.go(Target::Command("compose")),
@@ -1068,6 +1070,18 @@ pub fn wait(host: &mut HeadlessHost<Root>, busy: &Cell<bool>) {
 pub fn arrive(host: &mut HeadlessHost<Root>, screen: &str) {
     settle(host);
     let done = match screen {
+        "older-mail" => {
+            if let Some(list) = host.accessibility_tree().find_by_name("Conversations") {
+                host.dispatch(&Event::Scroll {
+                    pos: list.bounds.center(),
+                    delta_y: 10000.,
+                    delta_x: 0.,
+                    modifiers: Modifiers::default(),
+                });
+                settle(host);
+            }
+            return;
+        }
         "receipt" => {
             let _ = host.click_on("To");
             host.type_text("ferry@example.com");

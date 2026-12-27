@@ -213,7 +213,23 @@ impl Mails {
 
 const READING_SIZES: [u16; 7] = [85, 100, 110, 125, 150, 175, 200];
 
+enum Older {
+    Idle,
+    Loading(f32),
+    Offline,
+}
+
+impl Data {
+    fn fetch_older(&mut self) {
+        let n = self.older_mail.len().min(18);
+        self.mails.extend(self.older_mail.drain(..n));
+        self.changed();
+    }
+}
+
 pub struct Mails {
+    older: Older,
+    footer: Slot,
     pub jobs: Shared<Jobs>,
     pending: Vec<Draft>,
     receipt: Option<Receipt>,
@@ -310,13 +326,15 @@ impl Mails {
         let zoom_slot = slot(Space::fixed(0., 0.));
         let tools = shared(ActionStrip::new());
         let operation = slot(Space::fixed(0., 0.));
+        let footer = slot(Space::fixed(0., 0.));
         let conversations = Column::new()
             .with_gap(0.)
             .push_sized(padded(above.clone(), s.s3, s.s2), rest())
             .push_sized(padded(filter.clone(), s.s3, s.s1), rest())
             .push_sized(operation.clone(), rest())
             .push_sized(nothing.clone(), rest())
-            .push_sized(pull.clone(), Sizing::fill());
+            .push_sized(pull.clone(), Sizing::fill())
+            .push_sized(footer.clone(), rest());
         let above_list = Row::new()
             .with_gap(s.s1)
             .push(check.clone())
@@ -374,6 +392,8 @@ impl Mails {
             pull,
             check,
             checking: None,
+            older: Older::Idle,
+            footer,
             seen_pictures: vec![],
             above,
             several: shared(ActionStrip::new()),
@@ -522,6 +542,73 @@ impl Mails {
             },
             None,
         );
+    }
+    fn unfiltered_inbox(&self, data: &Data) -> bool {
+        self.folder == "inbox"
+            && self.query.is_empty()
+            && self.filter.borrow().selected().unwrap_or("All") == "All"
+            && !data.is_starting()
+    }
+    /// The count and loading message share one line so the last conversation
+    /// stays visible while the next page arrives.
+    fn inbox_count(&self, data: &Data) {
+        if !self.unfiltered_inbox(data) {
+            put(&self.footer, Space::fixed(0., 0.));
+            return;
+        }
+        let label = match self.older {
+            Older::Offline => "Go online for older mail".to_owned(),
+            Older::Loading(_) => "Loading older mail…".to_owned(),
+            Older::Idle => {
+                let n = self.order.len();
+                let noun = if n == 1 {
+                    "conversation"
+                } else {
+                    "conversations"
+                };
+                format!(
+                    "{} {noun} · {} unread",
+                    super::usage::count(n as u64),
+                    super::usage::count(data.unread_in("inbox") as u64)
+                )
+            }
+        };
+        put(
+            &self.footer,
+            padded(Text::new(label).tone(Tone::Neutral), space().s3, space().s2),
+        );
+    }
+    fn older_mail(&mut self, root: &mut Root, event: &Event) {
+        let mut data = self.desk.store.borrow_mut();
+        let more = self.unfiltered_inbox(&data)
+            && !data.older_mail.is_empty()
+            && self.list.borrow().at_end();
+        if !more {
+            if matches!(self.older, Older::Idle) {
+                return;
+            }
+            self.older = Older::Idle;
+        } else if !data.online {
+            if matches!(self.older, Older::Offline) {
+                return;
+            }
+            self.older = Older::Offline;
+        } else if let Older::Loading(left) = &mut self.older {
+            if let Event::Tick { dt_ms } = event {
+                *left -= dt_ms;
+            }
+            if *left > 0. {
+                root.request_tick();
+                return;
+            }
+            self.older = Older::Idle;
+            data.fetch_older();
+        } else {
+            self.older = Older::Loading(LOOK_MS);
+            root.request_tick();
+        }
+        self.inbox_count(&data);
+        root.repaint();
     }
     fn loads_pictures(&self, data: &Data, mail: &Mail) -> bool {
         data.settings.remote_pictures
@@ -962,7 +1049,12 @@ impl Mails {
         let mut page_of = Column::new().with_gap(s.s6);
         for (i, mail) in all.iter().rev().enumerate() {
             let pictures = self.loads_pictures(&data, mail);
-            let (letter, body) = Letter::new(mail, pictures, self.reading_theme.as_ref());
+            let (letter, body) = Letter::new(
+                mail,
+                pictures,
+                &data.picture_cache,
+                self.reading_theme.as_ref(),
+            );
             let mut fields = vec![DeliveryField::new("To", mail.to.iter())];
             if !mail.cc.is_empty() {
                 fields.push(DeliveryField::new("Copy to", mail.cc.iter()));
@@ -1266,6 +1358,7 @@ impl Screen for Mails {
         Naming::react(&mut self.naming, root, &self.desk);
         LinkForm::react(&mut self.link, root);
         self.look_for_mail(root, event);
+        self.older_mail(root, event);
         if self.filter.borrow_mut().take_changed() {
             self.refresh();
         }
@@ -1500,6 +1593,7 @@ impl Screen for Mails {
         drop(tree);
 
         self.order = data.threads_in(self.folder, &self.query);
+        self.inbox_count(&data);
         let filter = self.filter.borrow().selected().unwrap_or("All").to_owned();
         if filter != "All" {
             // What is read stays in sight, though it stops being unread by that.

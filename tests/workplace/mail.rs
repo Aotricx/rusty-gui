@@ -598,3 +598,76 @@ fn a_mail_job_keeps_going_while_reading_chat() {
     press(&mut host, "Undo");
     assert_eq!(mails_in(&store.borrow(), "inbox"), before);
 }
+
+#[test]
+fn reaching_the_end_loads_one_older_page_and_waits_for_a_connection() {
+    for compact in [false, true] {
+        let (mut host, store) = start("mail", Theme::default_dark(), compact);
+        let before = mails_in(&store.borrow(), "inbox");
+        let bottom = |host: &mut HeadlessHost<Root>| {
+            let pos = host
+                .accessibility_tree()
+                .find_by_name("Conversations")
+                .unwrap()
+                .bounds
+                .center();
+            host.dispatch(&Event::Scroll {
+                pos,
+                delta_x: 0.,
+                delta_y: 10000.,
+                modifiers: Modifiers::default(),
+            });
+            settle(host);
+        };
+        bottom(&mut host);
+        assert!(there(&mut host, "Loading older mail…"));
+        assert!(host.audit().is_empty());
+        store.borrow_mut().set_online(false);
+        host.step_tick(3000.);
+        settle(&mut host);
+        assert_eq!(mails_in(&store.borrow(), "inbox"), before);
+        store.borrow_mut().set_online(true);
+        settle(&mut host);
+        host.step_tick(2000.);
+        settle(&mut host);
+        let next = mails_in(&store.borrow(), "inbox");
+        assert!(next > before);
+        assert!(!there(&mut host, "Loading older mail…"));
+        bottom(&mut host);
+        host.step_tick(2000.);
+        settle(&mut host);
+        assert!(mails_in(&store.borrow(), "inbox") > next);
+        bottom(&mut host);
+        assert!(!there(&mut host, "Loading older mail…"));
+    }
+}
+
+#[test]
+fn clearing_cached_mail_pictures_leaves_sender_permissions_alone() {
+    let (mut host, store) = wide("message");
+    press(&mut host, "Always from Radia Perlman");
+    press(&mut host, "Settings");
+    press(&mut host, "Search settings");
+    host.type_text("picture cache");
+    settle(&mut host);
+    assert!(there(&mut host, "1 picture · 4.1 MB"));
+    press(&mut host, "Clear cache");
+    assert!(there(&mut host, "No pictures cached"));
+    assert!(!store.borrow().settings.pictures_from.is_empty());
+}
+
+#[test]
+fn only_requested_pictures_count_as_failed() {
+    let (mut host, store) = wide("older-mail");
+    host.step_tick(1500.);
+    settle(&mut host);
+    press(&mut host, "Search in this folder");
+    host.type_text("old seating chart");
+    settle(&mut host);
+    press(&mut host, "Grace Hopper");
+    assert!(there(&mut host, "Pictures are not loaded"));
+    assert!(store.borrow().picture_cache.is_empty());
+    press(&mut host, "Show pictures");
+    assert!(there(&mut host, "Seating chart · Picture unavailable"));
+    assert!(store.borrow().picture_cache.summary().contains("1 failed"));
+}

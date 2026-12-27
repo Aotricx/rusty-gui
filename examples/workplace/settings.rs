@@ -226,6 +226,8 @@ pub struct Settings {
     pictures: Shared<Switch>,
     /// Senders whose pictures are loaded.
     trusted: Shared<TagInput>,
+    cache: Slot,
+    clear_cache: Shared<Button>,
     services: Vec<Service>,
     accounts: super::accounts::Actions,
 }
@@ -305,6 +307,8 @@ impl Settings {
         let note_previews = shared(Switch::new("").with_checked(prefs.note_previews));
         let group_mail = shared(Switch::new("").with_checked(data.settings.group_mail));
         let pictures = shared(Switch::new("").with_checked(data.settings.remote_pictures));
+        let cache = slot(Space::fill());
+        let clear_cache = shared(Button::new("Clear cache"));
         let trusted = shared(
             TagInput::new(data.settings.pictures_from.clone())
                 .with_label("Trusted senders")
@@ -396,6 +400,7 @@ impl Settings {
                         .with_label_above(),
                 )
                 .aliases("remote images privacy"),
+                Item::new("Picture cache", cache.clone()).aliases("clear storage remote images"),
             ],
             vec![
                 Item::field(
@@ -495,6 +500,8 @@ impl Settings {
             group_mail,
             pictures,
             trusted,
+            cache,
+            clear_cache,
             online: shared(Button::new("Go online")),
             services: vec![],
             accounts: super::accounts::Actions::new(),
@@ -714,6 +721,10 @@ impl Screen for Settings {
         }
 
         let mut data = self.desk.store.borrow_mut();
+        if self.clear_cache.borrow_mut().was_clicked() {
+            data.clear_picture_cache();
+            self.desk.say("Picture cache cleared", None);
+        }
         if self.trusted.borrow_mut().take_changed() {
             let now = self.trusted_now();
             let before = std::mem::replace(&mut data.settings.pictures_from, now);
@@ -811,9 +822,21 @@ impl Screen for Settings {
             data.changed();
         }
     }
+    fn open(&mut self, _: &Target) {
+        // A trusted image can enter the cache just by opening a message.
+        self.refresh();
+    }
     fn refresh(&mut self) {
         let store = self.desk.store.clone();
         let data = store.borrow();
+        self.clear_cache
+            .borrow_mut()
+            .set_disabled(data.picture_cache.is_empty());
+        put(
+            &self.cache,
+            FormRow::new("Picture cache", self.clear_cache.clone())
+                .with_description(data.picture_cache.summary()),
+        );
         self.offline.borrow_mut().set_checked(!data.online);
         if self.trusted_now() != data.settings.pictures_from {
             let mut field = self.trusted.borrow_mut();

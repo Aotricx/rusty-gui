@@ -508,3 +508,15 @@ The number on **Extensions** counts installed extensions with an update
 available. Open **Tide clock** and choose **Test extension** or **Restart**.
 The card shows what is happening. When the panel is ready again, **View log**
 shows the result.
+
+## Older mail and saved pictures
+
+Scroll to the end of the unfiltered **Inbox**. The count gives way to a
+loading message while the sample server supplies another page. If you go
+offline, the list waits for a connection and keeps your place.
+
+Show pictures in **Offer for the lamps**. Under **Settings → Mail**, the
+picture cache shows how many pictures it holds and how much memory they use.
+**The old seating chart** in the next page of mail has a missing picture.
+Allow it to load to see the failure count. **Clear cache** removes the cached
+pictures and failures and keeps the list of trusted senders.
