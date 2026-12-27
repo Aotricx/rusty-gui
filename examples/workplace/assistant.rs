@@ -1,7 +1,11 @@
 //! The assistant. Each thread owns a draft. Only the visible turns need widgets.
 use super::{data::*, parts::*};
 use rusty_gui::prelude::*;
-use std::{cell::RefCell, collections::HashMap, rc::Rc};
+use std::{
+    cell::RefCell,
+    collections::{HashMap, HashSet},
+    rc::Rc,
+};
 
 /// The frame delivers words even when another place is open. Re-arm after pointer
 /// events too, and stop the clock when offline or when the last answer finishes.
@@ -39,7 +43,7 @@ fn waiting(turn: &Turn) -> bool {
 
 type Approvals = Rc<RefCell<HashMap<usize, Shared<Confirmation>>>>;
 
-fn turn_view(thread: &Thread, i: usize, approvals: &Approvals) -> Box<dyn Widget> {
+fn turn_view(thread: &Thread, i: usize, approvals: &Approvals, stopped: bool) -> Box<dyn Widget> {
     let s = space();
     match &thread.turns[i] {
         Turn::Me { text, files, .. } => {
@@ -81,7 +85,7 @@ fn turn_view(thread: &Thread, i: usize, approvals: &Approvals) -> Box<dyn Widget
             }
             if *coming {
                 reply = reply.push(StatusPill::new(ActivityState::Working));
-            } else if text.is_empty() {
+            } else if stopped {
                 reply = reply.push(Text::new("Stopped").tone(Tone::Neutral));
             }
             Box::new(reply)
@@ -124,6 +128,8 @@ pub struct Assistant {
     turns: usize,
     streaming: bool,
     approvals: Approvals,
+    stopped: Rc<RefCell<HashSet<(u64, usize)>>>,
+    files: HashMap<u64, Attached>,
     again: Shared<Button>,
     offline: Slot,
     connect: Shared<Button>,
@@ -201,6 +207,8 @@ impl Assistant {
             turns: 0,
             streaming: false,
             approvals,
+            stopped: Rc::default(),
+            files: HashMap::new(),
             again,
             offline,
             connect: shared(Button::new("Reconnect")),
@@ -244,6 +252,7 @@ impl Assistant {
         put(&self.draft, self.input.clone());
         let store = self.desk.store.clone();
         let approvals = self.approvals.clone();
+        let stopped = self.stopped.clone();
         let again = self.again.clone();
         let make = move |&i: &usize| -> Box<dyn Widget> {
             let data = store.borrow();
@@ -259,7 +268,7 @@ impl Assistant {
             } else if i == thread.turns.len() {
                 Box::new(Row::new().push(again.clone()))
             } else {
-                turn_view(thread, i, &approvals)
+                turn_view(thread, i, &approvals, stopped.borrow().contains(&(id, i)))
             };
             Box::new(padded(row, s.s4, s.s1))
         };
@@ -312,10 +321,11 @@ impl Assistant {
         if data.online && data.ask_with(id, &question.text, files.clone()) {
             return;
         }
-        if data.online {
-            self.desk
-                .trouble("Could not send. Check the thread and try again.");
-        }
+        self.desk.trouble(if data.online {
+            "Could not send. Check the thread and try again."
+        } else {
+            "Question kept. Reconnect to send it."
+        });
         let mut input = self.input.borrow_mut();
         input.set_value(question.text);
         for file in &files {
@@ -381,30 +391,13 @@ impl Screen for Assistant {
             .attach
             .borrow_mut()
             .take_activated()
-            .and_then(|key| key.parse().ok());
+            .and_then(|key| key.parse::<u64>().ok());
         if let Some(key) = picked {
-            let data = self.desk.store.borrow();
-            if let Some(file) = data.file(key) {
+            if let Some(file) = self.files.get(&key) {
                 let mut input = self.input.borrow_mut();
-                let mut name = file.name.clone();
-                if data
-                    .files
-                    .iter()
-                    .any(|f| f.id != key && f.name == file.name)
-                {
-                    name = data
-                        .path(Some(key))
-                        .iter()
-                        .map(|entry| entry.name.as_str())
-                        .collect::<Vec<_>>()
-                        .join(" / ");
-                }
-                if !input.attachments().contains(&name) {
-                    self.staged
-                        .entry(id)
-                        .or_default()
-                        .push(Attached::new(&name, file.bytes));
-                    input.add_attachment(name);
+                if !input.attachments().contains(&file.name) {
+                    self.staged.entry(id).or_default().push(file.clone());
+                    input.add_attachment(&file.name);
                 }
             }
             root.repaint();
@@ -415,6 +408,9 @@ impl Screen for Assistant {
         } else if self.again.borrow_mut().was_clicked() {
             self.retry(id);
         } else if self.input.borrow_mut().take_stop_requested() {
+            if let Some(i) = self.turns.checked_sub(1) {
+                self.stopped.borrow_mut().insert((id, i));
+            }
             self.desk.store.borrow_mut().stop(id);
             root.repaint();
         }
@@ -504,6 +500,12 @@ impl Screen for Assistant {
                 .push(self.connect.clone());
             put(&self.offline, padded(line, s.s4, s.s2));
         }
+        if current.is_none() && self.open.take().is_some() {
+            self.columns.borrow_mut().show(0);
+            self.columns.borrow_mut().set_title(1, "");
+            self.history.borrow_mut().set_keys([]);
+            put(&self.draft, Space::fixed(0., 0.));
+        }
         if let Some(thread) = current {
             if self.open != Some(thread.id) {
                 self.show(thread);
@@ -518,20 +520,27 @@ impl Screen for Assistant {
         let store = self.desk.store.clone();
         let data = store.borrow();
         let files = data.files.iter().filter(|f| f.what != Stored::Folder);
+        let mut names = HashSet::new();
+        let duplicates: HashSet<_> = files
+            .clone()
+            .filter_map(|file| {
+                let name = file.name.as_str();
+                (!names.insert(name)).then_some(name)
+            })
+            .collect();
+        self.files.clear();
         let items = files.map(|file| {
-            let mut label = file.name.clone();
-            if data
-                .files
-                .iter()
-                .any(|f| f.id != file.id && f.name == label)
-            {
-                label = data
-                    .path(Some(file.id))
+            let label = if duplicates.contains(file.name.as_str()) {
+                data.path(Some(file.id))
                     .iter()
                     .map(|entry| entry.name.as_str())
                     .collect::<Vec<_>>()
-                    .join(" / ");
-            }
+                    .join(" / ")
+            } else {
+                file.name.clone()
+            };
+            self.files
+                .insert(file.id, Attached::new(&label, file.bytes));
             MenuItem::action(file.id.to_string(), label)
         });
         *self.attach.borrow_mut() =

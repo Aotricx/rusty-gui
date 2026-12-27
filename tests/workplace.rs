@@ -141,6 +141,7 @@ fn assistant_stops_mid_answer_then_tries_again_without_losing_the_next_draft() {
     host.dispatch(&Event::PointerMove(Point::new(20., 20.)));
     host.step_tick(160.).unwrap();
     press(&mut host, "Stop generating");
+    assert!(there(&mut host, "Stopped"));
     let partial = store.borrow().threads[0].turns.last().unwrap().clone();
     assert!(matches!(&partial, Turn::Reply(text, false) if !text.is_empty()));
     press(&mut host, "Ask the assistant");
@@ -324,4 +325,43 @@ fn assistant_thread_search_finds_a_match_and_recovers_from_no_matches() {
     assert!(there(&mut host, "No matching threads."));
     host.press_key(Key::Backspace);
     assert!(there(&mut host, "A shorter text about the tides"));
+}
+
+#[test]
+fn assistant_continues_while_the_reader_is_in_mail() {
+    let (mut host, store) = wide("assistant");
+    press(&mut host, "New thread");
+    press(&mut host, "Ask the assistant");
+    host.type_text("Today");
+    host.press_key(Key::Enter);
+    press(&mut host, "Mail");
+    assert!(there(&mut host, "Write a mail"));
+    assert!(!store.borrow().threads[0].coming.is_empty());
+    host.step_tick(4_000.).unwrap();
+    assert!(store.borrow().threads[0].coming.is_empty());
+}
+
+#[test]
+fn assistant_can_reach_the_last_of_many_threads_with_the_keyboard() {
+    let (mut host, store) = start("assistant", Theme::default_dark(), true);
+    {
+        let mut data = store.borrow_mut();
+        let sample = data.threads[1].clone();
+        data.threads = (0..80)
+            .map(|i| app::data::Thread {
+                id: 600 + i,
+                title: format!("Room {i}"),
+                ..sample.clone()
+            })
+            .collect();
+        data.changed();
+    }
+    settle(&mut host);
+    press(&mut host, "Find a thread");
+    host.press_key(Key::Tab);
+    host.press_key(Key::End);
+    host.press_key(Key::Enter);
+    settle(&mut host);
+    assert!(there(&mut host, "Room 79"));
+    assert!(there(&mut host, "Ask the assistant"));
 }
