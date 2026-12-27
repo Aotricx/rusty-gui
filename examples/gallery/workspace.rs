@@ -109,6 +109,7 @@ pub(super) fn permission() -> Confirmation {
         "Allow the survey team to read the attached files.",
     )
     .with_tool("Field notes")
+    .with_always_allowed(false)
 }
 
 pub(super) fn models() -> ModelPicker {

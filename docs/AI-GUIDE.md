@@ -162,6 +162,7 @@ All of them treat text from a model as untrusted, queue what the person did (`wh
 
 | Need | Widget | Key Constructors & Methods |
 |---|---|---|
+| One-time approval | `Confirmation` | `Confirmation::new(title, detail).with_always_allowed(false).with_autofocus(true)` keeps Deny first. Consume `take_decision()` once per card. See [review](../examples/assistant_review.rs). |
 | Two to four answers side by side | `ResponseCompare` | `ResponseCompare::new(vec![ComparedAnswer::new("a", "Swift 3")])`, `with_blind(true)`, `push_text` while it streams, `set_state`, `CompareEvent::{Voted, Stop, Retry}` |
 | How sure a model was of each word | `TokenView` | `TokenView::new(vec![ScoredToken::new("Paris", 0.92)])`, `with_branching(true)` for `TokenEvent` |
 | Prompt with variables to fill in | `PromptTemplate` | `PromptTemplate::new("Write to {{name}}")` `.with_variable(PromptVariable::new("name"))`, `problem(name)`, `rendered()`, `take_submitted()` |

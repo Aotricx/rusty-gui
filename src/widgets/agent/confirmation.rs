@@ -93,6 +93,7 @@ pub struct Confirmation {
     risk: RiskLevel,
     state: ConfirmationState,
     decision: Option<Decision>,
+    always_allowed: bool,
     autofocus: bool,
     /// Took focus by itself, so the key hint has two wordings of possibly different height.
     guarded: bool,
@@ -115,12 +116,20 @@ impl Confirmation {
             risk: RiskLevel::Medium,
             state: ConfirmationState::Pending,
             decision: None,
+            always_allowed: true,
             autofocus: false,
             guarded: false,
             armed: true,
             scroll: 0.,
             overflow: None,
         }
+    }
+    /// Whether this request can grant lasting permission (default true).
+    /// When false even a delayed Always Allow decision is ignored.
+    #[must_use]
+    pub fn with_always_allowed(mut self, allowed: bool) -> Self {
+        self.always_allowed = allowed;
+        self
     }
     /// Names the tool being requested.
     #[must_use]
@@ -155,7 +164,7 @@ impl Confirmation {
     }
     /// Programmatically resolves the request.
     pub fn resolve(&mut self, decision: Decision) {
-        if self.state != ConfirmationState::Pending {
+        if !self.pending() || (!self.always_allowed && decision == Decision::AlwaysAllow) {
             return;
         }
         self.state = match decision {
@@ -290,33 +299,45 @@ impl Confirmation {
             );
             return y + m.row;
         }
-        const ARMED: &str = "Keys: Y approve · N deny · A always allow";
-        const UNARMED: &str = "Keys: N deny · Tab enables Y approve and A always allow";
+        let (armed, unarmed) = if self.always_allowed {
+            (
+                "Keys: Y approve · N deny · A always allow",
+                "Keys: N deny · Tab enables Y approve and A always allow",
+            )
+        } else {
+            (
+                "Keys: Y approve · N deny",
+                "Keys: N deny · Tab enables Y approve",
+            )
+        };
         let hint = if scrolls {
             "Scroll or Page Down to read all"
         } else if self.armed {
-            ARMED
+            armed
         } else {
-            UNARMED
+            unarmed
         };
         let mut hint_h = d.para(ix, y, iw, hint, m.label, p.muted);
         if self.guarded && !scrolls {
             // Arming must not move the buttons under a press.
-            let other = if self.armed { UNARMED } else { ARMED };
+            let other = if self.armed { unarmed } else { armed };
             hint_h = hint_h.max(para_height(other, m.label, iw));
         }
         y += hint_h + s.s2;
-        let specs = [
+        let mut specs = vec![
             (DENY, "Deny", ButtonVariant::Secondary, "N"),
             (ALWAYS, "Always allow", ButtonVariant::Ghost, "A"),
             (APPROVE, "Approve", ButtonVariant::Primary, "Y"),
         ];
+        if !self.always_allowed {
+            specs.retain(|item| item.0 != ALWAYS);
+        }
         let widths: Vec<f32> = specs
             .iter()
             .map(|(_, l, _, _)| (text_width(l, m.copy) + s.s3 * 2.).max(m.row))
             .collect();
         let gap = m.gap.max(s.s2);
-        let total: f32 = widths.iter().sum::<f32>() + gap * 2.;
+        let total: f32 = widths.iter().sum::<f32>() + gap * (specs.len() - 1) as f32;
         let mut x = ix + (iw - total).max(0.);
         for (i, (key, label, variant, hint)) in specs.iter().enumerate() {
             if total > iw && x > ix && x + widths[i] > ix + iw {
@@ -425,7 +446,7 @@ impl Model for Confirmation {
     fn activate(&mut self, key: u64, _ctx: &UiContext<'_>) -> EventResponse {
         let decision = match key {
             DENY => Decision::Deny,
-            ALWAYS => Decision::AlwaysAllow,
+            ALWAYS if self.always_allowed => Decision::AlwaysAllow,
             APPROVE => Decision::Approve,
             _ => return EventResponse::IGNORED,
         };
@@ -436,7 +457,8 @@ impl Model for Confirmation {
         }
     }
     fn pre_event(&mut self, e: &Event, ctx: &UiContext<'_>) -> Option<EventResponse> {
-        if matches!(e, Event::PointerDown { .. }) {
+        if matches!(e, Event::PointerDown { pos, .. } if self.shell.bounds.contains_half_open(*pos))
+        {
             // A press is the user choosing this card: nothing left to steal, keys may approve.
             self.autofocus = false;
             self.armed = true;
@@ -479,11 +501,18 @@ impl Model for Confirmation {
         ) {
             self.armed = true;
         }
+        // Assistive focus alone must not allow a held Enter to choose a positive stop.
+        if !self.armed
+            && matches!(key, Key::Enter | Key::Character(' '))
+            && self.shell.nav.focus_key(ctx, self.shell.id) != Some(DENY)
+        {
+            return Some(EventResponse::HANDLED_REPAINT);
+        }
         let decision = match key {
             Key::Character('y' | 'Y' | 'a' | 'A') if !self.armed => return None,
             Key::Character('y' | 'Y') => Decision::Approve,
             Key::Character('n' | 'N') | Key::Escape => Decision::Deny,
-            Key::Character('a' | 'A') => Decision::AlwaysAllow,
+            Key::Character('a' | 'A') if self.always_allowed => Decision::AlwaysAllow,
             _ => return None,
         };
         self.resolve(decision);

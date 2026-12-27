@@ -1350,3 +1350,85 @@ fn queue_touch_targets_keep_their_gap() {
     assert!(remove.x - edit.right() >= 8. - 0.01);
     assert!(h.audit().is_empty(), "{:#?}", h.audit());
 }
+
+#[test]
+fn one_time_approval_has_only_two_choices_and_ignores_late_input() {
+    for theme in [Theme::default_light(), Theme::default_dark()] {
+        for (width, compact) in [(560, false), (320, true), (390, true)] {
+            let mut h = HeadlessHost::new(
+                confirm().with_autofocus(true).with_always_allowed(false),
+                theme.clone(),
+                width,
+                480,
+                2.,
+                compact,
+            );
+            assert!(h.audit().is_empty(), "{:?}", h.audit());
+            assert!(!has(&mut h, "Always allow"));
+            assert!(h.widget.always_bounds().is_none());
+            let yes = node(&mut h, "Approve");
+            let no = node(&mut h, "Deny");
+            if compact {
+                assert!(yes.bounds.x - no.bounds.right() >= theme.spacing.touch_gap);
+            }
+            h.dispatch(&Event::FocusGained);
+            h.dispatch(&key(Key::Character('y')));
+            h.perform_accessibility_action(yes.id, &AccessAction::Focus);
+            for _ in 0..2 {
+                h.dispatch(&key(Key::Enter));
+            }
+            h.widget.resolve(Decision::AlwaysAllow);
+            assert_eq!(h.widget.take_decision(), None);
+            h.dispatch(&key(Key::Home));
+            h.dispatch(&key(Key::Tab));
+            h.dispatch(&key(Key::Character('A')));
+            assert_eq!(h.widget.take_decision(), None);
+            h.dispatch(&down(yes.bounds.center()));
+            h.dispatch(&key(Key::Escape));
+            h.dispatch(&up(yes.bounds.center()));
+            h.perform_accessibility_action(yes.id, &AccessAction::Press);
+            assert_eq!(h.widget.take_decision(), Some(Decision::Deny));
+            assert_eq!(h.widget.take_decision(), None);
+        }
+    }
+}
+
+#[test]
+fn one_time_detail_pages_without_moving_approve() {
+    for compact in [true, false] {
+        let mut h = HeadlessHost::new(
+            Confirmation::new("Publish", "Review this change. ".repeat(180))
+                .with_always_allowed(false),
+            Theme::default_light(),
+            320,
+            340,
+            2.,
+            compact,
+        );
+        focus(&mut h);
+        let yes = node(&mut h, "Approve").bounds;
+        assert!(h.dispatch(&key(Key::PageDown)).handled);
+        assert_eq!(node(&mut h, "Approve").bounds, yes);
+        if compact {
+            click(&mut h, yes.center());
+        } else {
+            h.dispatch(&key(Key::Tab));
+            h.dispatch(&key(Key::Enter));
+        }
+        assert_eq!(h.widget.take_decision(), Some(Decision::Approve));
+    }
+}
+
+#[path = "common/finger.rs"]
+mod finger;
+
+#[test]
+fn one_time_approval_responds_to_a_finger() {
+    let mut f = finger::Finger::new(
+        confirm().with_always_allowed(false),
+        rusty_gui::platform::portable::TouchFeel::Ios,
+    );
+    let at = f.app.host.widget.approve_bounds().unwrap().center();
+    f.tap(at.x, at.y);
+    assert_eq!(f.app.host.widget.take_decision(), Some(Decision::Approve));
+}
