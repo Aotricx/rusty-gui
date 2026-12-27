@@ -216,7 +216,7 @@ fn a_folder_is_marked_as_read() {
 #[test]
 fn the_list_shows_only_unread_flagged_or_those_with_files() {
     let (mut host, _) = wide("mail");
-    let mut rows = |host: &mut HeadlessHost<Root>, filter: &str| {
+    let rows = |host: &mut HeadlessHost<Root>, filter: &str| {
         press(host, filter);
         assert!(host.audit().is_empty(), "{:?}", host.audit());
         let tree = host.accessibility_tree();
@@ -320,8 +320,7 @@ fn a_link_is_added_and_changed() {
         let to = middle(&mut host, AccessRole::TreeItem, "Archive");
         button(&mut host, to, true, PLAIN);
         button(&mut host, to, false, PLAIN);
-        let body = store.borrow().mails.last().unwrap().body.clone();
-        body
+        store.borrow().mails.last().unwrap().body.clone()
     };
     assert_eq!(
         change("grace@example.com"),
