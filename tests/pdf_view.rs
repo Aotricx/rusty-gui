@@ -678,6 +678,9 @@ fn grouped_notes_keep_their_author_and_follow_the_sheet() {
             click_at(&mut h, pin.center());
             place(&mut h, "Check tides · Ada Lovelace");
             assert!(h.audit().is_empty(), "{:?}", h.audit());
+            let next = place(&mut h, "Next note");
+            let highlight = h.widget.page_rect(2, lines[0]).unwrap();
+            assert!(next.bottom() <= highlight.y || next.y >= highlight.bottom());
             click(&mut h, "Next note");
             let id = h
                 .accessibility_tree()

@@ -1097,6 +1097,17 @@ impl PdfView {
                 let count = self.texts.get(&page).map_or(0, |r| r.links.len());
                 (0..count).map(move |n| (page, n))
             })
+            // An edge of the next sheet can be visible without any of its
+            // links. Do not scroll past controls on this one to reach them.
+            .filter(|&(page, n)| {
+                page == self.page
+                    || self
+                        .texts
+                        .get(&page)
+                        .and_then(|read| read.links.get(n))
+                        .and_then(|link| self.page_rect(page, link.rect))
+                        .is_some()
+            })
             .collect();
         let now = self.link.and_then(|l| all.iter().position(|x| *x == l));
         let next = match (now, back) {
