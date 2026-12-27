@@ -1,4 +1,5 @@
-//! Whether the desktop is set to dark colors, as Linux desktops tell programs.
+//! Whether the desktop is set to dark colors, and where its window buttons are, as Linux desktops
+//! tell programs.
 //!
 //! The settings portal answers for every desktop. A desktop that has no preference counts as
 //! light, which is what its light mode says, unless its GTK theme is a dark one.
@@ -23,6 +24,35 @@ pub fn prefers_dark() -> Option<bool> {
         .or_else(|| dark(gsettings))
 }
 
+/// Whether windows of this desktop have their Close button at the left. `None` when the desktop
+/// does not say.
+///
+/// Desktops publish the order of the buttons for GTK programs, Plasma included. The first way
+/// costs a moment, the second starts a short program.
+#[must_use]
+pub fn close_on_left() -> Option<bool> {
+    let published = || super::x11_scale::published(b"Gtk/DecorationLayout");
+    let stored = || {
+        let layout = gsettings("org.gnome.desktop.wm.preferences", "button-layout")?;
+        Some(layout.as_str()?.to_owned())
+    };
+    published()
+        .as_deref()
+        .and_then(layout_left)
+        .or_else(|| stored().as_deref().and_then(layout_left))
+}
+
+/// The side of Close in a layout like `close,minimize:menu`: before the colon is the left.
+fn layout_left(layout: &str) -> Option<bool> {
+    let has = |side: &str| side.split(',').any(|name| name.trim() == "close");
+    let (left, right) = layout.split_once(':').unwrap_or((layout, ""));
+    match (has(left), has(right)) {
+        (_, true) => Some(false),
+        (true, false) => Some(true),
+        _ => None,
+    }
+}
+
 /// Whether the desktop is set to high contrast.
 pub(super) fn prefers_contrast() -> bool {
     let bus = Connection::session().ok();
@@ -41,11 +71,12 @@ fn contrast(read: impl Fn(&str, &str) -> Option<Value>) -> bool {
         || theme().unwrap_or(false)
 }
 
-/// Calls `changed` whenever the desktop may have switched between light and dark or to more
-/// contrast, for as long as the answer is kept. `None` when the desktop has nobody who would say so.
+/// Calls `changed` whenever the desktop may have switched between light and dark, to more contrast
+/// or its window buttons to the other side, for as long as the answer is kept. `None` when the
+/// desktop has nobody who would say so.
 ///
-/// `changed` runs on a thread of its own and must not wait: ask [`prefers_dark`] and
-/// [`super::more_contrast`] on another one.
+/// `changed` runs on a thread of its own and must not wait: ask [`prefers_dark`],
+/// [`close_on_left`] and [`super::more_contrast`] on another one.
 #[must_use]
 pub fn watch(changed: impl Fn() + Send + Sync + 'static) -> Option<Watch> {
     watch_on(Connection::session().ok()?, changed)
@@ -66,7 +97,7 @@ fn watch_on(bus: Connection, changed: impl Fn() + Send + Sync + 'static) -> Opti
     settings_on(bus, move |_, key, _| {
         if matches!(
             key,
-            "color-scheme" | "contrast" | "high-contrast" | "gtk-theme"
+            "color-scheme" | "contrast" | "high-contrast" | "gtk-theme" | "button-layout"
         ) {
             changed();
         }
@@ -179,6 +210,20 @@ mod tests {
     use super::*;
 
     #[test]
+    fn close_stands_where_the_desktop_puts_it() {
+        for (layout, left) in [
+            ("appmenu:close", Some(false)),
+            (":minimize,maximize,close", Some(false)),
+            ("close,minimize,maximize:", Some(true)),
+            ("close, minimize:appmenu", Some(true)),
+            ("icon:minimize,maximize", None),
+            ("", None),
+        ] {
+            assert_eq!(layout_left(layout), left, "{layout}");
+        }
+    }
+
+    #[test]
     fn a_desktop_asks_for_contrast_in_one_of_three_ways() {
         let says = |wanted: &'static str, value: Value| {
             contrast(move |_, key| (key == wanted).then(|| value.clone()))
@@ -240,8 +285,13 @@ mod tests {
             );
         };
         says("org.gnome.desktop.interface", "clock-format");
-        says("org.freedesktop.appearance", "color-scheme");
-        heard.recv_timeout(Duration::from_secs(10)).expect("heard");
+        for (space, key) in [
+            ("org.freedesktop.appearance", "color-scheme"),
+            ("org.gnome.desktop.wm.preferences", "button-layout"),
+        ] {
+            says(space, key);
+            heard.recv_timeout(Duration::from_secs(10)).expect("heard");
+        }
         drop(watch);
         // Only the one that matters was passed on.
         assert!(heard.recv_timeout(Duration::from_secs(10)).is_err());

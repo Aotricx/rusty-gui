@@ -334,3 +334,48 @@ fn title_bar_ids_survive_a_relayout() {
     assert_eq!(first.len(), 4);
     assert_eq!(ids(host.layout()), first);
 }
+
+#[test]
+fn a_linux_window_shows_the_way_back_and_keeps_close_at_the_corner() {
+    let names = |host: &mut HeadlessHost<TitleBar>| {
+        let mut found: Vec<(f32, String)> = host.layout().children[1..]
+            .iter()
+            .map(|n| (n.bounds.x, n.label.to_string()))
+            .collect();
+        found.sort_by(|a, b| a.0.total_cmp(&b.0));
+        found.into_iter().map(|(_, name)| name).collect::<Vec<_>>()
+    };
+    let handle = WindowHandle::new();
+    let right = WindowChrome::custom(44.)
+        .with_controls_style(ControlsStyle::Glyphs)
+        .with_controls_side(ControlsSide::Right)
+        .with_desktop_habits(true);
+    let mut host = bar(right, &handle);
+    let usual = ["Minimize window", "Maximize window", "Close window"];
+    assert_eq!(names(&mut host), usual);
+    let sign = |host: &mut HeadlessHost<TitleBar>| {
+        let at = find(&host.layout(), "Minimize window").unwrap_or_default();
+        let shot = host.render();
+        // Of the button in the middle.
+        let (x, y) = (at.right() as i32, at.y as i32);
+        (0..46 * 44)
+            .map(|i| Point::new((x + i % 46) as f32 + 0.5, (y + i / 46) as f32 + 0.5))
+            .map(|p| shot.read_logical(p))
+            .collect::<Vec<_>>()
+    };
+    let one = sign(&mut host);
+    handle.set_maximized(true);
+    assert_eq!(names(&mut host)[1], "Restore window");
+    assert!(sign(&mut host) != one, "the symbol shows the way back");
+    assert!(host.audit().is_empty());
+    // Everywhere else the button keeps its name and its look.
+    let mut other = bar(right.with_desktop_habits(false), &handle);
+    assert_eq!(names(&mut other), usual);
+    handle.set_maximized(false);
+    assert_eq!(names(&mut host), usual);
+    let mut left = bar(right.with_controls_side(ControlsSide::Left), &handle);
+    assert_eq!(
+        names(&mut left),
+        ["Close window", "Minimize window", "Maximize window"]
+    );
+}

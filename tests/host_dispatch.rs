@@ -302,6 +302,27 @@ fn blur_clears_real_field_hover_and_ignores_late_pointer_events() {
 }
 
 #[test]
+fn the_wheel_scrolls_a_window_behind_without_bringing_it_the_focus() {
+    let page = widgets::Scrollable::new(Text::new("A line\n".repeat(60)));
+    let mut host = HeadlessHost::new(page, Theme::default_dark(), 240, 160, 1., false);
+    host.layout();
+    host.dispatch(&Event::FocusLost);
+    let r = host.dispatch(&Event::Scroll {
+        pos: Point::new(50., 50.),
+        delta_x: 0.,
+        delta_y: 60.,
+        modifiers: Modifiers::default(),
+    });
+    assert!(r.handled && r.needs_repaint);
+    assert_eq!(host.focused, None);
+    assert!(
+        !host
+            .dispatch(&Event::PointerMove(Point::new(50., 50.)))
+            .handled
+    );
+}
+
+#[test]
 fn losing_focus_cancels_pending_preedit_once() {
     let mut h = host();
     h.dispatch(&Event::Ime(ImeEvent::Start));

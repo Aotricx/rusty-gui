@@ -1699,6 +1699,8 @@ mod x11 {
         maximized: [Xid; 2],
         fullscreen: Xid,
         minimized: Xid,
+        /// Whether the desktop shows what a window draws, see [`Frozen`].
+        shown: Xid,
         drop: drop::Names,
     }
 
@@ -1816,6 +1818,7 @@ mod x11 {
                     ],
                     fullscreen: atom(c"_NET_WM_STATE_FULLSCREEN"),
                     minimized: atom(c"_NET_WM_STATE_HIDDEN"),
+                    shown: atom(c"_XWAYLAND_ALLOW_COMMITS"),
                     drop: drop::Names::new(atom),
                     xext: Xext::load(),
                     monitors: Monitors::watch(display, (x.XRootWindow)(display, screen)),
@@ -1899,6 +1902,8 @@ mod x11 {
         placed: bool,
         min: Option<crate::Size>,
         max: Option<crate::Size>,
+        /// The person cannot change the size, so what the program chose is a limit too.
+        fixed: bool,
     }
 
     impl Limits {
@@ -1909,6 +1914,16 @@ mod x11 {
                 placed: settings.position.is_some(),
                 min: settings.min_size.or(fixed),
                 max: fixed.filter(|_| !matches!(settings.kind, WindowKind::Panel(_))),
+                fixed: fixed.is_some() && settings.min_size.is_none(),
+            }
+        }
+
+        /// The program gives a window of a fixed size another one. Desktops would refuse to make it
+        /// smaller than the first.
+        fn follow(&mut self, size: crate::Size) {
+            if self.fixed {
+                self.min = Some(size);
+                self.max = self.max.map(|_| size);
             }
         }
 
@@ -2180,6 +2195,10 @@ mod x11 {
                     None => {
                         window.frame(settings.chrome.is_custom());
                         window.set_input_hint(true);
+                        let handle = settings.handle.as_ref();
+                        if handle.is_some_and(|handle| handle.take_opens_maximized()) {
+                            window.open_maximized();
+                        }
                     }
                 }
                 let start = panel.is_none().then(|| window.take_start()).flatten();
@@ -2525,13 +2544,31 @@ mod x11 {
             );
         }
 
+        /// Says before the window is shown that it is maximized. Asking afterwards comes too late on
+        /// desktops that maximize a large window by themselves: it would turn that around.
+        fn open_maximized(&self) {
+            unsafe {
+                (self.c.x.XChangeProperty)(
+                    self.c.display,
+                    self.id,
+                    self.c.state,
+                    4, // XA_ATOM
+                    32,
+                    0,
+                    self.c.maximized.as_ptr().cast(),
+                    2,
+                );
+            }
+        }
+
         fn toggle_maximized(&self) {
+            let state = self.c.longs(self.id, self.c.state);
             let [vertical, horizontal] = self.c.maximized;
-            // _NET_WM_STATE_TOGGLE = 2.
+            let action = maximizing([vertical, horizontal].map(|way| state.contains(&way)));
             self.client_message(
                 self.c.root,
                 c"_NET_WM_STATE",
-                [2, vertical as c_long, horizontal as c_long, 1, 0],
+                [action, vertical as c_long, horizontal as c_long, 1, 0],
             );
         }
 
@@ -2839,17 +2876,42 @@ mod x11 {
     /// Tells the widgets whether typing goes to their window. A window that leaves the screen under
     /// the pointer hears that it has the focus because the pointer is there, just before it leaves
     /// or just after. So leaving counts as losing the focus, and none comes until it is back.
-    fn follow_focus(host: &mut Host, off_screen: &mut bool, kind: i32) {
+    ///
+    /// A click on a window behind another brings it the focus. Other systems say that before the
+    /// click. Desktops with X11 do so because of the click, most often between press and release,
+    /// and the click was lost. So the press ([`BUTTON_PRESS`]) counts as getting the focus.
+    ///
+    /// A panel that takes no focus is never given one. It takes clicks from the start, and again
+    /// when it is back on the screen.
+    fn follow_focus(host: &mut Host, keyboard: &mut Keyboard, kind: i32) {
+        let back = kind == MAP && keyboard.off_screen;
         match kind {
-            UNMAP => *off_screen = true,
-            MAP => *off_screen = false,
+            UNMAP => keyboard.off_screen = true,
+            MAP => keyboard.off_screen = false,
             _ => {}
         }
+        let told = kind != BUTTON_PRESS && std::mem::take(&mut keyboard.pressed);
         match kind {
-            FOCUS_IN if !*off_screen => _ = host.dispatch(Event::FocusGained),
+            FOCUS_IN if !keyboard.off_screen && !told => _ = host.dispatch(Event::FocusGained),
+            MAP if back && keyboard.never => _ = host.dispatch(Event::FocusGained),
+            BUTTON_PRESS if host.input.blurred && !keyboard.never => {
+                keyboard.pressed = true;
+                host.dispatch(Event::FocusGained);
+            }
             FOCUS_OUT | UNMAP if !host.input.blurred => _ = host.dispatch(Event::FocusLost),
             _ => {}
         }
+    }
+
+    /// What decides whether typing goes to a window.
+    #[derive(Default)]
+    struct Keyboard {
+        /// Taken off the screen, as most desktops do with a minimized or hidden window.
+        off_screen: bool,
+        /// A press brought the focus, and the desktop has not said so yet.
+        pressed: bool,
+        /// A panel that takes no focus.
+        never: bool,
     }
 
     /// X server timestamp (milliseconds) widened to 64 bits.
@@ -2942,6 +3004,32 @@ mod x11 {
         None
     }
 
+    /// Since when the desktop shows an old picture of the window. GNOME does so while it moves one
+    /// and ends it when the size has changed. Ubuntu's tiling also begins when the size stays the
+    /// same, as for a window that opens as large as the half of the screen it had before. Then the
+    /// end never comes, and the window looks dead.
+    #[derive(Default)]
+    struct Frozen(Option<Instant>);
+
+    impl Frozen {
+        /// GNOME moves a window for a quarter of a second.
+        const LONG: Duration = Duration::from_millis(600);
+
+        fn told(&mut self, held: bool, now: Instant) {
+            self.0 = held.then_some(now);
+        }
+
+        /// How long to wait before the window counts as forgotten.
+        fn left(&self, now: Instant) -> Option<Duration> {
+            Some(Self::LONG.saturating_sub(now.saturating_duration_since(self.0?)))
+        }
+
+        /// Whether the desktop forgot the window. Says so once.
+        fn forgotten(&mut self, now: Instant) -> bool {
+            self.left(now).is_some_and(|left| left.is_zero()) && self.0.take().is_some()
+        }
+    }
+
     /// One open window: its native half, its host and its per-window input state.
     struct Slot {
         id: WindowId,
@@ -2989,8 +3077,9 @@ mod x11 {
         hide_on_close: bool,
         /// Hidden instead of closed: whether it was maximized and where it stood.
         hidden: Option<(bool, Point)>,
-        /// Taken off the screen, as most desktops do with a minimized or hidden window.
-        off_screen: bool,
+        /// Whether typing goes to it.
+        keyboard: Keyboard,
+        frozen: Frozen,
     }
 
     impl Slot {
@@ -3030,7 +3119,7 @@ mod x11 {
 
         /// A hidden window is drawn too when somebody watches it from elsewhere.
         fn wants_frame(&self) -> bool {
-            (self.off_screen || !self.awaited) && self.host.wants_frame()
+            (self.keyboard.off_screen || !self.awaited) && self.host.wants_frame()
         }
 
         /// Brings the window to the front, also a hidden one.
@@ -3071,6 +3160,24 @@ mod x11 {
                 // SAFETY: a plain call on a live connection and window.
                 unsafe {
                     (c.x.XResizeWindow)(c.display, self.window.id, told.0 + more, told.1 + more);
+                }
+            }
+        }
+
+        /// Asks for a size one pixel lower and back when the desktop forgot the window, see
+        /// [`Frozen`].
+        fn thaw(&mut self) {
+            if !self.frozen.forgotten(Instant::now()) {
+                return;
+            }
+            let Some((width, height)) = self.window.real_size() else {
+                return;
+            };
+            let c = &self.window.c;
+            for less in [1, 0] {
+                // SAFETY: a plain call on a live connection and window.
+                unsafe {
+                    (c.x.XResizeWindow)(c.display, self.window.id, width, (height - less).max(1));
                 }
             }
         }
@@ -3202,6 +3309,12 @@ mod x11 {
         (a.0 - b.0).abs().max((a.1 - b.1).abs())
     }
 
+    /// What to ask for when the person presses maximize on a window that is maximized in these
+    /// directions: `_NET_WM_STATE_ADD` for both, or `_NET_WM_STATE_REMOVE` when it is in both.
+    fn maximizing(is: [bool; 2]) -> c_long {
+        c_long::from(is != [true; 2])
+    }
+
     /// Where a window pressed at `press` is held while the pointer is at `now`, and how far it must
     /// go first to have that place under the pointer. `near` is for Mutter: it only moves a window
     /// when the pointer is within 64 pixels of the place, and the pointer goes on while the request
@@ -3227,6 +3340,9 @@ mod x11 {
             let pos = x11_scale::point(finger.at.0, finger.at.1);
             self.host
                 .set_pointer(server_ms(finger.time), PointerKind::Touch);
+            if finger.phase == TouchPhase::Started {
+                follow_focus(&mut self.host, &mut self.keyboard, BUTTON_PRESS);
+            }
             if finger.phase == TouchPhase::Started && self.held.is_none() {
                 let edge = self.edge_at(pos);
                 if edge.is_some() || self.host.is_window_at(pos) {
@@ -3352,6 +3468,18 @@ mod x11 {
                         if event.property.atom == self.window.c.state {
                             (self.maximized, self.fullscreen, self.minimized) =
                                 self.window.read_state();
+                            // The button that maximizes shows the way back then.
+                            let told = self.host.handle();
+                            if let Some(handle) =
+                                told.filter(|h| h.is_maximized() != self.maximized)
+                            {
+                                handle.set_maximized(self.maximized);
+                                self.host.invalidate();
+                            }
+                        } else if event.property.atom == self.window.c.shown {
+                            let c = &self.window.c;
+                            let held = c.longs(self.window.id, c.shown) == [0];
+                            self.frozen.told(held, Instant::now());
                         } else {
                             let host = &mut self.host;
                             self.drag.part(&self.window, event.property.atom, |event| {
@@ -3467,6 +3595,7 @@ mod x11 {
             }
             let id = settings.id.unwrap_or_else(WindowId::next);
             let resizable = settings.resizable;
+            let never = matches!(&settings.kind, WindowKind::Panel(style) if !style.focusable);
             let shown = self.conn.fit(
                 (settings.width as f32, settings.height as f32),
                 matches!(settings.kind, WindowKind::Panel(_)),
@@ -3514,6 +3643,7 @@ mod x11 {
                 maximized: false,
                 fullscreen: false,
                 minimized: false,
+                frozen: Frozen::default(),
                 edge: None,
                 grip: None,
                 held: None,
@@ -3521,7 +3651,10 @@ mod x11 {
                 guarded: false,
                 hide_on_close: false,
                 hidden: None,
-                off_screen: false,
+                keyboard: Keyboard {
+                    never,
+                    ..Keyboard::default()
+                },
             });
             Ok(id)
         }
@@ -3724,7 +3857,7 @@ mod x11 {
                 closing,
                 a11y,
                 grip,
-                off_screen,
+                keyboard,
                 settled,
                 told,
                 pixels,
@@ -3756,7 +3889,7 @@ mod x11 {
                         if matches!(event.kind, FOCUS_OUT | UNMAP) {
                             *last = None;
                         }
-                        follow_focus(host, off_screen, event.kind);
+                        follow_focus(host, keyboard, event.kind);
                         // A window that only comes on the screen, such as a panel, has not got it.
                         if event.kind == FOCUS_IN && !host.input.blurred {
                             TYPED_IN.store(window.id, Relaxed);
@@ -3772,6 +3905,10 @@ mod x11 {
                     }
                     BUTTON_PRESS | BUTTON_RELEASE => {
                         let input = event.input;
+                        // The wheel goes to the window under the pointer and moves no focus.
+                        if event.kind == BUTTON_PRESS && input.detail <= 3 {
+                            follow_focus(host, keyboard, BUTTON_PRESS);
+                        }
                         if host.is_panel() {
                             grasp.note(event.kind, input.state, input.detail, position(&input));
                         }
@@ -3796,7 +3933,8 @@ mod x11 {
         fn service(&mut self) -> Result<bool, String> {
             let mut painted = false;
             for slot in &mut self.slots {
-                slot.host.set_unseen(slot.off_screen || slot.minimized);
+                slot.host
+                    .set_unseen(slot.keyboard.off_screen || slot.minimized);
                 slot.host.pump_wakes();
                 slot.adopt_accessibility(&self.wake);
                 let updates = slot.host.take_updates();
@@ -3889,6 +4027,7 @@ mod x11 {
                     stirred = true;
                 }
                 self.slots.iter_mut().for_each(Slot::take_told_size);
+                self.slots.iter_mut().for_each(Slot::thaw);
                 stirred |= self.hear();
                 // A new frame can move the caret too, as when a font finishes loading.
                 stirred |= self.service()?;
@@ -3909,6 +4048,11 @@ mod x11 {
                     .iter()
                     .filter_map(|s| s.host.next_tick())
                     .chain(self.typing.deadline())
+                    .chain(
+                        self.slots
+                            .iter()
+                            .filter_map(|s| s.frozen.left(Instant::now())),
+                    )
                     .map(|left| left.as_nanos().div_ceil(1_000_000) as i32)
                     .min()
                     .unwrap_or(-1);
@@ -3985,15 +4129,20 @@ mod x11 {
             let flush = || unsafe { (c.x.XFlush)(c.display) };
             match action {
                 WindowAction::Close => slot.closing = true,
-                WindowAction::Resize(size) => unsafe {
-                    (c.x.XResizeWindow)(
-                        c.display,
-                        win,
-                        x11_scale::pixels(size.width).max(1) as u32,
-                        x11_scale::pixels(size.height).max(1) as u32,
-                    );
+                WindowAction::Resize(size) => {
+                    slot.window.limits.follow(size);
+                    slot.window.set_sizes();
+                    // SAFETY: a plain call on a live connection and window.
+                    unsafe {
+                        (c.x.XResizeWindow)(
+                            c.display,
+                            win,
+                            x11_scale::pixels(size.width).max(1) as u32,
+                            x11_scale::pixels(size.height).max(1) as u32,
+                        );
+                    }
                     flush();
-                },
+                }
                 WindowAction::SetTitle(title) => {
                     slot.window.set_title(&title);
                     slot.host.set_title(&title);
@@ -4090,6 +4239,29 @@ mod x11 {
             fn fcntl(fd: c_int, cmd: c_int, ...) -> c_int;
         }
 
+        /// Ubuntu, tiled to the left with the size it had already: the window took clicks and
+        /// showed its old picture until another size came.
+        #[test]
+        fn a_window_the_desktop_forgot_is_freed_once() {
+            let start = Instant::now();
+            let after = |ms| start + Duration::from_millis(ms);
+            let mut frozen = Frozen::default();
+            assert_eq!(frozen.left(start), None, "nothing to wait for");
+            frozen.told(true, start);
+            frozen.told(false, after(250));
+            assert!(
+                !frozen.forgotten(after(5000)),
+                "an ordinary change of the size"
+            );
+
+            frozen.told(true, start);
+            assert!(!frozen.forgotten(after(300)), "it may still be moving");
+            assert_eq!(frozen.left(after(300)), Some(Duration::from_millis(300)));
+            assert!(frozen.forgotten(after(600)));
+            assert!(!frozen.forgotten(after(5000)), "asked once is enough");
+            assert_eq!(frozen.left(after(5000)), None);
+        }
+
         #[test]
         fn a_panel_is_cut_to_what_it_draws() {
             let rows = [
@@ -4154,7 +4326,7 @@ mod x11 {
         fn a_window_that_left_the_screen_under_the_pointer_has_no_keyboard() {
             let config = WindowConfig::desktop("Example", 320, 120, crate::Theme::default_dark());
             let mut host = Host::new(config, crate::TextBox::new()).expect("host");
-            let mut off_screen = false;
+            let mut keyboard = Keyboard::default();
             for (events, blurred) in [
                 // Minimized, then back.
                 ([FOCUS_OUT, FOCUS_IN, UNMAP].as_slice(), true),
@@ -4165,10 +4337,93 @@ mod x11 {
                 (&[FOCUS_OUT], true),
             ] {
                 for kind in events {
-                    follow_focus(&mut host, &mut off_screen, *kind);
+                    follow_focus(&mut host, &mut keyboard, *kind);
                 }
                 assert_eq!(host.input.blurred, blurred, "{events:?}");
             }
+        }
+
+        /// Whoever came from another program had to click twice whenever the desktop was slower with
+        /// the focus than the finger.
+        #[test]
+        fn a_click_that_brings_a_window_to_the_front_counts() {
+            /// Counts whole clicks as a button does: a change of the focus ends a press.
+            struct Clicks(Rc<std::cell::Cell<usize>>, bool);
+            impl crate::Widget for Clicks {
+                fn id(&self) -> crate::WidgetId {
+                    crate::WidgetId::from_raw(1)
+                }
+                fn measure(&self, c: crate::Constraints, _: &crate::UiContext<'_>) -> crate::Size {
+                    c.constrain(crate::Size::ZERO)
+                }
+                fn layout(
+                    &mut self,
+                    bounds: crate::Rect,
+                    _: &crate::UiContext<'_>,
+                ) -> crate::LayoutNode {
+                    let role = crate::WidgetRole::Container;
+                    crate::LayoutNode::new(self.id(), "Clicks", role, bounds)
+                }
+                fn paint(&self, _: &mut crate::Canvas<'_>, _: &crate::UiContext<'_>) {}
+                fn handle_event(
+                    &mut self,
+                    event: &Event,
+                    _: &crate::UiContext<'_>,
+                ) -> crate::EventResponse {
+                    match event {
+                        Event::PointerDown { .. } => self.1 = true,
+                        Event::PointerUp { .. } if self.1 => self.0.set(self.0.get() + 1),
+                        Event::FocusGained | Event::FocusLost => self.1 = false,
+                        _ => {}
+                    }
+                    crate::EventResponse::IGNORED
+                }
+            }
+            let config = WindowConfig::desktop("Example", 320, 120, crate::Theme::default_dark());
+            let clicks = Rc::default();
+            let mut host = Host::new(config, Clicks(Rc::clone(&clicks), false)).expect("host");
+            host.frame();
+            let mut keyboard = Keyboard::default();
+            let mut last = None;
+            let press = |kind| {
+                let mut event = XEvent { pad: [0; 24] };
+                event.input.header.kind = kind;
+                event.input.detail = 1;
+                (event.input.x, event.input.y) = (20, 20);
+                // SAFETY: the member of these kinds of event.
+                unsafe { event.input }
+            };
+            // The focus comes between press and release, before the press, or after the release.
+            for (nth, order) in [
+                [BUTTON_PRESS, FOCUS_IN, BUTTON_RELEASE],
+                [FOCUS_IN, BUTTON_PRESS, BUTTON_RELEASE],
+                [BUTTON_PRESS, BUTTON_RELEASE, FOCUS_IN],
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                follow_focus(&mut host, &mut keyboard, FOCUS_OUT);
+                for kind in order {
+                    if kind != BUTTON_RELEASE {
+                        follow_focus(&mut host, &mut keyboard, kind);
+                    }
+                    if kind != FOCUS_IN {
+                        button(&mut host, press(kind), &mut last);
+                    }
+                }
+                assert_eq!(clicks.get(), nth + 1, "{order:?}");
+                assert!(!host.input.blurred && !keyboard.pressed, "{order:?}");
+            }
+            // A panel such as the jar takes no focus: a press on it means none, and it works again
+            // after it was away.
+            keyboard.never = true;
+            follow_focus(&mut host, &mut keyboard, UNMAP);
+            follow_focus(&mut host, &mut keyboard, BUTTON_PRESS);
+            assert!(host.input.blurred && !keyboard.pressed);
+            follow_focus(&mut host, &mut keyboard, MAP);
+            button(&mut host, press(BUTTON_PRESS), &mut last);
+            button(&mut host, press(BUTTON_RELEASE), &mut last);
+            assert_eq!(clicks.get(), 4);
         }
 
         #[test]
@@ -4182,6 +4437,38 @@ mod x11 {
             assert_eq!((at(2.).min_width, at(2.).min_height), (1640, 960));
             assert_eq!((at(1.).min_width, at(1.).min_height), (820, 480));
             assert_eq!(at(1.).flags, 1 << 4, "it has no largest size");
+        }
+
+        /// The jar made way by getting smaller. The desktop kept its size and only moved it, over the
+        /// edge of the screen.
+        #[test]
+        fn the_program_can_shrink_a_window_the_person_cannot() {
+            let sizes = |resizable, kind| {
+                let mut limits = Limits::of(&WindowSettings {
+                    width: 173,
+                    height: 153,
+                    resizable,
+                    kind,
+                    ..WindowSettings::default()
+                });
+                limits.follow(crate::Size::new(130., 115.));
+                let hints = limits.hints(|points| points as i32);
+                (hints.min_width, hints.min_height, hints.max_width)
+            };
+            let panel = WindowKind::Panel(PanelStyle::overlay());
+            assert_eq!(sizes(false, panel), (130, 115, 0));
+            assert_eq!(sizes(false, WindowKind::Normal), (130, 115, 130));
+            assert_eq!(sizes(true, WindowKind::Normal), (0, 0, 0));
+        }
+
+        /// Plasma opens a window that is taller than the screen maximized in height. Turning both ways
+        /// around made it as wide as the screen and only half as high.
+        #[test]
+        fn a_window_maximized_in_one_direction_is_maximized_in_both() {
+            assert_eq!(maximizing([true, false]), 1);
+            assert_eq!(maximizing([false, true]), 1);
+            assert_eq!(maximizing([false, false]), 1);
+            assert_eq!(maximizing([true, true]), 0, "it goes back to its size");
         }
 
         #[test]
@@ -4298,6 +4585,29 @@ mod x11 {
             open(&mut windows);
             windows.close_finished();
             assert_eq!(windows.ids(), [id], "only the first one is gone");
+        }
+
+        /// Runs only where there is a display. The second start of an app asks for the maximized
+        /// window it had. Plasma had made it as high as the screen by then, and the request turned
+        /// that around: the window came back half as high.
+        #[test]
+        fn a_window_that_was_maximized_opens_that_way() {
+            if std::env::var_os("DISPLAY").is_none() {
+                return;
+            }
+            let mut windows = X11WindowExecutor::connect().expect("display");
+            let handle = crate::platform::WindowHandle::new();
+            handle.request_control(WindowControl::ToggleMaximize);
+            let settings = WindowSettings {
+                handle: Some(handle.clone()),
+                ..WindowSettings::default()
+            };
+            let content = WindowContent::Widget(Box::new(crate::TextBox::new()));
+            windows.open_content(settings, content).expect("window");
+            let window = &windows.slots[0].window;
+            let state = window.c.longs(window.id, window.c.state);
+            assert!(window.c.maximized.iter().all(|way| state.contains(way)));
+            assert!(handle.take_updates().is_empty(), "nothing asks once more");
         }
 
         /// Runs only where there is a display. A drag over the edge of the window was told that

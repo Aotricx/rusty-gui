@@ -79,6 +79,25 @@ impl TitleBar {
         }
     }
 
+    /// Whether the middle button puts a maximized window back.
+    fn restores(&self) -> bool {
+        self.chrome.desktop_habits
+            && self.chrome.drawn_style() == ControlsStyle::Glyphs
+            && self.handle.is_maximized()
+    }
+
+    fn controls(&self) -> &'static [(WindowControl, &'static str)] {
+        match self.chrome.drawn_style() {
+            ControlsStyle::Glyphs
+                if self.chrome.desktop_habits
+                    && self.chrome.controls_side == ControlsSide::Left =>
+            {
+                Self::controls_for(ControlsStyle::Circles)
+            }
+            style => Self::controls_for(style),
+        }
+    }
+
     fn controls_for(style: ControlsStyle) -> &'static [(WindowControl, &'static str)] {
         match style {
             ControlsStyle::Circles => &[
@@ -151,7 +170,8 @@ impl Widget for TitleBar {
             relative.height,
         );
         self.buttons.clear();
-        let list = Self::controls_for(style);
+        let list = self.controls();
+        let restores = self.restores();
         let hit = if ctx.compact {
             CIRCLE_HIT_COMPACT
         } else {
@@ -166,7 +186,10 @@ impl Widget for TitleBar {
                 // Derived, so a screen reader keeps its place across layouts.
                 id: self.id.derived(i as u32 + 1),
                 control: *control,
-                name,
+                name: match control {
+                    WindowControl::ToggleMaximize if restores => "Restore window",
+                    _ => name,
+                },
                 rect: Rect::new(start + step * i as f32, self.bounds.y, step, h),
             });
         }
@@ -272,7 +295,11 @@ impl Widget for TitleBar {
                         } else {
                             ink
                         };
-                    glyph(c, b.control, center, t.spacing.s2, glyph_ink, t.focus_width);
+                    if b.control == WindowControl::ToggleMaximize && self.restores() {
+                        restore(c, center, t.spacing.s2, glyph_ink, t.focus_width);
+                    } else {
+                        glyph(c, b.control, center, t.spacing.s2, glyph_ink, t.focus_width);
+                    }
                 }
             }
             if self.focus == Some(i) && ctx.is_focus_visible(self.id) {
@@ -379,6 +406,29 @@ impl Widget for TitleBar {
             _ => {}
         }
         EventResponse::IGNORED
+    }
+}
+
+/// Two windows, one behind the other: a maximized window goes back to its size.
+fn restore(c: &mut Canvas<'_>, center: Point, half: f32, ink: Color, w: f32) {
+    let back = half * 0.5;
+    let (left, top) = (center.x - half, center.y - half);
+    let (right, bottom) = (center.x + half, center.y + half);
+    c.stroke_rounded_rect(
+        Rect::new(left, top + back, 2. * half - back, 2. * half - back),
+        CornerRadii::all(0.),
+        w,
+        ink,
+    );
+    // Of the one behind only its upper and right edges show.
+    let (inner, edge) = (left + back, w * 0.5);
+    for (a, b) in [
+        ((inner, top + back), (inner, top + edge)),
+        ((inner, top + edge), (right - edge, top + edge)),
+        ((right - edge, top + edge), (right - edge, bottom - back)),
+        ((right - edge, bottom - back), (right - back, bottom - back)),
+    ] {
+        c.draw_line(Point::new(a.0, a.1), Point::new(b.0, b.1), w, ink);
     }
 }
 

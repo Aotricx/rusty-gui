@@ -824,10 +824,13 @@ impl HostInput {
         // Inactive windows ignore input but keep animating: running transitions (including
         // ones an assistive-technology action started) finish, as in native background windows.
         // Wakes and posted events carry background work, which must not stall unfocused.
+        // The wheel goes to the window under the pointer on every system, so a person can read
+        // here while typing in the program beside it.
         if self.blurred
             && !matches!(
                 event,
                 Event::FocusGained
+                    | Event::Scroll { .. }
                     | Event::Resize(_)
                     | Event::Tick { .. }
                     | Event::ScreensChanged
