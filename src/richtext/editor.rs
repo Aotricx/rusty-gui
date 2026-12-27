@@ -426,11 +426,16 @@ impl Editor {
     /// Moves the head to `pos`, keeping the anchor when `extend`.
     pub fn move_to(&mut self, pos: Pos, extend: bool) {
         let head = self.clamp(pos);
-        self.sel = Selection {
+        let sel = Selection {
             anchor: if extend { self.sel.anchor } else { head },
             head,
         };
-        self.pending = None;
+        // An arrow at the end of the text goes nowhere, and what was chosen for the next letters
+        // stays chosen.
+        if sel != self.sel {
+            self.sel = sel;
+            self.pending = None;
+        }
         self.run = None;
     }
     /// Selects everything.

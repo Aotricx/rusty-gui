@@ -8,6 +8,7 @@
 - **`ToastStack::with_clear`** leaves room at the edges, so that messages cover neither a bar with a Back button nor a composer. `set_clear` changes it with the page.
 - **A `ProgressBar` whose value changes all the time follows it.** Every step started the movement anew, and a bar at 40 % still showed 2 %.
 - **A `DatePicker` asks for room below it only while the date is wrong**, a `TimeField` is as wide as its longest time also with large letters, and a `PromptInput` no longer shortens the name of a file that fits.
+- **A screen reader follows the arrow keys** through the open list of a `TimeField` and through the busy times of a row in `BusyRows`. In a `RichEditor` an arrow at the end of the text no longer drops Bold or Italic just chosen for the next letters.
 - **`Dialog::with_content`** fills a dialog with something that scrolls itself, as a search field above its results, without buttons below. The scroll bar of `with_form` stands beside the fields and no longer over them.
 - **A dialog on a phone is pulled down by its head**, as a `Sheet` from below always was.
 - **`WindowRoot::focus`** gives the keyboard to a control and brings it into view, as to the field that is wrong when a form cannot be saved.
