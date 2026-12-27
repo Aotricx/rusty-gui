@@ -48,6 +48,8 @@ mod links;
 mod mail;
 #[path = "workplace/members.rs"]
 mod members;
+#[path = "workplace/models.rs"]
+mod models;
 #[path = "workplace/monitoring.rs"]
 mod monitoring;
 #[path = "workplace/notes.rs"]

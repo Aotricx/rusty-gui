@@ -142,7 +142,7 @@ impl Screen for Sessions {
                     || status == state(thread)
                     || (status == "Active" && matches!(state(thread), "Running" | "Draft")))
                     && (thread.title.to_lowercase().contains(&query)
-                        || thread.model.contains(&query))
+                        || thread.model.to_lowercase().contains(&query))
             })
             .collect();
         threads.sort_by_key(|thread| std::cmp::Reverse(thread.at));
@@ -162,7 +162,7 @@ impl Screen for Sessions {
             let model = MODELS
                 .iter()
                 .find(|m| m.0 == thread.model)
-                .map_or(thread.model, |m| m.1);
+                .map_or(thread.model.as_str(), |m| m.1);
             let detail = format!("{}  ·  {model}", thread.at.short());
             if as_cards {
                 let preview = thread

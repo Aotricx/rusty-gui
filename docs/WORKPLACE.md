@@ -342,3 +342,9 @@ The choice carries over to other mail and leaves image permissions alone.
 Use the columns button next to search to see a strip of faces alongside
 the conversation. Choose a face to switch chats while keeping each draft.
 Use the button again to restore the usual layout.
+
+## Assistant models
+
+Open **Model settings** beside Autopilot. Choose a standard model or enter a
+name and turn on **Use custom model**. **Save model** sets the default for new
+threads. The menu beside the question changes one conversation at a time.
