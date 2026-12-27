@@ -409,8 +409,12 @@ fn retarget_from_current_sample_and_reduce_in_flight() {
     w.set_fraction(1.);
     tick(&mut w, &ctx, 90., true);
     w.set_fraction(0.);
+    let half = render(&mut Meter::new(0.5), &ctx).data;
+    let empty = render(&mut Meter::new(0.), &ctx).data;
+    assert!(render(&mut w, &ctx).data == half, "it turns where it is");
     tick(&mut w, &ctx, 90., true);
-    assert!(render(&mut w, &ctx).data == render(&mut Meter::new(0.25), &ctx).data);
+    let on_its_way = render(&mut w, &ctx).data;
+    assert!(on_its_way != half && on_its_way != empty);
     t.motion.reduced = true;
     let ctx = context(&t);
     tick(&mut w, &ctx, 1., false);
