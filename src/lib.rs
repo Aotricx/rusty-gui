@@ -177,6 +177,7 @@ pub use widgets::{
     Tooltip, Transition, UptimeStatus, UptimeStrip, UsageLevel, VerticalSlider, VirtualList,
     VoiceCaption, VoiceEvent, VoiceSession, WindowRoot,
 };
+pub use widgets::{RowAlign, RowAnchor, RowPositions};
 // Sound made visible.
 pub use widgets::{
     ActivityCalendar, AnimatedNumber, BarChart, BarDirection, Gauge, GaugeZone, GlowFrame,

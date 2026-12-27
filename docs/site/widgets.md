@@ -22,6 +22,8 @@ Inputs & Actions
 
 Tabs and menus for moving around, containers for arranging children, and virtualized lists for long content. `VirtualList` lays out only the rows on screen, so a hundred thousand rows scroll smoothly.
 
+For a custom view, `RowPositions` stores measured heights by key. Save `anchor(y)` before changing the order or width, then `restore(&anchor)` after measuring. If the row disappeared, the closest surviving neighbor takes its place. Include spacing in each measurement.
+
 ```demo
 route: browser
 title: File browser
