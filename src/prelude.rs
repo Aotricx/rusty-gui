@@ -108,6 +108,7 @@ pub use crate::widgets::agent::workbench::{
     ScoreChange, ScoredToken, StepAction, TokenEvent, TokenView, ToolCatalog, ToolCatalogEvent,
     ToolEffect, ToolPermission, VariableKind,
 };
+pub use crate::widgets::avatar::AvatarPair;
 pub use crate::widgets::fields::{IdentityToken, recipient_tokens};
 pub use crate::widgets::group_selection::{GroupRow, GroupSelection};
 pub use crate::widgets::message_envelope::{DeliveryField, EnvelopeEvent, MessageEnvelope};

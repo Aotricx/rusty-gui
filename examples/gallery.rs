@@ -698,6 +698,16 @@ fn surfaces() -> Page {
                             })
                             .collect(),
                     ),
+                    flow(vec![
+                        sample(
+                            AvatarPair::new(
+                                Avatar::new("Ada Lovelace"),
+                                Avatar::new("Grace Hopper"),
+                            )
+                            .with_label("Survey team"),
+                        ),
+                        sample(Text::new("Survey team")),
+                    ]),
                     single(Details::new(vec![
                         KeyValue::new("Lead", "Ada Lovelace"),
                         KeyValue::new("Team", "Research"),
