@@ -66,3 +66,23 @@ fn a_hint_that_is_too_long_says_that_it_goes_on() {
         "{words:?}"
     );
 }
+
+#[test]
+fn a_reader_can_advance_past_the_visible_forecast_hours() {
+    let panel = WeatherPanel::new((0..24).map(|i| Forecast::new("Bay", i, 12, Sky::Clear)));
+    let mut h = phone(panel, 320., 2.).app.host;
+    let id = h.widget.id();
+    let tree = h.accessibility_tree();
+    for action in [AccessActionKind::Increment, AccessActionKind::Decrement] {
+        assert!(tree.find(id).is_some_and(|n| n.supports(action)));
+    }
+    for hour in 1..24 {
+        assert!(
+            h.perform_accessibility_action(id, &AccessAction::Increment)
+                .handled
+        );
+        assert_eq!(h.widget.take_changed(), Some(hour));
+    }
+    h.perform_accessibility_action(id, &AccessAction::Decrement);
+    assert_eq!(h.widget.take_changed(), Some(22));
+}

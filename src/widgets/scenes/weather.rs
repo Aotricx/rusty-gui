@@ -1,4 +1,5 @@
 use super::*;
+use crate::AccessActionKind;
 
 /// Temperature scale for the whole forecast.
 #[derive(Clone, Copy, Debug)]
@@ -530,12 +531,15 @@ impl Widget for WeatherPanel {
             |v| format!("{}, {} {}", v.heading(), v.detail(), v.extras().join(", ")),
         );
         let name = display_text(&name);
+        let mut summary = Semantics::new(AccessRole::Group)
+            .named(name.as_ref())
+            .live(LivePoliteness::Polite);
+        if self.hours.len() > 1 {
+            summary =
+                summary.with_actions(&[AccessActionKind::Increment, AccessActionKind::Decrement]);
+        }
         let mut node = LayoutNode::new(self.id(), name.as_ref(), WidgetRole::Surface, r)
-            .with_semantics(
-                Semantics::new(AccessRole::Group)
-                    .named(name.as_ref())
-                    .live(LivePoliteness::Polite),
-            );
+            .with_semantics(summary);
         self.cells.clear();
         if h == 0. {
             return node;
@@ -664,6 +668,15 @@ impl Widget for WeatherPanel {
         action: &AccessAction,
         ctx: &UiContext<'_>,
     ) -> EventResponse {
+        if id == self.id && self.hours.len() > 1 {
+            let index = match action {
+                AccessAction::Increment => self.at + 1,
+                AccessAction::Decrement => self.at.saturating_sub(1),
+                _ => return crate::widget::keyboard_action(self, id, action, ctx),
+            };
+            self.choose(index);
+            return EventResponse::HANDLED_REPAINT;
+        }
         if let Some(i) = self.ids.iter().position(|&x| x == id) {
             if matches!(action, AccessAction::Focus | AccessAction::Press) {
                 self.choose(i);
