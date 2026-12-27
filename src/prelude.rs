@@ -114,6 +114,7 @@ pub use crate::widgets::agent::workbench::{
 };
 pub use crate::widgets::avatar::AvatarPair;
 pub use crate::widgets::busy_rows::{BusyRow, BusyRows, BusyStatus};
+pub use crate::widgets::data_panel::DataPanel;
 pub use crate::widgets::day_segments::{DaySegment, Lane, SegmentError, SegmentState, arrange_day};
 pub use crate::widgets::document_frame::{DocumentFrame, DocumentInput};
 pub use crate::widgets::drag_area::DragArea;

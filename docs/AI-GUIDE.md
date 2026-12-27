@@ -823,3 +823,27 @@ fill-rule). Gradients, filters, masks, clip paths, markers, text, `<style>` shee
 are skipped and listed in `doc.warnings()`. `currentColor` is resolved to a theme token through
 `SvgTint` (`Text`, `Muted`, `Accent`, `Success`, `Warning`, `Danger`, `Info`). Build widgets with
 `Svg::new(doc, "alt text")` or `Svg::decorative(doc)`; rasters are cached per size, scale and tint.
+
+## A panel supplied as data
+
+Use [`DataPanel::read`](../src/widgets/data_panel.rs) when the layout arrives as JSON.
+It builds a regular `Column` and returns handles alongside it. Give it only the
+decoded pictures this panel may show and a map of saved field values keyed by
+control ID. Empty maps work. For instance, a short form can arrive as
+
+```json
+[
+  {"type":"input","id":"title","label":"Title"},
+  {"type":"choice","id":"size","label":"Paper","items":["Small","Large"]},
+  {"type":"button","id":"preview","label":"Preview"}
+]
+```
+
+After input, ask `take_action()` which button or list was activated. Match that
+ID against the actions allowed for this panel. Treat every ID and value as outside
+data. Keep approval, permissions and navigation in the host. Read `values()` on
+submit, check required fields even if the description omitted them, and call
+`set_error(id, message)` to explain a mistake beside the field. It returns the
+control ID for `WindowRoot::focus`. Pass an empty message to clear an error.
+
+See the **Extensions** screens in [Workplace](WORKPLACE.md) for the complete flow.

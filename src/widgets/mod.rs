@@ -367,6 +367,7 @@ pub mod conflict_choices;
 pub mod containers;
 pub mod context_menu;
 pub mod control_bar;
+pub mod data_panel;
 pub mod data_viz;
 pub mod date_picker;
 pub mod day_segments;
@@ -519,6 +520,7 @@ pub use conflict_choices::{ConflictChoices, ConflictPart, ConflictSide};
 pub use containers::{Column, Container, Grid, Pages, Responsive, Row, Stack, WrapRow};
 pub use context_menu::{ContextMenu, MenuBar};
 pub use control_bar::{ControlAction, ControlBar, ControlState};
+pub use data_panel::DataPanel;
 pub use data_viz::{
     Bars, DualRing, Heatmap, Meter, MeterPart, RingGauge, Skeleton, SkeletonText, Sparkline,
     StatTile, Timeline, TimelineEvent, UptimeStatus, UptimeStrip, load_tone,

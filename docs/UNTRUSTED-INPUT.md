@@ -83,3 +83,14 @@ cargo test --release --lib -- --test-threads=2 broken_input a_damaged_film
 7. **Test the refusals.** No session, wrong member, wrong device, expired membership, missing scope, oversized and malformed input must each be refused before any effect.
 
 If the engine itself needs a new listener, process launch or link rule, `tests/untrusted_surfaces.rs` fails until you add the file to its list with the reason it is safe. That failure is the prompt for a security review.
+
+## Panels supplied as data
+
+`DataPanel::read` accepts an array of widget descriptions up to 64 KiB. It
+builds at most 128 nodes with four levels of groups and 128 items per list.
+These bounds keep one description from expanding into an unbounded layout.
+An unknown type, missing picture, repeated control ID or malformed part leaves
+a visible warning. The reader uses only the supplied map of decoded pictures
+and the library's passive inline SVG parser. It has no address resolver.
+The host owns the picture map, saved values and action policy. Keep each of
+these specific to one panel. Never let an action ID grant access.
