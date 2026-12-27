@@ -348,3 +348,28 @@ fn a_letter_that_draws_itself_ends_soon() {
     let bottom = picture.height() - 2;
     assert_eq!(at(&picture, 2, bottom), [255, 0, 0], "the rest is drawn");
 }
+
+#[test]
+fn notes_follow_the_quote_and_its_neighbors_or_report_uncertainty() {
+    let page = |s: &str| PdfText::new(s.into(), vec![]);
+    let original = page("Résumé: calm sea at dawn. Rough sea at dusk.");
+    let range = original.find("sea at")[1].clone();
+    let quote = PdfQuote::capture(7, &original, range.clone()).unwrap();
+    assert_eq!(quote.page, 7);
+    assert_eq!(quote.resolve(&original), QuoteMatch::Found(range));
+    let edited = page("New paragraph. Calm sea at dawn. Rough sea　 \nat dusk.");
+    let QuoteMatch::Found(found) = quote.resolve(&edited) else {
+        panic!()
+    };
+    assert_eq!(edited.slice(found.clone()), "sea　 \nat");
+    assert_eq!(found.start, edited.text().rfind("sea").unwrap());
+    assert_eq!(quote.resolve(&page("No waves")), QuoteMatch::Orphan);
+    let short = PdfQuote::capture(0, &page("sea"), 0..3).unwrap();
+    assert_eq!(short.resolve(&page("a sea, a sea")), QuoteMatch::Ambiguous);
+    assert!(PdfQuote::capture(0, &original, 2..3).is_none());
+    assert!(PdfQuote::capture(0, &original, 0..0).is_none());
+    let long = page(&"a".repeat(100_000));
+    let quote = PdfQuote::capture(0, &long, 50_000..50_010).unwrap();
+    assert!(quote.before.len() + quote.after.len() <= 128);
+    assert_eq!(quote.resolve(&long), QuoteMatch::Found(50_000..50_010));
+}

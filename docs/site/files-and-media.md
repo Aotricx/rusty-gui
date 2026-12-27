@@ -75,6 +75,8 @@ After layout, use `visible_pages()` and `page_rect(page, rect)` to place an anno
 
 `PdfView::set_marks` accepts `PdfMark::new(key, page, lines, label)` with optional `with_author` and `with_tone`. Pass the lines from a selection or `PdfText::rects`. Only the pin takes a press, so highlighted text remains selectable. A numbered pin opens an inline choice. Use Next note to cycle, then press the bubble to choose. `take_mark_action()` returns the key and pin rectangle. Use `mark_anchor(key)` after each layout to move or hide your editor.
 
+To reopen a note after edits, keep `pdf::PdfQuote::capture(page, &text, range)` alongside the document identifier. `resolve(&updated_text)` compares the quote and both neighbors. Only `QuoteMatch::Found(range)` identifies a passage. Ask the reader to place `Ambiguous` and `Orphan` notes. Page choice and storage belong to the app.
+
 Without a view, `pdf::PdfDocument` gives you pages as pictures and text:
 
 ```rust,no_run
