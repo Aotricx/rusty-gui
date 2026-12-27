@@ -277,3 +277,28 @@ fn tabs_can_show_pages_that_keep_what_was_typed() {
     assert!(tree.iter().any(|n| n.label == "Title" && n.value == typed));
     assert!(!shown.borrow_mut().show("nowhere"));
 }
+#[test]
+fn work_over_time_goes_on_until_it_is_done() {
+    let mut left = 3;
+    let bar = shared(Text::new("0 of 3"));
+    let words = bar.clone();
+    let root = WindowRoot::new(bar).on_event(move |root, _| {
+        if left > 0 {
+            left -= 1;
+            words.borrow_mut().set_text(format!("{} of 3", 3 - left));
+            root.request_tick();
+        }
+    });
+    let mut theme = Theme::default_dark();
+    theme.motion.reduced = true;
+    let mut host = HeadlessHost::new(root, theme, 300, 200, 1., false);
+    host.layout();
+    host.dispatch(&Event::Wake);
+    let mut ticks = 0;
+    while host.widget.wants_tick() {
+        ticks += 1;
+        host.dispatch(&Event::Tick { dt_ms: 16. });
+    }
+    assert_eq!(ticks, 3);
+    assert!(host.accessibility_tree().find_by_name("3 of 3").is_some());
+}

@@ -61,6 +61,10 @@ pub trait Screen {
     fn deep(&self) -> bool {
         false
     }
+    /// Whether something is still loading in the background.
+    fn busy(&self) -> bool {
+        false
+    }
 }
 
 /// A part whose content is made anew.

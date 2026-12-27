@@ -2,7 +2,9 @@
 use super::{
     IconName,
     agent::kit::{RowList, chevron, row_focus},
-    copy_size, draw_icon, line_label, option_gap,
+    copy_size,
+    drag_targets::DragTarget,
+    draw_icon, line_label, option_gap,
     type_ahead::TypeAhead,
 };
 use crate::{
@@ -198,6 +200,27 @@ impl NavigationTree {
     /// Most recently opened or explicitly selected occurrence.
     pub fn selected_key(&self) -> Option<&str> {
         self.selected.as_deref()
+    }
+    /// The rows in view as places for a [`DragArea`](crate::widgets::DragArea), by their keys.
+    /// A closed branch asks to be opened when a drag rests on it.
+    #[must_use]
+    pub fn drag_targets(&self) -> Vec<DragTarget<String>> {
+        let rows = self.list.range(self.rows.len(), self.height);
+        rows.filter_map(|i| {
+            let n = self.node(i);
+            let bounds = self.list.row(i, self.height);
+            let place = DragTarget::new(
+                n.key.clone(),
+                &n.name,
+                bounds.intersection(&self.list.bounds)?,
+            );
+            Some(match n.expanded {
+                _ if n.disabled => place.disabled(),
+                Some(false) => place.folder(),
+                _ => place,
+            })
+        })
+        .collect()
     }
     /// Removes the next action from the queue.
     pub fn take_event(&mut self) -> Option<NavigationEvent> {

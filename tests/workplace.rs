@@ -113,3 +113,18 @@ fn a_phone_goes_from_the_bar_into_a_chat_and_back() {
     press(&mut host, "Back");
     assert!(there(&mut host, "More"));
 }
+
+#[test]
+fn a_chat_is_read_when_it_is_seen_and_not_before() {
+    for compact in [false, true] {
+        let (mut host, store) = start("home", Theme::default_dark(), compact);
+        let unread = |store: &app::data::Store| {
+            let data = store.borrow();
+            data.chat("exhibition").map(|c| c.unread)
+        };
+        assert_eq!(unread(&store), Some(3));
+        press(&mut host, "Chat");
+        let left = if compact { 3 } else { 0 };
+        assert_eq!(unread(&store), Some(left), "compact {compact}");
+    }
+}

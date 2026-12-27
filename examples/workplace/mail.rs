@@ -345,8 +345,9 @@ impl Mails {
                 answer: event.map(|e| {
                     let choices = [("yes", "Yes"), ("maybe", "Maybe"), ("no", "No")];
                     let choices = choices.map(|(id, name)| SegmentOption::new(id, name));
-                    let mut control =
-                        SegmentedControl::new(choices.to_vec()).with_label("Your answer");
+                    let mut control = SegmentedControl::new(choices.to_vec())
+                        .with_label("Your answer")
+                        .without_selection();
                     if let Some(answer) = answer_key(e.answer) {
                         control = control.with_selected(answer);
                     }

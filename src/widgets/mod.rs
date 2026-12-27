@@ -358,6 +358,7 @@ pub mod day_segments;
 pub mod dialog;
 pub mod diff_view;
 pub mod document_frame;
+pub mod drag_area;
 pub mod drag_list;
 pub mod drag_targets;
 pub mod email;
@@ -514,6 +515,7 @@ pub use dialog::{
 };
 pub use diff_view::DiffView;
 pub use document_frame::{DocumentFrame, DocumentInput};
+pub use drag_area::DragArea;
 pub use drag_list::{DragItem, DragList, DropZone};
 pub use drag_targets::{DragTarget, DragTargets};
 pub use email::{EmailAction, EmailView};

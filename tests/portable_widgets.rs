@@ -292,3 +292,33 @@ fn vector_program_produces_a_portable_image_record() {
     // ABI v1 image primitive immediately after the scene preamble.
     assert_eq!(h.data().get(4..8), Some(6u32.to_le_bytes().as_slice()));
 }
+#[test]
+fn a_question_nobody_answered_has_no_chosen_segment() {
+    use rusty_gui::{platform::headless::HeadlessHost, prelude::*};
+    let answer = shared(
+        SegmentedControl::new(vec![
+            SegmentOption::new("yes", "Yes"),
+            SegmentOption::new("no", "No"),
+        ])
+        .without_selection(),
+    );
+    let root = WindowRoot::new(Column::new().push(answer.clone()));
+    let mut host = HeadlessHost::new(root, Theme::default_dark(), 400, 200, 1., false);
+    host.layout();
+    assert_eq!(answer.borrow().selected(), None);
+    host.click_on("Yes").unwrap();
+    assert!(
+        answer.borrow_mut().take_changed(),
+        "the first can be chosen"
+    );
+    let mut again = SegmentedControl::new(vec![
+        SegmentOption::new("yes", "Yes"),
+        SegmentOption::new("no", "No"),
+    ])
+    .without_selection();
+    std::mem::swap(&mut *answer.borrow_mut(), &mut again);
+    host.layout();
+    host.press_key(Key::Tab);
+    host.press_key(Key::ArrowRight);
+    assert_eq!(answer.borrow().selected(), Some("yes"));
+}
