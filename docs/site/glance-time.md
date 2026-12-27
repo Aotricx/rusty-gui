@@ -14,6 +14,7 @@ caption: Choose a candle and add a minute to it.
 | Know who can be called now, in several places | [`WorldHours`](#worldhours) |
 | See when the next meeting starts and when to leave | [`NextMeeting`](#nextmeeting) |
 | See what something costs, how its day went and what a holding is worth | [`TickerCard`](#tickercard) |
+| See who buys and sells, and what a large order would cost | [`OrderBook`](#orderbook) |
 | Know what may still be spent until payday | [`BudgetCard`](#budgetcard) |
 | Look forward to a day that matters | [`CountdownCard`](#countdowncard) |
 | Follow a match, before it, live and after it | [`ScoreCard`](#scorecard) |
@@ -245,6 +246,43 @@ and an evening look different.
 The large layout tells the lowest and the highest price of the day. With `with_holding`
 it also tells what the holding is worth and what that won or lost today. `TickerWords`
 holds the words and the formats for prices and percent. The card gives no advice.
+
+## OrderBook
+
+The candles of a market, with the orders that wait beside them on the same scale of prices:
+sellers above the price, buyers below it.
+
+```shot
+name: widget-order-book
+frame: window
+alt: Candles of a price for copper that rises, with red bars of sellers above the last price and teal bars of buyers below it
+```
+
+```rust
+use rusty_gui::{OrderBook, PriceCandle};
+
+let mut book = OrderBook::new("Copper", [
+    PriceCandle::new(101.2, 102.4, 100.9, 102.1),
+    PriceCandle::new(102.1, 102.6, 101.7, 101.8),
+])
+.with_book([(101.7, 40.), (101.5, 90.)], [(101.9, 25.), (102.2, 60.)]);
+
+// What would 50 cost now?
+let quote = book.quote(50.);
+assert_eq!((quote.size, quote.worst), (50., 102.2));
+
+// When the market reports:
+book.set_price(101.9);
+book.push_candle(PriceCandle::new(101.9, 101.9, 101.9, 101.9));
+```
+
+In Large, drag **Size of an order** to the right to buy or to the left to sell. The part of the
+book that the order would take lights up, and the card says the price on average and the worst
+one. With the keyboard, the arrow keys change the size. `looked_at` reads it.
+
+The card shows and never trades: there is no button to buy. `set_closed` takes the slider away
+and says when the market opens again. For one price and the shape of its day there is
+[`TickerCard`](#tickercard).
 
 ## BudgetCard
 

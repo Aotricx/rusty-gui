@@ -46,6 +46,8 @@ struct Layer {
     pose: Path<Pose>,
     /// How much of the light in the room falls on it.
     lit: f32,
+    /// It stays where it is in the picture, wherever the camera goes.
+    fixed: bool,
 }
 
 /// How a frame is made: its size and how much care it gets.
@@ -126,11 +128,18 @@ impl Stage {
     }
     fn way(&self, layer: &Layer, t: f32) -> (Way, f32) {
         let pose = (layer.pose)(t);
-        let camera = (self.camera)(t);
+        let camera = self.sees(layer.fixed, t);
         (
             Way::new(&pose, layer.middle, &camera, self.frame()),
             pose.seen,
         )
+    }
+    fn sees(&self, fixed: bool, t: f32) -> Camera {
+        if fixed {
+            Camera::default()
+        } else {
+            (self.camera)(t)
+        }
     }
     /// Lays `subject` into the room, painted at the size the camera sees it.
     pub fn show(
@@ -139,13 +148,26 @@ impl Stage {
         lit: f32,
         pose: impl Fn(f32) -> Pose + 'static,
     ) {
+        self.put(subject, lit, false, pose);
+    }
+    /// Lays `subject` onto the picture, where no camera moves it.
+    pub fn show_fixed(&mut self, subject: &mut dyn Subject, pose: impl Fn(f32) -> Pose + 'static) {
+        self.put(subject, 0., true, pose);
+    }
+    fn put(
+        &mut self,
+        subject: &mut dyn Subject,
+        lit: f32,
+        fixed: bool,
+        pose: impl Fn(f32) -> Pose + 'static,
+    ) {
         let (w, h) = subject.plane();
         let middle = (w * 0.5, h * 0.5);
         let mid = pose(self.now);
         if mid.seen <= 0.002 || mid.size <= 1e-4 {
             return;
         }
-        let camera = (self.camera)(self.now);
+        let camera = self.sees(fixed, self.now);
         let way = Way::new(&mid, middle, &camera, self.frame());
         let Some(view) = self.seen_part(&way, (w, h)) else {
             return;
@@ -175,6 +197,7 @@ impl Stage {
             middle,
             pose: Box::new(pose),
             lit,
+            fixed,
         });
     }
     /// Blur in pixels at a depth.
@@ -396,7 +419,7 @@ impl Stage {
             x1 = (max(|p| p.0) + 2.).clamp(0., w as f32) as usize;
             y1 = (max(|p| p.1) + 2.).clamp(0., h as f32) as usize;
         }
-        let camera = (self.camera)(self.now);
+        let camera = self.sees(layer.fixed, self.now);
         let mid = way.growth(layer.middle.0, layer.middle.1).max(1e-3);
         let soft = layer.picture.levels.len() > 1;
         let share = seen / inside.len() as f32;

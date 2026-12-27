@@ -1,8 +1,8 @@
 //! Fields for answers that are not a line of text.
 use super::stage::{Parts, Stage};
 use rusty_gui::{
-    CodeInput, CommandDial, DateRange, DateRangePicker, DialItem, NumberField, RangeSlider,
-    SimpleDate, StarRating, TagInput, prelude::*,
+    CodeInput, CommandDial, DateRange, DateRangePicker, DialItem, NumberField, PathSlider,
+    PullLever, RangeSlider, SimpleDate, StarRating, TagInput, prelude::*,
 };
 
 fn day(month: u8, day: u8) -> SimpleDate {
@@ -155,6 +155,92 @@ pub fn prices() -> Box<dyn Widget> {
     )
 }
 
+/// A trail with its hairpins, and what the ground is like at the place under the thumb.
+pub struct Trail {
+    pub way: PathSlider,
+    said: Text,
+}
+impl Parts for Trail {
+    fn all(&self) -> Vec<&dyn Widget> {
+        vec![&self.way, &self.said]
+    }
+    fn all_mut(&mut self) -> Vec<&mut dyn Widget> {
+        vec![&mut self.way, &mut self.said]
+    }
+}
+impl Trail {
+    fn ground(&self) -> Text {
+        let km = self.way.value();
+        let height = 412. + 146. * km - 3.2 * km * km;
+        let ground = match km {
+            km if km < 2.1 => "Forest path",
+            km if km < 4.4 => "Meadows, steep",
+            _ => "Rock, hold on to the rope",
+        };
+        Text::new(format!("{height:.0} m high. {ground}."))
+    }
+}
+/// The line of the trail, as SVG path data.
+pub const TRAIL: &str = "M4 86C26 92 44 80 66 84C96 90 128 78 122 68C116 58 62 72 52 60C44 50 92 50 110 44C126 38 104 30 88 34C70 38 60 32 68 24C78 14 104 22 120 12C126 8 130 6 136 5";
+pub fn trail() -> Stage<Trail> {
+    let mut parts = Trail {
+        way: PathSlider::new(0., 6.4, 2.9)
+            .with_path(TRAIL)
+            .with_step(0.1)
+            .with_done(1.6)
+            .with_label("On the trail")
+            .with_stops([(2.1, "Spring"), (4.4, "Lake hut"), (6.4, "Summit")])
+            .with_format(|km| format!("{km:.1} km")),
+        said: Text::new(""),
+    };
+    parts.said = parts.ground();
+    let play = |s: &mut Trail, _| {
+        let changed = s.way.take_changed().is_some();
+        if changed {
+            s.said = s.ground();
+        }
+        changed
+    };
+    Stage::new(parts, play, |_| false)
+}
+
+/// A decision that nobody makes by accident, and the way back.
+pub struct Publish {
+    pub lever: PullLever,
+    back: Button,
+}
+impl Parts for Publish {
+    fn all(&self) -> Vec<&dyn Widget> {
+        vec![&self.lever, &self.back]
+    }
+    fn all_mut(&mut self) -> Vec<&mut dyn Widget> {
+        vec![&mut self.lever, &mut self.back]
+    }
+}
+pub fn publish() -> Stage<Publish> {
+    let parts = Publish {
+        lever: PullLever::new("Publish the catalog")
+            .with_hint("Pull it all the way")
+            .with_done("Published"),
+        back: Button::new("Take it back")
+            .with_variant(ButtonVariant::Secondary)
+            .with_disabled(true),
+    };
+    let play = |s: &mut Publish, _| {
+        if s.lever.take_pulled() {
+            s.back.set_disabled(false);
+            return true;
+        }
+        if s.back.was_clicked() {
+            s.lever.set_thrown(false);
+            s.back.set_disabled(true);
+            return true;
+        }
+        false
+    };
+    Stage::new(parts, play, |_| false)
+}
+
 /// Two months of days, with spans to take at once.
 pub fn dates() -> Box<dyn Widget> {
     let picker = DateRangePicker::new()
@@ -229,12 +315,14 @@ pub fn dial() -> Stage<Dial> {
 
 /// Every sample by the name the example takes, in the order the gallery shows them.
 #[allow(clippy::type_complexity)]
-pub const SAMPLES: [(&str, fn() -> Box<dyn Widget>); 7] = [
+pub const SAMPLES: [(&str, fn() -> Box<dyn Widget>); 9] = [
     ("tag-input", tags),
     ("code-input", || Box::new(code())),
     ("number-field", || Box::new(amount())),
     ("star-rating", || Box::new(stars())),
     ("range-slider", prices),
+    ("path-slider", || Box::new(trail())),
+    ("pull-lever", || Box::new(publish())),
     ("date-range-picker", dates),
     ("command-dial", || Box::new(dial())),
 ];

@@ -19,6 +19,7 @@ caption: Take a glass of water, breathe along or pause the workout.
 | Look back at a night and its phases | [`SleepNight`](#sleepnight) |
 | Follow a workout and take a break | [`WorkoutCard`](#workoutcard) |
 | Train with hard parts and rests | [`IntervalTraining`](#intervaltraining) |
+| Row, with the pace and the force of each stroke | [`RowingCard`](#rowingcard) |
 | Breathe calmly for a minute | [`BreathingGuide`](#breathingguide) |
 | See and add the water of the day | [`WaterDay`](#waterday) |
 | See the next medicine and mark it as taken | [`DosesToday`](#dosestoday) |
@@ -248,6 +249,39 @@ computer slept. It makes no sound: ask `take_events` after each tick and play on
 A screen reader hears the name and the round when a part begins, and not every second.
 Next goes to the next part. The bars at the bottom are the whole training, as high as each
 part is hard. With reduced motion the road stands and the numbers go on.
+
+## RowingCard
+
+A rowing workout on a machine or on the water. The rower pulls as often as you do.
+
+```shot
+name: widget-rowing
+frame: window
+alt: A rower in a narrow boat on a lake at sunset, in the middle of a stroke. The card says 2140 of 5000 meters and 2:04 per 500 meters, with the curve of the last stroke
+```
+
+```rust
+use rusty_gui::RowingCard;
+use std::time::Duration;
+
+let mut row = RowingCard::new()
+    .with_goal(5000.)
+    .with_distance(2140.)
+    .with_pace(Duration::from_secs(124)) // for 500 meters
+    .with_rate(26.);
+
+// After every stroke:
+row.set_distance(2150.);
+row.set_power(Some(184.));
+row.set_stroke([0., 58., 97., 87., 58., 22., 0.]);
+if let Some(paused) = row.take_paused() {
+    println!("{}", if paused { "rest" } else { "row" });
+}
+```
+
+`set_stroke` takes how hard the last stroke was pulled, from the first moment to the last, in any
+unit. Large draws it as a curve: a round one without dents is a good stroke. **Pause** rests and
+the picture stands still. `RowingWords` holds the words in your language.
 
 ## BreathingGuide
 

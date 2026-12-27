@@ -626,6 +626,24 @@ fn free_cards() -> Vec<(&'static str, Box<dyn Widget>)> {
     card!("drums", DrumPads::new("Studio", pads));
     let boat = SailingCard::new("Blue Heron", 6.2).with_wind(48., 14.);
     card!("boat", boat.with_heading(215.).with_depth(8., 3.));
+    let stops = ["Harbor", "Old Mill", "Fern Bay"].map(RideStop::new);
+    card!("train", TrainRide::new("Line 4", stops).with_at(0.4));
+    let ridge = MountainHike::new("Ridge", [(0., 1100.), (5., 2100.), (9., 1500.)]);
+    card!("hike", ridge.with_walked(3.));
+    let candles = [PriceCandle::new(9., 12., 8., 11.); 12];
+    let book = OrderBook::new("Copper", candles);
+    card!("book", book.with_book([(10.9, 4.)], [(11.1, 6.)]));
+    card!("chess", ChessClock::new(["Ada", "Lin"], minutes(10)));
+    let tank = Aquarium::new("Tank", [(FishKind::Tetra, 5)]);
+    card!("fish", tank.with_temperature(25., [23., 27.]));
+    card!(
+        "row",
+        RowingCard::new().with_goal(2000.).with_distance(700.)
+    );
+    let launch = ReleaseLaunch::new("Website", ["Build", "Test"]);
+    card!("launch", launch.with_steps([StepState::Done; 2]));
+    let units = ["web-1", "web-2"].map(|name| RackUnit::new(RackKind::Server, name));
+    card!("rack", ServerRack::new("Rack", units));
     all
 }
 /// A card far from the corner of the window, as large as `size` wants it.

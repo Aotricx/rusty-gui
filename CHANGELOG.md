@@ -4,6 +4,12 @@
 
 - **A trip is noticed while the program runs.** `civil::local_time_zone` and everything on top of it follow the computer to another time zone within a second. Before, a program stayed in the zone it was started in. `local_time_zone_name` gives the zone's name such as `Europe/Paris`, `TimeZone::named` its rules on every system, also on Windows, `time_zone_file` the same as a file for a browser, and `scoped_time_zone` puts a test into another zone. No changes are needed for existing programs.
 - In GNOME, times have the 12-hour or 24-hour clock chosen in the settings of the desktop, also right after it was changed. Before, only the region counted.
+- **Eight cards that show a whole scene**: `TrainRide`, `MountainHike`, `OrderBook`, `RowingCard`, `Aquarium`, `ChessClock`, `ReleaseLaunch` and `ServerRack`, each small, medium and large. The last two stand on a new shelf [for work](docs/site/glance-work.md).
+- **`PathSlider`** is a slider along a line of your own, such as a trail or a race track. [Fields for more than text](docs/site/fields.md#pathslider)
+- **`PullLever`** acts only when it is pulled all the way, for decisions that nobody should make by accident. [Fields for more than text](docs/site/fields.md#pulllever)
+- The leaves of a large plant in `PlantCare` stay inside its picture.
+- `LayoutNode::with_grip` names the place where a finger takes hold of a control of yours, such as a lever. From there it moves the control in any direction and not the page.
+- `SegmentedControl` takes up to eight choices. The seventh ended the program before.
 - **[Everyday tasks](docs/site/everyday.md)** is a new guide for what comes after the first window: a page that scrolls, a list that changes and is kept, shortcuts, your own colors, and a table with a filter.
 - **`NumberField`** asks for a number: typed, or changed with two buttons that go on while they are held and with the arrow keys. [Fields for more than text](docs/site/fields.md#numberfield)
 - **`follow`** keeps a text, the label of a button or any other widget up to date with a value, without code after each event. [Everyday tasks](docs/site/everyday.md#words-that-follow-a-value)

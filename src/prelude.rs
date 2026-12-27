@@ -203,8 +203,8 @@ pub use crate::widgets::{
     Waveform, WaveformStyle,
 };
 pub use crate::widgets::{
-    CodeInput, CommandDial, DateRange, DateRangePicker, DialItem, NumberField, RangeSlider,
-    StarRating, TagInput,
+    CodeInput, CommandDial, DateRange, DateRangePicker, DialItem, NumberField, PathSlider,
+    PullLever, RangeSlider, StarRating, TagInput,
 };
 pub use crate::widgets::{
     CompareSlider, GuidedTour, KanbanBoard, KanbanCard, KanbanColumn, KanbanMove, Step, Stepper,

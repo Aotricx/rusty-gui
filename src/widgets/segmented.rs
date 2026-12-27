@@ -78,12 +78,12 @@ impl SegmentedControl {
     /// Selects the first available option.
     ///
     /// # Panics
-    /// A segmented track requires two to six options.
+    /// A segmented track requires two to eight options. On a phone, eight stand in two rows of four.
     #[must_use]
     pub fn new(options: Vec<SegmentOption>) -> Self {
         assert!(
-            (2..=6).contains(&options.len()),
-            "expected two to six segments"
+            (2..=8).contains(&options.len()),
+            "expected two to eight segments"
         );
         let active = options.iter().position(|a| !a.disabled);
         Self {
@@ -161,25 +161,41 @@ impl SegmentedControl {
     }
     /// All are as wide as each other. Where a word would be cut, each is as wide as it needs.
     fn share(&self, r: Rect, ctx: &UiContext<'_>) -> Vec<Rect> {
-        let (count, gap, least) = (self.options.len(), row_gap(ctx), target(ctx));
+        let (count, gap) = (self.options.len(), row_gap(ctx));
+        let (small, own) = (self.needs(false, ctx), self.needs(true, ctx));
         let rows = self.rows(r.width, ctx);
         if rows == 2 && r.height + 0.5 >= Self::height(rows, ctx) {
             let across = count.div_ceil(rows);
             let high = r.height / rows as f32;
             let row = |i: usize| Rect::new(r.x, r.y + high * (i / across) as f32, r.width, high);
-            return (0..count)
+            let grid: Vec<_> = (0..count)
                 .map(|i| row_slot(row(i), i % across, across, gap))
                 .collect();
+            if own.iter().zip(&grid).all(|(w, slot)| *w <= slot.width) {
+                return grid;
+            }
+            let mut slots = Self::line(row(0), &small[..across], &own[..across], ctx);
+            slots.extend(Self::line(
+                row(across),
+                &small[across..],
+                &own[across..],
+                ctx,
+            ));
+            return slots;
         }
+        Self::line(r, &small, &own, ctx)
+    }
+    /// The segments of one row, from what their words need at the smallest and at their own size.
+    fn line(r: Rect, small: &[f32], own: &[f32], ctx: &UiContext<'_>) -> Vec<Rect> {
+        let (count, gap, least) = (own.len(), row_gap(ctx), target(ctx));
         let even: Vec<_> = (0..count).map(|i| row_slot(r, i, count, gap)).collect();
-        let (small, own) = (self.needs(false, ctx), self.needs(true, ctx));
         let room = r.width - gap * (count - 1) as f32;
         let above = room - least * count as f32;
         if above <= 0. || own.iter().zip(&even).all(|(w, slot)| *w <= slot.width) {
             return even;
         }
         let sum = |all: &[f32]| all.iter().sum::<f32>();
-        let (tight, whole) = (sum(&small), sum(&own));
+        let (tight, whole) = (sum(small), sum(own));
         // Between the sizes at which the words are whole, all of them shrink alike.
         let part = |from: f32, to: f32, k: f32| from + (to - from) * k;
         let wide = |(small, own): (f32, f32)| {
@@ -193,10 +209,10 @@ impl SegmentedControl {
         };
         let mut x = r.x;
         small
-            .into_iter()
+            .iter()
             .zip(own)
-            .map(|needs| {
-                let slot = Rect::new(x, r.y, wide(needs), r.height);
+            .map(|(small, own)| {
+                let slot = Rect::new(x, r.y, wide((*small, *own)), r.height);
                 x += slot.width + gap;
                 slot
             })

@@ -82,6 +82,9 @@ pub(super) enum Deed {
     Toggle(bool),
     /// Acts when it was held for a while. The card counts the time.
     Hold,
+    /// Acts when it was pulled all the way. The card moves it: a pointer drags it, a held key
+    /// pulls it, and a screen reader presses it.
+    Pull,
     /// One of a row, of which one is chosen. Tab reaches the row as a whole.
     Pick(bool),
     /// One of a field that is this many wide, such as the keys of an instrument. It acts at the
@@ -210,6 +213,10 @@ impl Controls {
     fn is_hold(&self, key: usize) -> bool {
         self.part(key).is_some_and(|p| matches!(p.deed, Deed::Hold))
     }
+    fn is_held_by_key(&self, key: usize) -> bool {
+        self.part(key)
+            .is_some_and(|p| matches!(p.deed, Deed::Hold | Deed::Pull))
+    }
     /// A pointer that leaves what it holds gives up.
     fn slips(&mut self, key: usize, pos: Point) -> bool {
         let slips = self.is_hold(key) && self.at(pos) != Some(key);
@@ -244,7 +251,7 @@ impl Controls {
             .iter()
             .map(|p| {
                 let role = match p.deed {
-                    Deed::Press | Deed::Hold | Deed::Toggle(_) | Deed::Cell(_) => {
+                    Deed::Press | Deed::Hold | Deed::Pull | Deed::Toggle(_) | Deed::Cell(_) => {
                         AccessRole::Button
                     }
                     Deed::Pick(_) => AccessRole::Radio,
@@ -252,7 +259,7 @@ impl Controls {
                 };
                 let mut s = Semantics::new(role).named(&p.name).disabled(!p.enabled);
                 match &p.deed {
-                    Deed::Press | Deed::Hold | Deed::Cell(_) => {}
+                    Deed::Press | Deed::Hold | Deed::Pull | Deed::Cell(_) => {}
                     Deed::Toggle(on) => s = s.pressed(*on),
                     Deed::Pick(on) => {
                         place += 1;
@@ -268,9 +275,13 @@ impl Controls {
                         });
                     }
                 }
-                LayoutNode::new(self.ids[&p.key], &p.name, WidgetRole::Control, p.rect)
+                let node = LayoutNode::new(self.ids[&p.key], &p.name, WidgetRole::Control, p.rect)
                     .with_interactive(p.enabled)
-                    .with_semantics(s)
+                    .with_semantics(s);
+                match p.deed {
+                    Deed::Pull => node.with_grip(p.rect),
+                    _ => node,
+                }
             })
             .collect()
     }
@@ -366,7 +377,7 @@ impl Controls {
             } if self.finger.is_none()
                 && self.at(pos).is_some_and(|k| {
                     self.part(k)
-                        .is_some_and(|p| matches!(p.deed, Deed::Turn(..) | Deed::Hold))
+                        .is_some_and(|p| matches!(p.deed, Deed::Turn(..) | Deed::Hold | Deed::Pull))
                 }) =>
             {
                 self.finger = Some(finger);
@@ -417,7 +428,7 @@ impl Controls {
                 }
                 let turned = self
                     .part(key)
-                    .is_some_and(|p| matches!(p.deed, Deed::Turn(..)));
+                    .is_some_and(|p| matches!(p.deed, Deed::Turn(..) | Deed::Pull));
                 // The touch host ends a press that became a scroll outside of the window.
                 let act = if turned && pos == Point::new(-1., -1.) {
                     Some(Act::Undo(key))
@@ -448,7 +459,7 @@ impl Controls {
                     if self.spent || self.held.is_some() {
                         return (REPAINT, None);
                     }
-                    if let Some(at) = self.focus.filter(|k| self.is_hold(*k)) {
+                    if let Some(at) = self.focus.filter(|k| self.is_held_by_key(*k)) {
                         if self.enabled(at) {
                             self.held = Some(at);
                             return (REPAINT, None);
@@ -541,7 +552,7 @@ impl Controls {
     }
     fn dragged(&self, key: usize, pos: Point) -> Option<Act> {
         let part = self.part(key)?;
-        matches!(part.deed, Deed::Turn(..)).then_some(Act::Drag(key, pos))
+        matches!(part.deed, Deed::Turn(..) | Deed::Pull).then_some(Act::Drag(key, pos))
     }
     fn tab(&mut self, back: bool) -> EventResponse {
         let stops = self.stops();
