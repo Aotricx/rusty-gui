@@ -37,3 +37,25 @@ fn scaled_labels_keep_span_order_and_reject_position_lists() {
         }
     }
 }
+
+#[test]
+fn only_local_pixels_within_the_budget_reach_the_canvas() {
+    let src = r##"<svg viewBox="0 0 100 100"><image x="25" y="25" width="50" height="50" href="#tile" preserveAspectRatio="xMidYMid slice"/><image width="100" height="100" href="https://example.com/a.png"/></svg>"##;
+    let mut layer = SvgRasterLayer::parse(src, src.len(), 32).unwrap();
+    assert_eq!(layer.keys().collect::<Vec<_>>(), ["tile"]);
+    assert!(layer.warnings().any(|s| s.contains("local")));
+    assert!(layer.warnings().any(|s| s.contains("unresolved")));
+    let t = Theme::default_dark();
+    let tile = |w| image::ImageData::from_solid(w, 4, t.palette.text).into();
+    assert!(!layer.resolve("tile", tile(9)));
+    assert!(!layer.resolve("other", tile(1)));
+    assert!(layer.resolve("tile", tile(8)));
+    assert!(!layer.warnings().any(|s| s.contains("unresolved")));
+    let widget =
+        Svg::new(SvgDocument::parse(src).unwrap().into(), "Light square").with_rasters(layer);
+    let mut h = HeadlessHost::new(widget, t.clone(), 200, 200, 2., true).with_padding(Insets::ZERO);
+    assert!(h.audit().is_empty());
+    let p = h.render();
+    assert_eq!(p.pixel(200, 200), t.palette.text);
+    assert_ne!(p.pixel(50, 200), t.palette.text);
+}

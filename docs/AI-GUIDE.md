@@ -724,6 +724,10 @@ For [diagram labels](../examples/diagram_layers.rs) above all shapes, pass
 Horizontal text and simple inline spans share the SVG tint and view transform.
 Check `warnings()` for unsupported positions. The shape parser still reports skipped text.
 
+For local pictures between shapes and labels use `SvgRasterLayer::parse(source, max_bytes, max_pixels)`.
+Map approved images to fragment IDs such as `#station`, call `resolve("station", pixels)` and pass
+the layer to `Svg::with_rasters`. External references stay inert. Inspect `warnings()` for omissions.
+
 `SvgDocument::parse(src)` handles `svg`, `g`, `path` (full `d` grammar, arcs to cubics), `rect`
 (`rx`/`ry`), `circle`, `ellipse`, `line`, `polyline`, `polygon`, `use` (local `href`), `transform`,
 presentation attributes and inline `style` (fill, stroke, widths, caps, joins, opacities,
