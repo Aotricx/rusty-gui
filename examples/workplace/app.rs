@@ -97,6 +97,8 @@ pub mod support;
 #[path = "autopilot.rs"]
 pub mod autopilot;
 
+#[path = "advanced.rs"]
+pub mod advanced;
 #[path = "providers.rs"]
 pub mod providers;
 use data::*;
@@ -129,6 +131,7 @@ pub const SCREENS: &[(&str, &str)] = &[
     ("storage", "Check available storage"),
     ("storage-full", "Free up space for uploads"),
     ("providers", "Sample provider keys"),
+    ("advanced", "Managed preferences and automation"),
     ("home", "What today brings"),
     ("chat", "A group with a long history"),
     ("new-chat", "Choose the people of a new chat"),
@@ -170,6 +173,7 @@ pub const SCREENS: &[(&str, &str)] = &[
 /// Pages that [`Target::Page`] opens from another place, and the place that stays marked.
 pub const PAGES: &[(&str, &str)] = &[
     ("providers", "settings"),
+    ("advanced", "settings"),
     ("usage", "settings"),
     ("sessions", "assistant"),
     ("autopilot", "assistant"),
@@ -519,8 +523,10 @@ pub fn open(screen: &str) -> App {
     let (support, support_view) = support::Support::new(desk.clone());
     let (autopilot, autopilot_view) = autopilot::Autopilot::new(desk.clone());
     let (providers, providers_view) = providers::Providers::new(desk.clone());
+    let (advanced, advanced_view) = advanced::Advanced::new(desk.clone());
     let pages = shared(
         Pages::new()
+            .push("advanced", advanced_view)
             .push("providers", providers_view)
             .push("autopilot", autopilot_view)
             .push("support", support_view)
@@ -599,6 +605,7 @@ pub fn open(screen: &str) -> App {
         search: None,
         profile: None,
         screens: vec![
+            ("advanced", Box::new(advanced)),
             ("providers", Box::new(providers)),
             ("autopilot", Box::new(autopilot)),
             ("support", Box::new(support)),
@@ -664,6 +671,7 @@ pub fn open(screen: &str) -> App {
             desk.go(Target::Page("storage", 0))
         }
         "providers" => desk.go(Target::Page("providers", 0)),
+        "advanced" => desk.go(Target::Page("advanced", 0)),
         "picture" => desk.go(Target::File(413)),
         "pdf" => desk.go(Target::File(405)),
         "chat" => desk.go(Target::Chat("exhibition", None)),

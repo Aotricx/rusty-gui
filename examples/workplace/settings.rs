@@ -346,7 +346,15 @@ impl Settings {
             vec![],
         ];
         let mut pages = vec![];
-        for (id, title, hint, words) in [("providers", "Providers", "Sample access keys", "api")] {
+        for (id, title, hint, words) in [
+            ("providers", "Providers", "Sample access keys", "api"),
+            (
+                "advanced",
+                "Advanced",
+                "Policies and tools",
+                "administrator chat agent assistant plugin extension permissions policy managed",
+            ),
+        ] {
             let button = shared(Button::new(title));
             groups[5].push(
                 Item::field(hint, "", button.clone())

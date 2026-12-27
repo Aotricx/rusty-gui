@@ -145,3 +145,9 @@ room and retry the upload, or choose **Undo** to bring the file back.
 In Settings, choose **Workspace** and **Providers**. Choose a provider to create,
 replace or remove its masked sample key. **Undo** restores the previous choice.
 The example uses invented keys in memory and never contacts a provider.
+
+## Advanced
+
+Choose **Workspace** in Settings and open **Advanced** to see which preferences
+the gallery office manages. The links below lead to chat helpers, assistant
+permissions, provider keys and extensions.
