@@ -258,8 +258,7 @@ impl Settings {
             ("Quiet hours end", prefs.quiet_to),
         ]
         .map(|(name, time)| {
-            let mut field = TimeField::new((*locale::current()).clone().with_hour12(prefs.hour12))
-                .with_label(name);
+            let mut field = TimeField::new((*locale::current()).clone()).with_label(name);
             field.set_time(time);
             shared(field)
         });

@@ -317,13 +317,19 @@ impl Confirmation {
         } else {
             unarmed
         };
-        let mut hint_h = d.para(ix, y, iw, hint, m.label, p.muted);
-        if self.guarded && !scrolls {
+        // A phone has no keys to name.
+        let keys = !ctx.compact || scrolls;
+        let mut hint_h = if keys {
+            d.para(ix, y, iw, hint, m.label, p.muted)
+        } else {
+            0.
+        };
+        if keys && self.guarded && !scrolls {
             // Arming must not move the buttons under a press.
             let other = if self.armed { unarmed } else { armed };
             hint_h = hint_h.max(para_height(other, m.label, iw));
         }
-        y += hint_h + s.s2;
+        y += if keys { hint_h + s.s2 } else { 0. };
         let mut specs = vec![
             (DENY, "Deny", ButtonVariant::Secondary, "N"),
             (ALWAYS, "Always allow", ButtonVariant::Ghost, "A"),

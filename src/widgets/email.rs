@@ -3,7 +3,7 @@ use crate::{
     AccessRole, Button, ButtonVariant, Canvas, ClipPolicy, Constraints, CornerRadii, Event,
     EventResponse, Insets, Key, LayoutNode, MarkdownView, Point, Rect, Semantics, Size, UiContext,
     Widget, WidgetId, WidgetRole,
-    markdown::{Block, Document, Inline},
+    markdown::{Alignment, Block, Document, Inline},
     untrusted::display_text,
 };
 mod html;

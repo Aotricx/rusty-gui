@@ -382,7 +382,6 @@ pub struct Extension {
 }
 #[derive(Clone, Debug)]
 pub struct Settings {
-    pub hour12: bool,
     pub text: f32,
     pub desktop_alerts: bool,
     pub mail_alerts: bool,
@@ -463,7 +462,6 @@ impl Data {
             connections: vec![],
             extensions: vec![],
             settings: Settings {
-                hour12: false,
                 text: 1.,
                 desktop_alerts: true,
                 mail_alerts: true,

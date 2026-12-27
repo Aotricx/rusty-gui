@@ -1,5 +1,5 @@
 //! Email rendering, actions, and constrained layouts.
-use rusty_gui::{platform::headless::HeadlessHost, *};
+use rusty_gui::{markdown::Block, platform::headless::HeadlessHost, *};
 
 #[test]
 fn html_renders_inertly_and_only_supported_absolute_links_reach_the_host() {
@@ -254,4 +254,32 @@ fn an_embedded_card_fits_the_message_and_keeps_the_page_as_the_scroller() {
         .with_header_visible(false)
         .with_reply_actions(false);
     assert!(h.widget.measure(constraints, &h.context()).height > short);
+}
+
+/// An offer in a mail lost its columns. Tables that only arrange the page stay lines of text.
+#[test]
+fn a_table_with_titles_stays_a_table() {
+    let html = "Hi<table><tr><th>Lamp<th><b>Pieces</b></th></tr>\
+        <tr><td><p>Track</p><p>light</p></td><td></td></tr></table>Bye";
+    let expected = "Hi Lamp Pieces Track light Bye";
+    let doc = EmailView::html("", "", html).document().clone();
+    let [
+        Block::Paragraph(_),
+        Block::Table { headers, rows, .. },
+        Block::Paragraph(_),
+    ] = doc.blocks.as_slice()
+    else {
+        panic!("{doc:?}")
+    };
+    assert_eq!((headers.len(), rows.len(), rows[0].len()), (2, 1, 2));
+    assert_eq!(doc.plain_text(100), expected);
+
+    let page = "<table><tr><td><table><tr><th>A</th><td>B</td></tr></table>words</td></tr></table>";
+    let doc = EmailView::html("", "", page).document().clone();
+    assert_eq!(doc.plain_text(100), "A B words");
+    // Cut off in the middle, or a table without an end: every word is still there.
+    let doc = EmailView::html("", "", "<table><tr><th>A</th><td>B")
+        .document()
+        .clone();
+    assert_eq!(doc.plain_text(100), "A B");
 }

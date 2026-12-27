@@ -8,6 +8,9 @@
 - **The header of a `PageColumn` goes below Back and the tools** when large letters on a phone leave it no room between them.
 - **A `Row` is as high as its text needs** when a filling child has less than the whole width and wraps. The next widget stood too close or over the last line.
 - **`Container::with_surface`** draws the surface of a card behind any widgets, which a `Card` cannot hold.
+- **`EmailView` keeps a table with column titles as a table**, as the prices of an offer. Tables that only arrange a page stay lines of text.
+- **Rows of a `List` or `SuggestionList` without lines between them** let a dialog or a card show through. In a dark theme they stood on it as black bars.
+- **A `Confirmation` on a phone** no longer names keys.
 - **`Button::set_label`** changes the words of a button and keeps its focus.
 - **`ToastStack::with_clear`** leaves room at the edges, so that messages cover neither a bar with a Back button nor a composer. `set_clear` changes it with the page.
 - **A `ProgressBar` whose value changes all the time follows it.** Every step started the movement anew, and a bar at 40 % still showed 2 %.
@@ -26,7 +29,7 @@
 - **`FileCollection`** supports choosing several files by mouse, keyboard or touch, renaming in rows and grids, and finding the files and visible folders for a drag. The application still makes every change to disk.
 - **The negotiated protocol of a TLS connection on a Mac is read from a copy.** `alpn_protocol` could return a few random characters when the server closed at once, because the system had already freed the text.
 - **A tool that starts as the application quits ends with it.** On Unix a system prompt could stay open until its own timeout if the application quit before it received the tool’s process ID.
-- **A whole workplace app as an example.** `cargo run --release --example workplace` opens home, chat and mail with a reader and an editor, in a wide window and as on a phone (`--compact`). Everything works in memory. More screens follow.
+- **A whole workplace app as an example.** `cargo run --release --example workplace` opens home, chat, mail, notes, files, documents, a calendar, an assistant, search, settings and extensions, in a wide window and as on a phone (`--compact`). Everything works in memory, also without a connection. See [`docs/WORKPLACE.md`](docs/WORKPLACE.md).
 - **`TimeGrid::set_gap`** marks the missing hour when clocks move forward. The cursor skips it, presses and drags cannot start there, and screen readers announce the skipped times.
 - **`PageColumns`** shows folders, a list and what was chosen in it side by side, and one at a time on a phone.
 - **`MarkdownView::with_natural_size`** makes formatted text as large as its words, for messages and cards.

@@ -83,7 +83,7 @@ fn chats() -> Vec<Chat> {
         1,
         at(-1, 16, 40),
         "The new plan for the lights is in the files. What changed:\n\n- **Room 3** gets six lamps \
-         instead of four\n- the ship model is lit from below\n- everything dims at `18:00`",
+         instead of four\n- the ship model is lit from below\n- everything dims at `6 PM`",
     );
     plan.files = vec![Attached::new("Lighting plan.pdf", 1_840_000)];
     plan.reactions = vec![("👍".into(), vec![2, 3, 5]), ("🎉".into(), vec![4])];
@@ -318,7 +318,7 @@ fn mails() -> Vec<Mail> {
                 "The bell is ready",
                 "Good morning,\n\nthe bell is cleaned and stands at **gate 4**. Please bring:\n\n\
                  - the signed loan agreement\n- two people\n- straps, we have none left\n\nWe are \
-                 here until 16:00.",
+                 here until 4 PM.",
                 at(0, 8, 47),
             )
         },
@@ -1000,7 +1000,7 @@ fn threads() -> Vec<Thread> {
                 },
                 Turn::Reply(
                     "Two things are open this week:\n\n1. **The bell** stands at gate 4 since this \
-                     morning. Two people and straps are needed, before 16:00.\n2. **Two wall texts** \
+                     morning. Two people and straps are needed, before 4 PM.\n2. **Two wall texts** \
                      wait for you, rooms 6 and 7.\n\nThe lamps are not ordered yet. The offer came at \
                      9:31 and fits the budget. I can accept it for you."
                         .into(),

@@ -722,7 +722,6 @@ impl Editor {
             online: shared(Checkbox::new("Online meeting").with_checked(event.online)),
             note: shared(
                 TextEditor::new()
-                    .with_frameless(true)
                     .with_value(&event.note)
                     .with_placeholder("Add a note"),
             ),

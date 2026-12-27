@@ -268,7 +268,10 @@ impl Rows {
         let p = &t.palette;
         let r = self.row(i);
         let radius = CornerRadii::all(style.radius);
-        c.fill_rounded_rect(r, radius, style.fill);
+        // Without lines between them, rows at rest leave a dialog or a card behind them as it is.
+        if style.divider || style.fill != p.bg {
+            c.fill_rounded_rect(r, radius, style.fill);
+        }
         if style.selected {
             c.fill_rounded_rect(
                 Rect::new(

@@ -1445,7 +1445,7 @@ impl Widget for MarkdownView {
         LayoutNode::new(self.id, "MarkdownView", WidgetRole::Container, r)
             .with_semantics(
                 Semantics::new(AccessRole::Document)
-                    .named(super::rich_text::opening(words))
+                    .named("Formatted text")
                     .with_text_value(words)
                     .with_text_selection(chosen)
                     .read_only(true),

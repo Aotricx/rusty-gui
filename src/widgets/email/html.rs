@@ -1,5 +1,5 @@
 //! Convert a deliberately small, inert HTML vocabulary directly into styled runs.
-use super::{Block, Document, Inline, MAX_BLOCKS, MAX_BODY, bounded};
+use super::{Alignment, Block, Document, Inline, MAX_BLOCKS, MAX_BODY, bounded};
 use crate::markdown::html::{attr, decoded};
 use crate::untrusted::{display_host, display_text, is_safe_link};
 
@@ -87,6 +87,8 @@ struct Body {
     link: Option<String>,
     /// The text of the open link.
     label: String,
+    /// The rows of an open table that holds data.
+    table: Option<Vec<Vec<Vec<Inline>>>>,
 }
 impl Body {
     fn fragment(&mut self) {
@@ -96,9 +98,44 @@ impl Body {
                 .push(BodyPart::Text(std::mem::take(&mut self.doc)));
         }
     }
+    /// The words since the last cell, as one more cell.
+    fn end_cell(&mut self) {
+        let content = std::mem::take(&mut self.line);
+        if let Some(row) = self.table.as_mut().and_then(|t| t.last_mut()) {
+            row.push(content);
+        }
+    }
+    fn end_table(&mut self) {
+        if self.table.is_some() && !self.line.is_empty() {
+            self.end_cell();
+        }
+        let Some(mut rows) = self.table.take() else {
+            return;
+        };
+        rows.retain(|r| !r.is_empty());
+        if rows.is_empty() {
+            return;
+        }
+        let headers = rows.remove(0);
+        self.blocks += 1;
+        let table = Block::Table {
+            alignments: vec![Alignment::Left; headers.len()],
+            headers,
+            rows,
+        };
+        self.doc.blocks.push(if self.depth > 0 && !self.split {
+            Block::Quote(vec![table])
+        } else {
+            table
+        });
+    }
     fn flush(&mut self) {
         if self.line.is_empty() {
             return;
+        }
+        if self.table.is_some() {
+            // Lines within a cell go on in the same line.
+            return self.line.push(Inline::Text(" ".into()));
         }
         self.blocks += 1;
         let content = std::mem::take(&mut self.line);
@@ -187,6 +224,26 @@ pub(super) fn parse(input: &str) -> Document {
         )]));
     }
     body.doc
+}
+
+/// Whether the table that begins here holds data, which its column titles tell. Most tables of a
+/// mail only arrange the page, and their cells are read one after another.
+fn holds_data(table: &str) -> bool {
+    let mut titles = false;
+    for (at, _) in table.match_indices('<') {
+        let tag = &table[at + 1..];
+        let end = tag.find(|c: char| !(c.is_ascii_alphanumeric() || c == '/'));
+        let name = tag[..end.unwrap_or(tag.len())].to_ascii_lowercase();
+        match name.as_str() {
+            "/table" => return titles,
+            "th" => titles = true,
+            "table" | "img" | "ul" | "ol" | "blockquote" | "hr" | "h1" | "h2" | "h3" => {
+                return false;
+            }
+            _ => {}
+        }
+    }
+    false
 }
 
 fn read(mut input: &str, split: bool) -> Body {
@@ -281,7 +338,26 @@ fn read(mut input: &str, split: bool) -> Body {
                     body.text("•  ".into())
                 }
             }
+            "tr" if body.table.is_some() => {
+                if !body.line.is_empty() {
+                    body.end_cell();
+                }
+                if let Some(rows) = body.table.as_mut().filter(|_| !closing) {
+                    body.blocks += 1;
+                    rows.push(vec![]);
+                }
+            }
             "p" | "div" | "br" | "tr" | "section" => body.flush(),
+            "table" if closing => body.end_table(),
+            "table" if body.table.is_none() && holds_data(input) => {
+                body.flush();
+                body.table = Some(vec![]);
+            }
+            "td" | "th" if body.table.is_some() => {
+                if closing || !body.line.is_empty() {
+                    body.end_cell();
+                }
+            }
             "td" | "th" if closing => body.text("    ".into()),
             "hr" => {
                 body.flush();
@@ -326,6 +402,7 @@ fn read(mut input: &str, split: bool) -> Body {
         body.text(decoded(input))
     }
     body.close_link();
+    body.end_table();
     body.flush();
     body
 }
