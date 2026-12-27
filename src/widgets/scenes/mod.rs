@@ -12,6 +12,8 @@ mod garden;
 pub use garden::*;
 mod episode;
 pub use episode::*;
+mod photo;
+pub use photo::*;
 mod weather;
 pub use weather::{Forecast, Sky, TemperatureUnit, WeatherPanel};
 

@@ -82,4 +82,99 @@ pub const SAMPLES: &[(&str, fn() -> Box<dyn Widget>)] = &[
             )
         })
     }),
+    ("photo", photo_edits),
 ];
+
+// An original print with several colour treatments. The widget accepts any
+// shared pictures and never computes these treatments itself.
+fn photo_edits() -> Box<dyn Widget> {
+    use std::sync::Arc;
+    let print = |sky: usize, water: usize, warm: usize, strength: f32| {
+        let t = Theme::default_light();
+        let (paper, ink) = (t.palette.surface, t.palette.text);
+        let tone = |index| paper.mix(data_color(&t, index), strength);
+        let (sky, sea, sun) = (tone(sky), tone(water), tone(warm));
+        let mut pix = Pixmap::new(480, 250, 2.);
+        let mut c = pix.canvas();
+        for y in 0..250 {
+            let k = y as f32;
+            c.fill_rect(
+                Rect::new(0., k, 480., 1.),
+                if y < 156 {
+                    sky.mix(paper.mix(sun, 0.4), k / 156.)
+                } else {
+                    sea.mix(ink, (k - 156.) / 168.)
+                },
+            );
+        }
+        c.fill_circle(Point::new(341., 95.), 42., sun.mix(paper, 0.45));
+        for i in 0..3 {
+            let q = i as f32;
+            let mut ridge = vec![Point::new(0., 156.)];
+            for x in 0..=240 {
+                let x = x as f32 * 2.;
+                let y = 104.
+                    + q * 19.
+                    + (x * 0.019 + q).sin() * 14.
+                    + (x * 0.05 + q * 2.).cos() * 5.
+                    + (x * 0.13).sin() * 1.5;
+                ridge.push(Point::new(x, y.min(156.)));
+            }
+            ridge.push(Point::new(480., 156.));
+            c.fill_polygon(&ridge, sky.mix(ink, 0.2 + q * 0.28));
+        }
+        for i in 0..190 {
+            let x = ((i * 191 + i * i * 31) % 480) as f32;
+            let y = 157. + ((i * 37 + i * i * 7) % 94) as f32;
+            let len = 3. + (i * 17 % 25) as f32;
+            let color = if (x - 337.).abs() < 42. {
+                sun.mix(paper, 0.45)
+            } else {
+                paper
+            };
+            c.draw_line(
+                Point::new(x, y),
+                Point::new(x + len, y),
+                1.,
+                color.with_alpha(if (x - 337.).abs() < 42. { 0.82 } else { 0.26 }),
+            );
+        }
+        for (x, y, z) in [(110., 174., 0.38), (302., 198., 1.)] {
+            let pt = |a: f32, b: f32| Point::new(x + a * z, y + b * z);
+            c.fill_polygon(
+                &[pt(-40., 0.), pt(33., 0.), pt(24., 10.), pt(-29., 10.)],
+                ink,
+            );
+            c.draw_line(pt(0., 0.), pt(0., -100.), 1.5, ink);
+            c.fill_polygon(
+                &[pt(-3., -98.), pt(-3., -5.), pt(-40., -5.)],
+                paper.mix(sun, 0.15),
+            );
+            c.fill_polygon(&[pt(3., -76.), pt(33., -5.), pt(3., -5.)], paper);
+            for j in 0..7 {
+                let dy = 13. + j as f32 * 3.;
+                c.draw_line(
+                    pt(-25. + dy * 0.5, dy),
+                    pt(22. - dy * 0.4, dy),
+                    1.5,
+                    ink.with_alpha(0.55),
+                );
+            }
+        }
+        rusty_gui::scene::ImageData::new(pix.width, pix.height, pix.data).map(Arc::new)
+    };
+    let Some(raw) = print(0, 0, 1, 0.3) else {
+        return Box::new(Text::new("No original"));
+    };
+    let edits = [
+        ("Lagoon", 0, 2, 1),
+        ("Orchid", 6, 4, 1),
+        ("Copper", 1, 7, 4),
+        ("Dusk", 4, 6, 7),
+        ("Frost", 2, 0, 6),
+        ("Moss", 5, 2, 1),
+    ]
+    .into_iter()
+    .filter_map(|(name, a, b, c)| Some(PhotoEdit::new(name, print(a, b, c, 0.95)?)));
+    Box::new(PhotoPicker::new(raw, edits))
+}

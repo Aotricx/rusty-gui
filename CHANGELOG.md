@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **`PhotoPicker`** compares edits with the original using `CompareSlider::set_after`. A thumbnail changes the preview and keeps the divider in place. The episode player now shows a small tooltip directly above each chapter mark.
+
 - **`EpisodePlayer`** brings the waveform into the card, shows chapter ranges and elapsed and total time, and opens a chapter list from the title. Hover over chapter marks for names.
 
 - **`SoundTrack::with_chapters`** adds podcast chapter navigation through the waveform’s existing seek queue.

@@ -446,8 +446,8 @@ impl EpisodePlayer {
             }
             let x = wave.x + wave.width * part;
             c.draw_line(
-                Point::new(x, wave.y + s.s1_5),
-                Point::new(x, wave.y + s.s0_5),
+                Point::new(x, wave.bottom() - s.s1_5),
+                Point::new(x, wave.bottom() - s.s0_5),
                 t.focus_width,
                 p.text,
             );
@@ -460,12 +460,24 @@ impl EpisodePlayer {
             }
         }
         if let Some((page, x)) = tip {
-            let text = format!("{}  ·  {}", clock(page.chapter.start), page.chapter.title);
+            let mut text = format!("{}  ·  {}", clock(page.chapter.start), page.chapter.title);
             let size = t.type_scale.copy;
-            // The hint takes the detail line while hovering, leaving the title clear.
-            let title = self.title.borrow().list.control.bounds;
-            let y = title.y + t.type_scale.heading + s.s1;
-            let area = Rect::new(title.x, y, title.width, title.bottom() - y);
+            // Keep both lines above the wave legible while inspecting a mark.
+            let width = |label: &str| {
+                crate::font::measure_text(label, size, FontWeight::Medium)
+                    .width
+                    .ceil()
+                    + s.s5
+            };
+            let room = wave.width + s.s2;
+            if width(&text) > room {
+                text.clone_from(&page.chapter.title);
+            }
+            let w = width(&text).min(room);
+            let left = wave.x - s.s1;
+            let x0 = (x - w * 0.5).clamp(left, left + (room - w).max(0.));
+            let h = crate::font::line_height(size) + s.s2;
+            let area = Rect::new(x0, wave.bottom() - s.s3 - h, w, h);
             c.fill_polygon(
                 &[
                     Point::new(x - s.s1_5, area.bottom() - s.s0_5),

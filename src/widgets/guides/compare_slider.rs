@@ -52,6 +52,11 @@ impl CompareSlider {
         self.labels = [before.into(), after.into()];
         self
     }
+    /// Replaces the right-hand image without resetting the divider or keyboard focus.
+    pub fn set_after(&mut self, image: Arc<ImageData>, label: impl Into<String>) {
+        self.pictures[1] = image;
+        self.labels[1] = label.into();
+    }
     /// Where the line is, from zero at the left to one at the right.
     #[must_use]
     pub fn position(&self) -> f32 {
@@ -100,6 +105,9 @@ impl Widget for CompareSlider {
     }
     fn layout(&mut self, r: Rect, ctx: &UiContext<'_>) -> LayoutNode {
         self.control.bounds = r;
+        if ctx.theme.motion.reduced || !crate::overlay::is_visible(r) {
+            self.line.at = self.line.to;
+        }
         let p = &ctx.theme.palette;
         let percent = f64::from((self.line.to * 100.).round());
         let [before, after] = &self.labels;
@@ -182,6 +190,7 @@ impl Widget for CompareSlider {
         let line = Rect::new(x - wide * 0.5, r.y, wide, r.height);
         c.fill_rounded_rect(line, CornerRadii::ZERO, p.surface_overlay);
         let half = if ctx.compact { s.s5 } else { s.s4 };
+        let x = x.clamp(r.x + half, (r.right() - half).max(r.x + half));
         let knob = Rect::new(x - half, r.center().y - half, half * 2., half * 2.);
         let pill = CornerRadii::all(half);
         c.draw_elevation_shadow(knob, pill, 2, t.mode);
@@ -213,8 +222,11 @@ impl Widget for CompareSlider {
     ) -> EventResponse {
         if let (AccessAction::SetValueNumber(to), true) = (action, target == self.id()) {
             self.set_position((*to / 100.) as f32);
+            if ctx.theme.motion.reduced {
+                self.line.at = self.line.to;
+            }
             return EventResponse {
-                request_tick: true,
+                request_tick: self.line.moving(),
                 ..EventResponse::HANDLED_REPAINT
             };
         }
@@ -226,7 +238,7 @@ impl Widget for CompareSlider {
         }
         let (r, _) = self.control.handle(e, ctx);
         let going = EventResponse {
-            request_tick: true,
+            request_tick: !ctx.theme.motion.reduced,
             ..EventResponse::HANDLED_REPAINT
         };
         match e {
@@ -258,6 +270,9 @@ impl Widget for CompareSlider {
             } if self.control.bounds.contains_half_open(*pos) => {
                 self.dragging = true;
                 self.set_position(self.part(pos.x));
+                if ctx.theme.motion.reduced {
+                    self.line.at = self.line.to;
+                }
                 r.merge(going)
             }
             Event::PointerUp { .. } if self.dragging => {

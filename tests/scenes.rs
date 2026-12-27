@@ -470,3 +470,94 @@ fn choose_a_distant_chapter_or_close_without_seeking() -> Result<(), String> {
     }
     Ok(())
 }
+
+#[test]
+fn compare_edits_without_losing_the_divider() -> Result<(), String> {
+    use std::sync::Arc;
+    let image = Arc::new(
+        rusty_gui::scene::ImageData::new(160, 90, vec![255; 160 * 90 * 4]).ok_or("image")?,
+    );
+    for theme in [Theme::default_light(), Theme::default_dark()] {
+        for compact in [true, false] {
+            let mut t = theme.clone();
+            t.motion.reduced = compact;
+            let width = if compact { 320 } else { 560 };
+            let mut empty = HeadlessHost::new(
+                PhotoPicker::new(image.clone(), []),
+                t.clone(),
+                width,
+                360,
+                2.,
+                compact,
+            );
+            assert!(empty.audit().is_empty());
+            assert_eq!(empty.widget.current(), None);
+            let picker = PhotoPicker::new(
+                image.clone(),
+                ["Cool", "Deep", "Velvet", "Gold", "Air", "Mist"]
+                    .map(|name| PhotoEdit::new(name, image.clone())),
+            );
+            let mut h = HeadlessHost::new(picker, t, width, 440, 2., compact);
+            let findings = h.audit();
+            assert!(findings.is_empty(), "{findings:?}");
+            h.press_key(Key::Tab);
+            h.press_key(Key::ArrowRight);
+            assert!((h.widget.position() - 0.55).abs() < 0.001);
+            h.press_key(Key::Tab);
+            h.press_key(Key::End);
+            assert_eq!(h.widget.take_changed(), Some(5));
+            assert_eq!(h.widget.current().as_deref(), Some("Mist"));
+            let tree = h.accessibility_tree();
+            assert!(tree.find_by_name("Original and Mist").is_some());
+            let choice = tree.find_by_name("Deep").ok_or("missing thumbnail")?;
+            let pos = choice.bounds.center();
+            let button = MouseButton::Left;
+            let modifiers = Modifiers::default();
+            let device = if compact {
+                PointerKind::Touch
+            } else {
+                PointerKind::Mouse
+            };
+            for end in [Point::new(pos.x, 0.), pos] {
+                assert!(
+                    h.dispatch_pointer(
+                        &Event::PointerDown {
+                            pos,
+                            button,
+                            modifiers
+                        },
+                        PointerInfo::new(0, device)
+                    )
+                    .needs_repaint
+                );
+                h.dispatch_pointer(
+                    &Event::PointerUp {
+                        pos: end,
+                        button,
+                        modifiers,
+                    },
+                    PointerInfo::new(0, device),
+                );
+                assert_eq!(h.widget.take_changed(), (end == pos).then_some(1));
+            }
+            assert!((h.widget.position() - 0.55).abs() < 0.001);
+            let gold = tree.find_by_name("Gold").ok_or("missing gold")?;
+            assert!(
+                h.perform_accessibility_action(gold.id, &AccessAction::Press)
+                    .handled
+            );
+            assert_eq!(h.widget.take_changed(), Some(3));
+            assert_eq!(h.widget.current().as_deref(), Some("Gold"));
+            let slider = tree
+                .find_by_name("Original and Mist")
+                .ok_or("missing slider")?;
+            h.perform_accessibility_action(slider.id, &AccessAction::SetValueNumber(80.));
+            assert!((h.widget.position() - 0.8).abs() < 0.001);
+            if !compact {
+                h.step_tick(500.);
+            }
+            assert!(!h.is_tick_armed());
+        }
+    }
+    Ok(())
+}

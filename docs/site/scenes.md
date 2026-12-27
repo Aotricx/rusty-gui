@@ -15,6 +15,7 @@ caption: Choose an hour to see the sky change over the valley.
 | Compare high and low tide times and heights | [`TideChart`](#tidechart) |
 | Grow a habit garden from seven daily totals | [`HabitGarden`](#habitgarden) |
 | Seek by chapter in a podcast or audiobook | [`EpisodePlayer`](#episodeplayer) |
+| Choose a photo edit and compare it with the original | [`PhotoPicker`](#photopicker) |
 
 For the panels that compare readings, data comes from your app. Call `set_pages` and redraw when they change.
 The panel keeps the same index where possible. Use `select` for a particular
@@ -165,9 +166,37 @@ Scroll through the list, type the start of a title, or use Up, Down, Home and En
 Enter jumps to the highlighted chapter. Escape keeps your place.
 Use the two arrows for adjacent chapters.
 
-The title shows the chapter’s start and end. Ticks above the waveform mark chapter
+The title shows the chapter’s start and end. Ticks below the waveform mark chapter
 starts. Hover near a tick for its name. Beside the wave, the elapsed time comes
 first and the total length second. Drag to seek or use Left and Right for five
 seconds at a time. Space plays or pauses when the waveform has focus.
 
 Pass known recording length and chapter starts. Connect `take_event` to your player and feed its status to `follow`. The example is silent. Use `Chapter::with_cover` to provide your own picture.
+
+## PhotoPicker
+
+Choose a photo edit and compare it with the original.
+
+```shot
+name: widget-photo
+frame: window
+alt: A sailboat seen in two treatments with a row of edit thumbnails
+```
+
+```rust
+use rusty_gui::prelude::*;
+
+use rusty_gui::scene::ImageData;
+use std::sync::Arc;
+
+fn choose(raw: Arc<ImageData>, cool: Arc<ImageData>, warm: Arc<ImageData>) -> PhotoPicker {
+    PhotoPicker::new(raw, [
+        PhotoEdit::new("Cool", cool),
+        PhotoEdit::new("Warm", warm),
+    ])
+}
+```
+
+Drag the divider or use Left and Right to reveal more of either picture. Tap a thumbnail or Tab to the edits and choose with the arrows, Home or End. The divider stays put as the edit changes.
+
+Pass aligned, pre-rendered previews with the same aspect ratio. The picker does not modify the original. Use the index from `take_changed` to look up the edit in your app. Extra thumbnails wrap so the page can scroll as a whole.

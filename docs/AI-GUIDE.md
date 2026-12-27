@@ -243,6 +243,7 @@ Guide: [scenes.md](site/scenes.md). See `examples/scenes.rs`.
 | Compare high and low tide times and heights | `TideChart` | `TideChart::new`, `select`, `current`, `take_changed` |
 | Grow a habit garden from seven daily totals | `HabitGarden` | `HabitGarden::new`, `select`, `current`, `take_changed` |
 | Seek by chapter in a podcast or audiobook | `EpisodePlayer` | `SoundTrack::with_chapters`, `Chapter::new`, `follow`, `take_event` |
+| Choose a photo edit and compare it with the original | `PhotoPicker` | `PhotoPicker::new`, `select`, `current`, `take_changed` |
 
 ### Living Figures
 Guide: [figures.md](site/figures.md). See `examples/figures.rs`.
