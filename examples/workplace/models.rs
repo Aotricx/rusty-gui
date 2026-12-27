@@ -2,6 +2,14 @@
 use super::{data::*, parts::*};
 use rusty_gui::{prelude::*, untrusted::display_text};
 
+pub(super) fn provider(model: &str) -> usize {
+    usize::from(matches!(model, "beam" | "beacon"))
+}
+pub(super) fn provider_id(model: &str) -> &'static str {
+    ["acme", "lighthouse"][provider(model)]
+}
+
+#[derive(Clone)]
 pub struct Preferences {
     standard: usize,
     name: String,
@@ -17,6 +25,10 @@ impl Default for Preferences {
     }
 }
 impl Preferences {
+    pub(super) fn select_standard(&mut self, index: usize) {
+        self.standard = index;
+        self.custom = false;
+    }
     pub fn default_model(&self) -> &str {
         if self.custom {
             &self.name
@@ -27,7 +39,14 @@ impl Preferences {
     pub fn routes(&self, current: &str) -> Vec<ModelRoute> {
         let mut choices: Vec<_> = MODELS
             .iter()
-            .map(|&(key, name, _)| ModelRoute::new("acme", "Acme", key, name))
+            .map(|&(key, name, _)| {
+                ModelRoute::new(
+                    provider_id(key),
+                    super::providers::NAMES[provider(key)],
+                    key,
+                    name,
+                )
+            })
             .collect();
         // An older conversation can still use its model after a change of preference.
         for name in [self.name.as_str(), current] {
@@ -60,7 +79,10 @@ pub struct Models {
 impl Models {
     pub fn new(desk: Desk) -> (Self, impl Widget + 'static) {
         let s = space();
-        let standard = shared(PickList::new(MODELS.map(|m| m.1)));
+        let standard =
+            shared(PickList::new(MODELS.map(|m| {
+                format!("{} · {}", m.1, super::providers::NAMES[provider(m.0)])
+            })));
         let field = shared(TextBox::new().with_placeholder("For example, Cedar"));
         let row = shared(
             FormRow::new("Model name", field.clone())
@@ -70,7 +92,7 @@ impl Models {
         let save = main_button("Save model");
         let body = Column::new()
             .with_gap(s.s4)
-            .push(PageHeader::new("New conversations"))
+            .push(SectionTitle::new("New conversations"))
             .push_sized(
                 Text::new("Existing conversations keep their own model.").tone(Tone::Neutral),
                 rest(),

@@ -460,3 +460,14 @@ Open your picture in the rail or choose your name under **More** on a phone.
 **Switch to Private** opens a separate inbox and chats. **Switch to Work**
 brings you back to the page you left, even an unfinished message. Each profile
 keeps its own drafts, settings and undo history while the app is open.
+
+## Set up a provider
+
+In **Settings → Workspace**, choose **Set up provider**. Sign in with the
+sample account, pick a model and review both choices. Try **Expired session**
+to see how to recover. Nothing leaves the app. Only **Finish setup** changes
+the sample key and the default for new conversations. **Undo** restores both.
+**Model settings** also lets you change the default on its own.
+
+In **Connections**, a notice explains why an account needs attention.
+Sign in again to resume delivery or cancel while the check runs.
