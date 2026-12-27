@@ -278,3 +278,46 @@ fn panel_pictures_stay_local_and_can_be_enlarged() {
     assert_eq!(mode(&mut host), "Fit");
     assert_eq!(panel.take_action(), None);
 }
+
+#[test]
+fn panel_secrets_require_an_explicit_host_read_even_while_revealed() {
+    let source = r#"[{"type":"secret","id":"key","label":"Access key"}]"#;
+    let theme = Theme::default_light();
+    let (mut panel, view) =
+        DataPanel::read(source, &theme, &Default::default(), &Default::default());
+    assert_eq!(panel.skipped(), 0);
+    let mut host = HeadlessHost::new(view, theme.clone(), 320, 420, 2., true);
+    host.layout();
+    host.click_on("Access key").unwrap();
+    host.type_text("example-entry");
+    host.click_on("Show Access key").unwrap();
+    let tree = host.accessibility_tree();
+    assert!(tree.find_by_name("Hide Access key").is_some());
+    assert!(!tree.iter().any(|n| {
+        n.label.contains("example-entry")
+            || n.value
+                .as_ref()
+                .is_some_and(|v| v.display().contains("example-entry"))
+    }));
+    assert!(panel.values().is_empty());
+    assert!(host.audit().is_empty(), "{:?}", host.audit());
+    let view = panel.reread(source, &theme, &Default::default(), &Default::default());
+    let mut host = HeadlessHost::new(view, theme.clone(), 320, 420, 2., true);
+    host.layout();
+    assert!(
+        host.accessibility_tree()
+            .find_by_name("Show Access key")
+            .is_some()
+    );
+    assert!(panel.consume_secret("key", |s| assert!(s == "example-entry")));
+    assert!(!panel.consume_secret("key", |_| panic!("already consumed")));
+    host.click_on("Access key").unwrap();
+    host.type_text("temporary");
+    let _ = panel.reread(
+        r#"[{"type":"input","id":"key","label":"Name"}]"#,
+        &theme,
+        &Default::default(),
+        &Default::default(),
+    );
+    assert_eq!(panel.values()["key"].as_str(), Some(""));
+}

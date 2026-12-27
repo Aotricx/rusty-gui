@@ -112,3 +112,9 @@ Refreshed descriptions go through the same checks as the first one.
 The host supplies a map of decoded images or image states. A picture can only
 name a key in that map. Pending and failed entries cannot start a request.
 Captions are plain display text and zoom uses the same decoded pixels.
+
+A `secret` uses `SecureInput`. It never takes a default from the description
+or saved map. Reveal affects paint alone. Neither `values()` nor a change of
+field type can export its text. Only a trusted host should call
+`consume_secret` for an expected field, after validation. Discard the form
+when leaving it. Workplace retains only whether a sample key was provided.

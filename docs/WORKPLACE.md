@@ -315,3 +315,9 @@ without losing the question, including line breaks.
 Press the pier picture to switch between fit and actual pixels. **Refresh
 picture** shows a waiting message, then the picture or an offline message.
 Refresh after reconnecting to see the picture again.
+
+### Unsaved extension settings
+
+Use **Show** to check an example access key. **Discard changes** returns to
+the last save and clears the key field. Saving keeps only an indication that
+a key was entered. The key itself stays out of preferences and the log.

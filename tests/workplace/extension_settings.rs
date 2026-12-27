@@ -61,8 +61,39 @@ fn a_saved_list_survives_cache_cleanup_and_can_be_restored_after_reset() {
     press(&mut host, "Extension settings");
     assert!(there(&mut host, "Remove Heron Bay"));
     press(&mut host, "Remove Heron Bay");
+    assert!(!there(&mut host, "Remove Heron Bay"));
     press(&mut host, "Save settings");
     press(&mut host, "Back");
     press(&mut host, "Extension settings");
     assert!(!there(&mut host, "Remove Heron Bay"));
+}
+
+#[test]
+fn discarding_edits_restores_saved_fields_and_forgets_the_secret() {
+    let (mut host, store) = wide("extension-settings");
+    press(&mut host, "Access key");
+    host.type_text("demo-only");
+    press(&mut host, "Show Access key");
+    press(&mut host, "Home harbour");
+    host.press_key(Key::End);
+    host.type_text(" South");
+    press(&mut host, "Discard changes");
+    assert!(there(&mut host, "Show Access key"));
+    assert!(!there(&mut host, "Clear secret"));
+    press(&mut host, "Access key");
+    host.type_text("temporary-only");
+    press(&mut host, "Save settings");
+    assert!(!there(&mut host, "Clear secret"));
+    let store = store.borrow();
+    let settings = store.extension_storage.settings("timer").unwrap();
+    assert_eq!(settings["title"].as_str(), Some("Cove Point"));
+    assert!(!settings.contains_key("access"));
+    assert!(store.extension_storage.has_key("timer"));
+    assert!(
+        store
+            .extension_storage
+            .log("timer")
+            .iter()
+            .all(|e| !e.event.contains("temporary-only"))
+    );
 }

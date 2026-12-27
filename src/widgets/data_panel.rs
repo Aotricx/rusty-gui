@@ -1,9 +1,9 @@
 //! A small, closed vocabulary of ordinary widgets for panels supplied as data.
 use super::{
     Badge, Button, ButtonVariant, CodeBlock, Column, Container, FormRow, Grid, ImageState,
-    ImageViewport, List, ListRowItem, PickList, PictureBlock, ProgressBar, SectionTitle, Svg,
-    SvgTint, Switch, Table, TableColumn, TableRow, TagInput, Text, TextBox, TextEditor, Tone,
-    WrapRow,
+    ImageViewport, List, ListRowItem, PickList, PictureBlock, ProgressBar, SectionTitle,
+    SecureInput, Svg, SvgTint, Switch, Table, TableColumn, TableRow, TagInput, Text, TextBox,
+    TextEditor, Tone, WrapRow,
 };
 use crate::{
     Insets, Shared, Size, SvgDocument, TextKind, Theme, Widget, WidgetId,
@@ -22,6 +22,7 @@ type Values = BTreeMap<String, Value>;
 enum Control {
     Input(Shared<TextBox>, TextKind),
     Multiline(Shared<TextEditor>),
+    Secret(Shared<SecureInput>),
     Choice(Shared<PickList>, Vec<String>),
     Toggle(Shared<Switch>),
     Tags(Shared<TagInput>),
@@ -57,7 +58,8 @@ impl DataPanel {
     /// reports it separately through [Self::take_link].
     /// Controls also require a unique `id`. Supported controls are
     /// `button`, `list` and `choice` (both with string `items`), `input`, `multiline` (grows with its text), `number`,
-    /// `switch` and `tags`. Saved values override initial `value` fields.
+    /// `switch`, `secret` and `tags`. Saved values override initial `value` fields.
+    /// Secrets start empty, ignore defaults and are excluded from [Self::values].
     ///
     /// Up to 64 KiB, 128 nodes, four nested groups and 128 entries per list.
     /// The host supplies its own saved values and bounds those separately.
@@ -189,6 +191,22 @@ impl DataPanel {
         })
     }
 
+    /// Pass one nonempty secret directly to the host and clear the field.
+    /// Only call after validation, for a field the host expects. Returns false
+    /// for a missing, empty or ordinary field. Never log the borrowed text.
+    pub fn consume_secret(&self, id: &str, receive: impl FnOnce(&str)) -> bool {
+        let Some(Control::Secret(field)) = self.parts.get(id).map(|part| &part.control) else {
+            return false;
+        };
+        let mut field = field.borrow_mut();
+        if field.is_empty() {
+            return false;
+        }
+        receive(field.value());
+        field.clear();
+        true
+    }
+
     /// Collect the form, committing unfinished tags. Numbers stay strings for
     /// validation. Choices and lists use zero-based indices, or null if unset.
     #[must_use]
@@ -197,7 +215,7 @@ impl DataPanel {
         let mut result = BTreeMap::new();
         for (id, part) in &self.parts {
             let value = match &part.control {
-                Control::Button(_) | Control::Link(..) => continue,
+                Control::Button(_) | Control::Link(..) | Control::Secret(_) => continue,
                 Control::Multiline(input) => Value::String(input.borrow().value().to_owned()),
                 Control::Input(input, _) => Value::String(input.borrow().value().to_owned()),
                 Control::Choice(pick, _) => index(pick.borrow().selected()),
@@ -509,6 +527,16 @@ impl Reader<'_> {
                     let pick = shared(pick);
                     (Control::Choice(pick.clone(), items), Box::new(pick))
                 }
+            }
+            "secret" => {
+                let mut field = SecureInput::new(&label);
+                if let Some(Control::Secret(previous)) = previous {
+                    let mut old = previous.borrow_mut();
+                    field.set_value(old.value());
+                    old.clear();
+                }
+                let field = shared(field);
+                (Control::Secret(field.clone()), Box::new(field))
             }
             "switch" => {
                 let checked = match value {
