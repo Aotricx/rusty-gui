@@ -4,8 +4,8 @@ use super::{
     icon::IconName,
     row_gap,
     tabs::{
-        Caption, FOCUS, animate_slide, focus, indicator_slot, navigate, paint_thumb, paint_track,
-        row_slot, slide_at, target,
+        Caption, FOCUS, animate_slide, focus, navigate, paint_thumb, paint_track, row_slot,
+        slide_at, target,
     },
 };
 use crate::{
@@ -72,7 +72,7 @@ pub struct SegmentedControl {
     drag: bool,
     changed: bool,
     bounds: Rect,
-    gap: f32,
+    slots: Vec<Rect>,
 }
 impl SegmentedControl {
     /// Selects the first available option.
@@ -97,7 +97,7 @@ impl SegmentedControl {
             drag: false,
             changed: false,
             bounds: Rect::ZERO,
-            gap: 0.,
+            slots: Vec::new(),
         }
     }
     /// Says what is chosen here, for a screen reader. The words stand nowhere on the control.
@@ -138,7 +138,81 @@ impl SegmentedControl {
     /// Full pointer target including the vertical track padding.
     #[must_use]
     pub fn segment_bounds(&self, i: usize) -> Rect {
-        row_slot(self.bounds, i, self.options.len(), self.gap)
+        self.slots.get(i).copied().unwrap_or_default()
+    }
+    /// What each segment needs, with its words at the smallest or at their own size.
+    fn needs(&self, own: bool, ctx: &UiContext<'_>) -> Vec<f32> {
+        let whole = |o: &SegmentOption| o.caption().whole(ctx)[usize::from(own)];
+        let edges = 2. * Self::pad(ctx);
+        let options = self.options.iter();
+        options
+            .map(|o| (whole(o) + edges).max(target(ctx)))
+            .collect()
+    }
+    /// Two rows where four or more words would be cut in one.
+    fn rows(&self, width: f32, ctx: &UiContext<'_>) -> usize {
+        let count = self.options.len();
+        let needs = self.needs(false, ctx).iter().sum::<f32>();
+        let tight = needs + row_gap(ctx) * (count - 1) as f32 > width;
+        if tight && count >= 4 { 2 } else { 1 }
+    }
+    fn height(rows: usize, ctx: &UiContext<'_>) -> f32 {
+        rows as f32 * ctx.control_height() + 2. * Self::pad(ctx)
+    }
+    /// All are as wide as each other. Where a word would be cut, each is as wide as it needs.
+    fn share(&self, r: Rect, ctx: &UiContext<'_>) -> Vec<Rect> {
+        let (count, gap, least) = (self.options.len(), row_gap(ctx), target(ctx));
+        let rows = self.rows(r.width, ctx);
+        if rows == 2 && r.height + 0.5 >= Self::height(rows, ctx) {
+            let across = count.div_ceil(rows);
+            let high = r.height / rows as f32;
+            let row = |i: usize| Rect::new(r.x, r.y + high * (i / across) as f32, r.width, high);
+            return (0..count)
+                .map(|i| row_slot(row(i), i % across, across, gap))
+                .collect();
+        }
+        let even: Vec<_> = (0..count).map(|i| row_slot(r, i, count, gap)).collect();
+        let needs = self.needs(true, ctx);
+        let room = r.width - gap * (count - 1) as f32;
+        let spare = room - needs.iter().sum::<f32>();
+        let above = room - least * count as f32;
+        if above <= 0. || needs.iter().zip(&even).all(|(w, slot)| *w <= slot.width) {
+            return even;
+        }
+        let wide = |need: f32| match spare {
+            _ if spare >= 0. => need + spare / count as f32,
+            // Too little for all: what is above the least is shared by need.
+            _ => least + (need - least) * above / (above - spare),
+        };
+        let mut x = r.x;
+        needs
+            .into_iter()
+            .map(|need| {
+                let slot = Rect::new(x, r.y, wide(need), r.height);
+                x += slot.width + gap;
+                slot
+            })
+            .collect()
+    }
+    /// Where the raised part is on its way to the chosen segment.
+    fn thumb(&self, i: usize, ctx: &UiContext<'_>) -> Rect {
+        let at = super::button::sample(&self.slide, i as f32, ctx.theme).max(0.);
+        let (a, b) = (
+            self.segment_bounds(at.floor() as usize),
+            self.segment_bounds((at.ceil() as usize).min(self.options.len() - 1)),
+        );
+        let goal = self.segment_bounds(i);
+        if a.y != goal.y || b.y != goal.y {
+            // From one row to the other it does not cross the words between.
+            return goal;
+        }
+        let k = at.fract();
+        Rect::new(
+            a.x + (b.x - a.x) * k,
+            a.y,
+            a.width + (b.width - a.width) * k,
+            a.height,
+        )
     }
     fn pad(ctx: &UiContext<'_>) -> f32 {
         ctx.theme.spacing.s1_5 * 0.5
@@ -219,14 +293,13 @@ impl Widget for SegmentedControl {
             .map(|a| a.caption().width(ctx))
             .fold(target(ctx), f32::max);
         let count = self.options.len() as f32;
-        c.constrain(Size::new(
-            width * count + row_gap(ctx) * (count - 1.),
-            ctx.control_height() + 2. * Self::pad(ctx),
-        ))
+        let width = width * count + row_gap(ctx) * (count - 1.);
+        let rows = self.rows(width.min(c.max_width), ctx);
+        c.constrain(Size::new(width, Self::height(rows, ctx)))
     }
     fn layout(&mut self, r: Rect, ctx: &UiContext<'_>) -> LayoutNode {
         self.bounds = r;
-        self.gap = row_gap(ctx);
+        self.slots = self.share(r, ctx);
         let nodes = self
             .options
             .iter()
@@ -278,8 +351,7 @@ impl Widget for SegmentedControl {
             );
         }
         if let Some(i) = self.active {
-            let r = indicator_slot(self.segment_bounds(i), self.gap, &self.slide, i, ctx);
-            paint_thumb(c, r.inset(pad), self.thumb_radii(ctx), ctx);
+            paint_thumb(c, self.thumb(i, ctx).inset(pad), self.thumb_radii(ctx), ctx);
         }
         for (i, item) in self.options.iter().enumerate() {
             let r = self.segment_bounds(i).inset(pad);

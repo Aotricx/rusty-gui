@@ -127,6 +127,12 @@ impl Caption<'_> {
         let (icon, text, badge) = self.metrics(ctx);
         icon + text + badge + 2. * ctx.theme.spacing.s3
     }
+    /// The width in which the words are whole: at the smallest size they get, and at their own.
+    pub fn whole(&self, ctx: &UiContext<'_>) -> [f32; 2] {
+        let (icon, text, badge) = self.metrics(ctx);
+        let small = (ctx.theme.type_scale.label / copy_size(ctx)).min(1.);
+        [small, 1.].map(|k| (icon + text * k + badge).ceil() + 2. * ctx.theme.spacing.s1)
+    }
     pub fn paint(&self, c: &mut Canvas<'_>, r: Rect, ink: Color, ctx: &UiContext<'_>) {
         let t = ctx.theme;
         let s = t.spacing;

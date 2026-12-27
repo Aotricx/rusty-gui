@@ -4,7 +4,7 @@
 route: glance-free
 title: Free time cards
 size: l
-caption: Play the pads with the mouse, two fingers or the keyboard. Water the fern, or go through the night.
+caption: Water the fern, go through the night, or play the pads with two fingers.
 ```
 
 | You want to | Use |
@@ -57,7 +57,7 @@ where it gets thirsty. Pass `None` as the moisture of a plant without a sensor: 
 never called thirsty.
 
 Large and Medium show up to four plants and two plants, the thirstiest first. Press one to
-choose it, then the drop to water it. The water comes from a can and sinks into the soil.
+choose it, then the drop to water it. Drops fall and the soil gets dark.
 Your app decides what it means and answers with `set_moisture`.
 
 ## SkyTonight
