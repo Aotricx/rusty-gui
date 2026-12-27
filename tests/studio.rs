@@ -425,6 +425,9 @@ fn series_can_end_by_count_or_on_a_date() {
             assert!(!h.widget.is_open());
             press(h, t, "No end");
             assert_eq!(h.widget.value().end, RepeatEnd::Never);
+            h.press_key(Key::ArrowRight);
+            assert!(matches!(h.widget.value().end, RepeatEnd::Until(_)));
+            h.step_tick(240.);
         },
     );
 }

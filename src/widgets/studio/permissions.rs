@@ -200,9 +200,9 @@ impl Model for PermissionMatrix {
                         let icon = if on { IconName::Check } else { IconName::Minus };
                         let center = cell.center();
                         let size = m.icon;
-                        let shift = if lock { s.s2 } else { 0. };
+                        let side = m.row.min(t.control_heights.md) - s.s1;
+                        let shift = if lock { (m.label + s.s1) * 0.5 } else { 0. };
                         if on {
-                            let side = m.row.min(t.control_heights.md) - s.s1;
                             d.rect(
                                 Rect::new(
                                     center.x - shift - side * 0.5,
@@ -228,7 +228,7 @@ impl Model for PermissionMatrix {
                         if lock {
                             d.icon(
                                 Rect::new(
-                                    center.x + s.s0_5,
+                                    center.x - shift + side * 0.5 + s.s1,
                                     center.y - m.label * 0.5,
                                     m.label,
                                     m.label,
