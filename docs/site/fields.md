@@ -122,7 +122,7 @@ assert_eq!(average.value(), 4.3);
 
 ## RangeSlider
 
-From and to on one scale. A histogram above it shows how much is left in the span.
+From and to on one scale. A histogram above it shows how much is left in the span. For fractional values, use a matching step. For example, `RangeSlider::new(0., 10., 1.25, 8.75).with_step(0.25)` keeps both quarter-second cuts.
 
 ```shot
 name: widget-range-slider
@@ -149,7 +149,7 @@ if price.take_changed() && !price.is_dragging() {
 ```
 
 - **Pointer and touch.** Drag a handle, or the part between them to move both.
-- **Keyboard.** Tab goes from the first handle to the second. The arrow keys move by a step, Page Up and Page Down by a tenth of the scale, and Home and End as far as it goes.
+- **Keyboard.** Tab goes from the first handle to the second. The arrow keys move by a step, Page Up and Page Down jump between cues (or by a tenth of the scale without cues). Home and End go as far as allowed, including a partial last step.
 
 ## DateRangePicker
 

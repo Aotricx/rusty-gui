@@ -36,6 +36,8 @@ pub struct RangeSlider {
     max: f32,
     low: f32,
     high: f32,
+    // Keep the unsnapped input while builders set the step and minimum gap.
+    requested: (f32, f32),
     step: f32,
     gap: f32,
     label: String,
@@ -67,6 +69,7 @@ impl RangeSlider {
             max,
             low: min,
             high: max,
+            requested: (low, high),
             step: 1.,
             gap: 0.,
             label: "Range".into(),
@@ -89,7 +92,7 @@ impl RangeSlider {
     pub fn with_step(mut self, step: f32) -> Self {
         if step.is_finite() && step > 0. {
             self.step = step;
-            self.set_range(self.low, self.high);
+            self.set_range(self.requested.0, self.requested.1);
         }
         self
     }
@@ -101,7 +104,7 @@ impl RangeSlider {
         } else {
             0.
         };
-        self.set_range(self.low, self.high);
+        self.set_range(self.requested.0, self.requested.1);
         self
     }
     /// What is chosen, for a screen reader: "Price".
@@ -191,6 +194,7 @@ impl RangeSlider {
     pub fn set_range(&mut self, low: f32, high: f32) {
         let low = if low.is_finite() { low } else { self.min };
         let high = if high.is_finite() { high } else { self.max };
+        self.requested = (low, high);
         let (low, high) = (self.snap(low.min(high)), self.snap(low.max(high)));
         self.high = high.max((low + self.gap).min(self.max));
         self.low = low.min(self.high - self.gap).max(self.min);
@@ -210,9 +214,13 @@ impl RangeSlider {
         self.texts = [self.low, self.high].map(|v| (self.format.0)(v));
     }
     fn snap(&self, v: f32) -> f32 {
-        let v = self.min + ((v - self.min) / self.step).round() * self.step;
-        // The last value can be chosen even when it is no full step.
-        v.clamp(self.min, self.max)
+        let grid = self.min + ((v - self.min) / self.step).round() * self.step;
+        // The upper endpoint competes with the last full step.
+        if v >= self.max || self.max - v < (grid - v).abs() {
+            self.max
+        } else {
+            grid.clamp(self.min, self.max)
+        }
     }
     fn part(&self, v: f32) -> f32 {
         ((v - self.min) / (self.max - self.min)).clamp(0., 1.)
@@ -228,11 +236,13 @@ impl RangeSlider {
         let to = self.snap(to).min(self.high - self.gap).max(self.min);
         self.changed |= to != self.low;
         self.low = to;
+        self.requested = self.range();
     }
     fn move_high(&mut self, to: f32) {
         let to = self.snap(to).max(self.low + self.gap).min(self.max);
         self.changed |= to != self.high;
         self.high = to;
+        self.requested = self.range();
     }
     fn drag(&mut self, x: f32) {
         match self.hold {
@@ -242,9 +252,10 @@ impl RangeSlider {
                 let wide = self.high - self.low;
                 let low = self.min
                     + (x - off - self.rail.x) / self.rail.width.max(1.) * (self.max - self.min);
-                let low = self.snap(low.clamp(self.min, self.max - wide));
+                let low = self.snap(low).min(self.max - wide).max(self.min);
                 self.changed |= low != self.low;
                 (self.low, self.high) = (low, (low + wide).min(self.max));
+                self.requested = self.range();
             }
             None => {}
         }
@@ -294,10 +305,13 @@ impl Widget for RangeSlider {
             let i = usize::from(upper);
             let name = ["from", "to"][i];
             let (now, min, max) = if upper {
-                (self.high, self.low, self.max)
+                (self.high, self.low + self.gap, self.max)
             } else {
-                (self.low, self.min, self.high)
+                (self.low, self.min, self.high - self.gap)
             };
+            // An immovable handle still needs a non-empty numeric range for readers.
+            let min = f64::from(min.min(now));
+            let max = f64::from(max.max(now));
             let mut sem = Semantics::new(AccessRole::Slider);
             let mut description = Vec::new();
             if self.kept {
@@ -317,8 +331,8 @@ impl Widget for RangeSlider {
             sem.named(format!("{}, {name}", self.label))
                 .with_value(AccessValue::Number {
                     now: f64::from(now),
-                    min: f64::from(min),
-                    max: f64::from(max.max(min + f32::EPSILON)),
+                    min,
+                    max: max.max(min + f64::EPSILON * min.abs().max(1.)),
                     step: f64::from(self.step),
                     text: Some(self.cue(now).map_or_else(
                         || self.texts[i].clone(),
@@ -567,7 +581,11 @@ impl Widget for RangeSlider {
                 if strip.contains_half_open(*pos) {
                     if let Some(i) = self.nearest(pos.x) {
                         let cue = self.markers[i].0;
-                        self.upper = (cue - self.high).abs() < (cue - self.low).abs();
+                        self.upper = if self.low == self.high {
+                            cue > self.high
+                        } else {
+                            (cue - self.high).abs() < (cue - self.low).abs()
+                        };
                         if self.upper {
                             self.move_high(cue)
                         } else {
@@ -670,10 +688,16 @@ impl Widget for RangeSlider {
 }
 impl RangeSlider {
     fn nudge(&mut self, steps: f32) {
-        if self.upper {
-            self.move_high(self.high + steps * self.step);
+        let from = if self.upper { self.high } else { self.low };
+        let to = if from == self.max && steps < 0. {
+            self.min + (((self.max - self.min) / self.step).ceil() + steps) * self.step
         } else {
-            self.move_low(self.low + steps * self.step);
+            from + steps * self.step
+        };
+        if self.upper {
+            self.move_high(to);
+        } else {
+            self.move_low(to);
         }
         self.write();
     }

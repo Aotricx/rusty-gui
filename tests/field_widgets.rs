@@ -677,3 +677,60 @@ fn a_dial_in_a_corner_stays_inside() {
     let r = at(&mut h, "Commands");
     assert!(r.x >= 0. && r.y >= 0., "{r:?}");
 }
+
+#[test]
+fn reopening_a_fractional_cut_keeps_the_saved_endpoints() {
+    let mut h = host(
+        RangeSlider::new(0., 10., 1.25, 8.75).with_step(0.25),
+        448,
+        160,
+    );
+    tab(&mut h);
+    press(&mut h, Key::ArrowRight);
+    assert_eq!(h.widget.range(), (1.5, 8.75));
+}
+
+#[test]
+fn the_final_cue_is_reachable_after_a_partial_step() {
+    let mut h = host(
+        RangeSlider::new(0., 121., 20., 120.)
+            .with_step(5.)
+            .with_named_markers([(121., "End")]),
+        448,
+        180,
+    );
+    tab(&mut h);
+    press(&mut h, Key::Tab);
+    press(&mut h, Key::PageUp);
+    assert_eq!(h.widget.range(), (20., 121.));
+    press(&mut h, Key::ArrowLeft);
+    assert_eq!(h.widget.range(), (20., 120.));
+    press(&mut h, Key::End);
+    assert_eq!(h.widget.range(), (20., 121.));
+}
+
+#[test]
+fn a_later_cue_reopens_a_collapsed_cut() {
+    let mut h = host(
+        RangeSlider::new(0., 100., 60., 60.).with_markers([20., 60., 80.]),
+        448,
+        180,
+    );
+    let pos = on(&mut h, 80.);
+    click(&mut h, pos);
+    assert_eq!(h.widget.range(), (60., 80.));
+}
+
+#[test]
+fn the_reader_announces_only_the_range_allowed_by_the_minimum_gap() {
+    let mut h = host(price(), 448, 160);
+    let tree = h.accessibility_tree();
+    for (name, limits) in [("Price, from", (0., 50.)), ("Price, to", (30., 100.))] {
+        let Some(rusty_gui::AccessValue::Number { min, max, .. }) =
+            tree.find_by_name(name).and_then(|n| n.value.as_ref())
+        else {
+            panic!("no slider for {name}");
+        };
+        assert_eq!((*min, *max), limits);
+    }
+}
