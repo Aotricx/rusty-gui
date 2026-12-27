@@ -109,7 +109,7 @@ caption: `markdown` renders CommonMark and GitHub-flavored Markdown with task li
 
 name: terminal
 alt: A terminal emulator printing colored output
-caption: `terminal` is a VT100 emulator with 256 and true colors, scrollback, selection and a real shell on a POSIX pseudo-terminal.
+caption: `terminal` is a VT100 emulator with 256 and true colors, scrollback, selection and a real shell on a POSIX pseudo-terminal. Drag across a wrapped line to copy it as one line. Either half of a wide character selects the whole character.
 ```
 
 `media_player` plays a film or a sound, and `pdf_view` shows a document. Both take a file, and bring a sample without one. The [guide to files, media and documents](files-and-media.md) has them in the browser as well.
