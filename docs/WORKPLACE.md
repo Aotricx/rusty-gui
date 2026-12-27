@@ -159,3 +159,9 @@ press Enter or **Add**. Each language has a separate list. Remove a word with
 the cross and choose **Undo** to put it back in the original language.
 The switch controls checking throughout the app. These example lists stay
 in memory and leave the system dictionaries unchanged.
+
+## App updates
+
+Open **Updates** in **Workspace**. Check for an update, then download it or
+choose **Later**. You can leave the page during a download. If you go offline,
+reconnect and choose **Try again** to continue. Installation is simulated.

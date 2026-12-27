@@ -355,6 +355,7 @@ impl Settings {
                 "administrator chat agent assistant plugin extension permissions policy managed",
             ),
             ("spelling", "Spelling", "Languages and words", "dictionary"),
+            ("updates", "Updates", "Check for updates", "app download"),
         ] {
             let button = shared(Button::new(title));
             groups[5].push(

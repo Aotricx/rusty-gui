@@ -103,6 +103,8 @@ pub mod advanced;
 pub mod providers;
 #[path = "spelling.rs"]
 pub mod spelling;
+#[path = "updates.rs"]
+pub mod updates;
 use data::*;
 use parts::*;
 use rusty_gui::{platform::headless::HeadlessHost, prelude::*};
@@ -135,6 +137,7 @@ pub const SCREENS: &[(&str, &str)] = &[
     ("providers", "Sample provider keys"),
     ("advanced", "Managed preferences and automation"),
     ("spelling", "Spelling and personal dictionary"),
+    ("updates", "Check for an app update"),
     ("home", "What today brings"),
     ("chat", "A group with a long history"),
     ("new-chat", "Choose the people of a new chat"),
@@ -178,6 +181,7 @@ pub const PAGES: &[(&str, &str)] = &[
     ("providers", "settings"),
     ("advanced", "settings"),
     ("spelling", "settings"),
+    ("updates", "settings"),
     ("usage", "settings"),
     ("sessions", "assistant"),
     ("autopilot", "assistant"),
@@ -405,6 +409,7 @@ impl Frame {
         search::react(&mut self.search, root, &self.desk);
         people::Profile::react(&mut self.profile, root, &self.desk);
         chat::advance(&self.desk, root, event);
+        updates::advance(&self.desk, root, event);
         assistant::advance(&self.desk, root, event, &mut self.word_ms);
         while let Some(event) = root.child.take_event() {
             if let ToastEvent::Action(id) = event {
@@ -529,8 +534,10 @@ pub fn open(screen: &str) -> App {
     let (providers, providers_view) = providers::Providers::new(desk.clone());
     let (advanced, advanced_view) = advanced::Advanced::new(desk.clone());
     let (spelling, spelling_view) = spelling::Spelling::new(desk.clone());
+    let (updates, updates_view) = updates::Updates::new(desk.clone());
     let pages = shared(
         Pages::new()
+            .push("updates", updates_view)
             .push("spelling", spelling_view)
             .push("advanced", advanced_view)
             .push("providers", providers_view)
@@ -611,6 +618,7 @@ pub fn open(screen: &str) -> App {
         search: None,
         profile: None,
         screens: vec![
+            ("updates", Box::new(updates)),
             ("spelling", Box::new(spelling)),
             ("advanced", Box::new(advanced)),
             ("providers", Box::new(providers)),
@@ -680,6 +688,7 @@ pub fn open(screen: &str) -> App {
         "providers" => desk.go(Target::Page("providers", 0)),
         "advanced" => desk.go(Target::Page("advanced", 0)),
         "spelling" => desk.go(Target::Page("spelling", 0)),
+        "updates" => desk.go(Target::Page("updates", 0)),
         "picture" => desk.go(Target::File(413)),
         "pdf" => desk.go(Target::File(405)),
         "chat" => desk.go(Target::Chat("exhibition", None)),

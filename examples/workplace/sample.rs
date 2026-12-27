@@ -1096,6 +1096,7 @@ pub fn sample() -> Data {
     data.providers = super::providers::sample();
     data.advanced = super::advanced::sample();
     data.spelling = super::spelling::sample();
+    data.updates = super::updates::sample();
     data.chats = chats();
     data.folders = folders();
     data.mails = mails();
