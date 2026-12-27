@@ -86,3 +86,13 @@ fn a_reader_can_advance_past_the_visible_forecast_hours() {
     h.perform_accessibility_action(id, &AccessAction::Decrement);
     assert_eq!(h.widget.take_changed(), Some(22));
 }
+
+#[test]
+fn clocks_keep_city_and_offset_readable_with_large_text() {
+    let zone = civil::TimeZone::fixed(20_700);
+    let clock = WorldClock::new([LocalClock::new("North Tor", &zone, 1_800_007_800)]);
+    let words = phone(clock, 320., 2.).words();
+    for part in ["North Tor", "+05:45", "Call hours"] {
+        assert!(words.iter().any(|w| w.0.contains(part)), "{words:?}");
+    }
+}

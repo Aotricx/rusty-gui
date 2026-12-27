@@ -175,7 +175,13 @@ impl WorldClock {
     pub fn take_changed(&mut self) -> Option<usize> {
         self.changed.take()
     }
-    fn row_height(t: &Theme) -> f32 {
+    fn stacked(t: &Theme, width: f32) -> bool {
+        width < t.type_scale.copy * 19.
+    }
+    fn row_height(t: &Theme, width: f32) -> f32 {
+        if Self::stacked(t, width) {
+            return 5. * crate::font::line_height(t.type_scale.copy_lg) + t.spacing.s6;
+        }
         t.type_scale.heading + t.type_scale.copy * 2. + t.spacing.s8 + t.spacing.s4
     }
     fn hit(&self, pos: Point) -> Option<usize> {
@@ -199,7 +205,7 @@ impl Widget for WorldClock {
         let n = self.rows.len().max(1) as f32;
         c.constrain(Size::new(
             t.spacing.s8 * 16.,
-            Self::row_height(t) * n + t.spacing.touch_gap * (n - 1.),
+            Self::row_height(t, c.max_width) * n + t.spacing.touch_gap * (n - 1.),
         ))
     }
     fn layout(&mut self, r: Rect, ctx: &UiContext<'_>) -> LayoutNode {
@@ -212,7 +218,7 @@ impl Widget for WorldClock {
         let mut node = LayoutNode::new(self.id(), title, WidgetRole::Surface, r)
             .with_semantics(Semantics::new(AccessRole::Group).named(title));
         let gap = ctx.theme.spacing.touch_gap;
-        let height = Self::row_height(ctx.theme)
+        let height = Self::row_height(ctx.theme, r.width)
             .min(((r.height + gap) / self.rows.len().max(1) as f32 - gap).max(0.));
         for (i, ((id, row), clock)) in self.rows.iter_mut().zip(&self.clocks).enumerate() {
             *row = Rect::new(r.x, r.y + i as f32 * (height + gap), r.width, height);
@@ -268,6 +274,43 @@ impl Widget for WorldClock {
                 c.draw_focus_ring(*row, corners, t.focus_width, t.focus_offset, p.focus);
             }
             let body = row.inset(Insets::all(s.s3));
+            if Self::stacked(t, row.width) {
+                let h = body.height / 5.;
+                let side = (h * 2.).min(body.width * 0.28);
+                let dial = Rect::new(body.x, body.y + h - side * 0.5, side, side);
+                c.push_clip(*row);
+                clock.draw(c, dial, t);
+                let locale = crate::locale::current();
+                let lines = [
+                    (
+                        locale.clock(clock.local),
+                        a.copy,
+                        FontWeight::SemiBold,
+                        p.text,
+                    ),
+                    (
+                        locale.month_day(clock.local),
+                        a.copy,
+                        FontWeight::Regular,
+                        p.muted,
+                    ),
+                    (clock.place.clone(), a.copy_lg, FontWeight::SemiBold, p.text),
+                    (
+                        format!("UTC{}", format_utc_offset(clock.offset)),
+                        a.copy,
+                        FontWeight::Regular,
+                        p.muted,
+                    ),
+                    (clock.status(), a.label, FontWeight::Medium, p.text),
+                ];
+                for (j, (text, size, weight, ink)) in lines.into_iter().enumerate() {
+                    let x = if j < 2 { dial.right() + s.s3 } else { body.x };
+                    let line = Rect::new(x, body.y + j as f32 * h, body.right() - x, h);
+                    line_label(c, line, &text, size, weight, ink, false);
+                }
+                c.pop_clip();
+                continue;
+            }
             let side = body.height.min(body.width * 0.28);
             let dial = Rect::new(body.x, body.center().y - side * 0.5, side, side);
             c.push_clip(*row);
