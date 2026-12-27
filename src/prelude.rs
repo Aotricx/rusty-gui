@@ -154,6 +154,7 @@ pub use crate::widgets::{
     ActivityCalendar, AnimatedNumber, BarChart, BarDirection, Gauge, GaugeZone, GlowFrame,
     NumberSize, ZoneTone,
 };
+pub use crate::widgets::{AttachmentAction, AttachmentEvent, AttachmentItem, AttachmentTray};
 pub use crate::widgets::{BubbleGroup, BubbleSide, MessageBubble};
 pub use crate::widgets::{
     CaptionWord, LiveCaptions, RecordButton, RecordEvent, RecordMode, SoundTrack, SoundTrackEvent,
