@@ -142,4 +142,11 @@ grep -q 'export CARGO_BUILD_JOBS=5; cd' remote || fail "check-all -j did not rea
 : > remote
 if CARGO_BUILD_JOBS='2; touch injected' ./scripts/dev.sh test >/dev/null 2>&1; then fail "a bad job count was accepted"; fi
 lacks remote injected
+# A new worktree goes on from a finished build. The full check never does.
+: > remote
+./scripts/dev.sh test --test one >/dev/null
+grep -q 'same-place.sh cargo..test..--test..one' remote || fail "a test does not go on from a finished build"
+: > remote
+./scripts/dev.sh check-all >/dev/null
+lacks remote same-place
 echo "dev.sh environment: ok"
