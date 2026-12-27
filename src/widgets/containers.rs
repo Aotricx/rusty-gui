@@ -447,8 +447,19 @@ impl<W: Widget> Container<W> {
         self.spec.padding = padding;
         self
     }
+    /// Keeps the content no wider than this, in the middle of a wider window, so lines stay short
+    /// enough to read.
+    #[must_use]
+    pub fn with_max_width(mut self, width: f32) -> Self {
+        self.spec.max_width = Some(width.max(0.));
+        self.spec.align_x = Alignment::Center;
+        self
+    }
     fn item(&self, size: Size, c: &UiContext<'_>) -> ContainerChild {
-        let inner = Limits::loose(size).pad(self.spec.padding);
+        let mut inner = Limits::loose(size).pad(self.spec.padding);
+        if let Some(width) = self.spec.max_width {
+            inner = inner.max_width(width);
+        }
         ContainerChild::new(self.child.id(), "", WidgetRole::Container)
             .with_sizing(Sizing::shrink())
             .with_intrinsic(self.child.measure(Constraints::loose(inner.max), c))

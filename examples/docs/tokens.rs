@@ -216,7 +216,7 @@ pub fn stylesheet() -> String {
 }
 
 /// Every icon with the name used on the reference page.
-pub const ICONS: [IconName; 55] = [
+pub const ICONS: [IconName; 77] = [
     IconName::Plus,
     IconName::Minus,
     IconName::Close,
@@ -272,6 +272,28 @@ pub const ICONS: [IconName; 55] = [
     IconName::Archive,
     IconName::Chat,
     IconName::Picture,
+    IconName::Home,
+    IconName::Mail,
+    IconName::Inbox,
+    IconName::Send,
+    IconName::Attachment,
+    IconName::Bell,
+    IconName::BellOff,
+    IconName::Pin,
+    IconName::Flag,
+    IconName::Person,
+    IconName::People,
+    IconName::Smile,
+    IconName::Note,
+    IconName::Grid,
+    IconName::Download,
+    IconName::Eye,
+    IconName::EyeOff,
+    IconName::Lock,
+    IconName::Undo,
+    IconName::Redo,
+    IconName::ReplyAll,
+    IconName::Forward,
 ];
 
 /// Variant name as written in source. A new icon fails to compile until it is listed.
@@ -332,6 +354,28 @@ pub const fn icon_name(icon: IconName) -> &'static str {
         IconName::Archive => "Archive",
         IconName::Chat => "Chat",
         IconName::Picture => "Picture",
+        IconName::Home => "Home",
+        IconName::Mail => "Mail",
+        IconName::Inbox => "Inbox",
+        IconName::Send => "Send",
+        IconName::Attachment => "Attachment",
+        IconName::Bell => "Bell",
+        IconName::BellOff => "BellOff",
+        IconName::Pin => "Pin",
+        IconName::Flag => "Flag",
+        IconName::Person => "Person",
+        IconName::People => "People",
+        IconName::Smile => "Smile",
+        IconName::Note => "Note",
+        IconName::Grid => "Grid",
+        IconName::Download => "Download",
+        IconName::Eye => "Eye",
+        IconName::EyeOff => "EyeOff",
+        IconName::Lock => "Lock",
+        IconName::Undo => "Undo",
+        IconName::Redo => "Redo",
+        IconName::ReplyAll => "ReplyAll",
+        IconName::Forward => "Forward",
     }
 }
 

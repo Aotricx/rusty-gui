@@ -83,7 +83,7 @@ fn the_back_gesture_pulls_the_page_along_and_can_be_given_up() {
     columns.borrow_mut().show(2);
     settle(&mut host);
     let id = columns.id();
-    let mut say = |host: &mut Host, phase| {
+    let say = |host: &mut Host, phase| {
         host.perform_accessibility_action(id, &AccessAction::Back(phase));
         host.layout();
     };
