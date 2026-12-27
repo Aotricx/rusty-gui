@@ -118,17 +118,33 @@ impl Forecast {
             )
         }
     }
-    fn extras(&self) -> Vec<String> {
+    fn extras(&self, t: &Theme, width: f32) -> Vec<String> {
         let unit = self.scale();
         let mut result = vec![];
-        if let Some(v) = self.feels {
-            result.push(format!("Feels like {}", unit.format(v)));
-        }
-        if let Some(n) = self.chance {
-            result.push(format!("Rain {n}%"));
+        let pair = |result: &mut Vec<String>, left: String, right: String, separator: &str| {
+            let text = format!("{left}{separator}{right}");
+            if crate::font::measure_text(&text, t.type_scale.copy, FontWeight::Regular).width
+                <= width - 2. * t.spacing.s4
+            {
+                result.push(text);
+            } else {
+                result.extend([left, right]);
+            }
+        };
+        let feels = self.feels.map(|v| format!("Feels like {}", unit.format(v)));
+        let rain = self.chance.map(|n| format!("Rain {n}%"));
+        match (feels, rain) {
+            (Some(a), Some(b)) => pair(&mut result, a, b, "   ·   "),
+            (Some(line), None) | (None, Some(line)) => result.push(line),
+            (None, None) => {}
         }
         if let Some((lo, hi)) = self.range {
-            result.push(format!("Low {}  High {}", unit.format(lo), unit.format(hi)));
+            pair(
+                &mut result,
+                format!("Low {}", unit.format(lo)),
+                format!("High {}", unit.format(hi)),
+                "  ",
+            );
         }
         result
     }
@@ -421,14 +437,12 @@ impl WeatherPanel {
             t.type_scale.copy * 2. + t.spacing.s6 + t.spacing.s6
         }
     }
-    fn extra(&self, t: &Theme) -> f32 {
+    // Reserve the same space for every hour so the strip stays under the finger.
+    fn extra(&self, t: &Theme, width: f32) -> f32 {
         let count = self
             .hours
             .iter()
-            .map(|h| {
-                usize::from(h.feels.is_some() || h.chance.is_some())
-                    + usize::from(h.range.is_some())
-            })
+            .map(|h| h.extras(t, width).len())
             .max()
             .unwrap_or_default();
         count as f32 * (t.type_scale.copy + t.spacing.s1)
@@ -515,7 +529,7 @@ impl Widget for WeatherPanel {
     }
     fn measure(&self, c: Constraints, ctx: &UiContext<'_>) -> Size {
         let mut size = self.panel.measure(c, ctx);
-        size.height += self.strip(ctx.theme) + self.extra(ctx.theme);
+        size.height += self.strip(ctx.theme) + self.extra(ctx.theme, size.width);
         c.constrain(size)
     }
     fn layout(&mut self, r: Rect, ctx: &UiContext<'_>) -> LayoutNode {
@@ -524,11 +538,18 @@ impl Widget for WeatherPanel {
         self.bounds = r;
         let h = self.strip(t);
         let mut body = r;
-        body.height -= h + self.extra(t);
+        body.height -= h + self.extra(t, r.width);
         self.panel.layout(body, ctx);
         let name = self.current().map_or_else(
             || "No forecast available".into(),
-            |v| format!("{}, {} {}", v.heading(), v.detail(), v.extras().join(", ")),
+            |v| {
+                format!(
+                    "{}, {} {}",
+                    v.heading(),
+                    v.detail(),
+                    v.extras(t, r.width).join(", ")
+                )
+            },
         );
         let name = display_text(&name);
         let mut summary = Semantics::new(AccessRole::Group)
@@ -593,13 +614,8 @@ impl Widget for WeatherPanel {
         let Some(v) = self.current() else {
             return;
         };
-        let mut extra = v.extras();
-        if v.feels.is_some() && v.chance.is_some() {
-            let chance = extra.remove(1);
-            extra[0].push_str(&format!("   ·   {chance}"));
-        }
         let mut y = self.panel.footer(ctx).bottom();
-        for line in extra {
+        for line in v.extras(t, r.width) {
             let h = a.copy + s.s1;
             line_label(
                 c,

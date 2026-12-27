@@ -107,3 +107,16 @@ fn every_garden_column_keeps_a_weekday_at_large_text() {
         .collect();
     assert!(days.contains("MTWTFSS"), "{words:?}");
 }
+
+#[test]
+fn the_forecast_shows_both_extremes_and_rain_at_large_text() {
+    let panel = WeatherPanel::new([Forecast::new("Bay", 14, 12, Sky::Rain)
+        .with_range(-15., 22.)
+        .with_feels_like(9.)
+        .with_rain_chance(80)])
+    .with_unit(TemperatureUnit::Celsius);
+    let words = phone(panel, 320., 2.).words();
+    for part in ["-15°C", "22°C", "80%", "9°C"] {
+        assert!(words.iter().any(|w| w.0.contains(part)), "{words:?}");
+    }
+}
