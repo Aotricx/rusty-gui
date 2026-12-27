@@ -2,7 +2,7 @@
 mod widget_demo;
 use rusty_gui::{image::ImageData, prelude::*};
 fn main() -> Result<(), String> {
-    widget_demo::show("Mountain lake", 300, |t| {
+    widget_demo::show("Mountain lake", 300, |t| -> Box<dyn Widget> {
         let sky = data_color(t, 4);
         let sun = data_color(t, 1);
         let ridge = data_color(t, 6);
@@ -24,7 +24,11 @@ fn main() -> Result<(), String> {
                 pixels.extend([color.r, color.g, color.b, 255]);
             }
         }
-        ImageViewport::new(ImageData::new(1600, 800, pixels).unwrap().into())
-            .with_alt("Sun over a mountain lake")
+        match ImageData::new(1600, 800, pixels) {
+            Some(image) => {
+                Box::new(ImageViewport::new(image.into()).with_alt("Sun over a mountain lake"))
+            }
+            None => Box::new(Text::new("Unable to draw the landscape")),
+        }
     })
 }
