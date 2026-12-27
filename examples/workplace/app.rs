@@ -32,6 +32,8 @@ pub mod mail;
 pub mod parts;
 #[path = "sample.rs"]
 pub mod sample;
+#[path = "settings.rs"]
+pub mod settings;
 
 use data::*;
 use parts::*;
@@ -45,6 +47,13 @@ pub const SCREENS: &[(&str, &str)] = &[
     ("mail", "The inbox"),
     ("message", "A conversation"),
     ("compose", "An answer that is written"),
+    ("settings", "Search the settings"),
+    ("appearance", "Theme, spacing and text"),
+    ("notifications", "Alerts and quiet hours"),
+    ("connections", "Accounts and services"),
+    ("sign-in", "Signing back in"),
+    ("account", "Profile and availability"),
+    ("shortcuts", "Keyboard shortcuts"),
 ];
 /// The places in the bar of a phone. The last one leads to all others.
 const BAR: [&str; 4] = ["home", "chat", "mail", "calendar"];
@@ -72,6 +81,7 @@ pub struct App {
 }
 
 struct Frame {
+    appearance: settings::Appearance,
     desk: Desk,
     place: Rc<RefCell<&'static str>>,
     rail: Shared<NavStrip>,
@@ -191,6 +201,7 @@ impl Frame {
         for _ in 0..3 {
             for wish in self.desk.take() {
                 match wish {
+                    Wish::Go(Target::Command("theme")) => self.appearance.toggle(root),
                     Wish::Go(target) => self.go(&target),
                     Wish::Say(words, undo) => {
                         let toast = match undo {
@@ -233,6 +244,7 @@ pub fn open(screen: &str) -> App {
     let (home, home_view) = home::Home::new(desk.clone());
     let (chat, chat_view) = chat::Chats::new(desk.clone());
     let (mail, mail_view) = mail::Mails::new(desk.clone());
+    let (settings, settings_view) = settings::Settings::new(desk.clone(), screen);
     let more = shared(
         List::new(
             PLACES[BAR.len()..]
@@ -257,6 +269,7 @@ pub fn open(screen: &str) -> App {
             .push("home", home_view)
             .push("chat", chat_view)
             .push("mail", mail_view)
+            .push("settings", settings_view)
             .push("more", more_view),
     );
     let rail = shared(NavStrip::new(Frame::places(&store.borrow())).with_axis(Axis::Vertical));
@@ -297,6 +310,7 @@ pub fn open(screen: &str) -> App {
 
     let place = Rc::new(RefCell::new("home"));
     let mut frame = Frame {
+        appearance: settings.appearance.clone(),
         desk: desk.clone(),
         place: place.clone(),
         rail,
@@ -309,6 +323,7 @@ pub fn open(screen: &str) -> App {
             ("home", Box::new(home)),
             ("chat", Box::new(chat)),
             ("mail", Box::new(mail)),
+            ("settings", Box::new(settings)),
         ],
         seen: 0,
         deep: None,
@@ -319,6 +334,7 @@ pub fn open(screen: &str) -> App {
         "chat" => desk.go(Target::Chat("exhibition", None)),
         "message" => desk.go(Target::Mail(1)),
         "compose" => desk.go(Target::Command("compose")),
+        name if settings::section(name).is_some() => desk.go(Target::Place("settings")),
         name => {
             let place = PLACES.iter().map(|p| p.0).chain(["more"]);
             let place = place.into_iter().find(|p| *p == name).unwrap_or("home");

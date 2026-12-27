@@ -1,0 +1,603 @@
+//! Settings share the window theme and the workplace's in-memory accounts.
+//! On a phone the index and each group are separate pages, each with one scroll owner.
+use super::{
+    data::{Data, Link, ME, Presence, Target},
+    parts::*,
+};
+use rusty_gui::{locale, prelude::*};
+
+const GROUPS: [(&str, IconName, &str); 5] = [
+    ("Appearance", IconName::Palette, "Theme, density and text"),
+    (
+        "Notifications",
+        IconName::Bell,
+        "Alerts, sounds and quiet hours",
+    ),
+    ("Connections", IconName::Link, "Mail, calendars and files"),
+    ("Account", IconName::Person, "Profile and availability"),
+    ("Shortcuts", IconName::Laptop, "Keyboard shortcuts"),
+];
+
+pub fn section(name: &str) -> Option<usize> {
+    let name = if name == "sign-in" {
+        "connections"
+    } else {
+        name
+    };
+    GROUPS.iter().position(|g| g.0.eq_ignore_ascii_case(name))
+}
+
+fn choice(options: &[&str]) -> Shared<SegmentedControl> {
+    shared(SegmentedControl::new(
+        options.iter().map(|&v| SegmentOption::new(v, v)).collect(),
+    ))
+}
+
+// The frame also keeps these handles so a command can change modes without opening Settings.
+#[derive(Clone)]
+pub struct Appearance {
+    theme: Shared<PickList>,
+    accent: Shared<PickList>,
+    density: Shared<SegmentedControl>,
+    size: Shared<SegmentedControl>,
+}
+impl Appearance {
+    fn new() -> Self {
+        let accent = PickList::new(BUILTIN_PRESETS.iter().map(|p| p.name));
+        Self {
+            theme: shared(PickList::new(["Light", "Dark"])),
+            accent: shared(accent),
+            density: choice(&["Roomy", "Compact"]),
+            size: choice(&["100%", "110%", "125%"]),
+        }
+    }
+    fn mode(root: &Root) -> ThemeMode {
+        root.theme().map_or(ThemeMode::Dark, |t| t.mode)
+    }
+    fn scale(&self) -> f32 {
+        match self.size.borrow().selected() {
+            Some("110%") => 1.1,
+            Some("125%") => 1.25,
+            _ => 1.,
+        }
+    }
+    fn apply(&self, root: &mut Root, mode: ThemeMode) {
+        let preset_index = self.accent.borrow().selected().unwrap_or_default();
+        let density = match self.density.borrow().selected() {
+            Some("Compact") => Density::Compact,
+            _ => Density::Comfortable,
+        };
+        let selection = ThemeSelection {
+            mode,
+            density,
+            preset_index,
+            corners: BUILTIN_PRESETS[preset_index].default_corners,
+            ..Default::default()
+        };
+        let mut theme = selection.build_theme().with_text_scale(self.scale());
+        if let Some(old) = root.theme() {
+            theme.motion = old.motion;
+        }
+        root.set_theme(theme);
+    }
+    pub fn toggle(&self, root: &mut Root) {
+        let mode = match Self::mode(root) {
+            ThemeMode::Dark => ThemeMode::Light,
+            ThemeMode::Light => ThemeMode::Dark,
+        };
+        self.apply(root, mode);
+    }
+    fn react(&self, root: &mut Root, desk: &Desk) {
+        let mode = Self::mode(root);
+        let mut theme = self.theme.borrow_mut();
+        if theme.take_changed().is_some() {
+            desk.go(Target::Command("theme"));
+        } else if !theme.is_open() {
+            let current = usize::from(mode == ThemeMode::Dark);
+            if theme.selected() != Some(current) {
+                theme.set_selected(current);
+            }
+        }
+        let scaled = self.size.borrow_mut().take_changed();
+        if scaled {
+            let mut data = desk.store.borrow_mut();
+            data.settings.text = self.scale();
+            data.changed();
+        }
+        if scaled
+            | self.density.borrow_mut().take_changed()
+            | self.accent.borrow_mut().take_changed().is_some()
+        {
+            self.apply(root, mode);
+        }
+    }
+}
+
+/// The same names label the controls and make them searchable.
+struct Item {
+    words: String,
+    view: Slot,
+}
+impl Item {
+    fn new(words: impl Into<String>, view: impl Widget + 'static) -> Self {
+        Self {
+            words: words.into(),
+            view: slot(view),
+        }
+    }
+    fn field(name: &str, hint: &str, control: impl Widget + 'static) -> Self {
+        Self::new(
+            format!("{name} {hint}"),
+            FormRow::new(name, control).with_description(hint),
+        )
+    }
+    fn aliases(mut self, names: &str) -> Self {
+        self.words.push(' ');
+        self.words.push_str(names);
+        self
+    }
+    fn matches(&self, group: usize, query: &str) -> bool {
+        let words = format!("{} {}", GROUPS[group].0, self.words).to_lowercase();
+        query.split_whitespace().all(|word| words.contains(word))
+    }
+}
+
+fn preview() -> Column {
+    Column::new()
+        .with_gap(space().s3)
+        .push(Rule::horizontal())
+        .push(SectionTitle::new("Live preview"))
+        .push_sized(
+            MessageBubble::new(
+                BubbleSide::Incoming,
+                Text::new("The prints are ready. Shall we hang them today?"),
+            )
+            .with_header(Text::new("Grace Hopper").weight(FontWeight::SemiBold)),
+            rest(),
+        )
+        .push_sized(
+            MessageBubble::new(
+                BubbleSide::Outgoing,
+                Text::new("Yes, see you at the gallery at two."),
+            ),
+            rest(),
+        )
+}
+
+const PRESENCE: [Presence; 4] = [
+    Presence::Here,
+    Presence::Away,
+    Presence::Busy,
+    Presence::Offline,
+];
+
+struct Service {
+    index: usize,
+    action: Shared<Button>,
+    cancel: Option<Shared<Button>>,
+}
+
+pub struct Settings {
+    desk: Desk,
+    columns: Shared<PageColumns>,
+    search: Shared<SearchField>,
+    list: Shared<List>,
+    index: Slot,
+    detail: Slot,
+    groups: [Vec<Item>; 5],
+    results: Vec<usize>,
+    current: usize,
+    pub appearance: Appearance,
+    alerts: [Shared<Switch>; 5],
+    volume: Shared<Slider>,
+    quiet: [Shared<TimeField>; 2],
+    presence: Shared<PickList>,
+    offline: Shared<Switch>,
+    online: Shared<Button>,
+    services: Vec<Service>,
+}
+
+impl Settings {
+    pub fn new(desk: Desk, screen: &str) -> (Self, impl Widget + 'static) {
+        let s = space();
+        let appearance = Appearance::new();
+        let search = shared(
+            SearchField::new()
+                .with_label("Search settings")
+                .with_placeholder("Search settings"),
+        );
+        let list = shared(
+            List::new(vec![])
+                .with_label("Settings groups")
+                .with_variant(ListVariant::Inset),
+        );
+        let index = slot(list.clone());
+        let detail = slot(Space::fill());
+        let menu = Column::new()
+            .with_gap(0.)
+            .push_sized(padded(search.clone(), s.s3, s.s2), rest())
+            .push_sized(index.clone(), Sizing::fill());
+        let columns = shared(
+            PageColumns::new()
+                .column(PageColumn::new("Settings", menu).with_width(264., 316., 440.))
+                .column(
+                    PageColumn::new("Appearance", detail.clone()).with_width(400., 720., 1200.),
+                ),
+        );
+        let mut data = desk.store.borrow_mut();
+        if screen == "sign-in" {
+            if let Some(link) = data
+                .connections
+                .iter_mut()
+                .find(|l| l.state == Link::SignedOut)
+            {
+                link.state = Link::Connecting;
+            }
+        }
+        let prefs = &data.settings;
+        let alerts = [
+            prefs.desktop_alerts,
+            prefs.mail_alerts,
+            prefs.previews,
+            prefs.quiet_while_open,
+            prefs.sounds,
+        ]
+        .map(|on| shared(Switch::new("").with_checked(on)));
+        let volume = shared(Slider::new(0., 100., prefs.volume).with_step(1.));
+        let quiet = [
+            ("Quiet hours start", prefs.quiet_from),
+            ("Quiet hours end", prefs.quiet_to),
+        ]
+        .map(|(name, time)| {
+            let mut field = TimeField::new((*locale::current()).clone().with_hour12(prefs.hour12))
+                .with_label(name);
+            field.set_time(time);
+            shared(field)
+        });
+        let presence = shared(PickList::new(PRESENCE.map(Presence::words)));
+        let offline = shared(Switch::new("").with_checked(!data.online));
+        let me = data.me();
+        let profile = Row::new()
+            .with_gap(s.s3)
+            .push(Avatar::new(me.name))
+            .push_sized(
+                Column::new()
+                    .with_gap(s.s1)
+                    .push(Text::new(me.name).weight(FontWeight::SemiBold))
+                    .push(Text::new(me.role).tone(Tone::Neutral))
+                    .push(Text::new(me.mail)),
+                rest(),
+            );
+        let groups = [
+            vec![
+                Item::field("Theme", "Light or dark", appearance.theme.clone()),
+                Item::field("Accent", "", appearance.accent.clone()).aliases(
+                    &BUILTIN_PRESETS
+                        .iter()
+                        .map(|p| p.name)
+                        .collect::<Vec<_>>()
+                        .join(" "),
+                ),
+                Item::field("Density", "", appearance.density.clone())
+                    .aliases("roomy compact spacing"),
+                Item::field("Text size", "", appearance.size.clone()).aliases("font scale"),
+                Item::new("Live preview", preview()),
+            ],
+            vec![
+                Item::field(
+                    "Desktop alerts",
+                    "Show a banner for new messages.",
+                    alerts[0].clone(),
+                ),
+                Item::field("Mail alerts", "", alerts[1].clone()),
+                Item::field(
+                    "Show previews",
+                    "Include message text in alerts.",
+                    alerts[2].clone(),
+                ),
+                Item::field(
+                    "Quiet while open",
+                    "Mute alerts while you’re using Workplace.",
+                    alerts[3].clone(),
+                ),
+                Item::field("Sounds", "", alerts[4].clone()),
+                Item::field("Volume", "", volume.clone()),
+                Item::new("Quiet hours", SectionTitle::new("Quiet hours")),
+                Item::field("Quiet hours start", "", quiet[0].clone()),
+                Item::field(
+                    "Quiet hours end",
+                    "Use the same time to turn quiet hours off.",
+                    quiet[1].clone(),
+                ),
+            ],
+            vec![],
+            vec![
+                Item::new(
+                    format!("profile {} {} {}", me.name, me.mail, me.role),
+                    profile,
+                ),
+                Item::field(
+                    "Availability",
+                    "The status people see in chat.",
+                    presence.clone(),
+                )
+                .aliases("available away meeting offline"),
+                Item::field(
+                    "Work offline",
+                    "Messages wait until you go online again.",
+                    offline.clone(),
+                ),
+            ],
+            shortcuts(),
+        ];
+        drop(data);
+        let initial = section(screen);
+        let view = columns.clone();
+        let mut settings = Self {
+            desk,
+            columns,
+            search,
+            list,
+            index,
+            detail,
+            groups,
+            results: vec![],
+            current: initial.unwrap_or(0),
+            appearance,
+            alerts,
+            volume,
+            quiet,
+            presence,
+            offline,
+            online: shared(Button::new("Go online")),
+            services: vec![],
+        };
+        settings.refresh();
+        settings.filter();
+        if initial.is_some() {
+            settings.columns.borrow_mut().show(1);
+        }
+        (settings, view)
+    }
+
+    fn filter(&mut self) {
+        let query = self.search.borrow().value().to_lowercase();
+        self.results = (0..GROUPS.len())
+            .filter(|&i| self.groups[i].iter().any(|item| item.matches(i, &query)))
+            .collect();
+        let mut list = self.list.borrow_mut();
+        list.set_items(
+            self.results
+                .iter()
+                .map(|&i| {
+                    let (name, _, hint) = GROUPS[i];
+                    ListRowItem::new(name, name).with_description(hint)
+                })
+                .collect(),
+        );
+        for &i in &self.results {
+            let (name, icon, _) = GROUPS[i];
+            list.set_row_icon(name, icon);
+        }
+        drop(list);
+        if let Some(&first) = self.results.first() {
+            put(&self.index, self.list.clone());
+            if !self.results.contains(&self.current) {
+                self.current = first;
+            }
+            self.show();
+        } else {
+            put(
+                &self.index,
+                EmptyState::new("No settings found", "Try another word."),
+            );
+            self.columns.borrow_mut().set_title(1, "");
+            put(&self.detail, Space::fill());
+        }
+    }
+
+    fn show(&self) {
+        let i = self.current;
+        let title = GROUPS[i].0;
+        self.columns.borrow_mut().set_title(1, title);
+        self.list.borrow_mut().set_selected_id(Some(title));
+        let query = self.search.borrow().value().to_lowercase();
+        let mut fields = Column::new().with_gap(space().s5);
+        let mut first = true;
+        for item in &self.groups[i] {
+            if item.matches(i, &query) {
+                if i == 2 && !first {
+                    fields = fields.push(Rule::horizontal());
+                }
+                fields = fields.push_sized(item.view.clone(), rest());
+                first = false;
+            }
+        }
+        put(&self.detail, Scrollable::new(page(fields, 720.)));
+    }
+
+    fn connections(&mut self, data: &Data) {
+        let s = space();
+        let items = &mut self.groups[2];
+        items.clear();
+        self.services.clear();
+        if data.connections.is_empty() {
+            items.push(Item::new(
+                "Connections",
+                EmptyState::new("No connections", "No services are linked to this account."),
+            ));
+        }
+        if !data.online {
+            items.push(Item::new(
+                "Offline",
+                FormRow::new("Working offline", self.online.clone())
+                    .with_description("Go online to reconnect your services."),
+            ));
+        }
+        for (index, service) in data.connections.iter().enumerate() {
+            let (state, tone, label) = match service.state {
+                Link::Connected => ("Connected", Tone::Success, "Pause"),
+                Link::Paused => ("Paused", Tone::Neutral, "Resume"),
+                Link::SignedOut => ("Signed out", Tone::Danger, "Sign in"),
+                Link::Connecting => ("Signing in", Tone::Accent, "Continue"),
+            };
+            let access = service.gives.join(", ");
+            let mut block = Column::new()
+                .with_gap(s.s2)
+                .push(
+                    Row::new()
+                        .with_gap(s.s2)
+                        .push_sized(Text::new(service.name).weight(FontWeight::SemiBold), rest())
+                        .push(Badge::new(state).with_tone(tone)),
+                )
+                .push(Text::new(service.account))
+                .push(Text::new(&access).tone(Tone::Neutral));
+            if service.state == Link::Connecting {
+                block = block.push(Text::new(
+                    "Continue with this sample account to restore access.",
+                ));
+            } else if let Some(problem) = service.problem {
+                block = block.push(Text::new(problem).tone(Tone::Danger));
+            }
+            if data.online {
+                let action = shared(Button::new(label).with_variant(ButtonVariant::Secondary));
+                let mut buttons = Row::new().with_gap(s.s2).push(action.clone());
+                let mut cancel = None;
+                if service.state == Link::Connecting {
+                    let button = shared(Button::new("Cancel").with_variant(ButtonVariant::Ghost));
+                    buttons = buttons.push(button.clone());
+                    cancel = Some(button);
+                }
+                self.services.push(Service {
+                    index,
+                    action,
+                    cancel,
+                });
+                block = block.push(buttons);
+            }
+            let keywords = format!(
+                "{} {} {access} {state} {label} {}",
+                service.name,
+                service.account,
+                service.problem.unwrap_or_default()
+            );
+            items.push(Item::new(keywords, block));
+        }
+    }
+}
+
+impl Screen for Settings {
+    fn react(&mut self, root: &mut Root, _event: &Event) {
+        self.appearance.react(root, &self.desk);
+        if self.search.borrow_mut().take_changed() {
+            self.filter();
+        }
+        if self.list.borrow_mut().was_activated() {
+            let selected = self.list.borrow().selected_index();
+            if let Some(&group) = selected.and_then(|row| self.results.get(row)) {
+                self.current = group;
+                self.show();
+                self.columns.borrow_mut().show(1);
+            }
+        }
+
+        let mut data = self.desk.store.borrow_mut();
+        let prefs = &mut data.settings;
+        let mut changed = false;
+        let flags = [
+            &mut prefs.desktop_alerts,
+            &mut prefs.mail_alerts,
+            &mut prefs.previews,
+            &mut prefs.quiet_while_open,
+            &mut prefs.sounds,
+        ];
+        for (control, flag) in self.alerts.iter().zip(flags) {
+            let checked = control.borrow().is_checked();
+            if checked != *flag {
+                *flag = checked;
+                changed = true;
+            }
+        }
+        if let Some(volume) = self.volume.borrow_mut().take_committed() {
+            prefs.volume = volume;
+            changed = true;
+        }
+        for (field, minute) in self
+            .quiet
+            .iter()
+            .zip([&mut prefs.quiet_from, &mut prefs.quiet_to])
+        {
+            if let Some(time) = field.borrow_mut().take_commit() {
+                *minute = time;
+                changed = true;
+            }
+        }
+        if let Some(index) = self.presence.borrow_mut().take_changed() {
+            data.people[ME].presence = PRESENCE[index];
+            changed = true;
+        }
+        if self.online.borrow_mut().was_clicked()
+            || self.offline.borrow().is_checked() == data.online
+        {
+            let online = !data.online;
+            data.set_online(online);
+        }
+        for service in &self.services {
+            let cancel = service
+                .cancel
+                .as_ref()
+                .is_some_and(|c| c.borrow_mut().was_clicked());
+            if !service.action.borrow_mut().was_clicked() && !cancel {
+                continue;
+            }
+            let link = &mut data.connections[service.index];
+            link.state = match link.state {
+                Link::Connected => Link::Paused,
+                Link::Paused => Link::Connected,
+                Link::SignedOut => Link::Connecting,
+                Link::Connecting if cancel => Link::SignedOut,
+                Link::Connecting => {
+                    link.problem = None;
+                    Link::Connected
+                }
+            };
+            changed = true;
+        }
+        if changed {
+            data.changed();
+        }
+    }
+    fn refresh(&mut self) {
+        let store = self.desk.store.clone();
+        let data = store.borrow();
+        self.offline.borrow_mut().set_checked(!data.online);
+        if let Some(i) = PRESENCE.iter().position(|&p| p == data.me().presence) {
+            self.presence.borrow_mut().set_selected(i);
+        }
+        self.connections(&data);
+        if self.current == 2 {
+            self.filter();
+        }
+    }
+    fn deep(&self) -> bool {
+        self.columns.borrow().shown() == 1
+    }
+}
+
+fn shortcuts() -> Vec<Item> {
+    [
+        ("Next control", "Tab"),
+        ("Previous control", "Shift + Tab"),
+        ("Open selection", "Enter"),
+        ("Toggle a switch", "Space"),
+        ("Close a menu", "Esc"),
+    ]
+    .into_iter()
+    .map(|(name, keys)| {
+        Item::new(
+            format!("{name} {keys}"),
+            FormRow::new(name, Badge::new(keys)),
+        )
+    })
+    .collect()
+}
