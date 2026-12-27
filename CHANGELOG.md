@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- The Widgets page of the documentation has a named card for every widget, with new sections for conversations with agents, calendars, charts and scenes.
 - The Charts gallery opens with a library report. Change the range, retry a failed year and copy the visible loan goals as CSV. `SeriesChart::set_series_visible` restores branch choices across reports.
 - **`List::at_end`** tells an app when the last row comes fully into view so it can load another page. No changes are needed for existing lists.
 - **Large text on phones** stacks shortcut actions, keeps permission names above their checks and gives long repeat choices and group schedules room to wrap. [Making and choosing](docs/site/studio.md)

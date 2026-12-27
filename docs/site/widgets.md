@@ -124,6 +124,10 @@ Drag on empty time to select a range. On touch, hold before dragging. Mark edita
 
 `BusyRows::new(start..end)` gives each guest a lane within a shared local time window. Pass a complete answer with `BusyRow::with_busy`, including an empty list for confirmed free time. A missing answer stays unknown. If an interval is invalid, **Partial** and a dashed line mark unknown gaps around the confirmed busy times. Up and Down move between guests, Left and Right between their busy intervals. Hover or tap for times and use `take_person` to open details. Give the widget its measured height in a scrolling editor. A constrained pane uses page buttons. See `--guests` in the schedule example.
 
+```widgets
+Calendars & Scheduling
+```
+
 ## Characters and reactions
 
 Small animated figures that act out what an agent does, and the marks people leave on what it says. The guide to [characters and reactions](characters.md) has an example, the states and the keys of each one.
@@ -152,6 +156,14 @@ size: l
 Working with AI Models
 ```
 
+## Conversations and agent work
+
+A transcript that follows new text, the box to write in, sources, files an agent made, tests and voice. The guide to [agents](agents.md) shows how they work together.
+
+```widgets
+Conversations & Agent Work
+```
+
 ## Voice and sound
 
 A living orb that shows what a voice agent is doing, waveforms for a microphone and for a recording, a button to record with, and captions that follow a voice. The guide to [voice and sound](voice.md) shows how to feed them.
@@ -164,6 +176,34 @@ size: l
 
 ```widgets
 Voice & Sound
+```
+
+## Places, media and small pleasures
+
+Weather, clocks around the world, daylight, tides, a garden that grows with a habit, an episode player, photos to compare, seats and scores. The guide to [places and scenes](scenes.md) has an example for each.
+
+```demo
+route: scenes
+title: Places and scenes
+size: l
+```
+
+```widgets
+Places & Scenes
+```
+
+## Charts
+
+Each chart answers one question, with its numbers in reach by pointer, keyboard and screen reader. The guide to [charts and numbers](charts.md) has the examples.
+
+```demo
+route: charts
+title: Charts and numbers
+size: l
+```
+
+```widgets
+Charts
 ```
 
 ## Living figures

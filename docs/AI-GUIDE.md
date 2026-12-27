@@ -45,6 +45,7 @@ Pick the right built-in widget instead of hand-drawing chrome from scratch.
 | Commands on a row | [`RevealActions`](../examples/reveal_actions.rs) | `RevealActions::new(content, actions)` reserves room before hover or keyboard focus. Compact mode shows commands directly. Use `set_pinned(true)` through a confirmation and `ActionPlacement::Below` for long commands. |
 | Icon-only button | `IconButton` | `IconButton::new(IconName::Plus, "Add").with_variant(...)`, `was_clicked()`. With `with_avatar(face)` it is the button of an account menu: open `Dialog::new(name).with_content(..).beside(button.bounds())` |
 | Single-line text input | `TextBox` | `TextBox::new().with_placeholder("...").with_value("...").with_error(true)`, `value()`, `set_value(...)`, `was_submitted()` for Enter, blinking caret + selection + IME + undo/redo |
+| Secret such as a key or password | `SecureInput` | `SecureInput::new("Access key")`, `take_submitted()`, `value()`, `clear()`. Bullets hide the value until Show is pressed. Copy and cut never work, and the reader never hears it |
 | Growing draft | `PromptInput` | `with_min_lines(2).with_max_lines(12).with_resizing(true)` adds a desktop handle. Drag or use Up and Down. Enter or double-click restores automatic growth. Compact layouts always grow automatically. See [draft](../examples/draft.rs). |
 | Multi-line text editor | `TextEditor` | `TextEditor::new().with_value("...")`, word wrap, vertical scroll, line/word navigation, undo/redo, clipboard, `select_bytes(anchor, head)` and `replace_bytes(range, text, (anchor, head))` |
 | Source code editor, read-only file viewer | `CodeEditor` | `CodeEditor::new(text, Lang::Rust)`, `read_only(true)`, `wrapped(true)`, `find_for("x")`, `goto_line`, `take_changed`; multi-cursor (Alt+click, Primary+D), find/replace (Primary+F/H), syntax colours from theme tokens |
@@ -58,7 +59,6 @@ Pick the right built-in widget instead of hand-drawing chrome from scratch.
 | Provider, model and reasoning effort | `ModelPicker` | Build a catalog with `ModelRoute::new(provider_id, provider_name, model_id, model_name)`. Add `.effort(id, name, detail)` for each supported level and choose `.default_effort(id)` when applicable. See [Model and effort in the Composers gallery](../examples/gallery/workspace.rs). |
 | Dropdown select | `PickList` | `PickList::new(options).with_placeholder("Choose").with_layers(stack)`, `selected()`, `take_changed()`, `set_options(..)`; arrows, Home/End, Enter/Space, Escape, type-ahead, outside-press dismissal; the popup paints and hit-tests above later siblings in `Column`/`Row`/`Stack` and escapes `Scrollable` viewports |
 | Settings row: label, hint, control | [`FormRow`](../examples/settings_form.rs) | `FormRow::new("Interface language", control).with_description("...")`; the visible label names the control for probes and screen readers, so give the control no label (`Switch::new("")`). `set_error("Enter a name.")` says below it what is wrong, an empty text takes that away. Stacks when narrow. Put page padding inside the `Scrollable` so focus rings are not cut off. In a form that lays itself out, add a `WidgetRole::Text` node per label and call `control_node.labelled_by(&label_node)` |
-| Day and week schedules | `TimeGrid` | `TimeGrid::new(days)` and `set_segments(events)` use local minutes. Call `set_gap(date, 120..180)` for a clock jump from 02:00 to 03:00, or `set_gap(date, 0..0)` to clear that date. The app validates `take_intent()` before saving. |
 | Date input + calendar | `DatePicker` | `DatePicker::new()` + `set_date(..)`, `date()`; the field and calendar follow `locale` |
 | Checkbox (tri-state) | `Checkbox` | `Checkbox::new("Alerts").with_checked(true)`, `is_checked()` |
 | Radio option | `Radio` | `Radio::new("Private").with_selected(true)`, `is_selected()`. Clear the others when one is chosen, or use `SegmentedControl` or `PickList`, which do it themselves |
@@ -116,6 +116,8 @@ When fitting picker rows, use local heights for the header, search field and lis
 | Viewport & memoization | `Sensor`, `Lazy`, `Kept<W>`, `Component` | Viewport observation, memoized subtrees, kept panels of a window you draw yourself, local component state |
 | Keyed file actions | [`FileCollection`](../examples/gallery/file_collection.rs) | `set_keyed` preserves selection on rename and reorder. Use `item_at`, `bounds_for` and `take_context` for menus. For a drag, use `keys_at(point)` and `drag_targets()`. Existing indexed calls still work. |
 | Select and rename files | [`FileCollection`](../examples/gallery/file_collection.rs) | Enable `with_multiple(true)`. Hold an item on a phone or call `set_choosing(true)` to toggle by tapping. Read `is_choosing()`, `selected_keys()` and `take_selection_changed()`. Use `clear_selection()` to reset. F2 or `start_rename(key)` edits the name. Validate the pair from `take_rename()` before applying it and refreshing with `set_keyed`. |
+| Panel that folds into one button when it gets too tall | `AdaptivePanel` | `AdaptivePanel::new("Tools", child).with_height_limit(240.0).with_layers(stack)`, `is_collapsed()`, `close()`. Paint an open panel after its siblings |
+| Tiles that share a page evenly | `BalancedGrid` | `BalancedGrid::new().with_cell("build", child)`, `insert`, `remove`, `move_cell`, `with_max_columns(3)`. Keys keep each tile's state when the order changes |
 
 ### Phones & Tablets
 | Need | Widget | Key Constructors & Methods |
@@ -136,6 +138,7 @@ See [`examples/phone.rs`](../examples/phone.rs) for all of them in one app, and 
 |---|---|---|
 | Selectable text | `Text` | `Text::new("...")`, `set_text("...")`, wrapping, ellipsis, drag select, `Cmd/Ctrl+C` |
 | Formatting controls | `FormatBar` | `FormatBar::new(commands).with_editor(editor)` wraps complete buttons. Use arrows within the bar, then Enter to apply and return to the selection. `with_shortcut` displays your binding. `take_link_request()` asks the host to edit a destination. See [rich_editor](../examples/rich_editor.rs). |
+| Rich text with its toolbar in one piece | `FormattedEditor` | `FormatBar::new(commands).with_editor(editor)` returns it. `editor()`, `editor_mut()`, `take_link_request()` |
 | Formatted editing (notes, mail, messages) | `RichTextEditor` | `RichTextEditor::new().with_people(people)`, `set_markdown` / `set_html` / `set_prosemirror`, `markdown(ImageSyntax)` / `html()` / `prosemirror()`, `take_changed()`, `try_edit_committed(revision, command)` for toolbar commands and completions |
 | Excalidraw diagrams | `diagram::DiagramEditor` | `DiagramEditor::with_scene(Scene::parse(text)?)`, `state_mut()`, `scene.to_json_string()`, `export_png` / `export_svg` |
 | Styled text + links | `RichText` | `RichText::new([TextSpan::new("New: ").weight(FontWeight::Bold), TextSpan::new("Docs").link(7)])`, `take_activated()` returns the number of the link |
@@ -152,6 +155,7 @@ See [`examples/phone.rs`](../examples/phone.rs) for all of them in one app, and 
 | Card / Tiles | `Card`, `Tile`, `TileStrip` | `Card::new().with_title("...").with_subtitle("...").with_footer_text("...")`. It holds text, not other widgets. `with_action(true)` makes the whole card one button for a `Grid::fitting(240.)`: keep it with `shared(card)` and ask `was_clicked()` after each event. `with_icon(IconName::Mail)` or `with_avatar(Avatar::new("Ada"))` stands before the title, `with_subtitle_lines(3)` wraps the words and `with_aside_badge("New")` marks it |
 | A whole app to start from | [`examples/workplace`](../examples/workplace/app.rs) | One file per screen, data in one place, wide window and phone. Its first lines say how a screen is added and tested |
 | Rows with independent actions | [`List`](../examples/list_actions.rs) | Use unique row IDs. Add `with_excerpts(true)` and `set_unread`. Use `set_row_avatar(id, avatar)` for a photo or initials with presence. For two people use `set_row_avatar_pair(id, pair)`. Both share the `set_row_icon` slot. Status and time end the line of the title. The last setter wins. Call `with_actions()` for an `ActionList` with `set_row_actions(id, [ListAction::new("star", "Star", IconName::Star)])`. Tab reaches actions on the current row. Read `take_row_action()` for the row and command keys and `was_activated()` for the main target. |
+| The list those buttons make | `ActionList` | `List::new(rows).with_actions()`, `set_row_actions(id, actions)`, `take_row_action()` gives the row and the action. Selection works as in `List` |
 | Message header | `MessageEnvelope` | `MessageEnvelope::new(id, sender, subject).with_fields([DeliveryField::new("To", ["Ada"])])`. Mark always-visible lines with `.required()`. Supply authorized fields only. |
 | Select several rows | [`List`](../examples/list_actions.rs) | Use `with_multiple(true)` with stable IDs. Hold Cmd/Ctrl and click to toggle a row, or use Up/Down to move and Space to toggle. Shift extends ranges, Cmd/Ctrl+A chooses all enabled rows, and Escape returns to one. Hold a row on a phone and tap to toggle. Read `selected_ids()` in display order, consume `take_selection_changed()`, or call `clear_selection()`. |
 | Rows that open in a list | [`List`](../examples/workplace/mail.rs) | `ListRowItem::branch(open)` on the row, `at_depth(1)` on those below it. After `take_toggle()` returns `(id, open)`, pass the new rows to `set_items`. Right and Left work the same. For folders use `NavigationTree` |
@@ -166,6 +170,7 @@ See [`examples/phone.rs`](../examples/phone.rs) for all of them in one app, and 
 | Image preview with pan and zoom | `FilePreview` | `FilePreview::new(name, detail, FileContent::Image(data))`, `with_image_steps([0.5, 1., 2.])`, `set_image_mode(ImageMode::ActualPixels)`, `image_rect()`. See [the example](../examples/file_preview.rs). |
 | Pending or failed picture | [`PictureBlock`](../examples/picture_block.rs) | `PictureBlock::new(key, alt)`, `token()`, `set_state(token, ImageState::Ready(pixels))`, `take_action()`. For a standalone Markdown image use `note.attach_picture(byte, picture)` then `note.set_picture_state(token, state)`. |
 | Decoded image display | `Image` | `Image::new(Arc<ImageData>).with_fit(ContentFit::Contain \| Cover \| Fill \| ScaleDown \| None)` + `decode_image` for PNG, JPEG (turned the way the camera was held, so do not turn it again), BMP, PPM or the first GIF frame; `platform::pictures::decode` for WebP and AVIF on macOS (worker thread) |
+| Vector picture | `Svg` | `Svg::new(document, "Route map")` for a picture with a meaning, `Svg::decorative(document)` for one without, `with_tint`, `with_size` |
 | Animated GIF | [`AnimatedImage`](../examples/gif.rs) | `AnimatedImage::new(bytes)?.with_alt("...")`, `set_paused(bool)`, `set_viewport(rect)`. Forward ticks and merge responses. For custom painting, `decode_gif(bytes)?.next_frame()?` returns an optional `GifFrame` with shared RGBA pixels and raw delay. |
 | Scannable QR code | `QrCode` | `QrCode::new("https://example.com")` (versions 1–10, L/M/Q/H) |
 | Custom 2D vector canvas | `VectorCanvas` | Implement `CanvasProgram` with `PathBuilder`, `Fill`, `Stroke`, `GeometryCache` |
@@ -185,6 +190,41 @@ See [`examples/phone.rs`](../examples/phone.rs) for all of them in one app, and 
 | Loading placeholders | `Skeleton`, `SkeletonText` | Calm shimmer respecting `motion.reduced` |
 | Agent status & activity | `StatusDot`, `StatusPill`, `ActivityRail`, `AgentCard` | `ActivityState::{Idle, Queued, Working, NeedsInput, Done, Failed}` |
 | Follow an activity stream | [`LogView`](../examples/gallery/log_view.rs) | `append` new arrivals, `set_records` after a filter or expiry. Scrolling away pauses. `take_action` reports a detail or copy request with its key. |
+
+### Conversations & Agent Work
+Guide: [agents.md](site/agents.md).
+
+| Need | Widget | Key Constructors & Methods |
+|---|---|---|
+| Transcript that follows new text | `Conversation` | `Conversation::new().with_empty_state(title, message)`, `push(message)`, `message_mut(index)`. It stays at the bottom until the person scrolls up, then offers Jump to latest |
+| One entry of a transcript | `Message` | `Message::user("...")`, `Message::assistant("...")`, `Message::assistant_streaming()` with `push_token` and `finish_stream`, `with_attachments`, `with_actions` |
+| Copy, retry, rate or react to a message | `MessageActions` | `MessageActions::standard()`, `with_branches(2, 3)`, `with_reactions`, `take_event()` |
+| Answer that arrives word by word | `StreamingText` | `StreamingText::streaming()`, `push(chunk)`, `finish()`, `take_activated_link()` |
+| Message box with attachments, model and send | `Composer` | `Composer::new(ComposerStyle::Command)`, `with_options`, `add_attachment`, `set_generating(true)`, `take_action()` |
+| First questions to ask | `Suggestions` | `Suggestions::new(["Plan a route"])`, `take_selected()` |
+| How long a model should think | `ReasoningEffort` | `ReasoningEffort::standard().with_selected("high")`, `selected()`, `take_changed()` |
+| Room left in the context | `ContextUsage` | `ContextUsage::new(12_400, 200_000).with_breakdown(parts)`, `set_used`. Near the limit an icon and a word say so |
+| Numbered source inside an answer | `InlineCitation` | `InlineCitation::new(1, citation)` shows its card on hover or focus, `take_activated()` gives the address |
+| Every source of an answer | `Sources` | `Sources::new(citations).with_expanded(true)`, `take_activated()` |
+| File, table or picture an agent made | `ArtifactCard` | `ArtifactCard::code(title, language, source)`, `markdown`, `table`, `image`, `take_actions()` |
+| Work given to another agent | `Subagent` | `Subagent::new("Mira", "Checks the timetable", ActivityState::Working)`, `with_summary`, `push_tool_call`, `set_state` |
+| Face for an agent without a picture | `AgentAvatar` | `AgentAvatar::new("mira").with_status(ActivityState::Working)`. The same seed always draws the same face |
+| Sign that something is going on | `ActivityIndicator` | `ActivityIndicator::new(style).with_label("Reading").with_animation(true)`, `set_active` |
+| Pointer that shows where an agent acts | `AgentPointer` | `AgentPointer::new("Mira")`, `move_to(position, theme)`, `click(theme)`. Positions are fractions of the surface below |
+| Passed and failed tests | `TestResults` | `TestResults::new(suites)`, `set_filter`, `take_open_request()` |
+| Error with the calls that led to it | `StackTrace` | `StackTrace::parse(text)`, `with_internal_shown(true)`, `take_open_request()` |
+| Talk with an agent | `VoiceSession` | `VoiceSession::new().with_mode(mode)`, `set_agent_state`, `set_level`, `push_caption`, `take_events()` |
+
+### Calendars & Scheduling
+See `examples/schedule.rs`.
+
+| Need | Widget | Key Constructors & Methods |
+|---|---|---|
+| Month that stays on the page | `Calendar` | `Calendar::new().with_date(date).with_events(dates)`, `date()`, `cursor()` |
+| Month with its appointments | `EventMonth` | `EventMonth::new(date)`, `set_segments(segments)`, `set_today`, `take_action()` |
+| Day and week schedules | `TimeGrid` | `TimeGrid::new(days)` and `set_segments(events)` use local minutes. Call `set_gap(date, 120..180)` for a clock jump from 02:00 to 03:00, or `set_gap(date, 0..0)` to clear that date. The app validates `take_intent()` before saving. |
+| Time of day | `TimeField` | `TimeField::new(formats).with_step(5)`, `set_time(minute)`, `take_commit()`. A date and a time zone stay with the app |
+| Who is free at a proposed time | `BusyRows` | `BusyRows::new(540..1080)`, `set_rows(rows)`, `take_person()`. A missing answer stays unknown |
 
 ### Characters & Reactions
 
@@ -239,7 +279,7 @@ They open no microphone and play nothing: feed them, and take what the person as
 | Record a message | `RecordButton` | `with_mode(RecordMode::{Either, Toggle, Hold})`, `with_limit`, `RecordEvent::{Started, Stopped(length), Cancelled}` |
 | Captions word by word | `LiveCaptions` | `LiveCaptions::new([CaptionWord::new("Low", 0, 240)])`, `push`, `set_time`, `take_seek()` |
 
-### Places and scenes
+### Places & Scenes
 Guide: [scenes.md](site/scenes.md). See `examples/scenes.rs`.
 
 | Need | Widget | Key Constructors & Methods |
@@ -254,9 +294,9 @@ Guide: [scenes.md](site/scenes.md). See `examples/scenes.rs`.
 | Choose train or bus seats together by the window or aisle | `SeatPicker` | `SeatPicker::new`, `with_party_size`, `with_details`, `select`, `selected`, `set_taken`, `take_changed` |
 | Follow live sports scores, the game clock and the lead | `Scoreboard` | `Scoreboard::new`, `select`, `current`, `take_changed` |
 
-### Living Figures
+### Charts
 
-Guide: [figures.md](site/figures.md). See `examples/figures.rs`.
+Guide: [charts.md](site/charts.md).
 
 | Need | Widget | Key Constructors & Methods |
 |---|---|---|
@@ -267,6 +307,13 @@ Guide: [figures.md](site/figures.md). See `examples/figures.rs`.
 | [Flows · Where does each group send its share?](site/charts.md#flows) | `SeriesChart` | `SeriesChart::flows("Trips", [("Hill", "Port", 145.)])` |
 | [Box plot · Which groups have the widest spread around the median?](site/charts.md#box-plot) | `SeriesChart` | `SeriesChart::box_plot("Minutes", [("Lunch", vec![6., 10., 17., 22., 28.])])` |
 | [Waterfall · How did gains and losses change the balance?](site/charts.md#waterfall) | `SeriesChart` | `SeriesChart::waterfall("Stock", 350., [("Delivery", 280.), ("Orders", -145.)])` |
+
+### Living Figures
+
+Guide: [figures.md](site/figures.md). See `examples/figures.rs`.
+
+| Need | Widget | Key Constructors & Methods |
+|---|---|---|
 | A number that rolls to its new value | `AnimatedNumber` | `AnimatedNumber::new(1204.5).with_decimals(2).with_prefix("$")`, `set_value`, `with_announcements(true)` |
 | [Stacked bars](../examples/stacked_bars.rs) | `BarChart` | `BarChart::grouped(names, parts).with_stacked(true)`. Supply parts, e.g. 8 delivered and 2 failed. Read `active_total()` and `active_segment()`. Incomplete stacks have no total. |
 | Bars with a name and a number each, also in groups and below zero | `BarChart` | `BarChart::new([("May", 1430), ("June", 1512)]).with_label("Loans")`, `BarChart::grouped(names, [("2025", vec![18.2, 24.5])])`, `with_format`, `set_bars`, `take_pressed()` |
@@ -366,6 +413,7 @@ that path too. Stop the clock on loss of visibility and show a still for reduced
 | Passive tooltip | `Tooltip` | Desktop hover + `:focus-visible`, never blocks clicks |
 | Files in a desktop app and in a browser | `FileDialog::new().choose_files()` -> `Reply<Vec<PickedFile>>`, `PickedFile::read(offset, len)`, `DropPayload::into_files()`, `SaveFile::in_downloads(name, size)`, `Transfer` for parts at once, progress, cancel and another try after a lost connection |
 | Native file picker | `FileDialog::new().pick_file()` / `save_file()` | macOS `NSOpenPanel`/`NSSavePanel` FFI |
+| Title bar drawn by the app | `TitleBar` | `TitleBar::new("Title", WindowChrome::custom(40.), handle)`. It moves the window and leaves room for the window buttons |
 | Native menu bar & tray | `install_menu_bar(&bar)`, `install_tray(&cfg)` | macOS `NSMenu`/`NSStatusItem` FFI |
 | Standard menu roles, Dock menu, quit guard | `NativeMenuItem::role(MenuRole::Copy, app)`, `install_dock_menu(&menu)`, `MacWindowExecutor::set_close_guard(id, true)` | Roles go to AppKit or the focused editor; a guarded window receives `MenuAction(CLOSE_REQUESTED)` / `MenuAction(QUIT_REQUESTED)` instead of closing or terminating |
 

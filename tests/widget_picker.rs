@@ -2,6 +2,7 @@
 use rusty_gui::prelude::*;
 
 const GUIDE: &str = include_str!("../docs/AI-GUIDE.md");
+const PAGE: &str = include_str!("../docs/site/widgets.md");
 
 fn plain(code: &str) -> String {
     // A bar inside a table is written `\|`.
@@ -126,4 +127,73 @@ fn the_methods_in_the_tables_exist() {
         }
     }
     assert!(missing.is_empty(), "{missing:#?}");
+}
+
+/// Every widget has a named card on the Widgets page of the documentation. The page shows the
+/// tables of the guide, so a widget needs a row there and its table a place on the page.
+#[test]
+fn every_widget_has_a_card_with_its_name() {
+    let (mut group, mut table) = ("", false);
+    let (mut names, mut faults) = (vec![], vec![]);
+    let picker = GUIDE
+        .split("\n## ")
+        .find(|part| part.contains("Widget Picker"));
+    for line in picker.unwrap().lines() {
+        if let Some(title) = line.strip_prefix("### ") {
+            (group, table) = (title, false);
+        } else if !line.starts_with('|') {
+            table = false;
+        } else if line.starts_with("| Need | ") {
+            table = !line.starts_with("| Need | API");
+            if table && !PAGE.contains(&format!("```widgets\n{group}\n```")) {
+                faults.push(format!("The Widgets page does not show `{group}`"));
+            }
+        } else if table
+            && line.starts_with("| ")
+            && !line.contains("| :--")
+            && !line.contains("| ---")
+        {
+            let line = line.replace("\\|", "");
+            let cell = line.split('|').nth(2).unwrap_or("");
+            let mut named = false;
+            for code in cell.split('`').skip(1).step_by(2) {
+                named = true;
+                names.extend(
+                    code.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+                        .map(str::to_owned),
+                );
+            }
+            if !named {
+                faults.push(format!("No widget is named in {line}"));
+            }
+        }
+    }
+    let public = std::fs::read_to_string("src/lib.rs").unwrap();
+    let public: Vec<_> = public
+        .split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+        .collect();
+    let mut folders = vec![std::path::PathBuf::from("src/widgets")];
+    while let Some(folder) = folders.pop() {
+        for entry in std::fs::read_dir(folder).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                folders.push(path);
+                continue;
+            }
+            for line in std::fs::read_to_string(&path).unwrap().lines() {
+                let Some((start, rest)) = line.split_once(" Widget for ") else {
+                    continue;
+                };
+                let end = rest.find(|c: char| !(c.is_ascii_alphanumeric() || c == '_'));
+                let name = &rest[..end.unwrap_or(rest.len())];
+                if start.starts_with("impl")
+                    && public.contains(&name)
+                    && !names.iter().any(|known| known == name)
+                {
+                    faults.push(format!("`{name}` has no row in docs/AI-GUIDE.md"));
+                }
+            }
+        }
+    }
+    assert!(faults.is_empty(), "{faults:#?}");
 }
