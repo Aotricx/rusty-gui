@@ -605,17 +605,30 @@ fn a_new_score_turns_the_leaf_and_then_the_board_is_still() {
 }
 
 #[test]
-fn before_a_match_there_is_no_score_and_the_time_runs_down() {
-    let size = GlanceSize::Large;
-    let before = MatchPhase::Before(secs(5040));
-    let mut h = host(
-        ScoreCard::new(harbor(0, 0))
-            .with_phase(before)
-            .with_size(size),
-        size,
-    );
-    assert!(hears(&mut h, "Harbor – Ridge, 2nd half · In 1 h 24 min"));
-    assert!(!hears(&mut h, "Harbor 0"));
+fn before_a_match_the_card_tells_a_time_and_no_score() {
+    let before = |left, size| {
+        let score = MatchScore::new("Cup final", "Harbor", 0, "Ridge", 0);
+        let card = ScoreCard::new(score).with_phase(MatchPhase::Before(secs(left)));
+        host(card.with_size(size), size)
+    };
+    for size in SIZES {
+        for (left, words) in [
+            (5040, "In 1 h 24 min"),
+            (300, "In 5 min"),
+            (9 * 86_400 + 7200, "In 9 days"),
+        ] {
+            let mut h = before(left, size);
+            assert!(hears(&mut h, "Harbor – Ridge, "), "{size:?}");
+            assert!(hears(&mut h, words), "{size:?} {words}");
+            for score in ["Harbor 0", "Ridge 0", "1:24", "1 : 24"] {
+                assert!(!hears(&mut h, score), "{size:?} says {score}");
+            }
+        }
+    }
+    let mut h = before(5040, GlanceSize::Large);
     pass(&mut h, 61);
-    assert!(hears(&mut h, "In 1 h 23 min"));
+    assert!(hears(&mut h, "Cup final · In 1 h 23 min"));
+    // The score comes with the match.
+    h.widget.set_phase(MatchPhase::Live);
+    assert!(hears(&mut h, "Harbor 0, Ridge 0"));
 }
