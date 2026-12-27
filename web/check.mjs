@@ -145,7 +145,7 @@ if (process.argv[3] === 'workplace') {
     console.log('Workplace opens, composes and resizes in both modes');
     process.exit(0);
 }
-const pages=['themes','controls','surfaces','data','overlays','composers','files','calendar','email','runs','desktop','code','browser','characters','workbench','media','voice','figures','fields','guides','studio','agents','charts','scenes'];
+const pages=['themes','controls','surfaces','data','overlays','composers','files','calendar','email','runs','desktop','code','browser','characters','workbench','media','voice','figures','fields','guides','studio','agents','charts','scenes','glance'];
 let cases=0;
 for (const compact of [0,1]) for (const dark of [0,1]) {
     for(const page of pages){

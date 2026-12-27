@@ -155,6 +155,7 @@ pub use widgets::drag_targets::{DragTarget, DragTargets};
 pub use widgets::event_month::{EventMonth, MonthAction};
 pub use widgets::fields::{IdentityToken, recipient_tokens};
 pub use widgets::format_bar::{FormatBar, FormatCommand, FormattedEditor};
+pub use widgets::glance::*;
 pub use widgets::group_selection::{GroupRow, GroupSelection};
 pub use widgets::live_note::{LiveNote, NoteMode};
 pub use widgets::message_envelope::{DeliveryField, EnvelopeEvent, MessageEnvelope};
@@ -278,6 +279,8 @@ mod guide_pages {
     struct Figures;
     #[doc = include_str!("../docs/site/scenes.md")]
     struct Scenes;
+    #[doc = include_str!("../docs/site/glance-travel.md")]
+    struct GlanceTravel;
     #[doc = include_str!("../docs/site/fields.md")]
     struct Fields;
     #[doc = include_str!("../docs/site/guides.md")]

@@ -43,6 +43,8 @@ mod document;
 pub(crate) mod fields;
 #[path = "gallery/figures.rs"]
 pub(crate) mod figures;
+#[path = "gallery/glance.rs"]
+pub(crate) mod glance;
 #[path = "gallery/guides.rs"]
 pub(crate) mod guides;
 #[path = "gallery/messages.rs"]
@@ -1444,6 +1446,7 @@ impl GalleryApp {
                 [vec![], vec![]],
                 [vec![], vec![]],
                 [vec![], vec![]],
+                [vec![], vec![]],
             ],
             active_theme,
             text_scale: 1.,
@@ -1979,12 +1982,21 @@ impl Widget for GalleryApp {
                 self.pages[page][usize::from(i >= first)].push(panel("", vec![full(sample)]));
             }
         }
+        let glance = SECTIONS[page].0 == "glance";
+        if glance && self.pages[page][0].is_empty() {
+            for (_, make) in glance::samples() {
+                let board = Item::Ambient(glance::Board::of(make), Rect::ZERO);
+                self.pages[page][0].push(panel("", vec![full(board)]));
+            }
+        }
         if page == 15 && self.pages[page][0].is_empty() {
             self.samples.media.begin();
             self.pages[page] = media::page();
         }
         let centered = matches!(page, 5 | 8 | 9 | 10) || SECTIONS[page].0 == "agents";
         let single = single || centered || page == 12;
+        let centered = matches!(page, 5 | 8 | 9 | 10);
+        let single = single || centered || glance || page == 12;
         let available = width;
         let width = if centered {
             width.min(s.s8 * 25.)

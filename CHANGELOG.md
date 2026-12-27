@@ -9,11 +9,13 @@
 - **`List::at_end`** tells an app when the last row comes fully into view so it can load another page. No changes are needed for existing lists.
 - **Large text on phones** stacks shortcut actions, keeps permission names above their checks and gives long repeat choices and group schedules room to wrap. [Making and choosing](docs/site/studio.md)
 - **`ColorPicker`** Preview a color against a background and see whether it has enough contrast for ordinary or large text. [Studio](docs/site/studio.md)
+- **Glance cards** answer one question in a small, a medium and a large layout, and move their shapes when the size changes. `GlanceState` marks an old, lost or missing reading. `GlanceCard` is the frame for your own. [Glance cards for travel](docs/site/glance-travel.md)
+- **`Navigation`** gives directions turn by turn on a map drawn from your own streets. The arrow glides between positions, the map can turn with the heading, and a pressed step shows its place.
+- A link in a `MarkdownView` shows its hover at once when the wheel turns over it at the end of a page.
 - **`Tabs::with_sideways_scroll()`** keeps full page names in one row on phones. Swipe to browse while the page stays open. The gallery uses it on compact screens.
 - `SeriesChart` shows when results are empty, loading or unavailable. Screen readers announce the change and old values stay out of clipboard exports.
 - **A run that goes wrong reads better.** `ToolWaterfall::set_error` shows why a call failed on its row, and `set_stopped` on `ToolWaterfall` and `Plan` shows where a run ended early. More than six tool calls are now shown a page at a time, with arrows and a filter for failures. `UsageStream` says the cost is unknown instead of `$0.00` when no price has arrived. `HandoffCard` names the transfer that failed next to its button. `HandoffGraph` counts failed agents and shows a long name whole. No host changes are needed.
 - **`Dialog::with_fitted_content`** sizes a dialog or phone sheet to its own actions. They line up with the title and scroll when space is short.
-- A link in a `MarkdownView` shows its hover at once when the wheel turns over it at the end of a page.
 - **`List::set_row_avatar_pair`** places two overlapping faces in a group row. The row keeps its usual keyboard and pointer actions.
 - **`IconButton::with_avatar`** makes a button of a face, for the menu of the person who uses the app, and `set_avatar` changes it after a new photo or status.
 - **`Dialog::beside`** opens a dialog next to a control without darkening the window. On a phone it stays a sheet.

@@ -1,0 +1,138 @@
+//! The glance cards: every subject in its three sizes, and the small one again without a
+//! current reading. Each team of widgets has a file with its own samples.
+use GlanceState::Live;
+use rusty_gui::{AccessAction, prelude::*};
+
+#[path = "glance/body.rs"]
+pub mod body;
+#[path = "glance/home.rs"]
+pub mod home;
+#[path = "glance/travel.rs"]
+pub mod travel;
+
+/// A name, and what makes its card in one size and state.
+pub type Make = fn(GlanceSize, GlanceState) -> Box<dyn Widget>;
+
+/// The sizes of one subject side by side, or below each other where there is less room.
+pub struct Board {
+    wide: Row,
+    tall: Column,
+    is_wide: bool,
+}
+impl Board {
+    const WIDE: f32 = 700.;
+
+    pub fn of(make: Make) -> Box<dyn Widget> {
+        let old = GlanceState::Stale("12 min ago".into());
+        let [small, medium, large] = GlanceSize::ALL.map(|s| shared(make(s, Live)));
+        let old = shared(make(GlanceSize::Small, old));
+        let gap = 20.;
+        let [low, high] = [GlanceSize::Small, GlanceSize::Large].map(|s| s.ideal_size().height);
+        let fill = |h| Sizing::new(Length::Fill, Length::Fixed(h));
+        let pair = |h| {
+            Row::new()
+                .with_gap(gap)
+                .push_sized(small.clone(), fill(h))
+                .push_sized(old.clone(), fill(h))
+        };
+        // Both columns end on the same line.
+        let half = (high - gap) * 0.5;
+        let side = Column::new()
+            .with_gap(gap)
+            .push_sized(medium.clone(), fill(half))
+            .push_sized(pair(half), fill(half));
+        Box::new(Self {
+            wide: Row::new()
+                .with_gap(gap)
+                .push_sized(large.clone(), fill(high))
+                .push_sized(side, fill(high)),
+            tall: Column::new()
+                .with_gap(gap)
+                .push_sized(pair(low), fill(low))
+                .push_sized(medium, fill(low))
+                .push_sized(large, fill(high)),
+            is_wide: true,
+        })
+    }
+    fn shown(&self) -> &dyn Widget {
+        if self.is_wide { &self.wide } else { &self.tall }
+    }
+    fn shown_mut(&mut self) -> &mut dyn Widget {
+        if self.is_wide {
+            &mut self.wide
+        } else {
+            &mut self.tall
+        }
+    }
+}
+impl Widget for Board {
+    fn id(&self) -> WidgetId {
+        self.shown().id()
+    }
+    fn measure(&self, c: Constraints, ctx: &UiContext<'_>) -> Size {
+        let width = c.max_width.min(Self::WIDE);
+        let room = Constraints::loose(Size::new(width, c.max_height));
+        let size = if width < Self::WIDE {
+            self.tall.measure(room, ctx)
+        } else {
+            self.wide.measure(room, ctx)
+        };
+        // It takes the whole width and stands in the middle of it.
+        let whole = if c.max_width.is_finite() {
+            c.max_width
+        } else {
+            size.width
+        };
+        c.constrain(Size::new(whole, size.height))
+    }
+    fn layout(&mut self, r: Rect, ctx: &UiContext<'_>) -> LayoutNode {
+        self.is_wide = r.width >= Self::WIDE;
+        // A phone gives the cards its whole width.
+        let width = match r.width {
+            w if self.is_wide => w.min(Self::WIDE),
+            w if w < 420. => w,
+            _ => 340.,
+        };
+        let x = r.x + ((r.width - width) * 0.5).floor();
+        self.shown_mut()
+            .layout(Rect::new(x, r.y, width, r.height), ctx)
+    }
+    fn paint(&self, c: &mut Canvas<'_>, ctx: &UiContext<'_>) {
+        self.shown().paint(c, ctx);
+    }
+    fn handle_event(&mut self, e: &Event, ctx: &UiContext<'_>) -> EventResponse {
+        self.shown_mut().handle_event(e, ctx)
+    }
+    fn wants_tick(&self) -> bool {
+        self.shown().wants_tick()
+    }
+    fn tick_interval_ms(&self) -> Option<f32> {
+        self.shown().tick_interval_ms()
+    }
+    fn handle_accessibility_action(
+        &mut self,
+        id: WidgetId,
+        action: &AccessAction,
+        ctx: &UiContext<'_>,
+    ) -> EventResponse {
+        self.shown_mut()
+            .handle_accessibility_action(id, action, ctx)
+    }
+}
+
+/// Every sample of the gallery section, in the order of the files.
+#[allow(dead_code)]
+pub fn samples() -> Vec<(&'static str, Make)> {
+    [travel::SAMPLES, body::SAMPLES, home::SAMPLES].concat()
+}
+
+/// Boards for [`super::sheet::run_wide`].
+#[allow(dead_code)]
+pub fn boards(
+    samples: &[(&'static str, Make)],
+) -> Vec<(&'static str, impl Fn() -> Box<dyn Widget>)> {
+    samples
+        .iter()
+        .map(|&(name, make)| (name, move || Board::of(make)))
+        .collect()
+}

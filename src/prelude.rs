@@ -225,4 +225,5 @@ pub use crate::window::{
     WindowRegistry, WindowSettings, WindowState,
 };
 
+pub use crate::widgets::glance::*;
 pub use crate::widgets::scenes::*;

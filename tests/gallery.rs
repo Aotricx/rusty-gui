@@ -710,6 +710,7 @@ fn every_page_audits_in_both_densities(width: u32, compact: bool) {
                 "studio",
                 "charts",
                 "scenes",
+                "glance",
             ] {
                 let mut host = mount(section, mode, compact);
                 host.width = width;
@@ -903,7 +904,8 @@ fn desktop_folder_labels_use_host_text_and_clear_pointer_badge() {
 fn desktop_tabs_use_one_row_when_short_labels_fit_and_keep_focus_on_resize() {
     for mode in [ThemeMode::Light, ThemeMode::Dark] {
         let mut host = mount("themes", mode, false);
-        host.width = 2000;
+        // Wide enough for the full names.
+        host.width = 2400;
         press(&mut host, "Themes");
         for width in [1200, 1400, 2000] {
             host.width = width;
