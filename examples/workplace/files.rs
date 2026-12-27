@@ -76,6 +76,7 @@ pub struct Files {
     parent: Option<u64>,
     sharing: Option<super::sharing::Sharing>,
     share: Shared<IconButton>,
+    incoming: Shared<IconButton>,
     folder_share: Shared<IconButton>,
     path: Shared<MenuButton>,
     list: Shared<FileCollection>,
@@ -178,6 +179,7 @@ impl Files {
             parent: None,
             sharing: None,
             share: shared(IconButton::new(IconName::People, "Share file")),
+            incoming: shared(IconButton::new(IconName::People, "Shared with me")),
             folder_share: shared(IconButton::new(IconName::People, "Share folder")),
             path: shared(MenuButton::new("Path", [])),
             list: list.clone(),
@@ -257,6 +259,8 @@ impl Files {
             header = header
                 .push(self.path.clone())
                 .push(self.folder_share.clone());
+        } else {
+            header = header.push(self.incoming.clone());
         }
         header = header.push(self.new_upload.clone());
         let body = Column::new()
@@ -933,6 +937,9 @@ impl Screen for Files {
 
     fn react(&mut self, root: &mut Root, event: &Event) {
         super::sharing::Sharing::react(&mut self.sharing, &self.desk, root);
+        if self.incoming.borrow_mut().was_clicked() {
+            self.desk.go(Target::Page("shared", 0));
+        }
         if self.share.borrow_mut().was_clicked() {
             if let Some(id) = self.open {
                 self.share(id, false);

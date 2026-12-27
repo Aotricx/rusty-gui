@@ -443,6 +443,7 @@ pub struct Data {
     pub extensions: Vec<Extension>,
     pub shares: super::sharing::Shares,
     pub managers: super::members::Managers,
+    pub invitations: super::shared::Invitations,
     pub settings: Settings,
     pub online: bool,
     /// Counts every change, so a screen knows when to show itself anew.
@@ -467,6 +468,7 @@ impl Data {
             extensions: vec![],
             shares: Default::default(),
             managers: Default::default(),
+            invitations: Default::default(),
             settings: Settings {
                 text: 1.,
                 desktop_alerts: true,

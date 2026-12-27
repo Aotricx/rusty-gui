@@ -24,6 +24,8 @@ mod notes;
 mod search;
 #[path = "workplace/settings.rs"]
 mod settings;
+#[path = "workplace/shared.rs"]
+mod shared;
 #[path = "workplace/sharing.rs"]
 mod sharing;
 

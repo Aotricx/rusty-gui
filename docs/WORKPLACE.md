@@ -45,3 +45,9 @@ that link. The links work inside the example only.
 Open the Exhibition folder and choose **Path** and **Members**. Invite someone
 by name, make them a manager or remove them. Undo restores their previous role.
 The conversation and every item shared with this group follow the same roster.
+
+## Shared with me
+
+At the top level of Files, choose the people icon to find invitations. Search
+by item, type or sender. Each entry opens the original file, folder or note,
+so a rename shows up here too.
