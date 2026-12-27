@@ -467,6 +467,8 @@ pub struct Data {
     pub waiting_mail: Option<Mail>,
     pub notes: Vec<Note>,
     pub files: Vec<Entry>,
+    /// What was deleted from the files and the notes.
+    pub trash: super::trash::Bin,
     pub calendars: Vec<Calendar>,
     pub events: Vec<Appointment>,
     pub threads: Vec<Thread>,
@@ -513,6 +515,7 @@ impl Data {
             waiting_mail: None,
             notes: vec![],
             files: vec![],
+            trash: Default::default(),
             calendars: vec![],
             events: vec![],
             threads: vec![],
@@ -1145,7 +1148,7 @@ impl Data {
     pub fn delete_note(&mut self, id: u64) -> Option<u64> {
         let i = self.notes.iter().position(|n| n.id == id)?;
         let gone = self.notes.remove(i);
-        Some(self.undoable(move |data| data.notes.insert(i.min(data.notes.len()), gone)))
+        Some(self.throw_note(gone))
     }
 
     // Files
@@ -1240,11 +1243,12 @@ impl Data {
             .filter(|f| f.id == id || self.path(Some(f.id)).iter().any(|p| p.id == id))
             .map(|f| f.id)
             .collect();
-        let (gone, kept) = std::mem::take(&mut self.files)
+        let (mut gone, kept) = std::mem::take(&mut self.files)
             .into_iter()
             .partition::<Vec<_>, _>(|f| below.contains(&f.id));
         self.files = kept;
-        (!gone.is_empty()).then(|| self.undoable(move |data| data.files.extend(gone)))
+        gone.sort_by_key(|f| f.id != id);
+        (!gone.is_empty()).then(|| self.throw_files(gone))
     }
 
     // Calendar

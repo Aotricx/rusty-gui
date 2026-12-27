@@ -11,6 +11,8 @@ use std::{
 };
 
 const ALL: &str = "All notes";
+/// No folder of notes, but the page with what was deleted.
+const TRASH: &str = "/trash";
 
 fn tool(icon: IconName, label: &str) -> Shared<IconButton> {
     shared(IconButton::new(icon, label).with_variant(IconButtonVariant::Ghost))
@@ -478,6 +480,10 @@ impl Screen for Notes {
         }
         let folder = self.folders.borrow_mut().take_event();
         if let Some(NavigationEvent::Open { destination, .. }) = folder {
+            if destination == TRASH {
+                self.folders.borrow_mut().select(self.folder);
+                return self.desk.go(Target::Page("trash", 1));
+            }
             self.folder = self.names.get(destination.as_str()).copied().unwrap_or(ALL);
             self.refresh();
             self.columns.borrow_mut().show(1);
@@ -535,13 +541,14 @@ impl Screen for Notes {
         // An empty folder stays available after its last note has gone.
         self.names.extend(data.notes.iter().map(|n| n.folder));
         let all = NavigationNode::new(ALL, ALL).with_icon(IconName::Note);
+        let trash = NavigationNode::new(TRASH, "Trash").with_icon(IconName::Trash);
         let nodes = self
             .names
             .iter()
             .map(|&f| NavigationNode::new(f, f).with_icon(IconName::Folder));
         self.folders
             .borrow_mut()
-            .set_nodes(std::iter::once(all).chain(nodes));
+            .set_nodes(std::iter::once(all).chain(nodes).chain([trash]));
         self.folders.borrow_mut().select(self.folder);
         self.columns.borrow_mut().set_title(1, self.folder);
 

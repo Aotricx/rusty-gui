@@ -224,7 +224,7 @@ impl Screen for Storage {
                         "free-space",
                         Dialog::new("Delete this file?")
                             .with_body(format!(
-                                "Removing “{}” frees {}. People with access will lose it too.",
+                                "Removing “{}” frees {}. People with access will lose it too. It stays in the trash for a while.",
                                 file.name,
                                 size(file.bytes)
                             ))

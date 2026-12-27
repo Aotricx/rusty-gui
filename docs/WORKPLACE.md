@@ -151,6 +151,15 @@ files take up the most space. **Upload proofs** uses the last free space in
 the sample account. A further upload opens Storage. Delete a file to make
 room and retry the upload, or choose **Undo** to bring the file back.
 
+## Trash
+
+Choose the trash icon in Files, or **Trash** below the folders in Notes. A
+deleted file, folder or note stays there for as many days as **Keep for**
+says, and each row shows how many are left. **Restore** puts it back where it
+was, or at the top when that folder is gone too. A name that was taken in the
+meantime gets a number. Deleting for good and choosing a shorter time ask
+first.
+
 ## Connected accounts
 
 In Settings, open **Connections** and choose **Add account**. Choose **Quay

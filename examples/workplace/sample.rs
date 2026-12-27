@@ -1179,6 +1179,7 @@ pub fn sample() -> Data {
     super::history::sample(&mut data);
     super::conflict::sample(&mut data);
     super::storage::sample(&mut data);
+    super::trash::sample(&mut data);
     data.extensions = extensions();
     data
 }

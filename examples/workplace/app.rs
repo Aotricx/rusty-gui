@@ -57,6 +57,8 @@ pub mod shared;
 pub mod sharing;
 #[path = "storage.rs"]
 pub mod storage;
+#[path = "trash.rs"]
+pub mod trash;
 // The model answers for all screens. Not each program that uses it needs all of it.
 #[allow(dead_code)]
 #[path = "data.rs"]
@@ -154,6 +156,7 @@ pub const SCREENS: &[(&str, &str)] = &[
     ("account-identity", "Switch to the intended account"),
     ("account-sync", "Choose mailboxes and calendars"),
     ("account-remove", "Review what stays on this device"),
+    ("trash", "Bring back what was deleted"),
     ("storage", "Check available storage"),
     ("storage-full", "Free up space for uploads"),
     ("providers", "Sample provider keys"),
@@ -222,6 +225,7 @@ pub const PAGES: &[(&str, &str)] = &[
     ("links", "chat"),
     ("accounts", "settings"),
     ("storage", "files"),
+    ("trash", "files"),
     ("participants", "chat"),
 ];
 /// The places in the bar of a phone. The last one leads to all others.
@@ -319,6 +323,9 @@ impl Frame {
                 if self.desk.store.borrow().note(id).is_some() {
                     self.mark("notes");
                 }
+            }
+            if from == "notes" && *name == "trash" {
+                self.mark("notes");
             }
             if let Some(screen) = self.screen() {
                 screen.open(target);
@@ -523,6 +530,7 @@ pub fn open(screen: &str) -> App {
     let (conflict, conflict_view) = conflict::Conflict::new(desk.clone());
     let (links, links_view) = links::Links::new(desk.clone());
     let (storage, storage_view) = storage::Storage::new(desk.clone());
+    let (trash, trash_view) = trash::Trash::new(desk.clone());
     let (home, home_view) = home::Home::new(desk.clone());
     let (chat, chat_view) = chat::Chats::new(desk.clone());
     let (participants, participants_view) = participants::Participants::new(desk.clone());
@@ -603,6 +611,7 @@ pub fn open(screen: &str) -> App {
             .push("links", links_view)
             .push("accounts", accounts_view)
             .push("storage", storage_view)
+            .push("trash", trash_view)
             .push("home", home_view)
             .push("chat", chat_view)
             .push("participants", participants_view)
@@ -689,6 +698,7 @@ pub fn open(screen: &str) -> App {
             ("links", Box::new(links)),
             ("accounts", Box::new(accounts)),
             ("storage", Box::new(storage)),
+            ("trash", Box::new(trash)),
             ("home", Box::new(home)),
             ("chat", Box::new(chat)),
             ("participants", Box::new(participants)),
@@ -737,6 +747,7 @@ pub fn open(screen: &str) -> App {
             desk.go(Target::Page("accounts", account_page.unwrap_or_default()));
         }
         "storage" => desk.go(Target::Page("storage", 0)),
+        "trash" => desk.go(Target::Page("trash", 0)),
         "storage-full" => {
             store.borrow_mut().save_proofs();
             desk.go(Target::Page("storage", 0))

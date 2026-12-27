@@ -79,6 +79,7 @@ pub struct Files {
     displayed: Option<&'static str>,
     share: Shared<IconButton>,
     storage: Shared<IconButton>,
+    trash: Shared<IconButton>,
     incoming: Shared<IconButton>,
     folder_share: Shared<IconButton>,
     path: Shared<MenuButton>,
@@ -185,6 +186,7 @@ impl Files {
             displayed: None,
             share: shared(IconButton::new(IconName::People, "Share file")),
             storage: shared(IconButton::new(IconName::Archive, "Storage")),
+            trash: shared(IconButton::new(IconName::Trash, "Trash")),
             incoming: shared(IconButton::new(IconName::People, "Shared with me")),
             folder_share: shared(IconButton::new(IconName::People, "Share folder")),
             path: shared(MenuButton::new("Path", [])),
@@ -274,7 +276,8 @@ impl Files {
         } else {
             header = header
                 .push(self.incoming.clone())
-                .push(self.storage.clone());
+                .push(self.storage.clone())
+                .push(self.trash.clone());
         }
         header = header.push(self.new_upload.clone());
         let body = Column::new()
@@ -976,6 +979,9 @@ impl Screen for Files {
         super::sharing::Sharing::react(&mut self.sharing, &self.desk, root);
         if self.storage.borrow_mut().was_clicked() {
             self.desk.go(Target::Page("storage", 0));
+        }
+        if self.trash.borrow_mut().was_clicked() {
+            self.desk.go(Target::Page("trash", 0));
         }
         if self.incoming.borrow_mut().was_clicked() {
             self.desk.go(Target::Page("shared", 0));
