@@ -21,6 +21,8 @@
 //! [`SCREENS`] in both themes and both sizes. Add one test there for each thing a person does.
 #[path = "assistant.rs"]
 pub mod assistant;
+#[path = "calendar.rs"]
+pub mod calendar;
 #[path = "chat.rs"]
 pub mod chat;
 // The model answers for all screens. Not each program that uses it needs all of it.
@@ -78,6 +80,12 @@ pub const SCREENS: &[(&str, &str)] = &[
     ("notes", "Notes by folder"),
     ("note", "The opening checklist"),
     ("tides", "A note with a picture"),
+    ("calendar", "The working week"),
+    ("month", "Six weeks of events"),
+    ("day", "Today in detail"),
+    ("clock", "The day the clocks go forward"),
+    ("event", "Plan an event"),
+    ("invitation", "An invitation and the guests' availability"),
 ];
 /// The places in the bar of a phone. The last one leads to all others.
 const BAR: [&str; 4] = ["home", "chat", "mail", "calendar"];
@@ -323,6 +331,7 @@ pub fn open(screen: &str) -> App {
     let (mail, mail_view) = mail::Mails::new(desk.clone());
     let (settings, settings_view) = settings::Settings::new(desk.clone(), screen);
     let (notes, notes_view) = notes::Notes::new(desk.clone());
+    let (calendar, calendar_view) = calendar::Schedule::new(desk.clone(), screen);
     let more = shared(
         List::new(
             PLACES[BAR.len()..]
@@ -351,6 +360,7 @@ pub fn open(screen: &str) -> App {
             .push("mail", mail_view)
             .push("settings", settings_view)
             .push("notes", notes_view)
+            .push("calendar", calendar_view)
             .push("more", more_view),
     );
     let rail = shared(NavStrip::new(Frame::places(&store.borrow())).with_axis(Axis::Vertical));
@@ -406,6 +416,7 @@ pub fn open(screen: &str) -> App {
             ("mail", Box::new(mail)),
             ("settings", Box::new(settings)),
             ("notes", Box::new(notes)),
+            ("calendar", Box::new(calendar)),
         ],
         word_ms: 0.,
         seen: 0,
@@ -426,6 +437,9 @@ pub fn open(screen: &str) -> App {
         name if settings::section(name).is_some() => desk.go(Target::Place("settings")),
         "note" => desk.go(Target::Note(301)),
         "tides" => desk.go(Target::Note(302)),
+        "month" | "day" | "clock" => desk.go(Target::Place("calendar")),
+        "event" => desk.go(Target::Command("event")),
+        "invitation" => desk.go(Target::Event(203)),
         name => {
             let place = PLACES.iter().map(|p| p.0).chain(["more"]);
             let place = place.into_iter().find(|p| *p == name).unwrap_or("home");
