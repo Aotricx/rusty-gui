@@ -143,3 +143,53 @@ fn reading_and_editing_fit_both_themes_and_both_target_sizes() {
         }
     }
 }
+
+#[test]
+fn selecting_a_rendered_paragraph_leaves_the_previous_editor() {
+    let mut h = host("First line\n\nAnother paragraph");
+    h.focused = Some(h.widget.id());
+    h.widget.activate_at(0);
+    h.type_text("New ");
+    let row = h.layout().children[1].bounds;
+    let p = Point::new(row.x + 10., row.center().y);
+    pointer(&mut h, p, Point::new(p.x + 90., p.y));
+    assert!(h.widget.selected_text().is_some());
+    h.type_text("x");
+    assert_eq!(h.widget.source(), "New First line\n\nAnother paragraph");
+}
+
+#[test]
+fn composing_does_not_publish_temporary_bytes() {
+    let mut h = host("a\r\n\r\n:::tail");
+    h.focused = Some(h.widget.id());
+    h.widget.activate_at(1);
+    h.layout();
+    h.dispatch(&Event::Ime(ImeEvent::Preedit {
+        text: "e".into(),
+        selection: None,
+        replacement: None,
+    }));
+    assert!(h.widget.take_edit().is_none());
+    assert!(!h.widget.format(FormatStyle::Bold));
+    h.dispatch(&Event::Ime(ImeEvent::Commit {
+        text: "é".into(),
+        replacement: None,
+    }));
+    assert_eq!(h.widget.source(), "aé\r\n\r\n:::tail");
+    assert_eq!(h.widget.take_edit().unwrap().text(), "é");
+}
+
+#[test]
+fn removing_a_heading_marker_does_not_duplicate_the_merged_paragraph() {
+    let mut h = host("Introduction\n# Second\n\nLast");
+    h.focused = Some(h.widget.id());
+    h.widget.activate_at(13);
+    h.layout();
+    h.press_key(Key::Delete);
+    h.press_key(Key::Delete);
+    assert_eq!(h.widget.source(), "Introduction\nSecond\n\nLast");
+    assert_eq!(h.widget.selection(), Some(13..13));
+    let tree = h.accessibility_tree();
+    assert!(tree.find_by_name("Introduction Second").is_none());
+    assert!(tree.find_by_name("Last").is_some());
+}

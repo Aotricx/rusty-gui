@@ -128,6 +128,7 @@ See [`examples/phone.rs`](../examples/phone.rs) for all of them in one app, and 
 | Badges, chips, banners | `Badge`, `Dot`, `Chip`, `Notice`, `EmptyState` | Semantic `Tone::{Neutral, Accent, Info, Success, Warning, Danger}` |
 | User avatar + presence | `Avatar` | `Avatar::new("Ada Lovelace").with_size(AvatarSize::Md).with_status(AvatarStatus::Online)` |
 | Headers & key-values | `PageHeader`, `SectionTitle`, `Eyebrow`, `Toolbar`, `Details` | Clean typographic hierarchy |
+| Pending or failed picture | [`PictureBlock`](../examples/picture_block.rs) | `PictureBlock::new(key, alt)`, `token()`, `set_state(token, ImageState::Ready(pixels))`, `take_action()`. For a standalone Markdown image use `note.attach_picture(byte, picture)` then `note.set_picture_state(token, state)`. |
 | Decoded image display | `Image` | `Image::new(Arc<ImageData>).with_fit(ContentFit::Contain \| Cover \| Fill \| ScaleDown \| None)` + `decode_image` for PNG, JPEG (turned the way the camera was held, so do not turn it again), BMP, PPM or the first GIF frame; `platform::pictures::decode` for WebP and AVIF on macOS (worker thread) |
 | Animated GIF | [`AnimatedImage`](../examples/gif.rs) | `AnimatedImage::new(bytes)?.with_alt("...")`, `set_paused(bool)`, `set_viewport(rect)`. Forward ticks and merge responses. For custom painting, `decode_gif(bytes)?.next_frame()?` returns an optional `GifFrame` with shared RGBA pixels and raw delay. |
 | Scannable QR code | `QrCode` | `QrCode::new("https://example.com")` (versions 1–10, L/M/Q/H) |

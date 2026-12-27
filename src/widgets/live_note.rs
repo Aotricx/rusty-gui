@@ -1,6 +1,6 @@
 //! A Markdown page with one editable source span.
 use super::{
-    MarkdownView, TextEditor,
+    ImageState, MarkdownView, PictureAction, PictureBlock, PictureToken, TextEditor,
     card::{child_ctx, focus, full},
 };
 use crate::{
@@ -27,6 +27,7 @@ pub enum NoteMode {
 
 struct Row {
     view: MarkdownView,
+    picture: Option<usize>,
     rect: Rect,
 }
 
@@ -54,6 +55,8 @@ pub struct LiveNote {
     first: usize,
     cut: f32,
     rows: BTreeMap<usize, Row>,
+    pictures: BTreeMap<usize, (usize, PictureBlock)>,
+    picture_focus: Option<usize>,
     current: usize,
     press: Option<Press>,
     reveal: bool,
@@ -88,6 +91,8 @@ impl LiveNote {
             first: 0,
             cut: 0.,
             rows: BTreeMap::new(),
+            pictures: BTreeMap::new(),
+            picture_focus: None,
             current: 0,
             press: None,
             reveal: false,
@@ -112,7 +117,73 @@ impl LiveNote {
         self.edits.pop_front()
     }
 
+    /// Replace the rendered view of a standalone image line with a host
+    /// picture. The host decides which addresses to resolve.
+    pub fn attach_picture(&mut self, byte: usize, picture: PictureBlock) -> bool {
+        let Some(i) = self.doc.at(byte) else {
+            return false;
+        };
+        let block = &self.doc.blocks()[i];
+        let raw = self.source()[block.range.clone()].trim();
+        if block.range.start != byte
+            || !raw.starts_with("![")
+            || !raw.contains("](")
+            || !raw.ends_with(')')
+        {
+            return false;
+        }
+        self.pictures.insert(byte, (block.range.end, picture));
+        self.rows.clear();
+        true
+    }
+
+    /// Deliver pixels or a failure to a still-attached request.
+    pub fn set_picture_state(&mut self, token: PictureToken, state: ImageState) -> bool {
+        self.pictures
+            .values_mut()
+            .find(|(_, image)| image.token() == token)
+            .is_some_and(|(_, image)| image.set_state(token, state))
+    }
+
+    /// Look up the host key for an Open, Copy or fresh Retry ticket.
+    pub fn picture_key(&self, token: PictureToken) -> Option<&str> {
+        self.pictures
+            .values()
+            .find(|(_, image)| image.token() == token)
+            .map(|(_, image)| image.key())
+    }
+
+    /// Consume the next action from an embedded picture.
+    pub fn take_picture_action(&mut self) -> Option<PictureAction> {
+        self.pictures
+            .values_mut()
+            .find_map(|(_, image)| image.take_action())
+    }
+
+    // Move unaffected anchors by the splice delta. If an image is edited
+    // or joins another block, drop its request along with the old source.
+    fn shift_pictures(&mut self, edit: &SourceEdit) {
+        let r = edit.range();
+        self.picture_focus = None;
+        for (mut start, (mut end, image)) in std::mem::take(&mut self.pictures) {
+            if start >= r.end {
+                start = start - r.len() + edit.text().len();
+                end = end - r.len() + edit.text().len();
+            } else if end > r.start {
+                continue;
+            }
+            if self
+                .doc
+                .at(start)
+                .is_some_and(|i| self.doc.blocks()[i].range == (start..end))
+            {
+                self.pictures.insert(start, (end, image));
+            }
+        }
+    }
+
     fn record(&mut self, edit: SourceEdit) {
+        self.shift_pictures(&edit);
         self.redo.clear();
         self.undo.push(edit.clone());
         self.edits.push_back(edit);
@@ -127,12 +198,8 @@ impl LiveNote {
         }
         let selection = edit.selection();
         self.activate_at(selection.start);
-        if let Some(span) = &self.span {
-            if selection.end <= span.end {
-                if !selection.is_empty() {
-                    self.restore_selection = Some(selection);
-                }
-            }
+        if !selection.is_empty() && self.span.as_ref().is_some_and(|s| selection.end <= s.end) {
+            self.restore_selection = Some(selection);
         }
         true
     }
@@ -161,6 +228,7 @@ impl LiveNote {
             self.undo.push(edit);
             return false;
         }
+        self.shift_pictures(&reverse);
         self.edits.push_back(reverse);
         self.redo.push(edit);
         true
@@ -175,6 +243,7 @@ impl LiveNote {
             self.redo.push(edit);
             return false;
         }
+        self.shift_pictures(&edit);
         self.edits.push_back(edit.clone());
         self.undo.push(edit);
         true
@@ -289,6 +358,7 @@ impl LiveNote {
         self.caret = self.selection().map_or(self.caret, |s| s.end);
         self.span = None;
         self.press = None;
+        self.picture_focus = None;
         self.mode = mode;
         self.rows.clear();
         if mode != NoteMode::Reader {
@@ -323,6 +393,7 @@ impl LiveNote {
 
     fn open(&mut self, range: Range<usize>, byte: usize) {
         self.restore_selection = None;
+        self.picture_focus = None;
         self.pending.clear();
         self.caret = byte;
         self.rows.clear();
@@ -396,9 +467,26 @@ impl LiveNote {
         let start = span.start + text.len();
         text.push_str(&new[left..new.len() - right]);
         if let Some(edit) = self.doc.replace(span.start + left..span.end - right, &text) {
-            self.span = Some(start..start + new.len());
+            let end = start + new.len();
+            self.span = Some(start..end);
             self.record(edit);
             self.rows.clear();
+            // Removing a marker can join this line to its neighbours.
+            // Keep the expanded source in the field exactly once.
+            if self.mode == NoteMode::Live {
+                let here = self.doc.at(start).map(|i| &self.doc.blocks()[i].range);
+                let last = self.doc.at(end).map(|i| &self.doc.blocks()[i].range);
+                let from = here
+                    .filter(|r| r.start < start && r.end > start)
+                    .map_or(start, |r| r.start);
+                let to = last
+                    .filter(|r| r.start < end && r.end > end)
+                    .map_or(end, |r| r.end);
+                if from != start || to != end {
+                    let caret = self.selection().map_or(end, |s| s.end);
+                    self.open(from..to, caret);
+                }
+            }
         }
     }
 
@@ -429,10 +517,23 @@ impl LiveNote {
             let mut view = MarkdownView::new(&self.doc.source()[b.range.clone()]);
             view.fixed_tasks = self.mode == NoteMode::Reader || b.kind != SourceKind::Task;
             Row {
+                picture: self
+                    .pictures
+                    .contains_key(&b.range.start)
+                    .then_some(b.range.start),
                 view,
                 rect: Rect::ZERO,
             }
         });
+        if let Some((_, image)) = row.picture.and_then(|key| self.pictures.get(&key)) {
+            return image
+                .measure(
+                    Constraints::loose(Size::new(width - 2. * pad, f32::INFINITY)),
+                    ctx,
+                )
+                .height
+                + 2. * pad;
+        }
         row.view
             .content_height(width, ctx)
             .max(ctx.control_height())
@@ -486,17 +587,28 @@ impl LiveNote {
                     nodes.push(node);
                 } else if let Some(row) = self.rows.get_mut(&i) {
                     row.rect = rect;
-                    let mut node = row.view.layout(rect, ctx);
-                    let role = if self.mode == NoteMode::Live {
-                        AccessRole::Button
+                    if let Some((_, image)) =
+                        row.picture.and_then(|key| self.pictures.get_mut(&key))
+                    {
+                        let sub = UiContext {
+                            focused: (self.picture_focus == Some(i) && ctx.is_focused(self.id))
+                                .then_some(image.id()),
+                            ..*ctx
+                        };
+                        nodes.push(image.layout(rect.inset(Insets::all(pad)), &sub));
                     } else {
-                        AccessRole::StaticText
-                    };
-                    let text = row.view.rendered().trim();
-                    let label = if text.is_empty() { "Divider" } else { text };
-                    node.semantics =
-                        Some(Semantics::new(role).named(label).with_place(i + 1, count));
-                    nodes.push(node);
+                        let mut node = row.view.layout(rect, ctx);
+                        let role = if self.mode == NoteMode::Live {
+                            AccessRole::Button
+                        } else {
+                            AccessRole::StaticText
+                        };
+                        let text = row.view.rendered().trim();
+                        let label = if text.is_empty() { "Divider" } else { text };
+                        node.semantics =
+                            Some(Semantics::new(role).named(label).with_place(i + 1, count));
+                        nodes.push(node);
+                    }
                 }
             }
             i += 1;
@@ -576,7 +688,7 @@ impl LiveNote {
         }
     }
 
-    fn to_field(&mut self, e: &Event, ctx: &UiContext<'_>) -> EventResponse {
+    fn forward(&mut self, e: &Event, ctx: &UiContext<'_>) -> EventResponse {
         let resp = self
             .field
             .handle_event(e, &child_ctx(ctx, self.id, self.field.id()));
@@ -588,6 +700,28 @@ impl LiveNote {
             );
         }
         resp
+    }
+
+    // A rendered selection or picture action owns keyboard input. Retain
+    // that row when the editor gives way to its rendered blocks.
+    fn focus_rendered(&mut self, row: usize) {
+        if self.field.composition().is_some() {
+            return;
+        }
+        self.caret = self.selection().map_or(self.caret, |s| s.end);
+        self.current = self.source_index(row);
+        self.reveal = false;
+        if self.span.take().is_some() {
+            if let Some(chosen) = self.rows.remove(&row) {
+                self.rows.clear();
+                self.rows.insert(self.current, chosen);
+            }
+        }
+        self.picture_focus = self
+            .rows
+            .get(&self.current)
+            .and_then(|r| r.picture)
+            .map(|_| self.current);
     }
 
     fn point(&mut self, e: &Event, p: Point, ctx: &UiContext<'_>) -> EventResponse {
@@ -615,20 +749,38 @@ impl LiveNote {
             }
         );
         if down {
+            self.picture_focus = None;
             self.press = None;
         }
         if self.span.is_some()
             && self.field_visible
+            && self.picture_focus.is_none()
             && self.press.is_none()
             && (self.field.is_pressed() || (inside && self.field.bounds().contains_half_open(p)))
         {
-            return self.to_field(e, ctx);
+            return self.forward(e, ctx);
         }
         let under = self
             .rows
             .iter()
             .find(|(_, row)| inside && row.rect.contains_half_open(p))
             .map(|(&i, _)| i);
+        for (&i, row) in &self.rows {
+            if down && !inside {
+                break;
+            }
+            if let Some((_, image)) = row.picture.and_then(|key| self.pictures.get_mut(&key)) {
+                let resp = image.handle_event(e, &child_ctx(ctx, self.id, image.id()));
+                if resp.handled {
+                    if down {
+                        self.picture_focus = Some(i);
+                    } else if up {
+                        self.focus_rendered(i);
+                    }
+                    return resp;
+                }
+            }
+        }
         let tail = inside && self.tail.contains_half_open(p) && self.mode == NoteMode::Live;
         if down {
             if let Some(i) = under.or(tail.then_some(usize::MAX)) {
@@ -684,7 +836,7 @@ impl LiveNote {
                             );
                             let modifiers = Default::default();
                             let button = MouseButton::Left;
-                            self.to_field(
+                            self.forward(
                                 &Event::PointerDown {
                                     pos: point,
                                     button,
@@ -692,7 +844,7 @@ impl LiveNote {
                                 },
                                 ctx,
                             );
-                            self.to_field(
+                            self.forward(
                                 &Event::PointerUp {
                                     pos: point,
                                     button,
@@ -705,6 +857,13 @@ impl LiveNote {
                     }
                 }
                 self.outcome(press.row);
+                if self
+                    .rows
+                    .get(&press.row)
+                    .is_some_and(|r| r.view.selected_text().is_some())
+                {
+                    self.focus_rendered(press.row);
+                }
             }
         }
         if down && tail { request() } else { resp }
@@ -758,9 +917,22 @@ impl Widget for LiveNote {
             if self.press.as_ref().is_some_and(|p| p.row == i && p.edit) {
                 c.fill_rounded_rect(row.rect, CornerRadii::all(t.radii.md), t.palette.press);
             }
-            row.view.paint(c, &sub);
+            if let Some((_, image)) = row.picture.and_then(|key| self.pictures.get(&key)) {
+                let sub = UiContext {
+                    focused: (self.picture_focus == Some(i) && ctx.is_focused(self.id))
+                        .then_some(image.id()),
+                    ..*ctx
+                };
+                image.paint(c, &sub);
+            } else {
+                row.view.paint(c, &sub);
+            }
         }
         if self.span.is_some() && (self.mode == NoteMode::Raw || self.field_visible) {
+            let ctx = &UiContext {
+                focused: ctx.focused.filter(|_| self.picture_focus.is_none()),
+                ..*ctx
+            };
             let r = self.field.bounds();
             if self.mode == NoteMode::Live {
                 let border = r.inflate(t.spacing.s1);
@@ -780,6 +952,9 @@ impl Widget for LiveNote {
     }
     fn ime_cursor_rect(&self, ctx: &UiContext<'_>) -> Option<Rect> {
         self.span.as_ref()?;
+        if self.picture_focus.is_some() {
+            return None;
+        }
         if self.mode == NoteMode::Live && !self.field_visible {
             return None;
         }
@@ -788,13 +963,27 @@ impl Widget for LiveNote {
     }
     fn handle_event(&mut self, e: &Event, ctx: &UiContext<'_>) -> EventResponse {
         self.restore_field(ctx);
+        if e.pointer_position().is_none() {
+            let i = self.picture_focus.unwrap_or(self.current);
+            let picture = self.rows.get(&i).and_then(|row| row.picture);
+            if let Some((_, image)) = picture.and_then(|k| self.pictures.get_mut(&k)) {
+                let resp = image.handle_event(e, &child_ctx(ctx, self.id, image.id()));
+                if resp.handled {
+                    self.picture_focus = Some(i);
+                    return resp;
+                }
+                if resp.release_focus || matches!(e, Event::FocusLost) {
+                    self.picture_focus = None;
+                }
+            }
+        }
         if let Event::KeyDown { key, modifiers, .. } = *e {
             if ctx.is_focused(self.id) && self.command(key, modifiers) {
                 return request();
             }
         }
         if self.mode == NoteMode::Raw {
-            return self.to_field(e, ctx);
+            return self.forward(e, ctx);
         }
         if let Some(p) = e.pointer_position() {
             return self.point(e, p, ctx);
@@ -803,13 +992,14 @@ impl Widget for LiveNote {
             self.press = None;
         }
         if self.span.is_some() {
-            return self.to_field(e, ctx);
+            return self.forward(e, ctx);
         }
         if let Event::KeyDown { key, .. } = *e {
             if ctx.is_focused(self.id) {
                 let n = self.doc.blocks().len();
                 match key {
                     Key::ArrowUp | Key::ArrowDown | Key::Home | Key::End if n > 0 => {
+                        self.picture_focus = None;
                         self.current = match key {
                             Key::ArrowUp => self.current.saturating_sub(1),
                             Key::ArrowDown => (self.current + 1).min(n - 1),
@@ -883,6 +1073,17 @@ impl Widget for LiveNote {
             return resp;
         }
         for (&i, row) in &mut self.rows {
+            if let Some((_, image)) = row.picture.and_then(|key| self.pictures.get_mut(&key)) {
+                let resp = image.handle_accessibility_action(
+                    target,
+                    action,
+                    &child_ctx(ctx, self.id, image.id()),
+                );
+                if resp.handled {
+                    self.focus_rendered(i);
+                    return resp;
+                }
+            }
             if target == row.view.id() && matches!(action, AccessAction::Press) {
                 let byte = self.doc.blocks()[self.source_index(i)].range.start;
                 return if self.activate_at(byte) {

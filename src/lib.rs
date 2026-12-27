@@ -142,6 +142,7 @@ pub use widgets::agent::workbench::{
     ToolEffect, ToolPermission, VariableKind,
 };
 pub use widgets::live_note::{LiveNote, NoteMode};
+pub use widgets::picture_block::{ImageState, PictureAction, PictureBlock, PictureToken};
 pub use widgets::{
     ActionStrip, ActivityIndicator, ActivityRail, ActivityState, ActivityStep, AdaptivePanel,
     Agenda, AgendaAction, AgentAvatar, AgentCard, AgentPointer, AgentRun, AgentRunAction,
