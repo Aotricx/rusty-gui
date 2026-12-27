@@ -15,6 +15,7 @@ their new places.
 | See and add the water of the day | [`WaterDay`](#waterday) |
 | See the next medicine and mark it as taken | [`DosesToday`](#dosestoday) |
 | See a temperature or the oxygen in the blood beside its usual range | [`VitalReading`](#vitalreading) |
+| Follow the steps of the day to their goal | [`StepsToday`](#stepstoday) |
 
 Every reading comes from your app. `set_state` says how far it can be trusted:
 `GlanceState::Live`, `Stale`, `Offline` or `Missing`, the last three with your
@@ -358,3 +359,40 @@ and the last, and Escape leaves it.
 
 The card says where a reading lies and not what it means. `with_color` picks
 another color of the theme, and `VitalWords` holds the words for another language.
+
+## StepsToday
+
+Climb to the goal of the day, one hour after another.
+
+```shot
+name: widget-steps
+frame: window
+alt: 8,080 of 10,000 steps, small, medium and large, as stairs that climb from hour to hour to a dashed line for the goal
+```
+
+```rust
+use rusty_gui::StepsToday;
+
+// The first hour, and the steps of each hour until now.
+let mut day = StepsToday::new(8000)
+    .with_hours(7, [320, 1450, 90])
+    .with_facts([("Distance", "1.3", "km")]);
+
+assert_eq!(day.total(), 1860);
+
+// Later in the same hour. The last stair grows.
+day.set_hours(7, [320, 1450, 240]);
+```
+
+Every hour is a stair. It stands on all steps before it, and its own steps are
+the strong piece on top. An hour that is still to come is a dot on the ground,
+and the dashed line is the goal, which gets a check once it is reached. Large
+adds the hours of the day and up to three facts of yours.
+
+In Large, point at a stair or touch it to read its hour. With the keyboard, the
+arrow keys go from hour to hour, Home and End go to the first and the last, and
+Escape leaves them.
+
+Numbers are grouped as is usual in the language, or as you say with
+`with_format`. With reduced motion the stairs have their new height at once.
+`StepsWords` holds the words for another language.

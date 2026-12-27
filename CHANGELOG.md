@@ -14,6 +14,7 @@
 - **`Navigation`** gives directions turn by turn on a map drawn from your own streets. The arrow glides between positions, the map can turn with the heading, and a pressed step shows its place.
 - **`Thermostat`** sets the temperature of a room on a dome you drag, and shows the plan of the day. **`RoomLight`** switches, dims and tints a lamp in the color it gives. [Glance cards for the home](docs/site/glance-home.md)
 - **`CarCharge`** shows how far a car is charged by filling the car itself. Start, stop and set the limit on the card. [Glance cards for the home](docs/site/glance-home.md#carcharge)
+- **`StepsToday`** builds stairs from the steps of each hour, up to the goal of the day. Point at an hour to read it. [Body and health at a glance](docs/site/glance-body.md#stepstoday)
 - **`VitalReading`** shows a temperature, the oxygen in the blood or another reading beside its usual range, with the readings before it. [Body and health at a glance](docs/site/glance-body.md#vitalreading)
 - **`DosesToday`** shows the next medicine and a capsule that fills piece by piece. Mark a dose as taken, and undo it within a few seconds. A double tap marks one dose only. [Body and health at a glance](docs/site/glance-body.md#dosestoday)
 - **`WaterDay`** fills with the water of the day. Add a glass with one press, take it back, and see a drop for each drink at its hour. [Body and health at a glance](docs/site/glance-body.md#waterday)

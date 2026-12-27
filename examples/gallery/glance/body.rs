@@ -265,6 +265,23 @@ fn oxygen_sample(size: GlanceSize, state: GlanceState) -> Box<dyn Widget> {
     )
 }
 
+fn steps_sample(size: GlanceSize, state: GlanceState) -> Box<dyn Widget> {
+    let hours = [
+        120, 640, 1480, 310, 190, 260, 1720, 540, 230, 180, 420, 1130, 860,
+    ];
+    Box::new(
+        StepsToday::new(10_000)
+            .with_hours(6, hours)
+            .with_facts([
+                ("Distance", "5.9", "km"),
+                ("Floors", "12", ""),
+                ("On the move", "1h 24m", ""),
+            ])
+            .with_size(size)
+            .with_state(state),
+    )
+}
+
 /// Subject and card.
 pub const SAMPLES: &[(&str, Make)] = &[
     ("heart-rate", heart_sample),
@@ -276,4 +293,5 @@ pub const SAMPLES: &[(&str, Make)] = &[
     ("medicines", medicines_sample),
     ("temperature", temperature_sample),
     ("blood-oxygen", oxygen_sample),
+    ("steps", steps_sample),
 ];

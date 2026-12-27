@@ -695,3 +695,73 @@ fn earlier_readings_are_read_one_by_one_and_a_missing_one_says_so() {
     h.press_key(Key::Escape);
     assert_eq!(h.widget.selected(), None);
 }
+
+fn steps(size: GlanceSize, state: GlanceState) -> StepsToday {
+    StepsToday::new(4000)
+        .with_hours(8, [600, 0, 1900])
+        .with_facts([("Distance", "1.8", "km")])
+        .with_size(size)
+        .with_state(state)
+}
+
+#[test]
+fn a_day_of_steps_has_no_layout_faults_in_any_size_and_state() {
+    audit(steps);
+    // Before the first step, without a goal, and awake all day and night.
+    audit(|size, state| StepsToday::new(0).with_size(size).with_state(state));
+    audit(|size, state| {
+        let day = StepsToday::new(8000).with_hours(0, [900; 30]);
+        day.with_size(size).with_state(state)
+    });
+}
+
+#[test]
+fn steps_are_counted_and_said_in_the_way_of_the_language() {
+    let size = GlanceSize::Large;
+    for (tag, count) in [
+        ("en-US", "2,500 of 4,000 steps"),
+        ("de-DE", "2.500 of 4.000 steps"),
+    ] {
+        let _locale = rusty_gui::locale::scoped(rusty_gui::locale::Formats::for_tag(tag));
+        let make = steps(size, GlanceState::Live);
+        let mut h = host(make, size, Theme::default_light(), false);
+        assert_eq!(said(&mut h), format!("Steps: {count}, Distance 1.8 km"));
+    }
+    let _locale = rusty_gui::locale::scoped(rusty_gui::locale::Formats::for_tag("en-GB"));
+    let make = steps(size, GlanceState::Live);
+    let mut h = host(make, size, Theme::default_light(), false);
+    h.layout();
+    // More steps come in: the stairs grow to the goal and rest.
+    h.widget.set_hours(8, [600, 0, 1900, 1500]);
+    let text = said(&mut h);
+    assert!(text.starts_with("Steps: 4,000 of 4,000 steps, Goal reached"));
+    assert!(h.widget.wants_tick());
+    assert!((10..=600).contains(&wait(&mut h, 3000)));
+    assert!(!h.widget.wants_tick());
+}
+
+#[test]
+fn the_steps_of_an_hour_are_read_with_the_keyboard() {
+    let _locale = rusty_gui::locale::scoped(rusty_gui::locale::Formats::for_tag("en-GB"));
+    let size = GlanceSize::Large;
+    let make = steps(size, GlanceState::Live);
+    let mut h = host(make, size, Theme::default_dark(), true);
+    let id = h.widget.id().derived(0);
+    let value = |h: &mut HeadlessHost<StepsToday>| {
+        let tree = h.accessibility_tree();
+        match tree.find(id).and_then(|n| n.value.clone()) {
+            Some(AccessValue::Number { text, .. }) => text.unwrap_or_default(),
+            other => format!("{other:?}"),
+        }
+    };
+    h.press_key(Key::Tab);
+    for (key, at, steps) in [
+        (Key::Home, 0, "600 steps"),
+        (Key::ArrowRight, 1, "0 steps"),
+        (Key::End, 2, "1,900 steps"),
+    ] {
+        h.press_key(key);
+        assert_eq!(h.widget.selected(), Some(at));
+        assert!(value(&mut h).ends_with(steps), "{}", value(&mut h));
+    }
+}
