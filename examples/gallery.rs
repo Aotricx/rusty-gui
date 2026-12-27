@@ -249,6 +249,8 @@ fn parts(t: &Theme) -> Meter {
 // Controls with connections to other samples have typed storage. Standalone
 // examples live directly in their row. Both keep their state across page changes.
 pub(crate) struct Samples {
+    /// The sample that takes the whole window.
+    whole: Option<WidgetId>,
     threads: ThreadSidebar,
     reviews: [ChangeReview; 5],
     review_index: usize,
@@ -333,6 +335,7 @@ impl Samples {
             .with_footer(false);
         let meetings = workspace::meetings(day);
         Self {
+            whole: None,
             threads: thread_sidebar::sample(),
             reviews: workspace::reviews(),
             review_index: 0,
@@ -1229,6 +1232,11 @@ impl Panel {
                     {
                         c.max_height = (viewport_height - 2. * s.s5).max(ctx.control_height());
                     }
+                    if samples.whole == Some(widget.id()) {
+                        // An app takes the window, so that only its own pages scroll.
+                        let edge = 2. * s.s5 + overlay::safe_area().bottom;
+                        c.max_height = (viewport_height - edge).max(s.s8 * 14.);
+                    }
                     if matches!(item, Item::Browser(_)) || widget.id() == samples.media.paper.id() {
                         // The browser scrolls its own content. Keep the footer on screen
                         // whenever the toolbar and a usable preview will both fit.
@@ -2064,7 +2072,11 @@ impl Widget for GalleryApp {
         if let Some((samples, first)) = samples.filter(|_| self.pages[page][0].is_empty()) {
             let extra = if page == 19 { messages::SAMPLES } else { &[] };
             for (i, (_, make)) in samples.iter().chain(extra).enumerate() {
-                let sample = Item::Ambient(make(), Rect::ZERO);
+                let sample = make();
+                if SECTIONS[page].0 == "booking" {
+                    self.samples.whole = Some(sample.id());
+                }
+                let sample = Item::Ambient(sample, Rect::ZERO);
                 self.pages[page][usize::from(i >= first)].push(panel("", vec![full(sample)]));
             }
         }

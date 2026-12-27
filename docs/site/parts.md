@@ -83,7 +83,7 @@ while let Some(event) = map.take_event() {
 
 ## PullUpSheet
 
-A pane with a list that rests low, half open or open, over a map or a picture. On a wide window it stands beside it.
+A bottom sheet: a pane with a list that rests low, half open or open, over a map or a picture. On a wide window it stands beside it.
 
 ```shot
 name: widget-pull-up-sheet
@@ -110,7 +110,7 @@ if let Some(stop) = sheet.take_change() {
 
 ## Shelf
 
-Things in a row that goes on sideways. A finger throws it, and it comes to rest at the start of a card. With a mouse, two buttons at the title go on by as many as fit.
+A carousel: things in a row that goes on sideways. A finger throws it, and it comes to rest at the start of a card. With a mouse, two buttons at the title go on by as many as fit.
 
 ```shot
 name: widget-shelf
@@ -238,7 +238,7 @@ What is sold out can still be pressed, since somebody may want exactly that. The
 
 ## Basket
 
-What will be bought: more, less, remove and take back, and a total whose digits roll to the new sum.
+The cart of a shop, with what will be bought: more, less, remove and take back, and a total whose digits roll to the new sum.
 
 ```shot
 name: widget-basket

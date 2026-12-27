@@ -156,8 +156,12 @@ fn every_page_reflows_and_audits_at_both_scroll_limits(compact: bool) {
                     assert_eq!(bounds(&mut host, "Tabs"), nav);
                 }
             }
-            if compact {
-                assert!(bounds(&mut host, example).y < top.y, "{section}");
+            let now = bounds(&mut host, example);
+            if section == "booking" {
+                // An app fits the window. Only its own pages scroll.
+                assert_eq!(now.y, top.y);
+            } else if compact {
+                assert!(now.y < top.y, "{section}");
             }
         }
     }

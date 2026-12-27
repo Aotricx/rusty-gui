@@ -30,7 +30,7 @@ pub const STAYS: [Stay; 6] = [
     Stay { id: "pier", name: "Pier House", text: "Two rooms by the water", price: 84, old: 0, stars: 4.8, people: 312, at: (590., -60.), pictures: ["pier", "loft", "cabin"], badge: "New" },
     Stay { id: "mill", name: "Old Mill", text: "A whole mill in the fields", price: 61, old: 78, stars: 4.6, people: 128, at: (-1010., 700.), pictures: ["mill", "loft", "pier"], badge: "" },
     Stay { id: "loft", name: "Garden Loft", text: "Under the roof, quiet", price: 72, old: 0, stars: 4.9, people: 87, at: (-180., -300.), pictures: ["loft", "mill", "pier"], badge: "" },
-    Stay { id: "cabin", name: "Fir Cabin", text: "A stove and many stars", price: 95, old: 0, stars: 4.7, people: 203, at: (-1500., -960.), pictures: ["cabin", "loft", "mill"], badge: "" },
+    Stay { id: "cabin", name: "Fir Cabin", text: "A stove and many stars", price: 95, old: 0, stars: 4.7, people: 203, at: (-1500., -640.), pictures: ["cabin", "loft", "mill"], badge: "" },
     Stay { id: "quay", name: "Quay Rooms", text: "Above the fish market", price: 58, old: 0, stars: 4.2, people: 64, at: (470., 160.), pictures: ["quay", "loft", "pier"], badge: "" },
     Stay { id: "bell", name: "Bell Lane 4", text: "Close to the station", price: 49, old: 0, stars: 4.1, people: 41, at: (40., 40.), pictures: ["lane", "loft", "quay"], badge: "" },
 ];
@@ -80,6 +80,13 @@ pub fn map() -> MapView {
         .with_locate(true)
         .with_search("Search here")
         .with_credit("© The makers of Fern Bay")
+}
+/// The map as an app opens it: every stay and the farm in the part that nothing covers.
+pub fn map_of_all() -> MapView {
+    let mut map = map();
+    let farm = spot(-820., 980.);
+    map.show_all(STAYS.iter().map(Stay::place).chain([farm]));
+    map
 }
 
 /// A map that says what was chosen on it.
@@ -142,7 +149,7 @@ pub fn pulled() -> PullUpSheet {
         .push(SectionTitle::new("6 houses in Fern Bay"))
         .push_sized(list, Sizing::new(Length::Fill, Length::Shrink));
     let list = Container::new(list).with_padding(Insets::symmetric(16., 8.));
-    PullUpSheet::new(map(), Scrollable::new(list))
+    PullUpSheet::new(map_of_all(), Scrollable::new(list))
         .with_stops([
             SheetStop::Height(108.),
             SheetStop::Part(0.55),
@@ -157,7 +164,12 @@ impl<W: Widget> Widget for Screen<W> {
         self.0.id()
     }
     fn measure(&self, c: Constraints, _: &UiContext<'_>) -> Size {
-        c.constrain(Size::new(c.max_width.min(900.), self.1))
+        let high = if c.max_height.is_finite() {
+            c.max_height
+        } else {
+            self.1
+        };
+        c.constrain(Size::new(c.max_width.min(900.), high))
     }
     fn fills_width(&self) -> bool {
         true

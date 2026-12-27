@@ -395,7 +395,11 @@ impl PictureCard {
         let title = wrap(
             &self.title,
             (self.title_size(t), FontWeight::SemiBold),
-            wide - self.stars_width(t),
+            if self.stars_aside() {
+                wide
+            } else {
+                wide - self.stars_width(t)
+            },
         );
         let text = wrap(&self.text, (Self::text_size(t), FontWeight::Regular), wide);
         let mut high = lines_height(&title, 2);
@@ -406,6 +410,10 @@ impl PictureCard {
             high += s.s1 + font::line_height(t.type_scale.copy_lg);
         }
         (title, text, high)
+    }
+    /// In a row the stars stand over the heart, so that a name keeps its line on a phone.
+    fn stars_aside(&self) -> bool {
+        self.layout == PictureLayout::Row && self.saved.is_some() && self.rating.is_some()
     }
     fn stars_width(&self, t: &Theme) -> f32 {
         if self.rating.is_none() {
@@ -554,7 +562,12 @@ impl PictureCard {
             let size = Self::text_size(t);
             let line = font::line_height(self.title_size(t));
             let wide = self.stars_width(t) - s.s2;
-            let at = Rect::new(r.right() - wide, y, wide, line);
+            let right = if self.stars_aside() {
+                self.bounds.right()
+            } else {
+                r.right()
+            };
+            let at = Rect::new(right - wide, y, wide, line);
             star(
                 c,
                 Rect::new(at.x, at.center().y - size * 0.5, size, size),
@@ -677,8 +690,8 @@ impl Widget for PictureCard {
                 (wide / self.aspect).round() + s.s2 + s.s0_5 + self.set_words(wide, t).2
             }
             PictureLayout::Row => {
-                let side = Self::thumb(t);
-                let words = self.set_words(wide - side * self.shape() - s.s3 - self.heart(ctx), t);
+                let side = self.thumb(wide, t);
+                let words = self.set_words(wide - side * self.shape() - s.s3 - self.aside(ctx), t);
                 words.2.max(side)
             }
             PictureLayout::Cover => {
@@ -705,11 +718,11 @@ impl Widget for PictureCard {
                 self.words = Rect::new(r.x, y, r.width, (r.bottom() - y).max(0.));
             }
             PictureLayout::Row => {
-                let side = Self::thumb(t).min(r.height);
+                let side = self.thumb(r.width, t).min(r.height);
                 let y = r.y + (r.height - side) * 0.5;
                 self.picture = Rect::new(r.x, y, side * self.shape(), side);
                 let x = self.picture.right() + s.s3;
-                let wide = r.right() - x - self.heart(ctx);
+                let wide = r.right() - x - self.aside(ctx);
                 self.words = Rect::new(x, r.y, wide.max(0.), r.height);
             }
             PictureLayout::Cover => {
@@ -724,7 +737,12 @@ impl Widget for PictureCard {
             let gap = if ctx.compact { 0. } else { s.s1 };
             let at = match self.layout {
                 PictureLayout::Row => {
-                    Rect::new(r.right() - side, r.center().y - side * 0.5, side, side)
+                    let y = if self.stars_aside() {
+                        pic.bottom() - side
+                    } else {
+                        r.center().y - side * 0.5
+                    };
+                    Rect::new(r.right() - side, y, side, side)
                 }
                 _ => Rect::new(pic.right() - side - gap, pic.y + gap, side, side),
             };
@@ -912,17 +930,23 @@ impl Widget for PictureCard {
 }
 impl PictureCard {
     /// The side of the picture in a row.
-    fn thumb(t: &Theme) -> f32 {
-        t.spacing.s8 * 2.75
+    fn thumb(&self, wide: f32, t: &Theme) -> f32 {
+        // On a narrow phone the words come before the picture.
+        (t.spacing.s8 * 2.75).min((wide * 0.32 / self.shape()).round())
     }
     fn shape(&self) -> f32 {
         self.aspect.clamp(0.75, 1.25)
     }
-    fn heart(&self, ctx: &UiContext<'_>) -> f32 {
-        if self.saved.is_some() {
-            ctx.control_height() + ctx.theme.spacing.s1
+    /// The column at the end of a row, for the heart and the stars over it.
+    fn aside(&self, ctx: &UiContext<'_>) -> f32 {
+        if self.saved.is_none() {
+            return 0.;
+        }
+        let heart = ctx.control_height() + ctx.theme.spacing.s1;
+        if self.stars_aside() {
+            heart.max(self.stars_width(ctx.theme))
         } else {
-            0.
+            heart
         }
     }
 }

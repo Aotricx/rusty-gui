@@ -1,6 +1,6 @@
 //! A small app that books a house by the water: a map, a time to arrive, a basket, a card and a
 //! ticket. All of it is made from the parts, and only the pictures and the words are its own.
-use super::{STAYS, Stay, days, map, today};
+use super::{STAYS, Stay, days, map_of_all, today};
 use rusty_gui::{AccessAction, PageStack, layout_engine::Alignment, prelude::*};
 use std::{cell::RefCell, rc::Rc};
 
@@ -96,7 +96,7 @@ fn near(stay: &Stay) -> PictureCard {
 }
 impl Booking {
     pub fn new() -> Self {
-        let map = Held::new(map().with_locate(false).with_page_scrolling(true));
+        let map = Held::new(map_of_all().with_locate(false).with_page_scrolling(true));
         map.with(|m| m.set_chosen(Some(STAYS[0].id)));
         let first = Held::new(near(&STAYS[0]));
         let mut cards = Vec::new();
