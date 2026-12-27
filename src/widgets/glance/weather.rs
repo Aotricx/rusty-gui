@@ -200,7 +200,16 @@ impl WeatherCard {
         let state = self.card.state();
         match self.shown().filter(|_| state.has_value()) {
             Some(hour) => {
-                hour.draw_at(self.clock.value() % 1440., c, r, t);
+                // The picture ends on this hill. In dark it is deeper than the card, or the lower
+                // edge and its corners would be lost.
+                let hill = match t.mode {
+                    ThemeMode::Dark => {
+                        let sea = crate::theme_presets::data_color(t, 2);
+                        p.surface_sunken.mix(sea, 0.2)
+                    }
+                    ThemeMode::Light => p.text,
+                };
+                hour.draw_at(self.clock.value() % 1440., hill, c, r, t);
                 if !state.is_live() {
                     c.fill_rect(r, p.surface.with_alpha(0.55));
                 }

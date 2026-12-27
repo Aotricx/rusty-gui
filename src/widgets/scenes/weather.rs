@@ -242,12 +242,25 @@ impl ScenePage for Forecast {
         format!("{}   ·   {}", time(u16::from(self.hour) * 60), sky)
     }
     fn draw(&self, c: &mut Canvas<'_>, r: Rect, t: &Theme) {
-        self.draw_at(f32::from(self.hour) * 60., c, r, t);
+        // Words stand on the front hill of the panel, so it has the color of a card in dark.
+        let hill = match t.mode {
+            ThemeMode::Dark => t.palette.surface,
+            ThemeMode::Light => t.palette.text,
+        };
+        self.draw_at(f32::from(self.hour) * 60., hill, c, r, t);
     }
 }
 impl Forecast {
     /// Draws the sky of this hour with the sun or the moon where it is at a minute of the day.
-    pub(in crate::widgets) fn draw_at(&self, minute: f32, c: &mut Canvas<'_>, r: Rect, t: &Theme) {
+    /// `hill` is the color of the hill in front.
+    pub(in crate::widgets) fn draw_at(
+        &self,
+        minute: f32,
+        hill: Color,
+        c: &mut Canvas<'_>,
+        r: Rect,
+        t: &Theme,
+    ) {
         let [blue, amber, sea, gold, violet] = [0, 1, 2, 3, 6].map(|i| data_color(t, i));
         let (sun, phase) = self.phase_at(minute);
         let light = (phase * std::f32::consts::PI).sin();
@@ -345,7 +358,7 @@ impl Forecast {
             violet.mix(ink, 0.25),
             blue.mix(ink, 0.48),
             sea.mix(ink, 0.72),
-            ink,
+            hill,
         ]
         .into_iter()
         .enumerate()
