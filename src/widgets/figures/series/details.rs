@@ -12,6 +12,11 @@ pub(super) struct Details {
     lines: Vec<(&'static str, String)>,
 }
 impl Details {
+    pub(super) fn clear(&mut self) {
+        self.layer.remove();
+        self.index = None;
+        self.lines.clear();
+    }
     pub(super) fn new() -> Self {
         Self {
             layer: Layer::new(),

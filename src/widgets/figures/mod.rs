@@ -56,4 +56,4 @@ mod tests {
     }
 }
 mod series;
-pub use series::SeriesChart;
+pub use series::{SeriesChart, SeriesState};

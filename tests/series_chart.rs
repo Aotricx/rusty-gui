@@ -15,6 +15,9 @@ fn inspect(make: impl Fn(usize) -> SeriesChart, expected: &str) {
                     let mut empty = host(0);
                     assert!(empty.audit().is_empty());
                     assert_eq!(empty.widget.active(), None);
+                    assert!(empty.accessibility_tree().iter().any(|n| n.access_role
+                        == AccessRole::Status
+                        && n.label.contains("No data")));
                     assert!(!empty.press_key(Key::Home).handled);
                     let mut h = host(20);
                     let faults = h.audit();
@@ -426,4 +429,91 @@ fn csv_keeps_the_shown_page_order_and_escapes_names() {
     h.host.press_key(Key::End);
     h.host.layout();
     assert!(h.host.widget.shown_csv().contains("Row 29,"));
+}
+
+#[test]
+fn loading_failure_and_empty_hide_old_values_until_they_are_ready() {
+    for mut theme in [Theme::default_dark(), Theme::default_light()] {
+        theme.motion.reduced = true;
+        for compact in [false, true] {
+            let mut h = HeadlessHost::new(
+                SeriesChart::goals("Loans", [("Branch", 24., Some(60.))]),
+                theme.clone(),
+                320,
+                300,
+                2.,
+                compact,
+            );
+            h.layout();
+            h.focused = Some(h.widget.id());
+            h.press_key(Key::Enter);
+            let row = h.widget.row_bounds(0).unwrap().center();
+            for (state, message, role) in [
+                (SeriesState::Loading, "Loading", AccessRole::Status),
+                (
+                    SeriesState::Failed("Offline".into()),
+                    "Offline",
+                    AccessRole::Alert,
+                ),
+                (
+                    SeriesState::Empty("No loans".into()),
+                    "No loans",
+                    AccessRole::Status,
+                ),
+            ] {
+                h.widget.set_state(state);
+                assert!(h.widget.shown_csv().is_empty());
+                assert!(h.audit().is_empty());
+                let tree = h.accessibility_tree();
+                assert!(tree.iter().any(|n| n.access_role == role
+                    && n.live != LivePoliteness::Off
+                    && n.label.contains("Loans")
+                    && n.label.contains(message)));
+                assert!(!tree.iter().any(|n| n.access_role == AccessRole::Tooltip));
+                assert!(h.widget.row_bounds(0).is_none());
+                assert!(
+                    !h.dispatch(&Event::PointerDown {
+                        pos: row,
+                        button: MouseButton::Left,
+                        modifiers: Modifiers::default()
+                    })
+                    .handled
+                );
+                assert!(tree.find_by_name("Branch").is_none());
+                assert!(!h.press_key(Key::Enter).handled);
+                assert_eq!(h.widget.take_pressed(), None);
+                assert!(!h.is_tick_armed());
+            }
+            h.widget.set_state(SeriesState::Ready);
+            assert!(h.accessibility_tree().find_by_name("Branch").is_some());
+        }
+    }
+}
+
+#[test]
+fn a_refresh_during_a_touch_cancels_activation_and_keeps_the_legend() {
+    let chart = SeriesChart::trends(
+        "Arrivals",
+        [("North", vec![2., 5.]), ("East", vec![8., 4.])],
+    )
+    .with_legend();
+    let mut h = hand::Hand::new(chart);
+    let tree = h.host.accessibility_tree();
+    let toggle = tree
+        .iter()
+        .find(|n| n.access_role == AccessRole::Checkbox && n.label == "North")
+        .unwrap();
+    h.tap(toggle.bounds.center());
+    let row = h.host.widget.row_bounds(1).unwrap().center();
+    h.down(row);
+    h.host.widget.set_state(SeriesState::Loading);
+    h.host.layout();
+    h.host.widget.set_state(SeriesState::Ready);
+    h.host.layout();
+    h.up();
+    assert!(h.host.widget.take_pressed().is_none());
+    assert!(!h.host.widget.series_visible(0));
+    assert!(h.host.widget.shown_csv().contains("East"));
+    h.tap(row);
+    assert_eq!(h.host.widget.take_pressed(), Some(1));
 }

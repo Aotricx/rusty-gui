@@ -220,7 +220,7 @@ pub use widgets::{ThemeTile, ThemeTileAction};
 // Sound made visible.
 pub use widgets::{
     ActivityCalendar, AnimatedNumber, BarChart, BarDirection, Gauge, GaugeZone, GlowFrame,
-    NumberSize, SeriesChart, ZoneTone,
+    NumberSize, SeriesChart, SeriesState, ZoneTone,
 };
 pub use widgets::{AttachmentAction, AttachmentEvent, AttachmentItem, AttachmentTray, file_size};
 pub use widgets::{BubbleGroup, BubbleSide, MessageBubble};

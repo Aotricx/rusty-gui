@@ -15,8 +15,11 @@ mod funnel;
 mod goals;
 mod legend;
 mod periods;
+mod state;
 mod trends;
 mod waterfall;
+
+pub use state::SeriesState;
 
 #[derive(Default)]
 struct Numbers {
@@ -154,6 +157,7 @@ enum Hit {
 /// Arrows inspect, Home and End jump, Enter or a tap activates the current row.
 pub struct SeriesChart {
     control: Control,
+    state: SeriesState,
     legend_ids: WidgetId,
     legend_enabled: bool,
     key_width: f32,
@@ -185,6 +189,7 @@ impl SeriesChart {
         }
         Self {
             control: Control::new(),
+            state: SeriesState::Ready,
             legend_ids: WidgetId::next(),
             legend_enabled: false,
             key_width: 0.,
@@ -440,18 +445,25 @@ impl Widget for SeriesChart {
     }
     fn measure(&self, c: Constraints, ctx: &UiContext<'_>) -> Size {
         let s = ctx.theme.spacing;
-        let n = self.shown().max(1) as f32;
-        c.constrain(Size::new(
-            if c.max_width.is_finite() {
-                c.max_width
-            } else {
-                s.s8 * 14.
-            },
-            Self::header(ctx) + n * self.height(ctx) + (n - 1.) * s.touch_gap,
-        ))
+        let width = if c.max_width.is_finite() {
+            c.max_width
+        } else {
+            s.s8 * 14.
+        };
+        let height = if self.ready() {
+            let n = self.shown() as f32;
+            Self::header(ctx) + n * self.height(ctx) + (n - 1.) * s.touch_gap
+        } else {
+            self.state_height(width, ctx.theme)
+        };
+        c.constrain(Size::new(width, height))
     }
     fn layout(&mut self, r: Rect, ctx: &UiContext<'_>) -> LayoutNode {
         let t = ctx.theme;
+        self.control.bounds = r;
+        if !self.ready() {
+            return self.state_node(r, t);
+        }
         let s = t.spacing;
         let gap = s.touch_gap;
         self.key_width = if self.legend_enabled {
@@ -464,7 +476,6 @@ impl Widget for SeriesChart {
         } else {
             0.
         };
-        self.control.bounds = r;
         let y = r.y + Self::header(ctx);
         let room = (r.bottom() - y).max(0.);
         let count = self
@@ -502,21 +513,17 @@ impl Widget for SeriesChart {
         } else {
             [Rect::ZERO; 2]
         };
-        let mut sem = Semantics::new(AccessRole::Table)
+        let row = &self.rows[self.current];
+        let sem = Semantics::new(AccessRole::Table)
             .named(&self.title)
-            .described(self.caption());
-        if let Some(row) = self.rows.get(self.current) {
-            sem = sem
-                .with_text_value(format!("{}, {}", row.name, row.summary(&self.numbers)))
-                .with_actions(&[
-                    AccessActionKind::Focus,
-                    AccessActionKind::Press,
-                    AccessActionKind::Increment,
-                    AccessActionKind::Decrement,
-                ]);
-        } else {
-            sem = sem.with_text_value("No data");
-        }
+            .described(self.caption())
+            .with_text_value(format!("{}, {}", row.name, row.summary(&self.numbers)))
+            .with_actions(&[
+                AccessActionKind::Focus,
+                AccessActionKind::Press,
+                AccessActionKind::Increment,
+                AccessActionKind::Decrement,
+            ]);
         let mut root = LayoutNode::new(self.id(), "SeriesChart", WidgetRole::Control, r)
             .with_interactive(n > 0)
             .with_semantics(sem)
@@ -618,6 +625,11 @@ impl Widget for SeriesChart {
             p.text,
             false,
         );
+        if !self.ready() {
+            self.paint_state(c, ctx, h);
+            c.pop_clip();
+            return;
+        }
         let detail = if self.cursor.is_some() || self.pages[0].is_empty() {
             self.caption()
         } else {
@@ -690,16 +702,6 @@ impl Widget for SeriesChart {
                 );
             }
         }
-        if self.rows.is_empty() {
-            label(
-                c,
-                Rect::new(r.x, r.y + Self::header(ctx), r.width, ctx.control_height()),
-                "No data",
-                t.type_scale.copy,
-                p.muted,
-                true,
-            );
-        }
         if let Some(area) = self.ribbons.filter(|r| !r.is_empty()) {
             self.draw_flows(c, ctx, area);
         }
@@ -721,7 +723,7 @@ impl Widget for SeriesChart {
         }
     }
     fn handle_event(&mut self, e: &Event, ctx: &UiContext<'_>) -> EventResponse {
-        if self.rows.is_empty() {
+        if !self.ready() {
             return EventResponse::IGNORED;
         }
         let previous_tip = self.details.index;
@@ -862,7 +864,7 @@ impl Widget for SeriesChart {
         a: &AccessAction,
         ctx: &UiContext<'_>,
     ) -> EventResponse {
-        if self.rows.is_empty() {
+        if !self.ready() {
             return EventResponse::IGNORED;
         }
         if let Some(cursor) = &self.cursor {

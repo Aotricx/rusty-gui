@@ -173,3 +173,21 @@ fn copy_page(chart: &SeriesChart, clipboard: &mut dyn Clipboard) -> Result<(), C
     clipboard.write_text(&text)
 }
 ```
+
+## Empty, loading and failed charts
+
+An empty input shows **No data**. Use `SeriesState::Empty` to explain how to find results, `Loading` while waiting, or `Failed` with a recovery step. Each keeps the chart title visible. Screen readers announce the status or alert. None of these states requests animation frames.
+
+```rust
+use rusty_gui::{SeriesChart, SeriesState};
+
+let mut chart = SeriesChart::goals("Funds raised", [("North", 26., Some(48.))])
+    .with_state(SeriesState::Loading);
+chart.set_state(SeriesState::Failed("Reconnect and try again.".into()));
+chart.set_state(SeriesState::Empty("Try a wider date range.".into()));
+chart.set_state(SeriesState::Ready);
+```
+
+Leaving `Ready` clears the selection and any pending press. The rows, switches and tooltip disappear, and `shown_csv()` returns an empty string. Set `Ready` and lay out again to show the original rows with the same page and legend settings. Build a new chart for new measurements. The app handles requests and retries.
+
+To preview these states, run the `goals` example with `--loading`, `--empty` or `--failed`. Add `--phone` for a compact window.
