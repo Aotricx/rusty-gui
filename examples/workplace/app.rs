@@ -47,6 +47,8 @@ pub mod members;
 pub mod shared;
 #[path = "sharing.rs"]
 pub mod sharing;
+#[path = "storage.rs"]
+pub mod storage;
 // The model answers for all screens. Not each program that uses it needs all of it.
 #[allow(dead_code)]
 #[path = "data.rs"]
@@ -96,6 +98,8 @@ pub const SCREENS: &[(&str, &str)] = &[
     ("note-history", "Compare a checklist"),
     ("conflict", "Resolve a change to the meeting notes"),
     ("links", "Links from a conversation"),
+    ("storage", "Check available storage"),
+    ("storage-full", "Free up space for uploads"),
     ("home", "What today brings"),
     ("chat", "A group with a long history"),
     ("mail", "The inbox"),
@@ -138,6 +142,7 @@ pub const PAGES: &[(&str, &str)] = &[
     ("history", "files"),
     ("conflict", "notes"),
     ("links", "chat"),
+    ("storage", "files"),
     ("participants", "chat"),
 ];
 /// The places in the bar of a phone. The last one leads to all others.
@@ -418,6 +423,7 @@ pub fn open(screen: &str) -> App {
     let (history, history_view) = history::History::new(desk.clone());
     let (conflict, conflict_view) = conflict::Conflict::new(desk.clone());
     let (links, links_view) = links::Links::new(desk.clone());
+    let (storage, storage_view) = storage::Storage::new(desk.clone());
     let (home, home_view) = home::Home::new(desk.clone());
     let (chat, chat_view) = chat::Chats::new(desk.clone());
     let (mail, mail_view) = mail::Mails::new(desk.clone());
@@ -461,6 +467,7 @@ pub fn open(screen: &str) -> App {
             .push("history", history_view)
             .push("conflict", conflict_view)
             .push("links", links_view)
+            .push("storage", storage_view)
             .push("home", home_view)
             .push("chat", chat_view)
             .push("mail", mail_view)
@@ -530,6 +537,7 @@ pub fn open(screen: &str) -> App {
             ("history", Box::new(history)),
             ("conflict", Box::new(conflict)),
             ("links", Box::new(links)),
+            ("storage", Box::new(storage)),
             ("home", Box::new(home)),
             ("chat", Box::new(chat)),
             ("mail", Box::new(mail)),
@@ -569,6 +577,11 @@ pub fn open(screen: &str) -> App {
         "note-history" => desk.go(Target::Page("history", 301)),
         "conflict" => desk.go(Target::Page("conflict", 304)),
         "links" => desk.go(Target::Page("links", 0)),
+        "storage" => desk.go(Target::Page("storage", 0)),
+        "storage-full" => {
+            store.borrow_mut().save_proofs();
+            desk.go(Target::Page("storage", 0))
+        }
         "picture" => desk.go(Target::File(413)),
         "pdf" => desk.go(Target::File(405)),
         "chat" => desk.go(Target::Chat("exhibition", None)),

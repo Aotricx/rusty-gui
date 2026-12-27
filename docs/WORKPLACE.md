@@ -85,3 +85,10 @@ In the Exhibition folder, open **Path** and choose **Links**. Find the
 conversation’s links and the files and notes they refer to. Cards open
 local items, respect guest links and show the host of an external address
 without fetching it.
+
+## Storage
+
+Choose the archive icon in Files to see how much room is left and which
+files take up the most space. **Upload proofs** uses the last free space in
+the sample account. A further upload opens Storage. Delete a file to make
+room and retry the upload, or choose **Undo** to bring the file back.

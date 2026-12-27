@@ -78,6 +78,7 @@ pub struct Files {
     history: Shared<IconButton>,
     displayed: Option<&'static str>,
     share: Shared<IconButton>,
+    storage: Shared<IconButton>,
     incoming: Shared<IconButton>,
     folder_share: Shared<IconButton>,
     path: Shared<MenuButton>,
@@ -183,6 +184,7 @@ impl Files {
             history: shared(IconButton::new(IconName::Clock, "File history")),
             displayed: None,
             share: shared(IconButton::new(IconName::People, "Share file")),
+            storage: shared(IconButton::new(IconName::Archive, "Storage")),
             incoming: shared(IconButton::new(IconName::People, "Shared with me")),
             folder_share: shared(IconButton::new(IconName::People, "Share folder")),
             path: shared(MenuButton::new("Path", [])),
@@ -270,7 +272,9 @@ impl Files {
                 .push(self.path.clone())
                 .push(self.folder_share.clone());
         } else {
-            header = header.push(self.incoming.clone());
+            header = header
+                .push(self.incoming.clone())
+                .push(self.storage.clone());
         }
         header = header.push(self.new_upload.clone());
         let body = Column::new()
@@ -452,7 +456,15 @@ impl Files {
                     .filter_map(|id| data.file(*id).map(|f| f.name.clone()))
                     .collect()
             }
-            Change::Upload(file) => vec![file.name.clone()],
+            Change::Upload(file) => {
+                if !data.can_store(file.bytes) {
+                    self.desk.go(Target::Page("storage", 0));
+                    self.desk
+                        .trouble("Not enough storage. Free up space and retry the upload.");
+                    return;
+                }
+                vec![file.name.clone()]
+            }
         };
         let mut taken: HashSet<_> = data.files_in(dest).iter().map(|f| f.name.clone()).collect();
         let mut resolved = vec![];
@@ -505,6 +517,11 @@ impl Files {
     }
 
     fn start_upload(&mut self) {
+        if !self.desk.store.borrow().can_store(VISITOR.len() as u64) {
+            self.desk.go(Target::Page("storage", 0));
+            self.desk.trouble("Free up storage before uploading.");
+            return;
+        }
         let file = Entry {
             id: self.desk.store.borrow_mut().id(),
             name: "Visitor guide.md".into(),
@@ -957,6 +974,9 @@ impl Screen for Files {
 
     fn react(&mut self, root: &mut Root, event: &Event) {
         super::sharing::Sharing::react(&mut self.sharing, &self.desk, root);
+        if self.storage.borrow_mut().was_clicked() {
+            self.desk.go(Target::Page("storage", 0));
+        }
         if self.incoming.borrow_mut().was_clicked() {
             self.desk.go(Target::Page("shared", 0));
         }

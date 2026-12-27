@@ -36,6 +36,8 @@ mod settings;
 mod shared;
 #[path = "workplace/sharing.rs"]
 mod sharing;
+#[path = "workplace/storage.rs"]
+mod storage;
 
 fn start(screen: &str, theme: Theme, compact: bool) -> (HeadlessHost<Root>, app::data::Store) {
     let App {
