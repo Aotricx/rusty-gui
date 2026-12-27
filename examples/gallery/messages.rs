@@ -5,6 +5,7 @@ use rusty_gui::prelude::*;
 pub const SAMPLES: &[(&str, fn() -> Box<dyn Widget>)] = &[
     ("attachment-tray", attachments),
     ("message-bubble", bubbles),
+    ("reaction-strip", reactions),
     ("symbol-grid", symbols),
 ];
 
@@ -134,5 +135,25 @@ fn symbols() -> Box<dyn Widget> {
         };
         result.borrow_mut().set_text(format!("Picked {name}"));
         true
+    }))
+}
+
+fn reactions() -> Box<dyn Widget> {
+    let strip = ReactionStrip::new([
+        ReactionItem::new("love", "♥", 3, true)
+            .with_name("Love")
+            .with_participants(["Ada Lovelace", "Grace Hopper", "You"]),
+        ReactionItem::new("yes", "✓", 2, false)
+            .with_name("Agreed")
+            .with_participants(["Ada Lovelace", "Grace Hopper"]),
+        ReactionItem::new("star", "★", 1, false)
+            .with_name("Star")
+            .with_participants(["Grace Hopper"]),
+        ReactionItem::new("sun", "☀", 1, false)
+            .with_name("Sunny")
+            .with_participants(["Ada Lovelace"]),
+    ]);
+    Box::new(Demo(strip, |s: &mut ReactionStrip| {
+        s.take_toggle().is_some()
     }))
 }
