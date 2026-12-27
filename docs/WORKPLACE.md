@@ -330,3 +330,9 @@ Sort a column or open a row for details. **Refresh** adds a sample and an event.
 Drag the divider or hide the log to give the report more room. On phones switch
 between **Inspect** and **Log**. Filter events, pause following, inspect or copy
 an entry. All readings belong to the example.
+
+## Reading size
+
+Choose the percentage next to a mail subject to change the size of the text
+throughout the conversation. Choose **100%** to return to your usual size.
+The choice carries over to other mail and leaves image permissions alone.
