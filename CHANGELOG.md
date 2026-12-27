@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- On Linux a program no longer crashes when it ends while one of its threads opens an encrypted connection.
 - An application in a web page can take the height it needs with `mount(…, {fit: true})`, so that only the page scrolls. The live examples of the documentation do so on phones, and examples no longer show the lines that a doc test hides.
 - `SeriesChart::with_title_size` writes the title of a chart in another size, and `without_title` leaves it out where the app has its own.
 - The Widgets page of the documentation has a named card for every widget, with new sections for conversations with agents, calendars, charts and scenes.
