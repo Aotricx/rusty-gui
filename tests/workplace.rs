@@ -43,6 +43,16 @@ fn every_screen_is_clean_in_both_themes_and_sizes() {
     }
 }
 
+fn extension(store: &app::data::Store, id: &str) -> app::data::Extension {
+    store
+        .borrow()
+        .extensions
+        .iter()
+        .find(|e| e.id == id)
+        .unwrap()
+        .clone()
+}
+
 #[test]
 fn extensions_filter_by_kind_and_search_then_clear() {
     let (mut host, _) = start("extensions", Theme::default_light(), true);
@@ -72,10 +82,10 @@ fn extensions_install_after_reading_permissions_and_can_go_back() {
     assert!(there(&mut host, "Release history"));
     press(&mut host, "Install");
     assert!(there(&mut host, "Installing Label printer"));
-    assert!(!store.borrow().extensions[2].installed);
+    assert!(!extension(&store, "labels").installed);
     assert!(host.step_tick(1_000.).is_some());
     settle(&mut host);
-    assert!(store.borrow().extensions[2].on);
+    assert!(extension(&store, "labels").on);
     press(&mut host, "Back");
     assert!(there(&mut host, "Search extensions"));
     assert!(there(&mut host, "More"));
@@ -86,17 +96,15 @@ fn extensions_update_keeps_a_disabled_extension_off() {
     let (mut host, store) = wide("extensions");
     press(&mut host, "Tide clock");
     press(&mut host, "Turn off");
-    let next = store.borrow().extensions[0].newer.unwrap();
+    let next = extension(&store, "timer").newer.unwrap();
     press(&mut host, "Update");
     settle(&mut host);
     settle(&mut host);
-    let data = store.borrow();
-    let clock = &data.extensions[0];
+    let clock = extension(&store, "timer");
     assert_eq!(clock.version, next);
     assert!(clock.newer.is_none() && !clock.on);
-    drop(data);
     press(&mut host, "Turn on");
-    assert!(store.borrow().extensions[0].on);
+    assert!(extension(&store, "timer").on);
 }
 
 #[test]
@@ -105,9 +113,9 @@ fn extensions_remove_and_undo_restore_the_previous_state() {
     press(&mut host, "Tide clock");
     press(&mut host, "Turn off");
     press(&mut host, "Remove");
-    assert!(!store.borrow().extensions[0].installed);
+    assert!(!extension(&store, "timer").installed);
     press(&mut host, "Undo");
-    assert!(store.borrow().extensions[0].installed);
+    assert!(extension(&store, "timer").installed);
     assert!(there(&mut host, "Turn on"));
 }
 
@@ -128,10 +136,23 @@ fn extensions_offline_still_allows_local_control() {
     press(&mut host, "Tide clock");
     assert!(!there(&mut host, "Update"));
     press(&mut host, "Turn off");
-    assert!(!store.borrow().extensions[0].on);
+    assert!(!extension(&store, "timer").on);
     store.borrow_mut().set_online(true);
     settle(&mut host);
     assert!(there(&mut host, "Update"));
+}
+
+#[test]
+fn extensions_interrupted_download_leaves_nothing_installed() {
+    let (mut host, store) = start("extension", Theme::default_light(), true);
+    press(&mut host, "Install");
+    store.borrow_mut().set_online(false);
+    settle(&mut host);
+    assert!(!there(&mut host, "Cancel"));
+    store.borrow_mut().set_online(true);
+    settle(&mut host);
+    assert!(there(&mut host, "Install"));
+    assert!(!extension(&store, "labels").installed);
 }
 
 #[test]
@@ -174,7 +195,7 @@ fn extensions_cancel_an_install_without_changing_access() {
     press(&mut host, "Cancel");
     settle(&mut host);
     assert!(there(&mut host, "Install"));
-    assert!(!store.borrow().extensions[2].installed);
+    assert!(!extension(&store, "labels").installed);
 }
 
 #[test]
