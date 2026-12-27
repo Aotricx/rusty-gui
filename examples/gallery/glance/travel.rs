@@ -21,6 +21,9 @@ pub const SAMPLES: &[(&str, Make)] = &[
     ("track", |size, state| {
         Box::new(run().with_size(size).with_state(state))
     }),
+    ("forecast", |size, state| {
+        Box::new(weather(16).with_size(size).with_state(state))
+    }),
 ];
 
 /// Moments that a picture of the board does not show, for a look at them.
@@ -38,6 +41,19 @@ pub const MOMENTS: &[(&str, Make)] = &[
     ("fast", |size, state| {
         let card = speed().with_speed(58.);
         Box::new(card.with_size(size).with_state(state))
+    }),
+    ("night", |size, state| {
+        Box::new(weather(23).with_size(size).with_state(state))
+    }),
+    ("later", |size, state| {
+        let mut card = weather(16);
+        card.look_at(Some(3));
+        Box::new(card.with_size(size).with_state(state))
+    }),
+    ("snow", |size, state| {
+        let hours = [(8, -3., Sky::Snow), (9, -2., Sky::Snow), (10, 0., Sky::Fog)];
+        let hours = hours.map(|(h, v, sky)| Forecast::new("High Fell", h, v, sky));
+        Box::new(WeatherCard::new(hours).with_size(size).with_state(state))
     }),
     ("place", |size, state| {
         let mut card = run().with_view(60.);
@@ -260,4 +276,29 @@ pub fn run() -> TrackCard {
         ("Highest", format!("{highest:.0} m")),
         ("Time", "46:12".into()),
     ])
+}
+
+/// The weather of a day that begins at `hour`: sun, then a shower in the evening.
+pub fn weather(hour: u8) -> WeatherCard {
+    WeatherCard::new((0..24).map(|i| {
+        let at = (hour + i) % 24;
+        let (sky, rain) = match at {
+            0..=5 => (Sky::Clear, 0),
+            6..=8 => (Sky::Fog, 10),
+            9..=17 => (Sky::PartlyCloudy, 5),
+            18 | 22 => (Sky::Cloudy, 35),
+            19 | 21 => (Sky::Rain, 70),
+            20 => (Sky::Rain, 90),
+            _ => (Sky::PartlyCloudy, 15),
+        };
+        let warm = (f64::from(at) - 15.)
+            .abs()
+            .min(24. - (f64::from(at) - 15.).abs());
+        let degrees = 19. - 11. * (1. - (warm / 12. * std::f64::consts::PI).cos()) * 0.5;
+        Forecast::new("Fern Bay", at, degrees, sky)
+            .with_daylight(6 * 60 + 40, 19 * 60 + 50)
+            .with_feels_like(degrees - 2.)
+            .with_rain_chance(rain)
+            .with_range(8., 19.)
+    }))
 }

@@ -62,6 +62,7 @@ mod navigation;
 mod speed_trip;
 mod street_map;
 mod track;
+mod weather;
 pub use arrival::{ArrivalCard, ArrivalVehicle};
 pub use compass::{CompassCard, CompassWords};
 pub use flight::FlightCard;
@@ -69,6 +70,7 @@ pub use navigation::{Navigation, RouteStep, RouteTurn, draw_turn};
 pub use speed_trip::SpeedTrip;
 pub use street_map::{MapGround, MapStreet, StreetMap};
 pub use track::{TrackCard, TrackPoint};
+pub use weather::{WeatherCard, WeatherWords};
 
 mod air_quality;
 pub use air_quality::*;
