@@ -5,6 +5,10 @@
 //!   cargo run --release --example film -- friends --look 16x9 --strip 0.5 --out strip.png
 //!   cargo run --release --example film -- friends --look 4x5 --out film.mp4
 mod episodes;
+/// The samples of the gallery, for the cards on a board.
+#[path = "../gallery/glance.rs"]
+#[allow(dead_code)]
+mod gallery;
 mod kit;
 mod make;
 

@@ -247,7 +247,7 @@ fn unlocked(size: GlanceSize, state: GlanceState) -> Box<dyn Widget> {
 }
 
 /// How loud a song is that begins quietly, has two loud parts and fades out.
-fn song() -> impl Iterator<Item = f32> {
+pub fn song() -> impl Iterator<Item = f32> {
     (0..120).map(|i| {
         let x = i as f32 / 120.;
         let part = match i {
