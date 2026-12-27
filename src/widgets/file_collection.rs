@@ -481,6 +481,7 @@ impl FileCollection {
                 self.icon(c, item, icon, t);
                 let x = icon.right() + s.s2;
                 let mut title = Rect::new(x, r.y, cols.name.right() - x, r.height);
+                let mut detail = cols.size;
                 if let Some(modified) = cols.modified {
                     line_label(
                         c,
@@ -491,25 +492,32 @@ impl FileCollection {
                         muted,
                         false,
                     );
-                } else if !item.modified.is_empty() {
-                    let meta_h = font::line_height(t.type_scale.meta);
-                    title.height = font::line_height(t.type_scale.copy);
-                    title.y = r.center().y - (title.height + meta_h + s.s0_5) * 0.5;
-                    let meta = Rect::new(title.x, title.bottom() + s.s0_5, title.width, meta_h);
-                    line_label(
-                        c,
-                        meta,
-                        &item.modified,
-                        t.type_scale.meta,
-                        FontWeight::Regular,
-                        muted,
-                        false,
-                    );
+                } else {
+                    let meta_width = title.width;
+                    title.width = detail.right() - title.x;
+                    if !item.modified.is_empty() || !item.detail.is_empty() {
+                        let meta_h = font::line_height(t.type_scale.meta);
+                        title.height = font::line_height(t.type_scale.copy);
+                        title.y = r.center().y - (title.height + meta_h + s.s0_5) * 0.5;
+                        // The filename gets the full first line. Date and size share the second.
+                        let meta = Rect::new(title.x, title.bottom() + s.s0_5, meta_width, meta_h);
+                        detail.y = meta.y;
+                        detail.height = meta.height;
+                        line_label(
+                            c,
+                            meta,
+                            &item.modified,
+                            t.type_scale.meta,
+                            FontWeight::Regular,
+                            muted,
+                            false,
+                        );
+                    }
                 }
                 name_label(c, title, &item.name, t.type_scale.copy, text, false);
                 line_label(
                     c,
-                    cols.size,
+                    detail,
                     &item.detail,
                     t.type_scale.label,
                     FontWeight::Regular,
