@@ -12,7 +12,8 @@
 //! # Ok::<(), std::io::Error>(())
 //! ```
 //!
-//! For more than a word use JSON: [`ipc::parse_json`](crate::ipc::parse_json) reads it.
+//! [`rows_to_text`] turns a list into text and [`text_to_rows`] turns it back. For data in several
+//! levels use JSON: [`ipc::parse_json`](crate::ipc::parse_json) reads it.
 //!
 //! Only Java can ask Android for the folder of the app. The activity in `mobile/android` hands it
 //! on as `HOME` before it starts Rust. An activity of your own does the same, or `write` says that
@@ -56,6 +57,82 @@ pub fn write(app: &str, name: &str, text: &str) -> io::Result<()> {
         })?;
         write_in(&folder, name, text)
     }
+}
+
+/// A list as text for [`write`], a line for each row. The cells may hold anything, also line breaks.
+///
+/// ```
+/// use rusty_gui::platform::saved::{rows_to_text, text_to_rows};
+///
+/// struct Task {
+///     name: String,
+///     done: bool,
+/// }
+/// let tasks = [Task { name: "Water the plants".into(), done: true }];
+///
+/// let text = rows_to_text(tasks.iter().map(|t| [t.name.clone(), t.done.to_string()]));
+/// // … and at the next start:
+/// let tasks: Vec<Task> = text_to_rows(&text)
+///     .iter()
+///     .filter_map(|row| match row.as_slice() {
+///         [name, done, ..] => Some(Task { name: name.clone(), done: done == "true" }),
+///         _ => None,
+///     })
+///     .collect();
+/// assert!(tasks[0].done);
+/// ```
+///
+/// Add new cells at the end, so that an older list can still be read.
+#[must_use]
+pub fn rows_to_text<R>(rows: impl IntoIterator<Item = R>) -> String
+where
+    R: IntoIterator,
+    R::Item: AsRef<str>,
+{
+    let mut text = String::new();
+    for row in rows {
+        for (i, cell) in row.into_iter().enumerate() {
+            if i > 0 {
+                text.push('\t');
+            }
+            for c in cell.as_ref().chars() {
+                match c {
+                    '\\' => text.push_str("\\\\"),
+                    '\t' => text.push_str("\\t"),
+                    '\n' => text.push_str("\\n"),
+                    '\r' => text.push_str("\\r"),
+                    c => text.push(c),
+                }
+            }
+        }
+        text.push('\n');
+    }
+    text
+}
+
+/// The rows that [`rows_to_text`] wrote. Every row has at least one cell.
+#[must_use]
+pub fn text_to_rows(text: &str) -> Vec<Vec<String>> {
+    let cell = |part: &str| {
+        let mut cell = String::with_capacity(part.len());
+        let mut chars = part.chars();
+        while let Some(c) = chars.next() {
+            cell.push(match c {
+                '\\' => match chars.next() {
+                    Some('t') => '\t',
+                    Some('n') => '\n',
+                    Some('r') => '\r',
+                    Some(c) => c,
+                    None => '\\',
+                },
+                c => c,
+            });
+        }
+        cell
+    };
+    text.lines()
+        .map(|line| line.split('\t').map(cell).collect())
+        .collect()
 }
 
 /// The folder `app` saves in, for files of its own. It may not exist yet.
@@ -160,6 +237,18 @@ mod tests {
         }
         assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 1);
         std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    #[test]
+    fn a_list_comes_back_as_it_was() {
+        let rows = [
+            vec!["Tea\tand cake", "a\r\nb", "C:\\new"],
+            vec![""],
+            vec!["", "größer 😀", ""],
+        ];
+        assert_eq!(text_to_rows(&rows_to_text(&rows)), rows);
+        assert!(text_to_rows("").is_empty());
+        assert_eq!(rows_to_text(Vec::<Vec<String>>::new()), "");
     }
 
     #[test]
