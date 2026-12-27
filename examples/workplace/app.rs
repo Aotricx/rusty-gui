@@ -31,6 +31,8 @@ pub mod chat;
 pub mod data;
 #[path = "extensions.rs"]
 pub mod extensions;
+#[path = "files.rs"]
+pub mod files;
 #[path = "home.rs"]
 pub mod home;
 #[path = "mail.rs"]
@@ -73,6 +75,9 @@ pub const SCREENS: &[(&str, &str)] = &[
     ("notes", "Notes by folder"),
     ("note", "The opening checklist"),
     ("tides", "A note with a picture"),
+    ("files", "Folders and recent files"),
+    ("picture", "A picture in the exhibition"),
+    ("pdf", "A guide with notes"),
     ("assistant", "Assistant threads"),
     ("approval", "A proposed mail"),
     ("answer", "A long answer with code and a table"),
@@ -326,6 +331,7 @@ pub fn open(screen: &str) -> App {
         _ => {}
     }
     let (assistant, assistant_view) = assistant::Assistant::new(desk.clone());
+    let (files, files_view) = files::Files::new(desk.clone());
     let (home, home_view) = home::Home::new(desk.clone());
     let (chat, chat_view) = chat::Chats::new(desk.clone());
     let (mail, mail_view) = mail::Mails::new(desk.clone());
@@ -355,6 +361,7 @@ pub fn open(screen: &str) -> App {
         Pages::new()
             .push("extensions", store_view)
             .push("assistant", assistant_view)
+            .push("files", files_view)
             .push("home", home_view)
             .push("chat", chat_view)
             .push("mail", mail_view)
@@ -415,6 +422,7 @@ pub fn open(screen: &str) -> App {
         screens: vec![
             ("extensions", Box::new(extensions)),
             ("assistant", Box::new(assistant)),
+            ("files", Box::new(files)),
             ("home", Box::new(home)),
             ("chat", Box::new(chat)),
             ("mail", Box::new(mail)),
@@ -441,6 +449,8 @@ pub fn open(screen: &str) -> App {
         "extension" | "failed-extension" => desk.go(Target::Place("extensions")),
         "approval" => desk.go(Target::Thread(501)),
         "answer" => desk.go(Target::Thread(504)),
+        "picture" => desk.go(Target::File(413)),
+        "pdf" => desk.go(Target::File(405)),
         "chat" => desk.go(Target::Chat("exhibition", None)),
         "message" => desk.go(Target::Mail(1)),
         "compose" => desk.go(Target::Command("compose")),

@@ -12,6 +12,8 @@ mod calendar;
 mod extensions;
 #[path = "workplace/mail.rs"]
 mod mail;
+#[path = "workplace/files.rs"]
+mod files;
 #[path = "workplace/notes.rs"]
 mod notes;
 #[path = "workplace/settings.rs"]
