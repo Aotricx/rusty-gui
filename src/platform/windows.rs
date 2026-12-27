@@ -320,6 +320,8 @@ mod win32 {
         fn ShowWindow(hwnd: Handle, command: i32) -> i32;
         fn UpdateWindow(hwnd: Handle) -> i32;
         fn GetMessageW(msg: *mut Message, hwnd: Handle, min: u32, max: u32) -> i32;
+        #[cfg(test)]
+        fn PeekMessageW(msg: *mut Message, hwnd: Handle, min: u32, max: u32, flags: u32) -> i32;
         fn TranslateMessage(msg: *const Message) -> i32;
         fn DispatchMessageW(msg: *const Message) -> isize;
         fn DefWindowProcW(hwnd: Handle, id: u32, w: usize, l: isize) -> isize;
@@ -1662,12 +1664,14 @@ mod win32 {
         if id == crate::platform::badge::windows::taskbar_button() {
             crate::platform::badge::windows::again();
         }
+        // Both need the registry. DefWindowProc would destroy the window now, bypassing
+        // the guard and reentering with WM_DESTROY while we still cannot borrow.
+        if matches!(id, WM_DEFER | WM_CLOSE) && WINDOWS.with(|slot| slot.try_borrow_mut().is_err()) {
+            postpone(hwnd, id, w, l);
+            return 0;
+        }
         if id == WM_DEFER {
             // Run commands with no window borrowed: they open, move and close windows.
-            if WINDOWS.with(|slot| slot.try_borrow_mut().is_err()) {
-                postpone(hwnd, id, w, l);
-                return 0;
-            }
             let callbacks = match DEFERRED.lock() {
                 Ok(mut queue) => std::mem::take(&mut *queue),
                 Err(_) => Vec::new(),
@@ -2339,16 +2343,25 @@ mod win32 {
         }
 
         #[test]
-        fn closing_a_guarded_window_waits_for_the_apps_answer() {
+        fn a_close_in_a_nested_loop_still_waits_for_unsaved_work() {
             in_a_window(|ex, id| {
-                let Ok(hwnd) = Win32WindowExecutor::hwnd(id) else {
-                    return false;
-                };
-                if ex.set_close_guard(id, true).is_err() {
+                let hwnd = Win32WindowExecutor::hwnd(id).expect("open");
+                ex.set_close_guard(id, true).expect("guard");
+                // A modal operation in a widget pumps messages while the host is borrowed.
+                WINDOWS.with_borrow_mut(|_| unsafe { SendMessageW(hwnd, WM_CLOSE, 0, 0) });
+                let mut rect = Rect::default();
+                if unsafe { GetClientRect(hwnd, &mut rect) } == 0 {
+                    // The destroyed window can no longer end the test's message loop.
+                    unsafe { PostQuitMessage(0) };
                     return false;
                 }
-                // SAFETY: the window is live and WM_CLOSE takes no arguments.
-                unsafe { SendMessageW(hwnd, WM_CLOSE, 0, 0) };
+                repost_postponed();
+                let mut msg: Message = unsafe { std::mem::zeroed() };
+                // PM_REMOVE. Check the close really reaches the guard, without blocking.
+                if unsafe { PeekMessageW(&mut msg, hwnd, WM_CLOSE, WM_CLOSE, 1) } == 0 {
+                    return false;
+                }
+                unsafe { DispatchMessageW(&msg) };
                 Win32WindowExecutor::hwnd(id).is_ok()
             });
         }
