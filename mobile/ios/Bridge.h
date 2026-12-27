@@ -6,6 +6,7 @@ int32_t rg_resize(float width, float height, float scale, int32_t compact);
 uint8_t *rg_buffer(int32_t length);
 int32_t rg_event(int32_t kind, float x, float y, float a, float b, int32_t modifiers);
 // Fingers, with the time of their events in milliseconds. See Touch in mobile/ABI.md.
+void rg_pen(float pressure);
 int32_t rg_touch(uint32_t finger, int32_t phase, float x, float y, double time);
 float rg_touch_info(int32_t what);
 void rg_touch_feel(int32_t android);

@@ -185,6 +185,12 @@ pub(crate) fn has_host_fonts() -> bool {
     MEASURE.get().is_some()
 }
 
+/// Says that the next events come from a pen that presses this hard, from 0 to 1. Less than 0 is
+/// no pen.
+pub fn pen(pressure: f32) {
+    crate::input::set_pen((pressure >= 0.).then_some(pressure));
+}
+
 pub(crate) fn read_clipboard() -> Option<Option<String>> {
     CLIP.with_borrow(Clone::clone)
 }

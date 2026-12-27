@@ -959,9 +959,11 @@ impl PianoRoll {
                     n.pitch == pitch && self.position >= n.start && self.position < n.end()
                 })
         };
+        let head = target(ctx).max(s.s8 + s.s2);
+        let high = self.lane.height / f32::from(self.rows);
         for n in 0..self.rows {
             let pitch = self.low.saturating_add(n);
-            let r = self.controls.rect(KEY + usize::from(pitch));
+            let r = Rect::new(self.lane.x - head, self.y_of(pitch), head - 1., high);
             let look = self.controls.look(self.id, KEY + usize::from(pitch), ctx);
             let dark = DARK[usize::from(pitch % 12)];
             let mut fill = if dark { black } else { white };
@@ -1109,7 +1111,8 @@ impl Widget for PianoRoll {
         if let (1, Some(&(i, at))) = (self.chosen.len(), own) {
             let n = self.notes[i].1;
             let zone = reach(Rect::new(at.right() - s.s1, at.y, least, at.height), least);
-            if zone.x >= lane.x && zone.right() <= lane.right() + least {
+            if at.right() >= lane.x && at.right() <= lane.right() {
+                let zone = kept(zone, lane);
                 let deed = Deed::Turn([n.end(), n.start, whole.max(n.end()), self.grid.max(0.05)], beat(n.end()));
                 self.controls.add(END, zone, self.words.end.as_str(), deed, true);
                 self.controls.exact(Rect::new(at.right() - s.s1, at.y, s.s2 + s.s1, at.height));
@@ -1124,7 +1127,7 @@ impl Widget for PianoRoll {
             let on = self.chosen.contains(&id);
             let name = self.words.note.replace("{key}", &self.key_name(n.pitch)).replace("{beat}", &beat(n.start));
             let deed = Deed::Turn([n.start, 0., whole, self.grid.max(0.05)], beat(n.start));
-            let zone = reach(shown, least);
+            let zone = kept(reach(shown, least), lane);
             self.controls.add(NOTE + i, zone, name, deed, true);
             self.controls.exact(shown);
             self.controls.among(on);
@@ -1136,15 +1139,19 @@ impl Widget for PianoRoll {
         for n in (0..self.rows).rev() {
             let pitch = self.low.saturating_add(n);
             let at = Rect::new(r.x, self.y_of(pitch), head - 1., high);
-            self.controls.add(KEY + usize::from(pitch), at, self.key_name(pitch), Deed::Cell(1), true);
+            let (key, zone) = (KEY + usize::from(pitch), kept(reach(at, least), r));
+            self.controls.add(key, zone, self.key_name(pitch), Deed::Cell(1), true);
+            self.controls.exact(at);
         }
         let first = self.chosen().next().map(|n| f64::from(n.strength));
         let deed = Deed::Turn([first.unwrap_or(0.), 0., 1., 0.05], format!("{:.0} %", first.unwrap_or(0.) * 100.));
         self.controls.add(STRENGTH, self.force, self.words.strength.as_str(), deed, !self.notes.is_empty());
         let shown = f64::from(lane.width) / view.px;
         let deed = Deed::Turn([view.at, 0., (whole - shown).max(0.), self.bar], beat(view.at));
-        self.controls.add(MORE, self.strip, self.words.more.as_str(), deed, whole - shown > 1e-6);
-        self.controls.grip(self.strip);
+        if whole - shown > 1e-6 {
+            self.controls.add(MORE, self.strip, self.words.more.as_str(), deed, true);
+            self.controls.grip(self.strip);
+        }
         let nodes = self.controls.nodes();
         frame(self.id, &self.words.name, r, nodes).with_contrast(p.text, p.bg, false)
     }

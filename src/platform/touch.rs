@@ -823,6 +823,10 @@ impl<S: Surface> Hand<'_, S> {
             _ => PointerKind::Touch,
         };
         let info = PointerInfo::new(self.touch.clock.max(0.) as u64, kind);
+        let info = match crate::input::pen() {
+            Some(pressure) => info.with_pressure(pressure),
+            None => info,
+        };
         crate::input::marks::with_finger(|| self.on.send(event, info))
     }
     fn raw(&mut self, id: u64, phase: TouchPhase, pos: Point) -> bool {

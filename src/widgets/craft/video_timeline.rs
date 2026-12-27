@@ -242,7 +242,7 @@ pub struct TimelineWords {
 impl Default for TimelineWords {
     fn default() -> Self {
         Self {
-            name: "Timeline".into(),
+            name: "Tracks of the film".into(),
             tools: [
                 "Undo",
                 "Redo",
@@ -1021,7 +1021,9 @@ impl VideoTimeline {
             if big {
                 let at = Rect::new(x + s.s1, r.y, words + s.s2, r.height - s.s2);
                 let label = clock(v, step < 1.);
-                line_label(c, at, &label, size, FontWeight::Regular, p.muted, false);
+                if at.right() <= r.right() + s.s2 {
+                    line_label(c, at, &label, size, FontWeight::Regular, p.muted, false);
+                }
             }
         }
         c.pop_clip();
@@ -1106,9 +1108,10 @@ impl VideoTimeline {
         if named {
             let words = &clip.name;
             // The name stays in view while a long clip goes on to the left.
-            let x = r.x.max(self.lane.x) + s.s1_5;
+            let handle = if on && Self::holds_ends(r, ctx) { s.s3 } else { 0. };
+            let x = (r.x + handle).max(self.lane.x) + s.s1_5;
             let wide = font::measure_text(words, size, FontWeight::Medium).width.ceil() + 1.;
-            let room = (r.right() - x - s.s1).max(0.);
+            let room = (r.right() - handle - x - s.s1).max(0.);
             let y = if track.kind == TrackKind::Words {
                 r.center().y - line * 0.5
             } else {
@@ -1187,7 +1190,13 @@ impl VideoTimeline {
             }
             let look = self.controls.look(self.id, key, ctx);
             let wide = s.s3;
-            let x = if key == START { x - wide + 1. } else { x - 1. };
+            let inside = Self::holds_ends(r, ctx);
+            let x = match (key == START, inside) {
+                (true, true) => x,
+                (false, true) => x - wide,
+                (true, false) => x - wide + 1.,
+                (false, false) => x - 1.,
+            };
             let at = Rect::new(x, r.y, wide, r.height);
             let k = t.radii.sm;
             let mut round = CornerRadii::ZERO;
@@ -1208,6 +1217,10 @@ impl VideoTimeline {
             c.draw_line(a, b, s.s0_5, p.accent_text);
             ring(c, at, round, look, t);
         }
+    }
+    /// Whether the clip is long enough to carry the two handles itself.
+    fn holds_ends(r: Rect, ctx: &UiContext<'_>) -> bool {
+        r.width > ctx.theme.spacing.s8 * 1.5
     }
     fn paint_line(&self, c: &mut Canvas<'_>, ctx: &UiContext<'_>) {
         let (t, p, s) = (ctx.theme, &ctx.theme.palette, ctx.theme.spacing);
@@ -1340,9 +1353,11 @@ impl Widget for VideoTimeline {
             [self.position, 0., length, 1. / self.rate],
             clock(self.position, true),
         );
-        self.controls
-            .add(POSITION, self.ruler, self.words.position.as_str(), deed, length > 0.);
-        self.controls.grip(self.ruler);
+        if length > 0. {
+            let words = self.words.position.as_str();
+            self.controls.add(POSITION, self.ruler, words, deed, true);
+            self.controls.grip(self.ruler);
+        }
         for (n, track) in self.tracks.iter().enumerate() {
             let side = target(ctx);
             let row = self.rows[n];
@@ -1367,11 +1382,12 @@ impl Widget for VideoTimeline {
                 let at = Rect::new(a, row.y, (b - a - 1.).max(1.), row.height);
                 self.seen.push((n, i, at));
                 if own {
+                    // Most of the zone lies outside, so that a short clip can still be moved.
                     let least = target(ctx);
-                    let out = (least - at.width.min(least)) * 0.5 + s.s3;
+                    let out = least - s.s3;
                     let ends = [
                         (START, 0, at.x - out, clip.start),
-                        (END, 1, at.right() + out - least, clip.end()),
+                        (END, 1, at.right() - s.s3, clip.end()),
                     ];
                     for (key, word, x, v) in ends {
                         let zone = Rect::new(x, at.y, least, at.height.max(least));
@@ -1401,12 +1417,7 @@ impl Widget for VideoTimeline {
             }
             key = key.max(CLIP);
             let zone = reach(shown, target(ctx));
-            let zone = Rect::new(
-                zone.x.clamp(lane.x, (lane.right() - zone.width).max(lane.x)),
-                zone.y,
-                zone.width.min(lane.width),
-                zone.height,
-            );
+            let zone = kept(zone, lane);
             let name = self
                 .words
                 .clip
@@ -1428,10 +1439,11 @@ impl Widget for VideoTimeline {
         let shown = f64::from(lane.width) / view.px;
         let text = format!("{} – {}", clock(view.at, false), clock(view.end(lane), false));
         let deed = Deed::Turn([view.at, 0., (whole - shown).max(0.), shown * 0.25], text);
-        let on = whole - shown > 1e-6;
-        self.controls
-            .add(OVERVIEW, self.strip, self.words.overview.as_str(), deed, on);
-        self.controls.grip(self.strip);
+        if whole - shown > 1e-6 {
+            let words = self.words.overview.as_str();
+            self.controls.add(OVERVIEW, self.strip, words, deed, true);
+            self.controls.grip(self.strip);
+        }
         let nodes = self.controls.nodes();
         frame(self.id, &self.words.name, r, nodes).with_contrast(p.text, p.bg, false)
     }

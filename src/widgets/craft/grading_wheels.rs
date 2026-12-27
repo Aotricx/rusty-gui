@@ -282,6 +282,14 @@ impl GradingWheels {
                 [hue.r, hue.g, hue.b].map(f32::from)
             })
             .collect();
+        // What a screen cannot show makes corners in the ring. Neighbors take them away.
+        let ring: Vec<[f32; 3]> = (0..360)
+            .map(|h| {
+                let near = (0..49).map(|d| ring[(h + 336 + d) % 360]);
+                let sum = near.fold([0.; 3], |a, b| [a[0] + b[0], a[1] + b[1], a[2] + b[2]]);
+                sum.map(|v| v / 49.)
+            })
+            .collect();
         let gray = [gray.r, gray.g, gray.b].map(f32::from);
         paint_pixels(side, side, |x, y| {
             let (dx, dy) = (x as f32 + 0.5 - far, far - y as f32 - 0.5);

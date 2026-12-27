@@ -18,29 +18,29 @@ use crate::{
 use std::sync::Arc;
 
 mod adjust_strip;
-//@mod curve_editor;
+mod curve_editor;
 mod grading_wheels;
 mod mixer_desk;
-//@mod node_flow;
+mod node_flow;
 mod photo_look;
 mod photo_stage;
 mod piano_roll;
-//@mod pottery_wheel;
-//@mod sketch_pad;
-//@mod sticker_maker;
+mod pottery_wheel;
+mod sketch_pad;
+mod sticker_maker;
 mod tone_histogram;
 mod video_timeline;
 pub use adjust_strip::*;
-//@pub use curve_editor::*;
+pub use curve_editor::*;
 pub use grading_wheels::*;
 pub use mixer_desk::*;
-//@pub use node_flow::*;
+pub use node_flow::*;
 pub use photo_look::*;
 pub use photo_stage::*;
 pub use piano_roll::*;
-//@pub use pottery_wheel::*;
-//@pub use sketch_pad::*;
-//@pub use sticker_maker::*;
+pub use pottery_wheel::*;
+pub use sketch_pad::*;
+pub use sticker_maker::*;
 pub use tone_histogram::*;
 pub use video_timeline::*;
 
@@ -507,6 +507,13 @@ fn reach(r: Rect, least: f32) -> Rect {
     let o = r.center();
     Rect::new(o.x - w * 0.5, o.y - h * 0.5, w, h)
 }
+/// `r` moved until it lies in `room`, and cut where it is larger.
+fn kept(r: Rect, room: Rect) -> Rect {
+    let (w, h) = (r.width.min(room.width), r.height.min(room.height));
+    let x = r.x.clamp(room.x, (room.right() - w).max(room.x));
+    let y = r.y.clamp(room.y, (room.bottom() - h).max(room.y));
+    Rect::new(x, y, w, h)
+}
 /// The least size of what is pressed.
 fn target(ctx: &UiContext<'_>) -> f32 {
     if ctx.compact {
@@ -593,13 +600,7 @@ fn paint_pixels(wide: u32, high: u32, mut f: impl FnMut(u32, u32) -> [u8; 4]) ->
             .unwrap_or_else(|| ImageData::from_solid(1, 1, Color::rgba(0, 0, 0, 0))),
     )
 }
-/// Where a picture of `size` lies when it fills `r` and is cut at the sides.
-fn cover(size: Size, r: Rect) -> Rect {
-    let k = (r.width / size.width.max(1.)).max(r.height / size.height.max(1.));
-    let (w, h) = (size.width * k, size.height * k);
-    let o = r.center();
-    Rect::new(o.x - w * 0.5, o.y - h * 0.5, w, h)
-}
+
 
 /// Things in a row that is longer than the room for them: how far it is moved.
 #[derive(Clone, Copy, Debug, Default)]

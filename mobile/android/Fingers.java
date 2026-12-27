@@ -52,6 +52,7 @@ final class Fingers {
         return true;
     }
     private void pass(MotionEvent e, int i, int phase, float density) {
+        view.pen(e.getToolType(i) == MotionEvent.TOOL_TYPE_STYLUS ? e.getPressure(i) : -1);
         view.touch(e.getPointerId(i) + 1, phase, e.getX(i)/density, e.getY(i)/density, e.getEventTime());
     }
 

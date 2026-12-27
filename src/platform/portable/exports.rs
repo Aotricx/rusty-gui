@@ -109,6 +109,10 @@ macro_rules! export_portable {
                 with(|app| app.touch(id, phase, x, y, time_ms))
             }
             #[unsafe(no_mangle)]
+            extern "C" fn rg_pen(pressure: f32) {
+                $crate::platform::portable::pen(pressure);
+            }
+            #[unsafe(no_mangle)]
             extern "C" fn rg_touch_info(what: i32) -> f32 {
                 with(|app| app.touch_info(what))
             }

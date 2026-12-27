@@ -1996,7 +1996,13 @@ unsafe fn native_pointer_info(event: Id, has_subtype: bool) -> PointerInfo {
         } else {
             PointerKind::Mouse
         };
-        PointerInfo::new(ms, kind)
+        let info = PointerInfo::new(ms, kind);
+        if kind == PointerKind::Pen {
+            let f: unsafe extern "C" fn(Id, Sel) -> f32 =
+                std::mem::transmute(objc_msgSend as *const c_void);
+            return info.with_pressure(f(event, sel("pressure")));
+        }
+        info
     }
 }
 

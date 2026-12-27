@@ -515,6 +515,8 @@ export async function mount(root,url,{route='',dark=false,compact,onActivity,onE
     // A pen scrolls on a phone or tablet like a finger. Beside a mouse it draws and selects.
     const finger=e=>fingers&&(e.pointerType==='touch'||e.pointerType==='pen'&&coarse.matches&&
         (e.type==='pointerdown'||fingers.has(e)));
+    // How hard a pen presses, before what it does. An app built before this has no ear for it.
+    const ink=e=>api.rg_pen?.(e.pointerType==='pen'?e.pressure:-1);
     on(tree,'pointerdown',e=>{
         touched=e.timeStamp;
         // A reader that acts with a touch puts it in the very middle.
@@ -529,6 +531,7 @@ export async function mount(root,url,{route='',dark=false,compact,onActivity,onE
     on(tree,'pointerup',release);on(tree,'pointercancel',release);
     on(canvas,'pointerdown',press);
     function press(e){
+        ink(e);
         // The frame around the application is for people who come here with a key.
         canvas.style.outline='none';
         if(finger(e)){
@@ -561,6 +564,7 @@ export async function mount(root,url,{route='',dark=false,compact,onActivity,onE
     }
     on(canvas,'pointermove',move);
     function move(e){
+        ink(e);
         if(finger(e))return void fingers.pass(e,1);
         if(!e.isPrimary)return;
         const [x,y]=point(e);
@@ -582,6 +586,7 @@ export async function mount(root,url,{route='',dark=false,compact,onActivity,onE
         }else send(1,x,y);
     }
     function release(e){
+        ink(e);
         if(finger(e)){
             fingers.pass(e,e.type==='pointerup'?2:3);
             draw();

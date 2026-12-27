@@ -6,6 +6,7 @@
 
 extern void rg_init(int, int), rg_destroy(void);
 extern void rg_touch_feel(int);
+extern void rg_pen(float);
 extern int rg_touch(uint32_t, int, float, float, double), rg_insets(float, float, float, float, float);
 extern float rg_touch_info(int);
 extern int rg_event(int,float,float,float,float,int), rg_resize(float,float,float,int);
@@ -117,6 +118,9 @@ JNIEXPORT jint JNICALL NATIVE(event)(JNIEnv *env, jclass cls UNUSED, jint kind,
     return rg_event(kind, x, y, a, b, mods);
 }
 
+JNIEXPORT void JNICALL NATIVE(pen)(JNIEnv *env UNUSED, jclass cls UNUSED, jfloat pressure) {
+    rg_pen(pressure);
+}
 JNIEXPORT jint JNICALL NATIVE(touch)(JNIEnv *env UNUSED, jclass cls UNUSED, jint finger, jint phase,
     jfloat x, jfloat y, jdouble time) {
     return rg_touch((uint32_t)finger, phase, x, y, time);

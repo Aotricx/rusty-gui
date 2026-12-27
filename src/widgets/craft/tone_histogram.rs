@@ -86,6 +86,13 @@ impl ToneHistogram {
             lost[1] += u32::from(v.iter().all(|v| *v >= 254));
             count += 1;
         }
+        // A drawn picture has few tones. Neighbors share them, so that hills show and no needles.
+        for _ in 0..3 {
+            let was = all.clone();
+            for i in 1..BINS - 1 {
+                all[i] = std::array::from_fn(|n| (was[i - 1][n] + was[i][n] * 2 + was[i + 1][n]) / 4);
+            }
+        }
         // One flat wall must not press all the rest to the ground.
         let mut tops: Vec<u32> = all.iter().flatten().copied().collect();
         tops.sort_unstable();
