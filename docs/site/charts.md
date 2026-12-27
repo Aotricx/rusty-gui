@@ -12,6 +12,7 @@ caption: Tap a row or use the arrow keys to inspect it.
 | Who is furthest from their goal? | [Goals](#goals) |
 | Which stage loses the most people? | [Funnel](#funnel) |
 | Which values rose or fell, and by how much? | [Period comparison](#period-comparison) |
+| Did several series peak at the same time? | [Shared cursor](#shared-cursor) |
 
 Each `SeriesChart` exposes a table with named cells for screen readers. Give a large chart a finite height to page through the data without a second scroll area. Only visible rows are laid out and painted. Page Up, Page Down or the header arrows turn pages. Home and End jump to the ends. Read `active()` for the current selection and `take_pressed()` for activation. Both return the original zero-based index.
 
@@ -73,3 +74,21 @@ let chart = SeriesChart::periods("Visits", ["May", "June"], [("Mill", 475., 870.
 ```
 
 Tap a row or use the arrow keys and Enter to select it. Open circles mark the earlier period and solid dots the later one. Changes are signed differences in the original units. A nonfinite reading makes the pair unavailable.
+
+## Shared cursor
+
+Did several series peak at the same time?
+
+```shot
+name: widget-trends
+frame: window
+alt: Hourly arrivals in four sparklines with one shared cursor
+```
+
+```rust
+use rusty_gui::SeriesChart;
+
+let chart = SeriesChart::trends("Visits", [("Mill", vec![6., 15., 9.])]);
+```
+
+Tap a row or use the arrow keys and Enter to select it. Move across any line or use Left and Right to inspect the same sample in every row. Screen readers can increment or decrement a row. Samples start together at equal intervals. Missing tails have no value. Long lines use progressively smaller sets of extrema for drawing.

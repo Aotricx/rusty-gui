@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `SeriesChart::trends` lets one cursor compare the same sample across a table of sparklines.
 - `SeriesChart::periods` links earlier and later readings and shows the signed change. Funnel shares now use consistent precision.
 - `SeriesChart::funnel` — Which stage loses the most people?
 - `SeriesChart::goals` compares actuals with optional goals. A check means reached. Use `most_behind_first()` to order by shortfall. Selection indices still refer to the input.

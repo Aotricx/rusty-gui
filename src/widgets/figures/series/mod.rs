@@ -10,6 +10,7 @@ use crate::{
 mod funnel;
 mod goals;
 mod periods;
+mod trends;
 
 #[derive(Default)]
 struct Numbers {
@@ -130,6 +131,7 @@ pub struct SeriesChart {
     legend: String,
     rows: Vec<Row>,
     numbers: Numbers,
+    cursor: Option<trends::Cursor>,
     chosen: bool,
     note_width: bool,
     current: usize,
@@ -152,6 +154,7 @@ impl SeriesChart {
             legend: legend.into(),
             rows,
             numbers: Numbers::default(),
+            cursor: None,
             chosen: false,
             note_width: false,
             current: 0,
@@ -401,7 +404,16 @@ impl Widget for SeriesChart {
                             .named(&row.name)
                             .selected(self.chosen && i == self.current)
                             .with_place(i + 1, self.rows.len())
-                            .with_actions(&[AccessActionKind::Focus, AccessActionKind::Press]),
+                            .with_actions(if self.cursor.is_some() {
+                                &[
+                                    AccessActionKind::Focus,
+                                    AccessActionKind::Press,
+                                    AccessActionKind::Increment,
+                                    AccessActionKind::Decrement,
+                                ]
+                            } else {
+                                &[AccessActionKind::Focus, AccessActionKind::Press]
+                            }),
                     );
             let cells = row
                 .mark
@@ -527,7 +539,37 @@ impl Widget for SeriesChart {
         if self.rows.is_empty() {
             return EventResponse::IGNORED;
         }
-        let old = (self.down, self.hover);
+        let old = (self.down, self.hover, self.sample());
+        if let Some(cursor) = &self.cursor {
+            match e {
+                Event::PointerMove(pos)
+                | Event::PointerDown {
+                    pos,
+                    button: MouseButton::Left,
+                    ..
+                } if matches!(self.hit(*pos), Some(Hit::Row(_))) => {
+                    let plot = self
+                        .control
+                        .bounds
+                        .inset(Insets::symmetric(ctx.theme.spacing.s3, 0.));
+                    cursor.seek((pos.x - plot.x) / plot.width);
+                }
+                Event::KeyDown {
+                    key: Key::ArrowLeft | Key::ArrowRight,
+                    ..
+                } if ctx.is_focused(self.id()) => {
+                    cursor.step(matches!(
+                        e,
+                        Event::KeyDown {
+                            key: Key::ArrowRight,
+                            ..
+                        }
+                    ));
+                    return EventResponse::HANDLED_REPAINT;
+                }
+                _ => {}
+            }
+        }
         let (mut response, click) = self.control.handle(e, ctx);
         match e {
             Event::PointerDown {
@@ -570,7 +612,7 @@ impl Widget for SeriesChart {
             }
             _ => {}
         }
-        response.needs_repaint |= old != (self.down, self.hover);
+        response.needs_repaint |= old != (self.down, self.hover, self.sample());
         response
     }
     fn handle_accessibility_action(
@@ -581,6 +623,14 @@ impl Widget for SeriesChart {
     ) -> EventResponse {
         if self.rows.is_empty() {
             return EventResponse::IGNORED;
+        }
+        if let Some(cursor) = &self.cursor {
+            if matches!(a, AccessAction::Increment | AccessAction::Decrement)
+                && self.page().any(|i| self.row_id(i) == target)
+            {
+                cursor.step(*a == AccessAction::Increment);
+                return EventResponse::HANDLED_REPAINT;
+            }
         }
         let dest = if target == self.id() {
             match a {

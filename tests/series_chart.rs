@@ -199,3 +199,43 @@ fn one_small_share_sets_precision_for_every_stage() {
         assert!(tree.find_by_name(&format!("Share of start {s}%")).is_some());
     }
 }
+
+#[test]
+fn sparklines_read_the_same_sample_together() {
+    inspect(
+        |n| SeriesChart::trends("Results", (0..n).map(|_| ("Peak", vec![1., 2., 3.]))),
+        "Sample 3 of 3",
+    );
+    let mut h = hand::Hand::new(SeriesChart::trends(
+        "Daily",
+        [("A", vec![1., 2., 3.]), ("B", vec![7., 8., 9.])],
+    ));
+    h.tap(h.host.widget.row_bounds(0).unwrap().center());
+    assert_eq!(h.host.widget.sample(), Some(1));
+    assert!(
+        h.host
+            .accessibility_tree()
+            .find_by_name("Value 8")
+            .is_some()
+    );
+    h.host.focused = Some(h.host.widget.id());
+    h.host.press_key(Key::ArrowLeft);
+    assert!(
+        h.host
+            .accessibility_tree()
+            .find_by_name("Value 7")
+            .is_some()
+    );
+}
+
+#[test]
+fn a_long_series_keeps_every_sample_for_the_cursor() {
+    let mut h = hand::Hand::new(SeriesChart::trends(
+        "Daily",
+        [("A", (0..100_000).map(f64::from).collect())],
+    ));
+    h.host.render();
+    h.host.focused = Some(h.host.widget.id());
+    h.host.press_key(Key::ArrowLeft);
+    assert_eq!(h.host.widget.sample(), Some(99998));
+}
