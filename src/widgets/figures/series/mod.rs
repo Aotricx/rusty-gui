@@ -9,6 +9,7 @@ use crate::{
 };
 mod funnel;
 mod goals;
+mod periods;
 
 #[derive(Default)]
 struct Numbers {
@@ -601,6 +602,37 @@ impl Widget for SeriesChart {
             }
         } else {
             crate::widget::keyboard_action(self, target, a, ctx)
+        }
+    }
+}
+
+/// A common linear axis, including for data on both sides of zero.
+#[derive(Clone, Copy)]
+struct Scale(f64, f64);
+impl Scale {
+    fn new(values: impl Iterator<Item = f64>) -> Self {
+        values
+            .filter(|v| v.is_finite())
+            .fold(Self(f64::INFINITY, f64::NEG_INFINITY), |Self(lo, hi), v| {
+                Self(lo.min(v), hi.max(v))
+            })
+    }
+    fn at(self, v: f64) -> f32 {
+        let Self(lo, hi) = self;
+        if hi <= lo {
+            return 0.5;
+        }
+        let k = if (hi - lo).is_finite() { 1. } else { 0.5 };
+        ((v * k - lo * k) / (hi * k - lo * k)) as f32
+    }
+}
+impl Numbers {
+    fn signed(&self, v: f64) -> String {
+        let value = self.value(v);
+        if v > 0. && v.is_finite() {
+            format!("+{value}")
+        } else {
+            value
         }
     }
 }

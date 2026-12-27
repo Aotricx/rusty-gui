@@ -11,6 +11,7 @@ caption: Tap a row or use the arrow keys to inspect it.
 | --- | --- |
 | Who is furthest from their goal? | [Goals](#goals) |
 | Which stage loses the most people? | [Funnel](#funnel) |
+| Which values rose or fell, and by how much? | [Period comparison](#period-comparison) |
 
 Each `SeriesChart` exposes a table with named cells for screen readers. Give a large chart a finite height to page through the data without a second scroll area. Only visible rows are laid out and painted. Page Up, Page Down or the header arrows turn pages. Home and End jump to the ends. Read `active()` for the current selection and `take_pressed()` for activation. Both return the original zero-based index.
 
@@ -54,3 +55,21 @@ let chart = SeriesChart::funnel("Visits", [("Viewed", 200), ("Applied", 75)]);
 ```
 
 Tap a row or use the arrow keys and Enter to select it. The pale band shows the previous count. The table includes stepwise and overall conversion. A zero base gives no percentage.
+
+## Period comparison
+
+Which values rose or fell, and by how much?
+
+```shot
+name: widget-periods
+frame: window
+alt: Spring and summer trail visits connected by lines with signed changes
+```
+
+```rust
+use rusty_gui::SeriesChart;
+
+let chart = SeriesChart::periods("Visits", ["May", "June"], [("Mill", 475., 870.)]);
+```
+
+Tap a row or use the arrow keys and Enter to select it. Open circles mark the earlier period and solid dots the later one. Changes are signed differences in the original units. A nonfinite reading makes the pair unavailable.

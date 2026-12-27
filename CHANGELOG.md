@@ -15,6 +15,8 @@
 - **Media cues** `RangeSlider::with_named_markers` identifies cuts and `with_kept_length` shows how much remains. [Studio](docs/site/studio.md)
 - **Group scheduling** `Availability::with_people` shows busy times by person and offers common openings. [Studio](docs/site/studio.md)
 - **`SeriesChart::funnel`** shows how many people go on from stage to stage, and names the stage that loses the most.
+- `SeriesChart::periods` links earlier and later readings and shows the signed change. Funnel shares now use consistent precision.
+- `SeriesChart::funnel` — Which stage loses the most people?
 - `SeriesChart::goals` compares actuals with optional goals. A check means reached. Use `most_behind_first()` to order by shortfall. Selection indices still refer to the input.
 - **`TideChart`** compares consecutive tide turns by time and water level.
 - **`DaylightPanel`** draws the path from sunrise to sunset and counts daylight across midnight.
