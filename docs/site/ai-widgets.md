@@ -476,3 +476,21 @@ cargo run --release --example gallery -- --section workbench
 ```
 
 `--widget` takes any of the names above in lowercase with hyphens. [`examples/gallery/workbench.rs`](../../examples/gallery/workbench.rs) shows how each one is fed.
+
+## Confidence gap
+
+Use `MoodMeter::unknown` for a missing reading. `reading()` distinguishes missing data from zero. Call `set_value` when the measurement arrives and `clear_reading` if it expires.
+
+Run `cargo run --example ai_workbench -- --widget confidence-gap` to try it. Add `--compact --light --snapshot confidence-gap.png` for a phone preview.
+
+## Revised plan
+
+`Plan::revise` replaces a checklist in place, keeps it open or closed and shows why the next steps changed. Supply the current state of each step, then use `set_step_state` as work finishes.
+
+Run `cargo run --example ai_workbench -- --widget revised-plan` to try it. Add `--compact --light --snapshot revised-plan.png` for a phone preview.
+
+## Sentence trail
+
+`RetrievalView::with_claim(sentence, [1, 3])` traces a sentence to the passages cited under those numbers. Switch between Evidence and Used to compare its sources with the rest of the answer. A citation records attribution and makes no claim about truth.
+
+Run `cargo run --example ai_workbench -- --widget sentence-trail` to try it. Add `--compact --light --snapshot sentence-trail.png` for a phone preview.

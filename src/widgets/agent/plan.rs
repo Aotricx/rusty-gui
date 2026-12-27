@@ -33,6 +33,7 @@ pub struct Plan {
     shell: Shell,
     title: String,
     description: Option<String>,
+    revision: String,
     steps: Vec<PlanStep>,
     open: bool,
     streaming: bool,
@@ -47,6 +48,7 @@ impl Plan {
             shell: Shell::new(),
             title: title.into(),
             description: None,
+            revision: String::new(),
             steps: Vec::new(),
             open: true,
             streaming: false,
@@ -80,6 +82,12 @@ impl Plan {
     /// Appends a step while the plan streams in.
     pub fn push_step(&mut self, step: PlanStep) {
         self.steps.push(step);
+    }
+    /// Replace the live checklist without changing its disclosure or streaming state.
+    /// Supply the new status of each step and a brief explanation of the change.
+    pub fn revise(&mut self, steps: Vec<PlanStep>, reason: impl AsRef<str>) {
+        self.steps = steps;
+        self.revision = super::workbench::bounded(reason.as_ref(), super::workbench::MAX_NAME);
     }
     /// Updates one step.
     pub fn set_step_state(&mut self, index: usize, state: ActivityState) {
@@ -165,12 +173,29 @@ impl Model for Plan {
         if self.open {
             let tx = ix + s.s2 + m.icon + s.s2;
             let tw = (ix + iw - tx - s.s2).max(1.);
+            if !self.revision.is_empty() {
+                let start = y + s.s2;
+                y = start;
+                let line = font::line_height(m.label);
+                d.strong(Rect::new(tx, y, tw, line), "Plan changed", m.label, p.text);
+                y += line + s.s1;
+                y += d.para(tx, y, tw, &self.revision, m.copy, p.muted);
+                let rail = Rect::new(ix + s.s2 + m.icon * 0.5 - s.s0_5, start, s.s1, y - start);
+                d.rect(rail, s.s0_5, Some(p.muted), None);
+                super::workbench::announce(
+                    &mut d,
+                    1,
+                    Rect::new(tx, start, tw, y - start),
+                    &format!("Plan changed. {}", self.revision),
+                );
+                y += s.s3;
+            }
             if let Some(desc) = &self.description {
                 y += m.gap;
                 y += d.para(tx, y, tw, desc, m.copy, p.muted) + s.s2;
             }
             let lh = font::line_height(m.copy);
-            for step in &self.steps {
+            for (index, step) in self.steps.iter().enumerate() {
                 y += s.s1;
                 let h = d.para(
                     tx,
@@ -187,7 +212,7 @@ impl Model for Plan {
                 let row = Rect::new(ix, y, iw, h.max(lh));
                 d.stop(
                     Stop::new(
-                        1000 + d.cmds.len() as u64,
+                        1000 + index as u64,
                         row,
                         format!("{}, {}", step.text, step.state.label()),
                     )

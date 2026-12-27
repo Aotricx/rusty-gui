@@ -101,6 +101,7 @@ pub struct MoodMeter {
     id: WidgetId,
     scale: MoodScale,
     value: f32,
+    known: bool,
     shown: Animated<f32>,
     reasons: Vec<MoodReason>,
     open: bool,
@@ -132,6 +133,7 @@ impl MoodMeter {
             id: WidgetId::next(),
             scale,
             value,
+            known: true,
             shown: Animated::new(value, Pace::Slow, Easing::EaseInOutCubic),
             reasons: Vec::new(),
             open: false,
@@ -167,16 +169,40 @@ impl MoodMeter {
             })
             .collect();
     }
+    /// No measurement yet. The reasons can still explain why.
+    #[must_use]
+    pub fn unknown(scale: MoodScale) -> Self {
+        Self {
+            known: false,
+            ..Self::new(scale, 0.)
+        }
+    }
+    /// Withdraw a stale reading immediately.
+    pub fn clear_reading(&mut self) {
+        self.known = false;
+        self.value = 0.;
+        self.shown.snap_to(0.);
+    }
+    /// The measurement, if available.
+    #[must_use]
+    pub fn reading(&self) -> Option<f32> {
+        self.known.then_some(self.value)
+    }
     /// Changes the reading. The face eases to its new look.
     pub fn set_value(&mut self, value: f32) {
         self.value = tidy(value);
+        if !self.known {
+            self.known = true;
+            self.shown.snap_to(self.value);
+            return;
+        }
         let motion = crate::theme::Motion {
             reduced: !self.motion,
             ..Default::default()
         };
         self.shown.set_target(self.value, &motion);
     }
-    /// Current reading.
+    /// Numeric value, or zero if unknown. Use [Self::reading] to distinguish these.
     #[must_use]
     pub fn value(&self) -> f32 {
         self.value
@@ -184,7 +210,11 @@ impl MoodMeter {
     /// Word for the current step.
     #[must_use]
     pub fn word(&self) -> &'static str {
-        self.scale.words()[self.step()]
+        if self.known {
+            self.scale.words()[self.step()]
+        } else {
+            "Unknown"
+        }
     }
     /// Whether the reasons show.
     #[must_use]
@@ -409,7 +439,11 @@ impl Widget for MoodMeter {
         self.shown.advance(0., &t.motion);
         self.bounds = r;
         self.header = Rect::new(r.x, r.y, r.width, Self::header_height(ctx).min(r.height));
-        let said = format!("{}, {:.0}%", self.word(), self.value * 100.);
+        let said = if self.known {
+            format!("{}, {:.0}%", self.word(), self.value * 100.)
+        } else {
+            self.word().to_owned()
+        };
         let mut s = Semantics::new(if self.can_open() {
             AccessRole::Button
         } else {
@@ -492,9 +526,22 @@ impl Widget for MoodMeter {
         let mut digest = Digest::new(self.scale as u64);
         digest.inks(&inks);
         digest.add((value * 512.).round() as u64);
-        picture(c, &self.cache, face, digest, ctx, |frame| {
-            centered(frame, face, |pen| draw_face(pen, &inks, self.scale, value));
-        });
+        if self.known {
+            picture(c, &self.cache, face, digest, ctx, |frame| {
+                centered(frame, face, |pen| draw_face(pen, &inks, self.scale, value));
+            });
+        } else {
+            c.fill_rounded_rect(face, CornerRadii::all(side * 0.5), p.surface_sunken);
+            line_label(
+                c,
+                face,
+                "?",
+                t.type_scale.heading,
+                FontWeight::SemiBold,
+                p.muted,
+                true,
+            );
+        }
         let arrow = if self.can_open() { s.s6 } else { 0. };
         let x = face.right() + s.s2;
         let width = (h.right() - s.s2 - arrow - x).max(0.);
@@ -534,7 +581,7 @@ impl Widget for MoodMeter {
             c.stroke_rounded_rect(r, pill, t.border_width(), p.border);
             let part = (value * STEPS as f32 - n as f32).clamp(0., 1.);
             let filled = (w * part).max(if n == 0 { bar } else { 0. });
-            if filled > 0.5 {
+            if self.known && filled > 0.5 {
                 c.fill_rounded_rect(
                     Rect::new(r.x, r.y, filled.max(bar.min(w)), bar),
                     pill,
