@@ -45,12 +45,11 @@ fn turn_view(thread: &Thread, i: usize, approvals: &Approvals) -> Box<dyn Widget
         Turn::Me { text, files, .. } => {
             let mut body = Column::new().with_gap(s.s1).push(Text::new(text));
             if !files.is_empty() {
-                for file in files {
-                    body = body.push(
-                        Text::new(format!("{} · {}", file.name, size(file.bytes)))
-                            .tone(Tone::Neutral),
-                    );
-                }
+                body = body.push(AttachmentTray::new(files.iter().enumerate().map(
+                    |(index, file)| {
+                        AttachmentItem::new(index.to_string(), &file.name).with_size(file.bytes)
+                    },
+                )));
             }
             Box::new(MessageBubble::new(BubbleSide::Outgoing, body))
         }
@@ -132,7 +131,8 @@ pub struct Assistant {
     attach: Shared<MenuButton>,
     input: Shared<PromptInput>,
     draft: Slot,
-    staged: HashMap<u64, Vec<String>>,
+    staged: HashMap<u64, Vec<Attached>>,
+    layers: Rc<RefCell<LayerStack>>,
 }
 
 impl Assistant {
@@ -147,7 +147,7 @@ impl Assistant {
         let search = shared(
             SearchField::new()
                 .with_label("Find a thread")
-                .with_placeholder("Find a thread"),
+                .with_placeholder("Search threads"),
         );
         let empty = slot(Space::fixed(0., 0.));
         let threads = Column::new()
@@ -165,18 +165,7 @@ impl Assistant {
             )
             .with_layers(layers.clone()),
         );
-        let attach = shared(
-            MenuButton::new(
-                "Attach",
-                desk.store
-                    .borrow()
-                    .files
-                    .iter()
-                    .filter(|f| f.what != Stored::Folder)
-                    .map(|f| MenuItem::action(&f.name, &f.name)),
-            )
-            .with_layers(layers),
-        );
+        let attach = shared(MenuButton::new("Attach", []));
         let approvals = Approvals::default();
         let again = shared(Button::new("Try again").with_variant(ButtonVariant::Ghost));
         let offline = slot(Space::fixed(0., 0.));
@@ -217,6 +206,7 @@ impl Assistant {
             connect: shared(Button::new("Reconnect")),
             model,
             attach,
+            layers,
             input: shared(PromptInput::new()),
             draft,
             staged: HashMap::new(),
@@ -229,10 +219,7 @@ impl Assistant {
         if self.open == Some(id) {
             return;
         }
-        if let Some(old) = self.open.replace(id) {
-            self.staged
-                .insert(old, self.input.borrow().attachments().to_vec());
-        }
+        self.open = Some(id);
         self.approvals.borrow_mut().clear();
         self.model
             .borrow_mut()
@@ -242,9 +229,15 @@ impl Assistant {
         self.input = shared(
             PromptInput::new()
                 .with_label("Ask the assistant")
-                .with_placeholder("Ask the assistant")
+                .with_placeholder("Ask a question…")
                 .with_value(&thread.draft)
-                .with_attachments(self.staged.remove(&id).unwrap_or_default())
+                .with_attachments(
+                    self.staged
+                        .get(&id)
+                        .into_iter()
+                        .flatten()
+                        .map(|file| file.name.clone()),
+                )
                 .with_tool(self.attach.clone())
                 .with_model_selector(self.model.clone()),
         );
@@ -274,6 +267,19 @@ impl Assistant {
             .with_label("Conversation")
             .with_reading_position(ReadingPosition::open(None));
         self.sync(thread);
+        // Open a saved answer at its question. A live answer follows the end
+        // until the reader scrolls back. Pending decisions take priority.
+        if let Some(i) = thread.turns.iter().position(waiting) {
+            self.history.borrow_mut().scroll_to(&i, RowAlign::End);
+        } else if !self.streaming {
+            if let Some(i) = thread
+                .turns
+                .iter()
+                .rposition(|turn| matches!(turn, Turn::Me { .. }))
+            {
+                self.history.borrow_mut().scroll_to(&i, RowAlign::Start);
+            }
+        }
         self.list
             .borrow_mut()
             .set_selected_id(Some(&id.to_string()));
@@ -302,34 +308,20 @@ impl Assistant {
 
     fn send(&mut self, id: u64, question: Submission) {
         let mut data = self.desk.store.borrow_mut();
-        let files: Vec<_> = question
-            .attachments
-            .iter()
-            .filter_map(|name| {
-                data.files
-                    .iter()
-                    .find(|f| f.name == *name)
-                    .map(|f| Attached::new(name, f.bytes))
-            })
-            .collect();
-
-        if !data.online
-            || files.len() != question.attachments.len()
-            || !data.ask_with(id, &question.text, files)
-        {
-            self.desk.trouble(if !data.online {
-                "Reconnect to ask the assistant."
-            } else {
-                "Could not send. Check the thread and attachments."
-            });
-            {
-                let mut input = self.input.borrow_mut();
-                input.set_value(question.text);
-                for name in question.attachments {
-                    input.add_attachment(name);
-                }
-            }
+        let files = self.staged.remove(&id).unwrap_or_default();
+        if data.online && data.ask_with(id, &question.text, files.clone()) {
+            return;
         }
+        if data.online {
+            self.desk
+                .trouble("Could not send. Check the thread and try again.");
+        }
+        let mut input = self.input.borrow_mut();
+        input.set_value(question.text);
+        for file in &files {
+            input.add_attachment(&file.name);
+        }
+        self.staged.insert(id, files);
     }
 
     fn retry(&self, id: u64) {
@@ -385,10 +377,35 @@ impl Screen for Assistant {
                 }
             }
         }
-        if let Some(name) = self.attach.borrow_mut().take_activated() {
-            let mut input = self.input.borrow_mut();
-            if !input.attachments().contains(&name) {
-                input.add_attachment(name);
+        let picked = self
+            .attach
+            .borrow_mut()
+            .take_activated()
+            .and_then(|key| key.parse().ok());
+        if let Some(key) = picked {
+            let data = self.desk.store.borrow();
+            if let Some(file) = data.file(key) {
+                let mut input = self.input.borrow_mut();
+                let mut name = file.name.clone();
+                if data
+                    .files
+                    .iter()
+                    .any(|f| f.id != key && f.name == file.name)
+                {
+                    name = data
+                        .path(Some(key))
+                        .iter()
+                        .map(|entry| entry.name.as_str())
+                        .collect::<Vec<_>>()
+                        .join(" / ");
+                }
+                if !input.attachments().contains(&name) {
+                    self.staged
+                        .entry(id)
+                        .or_default()
+                        .push(Attached::new(&name, file.bytes));
+                    input.add_attachment(name);
+                }
             }
             root.repaint();
         }
@@ -399,7 +416,7 @@ impl Screen for Assistant {
             self.retry(id);
         } else if self.input.borrow_mut().take_stop_requested() {
             self.desk.store.borrow_mut().stop(id);
-            self.desk.say("Stopped", None);
+            root.repaint();
         }
         let mut data = self.desk.store.borrow_mut();
         self.approvals.borrow_mut().retain(|&i, card| {
@@ -421,8 +438,11 @@ impl Screen for Assistant {
             root.repaint();
             false
         });
+        let input = self.input.borrow();
+        if let Some(files) = self.staged.get_mut(&id) {
+            files.retain(|file| input.attachments().contains(&file.name));
+        }
         if let Some(thread) = data.thread_mut(id) {
-            let input = self.input.borrow();
             if thread.draft != input.value() {
                 thread.draft = input.value().to_owned();
             }
@@ -494,9 +514,29 @@ impl Screen for Assistant {
     }
 
     fn open(&mut self, target: &Target) {
+        // A file may have been renamed or moved while this screen was away.
+        let store = self.desk.store.clone();
+        let data = store.borrow();
+        let files = data.files.iter().filter(|f| f.what != Stored::Folder);
+        let items = files.map(|file| {
+            let mut label = file.name.clone();
+            if data
+                .files
+                .iter()
+                .any(|f| f.id != file.id && f.name == label)
+            {
+                label = data
+                    .path(Some(file.id))
+                    .iter()
+                    .map(|entry| entry.name.as_str())
+                    .collect::<Vec<_>>()
+                    .join(" / ");
+            }
+            MenuItem::action(file.id.to_string(), label)
+        });
+        *self.attach.borrow_mut() =
+            MenuButton::new("Attach", items).with_layers(self.layers.clone());
         if let Target::Thread(id) = target {
-            let store = self.desk.store.clone();
-            let data = store.borrow();
             if let Some(thread) = data.threads.iter().find(|t| t.id == *id) {
                 self.show(thread);
                 self.columns.borrow_mut().show(1);

@@ -177,7 +177,15 @@ fn assistant_phone_returns_to_threads_and_restores_the_draft() {
     press(&mut host, "Names for the evening");
     press(&mut host, "Ask the assistant");
     host.type_text("A fourth name");
-    press(&mut host, "Back");
+    use rusty_gui::{AccessAction, AccessActionKind, BackPhase};
+    let page = host
+        .accessibility_tree()
+        .iter()
+        .find(|n| n.actions.contains(&AccessActionKind::Back))
+        .unwrap()
+        .id;
+    host.perform_accessibility_action(page, &AccessAction::Back(BackPhase::Done));
+    settle(&mut host);
     press(&mut host, "A shorter text about the tides");
     assert!(!there(&mut host, "More"));
     press(&mut host, "Back");
@@ -243,7 +251,7 @@ fn assistant_can_show_what_the_calendar_tool_returned() {
         &mut host,
         "Read the calendar, Completed, Today, 9:00 to 18:00",
     );
-    assert!(there(&mut host, "Copy output"));
+    assert!(there(&mut host, "Copy result"));
 }
 
 #[test]
@@ -251,6 +259,7 @@ fn assistant_reader_can_stay_at_the_start_while_the_answer_grows_then_jump_back(
     let (mut host, store) = start("answer", Theme::default_dark(), true);
     host.width = 360;
     settle(&mut host);
+    press(&mut host, "Jump to latest");
     press(&mut host, "Try again");
     host.dispatch(&Event::Scroll {
         pos: Point::new(150., 310.),
