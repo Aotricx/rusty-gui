@@ -88,35 +88,47 @@ impl Context {
     fn of(hwnd: Handle) -> Option<Self> {
         // SAFETY: a plain call, null when the window has none.
         let context = unsafe { ImmGetContext(hwnd) };
-        (!context.is_null()).then_some(Self(hwnd, context))
+        if context.is_null() {
+            return None;
+        }
+        Some(Self(hwnd, context))
     }
 
-    fn bytes(&self, what: u32) -> Vec<u8> {
+    fn bytes(&self, what: u32) -> Option<Vec<u8>> {
         // SAFETY: the first call only counts. The second writes at most what was counted.
         unsafe {
-            let size = ImmGetCompositionStringW(self.1, what, null_mut(), 0).max(0) as usize;
-            let mut bytes = vec![0_u8; size];
+            let size =
+                usize::try_from(ImmGetCompositionStringW(self.1, what, null_mut(), 0)).ok()?;
+            if size == 0 {
+                return Some(Vec::new());
+            }
+            let mut bytes = Vec::<u8>::new();
+            bytes.try_reserve_exact(size).ok()?;
+            bytes.resize(size, 0);
             let read =
                 ImmGetCompositionStringW(self.1, what, bytes.as_mut_ptr().cast(), size as u32);
-            bytes.truncate(read.max(0) as usize);
-            bytes
+            let read = usize::try_from(read).ok()?;
+            (read == size).then_some(bytes)
         }
     }
 
-    fn text(&self, what: u32) -> String {
-        let units: Vec<u16> = self
-            .bytes(what)
+    fn text(&self, what: u32) -> Option<String> {
+        let bytes = self.bytes(what)?;
+        if bytes.len() % 2 != 0 {
+            return None;
+        }
+        let units: Vec<u16> = bytes
             .chunks_exact(2)
             .map(|b| u16::from_ne_bytes([b[0], b[1]]))
             .collect();
-        String::from_utf16_lossy(&units)
+        String::from_utf16(&units).ok()
     }
 
     /// The caret in the composed text, in UTF-16 units.
-    fn cursor(&self) -> usize {
+    fn cursor(&self) -> Option<usize> {
         // SAFETY: this question is answered with the number itself.
         let at = unsafe { ImmGetCompositionStringW(self.1, GCS_CURSORPOS, null_mut(), 0) };
-        (at & 0xffff) as usize
+        usize::try_from(at).ok()
     }
 }
 
@@ -129,11 +141,11 @@ impl Drop for Context {
 
 /// The part that the person is choosing characters for, which a converting input method marks with
 /// 1 or 3, or else the caret.
-fn chosen(marks: &[u8], cursor: usize) -> Range<usize> {
+fn chosen(marks: &[u8], cursor: Option<usize>) -> Option<Range<usize>> {
     let is_chosen = |mark: &u8| matches!(mark, 1 | 3);
     match marks.iter().position(is_chosen) {
-        Some(from) => from..from + marks[from..].iter().take_while(|m| is_chosen(m)).count(),
-        None => cursor..cursor,
+        Some(from) => Some(from..from + marks[from..].iter().take_while(|m| is_chosen(m)).count()),
+        None => cursor.map(|at| at..at),
     }
 }
 
@@ -157,26 +169,48 @@ impl Typing {
             }
             WM_IME_ENDCOMPOSITION => Some(self.composition.cancel()),
             WM_IME_COMPOSITION => {
-                let flags = flags as u32;
-                let mut events = Vec::new();
                 let context = Context::of(hwnd)?;
-                if flags & GCS_RESULTSTR != 0 {
-                    let text = context.text(GCS_RESULTSTR);
-                    if !text.is_empty() {
-                        events.extend(self.composition.insert(text, None));
-                    }
-                }
-                if flags & GCS_COMPSTR != 0 {
-                    let marked = chosen(&context.bytes(GCS_COMPATTR), context.cursor());
-                    let text = context.text(GCS_COMPSTR);
-                    events.extend(self.composition.mark(text, Some(marked), None));
-                } else if flags & GCS_RESULTSTR == 0 && flags == 0 {
-                    events.extend(self.composition.cancel());
-                }
-                Some(events)
+                Some(self.update(
+                    flags as u32,
+                    |what| context.text(what),
+                    || {
+                        let marks = context.bytes(GCS_COMPATTR).unwrap_or_default();
+                        chosen(&marks, context.cursor())
+                    },
+                ))
             }
             _ => None,
         }
+    }
+
+    fn update(
+        &mut self,
+        flags: u32,
+        text: impl Fn(u32) -> Option<String>,
+        selection: impl FnOnce() -> Option<Range<usize>>,
+    ) -> Vec<Event> {
+        if flags == 0 {
+            return self.composition.cancel();
+        }
+        let mut events = Vec::new();
+        if flags & GCS_RESULTSTR != 0 {
+            if let Some(result) = text(GCS_RESULTSTR).filter(|s| !s.is_empty()) {
+                events.extend(self.composition.insert(result, None));
+            }
+        }
+        // Windows flags only the parts that changed. A caret move can
+        // leave the preedit string untouched.
+        let preedit = if flags & GCS_COMPSTR != 0 {
+            text(GCS_COMPSTR)
+        } else if flags & (GCS_COMPATTR | GCS_CURSORPOS) != 0 {
+            self.composition.marked().map(str::to_owned)
+        } else {
+            None
+        };
+        if let Some(preedit) = preedit {
+            events.extend(self.composition.mark(preedit, selection(), None));
+        }
+        events
     }
 
     /// Keeps what is being composed as text, before a click or another window takes the focus.
@@ -275,12 +309,29 @@ impl Typing {
 
 #[cfg(test)]
 mod tests {
-    use super::chosen;
+    use super::*;
+
+    #[test]
+    fn the_ime_can_move_the_caret_and_conversion_without_retyping() {
+        let mut typing = Typing::default();
+        typing.update(GCS_COMPSTR, |_| Some("東京".into()), || Some(2..2));
+        for (flags, marked, expected) in [(GCS_CURSORPOS, 1..1, 3..3), (GCS_COMPATTR, 0..1, 0..3)] {
+            let events = typing.update(flags, |_| None, || Some(marked));
+            assert!(matches!(
+                events.as_slice(),
+                [Event::Ime(crate::ImeEvent::Preedit { text, selection: Some(range), .. })]
+                    if text == "東京" && *range == expected
+            ));
+        }
+        // A failed query is not an empty composition.
+        typing.update(GCS_COMPSTR, |_| None, || Some(0..0));
+        assert_eq!(typing.composition.marked(), Some("東京"));
+    }
 
     #[test]
     fn the_part_being_converted_is_marked_and_else_the_caret() {
-        assert_eq!(chosen(&[0, 0, 0], 2), 2..2);
-        assert_eq!(chosen(&[2, 1, 1, 2], 4), 1..3);
-        assert_eq!(chosen(&[], 0), 0..0);
+        assert_eq!(chosen(&[0, 0, 0], Some(2)), Some(2..2));
+        assert_eq!(chosen(&[2, 1, 1, 2], Some(4)), Some(1..3));
+        assert_eq!(chosen(&[], None), None);
     }
 }
