@@ -52,18 +52,15 @@ impl Mark for Pair {
     fn draw(&self, c: &mut Canvas<'_>, p: Plot<'_>) {
         let (a, b) = (self.scale.at(self.a), self.scale.at(self.b));
         let s = p.t.spacing;
-        // Separate close readings vertically without moving them along the scale.
-        let offset = if (p.x(a) - p.x(b)).abs() < s.s3 && a != b {
-            s.s1_5.min((p.r.height / 2. - s.s1_5).max(0.))
-        } else {
-            0.
-        };
-        let start = Point::new(p.x(a), p.r.center().y - offset);
-        let end = Point::new(p.x(b), p.r.center().y + offset);
+        let start = Point::new(p.x(a), p.r.center().y);
+        let end = Point::new(p.x(b), p.r.center().y);
         p.bar(c, 0., 1., p.t.border_width(), p.t.palette.border_subtle);
         c.draw_line(start, end, s.s1, p.ink);
         c.fill_circle(start, s.s1_5, p.t.palette.muted);
         c.fill_circle(start, s.s1, p.t.palette.surface);
+        if (end.x - start.x).abs() < s.s3 && a != b {
+            c.fill_circle(end, s.s2, p.t.palette.surface);
+        }
         c.fill_circle(end, if a == b { s.s0_5 } else { s.s1_5 }, p.ink);
     }
 }
