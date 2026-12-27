@@ -164,6 +164,38 @@ pub(super) fn route(from: End, to: End) -> Vec<P> {
     out
 }
 
+fn fixed(e: &Element) -> impl Iterator<Item = usize> + '_ {
+    e.extras
+        .iter()
+        .find(|(key, _)| key == "fixedSegments")
+        .and_then(|(_, v)| v.as_array())
+        .into_iter()
+        .flatten()
+        .filter_map(|v| v.get("index")?.as_f64().map(|i| i as usize))
+        .filter(|&i| i >= 2 && i < e.points.len().saturating_sub(1))
+}
+
+// Excalidraw stores the end index and both relative points of each run the person moved.
+pub(super) fn fix(e: &mut Element, index: Option<usize>) {
+    use JsonValue::{Array, Number, Object};
+    let point = |(x, y)| Array(vec![Number(x), Number(y)]);
+    let mut indices = fixed(e).chain(index).collect::<Vec<_>>();
+    indices.sort_unstable();
+    indices.dedup();
+    let rows = indices
+        .into_iter()
+        .map(|i| {
+            Object(vec![
+                ("index".into(), Number(i as f64)),
+                ("start".into(), point(e.points[i - 1])),
+                ("end".into(), point(e.points[i])),
+            ])
+        })
+        .collect();
+    e.extras.retain(|(key, _)| key != "fixedSegments");
+    e.extras.push(("fixedSegments".into(), Array(rows)));
+}
+
 /// Where on the box of a shape an arrow holds on, each 0 to 1, as Excalidraw stores it.
 fn held(b: &Binding) -> Option<P> {
     let (_, JsonValue::Array(v)) = b.extras.iter().find(|(k, _)| k == "fixedPoint")? else {
@@ -283,10 +315,28 @@ impl DiagramState {
         if (from.at.0 - to.at.0).hypot(from.at.1 - to.at.1) < 0.5 {
             return;
         }
-        let way = route(from, to);
+        let pinned = fixed(e).next().is_some();
+        let way = if pinned {
+            let mut path: Vec<_> = e.points.iter().map(|p| (e.x + p.0, e.y + p.1)).collect();
+            let last = path.len() - 1;
+            for (tip, next, at) in [(0, 1, from.at), (last, last - 1, to.at)] {
+                if path[tip].0 == path[next].0 {
+                    path[next].0 = at.0;
+                } else {
+                    path[next].1 = at.1;
+                }
+                path[tip] = at;
+            }
+            path
+        } else {
+            route(from, to)
+        };
         if let Some(e) = self.scene.element_mut(id) {
             e.angle = 0.;
             set_linear_points(e, &way);
+            if pinned {
+                fix(e, None);
+            }
         }
     }
 }

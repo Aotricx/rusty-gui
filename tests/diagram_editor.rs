@@ -1728,3 +1728,102 @@ fn a_picture_is_cut_by_its_edges_slides_behind_them_and_comes_back_whole() {
     assert_eq!(rusty_gui::diagram::Crop::of(&e), None);
     assert!(near(e.width, 40., 0.1) && near(e.height, 20., 0.1), "{e:?}");
 }
+
+#[test]
+fn laser_leaves_a_fading_trail_without_editing_the_drawing() {
+    for dark in [true, false] {
+        for compact in [true, false] {
+            let theme = if dark {
+                Theme::default_dark()
+            } else {
+                Theme::default_light()
+            };
+            let mut r = Rig::themed(Scene::parse(FIXTURE).unwrap(), theme, compact);
+            if compact {
+                r.h.width = 375;
+                r.h.height = 812;
+            }
+            r.h.scale_factor = 2.;
+            r.h.layout();
+            r.reset_view();
+            r.focus();
+            r.ch('k');
+            assert_eq!(r.st().tool().label(), "Laser pointer");
+            let before = r.st().to_json();
+            r.move_to((284., 335.));
+            // Watch the trail itself, away from the toolbar's keyboard focus ring.
+            let at = r.at((202., 304.));
+            let ink = |r: &mut Rig| {
+                let pix = r.h.render();
+                let offset = ((at.y * pix.scale_factor) as usize * pix.width as usize
+                    + (at.x * pix.scale_factor) as usize)
+                    * 4;
+                pix.data[offset..offset + 4].to_vec()
+            };
+            let still = ink(&mut r);
+            r.down_at((125., 330.));
+            r.move_to((202., 304.));
+            r.move_to((284., 335.));
+            assert_ne!(ink(&mut r), still);
+            assert!(r.h.audit().is_empty(), "{:?}", r.h.audit());
+            if let Ok(dir) = std::env::var("DIAGRAM_EVIDENCE") {
+                r.h.render_to_png(format!("{dir}/laser-{dark}-{compact}.png"))
+                    .unwrap();
+            }
+            r.up_at((284., 335.));
+            assert!(r.h.widget.wants_tick());
+            r.h.dispatch(&Event::Tick { dt_ms: 500. });
+            assert!(!r.h.widget.wants_tick());
+            assert_eq!(ink(&mut r), still);
+            assert_eq!(before, r.st().to_json());
+            r.key(Key::Escape);
+            assert_eq!(r.st().tool(), Tool::Select);
+            r.press_button("Laser pointer (K)");
+            assert_eq!(r.st().tool().label(), "Laser pointer");
+        }
+    }
+}
+
+#[test]
+fn moving_a_middle_elbow_segment_keeps_both_ends_and_undo_restores_it() {
+    let mut arrow = Element::new("turn", ElementKind::Arrow, 1);
+    arrow.elbowed = true;
+    arrow.x = 380.;
+    arrow.y = 180.;
+    arrow.points = vec![
+        (0., 0.),
+        (100., 0.),
+        (100., 110.),
+        (220., 110.),
+        (220., 220.),
+    ];
+    arrow.fit_to_points();
+    let original = arrow.points.clone();
+    let mut scene = empty_scene();
+    scene.elements.push(arrow);
+    let mut r = Rig::new(scene);
+    r.reset_view();
+    r.select(&["turn"]);
+    r.drag((480., 235.), (510., 240.));
+    r.drag((555., 290.), (560., 325.));
+    let moved = Scene::parse(&r.st().to_json()).unwrap();
+    let turn = moved.element("turn").unwrap();
+    assert!(
+        turn.extras
+            .iter()
+            .any(|(k, v)| k == "fixedSegments" && v.as_array().is_some_and(|rows| rows.len() == 2))
+    );
+    assert_eq!(
+        turn.points,
+        [
+            (0., 0.),
+            (130., 0.),
+            (130., 145.),
+            (220., 145.),
+            (220., 220.)
+        ]
+    );
+    r.cmd('z');
+    r.cmd('z');
+    assert_eq!(r.el("turn").points, original);
+}
