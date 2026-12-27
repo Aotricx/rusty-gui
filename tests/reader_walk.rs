@@ -120,7 +120,7 @@ fn walk(section: &'static str) -> (usize, Vec<String>) {
 #[test]
 fn arrows_move_the_reader_with_the_picture() {
     let pages = SECTIONS.iter().filter(|(id, ..)| !MOVING.contains(id));
-    let shelves = ["glance-body", "glance-home"];
+    let shelves = ["glance-body", "glance-home", "glance-time"];
     let pages: Vec<_> = pages
         .map(|&(id, ..)| id)
         .chain(shelves)
