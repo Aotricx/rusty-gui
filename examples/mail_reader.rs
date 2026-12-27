@@ -31,14 +31,31 @@ fn main() -> Result<(), String> {
             )
         })
         .count();
-    let mail = EmailView::html("Field review", "Grace Hopper", LETTER)
-        .with_sent_at("09:15")
-        .with_attachment("Survey.pdf");
+    let mail = shared(
+        EmailView::html("Field review", "Grace Hopper", LETTER)
+            .with_sent_at("09:15")
+            .with_header_visible(false)
+            .with_reply_actions(false)
+            .with_attachment("Survey.pdf"),
+    );
+    let privacy = format!("Remote images blocked · {remote}");
+    let status = shared(Text::new(&privacy));
     let page = Column::new()
         .with_gap(theme.spacing.s3)
-        .push(Text::new(format!("Remote images blocked · {remote}")))
-        .push(mail);
-    let root = WindowRoot::new(Scrollable::new(page));
+        .push(
+            Text::new("Field review")
+                .weight(FontWeight::SemiBold)
+                .with_scale(1.5),
+        )
+        .push(Text::new("Grace Hopper  ·  09:15"))
+        .push(mail.clone())
+        .push(status.clone());
+    let root = WindowRoot::new(Scrollable::new(page)).on_event(move |_, _| {
+        let mail = mail.borrow();
+        status
+            .borrow_mut()
+            .set_text(mail.hovered_link().unwrap_or(&privacy));
+    });
     if let Some(at) = args.iter().position(|a| a == "--snapshot") {
         let file = args.get(at + 1).ok_or("Missing file name")?;
         let mut host = HeadlessHost::new(root, theme, width, height, 2., phone);
