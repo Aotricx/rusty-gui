@@ -435,6 +435,15 @@ impl PageColumns {
                 c.tools_rect = Rect::new(right - size.width, y, size.width, high);
                 line.width = (c.tools_rect.x - s.s2 - line.x).max(0.);
             }
+            // Between Back and the tools there may be no room left, as with large letters on a
+            // phone. What a page has in place of its title then gets a line of its own.
+            let full = c.head_rect.inset(Insets::symmetric(s.s4, 0.));
+            if c.header.is_some() && line.width < full.width.min(high * 3.) {
+                line = Rect::new(full.x, r.y + head, full.width, high);
+                let head = head + high + (head - high) * 0.5;
+                c.head_rect.height = head;
+                c.body_rect = Rect::new(r.x, r.y + head, r.width, (r.height - head).max(0.));
+            }
             let p = &ctx.theme.palette;
             match &mut c.header {
                 Some(header) => {
