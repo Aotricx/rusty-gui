@@ -676,6 +676,12 @@ fn surfaces() -> Page {
                 )],
             ),
             panel(
+                "Field notes",
+                vec![single(LiveNote::new(SourceBlocks::parse(
+                    "## North shore\n\nClick a paragraph to edit it.\n\n- [ ] Count the nests",
+                )))],
+            ),
+            panel(
                 "Collections",
                 vec![
                     single(TileStrip::new(

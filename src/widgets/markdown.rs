@@ -433,6 +433,7 @@ pub struct MarkdownView {
     typeset_count: usize,
     code: Vec<CodeBlock>,
     tasks: Vec<bool>,
+    pub(super) fixed_tasks: bool,
     offset: f32,
     limit: f32,
     active: Option<usize>,
@@ -771,6 +772,7 @@ impl MarkdownView {
             typeset_count: 0,
             code,
             tasks,
+            fixed_tasks: false,
             offset: 0.,
             limit: 0.,
             active: None,
@@ -851,6 +853,10 @@ impl MarkdownView {
             self.page.actions.len().checked_sub(1)
         };
     }
+    pub(super) fn rendered(&self) -> &str {
+        &self.page.text
+    }
+
     /// Takes the latest unconsumed link activation.
     pub fn take_activated_link(&mut self) -> Option<String> {
         self.activated.take()
@@ -946,7 +952,12 @@ impl MarkdownView {
                 }
                 Action::Task(i) => {
                     let done = self.tasks.get(*i).copied().unwrap_or_default();
-                    ("Task", Semantics::new(AccessRole::Checkbox).checked(done))
+                    (
+                        "Task",
+                        Semantics::new(AccessRole::Checkbox)
+                            .checked(done)
+                            .disabled(self.fixed_tasks),
+                    )
                 }
                 Action::Copy(_) => continue,
             };
@@ -1044,7 +1055,7 @@ impl MarkdownView {
         self.compose(ctx);
         true
     }
-    fn hit(&self, p: Point) -> Option<usize> {
+    pub(super) fn hit(&self, p: Point) -> Option<usize> {
         if !self.bounds.contains_half_open(p) {
             return None;
         }
@@ -1085,6 +1096,7 @@ impl MarkdownView {
     fn activate(&mut self, a: usize) {
         match self.page.actions.get(a) {
             Some(Action::Link(url)) => self.activated = Some(url.clone()),
+            Some(&Action::Task(_)) if self.fixed_tasks => {}
             Some(&Action::Task(i)) => {
                 if let Some(task) = self.tasks.get_mut(i) {
                     *task = !*task;
