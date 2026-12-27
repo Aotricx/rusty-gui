@@ -1,13 +1,17 @@
 # Agents at work
 
-Follow a running task and see what changed. For comparisons, memory and evidence, see [Widgets for AI models](ai-widgets.md).
+Can you reach the lighthouse by noon? Press **Play** in **Cross the inlet**. Watch the plan and the calls to the ferry board and trail guide. Pause to inspect a call.
 
 ```demo
 route: agents
-title: Agents at work
+title: A run from start to end
 size: l
-caption: A field survey changes course.
+caption: At six seconds the clock stops for you. Take over, choose the ferry or the footbridge, then hand the plan back.
 ```
+
+Your choice changes the arrival time and the passage cited in the answer. Open the passage to check it, then expand a usage row for the running total. **Replay** starts over. Tap the controls or use Tab and Enter. Left and Right choose the crossing.
+
+One scripted clock drives the whole example. Waiting, pausing and finishing stop the clock. All times, sources and charges are invented. Run it alone with `cargo run --example ai_workbench -- --widget agent-run`. For comparisons, memory and evidence, see [Widgets for AI models](ai-widgets.md).
 
 | You want to | Use |
 | --- | --- |

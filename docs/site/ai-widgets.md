@@ -213,7 +213,7 @@ if let Some(omit) = list.take_retry_without() {
 }
 ```
 
-Tap a row or use Tab and Enter to open it, then activate **Try without this**. **All** opens the full list for search, edits and forgetting. A retry emits no deletion event. Call `retry_failed` if the request fails so the person can try again.
+Tap a row or use Tab and Enter to open it, then activate **Try without this**. After the retry, **Without** names the omitted memory. **Put back** restores the preceding answer locally while that memory is still available and unchanged. It keeps one previous answer. Tap the segmented control or press Left and Right to switch between **Used here** and **All**. The full list supports search, edits and forgetting. A retry emits no deletion event. Call `retry_failed` if the request fails so the person can try again.
 
 Supply the memories as they were when the answer was made and the IDs the app recorded. The list cannot infer which facts mattered. It counts missing or changed entries without attributing new text to the old answer. Try `--widget answer-memory`.
 

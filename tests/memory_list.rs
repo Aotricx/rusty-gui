@@ -440,3 +440,35 @@ fn older_answers_never_credit_missing_or_replaced_memories() {
     node(&mut h, "No memories reported");
     assert!(h.audit().is_empty());
 }
+
+#[test]
+fn put_back_restores_the_previous_answer_and_its_memories() {
+    let after = || {
+        let mut h = reduced(
+            list()
+                .with_answer("Brief answer", ["m1", "m3"])
+                .with_open("m1"),
+        );
+        click_on(&mut h, "Try without this");
+        assert_eq!(h.widget.take_retry_without().as_deref(), Some("m1"));
+        h.widget.set_answer("Detailed answer", ["m3"]);
+        h.widget
+    };
+    audit_all("successful retry", after);
+    let mut h = reduced(after());
+    node(&mut h, "Without: Prefers short");
+    assert_eq!(node(&mut h, "Used here 1").access_role, AccessRole::Radio);
+    click_on(&mut h, "All 3");
+    keys(&mut h, &[Key::ArrowLeft]);
+    assert_eq!(h.widget.visible_ids(), ["m3"]);
+    assistive_press(&mut h, "Put back");
+    node(&mut h, "Brief answer");
+    assert_eq!(h.widget.visible_ids(), ["m1", "m3"]);
+    assert!(find(&mut h, "Put back").is_none());
+    assert_eq!(h.widget.take_event(), None);
+    let mut h = reduced(after());
+    h.widget.push(MemoryEntry::new("m1", "A different fact"));
+    fit(&mut h);
+    assert!(find(&mut h, "Put back").is_none());
+    assert!(find(&mut h, "Without:").is_none());
+}

@@ -8,7 +8,8 @@ use super::{
     status_line, target_gap, width_of,
 };
 use crate::{
-    AccessRole, Event, EventResponse, FontWeight, Key, Point, Rect, Semantics, UiContext, font,
+    AccessRole, Constraints, Event, EventResponse, FontWeight, Key, Point, Rect, SegmentOption,
+    SegmentedControl, Semantics, Size, UiContext, Widget, font,
     widgets::{ButtonVariant, TextBox},
 };
 use std::{
@@ -36,6 +37,8 @@ const ANSWER: u64 = 10;
 const USED: u64 = 11;
 const ALL: u64 = 12;
 const NOTICE: u64 = 13;
+const WITHOUT: u64 = 14;
+const RESTORE: u64 = 15;
 /// Keys of a memory's parts, plus its serial number. A position would hand the focus and the held
 /// clock to a neighbor as soon as a memory above is gone.
 const ROW: u64 = 1 << 40;
@@ -144,7 +147,7 @@ struct Answer {
     reported: usize,
     only_used: bool,
     request: Option<String>,
-    waiting: bool,
+    omitting: Option<u64>,
     error: String,
 }
 
@@ -171,6 +174,8 @@ pub struct MemoryList {
     memories: Vec<MemoryEntry>,
     matches: OnceCell<Matches>,
     answer: Option<Answer>,
+    // Keep just one successful retry reversible.
+    previous: Option<(u64, Answer)>,
     // Positions are stable until expire compacts the list.
     pending: Vec<usize>,
     fields: Vec<Field>,
@@ -201,6 +206,7 @@ impl MemoryList {
             memories,
             matches: OnceCell::new(),
             answer: None,
+            previous: None,
             pending: Vec::new(),
             fields: vec![
                 Field {
@@ -236,13 +242,15 @@ impl MemoryList {
 
     /// Show another answer and its reported memory ids. Missing records are counted,
     /// never inferred. Keep an active edit in view until the person finishes.
+    /// After a requested retry that omits the selected fact, Put back restores the
+    /// preceding answer locally. No request or memory edit is needed to restore it.
     pub fn set_answer<'a>(
         &mut self,
         text: impl AsRef<str>,
         ids: impl IntoIterator<Item = &'a str>,
     ) {
         let ids: HashSet<_> = ids.into_iter().collect();
-        self.answer = Some(Answer {
+        let next = Answer {
             text: bounded(text.as_ref(), MAX_TEXT),
             serials: self
                 .memories
@@ -253,8 +261,20 @@ impl MemoryList {
             reported: ids.len(),
             only_used: self.editing.is_none(),
             request: None,
-            waiting: false,
+            omitting: None,
             error: String::new(),
+        };
+        self.previous = self.answer.replace(next).and_then(|mut old| {
+            let omitted = old.omitting.take()?;
+            let memory = self.memories.get(self.find(omitted)?)?;
+            if old.request.is_some()
+                || !old.serials.contains(&omitted)
+                || ids.contains(memory.id.as_str())
+            {
+                return None;
+            }
+            old.only_used = true;
+            Some((omitted, old))
         });
         self.matches.take();
         if self.editing.is_none() {
@@ -271,8 +291,8 @@ impl MemoryList {
 
     /// Keep the previous answer, explain a failed retry and allow another attempt.
     pub fn retry_failed(&mut self, reason: impl AsRef<str>) {
-        if let Some(a) = self.answer.as_mut().filter(|a| a.waiting) {
-            a.waiting = false;
+        if let Some(a) = self.answer.as_mut().filter(|a| a.omitting.is_some()) {
+            a.omitting = None;
             a.request = None;
             a.error = super::named(reason.as_ref(), "Could not retry");
         }
@@ -312,6 +332,9 @@ impl MemoryList {
             if old.text != memory.text {
                 if let Some(a) = &mut self.answer {
                     a.serials.remove(&old.serial);
+                    if let Some((_, before)) = &mut self.previous {
+                        before.serials.remove(&old.serial);
+                    }
                 }
             }
             memory.serial = old.serial;
@@ -451,6 +474,9 @@ impl MemoryList {
                 self.matches.take();
                 if let Some(a) = &mut self.answer {
                     a.serials.remove(&m.serial);
+                    if let Some((_, before)) = &mut self.previous {
+                        before.serials.remove(&m.serial);
+                    }
                 }
                 m.text.clone_from(&text);
                 self.events.push_back(MemoryEvent::Edited(id, text));
@@ -473,6 +499,55 @@ impl MemoryList {
     fn kept(&self) -> usize {
         self.matches().kept
     }
+    fn omitted(&self) -> Option<&MemoryEntry> {
+        let (serial, before) = self.previous.as_ref()?;
+        let memory = self.memories.get(self.find(*serial)?)?;
+        (before.serials.contains(serial) && memory.undo_ms.is_none()).then_some(memory)
+    }
+
+    // The segmented control owns the geometry and paint. Its two radio stops participate
+    // in the same keyboard order as the hosted search field and the memory rows.
+    fn filters(&self, d: &mut Doc, area: Rect, ctx: &UiContext<'_>, only_used: bool) -> f32 {
+        let disabled = self.editing.is_some();
+        let labels = [
+            format!("Used here {}", self.matches().used),
+            format!("All {}", self.kept()),
+        ];
+        let mut control = SegmentedControl::new(
+            labels
+                .iter()
+                .map(|label| SegmentOption::new(label, label).with_disabled(disabled))
+                .collect(),
+        )
+        .with_selected(&labels[usize::from(!only_used)]);
+        let size = control.measure(
+            Constraints::loose(Size::new(area.width, f32::INFINITY)),
+            ctx,
+        );
+        control.layout(
+            Rect::new(
+                area.x,
+                area.y,
+                if ctx.compact { area.width } else { size.width },
+                size.height,
+            ),
+            ctx,
+        );
+        for (i, (key, label)) in [USED, ALL].into_iter().zip(labels).enumerate() {
+            let rect = control.segment_bounds(i);
+            let on = (key == USED) == only_used;
+            let stop = Stop::new(key, rect, label)
+                .disabled(disabled)
+                .semantics(Semantics::new(AccessRole::Radio).checked(on).selected(on));
+            if self.shell.nav.hover == Some(key) {
+                control.handle_event(&Event::PointerMove(rect.center()), ctx);
+            }
+            d.stop(if on { stop } else { stop.skip_tab() });
+        }
+        d.draw(move |canvas, ctx| control.paint(canvas, ctx));
+        size.height
+    }
+
     /// Whether the clock of a forgotten memory stands still, because someone is about to undo it.
     /// A press moves focus there too, so focus only counts for someone using the keyboard.
     fn held(&self, serial: u64, ctx: &UiContext<'_>) -> bool {
@@ -662,7 +737,7 @@ impl MemoryList {
                     Stop::new(RETRY + k, button, label)
                         .described(format!("{text}. {hint}"))
                         .chrome(Chrome::Button(ButtonVariant::Primary))
-                        .disabled(answer.waiting),
+                        .disabled(answer.omitting.is_some()),
                 );
                 let remaining = w - s.s2 * 2. - width - s.s3;
                 if width_of(hint, m.label, FontWeight::Medium) <= remaining {
@@ -897,23 +972,24 @@ impl Model for MemoryList {
             d.rect(Rect::new(x + s.s1, y, s.s1, h), s.s0_5, Some(p.muted), None);
             announce(&mut d, ANSWER, Rect::new(tx, y, iw - s.s4, h), quote);
             y += h + s.s3;
-            let used = self.matches().used;
-            let here = format!("Used here {used}");
-            let all = format!("All {}", self.kept());
-            let (buttons, bh) = button_row(x, y, iw, &[&here, &all], &m, ctx);
-            for (r, (key, label, on)) in buttons
-                .into_iter()
-                .zip([(USED, here, a.only_used), (ALL, all, !a.only_used)])
-            {
+            if let Some(memory) = self.omitted() {
+                let label = "Put back";
+                let bw = super::button_width(label, &m, ctx).min(iw);
+                let description = format!("Without: {}", one_line(&memory.text));
+                let text = Rect::new(x, y, (iw - bw - s.s2).max(1.), m.row);
+                d.text(text, &description, m.label, p.muted);
+                announce(&mut d, WITHOUT, text, &description);
                 d.stop(
-                    Stop::new(key, r, label)
-                        .chrome(Chrome::Choice(on))
-                        .semantics(Semantics::new(AccessRole::Button).pressed(on))
-                        .disabled(self.editing.is_some()),
+                    Stop::new(RESTORE, Rect::new(x + iw - bw, y, bw, m.row), label)
+                        .chrome(Chrome::Button(ButtonVariant::Secondary))
+                        .described(&description)
+                        .disabled(a.omitting.is_some() || self.editing.is_some()),
                 );
+                y += m.row + s.s2;
             }
-            y += bh + s.s2;
-            let notice = if a.waiting {
+            let used = self.matches().used;
+            y += self.filters(&mut d, Rect::new(x, y, iw, m.row), ctx, a.only_used) + s.s2;
+            let notice = if a.omitting.is_some() {
                 "Trying again…".to_owned()
             } else if !a.error.is_empty() {
                 a.error.clone()
@@ -999,6 +1075,15 @@ impl Model for MemoryList {
             return None;
         };
         match (key, self.shell.nav.focus_key(ctx, self.shell.id)?) {
+            (Key::ArrowLeft | Key::ArrowRight | Key::Home | Key::End, USED | ALL) => {
+                let next = if matches!(key, Key::ArrowLeft | Key::Home) {
+                    USED
+                } else {
+                    ALL
+                };
+                self.shell.nav.focus_on(next);
+                return Some(self.activate(next, ctx));
+            }
             (Key::Escape, SEARCH) if !self.query().is_empty() => {
                 self.matches.take();
                 self.fields[0].input.set_value("");
@@ -1019,6 +1104,15 @@ impl Model for MemoryList {
                 self.save();
             }
             CANCEL => self.stop_editing(),
+            RESTORE => {
+                if self.omitted().is_some() {
+                    self.answer = self.previous.take().map(|(_, a)| a);
+                    self.matches.take();
+                    self.shown = PAGE;
+                    self.open = None;
+                    self.shell.nav.focus_on(USED);
+                }
+            }
             USED | ALL => {
                 if let Some(a) = &mut self.answer {
                     a.only_used = key == USED;
@@ -1030,11 +1124,11 @@ impl Model for MemoryList {
                 if let (Some(a), Some(i)) = (&mut self.answer, at) {
                     let mem = &self.memories[i];
                     if a.only_used
-                        && !a.waiting
+                        && a.omitting.is_none()
                         && a.serials.contains(&mem.serial)
                         && mem.undo_ms.is_none()
                     {
-                        a.waiting = true;
+                        a.omitting = Some(mem.serial);
                         a.request = Some(mem.id.clone());
                         a.error.clear();
                     }
