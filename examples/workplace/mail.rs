@@ -107,12 +107,12 @@ impl Receipt {
         Self {
             check: main_button("Check again"),
             retry: shared(Button::new("Send again").with_variant(ButtonVariant::Secondary)),
-            keep: shared(Button::new("Keep as draft").with_variant(ButtonVariant::Secondary)),
+            keep: shared(Button::new("Keep as draft").with_variant(ButtonVariant::Ghost)),
             warning: false,
         }
     }
     fn show(&self, desk: &Desk) {
-        let actions = WrapRow::new()
+        let actions = Grid::fitting(212.)
             .with_gap(space().s2)
             .push(self.check.clone())
             .push(self.retry.clone())
@@ -123,8 +123,8 @@ impl Receipt {
                 .with_description(
                     "The mail service did not confirm delivery. Your message is safe in Drafts.",
                 )
-                .with_body_height(space().s8 * 3.)
-                .with_content(actions, Some(self.check.id())),
+                .with_size(DialogSize::Lg)
+                .with_fitted_content(actions, Some(self.check.id())),
         );
     }
 }
@@ -811,13 +811,7 @@ impl Mails {
     fn compose(&mut self, draft: Draft) {
         let s = space();
         let data = self.desk.store.borrow();
-        let known: Vec<_> = data
-            .people
-            .iter()
-            .skip(1)
-            .map(|p| p.mail)
-            .chain([FERRY])
-            .collect();
+        let known: Vec<_> = data.people.iter().skip(1).map(|p| p.mail).collect();
         let field = |tags: &[String], label: &str| {
             shared(
                 TagInput::new(tags.iter().cloned())

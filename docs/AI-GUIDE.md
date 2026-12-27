@@ -328,6 +328,7 @@ that path too. Stop the clock on loss of visibility and show a still for reduced
 |---|---|---|
 | Anchored popover | `Popover<T, C>` | Collision flipping/clamping + `LayerStack` |
 | Modal dialog / sheet | `Dialog`, `Sheet`, `PromptCard`, `Overlay` | Dirty-guard support, Escape/outside dismiss via `LayerStack`, smooth `open_animated(ctx)` entrances. As high as its words; `with_body_height(128.0)` keeps room for content you draw at `body_bounds()` |
+| Dialog with custom actions | `Dialog::with_fitted_content` | Pass a row or column of buttons and the initial focus ID. The sheet fits the content. Use `close_dialog()` after a choice. |
 | Editable modal | [`Dialog::with_form`](../examples/gallery/form_modal.rs) | Give the child and initial field ID to `with_form`. Share a layer stack with pickers. In `WindowRoot`, read `take_answer`, validate, then `close_dialog()`. Set `set_dialog_dirty(true)` to confirm discard. |
 | Passive tooltip | `Tooltip` | Desktop hover + `:focus-visible`, never blocks clicks |
 | Files in a desktop app and in a browser | `FileDialog::new().choose_files()` -> `Reply<Vec<PickedFile>>`, `PickedFile::read(offset, len)`, `DropPayload::into_files()`, `SaveFile::in_downloads(name, size)`, `Transfer` for parts at once, progress, cancel and another try after a lost connection |
