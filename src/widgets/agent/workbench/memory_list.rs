@@ -149,6 +149,8 @@ pub struct MemoryList {
     title: String,
     memories: Vec<MemoryEntry>,
     matches: OnceCell<Matches>,
+    // Positions are stable until expire compacts the list.
+    pending: Vec<usize>,
     fields: Vec<Field>,
     open: Option<String>,
     editing: Option<String>,
@@ -176,6 +178,7 @@ impl MemoryList {
             title: "Memory".into(),
             memories,
             matches: OnceCell::new(),
+            pending: Vec::new(),
             fields: vec![
                 Field {
                     key: SEARCH,
@@ -218,7 +221,11 @@ impl MemoryList {
     /// Adds a memory at the end, or replaces the one with the same id.
     pub fn push(&mut self, mut memory: MemoryEntry) {
         self.matches.take();
-        if let Some(old) = self.memories.iter_mut().find(|m| m.id == memory.id) {
+        if let Some(i) = self.memories.iter().position(|m| m.id == memory.id) {
+            let old = &mut self.memories[i];
+            if old.undo_ms.is_some() {
+                self.pending.retain(|&at| at != i);
+            }
             memory.serial = old.serial;
             *old = memory;
         } else {
@@ -242,9 +249,11 @@ impl MemoryList {
     }
     /// Forgets a memory, with the usual time to undo it.
     pub fn forget(&mut self, id: &str) {
-        if let Some(m) = self.memories.iter_mut().find(|m| m.id == id) {
-            self.matches.take();
-            m.undo_ms = Some(UNDO_MS);
+        if let Some(i) = self.memories.iter().position(|m| m.id == id) {
+            if self.memories[i].undo_ms.replace(UNDO_MS).is_none() {
+                self.matches.take();
+                self.pending.push(i);
+            }
             if self.editing.as_deref() == Some(id) {
                 self.editing = None;
             }
@@ -252,10 +261,12 @@ impl MemoryList {
     }
     /// Finishes every forgotten memory now, without waiting for the time to undo.
     pub fn settle(&mut self) {
-        for m in &mut self.memories {
-            m.undo_ms = m.undo_ms.map(|_| 0.);
+        if !self.pending.is_empty() {
+            for &i in &self.pending {
+                self.memories[i].undo_ms = Some(0.);
+            }
+            self.expire();
         }
-        self.expire();
     }
     /// Ids of the memories the search shows, in the order they appear.
     #[must_use]
@@ -303,17 +314,21 @@ impl MemoryList {
     }
     fn expire(&mut self) {
         let events = &mut self.events;
-        let before = self.memories.len();
+        self.matches.take();
+        self.pending.clear();
+        let mut next = 0;
         self.memories.retain(|m| {
             let gone = m.undo_ms.is_some_and(|ms| ms <= 0.);
             if gone {
                 events.push_back(MemoryEvent::Forgotten(m.id.clone()));
+            } else {
+                if m.undo_ms.is_some() {
+                    self.pending.push(next);
+                }
+                next += 1;
             }
             !gone
         });
-        if self.memories.len() != before {
-            self.matches.take();
-        }
     }
     fn save(&mut self) -> bool {
         let value = self.fields[1].input.value();
@@ -811,7 +826,9 @@ impl Model for MemoryList {
                 }
             }
             UNDO..GONE => {
-                if let Some(m) = at.map(|i| &mut self.memories[i]) {
+                if let Some(i) = at {
+                    let m = &mut self.memories[i];
+                    self.pending.retain(|&at| at != i);
                     self.matches.take();
                     m.undo_ms = None;
                     self.shell.nav.focus_on(ROW + m.serial);
@@ -822,34 +839,33 @@ impl Model for MemoryList {
         EventResponse::HANDLED_REPAINT
     }
     fn tick(&mut self, dt_ms: f32, ctx: &UiContext<'_>) -> EventResponse {
-        let mut waiting = false;
-        let held: Vec<bool> = self
-            .memories
-            .iter()
-            .map(|m| self.held(m.serial, ctx))
-            .collect();
+        let mut due = false;
         let mut repaint = false;
-        for (m, held) in self.memories.iter_mut().zip(held) {
-            if let (Some(ms), false) = (&mut m.undo_ms, held) {
+        for &i in &self.pending {
+            if self.held(self.memories[i].serial, ctx) {
+                continue;
+            }
+            if let Some(ms) = &mut self.memories[i].undo_ms {
                 let before = (*ms / 1000.).ceil();
                 *ms -= dt_ms.max(0.);
-                waiting = true;
+                due |= *ms <= 0.;
                 // Without the shrinking line only a new second changes the picture.
                 repaint |= !ctx.theme.motion.reduced || before != (*ms / 1000.).ceil();
             }
         }
-        let n = self.memories.len();
-        self.expire();
+        if due {
+            self.expire();
+        }
+        // model_event arms the next tick from animating after expiry.
         EventResponse {
-            needs_repaint: repaint || n != self.memories.len(),
-            request_tick: waiting,
+            needs_repaint: repaint || due,
             ..EventResponse::IGNORED
         }
     }
     fn animating(&self, ctx: &UiContext<'_>) -> bool {
-        self.memories
+        self.pending
             .iter()
-            .any(|m| m.undo_ms.is_some() && !self.held(m.serial, ctx))
+            .any(|&i| !self.held(self.memories[i].serial, ctx))
     }
 }
 model_widget!(MemoryList);

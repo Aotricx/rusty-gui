@@ -152,3 +152,27 @@ fn moving_in_a_filtered_model_catalog_keeps_the_matches() {
         work
     });
 }
+
+#[test]
+fn memory_ticks_visit_only_pending_undo_rows() {
+    let rows = (0..4096)
+        .map(|i| MemoryEntry::new(i.to_string(), "Travel"))
+        .collect();
+    let mut h = host(MemoryList::new(rows));
+    h.layout();
+    let tick = Event::Tick { dt_ms: 16. };
+    let idle = bytes(|| h.dispatch(&tick));
+    h.widget.forget("1");
+    h.layout();
+    let waiting = bytes(|| h.dispatch(&tick));
+    eprintln!("{idle} idle, {waiting} waiting");
+    assert!(
+        idle < 2048 && waiting < 2048,
+        "{idle} idle, {waiting} waiting"
+    );
+    assert!(!h.dispatch(&Event::Tick { dt_ms: 8000. }).request_tick);
+    assert_eq!(
+        h.widget.take_event(),
+        Some(MemoryEvent::Forgotten("1".into()))
+    );
+}
