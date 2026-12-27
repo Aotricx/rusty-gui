@@ -301,7 +301,13 @@ mod win32 {
     unsafe extern "system" {
         fn SystemParametersInfoW(action: u32, ui: u32, data: *mut c_void, flags: u32) -> i32;
         fn RegisterClassW(class: *const Class) -> u16;
-        fn AdjustWindowRect(rect: *mut Rect, style: u32, menu: i32) -> i32;
+        fn AdjustWindowRectExForDpi(
+            rect: *mut Rect,
+            style: u32,
+            menu: i32,
+            ex_style: u32,
+            dpi: u32,
+        ) -> i32;
         fn CreateWindowExW(
             ex_style: u32,
             class: *const u16,
@@ -320,6 +326,8 @@ mod win32 {
         fn ShowWindow(hwnd: Handle, command: i32) -> i32;
         fn UpdateWindow(hwnd: Handle) -> i32;
         fn GetMessageW(msg: *mut Message, hwnd: Handle, min: u32, max: u32) -> i32;
+        #[cfg(test)]
+        fn PeekMessageW(msg: *mut Message, hwnd: Handle, min: u32, max: u32, flags: u32) -> i32;
         fn TranslateMessage(msg: *const Message) -> i32;
         fn DispatchMessageW(msg: *const Message) -> isize;
         fn DefWindowProcW(hwnd: Handle, id: u32, w: usize, l: isize) -> isize;
@@ -386,6 +394,7 @@ mod win32 {
             flags: u32,
         ) -> i32;
         fn MonitorFromWindow(hwnd: Handle, flags: u32) -> Handle;
+        fn MonitorFromRect(rect: *const Rect, flags: u32) -> Handle;
         fn GetMonitorInfoW(monitor: Handle, info: *mut MonitorInfo) -> i32;
     }
 
@@ -407,6 +416,7 @@ mod win32 {
 
     /// `MONITORINFO`.
     #[repr(C)]
+    #[derive(Default)]
     struct MonitorInfo {
         size: u32,
         monitor: Rect,
@@ -729,14 +739,9 @@ mod win32 {
 
     /// The largest size of a window is its screen without the task bar.
     fn maximize_into_work_area(hwnd: Handle, info: &mut MinMaxInfo) {
-        let mut screen = MonitorInfo {
-            size: size_of::<MonitorInfo>() as u32,
-            ..unsafe { std::mem::zeroed() }
-        };
-        // SAFETY: the call writes one record of the size it is told. 2 is the nearest screen.
-        if unsafe { GetMonitorInfoW(MonitorFromWindow(hwnd, 2), &mut screen) } == 0 {
+        let Ok(screen) = Win32WindowExecutor::monitor(hwnd) else {
             return;
-        }
+        };
         let (all, work) = (&screen.monitor, &screen.work);
         info.max_place = WinPoint {
             x: work.left - all.left,
@@ -897,6 +902,7 @@ mod win32 {
         holds_pointer: bool,
         /// The finger that moves the window, which is the system's.
         moving: Option<u64>,
+        takes_drops: bool,
         /// The widgets last heard that the pointer is inside.
         pointer_inside: bool,
         /// The system was asked for `WM_MOUSELEAVE`. It answers once.
@@ -948,7 +954,33 @@ mod win32 {
         }
     }
 
+    // A failed open or a stopped pump can drop a window before WM_DESTROY.
+    // On normal close the system is already destroying it and detach clears hwnd.
+    impl Drop for Window {
+        fn drop(&mut self) {
+            if !self.hwnd.is_null() {
+                let hwnd = self.hwnd;
+                self.detach();
+                unsafe { DestroyWindow(hwnd) };
+            }
+        }
+    }
+
     impl Window {
+        fn detach(&mut self) {
+            let hwnd = std::mem::replace(&mut self.hwnd, null_mut());
+            if let Some(handle) = self.host.handle() {
+                handle.close();
+            }
+            if self.takes_drops {
+                dropping::stop(hwnd);
+            }
+            ax::shutdown(hwnd);
+            if self.timer != 0 {
+                unsafe { KillTimer(hwnd, TIMER) };
+            }
+        }
+
         /// Answers `WM_PAINT`: the system lost part of the window, so the exposed rectangle is
         /// sent again from the host's current frame.
         fn paint(&mut self) {
@@ -1302,20 +1334,10 @@ mod win32 {
             }
             match id {
                 WM_DESTROY => {
-                    dropping::stop(self.hwnd);
-                    if let Some(handle) = self.host.handle() {
-                        handle.close();
-                    }
-                    ax::shutdown(self.hwnd);
+                    self.detach();
                     if !self.host.input.blurred {
                         self.host.dispatch(Event::FocusLost);
                     }
-                    unsafe {
-                        if self.timer != 0 {
-                            KillTimer(self.hwnd, TIMER);
-                        }
-                    }
-                    self.hwnd = null_mut();
                     // The loop ends with its last window.
                     if LIVE.get() <= 1 {
                         unsafe { PostQuitMessage(0) };
@@ -1662,12 +1684,15 @@ mod win32 {
         if id == crate::platform::badge::windows::taskbar_button() {
             crate::platform::badge::windows::again();
         }
+        // Both need the registry. DefWindowProc would destroy the window now, bypassing
+        // the guard and reentering with WM_DESTROY while we still cannot borrow.
+        if matches!(id, WM_DEFER | WM_CLOSE) && WINDOWS.with(|slot| slot.try_borrow_mut().is_err())
+        {
+            postpone(hwnd, id, w, l);
+            return 0;
+        }
         if id == WM_DEFER {
             // Run commands with no window borrowed: they open, move and close windows.
-            if WINDOWS.with(|slot| slot.try_borrow_mut().is_err()) {
-                postpone(hwnd, id, w, l);
-                return 0;
-            }
             let callbacks = match DEFERRED.lock() {
                 Ok(mut queue) => std::mem::take(&mut *queue),
                 Err(_) => Vec::new(),
@@ -1783,12 +1808,29 @@ mod win32 {
         }
     }
 
+    fn win_error() -> WindowError {
+        WindowError::CreationFailed(std::io::Error::last_os_error().to_string())
+    }
+
+    // Only a system caption has a non-client area. A custom title bar keeps
+    // WS_THICKFRAME for resizing but WM_NCCALCSIZE gives the client every pixel.
+    fn add_frame(rect: &mut Rect, style: u32, scale: f32) -> Result<(), WindowError> {
+        const WS_CAPTION: u32 = 0x00c0_0000;
+        if style & WS_CAPTION == WS_CAPTION {
+            let dpi = (scale * 96.).round() as u32;
+            if unsafe { AdjustWindowRectExForDpi(rect, style, 0, 0, dpi) } == 0 {
+                return Err(win_error());
+            }
+        }
+        Ok(())
+    }
+
     /// Where the window's top-left must be so its client area starts at `at`.
-    fn frame_origin(style: u32, at: Point) -> (i32, i32) {
+    fn frame_origin(style: u32, at: Point) -> Result<(i32, i32), WindowError> {
         let mut rect = Rect::default();
-        unsafe { AdjustWindowRect(&mut rect, style, 0) };
+        add_frame(&mut rect, style, windows_scale::scale())?;
         let (x, y) = (windows_scale::pixels(at.x), windows_scale::pixels(at.y));
-        (x + rect.left, y + rect.top)
+        Ok((x.saturating_add(rect.left), y.saturating_add(rect.top)))
     }
 
     fn register_class(name: &[u16], instance: Handle) -> Result<(), String> {
@@ -1865,19 +1907,13 @@ mod win32 {
         unsafe {
             let instance = GetModuleHandleW(null());
             register_class(&name, instance).map_err(fail)?;
-            // A frameless window's client area is the whole window.
-            if kind == WindowKind::Normal
-                && !chrome.is_custom()
-                && AdjustWindowRect(&mut rect, style, 0) == 0
-            {
-                return Err(fail(std::io::Error::last_os_error().to_string()));
-            }
+            add_frame(&mut rect, style, windows_scale::scale())?;
             // The system places only windows with its own frame. Others land in the corner.
             if kind == WindowKind::Normal && chrome.is_custom() && position.is_none() {
                 rect = centered(rect);
             }
             let (x, y) = match position {
-                Some(at) if kind != WindowKind::Normal => frame_origin(0, at),
+                Some(at) if kind != WindowKind::Normal => frame_origin(0, at)?,
                 _ if kind == WindowKind::Normal && chrome.is_custom() => (rect.left, rect.top),
                 _ => (i32::MIN, i32::MIN),
             };
@@ -1907,6 +1943,7 @@ mod win32 {
                 host,
                 timer: 0,
                 moving: None,
+                takes_drops: false,
                 zoom: 1.,
                 text: Utf16Input::default(),
                 typing: typing::Typing::default(),
@@ -1920,6 +1957,13 @@ mod win32 {
                 leave_asked: false,
                 actions: Vec::new(),
             };
+            if kind == WindowKind::Normal {
+                // It opened on a screen with other pixels than the main one.
+                let scale = windows_scale::physical(hwnd);
+                if scale != window.host.scale() {
+                    window.host.set_scale(scale).map_err(fail)?;
+                }
+            }
             if let Some(handle) = window.host.handle() {
                 // PostMessageW is thread-safe; the address stays valid until `close()`.
                 let address = hwnd as usize;
@@ -1933,21 +1977,23 @@ mod win32 {
             }
             round_corners(hwnd);
             tint_caption(hwnd, &chrome);
-            LIVE.set(LIVE.get() + 1);
-            dropping::take(hwnd, std::rc::Rc::new(dragged));
-            if kind == WindowKind::Normal {
-                // It opened on a screen with other pixels than the main one.
-                let scale = windows_scale::physical(hwnd);
-                if scale != window.host.scale() {
-                    window.host.set_scale(scale).map_err(fail)?;
-                }
-            }
+            window.takes_drops = dropping::take(hwnd, std::rc::Rc::new(dragged));
             window.sync();
             WINDOWS.with_borrow_mut(|windows| windows.push(window));
-            refresh_notify();
+            LIVE.set(LIVE.get() + 1);
             if let Some(at) = position.filter(|_| kind == WindowKind::Normal) {
-                Win32WindowExecutor.apply(id, WindowAction::MoveTo(at))?;
+                if let Err(error) = Win32WindowExecutor.apply(id, WindowAction::MoveTo(at)) {
+                    let failed = WINDOWS.with_borrow_mut(|windows| {
+                        let index = windows.iter().position(|window| window.hwnd == hwnd)?;
+                        Some(windows.remove(index))
+                    });
+                    if failed.is_some() {
+                        LIVE.set(LIVE.get().saturating_sub(1));
+                    }
+                    return Err(error);
+                }
             }
+            refresh_notify();
             if kind == WindowKind::Normal && chrome.is_custom() {
                 // The frame was computed before the window was registered: compute it again.
                 SetWindowPos(hwnd, null_mut(), 0, 0, 0, 0, 0x37);
@@ -2083,8 +2129,11 @@ mod win32 {
                             bottom: (size.height * scale).round() as i32,
                             ..Default::default()
                         };
-                        AdjustWindowRect(&mut rect, style, 0);
-                        SetWindowPos(
+                        if style == 0 {
+                            return Err(win_error());
+                        }
+                        add_frame(&mut rect, style, windows_scale::physical(hwnd))?;
+                        if SetWindowPos(
                             hwnd,
                             null_mut(),
                             0,
@@ -2092,7 +2141,10 @@ mod win32 {
                             rect.right - rect.left,
                             rect.bottom - rect.top,
                             SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE,
-                        );
+                        ) == 0
+                        {
+                            return Err(win_error());
+                        }
                     }
                     WindowAction::SetTitle(title) => {
                         SetWindowTextW(hwnd, wide(&title).as_ptr());
@@ -2126,9 +2178,12 @@ mod win32 {
                     }
                     WindowAction::MoveTo(at) => {
                         let style = GetWindowLongPtrW(hwnd, GWL_STYLE) as u32;
+                        if style == 0 {
+                            return Err(win_error());
+                        }
                         let _places = windows_scale::Places::desktop();
-                        let (x, y) = frame_origin(style, at);
-                        SetWindowPos(
+                        let (x, y) = frame_origin(style, at)?;
+                        if SetWindowPos(
                             hwnd,
                             null_mut(),
                             x,
@@ -2136,7 +2191,10 @@ mod win32 {
                             0,
                             0,
                             SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
-                        );
+                        ) == 0
+                        {
+                            return Err(win_error());
+                        }
                     }
                     WindowAction::SetClickThrough(through) => {
                         let style = Self::with(id, |window| match window.host.kind() {
@@ -2167,26 +2225,34 @@ mod win32 {
     }
 
     impl Win32WindowExecutor {
+        fn monitor(hwnd: Handle) -> Result<MonitorInfo, WindowError> {
+            let mut info = MonitorInfo {
+                size: size_of::<MonitorInfo>() as u32,
+                ..Default::default()
+            };
+            // MONITOR_DEFAULTTONEAREST = 2.
+            if unsafe { GetMonitorInfoW(MonitorFromWindow(hwnd, 2), &mut info) } == 0 {
+                return Err(WindowError::CreationFailed(
+                    std::io::Error::last_os_error().to_string(),
+                ));
+            }
+            Ok(info)
+        }
+
         /// Enters or leaves borderless fullscreen on the window's monitor, remembering the
         /// windowed style and rectangle.
         fn fullscreen(id: WindowId, hwnd: Handle, on: bool) -> Result<(), WindowError> {
             unsafe {
                 if on {
                     let mut rect = Rect::default();
-                    GetWindowRect(hwnd, &mut rect);
-                    let style = GetWindowLongPtrW(hwnd, GWL_STYLE);
-                    let mut info = MonitorInfo {
-                        size: size_of::<MonitorInfo>() as u32,
-                        monitor: Rect::default(),
-                        work: Rect::default(),
-                        flags: 0,
-                    };
-                    // MONITOR_DEFAULTTONEAREST = 2.
-                    if GetMonitorInfoW(MonitorFromWindow(hwnd, 2), &mut info) == 0 {
-                        return Err(WindowError::CreationFailed(
-                            std::io::Error::last_os_error().to_string(),
-                        ));
+                    if GetWindowRect(hwnd, &mut rect) == 0 {
+                        return Err(win_error());
                     }
+                    let style = GetWindowLongPtrW(hwnd, GWL_STYLE);
+                    if style == 0 {
+                        return Err(win_error());
+                    }
+                    let info = Self::monitor(hwnd)?;
                     let first = Self::with(id, |window| {
                         let first = window.windowed.is_none();
                         if first {
@@ -2195,11 +2261,16 @@ mod win32 {
                         first
                     })?;
                     if first {
-                        SetWindowLongPtrW(hwnd, GWL_STYLE, (STYLE_PANEL | 0x1000_0000) as isize);
+                        let full = (STYLE_PANEL | 0x1000_0000) as isize;
+                        if SetWindowLongPtrW(hwnd, GWL_STYLE, full) == 0 {
+                            let error = win_error();
+                            Self::with(id, |window| window.windowed = None)?;
+                            return Err(error);
+                        }
                         round_corners(hwnd);
                         let m = info.monitor;
                         // SWP_FRAMECHANGED | SWP_NOZORDER | SWP_NOACTIVATE
-                        SetWindowPos(
+                        if SetWindowPos(
                             hwnd,
                             null_mut(),
                             m.left,
@@ -2207,13 +2278,24 @@ mod win32 {
                             m.right - m.left,
                             m.bottom - m.top,
                             0x34,
-                        );
+                        ) == 0
+                        {
+                            let error = win_error();
+                            Self::fullscreen(id, hwnd, false)?;
+                            return Err(error);
+                        }
                     }
-                } else if let Some((style, rect)) = Self::with(id, |window| window.windowed.take())?
-                {
-                    SetWindowLongPtrW(hwnd, GWL_STYLE, style);
+                } else if let Some((style, mut rect)) = Self::with(id, |window| window.windowed)? {
+                    // A screen may have gone away during sleep. Keep screen coordinates
+                    // for SetWindowPos and only relocate a completely lost window.
+                    if MonitorFromRect(&rect, 0).is_null() {
+                        rect = middle(rect, Self::monitor(hwnd)?.work);
+                    }
+                    if SetWindowLongPtrW(hwnd, GWL_STYLE, style) == 0 {
+                        return Err(win_error());
+                    }
                     round_corners(hwnd);
-                    SetWindowPos(
+                    if SetWindowPos(
                         hwnd,
                         null_mut(),
                         rect.left,
@@ -2221,7 +2303,11 @@ mod win32 {
                         rect.right - rect.left,
                         rect.bottom - rect.top,
                         0x34,
-                    );
+                    ) == 0
+                    {
+                        return Err(win_error());
+                    }
+                    Self::with(id, |window| window.windowed = None)?;
                 }
             }
             Ok(())
@@ -2257,14 +2343,7 @@ mod win32 {
 
     impl Drop for Teardown {
         fn drop(&mut self) {
-            for window in WINDOWS.take() {
-                if !window.hwnd.is_null() {
-                    if let Some(handle) = window.host.handle() {
-                        handle.close();
-                    }
-                    unsafe { DestroyWindow(window.hwnd) };
-                }
-            }
+            drop(WINDOWS.take());
             POSTPONED.take();
             LIVE.set(0);
             NOTIFY.store(0, std::sync::atomic::Ordering::SeqCst);
@@ -2309,12 +2388,32 @@ mod win32 {
             }
         }
 
+        // `defer` belongs to the whole program, so only one test does this at a time.
+        static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+        #[test]
+        fn quitting_the_pump_disconnects_the_screen_reader() {
+            let _one = ONE
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let (send, answer) = std::sync::mpsc::channel();
+            Win32WindowExecutor::defer(move |ex| {
+                let hwnd = Win32WindowExecutor::hwnd(ex.ids()[0]).expect("open");
+                // A UIA root request, then an external quit without WM_CLOSE.
+                unsafe { SendMessageW(hwnd, WM_GETOBJECT, 0, -25) };
+                let _ = send.send((hwnd as usize, ax::is_active(hwnd)));
+                unsafe { PostQuitMessage(0) };
+            });
+            let empty = WindowContent::Widget(Box::new(crate::widgets::Text::new("")));
+            run_windows([(WindowSettings::default(), empty)]).expect("a window");
+            let (hwnd, active) = answer.try_recv().expect("reader");
+            assert!(active && !ax::is_active(hwnd as Handle));
+        }
+
         /// Opens a window, runs `ask` with it before the first message and closes it again.
-        /// `defer` belongs to the whole program, so only one test does this at a time.
         fn in_a_window(
             ask: impl FnOnce(&mut Win32WindowExecutor, WindowId) -> bool + Send + 'static,
         ) {
-            static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
             let _one = ONE
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -2339,16 +2438,25 @@ mod win32 {
         }
 
         #[test]
-        fn closing_a_guarded_window_waits_for_the_apps_answer() {
+        fn a_close_in_a_nested_loop_still_waits_for_unsaved_work() {
             in_a_window(|ex, id| {
-                let Ok(hwnd) = Win32WindowExecutor::hwnd(id) else {
-                    return false;
-                };
-                if ex.set_close_guard(id, true).is_err() {
+                let hwnd = Win32WindowExecutor::hwnd(id).expect("open");
+                ex.set_close_guard(id, true).expect("guard");
+                // A modal operation in a widget pumps messages while the host is borrowed.
+                WINDOWS.with_borrow_mut(|_| unsafe { SendMessageW(hwnd, WM_CLOSE, 0, 0) });
+                let mut rect = Rect::default();
+                if unsafe { GetClientRect(hwnd, &mut rect) } == 0 {
+                    // The destroyed window can no longer end the test's message loop.
+                    unsafe { PostQuitMessage(0) };
                     return false;
                 }
-                // SAFETY: the window is live and WM_CLOSE takes no arguments.
-                unsafe { SendMessageW(hwnd, WM_CLOSE, 0, 0) };
+                repost_postponed();
+                let mut msg: Message = unsafe { std::mem::zeroed() };
+                // PM_REMOVE. Check the close really reaches the guard, without blocking.
+                if unsafe { PeekMessageW(&mut msg, hwnd, WM_CLOSE, WM_CLOSE, 1) } == 0 {
+                    return false;
+                }
+                unsafe { DispatchMessageW(&msg) };
                 Win32WindowExecutor::hwnd(id).is_ok()
             });
         }
@@ -2395,6 +2503,8 @@ mod win32 {
                         .expect("open")
                 };
                 let (before, points) = look();
+                assert!((points.width - small.width).abs() < 1.);
+                assert!((points.height - small.height).abs() < 1.);
                 let scale = before + 0.5;
                 let place = Rect {
                     left: 10,
@@ -2448,6 +2558,29 @@ mod win32 {
                 assert!(inside_after(WM_MOUSELEAVE, 0), "still dragging");
                 unsafe { ReleaseCapture() };
                 !inside_after(WM_MOUSELEAVE, 0)
+            });
+        }
+
+        #[test]
+        fn leaving_fullscreen_after_unplugging_a_monitor_restores_a_visible_window() {
+            in_a_window(|ex, id| {
+                let hwnd = Win32WindowExecutor::hwnd(id).expect("open");
+                ex.apply(id, WindowAction::SetFullscreen(true))
+                    .expect("full");
+                // Simulate the saved monitor disappearing without changing the test desktop.
+                Win32WindowExecutor::with(id, |window| {
+                    let (_, rect) = window.windowed.as_mut().expect("saved position");
+                    *rect = Rect {
+                        left: 30000,
+                        top: 30000,
+                        right: 30500,
+                        bottom: 30400,
+                    };
+                })
+                .expect("open");
+                ex.apply(id, WindowAction::SetFullscreen(false))
+                    .expect("restore");
+                !unsafe { MonitorFromWindow(hwnd, 0) }.is_null()
             });
         }
 

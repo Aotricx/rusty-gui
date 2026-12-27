@@ -6,7 +6,7 @@
 //! Writing makes this process the owner of the `CLIPBOARD` selection: a thread with its own
 //! connection blocks in `XNextEvent` and answers `SelectionRequest` events until another
 //! program takes the selection (`SelectionClear`), so nothing polls. Reading asks the owner
-//! to convert the selection to `UTF8_STRING` and waits for the reply with `poll`. Large text
+//! for its preferred text format and waits for the reply with `poll`. Large text
 //! moves in `INCR` transfers, both ways.
 //!
 //! [`Clipboard::read_text`] is synchronous, so a read runs on the caller's thread and is
@@ -291,49 +291,76 @@ impl X11Clipboard {
 
     /// Asks the owner for the clipboard as `target`. `None` when it has nothing of the kind.
     fn read(&mut self, target: &str) -> Result<Option<Vec<u8>>, ClipboardError> {
-        self.read_as(CLIPBOARD, target)
+        self.read_as(CLIPBOARD, &[target])
+            .map(|answer| answer.map(|(_, bytes)| bytes))
     }
 
-    fn read_as(
+    fn text(&mut self, selection: &str) -> Result<Option<String>, ClipboardError> {
+        // Prefer Unicode. ICCCM STRING is ISO Latin-1, even when the bytes
+        // happen to form valid UTF-8. A bridge may offer only MIME names.
+        let targets = [
+            "UTF8_STRING",
+            "text/plain;charset=utf-8",
+            "text/plain",
+            "STRING",
+        ];
+        Ok(self.read_as(selection, &targets)?.map(|(target, bytes)| {
+            if target == "STRING" {
+                bytes.into_iter().map(char::from).collect()
+            } else {
+                String::from_utf8_lossy(&bytes).into_owned()
+            }
+        }))
+    }
+
+    fn read_as<'a>(
         &mut self,
         selection: &str,
-        target: &str,
-    ) -> Result<Option<Vec<u8>>, ClipboardError> {
-        let listed = self.ask(selection, "TARGETS")?.unwrap_or_default();
-        let x = self.xlib()?;
-        if !offers(&listed, Connection::open(&x)?.atom(target)) {
-            return Ok(None);
-        }
-        self.ask(selection, target)
-    }
-
-    fn ask(&mut self, selection: &str, target: &str) -> Result<Option<Vec<u8>>, ClipboardError> {
+        targets: &[&'a str],
+    ) -> Result<Option<(&'a str, Vec<u8>)>, ClipboardError> {
         let x = self.xlib()?;
         let conn = Connection::open(&x)?;
-        let clipboard = conn.atom(selection);
-        let target = conn.atom(target);
-        let incr = conn.atom("INCR");
-        let prop = conn.atom("RUSTY_GUI_CLIPBOARD");
-        unsafe {
-            if (x.XGetSelectionOwner)(conn.display, clipboard) == 0 {
-                return Ok(None);
+        let selection = conn.atom(selection);
+        if unsafe { (x.XGetSelectionOwner)(conn.display, selection) } == 0 {
+            return Ok(None);
+        }
+        let listed = conn
+            .ask(selection, conn.atom("TARGETS"))?
+            .unwrap_or_default();
+        for &target in targets {
+            let atom = conn.atom(target);
+            if offers(&listed, atom) {
+                if let Some(bytes) = conn.ask(selection, atom)? {
+                    return Ok(Some((target, bytes)));
+                }
             }
-            (x.XSelectInput)(conn.display, conn.window, PROPERTY_CHANGE_MASK);
-            (x.XConvertSelection)(conn.display, clipboard, target, prop, conn.window, 0);
-            (x.XFlush)(conn.display);
+        }
+        Ok(None)
+    }
+}
+
+impl Connection {
+    fn ask(&self, clipboard: Atom, target: Atom) -> Result<Option<Vec<u8>>, ClipboardError> {
+        let x = &self.x;
+        let incr = self.atom("INCR");
+        let prop = self.atom("RUSTY_GUI_CLIPBOARD");
+        unsafe {
+            (x.XSelectInput)(self.display, self.window, PROPERTY_CHANGE_MASK);
+            (x.XConvertSelection)(self.display, clipboard, target, prop, self.window, 0);
+            (x.XFlush)(self.display);
         }
         let give_up = Instant::now() + READ_TIMEOUT;
         let mut deadline = Instant::now() + ANSWER_TIMEOUT;
         let mut bytes = Vec::new();
         let mut incremental = false;
         loop {
-            if Instant::now() >= give_up || !wait_readable(&conn, deadline) {
+            if Instant::now() >= give_up || !wait_readable(self, deadline) {
                 return Err(ClipboardError::Failed(
                     "the clipboard owner did not answer".into(),
                 ));
             }
             let mut event = Event { pad: [0; 24] };
-            unsafe { (x.XNextEvent)(conn.display, &mut event) };
+            unsafe { (x.XNextEvent)(self.display, &mut event) };
             let is_notify = unsafe { event.kind } == SELECTION_NOTIFY;
             let is_chunk = incremental
                 && unsafe { event.kind } == PROPERTY_NOTIFY
@@ -349,11 +376,11 @@ impl X11Clipboard {
             let mut data: *mut c_uchar = ptr::null_mut();
             let ok = unsafe {
                 (x.XGetWindowProperty)(
-                    conn.display,
-                    conn.window,
+                    self.display,
+                    self.window,
                     prop,
                     0,
-                    c_long::MAX / 4,
+                    (MAX_READ / 4) as c_long,
                     1,
                     0,
                     &mut kind,
@@ -368,11 +395,14 @@ impl X11Clipboard {
             }
             // The owner is alive: allow it the same time again for its next step.
             deadline = give_up.min(Instant::now() + ANSWER_TIMEOUT);
-            if kind == incr {
-                incremental = true;
+            if kind == incr || after != 0 {
                 if !data.is_null() {
                     unsafe { (x.XFree)(data.cast()) };
                 }
+                if after != 0 {
+                    return Err(ClipboardError::Failed("the clipboard is too large".into()));
+                }
+                incremental = true;
                 continue;
             }
             if !data.is_null() {
@@ -382,13 +412,13 @@ impl X11Clipboard {
                     32 => size_of::<c_ulong>(),
                     _ => 0,
                 };
-                bytes.extend_from_slice(unsafe {
-                    std::slice::from_raw_parts(data, count as usize * each)
-                });
+                let length = (count as usize).checked_mul(each);
+                let Some(length) = length.filter(|n| *n <= MAX_READ - bytes.len()) else {
+                    unsafe { (x.XFree)(data.cast()) };
+                    return Err(ClipboardError::Failed("the clipboard is too large".into()));
+                };
+                bytes.extend_from_slice(unsafe { std::slice::from_raw_parts(data, length) });
                 unsafe { (x.XFree)(data.cast()) };
-            }
-            if bytes.len() > MAX_READ {
-                return Err(ClipboardError::Failed("the clipboard is too large".into()));
             }
             if !incremental || count == 0 {
                 break;
@@ -649,8 +679,7 @@ fn wait_readable(conn: &Connection, deadline: Instant) -> bool {
 
 impl Clipboard for X11Clipboard {
     fn read_text(&mut self) -> Result<Option<String>, ClipboardError> {
-        let bytes = self.read("UTF8_STRING")?;
-        Ok(bytes.map(|b| String::from_utf8_lossy(&b).into_owned()))
+        self.text(CLIPBOARD)
     }
 
     fn read_html(&mut self) -> Result<Option<String>, ClipboardError> {
@@ -702,8 +731,7 @@ impl Clipboard for X11Clipboard {
     }
 
     fn read_selection(&mut self) -> Option<String> {
-        let bytes = self.read_as(PRIMARY, "UTF8_STRING").ok()??;
-        Some(String::from_utf8_lossy(&bytes).into_owned())
+        self.text(PRIMARY).ok().flatten()
     }
 
     fn write_secret(&mut self, text: &str) -> Result<(), ClipboardError> {
@@ -718,6 +746,25 @@ mod tests {
     use super::*;
 
     static TURN: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    #[test]
+    #[ignore = "takes both selections on a disposable X server"]
+    fn paste_uses_the_text_format_offered_by_the_source() -> Result<(), ClipboardError> {
+        let _turn = TURN.lock();
+        let mut source = X11Clipboard::new();
+        let mut reader = X11Clipboard::new();
+        for (target, bytes, expected) in [
+            ("STRING", &b"caf\xe9"[..], "café"),
+            ("text/plain;charset=utf-8", "東京".as_bytes(), "東京"),
+            ("text/plain", "π".as_bytes(), "π"),
+        ] {
+            source.own(vec![(target, bytes.to_vec())])?;
+            source.own_as(PRIMARY, vec![(target, bytes.to_vec())])?;
+            assert_eq!(reader.read_text()?.as_deref(), Some(expected));
+            assert_eq!(reader.read_selection().as_deref(), Some(expected));
+        }
+        Ok(())
+    }
 
     #[test]
     fn large_text_round_trips_and_a_silent_owner_is_given_up_on() {

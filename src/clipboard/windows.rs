@@ -14,7 +14,24 @@ type Handle = *mut c_void;
 
 #[link(name = "user32")]
 unsafe extern "system" {
+    fn CreateWindowExW(
+        ex_style: u32,
+        class: *const u16,
+        title: *const u16,
+        style: u32,
+        x: i32,
+        y: i32,
+        width: i32,
+        height: i32,
+        parent: isize,
+        menu: isize,
+        instance: isize,
+        param: *const c_void,
+    ) -> isize;
+    fn DestroyWindow(hwnd: isize) -> i32;
     fn OpenClipboard(owner: Handle) -> i32;
+    #[cfg(test)]
+    fn GetOpenClipboardWindow() -> Handle;
     fn CloseClipboard() -> i32;
     fn EmptyClipboard() -> i32;
     fn GetClipboardData(format: u32) -> Handle;
@@ -126,13 +143,22 @@ pub(crate) fn named_format(name: &str) -> Option<u32> {
 /// throughout, so no program sees a secret whose marks, which go first, are not there yet.
 fn replace(blocks: Vec<(u32, Block)>) -> Result<(), ClipboardError> {
     let _open = Open::acquire()?;
-    unsafe { EmptyClipboard() };
+    if unsafe { EmptyClipboard() } == 0 {
+        return Err(ClipboardError::Failed("EmptyClipboard failed".into()));
+    }
     blocks
         .into_iter()
         .try_for_each(|(format, block)| block.place(format))
 }
 
 fn text_block(text: &str) -> Result<(u32, Block), ClipboardError> {
+    // CF_UNICODETEXT ends at the first zero. Fail before replacing the old
+    // clipboard, so a cut keeps the entire selection in the document.
+    if text.contains('\0') {
+        return Err(ClipboardError::Failed(
+            "Windows clipboard text cannot contain a null character".into(),
+        ));
+    }
     let bytes: Vec<u8> = text
         .encode_utf16()
         .chain([0])
@@ -201,15 +227,46 @@ pub(crate) fn picture(take: impl Fn(u32) -> Option<Vec<u8>>) -> Option<Vec<u8>> 
 }
 
 /// Holds the clipboard open; another process may have it, so opening retries briefly.
-struct Open;
+struct Open(isize);
 
 impl Open {
     fn acquire() -> Result<Self, ClipboardError> {
+        // EmptyClipboard needs a real owner even on a worker thread. Use the system
+        // STATIC class with HWND_MESSAGE, so no application callback is involved.
+        let class: Vec<u16> = "STATIC\0".encode_utf16().collect();
+        let owner = unsafe {
+            CreateWindowExW(
+                0,
+                class.as_ptr(),
+                std::ptr::null(),
+                0,
+                0,
+                0,
+                0,
+                0,
+                -3,
+                0,
+                0,
+                std::ptr::null(),
+            )
+        };
+        if owner == 0 {
+            return Err(ClipboardError::Failed(
+                std::io::Error::last_os_error().to_string(),
+            ));
+        }
+        Self::with_owner(owner)
+    }
+
+    fn with_owner(owner: isize) -> Result<Self, ClipboardError> {
         for _ in 0..10 {
-            if unsafe { OpenClipboard(std::ptr::null_mut()) } != 0 {
-                return Ok(Self);
+            if unsafe { OpenClipboard(owner as Handle) } != 0 {
+                return Ok(Self(owner));
             }
             std::thread::sleep(Duration::from_millis(10));
+        }
+        if owner != 0 {
+            unsafe { DestroyWindow(owner) };
         }
         Err(ClipboardError::Failed(
             "the clipboard is held by another program".into(),
@@ -220,6 +277,10 @@ impl Open {
 impl Drop for Open {
     fn drop(&mut self) {
         unsafe { CloseClipboard() };
+        // All formats are rendered eagerly and stay with the system after close.
+        if self.0 != 0 {
+            unsafe { DestroyWindow(self.0) };
+        }
     }
 }
 
@@ -230,7 +291,7 @@ fn take(format: u32) -> Option<Vec<u8>> {
 
 impl Clipboard for WindowsClipboard {
     fn read_text(&mut self) -> Result<Option<String>, ClipboardError> {
-        let _open = Open::acquire()?;
+        let _open = Open::with_owner(0)?;
         Ok(take(CF_UNICODETEXT).map(|bytes| text_of(&bytes)))
     }
 
@@ -245,7 +306,7 @@ impl Clipboard for WindowsClipboard {
     }
 
     fn read_html(&mut self) -> Result<Option<String>, ClipboardError> {
-        let _open = Open::acquire()?;
+        let _open = Open::with_owner(0)?;
         let html = named_format("HTML Format").and_then(take);
         Ok(html.and_then(|bytes| html_fragment(&bytes)))
     }
@@ -259,7 +320,7 @@ impl Clipboard for WindowsClipboard {
     }
 
     fn read_image(&mut self) -> Result<Option<Vec<u8>>, ClipboardError> {
-        let _open = Open::acquire()?;
+        let _open = Open::with_owner(0)?;
         Ok(picture(take))
     }
 
@@ -275,7 +336,7 @@ impl Clipboard for WindowsClipboard {
     }
 
     fn read_files(&mut self) -> Result<Vec<PathBuf>, ClipboardError> {
-        let _open = Open::acquire()?;
+        let _open = Open::with_owner(0)?;
         let drop = unsafe { GetClipboardData(CF_HDROP) };
         Ok(if drop.is_null() {
             Vec::new()
@@ -300,6 +361,23 @@ impl Clipboard for WindowsClipboard {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[ignore = "requires exclusive access to a disposable Windows clipboard"]
+    fn copying_without_an_app_window_still_has_an_owner() {
+        // Only open and close. Never empty or read the system clipboard in CI.
+        let Ok(_open) = Open::acquire() else {
+            panic!("could not open the clipboard");
+        };
+        assert!(!unsafe { GetOpenClipboardWindow() }.is_null());
+    }
+
+    #[test]
+    fn cutting_text_must_not_lose_everything_after_a_null() {
+        // Exercise the write preparation without replacing the test runner's clipboard.
+        assert!(text_block("before\0after").is_err());
+        assert!(text_block("before🙂after").is_ok());
+    }
 
     // Registering formats does not touch the clipboard of the person running the tests.
     #[test]
