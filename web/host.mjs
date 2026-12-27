@@ -402,8 +402,8 @@ export async function mount(root,url,{route='',dark=false,compact,onActivity,onE
     }
     // As high as what it shows, so that the page around it is the only thing that scrolls.
     function grow(){
-        const height=Math.ceil(api.rg_fit(surface.clientWidth/zoomX)*zoomY);
-        if(height>0&&height!==surface.clientHeight)surface.style.height=height+'px';
+        const height=Math.ceil(api.rg_fit(surface.clientWidth/zoomX)*zoomY)+'px';
+        if(height!=='0px'&&surface.style.height!==height)surface.style.height=height;
     }
     let previousSize, wide=0, tall=0;
     function resize() {

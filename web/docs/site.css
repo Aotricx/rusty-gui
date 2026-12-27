@@ -1439,12 +1439,12 @@ td code { overflow-wrap: break-word; }
 @media (max-width: 640px) {
   .demo[data-demo] .demo__stage, .demo[data-demo] .demo__stage .shot, .demo[data-demo] .demo__stage .shot img { height: auto; }
   .demo__more {
-    display: block;
-    padding: var(--s3) var(--s4);
-    border-top: var(--stroke) solid var(--border);
-    color: var(--accent-text);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 44px;
+    color: var(--accent-ink);
     font-size: var(--t-copy);
     font-weight: 600;
-    text-align: center;
   }
 }
