@@ -709,13 +709,15 @@ impl Dialog {
             (_, true) => 2. * h + s.touch_gap,
             _ => h,
         };
+        let fitted = self.form.as_ref().is_some_and(|form| form.fitted);
         let own = match self.body_height {
             _ if self.guarding => 0.,
+            height if fitted => height,
             _ if bare && bottom => v.height,
             height if bare && height == 0. => s.s8 * 14.,
             height => height,
         };
-        let form_height = if self.guarding || bare {
+        let form_height = if self.guarding || (bare && !fitted) {
             0.
         } else {
             self.form

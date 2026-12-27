@@ -143,3 +143,44 @@ fn tall_sheet_keeps_actions_in_reach_and_does_not_lose_content_on_outside_press(
     );
     assert!(hand.host.widget.is_dialog_open());
 }
+
+#[test]
+fn fitted_actions_line_up_with_the_heading_and_leave_no_unused_sheet() {
+    for theme in [Theme::default_light(), Theme::default_dark()] {
+        for compact in [true, false] {
+            let mut host = HeadlessHost::new(
+                WindowRoot::new(Column::new()),
+                theme.clone(),
+                if compact { 360 } else { 940 },
+                720,
+                2.,
+                compact,
+            );
+            let action = shared(Button::new("Choose"));
+            host.widget.show(
+                "choices",
+                Dialog::new("Options")
+                    .with_fitted_content(Column::new().push(action.clone()), Some(action.id())),
+            );
+            host.dispatch(&Event::Wake);
+            host.layout();
+            let tree = host.accessibility_tree();
+            let bounds = tree
+                .iter()
+                .find(|n| n.access_role == AccessRole::Dialog)
+                .unwrap()
+                .bounds;
+            let button = tree.find_by_name("Choose").unwrap().bounds;
+            let title = tree
+                .iter()
+                .find(|n| n.label == "Options" && n.access_role != AccessRole::Dialog)
+                .unwrap()
+                .bounds;
+            assert!((title.x - button.x).abs() < 1.);
+            assert!(bounds.bottom() - button.bottom() < theme.spacing.s8 * 1.5);
+            assert!(host.audit().is_empty(), "{:?}", host.audit());
+            host.press_key(Key::Enter);
+            assert!(action.borrow_mut().was_clicked());
+        }
+    }
+}

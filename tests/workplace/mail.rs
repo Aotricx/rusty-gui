@@ -56,6 +56,8 @@ fn several_mails_are_deleted_and_come_back_together() {
     choose_two(&mut host);
     assert!(host.audit().is_empty(), "{:?}", host.audit());
     press(&mut host, "Delete");
+    host.step_tick(3000.);
+    settle(&mut host);
     let gone = inbox - count("inbox");
     assert!(gone >= 2);
     assert_eq!(count("trash"), trash + gone);
@@ -74,6 +76,8 @@ fn a_dialog_asks_for_the_folder() {
     let at = middle(&mut host, AccessRole::ListBoxOption, "Archive");
     button(&mut host, at, true, PLAIN);
     button(&mut host, at, false, PLAIN);
+    host.step_tick(3000.);
+    settle(&mut host);
     assert!(mails_in(&store.borrow(), "archive") >= before + 2);
 }
 
@@ -96,6 +100,8 @@ fn the_trash_is_emptied_and_brought_back() {
     let (mut host, store) = wide("mail");
     choose_two(&mut host);
     press(&mut host, "Delete");
+    host.step_tick(3000.);
+    settle(&mut host);
     press(&mut host, "Close message");
     let before = mails_in(&store.borrow(), "trash");
     assert!(before > 0);
@@ -547,4 +553,48 @@ fn a_missing_receipt_never_causes_an_automatic_retry() {
         assert_eq!(count(), before + 1);
         assert_eq!(store.borrow().mail(id).unwrap().folder, "sent");
     }
+}
+
+#[test]
+fn a_stopped_or_interrupted_batch_only_undoes_completed_moves() {
+    for stop in [true, false] {
+        let (mut host, store) = wide("mail");
+        let count = || mails_in(&store.borrow(), "inbox");
+        let before = count();
+        choose_two(&mut host);
+        press(&mut host, "Delete");
+        assert_eq!(count(), before - 1);
+        assert!(there(&mut host, "Stop"));
+        if stop {
+            press(&mut host, "Stop");
+        } else {
+            store.borrow_mut().set_online(false);
+            host.step_tick(4000.);
+            settle(&mut host);
+            press(&mut host, "Failures");
+            assert!(
+                host.accessibility_tree()
+                    .iter()
+                    .any(|n| n.label.contains("Offline"))
+            );
+            host.press_key(Key::Escape);
+            settle(&mut host);
+        }
+        assert_eq!(count(), before - 1);
+        press(&mut host, "Undo");
+        assert_eq!(count(), before);
+    }
+}
+
+#[test]
+fn a_mail_job_keeps_going_while_reading_chat() {
+    let (mut host, store) = wide("mail");
+    let before = mails_in(&store.borrow(), "inbox");
+    choose_two(&mut host);
+    press(&mut host, "Delete");
+    press(&mut host, "Chat");
+    host.step_tick(1300.);
+    assert_eq!(mails_in(&store.borrow(), "inbox"), before - 2);
+    press(&mut host, "Undo");
+    assert_eq!(mails_in(&store.borrow(), "inbox"), before);
 }

@@ -10,6 +10,9 @@ use rusty_gui::{prelude::*, richtext::ImageSyntax, widgets::recipient_tokens};
 
 /// How long the mail server takes to say what is new.
 const LOOK_MS: f32 = 900.;
+#[path = "mail_job.rs"]
+mod mail_job;
+pub use mail_job::Jobs;
 
 /// One message of the conversation that is read.
 struct Shown {
@@ -107,12 +110,12 @@ impl Receipt {
         Self {
             check: main_button("Check again"),
             retry: shared(Button::new("Send again").with_variant(ButtonVariant::Secondary)),
-            keep: shared(Button::new("Keep as draft").with_variant(ButtonVariant::Secondary)),
+            keep: shared(Button::new("Keep as draft").with_variant(ButtonVariant::Ghost)),
             warning: false,
         }
     }
     fn show(&self, desk: &Desk) {
-        let actions = WrapRow::new()
+        let actions = Grid::fitting(212.)
             .with_gap(space().s2)
             .push(self.check.clone())
             .push(self.retry.clone())
@@ -123,8 +126,8 @@ impl Receipt {
                 .with_description(
                     "The mail service did not confirm delivery. Your message is safe in Drafts.",
                 )
-                .with_body_height(space().s8 * 3.)
-                .with_content(actions, Some(self.check.id())),
+                .with_size(DialogSize::Lg)
+                .with_fitted_content(actions, Some(self.check.id())),
         );
     }
 }
@@ -211,6 +214,7 @@ impl Mails {
 const READING_SIZES: [u16; 7] = [85, 100, 110, 125, 150, 175, 200];
 
 pub struct Mails {
+    pub jobs: Shared<Jobs>,
     pending: Vec<Draft>,
     receipt: Option<Receipt>,
     zoom: Shared<PickList>,
@@ -305,10 +309,12 @@ impl Mails {
         zoom.borrow_mut().set_selected(1);
         let zoom_slot = slot(Space::fixed(0., 0.));
         let tools = shared(ActionStrip::new());
+        let operation = slot(Space::fixed(0., 0.));
         let conversations = Column::new()
             .with_gap(0.)
             .push_sized(padded(above.clone(), s.s3, s.s2), rest())
             .push_sized(padded(filter.clone(), s.s3, s.s1), rest())
+            .push_sized(operation.clone(), rest())
             .push_sized(nothing.clone(), rest())
             .push_sized(pull.clone(), Sizing::fill());
         let above_list = Row::new()
@@ -350,6 +356,7 @@ impl Mails {
             places
         }));
         let mails = Self {
+            jobs: std::rc::Rc::new(std::cell::RefCell::new(Jobs::new(operation))),
             pending: vec![],
             receipt: None,
             area: area.clone(),
@@ -418,7 +425,7 @@ impl Mails {
         if self.folder == "drafts" && copies {
             row.with_badge("Two copies")
         } else if mail.invites.is_some() {
-            row.with_badge("Invitation")
+            row.with_badge("RSVP")
         } else if mail.replied {
             row.with_badge("Answered")
         } else {
@@ -588,15 +595,22 @@ impl Mails {
         if ids.is_empty() {
             return;
         }
-        let undo = data.move_mail(ids, to);
+        if ids.len() > 1 {
+            if !self.jobs.borrow_mut().start(&data, ids, to, &name) {
+                self.desk
+                    .trouble("Finish or dismiss the current move first.");
+                return;
+            }
+        } else {
+            let undo = data.move_mail(ids, to);
+            let what = if to == "archive" {
+                "Archived".to_owned()
+            } else {
+                format!("Moved to {name}")
+            };
+            self.desk.say(what, undo);
+        }
         drop(data);
-        let what = match (to, ids.len()) {
-            ("archive", 1) => "Archived".to_owned(),
-            ("archive", n) => format!("{n} messages archived"),
-            (_, 1) => format!("Moved to {name}"),
-            (_, n) => format!("{n} messages moved to {name}"),
-        };
-        self.desk.say(what, undo);
         self.list.borrow_mut().clear_selection();
         if self.open.is_some_and(|open| ids.contains(&open)) {
             self.open = None;
@@ -811,13 +825,7 @@ impl Mails {
     fn compose(&mut self, draft: Draft) {
         let s = space();
         let data = self.desk.store.borrow();
-        let known: Vec<_> = data
-            .people
-            .iter()
-            .skip(1)
-            .map(|p| p.mail)
-            .chain([FERRY])
-            .collect();
+        let known: Vec<_> = data.people.iter().skip(1).map(|p| p.mail).collect();
         let field = |tags: &[String], label: &str| {
             shared(
                 TagInput::new(tags.iter().cloned())
@@ -1610,6 +1618,18 @@ impl Screen for Mails {
     fn open(&mut self, target: &Target) {
         match target {
             Target::Mail(id) => self.open_mail(*id),
+            Target::Command("mail-job") => {
+                let ids: Vec<_> = self
+                    .desk
+                    .store
+                    .borrow()
+                    .mails
+                    .iter()
+                    .filter(|m| m.folder == "inbox")
+                    .map(|m| m.id)
+                    .collect();
+                self.carry(&ids, "archive");
+            }
             Target::Command(_) => {
                 self.keep_draft();
                 self.compose(Draft::default());

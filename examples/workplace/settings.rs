@@ -431,6 +431,12 @@ impl Settings {
             .aliases("themes favorites dark light"),
         );
         pages.push(("themes", themes));
+        let nav = shared(Button::new("Navigation"));
+        groups[0].push(
+            Item::field("Rail and phone bar", "", nav.clone())
+                .aliases("navigation places order right left"),
+        );
+        pages.push(("navigation", nav));
         drop(data);
         let initial = section(screen);
         let view = columns.clone();

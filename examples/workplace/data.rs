@@ -456,6 +456,8 @@ pub struct Coming {
 pub struct Data {
     pub first_steps: Option<super::home::FirstSteps>,
     pub usage: super::usage::Meter,
+    pub tool_access: super::tool_access::Permissions,
+    pub navigation: super::navigation::Preferences,
     pub models: super::models::Preferences,
     pub console: super::console::Diagnostics,
     pub monitoring: super::monitoring::Readings,
@@ -521,6 +523,8 @@ impl Data {
         Self {
             first_steps: None,
             usage: Default::default(),
+            tool_access: Default::default(),
+            navigation: Default::default(),
             models: Default::default(),
             console: Default::default(),
             monitoring: Default::default(),
@@ -1490,6 +1494,7 @@ impl Data {
         } else {
             Verdict::Denied
         };
+        self.record_mail_decision(yes);
         if yes {
             self.send_mail(&draft);
         }

@@ -68,6 +68,11 @@ its own commands, so one of them can be opened, moved or deleted alone. In **Set
 **Mail** turns the grouping off, lists the senders whose pictures are always loaded and takes
 them away again.
 
+Hold a conversation on a phone, then tap others to include them. On a computer
+use Ctrl or Cmd while choosing. Move or delete them together and follow the
+count above the list. **Stop** leaves the remaining messages alone. **Failures**
+lists each subject and reason, and one **Undo** restores the messages that moved.
+
 The keys work on the chosen or open conversation, and never while you write in a field:
 
 | Keys | What they do |
@@ -456,3 +461,19 @@ A message shows **Saving…** and then **Saved** as you write. Send to
 `ferry@example.com` to try a missing receipt. **Check again** looks up
 the original delivery. **Send again** warns about a possible duplicate
 and waits for confirmation. You can keep the draft and decide later.
+
+## Assistant tool access
+
+Open the lock beside **New thread**. Choose a folder and ask the assistant
+to **List files** or **Save checklist**. **Approve** applies once. **Always allow**
+and **Deny** apply only to that action in that folder, including after a rename.
+The history shows who decided and when, including one-time mail decisions.
+**Revoke** makes the assistant ask again. It leaves completed actions alone.
+
+## Navigation
+
+Drag a place in the main rail, or use Alt with the up and down arrows.
+The number shortcuts keep their destinations. In **Settings**, open
+**Appearance** and choose **Navigation** to move the rail to the right
+or choose the four places on the phone bar. Choosing a place already
+on the bar swaps positions. **More** keeps the remaining places in reach.
