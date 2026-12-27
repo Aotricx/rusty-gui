@@ -148,6 +148,32 @@ pub use timer_card::*;
 mod world_hours;
 pub use world_hours::*;
 
+mod pour_over;
+pub use pour_over::*;
+mod spirit_level;
+pub use spirit_level::*;
+mod care_day;
+pub use care_day::*;
+mod barbell_load;
+pub use barbell_load::*;
+mod run_splits;
+pub use run_splits::*;
+mod metronome;
+pub use metronome::*;
+mod pitch_tuner;
+pub use pitch_tuner::*;
+mod muscle_map;
+pub use muscle_map::*;
+mod bedtime_dial;
+pub use bedtime_dial::*;
+mod cycle_ring;
+pub use cycle_ring::*;
+pub(in crate::widgets) mod daily_parts;
+mod mood_day;
+pub use mood_day::*;
+mod pressure_log;
+pub use pressure_log::*;
+
 /// The three layouts of a glance card. Each one is a design of its own.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum GlanceSize {

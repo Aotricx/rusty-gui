@@ -7,6 +7,8 @@ use rusty_gui::{AccessAction, prelude::*};
 pub mod board;
 #[path = "glance/body.rs"]
 pub mod body;
+#[path = "glance/daily.rs"]
+pub mod daily;
 #[path = "glance/free.rs"]
 pub mod free;
 #[path = "glance/home.rs"]
@@ -136,13 +138,14 @@ pub type Shelf = (&'static str, &'static str, &'static [(&'static str, Make)]);
 /// The shelves of the gallery section: the end of the route, such as `glance-body`, the name and
 /// the samples.
 #[allow(dead_code)]
-pub const SHELVES: [Shelf; 7] = [
+pub const SHELVES: [Shelf; 8] = [
     ("travel", "Travel", travel::SAMPLES),
     ("body", "Body", body::SAMPLES),
     ("home", "Home", home::SAMPLES),
     ("time", "Time", time::SAMPLES),
     ("free", "Free time", free::SAMPLES),
     ("work", "Work", work::SAMPLES),
+    ("daily", "Daily life", daily::SAMPLES),
     // Cards of all shelves on one board, see `board::Sample`.
     ("board", "Board", &[]),
 ];
