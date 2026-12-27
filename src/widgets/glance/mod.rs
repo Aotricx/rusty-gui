@@ -6,6 +6,10 @@
 use super::{draw_icon, line_label};
 use crate::{font, prelude::*};
 
+mod home_parts;
+mod thermostat;
+pub use thermostat::*;
+
 /// The three layouts of a glance card. Each one is a design of its own.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum GlanceSize {
