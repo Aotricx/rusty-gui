@@ -106,8 +106,18 @@ struct Part {
     enabled: bool,
     /// Which row it is chosen from.
     row: usize,
+    /// Where it is drawn, when it can be pressed farther out than that.
+    exact: Option<Rect>,
+    /// Where a finger has it at once.
+    grip: Option<Rect>,
+    /// One of many things that lie around, and whether it is the chosen one. A finger only taps
+    /// it, and Tab stops at one of them.
+    among: Option<bool>,
 }
 impl Part {
+    fn hit_exactly(&self, p: Point) -> bool {
+        self.hit(p) && self.exact.is_none_or(|r| r.contains_half_open(p))
+    }
     fn hit(&self, p: Point) -> bool {
         self.enabled
             && match self.ring {
@@ -188,7 +198,29 @@ impl Controls {
             ring: None,
             enabled: on,
             row: self.row,
+            exact: None,
+            grip: None,
+            among: None,
         });
+    }
+    /// The last control is drawn only here. What is drawn under the pointer comes before what can
+    /// also be pressed there.
+    pub fn exact(&mut self, rect: Rect) {
+        if let Some(part) = self.parts.last_mut() {
+            part.exact = Some(rect);
+        }
+    }
+    /// A finger that comes down here has the last control at once, also inside a page that scrolls.
+    pub fn grip(&mut self, rect: Rect) {
+        if let Some(part) = self.parts.last_mut() {
+            part.grip = Some(rect);
+        }
+    }
+    /// The last control is one of many things that lie around, such as the clips of a film.
+    pub fn among(&mut self, chosen: bool) {
+        if let Some(part) = self.parts.last_mut() {
+            part.among = Some(chosen);
+        }
     }
     /// The last control is a ring around `center` and lets go of what is inside and outside of it.
     pub fn ring(&mut self, center: Point, near: f32, far: f32) {
@@ -196,8 +228,12 @@ impl Controls {
             part.ring = Some((center, near, far));
         }
     }
-    fn at(&self, p: Point) -> Option<usize> {
-        self.parts.iter().find(|x| x.hit(p)).map(|x| x.key)
+    /// The control under a point.
+    pub fn at(&self, p: Point) -> Option<usize> {
+        let drawn = self.parts.iter().find(|x| x.hit_exactly(p));
+        drawn
+            .or_else(|| self.parts.iter().find(|x| x.hit(p)))
+            .map(|x| x.key)
     }
     fn part(&self, key: usize) -> Option<&Part> {
         self.parts.iter().find(|p| p.key == key)
@@ -300,8 +336,9 @@ impl Controls {
                 let node = LayoutNode::new(self.ids[&p.key], &p.name, WidgetRole::Control, p.rect)
                     .with_interactive(p.enabled)
                     .with_semantics(s);
-                match p.deed {
-                    Deed::Pull => node.with_grip(p.rect),
+                match (&p.deed, p.grip) {
+                    (_, Some(grip)) => node.with_grip(grip),
+                    (Deed::Pull, _) => node.with_grip(p.rect),
                     _ => node,
                 }
             })
@@ -324,6 +361,16 @@ impl Controls {
         let cells: Vec<_> = cells.map(|p| p.key).collect();
         let cell = self.focus.filter(|k| cells.contains(k));
         let cell = cell.or(cells.first().copied());
+        // Of many things it is the chosen one, else the one the keyboard was on, else the first.
+        let one_of = |row: usize| {
+            let row = || {
+                let all = self.parts.iter().filter(|p| p.enabled);
+                all.filter(move |p| p.among.is_some() && p.row == row)
+            };
+            let chosen = row().find(|p| p.among == Some(true));
+            let last = || row().find(|p| Some(p.key) == self.focus);
+            chosen.or_else(last).or(row().next()).map(|p| p.key)
+        };
         self.parts
             .iter()
             .filter(|p| {
@@ -331,6 +378,7 @@ impl Controls {
                     && match p.deed {
                         Deed::Pick(_) => stop_of(p.row) == Some(p.key),
                         Deed::Cell(_) => Some(p.key) == cell,
+                        _ if p.among.is_some() => one_of(p.row) == Some(p.key),
                         _ => true,
                     }
             })
@@ -400,8 +448,11 @@ impl Controls {
                 pos,
             } if self.finger.is_none()
                 && self.at(pos).is_some_and(|k| {
-                    self.part(k)
-                        .is_some_and(|p| matches!(p.deed, Deed::Turn(..) | Deed::Hold | Deed::Pull))
+                    self.part(k).is_some_and(|p| {
+                        p.among != Some(false)
+                            && p.grip.is_none_or(|g| g.contains_half_open(pos))
+                            && matches!(p.deed, Deed::Turn(..) | Deed::Hold | Deed::Pull)
+                    })
                 }) =>
             {
                 self.finger = Some(finger);

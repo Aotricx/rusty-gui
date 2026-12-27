@@ -37,7 +37,7 @@ mod days;
 mod heart_rate;
 mod medicines;
 mod pulse;
-mod reading;
+pub(in crate::widgets) mod reading;
 mod rowing_card;
 mod scrub;
 mod sleep;

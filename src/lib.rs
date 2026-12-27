@@ -157,6 +157,7 @@ pub use widgets::drag_area::DragArea;
 pub use widgets::drag_targets::{DragTarget, DragTargets};
 pub use widgets::event_month::{EventMonth, MonthAction};
 pub use widgets::fields::{IdentityToken, recipient_tokens};
+pub use widgets::craft::*;
 pub use widgets::format_bar::{FormatBar, FormatCommand, FormattedEditor};
 pub use widgets::glance::*;
 pub use widgets::group_selection::{GroupRow, GroupSelection};

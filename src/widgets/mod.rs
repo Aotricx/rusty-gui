@@ -367,6 +367,7 @@ pub mod conflict_choices;
 pub mod containers;
 pub mod context_menu;
 pub mod control_bar;
+pub mod craft;
 pub mod data_panel;
 pub mod data_viz;
 pub mod date_picker;
