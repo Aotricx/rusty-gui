@@ -37,22 +37,60 @@ pub(super) struct Accessory {
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Target(usize, Option<usize>);
-#[derive(Default)]
+#[derive(Debug, Default)]
 pub(super) struct Accessories {
     pub mark_column: bool,
     pub items: HashMap<String, Accessory>,
     focus: Option<Target>,
     hover: Option<Target>,
     down: Option<Target>,
+}
+
+/// A list with independently operable row buttons and a window-local overflow menu.
+/// Build it with [`List::with_actions`]. All selection methods remain available.
+pub struct ActionList {
+    list: List,
     choice: Option<(String, String)>,
     layers: Option<Rc<RefCell<LayerStack>>>,
-    menu: Option<(usize, MenuButton)>,
+    menu: Option<(usize, WidgetId, MenuButton)>,
 }
-impl std::fmt::Debug for Accessories {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Accessories")
-            .field("focus", &self.focus)
-            .finish_non_exhaustive()
+impl std::ops::Deref for ActionList {
+    type Target = List;
+    fn deref(&self) -> &List {
+        &self.list
+    }
+}
+impl std::ops::DerefMut for ActionList {
+    fn deref_mut(&mut self) -> &mut List {
+        &mut self.list
+    }
+}
+impl Widget for ActionList {
+    fn id(&self) -> WidgetId {
+        self.list.id()
+    }
+    fn measure(&self, c: Constraints, ctx: &UiContext<'_>) -> Size {
+        self.list.measure(c, ctx)
+    }
+    fn layout(&mut self, r: Rect, ctx: &UiContext<'_>) -> LayoutNode {
+        let mut node = self.list.layout(r, ctx);
+        self.layout_buttons(&mut node, ctx);
+        node
+    }
+    fn paint(&self, c: &mut Canvas<'_>, ctx: &UiContext<'_>) {
+        self.list.paint(c, ctx);
+        self.paint_buttons(c, ctx);
+    }
+    fn handle_event(&mut self, e: &Event, ctx: &UiContext<'_>) -> EventResponse {
+        if self
+            .menu
+            .as_ref()
+            .is_some_and(|(_, generation, _)| *generation != self.list.row_ids)
+        {
+            self.menu = None;
+        }
+        self.actions_event(e, ctx)
+            .unwrap_or_else(|| self.list.handle_event(e, ctx))
     }
 }
 impl Accessories {
@@ -60,7 +98,6 @@ impl Accessories {
         self.focus = None;
         self.hover = None;
         self.down = None;
-        self.menu = None;
     }
     pub fn refresh(&mut self, items: &[ListRowItem]) {
         self.reset();
@@ -78,11 +115,15 @@ impl Accessories {
     }
 }
 impl List {
-    /// Connects row menus to the window's shared layer stack.
+    /// Enables independent row commands and the overflow menu. Configure the list first.
     #[must_use]
-    pub fn with_layers(mut self, layers: Rc<RefCell<LayerStack>>) -> Self {
-        self.accessories.layers = Some(layers);
-        self
+    pub fn with_actions(self) -> ActionList {
+        ActionList {
+            list: self,
+            choice: None,
+            layers: None,
+            menu: None,
+        }
     }
     /// Reserves two lines for excerpts. On narrow rows status and time move below them.
     #[must_use]
@@ -98,17 +139,6 @@ impl List {
     /// Shows an icon before the title.
     pub fn set_row_icon(&mut self, id: &str, icon: IconName) {
         self.accessories.items.entry(id.into()).or_default().icon = Some(icon);
-    }
-    /// Replaces a row's buttons. Pass an empty iterator to remove them.
-    pub fn set_row_actions(&mut self, id: &str, actions: impl IntoIterator<Item = ListAction>) {
-        self.accessories.reset();
-        let info = self.accessories.items.entry(id.into()).or_default();
-        info.actions = actions.into_iter().collect();
-        info.action_ids = Some(WidgetId::next());
-    }
-    /// Consumes the last (row key, action key) pair. The row selection is unchanged.
-    pub fn take_row_action(&mut self) -> Option<(String, String)> {
-        self.accessories.choice.take()
     }
     fn commands(&self, i: usize) -> &[ListAction] {
         self.accessory(i).map_or(&[], |a| &a.actions)
@@ -157,10 +187,27 @@ impl List {
     fn enabled(&self, t: Target) -> bool {
         !self.items[t.0].disabled && self.command(t).is_none_or(|a| !a.disabled)
     }
-    pub(super) fn layout_buttons(&mut self, root: &mut LayoutNode, ctx: &UiContext<'_>) {
-        if self.accessories.items.is_empty() {
-            return;
-        }
+}
+impl ActionList {
+    /// Connects row menus to the window's shared layer stack.
+    #[must_use]
+    pub fn with_layers(mut self, layers: Rc<RefCell<LayerStack>>) -> Self {
+        self.layers = Some(layers);
+        self
+    }
+    /// Replaces a row's buttons. Pass an empty iterator to remove them.
+    pub fn set_row_actions(&mut self, id: &str, actions: impl IntoIterator<Item = ListAction>) {
+        self.menu = None;
+        self.accessories.reset();
+        let info = self.accessories.items.entry(id.into()).or_default();
+        info.actions = actions.into_iter().collect();
+        info.action_ids = Some(WidgetId::next());
+    }
+    /// Consumes the last (row key, action key) pair. The row selection is unchanged.
+    pub fn take_row_action(&mut self) -> Option<(String, String)> {
+        self.choice.take()
+    }
+    fn layout_buttons(&mut self, root: &mut LayoutNode, ctx: &UiContext<'_>) {
         let mut anchored = false;
         for i in self.rows.visible() {
             let Some(ids) = self.accessory(i).and_then(|a| a.action_ids) else {
@@ -177,13 +224,11 @@ impl List {
                     .described(&self.items[i].title)
                     .disabled(!enabled);
                 if target.1.is_none() {
-                    let menu = self
-                        .accessories
-                        .menu
-                        .as_mut()
-                        .filter(|(owner, _)| *owner == i);
+                    let menu = self.menu.as_mut().filter(|(owner, generation, _)| {
+                        *owner == i && *generation == self.list.row_ids
+                    });
                     semantics = semantics.expanded(menu.is_some());
-                    if let Some((_, menu)) = menu {
+                    if let Some((_, _, menu)) = menu {
                         anchored = true;
                         root.children.extend(menu.layout(r, ctx).children);
                     }
@@ -201,10 +246,10 @@ impl List {
             }
         }
         if !anchored {
-            self.accessories.menu = None;
+            self.menu = None;
         }
     }
-    pub(super) fn paint_buttons(&self, c: &mut Canvas<'_>, ctx: &UiContext<'_>) {
+    fn paint_buttons(&self, c: &mut Canvas<'_>, ctx: &UiContext<'_>) {
         if self.accessories.items.is_empty() {
             return;
         }
@@ -247,8 +292,11 @@ impl List {
             }
         }
         c.pop_clip();
-        if let Some((_, menu)) = &a.menu {
-            menu.paint(c, &super::super::card::child_ctx(ctx, self.id, menu.id()));
+        if let Some((_, _, menu)) = &self.menu {
+            menu.paint(
+                c,
+                &super::super::card::child_ctx(ctx, self.list.id, menu.id()),
+            );
         }
     }
     fn activate_button(&mut self, target: Target, ctx: &UiContext<'_>) {
@@ -260,7 +308,7 @@ impl List {
             return;
         }
         if let Some(cmd) = self.command(target) {
-            self.accessories.choice = Some((self.items[i].id.clone(), cmd.key.clone()));
+            self.choice = Some((self.items[i].id.clone(), cmd.key.clone()));
         } else {
             let mut menu = MenuButton::new(
                 "…",
@@ -272,7 +320,7 @@ impl List {
                     disabled: a.disabled,
                 }),
             );
-            if let Some(stack) = &self.accessories.layers {
+            if let Some(stack) = &self.layers {
                 menu = menu.with_layers(stack.clone())
             }
             menu.layout(r, ctx);
@@ -288,26 +336,24 @@ impl List {
                 },
             );
             if menu.is_open() {
-                self.accessories.menu = Some((i, menu));
+                self.menu = Some((i, self.list.row_ids, menu));
             }
         }
     }
-    pub(super) fn actions_event(
-        &mut self,
-        e: &Event,
-        ctx: &UiContext<'_>,
-    ) -> Option<EventResponse> {
+    fn actions_event(&mut self, e: &Event, ctx: &UiContext<'_>) -> Option<EventResponse> {
         if self.accessories.items.is_empty() {
             return None;
         }
-        if let Some((i, menu)) = &mut self.accessories.menu {
-            let response =
-                menu.handle_event(e, &super::super::card::child_ctx(ctx, self.id, menu.id()));
+        if let Some((i, _, menu)) = &mut self.menu {
+            let response = menu.handle_event(
+                e,
+                &super::super::card::child_ctx(ctx, self.list.id, menu.id()),
+            );
             if let Some(key) = menu.take_activated() {
-                self.accessories.choice = Some((self.items[*i].id.clone(), key));
+                self.choice = Some((self.list.items[*i].id.clone(), key));
             }
             if !menu.is_open() {
-                self.accessories.menu = None;
+                self.menu = None;
             }
             if !matches!(e, Event::FocusLost | Event::KeyDown { key: Key::Tab, .. }) {
                 return Some(response);
@@ -331,7 +377,7 @@ impl List {
                     if modifiers.shift {
                         self.accessories.focus = index?.checked_sub(1).map(|j| order[j]);
                         if self.accessories.focus.is_none() {
-                            self.rows.reveal(self.cursor()?);
+                            self.list.rows.reveal(self.list.cursor()?);
                         }
                     } else {
                         self.accessories.focus = order.get(index.map_or(0, |j| j + 1)).copied();
@@ -343,7 +389,7 @@ impl List {
                 Key::Enter | Key::Character(' ') if current.is_some() => {
                     self.activate_button(current?, ctx);
                     return Some(EventResponse {
-                        request_tick: self.accessories.menu.is_some(),
+                        request_tick: self.menu.is_some(),
                         ..EventResponse::HANDLED_REPAINT
                     });
                 }
@@ -397,7 +443,7 @@ impl List {
                         self.activate_button(pressed, ctx);
                     }
                     return Some(EventResponse {
-                        request_tick: self.accessories.menu.is_some(),
+                        request_tick: self.menu.is_some(),
                         ..EventResponse::HANDLED_REPAINT
                     });
                 }

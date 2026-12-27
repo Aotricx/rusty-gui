@@ -1,7 +1,13 @@
 //! Independent commands on virtualized rows.
 use rusty_gui::{AccessAction, platform::headless::HeadlessHost, prelude::*};
 
-fn list() -> List {
+#[test]
+fn plain_lists_can_still_cross_threads() {
+    fn transferable<T: Send + Sync>() {}
+    transferable::<List>();
+}
+
+fn list() -> ActionList {
     let mut list = List::new(vec![
         ListRowItem::new("a", "Ada Lovelace").with_selected(true),
         ListRowItem::new("b", "Ada Lovelace")
@@ -9,7 +15,8 @@ fn list() -> List {
             .with_meta("09:44")
             .with_badge("Draft"),
     ])
-    .with_excerpts(true);
+    .with_excerpts(true)
+    .with_actions();
     list.set_unread("b", true);
     list.set_row_icon("b", IconName::File);
     list.set_row_actions(
@@ -118,7 +125,8 @@ fn actions_at_end_of_long_list_are_reachable() {
         (0..100_000)
             .map(|i| ListRowItem::new(i.to_string(), "Report"))
             .collect(),
-    );
+    )
+    .with_actions();
     l.set_row_actions("99999", [ListAction::new("keep", "Keep", IconName::Star)]);
     let mut h = HeadlessHost::new(l, Theme::default_dark(), 640, 200, 2., false);
     h.click_on("Report").unwrap();
@@ -153,7 +161,8 @@ fn old_action_cannot_trigger_the_same_label_on_a_different_row() {
     let mut l = List::new(vec![
         ListRowItem::new("a", "Draft"),
         ListRowItem::new("b", "Draft"),
-    ]);
+    ])
+    .with_actions();
     for key in ["a", "b"] {
         l.set_row_actions(
             key,

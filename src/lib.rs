@@ -133,7 +133,6 @@ pub use theme_presets::{
 };
 pub use widget::{LayerEntry, LayerKind, LayerStack, Shared, UiContext, Widget, WidgetId, shared};
 pub use widgets::FileTarget;
-pub use widgets::ListAction;
 pub use widgets::MatrixView;
 pub use widgets::agent::quota_window::{QuotaWindow, ResetState};
 pub use widgets::agent::workbench::{
@@ -164,6 +163,7 @@ pub use widgets::textbox::EditError;
 pub use widgets::time_field::TimeField;
 pub use widgets::time_gesture::{ScheduleIntent, TimeGesture};
 pub use widgets::time_grid::{GridHit, TimeGrid, TimeSlot};
+pub use widgets::{ActionList, ListAction};
 pub use widgets::{
     ActionStrip, ActivityIndicator, ActivityRail, ActivityState, ActivityStep, AdaptivePanel,
     Agenda, AgendaAction, AgentAvatar, AgentCard, AgentPointer, AgentRun, AgentRunAction,

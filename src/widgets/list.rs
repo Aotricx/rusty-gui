@@ -1,5 +1,6 @@
 //! Selectable lists and shared scrolling geometry for tabular rows.
 mod actions;
+mod multiple;
 pub mod suggestion_list;
 use super::{
     card::{focus, full, ink, navigate, text_node, width},
@@ -11,7 +12,7 @@ use crate::{
     WidgetRole, font,
     overlay::{scrolled_height, uncovered},
 };
-pub use actions::ListAction;
+pub use actions::{ActionList, ListAction};
 
 /// The data for a selectable list row.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -302,7 +303,7 @@ pub(super) struct RowStyle {
     pub divider: bool,
 }
 
-/// Single-select list with keyboard navigation and scroll-to-selection.
+/// Selectable list with keyboard navigation and scroll-to-selection.
 #[derive(Debug)]
 pub struct List {
     id: WidgetId,
@@ -314,6 +315,8 @@ pub struct List {
     rows: Rows,
     selected: Option<usize>,
     activated: bool,
+    multiple: Option<Box<multiple::Multiple>>,
+    selection_changed: bool,
     accessories: actions::Accessories,
     excerpts: bool,
     headings: Vec<usize>,
@@ -334,6 +337,8 @@ impl List {
             rows: Rows::default(),
             selected,
             activated: false,
+            multiple: None,
+            selection_changed: false,
             accessories: Default::default(),
             excerpts: false,
             headings: Vec::new(),
@@ -359,29 +364,33 @@ impl List {
     pub fn set_items(&mut self, items: Vec<ListRowItem>) {
         self.row_ids = WidgetId::next();
         self.accessories.refresh(&items);
-        let chosen = self
-            .selected
-            .and_then(|i| self.items.get(i))
-            .map(|row| row.id.clone());
-        self.selected = items
-            .iter()
-            .position(|row| !row.disabled && Some(&row.id) == chosen.as_ref())
-            .or_else(|| items.iter().position(|row| row.selected && !row.disabled));
+        self.refresh_selection(&items);
         self.descriptions = items.iter().any(|row| row.description.is_some());
         self.items = items;
         self.rows.forget();
     }
-    /// Current selection.
+    /// Selected cursor row, or the first chosen row when the cursor was toggled off.
     pub fn selected_index(&self) -> Option<usize> {
-        self.selected
+        self.selected.filter(|&i| self.is_chosen(i)).or_else(|| {
+            self.multiple.as_ref()?;
+            self.items
+                .iter()
+                .enumerate()
+                .position(|(i, _)| self.is_chosen(i))
+        })
     }
     /// Selects the row with this ID, as when the application opened something from elsewhere, and
     /// brings it into view. `None`, or an ID that is not in the list, leaves nothing selected.
     pub fn set_selected_id(&mut self, id: Option<&str>) {
-        self.selected = self
+        if let Some(i) = self
             .items
             .iter()
-            .position(|row| !row.disabled && Some(row.id.as_str()) == id);
+            .position(|row| !row.disabled && Some(row.id.as_str()) == id)
+        {
+            self.choose_one(i);
+        } else {
+            self.clear_selection();
+        }
         self.reveal_selection = self.selected.is_some();
     }
     /// Enabled row underneath the pointer.
@@ -441,7 +450,7 @@ impl List {
     }
     fn style(&self, i: usize, ctx: &UiContext<'_>, cursor: Option<usize>) -> RowStyle {
         let t = ctx.theme;
-        let selected = self.selected == Some(i);
+        let selected = self.is_chosen(i);
         let divider = matches!(self.variant, ListVariant::Default | ListVariant::Dense);
         RowStyle {
             selected,
@@ -468,15 +477,17 @@ impl List {
         let item = &self.items[i];
         let mut r = self.body(i, ctx).inset(Insets::symmetric(s.s3, 0.));
         let mark = self.accessory(i);
-        let start = if self.accessories.mark_column {
-            s.s4
-        } else {
-            0.
-        } + if mark.is_some_and(|a| a.icon.is_some()) {
-            s.s5 + s.s2
-        } else {
-            0.
-        };
+        let start = if self.show_checks() { s.s5 + s.s2 } else { 0. }
+            + if self.accessories.mark_column {
+                s.s4
+            } else {
+                0.
+            }
+            + if mark.is_some_and(|a| a.icon.is_some()) {
+                s.s5 + s.s2
+            } else {
+                0.
+            };
         r.x += start;
         r.width = (r.width - start).max(0.);
         let stack = self.stacked(
@@ -571,9 +582,10 @@ impl Widget for List {
                 self.rows.scroll(-self.rows.offset);
             }
         }
-        let mut root = self.rows.node(self.id, "List").with_semantics(
-            Semantics::new(AccessRole::ListBox).named(self.label.as_deref().unwrap_or("Items")),
-        );
+        let mut root = self
+            .rows
+            .node(self.id, "List")
+            .with_semantics(self.list_semantics());
         root.bounds = r;
         let t = ctx.theme;
         let p = &t.palette;
@@ -611,7 +623,7 @@ impl Widget for List {
                 Semantics::new(AccessRole::ListBoxOption)
                     .named(&item.title)
                     .described(description)
-                    .selected(self.selected == Some(i))
+                    .selected(self.is_chosen(i))
                     .with_place(i + 1 - before, self.items.len() - self.headings.len())
                     .disabled(item.disabled),
             )
@@ -635,7 +647,6 @@ impl Widget for List {
             }
             root.children.push(row);
         }
-        self.layout_buttons(&mut root, ctx);
         root
     }
     fn paint(&self, c: &mut Canvas<'_>, ctx: &UiContext<'_>) {
@@ -664,6 +675,19 @@ impl Widget for List {
             let [title, desc, meta, badge] = self.slots(i, ctx);
             let mut x = self.body(i, ctx).x + t.spacing.s3;
             let y = self.body(i, ctx).center().y;
+            if self.show_checks() {
+                let size = t.spacing.s5;
+                if self.is_chosen(i) {
+                    super::draw_icon(
+                        c,
+                        Rect::new(x, y - size * 0.5, size, size),
+                        crate::IconName::Check,
+                        t.input_border_width(),
+                        ink(p.accent_ink, style.fill, t),
+                    );
+                }
+                x += size + t.spacing.s2;
+            }
             let unread = self.accessory(i).is_some_and(|a| a.unread);
             if unread {
                 c.fill_circle(
@@ -746,15 +770,19 @@ impl Widget for List {
             }
         }
         c.pop_clip();
-        self.paint_buttons(c, ctx);
     }
     fn handle_event(&mut self, e: &Event, ctx: &UiContext<'_>) -> EventResponse {
-        if let Some(response) = self.actions_event(e, ctx) {
-            return response;
-        }
         let focused = ctx.is_focused(self.id);
-        if let Event::KeyDown { key, .. } = *e {
+        if let Event::LongPress { pos } = *e {
+            if let Some(r) = self.hold(pos, ctx) {
+                return r;
+            }
+        }
+        if let Event::KeyDown { key, modifiers, .. } = *e {
             if focused {
+                if self.selection_key(key, modifiers) {
+                    return EventResponse::HANDLED_REPAINT;
+                }
                 let next = match key {
                     Key::Home | Key::End | Key::ArrowUp | Key::ArrowDown => {
                         navigate(self.selected, self.items.len(), key, |i| {
@@ -771,8 +799,13 @@ impl Widget for List {
                     _ => None,
                 };
                 if let Some(i) = next {
-                    self.selected = Some(i);
-                    self.activated |= matches!(key, Key::Enter | Key::Character(' '));
+                    let open = matches!(key, Key::Enter | Key::Character(' '));
+                    if modifiers.shift && !open {
+                        self.choose(i, modifiers);
+                    } else {
+                        self.choose_one(i);
+                    }
+                    self.activated |= open;
                     self.rows.reveal(i);
                     return EventResponse::HANDLED_REPAINT;
                 }
@@ -780,8 +813,9 @@ impl Widget for List {
         }
         let (resp, clicked) = self.rows.pointer(e, focused, |i| !self.items[i].disabled);
         if let Some(i) = clicked {
-            self.selected = Some(i);
-            self.activated = true;
+            if let Event::PointerUp { modifiers, .. } = *e {
+                self.click(i, modifiers);
+            }
         }
         resp
     }
