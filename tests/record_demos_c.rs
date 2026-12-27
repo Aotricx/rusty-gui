@@ -751,3 +751,37 @@ fn now_playing() {
     r.wait(26);
     r.finish();
 }
+
+/// Devices charge and run down, and a hand looks at one after the other.
+#[test]
+#[ignore]
+fn device_batteries() {
+    let at = |laptop: f64, phone: f64| {
+        [
+            DeviceBattery::new(DeviceShape::Laptop, "Laptop", laptop)
+                .with_charging(true)
+                .with_note("Full at 7:10 PM"),
+            DeviceBattery::new(DeviceShape::Tablet, "Tablet", 91.),
+            DeviceBattery::new(DeviceShape::Phone, "Phone", phone).with_note("Until tonight"),
+            DeviceBattery::new(DeviceShape::Watch, "Watch", 12.).with_note("About 1 hour"),
+            DeviceBattery::new(DeviceShape::Earbuds, "Earbuds", 77.).with_away("2 h ago"),
+        ]
+    };
+    let card = DeviceBatteries::new(at(42., 38.)).with_size(GlanceSize::Large);
+    let mut r = Recorder::centered("device-batteries", card, 480, 420);
+    r.wait(20);
+    for (name, device) in [
+        ("Phone 38%, Until tonight", 2),
+        ("Laptop 42%, Full at 7:10 PM", 0),
+    ] {
+        let place = r.bounds(name).center();
+        r.approach(place);
+        r.press(3);
+        assert_eq!(r.host.widget.take_chosen(), Some(device));
+        r.wait(16);
+    }
+    r.host.widget.set_devices(at(78., 34.));
+    r.leave();
+    r.wait(34);
+    r.finish();
+}
