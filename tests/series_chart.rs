@@ -534,3 +534,29 @@ fn a_saved_legend_choice_uses_the_input_index_even_after_sorting() {
     h.host.widget.set_series_visible(0, true);
     assert!(h.host.widget.shown_csv().contains("West"));
 }
+
+/// An app with a title of its own above the chart leaves this one out. The rows move up, and a
+/// screen reader still hears what the table is about.
+#[test]
+fn the_title_can_be_smaller_or_left_out() {
+    let theme = Theme::default_light();
+    let mount = |change: fn(SeriesChart) -> SeriesChart, height, compact| {
+        let rows = (0..9).map(|i| (format!("Team {i}"), 60., Some(80.)));
+        let chart = change(SeriesChart::goals("Reviews", rows));
+        let mut h = HeadlessHost::new(chart, theme.clone(), 360, height, 1., compact);
+        assert!(h.audit().is_empty(), "{:?}", h.audit());
+        let tree = h.accessibility_tree();
+        assert!(
+            tree.iter()
+                .any(|n| n.access_role == AccessRole::Table && n.label == "Reviews")
+        );
+        h.widget.row_bounds(0).expect("first row").y
+    };
+    for (height, compact) in [(300, false), (300, true), (900, false)] {
+        let heading = mount(|c| c, height, compact);
+        let small = mount(|c| c.with_title_size(14.), height, compact);
+        let none = mount(SeriesChart::without_title, height, compact);
+        // The buttons that turn the page keep their height.
+        assert!(heading > small && small >= none, "{heading} {small} {none}");
+    }
+}

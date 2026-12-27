@@ -617,6 +617,15 @@ impl GlanceCard {
     }
 }
 
+/// The first of these texts that fits, or the last one. A number that is cut in the middle says
+/// something else, so a card says less before it cuts one.
+fn that_fits(texts: Vec<String>, width: f32, size: f32, weight: FontWeight) -> String {
+    let last = texts.len().saturating_sub(1);
+    let fits = |text: &str| font::measure_text(text, size, weight).width <= width;
+    let found = texts.iter().position(|text| fits(text)).unwrap_or(last);
+    texts.into_iter().nth(found).unwrap_or_default()
+}
+
 /// Paints a round button of `strip` with a symbol: `strong` for the main action of the card.
 fn paint_round(
     c: &mut Canvas<'_>,
@@ -690,4 +699,21 @@ fn right_label(
 fn spoken<'a>(parts: impl IntoIterator<Item = &'a str>) -> String {
     let parts: Vec<_> = parts.into_iter().filter(|p| !p.is_empty()).collect();
     crate::untrusted::display_text(&parts.join(", ")).into_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_card_says_less_before_it_cuts_a_number() {
+        let at = |width| {
+            let texts = vec!["12h 22m".to_owned(), "12h".to_owned()];
+            that_fits(texts, width, 12., FontWeight::Medium)
+        };
+        assert_eq!(at(200.), "12h 22m");
+        assert_eq!(at(30.), "12h");
+        assert_eq!(at(1.), "12h");
+        assert_eq!(that_fits(vec![], 10., 12., FontWeight::Medium), "");
+    }
 }

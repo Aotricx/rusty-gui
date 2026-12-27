@@ -653,7 +653,12 @@ impl HeartRate {
             };
             line_label(c, name, &zone.name, size, weight, show(ink), false);
             let spent = Rect::new(name.x, top + line, name.width, line);
-            let text = self.duration(zone.minutes);
+            let hours = zone.minutes / 60;
+            let mut texts = vec![self.duration(zone.minutes)];
+            if hours > 0 {
+                texts.push(self.duration(hours * 60));
+            }
+            let text = super::that_fits(texts, spent.width, size, FontWeight::Medium);
             line_label(
                 c,
                 spent,

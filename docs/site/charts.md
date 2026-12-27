@@ -29,6 +29,8 @@ Each `SeriesChart` exposes a table with named cells for screen readers. Give a l
 
 Values use regional separators and round to two decimal places. Override with `with_separators(group, decimal)`, append `with_unit("kg")`, or supply the whole value using `with_format`.
 
+The title is a heading. In a small card choose another size with `with_title_size(theme.type_scale.copy_lg)`, or leave it out with `without_title()` when your own title stands above the chart. A screen reader still hears it as the name of the table.
+
 ## Goals
 
 See what each group still needs and which groups have already reached their goal.
