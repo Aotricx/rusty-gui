@@ -23,6 +23,7 @@ page /404.html docs/site/404.html
 group Start here
 page /docs/ docs/site/introduction.md Introduction
 page /docs/getting-started/ docs/site/getting-started.md
+page /docs/everyday/ docs/site/everyday.md Everyday tasks
 page /docs/concepts/ docs/site/concepts.md
 page /docs/builders-guide/ docs/AI-GUIDE.md Builder's guide
 
@@ -33,6 +34,7 @@ page /docs/glance-travel/ docs/site/glance-travel.md Glance: travel
 page /docs/glance-home/ docs/site/glance-home.md Glance: home
 page /docs/glance-body/ docs/site/glance-body.md Glance: body and health
 page /docs/glance-time/ docs/site/glance-time.md Glance: time and money
+page /docs/glance-free/ docs/site/glance-free.md Glance: free time
 page /docs/glance-board/ docs/site/glance-board.md Glance: a board people arrange
 page /docs/characters/ docs/site/characters.md Characters and reactions
 page /docs/ai-widgets/ docs/site/ai-widgets.md For AI models

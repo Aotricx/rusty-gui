@@ -23,6 +23,8 @@ in_folder() {
 }
 step format cargo fmt --check
 step lint in_folder lint cargo clippy --all-targets --keep-going -- -D warnings
+# A link in a comment that leads nowhere is found only here.
+step guides in_folder guides env RUSTDOCFLAGS="-D warnings" cargo doc --no-deps
 # Newer compilers accept code the oldest supported one refuses. Build with it where installed.
 msrv="$(sed -n 's/^rust-version = "\(.*\)"/\1/p' Cargo.toml).0"
 if cargo "+$msrv" --version >/dev/null 2>&1; then

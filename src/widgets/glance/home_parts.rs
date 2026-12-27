@@ -84,6 +84,9 @@ pub(super) enum Deed {
     Hold,
     /// One of a row, of which one is chosen. Tab reaches the row as a whole.
     Pick(bool),
+    /// One of a field that is this many wide, such as the keys of an instrument. It acts at the
+    /// touch, for every finger. Tab reaches the field as a whole, and the arrows go through it.
+    Cell(usize),
     /// A value between two ends: now, least, most, step, and how it is said.
     Turn([f64; 4], String),
 }
@@ -241,13 +244,15 @@ impl Controls {
             .iter()
             .map(|p| {
                 let role = match p.deed {
-                    Deed::Press | Deed::Hold | Deed::Toggle(_) => AccessRole::Button,
+                    Deed::Press | Deed::Hold | Deed::Toggle(_) | Deed::Cell(_) => {
+                        AccessRole::Button
+                    }
                     Deed::Pick(_) => AccessRole::Radio,
                     Deed::Turn(..) => AccessRole::Slider,
                 };
                 let mut s = Semantics::new(role).named(&p.name).disabled(!p.enabled);
                 match &p.deed {
-                    Deed::Press | Deed::Hold => {}
+                    Deed::Press | Deed::Hold | Deed::Cell(_) => {}
                     Deed::Toggle(on) => s = s.pressed(*on),
                     Deed::Pick(on) => {
                         place += 1;
@@ -276,12 +281,21 @@ impl Controls {
             .iter()
             .any(|p| p.enabled && matches!(p.deed, Deed::Pick(true)));
         let mut first = !chosen;
+        // Of a field it is the one the keyboard was on last.
+        let cells = self
+            .parts
+            .iter()
+            .filter(|p| matches!(p.deed, Deed::Cell(_)));
+        let cells: Vec<_> = cells.map(|p| p.key).collect();
+        let cell = self.focus.filter(|k| cells.contains(k));
+        let cell = cell.or(cells.first().copied());
         self.parts
             .iter()
             .filter(|p| {
                 p.enabled
                     && match p.deed {
                         Deed::Pick(on) => on || std::mem::take(&mut first),
+                        Deed::Cell(_) => Some(p.key) == cell,
                         _ => true,
                     }
             })
@@ -312,6 +326,9 @@ impl Controls {
             }
             Event::PointerMove(pos) => {
                 if let Some(key) = self.press {
+                    if self.is_cell(key) {
+                        return self.slide(key, pos);
+                    }
                     if self.slips(key, pos) {
                         return (REPAINT, Some(Act::Undo(key)));
                     }
@@ -332,6 +349,15 @@ impl Controls {
                 button: MouseButton::Left,
                 ..
             } => self.down(id, pos, ctx),
+            // Every finger plays, also a second one.
+            Event::Touch {
+                id: finger,
+                phase: TouchPhase::Started,
+                pos,
+            } if self.at(pos).is_some_and(|k| self.is_cell(k)) => {
+                self.finger = Some(finger);
+                self.down(id, pos, ctx)
+            }
             // A finger on a value moves it instead of the page. Everything else stays a tap.
             Event::Touch {
                 id: finger,
@@ -356,6 +382,13 @@ impl Controls {
                     return none;
                 };
                 match phase {
+                    TouchPhase::Moved if self.is_cell(key) => self.slide(key, pos),
+                    _ if self.is_cell(key) && phase != TouchPhase::Started => {
+                        self.finger = None;
+                        self.press = None;
+                        self.hover = None;
+                        (REPAINT, None)
+                    }
                     _ if self.slips(key, pos) => (REPAINT, Some(Act::Undo(key))),
                     TouchPhase::Started | TouchPhase::Moved => (REPAINT, self.dragged(key, pos)),
                     TouchPhase::Ended => {
@@ -379,6 +412,9 @@ impl Controls {
                     return none;
                 };
                 self.hover = self.at(pos);
+                if self.is_cell(key) {
+                    return (REPAINT, None);
+                }
                 let turned = self
                     .part(key)
                     .is_some_and(|p| matches!(p.deed, Deed::Turn(..)));
@@ -419,6 +455,10 @@ impl Controls {
                         }
                     }
                 }
+                if let Some(next) = self.neighbor(key) {
+                    self.focus = Some(next);
+                    return (REPAINT, None);
+                }
                 self.key(key).map_or(none, |act| {
                     if let Act::Press(k) = act {
                         self.focus = Some(k);
@@ -458,7 +498,46 @@ impl Controls {
             request_focus: true,
             ..EventResponse::HANDLED_REPAINT
         };
+        if self.is_cell(key) {
+            return (response, Some(Act::Press(key)));
+        }
         (response, self.dragged(key, pos))
+    }
+    fn is_cell(&self, key: usize) -> bool {
+        self.part(key)
+            .is_some_and(|p| matches!(p.deed, Deed::Cell(_)))
+    }
+    /// A finger that slides on to the next one plays that too.
+    fn slide(&mut self, from: usize, pos: Point) -> (EventResponse, Option<Act>) {
+        let next = self.at(pos).filter(|k| *k != from && self.is_cell(*k));
+        if next.is_some() {
+            (self.press, self.hover, self.focus) = (next, next, next);
+        }
+        (EventResponse::HANDLED_REPAINT, next.map(Act::Press))
+    }
+    /// Where an arrow goes in a field.
+    fn neighbor(&self, key: Key) -> Option<usize> {
+        let at = self.part(self.focus?)?;
+        let Deed::Cell(wide) = at.deed else {
+            return None;
+        };
+        let cells = self
+            .parts
+            .iter()
+            .filter(|p| matches!(p.deed, Deed::Cell(_)));
+        let cells: Vec<_> = cells.map(|p| p.key).collect();
+        let i = cells.iter().position(|k| *k == at.key)?;
+        let last = cells.len() - 1;
+        let to = match key {
+            Key::ArrowLeft => i.saturating_sub(1),
+            Key::ArrowRight => (i + 1).min(last),
+            Key::ArrowUp => i.checked_sub(wide).unwrap_or(i),
+            Key::ArrowDown => Some(i + wide).filter(|n| *n <= last).unwrap_or(i),
+            Key::Home => 0,
+            Key::End => last,
+            _ => return None,
+        };
+        cells.get(to).copied()
     }
     fn dragged(&self, key: usize, pos: Point) -> Option<Act> {
         let part = self.part(key)?;
@@ -721,6 +800,7 @@ pub(super) enum Sign {
     HeartFull,
     Note,
     Camera,
+    Drop,
 }
 impl Sign {
     /// Closed shapes, and lines.
@@ -763,6 +843,10 @@ impl Sign {
             Self::Camera => (
                 "",
                 "M4.5 6.5H13.5A2 2 0 0 1 15.5 8.5V15.5A2 2 0 0 1 13.5 17.5H4.5A2 2 0 0 1 2.5 15.5V8.5A2 2 0 0 1 4.5 6.5ZM15.5 10.8L21.5 7.5V16.5L15.5 13.2",
+            ),
+            Self::Drop => (
+                "",
+                "M12 3C15.5 7.4 18.5 11 18.5 14.6A6.5 6.5 0 0 1 5.5 14.6C5.5 11 8.5 7.4 12 3ZM9 15A3.2 3.2 0 0 0 11.6 18",
             ),
             Self::Bolt => ("", "M13 2.5L4.5 13.5H11L10 21.5L19.5 10H12.5Z"),
             Self::Fan => (
@@ -1081,6 +1165,16 @@ pub(super) struct Told {
 impl Story {
     /// Gives every part its place.
     pub fn arrange(card: &mut GlanceCard, r: Rect, ctx: &UiContext<'_>, wants: Wants) -> Self {
+        Self::arrange_with(card, r, ctx, wants, true)
+    }
+    /// The same. Without `facts` the picture of Large takes their room.
+    pub fn arrange_with(
+        card: &mut GlanceCard,
+        r: Rect,
+        ctx: &UiContext<'_>,
+        wants: Wants,
+        facts: bool,
+    ) -> Self {
         let Wants {
             bar,
             beside,
@@ -1126,9 +1220,12 @@ impl Story {
                     p.bar = Rect::new(inner.x, bottom - bar, inner.width, bar);
                     bottom = p.bar.y - s.s4;
                 }
-                let high = font::line_height(a.copy_lg) + font::line_height(a.meta);
-                p.facts = Rect::new(inner.x, bottom - high, inner.width, high);
-                y = p.facts.y - s.s3 - words;
+                if facts {
+                    let high = font::line_height(a.copy_lg) + font::line_height(a.meta);
+                    p.facts = Rect::new(inner.x, bottom - high, inner.width, high);
+                    bottom = p.facts.y - s.s3;
+                }
+                y = bottom - words;
                 wide = inner.width - beside.map_or(0., |_| disc + s.s3);
                 picture = Rect::new(area.x, area.y, area.width, y - s.s3 - area.y);
                 let beside = beside.unwrap_or(-1.);

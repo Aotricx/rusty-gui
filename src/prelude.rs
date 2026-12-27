@@ -98,7 +98,8 @@ pub use crate::tree::{
     DeclarativeWidget, Element, EventStatus, MessageSink, ReconcileReport, Tree, WidgetOperation,
 };
 pub use crate::widget::{
-    LayerEntry, LayerKind, LayerStack, Shared, UiContext, Widget, WidgetId, shared,
+    Following, LayerEntry, LayerKind, LayerStack, Shared, UiContext, Widget, WidgetId, follow,
+    shared,
 };
 pub use crate::widgets::FileTarget;
 pub use crate::widgets::MatrixView;
@@ -202,7 +203,8 @@ pub use crate::widgets::{
     Waveform, WaveformStyle,
 };
 pub use crate::widgets::{
-    CodeInput, CommandDial, DateRange, DateRangePicker, DialItem, RangeSlider, StarRating, TagInput,
+    CodeInput, CommandDial, DateRange, DateRangePicker, DialItem, NumberField, RangeSlider,
+    StarRating, TagInput,
 };
 pub use crate::widgets::{
     CompareSlider, GuidedTour, KanbanBoard, KanbanCard, KanbanColumn, KanbanMove, Step, Stepper,

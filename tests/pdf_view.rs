@@ -949,3 +949,8 @@ fn an_assistive_press_on_a_deleted_note_cannot_open_its_replacement() {
     h.perform_accessibility_action(new, &AccessAction::Press);
     assert_eq!(h.widget.take_mark_action().unwrap().0, 2);
 }
+
+#[test]
+fn a_new_viewer_is_loading_before_it_is_laid_out() {
+    assert!(PdfView::new(PdfReader::from_bytes(SAMPLE.to_vec())).wants_tick());
+}

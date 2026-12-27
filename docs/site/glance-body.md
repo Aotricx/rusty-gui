@@ -18,6 +18,7 @@ caption: Take a glass of water, breathe along or pause the workout.
 | See how close the goals of the day are | [`ActivityRings`](#activityrings) |
 | Look back at a night and its phases | [`SleepNight`](#sleepnight) |
 | Follow a workout and take a break | [`WorkoutCard`](#workoutcard) |
+| Train with hard parts and rests | [`IntervalTraining`](#intervaltraining) |
 | Breathe calmly for a minute | [`BreathingGuide`](#breathingguide) |
 | See and add the water of the day | [`WaterDay`](#waterday) |
 | See the next medicine and mark it as taken | [`DosesToday`](#dosestoday) |
@@ -203,6 +204,50 @@ app removes it. While the state is `Offline` or `Missing` the buttons rest.
 With the keyboard, Tab goes from the buttons to the bars, the arrow keys go from
 part to part, and Home and End go to the first and the last. Numbers and units
 are written by your app, and `WorkoutWords` holds the rest for another language.
+
+## IntervalTraining
+
+Run towards the gate where the next part begins. The road and the sky have the color of
+what you do now.
+
+```shot
+name: widget-intervals
+frame: window
+alt: A red road runs to a blue gate under a red evening sky. The sprint lasts another 12 seconds, it is the third of eight, and a rest of 20 seconds comes then
+```
+
+```rust
+use rusty_gui::{Effort, IntervalEvent, IntervalPart, IntervalTraining};
+use std::time::Duration;
+
+let s = Duration::from_secs;
+// Eight times 40 seconds hard and 20 seconds of rest:
+let mut run = IntervalTraining::rounds("Sprints", 8, ("Sprint", s(40)), ("Rest", s(20)));
+
+// Or part by part:
+let ladder = IntervalTraining::new("Ladder", [
+    IntervalPart::new("Warm up", s(180), Effort::Easy),
+    IntervalPart::new("Fast", s(60), Effort::Hard),
+    IntervalPart::new("Walk", s(30), Effort::Rest),
+]);
+assert_eq!(ladder.part(), Some(0));
+
+run.set_running(true);
+for event in run.take_events() {
+    match event {
+        IntervalEvent::Running(on) => println!("runs: {on}"),
+        IntervalEvent::Part(index) => println!("beep, part {index} begins"),
+        IntervalEvent::Finished => println!("done"),
+    }
+}
+```
+
+The card keeps the time by itself. Give it the true time with `set_elapsed` after the
+computer slept. It makes no sound: ask `take_events` after each tick and play one.
+
+A screen reader hears the name and the round when a part begins, and not every second.
+Next goes to the next part. The bars at the bottom are the whole training, as high as each
+part is hard. With reduced motion the road stands and the numbers go on.
 
 ## BreathingGuide
 

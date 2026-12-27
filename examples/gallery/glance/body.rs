@@ -1,6 +1,7 @@
 //! Samples of the glance cards about body and health. All readings are made up here, by the app.
 use super::Make;
 use rusty_gui::prelude::*;
+use std::time::Duration;
 
 /// Plays the part of a sensor: it reports each beat with the time since the one before.
 struct Sensor {
@@ -282,6 +283,40 @@ fn steps_sample(size: GlanceSize, state: GlanceState) -> Box<dyn Widget> {
     )
 }
 
+fn plan() -> Vec<IntervalPart> {
+    let s = Duration::from_secs;
+    let mut plan = vec![IntervalPart::new("Warm up", s(180), Effort::Easy)];
+    for i in 0..8 {
+        plan.push(IntervalPart::new("Sprint", s(40), Effort::Hard));
+        if i < 7 {
+            plan.push(IntervalPart::new("Rest", s(20), Effort::Rest));
+        }
+    }
+    plan.push(IntervalPart::new("Cool down", s(120), Effort::Steady));
+    plan
+}
+fn intervals(size: GlanceSize, state: GlanceState) -> Box<dyn Widget> {
+    let live = state.is_live();
+    Box::new(
+        IntervalTraining::new("Hill sprints", plan())
+            .with_elapsed(Duration::from_millis(328_600))
+            .with_running(live)
+            .with_size(size)
+            .with_state(state),
+    )
+}
+/// A rest, the end, and beside them one that has not begun.
+fn intervals_rest(size: GlanceSize, state: GlanceState) -> Box<dyn Widget> {
+    let gone = match (state.is_live(), size) {
+        (false, _) => 0,
+        (_, GlanceSize::Medium) => 9000,
+        _ => 352,
+    };
+    let card = IntervalTraining::new("Hill sprints", plan());
+    let card = card.with_elapsed(Duration::from_secs(gone));
+    Box::new(card.with_running(state.is_live()).with_size(size))
+}
+
 /// Subject and card.
 pub const SAMPLES: &[(&str, Make)] = &[
     ("heart-rate", heart_sample),
@@ -294,4 +329,6 @@ pub const SAMPLES: &[(&str, Make)] = &[
     ("temperature", temperature_sample),
     ("blood-oxygen", oxygen_sample),
     ("steps", steps_sample),
+    ("intervals", intervals),
+    ("intervals-rest", intervals_rest),
 ];

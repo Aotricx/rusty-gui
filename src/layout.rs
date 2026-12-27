@@ -57,6 +57,10 @@ pub enum OverlapPolicy {
     AllowIntentional,
 }
 
+/// How far a focus ring or a button on the corner of a card may stand out of a scroll area, at the
+/// sides where nothing is scrolled away.
+pub(crate) const SCROLL_HANG: f32 = 8.;
+
 /// Policy controlling how children are checked against parent and viewport bounds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ClipPolicy {

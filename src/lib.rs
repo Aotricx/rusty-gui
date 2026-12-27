@@ -131,7 +131,10 @@ pub use theme::{
 pub use theme_presets::{
     BUILTIN_PRESETS, DATA_PALETTE_LEN, ThemePreset, ThemeSelection, data_color,
 };
-pub use widget::{LayerEntry, LayerKind, LayerStack, Shared, UiContext, Widget, WidgetId, shared};
+pub use widget::{
+    Following, LayerEntry, LayerKind, LayerStack, Shared, UiContext, Widget, WidgetId, follow,
+    shared,
+};
 pub use widgets::FileTarget;
 pub use widgets::MatrixView;
 pub use widgets::agent::quota_window::{QuotaWindow, ResetState};
@@ -230,7 +233,8 @@ pub use widgets::{
     Waveform, WaveformStyle,
 };
 pub use widgets::{
-    CodeInput, CommandDial, DateRange, DateRangePicker, DialItem, RangeSlider, StarRating, TagInput,
+    CodeInput, CommandDial, DateRange, DateRangePicker, DialItem, NumberField, RangeSlider,
+    StarRating, TagInput,
 };
 pub use widgets::{
     CompareSlider, GuidedTour, KanbanBoard, KanbanCard, KanbanColumn, KanbanMove, Step, Stepper,
@@ -257,6 +261,8 @@ mod guide_pages {
     struct Readme;
     #[doc = include_str!("../docs/site/getting-started.md")]
     struct GettingStarted;
+    #[doc = include_str!("../docs/site/everyday.md")]
+    struct Everyday;
     #[doc = include_str!("../docs/site/concepts.md")]
     struct Concepts;
     #[doc = include_str!("../docs/site/themes.md")]
@@ -287,6 +293,8 @@ mod guide_pages {
     struct GlanceHome;
     #[doc = include_str!("../docs/site/glance-time.md")]
     struct GlanceTime;
+    #[doc = include_str!("../docs/site/glance-free.md")]
+    struct GlanceFree;
     #[doc = include_str!("../docs/site/glance-body.md")]
     struct GlanceBody;
     #[doc = include_str!("../docs/site/glance-board.md")]

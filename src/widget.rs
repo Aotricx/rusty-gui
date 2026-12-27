@@ -135,6 +135,16 @@ pub trait Widget {
     fn tick_interval_ms(&self) -> Option<f32> {
         None
     }
+
+    /// Whether something in this widget should take all the width there is, such as a child of a
+    /// [`Row`](crate::widgets::Row) with [`Sizing::fill`](crate::layout_engine::Sizing::fill).
+    ///
+    /// A [`Column`](crate::widgets::Column) then gives it its whole width, although
+    /// [`Self::measure`] tells the least it needs. A widget around another one hands the question on.
+    fn fills_width(&self) -> bool {
+        false
+    }
+
     /// Performs an assistive-technology `action` aimed at the accessibility node `target`.
     ///
     /// The default implementation handles actions aimed at this widget's own [`Self::id`] by
@@ -180,6 +190,9 @@ impl<W: Widget + ?Sized> Widget for Box<W> {
     }
     fn tick_interval_ms(&self) -> Option<f32> {
         (**self).tick_interval_ms()
+    }
+    fn fills_width(&self) -> bool {
+        (**self).fills_width()
     }
     fn handle_accessibility_action(
         &mut self,
@@ -240,6 +253,9 @@ impl<W: Widget + ?Sized> Widget for Shared<W> {
     fn tick_interval_ms(&self) -> Option<f32> {
         self.borrow().tick_interval_ms()
     }
+    fn fills_width(&self) -> bool {
+        self.borrow().fills_width()
+    }
     fn handle_accessibility_action(
         &mut self,
         target: WidgetId,
@@ -248,6 +264,86 @@ impl<W: Widget + ?Sized> Widget for Shared<W> {
     ) -> EventResponse {
         self.borrow_mut()
             .handle_accessibility_action(target, action, ctx)
+    }
+}
+
+/// A widget that follows what the application knows, see [`follow`].
+pub struct Following<W> {
+    inner: RefCell<(W, Update<W>)>,
+}
+type Update<W> = Box<dyn FnMut(&mut W)>;
+
+/// Keeps a widget up to date by itself: `update` runs before the widget is measured and placed,
+/// which is after every event the window handles.
+///
+/// The text of a button or a line that says how things stand needs no code in
+/// [`WindowRoot::on_event`](crate::widgets::WindowRoot::on_event) this way:
+///
+/// ```
+/// use rusty_gui::prelude::*;
+///
+/// let field = shared(TextBox::new());
+/// let count = {
+///     let field = field.clone();
+///     follow(Text::new(""), move |line| {
+///         line.set_text(format!("{} letters", field.borrow().value().chars().count()));
+///     })
+/// };
+/// let page = Column::new().push(field).push(count);
+/// # drop(page);
+/// ```
+///
+/// Only read in `update`, and keep it short. It must not borrow a widget it stands in. To ask the
+/// widget what happened to it, follow a clone of its [`shared`] handle.
+pub fn follow<W: Widget>(widget: W, update: impl FnMut(&mut W) + 'static) -> Following<W> {
+    Following {
+        inner: RefCell::new((widget, Box::new(update))),
+    }
+}
+impl<W: Widget> Following<W> {
+    fn update(&self) {
+        let (widget, update) = &mut *self.inner.borrow_mut();
+        update(widget);
+    }
+}
+impl<W: Widget> Widget for Following<W> {
+    fn id(&self) -> WidgetId {
+        self.inner.borrow().0.id()
+    }
+    fn measure(&self, constraints: Constraints, ctx: &UiContext<'_>) -> Size {
+        self.update();
+        self.inner.borrow().0.measure(constraints, ctx)
+    }
+    fn layout(&mut self, bounds: Rect, ctx: &UiContext<'_>) -> LayoutNode {
+        self.update();
+        self.inner.get_mut().0.layout(bounds, ctx)
+    }
+    fn paint(&self, canvas: &mut Canvas<'_>, ctx: &UiContext<'_>) {
+        self.inner.borrow().0.paint(canvas, ctx);
+    }
+    fn handle_event(&mut self, event: &Event, ctx: &UiContext<'_>) -> EventResponse {
+        self.inner.get_mut().0.handle_event(event, ctx)
+    }
+    fn ime_cursor_rect(&self, ctx: &UiContext<'_>) -> Option<Rect> {
+        self.inner.borrow().0.ime_cursor_rect(ctx)
+    }
+    fn wants_tick(&self) -> bool {
+        self.inner.borrow().0.wants_tick()
+    }
+    fn tick_interval_ms(&self) -> Option<f32> {
+        self.inner.borrow().0.tick_interval_ms()
+    }
+    fn fills_width(&self) -> bool {
+        self.inner.borrow().0.fills_width()
+    }
+    fn handle_accessibility_action(
+        &mut self,
+        target: WidgetId,
+        action: &AccessAction,
+        ctx: &UiContext<'_>,
+    ) -> EventResponse {
+        let widget = &mut self.inner.get_mut().0;
+        widget.handle_accessibility_action(target, action, ctx)
     }
 }
 

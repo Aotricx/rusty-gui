@@ -4,9 +4,10 @@
 
 ## Start Here
 - [docs/site/getting-started.md](docs/site/getting-started.md): From `cargo new` to a window, a test and a web page. Build an app from `WindowRoot`, containers and `shared` controls. Write a `Widget` only for what no built-in one draws
+- [docs/site/everyday.md](docs/site/everyday.md): What comes after the first window: a page that scrolls, lists that change, saved data, shortcuts, light and dark, a table with a filter, tests
 - [README.md](README.md): Overview, screenshots, quick start, complete widget & subsystem catalog, and platform matrix
 - [AGENTS.md](AGENTS.md): Core engineering rules (Rule 0 zero dependencies, MSRV 1.85, tokens-only, `:focus-visible`, TDD + probes + visual inspection)
-- [docs/AI-GUIDE.md](docs/AI-GUIDE.md): AI Builder's Handbook — 60+ widget picker table, design token cheatsheet, copy-paste app recipes, anti-patterns, and 4-step self-verification loop
+- [docs/AI-GUIDE.md](docs/AI-GUIDE.md): AI Builder's Handbook — widget picker for every need, design token cheatsheet, copy-paste app recipes, anti-patterns, and 4-step self-verification loop
 - [docs/site/characters.md](docs/site/characters.md): Characters and reactions: when to use each of the eight widgets, a tested example, states, events and keyboard
 - [docs/site/ai-widgets.md](docs/site/ai-widgets.md): Widgets for AI models: the same for all eleven
 - [docs/site/voice.md](docs/site/voice.md), [figures.md](docs/site/figures.md), [fields.md](docs/site/fields.md), [guides.md](docs/site/guides.md): The same for the orb and other widgets for sound, living figures, fields for more than text, and messages, tours and boards
@@ -27,7 +28,7 @@
 - [examples/hello.rs](examples/hello.rs): The shortest useful app: `WindowRoot`, `shared` controls in a `Column`, `on_event`, and `--snapshot`
 - [template](template/README.md): A project to copy: list, form, dialog, remembered settings, tests, desktop and web build
 - [examples/dashboard.rs](examples/dashboard.rs): Realistic multi-panel desktop dashboard combining KPIs, charts, agent activity, Markdown, and code blocks
-- [examples/gallery.rs](examples/gallery.rs): Live 20-section component gallery with interactive OKLCH `ThemeSelector` & HSB `ColorPicker`
+- [examples/gallery.rs](examples/gallery.rs): Live component gallery with interactive OKLCH `ThemeSelector` & HSB `ColorPicker`
 - [examples/companions.rs](examples/companions.rs): `Companion` characters in ten states and six species, `CompanionCrew`, `CompanionBubble`, `CompanionPeek`, `ReactionPicker`, `ReactionBurst`, `Celebration`, `MoodMeter` (`--view <name>`)
 - [examples/ai_workbench.rs](examples/ai_workbench.rs): Eleven widgets for working with AI models, fed by a script (`--widget <name>`)
 - [examples/voice.rs](examples/voice.rs), [figures.rs](examples/figures.rs), [fields.rs](examples/fields.rs), [guides.rs](examples/guides.rs): Widgets for sound, numbers, input and guidance (`--widget <name>`)

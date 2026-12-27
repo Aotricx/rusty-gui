@@ -2,6 +2,7 @@
 use crate::platform::touch::Over;
 use crate::{
     Color, CornerRadii, Point, Rect, Transform2D, font,
+    layout::SCROLL_HANG,
     scene::{Primitive, Scene, reduce::Allowance},
     text::bidi::{Direction, direction},
 };
@@ -88,16 +89,21 @@ fn pulled<'a>(scene: &Scene, over: &Over, still: &Place<'a>) -> (Place<'a>, Vec<
         let parent = clip.parent.map(|p| p.0 as usize);
         let around = parent.and_then(|p| scene.clips.get(p)?.bounds);
         let own = around.map_or(Some(over.view), |a| a.intersection(&over.view));
-        let same = |a: Rect, b: Rect| {
-            (a.x - b.x).abs() < 0.1
-                && (a.y - b.y).abs() < 0.1
-                && (a.width - b.width).abs() < 0.1
-                && (a.height - b.height).abs() < 0.1
+        // A side where nothing is scrolled away lets the content hang over the edge.
+        let wide = over.view.inflate(SCROLL_HANG);
+        let wide = around.map_or(Some(wide), |a| a.intersection(&wide));
+        let same = |a: Rect, b: Rect, wide: Rect| {
+            let side = |f: fn(&Rect) -> f32| {
+                let at = f(&a);
+                (at - f(&b)).abs() < 0.1 || (at - f(&wide)).abs() < 0.1
+            };
+            side(|r| r.x) && side(|r| r.y) && side(Rect::right) && side(Rect::bottom)
         };
         let within = parent.is_some_and(|p| inside.get(p) == Some(&true));
-        let is = !within && matches!((clip.bounds, own), (Some(a), Some(b)) if same(a, b));
+        let is = !within
+            && matches!((clip.bounds, own, wide), (Some(a), Some(b), Some(w)) if same(a, b, w));
         if is {
-            shown = own.unwrap_or(shown);
+            shown = clip.bounds.unwrap_or(shown);
         }
         inside[i] = is || within;
     }

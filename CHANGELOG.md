@@ -4,6 +4,21 @@
 
 - **A trip is noticed while the program runs.** `civil::local_time_zone` and everything on top of it follow the computer to another time zone within a second. Before, a program stayed in the zone it was started in. `local_time_zone_name` gives the zone's name such as `Europe/Paris`, `TimeZone::named` its rules on every system, also on Windows, `time_zone_file` the same as a file for a browser, and `scoped_time_zone` puts a test into another zone. No changes are needed for existing programs.
 - In GNOME, times have the 12-hour or 24-hour clock chosen in the settings of the desktop, also right after it was changed. Before, only the region counted.
+- **[Everyday tasks](docs/site/everyday.md)** is a new guide for what comes after the first window: a page that scrolls, a list that changes and is kept, shortcuts, your own colors, and a table with a filter.
+- **`NumberField`** asks for a number: typed, or changed with two buttons that go on while they are held and with the arrow keys. [Fields for more than text](docs/site/fields.md#numberfield)
+- **`follow`** keeps a text, the label of a button or any other widget up to date with a value, without code after each event. [Everyday tasks](docs/site/everyday.md#words-that-follow-a-value)
+- **`WindowRoot::scrolling`** shows a page that may be longer than the window. Its margin scrolls along and the bar stands at the edge of the window. Focus rings at the edge of any `Scrollable` are whole.
+- A `Row` whose child has `Sizing::fill()` fills the width in every `Column`, where it stayed as narrow as its words. A widget of your own around another one hands this on with the new `Widget::fills_width`.
+- `Row`, `Column`, `Grid`, `Stack` and `WrapRow` have `add`, `remove`, `clear` and `len` for a list that changes while it is shown. The keyboard stays on its control.
+- `event.is_key("secondary-f")` asks for a shortcut in one line, and `HeadlessHost::press_keys` presses it in a test. `HeadlessHost::click_on` scrolls to a control before it clicks. Before, it clicked whatever lay at that place.
+- `saved::rows_to_text` and `saved::text_to_rows` keep a list, whatever its cells hold.
+- `Theme::dark_if`, `Theme::is_dark`, `ThemeMode::dark_if` and `civil::minute_of_day` replace a few lines that every application wrote.
+- `SegmentedControl` gives each choice the width its word needs where equal ones would cut it, and stands in two rows on a narrow phone when it has four or more. A row in which every word has room stays as it was.
+- `Grid::fitting` leaves 16 pixels between its columns and rows where it left 8. Give `with_gap(8.)` for the old distance.
+- `Table` shows both directions beside a header that can be sorted and one arrow beside the one that is. On a phone the words of a header come first.
+- A `Text` without words is no longer read out as "Empty text", and `WaterDay` begins at "0 ml" instead of "-0 ml".
+- Slanted lines and circles are drawn with less work, pixel for pixel the same. Only what lies near them is looked at.
+- `PdfView::wants_tick` is true from the moment a document is given to it. Before, it was only true once the viewer had been laid out, so an app that asked at once took it for finished.
 - **Glance cards** keep everything inside while they grow or shrink, and what a size adds fades in where it belongs. Before, new rows of the weather and directions cards came flying from the corner of the window. A card of your own clips to `GlanceCard::open_area` and paints a part as strong as `GlanceCard::presence`.
 - What a held finger lifts, such as a card of a `KanbanBoard`, now lands where the finger lets go, also inside a page that scrolls, a `Column` or a `PaneGrid`.
 - `with_gap(0.)` on a `Row` or `Column` joins the parts on a phone too, as a page and the bar below it. Before, 8 pixels stayed between them.
@@ -59,6 +74,14 @@
 - **`BudgetCard`** shows what may still be spent until payday as a stack of coins for each day, without the money for bills. Try out a price and see what it leaves. [Glance cards for time and money](docs/site/glance-time.md#budgetcard)
 - **`CountdownCard`** shows a day that matters as an island that grows as it comes nearer. [Glance cards for time and money](docs/site/glance-time.md#countdowncard)
 - **`ScoreCard`** shows a match on a board with leaves that turn: the time until it begins, the score live, in a break and at the end. [Glance cards for time and money](docs/site/glance-time.md#scorecard)
+- **`EspressoShot`** shows a shot run into a glass cup on a scale, with its weight, time and pressure. Choose a recipe, start and stop it. [Glance cards for the home](docs/site/glance-home.md#espressoshot)
+- **`RobotVacuum`** draws the plan of a home and the way the robot took. Press the rooms it should clean, make it wait or send it back. [Glance cards for the home](docs/site/glance-home.md#robotvacuum)
+- **`IntervalTraining`** is a road with a gate where each part begins, in the color of what you do now. It counts by itself and tells your app when to play a sound. [Body and health at a glance](docs/site/glance-body.md#intervaltraining)
+- **`PlantCare`** looks into the pots of your plants. A thirsty one lets its leaves hang until you water it. [Glance cards for free time](docs/site/glance-free.md#plantcare)
+- **`SkyTonight`** shows planets, the moon and the next pass of a space station over a landscape. Drag through the night to see it later. [Glance cards for free time](docs/site/glance-free.md#skytonight)
+- **`PrintJob`** lets a 3D print grow layer by layer, also in the shape of your own model. [Glance cards for free time](docs/site/glance-free.md#printjob)
+- **`DrumPads`** are eight pads for the mouse, several fingers and the keyboard, with a loop you can record. [Glance cards for free time](docs/site/glance-free.md#drumpads)
+- **`SailingCard`** has wind, heading, speed and depth of a boat in one picture, and warns of shallow water. [Glance cards for free time](docs/site/glance-free.md#sailingcard)
 - When text grows in two places at once, only the changed lines are painted again and not everything between them.
 - A link in a `MarkdownView` shows its hover at once when the wheel turns over it at the end of a page.
 - **`Tabs::with_sideways_scroll()`** keeps full page names in one row on phones. Swipe to browse while the page stays open. The gallery uses it on compact screens.

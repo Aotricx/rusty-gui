@@ -26,7 +26,7 @@ pub(crate) fn hello(dark: bool) -> WindowRoot<Column> {
 
     // Runs after every event: ask the controls what happened, and change what should change.
     WindowRoot::new(page)
-        .with_theme(theme(dark))
+        .with_theme(Theme::dark_if(dark))
         .on_event(move |screen, _| {
             if greet.borrow_mut().was_clicked() | name.borrow_mut().was_submitted() {
                 let words = match name.borrow().value().trim() {
@@ -36,29 +36,21 @@ pub(crate) fn hello(dark: bool) -> WindowRoot<Column> {
                 status.borrow_mut().set_text(words);
             }
             let dark = lights.borrow().is_checked();
-            if screen.theme().map(|theme| theme.mode == ThemeMode::Dark) != Some(dark) {
-                screen.set_theme(theme(dark));
+            if screen.theme().map(Theme::is_dark) != Some(dark) {
+                screen.set_theme(Theme::dark_if(dark));
             }
         })
-}
-
-fn theme(dark: bool) -> Theme {
-    if dark {
-        Theme::default_dark()
-    } else {
-        Theme::default_light()
-    }
 }
 
 fn main() -> Result<(), String> {
     let args: Vec<String> = std::env::args().collect();
     let dark = !args.iter().any(|arg| arg == "--light");
     let Some(at) = args.iter().position(|arg| arg == "--snapshot") else {
-        let config = WindowConfig::desktop("Hello", 600, 320, theme(dark));
+        let config = WindowConfig::desktop("Hello", 600, 320, Theme::dark_if(dark));
         return run_window(config, hello(dark));
     };
     let file = args.get(at + 1).ok_or("--snapshot needs a file name")?;
-    let mut host = HeadlessHost::new(hello(dark), theme(dark), 600, 320, 2.0, false);
+    let mut host = HeadlessHost::new(hello(dark), Theme::dark_if(dark), 600, 320, 2.0, false);
     let findings = host.audit();
     assert!(findings.is_empty(), "{findings:#?}");
     let saved = host.render_to_png(file);

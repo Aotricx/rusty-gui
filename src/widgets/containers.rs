@@ -76,14 +76,33 @@ impl Group {
             left: false,
         }
     }
+    fn remove(&mut self, index: usize) -> bool {
+        if index >= self.items.len() {
+            return false;
+        }
+        self.items.remove(index);
+        for at in [&mut self.focus, &mut self.hover, &mut self.capture] {
+            *at = match *at {
+                Some(i) if i == index => None,
+                Some(i) if i > index => Some(i - 1),
+                same => same,
+            };
+        }
+        true
+    }
     fn gap(&self, c: &UiContext<'_>) -> f32 {
         // A page and the bar below it touch, also on a phone.
         if self.gap == Some(0.) && matches!(self.flow, Flow::Flex(_)) {
             return 0.;
         }
-        self.gap
-            .unwrap_or(c.theme.spacing.s2)
-            .max(super::row_gap(c))
+        let s = c.theme.spacing;
+        // Blocks of a page beside each other need more room than controls of a kind.
+        let usual = if matches!(self.flow, Flow::Fit(_)) {
+            s.s4
+        } else {
+            s.s2
+        };
+        self.gap.unwrap_or(usual).max(super::row_gap(c))
     }
     fn wrap(
         &self,
@@ -121,9 +140,18 @@ impl Group {
             .items
             .iter()
             .map(|i| {
+                // A row in a column whose child fills the width needs the width to fill.
+                let wide = a == Axis::Vertical
+                    && i.sizing.width == Length::Shrink
+                    && i.child.fills_width();
+                let sizing = if wide {
+                    i.sizing.with_width(Length::Fill)
+                } else {
+                    i.sizing
+                };
                 FlexItem::new(i.child.id(), "", WidgetRole::Container)
                     .with_intrinsic(i.child.measure(l, c))
-                    .with_sizing(i.sizing)
+                    .with_sizing(sizing)
             })
             .collect();
         if a == Axis::Horizontal {
@@ -205,6 +233,12 @@ impl Widget for Group {
 
     fn wants_tick(&self) -> bool {
         self.items.iter().any(|i| i.child.wants_tick())
+    }
+    fn fills_width(&self) -> bool {
+        self.items.iter().any(|i| {
+            let fill = matches!(i.sizing.width, Length::Fill | Length::FillPortion(_));
+            fill || i.sizing.width == Length::Shrink && i.child.fills_width()
+        })
     }
     fn measure(&self, l: Constraints, c: &UiContext<'_>) -> Size {
         let max = Size::new(l.max_width, l.max_height);
@@ -414,6 +448,44 @@ macro_rules! group {
                 self.0.items.push(Item::new(child, sizing));
                 self
             }
+            /// Appends a child to a layout that is shown already, as a row to a list that grows. Keep
+            /// the layout with [`shared`](crate::shared) for it.
+            ///
+            /// ```
+            /// use rusty_gui::prelude::*;
+            ///
+            /// let list = shared(Column::new());
+            /// list.borrow_mut().add(Checkbox::new("Bread"));
+            /// list.borrow_mut().add(Checkbox::new("Milk"));
+            /// list.borrow_mut().remove(0);
+            /// assert_eq!(list.borrow().len(), 1);
+            /// ```
+            pub fn add(&mut self, child: impl Widget + 'static) {
+                self.add_sized(child, Sizing::shrink());
+            }
+            /// [`Self::add`] with the size rules of [`Self::push_sized`].
+            pub fn add_sized(&mut self, child: impl Widget + 'static, sizing: Sizing) {
+                self.0.items.push(Item::new(child, sizing));
+            }
+            /// Takes the child at `index` out. The keyboard stays with the control that has it, if
+            /// that is another one. Returns `false` if there is no such child.
+            pub fn remove(&mut self, index: usize) -> bool {
+                self.0.remove(index)
+            }
+            /// Takes all children out.
+            pub fn clear(&mut self) {
+                while self.remove(0) {}
+            }
+            /// How many children there are.
+            #[must_use]
+            pub fn len(&self) -> usize {
+                self.0.items.len()
+            }
+            /// Whether there are no children.
+            #[must_use]
+            pub fn is_empty(&self) -> bool {
+                self.0.items.is_empty()
+            }
             /// Sets the gap in rows, columns and grids. Compact spacing retains its minimum, but
             /// zero in a row or a column joins the parts, as a page and the bar below it.
             #[must_use]
@@ -429,6 +501,9 @@ macro_rules! group {
 
             fn wants_tick(&self) -> bool {
                 self.0.wants_tick()
+            }
+            fn fills_width(&self) -> bool {
+                self.0.fills_width()
             }
             fn measure(&self, l: Constraints, c: &UiContext<'_>) -> Size {
                 self.0.measure(l, c)
@@ -514,7 +589,8 @@ impl Grid {
         Self(Group::new(Flow::Grid(columns.max(1))))
     }
     /// Creates a grid with as many columns as fit when none is narrower than `least`. A phone gets
-    /// more of them when it is turned on its side, and a tablet more than a phone.
+    /// more of them when it is turned on its side, and a tablet more than a phone. Meant for the
+    /// blocks of a page, so 16 pixels stand between them unless `with_gap` says otherwise.
     pub fn fitting(least: f32) -> Self {
         Self(Group::new(Flow::Fit(least.max(1.))))
     }
@@ -587,6 +663,9 @@ impl<W: Widget> Widget for Container<W> {
     fn wants_tick(&self) -> bool {
         self.child.wants_tick()
     }
+    fn fills_width(&self) -> bool {
+        self.child.fills_width()
+    }
     fn measure(&self, l: Constraints, c: &UiContext<'_>) -> Size {
         let size = Size::new(l.max_width, l.max_height);
         let item = self.item(size, Sizing::shrink(), c);
@@ -598,6 +677,8 @@ impl<W: Widget> Widget for Container<W> {
         self.bounds = r;
         let sizing = if self.fill {
             Sizing::fill()
+        } else if self.child.fills_width() {
+            Sizing::shrink().with_width(Length::Fill)
         } else {
             Sizing::shrink()
         };
@@ -736,6 +817,9 @@ impl Widget for Pages {
     }
     fn wants_tick(&self) -> bool {
         self.page().is_some_and(Widget::wants_tick)
+    }
+    fn fills_width(&self) -> bool {
+        self.page().is_some_and(Widget::fills_width)
     }
     fn tick_interval_ms(&self) -> Option<f32> {
         self.page().and_then(Widget::tick_interval_ms)

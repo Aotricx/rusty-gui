@@ -41,7 +41,7 @@ pub fn app(
 
     // What happens. This runs after every event.
     WindowRoot::new(page)
-        .with_theme(theme(dark))
+        .with_theme(Theme::dark_if(dark))
         .on_event(move |screen, _| {
             let say = |words: String| status.borrow_mut().set_text(words);
             let mut result = Ok(());
@@ -82,11 +82,8 @@ pub fn app(
             }
 
             let dark = lights.borrow().is_checked();
-            if screen
-                .theme()
-                .is_some_and(|now| (now.mode == ThemeMode::Dark) != dark)
-            {
-                screen.set_theme(theme(dark));
+            if screen.theme().map(Theme::is_dark) != Some(dark) {
+                screen.set_theme(Theme::dark_if(dark));
                 result = save("dark", if dark { "yes" } else { "no" });
             }
             if let Err(error) = result {
@@ -101,14 +98,6 @@ fn rows(tasks: &[String]) -> Vec<ListRowItem> {
         .iter()
         .map(|task| ListRowItem::new(task, task))
         .collect()
-}
-
-fn theme(dark: bool) -> Theme {
-    if dark {
-        Theme::default_dark()
-    } else {
-        Theme::default_light()
-    }
 }
 
 /// What the page in the browser starts.

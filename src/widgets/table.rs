@@ -628,15 +628,22 @@ impl Widget for Table {
                 let d = t.focus_width + t.focus_offset;
                 focus(c, r.inset(Insets::all(d)), radius.inner(d), t);
             }
-            let mut slot = r.inset(Insets::symmetric(s.s3, 0.));
             let text_w = width(&col.header, t.type_scale.label);
+            // Words that would be cut may come closer to the edges.
+            let edge = if text_w <= r.width - s.s3 * 2. {
+                s.s3
+            } else {
+                s.s1
+            };
+            let mut slot = r.inset(Insets::symmetric(edge, 0.));
             if col.align == ColumnAlign::End {
                 let w = (text_w + if col.sortable { s.s4 } else { 0. }).min(slot.width);
                 slot.x = slot.right() - w;
                 slot.width = w;
             }
-            if col.sortable {
-                let active = self.sort.filter(|v| v.column == j);
+            let active = self.sort.filter(|v| v.column == j);
+            // The words come first: a narrow column that is not sorted leaves the sign out.
+            if col.sortable && (active.is_some() || text_w + s.s4 <= slot.width) {
                 let x = if col.align == ColumnAlign::End {
                     let x = slot.x + s.s1;
                     slot.x += s.s4;
@@ -645,31 +652,32 @@ impl Widget for Table {
                     (slot.x + text_w + s.s2 + s.s0_5).min(slot.right() - s.s1)
                 };
                 let y = r.center().y;
-                let color = if active.is_some() {
-                    ink(p.accent_ink, bg, t)
-                } else {
-                    ink(p.muted, bg, t)
+                let mut tip = |y: f32, sign: f32, color| {
+                    for dx in [-s.s1, s.s1] {
+                        c.draw_line(
+                            Point::new(x + dx, y + sign * s.s1),
+                            Point::new(x, y),
+                            t.focus_width,
+                            color,
+                        );
+                    }
                 };
-                let sign = if active.is_some_and(|v| v.direction == SortDirection::Desc) {
-                    -1.
-                } else {
-                    1.
-                };
-                for dx in [-s.s1, s.s1] {
+                if let Some(active) = active {
+                    let up = active.direction == SortDirection::Asc;
+                    let sign = if up { 1. } else { -1. };
+                    let color = ink(p.accent_ink, bg, t);
+                    tip(y - sign * s.s1, sign, color);
                     c.draw_line(
-                        Point::new(x + dx, y + sign * s.s0_5),
-                        Point::new(x, y - sign * s.s0_5),
+                        Point::new(x, y - sign * s.s1),
+                        Point::new(x, y + sign * s.s1),
                         t.focus_width,
                         color,
                     );
-                }
-                if active.is_some() {
-                    c.draw_line(
-                        Point::new(x, y - sign * s.s0_5),
-                        Point::new(x, y + sign * s.s1_5),
-                        t.focus_width,
-                        color,
-                    );
+                } else {
+                    // Both ways, as neither is chosen.
+                    let color = ink(p.muted, bg, t);
+                    tip(y - s.s1 - s.s0_5, 1., color);
+                    tip(y + s.s1 + s.s0_5, -1., color);
                 }
                 slot.width = (slot.width - s.s4).max(0.);
             }

@@ -1,14 +1,18 @@
 //! Scrollable viewport widget with clipped painting, translated hit testing, and scrollbars.
 use crate::{
     AccessAction, AccessActionKind, AccessRole, Animated, Canvas, ClipPolicy, Constraints,
-    CornerRadii, Easing, Event, EventResponse, Key, LayoutNode, MouseButton, Pace, Point, Rect,
-    Semantics, Size, UiContext, Widget, WidgetId, WidgetRole,
+    CornerRadii, Easing, Event, EventResponse, Insets, Key, LayoutNode, MouseButton, Pace, Point,
+    Rect, Semantics, Size, UiContext, Widget, WidgetId, WidgetRole,
+    layout::SCROLL_HANG,
     layout_engine::{ScrollAxes, ScrollState, ScrollbarGeometry, ScrollbarSpec, WheelOutcome},
     overlay::with_visible_area,
 };
 use std::cell::Cell;
 
-use super::rail::{Bars, Drag, HANDLED, Rail, Step};
+use super::{
+    rail::{Bars, Drag, HANDLED, Rail, Step},
+    window_root::window_margin,
+};
 
 // EventResponse has no numeric remainder. Scope the return slot to the synchronous
 // child dispatch so a nested viewport can bubble both axes through plain Widgets.
@@ -136,6 +140,8 @@ pub struct Scrollable<W> {
     /// Union of the child's open overlay layers (dropdown popups), which escape the viewport.
     overlay: Option<Rect>,
     ahead: Option<Ahead>,
+    /// The page of a window: its margin scrolls along, so that the bar stands at the edge.
+    page: bool,
 }
 
 /// Where to scroll once the size is known.
@@ -186,7 +192,42 @@ impl<W: Widget> Scrollable<W> {
             child_focus: false,
             overlay: None,
             ahead: None,
+            page: false,
         }
+    }
+    /// The page of a window, see [`WindowRoot::scrolling`](super::WindowRoot::scrolling).
+    pub(super) fn page(child: W) -> Self {
+        Self {
+            page: true,
+            ..Self::new(child)
+        }
+    }
+    /// The room around the content that scrolls along with it.
+    fn room(&self, c: &UiContext<'_>) -> f32 {
+        if self.page { window_margin(c) } else { 0. }
+    }
+    /// A rectangle of the content, counted from the edge of what scrolls.
+    fn inside(&self, r: Rect, c: &UiContext<'_>) -> Rect {
+        let room = self.room(c);
+        Rect::new(r.x + room, r.y + room, r.width, r.height)
+    }
+    /// What the content may paint on: the view, and a little beyond where nothing is hidden, so
+    /// that a focus ring or a button over the corner of a card is whole.
+    fn open_area(&self) -> Rect {
+        let state = &self.state;
+        let (most_x, most_y) = (
+            state.content_size.width - state.viewport_size.width,
+            state.content_size.height - state.viewport_size.height,
+        );
+        let side = |open: bool| if open { SCROLL_HANG } else { 0. };
+        let (left, top) = (side(state.offset_x <= 0.), side(state.offset_y <= 0.));
+        let v = self.bounds;
+        Rect::new(
+            v.x - left,
+            v.y - top,
+            v.width + left + side(state.offset_x >= most_x),
+            v.height + top + side(state.offset_y >= most_y),
+        )
     }
     /// Sets the permitted directions.
     #[must_use]
@@ -247,13 +288,13 @@ impl<W: Widget> Scrollable<W> {
     /// Smoothly reveals a content-local rectangle with the minimum displacement.
     pub fn scroll_to_rect_smooth(&mut self, target: Rect, c: &UiContext<'_>) -> EventResponse {
         let mut dest = self.state;
-        dest.scroll_to_rect(target, 0.);
+        dest.scroll_to_rect(self.inside(target, c), 0.);
         self.scroll_to_smooth(Point::new(dest.offset_x, dest.offset_y), c)
     }
     /// Minimally reveals a content-local target and immediately updates child hit testing.
     pub fn scroll_to_rect(&mut self, target: Rect, margin: f32, c: &UiContext<'_>) -> bool {
         self.smooth.cancel();
-        let changed = self.state.scroll_to_rect(target, margin);
+        let changed = self.state.scroll_to_rect(self.inside(target, c), margin);
         if changed {
             self.arrange(c);
         }
@@ -283,6 +324,7 @@ impl<W: Widget> Scrollable<W> {
             Point::new(self.bounds.x, self.bounds.y),
             Rect::from_origin_size(Point::ZERO, self.state.content_size),
         );
+        let r = r.inset(Insets::all(self.room(c)));
         let ctx = self.context(c);
         let node = with_visible_area(self.bounds, || self.child.layout(r, &ctx));
         self.overlay = overlay_union(&node);
@@ -319,11 +361,21 @@ impl<W: Widget> Widget for Scrollable<W> {
     fn wants_tick(&self) -> bool {
         self.child.wants_tick()
     }
+    fn fills_width(&self) -> bool {
+        self.child.fills_width()
+    }
     fn measure(&self, l: Constraints, c: &UiContext<'_>) -> Size {
-        l.constrain(
-            self.size
-                .unwrap_or_else(|| self.child.measure(l, &self.context(c))),
-        )
+        let room = self.room(c) * 2.;
+        let size = self.size.unwrap_or_else(|| {
+            let size = Size::new(l.max_width - room, l.max_height - room);
+            let inner = if room > 0. {
+                Constraints::loose(size)
+            } else {
+                l
+            };
+            self.child.measure(inner, &self.context(c))
+        });
+        l.constrain(Size::new(size.width + room, size.height + room))
     }
     fn layout(&mut self, r: Rect, c: &UiContext<'_>) -> LayoutNode {
         self.bounds = r;
@@ -337,23 +389,26 @@ impl<W: Widget> Widget for Scrollable<W> {
             min_thumb_length: hit,
             margin: 0.,
         };
-        let measured = self.size.unwrap_or_else(|| {
+        let room = self.room(c) * 2.;
+        let mut measured = self.size.unwrap_or_else(|| {
             self.child.measure(
                 Constraints::loose(Size::new(
                     if self.axes.horizontal {
                         f32::INFINITY
                     } else {
-                        r.width
+                        (r.width - room).max(0.)
                     },
                     if self.axes.vertical {
                         f32::INFINITY
                     } else {
-                        r.height
+                        (r.height - room).max(0.)
                     },
                 )),
                 &self.context(c),
             )
         });
+        measured.width += room;
+        measured.height += room;
         self.state.content_size = Size::new(
             if self.axes.horizontal && measured.width.is_finite() {
                 measured.width.max(r.width)
@@ -398,7 +453,8 @@ impl<W: Widget> Widget for Scrollable<W> {
                 t.palette.focus,
             );
         }
-        canvas.push_clip(self.bounds);
+        let open = self.open_area();
+        canvas.push_clip(open);
         self.child.paint(canvas, &self.context(c));
         self.rail.paint(canvas, &self.bars(), c);
         canvas.pop_clip();
@@ -406,7 +462,7 @@ impl<W: Widget> Widget for Scrollable<W> {
         // the child where the overlay crosses a scrollbar or leaves the viewport. What is
         // already on screen is left alone, as a second shadow over the first would darken it.
         if let Some(o) = self.overlay {
-            let v = self.bounds;
+            let v = open;
             let strips = [
                 Rect::new(o.x, o.y, o.width, (v.y - o.y).min(o.height)),
                 Rect::new(

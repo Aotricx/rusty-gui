@@ -1142,9 +1142,15 @@ impl<'a> Raster<'a> {
         let bx = b.x * scale;
         let by = b.y * scale;
         let half_w = (width * scale * 0.5).max(0.5);
+        // A pixel further from the endless line than this gets no color, whatever the segment does. In
+        // a row that leaves a band, as wide as the line is flat, with a pixel more for rounding.
+        let (along, down) = (bx - ax, by - ay);
+        let band = (half_w + 0.5) * length(along, down) / down.abs() + 1.0;
 
         for py in y0..y1 {
             let y = py as f32 + 0.5;
+            let middle = ax + (y - ay) * along / down;
+            let (x0, x1) = row_part(x0, x1, middle, band);
             for px in x0..x1 {
                 let x = px as f32 + 0.5;
                 let dist = sd_segment(x, y, ax, ay, bx, by) - half_w;
@@ -1198,9 +1204,13 @@ impl<'a> Raster<'a> {
 
         for py in y0..y1 {
             let dy = (py as f32 + 0.5) - cy;
+            // The corners around the circle get no color.
+            let edge = r + 0.5;
+            let half = (edge * edge - dy * dy).max(0.0).sqrt() + 1.0;
+            let (x0, x1) = row_part(x0, x1, cx, half);
             for px in x0..x1 {
                 let dx = (px as f32 + 0.5) - cx;
-                let dist = dx.hypot(dy) - r;
+                let dist = length(dx, dy) - r;
                 let cov = (0.5 - dist).clamp(0.0, 1.0);
                 if cov > 0.0 {
                     self.blend_pixel(px, py, color, cov);
@@ -2350,15 +2360,37 @@ impl<'a> Canvas<'a> {
     }
 }
 
+/// What `f32::hypot` gives, without a call into the system for every pixel. Squares of `f32` lose
+/// nothing in an `f64` and cannot overflow there.
+#[inline]
+fn length(x: f32, y: f32) -> f32 {
+    let (x, y) = (f64::from(x), f64::from(y));
+    (x * x + y * y).sqrt() as f32
+}
+
+/// The pixels of a row from `x0` to `x1` that begin less than `half` and a pixel beside `middle`. All
+/// of them where that is no number, as for a level line.
+#[inline]
+fn row_part(x0: u32, x1: u32, middle: f32, half: f32) -> (u32, u32) {
+    let (from, to) = (middle - half - 1.0, middle + half + 1.0);
+    if !(from.is_finite() && to.is_finite()) {
+        return (x0, x1);
+    }
+    (
+        x0.max(from.max(0.0) as u32),
+        x1.min(to.max(0.0).ceil() as u32),
+    )
+}
+
 #[inline]
 fn sd_rounded_box(px: f32, py: f32, hx: f32, hy: f32, r: f32) -> f32 {
     let qx = px.abs() - hx + r;
     let qy = py.abs() - hy + r;
     // Away from a corner one of the two is zero and the length is the other (exactly what
-    // `hypot` returns for it), so only corner pixels pay for the square root.
+    // `length` returns for it), so only corner pixels pay for the square root.
     let (ox, oy) = (qx.max(0.0), qy.max(0.0));
     let outside = if ox > 0.0 && oy > 0.0 {
-        ox.hypot(oy)
+        length(ox, oy)
     } else {
         ox + oy
     };
@@ -2395,7 +2427,7 @@ fn sd_segment(px: f32, py: f32, ax: f32, ay: f32, bx: f32, by: f32) -> f32 {
     } else {
         0.0
     };
-    (pax - bax * h).hypot(pay - bay * h)
+    length(pax - bax * h, pay - bay * h)
 }
 
 struct PixelBounds {
@@ -2639,7 +2671,8 @@ mod memory_tests {
             .canvas()
             .fill_rect(Rect::new(0., 0., 2000., 10.), Color::WHITE);
         let drawn = pages_in_memory(&pixmap.data);
-        assert!(drawn > 0 && drawn < 200, "{drawn}");
+        // Some systems give memory in pieces of 2 MB, which is 512 pages. All of it is 54,687.
+        assert!(drawn > 0 && drawn < 2000, "{drawn}");
     }
 }
 
@@ -2657,6 +2690,65 @@ mod fill_tests {
             assert!(filled.chunks(4).all(|p| p == [1, 2, 3, 4]), "{pixels}");
             assert_eq!(data[..4], [7; 4], "{pixels}");
             assert_eq!(data[(pixels + 1) * 4..], [7; 4], "{pixels}");
+        }
+    }
+
+    /// Colors every pixel by its distance from an edge, without leaving any out.
+    fn by_distance(picture: &mut Pixmap, distance: impl Fn(f32, f32) -> f32) {
+        let (w, h) = (picture.width, picture.height);
+        let mut raster = Raster::with_origin(picture, Point::new(0., 0.));
+        for y in 0..h {
+            for x in 0..w {
+                let cover = (0.5 - distance(x as f32 + 0.5, y as f32 + 0.5)).clamp(0., 1.);
+                if cover > 0. {
+                    raster.blend_pixel(x, y, Color::WHITE, cover);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn lines_and_circles_lose_no_pixel_of_their_edges() {
+        let ends = [
+            (10., 10., 90., 10.),    // level
+            (20.5, 5., 20.5, 70.),   // upright
+            (5., 60., 95., 58.7),    // nearly level
+            (88., 71., 3.25, 2.5),   // back and up
+            (30., 30., 30., 30.),    // a dot
+            (-40., -9., 140., 90.3), // beyond the picture on both sides
+        ];
+        for scale in [1., 2.] {
+            let empty = || Pixmap::new(100, 80, scale);
+            for (ax, ay, bx, by) in ends {
+                for width in [0.4, 1., 7.5] {
+                    let (a, b) = (Point::new(ax, ay), Point::new(bx, by));
+                    let (mut drawn, mut whole) = (empty(), empty());
+                    drawn.canvas().draw_line(a, b, width, Color::WHITE);
+                    let half = (width * scale * 0.5_f32).max(0.5);
+                    by_distance(&mut whole, |x, y| {
+                        let (px, py) = (x - ax * scale, y - ay * scale);
+                        let (dx, dy) = ((bx - ax) * scale, (by - ay) * scale);
+                        let long = dx * dx + dy * dy;
+                        let part = if long > 0. {
+                            ((px * dx + py * dy) / long).clamp(0., 1.)
+                        } else {
+                            0.
+                        };
+                        (px - dx * part).hypot(py - dy * part) - half
+                    });
+                    assert!(drawn.data == whole.data, "{a:?} {b:?} {width} at {scale}");
+                }
+            }
+            for (cx, cy, r) in [(50., 40., 0.6), (31.3, 40.7, 22.2), (2., 78., 30.)] {
+                let (mut drawn, mut whole) = (empty(), empty());
+                drawn
+                    .canvas()
+                    .fill_circle(Point::new(cx, cy), r, Color::WHITE);
+                by_distance(&mut whole, |x, y| {
+                    (x - cx * scale).hypot(y - cy * scale) - r * scale
+                });
+                assert!(drawn.data == whole.data, "{cx} {cy} {r} at {scale}");
+            }
         }
     }
 

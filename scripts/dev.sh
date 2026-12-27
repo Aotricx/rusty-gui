@@ -156,7 +156,7 @@ Commands:
   clippy [cargo args...]    Run Clippy on all targets, naming the faults of every one
   fmt [cargo args...]       Run `cargo fmt --check`
   build [cargo args...]     Run `cargo build --all-targets`
-  check-all                 Run fmt, clippy, Rust 1.85 and all tests side by side
+  check-all                 Run fmt, clippy, docs, Rust 1.85 and all tests side by side
   share HOST...             Let new worktrees on these hosts begin with this one's finished build
   snapshot <example> [...]  Compile & render headless PNGs (syncing `.private/evidence/` locally)
   preview <example> [...]   Compile & launch a live native interactive window locally

@@ -982,3 +982,32 @@ fn a_search_field_keeps_its_words_beside_the_magnifier() {
         );
     }
 }
+
+/// Six choices of different length: each word is whole, a finger finds every one, and a row in
+/// which all have room stays even.
+#[test]
+fn a_segment_is_as_wide_as_its_word_and_a_narrow_phone_gets_two_rows() {
+    let theme = Theme::default_light();
+    let ctx = context(&theme, true);
+    let names = ["Travel", "Body", "Home", "Time", "Free time", "Board"];
+    let options = names.map(|n| SegmentOption::new(n, n)).to_vec();
+    let mut row = SegmentedControl::new(options);
+    for (width, even, rows) in [(600., true, 1), (380., false, 1), (296., true, 2)] {
+        let room = Constraints::loose(Size::new(width, 400.));
+        let high = row.measure(room, &ctx).height;
+        let area = Rect::new(10., 10., width, high);
+        row.layout(area, &ctx);
+        let slots: Vec<_> = (0..names.len()).map(|i| row.segment_bounds(i)).collect();
+        let last = slots[5];
+        assert!((last.right() - area.right()).abs() < 0.01, "{slots:?}");
+        assert!((last.bottom() - area.bottom()).abs() < 0.01, "{slots:?}");
+        assert_eq!(slots.iter().filter(|s| s.y == area.y).count(), 6 / rows);
+        assert!(slots.iter().all(|s| s.width > 43.9 && s.height > 43.9));
+        assert_eq!((slots[0].width - slots[4].width).abs() < 0.01, even);
+        // Pressing each one chooses it.
+        for (name, slot) in names.iter().zip(&slots) {
+            click(&mut row, &ctx, *slot);
+            assert_eq!(row.selected(), Some(*name));
+        }
+    }
+}

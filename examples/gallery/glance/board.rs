@@ -1,6 +1,6 @@
 //! A home screen that a person arranges: cards on a [`GlanceBoard`] and a bar with one button.
 //! The example `home_screen` opens it as an app, the gallery shows it as a sample.
-use super::{time, travel};
+use super::{free, home, time, travel};
 use rusty_gui::{AccessAction, prelude::*};
 use std::time::Duration;
 
@@ -30,6 +30,10 @@ pub fn cards() -> Vec<BoardCard> {
         .with_activity(ClimateActivity::Heating);
     let water = WaterDay::new(2000.).with_drinks([(8 * 60, 300.), (11 * 60, 500.)]);
     let steps = StepsToday::new(10_000).with_hours(6, [120, 640, 1480, 310, 190, 260, 1720]);
+    let recipes = [("Espresso", 36.), ("Lungo", 60.)].map(|(n, grams)| ShotRecipe::new(n, grams));
+    let coffee = EspressoShot::new("Coffee bar", recipes)
+        .with_stage(EspressoStage::Ready)
+        .with_water("93°");
     vec![
         BoardCard::new("weather", "Weather", travel::weather(16)),
         BoardCard::new("alarm", "Alarm", AlarmCard::new(alarm)).with_size(Small),
@@ -44,6 +48,10 @@ pub fn cards() -> Vec<BoardCard> {
         BoardCard::new("compass", "Compass", travel::compass()).put_away(),
         BoardCard::new("water", "Water", water).put_away(),
         BoardCard::new("steps", "Steps", steps).put_away(),
+        BoardCard::new("robot", "Robot vacuum", home::robot(VacuumStage::Docked)).put_away(),
+        BoardCard::new("coffee", "Coffee", coffee).put_away(),
+        BoardCard::new("plants", "Plants", free::pots()).put_away(),
+        BoardCard::new("sky", "Sky tonight", free::night(21 * 60 + 10)).put_away(),
     ]
 }
 

@@ -766,3 +766,16 @@ fn the_steps_of_an_hour_are_read_with_the_keyboard() {
         assert!(value(&mut h).ends_with(steps), "{}", value(&mut h));
     }
 }
+
+#[test]
+fn a_day_without_water_begins_at_a_plain_zero() {
+    let card = WaterDay::new(2000.);
+    assert!(card.total().is_sign_positive());
+    let mut host = HeadlessHost::new(card, Theme::default_dark(), 220, 220, 1., false);
+    let tree = host.accessibility_tree();
+    assert!(
+        tree.iter().all(|n| !n.label.contains('-')),
+        "{:?}",
+        tree.iter().next()
+    );
+}

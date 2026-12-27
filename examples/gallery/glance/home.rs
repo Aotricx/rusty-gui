@@ -317,6 +317,97 @@ fn desk(size: GlanceSize, state: GlanceState) -> Box<dyn Widget> {
     )
 }
 
+fn espresso(size: GlanceSize, state: GlanceState) -> Box<dyn Widget> {
+    let recipes = [("Ristretto", 24.), ("Espresso", 36.), ("Lungo", 60.)];
+    let recipes = recipes.map(|(name, grams)| ShotRecipe::new(name, grams));
+    Box::new(
+        EspressoShot::new("Coffee bar", recipes)
+            .with_recipe(1)
+            .with_stage(EspressoStage::Brewing)
+            .with_shot(18., 22.8)
+            .with_pressure(9.1)
+            .with_water("93°")
+            .with_size(size)
+            .with_state(state),
+    )
+}
+/// A full cup, and beside it a machine that wants water.
+fn espresso_done(size: GlanceSize, state: GlanceState) -> Box<dyn Widget> {
+    let stage = match (state.is_live(), size) {
+        (false, _) => EspressoStage::Fault("Fill the tank".into()),
+        (_, GlanceSize::Medium) => EspressoStage::Heating(0.7),
+        _ => EspressoStage::Done,
+    };
+    let recipes = [("Ristretto", 24.), ("Espresso", 36.), ("Lungo", 60.)];
+    let recipes = recipes.map(|(name, grams)| ShotRecipe::new(name, grams));
+    Box::new(
+        EspressoShot::new("Coffee bar", recipes)
+            .with_recipe(1)
+            .with_stage(stage)
+            .with_shot(27., 36.2)
+            .with_water("93°")
+            .with_size(size),
+    )
+}
+
+pub fn robot(stage: VacuumStage) -> RobotVacuum {
+    // It goes up and down in the living room, and did the kitchen before.
+    let mut way = vec![
+        Point::new(0.4, 5.6),
+        Point::new(0.4, 3.4),
+        Point::new(2., 3.2),
+    ];
+    for i in 0..8 {
+        let y = 2.7 - i as f32 * 0.34;
+        let (a, b) = if i % 2 == 0 { (3.6, 0.3) } else { (0.3, 3.6) };
+        way.extend([Point::new(a, y), Point::new(b, y)]);
+    }
+    way.extend([Point::new(3.6, 1.5), Point::new(4.3, 1.5)]);
+    for i in 0..5 {
+        let x = 4.4 + i as f32 * 0.34;
+        let (a, b) = if i % 2 == 0 { (0.35, 4.6) } else { (4.6, 0.35) };
+        way.extend([Point::new(x, a), Point::new(x, b)]);
+    }
+    way.extend([Point::new(6.1, 4.6), Point::new(6.1, 2.2)]);
+    RobotVacuum::new(
+        "Robot",
+        [
+            CleanRoom::new("Kitchen", Rect::new(0., 0., 4., 3.)),
+            CleanRoom::new("Living room", Rect::new(4., 0., 5., 5.)),
+            CleanRoom::new("Hall", Rect::new(0., 3., 4., 3.)),
+            CleanRoom::new("Bath", Rect::new(4., 5., 2.4, 1.)),
+            CleanRoom::new("Study", Rect::new(6.4, 5., 2.6, 1.)),
+        ],
+    )
+    .with_doors([
+        Point::new(2., 3.),
+        Point::new(4., 1.5),
+        Point::new(4., 4.),
+        Point::new(5.2, 5.),
+        Point::new(7.7, 5.),
+    ])
+    .with_dock(Point::new(0.4, 5.6))
+    .with_way(way)
+    .with_done(21., 26)
+    .with_battery(68.)
+    .with_stage(stage)
+}
+fn vacuum(size: GlanceSize, state: GlanceState) -> Box<dyn Widget> {
+    let robot = robot(VacuumStage::Cleaning);
+    Box::new(robot.with_size(size).with_state(state))
+}
+/// At its dock, and beside it one that needs help.
+fn vacuum_docked(size: GlanceSize, state: GlanceState) -> Box<dyn Widget> {
+    let robot = match state.is_live() {
+        true => robot(VacuumStage::Docked)
+            .with_way([])
+            .with_battery(100.)
+            .with_chosen([0, 2]),
+        false => robot(VacuumStage::Fault("Stuck".into())),
+    };
+    Box::new(robot.with_size(size))
+}
+
 /// Subject and card.
 pub const SAMPLES: &[(&str, Make)] = &[
     ("thermostat", thermostat),
@@ -336,4 +427,8 @@ pub const SAMPLES: &[(&str, Make)] = &[
     ("radio", radio),
     ("batteries", batteries),
     ("desk", desk),
+    ("vacuum", vacuum),
+    ("vacuum-docked", vacuum_docked),
+    ("espresso", espresso),
+    ("espresso-done", espresso_done),
 ];

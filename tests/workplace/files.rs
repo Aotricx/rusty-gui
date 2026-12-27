@@ -235,7 +235,6 @@ fn files_search_a_pdf_and_save_a_mark_across_visits() {
     press(&mut host, "Close preview");
     press(&mut host, "Lagoon guide.pdf");
     host.press_key(Key::Enter);
-    settle(&mut host);
     app::wait(&mut host, &app.busy);
     press(&mut host, "Page number");
     host.press_key(Key::Home);
@@ -399,6 +398,7 @@ fn a_removed_mark_is_not_silently_recreated() {
     press(&mut host, "Exhibition space");
     press(&mut host, "Lighting plan.pdf");
     host.press_key(Key::Enter);
+    assert!(app.busy.get(), "loading from the press on");
     app::wait(&mut host, &app.busy);
     press(&mut host, "Check the beam angles · Grace Hopper");
     host.press_key(Key::End);

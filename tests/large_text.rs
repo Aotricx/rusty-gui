@@ -56,6 +56,18 @@ fn a_choice_with_too_little_room_is_written_smaller_before_it_is_cut() {
 }
 
 #[test]
+fn six_words_to_choose_from_are_whole_on_every_phone() {
+    let names = ["Travel", "Body", "Home", "Time", "Free time", "Board"];
+    let options = names.map(|n| SegmentOption::new(n, n)).to_vec();
+    for width in (288..=440).step_by(3) {
+        let words = phone(SegmentedControl::new(options.clone()), width as f32, 1.).words();
+        for name in names {
+            assert!(words.iter().any(|w| w.0 == name), "{width}: {words:?}");
+        }
+    }
+}
+
+#[test]
 fn a_hint_that_is_too_long_says_that_it_goes_on() {
     let hint = "What would you like to work on in this project today?";
     let words = drawn(PromptInput::new().with_placeholder(hint));

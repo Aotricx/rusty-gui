@@ -236,7 +236,7 @@ Living Figures
 
 ## Fields for more than text
 
-Tags, codes, stars, spans of numbers and days, and commands in a circle. The guide to [fields for more than text](fields.md) has the keys of each one.
+Tags, codes, numbers, stars, spans of numbers and days, and commands in a circle. The guide to [fields for more than text](fields.md) has the keys of each one.
 
 ```demo
 route: fields

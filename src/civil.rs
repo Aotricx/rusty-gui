@@ -290,6 +290,19 @@ pub fn format_duration(seconds: i64) -> String {
     }
 }
 
+/// Minutes since midnight where the person is, `0..1440`: 8:30 in the morning is 510. The cards
+/// that show a time of day take it, and [`SimpleDate::today`](crate::SimpleDate::today) is the day.
+///
+/// ```
+/// assert!(rusty_gui::civil::minute_of_day() < 24 * 60);
+/// ```
+#[must_use]
+pub fn minute_of_day() -> u16 {
+    let now = unix_now();
+    let here = now + i64::from(local_utc_offset(now));
+    (here.rem_euclid(SECS_PER_DAY) / 60) as u16
+}
+
 /// Current Unix time in whole seconds (`0` if the clock is before 1970).
 #[must_use]
 pub fn unix_now() -> i64 {
