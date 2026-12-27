@@ -28,3 +28,41 @@ fn opening_another_chat_preserves_its_mute_and_pin_settings() {
     let room = data.chat("workshop").unwrap();
     assert!(room.muted && !room.pinned);
 }
+
+#[test]
+fn cancelling_a_chat_edit_brings_back_the_unsent_message() {
+    let (mut host, store) = wide("chat");
+    press(&mut host, "Message");
+    host.type_text("Already sent");
+    host.press_key(Key::Enter);
+    settle(&mut host);
+    press(&mut host, "Message");
+    host.type_text("Still writing");
+    let tree = host.accessibility_tree();
+    let pos = tree.find_by_name("Already sent").unwrap().bounds.center();
+    host.dispatch(&Event::ContextMenu { pos });
+    settle(&mut host);
+    for key in [
+        Key::Home,
+        Key::ArrowDown,
+        Key::ArrowDown,
+        Key::ArrowDown,
+        Key::Enter,
+    ] {
+        host.press_key(key);
+    }
+    settle(&mut host);
+    press(&mut host, "Write something new");
+    press(&mut host, "Message");
+    host.press_key(Key::Enter);
+    assert_eq!(
+        store
+            .borrow()
+            .chat("exhibition")
+            .unwrap()
+            .last()
+            .unwrap()
+            .text,
+        "Still writing"
+    );
+}

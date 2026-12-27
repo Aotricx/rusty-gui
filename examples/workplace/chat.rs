@@ -220,6 +220,7 @@ pub struct Chats {
     stop: Shared<IconButton>,
     composer: Shared<Composer>,
     drafts: HashMap<&'static str, (Composer, Writing)>,
+    before_edit: HashMap<&'static str, (Composer, Writing)>,
     info: Shared<IconButton>,
     details: Slot,
     mute: Shared<Switch>,
@@ -302,6 +303,7 @@ impl Chats {
             ),
             composer,
             drafts: HashMap::new(),
+            before_edit: HashMap::new(),
             info,
             details,
             mute: shared(Switch::new("")),
@@ -394,6 +396,12 @@ impl Chats {
             .push(self.stop.clone());
         put(&self.about, row);
     }
+    fn finish_edit(&mut self) {
+        if let Some((draft, writing)) = self.before_edit.remove(self.open) {
+            *self.composer.borrow_mut() = draft;
+            self.write(writing);
+        }
+    }
     fn act(&mut self, message: u64, action: &str) {
         let store = self.desk.store.clone();
         let text = || {
@@ -403,7 +411,10 @@ impl Chats {
             Some(said.text.clone())
         };
         match action {
-            "reply" => self.write(Writing::Answer(message)),
+            "reply" => {
+                self.finish_edit();
+                self.write(Writing::Answer(message));
+            }
             "like" => store.borrow_mut().react(self.open, message, "👍"),
             "copy" => {
                 if let Some(text) = text() {
@@ -413,11 +424,18 @@ impl Chats {
             }
             "edit" => {
                 if let Some(text) = text() {
+                    if !matches!(self.writing, Writing::Change(_)) {
+                        let draft = std::mem::replace(&mut *self.composer.borrow_mut(), composer());
+                        self.before_edit.insert(self.open, (draft, self.writing));
+                    }
                     self.composer.borrow_mut().set_value(text);
                     self.write(Writing::Change(message));
                 }
             }
             "unsend" => {
+                if self.writing == Writing::Change(message) {
+                    self.finish_edit();
+                }
                 let undo = store.borrow_mut().unsend(self.open, message);
                 self.desk.say("Message deleted", undo);
             }
@@ -433,7 +451,8 @@ impl Chats {
         let sent = match self.writing {
             Writing::Change(id) => {
                 data.edit(self.open, id, &submission.text);
-                None
+                drop(data);
+                return self.finish_edit();
             }
             writing => {
                 let answers = match writing {
@@ -535,9 +554,10 @@ impl Screen for Chats {
         }
         if self.stop.borrow_mut().was_clicked() {
             if matches!(self.writing, Writing::Change(_)) {
-                self.composer.borrow_mut().set_value("");
+                self.finish_edit();
+            } else {
+                self.write(Writing::New);
             }
-            self.write(Writing::New);
         }
         if self.connect.borrow_mut().was_clicked() {
             self.desk.store.borrow_mut().set_online(true);
@@ -546,6 +566,9 @@ impl Screen for Chats {
         let action = self.composer.borrow_mut().take_action();
         match action {
             Some(ComposerAction::Send(submission)) => self.send(submission),
+            Some(ComposerAction::Attach) if matches!(self.writing, Writing::Change(_)) => {
+                self.desk.say("Only the text can be edited", None);
+            }
             Some(ComposerAction::Attach) => {
                 let mut composer = self.composer.borrow_mut();
                 composer.add_attachment("Room three.png");
