@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **A trip is noticed while the program runs.** `civil::local_time_zone` and everything on top of it follow the computer to another time zone within a second. Before, a program stayed in the zone it was started in. `local_time_zone_name` gives the zone's name such as `Europe/Paris`, `TimeZone::named` its rules on every system, also on Windows, `time_zone_file` the same as a file for a browser, and `scoped_time_zone` puts a test into another zone. No changes are needed for existing programs.
+- In GNOME, times have the 12-hour or 24-hour clock chosen in the settings of the desktop, also right after it was changed. Before, only the region counted.
 - **Glance cards** keep everything inside while they grow or shrink, and what a size adds fades in where it belongs. Before, new rows of the weather and directions cards came flying from the corner of the window. A card of your own clips to `GlanceCard::open_area` and paints a part as strong as `GlanceCard::presence`.
 - What a held finger lifts, such as a card of a `KanbanBoard`, now lands where the finger lets go, also inside a page that scrolls, a `Column` or a `PaneGrid`.
 - `with_gap(0.)` on a `Row` or `Column` joins the parts on a phone too, as a page and the bar below it. Before, 8 pixels stayed between them.

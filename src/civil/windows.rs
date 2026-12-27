@@ -6,7 +6,7 @@ use super::{PosixZone, Rule, RuleDay, SECS_PER_DAY, TimeZone, days_from_civil};
 /// `SYSTEMTIME`. In a rule without a year, `day` counts the weekdays of the month and 5 is the
 /// last one.
 #[repr(C)]
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Default, PartialEq)]
 struct SystemTime {
     year: u16,
     month: u16,
@@ -20,7 +20,7 @@ struct SystemTime {
 
 /// `TIME_ZONE_INFORMATION`: minutes west of UTC, and the dates when each part of a year begins.
 #[repr(C)]
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Default, PartialEq)]
 struct YearRules {
     bias: i32,
     standard_name: [u16; 32],
@@ -105,48 +105,58 @@ impl TimeZone {
     }
 }
 
-/// The zone set on this computer.
+/// `DYNAMIC_TIME_ZONE_INFORMATION`: the zone set on this computer.
+#[cfg(windows)]
+#[repr(C)]
+#[derive(Clone, Copy, PartialEq)]
+pub(super) struct Setting {
+    rules: YearRules,
+    key: [u16; 128],
+    no_daylight_time: u8,
+}
+
 #[cfg(windows)]
 #[allow(unsafe_code)]
-pub(super) fn local() -> Option<TimeZone> {
-    /// `DYNAMIC_TIME_ZONE_INFORMATION`.
-    #[repr(C)]
-    struct Current {
-        rules: YearRules,
-        key: [u16; 128],
-        no_daylight_time: u8,
-    }
-    #[link(name = "kernel32")]
-    unsafe extern "system" {
-        fn GetDynamicTimeZoneInformation(out: *mut Current) -> u32;
-        fn GetTimeZoneInformationForYear(
-            year: u16,
-            zone: *const Current,
-            out: *mut YearRules,
-        ) -> i32;
-    }
-    let mut current = Current {
-        rules: YearRules::default(),
-        key: [0; 128],
-        no_daylight_time: 0,
-    };
-    // SAFETY: `current` has the system's layout and is valid for the call.
-    if unsafe { GetDynamicTimeZoneInformation(&mut current) } == u32::MAX {
-        return None;
-    }
-    // The person switched the change of the clocks off.
-    if current.no_daylight_time != 0 {
-        let offset = current.rules.bias.saturating_mul(-60);
-        return Some(TimeZone::fixed(offset));
-    }
-    from_years(1980..=2099, |year| {
-        let mut rules = YearRules::default();
-        // SAFETY: both have the system's layout and are valid for the call.
-        let ok = unsafe {
-            GetTimeZoneInformationForYear(u16::try_from(year).ok()?, &current, &mut rules)
+#[link(name = "kernel32")]
+unsafe extern "system" {
+    fn GetDynamicTimeZoneInformation(out: *mut Setting) -> u32;
+    fn GetTimeZoneInformationForYear(year: u16, zone: *const Setting, out: *mut YearRules) -> i32;
+}
+
+#[cfg(windows)]
+#[allow(unsafe_code)]
+impl Setting {
+    pub(super) fn read() -> Option<Self> {
+        let mut now = Self {
+            rules: YearRules::default(),
+            key: [0; 128],
+            no_daylight_time: 0,
         };
-        (ok != 0).then_some(rules)
-    })
+        // SAFETY: `now` has the system's layout and is valid for the call.
+        (unsafe { GetDynamicTimeZoneInformation(&mut now) } != u32::MAX).then_some(now)
+    }
+
+    /// What Windows calls the zone in every language, such as `W. Europe Standard Time`.
+    pub(super) fn key(&self) -> &[u16] {
+        let end = self.key.iter().position(|unit| *unit == 0);
+        &self.key[..end.unwrap_or(self.key.len())]
+    }
+
+    pub(super) fn zone(&self) -> Option<TimeZone> {
+        // The person switched the change of the clocks off.
+        if self.no_daylight_time != 0 {
+            let offset = self.rules.bias.saturating_mul(-60);
+            return Some(TimeZone::fixed(offset));
+        }
+        from_years(1980..=2099, |year| {
+            let mut rules = YearRules::default();
+            // SAFETY: both have the system's layout and are valid for the call.
+            let ok = unsafe {
+                GetTimeZoneInformationForYear(u16::try_from(year).ok()?, self, &mut rules)
+            };
+            (ok != 0).then_some(rules)
+        })
+    }
 }
 
 #[cfg(test)]

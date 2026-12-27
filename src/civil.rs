@@ -2,20 +2,27 @@
 //!
 //! * [`TimeZone`] parses TZif files (RFC 8536, versions 1 to 4 including the POSIX TZ
 //!   footer used by "slim" files) and answers "what is the UTC offset at this instant?".
-//!   [`local_time_zone`] reads `/etc/localtime` once per process, and on Windows the rules
-//!   of the zone set there.
+//!   [`TimeZone::named`] knows the zones of the system by their IANA names.
+//! * [`local_time_zone`] is the zone set on this computer. It follows somebody who travels
+//!   while the program runs.
 //! * [`CivilDateTime`] converts Unix seconds to a proleptic Gregorian date and time.
 //! * `format_*` helpers produce short English labels for chat lists and timestamps.
 //!
 //! Everything is deterministic given a zone, so it is test-friendly: pass an explicit
 //! offset or [`TimeZone`] instead of reading the machine's clock or zone.
 
-use std::sync::OnceLock;
 #[cfg(not(target_arch = "wasm32"))]
 use std::time::{SystemTime, UNIX_EPOCH};
 
+#[cfg(windows)]
+mod icu;
+mod local;
 #[cfg(any(windows, test))]
 mod windows;
+
+pub use local::{
+    ZoneScope, local_time_zone, local_time_zone_name, scoped_time_zone, time_zone_file,
+};
 
 const SECS_PER_DAY: i64 = 86_400;
 
@@ -723,23 +730,6 @@ impl TzParser<'_> {
         };
         Some(Rule { day, time })
     }
-}
-
-static LOCAL_ZONE: OnceLock<TimeZone> = OnceLock::new();
-
-/// The machine's zone, read once per process: `/etc/localtime`, on Windows the zone of the
-/// system's settings. Falls back to UTC when there is none.
-#[must_use]
-pub fn local_time_zone() -> &'static TimeZone {
-    LOCAL_ZONE.get_or_init(|| {
-        #[cfg(windows)]
-        let zone = windows::local();
-        #[cfg(not(windows))]
-        let zone = std::fs::read("/etc/localtime")
-            .ok()
-            .and_then(|bytes| TimeZone::parse_tzif(&bytes));
-        zone.unwrap_or_else(TimeZone::utc)
-    })
 }
 
 /// Local UTC offset in seconds east of UTC at `unix_seconds`; see [`local_time_zone`].
