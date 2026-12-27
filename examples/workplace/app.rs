@@ -105,6 +105,20 @@ pub mod support;
 #[path = "autopilot.rs"]
 pub mod autopilot;
 
+#[path = "advanced.rs"]
+pub mod advanced;
+#[path = "background.rs"]
+pub mod background;
+#[path = "extension_storage.rs"]
+pub mod extension_storage;
+#[path = "help.rs"]
+pub mod help;
+#[path = "providers.rs"]
+pub mod providers;
+#[path = "spelling.rs"]
+pub mod spelling;
+#[path = "updates.rs"]
+pub mod updates;
 use data::*;
 use parts::*;
 use rusty_gui::{platform::headless::HeadlessHost, prelude::*};
@@ -142,6 +156,13 @@ pub const SCREENS: &[(&str, &str)] = &[
     ("account-remove", "Review what stays on this device"),
     ("storage", "Check available storage"),
     ("storage-full", "Free up space for uploads"),
+    ("providers", "Sample provider keys"),
+    ("advanced", "Managed preferences and automation"),
+    ("spelling", "Spelling and personal dictionary"),
+    ("updates", "Check for an app update"),
+    ("help", "Search the Workplace guide"),
+    ("extension-storage", "Space used by an extension"),
+    ("background", "Picture and motion preferences"),
     ("home", "What today brings"),
     ("chat", "A group with a long history"),
     ("new-chat", "Choose the people of a new chat"),
@@ -183,6 +204,13 @@ pub const SCREENS: &[(&str, &str)] = &[
 ];
 /// Pages that [`Target::Page`] opens from another place, and the place that stays marked.
 pub const PAGES: &[(&str, &str)] = &[
+    ("providers", "settings"),
+    ("advanced", "settings"),
+    ("spelling", "settings"),
+    ("updates", "settings"),
+    ("help", "settings"),
+    ("extension-storage", "extensions"),
+    ("background", "settings"),
     ("usage", "settings"),
     ("sessions", "assistant"),
     ("autopilot", "assistant"),
@@ -411,6 +439,7 @@ impl Frame {
         search::react(&mut self.search, root, &self.desk);
         people::Profile::react(&mut self.profile, root, &self.desk);
         chat::advance(&self.desk, root, event);
+        updates::advance(&self.desk, root, event);
         assistant::advance(&self.desk, root, event, &mut self.word_ms);
         while let Some(event) = root.child.take_event() {
             if let ToastEvent::Action(id) = event {
@@ -541,8 +570,23 @@ pub fn open(screen: &str) -> App {
     let (sessions, sessions_view) = sessions::Sessions::new(desk.clone());
     let (support, support_view) = support::Support::new(desk.clone());
     let (autopilot, autopilot_view) = autopilot::Autopilot::new(desk.clone());
+    let (providers, providers_view) = providers::Providers::new(desk.clone());
+    let (advanced, advanced_view) = advanced::Advanced::new(desk.clone());
+    let (spelling, spelling_view) = spelling::Spelling::new(desk.clone());
+    let (updates, updates_view) = updates::Updates::new(desk.clone());
+    let (help, help_view) = help::Help::new(desk.clone());
+    let (extension_storage, extension_storage_view) =
+        extension_storage::ExtensionStorage::new(desk.clone());
+    let (background, background_view) = background::Background::new(desk.clone());
     let pages = shared(
         Pages::new()
+            .push("background", background_view)
+            .push("extension-storage", extension_storage_view)
+            .push("help", help_view)
+            .push("updates", updates_view)
+            .push("spelling", spelling_view)
+            .push("advanced", advanced_view)
+            .push("providers", providers_view)
             .push("autopilot", autopilot_view)
             .push("support", support_view)
             .push("sessions", sessions_view)
@@ -593,6 +637,7 @@ pub fn open(screen: &str) -> App {
         .push_sized(head, Sizing::shrink().with_width(Length::Fill))
         .push_sized(rail.clone(), Sizing::shrink().with_height(Length::Fill))
         .push(foot.clone());
+    let content = background::behind(&desk, pages.clone());
     let wide = Row::new()
         .with_gap(0.)
         .push_sized(
@@ -600,10 +645,10 @@ pub fn open(screen: &str) -> App {
             Sizing::shrink().with_height(Length::Fill),
         )
         .push(Rule::vertical())
-        .push_sized(pages.clone(), Sizing::fill());
+        .push_sized(content.clone(), Sizing::fill());
     let phone = Column::new()
         .with_gap(0.)
-        .push_sized(pages.clone(), Sizing::fill())
+        .push_sized(content, Sizing::fill())
         .push_sized(bar_slot.clone(), rest());
 
     let place = Rc::new(RefCell::new("home"));
@@ -621,6 +666,13 @@ pub fn open(screen: &str) -> App {
         search: None,
         profile: None,
         screens: vec![
+            ("background", Box::new(background)),
+            ("extension-storage", Box::new(extension_storage)),
+            ("help", Box::new(help)),
+            ("updates", Box::new(updates)),
+            ("spelling", Box::new(spelling)),
+            ("advanced", Box::new(advanced)),
+            ("providers", Box::new(providers)),
             ("autopilot", Box::new(autopilot)),
             ("support", Box::new(support)),
             ("sessions", Box::new(sessions)),
@@ -689,6 +741,13 @@ pub fn open(screen: &str) -> App {
             store.borrow_mut().save_proofs();
             desk.go(Target::Page("storage", 0))
         }
+        "providers" => desk.go(Target::Page("providers", 0)),
+        "advanced" => desk.go(Target::Page("advanced", 0)),
+        "spelling" => desk.go(Target::Page("spelling", 0)),
+        "updates" => desk.go(Target::Page("updates", 0)),
+        "help" => desk.go(Target::Page("help", 0)),
+        "extension-storage" => desk.go(Target::Page("extension-storage", 0)),
+        "background" => desk.go(Target::Page("background", 0)),
         "picture" => desk.go(Target::File(413)),
         "pdf" => desk.go(Target::File(405)),
         "chat" => desk.go(Target::Chat("exhibition", None)),

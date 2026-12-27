@@ -168,3 +168,48 @@ Mail. Hiding a calendar keeps its events for when you show it again.
 Folders with saved messages stay in Mail as local folders. Drafts, saved files
 and data on the server stay intact. **Undo** restores the connection and its
 previous selections.
+
+## Provider keys
+
+In Settings, choose **Workspace** and **Providers**. Choose a provider to create,
+replace or remove its masked sample key. **Undo** restores the previous choice.
+The example uses invented keys in memory and never contacts a provider.
+
+## Advanced
+
+Choose **Workspace** in Settings and open **Advanced** to see which preferences
+the gallery office manages. The links below lead to chat helpers, assistant
+permissions, provider keys and extensions.
+
+## Spelling
+
+Under **Workspace**, open **Spelling**. Choose a language, type a word and
+press Enter or **Add**. Each language has a separate list. Remove a word with
+the cross and choose **Undo** to put it back in the original language.
+The switch controls checking throughout the app. These example lists stay
+in memory and leave the system dictionaries unchanged.
+
+## App updates
+
+Open **Updates** in **Workspace**. Check for an update, then download it or
+choose **Later**. You can leave the page during a download. If you go offline,
+reconnect and choose **Try again** to continue. Installation is simulated.
+
+## Help
+
+Open **Help** in **Workspace**. Search across topic names and instructions,
+then select a topic to read the steps. The button under the instructions
+opens the part of Workplace where you can try them.
+
+## Extension storage
+
+Select an installed extension and choose **Manage storage**. Check how much
+space belongs to cached files and preferences. Confirm a cleanup of the cache
+or both sets of data. **Undo** restores the files for that extension.
+
+## Background
+
+Choose **Background** under **Appearance**. Preview a gallery picture, turn it
+on behind the pages and adjust its strength or add a soft tint. Changes can
+fade between pictures when reduced motion is off. **Reset background** puts
+the plain surface back.

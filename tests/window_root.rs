@@ -460,3 +460,28 @@ fn a_dialog_on_a_phone_is_pulled_down_by_its_head() {
         assert!(!host.widget.is_dialog_open(), "form {form}");
     }
 }
+
+#[test]
+fn enter_alone_deletes_nothing() {
+    for (danger, result) in [
+        (true, DialogResult::Cancelled),
+        (false, DialogResult::Confirmed),
+    ] {
+        let ask = shared(Button::new("Delete file"));
+        let (asked, answer) = (ask.clone(), std::rc::Rc::new(std::cell::Cell::new(None)));
+        let told = answer.clone();
+        let root = WindowRoot::new(Column::new().push(ask)).on_event(move |root, _| {
+            if asked.borrow_mut().was_clicked() {
+                let dialog = Dialog::new("Delete the file?").with_actions("Keep", "Delete");
+                root.show("ask", if danger { dialog.with_danger() } else { dialog });
+            }
+            if let Some(chosen) = root.take_answer("ask") {
+                told.set(Some(chosen));
+            }
+        });
+        let mut h = HeadlessHost::new(root, Theme::default_light(), 600, 400, 1., false);
+        h.click_on("Delete file").unwrap();
+        h.press_key(Key::Enter);
+        assert_eq!(answer.get(), Some(result));
+    }
+}

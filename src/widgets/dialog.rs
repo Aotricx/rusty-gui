@@ -430,7 +430,7 @@ impl Dialog {
         self.relabel();
         self
     }
-    /// Marks the main button as one that destroys something.
+    /// Marks the main button as one that destroys something. The keyboard begins on the other one.
     #[must_use]
     pub fn with_danger(mut self) -> Self {
         self.danger = true;
@@ -490,7 +490,8 @@ impl Dialog {
         self.slid = false;
         self.scroll = 0.;
         self.result = None;
-        self.active = if self.kind == Panel::Prompt { 0 } else { 1 };
+        // Enter alone neither allows nor destroys anything.
+        self.active = usize::from(self.kind != Panel::Prompt && !self.danger);
         self.relabel();
         self.register();
     }
@@ -1263,7 +1264,7 @@ impl Sheet {
     pub fn with_actions(self, cancel: impl Into<String>, confirm: impl Into<String>) -> Self {
         Self(self.0.with_actions(cancel, confirm))
     }
-    /// Marks the main button as one that destroys something.
+    /// Marks the main button as one that destroys something. The keyboard begins on the other one.
     #[must_use]
     pub fn with_danger(self) -> Self {
         Self(self.0.with_danger())

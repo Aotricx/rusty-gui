@@ -195,6 +195,7 @@ pub struct Extensions {
     retry: Shared<Button>,
     enable: Shared<Button>,
     disable: Shared<Button>,
+    storage: Shared<Button>,
     remove: Shared<Button>,
     cancel: Shared<Button>,
     downloads: Vec<Download>,
@@ -263,6 +264,7 @@ impl Extensions {
             retry: main_button("Try again"),
             enable: shared(Button::new("Turn on")),
             disable: shared(Button::new("Turn off")),
+            storage: shared(Button::new("Manage storage")),
             remove: shared(Button::new("Remove").with_variant(ButtonVariant::Danger)),
             cancel: shared(Button::new("Cancel")),
             downloads: vec![],
@@ -368,7 +370,8 @@ impl Extensions {
                     } else {
                         self.enable.clone()
                     })
-                    .push(self.remove.clone());
+                    .push(self.remove.clone())
+                    .push(self.storage.clone());
             } else if data.online {
                 actions = actions.push(self.install.clone());
             }
@@ -441,6 +444,20 @@ impl Screen for Extensions {
             self.show(id);
         }
         if let Some(id) = self.selected {
+            if self.storage.borrow_mut().was_clicked() {
+                if let Some(index) = self
+                    .desk
+                    .store
+                    .borrow()
+                    .extensions
+                    .iter()
+                    .position(|e| e.id == id)
+                {
+                    self.desk
+                        .go(Target::Page("extension-storage", index as u64));
+                }
+                return;
+            }
             if self.remove.borrow_mut().was_clicked() {
                 let mut data = self.desk.store.borrow_mut();
                 if let Some(token) = data.remove_extension(id) {

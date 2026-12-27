@@ -6,10 +6,14 @@ use rusty_gui::{platform::headless::HeadlessHost, prelude::*};
 
 #[path = "workplace/accounts.rs"]
 mod accounts;
+#[path = "workplace/advanced.rs"]
+mod advanced;
 #[path = "workplace/assistant.rs"]
 mod assistant;
 #[path = "workplace/autopilot.rs"]
 mod autopilot;
+#[path = "workplace/background.rs"]
+mod background;
 #[path = "workplace/calendar.rs"]
 mod calendar;
 #[path = "workplace/chat.rs"]
@@ -20,10 +24,14 @@ mod conflict;
 mod day;
 #[path = "workplace/drafts.rs"]
 mod drafts;
+#[path = "workplace/extension_storage.rs"]
+mod extension_storage;
 #[path = "workplace/extensions.rs"]
 mod extensions;
 #[path = "workplace/files.rs"]
 mod files;
+#[path = "workplace/help.rs"]
+mod help;
 #[path = "workplace/history.rs"]
 mod history;
 #[path = "workplace/links.rs"]
@@ -36,6 +44,8 @@ mod members;
 mod monitoring;
 #[path = "workplace/notes.rs"]
 mod notes;
+#[path = "workplace/providers.rs"]
+mod providers;
 #[path = "workplace/search.rs"]
 mod search;
 #[path = "workplace/sessions.rs"]
@@ -46,10 +56,14 @@ mod settings;
 mod shared;
 #[path = "workplace/sharing.rs"]
 mod sharing;
+#[path = "workplace/spelling.rs"]
+mod spelling;
 #[path = "workplace/storage.rs"]
 mod storage;
 #[path = "workplace/support.rs"]
 mod support;
+#[path = "workplace/updates.rs"]
+mod updates;
 #[path = "workplace/usage.rs"]
 mod usage;
 
