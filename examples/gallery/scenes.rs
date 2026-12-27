@@ -47,4 +47,11 @@ pub const SAMPLES: &[(&str, fn() -> Box<dyn Widget>)] = &[
             TideLeg::new("Gull Sound", 1179, 62, 112, 312),
         ]))
     }),
+    ("garden", || {
+        Box::new(HabitGarden::new([
+            HabitWeek::new("Reading minutes", [24, 9, 0, 16, 7, 21, 28], 15),
+            HabitWeek::new("Walking minutes", [12, 20, 30, 41, 15, 8, 30], 30),
+            HabitWeek::new("Piano practice", [5, 10, 12, 13, 14, 19, 22], 10),
+        ]))
+    }),
 ];

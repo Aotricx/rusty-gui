@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **`HabitGarden`** grows one plant for each day and counts the run of goals reached.
+
 - **`TideChart`** compares consecutive tide turns by time and water level.
 
 - **`DaylightPanel`** draws the path from sunrise to sunset and counts daylight across midnight. Omit the current minute on other dates.
