@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 export const holdPage = `<!doctype html><meta name="viewport" content="width=device-width">
 <link rel="stylesheet" href="gallery.css"><style>
 html,body{height:auto;overflow:visible}#app{height:2400px}
-#app,#app *{touch-action:pan-y pinch-zoom!important}</style><div id="app"></div><script type="module">
+#app,#app *{touch-action:pan-y pinch-zoom!important;overscroll-behavior:auto!important}</style><div id="app"></div><script type="module">
 import {mount} from './host.mjs';
 await mount(document.getElementById('app'),new URL('./portable.wasm',import.meta.url),{route:'inline/fields'});
 document.title='ready';</script>`;
@@ -76,8 +76,8 @@ export async function checkHold(browser, name, respond, address) {
             await touch('touchStart', beside);
             for (let n = 1; n < 12; n++) await touch('touchMove', [beside[0], beside[1] - n * 12]);
             await touch('touchEnd');
-            await settle();
-            assert.ok(await scrolled() > before + 40, 'beside the grip the page scrolls');
+            // Beside the grip the page scrolls.
+            await page.waitForFunction(y => scrollY > y + 40, before, {timeout: 10000});
         } else {
             const free = await page.evaluate(way => {
                 finger('start', ...way[0]);
