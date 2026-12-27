@@ -20,6 +20,12 @@ limits and goals are yours, and they are no medical advice.
 
 Follow a heart that beats, the line its beats draw, and the range of the day.
 
+```shot
+name: widget-heart-rate
+frame: window
+alt: A heart at 72 beats a minute, small, medium and large, with the line of its beats, the hours of the day and five zones
+```
+
 ```rust
 use rusty_gui::{GlanceSize, HeartRate, HeartZone};
 
