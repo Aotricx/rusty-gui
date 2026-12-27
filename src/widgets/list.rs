@@ -570,7 +570,7 @@ impl List {
         };
         // The time of a message ends its first line, so the status stands before it.
         let (meta, badge) = if self.excerpts {
-            let meta = trailing(&item.meta, 0., 0.3);
+            let meta = trailing(&item.meta, 0., 0.35);
             (meta, trailing(&item.badge, s.s4, 0.3))
         } else {
             let badge = trailing(&item.badge, s.s4, 0.25);

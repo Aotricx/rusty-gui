@@ -319,7 +319,7 @@ impl Reader<'_> {
         } else {
             let mut row = FormRow::new(label, view);
             if let Some(hint) = string("hint") {
-                row = row.with_description(hint);
+                row = row.with_description(display_text(hint));
             }
             let row = shared(row);
             (Box::new(row.clone()), Some(row))

@@ -6,6 +6,7 @@ fn a_bad_part_does_not_suppress_its_neighbours_or_issue_a_command() {
     let theme = Theme::default_light();
     let source = r#"[
         {"type":"text","label":"é →　\ufeff\u202e"},
+        {"type":"input","id":"name","label":"Name","hint":"Ask \u202egpj.exe"},
         {"type":"picture","key":"https://example.com","label":"Unavailable"},
         {"type":"open","url":"https://example.com"},
         {"type":"svg","label":"Damaged","source":"?"},
@@ -22,6 +23,14 @@ fn a_bad_part_does_not_suppress_its_neighbours_or_issue_a_command() {
             .iter()
             .any(|n| n.label.contains("<U+202E>"))
     );
+    let mut words = vec![];
+    fn all(node: &LayoutNode, words: &mut Vec<String>) {
+        words.push(node.label.to_string());
+        node.children.iter().for_each(|n| all(n, words));
+    }
+    all(&host.layout(), &mut words);
+    assert!(words.iter().any(|w| w.contains("Ask <U+202E>gpj.exe")));
+    assert!(!words.iter().any(|w| w.contains('\u{202e}')));
     assert!(host.accessibility_tree().find_by_name("Other").is_none());
     assert_eq!(panel.take_action(), None);
     host.click_on("Keep").unwrap();
