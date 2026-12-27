@@ -62,6 +62,8 @@ pub struct Home {
     mail: Block,
     chats: Block,
     files: Block,
+    tomorrow: Block,
+    work: Block,
 }
 impl Home {
     pub fn new(desk: Desk) -> (Self, impl Widget + 'static) {
@@ -86,6 +88,8 @@ impl Home {
             today: Block::new("Today", "Nothing more today.", false),
             mail: Block::new("Unread mail", "Everything is read.", true),
             chats: Block::new("Unread messages", "Nobody is waiting for you.", false),
+            tomorrow: Block::new("Tomorrow", "Nothing planned.", false),
+            work: Block::new("Assistant", "No conversations yet.", false),
             files: Block::new("Changed files", "No file was changed lately.", false),
             desk,
         };
@@ -105,7 +109,9 @@ impl Home {
             .push(home.today.view("Today"))
             .push(home.mail.view("Unread mail"))
             .push(home.chats.view("Unread messages"))
-            .push(home.files.view("Changed files"));
+            .push(home.files.view("Changed files"))
+            .push(home.tomorrow.view("Tomorrow"))
+            .push(home.work.view("Assistant"));
         let all = Column::new()
             .with_gap(s.s6)
             .push(head)
@@ -146,6 +152,7 @@ impl Home {
             .push(Text::new(format!("{}, {place}", event.hours())).tone(Tone::Neutral));
         let row = Row::new()
             .with_gap(s.s3)
+            .with_align(Alignment::Center)
             .push(Icon::new(IconName::Calendar))
             .push_sized(words, rest())
             .push(self.join.clone());
@@ -159,7 +166,14 @@ impl Home {
 }
 impl Screen for Home {
     fn react(&mut self, _root: &mut Root, _event: &Event) {
-        for block in [&self.today, &self.mail, &self.chats, &self.files] {
+        for block in [
+            &self.today,
+            &self.mail,
+            &self.chats,
+            &self.files,
+            &self.tomorrow,
+            &self.work,
+        ] {
             if let Some(target) = block.chosen() {
                 self.desk.go(target.clone());
             }
@@ -197,7 +211,7 @@ impl Screen for Home {
             "{}, {left} events still to come",
             rusty_gui::locale::current().long_weekday_month_day(now().civil())
         ));
-        let rows = events.iter().map(|e| {
+        let row = |e: &Appointment| {
             let row = ListRowItem::new(e.id.to_string(), &e.title);
             let row = if e.all_day {
                 row.with_meta("All day")
@@ -214,8 +228,19 @@ impl Screen for Home {
                 place => row.with_description(place),
             };
             (row, Target::Event(e.id))
+        };
+        self.today.set(events.iter().map(row).collect());
+        let next = data.events_between(today() + 1, today() + 1);
+        self.tomorrow.set(next.iter().map(row).collect());
+        let mut threads: Vec<_> = data.threads.iter().collect();
+        threads.sort_by_key(|t| std::cmp::Reverse(t.at));
+        let rows = threads.into_iter().take(4).map(|t| {
+            let row = ListRowItem::new(t.id.to_string(), &t.title)
+                .with_description(super::sessions::state(t))
+                .with_meta(t.at.short());
+            (row, Target::Thread(t.id))
         });
-        self.today.set(rows.collect());
+        self.work.set(rows.collect());
         self.show_next(events.iter().find(|e| !e.all_day && e.to > now()), &data);
         if data.online {
             put(&self.offline, Space::fixed(0., 0.));
@@ -223,6 +248,7 @@ impl Screen for Home {
             let words = Text::new("No connection. This is what was loaded last.");
             let row = Row::new()
                 .with_gap(space().s2)
+                .with_align(Alignment::Center)
                 .push(Icon::new(IconName::Warning))
                 .push_sized(words, rest())
                 .push(self.connect.clone());

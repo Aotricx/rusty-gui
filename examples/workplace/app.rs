@@ -37,6 +37,8 @@ pub mod chat;
 pub mod conflict;
 #[path = "drafts.rs"]
 pub mod drafts;
+#[path = "find.rs"]
+pub mod find;
 #[path = "history.rs"]
 pub mod history;
 #[path = "links.rs"]
@@ -130,6 +132,7 @@ pub const SCREENS: &[(&str, &str)] = &[
     ("chat", "A group with a long history"),
     ("new-chat", "Choose the people of a new chat"),
     ("emoji", "Pick an emoji"),
+    ("find", "Search in one chat"),
     ("person", "Who somebody is"),
     ("participants", "Programs that take part in chats"),
     ("mail", "The inbox"),
@@ -294,7 +297,7 @@ impl Frame {
                 "compose" => "mail",
                 "event" => "calendar",
                 "note" => "notes",
-                "chat" | "emoji" => "chat",
+                "chat" | "emoji" | "find" => "chat",
                 "offline" => {
                     let online = self.desk.store.borrow().online;
                     self.desk.store.borrow_mut().set_online(!online);
@@ -666,6 +669,10 @@ pub fn open(screen: &str) -> App {
         "emoji" => {
             desk.go(Target::Chat("exhibition", None));
             desk.go(Target::Command("emoji"));
+        }
+        "find" => {
+            desk.go(Target::Chat("exhibition", None));
+            desk.go(Target::Command("find"));
         }
         "person" => {
             desk.go(Target::Chat("exhibition", None));

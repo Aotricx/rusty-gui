@@ -2,6 +2,7 @@
 use super::{
     data::*,
     emoji::{self, Picker, Purpose},
+    find::Find,
     home::preview,
     links,
     participants::HELPER,
@@ -335,6 +336,8 @@ pub struct Chats {
     drafts: HashMap<&'static str, (Field, Writing)>,
     before_edit: HashMap<&'static str, (Field, Writing)>,
     info: Shared<IconButton>,
+    find: Shared<IconButton>,
+    finding: Option<Find>,
     details: Slot,
     mute: Shared<Switch>,
     pin: Shared<Switch>,
@@ -368,6 +371,11 @@ impl Chats {
         let typing = slot(Space::fixed(0., 0.));
         let details = slot(Space::fill());
         let info = shared(IconButton::new(IconName::Info, "Show who takes part"));
+        let find = shared(IconButton::new(IconName::Search, "Search in this chat"));
+        let tools = Row::new()
+            .with_gap(s.s2)
+            .push(find.clone())
+            .push(info.clone());
         let chats = Column::new()
             .with_gap(0.)
             .push_sized(padded(search.clone(), s.s3, s.s2), rest())
@@ -407,7 +415,7 @@ impl Chats {
                 .column(
                     PageColumn::new("", talk)
                         .with_width(360., 640., 1_200.)
-                        .with_tools(info.clone()),
+                        .with_tools(tools),
                 )
                 .column(
                     PageColumn::new("Details", Scrollable::new(details.clone()))
@@ -461,6 +469,8 @@ impl Chats {
             drafts: HashMap::new(),
             before_edit: HashMap::new(),
             info,
+            find,
+            finding: None,
             details,
             mute: shared(Switch::new("")),
             pin: shared(Switch::new("")),
@@ -908,6 +918,13 @@ impl Screen for Chats {
         if self.search.borrow().value() != self.query {
             self.query = self.search.borrow().value().to_owned();
             self.refresh();
+        }
+        if self.find.borrow_mut().was_clicked() || asked == Some("find") {
+            self.finding = Find::open(root, &self.desk, self.open);
+        }
+        if let Some(message) = Find::react(&mut self.finding, root, &self.desk) {
+            self.lead_to(message);
+            root.request_tick();
         }
         if self.info.borrow_mut().was_clicked() {
             let mut columns = self.columns.borrow_mut();

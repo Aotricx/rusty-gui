@@ -18,6 +18,8 @@ unfinished, write in another room and return to send the original with its files
 - A message that ends with a question mark gets an answer from the person you name, or
   from somebody who is here. The line above the text tells who is writing.
 - Press a person in the details to see who they are, what you share, and to write to them.
+- The magnifying glass above a chat finds a message by its words, by who wrote it, and
+  by whether it carries a link or a file. Enter goes to the message.
 - **Automated participants** in the details lists the programs that take part. Choose for
   each which chats it answers in and what it may do there.
 

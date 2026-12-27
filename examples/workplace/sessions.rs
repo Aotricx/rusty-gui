@@ -2,7 +2,7 @@
 use super::{data::*, parts::*};
 use rusty_gui::prelude::*;
 
-fn state(thread: &Thread) -> &'static str {
+pub fn state(thread: &Thread) -> &'static str {
     if thread.turns.iter().any(|turn| {
         matches!(
             turn,

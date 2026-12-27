@@ -189,3 +189,22 @@ fn an_automated_participant_answers_only_where_it_takes_part() {
     press(&mut host, "Back");
     assert!(there(&mut host, "Message composer"));
 }
+
+#[test]
+fn a_search_in_one_chat_filters_and_leads_to_the_message() {
+    for compact in [false, true] {
+        let (mut host, _) = start("find", Theme::default_dark(), compact);
+        host.type_text("lights files");
+        settle(&mut host);
+        host.press_key(Key::Enter);
+        settle(&mut host);
+        assert!(there(&mut host, "Save Lighting plan.pdf"));
+        press(&mut host, "Search in this chat");
+        host.type_text("nobody wrote this");
+        settle(&mut host);
+        assert!(there(&mut host, "No messages"));
+        host.press_key(Key::Escape);
+        settle(&mut host);
+        assert!(there(&mut host, "Message composer"));
+    }
+}
