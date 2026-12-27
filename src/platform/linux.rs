@@ -1699,6 +1699,8 @@ mod x11 {
         maximized: [Xid; 2],
         fullscreen: Xid,
         minimized: Xid,
+        /// Whether the desktop shows what a window draws, see [`Frozen`].
+        shown: Xid,
         drop: drop::Names,
     }
 
@@ -1816,6 +1818,7 @@ mod x11 {
                     ],
                     fullscreen: atom(c"_NET_WM_STATE_FULLSCREEN"),
                     minimized: atom(c"_NET_WM_STATE_HIDDEN"),
+                    shown: atom(c"_XWAYLAND_ALLOW_COMMITS"),
                     drop: drop::Names::new(atom),
                     xext: Xext::load(),
                     monitors: Monitors::watch(display, (x.XRootWindow)(display, screen)),
@@ -3001,6 +3004,32 @@ mod x11 {
         None
     }
 
+    /// Since when the desktop shows an old picture of the window. GNOME does so while it moves one
+    /// and ends it when the size has changed. Ubuntu's tiling also begins when the size stays the
+    /// same, as for a window that opens as large as the half of the screen it had before. Then the
+    /// end never comes, and the window looks dead.
+    #[derive(Default)]
+    struct Frozen(Option<Instant>);
+
+    impl Frozen {
+        /// GNOME moves a window for a quarter of a second.
+        const LONG: Duration = Duration::from_millis(600);
+
+        fn told(&mut self, held: bool, now: Instant) {
+            self.0 = held.then_some(now);
+        }
+
+        /// How long to wait before the window counts as forgotten.
+        fn left(&self, now: Instant) -> Option<Duration> {
+            Some(Self::LONG.saturating_sub(now.saturating_duration_since(self.0?)))
+        }
+
+        /// Whether the desktop forgot the window. Says so once.
+        fn forgotten(&mut self, now: Instant) -> bool {
+            self.left(now).is_some_and(|left| left.is_zero()) && self.0.take().is_some()
+        }
+    }
+
     /// One open window: its native half, its host and its per-window input state.
     struct Slot {
         id: WindowId,
@@ -3050,6 +3079,7 @@ mod x11 {
         hidden: Option<(bool, Point)>,
         /// Whether typing goes to it.
         keyboard: Keyboard,
+        frozen: Frozen,
     }
 
     impl Slot {
@@ -3130,6 +3160,24 @@ mod x11 {
                 // SAFETY: a plain call on a live connection and window.
                 unsafe {
                     (c.x.XResizeWindow)(c.display, self.window.id, told.0 + more, told.1 + more);
+                }
+            }
+        }
+
+        /// Asks for a size one pixel lower and back when the desktop forgot the window, see
+        /// [`Frozen`].
+        fn thaw(&mut self) {
+            if !self.frozen.forgotten(Instant::now()) {
+                return;
+            }
+            let Some((width, height)) = self.window.real_size() else {
+                return;
+            };
+            let c = &self.window.c;
+            for less in [1, 0] {
+                // SAFETY: a plain call on a live connection and window.
+                unsafe {
+                    (c.x.XResizeWindow)(c.display, self.window.id, width, (height - less).max(1));
                 }
             }
         }
@@ -3428,6 +3476,10 @@ mod x11 {
                                 handle.set_maximized(self.maximized);
                                 self.host.invalidate();
                             }
+                        } else if event.property.atom == self.window.c.shown {
+                            let c = &self.window.c;
+                            let held = c.longs(self.window.id, c.shown) == [0];
+                            self.frozen.told(held, Instant::now());
                         } else {
                             let host = &mut self.host;
                             self.drag.part(&self.window, event.property.atom, |event| {
@@ -3591,6 +3643,7 @@ mod x11 {
                 maximized: false,
                 fullscreen: false,
                 minimized: false,
+                frozen: Frozen::default(),
                 edge: None,
                 grip: None,
                 held: None,
@@ -3974,6 +4027,7 @@ mod x11 {
                     stirred = true;
                 }
                 self.slots.iter_mut().for_each(Slot::take_told_size);
+                self.slots.iter_mut().for_each(Slot::thaw);
                 stirred |= self.hear();
                 // A new frame can move the caret too, as when a font finishes loading.
                 stirred |= self.service()?;
@@ -3994,6 +4048,11 @@ mod x11 {
                     .iter()
                     .filter_map(|s| s.host.next_tick())
                     .chain(self.typing.deadline())
+                    .chain(
+                        self.slots
+                            .iter()
+                            .filter_map(|s| s.frozen.left(Instant::now())),
+                    )
                     .map(|left| left.as_nanos().div_ceil(1_000_000) as i32)
                     .min()
                     .unwrap_or(-1);
@@ -4178,6 +4237,29 @@ mod x11 {
 
         unsafe extern "C" {
             fn fcntl(fd: c_int, cmd: c_int, ...) -> c_int;
+        }
+
+        /// Ubuntu, tiled to the left with the size it had already: the window took clicks and
+        /// showed its old picture until another size came.
+        #[test]
+        fn a_window_the_desktop_forgot_is_freed_once() {
+            let start = Instant::now();
+            let after = |ms| start + Duration::from_millis(ms);
+            let mut frozen = Frozen::default();
+            assert_eq!(frozen.left(start), None, "nothing to wait for");
+            frozen.told(true, start);
+            frozen.told(false, after(250));
+            assert!(
+                !frozen.forgotten(after(5000)),
+                "an ordinary change of the size"
+            );
+
+            frozen.told(true, start);
+            assert!(!frozen.forgotten(after(300)), "it may still be moving");
+            assert_eq!(frozen.left(after(300)), Some(Duration::from_millis(300)));
+            assert!(frozen.forgotten(after(600)));
+            assert!(!frozen.forgotten(after(5000)), "asked once is enough");
+            assert_eq!(frozen.left(after(5000)), None);
         }
 
         #[test]
