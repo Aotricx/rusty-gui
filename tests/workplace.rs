@@ -8,6 +8,8 @@ use rusty_gui::{platform::headless::HeadlessHost, prelude::*};
 mod assistant;
 #[path = "workplace/calendar.rs"]
 mod calendar;
+#[path = "workplace/conflict.rs"]
+mod conflict;
 #[path = "workplace/day.rs"]
 mod day;
 #[path = "workplace/drafts.rs"]

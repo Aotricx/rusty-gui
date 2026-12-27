@@ -71,3 +71,10 @@ Use the clock in a text file or note. Try **Announcement.md** in Press or
 **Opening checklist** in Notes. Choose a date to compare earlier and current
 text side by side, or line by line on a phone. Restoring makes a new revision
 so the previous text is still available.
+
+## Offline edits
+
+Open **Round table, 15 June** in Meetings and choose **Resolve edits**.
+Keep either change or both, or come back later. If you lose the connection
+during review, reconnect to save. Both originals remain available through
+the note and its history.

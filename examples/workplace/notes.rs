@@ -36,6 +36,8 @@ struct Editor {
     id: u64,
     note: Shared<LiveNote>,
     byline: Shared<Text>,
+    status: Slot,
+    resolve: Shared<Button>,
     history: Shared<IconButton>,
     share: Shared<IconButton>,
     delete: Shared<IconButton>,
@@ -61,6 +63,8 @@ impl Editor {
         Self {
             id: item.id,
             note: shared(note),
+            status: slot(Space::fill()),
+            resolve: shared(Button::new("Resolve edits")),
             byline: shared(Text::new("").tone(Tone::Neutral).with_tab_stop(false)),
             actions: slot(
                 Row::new()
@@ -429,7 +433,7 @@ impl Notes {
         let byline = Row::new()
             .with_gap(space().s2)
             .push_sized(
-                super::sharing::centered(editor.byline.clone()),
+                super::sharing::centered(editor.status.clone()),
                 Sizing::fill(),
             )
             .push(editor.history.clone())
@@ -462,6 +466,10 @@ impl Screen for Notes {
     fn react(&mut self, root: &mut Root, event: &Event) {
         super::sharing::Sharing::react(&mut self.sharing, &self.desk, root);
         if let Some(editor) = &self.editor {
+            if editor.resolve.borrow_mut().was_clicked() {
+                self.desk.go(Target::Page("conflict", editor.id));
+                return;
+            }
             if editor.history.borrow_mut().was_clicked() {
                 self.desk.go(Target::Page("history", editor.id));
                 return;
@@ -578,6 +586,11 @@ impl Screen for Notes {
                     format!("Offline · {detail}")
                 };
                 editor.byline.borrow_mut().set_text(status);
+                if data.incoming_edit.as_ref().is_some_and(|e| e.id == item.id) {
+                    put(&editor.status, editor.resolve.clone());
+                } else {
+                    put(&editor.status, editor.byline.clone());
+                }
             }
             put(&self.collection, self.list.clone());
         } else {

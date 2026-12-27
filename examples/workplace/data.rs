@@ -446,6 +446,7 @@ pub struct Data {
     pub managers: super::members::Managers,
     pub invitations: super::shared::Invitations,
     pub versions: super::history::Versions,
+    pub incoming_edit: Option<super::conflict::IncomingEdit>,
     pub settings: Settings,
     pub online: bool,
     /// Counts every change, so a screen knows when to show itself anew.
@@ -473,6 +474,7 @@ impl Data {
             managers: Default::default(),
             invitations: Default::default(),
             versions: Default::default(),
+            incoming_edit: Default::default(),
             settings: Settings {
                 text: 1.,
                 desktop_alerts: true,
