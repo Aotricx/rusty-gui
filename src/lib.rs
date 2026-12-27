@@ -164,6 +164,7 @@ pub use widgets::live_note::{LiveNote, NoteMode};
 pub use widgets::message_envelope::{DeliveryField, EnvelopeEvent, MessageEnvelope};
 pub use widgets::nav_strip::{NavIntent, NavItem, NavStrip};
 pub use widgets::navigation_tree::{NavigationEvent, NavigationNode, NavigationTree};
+pub use widgets::parts::*;
 pub use widgets::picture_block::{ImageState, PictureAction, PictureBlock, PictureToken};
 pub use widgets::reveal_actions::{ActionPlacement, RevealActions};
 pub use widgets::scenes::*;

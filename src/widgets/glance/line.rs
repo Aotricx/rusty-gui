@@ -1,20 +1,20 @@
 //! Lines with round corners that know how far along them a place is, and calm motion for them.
 use crate::prelude::*;
 
-pub(super) fn add(a: Point, b: Point) -> Point {
+pub(in crate::widgets) fn add(a: Point, b: Point) -> Point {
     Point::new(a.x + b.x, a.y + b.y)
 }
-pub(super) fn sub(a: Point, b: Point) -> Point {
+pub(in crate::widgets) fn sub(a: Point, b: Point) -> Point {
     Point::new(a.x - b.x, a.y - b.y)
 }
-pub(super) fn times(a: Point, k: f32) -> Point {
+pub(in crate::widgets) fn times(a: Point, k: f32) -> Point {
     Point::new(a.x * k, a.y * k)
 }
-pub(super) fn length(a: Point) -> f32 {
+pub(in crate::widgets) fn length(a: Point) -> f32 {
     a.x.hypot(a.y)
 }
 /// `a` with length one, or up when it has none.
-pub(super) fn unit(a: Point) -> Point {
+pub(in crate::widgets) fn unit(a: Point) -> Point {
     let n = length(a);
     if n > 1e-6 {
         times(a, 1. / n)
@@ -23,19 +23,19 @@ pub(super) fn unit(a: Point) -> Point {
     }
 }
 /// Turns `a` clockwise on the screen.
-pub(super) fn rotated(a: Point, radians: f32) -> Point {
+pub(in crate::widgets) fn rotated(a: Point, radians: f32) -> Point {
     let (sin, cos) = radians.sin_cos();
     Point::new(a.x * cos - a.y * sin, a.x * sin + a.y * cos)
 }
 /// A direction on a clock face: 0 is up, a quarter turn is right.
-pub(super) fn toward(radians: f32) -> Point {
+pub(in crate::widgets) fn toward(radians: f32) -> Point {
     let (sin, cos) = radians.sin_cos();
     Point::new(sin, -cos)
 }
 
 /// An open line. Every point carries its distance from the start.
 #[derive(Clone, Debug, Default)]
-pub(super) struct Line {
+pub(in crate::widgets) struct Line {
     pub points: Vec<Point>,
     pub at: Vec<f32>,
 }
@@ -143,7 +143,7 @@ impl Line {
 }
 
 /// The outline of a pen of `width` drawn along `points`, round at both ends if `round`.
-pub(super) fn ribbon(points: &[Point], width: f32, round: bool) -> Vec<Point> {
+pub(in crate::widgets) fn ribbon(points: &[Point], width: f32, round: bool) -> Vec<Point> {
     let n = points.len();
     if n < 2 {
         return Vec::new();
@@ -184,7 +184,7 @@ pub(super) fn ribbon(points: &[Point], width: f32, round: bool) -> Vec<Point> {
 }
 
 /// Draws a pen along a line. A long line is drawn only where it comes near `view`.
-pub(super) fn stroke(
+pub(in crate::widgets) fn stroke(
     c: &mut Canvas<'_>,
     points: &[Point],
     (width, round): (f32, bool),
@@ -214,7 +214,7 @@ pub(super) fn stroke(
 }
 
 /// Dots or dashes along a line.
-pub(super) fn dashes(
+pub(in crate::widgets) fn dashes(
     c: &mut Canvas<'_>,
     line: &Line,
     (width, dash, gap): (f32, f32, f32),
@@ -229,7 +229,7 @@ pub(super) fn dashes(
 }
 
 /// The corners of a shape cut round, for shapes whose corners do not come close to each other.
-pub(super) fn soft_shape(corners: &[Point], radius: f32) -> Vec<Point> {
+pub(in crate::widgets) fn soft_shape(corners: &[Point], radius: f32) -> Vec<Point> {
     let n = corners.len();
     let mut out = Vec::with_capacity(n * 6);
     for i in 0..n {
@@ -252,7 +252,7 @@ pub(super) fn soft_shape(corners: &[Point], radius: f32) -> Vec<Point> {
 /// A value that travels evenly from one reading to the next, so that something that moves in the
 /// world does not jump on the screen.
 #[derive(Clone, Copy, Debug, Default)]
-pub(super) struct Glide {
+pub(in crate::widgets) struct Glide {
     from: f32,
     to: f32,
     elapsed: f32,
@@ -296,7 +296,7 @@ impl Glide {
 }
 
 /// How much of the way is left after `dt` for something that follows its target softly.
-pub(super) fn lag(dt: f32, motion: &Motion) -> f32 {
+pub(in crate::widgets) fn lag(dt: f32, motion: &Motion) -> f32 {
     if motion.reduced {
         0.
     } else {
@@ -304,13 +304,13 @@ pub(super) fn lag(dt: f32, motion: &Motion) -> f32 {
     }
 }
 /// The shortest way from one direction to another.
-pub(super) fn turn_between(from: f32, to: f32) -> f32 {
+pub(in crate::widgets) fn turn_between(from: f32, to: f32) -> f32 {
     use std::f32::consts::{PI, TAU};
     (to - from + PI).rem_euclid(TAU) - PI
 }
 
 /// Points of a circle's edge between two directions of a clock face, clockwise.
-pub(super) fn arc(center: Point, radius: f32, from: f32, to: f32) -> Vec<Point> {
+pub(in crate::widgets) fn arc(center: Point, radius: f32, from: f32, to: f32) -> Vec<Point> {
     let steps = ((to - from).abs() * radius * 0.25).clamp(6., 160.) as usize;
     (0..=steps)
         .map(|i| {
@@ -321,7 +321,7 @@ pub(super) fn arc(center: Point, radius: f32, from: f32, to: f32) -> Vec<Point> 
 }
 
 /// A smooth line through all of `points`, which go from left to right. It never swings past them.
-pub(super) fn smooth(points: &[Point]) -> Vec<Point> {
+pub(in crate::widgets) fn smooth(points: &[Point]) -> Vec<Point> {
     let n = points.len();
     if n < 3 {
         return points.to_vec();
@@ -361,7 +361,7 @@ pub(super) fn smooth(points: &[Point]) -> Vec<Point> {
 }
 
 /// Paints the area under `line` down to `floor`, stronger at the line than at the floor.
-pub(super) fn area(c: &mut Canvas<'_>, line: &[Point], floor: f32, color: Color) {
+pub(in crate::widgets) fn area(c: &mut Canvas<'_>, line: &[Point], floor: f32, color: Color) {
     let (Some(first), Some(last)) = (line.first(), line.last()) else {
         return;
     };

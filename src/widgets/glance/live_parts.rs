@@ -12,7 +12,7 @@ use crate::{
 
 /// The pulse of a card: how far its picture has come, and when the next one is due.
 #[derive(Clone, Copy, Debug, Default)]
-pub(super) struct Beat {
+pub(in crate::widgets) struct Beat {
     pub shown: bool,
     /// Motion is welcome.
     pub lively: bool,
@@ -128,14 +128,14 @@ macro_rules! live_card {
         }
     };
 }
-pub(super) use live_card;
+pub(in crate::widgets) use live_card;
 
 /// Values that glide to what the app says.
-pub(super) fn eases<const N: usize>() -> [Animated<f32>; N] {
+pub(in crate::widgets) fn eases<const N: usize>() -> [Animated<f32>; N] {
     std::array::from_fn(|_| Animated::new(0., Pace::Slow, Easing::EaseOutCubic))
 }
 /// A number of the app that can be drawn: `NaN` is 0.
-pub(super) fn part(value: f32) -> f32 {
+pub(in crate::widgets) fn part(value: f32) -> f32 {
     if value.is_finite() {
         value.clamp(0., 1.)
     } else {
@@ -145,7 +145,7 @@ pub(super) fn part(value: f32) -> f32 {
 
 /// The colors of things in the light of the theme, gray when the reading is old.
 #[derive(Clone, Copy)]
-pub(super) struct Tones<'a> {
+pub(in crate::widgets) struct Tones<'a> {
     pub t: &'a Theme,
     pub state: &'a GlanceState,
     pub dark: bool,
@@ -183,7 +183,7 @@ impl<'a> Tones<'a> {
 }
 
 /// A field to draw on, `scale` pixels for each step, with its middle at `o`. `y` goes down.
-pub(super) struct Field<'c, 'p> {
+pub(in crate::widgets) struct Field<'c, 'p> {
     pub c: &'c mut Canvas<'p>,
     pub o: Point,
     pub scale: f32,
@@ -265,13 +265,19 @@ impl<'c, 'p> Field<'c, 'p> {
     }
 }
 /// A point on a curve with one handle.
-pub(super) fn bend(a: (f32, f32), b: (f32, f32), c: (f32, f32), k: f32) -> (f32, f32) {
+pub(in crate::widgets) fn bend(a: (f32, f32), b: (f32, f32), c: (f32, f32), k: f32) -> (f32, f32) {
     let l = 1. - k;
     let mix = |a: f32, b: f32, c: f32| l * l * a + 2. * l * k * b + k * k * c;
     (mix(a.0, b.0, c.0), mix(a.1, b.1, c.1))
 }
 /// A line of air that moves: steam or smoke from a point upwards.
-pub(super) fn steam(f: &mut Field<'_, '_>, from: (f32, f32), high: f32, clock: f32, color: Color) {
+pub(in crate::widgets) fn steam(
+    f: &mut Field<'_, '_>,
+    from: (f32, f32),
+    high: f32,
+    clock: f32,
+    color: Color,
+) {
     const PARTS: usize = 18;
     let at = |k: f32| {
         let sway = (k * 5.2 - clock * 1.6 + from.0).sin() * 3.2 * k + (k * 2.3 - clock).sin() * k;
@@ -287,7 +293,7 @@ pub(super) fn steam(f: &mut Field<'_, '_>, from: (f32, f32), high: f32, clock: f
 }
 
 /// The round button of a [`Story`].
-pub(super) fn story_button(
+pub(in crate::widgets) fn story_button(
     c: &mut Canvas<'_>,
     (card, controls, id): (&GlanceCard, &Controls, WidgetId),
     icon: IconName,
@@ -305,7 +311,7 @@ pub(super) fn story_button(
     });
 }
 /// Where a finger finds the round button of a [`Story`].
-pub(super) fn button_room(story: &Story, ctx: &UiContext<'_>) -> Rect {
+pub(in crate::widgets) fn button_room(story: &Story, ctx: &UiContext<'_>) -> Rect {
     let room = ((ctx.control_height() - story.button.height) * 0.5).max(0.);
     if story.button.is_empty() {
         story.button
@@ -318,7 +324,7 @@ pub(super) fn button_room(story: &Story, ctx: &UiContext<'_>) -> Rect {
 ///
 /// In Medium they take as many lines as they need. Where a button stands below, the name makes
 /// room for the first of them.
-pub(super) fn paint_news(
+pub(in crate::widgets) fn paint_news(
     c: &mut Canvas<'_>,
     card: &GlanceCard,
     story: &Story,
@@ -358,7 +364,7 @@ pub(super) fn paint_news(
     }
 }
 /// Values as a hill in the bar of a [`Story`], with words before it and a mark on its peak.
-pub(super) fn paint_hill(
+pub(in crate::widgets) fn paint_hill(
     c: &mut Canvas<'_>,
     r: Rect,
     words: &str,
@@ -407,7 +413,7 @@ pub(super) fn paint_hill(
     c.pop_clip();
 }
 /// The place of a small button with a word at the right of the title in Large.
-pub(super) fn title_button(story: &Story, words: &str, t: &Theme) -> Rect {
+pub(in crate::widgets) fn title_button(story: &Story, words: &str, t: &Theme) -> Rect {
     let title = story.place(super::home_parts::TITLE);
     let wide = super::home_parts::word_width(false, words, t);
     let high = t.control_heights.md;
@@ -416,17 +422,17 @@ pub(super) fn title_button(story: &Story, words: &str, t: &Theme) -> Rect {
 }
 
 /// How high a row of [`choices`] is.
-pub(super) fn choice_height(ctx: &UiContext<'_>) -> f32 {
+pub(in crate::widgets) fn choice_height(ctx: &UiContext<'_>) -> f32 {
     ctx.control_height()
 }
 /// The place of each of `count` choices beside each other in `r`.
-pub(super) fn choice_place(r: Rect, count: usize, i: usize, t: &Theme) -> Rect {
+pub(in crate::widgets) fn choice_place(r: Rect, count: usize, i: usize, t: &Theme) -> Rect {
     let gap = t.spacing.s1_5;
     let wide = (r.width - gap * (count.max(1) - 1) as f32) / count.max(1) as f32;
     Rect::new(r.x + (wide + gap) * i as f32, r.y, wide, r.height)
 }
 /// Words beside each other of which one is chosen.
-pub(super) fn choices<'a>(
+pub(in crate::widgets) fn choices<'a>(
     c: &mut Canvas<'_>,
     r: Rect,
     words: impl ExactSizeIterator<Item = (&'a str, bool, Look)>,
@@ -463,7 +469,7 @@ pub(super) fn choices<'a>(
     }
 }
 /// A sign in the middle of a picture that something is wrong.
-pub(super) fn fault_mark(c: &mut Canvas<'_>, o: Point, side: f32, t: &Theme) {
+pub(in crate::widgets) fn fault_mark(c: &mut Canvas<'_>, o: Point, side: f32, t: &Theme) {
     let r = Rect::new(o.x - side * 0.5, o.y - side * 0.5, side, side);
     let round = CornerRadii::all(side * 0.5);
     let color = data_color(t, 1);
@@ -474,13 +480,13 @@ pub(super) fn fault_mark(c: &mut Canvas<'_>, o: Point, side: f32, t: &Theme) {
     draw_icon(c, r, IconName::Warning, t.input_border_width(), ink);
 }
 /// Which control was pressed.
-pub(super) fn pressed(act: Act) -> Option<usize> {
+pub(in crate::widgets) fn pressed(act: Act) -> Option<usize> {
     match act {
         Act::Press(key) => Some(key),
         _ => None,
     }
 }
 /// Whether a card is small, so that its picture says less.
-pub(super) fn is_small(card: &GlanceCard) -> bool {
+pub(in crate::widgets) fn is_small(card: &GlanceCard) -> bool {
     card.size() == GlanceSize::Small
 }

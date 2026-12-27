@@ -1,7 +1,7 @@
 //! Turn by turn directions with a drawn map.
 use super::{
     line::*,
-    street_map::{MapView, Names, StreetMap, paint_map, road_color},
+    street_map::{MapEye, Names, StreetMap, paint_map, road_color},
     *,
 };
 use crate::{AccessAction, LivePoliteness, untrusted::display_text, widgets::line_label};
@@ -385,9 +385,9 @@ impl Navigation {
         self.preview = step;
         self.chosen = Some(step);
     }
-    fn view(&self, picture: Rect) -> MapView {
+    fn view(&self, picture: Rect) -> MapEye {
         let line = self.route.rounded(12. / self.scale);
-        MapView {
+        MapEye {
             center: add(line.place(self.going.value()).0, self.away),
             anchor: self.anchor(picture),
             scale: self.zoom.max(1e-4),

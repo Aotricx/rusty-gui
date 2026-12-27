@@ -417,6 +417,7 @@ pub mod navigation_tree;
 pub mod operation_row;
 pub mod page_columns;
 pub mod pane_grid;
+pub mod parts;
 mod pdf_view;
 pub mod phone;
 pub mod pick_list;

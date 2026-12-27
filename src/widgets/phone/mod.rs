@@ -37,41 +37,45 @@ enum Turn {
 
 /// Follows a scroll gesture along one axis from its beginning to its end.
 #[derive(Clone, Copy, Debug, Default)]
-struct Glide {
+pub(in crate::widgets) struct Glide {
     turn: Turn,
     trail: f32,
 }
 impl Glide {
-    fn mine(&self) -> bool {
+    pub(in crate::widgets) fn mine(&self) -> bool {
         self.turn == Turn::Mine
     }
     /// Whether a movement can still become this widget's.
-    fn open(&self) -> bool {
+    pub(in crate::widgets) fn open(&self) -> bool {
         self.turn == Turn::Open
     }
     /// Whether what arrives now is left over from a gesture that is done.
-    fn tail(&self) -> bool {
+    pub(in crate::widgets) fn tail(&self) -> bool {
         self.turn == Turn::Tail
     }
-    fn take(&mut self) {
+    pub(in crate::widgets) fn take(&mut self) {
         self.turn = Turn::Mine;
         self.trail = 0.;
     }
+    /// How far the last movements went on average.
+    pub(in crate::widgets) fn speed(&self) -> f32 {
+        self.trail
+    }
     /// Gives the gesture back without ending it.
-    fn reopen(&mut self) {
+    pub(in crate::widgets) fn reopen(&mut self) {
         self.turn = Turn::Open;
     }
-    fn leave_inside(&mut self) {
+    pub(in crate::widgets) fn leave_inside(&mut self) {
         if self.turn == Turn::Open {
             self.turn = Turn::Inside;
         }
     }
-    fn moved(&mut self, d: f32) {
+    pub(in crate::widgets) fn moved(&mut self, d: f32) {
         self.trail = self.trail * 0.4 + d * 0.6;
     }
     /// Follows the beginning and the end. When this widget held the gesture and it ended, returns
     /// the direction it was thrown in: -1, 0 or 1.
-    fn phase(&mut self, event: &Event, held: bool) -> Option<f32> {
+    pub(in crate::widgets) fn phase(&mut self, event: &Event, held: bool) -> Option<f32> {
         let Event::ScrollPhase { phase, .. } = event else {
             return None;
         };
@@ -160,11 +164,11 @@ pub(crate) fn turned(by: i32) -> EventResponse {
 }
 
 /// How far something shows to be pulled when the finger went `by`, both in parts of its size.
-fn give(by: f32) -> f32 {
+pub(in crate::widgets) fn give(by: f32) -> f32 {
     by.signum() * (1. - 1. / (by.abs() * 0.55 + 1.))
 }
 /// The way of the finger that shows as `shown`.
-fn taken(shown: f32) -> f32 {
+pub(in crate::widgets) fn taken(shown: f32) -> f32 {
     let shown = shown.clamp(-0.95, 0.95);
     shown / (1. - shown.abs()) / 0.55
 }

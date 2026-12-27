@@ -141,7 +141,7 @@ impl StreetMap {
 
 /// How the map lies under its window.
 #[derive(Clone, Copy, Debug)]
-pub(super) struct MapView {
+pub(in crate::widgets) struct MapEye {
     /// The place on the map that is shown at `anchor`.
     pub center: Point,
     pub anchor: Point,
@@ -151,7 +151,7 @@ pub(super) struct MapView {
     pub turn: f32,
     pub window: Rect,
 }
-impl MapView {
+impl MapEye {
     pub fn show(&self, p: Point) -> Point {
         add(
             self.anchor,
@@ -179,7 +179,7 @@ type NameKey = (String, i32, u32, u32);
 
 /// The names of streets as pictures, because they stand along their street.
 #[derive(Debug, Default)]
-pub(super) struct Names(RefCell<HashMap<NameKey, Arc<Geometry>>>);
+pub(in crate::widgets) struct Names(RefCell<HashMap<NameKey, Arc<Geometry>>>);
 impl Names {
     fn paint(
         &self,
@@ -231,7 +231,7 @@ impl Names {
 
 /// Streets are the paper of the card in light. In dark they are a little lighter than the card,
 /// or the map would be hard to make out.
-pub(super) fn road_color(t: &Theme) -> Color {
+pub(in crate::widgets) fn road_color(t: &Theme) -> Color {
     match t.mode {
         ThemeMode::Light => t.palette.surface,
         ThemeMode::Dark => t.palette.surface.mix(t.palette.text, 0.13),
@@ -241,10 +241,10 @@ pub(super) fn road_color(t: &Theme) -> Color {
 /// Paints the land, the streets with round corners between them, and their names. Names stand
 /// inside `inner` and keep away from `route` and from the arrow, all in pixels. They come and go
 /// softly, because the map moves.
-pub(super) fn paint_map(
+pub(in crate::widgets) fn paint_map(
     c: &mut Canvas<'_>,
     map: &StreetMap,
-    view: &MapView,
+    view: &MapEye,
     (names, inner, (arrow, halo)): (&Names, Rect, (Point, f32)),
     route: &[Point],
     state: &super::GlanceState,

@@ -228,4 +228,5 @@ pub use crate::window::{
 };
 
 pub use crate::widgets::glance::*;
+pub use crate::widgets::parts::*;
 pub use crate::widgets::scenes::*;
