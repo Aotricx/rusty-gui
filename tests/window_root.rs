@@ -677,3 +677,33 @@ fn what_hangs_over_the_edge_of_a_scroll_area_is_whole_until_it_is_scrolled_away(
     host.layout();
     assert!(!painted(&mut host, 60, 17));
 }
+
+#[test]
+fn a_list_of_controls_grows_and_shrinks_and_the_keyboard_stays_where_it_is() {
+    let boxes: Vec<_> = ["Bread", "Milk", "Tea"]
+        .map(|name| shared(Checkbox::new(name)))
+        .into();
+    let list = shared(Column::new());
+    for check in &boxes {
+        list.borrow_mut().add(check.clone());
+    }
+    let screen = WindowRoot::new(list.clone());
+    let mut host = HeadlessHost::new(screen, Theme::default_dark(), 640, 300, 1., false);
+    host.click_on("Milk").unwrap();
+    assert_eq!(focus(&mut host), "Milk");
+    assert!(list.borrow_mut().remove(0));
+    list.borrow_mut().add(Checkbox::new("Salt"));
+    host.press_keys("space").unwrap();
+    assert!(
+        !boxes[1].borrow().is_checked(),
+        "checked by the click, cleared by the key"
+    );
+    host.press_keys("tab").unwrap();
+    assert_eq!(focus(&mut host), "Tea");
+    // The one with the keyboard goes: the next Tab starts over.
+    assert!(list.borrow_mut().remove(1) && !list.borrow_mut().remove(9));
+    host.press_keys("tab").unwrap();
+    assert_eq!(focus(&mut host), "Milk");
+    list.borrow_mut().clear();
+    assert!(list.borrow().is_empty() && host.audit().is_empty());
+}

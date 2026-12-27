@@ -76,6 +76,20 @@ impl Group {
             left: false,
         }
     }
+    fn remove(&mut self, index: usize) -> bool {
+        if index >= self.items.len() {
+            return false;
+        }
+        self.items.remove(index);
+        for at in [&mut self.focus, &mut self.hover, &mut self.capture] {
+            *at = match *at {
+                Some(i) if i == index => None,
+                Some(i) if i > index => Some(i - 1),
+                same => same,
+            };
+        }
+        true
+    }
     fn gap(&self, c: &UiContext<'_>) -> f32 {
         // A page and the bar below it touch, also on a phone.
         if self.gap == Some(0.) && matches!(self.flow, Flow::Flex(_)) {
@@ -428,6 +442,44 @@ macro_rules! group {
             pub fn push_sized(mut self, child: impl Widget + 'static, sizing: Sizing) -> Self {
                 self.0.items.push(Item::new(child, sizing));
                 self
+            }
+            /// Appends a child to a layout that is shown already, as a row to a list that grows. Keep
+            /// the layout with [`shared`](crate::shared) for it.
+            ///
+            /// ```
+            /// use rusty_gui::prelude::*;
+            ///
+            /// let list = shared(Column::new());
+            /// list.borrow_mut().add(Checkbox::new("Bread"));
+            /// list.borrow_mut().add(Checkbox::new("Milk"));
+            /// list.borrow_mut().remove(0);
+            /// assert_eq!(list.borrow().len(), 1);
+            /// ```
+            pub fn add(&mut self, child: impl Widget + 'static) {
+                self.add_sized(child, Sizing::shrink());
+            }
+            /// [`Self::add`] with the size rules of [`Self::push_sized`].
+            pub fn add_sized(&mut self, child: impl Widget + 'static, sizing: Sizing) {
+                self.0.items.push(Item::new(child, sizing));
+            }
+            /// Takes the child at `index` out. The keyboard stays with the control that has it, if
+            /// that is another one. Returns `false` if there is no such child.
+            pub fn remove(&mut self, index: usize) -> bool {
+                self.0.remove(index)
+            }
+            /// Takes all children out.
+            pub fn clear(&mut self) {
+                while self.remove(0) {}
+            }
+            /// How many children there are.
+            #[must_use]
+            pub fn len(&self) -> usize {
+                self.0.items.len()
+            }
+            /// Whether there are no children.
+            #[must_use]
+            pub fn is_empty(&self) -> bool {
+                self.0.items.is_empty()
             }
             /// Sets the gap in rows, columns and grids. Compact spacing retains its minimum, but
             /// zero in a row or a column joins the parts, as a page and the bar below it.
