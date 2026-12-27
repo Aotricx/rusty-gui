@@ -90,6 +90,8 @@ mod storage;
 mod support;
 #[path = "workplace/tool_access.rs"]
 mod tool_access;
+#[path = "workplace/transcript.rs"]
+mod transcript;
 #[path = "workplace/transfer.rs"]
 mod transfer;
 #[path = "workplace/trash.rs"]

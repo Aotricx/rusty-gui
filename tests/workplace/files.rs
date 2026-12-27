@@ -407,3 +407,20 @@ fn a_removed_mark_is_not_silently_recreated() {
     press(&mut host, "Notes in this document");
     assert!(there(&mut host, "No notes yet"));
 }
+
+#[test]
+fn pdf_contents_fold_and_take_me_to_a_chapter() {
+    let (mut host, _) = start("pdf", Theme::default_light(), true);
+    for expanded in [true, false, true] {
+        press(&mut host, "Document contents");
+        assert_eq!(there(&mut host, "Who lives here"), expanded);
+        assert!(host.audit().is_empty(), "{:#?}", host.audit());
+    }
+    press(&mut host, "Who lives here");
+    assert!(!there(&mut host, "Who lives here"));
+    assert!(
+        host.accessibility_tree()
+            .iter()
+            .any(|n| n.label.starts_with("Page 5 of"))
+    );
+}

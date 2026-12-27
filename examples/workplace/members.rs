@@ -91,13 +91,9 @@ impl Members {
             ])
             .with_label("Membership"),
         );
-        let form = Row::new()
-            .with_gap(s.s2)
-            .push_sized(name.clone(), rest())
-            .push(add.clone());
+
         let body = Column::new()
             .with_gap(s.s4)
-            .push_sized(form, rest())
             .push_sized(view.clone(), rest())
             .push_sized(roster.clone(), rest());
         let columns = beyond(PageColumn::new(
@@ -180,8 +176,13 @@ impl Screen for Members {
             return;
         }
         self.permissions = None;
+        let form = Row::new()
+            .with_gap(s.s2)
+            .push_sized(self.name.clone(), rest())
+            .push(self.add.clone());
         let mut content = Column::new()
             .with_gap(s.s3)
+            .push_sized(form, rest())
             .push(SectionTitle::new(format!("{} people", chat.people.len())))
             .push(
                 Text::new(

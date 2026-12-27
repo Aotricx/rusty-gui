@@ -693,3 +693,57 @@ fn an_empty_local_inbox_can_still_reach_older_mail() {
     settle(&mut host);
     assert!(mails_in(&store.borrow(), "inbox") > 0);
 }
+
+#[test]
+fn attachment_limits_keep_the_draft_and_let_me_choose_another_file() {
+    let (mut host, store) = start("compose", Theme::default_light(), true);
+    press(&mut host, "To");
+    host.type_text("grace@example.com");
+    host.press_key(Key::Enter);
+    press(&mut host, "Attach a file");
+    for (file, why) in [("Panorama.jpg", "16.4 MB"), ("Layout.exe", "type")] {
+        press(&mut host, file);
+        assert!(
+            host.accessibility_tree()
+                .iter()
+                .any(|n| n.label.contains(why))
+        );
+        assert!(host.audit().is_empty());
+    }
+    press(&mut host, "Lighting plan.pdf");
+    press(&mut host, "Send");
+    let data = store.borrow();
+    assert!(data.mails.iter().any(|m| m.folder == "sent"
+        && m.to == ["grace@example.com"]
+        && m.files == [app::data::Attached::new("Lighting plan.pdf", 1_840_000)]));
+}
+
+#[test]
+fn forwarding_a_large_file_needs_a_smaller_copy_before_send() {
+    let (mut host, store) = wide("message");
+    let before = mails_in(&store.borrow(), "sent");
+    press(&mut host, "Search in this folder");
+    host.type_text("5583");
+    settle(&mut host);
+    press(&mut host, "Print shop");
+    press(&mut host, "Forward");
+    assert!(
+        host.accessibility_tree()
+            .iter()
+            .any(|n| n.label.contains("10 MB"))
+    );
+    press(&mut host, "To");
+    host.type_text("grace@example.com");
+    host.press_key(Key::Enter);
+    assert!(
+        host.accessibility_tree()
+            .find_by_name("Send")
+            .unwrap()
+            .states
+            .disabled
+    );
+    assert_eq!(mails_in(&store.borrow(), "sent"), before);
+    press(&mut host, "Remove Boards, full size.pdf");
+    press(&mut host, "Send");
+    assert_eq!(mails_in(&store.borrow(), "sent"), before + 1);
+}

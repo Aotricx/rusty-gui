@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- `Composer::attachments` lists the files still in a draft so a host can check limits before staging more. Existing callers need no changes.
+
 - `RepeatEditor` wraps the weekday choices on narrow screens so every day stays visible and tappable. No caller changes are needed.
 
 - The Charts gallery opens with a library report. Change the range, retry a failed year and copy the visible loan goals as CSV. `SeriesChart::set_series_visible` restores branch choices across reports.

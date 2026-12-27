@@ -87,6 +87,11 @@ The keys work on the chosen or open conversation, and never while you write in a
 
 ## Attachments
 
+Use the paperclip in Mail or the plus in Chat to choose a sample file. Try
+**Panorama.jpg** or **Layout.exe**. The picker explains what to change and keeps
+what you wrote. Mail, Chat and Assistant allow up to three files of 10 MB each.
+When forwarding a message with a larger file, remove it before sending.
+
 In Chat or Mail, **Save** puts a copy in the top level of Files. **Undo** removes
 that copy. In a note, use **Add** and choose the picture by name. **Preview** shows
 the file over the mail: pictures with a zoom, PDFs, text and tables, one after
@@ -127,6 +132,10 @@ Choose **Sessions** above the assistant’s threads. Search by title or model an
 switch between rows and cards without losing the search. **Active** includes
 unfinished drafts and running answers. **Waiting** shows decisions you can make
 by opening the conversation. **New session** opens a fresh thread.
+
+Choose **Transcript** beside a thread title to read the session as it stood
+when you opened it. Start at the first question and use **Jump to latest** to
+reach the last reply. Return to the conversation to answer a request.
 
 ## Support
 
@@ -452,6 +461,10 @@ count includes files in subfolders. A card follows its folder through a
 rename, deletion or undo.
 
 ## Simultaneous edits in a PDF
+
+Open **Document contents** in **Lagoon guide.pdf** to see its chapters and
+page numbers. Choose a chapter to turn to that page, or fold the list to keep
+reading where you were.
 
 Edit the first note in **Lagoon guide.pdf** and save to see another person's
 revision. In **Lighting plan.pdf** the first note is removed instead. Choose

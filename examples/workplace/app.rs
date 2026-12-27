@@ -31,6 +31,8 @@
 pub mod accounts;
 #[path = "assistant.rs"]
 pub mod assistant;
+#[path = "attachments.rs"]
+mod attachments;
 #[path = "calendar.rs"]
 pub mod calendar;
 #[path = "chat.rs"]
@@ -133,6 +135,8 @@ pub mod notices;
 mod profiles;
 #[path = "provider_setup.rs"]
 pub mod provider_setup;
+#[path = "transcript.rs"]
+pub mod transcript;
 use profiles::build;
 #[path = "navigation.rs"]
 pub mod navigation;
@@ -200,6 +204,7 @@ pub const SCREENS: &[(&str, &str)] = &[
     ("tool-access", "Folder access and past decisions"),
     ("navigation", "Choose the rail side and phone places"),
     ("provider-setup", "Set up an assistant provider"),
+    ("transcript", "Read a session from the start"),
     ("models", "Choose the default assistant model"),
     ("transfer", "Preview archived assistant conversations"),
     ("workspace", "Review edits to a private copy of a note"),
@@ -252,6 +257,8 @@ pub const SCREENS: &[(&str, &str)] = &[
     ("picture", "A picture in the exhibition"),
     ("preview", "A picture that came with a mail"),
     ("pdf", "A guide with notes"),
+    ("pdf-contents", "Chapters of the guide"),
+    ("attachment-limit", "Choose a smaller attachment"),
     ("pdf-notes", "All notes in a document"),
     ("pdf-conflict", "Two edits to a document note"),
     ("assistant", "Assistant threads"),
@@ -281,6 +288,7 @@ pub const PAGES: &[(&str, &str)] = &[
     ("tool-access", "assistant"),
     ("navigation", "settings"),
     ("provider-setup", "settings"),
+    ("transcript", "assistant"),
     ("models", "assistant"),
     ("transfer", "assistant"),
     ("workspace", "assistant"),
@@ -737,6 +745,7 @@ fn assemble(
     let (tool_access, tool_access_view) = tool_access::Access::new(desk.clone());
     let (navigation, navigation_view) = navigation::Navigation::new(desk.clone());
     let (provider_setup, provider_setup_view) = provider_setup::Setup::new(desk.clone());
+    let (transcript, transcript_view) = transcript::Transcript::new(desk.clone());
     let (models, models_view) = models::Models::new(desk.clone());
     let (transfer, transfer_view) = transfer::Transfer::new(desk.clone());
     let (workspace, workspace_view) = workspace::Workspace::new(desk.clone());
@@ -768,6 +777,7 @@ fn assemble(
             .push("tool-access", tool_access_view)
             .push("navigation", navigation_view)
             .push("provider-setup", provider_setup_view)
+            .push("transcript", transcript_view)
             .push("models", models_view)
             .push("transfer", transfer_view)
             .push("workspace", workspace_view)
@@ -870,6 +880,7 @@ fn assemble(
             ("tool-access", Box::new(tool_access)),
             ("navigation", Box::new(navigation)),
             ("provider-setup", Box::new(provider_setup)),
+            ("transcript", Box::new(transcript)),
             ("models", Box::new(models)),
             ("transfer", Box::new(transfer)),
             ("workspace", Box::new(workspace)),
@@ -971,6 +982,7 @@ fn assemble(
         "tool-access" => desk.go(Target::Page("tool-access", 0)),
         "navigation" => desk.go(Target::Page("navigation", 0)),
         "provider-setup" => desk.go(Target::Page("provider-setup", 0)),
+        "transcript" => desk.go(Target::Page("transcript", 504)),
         "models" => desk.go(Target::Page("models", 0)),
         "transfer" => desk.go(Target::Page("transfer", 0)),
         "workspace" => desk.go(Target::Page("workspace", 0)),
@@ -991,7 +1003,7 @@ fn assemble(
             desk.go(Target::Mail(7));
             desk.wish(parts::Wish::Preview(files, 0));
         }
-        "pdf" | "pdf-notes" | "pdf-conflict" => desk.go(Target::File(405)),
+        "pdf" | "pdf-contents" | "pdf-notes" | "pdf-conflict" => desk.go(Target::File(405)),
         "chat" => desk.go(Target::Chat("exhibition", None)),
         "new-chat" => {
             desk.go(Target::Chat("grace", None));
@@ -1017,7 +1029,7 @@ fn assemble(
         "older-mail" => desk.go(Target::Place("mail")),
         "message" => desk.go(Target::Mail(1)),
         "mail-job" => desk.go(Target::Command("mail-job")),
-        "receipt" | "compose" => desk.go(Target::Command("compose")),
+        "attachment-limit" | "receipt" | "compose" => desk.go(Target::Command("compose")),
         "search" | "results" => {
             frame.show("home");
             let query = if screen == "results" { "lamps" } else { "" };
@@ -1093,6 +1105,12 @@ pub fn arrive(host: &mut HeadlessHost<Root>, screen: &str) {
             host.type_text(" for children");
             host.click_on("Save")
         }
+        "attachment-limit" => {
+            let _ = host.click_on("Attach a file");
+            settle(host);
+            host.click_on("Panorama.jpg")
+        }
+        "pdf-contents" => host.click_on("Document contents"),
         "pdf-notes" => host.click_on("Notes in this document"),
         "note-blocks" | "note-unsaved" => host.click_on("Append paragraph"),
         "me" | "private" | "photo" => match host.click_on("Your account") {

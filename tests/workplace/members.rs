@@ -43,6 +43,7 @@ fn a_manager_can_be_changed_in_either_view() {
     assert!(there(&mut host, "Remove Grace Hopper"));
     press(&mut host, "Permissions");
     assert!(!there(&mut host, "Remove Grace Hopper"));
+    assert!(!there(&mut host, "Find a person"));
     assert!(host.audit().is_empty(), "{:#?}", host.audit());
     press(&mut host, "Manage members, Grace Hopper");
     assert!(store.borrow().manages("exhibition", 1));
