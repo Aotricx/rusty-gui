@@ -16,6 +16,7 @@ caption: Try the controls in the live gallery. Changes stay in the sample.
 | Record or clear a keyboard shortcut | [`ShortcutRecorder`](#shortcutrecorder) |
 | Review and edit permissions by role | [`PermissionMatrix`](#permissionmatrix) |
 | Set a repeating event or reminder | [`RepeatEditor`](#repeateditor) |
+| Pick seats on a seating plan with aisles and reservations | [`SeatMap`](#seatmap) |
 
 ## Availability
 
@@ -131,3 +132,24 @@ assert_eq!(dates[1].day, 15); // Third Wednesday of July
 Tap or use Tab and Space to pick a frequency, change the interval or toggle days. The week starts according to the current locale. `weekdays()` counts Monday as zero. The weekday strip slides sideways when seven touch targets do not fit. Monthly events can use the day number or the ordinal weekday of the start. Choose no end, an inclusive last date or an occurrence count. Arrow Down opens the calendar. Escape closes it.
 
 Check `is_valid()` before saving `value()`. Restore with `set_value`. Store the start separately. A saved rule remembers the first day of the week independently of later locale changes. A day number missing from a month moves to its last day, including February 29 in a common year. The next month uses the original number again. A fifth weekday skips months without one. Use `dates(start).take(n)` to preview the next dates. Apply local time and daylight saving rules in the app.
+
+## SeatMap
+
+Choose seats together while keeping the front, aisles and taken places in view.
+
+```shot
+name: widget-seats
+frame: window
+alt: Two adjacent seats selected in the third row beside an aisle
+```
+
+```rust
+use rusty_gui::prelude::*;
+
+let map = SeatMap::new([["A1", "A2", "", "A3"], ["B1", "B2", "", "B3"]])
+    .with_taken(["A1"])
+    .with_selected(["B2"]);
+assert_eq!(map.selected(), ["B2"]);
+```
+
+Supply short unique codes in rows from the front. An empty string leaves an aisle. Tap or press Space to toggle a seat. Arrow keys skip gaps and taken seats. Use Previous and Next for wide plans. `selected()` returns codes in row order. Check availability again in the app before booking.
