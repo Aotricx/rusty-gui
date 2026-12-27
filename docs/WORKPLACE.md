@@ -139,3 +139,21 @@ Choose the archive icon in Files to see how much room is left and which
 files take up the most space. **Upload proofs** uses the last free space in
 the sample account. A further upload opens Storage. Delete a file to make
 room and retry the upload, or choose **Undo** to bring the file back.
+
+## Connected accounts
+
+In Settings, open **Connections** and choose **Add account**. Choose **Quay
+Post** to review browser permissions. If the browser shows a different
+address, switch accounts and review access again. **Open standards** lets
+you check incoming mail, outgoing mail and calendar hosts separately.
+**Team server** uses one address for all three. Connection tests run against
+sample data on this device.
+
+Choose mailboxes and calendars before pressing **Connect**. Use **Manage**
+to change your selections later. Selected mailboxes appear as folders in
+Mail. Hiding a calendar keeps its events for when you show it again.
+
+**Remove account** stops sync and hides linked calendars and empty mailboxes.
+Folders with saved messages stay in Mail as local folders. Drafts, saved files
+and data on the server stay intact. **Undo** restores the connection and its
+previous selections.

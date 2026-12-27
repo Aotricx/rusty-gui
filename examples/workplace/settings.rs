@@ -205,6 +205,7 @@ pub struct Settings {
     online: Shared<Button>,
     usage: Shared<Button>,
     services: Vec<Service>,
+    accounts: super::accounts::Actions,
 }
 
 impl Settings {
@@ -364,6 +365,7 @@ impl Settings {
             usage,
             online: shared(Button::new("Go online")),
             services: vec![],
+            accounts: super::accounts::Actions::new(),
         };
         settings.refresh();
         if settings.results.is_empty() {
@@ -456,6 +458,11 @@ impl Settings {
         if !same_list {
             items.clear();
             self.services.clear();
+            self.accounts.reset(data.connections.len());
+            items.push(
+                Item::new("Add account", Row::new().push(self.accounts.add.clone()))
+                    .aliases("server mailboxes calendars"),
+            );
         }
         if data.connections.is_empty() {
             items.push(Item::new(
@@ -500,9 +507,13 @@ impl Settings {
             {
                 block = block.push(Text::new(problem).tone(Tone::Danger));
             }
+            let mut buttons = Row::new()
+                .with_align(Alignment::Center)
+                .with_gap(s.s2)
+                .push(self.accounts.manage(index));
             if data.online {
                 let action = shared(Button::new(label).with_variant(ButtonVariant::Secondary));
-                let mut buttons = Row::new().with_gap(s.s2).push(action.clone());
+                buttons = buttons.push(action.clone());
                 if service.state == Link::Connecting {
                     buttons = buttons.push(ProgressRing::new(None).with_label("Signing in"));
                 }
@@ -517,16 +528,16 @@ impl Settings {
                 } else {
                     self.services.push(controls);
                 }
-                block = block.push(buttons);
             }
+            block = block.push(buttons);
             let keywords = format!(
                 "{} {access} {state} {label} {}",
                 service.account,
                 service.problem.unwrap_or_default()
             );
             if same_list {
-                items[index].words = keywords;
-                put(&items[index].view, block);
+                items[index + 1].words = keywords;
+                put(&items[index + 1].view, block);
             } else {
                 items.push(Item::new(service.name, block).aliases(&keywords));
             }
@@ -540,6 +551,7 @@ impl Screen for Settings {
         if self.usage.borrow_mut().was_clicked() {
             self.desk.go(Target::Page("usage", 0));
         }
+        self.accounts.react(&self.desk);
         self.appearance.react(root, &self.desk);
         if self.search.borrow_mut().take_changed() {
             self.filter();

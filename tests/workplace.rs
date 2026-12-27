@@ -4,6 +4,8 @@ mod app;
 use app::{App, data::Data, open, parts::Root, settle};
 use rusty_gui::{platform::headless::HeadlessHost, prelude::*};
 
+#[path = "workplace/accounts.rs"]
+mod accounts;
 #[path = "workplace/assistant.rs"]
 mod assistant;
 #[path = "workplace/autopilot.rs"]
