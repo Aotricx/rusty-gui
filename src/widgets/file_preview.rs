@@ -418,6 +418,9 @@ struct Photo {
     zoom: f32,
     pan: Point,
     drag: Option<Point>,
+    // The standalone viewer caps fit at physical size.
+    display: Option<f32>,
+    actual: bool,
 }
 impl Photo {
     fn new(data: Arc<ImageData>) -> Self {
@@ -430,11 +433,22 @@ impl Photo {
             zoom: 1.,
             pan: Point::ZERO,
             drag: None,
+            display: None,
+            actual: false,
         }
     }
     fn mapping(&self) -> Rect {
-        let base = ContentFit::Contain.bounds(
-            Size::new(self.data.width() as f32, self.data.height() as f32),
+        let display = self.display.unwrap_or(1.);
+        let fit = if self.display.is_some() {
+            ContentFit::ScaleDown
+        } else {
+            ContentFit::Contain
+        };
+        let base = fit.bounds(
+            Size::new(
+                self.data.width() as f32 / display,
+                self.data.height() as f32 / display,
+            ),
             self.frame,
         );
         let w = base.width * self.zoom;
@@ -445,6 +459,15 @@ impl Photo {
             w,
             h,
         )
+    }
+    fn original_zoom(&self) -> f32 {
+        let d = self.display.unwrap_or(1.);
+        if self.frame.is_empty() {
+            return 1.;
+        }
+        (self.data.width() as f32 / self.frame.width / d)
+            .max(self.data.height() as f32 / self.frame.height / d)
+            .max(1.)
     }
     fn constrain(&mut self) {
         let map = self.mapping();
@@ -469,7 +492,15 @@ impl Photo {
         if !zoom.is_finite() {
             return EventResponse::IGNORED;
         }
-        let zoom = zoom.clamp(1., MAX_ZOOM);
+        self.actual = false;
+        let zoom = zoom.clamp(
+            1.,
+            if self.display.is_some() {
+                MAX_ZOOM.max(self.original_zoom())
+            } else {
+                MAX_ZOOM
+            },
+        );
         let delta = zoom / self.zoom - 1.;
         self.zoom = zoom;
         self.pan.x += (self.pan.x + at.x - self.frame.center().x) * delta;
@@ -613,3 +644,162 @@ impl Model for Photo {
     }
 }
 model_widget!(Photo);
+
+/// Header-free image viewer. Click or press Enter to switch between fit and physical pixels.
+pub struct ImageViewport {
+    photo: Photo,
+    alt: String,
+    tap: Option<Point>,
+}
+impl ImageViewport {
+    /// Shows decoded pixels at most at their original resolution until zoomed.
+    pub fn new(pixels: Arc<ImageData>) -> Self {
+        let mut photo = Photo::new(pixels);
+        photo.display = Some(1.);
+        Self {
+            photo,
+            alt: "Image".into(),
+            tap: None,
+        }
+    }
+    /// Sets the accessible name.
+    #[must_use]
+    pub fn with_alt(mut self, name: impl Into<String>) -> Self {
+        self.alt = name.into();
+        self
+    }
+    /// Returns to the complete centered picture.
+    pub fn fit(&mut self) {
+        self.photo.scale(1., self.photo.frame.center());
+    }
+    /// Switches to one source pixel per physical pixel. Further layouts track display scale.
+    pub fn actual_pixels(&mut self, scale: f32) {
+        self.photo.display = Some(valid_scale(scale));
+        self.photo.zoom = self.photo.original_zoom();
+        self.photo.actual = true;
+        self.photo.constrain();
+    }
+    /// Switches zoom while preserving the clicked pixel wherever pan limits permit.
+    pub fn toggle_at(&mut self, point: Point) {
+        if self.zoom() > 1. {
+            self.fit()
+        } else {
+            self.photo.scale(self.photo.original_zoom(), point);
+            self.photo.actual = true;
+        }
+    }
+    /// Magnification relative to fit.
+    pub fn zoom(&self) -> f32 {
+        self.photo.zoom
+    }
+    /// Pan from center in logical pixels.
+    pub fn offset(&self) -> Point {
+        self.photo.pan
+    }
+    /// Destination before clipping, in logical pixels.
+    pub fn image_bounds(&self) -> Rect {
+        self.photo.mapping()
+    }
+}
+fn valid_scale(d: f32) -> f32 {
+    if d.is_finite() && d > 0. { d } else { 1. }
+}
+impl Widget for ImageViewport {
+    fn id(&self) -> WidgetId {
+        self.photo.shell.id
+    }
+    fn measure(&self, c: Constraints, ctx: &UiContext<'_>) -> Size {
+        let d = valid_scale(ctx.scale_factor);
+        c.constrain(Size::new(
+            self.photo.data.width() as f32 / d,
+            self.photo.data.height() as f32 / d,
+        ))
+    }
+    fn layout(&mut self, r: Rect, ctx: &UiContext<'_>) -> LayoutNode {
+        self.photo.frame = r;
+        self.photo.display = Some(valid_scale(ctx.scale_factor));
+        if self.photo.actual {
+            self.actual_pixels(ctx.scale_factor);
+        }
+        self.photo.constrain();
+        let state = if self.photo.actual {
+            "Actual pixels".to_string()
+        } else if self.zoom() == 1. {
+            "Fit".to_string()
+        } else {
+            format!("{:.1}×", self.zoom())
+        };
+        LayoutNode::new(self.id(), &self.alt, WidgetRole::Control, r)
+            .with_interactive(true)
+            .with_semantics(
+                Semantics::new(AccessRole::Button)
+                    .named(&self.alt)
+                    .with_text_value(state),
+            )
+    }
+    fn paint(&self, c: &mut Canvas<'_>, ctx: &UiContext<'_>) {
+        let t = ctx.theme;
+        let radii = CornerRadii::all(t.radii.lg);
+        c.draw_shared_image(
+            &self.photo.data,
+            self.image_bounds(),
+            self.photo.frame,
+            radii,
+            1.,
+        );
+        if ctx.is_focus_visible(self.id()) {
+            c.draw_focus_ring(
+                self.photo.frame,
+                radii,
+                t.focus_width,
+                t.focus_offset,
+                t.palette.focus,
+            );
+        }
+    }
+    fn handle_event(&mut self, e: &Event, ctx: &UiContext<'_>) -> EventResponse {
+        let near = |p: Point, q: Point| (p.x - q.x).hypot(p.y - q.y) < ctx.theme.spacing.s1;
+        match *e {
+            Event::PointerDown {
+                pos,
+                button: MouseButton::Left,
+                ..
+            } => self.tap = self.image_bounds().contains_half_open(pos).then_some(pos),
+            Event::PointerMove(pos) if self.tap.is_some() => {
+                if self.tap.is_some_and(|p| near(p, pos)) {
+                    return EventResponse::HANDLED_REPAINT;
+                }
+                self.tap = None;
+            }
+            Event::PointerUp {
+                pos,
+                button: MouseButton::Left,
+                ..
+            } => {
+                if self.tap.take().is_some_and(|p| near(p, pos))
+                    && self.photo.drag.take().is_some()
+                    && self.photo.frame.contains_half_open(pos)
+                {
+                    self.toggle_at(pos);
+                    return EventResponse::HANDLED_REPAINT;
+                }
+            }
+            Event::KeyDown {
+                key: Key::Enter | Key::Character(' '),
+                ..
+            } if ctx.is_focused(self.id()) => {
+                self.toggle_at(self.photo.frame.center());
+                return EventResponse::HANDLED_REPAINT;
+            }
+            Event::FocusLost
+            | Event::Magnify { .. }
+            | Event::SmartMagnify { .. }
+            | Event::MultiClick { .. }
+            | Event::KeyDown { .. } => self.tap = None,
+            _ => {}
+        }
+        self.photo
+            .pre_event(e, ctx)
+            .unwrap_or(EventResponse::IGNORED)
+    }
+}

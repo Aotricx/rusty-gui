@@ -363,11 +363,15 @@ pub fn compare() -> Box<dyn Widget> {
 
 /// Every sample by the name the example takes, in the order the gallery shows them.
 #[allow(clippy::type_complexity)]
-pub const SAMPLES: [(&str, fn() -> Box<dyn Widget>); 6] = [
+pub const SAMPLES: [(&str, fn() -> Box<dyn Widget>); 7] = [
     ("toast-stack", || Box::new(toasts())),
     ("guided-tour", || Box::new(tour())),
     ("stepper", || Box::new(order())),
     ("stepper-vertical", setup),
     ("kanban-board", board),
     ("compare-slider", compare),
+    ("image-viewport", || match scene(true) {
+        Some(image) => Box::new(ImageViewport::new(image).with_alt("Hills at sunset")),
+        None => Box::new(Text::new("No picture")),
+    }),
 ];

@@ -1,4 +1,6 @@
 //! File preview fit, zoom, navigation and accessible metadata.
+#[path = "common/hand.rs"]
+mod hand;
 use rusty_gui::{image::ImageData, markdown::Language, platform::headless::HeadlessHost, *};
 use std::sync::Arc;
 
@@ -178,4 +180,62 @@ fn wrapped_text_stays_clear_of_the_scrollbar_target() {
     let viewport = locate(&tree, "Scrollable").unwrap().bounds;
     let text = locate(&tree, "Selectable text").unwrap().bounds;
     assert!(viewport.right() - text.right() >= h.theme.control_heights.touch);
+}
+
+#[test]
+fn actual_pixels_hold_the_anchor_until_an_edge_and_drag_does_not_toggle() {
+    for theme in [Theme::default_dark(), Theme::default_light()] {
+        for compact in [true, false] {
+            let pixels = Arc::new(ImageData::from_solid(800, 1600, theme.palette.text));
+            let mut h = HeadlessHost::new(
+                ImageViewport::new(pixels).with_alt("Portrait"),
+                theme.clone(),
+                320,
+                400,
+                2.,
+                compact,
+            )
+            .with_padding(Insets::ZERO);
+            assert!(h.audit().is_empty());
+            assert_eq!(
+                h.layout().semantics.unwrap().name.as_deref(),
+                Some("Portrait")
+            );
+            let p = Point::new(180., 220.);
+            h.dispatch(&pointer(p, true));
+            h.dispatch(&pointer(p, false));
+            assert_eq!(h.widget.image_bounds().width, 400.);
+            assert_eq!(h.widget.offset(), Point::new(20., 20.));
+            h.dispatch(&pointer(p, true));
+            h.dispatch(&Event::PointerMove(Point::new(100., 110.)));
+            h.dispatch(&pointer(Point::new(100., 110.), false));
+            assert_eq!(h.widget.zoom(), 2.);
+            h.scale_factor = 1.;
+            h.width = 900;
+            h.layout();
+            assert_eq!(h.widget.image_bounds().width, 800.);
+            assert_eq!(h.widget.offset().x, 0.);
+            h.press_key(Key::Character('0'));
+            assert_eq!(h.widget.zoom(), 1.);
+            h.perform_accessibility_action(h.widget.id(), &AccessAction::Press);
+            assert_eq!(h.widget.image_bounds().height, 1600.);
+            let mut finger = hand::Hand {
+                host: h,
+                at: Point::ZERO,
+                now: 1000,
+            };
+            finger.tap(Point::new(450., 200.));
+            assert_eq!(finger.host.widget.zoom(), 1.);
+            let mut small = HeadlessHost::new(
+                ImageViewport::new(Arc::new(ImageData::from_solid(40, 60, theme.palette.text))),
+                theme.clone(),
+                320,
+                400,
+                2.,
+                compact,
+            );
+            small.layout();
+            assert_eq!(small.widget.image_bounds().width, 20.);
+        }
+    }
 }
