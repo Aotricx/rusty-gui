@@ -280,16 +280,6 @@ They open no microphone and play nothing: feed them, and take what the person as
 | Captions word by word | `LiveCaptions` | `LiveCaptions::new([CaptionWord::new("Low", 0, 240)])`, `push`, `set_time`, `take_seek()` |
 
 ### Places & Scenes
-
-### Glance Cards
-One subject in three real layouts: small (160 by 160), medium (340 by 160) and large (340 by 360). `with_size(GlanceSize::Small)` picks one, or the rectangle does. `set_state(GlanceState::{Live, Stale, Offline, Missing})` with your words shows how far a reading can be trusted. Guide: [glance-travel.md](site/glance-travel.md). See `examples/glance_travel.rs`.
-
-| Need | Widget | Key Constructors & Methods |
-|---|---|---|
-| Directions turn by turn on a drawn map | `Navigation` | `Navigation::new(StreetMap::new(streets), route).with_steps(steps)`, `set_progress(meters)` with every position, `set_speed`, `set_summary`, `with_heading_up(true)`, `take_preview()` |
-| Your own subject in the same frame | `GlanceCard` | `begin(bounds, ctx)` returns the size, `part(key, place, ctx)` moves a part between sizes, `paint_card`, `paint_picture`, `paint_words`, `advance` on a tick |
-
-### Places and scenes
 Guide: [scenes.md](site/scenes.md). See `examples/scenes.rs`.
 
 | Need | Widget | Key Constructors & Methods |
@@ -319,12 +309,14 @@ Guide: [charts.md](site/charts.md).
 | [Waterfall · How did gains and losses change the balance?](site/charts.md#waterfall) | `SeriesChart` | `SeriesChart::waterfall("Stock", 350., [("Delivery", 280.), ("Orders", -145.)])` |
 
 ### Glance Cards
-Guide: [glance-home.md](site/glance-home.md) for the home. See `examples/glance_home.rs`. Every card has `with_size(GlanceSize::{Small, Medium, Large})`, or picks the layout from its rectangle, and `with_state(GlanceState::{Live, Stale(words), Offline(words), Missing(words)})`.
+One subject in three real layouts: small (160 by 160), medium (340 by 160) and large (340 by 360). `with_size(GlanceSize::Small)` picks one, or the rectangle does. `set_state(GlanceState::{Live, Stale, Offline, Missing})` with your words shows how far a reading can be trusted. Guide: [glance.md](site/glance.md). See `examples/glance_travel.rs`, `examples/glance_home.rs` and `examples/glance_body.rs`.
 
 | Need | Widget | Key Constructors & Methods |
 |---|---|---|
+| Directions turn by turn on a drawn map | `Navigation` | `Navigation::new(StreetMap::new(streets), route).with_steps(steps)`, `set_progress(meters)` with every position, `set_speed`, `set_summary`, `with_heading_up(true)`, `take_preview()` |
 | Set the temperature of a room | `Thermostat` | `Thermostat::new("Hall", 21.5).with_now(19.)`, `with_range(60., 86., 1.)`, `with_activity(ClimateActivity::Heating)`, `with_mode`, `with_plan([ClimatePeriod::new(1350, 17., "Night")], minute)`, `take_change()` |
 | Switch, dim and tint a lamp | `RoomLight` | `RoomLight::new("Desk", 70.).with_kelvin(2700., [2200., 6500.])`, `with_scenes([LightScene::new("Reading", 80.)])`, `set_on`, `set_level`, `take_changes()` |
+| Your own subject in the same frame | `GlanceCard` | `begin(bounds, ctx)` returns the size, `part(key, place, ctx)` moves a part between sizes, `paint_card`, `paint_picture`, `paint_words`, `advance` on a tick |
 
 ### Living Figures
 

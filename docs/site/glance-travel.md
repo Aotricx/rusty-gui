@@ -18,6 +18,12 @@ for a frame while nothing moves, and with reduced motion everything stands in it
 
 Give directions turn by turn on a map drawn from your own streets.
 
+```shot
+name: widget-navigation
+frame: window
+alt: Directions to turn right in 120 meters, small, medium and large, on a map with the way in blue
+```
+
 ```rust
 use rusty_gui::prelude::*;
 

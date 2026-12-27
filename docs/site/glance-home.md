@@ -17,6 +17,12 @@ missing or not connected. A card that is not connected takes no orders.
 Turn the dome to set the target. The light is warm while the device heats and cool
 while it cools, and gone when it rests.
 
+```shot
+name: widget-thermostat
+frame: window
+alt: A living room heating from 19.5 to 22.5 degrees, small, medium and large, with the plan of the day
+```
+
 ```rust
 use rusty_gui::{
     ClimateActivity, ClimateMode, ClimatePeriod, GlanceSize, Thermostat, ThermostatChange,
@@ -67,6 +73,12 @@ number. A drag reports one change when it ends. `ThermostatWords` holds all word
 ## RoomLight
 
 See the light a lamp gives before you walk into the room.
+
+```shot
+name: widget-light
+frame: window
+alt: A lamp over a table at 75 percent, small, medium and large, with brightness, warmth and three scenes
+```
 
 ```rust
 use rusty_gui::{LightChange, LightScene, RoomLight};

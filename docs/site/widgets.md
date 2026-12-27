@@ -192,6 +192,20 @@ size: l
 Places & Scenes
 ```
 
+## Glance cards
+
+One subject, seen in a second, each in a small, a medium and a large layout. The guide to [glance cards](glance.md) shows how to choose a size and what a card says about an old reading.
+
+```demo
+route: glance
+title: Glance cards
+size: l
+```
+
+```widgets
+Glance Cards
+```
+
 ## Charts
 
 Each chart answers one question, with its numbers in reach by pointer, keyboard and screen reader. The guide to [charts and numbers](charts.md) has the examples.
