@@ -435,6 +435,7 @@ pub use agent::{
     TestCase, TestFailure, TestResults, TestStatus, TestSuite, TextResponse, ThinkingKind,
     ThinkingState, ToolCall, ToolState, UsageLevel, VoiceCaption, VoiceEvent, VoiceSession,
 };
+pub use agent::{ModelChoice, ModelGroup};
 // Characters and reactions.
 pub use agent::{
     Celebration, Companion, CompanionBubble, CompanionCrew, CompanionPeek, CompanionSize,

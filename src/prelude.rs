@@ -151,6 +151,7 @@ pub use crate::widgets::{
     AgentRunsVariant,
 };
 pub use crate::widgets::{Completion, CompletionEditor, CompletionIntent, CompletionItem};
+pub use crate::widgets::{ModelChoice, ModelGroup};
 pub use crate::widgets::{Suggestion, SuggestionGroup, SuggestionList};
 // Sound made visible.
 pub use crate::widgets::{

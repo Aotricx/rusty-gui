@@ -636,6 +636,29 @@ fn controls() -> Page {
             ),
             panel("Zoom", vec![full(linked!(slider)), full(linked!(progress))]),
             panel(
+                "Team and date",
+                vec![
+                    full(linked!(pick)),
+                    full(linked!(teammate)),
+                    full(linked!(date)),
+                ],
+            ),
+            panel(
+                "Model selection",
+                vec![single({
+                    let mut picker = ModelSelector::new(vec![]);
+                    picker.set_groups(vec![ModelGroup::new(
+                        "local",
+                        "On device",
+                        vec![
+                            ModelOption::new("swift", "Swift", "On device"),
+                            ModelOption::new("swift-plus", "Swift Plus", "On device"),
+                        ],
+                    )]);
+                    picker
+                })],
+            ),
+            panel(
                 "Suggestions",
                 vec![single(
                     SuggestionList::new(vec![
@@ -648,14 +671,6 @@ fn controls() -> Page {
                     ])
                     .with_own_focus(true),
                 )],
-            ),
-            panel(
-                "Team and date",
-                vec![
-                    full(linked!(pick)),
-                    full(linked!(teammate)),
-                    full(linked!(date)),
-                ],
             ),
         ],
     ]

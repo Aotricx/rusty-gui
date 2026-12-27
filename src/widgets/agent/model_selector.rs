@@ -9,7 +9,7 @@ use crate::{
     overlay::{AnchorPlacement, window_viewport},
     widget::keyboard_action,
 };
-use std::{cell::RefCell, rc::Rc};
+use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
 /// One model offered by [`ModelSelector`].
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -41,15 +41,77 @@ impl ModelOption {
         self.capabilities = caps.iter().map(|c| (*c).to_string()).collect();
         self
     }
-    fn matches(&self, q: &str) -> bool {
-        let q = q.trim().to_lowercase();
-        q.is_empty()
-            || self.name.to_lowercase().contains(&q)
-            || self.provider.to_lowercase().contains(&q)
-            || self
-                .capabilities
-                .iter()
-                .any(|c| c.to_lowercase().contains(&q))
+}
+
+/// One provider's catalog. Its key identifies the route even when labels coincide.
+#[derive(Clone, Debug)]
+pub struct ModelGroup {
+    key: String,
+    name: String,
+    models: Vec<ModelOption>,
+    notes: HashMap<String, String>,
+    loading: bool,
+    custom: Option<String>,
+}
+impl ModelGroup {
+    /// Supply the rows in display order. The group owns their displayed provider name.
+    pub fn new(key: impl Into<String>, name: impl Into<String>, models: Vec<ModelOption>) -> Self {
+        Self {
+            key: key.into(),
+            name: name.into(),
+            models,
+            notes: HashMap::new(),
+            loading: false,
+            custom: None,
+        }
+    }
+    /// Indicates that the provider has more results on the way.
+    #[must_use]
+    pub fn with_loading(mut self, loading: bool) -> Self {
+        self.loading = loading;
+        self
+    }
+    /// Adds searchable information without changing existing model literals.
+    #[must_use]
+    pub fn with_note(mut self, id: impl Into<String>, note: impl Into<String>) -> Self {
+        self.notes.insert(id.into(), note.into());
+        self
+    }
+    /// Offers an action for entering an ID. Add the typed ID as a model on refresh.
+    #[must_use]
+    pub fn with_custom(mut self, label: impl Into<String>) -> Self {
+        self.custom = Some(label.into());
+        self
+    }
+}
+/// An explicit choice, including a press on the already selected model.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ModelChoice {
+    /// Pick an existing model.
+    Pick {
+        /// Stable provider key.
+        provider: String,
+        /// Provider-local model ID.
+        id: String,
+    },
+    /// Ask the caller to collect a model ID.
+    Custom {
+        /// Provider for the new ID.
+        provider: String,
+    },
+}
+struct Provider {
+    group: ModelGroup,
+    indices: Vec<usize>,
+    custom: Option<usize>,
+}
+impl Provider {
+    fn new(group: ModelGroup) -> Self {
+        Self {
+            group,
+            indices: Vec::new(),
+            custom: None,
+        }
     }
 }
 
@@ -66,6 +128,12 @@ pub struct ModelSelector {
     id: WidgetId,
     options: Vec<ModelOption>,
     option_ids: Vec<WidgetId>,
+    providers: Vec<Provider>,
+    grouped: bool,
+    sources: Vec<usize>,
+    choice: Option<ModelChoice>,
+    metrics: (f32, f32, f32),
+    reveal_pending: bool,
     selected: Option<usize>,
     changed: bool,
     search: SearchField,
@@ -101,7 +169,29 @@ impl ModelSelector {
     #[must_use]
     pub fn new(options: Vec<ModelOption>) -> Self {
         let n = options.len();
+        let mut providers = Vec::new();
+        let mut by_name = HashMap::new();
+        let mut sources = Vec::with_capacity(n);
+        for (i, o) in options.iter().enumerate() {
+            let j = *by_name.entry(&o.provider).or_insert_with(|| {
+                let j = providers.len();
+                providers.push(Provider::new(ModelGroup::new(
+                    &o.provider,
+                    &o.provider,
+                    vec![],
+                )));
+                j
+            });
+            providers[j].indices.push(i);
+            sources.push(j);
+        }
         let mut s = Self {
+            providers,
+            grouped: false,
+            sources,
+            choice: None,
+            metrics: (0., 0., 0.),
+            reveal_pending: false,
             id: WidgetId::next(),
             option_ids: (0..n).map(|_| WidgetId::next()).collect(),
             selected: (n > 0).then_some(0),
@@ -133,7 +223,8 @@ impl ModelSelector {
         self.selected = self
             .options
             .iter()
-            .position(|o| o.id == id)
+            .enumerate()
+            .position(|(i, o)| o.id == id && self.source(i).custom != Some(i))
             .or(self.selected);
         self
     }
@@ -183,26 +274,162 @@ impl ModelSelector {
         self.rows
             .iter()
             .filter_map(|r| match r {
-                Row::Option(i) => Some(self.options[*i].name.as_str()),
-                Row::Header(_) => None,
+                Row::Option(i) if self.source(*i).custom != Some(*i) => {
+                    Some(self.options[*i].name.as_str())
+                }
+                _ => None,
             })
             .collect()
     }
 
-    fn rebuild(&mut self) {
-        let mut providers: Vec<&str> = Vec::new();
-        for o in self.options.iter().filter(|o| o.matches(&self.query)) {
-            if !providers.contains(&o.provider.as_str()) {
-                providers.push(&o.provider);
+    /// Replaces the live catalog, retaining the query and any still available route.
+    /// Initially the first model is selected. A removed route leaves no selection.
+    pub fn set_groups(&mut self, groups: Vec<ModelGroup>) {
+        let old = self.selected.map(|i| self.route(i));
+        let active = self.active.and_then(|i| match self.rows.get(i)? {
+            Row::Option(index) => Some(self.route(*index)),
+            _ => None,
+        });
+        let initial = self.options.is_empty();
+        self.grouped = true;
+        self.options.clear();
+        self.providers.clear();
+        self.sources.clear();
+        for mut group in groups {
+            let models = std::mem::take(&mut group.models);
+            let mut provider = Provider::new(group);
+            let source = self.providers.len();
+            for mut model in models {
+                model.provider.clone_from(&provider.group.name);
+                provider.indices.push(self.options.len());
+                self.options.push(model);
+                self.sources.push(source);
+            }
+            if let Some(label) = &provider.group.custom {
+                provider.custom = Some(self.options.len());
+                self.options
+                    .push(ModelOption::new("", label, &provider.group.name));
+                self.sources.push(source);
+            }
+            self.providers.push(provider);
+        }
+        self.option_ids = (0..self.options.len()).map(|_| WidgetId::next()).collect();
+        self.selected = if initial {
+            self.providers
+                .iter()
+                .find_map(|g| g.indices.first().copied())
+        } else {
+            old.and_then(|choice| self.find_route(&choice))
+        };
+        self.pressed_row = None;
+        self.rebuild();
+        if let Some(target) = active.and_then(|choice| self.find_route(&choice)) {
+            if let Some(i) = self
+                .rows
+                .iter()
+                .position(|row| matches!(row, Row::Option(o) if *o == target))
+            {
+                self.active = Some(i);
             }
         }
+    }
+    /// Selects a preset or caller-supplied row without emitting an activation.
+    pub fn select_route(&mut self, provider: &str, id: &str) -> bool {
+        let Some(i) = self.find_model(provider, id) else {
+            return false;
+        };
+        self.selected = Some(i);
+        self.changed = false;
+        self.rebuild();
+        true
+    }
+    /// Consumes a pick or provider-specific request for manual entry.
+    pub fn take_choice(&mut self) -> Option<ModelChoice> {
+        self.choice.take()
+    }
+    fn source(&self, i: usize) -> &Provider {
+        &self.providers[self.sources[i]]
+    }
+    fn route(&self, i: usize) -> ModelChoice {
+        let p = self.source(i);
+        let provider = p.group.key.clone();
+        if p.custom == Some(i) {
+            ModelChoice::Custom { provider }
+        } else {
+            ModelChoice::Pick {
+                provider,
+                id: self.options[i].id.clone(),
+            }
+        }
+    }
+    fn find_route(&self, route: &ModelChoice) -> Option<usize> {
+        match route {
+            ModelChoice::Custom { provider } => {
+                self.providers
+                    .iter()
+                    .find(|p| p.group.key == *provider)?
+                    .custom
+            }
+            ModelChoice::Pick { provider, id } => self.find_model(provider, id),
+        }
+    }
+    fn find_model(&self, provider: &str, id: &str) -> Option<usize> {
+        self.providers
+            .iter()
+            .find(|p| p.group.key == provider)?
+            .indices
+            .iter()
+            .copied()
+            .find(|&i| self.options[i].id == id)
+    }
+    fn matches(&self, i: usize, words: &[&str]) -> bool {
+        if words.is_empty() {
+            return true;
+        }
+        let o = &self.options[i];
+        let p = &self.source(i).group;
+        let note = p.notes.get(&o.id).map_or("", String::as_str);
+        let fields = format!(
+            "{} {} {} {} {} {}",
+            p.key,
+            p.name,
+            o.id,
+            o.name,
+            note,
+            o.capabilities.join(" ")
+        )
+        .to_lowercase();
+        words.iter().all(|w| fields.contains(w))
+    }
+    fn rebuild(&mut self) {
+        self.pressed_row = None;
+        self.tops.clear();
+        self.content = 0.;
+        self.reveal_pending = true;
+        let query = self.query.to_lowercase();
+        let words: Vec<_> = query.split_whitespace().collect();
         let mut rows = Vec::new();
-        for p in providers {
-            rows.push(Row::Header(p.to_string()));
-            for (i, o) in self.options.iter().enumerate() {
-                if o.provider == p && o.matches(&self.query) {
-                    rows.push(Row::Option(i));
+        for provider in &self.providers {
+            let group = &provider.group;
+            let start = rows.len();
+            let title = if group.loading {
+                format!("{} · Loading…", group.name)
+            } else if provider.indices.is_empty() {
+                format!("{} · No models", group.name)
+            } else {
+                group.name.clone()
+            };
+            rows.push(Row::Header(title));
+            for &i in &provider.indices {
+                if self.matches(i, &words) {
+                    rows.push(Row::Option(i))
                 }
+            }
+            if let Some(i) = provider.custom {
+                rows.push(Row::Option(i));
+            }
+            if rows.len() == start + 1 && !words.is_empty() && !group.loading {
+                rows.pop();
             }
         }
         self.rows = rows;
@@ -210,6 +437,11 @@ impl ModelSelector {
             .rows
             .iter()
             .position(|r| matches!(r, Row::Option(i) if Some(*i) == self.selected))
+            .or_else(|| {
+                self.rows
+                    .iter()
+                    .position(|r| matches!(r, Row::Option(i) if self.source(*i).custom != Some(*i)))
+            })
             .or_else(|| self.rows.iter().position(|r| matches!(r, Row::Option(_))));
         self.scroll = 0.;
     }
@@ -228,6 +460,11 @@ impl ModelSelector {
     /// Positions the rows once per placement, so lookups stay constant time.
     fn measure_rows(&mut self, ctx: &UiContext<'_>) {
         let g = crate::widgets::option_gap(ctx);
+        let metrics = (Self::header_h(ctx), Self::row_h(ctx), g);
+        if metrics == self.metrics && self.tops.len() == self.rows.len() {
+            return;
+        }
+        self.metrics = metrics;
         let mut y = 0.;
         let mut tops = Vec::with_capacity(self.rows.len());
         for i in 0..self.rows.len() {
@@ -236,6 +473,16 @@ impl ModelSelector {
         }
         self.content = if tops.is_empty() { 0. } else { y - g };
         self.tops = tops;
+    }
+    fn visible(&self) -> std::ops::Range<usize> {
+        let start = self
+            .tops
+            .partition_point(|&top| top <= self.scroll)
+            .saturating_sub(1);
+        let end = self
+            .tops
+            .partition_point(|&top| top < self.scroll + self.list.height);
+        start..end
     }
     fn row_top(&self, i: usize) -> f32 {
         self.tops.get(i).copied().unwrap_or(0.)
@@ -248,7 +495,10 @@ impl ModelSelector {
         let cap = Self::row_h(ctx) * 7.;
         match self.viewport.or_else(window_viewport) {
             Some(v) => {
-                cap.min((v.height - Self::row_h(ctx) - s.s2 * 4. - s.s4).max(Self::row_h(ctx)))
+                // Reserve the anchor gap and outside margin as well as the search field
+                // and its three insets. Keep one usable row in very short windows.
+                let side = (self.trigger.y - v.y).max(v.bottom() - self.trigger.bottom());
+                cap.min((side - Self::row_h(ctx) - s.s2 * 5.).max(Self::row_h(ctx)))
             }
             None => cap,
         }
@@ -289,10 +539,14 @@ impl ModelSelector {
             r.x + s.s2,
             self.search_rect.bottom() + s.s2,
             r.width - 2. * s.s2,
-            self.list_h(ctx),
+            self.list_h(ctx)
+                .min((r.bottom() - self.search_rect.bottom() - 2. * s.s2).max(0.)),
         );
         let max = (self.content - self.list.height).max(0.);
         self.scroll = self.scroll.clamp(0., max);
+        if std::mem::take(&mut self.reveal_pending) {
+            self.reveal(ctx);
+        }
     }
     fn open(&mut self, ctx: &UiContext<'_>) {
         self.query.clear();
@@ -331,37 +585,40 @@ impl ModelSelector {
             self.scroll = top;
             // Keep the group header in view when moving to its first option.
             if i > 0 && matches!(self.rows[i - 1], Row::Header(_)) {
-                self.scroll = self.row_top(i - 1);
+                self.scroll = self.row_top(i - 1).max(bottom - self.list.height);
             }
         } else if bottom > self.scroll + self.list.height {
             self.scroll = bottom - self.list.height;
         }
     }
-    fn step(&mut self, delta: isize, ctx: &UiContext<'_>) {
-        let opts: Vec<usize> = (0..self.rows.len())
-            .filter(|&i| matches!(self.rows[i], Row::Option(_)))
-            .collect();
-        if opts.is_empty() {
-            return;
-        }
-        let pos = self.active.and_then(|a| opts.iter().position(|&o| o == a));
-        let next = match (pos, delta) {
-            (None, _) => 0,
-            (Some(p), d) => (p as isize + d).clamp(0, opts.len() as isize - 1) as usize,
-        };
-        self.active = Some(opts[next]);
-        self.reveal(ctx);
+    fn step(&mut self, key: Key, ctx: &UiContext<'_>) {
+        self.active = crate::widgets::card::navigate(self.active, self.rows.len(), key, |i| {
+            matches!(self.rows[i], Row::Option(_))
+        });
+        self.reveal(ctx)
     }
     fn choose(&mut self, row: usize) {
-        if let Row::Option(i) = self.rows[row] {
+        if let Some(Row::Option(i)) = self.rows.get(row) {
+            self.activate(*i);
+        }
+    }
+    fn activate(&mut self, i: usize) {
+        let choice = self.route(i);
+        if matches!(choice, ModelChoice::Pick { .. }) {
             self.changed |= self.selected != Some(i);
             self.selected = Some(i);
         }
+        self.choice = Some(choice);
         self.close();
     }
     fn trigger_label(&self) -> String {
-        self.selected()
-            .map_or("Select model".into(), |o| o.name.clone())
+        match self.selected() {
+            Some(o) if self.grouped && self.providers.len() > 1 => {
+                format!("{} · {}", o.name, o.provider)
+            }
+            Some(o) => o.name.clone(),
+            None => "Select model".into(),
+        }
     }
     fn sctx<'a>(&self, ctx: &UiContext<'a>) -> UiContext<'a> {
         UiContext {
@@ -411,7 +668,7 @@ impl Widget for ModelSelector {
             let sctx = self.sctx(ctx);
             let search_node = self.search.layout(self.search_rect, &sctx);
             let mut rows = Vec::new();
-            for i in 0..self.rows.len() {
+            for i in self.visible() {
                 let rr = self.row_rect(i, ctx);
                 if rr.bottom() <= self.list.y || rr.y >= self.list.bottom() {
                     continue;
@@ -443,12 +700,18 @@ impl Widget for ModelSelector {
                                 Semantics::new(AccessRole::ListBoxOption)
                                     .named(self.options[*o].name.clone())
                                     .described(format!(
-                                        "{} {}",
+                                        "{} {} {}",
                                         self.options[*o].provider,
-                                        self.options[*o].capabilities.join(", ")
+                                        self.options[*o].capabilities.join(", "),
+                                        self.source(*o)
+                                            .group
+                                            .notes
+                                            .get(&self.options[*o].id)
+                                            .map_or("", String::as_str)
                                     ))
                                     .selected(self.selected == Some(*o)),
                             )
+                            .with_interactive(true)
                             .with_contrast(p.text, fill, false),
                         );
                     }
@@ -565,7 +828,7 @@ impl Widget for ModelSelector {
                 false,
             );
         }
-        for i in 0..self.rows.len() {
+        for i in self.visible() {
             let rr = self.row_rect(i, ctx);
             if rr.bottom() <= self.list.y || rr.y >= self.list.bottom() {
                 continue;
@@ -599,8 +862,20 @@ impl Widget for ModelSelector {
                     if fill.a != 0 {
                         c.fill_rounded_rect(rr, inner, fill);
                     }
+                    if self.active == Some(i) && ctx.is_focused(self.id) {
+                        c.mark_focus(rr);
+                    }
                     if self.selected == Some(o) {
                         c.fill_circle(Point::new(rr.x + s.s3, rr.center().y), s.s1, p.accent_ink);
+                    }
+                    if self.source(o).custom == Some(o) {
+                        icon_in(
+                            c,
+                            Rect::new(rr.x + s.s1, rr.center().y - s.s2, s.s4, s.s4),
+                            IconName::Plus,
+                            p.muted,
+                            ctx,
+                        );
                     }
                     // Capability badges from the right while they fit.
                     let label = t.type_scale.label;
@@ -656,13 +931,9 @@ impl Widget for ModelSelector {
             match e {
                 Event::KeyDown { key, .. } => {
                     match key {
-                        Key::ArrowDown => self.step(1, ctx),
-                        Key::ArrowUp => self.step(-1, ctx),
-                        Key::Home => {
-                            self.active = None;
-                            self.step(1, ctx);
+                        Key::ArrowDown | Key::ArrowUp | Key::Home | Key::End => {
+                            self.step(*key, ctx)
                         }
-                        Key::End => self.step(isize::MAX / 2, ctx),
                         Key::Enter => {
                             if let Some(a) = self.active {
                                 self.choose(a);
@@ -743,6 +1014,7 @@ impl Widget for ModelSelector {
                 }
                 Event::Scroll { pos, delta_y, .. } if self.list.contains_half_open(*pos) => {
                     let max = (self.content - self.list.height).max(0.);
+                    self.pressed_row = None;
                     let old = self.scroll;
                     self.scroll = (self.scroll + delta_y).clamp(0., max);
                     return EventResponse {
@@ -827,10 +1099,8 @@ impl Widget for ModelSelector {
         ctx: &UiContext<'_>,
     ) -> EventResponse {
         if let Some(o) = self.option_ids.iter().position(|&i| i == target) {
-            if matches!(action, AccessAction::Press) {
-                self.changed |= self.selected != Some(o);
-                self.selected = Some(o);
-                self.close();
+            if !self.disabled && matches!(action, AccessAction::Press) {
+                self.activate(o);
                 return EventResponse::HANDLED_REPAINT;
             }
         }
