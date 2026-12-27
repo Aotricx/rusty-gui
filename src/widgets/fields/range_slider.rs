@@ -40,7 +40,9 @@ pub struct RangeSlider {
     gap: f32,
     label: String,
     format: super::Own<dyn Fn(f32) -> String>,
-    markers: Vec<f32>,
+    markers: Vec<(f32, String)>,
+    hovered_cue: Option<usize>,
+    kept: bool,
     bars: Vec<f32>,
     texts: [String; 2],
     hold: Option<Hold>,
@@ -70,6 +72,8 @@ impl RangeSlider {
             label: "Range".into(),
             format: super::Own(Box::new(|v| format!("{}", (v * 100.).round() / 100.))),
             markers: Vec::new(),
+            hovered_cue: None,
+            kept: false,
             bars: Vec::new(),
             texts: Default::default(),
             hold: None,
@@ -116,14 +120,55 @@ impl RangeSlider {
     /// Mark cue points above the rail. Tap the strip to cut at the nearest cue.
     /// Page Up and Page Down jump the active handle between cues.
     #[must_use]
-    pub fn with_markers(mut self, markers: impl IntoIterator<Item = f32>) -> Self {
+    pub fn with_markers(self, markers: impl IntoIterator<Item = f32>) -> Self {
+        self.with_named_markers(markers.into_iter().map(|v| (v, "")))
+    }
+    /// Cue points with names shown on hover or focus and spoken at the handle.
+    #[must_use]
+    pub fn with_named_markers(
+        mut self,
+        markers: impl IntoIterator<Item = (f32, impl AsRef<str>)>,
+    ) -> Self {
+        self.hovered_cue = None;
         self.markers = markers
             .into_iter()
-            .filter(|v| v.is_finite() && (self.min..=self.max).contains(v))
+            .filter(|(v, _)| v.is_finite() && (self.min..=self.max).contains(v))
+            .map(|(v, name)| {
+                (
+                    v,
+                    crate::untrusted::display_text(name.as_ref()).into_owned(),
+                )
+            })
             .collect();
-        self.markers.sort_by(f32::total_cmp);
-        self.markers.dedup();
+        self.markers.sort_by(|a, b| a.0.total_cmp(&b.0));
+        self.markers.dedup_by(|a, b| a.0 == b.0);
         self
+    }
+    /// Show the selected duration with the same formatter used for endpoints.
+    #[must_use]
+    pub fn with_kept_length(mut self, show: bool) -> Self {
+        self.kept = show;
+        self
+    }
+    fn nearest(&self, x: f32) -> Option<usize> {
+        let v = self.value_at(x);
+        self.markers
+            .iter()
+            .enumerate()
+            .min_by(|(_, a), (_, b)| (a.0 - v).abs().total_cmp(&(b.0 - v).abs()))
+            .map(|(i, _)| i)
+    }
+    fn cue(&self, value: f32) -> Option<&str> {
+        self.markers
+            .iter()
+            .find(|(v, n)| !n.is_empty() && self.snap(*v) == value)
+            .map(|(_, n)| n.as_str())
+    }
+    fn duration(&self) -> String {
+        format!("{} kept", (self.format.0)(self.high - self.low))
+    }
+    fn footer(&self) -> bool {
+        self.kept || self.markers.iter().any(|(_, n)| !n.is_empty())
     }
     /// How much there is along the scale, as bars above the track. The highest fills the room.
     #[must_use]
@@ -228,6 +273,11 @@ impl Widget for RangeSlider {
     }
     fn measure(&self, c: Constraints, ctx: &UiContext<'_>) -> Size {
         let high = self.bars_h(ctx) + ctx.control_height() + Self::words(ctx).1;
+        let high = if self.footer() {
+            high + Self::words(ctx).1 + ctx.theme.spacing.s2
+        } else {
+            high
+        };
         c.constrain(Size::new(ctx.theme.spacing.s8 * 9., high))
     }
     fn layout(&mut self, r: Rect, ctx: &UiContext<'_>) -> LayoutNode {
@@ -249,13 +299,20 @@ impl Widget for RangeSlider {
                 (self.low, self.min, self.high)
             };
             let mut sem = Semantics::new(AccessRole::Slider);
+            let mut description = Vec::new();
+            if self.kept {
+                description.push(self.duration());
+            }
             if !self.markers.is_empty() {
                 let cues = self
                     .markers
                     .iter()
-                    .map(|v| (self.format.0)(*v))
+                    .map(|(v, n)| format!("{} {n}", (self.format.0)(*v)))
                     .collect::<Vec<_>>();
-                sem = sem.described(format!("Page Up or Down for cues at {}", cues.join(", ")));
+                description.push(format!("Page Up or Down for cues at {}", cues.join(", ")));
+            }
+            if !description.is_empty() {
+                sem = sem.described(description.join(". "));
             }
             sem.named(format!("{}, {name}", self.label))
                 .with_value(AccessValue::Number {
@@ -263,7 +320,10 @@ impl Widget for RangeSlider {
                     min: f64::from(min),
                     max: f64::from(max.max(min + f32::EPSILON)),
                     step: f64::from(self.step),
-                    text: Some(self.texts[i].clone()),
+                    text: Some(self.cue(now).map_or_else(
+                        || self.texts[i].clone(),
+                        |n| format!("{}, {n}", self.texts[i]),
+                    )),
                 })
                 .disabled(!on)
                 .with_actions(&[
@@ -326,7 +386,7 @@ impl Widget for RangeSlider {
                 c.fill_rounded_rect(place, round, fill);
             }
         }
-        for cue in &self.markers {
+        for (cue, _) in &self.markers {
             let x = self.x(*cue);
             let top = r.y + s.s1;
             let a = crate::Point::new(x, top);
@@ -393,6 +453,39 @@ impl Widget for RangeSlider {
         xs[0] = xs[0].min(xs[1] - apart - wide[0]).max(left);
         xs[1] = xs[1].max(xs[0] + wide[0] + apart).min(right - wide[1]);
         let y = self.rail.bottom();
+        if self.footer() {
+            let hovered = self
+                .hovered_cue
+                .and_then(|i| self.markers.get(i))
+                .map(|(v, n)| format!("{}  {n}", (self.format.0)(*v)));
+            let name = hovered.as_deref().or_else(|| {
+                if ctx.is_focused(self.id()) {
+                    self.cue(if self.upper { self.high } else { self.low })
+                } else {
+                    None
+                }
+            });
+            let mut caption = if self.kept {
+                self.duration()
+            } else {
+                String::new()
+            };
+            if let Some(n) = name {
+                if self.kept {
+                    caption.push_str("    ·    ");
+                }
+                caption.push_str(n);
+            }
+            line_label(
+                c,
+                Rect::new(r.x, y + row + s.s2, r.width, row),
+                &caption,
+                size,
+                FontWeight::SemiBold,
+                p.text,
+                true,
+            );
+        }
         for i in 0..2 {
             let place = Rect::new(xs[i], y, wide[i], row);
             let ink = if off { p.muted } else { p.text };
@@ -445,6 +538,12 @@ impl Widget for RangeSlider {
         let old = self.control.hovered;
         match e {
             Event::PointerMove(pos) => {
+                let old_cue = self.hovered_cue;
+                self.hovered_cue = if strip.contains_half_open(*pos) && self.hold.is_none() {
+                    self.nearest(pos.x)
+                } else {
+                    None
+                };
                 self.control.hovered =
                     grip.contains_half_open(*pos) || strip.contains_half_open(*pos);
                 if self.hold.is_some() {
@@ -455,7 +554,7 @@ impl Widget for RangeSlider {
                     };
                 }
                 EventResponse {
-                    needs_repaint: old != self.control.hovered,
+                    needs_repaint: old != self.control.hovered || old_cue != self.hovered_cue,
                     cursor: self.control.hovered.then_some(CursorIcon::Pointer),
                     ..EventResponse::IGNORED
                 }
@@ -466,12 +565,8 @@ impl Widget for RangeSlider {
                 ..
             } => {
                 if strip.contains_half_open(*pos) {
-                    let v = self.value_at(pos.x);
-                    if let Some(&cue) = self
-                        .markers
-                        .iter()
-                        .min_by(|a, b| (**a - v).abs().total_cmp(&(**b - v).abs()))
-                    {
+                    if let Some(i) = self.nearest(pos.x) {
+                        let cue = self.markers[i].0;
                         self.upper = (cue - self.high).abs() < (cue - self.low).abs();
                         if self.upper {
                             self.move_high(cue)
@@ -529,6 +624,7 @@ impl Widget for RangeSlider {
                 ..
             } if self.hold.take().is_some() => EventResponse::HANDLED_REPAINT,
             Event::FocusLost => {
+                self.hovered_cue = None;
                 self.hold = None;
                 self.upper = false;
                 EventResponse {
@@ -537,6 +633,7 @@ impl Widget for RangeSlider {
                 }
             }
             Event::KeyDown { key, modifiers, .. } if ctx.is_focused(self.id()) => {
+                self.hovered_cue = None;
                 let page = ((self.max - self.min) / self.step / 10.).round().max(1.);
                 match key {
                     Key::Tab if modifiers.shift == self.upper => self.upper = !self.upper,
@@ -544,7 +641,7 @@ impl Widget for RangeSlider {
                     Key::ArrowLeft | Key::ArrowDown => self.nudge(-1.),
                     Key::PageUp | Key::PageDown if !self.markers.is_empty() => {
                         let from = if self.upper { self.high } else { self.low };
-                        let mut cues = self.markers.iter().map(|v| self.snap(*v));
+                        let mut cues = self.markers.iter().map(|(v, _)| self.snap(*v));
                         let cue = if *key == Key::PageUp {
                             cues.find(|v| *v > from).unwrap_or(self.max)
                         } else {

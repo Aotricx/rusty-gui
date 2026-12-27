@@ -255,6 +255,7 @@ fn widgets() -> Vec<(&'static str, Make)> {
         ("guided-tour", tour),
     ];
     all.extend(workbench::SAMPLES);
+    all.extend(gallery::studio::SAMPLES);
     // The guides show these another way.
     let other = |name: &str| {
         name == "orb" || name.starts_with("waveform-") || all.iter().any(|known| known.0 == name)

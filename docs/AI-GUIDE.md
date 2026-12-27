@@ -254,7 +254,8 @@ Guide: [fields.md](site/fields.md). See `examples/fields.rs`.
 | Directory choices | `IdentityToken` | `TagInput::with_identities` keeps the visible label separate from the submitted value. Use `accept` for a suggestion, `resolve` for a raw tag and `reconcile` after a directory refresh. Review `unresolved()` before submitting. |
 | A code from a message | `CodeInput` | `CodeInput::new(6).with_groups_of(3)`, `take_completed()`, `set_error` |
 | A rating, or an average | `StarRating` | `StarRating::new(3.5).with_halves(true)`, `with_read_only(true)`, `take_changed()` |
-| From and to on a scale | `RangeSlider` | `RangeSlider::new(min, max, low, high)`, `with_histogram`, `with_min_gap`, `range()` |
+| Group scheduling and free times | `Availability` | `Availability::new(day, &[]).with_people(calendars)`, `with_duration`, `take_selection()` |
+| From and to on a scale, trim audio or video at named cues | `RangeSlider` | `RangeSlider::new(min, max, low, high)`, `with_histogram`, `with_named_markers`, `with_kept_length`, `with_min_gap`, `range()` |
 | First and last day | `DateRangePicker` | `with_presets([("Last 7 days", DateRange::new(a, b))])`, `with_limits`, `range()` |
 | Up to eight commands round the pointer | `CommandDial::new(child, items)` | `DialItem::new("copy", "Copy", IconName::Copy)`, `take_action()`, `open()`. While `is_open()`, send it events first and paint it last |
 

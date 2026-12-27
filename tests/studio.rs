@@ -130,3 +130,40 @@ fn trim_on_cues_then_fine_tune_the_cut() {
         (0., 1.)
     );
 }
+#[test]
+fn trim_announces_the_kept_length_and_the_current_cue() {
+    exercise(
+        || {
+            RangeSlider::new(0., 120., 24., 92.)
+                .with_label("Clip")
+                .with_named_markers([(24., "Arrival"), (92., "Close")])
+                .with_kept_length(true)
+        },
+        |h, t| {
+            let r = h
+                .accessibility_tree()
+                .find_by_name("Clip, from")
+                .unwrap()
+                .bounds;
+            let pos = Point::new(r.x + r.width * 0.2, r.y + 12.);
+            assert!(h.dispatch(&Event::PointerMove(pos)).needs_repaint);
+            tap(h, t, pos);
+            let tree = h.accessibility_tree();
+            let handle = tree.find_by_name("Clip, from").unwrap();
+            assert!(handle.description.as_deref().unwrap().contains("68 kept"));
+            assert!(
+                matches!(&handle.value,Some(AccessValue::Number{text:Some(v),..}) if v.contains("Arrival"))
+            );
+            h.press_key(Key::ArrowRight);
+            assert!(
+                h.accessibility_tree()
+                    .find_by_name("Clip, from")
+                    .unwrap()
+                    .description
+                    .as_deref()
+                    .unwrap()
+                    .contains("67 kept")
+            );
+        },
+    );
+}
