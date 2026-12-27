@@ -143,6 +143,7 @@ See [`examples/phone.rs`](../examples/phone.rs) for all of them in one app, and 
 | Heatmap / Uptime / Timeline | `Heatmap`, `UptimeStrip`, `Timeline` | Keyboard-navigable, WCAG-verified |
 | Loading placeholders | `Skeleton`, `SkeletonText` | Calm shimmer respecting `motion.reduced` |
 | Agent status & activity | `StatusDot`, `StatusPill`, `ActivityRail`, `AgentCard` | `ActivityState::{Idle, Queued, Working, NeedsInput, Done, Failed}` |
+| Follow an activity stream | [`LogView`](../examples/gallery/log_view.rs) | `append` new arrivals, `set_records` after a filter or expiry. Scrolling away pauses. `take_action` reports a detail or copy request with its key. |
 
 ### Characters & Reactions
 

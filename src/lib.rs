@@ -179,6 +179,7 @@ pub use widgets::{
     VoiceCaption, VoiceEvent, VoiceSession, WindowRoot,
 };
 pub use widgets::{ConflictChoices, ConflictPart, ConflictSide};
+pub use widgets::{LogAction, LogRecord, LogView};
 // Sound made visible.
 pub use widgets::{
     ActivityCalendar, AnimatedNumber, BarChart, BarDirection, Gauge, GaugeZone, GlowFrame,

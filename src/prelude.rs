@@ -151,6 +151,7 @@ pub use crate::widgets::{
     AgentRunsVariant,
 };
 pub use crate::widgets::{ConflictChoices, ConflictPart, ConflictSide};
+pub use crate::widgets::{LogAction, LogRecord, LogView};
 // Sound made visible.
 pub use crate::widgets::{
     ActivityCalendar, AnimatedNumber, BarChart, BarDirection, Gauge, GaugeZone, GlowFrame,
