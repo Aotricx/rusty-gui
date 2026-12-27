@@ -153,6 +153,12 @@ impl SuggestionList {
         self.list.rows.forget();
         self.highlight(old.and_then(|s| self.keys.get(&s).copied()));
     }
+    /// Underlines every query word in titles and details, ignoring case. A long
+    /// detail opens near its first match. An empty query clears the marks.
+    /// This does not filter rows, change the active key or start a request.
+    pub fn set_query(&mut self, query: &str) {
+        self.list.marks = super::query::Marks::new(query);
+    }
     /// Clears old results and issues a fresh token for a delayed search.
     pub fn begin_query(&mut self) -> WidgetId {
         self.dismiss();
