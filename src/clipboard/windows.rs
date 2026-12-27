@@ -255,10 +255,10 @@ impl Open {
                 std::io::Error::last_os_error().to_string(),
             ));
         }
-        Self::open(owner)
+        Self::with_owner(owner)
     }
 
-    fn open(owner: isize) -> Result<Self, ClipboardError> {
+    fn with_owner(owner: isize) -> Result<Self, ClipboardError> {
         for _ in 0..10 {
             if unsafe { OpenClipboard(owner as Handle) } != 0 {
                 return Ok(Self(owner));
@@ -291,7 +291,7 @@ fn take(format: u32) -> Option<Vec<u8>> {
 
 impl Clipboard for WindowsClipboard {
     fn read_text(&mut self) -> Result<Option<String>, ClipboardError> {
-        let _open = Open::open(0)?;
+        let _open = Open::with_owner(0)?;
         Ok(take(CF_UNICODETEXT).map(|bytes| text_of(&bytes)))
     }
 
@@ -306,7 +306,7 @@ impl Clipboard for WindowsClipboard {
     }
 
     fn read_html(&mut self) -> Result<Option<String>, ClipboardError> {
-        let _open = Open::open(0)?;
+        let _open = Open::with_owner(0)?;
         let html = named_format("HTML Format").and_then(take);
         Ok(html.and_then(|bytes| html_fragment(&bytes)))
     }
@@ -320,7 +320,7 @@ impl Clipboard for WindowsClipboard {
     }
 
     fn read_image(&mut self) -> Result<Option<Vec<u8>>, ClipboardError> {
-        let _open = Open::open(0)?;
+        let _open = Open::with_owner(0)?;
         Ok(picture(take))
     }
 
@@ -336,7 +336,7 @@ impl Clipboard for WindowsClipboard {
     }
 
     fn read_files(&mut self) -> Result<Vec<PathBuf>, ClipboardError> {
-        let _open = Open::open(0)?;
+        let _open = Open::with_owner(0)?;
         let drop = unsafe { GetClipboardData(CF_HDROP) };
         Ok(if drop.is_null() {
             Vec::new()
