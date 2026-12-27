@@ -131,8 +131,15 @@ impl Model for UsageStream {
             .sum();
         let sep = super::report::group_separator();
         let number = |n| super::report::grouped(n, sep);
-        let mut summary = format!("{}\u{a0}tokens · {}", number(total), self.price(known));
-        if missing > 0 {
+        let no_prices = missing == self.turns.len();
+        let mut summary = if self.turns.is_empty() {
+            "No usage reported".to_owned()
+        } else if no_prices {
+            format!("{}\u{a0}tokens · Cost unknown", number(total))
+        } else {
+            format!("{}\u{a0}tokens · {}", number(total), self.price(known))
+        };
+        if missing > 0 && !no_prices {
             summary.push_str(&format!(
                 " known{}{} pending",
                 if ctx.compact { "\n" } else { " · " },
@@ -141,6 +148,7 @@ impl Model for UsageStream {
         }
         let mut r = Report::new(o, w, ctx, "Turn usage", &summary);
         let mut cumulative = 0;
+        let mut tokens = 0;
         let mut pending = 0;
         let input = data_color(t, 0);
         let output = data_color(t, 1);
@@ -196,14 +204,23 @@ impl Model for UsageStream {
             } else {
                 " · "
             };
-            let meta = format!(
-                "{price}{gap}{}\u{a0}in · {}\u{a0}out",
+            let counts = format!(
+                "{}\u{a0}in · {}\u{a0}out",
                 number(a.input.into()),
                 number(a.output.into())
             );
-            let mut detail = format!("Through this turn · {}", self.price(cumulative));
-            if pending > 0 {
-                detail.push_str(&format!(" known · {pending} pending"));
+            let meta = if no_prices {
+                counts
+            } else {
+                format!("{price}{gap}{counts}")
+            };
+            tokens += a.tokens();
+            let mut detail = format!("Through this turn · {}\u{a0}tokens", number(tokens));
+            if pending < i + 1 {
+                detail.push_str(&format!("\n{}", self.price(cumulative)));
+                if pending > 0 {
+                    detail.push_str(&format!(" known · {pending} pending"));
+                }
             }
             r.row(i, self.open == Some(i), &a.name, &meta, &detail);
             let track = r.space(s.s2);

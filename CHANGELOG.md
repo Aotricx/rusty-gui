@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **A run that goes wrong reads better.** `ToolWaterfall::set_error` shows why a call failed on its row, and `set_stopped` on `ToolWaterfall` and `Plan` shows where a run ended early. More than six tool calls are now shown a page at a time, with arrows and a filter for failures. `UsageStream` says the cost is unknown instead of `$0.00` when no price has arrived. `HandoffCard` names the transfer that failed next to its button. `HandoffGraph` counts failed agents and shows a long name whole. No host changes are needed.
 - **`Dialog::with_fitted_content`** sizes a dialog or phone sheet to its own actions. They line up with the title and scroll when space is short.
 - **`List::set_row_avatar_pair`** places two overlapping faces in a group row. The row keeps its usual keyboard and pointer actions.
 - **`IconButton::with_avatar`** makes a button of a face, for the menu of the person who uses the app, and `set_avatar` changes it after a new photo or status.

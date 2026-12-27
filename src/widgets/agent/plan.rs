@@ -40,6 +40,7 @@ pub struct Plan {
     steps: Vec<PlanStep>,
     open: bool,
     streaming: bool,
+    stopped: Option<String>,
     phase: f32,
 }
 
@@ -58,6 +59,7 @@ impl Plan {
             steps: Vec::new(),
             open: true,
             streaming: false,
+            stopped: None,
             phase: 0.,
         }
     }
@@ -81,6 +83,12 @@ impl Plan {
     pub fn with_streaming(mut self, streaming: bool) -> Self {
         self.streaming = streaming;
         self
+    }
+    /// Says that the run ended early, with a short public reason or an empty one. Steps that were
+    /// working or waiting show as stopped and queued ones as not started. The steps keep their
+    /// states, so `None` shows them live again. This never cancels any work.
+    pub fn set_stopped(&mut self, reason: Option<&str>) {
+        self.stopped = reason.map(super::workbench::one_line);
     }
     /// Sets whether the body is visible.
     #[must_use]
@@ -196,7 +204,8 @@ impl Model for Plan {
             (head.width - pw - s.s2).max(0.),
             head.height,
         );
-        if self.streaming {
+        let live = self.streaming && self.stopped.is_none();
+        if live {
             d.shimmer(title, &self.title, m.copy, self.phase);
         } else {
             d.text(title, &self.title, m.copy, p.text);
@@ -213,9 +222,24 @@ impl Model for Plan {
             p.muted,
         );
         y += m.row;
+        let tx = ix + s.s2 + m.icon + s.s2;
+        let tw = (ix + iw - tx - s.s2).max(1.);
+        // A closed card has to say it too.
+        if let Some(reason) = &self.stopped {
+            let top = y + s.s1;
+            let line = font::line_height(m.label);
+            d.strong(Rect::new(tx, top, tw, line), "Stopped", m.label, p.text);
+            y = top + line;
+            let mut says = "Stopped".to_owned();
+            if !reason.trim().is_empty() {
+                y += s.s1;
+                y += d.para(tx, y, tw, reason, m.copy, p.muted);
+                says = format!("Stopped · {reason}");
+            }
+            super::workbench::announce(&mut d, 4, Rect::new(tx, top, tw, y - top), &says);
+            y += s.s2;
+        }
         if self.open {
-            let tx = ix + s.s2 + m.icon + s.s2;
-            let tw = (ix + iw - tx - s.s2).max(1.);
             if !self.revision.is_empty() {
                 let start = y + s.s2;
                 y = start;
@@ -247,6 +271,16 @@ impl Model for Plan {
                     super::workbench::tag(&mut d, tx + tw - tag, y + lh * 0.5, "New", p.text, t);
                     width = (tw - tag - s.s2).max(1.);
                 }
+                let cut = self.stopped.is_some()
+                    && matches!(
+                        step.state,
+                        ActivityState::Working | ActivityState::NeedsInput
+                    );
+                let state = match step.state {
+                    _ if cut => "Stopped",
+                    ActivityState::Queued if self.stopped.is_some() => "Not started",
+                    state => state.label(),
+                };
                 let h = d.para(
                     tx,
                     y,
@@ -264,19 +298,17 @@ impl Model for Plan {
                     Stop::new(
                         1000 + index as u64,
                         row,
-                        format!(
-                            "{}, {}{}",
-                            step.text,
-                            step.state.label(),
-                            if new { ", New" } else { "" }
-                        ),
+                        format!("{}, {}{}", step.text, state, if new { ", New" } else { "" }),
                     )
                     .passive(AccessRole::ListItem),
                 );
-                d.status(
-                    Point::new(ix + s.s2 + m.icon * 0.5, y + lh * 0.5),
-                    step.state,
-                );
+                let mark = Point::new(ix + s.s2 + m.icon * 0.5, y + lh * 0.5);
+                if cut {
+                    let r = Rect::new(mark.x - m.icon * 0.5, mark.y - m.icon * 0.5, m.icon, m.icon);
+                    d.icon(r, IconName::Stop, p.muted);
+                } else {
+                    d.status(mark, step.state);
+                }
                 y += h.max(lh) + s.s1;
             }
             if !self.removed.is_empty() {
@@ -348,10 +380,11 @@ impl Model for Plan {
         EventResponse::HANDLED_REPAINT
     }
     fn tick(&mut self, dt_ms: f32, ctx: &UiContext<'_>) -> EventResponse {
-        tick_phase(&mut self.phase, dt_ms, self.streaming, ctx)
+        let live = self.streaming && self.stopped.is_none();
+        tick_phase(&mut self.phase, dt_ms, live, ctx)
     }
     fn animating(&self, ctx: &UiContext<'_>) -> bool {
-        self.streaming && !ctx.theme.motion.reduced
+        self.streaming && self.stopped.is_none() && !ctx.theme.motion.reduced
     }
 }
 model_widget!(Plan);

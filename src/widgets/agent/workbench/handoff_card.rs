@@ -177,27 +177,50 @@ impl Model for HandoffCard {
             y += s.s3;
         }
         r.y = y;
-        if !self.error.is_empty() {
-            let h = r.doc.para(r.x, r.y, r.w, &self.error, r.m.copy, p.danger);
-            announce(&mut r.doc, 6, Rect::new(r.x, r.y, r.w, h), &self.error);
-            r.y += h + s.s3;
-        }
         let name = if self.mine { "Hand back" } else { "Take over" };
         let look = if self.mine {
             ButtonVariant::Secondary
         } else {
             ButtonVariant::Primary
         };
-        let mut button = r.space(r.m.row);
-        if !ctx.compact {
-            button.width = super::button_width(name, &r.m, ctx).min(button.width);
-            button.x = r.x + r.w - button.width;
+        let bw = super::button_width(name, &r.m, ctx);
+        let stacked = ctx.compact || r.w < bw + s.s8 * 9.;
+        let mut failure = String::new();
+        if !self.error.is_empty() {
+            let title = if self.mine {
+                "Couldn’t hand back"
+            } else {
+                "Couldn’t take over"
+            };
+            failure = format!("{title}. {}", self.error);
+            let width = if stacked { r.w } else { r.w - bw - s.s4 };
+            let top = r.y;
+            let lh = font::line_height(r.m.label);
+            r.doc
+                .strong(Rect::new(r.x, top, width, lh), title, r.m.label, p.danger);
+            let h = r
+                .doc
+                .para(r.x, top + lh + s.s1, width, &self.error, r.m.copy, p.text);
+            let rect = Rect::new(r.x, top, width, lh + s.s1 + h);
+            announce(&mut r.doc, 6, rect, &failure);
+            r.y = if stacked {
+                rect.bottom() + s.s3
+            } else {
+                (rect.bottom() - r.m.row).max(top)
+            };
         }
-        r.doc.stop(
-            Stop::new(self.key(), button, name)
-                .chrome(Chrome::Button(look))
-                .disabled(self.pending),
-        );
+        let mut button = r.space(r.m.row);
+        if !stacked {
+            button.width = bw;
+            button.x = r.x + r.w - bw;
+        }
+        let mut action = Stop::new(self.key(), button, name)
+            .chrome(Chrome::Button(look))
+            .disabled(self.pending);
+        if !failure.is_empty() {
+            action = action.described(failure);
+        }
+        r.doc.stop(action);
         r.finish()
     }
 }
