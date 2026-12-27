@@ -19,15 +19,15 @@ pub enum Rsvp {
 /// An interval on a single day in the host's display time zone.
 #[derive(Debug, Clone)]
 pub struct Meeting {
-    id: String,
-    title: String,
+    pub(super) id: String,
+    pub(super) title: String,
     date: SimpleDate,
-    start: u16,
-    end: u16,
-    online: bool,
-    location: String,
+    pub(super) start: u16,
+    pub(super) end: u16,
+    pub(super) online: bool,
+    pub(super) location: String,
     attendees: Vec<String>,
-    response: Rsvp,
+    pub(super) response: Rsvp,
 }
 impl Meeting {
     /// Start and exclusive end are minutes from midnight, with 1440 allowed as the end.

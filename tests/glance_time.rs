@@ -280,3 +280,93 @@ fn a_moved_clock_still_goes_on() {
     assert_eq!(h.widget.shown(), 1_772_992_800 + 3661);
     assert!(hears(&mut h, "Home 8:01 PM"));
 }
+
+/// A review with a walk to it, a call at the same time, and one in the afternoon.
+fn work() -> Vec<Meeting> {
+    let date = SimpleDate {
+        year: 2027,
+        month: 3,
+        day: 8,
+    };
+    let meeting = |id: &str, from, to| Meeting::new(id, format!("The {id}"), date, from, to);
+    let review = meeting("review", 625, 685).unwrap();
+    vec![
+        meeting("budget", 795, 840).unwrap().online(),
+        review.with_location("Harbor House"),
+        meeting("standup", 645, 660).unwrap().online(),
+        meeting("party", 610, 700)
+            .unwrap()
+            .with_response(Rsvp::Declined),
+    ]
+}
+fn at(minute: u16) -> NextMeeting {
+    NextMeeting::new(minute, work()).with_travel("review", secs(18 * 60))
+}
+
+#[test]
+fn a_meeting_stands_right_in_every_size_and_state_through_the_day() {
+    // Before it, while it runs, shortly before the next one.
+    for minute in [590, 650, 790] {
+        everywhere_moving(true, |size, state| {
+            at(minute).with_size(size).with_state(state)
+        });
+    }
+    everywhere_moving(false, |size, state| {
+        at(900).with_size(size).with_state(state)
+    });
+    // Many at the same time, with long names.
+    everywhere_moving(true, |size, state| {
+        let many = (0..7).map(|i| {
+            let name = format!("Planning of the summer party, group {i}");
+            let date = work()[0].date();
+            Meeting::new(i.to_string(), name, date, 600 + i * 10, 700).unwrap()
+        });
+        NextMeeting::new(595, many)
+            .with_size(size)
+            .with_state(state)
+    });
+}
+
+#[test]
+fn the_card_says_when_to_leave_and_then_shows_what_comes_next() {
+    let size = GlanceSize::Large;
+    for (minute, words, id) in [
+        (590, "35 min, The review", Some("review")),
+        (590, "Leave in 17 min", Some("review")),
+        (590, "Also: The standup", Some("review")),
+        (608, "Leave now", Some("review")),
+        (630, "Now, The review", Some("review")),
+        (786, "9 min, The budget", Some("budget")),
+        (840, "Nothing more today", None),
+    ] {
+        let mut h = host(at(minute).with_size(size), size);
+        assert!(hears(&mut h, words), "{minute}: {words}");
+        assert!(!hears(&mut h, "party"), "a declined one is not shown");
+        assert_eq!(h.widget.current(), id, "{minute}");
+    }
+}
+
+#[test]
+fn the_button_opens_the_call_or_shows_the_way() {
+    for size in SIZES {
+        let mut h = host(at(590).with_size(size), size);
+        h.click_on("Show the way").unwrap();
+        let way = MeetingAction::Route("review".into());
+        assert_eq!(h.widget.take_action(), Some(way));
+        h.widget.set_now(790);
+        h.layout();
+        h.click_on("Join").unwrap();
+        let call = MeetingAction::Join("budget".into());
+        assert_eq!(h.widget.take_action(), Some(call));
+        assert_eq!(h.widget.take_action(), None);
+    }
+}
+
+#[test]
+fn the_minutes_until_a_meeting_run_down_by_themselves() {
+    let size = GlanceSize::Small;
+    let mut h = host(at(790).with_size(size), size);
+    assert!(hears(&mut h, "5 min"));
+    pass(&mut h, 61);
+    assert!(hears(&mut h, "4 min"));
+}

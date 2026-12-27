@@ -99,6 +99,8 @@ pub use thermostat::*;
 
 mod alarm_card;
 pub use alarm_card::*;
+mod next_meeting;
+pub use next_meeting::*;
 mod time_parts;
 mod timer_card;
 pub use timer_card::*;
