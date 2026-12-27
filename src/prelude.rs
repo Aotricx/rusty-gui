@@ -99,6 +99,7 @@ pub use crate::tree::{
 pub use crate::widget::{
     LayerEntry, LayerKind, LayerStack, Shared, UiContext, Widget, WidgetId, shared,
 };
+pub use crate::widgets::agent::quota_window::{QuotaWindow, ResetState};
 pub use crate::widgets::agent::workbench::{
     AnswerState, AnswerVote, CatalogTool, CompareEvent, ComparedAnswer, ComputerStep,
     ComputerSteps, ComputerStepsEvent, CostEvent, CostMeter, CostOutlook, EvalBoard, EvalCase,

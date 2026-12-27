@@ -15,6 +15,9 @@ fn main() -> Result<(), String> {
         .with_params([("Access", "Read only")])
         .with_icon(IconName::File);
     previous.set_not_run("A previous request expired.");
+    let mut quota = QuotaWindow::new("Daily allowance").with_unit("actions");
+    quota.set_usage(32, Some(50));
+    quota.set_reset("in 3 hours · 16:00", ResetState::Current);
     let page = Column::new()
         .with_gap(theme.spacing.s4)
         .push(
@@ -22,6 +25,7 @@ fn main() -> Result<(), String> {
                 .with_scale(1.5)
                 .weight(FontWeight::SemiBold),
         )
+        .push(quota)
         .push(previous)
         .push(
             Confirmation::new(
