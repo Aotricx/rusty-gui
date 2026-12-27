@@ -603,3 +603,77 @@ fn a_row_that_fills_does_so_however_deep_it_stands_in_columns() {
     let mut host = HeadlessHost::new(screen, Theme::default_dark(), 640, 300, 1., false);
     assert_eq!(place(&mut host, "Edit").right(), 640. - 24.);
 }
+
+#[test]
+fn a_page_longer_than_the_window_keeps_its_margin_and_its_bar_beside_it() {
+    for (width, margin) in [(640, 24.), (390, 16.)] {
+        let mut page = Column::new();
+        for n in 0..40 {
+            page = page.push_sized(Button::new(format!("Row {n}")), wide());
+        }
+        let screen = WindowRoot::scrolling(page);
+        let mut host = HeadlessHost::new(screen, Theme::default_dark(), width, 400, 1., false);
+        let right = width as f32;
+        let first = place(&mut host, "Row 0");
+        assert_eq!(
+            (first.x, first.y, first.right()),
+            (margin, margin, right - margin)
+        );
+        let bar = host.widget.child.vertical_scrollbar().unwrap();
+        assert_eq!(bar.track.right(), right);
+        assert_eq!(host.audit(), []);
+        // What is far down is brought into view before it is clicked.
+        host.click_on("Row 39").unwrap();
+        let last = place(&mut host, "Row 39");
+        assert!(last.bottom() <= 400., "{last:?}");
+        host.dispatch(&Event::Scroll {
+            pos: Point::new(100., 100.),
+            delta_x: 0.,
+            delta_y: 9999.,
+            modifiers: Modifiers::default(),
+        });
+        assert_eq!(place(&mut host, "Row 39").bottom(), 400. - margin);
+    }
+}
+
+fn wide() -> Sizing {
+    Sizing::shrink().with_width(Length::Fill)
+}
+
+#[test]
+fn what_hangs_over_the_edge_of_a_scroll_area_is_whole_until_it_is_scrolled_away() {
+    /// Paints four pixels beyond its place, as a focus ring does.
+    struct Ring(Space);
+    impl Widget for Ring {
+        fn id(&self) -> WidgetId {
+            self.0.id()
+        }
+        fn measure(&self, c: Constraints, ctx: &UiContext<'_>) -> Size {
+            self.0.measure(c, ctx)
+        }
+        fn layout(&mut self, r: Rect, ctx: &UiContext<'_>) -> LayoutNode {
+            self.0.layout(r, ctx)
+        }
+        fn paint(&self, canvas: &mut Canvas<'_>, ctx: &UiContext<'_>) {
+            let area = Rect::new(20., 20., 100., 400.).inflate(4.);
+            canvas.fill_rect(area, ctx.theme.palette.danger);
+        }
+        fn handle_event(&mut self, _: &Event, _: &UiContext<'_>) -> EventResponse {
+            EventResponse::IGNORED
+        }
+    }
+    let area = Scrollable::new(Ring(Space::fixed(100., 400.)));
+    let theme = Theme::default_dark();
+    let mut host =
+        HeadlessHost::new(area, theme.clone(), 140, 140, 1., false).with_padding(Insets::all(20.));
+    let painted =
+        |host: &mut HeadlessHost<_>, x, y| host.render().pixel(x, y) == theme.palette.danger;
+    assert!(painted(&mut host, 17, 60) && painted(&mut host, 60, 17));
+    assert!(
+        !painted(&mut host, 60, 123),
+        "there is more below, so it ends here"
+    );
+    host.widget.scroll_pages(1.);
+    host.layout();
+    assert!(!painted(&mut host, 60, 17));
+}

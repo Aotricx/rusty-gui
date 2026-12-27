@@ -1,5 +1,5 @@
 //! The outermost widget of an application window.
-use super::{dialog::Dialog, dialog::DialogResult, themer::effective};
+use super::{dialog::Dialog, dialog::DialogResult, scrollable::Scrollable, themer::effective};
 use crate::{
     AccessAction, Canvas, Constraints, Event, EventResponse, Insets, Key, LayoutNode, Point, Rect,
     Size, Theme, UiContext, Widget, WidgetId, WidgetRole,
@@ -12,6 +12,12 @@ const BEYOND: f32 = 1000.;
 /// Narrower than this a window is laid out for a finger. The widest phones have 480 upright, and a
 /// small window on a desktop keeps targets for a mouse.
 const PHONE: f32 = 500.;
+
+/// The room between the edge of a window and its content.
+pub(super) fn window_margin(c: &UiContext<'_>) -> f32 {
+    let spacing = c.theme.spacing;
+    if c.compact { spacing.s4 } else { spacing.s6 }
+}
 
 type React<W> = Box<dyn FnMut(&mut WindowRoot<W>, &Event)>;
 
@@ -67,6 +73,25 @@ pub struct WindowRoot<W> {
     tick: bool,
     focus: Option<WidgetId>,
     taken: bool,
+}
+
+impl<W: Widget> WindowRoot<Scrollable<W>> {
+    /// Shows a page that scrolls as a whole once it is longer than the window.
+    ///
+    /// The margin scrolls along and the bar stands at the edge of the window, so nothing of the
+    /// page lies below it. A list or a table that fills the window scrolls by itself: give that to
+    /// [`Self::new`].
+    ///
+    /// ```
+    /// use rusty_gui::prelude::*;
+    ///
+    /// let page = Column::new().push(PageHeader::new("Settings"));
+    /// let screen: WindowRoot<Scrollable<Column>> = WindowRoot::scrolling(page);
+    /// # drop(screen);
+    /// ```
+    pub fn scrolling(page: W) -> Self {
+        Self::new(Scrollable::page(page)).with_margin(0.)
+    }
 }
 
 impl<W: Widget> WindowRoot<W> {
@@ -283,10 +308,7 @@ impl<W: Widget> Widget for WindowRoot<W> {
         self.window = window_viewport().unwrap_or(r);
         let theme = self.chosen(c).into_owned();
         let mut ctx = self.themed(&theme, c);
-        let spacing = theme.spacing;
-        let margin = self
-            .margin
-            .unwrap_or(if ctx.compact { spacing.s4 } else { spacing.s6 });
+        let margin = self.margin.unwrap_or_else(|| window_margin(&ctx));
         // What scrolls down to the edge makes room for the bar of a phone itself.
         let mut safe = safe_area();
         safe.bottom *= f32::from(margin > 0.);
