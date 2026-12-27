@@ -3,28 +3,24 @@ use super::Make;
 use rusty_gui::prelude::*;
 
 pub fn pots() -> PlantCare {
-        PlantCare::new([
-            HousePlant::new("Monstera", PlantKind::Leafy, 54.)
-                .with_next("in 4 days")
-                .with_light("Bright"),
-            HousePlant::new("Fern", PlantKind::Fern, 19.)
-                .with_next("Today")
-                .with_light("Shade"),
-            HousePlant::new("Cactus", PlantKind::Cactus, 22.)
-                .with_next("in 9 days")
-                .with_light("Full sun"),
-            HousePlant::new("Daisies", PlantKind::Flower, 61.)
-                .with_next("in 2 days")
-                .with_light("Bright"),
-        ])
+    PlantCare::new([
+        HousePlant::new("Monstera", PlantKind::Leafy, 54.)
+            .with_next("in 4 days")
+            .with_light("Bright"),
+        HousePlant::new("Fern", PlantKind::Fern, 19.)
+            .with_next("Today")
+            .with_light("Shade"),
+        HousePlant::new("Cactus", PlantKind::Cactus, 22.)
+            .with_next("in 9 days")
+            .with_light("Full sun"),
+        HousePlant::new("Daisies", PlantKind::Flower, 61.)
+            .with_next("in 2 days")
+            .with_light("Bright"),
+    ])
 }
 
 fn plants(size: GlanceSize, state: GlanceState) -> Box<dyn Widget> {
-    Box::new(
-        pots()
-            .with_size(size)
-        .with_state(state),
-    )
+    Box::new(pots().with_size(size).with_state(state))
 }
 /// One that is well, and beside it one that is not.
 fn plants_well(size: GlanceSize, state: GlanceState) -> Box<dyn Widget> {
