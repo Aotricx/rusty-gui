@@ -76,6 +76,27 @@ pub fn terminate_process_group(pgid: u32) -> io::Result<()> {
     }
 }
 
+/// The processes that run in the group of `pgid`, a process id from [`spawn_group_leader`], the
+/// leader included while it runs. On Windows these are the processes of its job: what the leader
+/// starts joins it and stays, whatever becomes of the process that started it. On Unix a process
+/// that moved to another group or session is not listed; a marker in the environment finds those,
+/// see [`proctable`](super::proctable).
+///
+/// # Errors
+/// `NotFound` when no job of this id is registered (Windows), or the OS error.
+pub fn process_group_members(pgid: u32) -> io::Result<Vec<u32>> {
+    #[cfg(windows)]
+    {
+        windows_impl::process_group_members(pgid)
+    }
+    #[cfg(not(windows))]
+    {
+        let rows = super::proctable::list(None)?;
+        let of_group = rows.iter().filter(|row| row.pgid == Some(pgid));
+        Ok(of_group.map(|row| row.pid).collect())
+    }
+}
+
 /// Asks one process (not its group) to terminate: `SIGTERM` on Unix; on Windows, which has
 /// no polite request, the process is terminated with `TerminateProcess`. A job registered by
 /// [`spawn_group_leader`] is left alone; use [`terminate_process_group`] for the tree.
@@ -921,6 +942,10 @@ mod windows_impl {
             }
             Ok(())
         }
+        /// The ids of the processes in the job.
+        pub(crate) fn members(&self) -> io::Result<Vec<u32>> {
+            job_members((self.0).0)
+        }
         /// Terminates every process in the job.
         pub(crate) fn terminate(&self) -> io::Result<()> {
             // SAFETY: valid job handle.
@@ -1047,6 +1072,58 @@ mod windows_impl {
         let mut code = 0u32;
         // SAFETY: valid process handle and a writable exit-code slot.
         unsafe { GetExitCodeProcess(process.0, &mut code) != 0 && code == STILL_ACTIVE }
+    }
+
+    /// See [`process_group_members`](super::process_group_members).
+    pub fn process_group_members(pgid: u32) -> io::Result<Vec<u32>> {
+        let jobs = jobs().lock().unwrap_or_else(|p| p.into_inner());
+        match jobs.get(&pgid) {
+            Some(job) => job_members(job.0),
+            None => Err(io::Error::new(io::ErrorKind::NotFound, "no such job")),
+        }
+    }
+
+    /// The ids of the processes in `job`.
+    fn job_members(job: Handle) -> io::Result<Vec<u32>> {
+        const WORD: usize = std::mem::size_of::<usize>();
+        // JOBOBJECT_BASIC_PROCESS_ID_LIST: two u32 counts, then one pointer-sized id each.
+        let head = 8 / WORD;
+        let mut room = 32;
+        for _ in 0..8 {
+            let mut list = vec![0usize; head + room];
+            let mut returned = 0u32;
+            // SAFETY: `list` is a live buffer of the length passed, aligned for its ids.
+            let ok = unsafe {
+                QueryInformationJobObject(
+                    job,
+                    JOB_OBJECT_BASIC_PROCESS_ID_LIST_CLASS,
+                    list.as_mut_ptr().cast(),
+                    (list.len() * WORD) as u32,
+                    &mut returned,
+                )
+            };
+            // The counts are filled in even when the ids do not fit.
+            let error = io::Error::last_os_error();
+            let counts: Vec<u8> = list
+                .iter()
+                .take(head)
+                .flat_map(|w| w.to_ne_bytes())
+                .collect();
+            let count = |at: usize| {
+                let bytes = counts.get(at..at + 4).and_then(|b| b.try_into().ok());
+                bytes.map_or(0, u32::from_ne_bytes) as usize
+            };
+            let (assigned, listed) = (count(0), count(4));
+            if ok != 0 && listed >= assigned {
+                let ids = list.iter().skip(head).take(listed);
+                return Ok(ids.map(|id| *id as u32).collect());
+            }
+            if ok == 0 && error.raw_os_error() != Some(ERROR_MORE_DATA) {
+                return Err(error);
+            }
+            room = assigned.max(room) + 32;
+        }
+        Err(io::Error::other("the job kept growing"))
     }
 
     fn job_has_processes(job: Handle) -> bool {
