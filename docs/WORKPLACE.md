@@ -64,3 +64,10 @@ original recipient.
 Open **Two questions about the opening** in Drafts to compare the copies on
 this device and the mail server. Check the sender, recipients and attachments
 before choosing one. **Keep both** saves two messages you can edit separately.
+
+## Version history
+
+Use the clock in a text file or note. Try **Announcement.md** in Press or
+**Opening checklist** in Notes. Choose a date to compare earlier and current
+text side by side, or line by line on a phone. Restoring makes a new revision
+so the previous text is still available.

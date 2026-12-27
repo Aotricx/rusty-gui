@@ -75,6 +75,8 @@ pub struct Files {
     folder: Option<u64>,
     parent: Option<u64>,
     sharing: Option<super::sharing::Sharing>,
+    history: Shared<IconButton>,
+    displayed: Option<&'static str>,
     share: Shared<IconButton>,
     incoming: Shared<IconButton>,
     folder_share: Shared<IconButton>,
@@ -178,6 +180,8 @@ impl Files {
             folder: None,
             parent: None,
             sharing: None,
+            history: shared(IconButton::new(IconName::Clock, "File history")),
+            displayed: None,
             share: shared(IconButton::new(IconName::People, "Share file")),
             incoming: shared(IconButton::new(IconName::People, "Shared with me")),
             folder_share: shared(IconButton::new(IconName::People, "Share folder")),
@@ -345,7 +349,11 @@ impl Files {
                     ImageViewport::new(pixels.clone()).with_alt(&file.name),
                 );
             }
-            Stored::Words(text) => put(&self.aside, MarkdownView::new(text)),
+            Stored::Words(text) => {
+                tools = tools.push(self.history.clone());
+                put(&self.aside, MarkdownView::new(text));
+                self.displayed = Some(text);
+            }
             Stored::Sheet(rows) => {
                 let shape = (rows.len(), rows.first().map_or(0, |r| r.len()));
                 put(
@@ -870,6 +878,12 @@ impl Screen for Files {
         }
         if let Some(id) = self.open {
             if let Some(file) = data.file(id).filter(|f| f.parent == self.folder) {
+                if let Stored::Words(text) = file.what {
+                    if self.displayed != Some(text) {
+                        put(&self.aside, MarkdownView::new(text));
+                        self.displayed = Some(text);
+                    }
+                }
                 self.columns
                     .borrow_mut()
                     .set_title(self.index() + 1, &file.name);
@@ -939,6 +953,11 @@ impl Screen for Files {
         super::sharing::Sharing::react(&mut self.sharing, &self.desk, root);
         if self.incoming.borrow_mut().was_clicked() {
             self.desk.go(Target::Page("shared", 0));
+        }
+        if self.history.borrow_mut().was_clicked() {
+            if let Some(id) = self.open {
+                self.desk.go(Target::Page("history", id));
+            }
         }
         if self.share.borrow_mut().was_clicked() {
             if let Some(id) = self.open {

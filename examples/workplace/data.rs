@@ -445,6 +445,7 @@ pub struct Data {
     pub shares: super::sharing::Shares,
     pub managers: super::members::Managers,
     pub invitations: super::shared::Invitations,
+    pub versions: super::history::Versions,
     pub settings: Settings,
     pub online: bool,
     /// Counts every change, so a screen knows when to show itself anew.
@@ -471,6 +472,7 @@ impl Data {
             shares: Default::default(),
             managers: Default::default(),
             invitations: Default::default(),
+            versions: Default::default(),
             settings: Settings {
                 text: 1.,
                 desktop_alerts: true,

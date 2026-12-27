@@ -36,6 +36,7 @@ struct Editor {
     id: u64,
     note: Shared<LiveNote>,
     byline: Shared<Text>,
+    history: Shared<IconButton>,
     share: Shared<IconButton>,
     delete: Shared<IconButton>,
     add: Shared<MenuButton>,
@@ -67,6 +68,7 @@ impl Editor {
                     .push(add.clone())
                     .push(delete.clone()),
             ),
+            history: tool(IconName::Clock, "Note history"),
             share,
             add,
             options: vec![],
@@ -430,6 +432,7 @@ impl Notes {
                 super::sharing::centered(editor.byline.clone()),
                 Sizing::fill(),
             )
+            .push(editor.history.clone())
             .push(editor.share.clone());
         put(&self.tools, editor.actions.clone());
         let page_content = Column::new()
@@ -459,6 +462,10 @@ impl Screen for Notes {
     fn react(&mut self, root: &mut Root, event: &Event) {
         super::sharing::Sharing::react(&mut self.sharing, &self.desk, root);
         if let Some(editor) = &self.editor {
+            if editor.history.borrow_mut().was_clicked() {
+                self.desk.go(Target::Page("history", editor.id));
+                return;
+            }
             if editor.share.borrow_mut().was_clicked() {
                 self.share(editor.id);
             }
