@@ -22,6 +22,8 @@ mod notes;
 mod search;
 #[path = "workplace/settings.rs"]
 mod settings;
+#[path = "workplace/sharing.rs"]
+mod sharing;
 
 fn start(screen: &str, theme: Theme, compact: bool) -> (HeadlessHost<Root>, app::data::Store) {
     let App {

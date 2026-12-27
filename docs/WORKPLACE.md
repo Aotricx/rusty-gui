@@ -28,3 +28,14 @@ In Chat or Mail, **Save** puts a copy in the top level of Files. **Undo** remove
 that copy. In a note, use **Add** and choose the picture by name. **Preview** opens
 an available sample file without making a copy. Some sample attachments only have
 a name and size and cannot be previewed.
+
+## Sharing and guest links
+
+Open a file, folder or note and choose the people icon. Find a person or group
+by name, choose **View** or **Edit** and press **Add**. Change access in the
+list or use the cross to remove an invitation. Folder access extends to its
+contents, and group access follows the current membership.
+
+**Guest view** shows what someone without an invitation can read. Turn on
+**Anyone with the link** to give guests read-only access. Turning it off retires
+that link. The links work inside the example only.

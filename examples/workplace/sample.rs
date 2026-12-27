@@ -1137,6 +1137,7 @@ pub fn sample() -> Data {
             problem: None,
         },
     ];
+    super::sharing::sample(&mut data);
     data.extensions = extensions();
     data
 }

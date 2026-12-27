@@ -74,6 +74,9 @@ pub struct Files {
     columns: Shared<PageColumns>,
     folder: Option<u64>,
     parent: Option<u64>,
+    sharing: Option<super::sharing::Sharing>,
+    share: Shared<IconButton>,
+    folder_share: Shared<IconButton>,
     path: Shared<MenuButton>,
     list: Shared<FileCollection>,
     order: Vec<u64>,
@@ -173,6 +176,9 @@ impl Files {
             columns: columns.clone(),
             folder: None,
             parent: None,
+            sharing: None,
+            share: shared(IconButton::new(IconName::People, "Share file")),
+            folder_share: shared(IconButton::new(IconName::People, "Share folder")),
             path: shared(MenuButton::new("Path", [])),
             list: list.clone(),
             order: vec![],
@@ -245,7 +251,9 @@ impl Files {
                     .map(|f| MenuItem::action(f.id.to_string(), &f.name)),
             );
             *self.path.borrow_mut() = MenuButton::new("Path", choices);
-            header = header.push(self.path.clone());
+            header = header
+                .push(self.path.clone())
+                .push(self.folder_share.clone());
         }
         header = header.push(self.new_upload.clone());
         let body = Column::new()
@@ -271,6 +279,9 @@ impl Files {
         self.refresh();
     }
 
+    pub fn share(&mut self, id: u64, guest: bool) {
+        self.sharing = Some(super::sharing::Sharing::open(&self.desk, id, guest));
+    }
     fn index(&self) -> usize {
         usize::from(self.folder.is_some())
     }
@@ -345,7 +356,10 @@ impl Files {
                 ),
             ),
         }
-        put(&self.aside_tools, tools.push(self.close_slot.clone()));
+        put(
+            &self.aside_tools,
+            tools.push(self.share.clone()).push(self.close_slot.clone()),
+        );
         let mut columns = self.columns.borrow_mut();
         columns.set_title(self.index() + 1, file.name);
         columns.show(self.index() + 1);
@@ -557,10 +571,15 @@ fn count(n: usize) -> String {
     }
 }
 
+pub fn pdf(id: u64) -> PdfView {
+    let bytes = if id == 412 { LIGHTS } else { GUIDE };
+    PdfView::new(PdfReader::from_bytes(bytes.to_vec()))
+}
+
 impl Reader {
     fn new(id: u64, marks: &mut HashMap<u64, Vec<PdfMark>>) -> Self {
         let bytes = if id == 412 { LIGHTS } else { GUIDE };
-        let mut view = PdfView::new(PdfReader::from_bytes(bytes.to_vec()));
+        let mut view = pdf(id);
         let notes = marks.entry(id).or_insert_with(|| {
             let Ok(document) = PdfDocument::open(bytes.to_vec()) else {
                 return vec![];
@@ -910,6 +929,17 @@ impl Screen for Files {
     }
 
     fn react(&mut self, root: &mut Root, event: &Event) {
+        super::sharing::Sharing::react(&mut self.sharing, &self.desk, root);
+        if self.share.borrow_mut().was_clicked() {
+            if let Some(id) = self.open {
+                self.share(id, false);
+            }
+        }
+        if self.folder_share.borrow_mut().was_clicked() {
+            if let Some(id) = self.folder {
+                self.share(id, false);
+            }
+        }
         // The built-in Back button already closes a full-page preview.
         let beside = self.columns.borrow().visible().len() > 1;
         if beside != (self.close_slot.id() == self.close.id()) {

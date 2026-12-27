@@ -33,6 +33,8 @@ pub mod assistant;
 pub mod calendar;
 #[path = "chat.rs"]
 pub mod chat;
+#[path = "sharing.rs"]
+pub mod sharing;
 // The model answers for all screens. Not each program that uses it needs all of it.
 #[allow(dead_code)]
 #[path = "data.rs"]
@@ -71,6 +73,10 @@ use std::{
 
 /// The names `--snapshot` takes, and what each shows.
 pub const SCREENS: &[(&str, &str)] = &[
+    ("sharing", "Share an announcement"),
+    ("guest", "The announcement as a guest sees it"),
+    ("share-folder", "Share a folder"),
+    ("share-note", "Share a note"),
     ("home", "What today brings"),
     ("chat", "A group with a long history"),
     ("mail", "The inbox"),
@@ -378,14 +384,20 @@ pub fn open(screen: &str) -> App {
         _ => {}
     }
     let (assistant, assistant_view) = assistant::Assistant::new(desk.clone());
-    let (files, files_view) = files::Files::new(desk.clone());
+    let (mut files, files_view) = files::Files::new(desk.clone());
     let (home, home_view) = home::Home::new(desk.clone());
     let (chat, chat_view) = chat::Chats::new(desk.clone());
     let (mail, mail_view) = mail::Mails::new(desk.clone());
     let (notifications, alerts) = search::Notifications::new(desk.clone());
     let (settings, settings_view) = settings::Settings::new(desk.clone(), screen);
-    let (notes, notes_view) = notes::Notes::new(desk.clone());
+    let (mut notes, notes_view) = notes::Notes::new(desk.clone());
     let (calendar, calendar_view) = calendar::Schedule::new(desk.clone(), screen);
+    match screen {
+        "sharing" | "guest" => files.share(431, screen == "guest"),
+        "share-folder" => files.share(401, false),
+        "share-note" => notes.share(301),
+        _ => {}
+    }
     let more = shared(
         List::new(
             PLACES[BAR.len()..]
@@ -501,6 +513,10 @@ pub fn open(screen: &str) -> App {
         "extension" | "failed-extension" => desk.go(Target::Place("extensions")),
         "approval" => desk.go(Target::Thread(501)),
         "answer" => desk.go(Target::Thread(504)),
+        "sharing" => desk.go(Target::File(431)),
+        "guest" => desk.go(Target::File(431)),
+        "share-folder" => desk.go(Target::File(401)),
+        "share-note" => desk.go(Target::Note(301)),
         "picture" => desk.go(Target::File(413)),
         "pdf" => desk.go(Target::File(405)),
         "chat" => desk.go(Target::Chat("exhibition", None)),
