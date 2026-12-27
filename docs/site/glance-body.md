@@ -69,6 +69,12 @@ language or other units of time.
 
 See how close the goals of the day are, and look back at the days before.
 
+```shot
+name: widget-activity
+frame: window
+alt: Three goals of the day as open rings, small, medium and large, with the days of the week to choose from
+```
+
 ```rust
 use rusty_gui::{ActivityDay, ActivityGoal, ActivityRings};
 

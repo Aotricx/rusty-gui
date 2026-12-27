@@ -13,7 +13,7 @@ caption: Drag the dome of the thermostat, dim the lamp or press a step of the ro
 | --- | --- |
 | Directions, speed and trips | [Travel](glance-travel.md) |
 | Temperature, light and energy | [Home](glance-home.md) |
-| Heart rate | [Body and health](glance-body.md) |
+| Heart rate and the goals of the day | [Body and health](glance-body.md) |
 
 ## Choose a size
 

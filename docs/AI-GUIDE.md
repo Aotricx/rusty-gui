@@ -318,9 +318,8 @@ One subject in three real layouts: small (160 by 160), medium (340 by 160) and l
 | Switch, dim and tint a lamp | `RoomLight` | `RoomLight::new("Desk", 70.).with_kelvin(2700., [2200., 6500.])`, `with_scenes([LightScene::new("Reading", 80.)])`, `set_on`, `set_level`, `take_changes()` |
 | See where the power of a house comes from and goes to | `HomeEnergy` | `HomeEnergy::new("Home", EnergyReading::new(1.3).with_solar(4.2).with_battery(82., 1.8).with_grid(-1.1))`, `with_time(minute)`, `with_day([(minute, reading)])`, `set_reading`, `looked_at()` |
 | A heart rate with live beats, hours of the day and zones | `HeartRate` | `HeartRate::new(72)`, `with_zones([HeartZone::new("Easy", 70, 95)])`, `with_resting`, `with_day`, `beat(832.)`, `set_bpm`, `selected_hour()` |
-| Your own subject in the same frame | `GlanceCard` | `begin(bounds, ctx)` returns the size, `part(key, place, ctx)` moves a part between sizes, `paint_card`, `paint_picture`, `paint_words`, `advance` on a tick |
-
 | Goals of the day as rings, with the days before | `ActivityRings` | `ActivityRings::new([ActivityGoal::new("Move", 412., 520.).with_unit("kcal")])`, `with_days`, `set_value`, `take_changed()` |
+| Your own subject in the same frame | `GlanceCard` | `begin(bounds, ctx)` returns the size, `part(key, place, ctx)` moves a part between sizes, `paint_card`, `paint_picture`, `paint_words`, `advance` on a tick |
 
 ### Living Figures
 
