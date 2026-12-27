@@ -172,7 +172,11 @@ pub fn tour() -> Stage<Tour> {
         .push_sized(SearchField::new().with_placeholder("Search photos"), fill())
         .push_sized(album, fill())
         .push_sized(photos, fill())
-        .push(Button::new("Share album").with_variant(ButtonVariant::Secondary));
+        .push(
+            WrapRow::new()
+                .push(Button::new("Share album"))
+                .push(Button::new("Copy link")),
+        );
     let steps = [
         TourStep::new(
             "Find anything",
@@ -367,7 +371,7 @@ pub fn compare() -> Box<dyn Widget> {
 
 /// Every sample by the name the example takes, in the order the gallery shows them.
 #[allow(clippy::type_complexity)]
-pub const SAMPLES: [(&str, fn() -> Box<dyn Widget>); 10] = [
+pub const SAMPLES: [(&str, fn() -> Box<dyn Widget>); 11] = [
     ("toast-stack", || Box::new(toasts())),
     ("guided-tour", || Box::new(tour())),
     ("stepper", || Box::new(order())),
@@ -378,4 +382,8 @@ pub const SAMPLES: [(&str, fn() -> Box<dyn Widget>); 10] = [
     ("reveal-actions", reveal_actions::sample),
     ("kanban-board", board),
     ("compare-slider", compare),
+    ("image-viewport", || match scene(true) {
+        Some(image) => Box::new(ImageViewport::new(image).with_alt("Hills at sunset")),
+        None => Box::new(Text::new("No picture")),
+    }),
 ];

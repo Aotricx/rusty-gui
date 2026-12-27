@@ -56,6 +56,8 @@ pub struct Svg {
     size: Option<Size>,
     bounds: Rect,
     cache: GeometryCache,
+    rasters: Option<crate::SvgRasterLayer>,
+    labels: Option<crate::SvgLabels>,
 }
 
 impl Svg {
@@ -76,7 +78,21 @@ impl Svg {
             size: None,
             bounds: Rect::ZERO,
             cache: GeometryCache::new(),
+            rasters: None,
+            labels: None,
         }
+    }
+    /// Adds simple labels above all shapes. Supply a complete image description as well.
+    #[must_use]
+    pub fn with_labels(mut self, labels: crate::SvgLabels) -> Self {
+        self.labels = Some(labels);
+        self
+    }
+    /// Adds approved local pictures above shapes and below labels.
+    #[must_use]
+    pub fn with_rasters(mut self, rasters: crate::SvgRasterLayer) -> Self {
+        self.rasters = Some(rasters);
+        self
     }
     /// Selects the token that `currentColor` resolves to.
     #[must_use]
@@ -155,6 +171,16 @@ impl Widget for Svg {
             .cache
             .draw(key, |frame| self.doc.draw(frame, local, tint));
         geometry.paint(c, Point::new(self.bounds.x, self.bounds.y));
+        if let Some(rasters) = &self.rasters {
+            c.push_clip(self.bounds);
+            rasters.draw(c, self.doc.view_transform(self.bounds));
+            c.pop_clip();
+        }
+        if let Some(labels) = &self.labels {
+            c.push_clip(self.bounds);
+            labels.draw(c, self.doc.view_transform(self.bounds), ctx.theme, tint);
+            c.pop_clip();
+        }
     }
     fn handle_event(&mut self, _: &Event, _: &UiContext<'_>) -> EventResponse {
         EventResponse::IGNORED

@@ -81,7 +81,7 @@ pub use crate::runtime::{
     Subscription, SubscriptionId, Task, TaskSender, TestScheduler,
 };
 pub use crate::scene::{Damage, DamageTracker, DrawCommand, Primitive, Quad, Scene, SceneBuilder};
-pub use crate::svg::{SvgDocument, SvgError};
+pub use crate::svg::{SvgDocument, SvgError, SvgLabels, SvgRasterLayer};
 pub use crate::terminal::{
     Cell, CellFlags, ClipboardAccess, CursorStyle, Link, LinkKind, MemoryPty, Modes, MouseEncoding,
     MouseMode, MouseReport, Pty, SelectionKind, Snapshot, TermColor, TermEvent, TerminalGrid,
@@ -162,7 +162,7 @@ pub use crate::widgets::{
     TextResponse, TextSpan, ThemeSelector, Themer, ThinkingKind, ThinkingState, ThreadEntry,
     ThreadGroup, ThreadSidebar, Tile, TileStrip, Timeline, TimelineEvent, TitleBar, Tone, ToolCall,
     ToolState, Toolbar, Tooltip, Transition, UptimeStatus, UptimeStrip, UsageLevel, VerticalSlider,
-    VirtualList, VoiceCaption, VoiceEvent, VoiceSession, WindowRoot,
+    VirtualList, VoiceCaption, VoiceEvent, VoiceSession, WindowRoot, WrapRow,
 };
 pub use crate::widgets::{
     AgentRun, AgentRunAction, AgentRunStatus, AgentRunStep, AgentRuns, AgentRunsDemo,
@@ -198,8 +198,8 @@ pub use crate::widgets::{
     Toast, ToastEvent, ToastPlace, ToastStack, TourEnd, TourStep,
 };
 pub use crate::widgets::{
-    ImageMode, OperationRow, OperationState, PdfMark, PdfSearchHit, PdfSearchProgress,
-    PdfSearchSession, PdfSelection, PdfVisibleHit,
+    ImageMode, ImageViewport, OperationRow, OperationState, PdfMark, PdfSearchHit,
+    PdfSearchProgress, PdfSearchSession, PdfSelection, PdfVisibleHit,
 };
 pub use crate::widgets::{ReactionItem, ReactionStrip};
 pub use crate::widgets::{SymbolGrid, SymbolItem};

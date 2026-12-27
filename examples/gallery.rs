@@ -126,7 +126,7 @@ fn mode_button(mode: ThemeMode) -> Button {
 }
 
 fn project_table() -> Table {
-    Table::new(
+    let mut table = Table::new(
         vec![
             TableColumn::new("name", "Project")
                 .with_sortable(true)
@@ -149,7 +149,9 @@ fn project_table() -> Table {
         })
         .collect(),
     )
-    .with_label("Projects")
+    .with_label("Projects");
+    table.set_cell_hint("Atlas", "count", "18 drafts", Tone::Neutral);
+    table
 }
 
 fn rail(running: bool) -> ActivityRail {

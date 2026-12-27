@@ -1,6 +1,6 @@
 //! Sortable tables with a scrolling body and labeled compact cards.
 use super::{
-    Control,
+    Control, Tone,
     card::{child_ctx, focus, full, ink, navigate, text_node, width},
     copy_size, label,
     list::{RowStyle, Rows},
@@ -10,6 +10,7 @@ use crate::{
     Key, LayoutNode, Point, Rect, Semantics, Size, UiContext, Widget, WidgetId, WidgetRole,
 };
 use std::cmp::Ordering;
+use std::collections::HashMap;
 
 /// Ordering of an active column.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -204,6 +205,10 @@ pub struct Table {
     header: Option<usize>,
     body: Rows,
     label: Option<String>,
+    activated: Option<String>,
+    pending_reveal: bool,
+    row_ids: WidgetId,
+    hints: HashMap<String, HashMap<String, (String, Tone)>>,
 }
 impl Table {
     /// Keeps input order until a sortable header is activated.
@@ -228,6 +233,10 @@ impl Table {
             header,
             body: Rows::default(),
             label: None,
+            activated: None,
+            pending_reveal: false,
+            row_ids: WidgetId::next(),
+            hints: HashMap::new(),
         }
     }
     /// Sets the accessible name of the table (`"Projects"`).
@@ -255,6 +264,55 @@ impl Table {
     pub fn selected_index(&self) -> Option<usize> {
         self.selected
     }
+    /// Drains the key activated by click, Enter or an assistive press. Navigation alone is quiet.
+    pub fn take_activated_id(&mut self) -> Option<String> {
+        self.activated.take()
+    }
+    /// Selects a row and scrolls it into view on the next layout, including the first.
+    pub fn reveal_id(&mut self, id: &str) -> bool {
+        let Some(i) = self.rows.iter().position(|r| r.id == id) else {
+            return false;
+        };
+        self.selected = Some(i);
+        self.header = None;
+        self.pending_reveal = true;
+        true
+    }
+    /// Supplies an expanded value for hover, selection and assistive reading. Keys survive sorting
+    /// and refresh. An empty detail removes the hint.
+    pub fn set_cell_hint(
+        &mut self,
+        row: &str,
+        column: &str,
+        detail: impl Into<String>,
+        tone: Tone,
+    ) {
+        let detail = detail.into();
+        if detail.is_empty() {
+            if let Some(cells) = self.hints.get_mut(row) {
+                cells.remove(column);
+                if cells.is_empty() {
+                    self.hints.remove(row);
+                }
+            }
+        } else {
+            self.hints
+                .entry(row.into())
+                .or_default()
+                .insert(column.into(), (detail, tone));
+        }
+    }
+    fn hint(&self, i: usize, j: usize) -> Option<&(String, Tone)> {
+        self.hints.get(&self.rows[i].id)?.get(&self.columns[j].key)
+    }
+    fn row_id(&self, i: usize) -> WidgetId {
+        self.row_ids.derived(self.source[i] as u32)
+    }
+    fn activate_row(&mut self, i: usize) {
+        self.header = None;
+        self.selected = Some(i);
+        self.activated = Some(self.rows[i].id.clone());
+    }
     /// Shows other rows, as when a file was read again. The order the person chose stays, and so
     /// does the selected row when its ID is still there.
     pub fn set_rows(&mut self, rows: Vec<TableRow>) {
@@ -265,6 +323,8 @@ impl Table {
         self.selected = chosen.and_then(|id| rows.iter().position(|row| row.id == id));
         self.source = (0..rows.len()).collect();
         self.rows = rows;
+        self.row_ids = WidgetId::next();
+        self.pending_reveal = self.selected.is_some();
         self.body.forget();
         self.arrange(false);
     }
@@ -421,7 +481,8 @@ impl Table {
                 if let Some(j) = self.header {
                     self.cycle(j);
                 } else if !self.rows.is_empty() {
-                    self.selected.get_or_insert(0);
+                    let i = *self.selected.get_or_insert(0);
+                    self.activate_row(i);
                 } else {
                     return EventResponse::IGNORED;
                 }
@@ -498,24 +559,44 @@ impl Widget for Table {
             self.row_height(r.width, ctx),
             super::row_gap(ctx),
         );
+        if std::mem::take(&mut self.pending_reveal) {
+            if let Some(i) = self.selected {
+                self.body.reveal(i);
+            }
+        }
         let mut viewport = self.body.node(self.id, "Rows");
         for i in self.body.visible() {
             let data = &self.rows[i];
             let r = self.body.row(i);
             let bg = self.row_style(i, ctx).fill;
-            let mut row = LayoutNode::new(self.id, &data.id, WidgetRole::Control, r)
+            let mut row = LayoutNode::new(self.row_id(i), &data.id, WidgetRole::Control, r)
+                .with_interactive(true)
+                .with_tab_index(-1)
                 .with_semantics(
                     Semantics::new(AccessRole::Row)
+                        .with_actions(&[
+                            crate::AccessActionKind::Press,
+                            crate::AccessActionKind::Focus,
+                        ])
                         .named(data.value(0).to_owned())
                         .selected(self.selected == Some(i))
                         .with_place(i + 1, self.rows.len()),
                 );
             for (j, col) in self.columns.iter().enumerate() {
                 let (cell, field, value) = self.cell(r, j, ctx);
+                let mut sem = Semantics::new(AccessRole::Cell).named(data.value(j));
+                if let Some((detail, tone)) = self.hint(i, j) {
+                    let prefix = match tone {
+                        Tone::Warning => "Warning: ",
+                        Tone::Danger => "Error: ",
+                        _ => "",
+                    };
+                    sem = sem
+                        .named(format!("{prefix}{}", data.value(j)))
+                        .described(detail);
+                }
                 let mut node = LayoutNode::new(self.id, &col.key, WidgetRole::Container, cell)
-                    .with_semantics(
-                        Semantics::new(AccessRole::Cell).named(data.value(j).to_owned()),
-                    );
+                    .with_semantics(sem);
                 if let Some(field) = field {
                     node.children.push(text_node(
                         self.id,
@@ -620,17 +701,67 @@ impl Widget for Table {
                         false,
                     );
                 }
-                let text = self.rows[i].value(j);
+                let mut text = self.rows[i].value(j);
+                let mut color = p.text;
+                let marked;
+                if let Some((detail, tone)) = self.hint(i, j) {
+                    color = ink(tone.color(t), bg, t);
+                    if self.body.hovered == Some(i) || self.selected == Some(i) {
+                        text = detail;
+                    }
+                    if matches!(tone, Tone::Warning | Tone::Danger) {
+                        marked = format!("! {text}");
+                        text = &marked;
+                    }
+                }
                 // Beside their names the values stand in one column, numbers too.
                 if col.align == ColumnAlign::End && field.is_none() {
                     let w = width(text, copy_size(ctx)).min(value.width);
                     value.x = value.right() - w;
                     value.width = w;
                 }
-                label(c, value, text, copy_size(ctx), p.text, false);
+                label(c, value, text, copy_size(ctx), color, false);
             }
         }
         c.pop_clip();
+    }
+    fn handle_accessibility_action(
+        &mut self,
+        target: WidgetId,
+        action: &crate::AccessAction,
+        ctx: &UiContext<'_>,
+    ) -> EventResponse {
+        use crate::AccessAction::{Focus, Press};
+        if !matches!(action, Focus | Press) {
+            return EventResponse::IGNORED;
+        }
+        if let Some(j) = self
+            .headers
+            .iter()
+            .position(|h| h.id == target && !h.disabled)
+        {
+            self.header = Some(j);
+            if matches!(action, Press) {
+                self.cycle(j);
+            }
+        } else if let Some(i) = self
+            .body
+            .visible()
+            .find(|&i| i < self.rows.len() && self.row_id(i) == target)
+        {
+            self.header = None;
+            self.selected = Some(i);
+            self.pending_reveal = true;
+            if matches!(action, Press) {
+                self.activate_row(i);
+            }
+        } else {
+            return crate::widget::keyboard_action(self, target, action, ctx);
+        }
+        EventResponse {
+            request_focus: true,
+            ..EventResponse::HANDLED_REPAINT
+        }
     }
     fn handle_event(&mut self, e: &Event, ctx: &UiContext<'_>) -> EventResponse {
         let focused = ctx.is_focused(self.id);
@@ -641,8 +772,7 @@ impl Widget for Table {
         }
         let (mut result, selected) = self.body.pointer(e, focused, |_| true);
         if let Some(i) = selected {
-            self.selected = Some(i);
-            self.header = None;
+            self.activate_row(i);
         }
 
         let hit = match e {

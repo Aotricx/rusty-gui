@@ -14,7 +14,11 @@
 //! `opacity` is approximated by multiplying into each descendant paint.
 
 pub mod data;
+mod labels;
+mod raster_layer;
 pub mod xml;
+pub use labels::SvgLabels;
+pub use raster_layer::SvgRasterLayer;
 
 use crate::graphics::{
     Fill, FillRule, Frame, LineCap, LineJoin, Path, PathBuilder, Stroke, Transform2D,
@@ -106,6 +110,26 @@ impl Default for AspectRatio {
 }
 
 impl AspectRatio {
+    fn mapping(self, vb: Rect, bounds: Rect) -> Transform2D {
+        let (sx, sy) = (bounds.width / vb.width, bounds.height / vb.height);
+        let Some((ax, ay)) = self.align else {
+            return Transform2D::translate(-vb.x, -vb.y)
+                .then(Transform2D::scale(sx, sy))
+                .then(Transform2D::translate(bounds.x, bounds.y));
+        };
+        let s = if self.slice { sx.max(sy) } else { sx.min(sy) };
+        let free = |avail: f32, used: f32, a: Align| match a {
+            Align::Min => 0.,
+            Align::Mid => (avail - used) * 0.5,
+            Align::Max => avail - used,
+        };
+        let dx = bounds.x + free(bounds.width, vb.width * s, ax);
+        let dy = bounds.y + free(bounds.height, vb.height * s, ay);
+        Transform2D::translate(-vb.x, -vb.y)
+            .then(Transform2D::scale(s, s))
+            .then(Transform2D::translate(dx, dy))
+    }
+
     /// Parses `none`, or `xMinYMin` … `xMaxYMax` optionally followed by `meet` / `slice`.
     #[must_use]
     pub fn parse(text: &str) -> Self {
@@ -667,28 +691,7 @@ impl SvgDocument {
     /// Transform mapping viewBox units into `bounds` according to `preserveAspectRatio`.
     #[must_use]
     pub fn view_transform(&self, bounds: Rect) -> Transform2D {
-        let vb = self.view_box;
-        let (sx, sy) = (bounds.width / vb.width, bounds.height / vb.height);
-        let Some((ax, ay)) = self.aspect.align else {
-            return Transform2D::translate(-vb.x, -vb.y)
-                .then(Transform2D::scale(sx, sy))
-                .then(Transform2D::translate(bounds.x, bounds.y));
-        };
-        let s = if self.aspect.slice {
-            sx.max(sy)
-        } else {
-            sx.min(sy)
-        };
-        let free = |avail: f32, used: f32, a: Align| match a {
-            Align::Min => 0.,
-            Align::Mid => (avail - used) * 0.5,
-            Align::Max => avail - used,
-        };
-        let dx = bounds.x + free(bounds.width, vb.width * s, ax);
-        let dy = bounds.y + free(bounds.height, vb.height * s, ay);
-        Transform2D::translate(-vb.x, -vb.y)
-            .then(Transform2D::scale(s, s))
-            .then(Transform2D::translate(dx, dy))
+        self.aspect.mapping(self.view_box, bounds)
     }
 
     /// Records every shape into `frame`, fitted into `bounds` and clipped to it. `current`

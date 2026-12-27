@@ -123,7 +123,7 @@ pub use platform::{
 };
 pub use probe::{FindingKind, ProbeFinding, audit_tree};
 pub use runtime::{Application, ApplicationHost, TaskSender};
-pub use svg::{SvgDocument, SvgError};
+pub use svg::{SvgDocument, SvgError, SvgLabels, SvgRasterLayer};
 pub use theme::{
     ContrastViolation, ControlHeights, CornerStyle, Density, Motion, Palette, Radii, Scale,
     Spacing, Theme, ThemeMode, TypeScale,
@@ -196,7 +196,7 @@ pub use widgets::{
     TextResponse, TextSpan, ThemeSelector, Themer, ThinkingKind, ThinkingState, ThreadEntry,
     ThreadGroup, ThreadSidebar, Tile, TileStrip, Timeline, TimelineEvent, TitleBar, Tone, ToolCall,
     ToolState, Toolbar, Tooltip, Transition, UptimeStatus, UptimeStrip, UsageLevel, VerticalSlider,
-    VirtualList, VoiceCaption, VoiceEvent, VoiceSession, WindowRoot,
+    VirtualList, VoiceCaption, VoiceEvent, VoiceSession, WindowRoot, WrapRow,
 };
 pub use widgets::{
     Completion, CompletionEditor, CompletionIntent, CompletionItem, RowAlign, RowAnchor,
@@ -226,8 +226,8 @@ pub use widgets::{
     Toast, ToastEvent, ToastPlace, ToastStack, TourEnd, TourStep,
 };
 pub use widgets::{
-    ImageMode, OperationRow, OperationState, PdfMark, PdfSearchHit, PdfSearchProgress,
-    PdfSearchSession, PdfSelection, PdfVisibleHit,
+    ImageMode, ImageViewport, OperationRow, OperationState, PdfMark, PdfSearchHit,
+    PdfSearchProgress, PdfSearchSession, PdfSelection, PdfVisibleHit,
 };
 pub use widgets::{ReactionItem, ReactionStrip};
 pub use widgets::{SymbolGrid, SymbolItem};

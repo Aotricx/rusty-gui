@@ -62,6 +62,7 @@ Pick the right built-in widget instead of hand-drawing chrome from scratch.
 | Checkbox (tri-state) | `Checkbox` | `Checkbox::new("Alerts").with_checked(true)`, `is_checked()` |
 | Radio option | `Radio` | `Radio::new("Private").with_selected(true)`, `is_selected()`. Clear the others when one is chosen, or use `SegmentedControl` or `PickList`, which do it themselves |
 | Toggle switch | `Switch` | `Switch::new("Auto-save").with_checked(true)`, `is_checked()` |
+| [Save a slider edit](../examples/slider_commit.rs) | `Slider`, `VerticalSlider` | Read `value()` for live feedback. Drain `take_committed()` after each event to save on release, key steps or assistive edits. |
 | Horizontal slider | `Slider` | `Slider::new(0.0, 100.0, 50.0).with_step(1.0)`, `value()` |
 | Vertical slider | `VerticalSlider` | `VerticalSlider::new(0.0, 100.0, 68.0)`, `value()` |
 | HSB color picker | `ColorPicker` | `ColorPicker::new(color)`, live 2D shade + hue slider + hex input |
@@ -96,12 +97,14 @@ When fitting picker rows, use local heights for the header, search field and lis
 | Desktop sharing display | `DesktopView::new(name, AgentPointer::new(agent))`, `set_frame()`, `take_click()`, `ControlBar::new()`, `take_action()` |
 | OS file drop zone | `DropZone` | `DropZone::new("Drop files here")`, handles `Event::FileDrop`, `take_dropped()` |
 | Video and sound | `MediaPlayer` | `MediaPlayer::open("Reef", &file)` or `new(title, Player::open_address(url))`, `with_full_screen()`, `sound_only()`, `take_event()`. Decoders of the system or browser, pictures drawn as part of the widget |
+| Detected PDF headings | `pdf::DetectedHeadings` | Start with `fallback(&document.headings())`, feed extracted pages with `push(page, &text)` and label the candidates “Detected headings”. Drop to cancel. Scanned pictures need external recognition. |
 | [PDF reading and notes](site/files-and-media.md) | `PdfView` | `PdfView::open(&file)`, `find()`, `go_to()`, `set_zoom()`, `selection_ranges()`, `set_marks(Vec<PdfMark>)`, `search_session_mut()`, `page_issues()`, `retry_page(page)`, `take_event()` (`Address` for links outside: check, then open). For a document elsewhere implement `PdfSource`. Pages as pictures or text without a view: `pdf::PdfDocument` |
 | Recursive split panes | `PaneGrid` | `PaneGrid::new(child)`, drag-resizable dividers, split/close/maximize/restore |
 | Grouped choices | `GroupSelection` | Supply `GroupRow` values in tree order, including folded items. Call `select(&key, modifiers)` then `selected_leaves()`. See [mailbox](../examples/mailbox.rs). |
 | PDF documents | `PdfView` | `PdfView::open(&file)`, `find()`, `go_to()`, `set_zoom()`, `take_event()` (`Address` for links outside: check, then open). For a document elsewhere implement `PdfSource`. Pages as pictures or text without a view: `pdf::PdfDocument` |
 | Recursive split panes | [`PaneGrid`](../examples/pane_grid.rs) | `PaneGrid::new(child)`, split, close, maximize and restore. Use `set_limits(id, Limits { min, max })` and `size_to(id, axis, px)` before layout. Read `extent(id, axis)` to save a size or `unsatisfied_limits()` to choose a narrower view. Drag a divider or use arrows, Home and End. |
 | Master-detail split | `SplitView` | `SplitView::new(items)`, `set_items(items)`, `selected_index()`, responsive list/detail view |
+| [Wrapping controls](../examples/wrap_row.rs) | `WrapRow` | `WrapRow::new().with_gap(gap).with_line_gap(lines).push(child)` keeps insertion order. Give the surrounding page the measured height. |
 | Flex / Grid / Stack / Box | `Row`, `Column`, `Container`, `Stack`, `Grid`, `Responsive` | `Column::new().push(child).push_sized(child, Sizing::fill())`; `Grid::fitting(240.0)` picks the number of columns. They route events and move the focus. Wrap a child in `shared(..)` to ask it things later |
 | Dividers & spacers | `Rule`, `Space` | `Rule::horizontal()`, `Rule::vertical()`, `Space::new(w, h)` |
 | Root of a window | `WindowRoot<W>` | `WindowRoot::new(page).on_event(\|screen, event\| {})`: background, margin, Tab, phone width, `set_theme(theme)`, `show("ask", dialog)` and `take_answer("ask")` |
@@ -144,11 +147,13 @@ See [`examples/phone.rs`](../examples/phone.rs) for all of them in one app, and 
 | Rows with independent actions | [`List`](../examples/list_actions.rs) | Use unique row IDs. Add `with_excerpts(true)`, `set_row_icon`, `set_unread` and `set_row_actions(id, [ListAction::new("star", "Star", IconName::Star)])`. Tab reaches actions on the current row. Read `take_row_action()` for the row and command keys and `was_activated()` for the main target. |
 | Message header | `MessageEnvelope` | `MessageEnvelope::new(id, sender, subject).with_fields([DeliveryField::new("To", ["Ada"])])`. Mark always-visible lines with `.required()`. Supply authorized fields only. |
 | Structured list | `List` | `List::new(vec![ListRowItem::new("id", "Title")])`, `with_variant(ListVariant::Dense)`, `selected_index()`, `was_activated()`, `set_items(items)` keeps the selected row |
+| [Keyed table actions](../examples/table_actions.rs) | `Table` | `reveal_id(id)`, `take_activated_id()`, `set_cell_hint(id, column, detail, Tone::Warning)`. Give rows unique IDs. Hint text replaces the short cell on hover or selection and stays in its accessible description. |
 | Sortable data table | `Table` | `Table::new(vec![TableColumn::new("pages", "Pages")], vec![TableRow::new("id", vec!["304".into()])])`, `selected_index()`, `set_rows(rows)` keeps sorting and the selected row. Numbers sort as numbers. `TableRow::with_order(..)` sorts `1.2M` by its worth, `with_sort(..)` starts in a chosen order. Draws only visible rows, so 10,000 are fine |
 | Badges, chips, banners | `Badge`, `Dot`, `Chip`, `Notice`, `EmptyState` | Semantic `Tone::{Neutral, Accent, Info, Success, Warning, Danger}` |
 | User avatar + presence | `Avatar` | `Avatar::new("Ada Lovelace").with_size(AvatarSize::Md).with_status(AvatarStatus::Online)` |
 | Photos and shared identities | `AvatarPair` | `Avatar::with_image` crops a shared image. Capture `image_key()` for a background load and apply it with `set_image_for`. Create one accessible group with `AvatarPair::new(first, second).with_label("Survey team")`. |
 | Headers & key-values | `PageHeader`, `SectionTitle`, `Eyebrow`, `Toolbar`, `Details` | Clean typographic hierarchy |
+| [Zoomable image](../examples/image_viewport.rs) | `ImageViewport` | `ImageViewport::new(pixels).with_alt(name)`. Read `mode()` or call `set_mode(ImageMode::Fit)` to allow enlargement. The default `ImageMode::ScaleDown` keeps small originals at physical size. Click or press Enter for physical pixels. Drag or use arrows to pan, +/− to zoom and 0 to fit. |
 | Image preview with pan and zoom | `FilePreview` | `FilePreview::new(name, detail, FileContent::Image(data))`, `with_image_steps([0.5, 1., 2.])`, `set_image_mode(ImageMode::ActualPixels)`, `image_rect()`. See [the example](../examples/file_preview.rs). |
 | Decoded image display | `Image` | `Image::new(Arc<ImageData>).with_fit(ContentFit::Contain \| Cover \| Fill \| ScaleDown \| None)` + `decode_image` for PNG, JPEG (turned the way the camera was held, so do not turn it again), BMP, PPM or the first GIF frame; `platform::pictures::decode` for WebP and AVIF on macOS (worker thread) |
 | Animated GIF | [`AnimatedImage`](../examples/gif.rs) | `AnimatedImage::new(bytes)?.with_alt("...")`, `set_paused(bool)`, `set_viewport(rect)`. Forward ticks and merge responses. For custom painting, `decode_gif(bytes)?.next_frame()?` returns an optional `GifFrame` with shared RGBA pixels and raw delay. |
@@ -224,6 +229,7 @@ Guide: [figures.md](site/figures.md). See `examples/figures.rs`.
 | Need | Widget | Key Constructors & Methods |
 |---|---|---|
 | A number that rolls to its new value | `AnimatedNumber` | `AnimatedNumber::new(1204.5).with_decimals(2).with_prefix("$")`, `set_value`, `with_announcements(true)` |
+| [Stacked bars](../examples/stacked_bars.rs) | `BarChart` | `BarChart::grouped(names, parts).with_stacked(true)`. Supply parts, e.g. 8 delivered and 2 failed. Read `active_total()` and `active_segment()`. Incomplete stacks have no total. |
 | Bars with a name and a number each, also in groups and below zero | `BarChart` | `BarChart::new([("May", 1430), ("June", 1512)]).with_label("Loans")`, `BarChart::grouped(names, [("2025", vec![18.2, 24.5])])`, `with_format`, `set_bars`, `take_pressed()` |
 | Every day of a year by how busy it was | `ActivityCalendar` | `ActivityCalendar::new(last_day, counts)`, `with_unit("commit", "commits")`, `take_pressed()` |
 | A dial with zones and a goal | `Gauge` | `Gauge::new(min, max, value)`, `with_zones([GaugeZone::new(70., "Normal", ZoneTone::Good)])`, `with_goal` |
@@ -784,6 +790,15 @@ with_scheduler(|s| {                       // runs once per seed
 - **Panics in tasks** are contained by the executor; record a flag and assert after the run.
 
 ## SVG (`rusty_gui::svg`, `Svg` widget)
+
+For [diagram labels](../examples/diagram_layers.rs) above all shapes, pass
+`SvgLabels::parse(source, max_bytes)?` to `Svg::with_labels`. Supply equivalent alt text.
+Horizontal text and simple inline spans share the SVG tint and view transform.
+Check `warnings()` for unsupported positions. The shape parser still reports skipped text.
+
+For local pictures between shapes and labels use `SvgRasterLayer::parse(source, max_bytes, max_pixels)`.
+Map approved images to fragment IDs such as `#station`, call `resolve("station", pixels)` and pass
+the layer to `Svg::with_rasters`. External references stay inert. Inspect `warnings()` for omissions.
 
 `SvgDocument::parse(src)` handles `svg`, `g`, `path` (full `d` grammar, arcs to cubics), `rect`
 (`rx`/`ry`), `circle`, `ellipse`, `line`, `polyline`, `polygon`, `use` (local `href`), `transform`,

@@ -492,7 +492,7 @@ pub use completion::{Completion, CompletionEditor, CompletionIntent, CompletionI
 pub use component::Component;
 pub use composer::{Composer, ComposerAction, ComposerSetting, ComposerStyle};
 pub use conflict_choices::{ConflictChoices, ConflictPart, ConflictSide};
-pub use containers::{Column, Container, Grid, Pages, Responsive, Row, Stack};
+pub use containers::{Column, Container, Grid, Pages, Responsive, Row, Stack, WrapRow};
 pub use context_menu::{ContextMenu, MenuBar};
 pub use control_bar::{ControlAction, ControlBar, ControlState};
 pub use data_viz::{
@@ -511,7 +511,7 @@ pub use email::{EmailAction, EmailView};
 pub use event_month::{EventMonth, MonthAction};
 pub use file_browser::{BrowserEntry, BrowserRequest, FileBrowser};
 pub use file_collection::{FileCollection, FileItem, FileLayout, FileTarget};
-pub use file_preview::{FileContent, FilePreview, ImageMode};
+pub use file_preview::{FileContent, FilePreview, ImageMode, ImageViewport};
 pub use form_row::FormRow;
 pub use format_bar::{FormatBar, FormatCommand, FormattedEditor};
 pub use group_selection::{GroupRow, GroupSelection};

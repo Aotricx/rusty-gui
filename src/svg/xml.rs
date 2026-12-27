@@ -183,6 +183,10 @@ fn read_attrs(cur: &mut Cursor<'_>) -> (Vec<(String, String)>, bool) {
 /// Parses `src` and returns the first (root) element, or `None` when there is none.
 #[must_use]
 pub fn parse(src: &str) -> Option<XmlNode> {
+    read(src, false, false)
+}
+
+pub(super) fn read(src: &str, text: bool, strict_limits: bool) -> Option<XmlNode> {
     let mut cur = Cursor { src, at: 0 };
     let mut stack: Vec<XmlNode> = Vec::new();
     let mut root: Option<XmlNode> = None;
@@ -192,6 +196,22 @@ pub fn parse(src: &str) -> Option<XmlNode> {
         let Some(lt) = cur.rest().find('<') else {
             break;
         };
+        if text && lt > 0 && dropped_depth == 0 {
+            if let Some(parent) = stack
+                .last_mut()
+                .filter(|p| matches!(p.name.as_str(), "text" | "tspan"))
+            {
+                count += 1;
+                if count > MAX_ELEMENTS {
+                    return None;
+                }
+                parent.children.push(XmlNode {
+                    name: String::new(),
+                    attrs: vec![("text".into(), decode_entities(&cur.rest()[..lt]))],
+                    children: vec![],
+                });
+            }
+        }
         cur.at += lt;
         if cur.starts("<!--") {
             cur.skip_past("-->");
@@ -231,6 +251,9 @@ pub fn parse(src: &str) -> Option<XmlNode> {
             let (attrs, self_closing) = read_attrs(&mut cur);
             count += 1;
             if count > MAX_ELEMENTS || stack.len() >= MAX_DEPTH {
+                if strict_limits {
+                    return None;
+                }
                 if !self_closing {
                     dropped_depth += 1;
                 }
