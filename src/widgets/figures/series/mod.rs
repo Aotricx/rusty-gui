@@ -1,5 +1,5 @@
 //! A page of named measurements. Only visible rows format numbers and enter the tree.
-use super::BarChart;
+
 use crate::{
     AccessAction, AccessActionKind, AccessRole, Canvas, Color, Constraints, CornerRadii, Event,
     EventResponse, FontWeight, Insets, Key, LayoutNode, MouseButton, Point, Rect, Semantics, Size,
@@ -7,29 +7,76 @@ use crate::{
     theme_presets::data_color,
     widgets::{Control, label, line_label},
 };
-mod bullet;
+mod goals;
+
+#[derive(Default)]
+struct Numbers {
+    signs: Option<[char; 2]>,
+    unit: String,
+    custom: Option<Box<dyn Fn(f64) -> String>>,
+}
+impl Numbers {
+    fn number(&self, v: f64) -> String {
+        if !v.is_finite() {
+            return "—".into();
+        }
+        let signs = self
+            .signs
+            .unwrap_or_else(|| crate::locale::current().separators);
+        let mut text = super::write_number(v, 2, signs);
+        while text.ends_with('0') {
+            text.pop();
+        }
+        if text.ends_with(signs[1]) {
+            text.pop();
+        }
+        text
+    }
+    fn value(&self, v: f64) -> String {
+        if !v.is_finite() {
+            return "—".into();
+        }
+        if let Some(custom) = &self.custom {
+            return custom(v);
+        }
+        let mut text = self.number(v);
+        if !self.unit.is_empty() {
+            text.push(' ');
+            text.push_str(&self.unit);
+        }
+        text
+    }
+}
 
 trait Mark {
-    fn summary(&self) -> String;
-    fn cells(&self) -> Vec<String>;
+    fn gap(&self) -> Option<f64> {
+        None
+    }
+    fn note(&self, _: &Numbers) -> String {
+        String::new()
+    }
+    fn summary(&self, f: &Numbers) -> String;
+    fn cells(&self, f: &Numbers) -> Vec<String>;
     fn draw(&self, c: &mut Canvas<'_>, plot: Plot<'_>);
 }
 
 struct Row {
+    source: usize,
     name: String,
     mark: Option<Box<dyn Mark>>,
 }
 impl Row {
     fn new(name: impl Into<String>, mark: Option<impl Mark + 'static>) -> Self {
         Self {
+            source: 0,
             name: name.into(),
             mark: mark.map(|m| Box::new(m) as Box<dyn Mark>),
         }
     }
-    fn summary(&self) -> String {
+    fn summary(&self, f: &Numbers) -> String {
         self.mark
             .as_ref()
-            .map_or_else(|| "No data".into(), |m| m.summary())
+            .map_or_else(|| "No data".into(), |m| m.summary(f))
     }
 }
 struct Plot<'a> {
@@ -80,6 +127,9 @@ pub struct SeriesChart {
     title: String,
     legend: String,
     rows: Vec<Row>,
+    numbers: Numbers,
+    chosen: bool,
+    note_width: bool,
     current: usize,
     first: usize,
     visible: Vec<Rect>,
@@ -89,13 +139,19 @@ pub struct SeriesChart {
     pressed: Option<usize>,
 }
 impl SeriesChart {
-    fn new(title: impl Into<String>, legend: impl Into<String>, rows: Vec<Row>) -> Self {
+    fn new(title: impl Into<String>, legend: impl Into<String>, mut rows: Vec<Row>) -> Self {
+        for (i, r) in rows.iter_mut().enumerate() {
+            r.source = i;
+        }
         Self {
             control: Control::new(),
             row_ids: WidgetId::next(),
             title: title.into(),
             legend: legend.into(),
             rows,
+            numbers: Numbers::default(),
+            chosen: false,
+            note_width: false,
             current: 0,
             first: 0,
             visible: vec![],
@@ -105,9 +161,27 @@ impl SeriesChart {
             pressed: None,
         }
     }
-    /// Index of the inspected measurement, or none for an empty chart.
+    /// Overrides regional grouping and decimal separators.
+    #[must_use]
+    pub fn with_separators(mut self, group: char, point: char) -> Self {
+        self.numbers.signs = Some([group, point]);
+        self
+    }
+    /// Appends a unit to the formatted measurements.
+    #[must_use]
+    pub fn with_unit(mut self, unit: impl Into<String>) -> Self {
+        self.numbers.unit = unit.into();
+        self
+    }
+    /// Replaces the number and unit formatter, including in the accessible table.
+    #[must_use]
+    pub fn with_format(mut self, format: impl Fn(f64) -> String + 'static) -> Self {
+        self.numbers.custom = Some(Box::new(format));
+        self
+    }
+    /// Original index of the inspected measurement, or none until a choice is made.
     pub fn active(&self) -> Option<usize> {
-        (!self.rows.is_empty()).then_some(self.current)
+        self.chosen.then(|| self.rows[self.current].source)
     }
     /// Takes the last row activated by tap, click, keyboard or assistive technology.
     pub fn take_pressed(&mut self) -> Option<usize> {
@@ -115,7 +189,9 @@ impl SeriesChart {
     }
     /// Hit area of a row on the current page, after layout.
     pub fn row_bounds(&self, index: usize) -> Option<Rect> {
-        self.visible.get(index.checked_sub(self.first)?).copied()
+        self.page()
+            .find(|i| self.rows[*i].source == index)
+            .map(|i| self.visible[i - self.first])
     }
     fn page(&self) -> std::ops::Range<usize> {
         self.first..self.first + self.visible.len()
@@ -147,10 +223,11 @@ impl SeriesChart {
     }
     fn action(&mut self, hit: Hit, activate: bool) {
         let n = self.visible.len();
+        self.chosen = true;
         self.current = match hit {
             Hit::Row(i) => {
                 if activate {
-                    self.pressed = Some(i);
+                    self.pressed = Some(self.rows[i].source);
                 }
                 i
             }
@@ -162,11 +239,12 @@ impl SeriesChart {
     fn row_id(&self, i: usize) -> WidgetId {
         self.row_ids.derived(i as u32)
     }
-    fn paint_row(&self, c: &mut Canvas<'_>, i: usize, r: Rect, t: &Theme) {
+    fn paint_row(&self, c: &mut Canvas<'_>, i: usize, r: Rect, ctx: &UiContext<'_>) {
+        let t = ctx.theme;
         let row = &self.rows[i];
         let s = t.spacing;
         let p = &t.palette;
-        let active = self.current == i;
+        let active = self.current == i && (self.chosen || ctx.is_focus_visible(self.id()));
         let hit = Some(Hit::Row(i));
         let bg = if self.down == hit {
             p.press
@@ -187,7 +265,7 @@ impl SeriesChart {
         }
         let inner = r.inset(Insets::symmetric(s.s3, s.s1_5));
         let size = t.type_scale.copy;
-        let text = row.summary();
+        let text = row.summary(&self.numbers);
         let weight = FontWeight::SemiBold;
         let w = font::measure_text(&text, size, weight)
             .width
@@ -212,7 +290,28 @@ impl SeriesChart {
         );
         if let Some(mark) = &row.mark {
             let y = inner.y + h + s.s1;
-            let r = Rect::new(inner.x, y, inner.width, (inner.bottom() - y).max(0.));
+            let mut r = Rect::new(inner.x, y, inner.width, (inner.bottom() - y).max(0.));
+            if self.note_width {
+                let width = (s.s8 * 3.).min(r.width * 0.42);
+                let note = Rect::new(r.right() - width, r.y, width, r.height);
+                r.width = (r.width - width - s.s2).max(0.);
+                if mark.gap() == Some(0.) {
+                    let mid = note.center();
+                    let a = Point::new(mid.x - s.s1, mid.y);
+                    let b = Point::new(mid.x, mid.y + s.s1);
+                    c.draw_line(a, b, s.s0_5, p.muted);
+                    c.draw_line(b, Point::new(mid.x + s.s2, mid.y - s.s1), s.s0_5, p.muted);
+                } else {
+                    label(
+                        c,
+                        note,
+                        &mark.note(&self.numbers),
+                        t.type_scale.label,
+                        p.muted,
+                        true,
+                    );
+                }
+            }
             if !r.is_empty() {
                 mark.draw(
                     c,
@@ -272,7 +371,7 @@ impl Widget for SeriesChart {
             .described(&self.legend);
         if let Some(row) = self.rows.get(self.current) {
             sem = sem
-                .with_text_value(format!("{}, {}", row.name, row.summary()))
+                .with_text_value(format!("{}, {}", row.name, row.summary(&self.numbers)))
                 .with_actions(&[
                     AccessActionKind::Focus,
                     AccessActionKind::Press,
@@ -294,14 +393,14 @@ impl Widget for SeriesChart {
                     .with_semantics(
                         Semantics::new(AccessRole::Row)
                             .named(&row.name)
-                            .selected(i == self.current)
+                            .selected(self.chosen && i == self.current)
                             .with_place(i + 1, self.rows.len())
                             .with_actions(&[AccessActionKind::Focus, AccessActionKind::Press]),
                     );
             let cells = row
                 .mark
                 .as_ref()
-                .map_or_else(|| vec!["No data".into()], |m| m.cells());
+                .map_or_else(|| vec!["No data".into()], |m| m.cells(&self.numbers));
             let width = bounds.width / (cells.len() + 1) as f32;
             for (j, name) in std::iter::once(row.name.clone()).chain(cells).enumerate() {
                 let cell = Rect::new(bounds.x + j as f32 * width, bounds.y, width, bounds.height);
@@ -403,12 +502,17 @@ impl Widget for SeriesChart {
             );
         }
         for i in self.page() {
-            self.paint_row(c, i, self.visible[i - self.first], t);
+            self.paint_row(c, i, self.visible[i - self.first], ctx);
         }
         c.pop_clip();
         self.control.focus(c, ctx);
         if ctx.is_focused(self.id()) {
-            if let Some(b) = self.row_bounds(self.current) {
+            if let Some(b) = self
+                .current
+                .checked_sub(self.first)
+                .and_then(|j| self.visible.get(j))
+                .copied()
+            {
                 c.mark_focus(b);
             }
         }

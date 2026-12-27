@@ -4,6 +4,8 @@ Use a `SeriesChart` when each item needs its own label, values and graphic. Incl
 
 Arrow keys move the selection. Home and End jump to either end. Page Up, Page Down and the two header controls turn pages. A screen reader can step through rows or inspect the named cells of the page. Read `active()` for the current index or `take_pressed()` after a click, tap, Enter or Space. Indices start at zero.
 
-## [Orders packed](../examples/bullet.rs)
+## [Funds raised](../examples/goals.rs)
 
-`BarChart::bullet` shows actual and target together on a shared scale. Give it a title and (name, actual, target) rows. Negative or nonfinite pairs are missing. The returned `SeriesChart` pages by touch or keyboard and exposes a table to screen readers.
+`SeriesChart::goals` compares actuals with optional goals. A check means reached. Use `most_behind_first()` to order by shortfall. Selection indices still refer to the input.
+
+Pass (name, actual, optional goal) rows. Negative or nonfinite measurements are missing. Values use regional separators and round to two decimal places. Override with `with_separators(group, decimal)`, append `with_unit("kg")`, or supply the whole value using `with_format`.

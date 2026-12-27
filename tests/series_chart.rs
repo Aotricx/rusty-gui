@@ -77,15 +77,20 @@ fn inspect(make: impl Fn(usize) -> SeriesChart, expected: &str) {
 #[test]
 fn goals_remain_visible_even_when_missed() {
     inspect(
-        |n| BarChart::bullet("Results", (0..n).map(|i| (format!("Row {i}"), 42., 65.))),
-        "Target 65",
+        |n| {
+            SeriesChart::goals(
+                "Results",
+                (0..n).map(|i| (format!("Row {i}"), 42., Some(65.))),
+            )
+        },
+        "Goal 65",
     );
 }
 
 #[test]
 fn last_of_a_hundred_thousand_is_reachable_without_building_a_hundred_thousand_rows() {
     let mut h = HeadlessHost::new(
-        BarChart::bullet("Goals", (0..100_000).map(|i| ("Day", i as f64, 500.))),
+        SeriesChart::goals("Goals", (0..100_000).map(|i| ("Day", i as f64, Some(500.)))),
         Theme::default_light(),
         320,
         400,
@@ -97,5 +102,57 @@ fn last_of_a_hundred_thousand_is_reachable_without_building_a_hundred_thousand_r
     h.press_key(Key::End);
     let tree = h.accessibility_tree();
     assert!(tree.iter().count() < 100);
-    assert!(tree.iter().any(|n| n.label == "Actual 99999"));
+    assert!(tree.iter().any(|n| n.label == "Actual 99,999"));
+}
+
+#[test]
+fn largest_shortfall_first_preserves_sources_and_optional_goals() {
+    let chart = SeriesChart::goals(
+        "Weight",
+        [
+            ("No goal", 1234.567, None),
+            ("Met", 100., Some(95.)),
+            ("Behind", 0.1 + 0.2, Some(27.3)),
+        ],
+    )
+    .most_behind_first()
+    .with_separators('.', ',')
+    .with_unit("kg");
+    let mut h = HeadlessHost::new(chart, Theme::default_light(), 320, 480, 2., true);
+    assert_eq!(h.widget.active(), None);
+    let tree = h.accessibility_tree();
+    assert!(
+        tree.iter()
+            .any(|n| n.place == Some((1, 3)) && n.label == "Behind")
+    );
+    for label in [
+        "Actual 1.234,57 kg",
+        "Actual 0,3 kg",
+        "27 kg to go",
+        "Goal reached",
+    ] {
+        assert!(tree.iter().any(|n| n.label == label), "{label}");
+    }
+    h.focused = Some(h.widget.id());
+    h.press_key(Key::Home);
+    h.press_key(Key::Enter);
+    assert_eq!(h.widget.take_pressed(), Some(2));
+}
+
+#[test]
+fn local_numbers_follow_the_current_region() {
+    let _scope = locale::scoped(locale::Formats::for_tag("de-DE"));
+    let mut h = HeadlessHost::new(
+        SeriesChart::goals("Loans", [("May", 12345.6, None)]),
+        Theme::default_dark(),
+        320,
+        400,
+        2.,
+        true,
+    );
+    assert!(
+        h.accessibility_tree()
+            .find_by_name("Actual 12.345,6")
+            .is_some()
+    );
 }
