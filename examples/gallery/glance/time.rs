@@ -84,7 +84,7 @@ fn world_later(size: GlanceSize, state: GlanceState) -> Box<dyn Widget> {
 }
 
 /// What comes first today, a call after lunch and the afternoon.
-fn day<const N: usize>(first: [(&str, u16, u16, &str); N]) -> Vec<Meeting> {
+pub fn day<const N: usize>(first: [(&str, u16, u16, &str); N]) -> Vec<Meeting> {
     let date = SimpleDate {
         year: 2027,
         month: 3,
@@ -124,7 +124,7 @@ fn call(size: GlanceSize, state: GlanceState) -> Box<dyn Widget> {
     Box::new(NextMeeting::new(656, day).with_size(size).with_state(state))
 }
 /// Prices of a day that never was, every five minutes from nine to `until`.
-fn prices(from: f64, slope: f64, until: u16) -> impl Iterator<Item = (u16, f64)> {
+pub fn prices(from: f64, slope: f64, until: u16) -> impl Iterator<Item = (u16, f64)> {
     (540..=until).step_by(5).map(move |minute| {
         let x = f64::from(minute - 540) / 60.;
         let waves = (x * 1.7).sin() * 0.55 + (x * 4.3 + 1.).sin() * 0.28 + (x * 9.1).sin() * 0.12;

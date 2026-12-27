@@ -68,7 +68,7 @@ fn lamp(size: GlanceSize, state: GlanceState) -> Box<dyn Widget> {
 }
 
 /// A clear day in spring, as a house with panels and a battery lives through it.
-fn a_day() -> Vec<(u32, EnergyReading)> {
+pub fn a_day() -> Vec<(u32, EnergyReading)> {
     let mut level: f64 = 34.;
     (0..48)
         .map(|i| {

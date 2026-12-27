@@ -230,7 +230,7 @@ fn medicines_sample(size: GlanceSize, state: GlanceState) -> Box<dyn Widget> {
 }
 
 /// The days of a week with a reading of each, and `None` for a day without one.
-fn week(values: [Option<f64>; 7]) -> impl Iterator<Item = VitalPoint> {
+pub fn week(values: [Option<f64>; 7]) -> impl Iterator<Item = VitalPoint> {
     let days = [
         "Monday",
         "Tuesday",
@@ -283,7 +283,7 @@ fn steps_sample(size: GlanceSize, state: GlanceState) -> Box<dyn Widget> {
     )
 }
 
-fn plan() -> Vec<IntervalPart> {
+pub fn plan() -> Vec<IntervalPart> {
     let s = Duration::from_secs;
     let mut plan = vec![IntervalPart::new("Warm up", s(180), Effort::Easy)];
     for i in 0..8 {

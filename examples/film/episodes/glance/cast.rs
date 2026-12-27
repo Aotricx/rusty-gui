@@ -1,11 +1,12 @@
 //! The cards: the eight that tell the day, driven as an app and a hand would, and the others.
 use super::{Any, plan::*};
-use crate::{gallery, kit::actor::Actor, kit::motion::*};
+use crate::{
+    gallery,
+    kit::{actor::Actor, card::AROUND, motion::*},
+};
 use rusty_gui::{Forecast, SimpleDate, prelude::*};
 use std::time::Duration;
 
-/// Free room around a card, for its shadow.
-pub const AROUND: f32 = 48.;
 /// How long a card takes to grow, in seconds.
 pub const SLOW: f32 = 0.46;
 
