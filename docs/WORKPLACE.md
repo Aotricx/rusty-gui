@@ -34,3 +34,9 @@ a name and size and cannot be previewed.
 In Settings, open Account and choose **View usage**. Pick a period to compare actions
 and tokens across people and services. The hourly and daily allowances always show
 the current window. **Refresh** advances the sample by a minute.
+
+## Monitoring
+
+Choose a time span to see file requests grouped by hour. Select a bar or use the
+arrow keys to inspect an operation. The error list names the people affected.
+Retries count as separate failures. **Refresh** shows another minute of activity.

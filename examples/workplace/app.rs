@@ -63,6 +63,9 @@ pub mod settings;
 #[path = "usage.rs"]
 pub mod usage;
 
+#[path = "monitoring.rs"]
+pub mod monitoring;
+
 use data::*;
 use parts::*;
 use rusty_gui::{platform::headless::HeadlessHost, prelude::*};
@@ -75,6 +78,7 @@ use std::{
 /// The names `--snapshot` takes, and what each shows.
 pub const SCREENS: &[(&str, &str)] = &[
     ("usage", "Team usage and limits"),
+    ("monitoring", "File service health"),
     ("home", "What today brings"),
     ("chat", "A group with a long history"),
     ("mail", "The inbox"),
@@ -116,6 +120,7 @@ const BAR: [&str; 4] = ["home", "chat", "mail", "calendar"];
 
 pub fn icon(place: &str) -> IconName {
     match place {
+        "monitoring" => IconName::Waveform,
         "home" => IconName::Home,
         "chat" => IconName::Chat,
         "mail" => IconName::Mail,
@@ -410,8 +415,10 @@ pub fn open(screen: &str) -> App {
         560.,
     );
     let (usage, usage_view) = usage::Usage::new(desk.clone());
+    let (monitoring, monitoring_view) = monitoring::Monitoring::new(desk.clone());
     let pages = shared(
         Pages::new()
+            .push("monitoring", monitoring_view)
             .push("usage", usage_view)
             .push("extensions", store_view)
             .push("assistant", assistant_view)
@@ -476,6 +483,7 @@ pub fn open(screen: &str) -> App {
         more,
         search: None,
         screens: vec![
+            ("monitoring", Box::new(monitoring)),
             ("usage", Box::new(usage)),
             ("extensions", Box::new(extensions)),
             ("assistant", Box::new(assistant)),
