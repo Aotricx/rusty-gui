@@ -187,6 +187,10 @@ impl DateRangePicker {
     fn allowed(&self, d: SimpleDate) -> bool {
         self.limits[0].is_none_or(|f| d >= f) && self.limits[1].is_none_or(|l| d <= l)
     }
+    fn preset(&self, i: usize) -> Option<DateRange> {
+        let range = self.presets.get(i)?.1;
+        (self.allowed(range.start) && self.allowed(range.end)).then_some(range)
+    }
     fn choose(&mut self, range: DateRange) {
         self.changed |= self.range != Some(range);
         self.range = Some(range);
@@ -325,7 +329,7 @@ impl DateRangePicker {
     }
     fn hit(&self, p: Point) -> Option<Spot> {
         if let Some(i) = self.places.iter().position(|r| r.contains_half_open(p)) {
-            return Some(Spot::Preset(i));
+            return self.preset(i).map(|_| Spot::Preset(i));
         }
         for (r, spot) in self.arrows.iter().zip([Spot::Before, Spot::After]) {
             if r.contains_half_open(p) {
@@ -357,8 +361,7 @@ impl DateRangePicker {
             Spot::After if self.turns()[1] => self.month = self.month.add_months(1),
             Spot::Before | Spot::After => {}
             Spot::Preset(i) => {
-                if let Some((_, range)) = self.presets.get(i) {
-                    let range = *range;
+                if let Some(range) = self.preset(i) {
                     self.choose(range);
                     self.cursor = range.end;
                     self.reveal(range.end);
@@ -450,11 +453,9 @@ impl Widget for DateRangePicker {
             node.semantics = node.semantics.take().map(|s| s.disabled(!on));
         }
         for (i, (name, _)) in self.presets.iter().enumerate() {
-            nodes.push(button(
-                id.derived(10 + i as u32),
-                name.clone(),
-                self.places[i],
-            ));
+            let mut node = button(id.derived(10 + i as u32), name.clone(), self.places[i]);
+            node.semantics = node.semantics.map(|s| s.disabled(self.preset(i).is_none()));
+            nodes.push(node);
         }
         let shown = self.shown();
         for month in &self.months {
@@ -507,8 +508,11 @@ impl Widget for DateRangePicker {
         };
         let small = Self::small(ctx);
         for (i, ((name, range), place)) in self.presets.iter().zip(&self.places).enumerate() {
-            let chosen = self.open.is_none() && self.range == Some(*range);
-            let ground = if chosen {
+            let enabled = self.preset(i).is_some();
+            let chosen = enabled && self.open.is_none() && self.range == Some(*range);
+            let ground = if !enabled {
+                p.surface_sunken
+            } else if chosen {
                 p.selected
             } else {
                 p.surface_control
@@ -520,7 +524,8 @@ impl Widget for DateRangePicker {
                 (t.border_width(), p.border)
             };
             c.stroke_rounded_rect(*place, round, wide, edge);
-            label(c, *place, name, small, p.text, true);
+            let ink = if enabled { p.text } else { p.muted };
+            label(c, *place, name, small, ink, true);
         }
         let [before, after] = self.turns();
         for (place, spot, icon, on) in [

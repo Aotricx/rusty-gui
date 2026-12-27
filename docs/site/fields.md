@@ -168,7 +168,7 @@ if report.take_changed() {
 
 - **Keyboard.** The arrow keys move by a day and a week, Page Up and Page Down by a month. Enter takes a day, and Escape takes the first one back.
 - **Region.** The first day of the week and the names follow the region of the person. `locale::current().date(range.start)` writes a day the same way for a text of your own, and `format_iso()` writes `2026-05-14`.
-- **Limits.** With a last day in the present month, the month before stands beside it, and the arrows stop at the limits. `SimpleDate::today()` is the day where the person is.
+- **Limits.** With a last day in the present month, the month before stands beside it, and the arrows stop at the limits. A preset is disabled if either end falls outside the limits. `SimpleDate::today()` is the day where the person is.
 
 ## CommandDial
 

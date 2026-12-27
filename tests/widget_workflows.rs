@@ -125,3 +125,28 @@ fn refreshing_a_folder_cannot_redirect_a_press_to_another_file() {
         assert_eq!(h.widget.take_opened().as_deref(), Some("Reports/May"));
     });
 }
+
+#[test]
+fn a_range_preset_cannot_select_a_day_outside_the_limits() {
+    cases(|theme, compact| {
+        let day = |d| SimpleDate::new(2026, 5, d).unwrap();
+        let picker = DateRangePicker::new()
+            .with_today(day(14))
+            .with_limits(Some(day(10)), Some(day(20)))
+            .with_presets([
+                ("Last week", DateRange::new(day(8), day(14))),
+                ("Next week", DateRange::new(day(15), day(21))),
+                ("Today", DateRange::new(day(14), day(14))),
+            ]);
+        let mut h = HeadlessHost::new(picker, theme, 390, 600, 2., compact);
+        h.click_on("Last week").unwrap();
+        let tree = h.accessibility_tree();
+        let preset = tree.find_by_name("Next week").unwrap();
+        h.perform_accessibility_action(preset.id, &AccessAction::Press);
+        assert_eq!(h.widget.range(), None);
+        assert!(preset.states.disabled);
+        h.click_on("Today").unwrap();
+        assert_eq!(h.widget.range(), Some(DateRange::new(day(14), day(14))));
+        assert!(h.audit().is_empty());
+    });
+}
