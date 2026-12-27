@@ -83,6 +83,8 @@ For a custom find bar call `view.search_session_mut().start(query, options)` and
 
 Custom `PdfSource` implementations can deliver a `pdf::PageIssue` from `take_page_issue()` without blocking. Use `PageOperation::Draw(part)`, `Read` or `Search(query)` for a known failure. Continue delivering other pages and finish a partial search with `PdfNews::Searched`. Existing sources inherit an empty channel.
 
+`PdfView::page_issues()` lists the failed operations in page order. Refresh a host notice when `take_issue_change()` is true. The page itself offers Retry, also available through `retry_page(page)`. A failed search retries through `Read(page)` and local matching, preserving the other results. Try `pdf_view --retry` and `pdf_view --page 3 --notes` in snapshot mode.
+
 Without a view, `pdf::PdfDocument` gives you pages as pictures and text:
 
 ```rust,no_run

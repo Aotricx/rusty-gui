@@ -793,6 +793,17 @@ impl PdfSource for Interrupted {
         self.issues.pop_front()
     }
     fn ask(&mut self, mut ask: PdfAsk) {
+        if let PdfAsk::Find(what) = &ask {
+            if what == "the sea fills" {
+                self.issues.push_back(PageIssue::new(
+                    2,
+                    PageOperation::Search(what.clone()),
+                    "Search interrupted",
+                ));
+                self.desk.news.push_back(PdfNews::Searched(what.clone()));
+                return;
+            }
+        }
         if self.fail {
             match &mut ask {
                 PdfAsk::Read(0) => {
@@ -835,4 +846,79 @@ fn page_errors_are_optional_and_separate_from_document_failures() {
     source.ask(PdfAsk::Read(0));
     assert!(matches!(source.news(), Some(PdfNews::Read(0, _, _))));
     assert!(source.take_page_issue().is_none());
+}
+
+#[test]
+fn a_failed_page_stops_polling_and_retry_restores_just_that_page() {
+    for theme in [Theme::default_dark(), Theme::default_light()] {
+        for (width, compact) in [(320, true), (390, true), (860, false)] {
+            let mut h = mount(
+                PdfView::new(Interrupted::new()),
+                theme.clone(),
+                (width, 700),
+                compact,
+            );
+            assert!(h.widget.take_issue_change());
+            assert!(!h.widget.take_issue_change());
+            assert!(!h.widget.wants_tick());
+            assert_eq!(h.widget.page_issues().count(), 2);
+            assert!(!h.widget.retry_page(1));
+            assert!(h.audit().is_empty(), "{:?}", h.audit());
+            if compact {
+                click(&mut h, "Retry page 1");
+            } else {
+                let id = h
+                    .accessibility_tree()
+                    .find_by_name("Retry page 1")
+                    .unwrap()
+                    .id;
+                h.perform_accessibility_action(id, &AccessAction::Press);
+                settle(&mut h);
+            }
+            assert!(h.widget.take_issue_change());
+            assert_eq!(h.widget.page_issues().count(), 0);
+            assert!(!h.widget.wants_tick());
+            assert!(
+                h.accessibility_tree()
+                    .find_by_name("Retry page 1")
+                    .is_none()
+            );
+            command(&mut h, 'a');
+            assert!(h.widget.selected_text().contains("Lagoon"));
+        }
+    }
+}
+
+#[test]
+fn a_turn_replaces_the_failed_image_and_search_retries_read_just_one_sheet() {
+    let mut h = mount(
+        PdfView::new(Interrupted::new()),
+        Theme::default_dark(),
+        (860, 700),
+        false,
+    );
+    h.widget.turn();
+    settle(&mut h);
+    assert_eq!(
+        h.widget
+            .page_issues()
+            .map(|i| &i.operation)
+            .collect::<Vec<_>>(),
+        [&PageOperation::Read]
+    );
+    key(&mut h, Key::Tab);
+    key(&mut h, Key::Enter);
+    assert_eq!(h.widget.page_issues().count(), 0);
+    h.widget.find("the sea fills");
+    settle(&mut h);
+    assert!(h.widget.retry_page(2));
+    settle(&mut h);
+    place(&mut h, "1 of 1");
+    assert_eq!(h.widget.page_issues().count(), 0);
+    h.widget.find("");
+    h.widget.find("the sea fills");
+    h.widget.find("high tide");
+    settle(&mut h);
+    assert_eq!(h.widget.page_issues().count(), 0);
+    place(&mut h, "1 of 2");
 }

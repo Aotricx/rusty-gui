@@ -30,6 +30,7 @@ use std::{
 };
 
 mod marks;
+mod page_issues;
 mod search_session;
 pub use marks::PdfMark;
 pub use search_session::{PdfSearchHit, PdfSearchProgress, PdfSearchSession, PdfVisibleHit};
@@ -172,6 +173,7 @@ enum Unit {
 /// ```
 pub struct PdfView {
     shell: Shell,
+    issues: page_issues::Issues,
     marks: marks::Marks,
     session: PdfSearchSession,
     source: Box<dyn PdfSource>,
@@ -257,6 +259,7 @@ impl PdfView {
         shell.nav.focus_on(PAGES);
         Self {
             shell,
+            issues: page_issues::Issues::default(),
             marks: marks::Marks::default(),
             session: PdfSearchSession::default(),
             source: Box::new(source),
@@ -811,7 +814,8 @@ impl PdfView {
             return;
         }
         if self.settled >= SETTLE_MS {
-            let wanted = self.wanted();
+            let mut wanted = self.wanted();
+            self.issues.filter_parts(&mut wanted);
             if wanted != self.asked {
                 self.source.ask(PdfAsk::Draw(wanted.clone()));
                 self.asked = wanted;
@@ -826,7 +830,10 @@ impl PdfView {
             self.texts.retain(|page, _| kept.contains(page));
         }
         for page in seen.chain(copied.into_iter().flatten()) {
-            if !self.texts.contains_key(&page) && self.reading.insert(page) {
+            if !self.texts.contains_key(&page)
+                && !self.issues.blocks_text(page)
+                && self.reading.insert(page)
+            {
                 self.source.ask(PdfAsk::Read(page));
             }
         }
@@ -836,6 +843,26 @@ impl PdfView {
         let mut changed = false;
         while let Some(news) = self.source.news() {
             changed = true;
+            if matches!(
+                news,
+                PdfNews::Opened(_) | PdfNews::Failed(_) | PdfNews::Locked { .. }
+            ) {
+                self.issues.reset();
+                self.asked.clear();
+                self.reading.clear();
+                self.pictures.clear();
+                self.texts.clear();
+                self.select = None;
+                self.copying = false;
+                if matches!(self.stage, Stage::Open) {
+                    self.session.cancel();
+                    self.set_marks(Vec::new());
+                    self.query.clear();
+                    self.hits.clear();
+                    self.hit = None;
+                    self.searched = true;
+                }
+            }
             match news {
                 PdfNews::Opened(summary) => {
                     self.summary = summary;
@@ -877,6 +904,7 @@ impl PdfView {
                     self.stage = Stage::Failed(why);
                 }
                 PdfNews::Drawn(part, picture) => {
+                    self.issues.drawn(part);
                     self.asked.retain(|p| *p != part);
                     if part.turns % 4 != self.turns || part.page >= self.page_count() {
                         continue;
@@ -903,22 +931,14 @@ impl PdfView {
                         PdfTarget::Page { page, .. } => *page < self.summary.sizes.len(),
                     });
                     self.reading.remove(&page);
+                    self.finish_read(page, &text);
                     self.texts.insert(page, Read { text, links });
                     if self.copying {
                         self.copy();
                     }
                 }
                 PdfNews::Found { what, page, places } if what == self.query => {
-                    let new = self.hits.len();
-                    self.hits.extend(
-                        places
-                            .into_iter()
-                            .filter(|l| !l.is_empty())
-                            .map(|lines| Hit { page, lines }),
-                    );
-                    if self.hit.is_none() && page >= self.page && self.hits.len() > new {
-                        self.show_hit(new);
-                    }
+                    self.accept_hits(page, places);
                 }
                 PdfNews::Searched(what) if what == self.query => {
                     self.searched = true;
@@ -929,7 +949,7 @@ impl PdfView {
                 PdfNews::Found { .. } | PdfNews::Searched(_) => {}
             }
         }
-        changed
+        self.receive_issues() || changed
     }
     fn unlock(&mut self) -> EventResponse {
         if let Stage::Locked(lock) = &mut self.stage {
@@ -949,6 +969,7 @@ impl PdfView {
         if what == self.query {
             return;
         }
+        self.issues.clear_search();
         what.clone_into(&mut self.query);
         self.hits.clear();
         self.hit = None;
@@ -1838,12 +1859,21 @@ impl Model for PdfView {
                     .described(at)
                     .role(AccessRole::ScrollArea),
             );
+            self.retry_buttons(&mut doc, ctx);
             self.marks.buttons(&mut doc, view, &self.shell.nav, ctx);
         }
         doc
     }
     fn activate(&mut self, key: u64, _: &UiContext<'_>) -> EventResponse {
         match key {
+            page_issues::RETRY.. => {
+                if self.retry_page((key - page_issues::RETRY) as usize) {
+                    self.shell.nav.focus_on(PAGES);
+                    waiting()
+                } else {
+                    EventResponse::IGNORED
+                }
+            }
             marks::FIRST.. => self.marks.activate(key, &mut self.shell.nav),
             BACK => self.hop(false),
             ON => self.hop(true),
