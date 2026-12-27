@@ -561,3 +561,99 @@ fn compare_edits_without_losing_the_divider() -> Result<(), String> {
     }
     Ok(())
 }
+
+#[test]
+fn pick_a_window_and_aisle_without_booking_taken_seats() -> Result<(), String> {
+    for theme in [Theme::default_light(), Theme::default_dark()] {
+        for compact in [true, false] {
+            let mut t = theme.clone();
+            t.motion.reduced = compact;
+            let mut picker = SeatPicker::new(
+                "Juniper",
+                [["1A", "1B", "1C", "1D"], ["2A", "2B", "", "2D"]],
+            )
+            .with_party_size(2);
+            picker.set_taken(["1B", "2D"]);
+            let mut h =
+                HeadlessHost::new(picker, t, if compact { 320 } else { 560 }, 380, 2., compact);
+            let issues = h.audit();
+            assert!(issues.is_empty(), "{issues:?}");
+            h.press_key(Key::Tab);
+            h.press_key(Key::Character(' '));
+            assert_eq!(h.widget.take_changed(), Some(vec![String::from("1A")]));
+            h.press_key(Key::ArrowRight);
+            h.press_key(Key::Enter);
+            assert_eq!(h.widget.selected(), ["1A", "1C"]);
+            let tree = h.accessibility_tree();
+            let booked = tree
+                .find_by_name("1B, aisle, taken")
+                .ok_or("No booked seat")?;
+            assert!(
+                !h.perform_accessibility_action(booked.id, &AccessAction::Press)
+                    .handled
+            );
+            let window = tree.find_by_name("1A, window").ok_or("No window")?;
+            assert!(
+                h.perform_accessibility_action(window.id, &AccessAction::Press)
+                    .handled
+            );
+            let pos = tree
+                .find_by_name("2B, aisle")
+                .ok_or("No aisle")?
+                .bounds
+                .center();
+            let button = MouseButton::Left;
+            let modifiers = Modifiers::default();
+            for end in [booked.bounds.center(), pos] {
+                let kind = if compact {
+                    PointerKind::Touch
+                } else {
+                    PointerKind::Mouse
+                };
+                assert!(
+                    h.dispatch_pointer(
+                        &Event::PointerDown {
+                            pos,
+                            button,
+                            modifiers
+                        },
+                        PointerInfo::new(1, kind)
+                    )
+                    .needs_repaint
+                );
+                h.dispatch_pointer(
+                    &Event::PointerUp {
+                        pos: end,
+                        button,
+                        modifiers,
+                    },
+                    PointerInfo::new(2, kind),
+                );
+                assert_eq!(h.widget.selected().len(), if end == pos { 2 } else { 1 });
+            }
+            assert_eq!(h.widget.selected(), ["1C", "2B"]);
+            h.widget.set_taken(["1B", "1C", "2D"]);
+            assert_eq!(h.widget.take_changed(), Some(vec![String::from("2B")]));
+            assert!(h.widget.take_changed().is_none());
+            assert!(!h.is_tick_armed());
+        }
+    }
+    Ok(())
+}
+#[test]
+fn no_seats_and_all_taken_leave_no_active_control() {
+    for rows in [vec![], vec![["1A", "1B", "1C", "1D"]]] {
+        let mut seats = SeatPicker::new("Fern", rows);
+        seats.set_taken(["1A", "1B", "1C", "1D"]);
+        let mut h = HeadlessHost::new(seats, Theme::default_dark(), 320, 280, 2., true);
+        assert!(h.audit().is_empty());
+        h.press_key(Key::Tab);
+        h.press_key(Key::Enter);
+        assert!(h.widget.take_changed().is_none());
+        assert!(
+            h.accessibility_tree()
+                .iter()
+                .any(|n| n.label.contains("No seats"))
+        );
+    }
+}

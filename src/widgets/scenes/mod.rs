@@ -14,6 +14,8 @@ mod episode;
 pub use episode::*;
 mod photo;
 pub use photo::*;
+mod seats;
+pub use seats::*;
 mod weather;
 pub use weather::{Forecast, Sky, TemperatureUnit, WeatherPanel};
 

@@ -83,6 +83,23 @@ pub const SAMPLES: &[(&str, fn() -> Box<dyn Widget>)] = &[
         })
     }),
     ("photo", photo_edits),
+    ("seats", || {
+        Box::new({
+            let mut coach = SeatPicker::new(
+                "Coach 4",
+                [
+                    ["6A", "6B", "6C", "6D"],
+                    ["7A", "7B", "7C", "7D"],
+                    ["8A", "8B", "8C", "8D"],
+                    ["9A", "9B", "9C", "9D"],
+                ],
+            )
+            .with_party_size(2);
+            coach.set_taken(["6A", "6D", "7C", "9A", "9B"]);
+            coach.select(["8C", "8D"]);
+            coach
+        })
+    }),
 ];
 
 // An original print with several colour treatments. The widget accepts any

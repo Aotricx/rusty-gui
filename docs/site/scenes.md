@@ -16,6 +16,7 @@ caption: Choose an hour to see the sky change over the valley.
 | Grow a habit garden from seven daily totals | [`HabitGarden`](#habitgarden) |
 | Seek by chapter in a podcast or audiobook | [`EpisodePlayer`](#episodeplayer) |
 | Choose a photo edit and compare it with the original | [`PhotoPicker`](#photopicker) |
+| Choose train or bus seats together by the window or aisle | [`SeatPicker`](#seatpicker) |
 
 For the panels that compare readings, data comes from your app. Call `set_pages` and redraw when they change.
 The panel keeps the same index where possible. Use `select` for a particular
@@ -200,3 +201,28 @@ fn choose(raw: Arc<ImageData>, cool: Arc<ImageData>, warm: Arc<ImageData>) -> Ph
 Drag the divider or use Left and Right to reveal more of either picture. Tap a thumbnail or Tab to the edits and choose with the arrows, Home or End. The divider stays put as the edit changes.
 
 Pass aligned, pre-rendered previews with the same aspect ratio. The picker does not modify the original. Use the index from `take_changed` to look up the edit in your app. Extra thumbnails wrap so the page can scroll as a whole.
+
+## SeatPicker
+
+Choose train or bus seats together by the window or aisle.
+
+```shot
+name: widget-seats
+frame: window
+alt: Four rows in a coach with two adjacent seats selected and crosses on taken seats
+```
+
+```rust
+use rusty_gui::prelude::*;
+
+let mut coach = SeatPicker::new("Coach 4", [
+    ["6A", "6B", "6C", "6D"],
+    ["7A", "7B", "7C", "7D"],
+]).with_party_size(2);
+coach.set_taken(["6A", "7B"]);
+coach.select(["7C", "7D"]);
+```
+
+Tap a seat or move with the arrow keys and press Space or Enter to toggle it. Home and End find the first and last available seats. A single passenger can switch directly. For a full party, deselect one before adding another.
+
+Each row has two places on either side of the aisle. Use a unique short label per seat or an empty string for a gap. Refresh availability with `set_taken`. A lost seat also triggers `take_changed`. The app confirms reservations.
