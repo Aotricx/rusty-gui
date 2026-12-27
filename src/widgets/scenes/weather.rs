@@ -51,6 +51,56 @@ pub struct Forecast {
     range: Option<(f64, f64)>,
     sky: Sky,
 }
+/// The lit part of a young moon: its round limb, then back along the edge of the shadow.
+fn crescent(center: Point, radius: f32) -> Vec<Point> {
+    // The light comes from below, where the sun went down.
+    let (sin, cos) = 2.55f32.sin_cos();
+    let steps = 48;
+    let arc = |depth: f32, i: usize| {
+        let (along, out) = (i as f32 / steps as f32 * std::f32::consts::PI).sin_cos();
+        let (x, y) = (along * depth * radius, out * radius);
+        Point::new(center.x + x * cos - y * sin, center.y + x * sin + y * cos)
+    };
+    (0..=steps)
+        .map(|i| arc(1., i))
+        .chain((1..steps).rev().map(|i| arc(0.42, i)))
+        .collect()
+}
+
+/// The outline of a cloud that is `width` wide and stands on `base`, its lower left corner.
+fn cloud(base: Point, width: f32) -> Vec<Point> {
+    // Middle and radius of each puff, in widths of the cloud.
+    let puffs = [(0.12, 0.12), (0.34, 0.18), (0.60, 0.23), (0.86, 0.14)];
+    let foot = 0.055;
+    let steps = 72;
+    let edge = |x: f32| {
+        puffs
+            .iter()
+            .map(|(middle, radius): &(f32, f32)| {
+                foot + (radius * radius - (x - middle) * (x - middle))
+                    .max(0.)
+                    .sqrt()
+            })
+            .fold(0., f32::max)
+    };
+    // The lower corners are round.
+    let lift = |x: f32| {
+        let near = x.min(1. - x).min(foot);
+        foot - (foot * foot - (foot - near) * (foot - near)).max(0.).sqrt()
+    };
+    let point = |x: f32, y: f32| Point::new(base.x + x * width, base.y - y * width);
+    (0..=steps)
+        .map(|i| i as f32 / steps as f32)
+        .map(|x| point(x, edge(x).max(lift(x))))
+        .chain(
+            (0..=steps)
+                .rev()
+                .map(|i| i as f32 / steps as f32)
+                .map(|x| point(x, lift(x))),
+        )
+        .collect()
+}
+
 impl Forecast {
     /// Hours outside the day wrap to the following day.
     pub fn new(place: impl Into<String>, hour: u8, celsius: impl Into<f64>, sky: Sky) -> Self {
@@ -214,49 +264,45 @@ impl ScenePage for Forecast {
                 tint(y),
             );
         }
+        let center = at(r, 0.12 + phase * 0.76, 0.67 - 0.43 * light);
+        let radius = r.height.min(r.width) * 0.13;
         if !sun {
             for i in 0..43 {
-                c.fill_circle(
-                    at(
-                        r,
-                        (i * 53 % 97) as f32 / 97.,
-                        (i * i * 7 % 83) as f32 / 148.,
-                    ),
-                    t.border_width() * (0.5 + (i % 3) as f32 * 0.3),
-                    paper,
+                let star = at(
+                    r,
+                    (i * 53 % 97) as f32 / 97.,
+                    (i * i * 7 % 83) as f32 / 148.,
                 );
+                // None shines through the dark part of the moon.
+                if (star.x - center.x).hypot(star.y - center.y) < radius * 1.25 {
+                    continue;
+                }
+                c.fill_circle(star, t.border_width() * (0.5 + (i % 3) as f32 * 0.3), paper);
             }
         }
         if !matches!(
             self.sky,
             Sky::Rain | Sky::Snow | Sky::Thunderstorm | Sky::Fog | Sky::Cloudy
         ) {
-            let center = at(r, 0.12 + phase * 0.76, 0.67 - 0.43 * light);
-            let radius = r.height.min(r.width) * 0.13;
-            for i in (1..=4).rev() {
+            // Many faint discs, closer together at the middle, so no ring shows an edge.
+            let rings = 32;
+            for i in (1..=rings).rev() {
+                let spread = i as f32 / rings as f32;
                 c.fill_circle(
                     center,
-                    radius * (1. + i as f32 * 0.42),
-                    paper.with_alpha(0.09),
+                    radius * (0.25 + 2.65 * spread),
+                    paper.with_alpha(if sun { 0.014 } else { 0.009 }),
                 );
             }
-            c.fill_circle(
-                center,
-                radius,
-                if sun { gold.mix(paper, 0.73) } else { paper },
-            );
-            if !sun {
-                c.fill_circle(
-                    Point::new(center.x + radius * 0.42, center.y - radius * 0.33),
-                    radius * 0.91,
-                    tint(0.24),
-                );
+            if sun {
+                c.fill_circle(center, radius, gold.mix(paper, 0.73));
+            } else {
+                c.fill_polygon(&crescent(center, radius), paper);
             }
         }
         if clouds {
-            for (x, y, w) in [(0.16, 0.17, 0.26), (0.74, 0.32, 0.34), (0.44, 0.09, 0.15)] {
-                let p = at(r, x, y);
-                c.draw_line(p, at(r, x + w, y), r.height * 0.07, paper.with_alpha(0.48));
+            for (x, y, w) in [(0.10, 0.25, 0.30), (0.68, 0.40, 0.36), (0.42, 0.13, 0.17)] {
+                c.fill_polygon(&cloud(at(r, x, y), r.width * w), tint(y).mix(paper, 0.55));
             }
         }
         for (i, color) in [
@@ -268,8 +314,9 @@ impl ScenePage for Forecast {
         .into_iter()
         .enumerate()
         {
-            let mut points = vec![at(r, 0., 1.)];
-            for j in 0..=96 {
+            // The ridges run past the sides, where a soft edge would let the sky through.
+            let mut points = vec![at(r, -0.02, 1.02)];
+            for j in -2..=98 {
                 let x = j as f32 / 96.;
                 let angle = x * 8. + i as f32 * 4.;
                 let y = 0.54
@@ -279,7 +326,7 @@ impl ScenePage for Forecast {
                     + (angle * 10.).sin() * 0.008;
                 points.push(at(r, x, y));
             }
-            points.push(at(r, 1., 1.));
+            points.push(at(r, 1.02, 1.02));
             c.fill_polygon(&points, color);
         }
         if self.sky == Sky::Fog {
