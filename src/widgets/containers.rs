@@ -1,8 +1,8 @@
 //! Reusable layout container widgets (`Row`, `Column`, `Container`, `Stack`, `Grid`, `Responsive`).
 use crate::{
-    AccessAction, Canvas, ClipPolicy, Constraints, Event, EventResponse, Insets, Key, LayoutNode,
-    OverlapPolicy, Point, Rect, Size, UiContext, Widget, WidgetId, WidgetRole, input::ring,
-    layout_engine::*,
+    AccessAction, Canvas, ClipPolicy, Constraints, CornerRadii, Event, EventResponse, Insets, Key,
+    LayoutNode, OverlapPolicy, Point, Rect, Size, UiContext, Widget, WidgetId, WidgetRole,
+    input::ring, layout_engine::*,
 };
 
 struct Item {
@@ -110,7 +110,7 @@ impl Group {
             axis: a,
             ..FlexSpec::row().with_spacing(self.gap(c))
         };
-        let items = self
+        let mut items: Vec<_> = self
             .items
             .iter()
             .map(|i| {
@@ -119,6 +119,21 @@ impl Group {
                     .with_sizing(i.sizing)
             })
             .collect();
+        if a == Axis::Horizontal {
+            // Text that gets less than the whole width beside its neighbours has more lines.
+            let room = Rect::new(0., 0., l.max_width, 0.);
+            let places = solve_flex(self.id, "", &spec, room, &items);
+            for ((item, place), i) in items
+                .iter_mut()
+                .zip(places.map(|p| p.item_rects).unwrap_or_default())
+                .zip(&self.items)
+            {
+                if i.sizing.main(a) != Length::Shrink && place.width < item.intrinsic.width {
+                    let less = Constraints::loose(Size::new(place.width, l.max_height));
+                    item.intrinsic.height = i.child.measure(less, c).height;
+                }
+            }
+        }
         (spec, items)
     }
     fn grid(&self, room: f32, l: Constraints, c: &UiContext<'_>) -> (GridSpec, Vec<GridItem>) {
@@ -483,6 +498,8 @@ pub struct Container<W> {
     /// Padding, alignment and size limits.
     pub spec: ContainerSpec,
     fill: bool,
+    surface: bool,
+    bounds: Rect,
 }
 impl<W: Widget> Container<W> {
     /// Creates an unpadded container.
@@ -491,7 +508,16 @@ impl<W: Widget> Container<W> {
             child,
             spec: ContainerSpec::new(),
             fill: false,
+            surface: false,
+            bounds: Rect::ZERO,
         }
+    }
+    /// Draws the surface of a [`Card`](crate::Card) behind the content, to set apart what belongs
+    /// together. Give it padding as well.
+    #[must_use]
+    pub fn with_surface(mut self) -> Self {
+        self.surface = true;
+        self
     }
     /// Gives the content all the room inside the padding, as a page or a field needs. Without it
     /// the content is as large as it wants to be. What the container asks for stays the same.
@@ -540,6 +566,7 @@ impl<W: Widget> Widget for Container<W> {
         )
     }
     fn layout(&mut self, r: Rect, c: &UiContext<'_>) -> LayoutNode {
+        self.bounds = r;
         let sizing = if self.fill {
             Sizing::fill()
         } else {
@@ -558,6 +585,12 @@ impl<W: Widget> Widget for Container<W> {
             .with_children(vec![self.child.layout(child_rect, c)])
     }
     fn paint(&self, canvas: &mut Canvas<'_>, c: &UiContext<'_>) {
+        if self.surface {
+            let t = c.theme;
+            let radii = CornerRadii::all(t.radii.xl);
+            canvas.fill_rounded_rect(self.bounds, radii, t.palette.surface);
+            canvas.stroke_rounded_rect(self.bounds, radii, t.border_width(), t.palette.border);
+        }
         self.child.paint(canvas, c)
     }
     fn handle_event(&mut self, e: &Event, c: &UiContext<'_>) -> EventResponse {

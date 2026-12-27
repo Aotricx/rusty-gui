@@ -151,6 +151,7 @@ impl Home {
             .push(self.join.clone());
         let row = Column::new().push_sized(row, rest());
         let line = Container::new(row)
+            .with_surface()
             .with_padding(Insets::symmetric(s.s4, s.s3))
             .with_fill();
         put(&self.next, line);

@@ -121,7 +121,7 @@ When fitting picker rows, use local heights for the header, search field and lis
 | Need | Widget | Key Constructors & Methods |
 |---|---|---|
 | Folders, a list and what was chosen side by side | `PageColumns` | `PageColumns::new().column(PageColumn::new("Rooms", list).with_width(200., 260., 400.))`. A wide window shows them beside each other with lines to drag, a phone one at a time with an arrow back. `show(1)`, `take_change()`, `set_hidden(2, true)` |
-| Room around a page | `Container` | `Container::new(page).with_padding(insets).with_max_width(760.).with_fill()`. Without `with_fill` the content is only as large as it wants to be |
+| Room around a page | `Container` | `Container::new(page).with_padding(insets).with_max_width(760.).with_fill()`. Without `with_fill` the content is only as large as it wants to be. `with_surface()` draws the surface of a card behind any widgets |
 | Places of an app at the lower edge | `TabBar` | `TabBar::new([TabBarItem::new("Chats", IconName::Chat)])`, `take_choice()`, `set_badge(0, 3)`, `set_upright(true)` for the side of a tablet |
 | Page over a page, with back | `PageStack` | `PageStack::new(root)`, `push("Title", page, ctx)`, `pop(ctx)`, `take_change()`. The back gesture of the system pulls the page along |
 | Pages side by side | `Pager` | `Pager::new().push("One", page)`, `page()`, `set_page(1, ctx)`, `take_change()`, `with_dots(false)` |

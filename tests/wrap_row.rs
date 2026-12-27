@@ -50,3 +50,30 @@ fn focus_and_actions_follow_the_same_button_after_wrapping() {
         }
     }
 }
+
+/// The last line of a text beside a button lay under what came next.
+#[test]
+fn a_row_is_as_high_as_its_narrowed_text() {
+    let words = "In half an hour: a walk through all twelve rooms with everybody";
+    let fill = layout_engine::Sizing::shrink().with_width(layout_engine::Length::Fill);
+    for compact in [false, true] {
+        let row = Row::new()
+            .push_sized(Text::new(words), fill)
+            .push(Button::new("Join the others"));
+        let page = Column::new()
+            .push(
+                Container::new(row)
+                    .with_surface()
+                    .with_padding(Insets::all(12.)),
+            )
+            .push(Button::new("Below"));
+        let mut host = HeadlessHost::new(page, Theme::default_light(), 300, 400, 1., compact);
+        assert!(host.audit().is_empty(), "{:?}", host.audit());
+        let tree = host.accessibility_tree();
+        let place = |name: &str| tree.find_by_name(name).unwrap().bounds;
+        let text = place(words);
+        let one = font::line_height(Theme::default_light().type_scale.copy);
+        assert!(text.height >= one * 2., "{text:?}");
+        assert!(place("Below").y >= text.bottom() + 12., "{text:?}");
+    }
+}
