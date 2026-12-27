@@ -10,6 +10,7 @@
 - `event.is_key("secondary-f")` asks for a shortcut in one line, and `HeadlessHost::press_keys` presses it in a test. `HeadlessHost::click_on` scrolls to a control before it clicks. Before, it clicked whatever lay at that place.
 - `saved::rows_to_text` and `saved::text_to_rows` keep a list, whatever its cells hold.
 - `Theme::dark_if`, `Theme::is_dark`, `ThemeMode::dark_if` and `civil::minute_of_day` replace a few lines that every application wrote.
+- `Grid::fitting` leaves 16 pixels between its columns and rows where it left 8. Give `with_gap(8.)` for the old distance.
 - `Table` shows both directions beside a header that can be sorted and one arrow beside the one that is. On a phone the words of a header come first.
 - A `Text` without words is no longer read out as "Empty text", and `WaterDay` begins at "0 ml" instead of "-0 ml".
 - Slanted lines and circles are drawn with less work, pixel for pixel the same. Only what lies near them is looked at.

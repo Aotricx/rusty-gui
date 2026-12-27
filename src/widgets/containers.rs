@@ -95,9 +95,14 @@ impl Group {
         if self.gap == Some(0.) && matches!(self.flow, Flow::Flex(_)) {
             return 0.;
         }
-        self.gap
-            .unwrap_or(c.theme.spacing.s2)
-            .max(super::row_gap(c))
+        let s = c.theme.spacing;
+        // Blocks of a page beside each other need more room than controls of a kind.
+        let usual = if matches!(self.flow, Flow::Fit(_)) {
+            s.s4
+        } else {
+            s.s2
+        };
+        self.gap.unwrap_or(usual).max(super::row_gap(c))
     }
     fn wrap(
         &self,
@@ -584,7 +589,8 @@ impl Grid {
         Self(Group::new(Flow::Grid(columns.max(1))))
     }
     /// Creates a grid with as many columns as fit when none is narrower than `least`. A phone gets
-    /// more of them when it is turned on its side, and a tablet more than a phone.
+    /// more of them when it is turned on its side, and a tablet more than a phone. Meant for the
+    /// blocks of a page, so 16 pixels stand between them unless `with_gap` says otherwise.
     pub fn fitting(least: f32) -> Self {
         Self(Group::new(Flow::Fit(least.max(1.))))
     }
