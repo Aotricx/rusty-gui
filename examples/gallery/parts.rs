@@ -6,6 +6,7 @@ pub mod pictures;
 #[path = "parts/town.rs"]
 pub mod town;
 
+pub use super::stage::Screen;
 use super::stage::{Parts, Stage};
 use pictures::picture;
 use rusty_gui::{prelude::*, scene::ImageData};
@@ -157,51 +158,6 @@ pub fn pulled() -> PullUpSheet {
         ])
         .with_stop(1)
 }
-/// Something that wants all of a screen, in a frame of its own height.
-pub struct Screen<W>(pub W, pub f32);
-impl<W: Widget> Widget for Screen<W> {
-    fn id(&self) -> WidgetId {
-        self.0.id()
-    }
-    fn measure(&self, c: Constraints, _: &UiContext<'_>) -> Size {
-        let high = if c.max_height.is_finite() {
-            c.max_height
-        } else {
-            self.1
-        };
-        c.constrain(Size::new(c.max_width.min(900.), high))
-    }
-    fn fills_width(&self) -> bool {
-        true
-    }
-    fn layout(&mut self, r: Rect, ctx: &UiContext<'_>) -> LayoutNode {
-        self.0.layout(r, ctx)
-    }
-    fn paint(&self, c: &mut Canvas<'_>, ctx: &UiContext<'_>) {
-        self.0.paint(c, ctx);
-    }
-    fn wants_tick(&self) -> bool {
-        self.0.wants_tick()
-    }
-    fn tick_interval_ms(&self) -> Option<f32> {
-        self.0.tick_interval_ms()
-    }
-    fn ime_cursor_rect(&self, ctx: &UiContext<'_>) -> Option<Rect> {
-        self.0.ime_cursor_rect(ctx)
-    }
-    fn handle_event(&mut self, e: &Event, ctx: &UiContext<'_>) -> EventResponse {
-        self.0.handle_event(e, ctx)
-    }
-    fn handle_accessibility_action(
-        &mut self,
-        id: WidgetId,
-        action: &rusty_gui::AccessAction,
-        ctx: &UiContext<'_>,
-    ) -> EventResponse {
-        self.0.handle_accessibility_action(id, action, ctx)
-    }
-}
-
 pub fn shelf() -> Shelf {
     let mut shelf = Shelf::new("Stay by the water")
         .with_action("Show all")

@@ -1,6 +1,8 @@
 //! Tools for making things, each with something on it to begin with.
-use super::stage::{Parts, Stage};
+use super::stage::{Parts, Screen, Stage};
 use rusty_gui::prelude::*;
+#[path = "craft/film.rs"]
+pub mod studio;
 #[path = "craft/scenes.rs"]
 pub mod scenes;
 use scenes::{LONG, loud, picture, strip};
@@ -363,8 +365,12 @@ pub fn clay() -> PotteryWheel {
     PotteryWheel::new(Pot::new(PotStart::Belly)).with_height(400.)
 }
 
+fn studio_at(page: usize) -> Screen<studio::Studio> {
+    Screen(studio::Studio::new().at_page(page), 800.)
+}
+
 /// All of them, for the example and the tests.
-pub const SAMPLES: [(&str, fn() -> Box<dyn Widget>); 15] = [
+pub const SAMPLES: [(&str, fn() -> Box<dyn Widget>); 20] = [
     ("video-timeline", || Box::new(film())),
     ("video-hour", || Box::new(hour())),
     ("mixer-desk", || Box::new(mix())),
@@ -380,4 +386,15 @@ pub const SAMPLES: [(&str, fn() -> Box<dyn Widget>); 15] = [
     ("sticker-maker", || Box::new(sticker())),
     ("pottery-wheel", || Box::new(pottery())),
     ("pottery-clay", || Box::new(clay())),
+    ("film-studio", || Box::new(studio_at(0))),
+    ("film-color", || Box::new(studio_at(1))),
+    ("film-sticker", || Box::new(studio_at(2))),
+    ("film-motion", || Box::new(studio_at(3))),
+    ("film-sound", || Box::new(studio_at(4))),
 ];
+/// The first ones have a panel each in the gallery.
+#[allow(dead_code)]
+pub const MAIN: usize = 14;
+/// The app has a page of its own.
+#[allow(dead_code)]
+pub const APP: [(&str, fn() -> Box<dyn Widget>); 1] = [SAMPLES[15]];

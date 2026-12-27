@@ -6,6 +6,8 @@ use std::collections::VecDeque;
 #[derive(Clone, Debug)]
 pub struct TimelineClip {
     id: String,
+    /// The id of the clip it was cut from.
+    origin: Option<String>,
     name: String,
     start: f64,
     from: f64,
@@ -31,6 +33,7 @@ impl TimelineClip {
         let sane = |v: f64| if v.is_finite() { v.max(0.) } else { 0. };
         Self {
             id: id.into(),
+            origin: None,
             name: name.into(),
             start: sane(start),
             from: 0.,
@@ -106,6 +109,24 @@ impl TimelineClip {
     pub fn source_at(&self, position: f64) -> Option<f64> {
         (position >= self.start && position < self.end())
             .then(|| self.from + position - self.start)
+    }
+    /// The id of the clip a person cut it from, or its own. It says which recording it shows.
+    #[must_use]
+    pub fn origin(&self) -> &str {
+        self.origin.as_deref().unwrap_or(&self.id)
+    }
+    /// How loud it is at `position` of the film, from 0 to 1, as its peaks have it.
+    #[must_use]
+    pub fn peak_at(&self, position: f64) -> f32 {
+        let whole = if self.whole.is_finite() {
+            self.whole
+        } else {
+            self.length
+        };
+        let part = self.source_at(position).unwrap_or(0.) / whole.max(1e-6);
+        let i = (part * self.peaks.len() as f64) as usize;
+        let there = position >= self.start && position < self.end();
+        self.peaks.get(i).copied().filter(|_| there).unwrap_or(0.)
     }
 }
 
@@ -502,6 +523,7 @@ impl VideoTimeline {
                 }
                 n += 1;
             };
+            second.origin.get_or_insert(first.id.clone());
             second.id = id;
             track.clips.insert(i + 1, second);
         }

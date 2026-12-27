@@ -26,7 +26,9 @@ fn sky(c: &mut Canvas<'_>, marks: &[(f32, Color)]) {
         let i = marks.iter().rposition(|m| m.0 <= k).unwrap_or(0);
         let (a, b) = (marks[i], marks[(i + 1).min(marks.len() - 1)]);
         let k = (k - a.0) / (b.0 - a.0).max(1e-3);
-        c.fill_rect(Rect::new(0., y as f32, WIDE, 1.), a.1.mix(b.1, k.clamp(0., 1.)));
+        // Down to the end, so that no line shows between two rows at any scale.
+        let y = y as f32;
+        c.fill_rect(Rect::new(0., y, WIDE, HIGH - y), a.1.mix(b.1, k.clamp(0., 1.)));
     }
 }
 /// A light that gets weaker outwards.

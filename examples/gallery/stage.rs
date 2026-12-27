@@ -1,6 +1,9 @@
 //! What the samples that do something share: widgets below each other, and a script.
 use rusty_gui::{AccessAction, Router, input::RouteItem, prelude::*};
-use std::cell::Cell;
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+};
 
 thread_local! {
     /// The stage with something open that reaches over what is around it.
@@ -203,5 +206,105 @@ impl<S: Parts> Widget for Stage<S> {
             }
         }
         self.after(response, 0.)
+    }
+}
+
+/// A widget that lies on a page and that the app still talks to.
+#[allow(dead_code)]
+pub struct Held<W>(Rc<RefCell<W>>);
+#[allow(dead_code)]
+impl<W> Held<W> {
+    pub fn new(w: W) -> Self {
+        Self(Rc::new(RefCell::new(w)))
+    }
+    pub fn share(&self) -> Self {
+        Self(self.0.clone())
+    }
+    pub fn with<T>(&self, f: impl FnOnce(&mut W) -> T) -> T {
+        f(&mut self.0.borrow_mut())
+    }
+}
+impl<W: Widget> Widget for Held<W> {
+    fn id(&self) -> WidgetId {
+        self.0.borrow().id()
+    }
+    fn measure(&self, c: Constraints, ctx: &UiContext<'_>) -> Size {
+        self.0.borrow().measure(c, ctx)
+    }
+    fn fills_width(&self) -> bool {
+        self.0.borrow().fills_width()
+    }
+    fn layout(&mut self, r: Rect, ctx: &UiContext<'_>) -> LayoutNode {
+        self.0.borrow_mut().layout(r, ctx)
+    }
+    fn paint(&self, c: &mut Canvas<'_>, ctx: &UiContext<'_>) {
+        self.0.borrow().paint(c, ctx);
+    }
+    fn wants_tick(&self) -> bool {
+        self.0.borrow().wants_tick()
+    }
+    fn tick_interval_ms(&self) -> Option<f32> {
+        self.0.borrow().tick_interval_ms()
+    }
+    fn ime_cursor_rect(&self, ctx: &UiContext<'_>) -> Option<Rect> {
+        self.0.borrow().ime_cursor_rect(ctx)
+    }
+    fn handle_event(&mut self, e: &Event, ctx: &UiContext<'_>) -> EventResponse {
+        self.0.borrow_mut().handle_event(e, ctx)
+    }
+    fn handle_accessibility_action(
+        &mut self,
+        id: WidgetId,
+        action: &AccessAction,
+        ctx: &UiContext<'_>,
+    ) -> EventResponse {
+        let mut own = self.0.borrow_mut();
+        own.handle_accessibility_action(id, action, ctx)
+    }
+}
+
+/// Something that wants all of a screen, in a frame of its own height.
+#[allow(dead_code)]
+pub struct Screen<W>(pub W, pub f32);
+impl<W: Widget> Widget for Screen<W> {
+    fn id(&self) -> WidgetId {
+        self.0.id()
+    }
+    fn measure(&self, c: Constraints, _: &UiContext<'_>) -> Size {
+        let high = if c.max_height.is_finite() {
+            c.max_height
+        } else {
+            self.1
+        };
+        c.constrain(Size::new(c.max_width.min(900.), high))
+    }
+    fn fills_width(&self) -> bool {
+        true
+    }
+    fn layout(&mut self, r: Rect, ctx: &UiContext<'_>) -> LayoutNode {
+        self.0.layout(r, ctx)
+    }
+    fn paint(&self, c: &mut Canvas<'_>, ctx: &UiContext<'_>) {
+        self.0.paint(c, ctx);
+    }
+    fn wants_tick(&self) -> bool {
+        self.0.wants_tick()
+    }
+    fn tick_interval_ms(&self) -> Option<f32> {
+        self.0.tick_interval_ms()
+    }
+    fn ime_cursor_rect(&self, ctx: &UiContext<'_>) -> Option<Rect> {
+        self.0.ime_cursor_rect(ctx)
+    }
+    fn handle_event(&mut self, e: &Event, ctx: &UiContext<'_>) -> EventResponse {
+        self.0.handle_event(e, ctx)
+    }
+    fn handle_accessibility_action(
+        &mut self,
+        id: WidgetId,
+        action: &AccessAction,
+        ctx: &UiContext<'_>,
+    ) -> EventResponse {
+        self.0.handle_accessibility_action(id, action, ctx)
     }
 }

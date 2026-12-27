@@ -18,5 +18,8 @@ mod sheet;
 mod stage;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    sheet::run_wide("Creative tools", &craft::SAMPLES, 760)
+    // The film studio has room for everything at once on a desktop.
+    let film = std::env::args().any(|a| a.starts_with("film-"));
+    let wide = if film { 1160 } else { 760 };
+    sheet::run_wide("Creative tools", &craft::SAMPLES, wide)
 }

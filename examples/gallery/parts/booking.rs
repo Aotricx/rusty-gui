@@ -1,60 +1,7 @@
 //! A small app that books a house by the water: a map, a time to arrive, a basket, a card and a
 //! ticket. All of it is made from the parts, and only the pictures and the words are its own.
-use super::{STAYS, Stay, days, map_of_all, today};
+use super::{super::stage::Held, STAYS, Stay, days, map_of_all, today};
 use rusty_gui::{AccessAction, PageStack, layout_engine::Alignment, prelude::*};
-use std::{cell::RefCell, rc::Rc};
-
-/// A widget that lies on a page and that the app still talks to.
-pub struct Held<W>(Rc<RefCell<W>>);
-impl<W> Held<W> {
-    fn new(w: W) -> Self {
-        Self(Rc::new(RefCell::new(w)))
-    }
-    fn share(&self) -> Self {
-        Self(self.0.clone())
-    }
-    fn with<T>(&self, f: impl FnOnce(&mut W) -> T) -> T {
-        f(&mut self.0.borrow_mut())
-    }
-}
-impl<W: Widget> Widget for Held<W> {
-    fn id(&self) -> WidgetId {
-        self.0.borrow().id()
-    }
-    fn measure(&self, c: Constraints, ctx: &UiContext<'_>) -> Size {
-        self.0.borrow().measure(c, ctx)
-    }
-    fn fills_width(&self) -> bool {
-        self.0.borrow().fills_width()
-    }
-    fn layout(&mut self, r: Rect, ctx: &UiContext<'_>) -> LayoutNode {
-        self.0.borrow_mut().layout(r, ctx)
-    }
-    fn paint(&self, c: &mut Canvas<'_>, ctx: &UiContext<'_>) {
-        self.0.borrow().paint(c, ctx);
-    }
-    fn wants_tick(&self) -> bool {
-        self.0.borrow().wants_tick()
-    }
-    fn tick_interval_ms(&self) -> Option<f32> {
-        self.0.borrow().tick_interval_ms()
-    }
-    fn ime_cursor_rect(&self, ctx: &UiContext<'_>) -> Option<Rect> {
-        self.0.borrow().ime_cursor_rect(ctx)
-    }
-    fn handle_event(&mut self, e: &Event, ctx: &UiContext<'_>) -> EventResponse {
-        self.0.borrow_mut().handle_event(e, ctx)
-    }
-    fn handle_accessibility_action(
-        &mut self,
-        id: WidgetId,
-        action: &AccessAction,
-        ctx: &UiContext<'_>,
-    ) -> EventResponse {
-        let mut own = self.0.borrow_mut();
-        own.handle_accessibility_action(id, action, ctx)
-    }
-}
 
 fn wide() -> Sizing {
     Sizing::new(Length::Fill, Length::Shrink)
