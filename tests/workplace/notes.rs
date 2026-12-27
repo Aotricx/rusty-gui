@@ -144,6 +144,8 @@ fn note_links_open_the_destination_and_report_a_deleted_note() {
     press(&mut host, "opening checklist");
     assert!(there(&mut host, "Collect the bell at gate 4"));
     press(&mut host, "Delete note");
+    // With a wide font the message lies over the link.
+    press(&mut host, "Close message");
     press(&mut host, "Tides, the text for room 7");
     press(&mut host, "opening checklist");
     assert!(there(&mut host, "This note is no longer available."));
