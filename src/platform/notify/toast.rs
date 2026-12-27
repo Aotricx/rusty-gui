@@ -93,6 +93,7 @@ const DISMISSED: Guid = Guid(
 #[link(name = "runtimeobject")]
 unsafe extern "system" {
     fn RoInitialize(kind: u32) -> Hresult;
+    fn RoUninitialize();
     fn RoActivateInstance(class: Hstring, out: *mut *mut c_void) -> Hresult;
     fn RoGetActivationFactory(class: Hstring, iid: *const Guid, out: *mut *mut c_void) -> Hresult;
     fn WindowsCreateString(text: *const u16, len: u32, out: *mut Hstring) -> Hresult;
@@ -150,6 +151,82 @@ fn factory(class: &str, iid: &Guid) -> Result<Com, NotifyError> {
     let name = Text::new(class);
     // SAFETY: this thread is inside the Windows Runtime; the interface is the class's own.
     unsafe { Com::new(|out| RoGetActivationFactory(name.0, iid, out)) }.map_err(failed(class))
+}
+
+/// Optional Windows Runtime observers. Resolve each interface separately so an older
+/// system can still report the other observation. No toast, registration or setting writes.
+pub(super) fn quiet_state() -> super::QuietState {
+    struct Runtime;
+    impl Drop for Runtime {
+        fn drop(&mut self) {
+            // SAFETY: one successful RoInitialize on this thread, including S_FALSE.
+            unsafe { RoUninitialize() };
+        }
+    }
+    // SAFETY: initialize the worker in the multithreaded apartment for this query.
+    if unsafe { RoInitialize(1) } < 0 {
+        return super::QuietState::Unknown;
+    }
+    let _runtime = Runtime;
+    super::windows_observation(notification_mode(), focus_active())
+}
+
+type GetDefault = unsafe extern "system" fn(*mut c_void, *mut *mut c_void) -> Hresult;
+type GetBoolean = unsafe extern "system" fn(*mut c_void, *mut u8) -> Hresult;
+
+fn notification_mode() -> Option<i32> {
+    // IToastNotificationManagerStatics5 and IToastNotificationManagerForUser3.
+    const STATICS: Guid = Guid(
+        0xd6f5_f569,
+        0xd40d,
+        0x407c,
+        [0x89, 0x89, 0x88, 0xca, 0xb4, 0x2c, 0xfd, 0x14],
+    );
+    const USER: Guid = Guid(
+        0x3efc_b176,
+        0x6cc1,
+        0x56dc,
+        [0x97, 0x3b, 0x25, 0x1f, 0x7a, 0xac, 0xb1, 0xc5],
+    );
+    type GetMode = unsafe extern "system" fn(*mut c_void, *mut i32) -> Hresult;
+    let statics = factory(
+        "Windows.UI.Notifications.ToastNotificationManager",
+        &STATICS,
+    )
+    .ok()?;
+    // SAFETY: GetDefault and get_NotificationMode are each first after IInspectable
+    // on the queried interfaces. ToastNotificationMode is a signed 32-bit enum.
+    unsafe {
+        let user = Com::new(|out| statics.method::<GetDefault>(6)(statics.0, out)).ok()?;
+        let observer = cast(user.0, &USER)?;
+        let mut mode = 0;
+        (observer.method::<GetMode>(6)(observer.0, &raw mut mode) >= 0).then_some(mode)
+    }
+}
+
+fn focus_active() -> Option<bool> {
+    // IFocusSessionManagerStatics.
+    const STATICS: Guid = Guid(
+        0x834d_f764,
+        0xcb9a,
+        0x5d0a,
+        [0xaa, 0x9f, 0x73, 0xdf, 0x4f, 0x24, 0x93, 0x95],
+    );
+    let statics = factory("Windows.UI.Shell.FocusSessionManager", &STATICS).ok()?;
+    // SAFETY: GetDefault and get_IsSupported follow IInspectable. The default
+    // IFocusSessionManager starts with get_IsFocusActive. WinRT boolean is one byte.
+    unsafe {
+        let mut supported = 0;
+        if statics.method::<GetBoolean>(7)(statics.0, &raw mut supported) < 0 {
+            return None;
+        }
+        if supported == 0 {
+            return Some(false);
+        }
+        let manager = Com::new(|out| statics.method::<GetDefault>(6)(statics.0, out)).ok()?;
+        let mut active = 0;
+        (manager.method::<GetBoolean>(6)(manager.0, &raw mut active) >= 0).then_some(active != 0)
+    }
 }
 
 /// What the system calls when something happens to a notification (`TypedEventHandler`).

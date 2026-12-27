@@ -81,7 +81,23 @@ pub fn quiet_state() -> QuietState {
     if let Ok(conn) = super::dbus::Connection::session() {
         return quiet_state_on_bus(&conn);
     }
-    QuietState::Unknown
+    #[cfg(windows)]
+    {
+        toast::quiet_state()
+    }
+    #[cfg(not(windows))]
+    {
+        QuietState::Unknown
+    }
+}
+
+#[cfg(any(windows, test))]
+fn windows_observation(mode: Option<i32>, focus: Option<bool>) -> QuietState {
+    match (mode, focus) {
+        (Some(1 | 2), _) | (_, Some(true)) => QuietState::Active,
+        (Some(0), Some(false)) => QuietState::Inactive,
+        _ => QuietState::Unknown,
+    }
 }
 
 /// Query a connected notification service's optional inhibition property on a worker.
@@ -748,5 +764,27 @@ impl FakeNotifications {
             reason,
         });
         true
+    }
+}
+
+#[cfg(test)]
+mod quiet_tests {
+    use super::{QuietState::*, windows_observation};
+
+    #[test]
+    fn either_suppression_signal_wins_but_failed_queries_do_not_mean_off() {
+        for (mode, focus, want) in [
+            (None, None, Unknown),
+            (None, Some(false), Unknown),
+            (Some(0), None, Unknown),
+            (Some(0), Some(false), Inactive),
+            (Some(0), Some(true), Active),
+            (Some(1), Some(false), Active),
+            (Some(2), None, Active),
+            (None, Some(true), Active),
+            (Some(42), Some(false), Unknown),
+        ] {
+            assert_eq!(windows_observation(mode, focus), want);
+        }
     }
 }
