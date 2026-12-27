@@ -36,6 +36,8 @@ pub struct TabBar {
     items: Vec<TabBarItem>,
     active: usize,
     slide: Animated<f32>,
+    /// Was set without a context, so the mark starts to slide with the next layout.
+    moved: bool,
     pressed: Option<(usize, bool)>,
     hover: Option<usize>,
     taken: Option<usize>,
@@ -53,6 +55,7 @@ impl TabBar {
             items: items.into_iter().collect(),
             active: 0,
             slide: Animated::new(0., Pace::Normal, Easing::EaseOutCubic),
+            moved: false,
             pressed: None,
             hover: None,
             taken: None,
@@ -70,6 +73,13 @@ impl TabBar {
     #[must_use]
     pub fn selected(&self) -> usize {
         self.active
+    }
+    /// Shows another place, from wherever the application notices that it changed. The mark slides
+    /// there after the next layout.
+    pub fn set_selected(&mut self, place: usize) {
+        let place = place.min(self.items.len().saturating_sub(1));
+        self.moved |= place != self.active;
+        self.active = place;
     }
     /// Shows another place.
     pub fn select(&mut self, place: usize, ctx: &UiContext<'_>) -> EventResponse {
@@ -144,6 +154,10 @@ impl Widget for TabBar {
     }
     fn layout(&mut self, r: Rect, ctx: &UiContext<'_>) -> LayoutNode {
         self.bounds = r;
+        if std::mem::take(&mut self.moved) {
+            self.slide
+                .set_target(self.active as f32, &ctx.theme.motion);
+        }
         let safe = safe_area();
         self.inner = r.inset(if self.upright {
             Insets {

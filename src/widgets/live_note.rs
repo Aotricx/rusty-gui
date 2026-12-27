@@ -128,10 +128,8 @@ impl LiveNote {
         let selection = edit.selection();
         self.activate_at(selection.start);
         if let Some(span) = &self.span {
-            if selection.end <= span.end {
-                if !selection.is_empty() {
-                    self.restore_selection = Some(selection);
-                }
+            if selection.end <= span.end && !selection.is_empty() {
+                self.restore_selection = Some(selection);
             }
         }
         true
@@ -576,7 +574,7 @@ impl LiveNote {
         }
     }
 
-    fn to_field(&mut self, e: &Event, ctx: &UiContext<'_>) -> EventResponse {
+    fn forward(&mut self, e: &Event, ctx: &UiContext<'_>) -> EventResponse {
         let resp = self
             .field
             .handle_event(e, &child_ctx(ctx, self.id, self.field.id()));
@@ -622,7 +620,7 @@ impl LiveNote {
             && self.press.is_none()
             && (self.field.is_pressed() || (inside && self.field.bounds().contains_half_open(p)))
         {
-            return self.to_field(e, ctx);
+            return self.forward(e, ctx);
         }
         let under = self
             .rows
@@ -684,7 +682,7 @@ impl LiveNote {
                             );
                             let modifiers = Default::default();
                             let button = MouseButton::Left;
-                            self.to_field(
+                            self.forward(
                                 &Event::PointerDown {
                                     pos: point,
                                     button,
@@ -692,7 +690,7 @@ impl LiveNote {
                                 },
                                 ctx,
                             );
-                            self.to_field(
+                            self.forward(
                                 &Event::PointerUp {
                                     pos: point,
                                     button,
@@ -794,7 +792,7 @@ impl Widget for LiveNote {
             }
         }
         if self.mode == NoteMode::Raw {
-            return self.to_field(e, ctx);
+            return self.forward(e, ctx);
         }
         if let Some(p) = e.pointer_position() {
             return self.point(e, p, ctx);
@@ -803,7 +801,7 @@ impl Widget for LiveNote {
             self.press = None;
         }
         if self.span.is_some() {
-            return self.to_field(e, ctx);
+            return self.forward(e, ctx);
         }
         if let Event::KeyDown { key, .. } = *e {
             if ctx.is_focused(self.id) {

@@ -102,7 +102,6 @@ pub use crate::widget::{
 };
 pub use crate::widgets::ListAction;
 pub use crate::widgets::MatrixView;
-pub use crate::widgets::WidgetList;
 pub use crate::widgets::agent::quota_window::{QuotaWindow, ResetState};
 pub use crate::widgets::agent::workbench::{
     AnswerState, AnswerVote, CatalogTool, CompareEvent, ComparedAnswer, ComputerStep,
