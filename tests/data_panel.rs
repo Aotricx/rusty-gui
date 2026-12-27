@@ -167,3 +167,60 @@ fn panel_buttons_and_addresses_have_separate_events() {
     assert_eq!(panel.take_link(), None);
     assert!(host.audit().is_empty(), "{:?}", host.audit());
 }
+
+#[test]
+fn panel_edits_follow_the_same_field_across_a_refresh() {
+    let theme = Theme::default_dark();
+    let (mut panel, view) = DataPanel::read(
+        r#"[
+        {"type":"input","label":"Title","id":"title"},
+        {"type":"multiline","label":"Notes","id":"body"},
+        {"type":"button","label":"Send","id":"send"}
+    ]"#,
+        &theme,
+        &Default::default(),
+        &Default::default(),
+    );
+    let mut host = HeadlessHost::new(view, theme.clone(), 340, 720, 2., true);
+    host.layout();
+    host.click_on("Title").unwrap();
+    host.type_text("Morning");
+    host.click_on("Notes").unwrap();
+    let top = |host: &mut HeadlessHost<Column>| {
+        host.accessibility_tree()
+            .find_by_name("Send")
+            .unwrap()
+            .bounds
+            .y
+    };
+    let start = top(&mut host);
+    for word in ["One", "Two", "Three", "Four"] {
+        host.type_text(word);
+        host.press_key(Key::Enter);
+    }
+    assert!(top(&mut host) > start);
+    let view = panel.reread(
+        r#"[
+        {"type":"multiline","label":"Message","id":"body","value":"Updated"},
+        {"type":"input","label":"Subject","id":"title"},
+        {"type":"input","label":"Another","id":"other"}
+    ]"#,
+        &theme,
+        &Default::default(),
+        &Default::default(),
+    );
+    let mut host = HeadlessHost::new(view, theme.clone(), 340, 720, 2., true);
+    host.layout();
+    assert!(host.audit().is_empty(), "{:?}", host.audit());
+    let values = panel.values();
+    assert_eq!(values["body"].as_str(), Some("One\nTwo\nThree\nFour\n"));
+    assert_eq!(values["title"].as_str(), Some("Morning"));
+    assert_eq!(values["other"].as_str(), Some(""));
+    let _ = panel.reread(
+        r#"[{"type":"number","label":"Count","id":"title","value":"2"}]"#,
+        &theme,
+        &Default::default(),
+        &Default::default(),
+    );
+    assert_eq!(panel.values()["title"].as_str(), Some("2"));
+}

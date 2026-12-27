@@ -61,3 +61,19 @@ fn the_host_asks_before_showing_the_harbour_guide() {
     assert!(there(&mut host, "Guide to the harbour"));
     assert!(host.audit().is_empty(), "{:?}", host.audit());
 }
+
+#[test]
+fn refreshing_results_keeps_the_question_in_progress() {
+    let (mut host, _) = wide("extensions");
+    press(&mut host, "Quick polls");
+    press(&mut host, "Try again");
+    press(&mut host, "Open panel");
+    press(&mut host, "Question");
+    host.type_text("Thursday");
+    host.press_key(Key::Enter);
+    host.type_text("or Friday?");
+    press(&mut host, "Refresh results");
+    assert!(there(&mut host, "Results up to date"));
+    press(&mut host, "Create poll");
+    assert!(there(&mut host, "Thursday\nor Friday?"));
+}

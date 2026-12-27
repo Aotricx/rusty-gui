@@ -304,3 +304,8 @@ a table of votes and a copyable example of the result data.
 
 In **Tide clock**, choose **Harbour guide** to review the address. Confirm to
 read a local guide, or cancel to keep working. No network request is made.
+
+### Drafts
+
+Write a question over several lines. **Refresh results** replaces the results
+without losing the question, including line breaks.

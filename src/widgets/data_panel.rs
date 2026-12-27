@@ -1,11 +1,11 @@
 //! A small, closed vocabulary of ordinary widgets for panels supplied as data.
 use super::{
-    Badge, Button, ButtonVariant, CodeBlock, Column, FormRow, Grid, Image, List, ListRowItem,
-    PickList, ProgressBar, SectionTitle, Svg, SvgTint, Switch, Table, TableColumn, TableRow,
-    TagInput, Text, TextBox, Tone, WrapRow,
+    Badge, Button, ButtonVariant, CodeBlock, Column, Container, FormRow, Grid, Image, List,
+    ListRowItem, PickList, ProgressBar, SectionTitle, Svg, SvgTint, Switch, Table, TableColumn,
+    TableRow, TagInput, Text, TextBox, TextEditor, Tone, WrapRow,
 };
 use crate::{
-    Shared, Size, SvgDocument, TextKind, Theme, Widget, WidgetId,
+    Insets, Shared, Size, SvgDocument, TextKind, Theme, Widget, WidgetId,
     ipc::{JsonValue as Value, parse_json},
     layout_engine::{Length, Sizing},
     markdown::Language,
@@ -19,11 +19,12 @@ type View = Box<dyn Widget>;
 type Values = BTreeMap<String, Value>;
 
 enum Control {
-    Input(Shared<TextBox>),
-    Choice(Shared<PickList>),
+    Input(Shared<TextBox>, TextKind),
+    Multiline(Shared<TextEditor>),
+    Choice(Shared<PickList>, Vec<String>),
     Toggle(Shared<Switch>),
     Tags(Shared<TagInput>),
-    List(Shared<List>),
+    List(Shared<List>, Vec<String>),
     Button(Shared<Button>),
     Link(Shared<Button>, String),
 }
@@ -54,7 +55,7 @@ impl DataPanel {
     /// danger) and `disabled`. A `link` displays its full web `url` and
     /// reports it separately through [Self::take_link].
     /// Controls also require a unique `id`. Supported controls are
-    /// `button`, `list` and `choice` (both with string `items`), `input`, `number`,
+    /// `button`, `list` and `choice` (both with string `items`), `input`, `multiline` (grows with its text), `number`,
     /// `switch` and `tags`. Saved values override initial `value` fields.
     ///
     /// Up to 64 KiB, 128 nodes, four nested groups and 128 entries per list.
@@ -68,12 +69,29 @@ impl DataPanel {
         saved: &BTreeMap<String, Value>,
     ) -> (Self, Column) {
         let mut panel = Self::default();
+        let view = panel.reread(source, theme, pictures, saved);
+        (panel, view)
+    }
+
+    /// Replace the column for the same panel. Matching IDs and field types
+    /// keep their edits. Selections follow the item text if the items move.
+    /// Use [Self::read] instead when changing owners or discarding edits.
+    #[must_use]
+    pub fn reread(
+        &mut self,
+        source: &str,
+        theme: &Theme,
+        pictures: &BTreeMap<String, Arc<ImageData>>,
+        saved: &BTreeMap<String, Value>,
+    ) -> Column {
+        let mut panel = Self::default();
         let mut column = Column::new().with_gap(theme.spacing.s3);
         let json = (source.len() <= 64 * 1024)
             .then(|| parse_json(source).ok())
             .flatten();
         let mut reader = Reader {
             panel: &mut panel,
+            previous: &self.parts,
             theme,
             pictures,
             saved,
@@ -96,7 +114,8 @@ impl DataPanel {
                 fill(),
             );
         }
-        (panel, column)
+        *self = panel;
+        column
     }
 
     /// How many parts could not be shown. An unreadable panel counts as one.
@@ -110,7 +129,7 @@ impl DataPanel {
         for (id, part) in &self.parts {
             let pressed = match &part.control {
                 Control::Button(b) => b.borrow_mut().was_clicked(),
-                Control::List(list) => list.borrow_mut().was_activated(),
+                Control::List(list, _) => list.borrow_mut().was_activated(),
                 _ => false,
             };
             if pressed {
@@ -138,9 +157,10 @@ impl DataPanel {
         for (id, part) in &self.parts {
             let value = match &part.control {
                 Control::Button(_) | Control::Link(..) => continue,
-                Control::Input(input) => Value::String(input.borrow().value().to_owned()),
-                Control::Choice(pick) => index(pick.borrow().selected()),
-                Control::List(list) => index(list.borrow().selected_index()),
+                Control::Multiline(input) => Value::String(input.borrow().value().to_owned()),
+                Control::Input(input, _) => Value::String(input.borrow().value().to_owned()),
+                Control::Choice(pick, _) => index(pick.borrow().selected()),
+                Control::List(list, _) => index(list.borrow().selected_index()),
                 Control::Toggle(toggle) => Value::Bool(toggle.borrow().is_checked()),
                 Control::Tags(tags) => {
                     let mut tags = tags.borrow_mut();
@@ -178,6 +198,7 @@ fn strings(value: &Value, saved: bool) -> Option<Vec<String>> {
 
 struct Reader<'a> {
     panel: &'a mut DataPanel,
+    previous: &'a BTreeMap<String, Part>,
     theme: &'a Theme,
     pictures: &'a BTreeMap<String, Arc<ImageData>>,
     saved: &'a Values,
@@ -318,6 +339,7 @@ impl Reader<'_> {
         if self.panel.parts.contains_key(id) {
             return None;
         }
+        let previous = self.previous.get(id).map(|part| &part.control);
         let value = self.saved.get(id).or_else(|| node.get("value"));
         let (control, view): (Control, View) = match kind {
             "button" | "link" => {
@@ -357,19 +379,32 @@ impl Reader<'_> {
                     (Control::Button(b.clone()), Box::new(b))
                 }
             }
-            "input" | "number" => {
+            "input" | "multiline" | "number" => {
                 let text = match value {
                     Some(v) => display_text(v.as_str()?).into_owned(),
                     None => String::new(),
                 };
-                let input = shared(TextBox::new().with_value(text).with_kind(
-                    if kind == "number" {
+                if kind == "multiline" {
+                    let editor = match previous {
+                        Some(Control::Multiline(editor)) => editor.clone(),
+                        _ => shared(TextEditor::new().with_value(text).with_frameless(true)),
+                    };
+                    let view = Container::new(editor.clone())
+                        .with_surface()
+                        .with_padding(Insets::symmetric(s.s3, s.s2));
+                    (Control::Multiline(editor), Box::new(view))
+                } else {
+                    let input_kind = if kind == "number" {
                         TextKind::Number
                     } else {
                         TextKind::Plain
-                    },
-                ));
-                (Control::Input(input.clone()), Box::new(input))
+                    };
+                    let input = match previous {
+                        Some(Control::Input(input, k)) if *k == input_kind => input.clone(),
+                        _ => shared(TextBox::new().with_value(text).with_kind(input_kind)),
+                    };
+                    (Control::Input(input.clone(), input_kind), Box::new(input))
+                }
             }
             "choice" | "list" => {
                 let items = strings(node.get("items")?, false)?;
@@ -384,10 +419,22 @@ impl Reader<'_> {
                             .filter(|i| *i < items.len())?,
                     ),
                 };
+                let selected = match (kind, previous) {
+                    ("list", Some(Control::List(list, old))) => {
+                        list.borrow().selected_index().and_then(|i| old.get(i))
+                    }
+                    ("choice", Some(Control::Choice(pick, old))) => {
+                        pick.borrow().selected().and_then(|i| old.get(i))
+                    }
+                    _ => None,
+                };
+                let index = selected
+                    .and_then(|item| items.iter().position(|i| i == item))
+                    .or(index);
                 if kind == "list" {
                     let mut list = List::new(
                         items
-                            .into_iter()
+                            .iter()
                             .enumerate()
                             .map(|(i, item)| ListRowItem::new(i.to_string(), item))
                             .collect(),
@@ -397,14 +444,14 @@ impl Reader<'_> {
                         list.set_selected_id(Some(&i.to_string()));
                     }
                     let list = shared(list);
-                    (Control::List(list.clone()), Box::new(list))
+                    (Control::List(list.clone(), items), Box::new(list))
                 } else {
-                    let mut pick = PickList::new(items);
+                    let mut pick = PickList::new(items.clone());
                     if let Some(i) = index {
                         pick.set_selected(i);
                     }
                     let pick = shared(pick);
-                    (Control::Choice(pick.clone()), Box::new(pick))
+                    (Control::Choice(pick.clone(), items), Box::new(pick))
                 }
             }
             "switch" => {
@@ -412,14 +459,21 @@ impl Reader<'_> {
                     Some(v) => v.as_bool()?,
                     None => false,
                 };
-                let toggle = shared(Switch::new("").with_checked(checked));
+                let toggle = match previous {
+                    Some(Control::Toggle(toggle)) => toggle.clone(),
+                    _ => shared(Switch::new("").with_checked(checked)),
+                };
                 (Control::Toggle(toggle.clone()), Box::new(toggle))
             }
             "tags" => {
-                let tags = shared(TagInput::new(match value {
+                let initial = match value {
                     Some(v) => strings(v, self.saved.contains_key(id))?,
                     None => vec![],
-                }));
+                };
+                let tags = match previous {
+                    Some(Control::Tags(tags)) => tags.clone(),
+                    _ => shared(TagInput::new(initial)),
+                };
                 (Control::Tags(tags.clone()), Box::new(tags))
             }
             _ => return None,

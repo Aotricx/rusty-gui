@@ -18,8 +18,9 @@ const TIDES: &str = r#"[
 
 const POLLS: &str = r#"[
  {"type":"text","label":"Prepare a question for a show of hands. It stays in this panel."},
- {"type":"input","id":"name","label":"Question"},
+ {"type":"multiline","id":"name","label":"Question"},
  {"type":"button","id":"create","style":"main","label":"Create poll"},
+ {"type":"button","id":"refresh","label":"Refresh results","style":"quiet"},
  {"type":"live-count"},
  {"type":"heading","label":"Last poll · Best day to meet"},
  {"type":"badge","tone":"success","label":"Closed"},
@@ -34,6 +35,7 @@ pub struct ExtensionPanel {
     columns: Shared<PageColumns>,
     body: Slot,
     entries: Slot,
+    content: Slot,
     selected: Option<&'static str>,
     panel: DataPanel,
 }
@@ -50,6 +52,7 @@ impl ExtensionPanel {
                 columns: columns.clone(),
                 body,
                 entries: slot(Space::fill()),
+                content: slot(Space::fill()),
                 selected: None,
                 panel: DataPanel::default(),
             },
@@ -101,11 +104,12 @@ impl Screen for ExtensionPanel {
         let (panel, view) =
             DataPanel::read(source, &Theme::default_dark(), &images, &BTreeMap::new());
         self.panel = panel;
+        put(&self.content, view);
         self.selected = Some(ext.id);
         let page = Column::new()
             .with_gap(space().s4)
             .push_sized(PageHeader::new(ext.name), rest())
-            .push_sized(view, rest())
+            .push_sized(self.content.clone(), rest())
             .push_sized(self.entries.clone(), rest());
         put(&self.body, page);
         self.refresh();
@@ -143,6 +147,21 @@ impl Screen for ExtensionPanel {
             .any(|e| e.id == id && e.installed && e.on)
         {
             self.unavailable();
+            return;
+        }
+        if id == "polls" && action == "refresh" {
+            let refreshed = POLLS.replace(
+                r#"{"type":"live-count"}"#,
+                r#"{"type":"text","label":"Results up to date"}"#,
+            );
+            let view = self.panel.reread(
+                &refreshed,
+                &Theme::default_dark(),
+                &BTreeMap::new(),
+                &BTreeMap::new(),
+            );
+            put(&self.content, view);
+            root.repaint();
             return;
         }
         let values = self.panel.values();

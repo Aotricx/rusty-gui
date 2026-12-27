@@ -104,3 +104,7 @@ Panel links require a web address accepted by `display_host`. The whole address
 wraps above the control. A press reports the address separately from button IDs.
 The host decides what is allowed and confirms the exact destination in its own
 UI before opening anything. Button styling grants no privileges.
+
+Use `reread` only for a new description of the same panel from the same owner.
+It carries edits by field ID and kind. Start with `read` for another owner.
+Refreshed descriptions go through the same checks as the first one.
