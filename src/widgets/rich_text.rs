@@ -635,14 +635,16 @@ impl Widget for RichText {
             }
         }
         let text: String = self.spans.iter().map(|s| s.text.as_str()).collect();
+        // A line that waits for its first words is nothing to hear about.
+        let empty = text.trim().is_empty();
+        let mut heard = Semantics::new(AccessRole::Document)
+            .named(opening(&text))
+            .with_text_value(text)
+            .with_text_selection(self.editor.selection.range())
+            .read_only(true);
+        heard.states.hidden = empty;
         LayoutNode::new(self.id, "Selectable text", WidgetRole::Text, bounds)
-            .with_semantics(
-                Semantics::new(AccessRole::Document)
-                    .named(opening(&text))
-                    .with_text_value(text)
-                    .with_text_selection(self.editor.selection.range())
-                    .read_only(true),
-            )
+            .with_semantics(heard)
             // Words that only a pointer selects are no target to aim at.
             .with_interactive(self.tab_index() >= 0)
             .with_tab_index(self.tab_index())
