@@ -101,6 +101,8 @@ struct Before(String);
 impl Drop for Before {
     fn drop(&mut self) {
         tzutil(&["/s", &self.0]);
+        // The program looks again after a second.
+        std::thread::sleep(Duration::from_millis(1100));
     }
 }
 
@@ -140,4 +142,5 @@ fn a_changed_setting_is_followed_without_a_new_start() {
         std::thread::sleep(Duration::from_millis(50));
     }
     assert_eq!(local_utc_offset(1_768_000_000), -300 * MINUTE);
+    assert_eq!(local_time_zone_name(), None, "New York has summer time");
 }

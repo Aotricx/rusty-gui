@@ -142,9 +142,13 @@ impl Setting {
         &self.key[..end.unwrap_or(self.key.len())]
     }
 
+    /// Whether the person switched the change of the clocks off.
+    pub(super) fn without_daylight_time(&self) -> bool {
+        self.no_daylight_time != 0
+    }
+
     pub(super) fn zone(&self) -> Option<TimeZone> {
-        // The person switched the change of the clocks off.
-        if self.no_daylight_time != 0 {
+        if self.without_daylight_time() {
             let offset = self.rules.bias.saturating_mul(-60);
             return Some(TimeZone::fixed(offset));
         }

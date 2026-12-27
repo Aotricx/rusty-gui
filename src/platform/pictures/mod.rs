@@ -11,6 +11,9 @@
 //! | Linux | WebP with an installed libwebp |
 //! | Others | None |
 //!
+//! The decoder of Windows makes the colors of an AVIF slightly stronger than others do, because it does
+//! not follow the matrix that the file names, and it leaves out transparency.
+//!
 //! Without a decoder [`decode`] answers [`ImageError::Unsupported`]: say so and offer to open the
 //! file with another program.
 //!

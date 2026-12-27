@@ -232,10 +232,19 @@ impl Source {
     }
     fn place(&self) -> Option<Place> {
         let setting = self.setting.as_ref()?;
-        Some(Place {
-            name: super::icu::name(setting.key()),
-            zone: setting.zone()?,
-        })
+        let zone = setting.zone()?;
+        // Somebody who switched the change of the clocks off is not in the zone of that name: in
+        // summer it is another hour there.
+        let now = super::unix_now();
+        let same = |named: TimeZone| {
+            [now, now + 182 * super::SECS_PER_DAY]
+                .iter()
+                .all(|at| named.offset_at(*at) == zone.offset_at(*at))
+        };
+        let name = super::icu::name(setting.key()).filter(|name| {
+            !setting.without_daylight_time() || TimeZone::named(name).is_some_and(same)
+        });
+        Some(Place { name, zone })
     }
 }
 
