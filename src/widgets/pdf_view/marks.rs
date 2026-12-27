@@ -137,7 +137,11 @@ impl PdfView {
         marks.pins.clear();
         let side = ctx.control_height();
         let gap = ctx.theme.spacing.touch_gap;
-        let edge = ctx.theme.spacing.s2;
+        let edge = if ctx.compact {
+            ctx.theme.focus_width + ctx.theme.focus_offset
+        } else {
+            ctx.theme.spacing.s2
+        };
         if view.width < side * 2. + gap + edge * 2. || view.height < side + edge * 2. {
             return;
         }
@@ -192,7 +196,12 @@ impl Marks {
             // spans the full width. Leave the right lane free for other pins.
             let above = r.y - r.height - s.touch_gap;
             let below = r.bottom() + s.touch_gap;
-            let y = if above >= view.y + s.s2 {
+            let top = view.y + t.focus_width + t.focus_offset;
+            let y = if ctx.compact && (top..top + r.height).contains(&above) {
+                // Use the margin just under the toolbar when a full row
+                // would otherwise leave too little space for the heading.
+                top
+            } else if above >= view.y + s.s2 {
                 above
             } else if below + r.height <= view.bottom() - s.s2 {
                 below
