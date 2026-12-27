@@ -26,6 +26,16 @@ pub enum PlantKind {
     /// Flowers on thin stems.
     Flower,
 }
+impl PlantKind {
+    /// How far its leaves come to each side, also when they hang, and how high it is.
+    fn reach(self) -> [f32; 2] {
+        match self {
+            Self::Leafy => [35., 95.],
+            Self::Flower => [33., 88.],
+            _ => [31., 84.],
+        }
+    }
+}
 
 /// A plant and how moist its soil is.
 #[derive(Clone, Debug, PartialEq)]
@@ -476,6 +486,11 @@ impl PlantCare {
                 GlanceSize::Medium => 1.,
                 GlanceSize::Small => 1.06,
             };
+            // No leaf leaves the picture.
+            let [wide, high] = self.plants[*i].kind.reach();
+            let size = size
+                .min((place.width / f.scale * 0.5 - 1.5) / wide)
+                .min((Pot::FOOT - 2.) / high);
             let look = self.controls.look(self.id, PLANT + i, ctx);
             if large && stands.len() > 1 && main {
                 let wide = (place.width / f.scale - 10.).min(40.);

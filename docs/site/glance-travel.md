@@ -17,6 +17,8 @@ caption: Press a step of the route, hold a direction on the compass or point at 
 | Look back at a run, a ride or a hike | [`TrackCard`](#trackcard) |
 | Show the weather | [`WeatherCard`](#weathercard) |
 | Say when to leave for a bus or a train | [`DepartureCard`](#departurecard) |
+| Ride a train and get off at the right stop | [`TrainRide`](#trainride) |
+| See what is still ahead on a hike | [`MountainHike`](#mountainhike) |
 
 A glance card answers one question. It has three layouts of their own: small for one number
 or shape, medium with what belongs around it, and large with the whole story and its controls.
@@ -329,3 +331,81 @@ your app about the press, for example to send a reminder.
 The card has no clock. Call `set_now` every few seconds with the time at the stop, in minutes after
 midnight, and go on counting past 1440 for departures after midnight. `DepartureWords` holds the
 words in your language.
+
+## TrainRide
+
+A ride on a train or a metro. The hills go by at the window, or the lamps of the tunnel, and
+the line shows the stops that are left until yours.
+
+```shot
+name: widget-train
+frame: window
+alt: A blue train rides along a coast with hills and trees. The card says 2 stops and 14 minutes until Fern Bay, with the line and its stops below
+```
+
+```rust
+use rusty_gui::{RideKind, RideStage, RideStop, TrainRide};
+
+let mut ride = TrainRide::new("Line 4", [
+    RideStop::new("Harbor").with_minute(842),
+    RideStop::new("Old Mill").with_minute(849).with_note("Change to line 2"),
+    RideStop::new("Fern Bay").with_minute(861),
+])
+.with_kind(RideKind::Land)
+.with_now(845)
+.with_exit(2);
+
+// Between the first stop and the second, from a position or from the timetable.
+ride.set_at(0.6);
+assert_eq!(ride.stops_left(), 2);
+if ride.take_wake() {
+    println!("the next stop but one is yours: ring");
+}
+ride.set_stage(RideStage::Held("Signal ahead is red".into()));
+```
+
+`set_at` counts in stops: 0 is the first one, and 1.5 is halfway between the second and the
+third. Times are minutes of the day, also past midnight. `set_delay` moves the arrival.
+
+In Large, drag the ring along the line to choose the stop where you get off, or use the
+arrow keys. `take_exit` tells your app. With **Wake me one stop before**, `take_wake` is true
+once when the train reaches that stop. The card makes no sound: play yours, or send a notice.
+
+The picture moves only while the train does. `RideKind::Tunnel` is for a metro, and `RideWords`
+holds the words in your language.
+
+## MountainHike
+
+A walk in the mountains with its real heights, and how long it still is.
+
+```shot
+name: widget-hike
+frame: window
+alt: A mountain ridge with a lake, a summit flag and a hut. The way walked is orange, and the card says how long it is still and that Eagle peak comes next
+```
+
+```rust
+use rusty_gui::{HikeKind, HikeStop, MountainHike};
+
+// Kilometers from the start, and the height in meters.
+let mut hike = MountainHike::new("Eagle ridge", [(0., 1120.), (3.2, 1640.), (6.8, 2310.), (9.5, 1480.)])
+    .with_stops([
+        HikeStop::new(HikeKind::Water, "Mirror lake", 3.2),
+        HikeStop::new(HikeKind::Summit, "Eagle peak", 6.8),
+    ])
+    .with_snow(2100.);
+
+// With every position:
+hike.set_walked(3.2);
+assert_eq!(hike.climb_left().round(), 670.);
+assert!(hike.time_left().as_secs() > 2 * 3600);
+hike.set_warning("Thunderstorm from 3 PM");
+```
+
+In Large, take the small ring on the ridge and drag it along the way to see how far and how high
+a place is. A finger beside the ring moves the page as usual. The arrow keys do the same, and
+**Back** or Escape returns to where you are.
+
+The time comes from the distance and the climb by the usual rule for hikers. Once your app knows
+how fast the person is, correct it with `with_pace`: 1.2 is a fifth faster than usual. The time is an
+estimate, so leave room for rests and the weather.

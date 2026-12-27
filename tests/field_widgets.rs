@@ -2,8 +2,8 @@
 mod kit;
 use kit::*;
 use rusty_gui::{
-    CodeInput, CommandDial, DateRange, DateRangePicker, DialItem, NumberField, RangeSlider,
-    SimpleDate, StarRating, TagInput,
+    AccessAction, CodeInput, CommandDial, DateRange, DateRangePicker, DialItem, NumberField,
+    PathSlider, PullLever, RangeSlider, SimpleDate, StarRating, TagInput,
     clipboard::{Clipboard, MemoryClipboard},
     locale::{self, Formats},
     prelude::*,
@@ -819,4 +819,185 @@ fn the_reader_announces_only_the_range_allowed_by_the_minimum_gap() {
         };
         assert_eq!((*min, *max), limits);
     }
+}
+
+// ----------------------------------------------------------------- PathSlider
+
+/// Out along the top, around a hairpin and back below it: 100 there, 20 across, 100 back.
+fn hairpin() -> PathSlider {
+    PathSlider::new(0., 220., 0.)
+        .with_points([(0., 0.), (100., 0.), (100., 20.), (0., 20.)].map(|p| Point::new(p.0, p.1)))
+        .with_label("Way")
+        .with_stops([(110., "Turn")])
+}
+/// Where a press gives about this value, and the place of the thumb.
+fn place_of(value: f32) -> Point {
+    for y in (0..200).step_by(4) {
+        for x in (0..300).step_by(4) {
+            let mut h = host(hairpin(), 300, 200);
+            let p = Point::new(x as f32, y as f32);
+            h.dispatch(&down(p));
+            // On the line itself, not somewhere beside it.
+            if (h.widget.value() - value).abs() < 1.5 {
+                return p;
+            }
+        }
+    }
+    panic!("no place for {value}");
+}
+
+#[test]
+fn a_path_slider_passes_the_probe_in_every_setting() {
+    audit(300, 200, hairpin);
+    audit(300, 120, || {
+        PathSlider::new(3., 1., f32::NAN).with_path("M0 0")
+    });
+    audit(300, 200, || {
+        hairpin()
+            .with_format(|v| format!("{v:.0} km"))
+            .with_done(60.)
+    });
+}
+
+#[test]
+fn a_finger_that_follows_the_path_does_not_fall_over_to_a_part_that_comes_near() {
+    let (from, near) = (place_of(10.), place_of(40.));
+    let mut h = host(hairpin(), 300, 200);
+    let touch = |phase, pos| Event::Touch { id: 1, phase, pos };
+    h.dispatch(&touch(TouchPhase::Started, from));
+    h.dispatch(&touch(TouchPhase::Moved, near));
+    let before = h.widget.value();
+    assert!((30. ..=50.).contains(&before), "{before}");
+    // The finger slips a little towards the way back, which is worth 170 here.
+    h.dispatch(&touch(TouchPhase::Moved, Point::new(near.x, near.y + 26.)));
+    assert!(
+        (h.widget.value() - before).abs() < 25.,
+        "{}",
+        h.widget.value()
+    );
+    assert!(h.widget.is_dragging());
+    h.dispatch(&touch(TouchPhase::Ended, near));
+    assert!(!h.widget.is_dragging());
+    assert!(h.widget.take_changed().is_some());
+    assert!(h.widget.take_changed().is_none());
+}
+
+#[test]
+fn a_path_slider_goes_by_keys_to_its_stops_and_by_a_reader() {
+    let mut h = host(hairpin(), 300, 200);
+    press(&mut h, Key::Tab);
+    press(&mut h, Key::ArrowRight);
+    assert_eq!(h.widget.value(), 1.);
+    press(&mut h, Key::PageUp);
+    assert_eq!((h.widget.value(), h.widget.stop()), (110., Some("Turn")));
+    press(&mut h, Key::End);
+    assert_eq!(h.widget.value(), 220.);
+    press(&mut h, Key::Home);
+    assert_eq!(h.widget.take_changed(), Some(0.));
+    let id = h.widget.id();
+    h.perform_accessibility_action(id, &AccessAction::SetValueNumber(109.8));
+    assert_eq!(h.widget.stop(), Some("Turn"));
+    // Escape gives a drag up.
+    let at = place_of(10.);
+    h.dispatch(&down(at));
+    assert_ne!(h.widget.value(), 110.);
+    press(&mut h, Key::Escape);
+    assert_eq!(h.widget.value(), 110.);
+}
+
+#[test]
+fn a_value_between_the_steps_keeps_until_the_steps_are_known() {
+    let slider = PathSlider::new(0., 14.2, 2.94).with_step(0.02);
+    assert!((slider.value() - 2.94).abs() < 0.001, "{}", slider.value());
+}
+
+// ------------------------------------------------------------------ PullLever
+
+fn publish() -> PullLever {
+    PullLever::new("Publish")
+        .with_hint("Pull it to the ring")
+        .with_done("It is out")
+}
+/// Lets time go by in frames.
+fn frames<T: Widget>(h: &mut Host<T>, ms: u32) {
+    for _ in 0..ms / 16 {
+        h.dispatch(&Event::Tick { dt_ms: 16. });
+    }
+    h.layout();
+}
+/// The middle of the grip of a lever that nobody has pulled, found with the pointer.
+fn grip() -> Point {
+    for y in (0..160).step_by(4) {
+        for x in (0..150).step_by(4) {
+            let mut h = host(publish(), 300, 200);
+            let p = Point::new(x as f32, y as f32);
+            h.dispatch(&down(p));
+            h.dispatch(&Event::PointerMove(Point::new(p.x + 30., p.y)));
+            if h.widget.pull() > 0. {
+                return Point::new(p.x + 8., p.y + 8.);
+            }
+        }
+    }
+    panic!("the lever has no grip");
+}
+
+#[test]
+fn a_lever_passes_the_probe_in_every_setting() {
+    audit(300, 200, publish);
+    audit(300, 200, || publish().with_danger(true).with_thrown(true));
+    audit(130, 130, || {
+        PullLever::new("A label that is longer than the lever")
+    });
+}
+
+#[test]
+fn a_lever_acts_only_when_it_is_pulled_all_the_way() {
+    let from = grip();
+    let mut h = host(publish(), 300, 200);
+    h.dispatch(&down(from));
+    h.dispatch(&Event::PointerMove(Point::new(150., from.y - 30.)));
+    assert!((0.2..0.8).contains(&h.widget.pull()), "{}", h.widget.pull());
+    h.dispatch(&up(Point::new(150., from.y - 30.)));
+    frames(&mut h, 900);
+    assert_eq!((h.widget.pull(), h.widget.take_pulled()), (0., false));
+    assert!(!h.is_tick_armed(), "at rest it asks for no frames");
+    // To the other side, where the pointer need not let go for it to act.
+    h.dispatch(&down(from));
+    h.dispatch(&Event::PointerMove(Point::new(299., from.y + 30.)));
+    assert!(h.widget.is_thrown() && h.widget.take_pulled());
+    assert!(!h.widget.take_pulled());
+    let said = h.accessibility_tree();
+    assert!(said.iter().any(|n| n.label == "It is out"));
+    h.widget.set_thrown(false);
+    frames(&mut h, 900);
+    assert_eq!(h.widget.pull(), 0.);
+}
+
+#[test]
+fn a_held_key_pulls_the_lever_and_a_reader_presses_it() {
+    for reduced in [false, true] {
+        let mut h = if reduced {
+            still(publish(), 300, 200)
+        } else {
+            host(publish(), 300, 200)
+        };
+        press(&mut h, Key::Tab);
+        press(&mut h, Key::Enter);
+        frames(&mut h, 400);
+        assert!(!h.widget.is_thrown());
+        h.dispatch(&key_up(Key::Enter));
+        frames(&mut h, 900);
+        assert_eq!(h.widget.pull(), 0.);
+        press(&mut h, Key::Character(' '));
+        frames(&mut h, 1000);
+        assert!(h.widget.take_pulled());
+    }
+    let mut h = host(publish(), 300, 200);
+    let id = h.widget.id();
+    h.perform_accessibility_action(id, &AccessAction::Press);
+    assert!(h.widget.take_pulled());
+    let mut h = host(publish().with_disabled(true), 300, 200);
+    let id = h.widget.id();
+    h.perform_accessibility_action(id, &AccessAction::Press);
+    assert!(!h.widget.take_pulled());
 }

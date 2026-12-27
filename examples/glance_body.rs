@@ -62,6 +62,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         return film(folder, size, theme);
     }
     // The board and a margin on both sides.
-    let boards = glance::boards(glance::body::SAMPLES);
+    let all = [glance::body::SAMPLES, glance::body::MOMENTS].concat();
+    let one = std::env::args().any(|a| a == "--widget");
+    let boards = glance::boards(if one { &all } else { glance::body::SAMPLES });
     sheet::run_wide("Glance", &boards, 748)
 }

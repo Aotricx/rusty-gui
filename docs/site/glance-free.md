@@ -4,7 +4,7 @@
 route: glance-free
 title: Free time cards
 size: l
-caption: Water the fern, go through the night, or play the pads with two fingers.
+caption: Water the fern, play the pads with two fingers, or feed the fish.
 ```
 
 | You want to | Use |
@@ -14,6 +14,8 @@ caption: Water the fern, go through the night, or play the pads with two fingers
 | Watch a 3D print grow | [`PrintJob`](#printjob) |
 | Play drums and build a loop | [`DrumPads`](#drumpads) |
 | Read the instruments of a sailing boat | [`SailingCard`](#sailingcard) |
+| Look after an aquarium | [`Aquarium`](#aquarium) |
+| Play chess with a clock | [`ChessClock`](#chessclock) |
 
 Every card has a small, a medium and a large layout. `with_size` fixes one. Without
 it the rectangle decides. All values come from your app, and the card reports what a
@@ -210,3 +212,76 @@ its ground, the card says so and a screen reader says it once. At anchor the dep
 the place of the speed.
 
 This is a picture of your readings. It does not replace the instruments of a boat.
+
+## Aquarium
+
+A tank with your fish, its plants and its lamp, and how well the water is.
+
+```shot
+name: widget-aquarium
+frame: window
+alt: An aquarium with small blue fish, two striped ones and two angelfish between green plants. The card says 25.4 degrees and that all is well
+```
+
+```rust
+use rusty_gui::{Aquarium, FishKind, WaterValue};
+
+let mut tank = Aquarium::new("Living room", [(FishKind::Tetra, 7), (FishKind::Angel, 2)])
+    .with_temperature(25.4, [23., 27.])
+    .with_values([WaterValue::new("pH", 7.1, [6.5, 7.5])]);
+assert!(tank.is_well());
+
+if tank.take_feed() {
+    println!("open the feeder");
+}
+if let Some(on) = tank.take_lamp() {
+    println!("switch the lamp {}", if on { "on" } else { "off" });
+}
+tank.set_temperature(29.);
+assert!(!tank.is_well());
+```
+
+Each value has the range that is good for your fish. One outside of it is named first, with its
+direction: "Temperature is too high". A screen reader says it once.
+
+**Feed the fish** lets food fall and the fish come up for it. With the lamp off they rest, and the
+card asks for no frames until it is on again.
+
+## ChessClock
+
+Two clocks and the board between them. The last move is marked.
+
+```shot
+name: widget-chess
+frame: window
+alt: A chess board in the middle of a game with the last move marked. Ada has 6 minutes and 52 seconds and has to move, Lin has 6 minutes and 5 seconds
+```
+
+```rust
+use rusty_gui::{ChessClock, ChessEvent, ChessSide};
+use std::time::Duration;
+
+let mut game = ChessClock::new(["Ada", "Lin"], Duration::from_secs(600))
+    .with_increment(Duration::from_secs(5));
+
+// The first name plays White. After each move, say what the board looks like.
+game.set_position("rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b", Some("e2e4"));
+assert_eq!(game.turn(), ChessSide::Black);
+game.set_running(true);
+
+while let Some(event) = game.take_event() {
+    match event {
+        ChessEvent::Pressed(side) => println!("{side:?} ended a move"),
+        ChessEvent::TimeUp(side) => println!("{side:?} is out of time"),
+        ChessEvent::Paused | ChessEvent::Resumed => {}
+    }
+}
+```
+
+Press the clock of the player who has to move, or Enter on it, and the other one runs. The clock
+counts by itself, also with reduced motion. When you play over a network, correct it with
+`set_left`.
+
+Positions are FEN, the usual text for a chess position. A text that is no position changes
+nothing. The card does not know the rules of chess: check the moves in your app.
+`with_black_in_front` turns the board.

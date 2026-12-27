@@ -27,6 +27,12 @@ pub const SAMPLES: &[(&str, Make)] = &[
     ("departure", |size, state| {
         Box::new(departures(0, false).with_size(size).with_state(state))
     }),
+    ("train", |size, state| {
+        Box::new(train().with_size(size).with_state(state))
+    }),
+    ("hike", |size, state| {
+        Box::new(hike().with_size(size).with_state(state))
+    }),
 ];
 
 /// Moments that a picture of the board does not show, for a look at them.
@@ -152,6 +158,38 @@ pub const MOMENTS: &[(&str, Make)] = &[
         let none = GlanceState::Missing("No position yet".into());
         let card = navigation().with_summary("Harbor Hall", "");
         Box::new(card.with_size(size).with_state(none))
+    }),
+    ("metro", |size, state| {
+        Box::new(metro().with_size(size).with_state(state))
+    }),
+    ("station", |size, state| {
+        let card = metro().with_at(2.).with_stage(RideStage::Standing);
+        Box::new(card.with_size(size).with_state(state))
+    }),
+    ("halt", |size, state| {
+        let words = "Waiting for a green signal".into();
+        let card = train().with_stage(RideStage::Held(words)).with_delay(6);
+        Box::new(card.with_size(size).with_state(state))
+    }),
+    ("platform", |size, state| {
+        let card = train()
+            .with_at(4.)
+            .with_now(867)
+            .with_stage(RideStage::Standing);
+        Box::new(card.with_size(size).with_state(state))
+    }),
+    ("storm", |size, state| {
+        let card = hike().with_walked(9.4).with_warning("Storm from 3 PM");
+        Box::new(card.with_size(size).with_state(state))
+    }),
+    ("ahead", |size, state| {
+        let mut card = hike().with_size(size).with_state(state);
+        card.set_looked_at(Some(10.6));
+        Box::new(card)
+    }),
+    ("valley", |size, state| {
+        let card = hike().with_walked(14.2);
+        Box::new(card.with_size(size).with_state(state))
     }),
 ];
 
@@ -366,4 +404,74 @@ pub fn departures(late: i16, cancelled: bool) -> DepartureCard {
             LineDeparture::new("7", "Harbor", at(82)),
         ],
     )
+}
+
+/// A ride along the coast, with a change on the way.
+pub fn train() -> TrainRide {
+    let stop = |name: &str, minute| RideStop::new(name).with_minute(minute);
+    let stops = [
+        stop("Harbor", 832),
+        stop("Old Mill", 840),
+        stop("Stonebridge", 851).with_note("Change to line 2"),
+        stop("Fern Bay", 859),
+        stop("Clearwater", 867).with_note("Last stop, exit on the left"),
+    ];
+    TrainRide::new("Coast line", stops)
+        .with_at(1.45)
+        .with_now(845)
+        .with_delay(0)
+        .with_bell(true)
+}
+
+/// A ride below the city, just before a station.
+pub fn metro() -> TrainRide {
+    let names = [
+        "Museum",
+        "Market Hall",
+        "Riverside",
+        "Opera",
+        "University",
+        "Botanic Garden",
+        "Stadium",
+    ];
+    let stops = names.iter().zip(600..).map(|(name, n)| {
+        let stop = RideStop::new(*name).with_minute(600 + (n - 600) * 2);
+        if *name == "Opera" {
+            stop.with_note("Change to line 5")
+        } else {
+            stop
+        }
+    });
+    TrainRide::new("Line 3", stops)
+        .with_kind(RideKind::Tunnel)
+        .with_color(7)
+        .with_at(1.82)
+        .with_now(603)
+        .with_exit(4)
+}
+
+/// Over a pass to the summit and down to the other valley.
+pub fn hike() -> MountainHike {
+    let heights = [
+        (0., 1180.),
+        (1.6, 1420.),
+        (3.1, 1790.),
+        (3.9, 1760.),
+        (5.2, 2120.),
+        (6.4, 2040.),
+        (7.6, 2580.),
+        (8.3, 2460.),
+        (9.4, 2010.),
+        (10.6, 2090.),
+        (12.4, 1530.),
+        (14.2, 1240.),
+    ];
+    MountainHike::new("Eagle ridge", heights)
+        .with_stops([
+            HikeStop::new(HikeKind::Water, "Mirror lake", 3.7),
+            HikeStop::new(HikeKind::Summit, "Eagle peak", 7.6),
+            HikeStop::new(HikeKind::Hut, "Fern hut", 10.6),
+        ])
+        .with_snow(2250.)
+        .with_walked(5.2)
 }

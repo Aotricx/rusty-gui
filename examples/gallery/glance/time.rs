@@ -234,6 +234,35 @@ fn game_before(size: GlanceSize, state: GlanceState) -> Box<dyn Widget> {
     Box::new(ScoreCard::new(score).with_phase(phase).with_size(size))
 }
 
+/// Copper on a lively afternoon.
+pub fn copper() -> OrderBook {
+    let closes: [f64; 24] = [
+        94.2, 94.9, 94.4, 95.6, 96.3, 95.8, 95.1, 95.9, 97.2, 97.9, 97.3, 98.4, 99.1, 98.2, 97.6,
+        98.8, 99.6, 100.7, 100.1, 99.4, 100.3, 101.5, 101.1, 101.8,
+    ];
+    let mut open = 93.6;
+    let candles = closes.iter().enumerate().map(|(i, close)| {
+        let wick = |n: usize| 0.2 + 0.55 * ((i * 7 + n * 5) % 10) as f64 / 10.;
+        let (high, low) = (close.max(open) + wick(1), close.min(open) - wick(2));
+        PriceCandle::new(std::mem::replace(&mut open, *close), high, low, *close)
+    });
+    let level = |i: usize, sign: f64| {
+        // A few large orders stand at round prices.
+        let wall = if i % 7 == 5 { 190. } else { 0. };
+        let size = 34. + 9. * i as f64 + ((i * 37) % 53) as f64 + wall;
+        (101.8 + sign * (0.05 + 0.24 * i as f64), size)
+    };
+    OrderBook::new("Copper", candles)
+        .with_book(
+            (0..24).map(|i| level(i, -1.)),
+            (0..15).map(|i| level(i + 2, 1.)),
+        )
+        .with_before(97.4)
+}
+fn order_book(size: GlanceSize, state: GlanceState) -> Box<dyn Widget> {
+    Box::new(copper().with_size(size).with_state(state))
+}
+
 /// Subject and card.
 pub const SAMPLES: &[(&str, Make)] = &[
     ("timers", timers),
@@ -247,9 +276,24 @@ pub const SAMPLES: &[(&str, Make)] = &[
     ("meeting-call", call),
     ("ticker", ticker),
     ("ticker-closed", ticker_closed),
+    ("order-book", order_book),
     ("budget", budget),
     ("countdown", countdown),
     ("countdown-near", countdown_near),
     ("match", game),
     ("match-before", game_before),
+];
+
+/// Moments that a picture of the board does not show, for a look at them.
+#[allow(dead_code)]
+pub const MOMENTS: &[(&str, Make)] = &[
+    ("order-buy", |size, state| {
+        let mut card = copper().with_size(size).with_state(state);
+        card.set_looked_at(420.);
+        Box::new(card)
+    }),
+    ("order-closed", |size, state| {
+        let card = copper().with_closed("Opens Monday at 9:00");
+        Box::new(card.with_size(size).with_state(state))
+    }),
 ];

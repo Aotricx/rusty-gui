@@ -716,6 +716,7 @@ fn every_page_audits_in_both_densities(width: u32, compact: bool) {
                 "glance-home",
                 "glance-time",
                 "glance-free",
+                "glance-work",
                 "glance-board",
             ] {
                 let mut host = mount(section, mode, compact);
@@ -1199,7 +1200,7 @@ fn day_trip_holds_the_seats_and_cover_when_switching_plans() -> Result<(), Strin
     Ok(())
 }
 
-/// The glance cards stand on six shelves. Each keeps what was done with its cards, and a guide
+/// The glance cards stand on seven shelves. Each keeps what was done with its cards, and a guide
 /// about one shelf shows that one alone.
 #[test]
 fn the_glance_cards_are_chosen_by_travel_body_and_home() {
@@ -1234,6 +1235,7 @@ fn a_demo_on_a_phone_is_as_high_as_its_samples() {
         "glance-home",
         "glance-time",
         "glance-free",
+        "glance-work",
         "glance-board",
     ];
     let mut faults = Vec::new();
