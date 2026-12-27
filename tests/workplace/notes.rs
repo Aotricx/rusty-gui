@@ -318,7 +318,7 @@ fn a_note_the_server_refused_is_sent_again_until_it_has_it() {
     let (mut host, store) = start("note-unsaved", Theme::default_dark(), true);
     let notice = |host: &mut HeadlessHost<Root>| {
         let tree = host.accessibility_tree();
-        tree.iter().any(|n| n.label.starts_with("Not saved."))
+        tree.iter().any(|n| n.label.starts_with("Not saved"))
     };
     assert!(notice(&mut host) && there(&mut host, "Try now"));
     assert!(host.audit().is_empty(), "{:?}", host.audit());

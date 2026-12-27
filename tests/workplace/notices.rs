@@ -96,6 +96,7 @@ fn a_reminder_reaches_the_desktop_once() {
     let told = desktop.shown();
     assert_eq!(told.len(), 1);
     assert_eq!(told[0].notification.title, "Lighting review");
+    host.dispatch(&Event::FocusGained);
     press(&mut host, "Dismiss");
     assert_eq!(desktop.withdrawn().len(), 1);
 }

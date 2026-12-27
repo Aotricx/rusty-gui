@@ -246,15 +246,14 @@ impl Screen for Home {
             None => put(&self.update, Space::fixed(0., 0.)),
             Some(words) => {
                 let s = space();
-                let answers = Row::new()
+                let row = || Row::new().with_gap(s.s2).with_align(Alignment::Center);
+                let (get, later) = (self.get.clone(), self.later.clone());
+                let narrow = Column::new()
                     .with_gap(s.s2)
-                    .push(self.get.clone())
-                    .push(self.later.clone());
-                let row = WrapRow::new()
-                    .with_gap(s.s2)
-                    .push(Text::new(words))
-                    .push(answers);
-                put(&self.update, row);
+                    .push_sized(Text::new(&words), rest())
+                    .push(row().push(get.clone()).push(later.clone()));
+                let wide = row().push(Text::new(words)).push(get).push(later);
+                put(&self.update, Responsive::new(narrow, wide));
             }
         }
         let events = data.events_between(today(), today());
