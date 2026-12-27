@@ -806,3 +806,18 @@ fn the_keyboard_row_follows_its_line() {
     v.show("a", against(&new, &new));
     assert_eq!(selected(&mut v), Some(was));
 }
+
+#[test]
+fn a_view_as_tall_as_it_asks_for_shows_every_line_and_does_not_scroll() {
+    let theme = Theme::default_light();
+    for compact in [false, true] {
+        let c = plain(&theme, compact);
+        let mut v = DiffView::new(sample());
+        v.layout(Rect::new(0., 0., 360., 600.), &c);
+        let any = Constraints::loose(Size::new(360., f32::INFINITY));
+        let tall = v.measure(any, &c).height;
+        v.layout(Rect::new(0., 0., 360., tall), &c);
+        wheel(&mut v, 200., &c);
+        assert_eq!(v.scroll_offset().y, 0., "compact {compact}");
+    }
+}
