@@ -262,12 +262,40 @@ impl TabItem {
     }
 }
 
+/// The tab rectangles stay in content coordinates. Scrolling moves their shared
+/// origin so hits, paint and accessibility use the same extent between layouts.
+#[derive(Debug, Default)]
+struct Sideways {
+    offset: f32,
+    limit: f32,
+    edge: f32,
+    fades: Option<Fades>,
+    focused: Option<usize>,
+    had_focus: bool,
+}
+
+impl Sideways {
+    fn paint_edges(&self, c: &mut Canvas<'_>, r: Rect) {
+        let Some(f) = &self.fades else { return };
+        for (distance, x, image) in [
+            (self.offset, r.x, &f.left),
+            (self.limit - self.offset, r.right() - self.edge, &f.right),
+        ] {
+            if distance > 0. {
+                let area = Rect::new(x, r.y, self.edge, r.height);
+                c.draw_shared_image(image, area, area, CornerRadii::ZERO, 1.);
+            }
+        }
+    }
+}
+
 /// Mutually exclusive page navigation with immediate keyboard selection.
 #[derive(Debug)]
 pub struct Tabs {
     columns: usize,
     /// Every tab as wide as its words, in as many rows as they need.
     natural: bool,
+    sideways: Option<Sideways>,
     /// Where the tabs stand, unless they are equal parts of the width.
     slots: Option<Vec<Rect>>,
     id: WidgetId,
@@ -291,6 +319,7 @@ impl Tabs {
             id: WidgetId::next(),
             columns: usize::MAX,
             natural: false,
+            sideways: None,
             slots: None,
             ids: items.iter().map(|_| WidgetId::next()).collect(),
             items,
@@ -318,6 +347,73 @@ impl Tabs {
         self.natural = true;
         self
     }
+
+    /// Keep all tabs in one row, sized to their labels. Swipe or scroll the
+    /// strip without changing pages. Selecting or focusing a tab reveals it.
+    /// Takes precedence over wrapping and column counts for either variant.
+    #[must_use]
+    pub fn with_sideways_scroll(mut self) -> Self {
+        self.sideways = Some(Sideways::default());
+        self
+    }
+
+    fn current(&self) -> usize {
+        self.sideways
+            .as_ref()
+            .and_then(|s| s.focused)
+            .unwrap_or(self.active)
+    }
+
+    fn reveal(&mut self, i: usize) {
+        let r = self.tab_bounds(i);
+        if let Some(state) = &mut self.sideways {
+            let edge = state.edge.min((self.bounds.width - r.width).max(0.) * 0.5);
+            // Open a distant destination with its neighbors in view. When
+            // stepping from one tab to the next only move the missing part.
+            let dx = if r.x >= self.bounds.right() || r.right() <= self.bounds.x {
+                r.center().x - self.bounds.center().x
+            } else {
+                (r.x - self.bounds.x - edge).min(0.)
+                    + (r.right() + edge - self.bounds.right()).max(0.)
+            };
+            state.offset = (state.offset + dx).clamp(0., state.limit);
+        }
+    }
+
+    fn position_strip(&mut self, resized: bool, ctx: &UiContext<'_>) {
+        let Some(state) = &mut self.sideways else {
+            return;
+        };
+        let right = self
+            .slots
+            .as_ref()
+            .and_then(|v| v.last())
+            .map_or(self.bounds.x, Rect::right);
+        let old_limit = state.limit;
+        state.limit = (right - self.bounds.right()).max(0.);
+        state.offset = state.offset.min(state.limit);
+        state.edge = ctx.theme.spacing.s8.min(self.bounds.width * 0.25);
+        let palette = &ctx.theme.palette;
+        let bg = if self.variant == TabsVariant::Pill {
+            palette.surface_sunken
+        } else {
+            palette.bg
+        };
+        if state.limit > 0. && state.fades.as_ref().is_none_or(|f| f.ink != bg) {
+            state.fades = Fades::new(bg);
+        }
+        let focused = ctx.is_focused(self.id);
+        // A pointer press also gives focus. Keep the pressed tab under the
+        // finger until release, even after browsing away from the active tab.
+        let entered = focused && !state.had_focus && self.down.is_none();
+        state.had_focus = focused;
+        if !focused {
+            state.focused = None;
+        }
+        if resized || entered || state.limit != old_limit {
+            self.reveal(self.current());
+        }
+    }
     /// Places inside `width` by the width of the words, from the origin of `at`.
     fn flow(&self, at: Point, width: f32, ctx: &UiContext<'_>) -> Vec<Rect> {
         let (gap, h) = (super::option_gap(ctx), ctx.control_height());
@@ -326,7 +422,7 @@ impl Tabs {
             .iter()
             .map(|item| {
                 let w = item.caption().width(ctx).max(target(ctx)).min(width);
-                if x > 0. && x + w > width + 0.5 {
+                if self.sideways.is_none() && x > 0. && x + w > width + 0.5 {
                     x = 0.;
                     y += h + gap;
                 }
@@ -342,7 +438,7 @@ impl Tabs {
     fn fit(&self, r: Rect, ctx: &UiContext<'_>) -> Option<Vec<Rect>> {
         let (at, width) = (Point::new(r.x, r.y), r.width);
         let pill = self.variant == TabsVariant::Pill;
-        if self.natural && !pill {
+        if self.sideways.is_some() || (self.natural && !pill) {
             return Some(self.flow(at, width, ctx));
         }
         let count = self.items.len();
@@ -456,10 +552,7 @@ impl Tabs {
     /// Chooses an initial page by ID.
     #[must_use]
     pub fn with_selected(mut self, id: &str) -> Self {
-        if let Some(i) = self.items.iter().position(|a| a.id == id) {
-            self.active = i;
-            self.slide = slide_at(i);
-        }
+        self.set_selected(id);
         self
     }
     /// Turns to the page with this ID, as when a link in the app leads there. This is not a choice
@@ -470,6 +563,10 @@ impl Tabs {
         if let Some(i) = place {
             self.active = i;
             self.slide = slide_at(i);
+            if let Some(state) = &mut self.sideways {
+                state.focused = None;
+            }
+            self.reveal(i);
         }
         place.is_some()
     }
@@ -489,7 +586,11 @@ impl Tabs {
             return Rect::ZERO;
         }
         if let Some(slots) = &self.slots {
-            return slots.get(i).copied().unwrap_or(Rect::ZERO);
+            let mut r = slots[i];
+            if let Some(state) = &self.sideways {
+                r.x -= state.offset;
+            }
+            return r;
         }
         let cols = self.columns();
         let rows = self.items.len().div_ceil(cols);
@@ -509,11 +610,19 @@ impl Tabs {
         )
     }
     fn hit(&self, p: Point) -> Option<usize> {
+        if !self.bounds.contains_half_open(p) {
+            return None;
+        }
         (0..self.items.len()).find(|&i| self.tab_bounds(i).contains_half_open(p))
     }
     fn select(&mut self, i: usize) {
         self.changed |= self.active != i;
         self.active = i;
+        if let Some(state) = &mut self.sideways {
+            state.focused = None;
+            self.slide.snap_to(i as f32);
+            self.reveal(i);
+        }
     }
     fn colors(&self, i: usize, ctx: &UiContext<'_>) -> (Color, Color) {
         let p = &ctx.theme.palette;
@@ -545,7 +654,7 @@ impl Widget for Tabs {
             .fold(target(ctx), f32::max);
         let count = self.columns();
         let equal = width * count as f32 + super::option_gap(ctx) * count.saturating_sub(1) as f32;
-        if self.natural || equal > c.max_width {
+        if self.sideways.is_some() || self.natural || equal > c.max_width {
             if let Some(slots) = self.fit(Rect::new(0., 0., c.max_width, c.max_height), ctx) {
                 let far = |f: fn(&Rect) -> f32| slots.iter().map(f).fold(0., f32::max);
                 return c.constrain(Size::new(
@@ -562,6 +671,7 @@ impl Widget for Tabs {
         ))
     }
     fn layout(&mut self, r: Rect, ctx: &UiContext<'_>) -> LayoutNode {
+        let resized = self.bounds.width != r.width;
         self.bounds = r;
         self.gap = super::option_gap(ctx);
         self.slots = self.fit(r, ctx);
@@ -574,6 +684,7 @@ impl Widget for Tabs {
                 slot.height *= stretch;
             }
         }
+        self.position_strip(resized, ctx);
         let nodes = self
             .items
             .iter()
@@ -600,6 +711,11 @@ impl Widget for Tabs {
                 Semantics::new(AccessRole::TabList)
                     .named(self.label.as_deref().unwrap_or("Sections")),
             )
+            .with_clip_policy(if self.sideways.as_ref().is_some_and(|s| s.limit > 0.) {
+                crate::ClipPolicy::ScrollViewport
+            } else {
+                crate::ClipPolicy::Normal
+            })
             .with_interactive(!self.items.is_empty())
             .with_children(nodes)
     }
@@ -616,7 +732,7 @@ impl Widget for Tabs {
         if ctx.is_focus_visible(self.id) {
             focus(c, self.bounds, radius, ctx);
             if !self.items.is_empty() {
-                c.mark_focus(self.tab_bounds(self.active));
+                c.mark_focus(self.tab_bounds(self.current()));
             }
         }
         if pill {
@@ -624,6 +740,9 @@ impl Widget for Tabs {
         }
         if self.items.is_empty() {
             return;
+        }
+        if self.sideways.is_some() {
+            c.push_clip(self.bounds);
         }
         let r = if self.slots.is_some() {
             self.natural_marker(ctx)
@@ -647,10 +766,17 @@ impl Widget for Tabs {
         }
         for (i, item) in self.items.iter().enumerate() {
             let inner = content(i);
+            if self.sideways.is_some() && !inner.overlaps(&self.bounds, 0.) {
+                continue;
+            }
             item.caption().paint(c, inner, self.colors(i, ctx).0, ctx);
         }
         if !pill {
             underline(c, r, ctx);
+        }
+        if let Some(state) = &self.sideways {
+            state.paint_edges(c, self.bounds);
+            c.pop_clip();
         }
     }
     fn handle_accessibility_action(
@@ -660,7 +786,22 @@ impl Widget for Tabs {
         ctx: &UiContext<'_>,
     ) -> EventResponse {
         match self.ids.iter().position(|id| *id == target) {
+            Some(i)
+                if self.sideways.is_some()
+                    && matches!(action, AccessAction::Focus | AccessAction::ScrollIntoView) =>
+            {
+                self.reveal(i);
+                if matches!(action, AccessAction::Focus) {
+                    if let Some(state) = &mut self.sideways {
+                        state.focused = Some(i);
+                    }
+                    FOCUS
+                } else {
+                    EventResponse::HANDLED_REPAINT
+                }
+            }
             Some(i) if matches!(action, AccessAction::Press) => {
+                self.reveal(i);
                 pointer_action(self, self.tab_bounds(i).center(), ctx)
             }
             Some(_) => EventResponse::IGNORED,
@@ -689,6 +830,39 @@ impl Widget for Tabs {
 impl Tabs {
     fn interact(&mut self, e: &Event, ctx: &UiContext<'_>) -> EventResponse {
         match *e {
+            Event::Scroll {
+                pos,
+                delta_x,
+                delta_y,
+                modifiers,
+            } if self.bounds.contains_half_open(pos) && self.sideways.is_some() => {
+                let dx = if delta_x.abs() > delta_y.abs() {
+                    delta_x
+                } else if (!ctx.compact || modifiers.shift)
+                    && !crate::pointer_info().kind.is_direct()
+                {
+                    delta_y
+                } else {
+                    return EventResponse::IGNORED;
+                };
+                if let Some(state) = &mut self.sideways {
+                    let next = (state.offset + dx).clamp(0., state.limit);
+                    if dx.is_finite() && next != state.offset {
+                        state.offset = next;
+                        self.hover = None;
+                        self.down = None;
+                        return EventResponse::HANDLED_REPAINT;
+                    }
+                }
+                return EventResponse::IGNORED;
+            }
+            Event::FocusGained if self.sideways.is_some() && self.down.is_none() => {
+                self.reveal(self.current());
+                return EventResponse {
+                    needs_repaint: true,
+                    ..EventResponse::IGNORED
+                };
+            }
             Event::PointerDown {
                 pos,
                 button: MouseButton::Left,
@@ -725,12 +899,16 @@ impl Tabs {
                 }
             }
             Event::KeyDown { key, .. } if ctx.is_focused(self.id) => {
-                let Some(i) = navigate(key, self.active, self.items.len(), |_| true) else {
+                let Some(i) = navigate(key, self.current(), self.items.len(), |_| true) else {
                     return EventResponse::IGNORED;
                 };
                 self.select(i);
             }
             Event::FocusLost => {
+                if let Some(state) = &mut self.sideways {
+                    state.focused = None;
+                    state.had_focus = false;
+                }
                 self.down = None;
                 self.hover = None;
                 return EventResponse {
