@@ -12,6 +12,7 @@ caption: Choose a candle and add a minute to it.
 | Run several timers at once | [`TimerCard`](#timercard) |
 | See when the next alarm rings, skip it once or snooze | [`AlarmCard`](#alarmcard) |
 | Know who can be called now, in several places | [`WorldHours`](#worldhours) |
+| See when the next meeting starts and when to leave | [`NextMeeting`](#nextmeeting) |
 
 Every card has a small, a medium and a large layout. `with_size` fixes one. Without
 it the rectangle decides. All values come from your app, and the card reports what a
@@ -149,3 +150,52 @@ one says so. Medium and Large list four places, and the planet carries all of th
 
 The clock goes on by itself. Call `set_now` after the computer slept.
 [`WorldClock`](scenes.md#worldclock) is the panel with a clock face for each place.
+
+## NextMeeting
+
+The day comes along a road, and each meeting is a sign over it. The nearer a sign is, the
+sooner the meeting starts.
+
+```shot
+name: widget-meeting
+frame: window
+alt: A road through green fields with two signs side by side over its lanes. The line in the middle turns orange where it is time to leave, and the card says 35 minutes, leave in 17 minutes
+```
+
+```rust
+use rusty_gui::{Meeting, MeetingAction, NextMeeting, SimpleDate};
+use std::time::Duration;
+
+let today = SimpleDate { year: 2027, month: 3, day: 8 };
+let review = Meeting::new("review", "Design review", today, 625, 685)
+    .expect("a time of the day")
+    .with_location("Harbor House");
+let call = Meeting::new("call", "Weekly call", today, 795, 840)
+    .expect("a time of the day")
+    .online();
+
+// It is ten to ten, and the way takes 18 minutes.
+let mut card = NextMeeting::new(590, [review, call])
+    .with_travel("review", Duration::from_secs(18 * 60));
+assert_eq!(card.current(), Some("review"));
+
+match card.take_action() {
+    Some(MeetingAction::Join(id)) => println!("open the call of {id}"),
+    Some(MeetingAction::Route(id)) => println!("show the way to {id}"),
+    None => {}
+}
+```
+
+It takes the same [`Meeting`](widgets.md) as the agenda. Give it those of one day, and
+the time in minutes after midnight. Meetings a person declined are left out.
+
+While a meeting runs the card shows it with its end, and ten minutes before the next one
+that one takes its place. Meetings at the same time stand side by side on their own
+lanes, and the road is painted for as long as each one takes.
+
+Without `with_travel` nothing is said about leaving. The button joins a meeting that is
+`online`, or shows the way to one with a travel time, and becomes strong ten minutes
+before it is time. Large lists three more meetings and counts the rest.
+
+The minutes run down by themselves. Call `set_now` after the computer slept, and
+`set_travel` when the traffic changed.

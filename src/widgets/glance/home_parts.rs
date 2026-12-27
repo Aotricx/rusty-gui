@@ -719,6 +719,7 @@ pub(super) enum Sign {
     Heart,
     HeartFull,
     Note,
+    Camera,
 }
 impl Sign {
     /// Closed shapes, and lines.
@@ -757,6 +758,10 @@ impl Sign {
             Self::Note => (
                 "M9.5 17.5A3 2.6 0 1 1 3.5 17.5A3 2.6 0 1 1 9.5 17.5ZM19.5 15.5A3 2.6 0 1 1 13.5 15.5A3 2.6 0 1 1 19.5 15.5ZM7.7 6L19.5 3.5V6.8L7.7 9.3Z",
                 "M8.6 17.5V6.5M18.6 15.5V4.5",
+            ),
+            Self::Camera => (
+                "",
+                "M4.5 6.5H13.5A2 2 0 0 1 15.5 8.5V15.5A2 2 0 0 1 13.5 17.5H4.5A2 2 0 0 1 2.5 15.5V8.5A2 2 0 0 1 4.5 6.5ZM15.5 10.8L21.5 7.5V16.5L15.5 13.2",
             ),
             Self::Bolt => ("", "M13 2.5L4.5 13.5H11L10 21.5L19.5 10H12.5Z"),
             Self::Fan => (

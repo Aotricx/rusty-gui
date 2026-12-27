@@ -83,6 +83,46 @@ fn world_later(size: GlanceSize, state: GlanceState) -> Box<dyn Widget> {
     Box::new(card)
 }
 
+/// What comes first today, a call after lunch and the afternoon.
+fn day<const N: usize>(first: [(&str, u16, u16, &str); N]) -> Vec<Meeting> {
+    let date = SimpleDate {
+        year: 2027,
+        month: 3,
+        day: 8,
+    };
+    let later = [
+        ("Budget", 795, 840, ""),
+        ("Ada and Sam", 870, 900, ""),
+        ("Walk with Kim", 960, 1005, "Mill Park"),
+    ];
+    let all = first.into_iter().chain(later);
+    all.filter_map(|(title, from, to, place)| {
+        let meeting = Meeting::new(title, title, date, from, to)?;
+        Some(match place {
+            "" => meeting.online(),
+            place => meeting.with_location(place),
+        })
+    })
+    .collect()
+}
+/// Ten to ten, with a walk to the first one and a call at the same time.
+fn meeting(size: GlanceSize, state: GlanceState) -> Box<dyn Widget> {
+    let day = day([
+        ("Design review", 625, 685, "Harbor House"),
+        ("Standup", 645, 660, ""),
+    ]);
+    Box::new(
+        NextMeeting::new(590, day)
+            .with_travel("Design review", minutes(18, 0))
+            .with_size(size)
+            .with_state(state),
+    )
+}
+/// A call that begins in four minutes.
+fn call(size: GlanceSize, state: GlanceState) -> Box<dyn Widget> {
+    let day = day([("Weekly call", 660, 690, "")]);
+    Box::new(NextMeeting::new(656, day).with_size(size).with_state(state))
+}
 /// Subject and card.
 pub const SAMPLES: &[(&str, Make)] = &[
     ("timers", timers),
@@ -92,4 +132,6 @@ pub const SAMPLES: &[(&str, Make)] = &[
     ("alarm-ringing", ringing),
     ("world-hours", world),
     ("world-hours-later", world_later),
+    ("meeting", meeting),
+    ("meeting-call", call),
 ];
