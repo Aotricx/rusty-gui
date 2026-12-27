@@ -339,6 +339,7 @@ One subject in three real layouts: small (160 by 160), medium (340 by 160) and l
 | Medicines due today | `DosesToday` | `DosesToday::new([MedicineDose::new(8 * 60, "Vitamin D", "1 tablet")])`, `with_now(minutes)`, `set_now`, `set_taken(index, true)`, `next()`, `take_changed()` |
 | A reading of the body beside its usual range | `VitalReading` | `VitalReading::new("Temperature", 36.7, "°C").with_usual(36.2, 37.1)`, `with_points([VitalPoint::new("Mon", "Monday", 36.5)])`, `with_format`, `set_value`, `place()`, `selected()` |
 | Steps of the day with a goal | `StepsToday` | `StepsToday::new(8000).with_hours(7, [320, 1450, 90])`, `with_facts([("Distance", "1.3", "km")])`, `with_format`, `set_hours`, `total()`, `selected()` |
+| Run several timers at once, add a minute, pause and clear them | `TimerCard` | `TimerCard::new([NamedTimer::new("Pasta", length).with_left(left)])`, `set_timers` with the true times, `take_change()` for `TimerChange::{Minute, Running, Cleared}` with the place in the list. It counts by itself and makes no sound |
 | Your own subject in the same frame | `GlanceCard` | `begin(bounds, ctx)` returns the size, `part(key, place, ctx)` moves a part between sizes, `paint_card`, `paint_picture`, `paint_words`, `advance` on a tick |
 
 ### Living Figures
