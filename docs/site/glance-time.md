@@ -352,7 +352,7 @@ card.set_phase(MatchPhase::Finished);
 
 | Phase | What the card shows |
 | --- | --- |
-| `Before` | The time until it begins, on the leaves. There is no score yet |
+| `Before` | The time until it begins, with its units below the leaves. There is no score yet |
 | `Live` | The score under floodlights, and a small red lamp |
 | `Break` | The score, with the floodlights and the lamp out |
 | `Finished` | The final score, with the light on the side that won |

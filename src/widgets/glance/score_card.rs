@@ -50,12 +50,15 @@ pub struct ScoreWords {
     pub live: String,
     /// The time until it begins: "In 1 h 24 min".
     pub begins: fn(Duration) -> String,
+    /// Below the leaves before the match: days, hours and minutes.
+    pub units: [String; 3],
 }
 impl Default for ScoreWords {
     fn default() -> Self {
         Self {
             live: "Live".into(),
             begins: |d| format!("In {}", length(d)),
+            units: ["days", "h", "min"].map(Into::into),
         }
     }
 }
@@ -173,21 +176,28 @@ impl ScoreCard {
             }
         }
     }
-    /// What stands on the two leaves, and the units before the match.
+    /// The time until the match in two numbers, each with its unit. It is no score, and nothing
+    /// on the board may look like one.
+    fn time_left(&self) -> Option<[(u64, &str); 2]> {
+        let MatchPhase::Before(left) = self.phase else {
+            return None;
+        };
+        let [days, hours, minutes] = &self.words.units;
+        let all = left.as_secs().div_ceil(60);
+        if all >= 48 * 60 {
+            Some([(all / 1440, days), (all / 60 % 24, hours)])
+        } else {
+            Some([(all / 60, hours), (all % 60, minutes)])
+        }
+    }
+    /// What stands on the two leaves.
     fn leaves(&self) -> [String; 2] {
         if !self.card.state().has_value() {
             return ["–", "–"].map(Into::into);
         }
-        match self.phase {
-            MatchPhase::Before(left) => {
-                let minutes = left.as_secs().div_ceil(60);
-                if minutes >= 48 * 60 {
-                    [minutes / 1440, minutes / 60 % 24].map(|n| n.to_string())
-                } else {
-                    [(minutes / 60).to_string(), format!("{:02}", minutes % 60)]
-                }
-            }
-            _ => self.score.totals().map(|n| n.to_string()),
+        match self.time_left() {
+            Some(time) => time.map(|(number, _)| number.to_string()),
+            None => self.score.totals().map(|n| n.to_string()),
         }
     }
     fn names(&self) -> [&str; 2] {
@@ -352,6 +362,7 @@ impl ScoreCard {
             }
         }
         let leaves = self.leaves();
+        let time = self.time_left();
         let places = self.places(r, t);
         let high = places[0].height;
         for side in 0..2 {
@@ -360,9 +371,22 @@ impl ScoreCard {
                 c,
                 places[side],
                 side,
-                (&leaves[side], colors[side], lost),
+                // The color of a side is under its score, and not under a time.
+                (&leaves[side], time.is_none().then_some(colors[side]), lost),
                 t,
             );
+        }
+        if let Some(time) = time {
+            // A time has its units, and no dots as between two scores.
+            if state.has_value() {
+                let font = (self.unit_size(t), FontWeight::SemiBold);
+                for (leaf, (_, unit)) in places.into_iter().zip(time) {
+                    let y = leaf.bottom() + high * 0.035 + t.spacing.s0_5;
+                    let row = Rect::new(leaf.x, y, leaf.width, font::line_height(font.0));
+                    text(c, row, unit, font, state.ink(t), 0.5);
+                }
+            }
+            return;
         }
         let middle = places[0].center().y;
         // The two dots between them.
@@ -376,13 +400,28 @@ impl ScoreCard {
             );
         }
     }
+    fn unit_size(&self, t: &Theme) -> f32 {
+        match self.card.size() {
+            GlanceSize::Large => t.type_scale.copy_lg,
+            _ => t.type_scale.copy,
+        }
+    }
     /// Where the two leaves are on a picture.
     fn places(&self, r: Rect, t: &Theme) -> [Rect; 2] {
-        let (high, middle) = match self.card.size() {
+        let (mut high, middle) = match self.card.size() {
             GlanceSize::Small => (r.height * 0.7, 0.5),
             GlanceSize::Medium => (r.height * 0.56, 0.42),
             GlanceSize::Large => ((r.height * 0.6).min(r.width * 0.42), 0.57),
         };
+        // The units stand below the leaves and take their room from them.
+        let below = if self.time_left().is_some() {
+            font::line_height(self.unit_size(t)) + t.spacing.s0_5
+        } else {
+            0.
+        };
+        if self.card.size() != GlanceSize::Large {
+            high -= below;
+        }
         let digits = self.leaves().iter().map(|s| s.chars().count()).max();
         let digits = digits.unwrap_or(1).clamp(1, 3) as f32;
         let mut wide = (high * (0.44 + 0.34 * digits)).min(r.width * 0.36);
@@ -398,7 +437,7 @@ impl ScoreCard {
         // Two digits need the width, and the leaves keep their shape.
         let high = high.min(wide * 1.35);
         let gap = high * 0.2;
-        let y = r.y + r.height * middle - high * 0.5;
+        let y = r.y + r.height * middle - (high + below) * 0.5;
         let o = r.center().x;
         [o - gap * 0.5 - wide, o + gap * 0.5].map(|x| Rect::new(x, y, wide, high))
     }
@@ -408,7 +447,7 @@ impl ScoreCard {
         c: &mut Canvas<'_>,
         r: Rect,
         side: usize,
-        (new, color, lost): (&str, Color, bool),
+        (new, color, lost): (&str, Option<Color>, bool),
         t: &Theme,
     ) {
         let n = &t.palette.neutral_scale;
@@ -425,7 +464,7 @@ impl ScoreCard {
         } else {
             ink
         };
-        let stripe = r.height * 0.06;
+        let stripe = if color.is_some() { r.height * 0.06 } else { 0. };
         let draw = |c: &mut Canvas<'_>, part: Rect, words: &str, light: f32| {
             c.push_clip(part);
             c.fill_rounded_rect(r, round, board.mix(ink, light));
@@ -448,9 +487,11 @@ impl ScoreCard {
             );
             text(c, place, words, (size, FontWeight::SemiBold), ink, 0.);
             // The color of the side along the foot.
-            c.push_clip(Rect::new(r.x, r.bottom() - stripe, r.width, stripe));
-            c.fill_rounded_rect(r, round, if lost { color.mix(board, 0.55) } else { color });
-            c.pop_clip();
+            if let Some(color) = color {
+                c.push_clip(Rect::new(r.x, r.bottom() - stripe, r.width, stripe));
+                c.fill_rounded_rect(r, round, if lost { color.mix(board, 0.55) } else { color });
+                c.pop_clip();
+            }
             c.pop_clip();
         };
         let half = r.height * 0.5;
