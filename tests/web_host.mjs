@@ -886,6 +886,23 @@ test('a finger in a phone browser selects text and its menu copies it', async t 
     assert.deepEqual(f.touched.at(-1),[0,4,0,0],'the menu is closed');
 });
 
+test('a page around does not scroll with a finger that a control holds', async t => {
+    const f=await phone(t);
+    const asked=kind=>{
+        let kept=false;
+        f.surface.handlers[kind]({type:kind,isTrusted:true,cancelable:true,preventDefault(){kept=true;}});
+        return kept;
+    };
+    f.info[0]=64;
+    assert.equal(asked('touchstart'),false,'no finger is down');
+    f.finger('pointerdown',20,30);
+    assert.equal(asked('touchstart'),true);
+    f.info[0]=0;
+    assert.equal(asked('touchmove'),false,'the page scrolls');
+    f.info[0]=64;
+    assert.equal(asked('touchmove'),true,'something was picked up after a rest');
+});
+
 test('a page can bring its own clipboard for a browser that refuses', async t => {
     let words='from the page';
     const taken=[];

@@ -69,7 +69,7 @@ A tap and a held finger belong to the control under the finger when it came down
 
 | Number | Value |
 | --- | --- |
-| 0 | A menu for the selection is wanted 1, the magnifier 2, the text can be changed 4, something is selected 8, the last touch was a tap on text and asks for the keyboard 16, going back leaves something in the app 32 |
+| 0 | A menu for the selection is wanted 1, the magnifier 2, the text can be changed 4, something is selected 8, the last touch was a tap on text and asks for the keyboard 16, going back leaves something in the app 32, a control has the finger 64: a page around the picture must not scroll with it |
 | 1–4 | The box around the selection: x, y, width, height |
 | 5, 6 | What the magnifier shows |
 

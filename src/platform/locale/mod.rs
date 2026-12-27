@@ -4,7 +4,7 @@
 //! |---|---|
 //! | macOS | `CFLocaleCopyCurrent` and `CFCalendarCopyCurrent`, with a CoreFoundation notice of changes |
 //! | Windows | `GetLocaleInfoEx` for the user, read again on `WM_SETTINGCHANGE` |
-//! | Linux | The region of `LC_ALL`, `LC_TIME` or `LANG` |
+//! | Linux | The region of `LC_ALL`, `LC_TIME` or `LANG`, and in GNOME the clock of its settings |
 
 #[cfg(target_os = "macos")]
 mod macos;
@@ -18,10 +18,15 @@ mod windows;
 #[cfg(windows)]
 pub(crate) use windows::{language, observe, read, today};
 
-#[cfg(not(any(target_os = "macos", windows)))]
+#[cfg(target_os = "linux")]
+mod gnome;
+#[cfg(target_os = "linux")]
+pub(crate) use gnome::{observe, read};
+
+#[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
 pub(crate) fn observe() {}
 
-#[cfg(not(any(target_os = "macos", windows)))]
+#[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
 pub(crate) fn read() -> Option<crate::locale::Formats> {
     Some(from_variables(|name| std::env::var(name).ok()))
 }

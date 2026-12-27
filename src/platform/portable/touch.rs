@@ -134,8 +134,9 @@ impl<W: Widget> PortableHost<W> {
 
     /// Numbers for the parts the system draws. 0: a menu for the selection is wanted 1, the
     /// magnifier 2, the text can be typed in 4, something is selected 8, the last touch was a tap on
-    /// a field and asks for the keyboard 16, going back leaves something in the app 32. 1 to 4: x, y, width and
-    /// height of the selection. 5 and 6: what the magnifier shows.
+    /// a field and asks for the keyboard 16, going back leaves something in the app 32, a control has the
+    /// finger and no page around may scroll with it 64. 1 to 4: x, y, width and height of the
+    /// selection. 5 and 6: what the magnifier shows.
     pub fn touch_info(&self, what: i32) -> f32 {
         let t = &self.touch;
         let marks = t.marks.filter(|_| t.marked);
@@ -168,6 +169,7 @@ impl<W: Widget> PortableHost<W> {
                     + on(marks.is_some_and(|m| !m.collapsed()), 8)
                     + on(t.typed, 16)
                     + on(self.can_go_back(), 32)
+                    + on(t.holds(), 64)
             }
             1 => rect.x,
             2 => rect.y,

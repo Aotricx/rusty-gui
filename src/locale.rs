@@ -544,7 +544,7 @@ pub fn set_current(formats: Formats) -> bool {
 ///
 /// macOS reads the region, the clock, the first day of the week and a custom date format from
 /// the system settings, Windows from its regional settings, and Linux takes the region of
-/// `LC_ALL`, `LC_TIME` or `LANG`.
+/// `LC_ALL`, `LC_TIME` or `LANG`. GNOME tells the clock chosen in its settings a moment later.
 pub fn follow_system() {
     if !FOLLOWING.swap(true, Ordering::AcqRel) {
         crate::platform::locale::observe();

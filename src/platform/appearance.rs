@@ -63,17 +63,48 @@ impl std::fmt::Debug for Watch {
 }
 
 fn watch_on(bus: Connection, changed: impl Fn() + Send + Sync + 'static) -> Option<Watch> {
+    settings_on(bus, move |_, key, _| {
+        if matches!(
+            key,
+            "color-scheme" | "contrast" | "high-contrast" | "gtk-theme"
+        ) {
+            changed();
+        }
+    })
+}
+
+/// Calls `changed` with the space, the key and the new value of every setting that changes, as
+/// [`watch`] does for the look.
+pub(super) fn watch_settings(
+    changed: impl Fn(&str, &str, &Value) + Send + Sync + 'static,
+) -> Option<Watch> {
+    settings_on(Connection::session().ok()?, changed)
+}
+
+/// One setting, from the desktop portal or from GNOME's own store.
+pub(super) fn setting(space: &str, key: &str) -> Option<Value> {
+    let bus = Connection::session().ok();
+    bus.and_then(|bus| portal(&bus, space, key))
+        .or_else(|| gsettings(space, key))
+}
+
+fn settings_on(
+    bus: Connection,
+    changed: impl Fn(&str, &str, &Value) + Send + Sync + 'static,
+) -> Option<Watch> {
     const SETTINGS: &str = "org.freedesktop.portal.Settings";
     bus.on_signal(Arc::new(move |said| {
-        let word = |i: usize| said.body.get(i).and_then(Value::as_str);
-        if said.interface.as_deref() == Some(SETTINGS)
-            && said.member.as_deref() == Some("SettingChanged")
-            && matches!(
-                word(1),
-                Some("color-scheme" | "contrast" | "high-contrast" | "gtk-theme")
-            )
+        if said.interface.as_deref() != Some(SETTINGS)
+            || said.member.as_deref() != Some("SettingChanged")
         {
-            changed();
+            return;
+        }
+        if let [Value::Str(space), Value::Str(key), value, ..] = said.body.as_slice() {
+            let mut value = value;
+            while let Value::Variant(inner) = value {
+                value = inner;
+            }
+            changed(space, key, value);
         }
     }));
     let rule = format!("type='signal',interface='{SETTINGS}',member='SettingChanged'");
