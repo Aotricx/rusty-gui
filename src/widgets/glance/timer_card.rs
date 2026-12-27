@@ -270,6 +270,21 @@ impl TimerCard {
             clock(timer.seconds())
         }
     }
+    /// The time in the longest form that is not wider than `room`: 1:12:40, 1 h 12 or 1 h. A time
+    /// that is cut off could be any other.
+    fn fitting(&self, timer: &NamedTimer, (size, weight): (f32, FontWeight), room: f32) -> String {
+        let full = self.time(timer);
+        let seconds = timer.seconds().as_secs();
+        if !self.card.state().has_value() || timer.is_finished() || seconds < 3600 {
+            return full;
+        }
+        let (hours, minutes) = (seconds / 3600, seconds / 60 % 60);
+        let least = format!("{hours} h");
+        [full, format!("{hours} h {minutes:02}")]
+            .into_iter()
+            .find(|words| font::measure_text(words, size, weight).width.ceil() <= room)
+            .unwrap_or(least)
+    }
     /// The line about a timer that says more than its time.
     fn about(&self, timer: &NamedTimer) -> String {
         if timer.is_finished() {
@@ -610,6 +625,10 @@ impl TimerCard {
         } else {
             big
         };
+        let value = match timer {
+            Some(timer) => self.fitting(timer, (big, bold), place.width),
+            None => value,
+        };
         text(c, place, &value, (big, bold), ink, 0.);
         let about = timer
             .map(|timer| self.about(timer))
@@ -644,13 +663,20 @@ impl TimerCard {
             let cell = column.inset(Insets::symmetric(s.s1, s.s1_5));
             let line = font::line_height(a.meta);
             if size == GlanceSize::Medium {
-                let row = Rect::new(cell.x, column.bottom() - line - s.s1_5, cell.width, line);
+                let row = Rect::new(
+                    column.x,
+                    column.bottom() - line - s.s1_5,
+                    column.width,
+                    line,
+                );
                 let weight = if on { bold } else { FontWeight::Medium };
-                text(c, row, &self.time(timer), (a.meta, weight), ink, 0.5);
+                let time = self.fitting(timer, (a.meta, weight), column.width - s.s0_5);
+                text(c, row, &time, (a.meta, weight), ink, 0.5);
             } else {
                 let high = font::line_height(a.copy);
                 let row = Rect::new(cell.x, cell.y, cell.width, high);
-                text(c, row, &self.time(timer), (a.copy, bold), ink, 0.5);
+                let time = self.fitting(timer, (a.copy, bold), cell.width);
+                text(c, row, &time, (a.copy, bold), ink, 0.5);
                 let row = Rect::new(cell.x, row.bottom(), cell.width, line);
                 let muted = p.muted.with_alpha(seen);
                 text(
@@ -1049,4 +1075,29 @@ impl Widget for TimerCard {
         response
     }
     card_access!();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_long_time_takes_a_shorter_form_before_it_would_be_cut() {
+        let hours = |h: u64, m: u64| Duration::from_secs(h * 3600 + m * 60 + 40);
+        let card = TimerCard::new([]);
+        let font = (12., FontWeight::SemiBold);
+        let wide = |words: &str| font::measure_text(words, font.0, font.1).width.ceil();
+        for (left, full, short, least) in [
+            (hours(1, 12), "1:12:40", "1 h 12", "1 h"),
+            (hours(1, 2), "1:02:40", "1 h 02", "1 h"),
+            (hours(23, 59), "23:59:40", "23 h 59", "23 h"),
+        ] {
+            let timer = NamedTimer::new("Roast", left);
+            assert_eq!(card.fitting(&timer, font, wide(full)), full);
+            assert_eq!(card.fitting(&timer, font, wide(full) - 1.), short);
+            assert_eq!(card.fitting(&timer, font, wide(short) - 1.), least);
+        }
+        let soon = NamedTimer::new("Pasta", hours(0, 59));
+        assert_eq!(card.fitting(&soon, font, 0.), "59:40", "minutes always fit");
+    }
 }
