@@ -314,13 +314,13 @@ fn handle(shared: &Mutex<Shared>, sink: &EventSink<TrayEvent>, m: &Message) -> R
             name: "org.freedesktop.DBus.Error.PropertyReadOnly".into(),
             message: "all properties are read-only".into(),
         },
-        (ITEM_PATH, ITEM_IFACE, "Activate") => {
+        // A panel that shows the exported menu never asks for one. Those that cannot, as swaybar,
+        // send `ContextMenu` for the right button, which would do nothing at all.
+        (ITEM_PATH, ITEM_IFACE, "Activate" | "ContextMenu") => {
             sink(TrayEvent::Click);
             Reply::Return(vec![])
         }
-        (ITEM_PATH, ITEM_IFACE, "SecondaryActivate" | "ContextMenu" | "Scroll") => {
-            Reply::Return(vec![])
-        }
+        (ITEM_PATH, ITEM_IFACE, "SecondaryActivate" | "Scroll") => Reply::Return(vec![]),
         (MENU_PATH, MENU_IFACE, "GetLayout") => {
             let parent = m.body.first().and_then(Value::as_i32).unwrap_or(0);
             let depth = m.body.get(1).and_then(Value::as_i32).unwrap_or(-1);
