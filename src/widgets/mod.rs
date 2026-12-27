@@ -214,36 +214,11 @@ fn label_line(
     ink: Color,
     center: bool,
 ) {
-    let mut measured = font::measure_text(text, size, weight);
     let mut short = String::new();
-    // A paragraph may leave its lines this much wider than their box. They are whole all the same.
-    let hair = crate::text::layout::HAIR + f32::EPSILON * r.right().abs();
-    let display = if measured.width > r.width + hair {
-        let mut start = 0;
-        let mut end = text.len();
-        while start < end {
-            let boundary = crate::text::clamp_to_grapheme_boundary(text, start + (end - start) / 2);
-            let next = crate::text::next_grapheme(text, boundary);
-            short.clear();
-            short.push_str(&text[..next]);
-            short.push('…');
-            if font::measure_text(&short, size, weight).width <= r.width {
-                start = next;
-            } else {
-                end = boundary;
-            }
-        }
-        short.clear();
-        short.push_str(text[..start].trim_end());
-        short.push('…');
-        measured = font::measure_text(&short, size, weight);
-        if measured.width > r.width {
-            return;
-        }
-        &short
-    } else {
-        text
-    };
+    let (display, measured) = fitted_label(r, text, size, weight, &mut short);
+    if display.is_empty() {
+        return;
+    }
     let x = if center {
         r.x + (r.width - measured.width).max(0.) * 0.5
     } else {
@@ -258,6 +233,46 @@ fn label_line(
         ink,
     );
     c.pop_clip();
+}
+
+// Match decorations must use the same visible graphemes as the painted text.
+fn fitted_label<'a>(
+    r: Rect,
+    text: &'a str,
+    size: f32,
+    weight: FontWeight,
+    short: &'a mut String,
+) -> (&'a str, crate::Size) {
+    let mut measured = font::measure_text(text, size, weight);
+    // A paragraph may leave its lines this much wider than their box. They are whole all the same.
+    let hair = crate::text::layout::HAIR + f32::EPSILON * r.right().abs();
+    let display = if measured.width > r.width + hair {
+        let mut start = 0;
+        let mut end = text.len();
+        while start < end {
+            let boundary = crate::text::clamp_to_grapheme_boundary(text, start + (end - start) / 2);
+            let next = crate::text::next_grapheme(text, boundary);
+            short.clear();
+            short.push_str(&text[..next]);
+            short.push('…');
+            if font::measure_text(short, size, weight).width <= r.width {
+                start = next;
+            } else {
+                end = boundary;
+            }
+        }
+        short.clear();
+        short.push_str(text[..start].trim_end());
+        short.push('…');
+        measured = font::measure_text(short, size, weight);
+        if measured.width > r.width {
+            return ("", measured);
+        }
+        short.as_str()
+    } else {
+        text
+    };
+    (display, measured)
 }
 
 /// Draws line `line` of `words` in `row` with an ellipsis, because more lines follow it that are
