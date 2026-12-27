@@ -178,6 +178,8 @@ for (const compact of [0,1]) for (const dark of [0,1]) {
             if(compact)for(let n=0;n<4;n++)api.rg_event(4,8,600,0,-400,0);
             for(let n=0;n<200 && api.rg_frame()&2;n++);
         }
+        // The photographs of this page go to the browser over a few frames.
+        if(page==='scenes')for(let n=0;n<8 && api.rg_frame()&2;n++);
         const old=calls;
         assert.equal(api.rg_frame() & 2,0);
         assert.equal(calls,old);
