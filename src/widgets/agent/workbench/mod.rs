@@ -9,6 +9,7 @@ pub mod computer_steps;
 pub mod context_map;
 pub mod cost_meter;
 pub mod eval_board;
+pub mod handoff_card;
 pub mod handoff_graph;
 pub mod image_generation;
 mod marked;
@@ -25,6 +26,7 @@ pub use computer_steps::{ComputerStep, ComputerSteps, ComputerStepsEvent, StepAc
 pub use context_map::{ContextMap, ContextPart};
 pub use cost_meter::{CostEvent, CostMeter, CostOutlook};
 pub use eval_board::{EvalBoard, EvalCase, EvalEvent, EvalScore, ScoreChange};
+pub use handoff_card::{HandoffCard, HandoffRequest};
 pub use handoff_graph::{Handoff, HandoffAgent, HandoffGraph, HandoffState};
 pub use image_generation::{ImageGeneration, ImageGenerationEvent, ImageGenerationState};
 pub use memory_list::{MemoryEntry, MemoryEvent, MemoryList};

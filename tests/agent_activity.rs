@@ -193,3 +193,39 @@ fn overlapping_calls_share_a_clock_and_keep_their_parent() {
     assert_eq!(h.widget.open(), Some(2));
     audit_all("no calls", || ToolWaterfall::new(vec![]));
 }
+
+#[test]
+fn handoff_waits_for_confirmation_and_can_be_taken_back() {
+    let make = || {
+        HandoffCard::new("Scout", "Choose a route")
+            .with_progress("The coast is blocked")
+            .with_next("Pick a crossing")
+    };
+    audit_all("handoff", make);
+    audit_all("empty", || HandoffCard::new("", ""));
+    for touch in [false, true] {
+        let mut theme = Theme::default_dark();
+        theme.motion.reduced = true;
+        let mut h = host_at(make(), theme, if touch { 320 } else { 720 }, touch);
+        node(&mut h, "From Scout");
+        click_on(&mut h, "Take over");
+        assert_eq!(h.widget.take_request(), Some(HandoffRequest::TakeOver));
+        keys(&mut h, &[Key::Enter]);
+        assert_eq!(h.widget.take_request(), None);
+        h.widget.resolve(Err("Offline"));
+        fit(&mut h);
+        node(&mut h, "Offline");
+        assistive_press(&mut h, "Take over");
+        assert_eq!(h.widget.take_request(), Some(HandoffRequest::TakeOver));
+        h.widget.resolve(Ok(()));
+        fit(&mut h);
+        assert!(h.widget.is_mine());
+        assert!(h.audit().is_empty());
+        focus(&mut h);
+        keys(&mut h, &[Key::Enter]);
+        assert_eq!(h.widget.take_request(), Some(HandoffRequest::HandBack));
+        h.widget.resolve(Ok(()));
+        assert!(!h.widget.is_mine());
+        assert_still(&mut h);
+    }
+}

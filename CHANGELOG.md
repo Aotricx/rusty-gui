@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `HandoffCard` lets a person take over paused work and hand it back. The sender appears beside their avatar. Set `with_progress` and `with_next` for the briefing. Consume `take_request()` once and call `resolve` with the result. On failure the task stays with its owner and the person can retry. The host controls ownership and permissions.
 - `ToolWaterfall` shows nested calls on a shared clock with continuous branches, dots at the ends of live calls and a cross on failures. Use `push` for each `ToolSpan` and `under(parent_index)` to nest it. `set_wait` surfaces a known blocker. Call `update` when activity resumes. Expand a call for its parent and exact timings.
 - `ContextMap` previews which tokens will fall out. Supply `ContextPart` groups oldest first and mark fixed groups with `pinned()`. Use `set_reserve` for the next turn. The summary names what falls out, previews show the opening lines, and `shortfall()` reports what still cannot fit.
 - `RetrievalView::with_claim(sentence, [1, 3])` traces a sentence to the passages cited under those numbers. Switch between Evidence and Used to compare its sources with the rest of the answer. A citation records attribution and makes no claim about truth.

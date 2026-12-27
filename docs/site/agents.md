@@ -14,6 +14,7 @@ caption: A field survey changes course.
 | Follow a changing checklist | [`Plan`](#plan) |
 | Preview context window eviction and pinned tokens | [`ContextMap`](#contextmap) |
 | Find blocked and overlapping tool calls | [`ToolWaterfall`](#toolwaterfall) |
+| Take over paused agent work or hand it back | [`HandoffCard`](#handoffcard) |
 
 ## Plan
 
@@ -89,6 +90,28 @@ assert_eq!(calls.elapsed_ms(), 900);
 ```
 
 Tap a call or use Up, Down and Enter. List each parent before its children and keep each branch together. An invalid parent leaves a root call. Supply observed durations because the widget never runs a clock. Try `--widget tool-waterfall`.
+
+## HandoffCard
+
+`HandoffCard` lets a person take over paused work and hand it back. The avatar and name identify who handed it over. Set `with_progress` and `with_next` for the briefing. Consume `take_request()` once and call `resolve` with the result. On failure the task stays with its owner and the person can retry. The host controls ownership and permissions.
+
+```shot
+name: widget-human-handoff
+frame: window
+alt: A handover from Scout showing work done, a question and a Take over button
+```
+
+```rust
+use rusty_gui::prelude::*;
+
+let mut card = HandoffCard::new("Scout", "Pick a route")
+    .with_progress("Checked the tide")
+    .with_next("Call the west ferry");
+assert!(!card.is_mine());
+assert_eq!(card.take_request(), None);
+```
+
+Tap the action or use Tab and Enter. The card waits for a host reply. Resolve a lost connection with an error. Taking over never grants permission to run tools. Try `--widget human-handoff`.
 
 ## Try it
 

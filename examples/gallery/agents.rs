@@ -3,7 +3,7 @@ use rusty_gui::prelude::*;
 
 /// Names accepted by the standalone example.
 #[allow(clippy::type_complexity)]
-pub const SAMPLES: [(&str, fn() -> Box<dyn Widget>); 3] = [
+pub const SAMPLES: [(&str, fn() -> Box<dyn Widget>); 4] = [
     ("revised-plan", || {
         let queued = |title: &str| PlanStep::new(title, ActivityState::Queued);
         let mut plan = Plan::new("Map the inlet").with_steps(vec![
@@ -50,5 +50,20 @@ pub const SAMPLES: [(&str, fn() -> Box<dyn Widget>); 3] = [
         ]);
         trace.set_wait(4, "Awaiting timetable");
         Box::new(trace)
+    }),
+    ("human-handoff", || {
+        Box::new(super::workbench::Live::new(
+            HandoffCard::new("Scout", "Choose a crossing")
+                .with_progress("Checked the tide and ruled out the east ferry.")
+                .with_next("Call the west ferry before sending the route."),
+            |card, _| {
+                if card.take_request().is_some() {
+                    card.resolve(Ok(()));
+                    true
+                } else {
+                    false
+                }
+            },
+        ))
     }),
 ];
