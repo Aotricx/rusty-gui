@@ -188,3 +188,17 @@ fn search_moves_one_row_after_tab() {
     settle(&mut host);
     assert_eq!(store.borrow().chat("grace").unwrap().unread, 0);
 }
+
+#[test]
+fn hiding_previews_keeps_the_notification_inbox_private() {
+    let (mut host, store) = wide("settings-alerts");
+    press(&mut host, "Show previews");
+    assert!(!store.borrow().settings.previews);
+    press(&mut host, "Notification inbox");
+    assert!(there(&mut host, "Grace Hopper"));
+    assert!(!there(&mut host, "Lunch at half past twelve?"));
+    assert!(!there(&mut host, "The bell is ready"));
+    assert!(!there(&mut host, "Accept the offer?"));
+    press(&mut host, "Harbour office");
+    assert!(!store.borrow().mail(3).unwrap().unread);
+}

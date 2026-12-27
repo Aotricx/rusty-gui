@@ -205,14 +205,17 @@ impl Screen for Notifications {
             );
         }
         let read = || ListAction::new("read", "Mark as read", IconName::Check);
+        let previews = data.settings.previews;
         let messages = |muted| {
             chats
                 .iter()
                 .filter(move |c| c.muted == muted && (muted || c.unread > 0))
                 .map(|chat| {
                     let mut row = ListRowItem::new(chat.id, &chat.title)
-                        .with_description(preview(&data, chat))
                         .with_meta(chat.last().map_or_else(String::new, |m| m.at.short()));
+                    if previews {
+                        row = row.with_description(preview(&data, chat));
+                    }
                     let mut actions = vec![];
                     if chat.unread > 0 {
                         row = row.with_badge(chat.unread.to_string());
@@ -231,9 +234,12 @@ impl Screen for Notifications {
             page,
             "Mail",
             mail.into_iter().map(|m| {
-                let row = ListRowItem::new(m.id.to_string(), &m.subject)
-                    .with_description(&m.from.0)
-                    .with_meta(m.at.short());
+                let row = if previews {
+                    ListRowItem::new(m.id.to_string(), &m.subject).with_description(&m.from.0)
+                } else {
+                    ListRowItem::new(m.id.to_string(), &m.from.0)
+                }
+                .with_meta(m.at.short());
                 (
                     row,
                     Target::Mail(m.id),
@@ -253,9 +259,12 @@ impl Screen for Notifications {
                 } => Some(title),
                 _ => None,
             })?;
-            let row = ListRowItem::new(thread.id.to_string(), title)
-                .with_description(&thread.title)
-                .with_meta(thread.at.short());
+            let row = if previews {
+                ListRowItem::new(thread.id.to_string(), title).with_description(&thread.title)
+            } else {
+                ListRowItem::new(thread.id.to_string(), "Review requested")
+            }
+            .with_meta(thread.at.short());
             Some((row, Target::Thread(thread.id), vec![]))
         });
         page = self.group(page, "Review in Assistant", questions);
