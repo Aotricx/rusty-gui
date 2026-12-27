@@ -357,3 +357,53 @@ fn a_space_card_opens_its_folder_and_follows_deletion_and_undo() {
     press(&mut host, "Undo");
     assert!(there(&mut host, "Exhibition space"));
 }
+
+#[test]
+fn two_edits_to_a_pdf_mark_can_be_kept_separately_or_resolved() {
+    for (choice, mine, theirs) in [
+        ("Keep both", true, true),
+        ("Take theirs", false, true),
+        ("Keep mine", true, false),
+    ] {
+        let (mut host, _) = start("pdf", Theme::default_light(), choice == "Keep both");
+        press(&mut host, "Field guide · Grace Hopper");
+        host.press_key(Key::End);
+        host.type_text(" for children");
+        press(&mut host, "Save");
+        assert!(host.audit().is_empty(), "{:?}", host.audit());
+        if mine && theirs {
+            press(&mut host, "Back to editing");
+            press(&mut host, "Save");
+        }
+        press(&mut host, choice);
+        press(
+            &mut host,
+            if mine && theirs {
+                "Save a copy"
+            } else {
+                "Apply choice"
+            },
+        );
+        press(&mut host, "Notes in this document");
+        assert_eq!(there(&mut host, "Field guide for children"), mine);
+        assert_eq!(there(&mut host, "Field guide for schools"), theirs);
+    }
+}
+
+#[test]
+fn a_removed_mark_is_not_silently_recreated() {
+    let (mut host, _) = wide("files");
+    press(&mut host, "Exhibition space");
+    press(&mut host, "Lighting plan.pdf");
+    host.press_key(Key::Enter);
+    settle(&mut host);
+    press(&mut host, "Check the beam angles · Grace Hopper");
+    host.press_key(Key::End);
+    host.type_text(" again");
+    press(&mut host, "Save");
+    assert!(there(&mut host, "Removed"));
+    press(&mut host, "Take theirs");
+    press(&mut host, "Apply choice");
+    press(&mut host, "Notes in this document");
+    assert!(there(&mut host, "No notes yet"));
+}

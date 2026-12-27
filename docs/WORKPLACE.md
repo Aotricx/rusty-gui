@@ -407,3 +407,10 @@ Other people keep their access. **Undo** brings the conversation back.
 The cards above the file list open the Exhibition and Press spaces. Each
 count includes files in subfolders. A card follows its folder through a
 rename, deletion or undo.
+
+## Simultaneous edits in a PDF
+
+Edit the first note in **Lagoon guide.pdf** and save to see another person's
+revision. In **Lighting plan.pdf** the first note is removed instead. Choose
+which change to keep or choose **Keep both** and **Save a copy** to make a
+separate mark. **Back to editing** keeps your draft.
