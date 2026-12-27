@@ -1,5 +1,5 @@
 //! The glance cards: the frame they share, and what a person does with each of them.
-use rusty_gui::{AccessAction, platform::headless::HeadlessHost, prelude::*};
+use rusty_gui::{AccessAction, LivePoliteness, platform::headless::HeadlessHost, prelude::*};
 
 #[path = "../examples/gallery/glance.rs"]
 #[allow(dead_code)]
@@ -332,4 +332,101 @@ fn the_weather_goes_through_the_hours_and_comes_back_to_now() {
     let mut later = travel::weather(16);
     later.look_at(Some(3));
     assert!(small(later).data == small(travel::weather(16)).data);
+}
+
+#[test]
+fn a_departure_says_when_to_leave_and_goes_to_the_next_one_with_a_reason() {
+    let card = |now: f32, walk: f32| {
+        DepartureCard::new(
+            now,
+            walk,
+            [
+                Departure::new("12", "North Tor", 630).with_last(true),
+                Departure::new("7", "Harbor", 610),
+            ],
+        )
+    };
+    let line = |h: &HeadlessHost<DepartureCard>| h.widget.chosen().map(|d| d.line().to_owned());
+    // What a screen reader hears by itself when it changes.
+    let news = |h: &mut HeadlessHost<DepartureCard>| {
+        h.layout();
+        let tree = h.accessibility_tree();
+        let live = tree.iter().find(|n| n.live == LivePoliteness::Polite);
+        live.map(|n| n.label.clone()).unwrap_or_default()
+    };
+    let time = |m: u16| rusty_gui::locale::current().minutes(m);
+
+    let mut h = large(card(600., 6.));
+    h.layout();
+    assert!(!h.is_tick_armed());
+    assert_eq!(
+        (line(&h).as_deref(), h.widget.leave_in()),
+        (Some("7"), Some(4))
+    );
+    let before = news(&mut h);
+    assert!(before.contains(&format!("Leave by {}", time(604))));
+    // The countdown alone is no news.
+    h.widget.set_now(601.);
+    assert_eq!(news(&mut h), before);
+
+    // A delay arrives while one looks: more time, and it is told.
+    let delayed = |minutes, cancelled| {
+        [
+            Departure::new("7", "Harbor", 610)
+                .with_delay(minutes)
+                .with_cancelled(cancelled),
+            Departure::new("12", "North Tor", 630).with_last(true),
+        ]
+    };
+    h.widget.set_departures(delayed(5, false));
+    assert_eq!(h.widget.leave_in(), Some(8));
+    assert!(news(&mut h).contains("5 min late"));
+    assert!(settle(&mut h) > 0);
+
+    // Too late on foot, and cancelled: the next one, with the reason.
+    h.widget.set_departures(delayed(0, false));
+    h.widget.set_now(605.);
+    assert_eq!(line(&h).as_deref(), Some("12"));
+    let said = news(&mut h);
+    assert!(said.contains(&format!("Too late for {}", time(610))));
+    assert!(said.contains("Last one today"));
+    h.widget.set_now(600.);
+    h.widget.set_departures(delayed(0, true));
+    assert_eq!(line(&h).as_deref(), Some("12"));
+    assert!(news(&mut h).contains(&format!("{} is cancelled", time(610))));
+
+    // After the last one nothing is left.
+    h.widget.set_now(640.);
+    assert_eq!((line(&h), h.widget.leave_in()), (None, None));
+    assert!(news(&mut h).contains("Nothing more today"));
+}
+
+#[test]
+fn on_my_way_keeps_the_departure_until_it_leaves_or_is_cancelled() {
+    let buses = |cancelled| {
+        [
+            Departure::new("7", "Harbor", 610).with_cancelled(cancelled),
+            Departure::new("12", "North Tor", 630),
+        ]
+    };
+    let mut h = large(DepartureCard::new(602., 6., buses(false)));
+    h.layout();
+    h.press_key(Key::Tab);
+    h.press_key(Key::Enter);
+    assert!(h.widget.is_on_my_way() && h.widget.take_change());
+    // Half way there, the walk of six minutes no longer decides.
+    h.widget.set_now(607.);
+    assert_eq!(h.widget.chosen().map(Departure::line), Some("7"));
+    h.widget.set_departures(buses(true));
+    assert!(!h.widget.is_on_my_way());
+    assert_eq!(h.widget.chosen().map(Departure::line), Some("12"));
+
+    h.widget.set_departures(buses(false));
+    h.widget.set_now(602.);
+    h.layout();
+    assert!(h.click_on("I am on my way").is_ok());
+    assert!(h.widget.is_on_my_way());
+    h.widget.set_now(611.);
+    assert!(!h.widget.is_on_my_way());
+    assert_eq!(h.widget.chosen().map(Departure::line), Some("12"));
 }

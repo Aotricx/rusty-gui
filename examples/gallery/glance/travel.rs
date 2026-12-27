@@ -24,6 +24,9 @@ pub const SAMPLES: &[(&str, Make)] = &[
     ("forecast", |size, state| {
         Box::new(weather(16).with_size(size).with_state(state))
     }),
+    ("departure", |size, state| {
+        Box::new(departures(0, false).with_size(size).with_state(state))
+    }),
 ];
 
 /// Moments that a picture of the board does not show, for a look at them.
@@ -44,6 +47,36 @@ pub const MOMENTS: &[(&str, Make)] = &[
     }),
     ("night", |size, state| {
         Box::new(weather(23).with_size(size).with_state(state))
+    }),
+    ("late", |size, state| {
+        let card = departures(7, false);
+        Box::new(card.with_size(size).with_state(state))
+    }),
+    ("missed", |size, state| {
+        let mut card = departures(0, true);
+        card.set_now(10. * 60. + 27.5);
+        Box::new(card.with_size(size).with_state(state))
+    }),
+    ("close", |size, state| {
+        let mut card = departures(0, false);
+        card.set_now(10. * 60. + 37.5);
+        Box::new(card.with_size(size).with_state(state))
+    }),
+    ("walking", |size, state| {
+        let mut card = departures(0, false);
+        card.set_on_my_way(true);
+        card.set_now(10. * 60. + 36.2);
+        Box::new(card.with_size(size).with_state(state))
+    }),
+    ("midnight", |size, state| {
+        let last = Departure::new("N3", "Old Mill", 24 * 60 + 14).with_last(true);
+        let card = DepartureCard::new(24. * 60. + 7.5, 6., [last.with_platform("Stand A")]);
+        Box::new(card.with_size(size).with_state(state))
+    }),
+    ("over", |size, state| {
+        let last = Departure::new("N3", "Old Mill", 24 * 60 + 14).with_last(true);
+        let card = DepartureCard::new(24. * 60. + 11., 6., [last]);
+        Box::new(card.with_size(size).with_state(state))
     }),
     ("later", |size, state| {
         let mut card = weather(16);
@@ -301,4 +334,25 @@ pub fn weather(hour: u8) -> WeatherCard {
             .with_rain_chance(rain)
             .with_range(8., 19.)
     }))
+}
+
+/// The buses of a morning, the first of them late or cancelled.
+pub fn departures(late: i16, cancelled: bool) -> DepartureCard {
+    let stops = ["Mill Lane", "Elm Street", "Park", "Oak Avenue"];
+    let at = |minute: u16| 10 * 60 + minute;
+    let away = 2.4 + f32::from(late) * 0.1;
+    DepartureCard::new(
+        10. * 60. + 24.,
+        6.,
+        [
+            Departure::new("7", "Harbor", at(42))
+                .with_platform("Stand B")
+                .with_delay(late)
+                .with_cancelled(cancelled)
+                .with_stops(stops, Some(away)),
+            Departure::new("12", "North Tor", at(51)).with_stops(stops, Some(3.)),
+            Departure::new("7", "Harbor", at(62)).with_stops(stops, None),
+            Departure::new("7", "Harbor", at(82)),
+        ],
+    )
 }
