@@ -163,3 +163,28 @@ fn a_muted_chat_can_be_unmuted_below_a_long_inbox() {
     let found = host.audit();
     assert!(found.is_empty(), "{found:#?}");
 }
+
+#[test]
+fn enter_while_composing_does_not_open_a_result() {
+    let (mut host, _) = wide("home");
+    press(&mut host, "Search");
+    host.dispatch(&Event::Ime(ImeEvent::Preedit {
+        text: "lamp".into(),
+        selection: None,
+        replacement: None,
+    }));
+    host.press_key(Key::Enter);
+    settle(&mut host);
+    assert!(host.widget.is_dialog_open());
+}
+
+#[test]
+fn search_moves_one_row_after_tab() {
+    let (mut host, store) = wide("home");
+    press(&mut host, "Search");
+    host.press_key(Key::Tab);
+    host.press_key(Key::ArrowDown);
+    host.press_key(Key::Enter);
+    settle(&mut host);
+    assert_eq!(store.borrow().chat("grace").unwrap().unread, 0);
+}
