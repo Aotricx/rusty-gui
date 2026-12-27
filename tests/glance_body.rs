@@ -9,7 +9,11 @@ const STATES: [fn() -> GlanceState; 4] = [
 ];
 
 fn host<W: Widget>(widget: W, size: GlanceSize, theme: Theme, compact: bool) -> HeadlessHost<W> {
-    let room = size.ideal_size();
+    let mut room = size.ideal_size();
+    // A phone of 320, less its margins.
+    if compact && size != GlanceSize::Small {
+        room.width = 296.;
+    }
     HeadlessHost::new(
         widget,
         theme,
@@ -251,4 +255,60 @@ fn a_week_on_a_narrow_phone_keeps_days_wide_enough_to_press() {
         h.press_key(Key::Home);
         assert_eq!(h.widget.selected_day(), Some(usize::from(today == 6)));
     }
+}
+
+fn night(size: GlanceSize, state: GlanceState) -> SleepNight {
+    use SleepStage::{Awake, Deep, Dream, Light};
+    let phases = [
+        (Light, 30),
+        (Deep, 60),
+        (Awake, 1),
+        (Light, 100),
+        (Light, 20),
+        (Dream, 90),
+    ];
+    let known = if state.has_value() { &phases[..] } else { &[] };
+    SleepNight::new(23 * 60 + 10, known.iter().copied())
+        .with_size(size)
+        .with_state(state)
+}
+
+#[test]
+fn a_night_has_no_layout_faults_in_any_size_and_state() {
+    audit(night);
+}
+
+#[test]
+fn a_night_past_midnight_tells_when_each_phase_began_and_ended() {
+    let _locale = rusty_gui::locale::scoped(rusty_gui::locale::Formats::for_tag("en-GB"));
+    let size = GlanceSize::Large;
+    let make = || night(size, GlanceState::Live);
+    let mut h = host(make(), size, Theme::default_dark(), false);
+    assert_eq!(
+        said(&mut h),
+        "Sleep: Asleep 5h, 23:10\u{2013}04:11, Awake 1m, Dream 1h 30m, Light 2h 30m, Deep 1h"
+    );
+    let picture = h.layout().children[0].clone();
+    h.press_key(Key::Tab);
+    h.press_key(Key::Home);
+    h.press_key(Key::ArrowRight);
+    let deep = Some((SleepStage::Deep, 23 * 60 + 40, 40));
+    assert_eq!(h.widget.selected(), deep);
+    h.press_key(Key::Escape);
+    assert_eq!(h.widget.selected(), None);
+    // The single minute awake can still be found with the mouse.
+    let r = picture.bounds;
+    let found = (0..r.width as usize).any(|x| {
+        let at = Point::new(r.x + x as f32, r.center().y);
+        h.dispatch(&Event::PointerMove(at));
+        h.widget.selected().map(|s| s.0) == Some(SleepStage::Awake)
+    });
+    assert!(found);
+    h.perform_accessibility_action(picture.id, &AccessAction::SetValueNumber(4.));
+    let dream = Some((SleepStage::Dream, 161, 251));
+    assert_eq!(h.widget.selected(), dream);
+    for _ in 0..40 {
+        h.step_tick(16.);
+    }
+    assert!(!h.is_tick_armed(), "a night rests once it is there");
 }
