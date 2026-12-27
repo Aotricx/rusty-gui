@@ -1,4 +1,4 @@
-//! Run a single panel with --widget weather or all panels in a scrolling window.
+//! Run A day trip by default, or one panel with --widget weather.
 //! Use --snapshot FILE with --light and/or --compact for audited pictures.
 #[path = "gallery/scenes.rs"]
 mod scenes;
@@ -6,5 +6,9 @@ mod scenes;
 mod sheet;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    sheet::run("Scenes", scenes::SAMPLES)
+    if std::env::args().any(|arg| arg == "--widget") {
+        sheet::run("Scenes", scenes::WIDGETS)
+    } else {
+        sheet::run("A day trip", scenes::SAMPLES)
+    }
 }

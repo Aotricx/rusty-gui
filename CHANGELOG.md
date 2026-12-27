@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **A day trip** on the scenes page links an hourly forecast to an itinerary, daylight and tides. Choose seats, follow a captioned train guide and pick a cover photo. The standalone scenes example now opens the trip by default.
 - The Charts gallery opens with a library report. Change the range, retry a failed year and copy the visible loan goals as CSV. `SeriesChart::set_series_visible` restores branch choices across reports.
 - **`List::at_end`** tells an app when the last row comes fully into view so it can load another page. No changes are needed for existing lists.
 - **Large text on phones** stacks shortcut actions, keeps permission names above their checks and gives long repeat choices and group schedules room to wrap. [Making and choosing](docs/site/studio.md)

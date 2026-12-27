@@ -29,7 +29,7 @@ async function launch(box, section, label, inline = true) {
     box.append(surface);
     try {
         const app = await mount(surface, module, {
-            route: `${section}@${root.dataset.preset}`,
+            route: `${inline && section === 'scenes' ? 'inline/' : ''}${section}@${root.dataset.preset}`,
             dark: root.dataset.mode === 'dark',
         });
         // The page scrolls past an inline demo until the reader has clicked or tabbed into it.

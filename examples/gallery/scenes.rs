@@ -1,4 +1,11 @@
-use rusty_gui::prelude::*;
+use rusty_gui::{prelude::*, scene::ImageData};
+use std::sync::Arc;
+
+#[path = "trip.rs"]
+mod trip;
+
+type Sample = (&'static str, fn() -> Box<dyn Widget>);
+pub const SAMPLES: &[Sample] = &[("trip", trip::make)];
 
 pub fn weather(hour: usize) -> WeatherPanel {
     let mut panel = WeatherPanel::new((0..24).map(|i| {
@@ -19,8 +26,9 @@ pub fn weather(hour: usize) -> WeatherPanel {
     panel.select(hour);
     panel
 }
-#[allow(clippy::type_complexity)]
-pub const SAMPLES: &[(&str, fn() -> Box<dyn Widget>)] = &[
+// The individual examples are used by the docs shots and standalone window.
+#[allow(dead_code)]
+pub const WIDGETS: &[Sample] = &[
     ("weather", || Box::new(weather(17))),
     ("clock", || {
         Box::new(WorldClock::new(
@@ -85,21 +93,7 @@ pub const SAMPLES: &[(&str, fn() -> Box<dyn Widget>)] = &[
     ("photo", photo_edits),
     ("seats", || {
         Box::new({
-            let mut coach = SeatPicker::new(
-                "Coach 4",
-                [
-                    ["6A", "6B", "6C", "6D"],
-                    ["7A", "7B", "7C", "7D"],
-                    ["8A", "8B", "8C", "8D"],
-                    ["9A", "9B", "9C", "9D"],
-                ],
-            )
-            .with_party_size(2)
-            .with_details((6..=9).flat_map(|row| {
-                ["A", "B", "C", "D"]
-                    .map(move |seat| (format!("{row}{seat}"), if row == 6 { "$24" } else { "$18" }))
-            }));
-            coach.set_taken(["6A", "6D", "7C", "9A", "9B"]);
+            let mut coach = coach();
             coach.select(["8C", "8D"]);
             coach
         })
@@ -157,10 +151,35 @@ pub fn hall() -> SeatPicker {
     hall
 }
 
+fn coach() -> SeatPicker {
+    let mut coach = SeatPicker::new(
+        "Coach 4",
+        [
+            ["6A", "6B", "6C", "6D"],
+            ["7A", "7B", "7C", "7D"],
+            ["8A", "8B", "8C", "8D"],
+            ["9A", "9B", "9C", "9D"],
+        ],
+    )
+    .with_party_size(2)
+    .with_details((6..=9).flat_map(|row| {
+        ["A", "B", "C", "D"]
+            .map(move |seat| (format!("{row}{seat}"), if row == 6 { "$24" } else { "$18" }))
+    }));
+    coach.set_taken(["6A", "6D", "7C", "9A", "9B"]);
+    coach
+}
+
 // An original print with several colour treatments. The widget accepts any
 // shared pictures and never computes these treatments itself.
 fn photo_edits() -> Box<dyn Widget> {
-    use std::sync::Arc;
+    match collection() {
+        Some((picker, _)) => Box::new(picker),
+        None => Box::new(Text::new("No original")),
+    }
+}
+
+fn collection() -> Option<(PhotoPicker, Vec<Arc<ImageData>>)> {
     let print = |sky: usize, water: usize, warm: usize, strength: f32| {
         let t = Theme::default_light();
         let (paper, ink) = (t.palette.surface, t.palette.text);
@@ -235,9 +254,8 @@ fn photo_edits() -> Box<dyn Widget> {
         }
         rusty_gui::scene::ImageData::new(pix.width, pix.height, pix.data).map(Arc::new)
     };
-    let Some(raw) = print(0, 0, 1, 0.3) else {
-        return Box::new(Text::new("No original"));
-    };
+    let raw = print(0, 0, 1, 0.3)?;
+    let mut covers = Vec::new();
     let edits = [
         ("Lagoon", 0, 2, 1),
         ("Orchid", 6, 4, 1),
@@ -247,6 +265,11 @@ fn photo_edits() -> Box<dyn Widget> {
         ("Moss", 5, 2, 1),
     ]
     .into_iter()
-    .filter_map(|(name, a, b, c)| Some(PhotoEdit::new(name, print(a, b, c, 0.95)?)));
-    Box::new(PhotoPicker::new(raw, edits))
+    .filter_map(|(name, a, b, c)| {
+        let cover = print(a, b, c, 0.95)?;
+        covers.push(cover.clone());
+        Some(PhotoEdit::new(name, cover))
+    });
+    let picker = PhotoPicker::new(raw, edits);
+    Some((picker, covers))
 }
