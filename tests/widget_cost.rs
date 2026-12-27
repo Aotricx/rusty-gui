@@ -1,0 +1,72 @@
+//! Allocation work after the first layout, independent of the speed of the machine.
+//! Keep the same page on screen and grow just the data behind it.
+use rusty_gui::{platform::headless::HeadlessHost, prelude::*};
+use std::{
+    alloc::{GlobalAlloc, Layout, System},
+    cell::Cell,
+};
+
+thread_local! {
+    static BYTES: Cell<usize> = const { Cell::new(0) };
+}
+
+struct Counting;
+
+// SAFETY: forward the original pointer, size and layout unchanged to System.
+unsafe impl GlobalAlloc for Counting {
+    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        BYTES.with(|b| b.set(b.get().wrapping_add(layout.size())));
+        // SAFETY: the layout is the caller's.
+        unsafe { System.alloc(layout) }
+    }
+    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+        // SAFETY: the allocation came from System with this layout.
+        unsafe { System.dealloc(ptr, layout) }
+    }
+}
+
+#[global_allocator]
+static ALLOCATOR: Counting = Counting;
+
+fn bytes<T>(work: impl FnOnce() -> T) -> usize {
+    let start = BYTES.with(Cell::get);
+    let _ = work();
+    BYTES.with(Cell::get).wrapping_sub(start)
+}
+
+fn host<W: Widget>(widget: W) -> HeadlessHost<W> {
+    HeadlessHost::new(widget, Theme::default_dark(), 840, 560, 2., false).with_padding(Insets::ZERO)
+}
+
+fn same_page(work: impl Fn(usize) -> usize) {
+    let small = work(256);
+    let large = work(4096);
+    eprintln!("256 rows {small} B, 4096 rows {large} B");
+    // Allow changes in count labels and shaping buffers, but not even a
+    // single extra vector of row indices for the offscreen data.
+    assert!(large <= small + 8192, "{small} vs {large} bytes");
+}
+
+#[test]
+fn evaluation_reuses_case_widths_and_scores_between_results() {
+    same_page(|n| {
+        let cases = (0..n)
+            .map(|i| {
+                EvalCase::new(i.to_string(), format!("Question {i}"))
+                    .with_scores([EvalScore::new(0.9)])
+            })
+            .collect();
+        let mut h = host(
+            EvalBoard::new(["Atlas"])
+                .with_cases(cases)
+                .with_only_regressions(true),
+        );
+        h.layout();
+        let work = bytes(|| h.layout());
+        h.widget
+            .set_score("5", 0, EvalScore::new(0.1).with_baseline(0.9));
+        h.layout();
+        assert_eq!(h.widget.visible_ids(), ["5"]);
+        work
+    });
+}
