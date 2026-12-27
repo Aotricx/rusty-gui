@@ -699,6 +699,10 @@ impl Nav {
     pub fn key_for(&self, id: WidgetId) -> Option<u64> {
         self.ids.iter().find(|(_, v)| **v == id).map(|(k, _)| *k)
     }
+    /// Retire assistive identities before reassigning a group of keys.
+    pub fn forget_ids(&mut self, keys: std::ops::Range<u64>) {
+        self.ids.retain(|key, _| !keys.contains(key));
+    }
     pub fn stop(&self, key: u64) -> Option<&Stop> {
         self.stops.iter().find(|s| s.key == key)
     }

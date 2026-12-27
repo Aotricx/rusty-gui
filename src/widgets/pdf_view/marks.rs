@@ -89,10 +89,14 @@ impl PdfView {
             ..Marks::default()
         };
         let nav = &mut self.shell.nav;
-        if nav.focus.is_some_and(|k| k >= FIRST) {
+        // Pin stops use positions in the sorted list, not permanent note keys.
+        let pins = FIRST..page_issues::RETRY;
+        if nav.focus.is_some_and(|k| pins.contains(&k)) {
             nav.focus_on(PAGES);
         }
-        nav.pressed = nav.pressed.filter(|k| *k < FIRST);
+        nav.pressed = nav.pressed.filter(|k| !pins.contains(k));
+        nav.hover = nav.hover.filter(|k| !pins.contains(k));
+        nav.forget_ids(pins);
     }
     /// The pin in window coordinates at the last layout, shared by coincident notes.
     #[must_use]

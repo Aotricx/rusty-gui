@@ -927,3 +927,25 @@ fn a_turn_replaces_the_failed_image_and_search_retries_read_just_one_sheet() {
     assert_eq!(h.widget.page_issues().count(), 0);
     place(&mut h, "1 of 2");
 }
+
+#[test]
+fn an_assistive_press_on_a_deleted_note_cannot_open_its_replacement() {
+    let (mut h, _) = desktop();
+    let note = |key, title| PdfMark::new(key, 0, vec![Rect::new(50., 80., 90., 24.)], title);
+    h.widget.set_marks(vec![note(1, "First note")]);
+    let old = h
+        .accessibility_tree()
+        .find_by_name("First note")
+        .unwrap()
+        .id;
+    h.widget.set_marks(vec![note(2, "Second note")]);
+    let new = h
+        .accessibility_tree()
+        .find_by_name("Second note")
+        .unwrap()
+        .id;
+    h.perform_accessibility_action(old, &AccessAction::Press);
+    assert!(h.widget.take_mark_action().is_none());
+    h.perform_accessibility_action(new, &AccessAction::Press);
+    assert_eq!(h.widget.take_mark_action().unwrap().0, 2);
+}
