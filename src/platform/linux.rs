@@ -2861,17 +2861,35 @@ mod x11 {
     /// Tells the widgets whether typing goes to their window. A window that leaves the screen under
     /// the pointer hears that it has the focus because the pointer is there, just before it leaves
     /// or just after. So leaving counts as losing the focus, and none comes until it is back.
-    fn follow_focus(host: &mut Host, off_screen: &mut bool, kind: i32) {
+    ///
+    /// A click on a window behind another brings it the focus. Other systems say that before the
+    /// click. Desktops with X11 do so because of the click, most often between press and release,
+    /// and the click was lost. So the press ([`BUTTON_PRESS`]) counts as getting the focus.
+    fn follow_focus(host: &mut Host, keyboard: &mut Keyboard, kind: i32) {
         match kind {
-            UNMAP => *off_screen = true,
-            MAP => *off_screen = false,
+            UNMAP => keyboard.off_screen = true,
+            MAP => keyboard.off_screen = false,
             _ => {}
         }
+        let told = kind != BUTTON_PRESS && std::mem::take(&mut keyboard.pressed);
         match kind {
-            FOCUS_IN if !*off_screen => _ = host.dispatch(Event::FocusGained),
+            FOCUS_IN if !keyboard.off_screen && !told => _ = host.dispatch(Event::FocusGained),
+            BUTTON_PRESS if host.input.blurred => {
+                keyboard.pressed = true;
+                host.dispatch(Event::FocusGained);
+            }
             FOCUS_OUT | UNMAP if !host.input.blurred => _ = host.dispatch(Event::FocusLost),
             _ => {}
         }
+    }
+
+    /// What decides whether typing goes to a window.
+    #[derive(Default)]
+    struct Keyboard {
+        /// Taken off the screen, as most desktops do with a minimized or hidden window.
+        off_screen: bool,
+        /// A press brought the focus, and the desktop has not said so yet.
+        pressed: bool,
     }
 
     /// X server timestamp (milliseconds) widened to 64 bits.
@@ -3011,8 +3029,8 @@ mod x11 {
         hide_on_close: bool,
         /// Hidden instead of closed: whether it was maximized and where it stood.
         hidden: Option<(bool, Point)>,
-        /// Taken off the screen, as most desktops do with a minimized or hidden window.
-        off_screen: bool,
+        /// Whether typing goes to it.
+        keyboard: Keyboard,
     }
 
     impl Slot {
@@ -3052,7 +3070,7 @@ mod x11 {
 
         /// A hidden window is drawn too when somebody watches it from elsewhere.
         fn wants_frame(&self) -> bool {
-            (self.off_screen || !self.awaited) && self.host.wants_frame()
+            (self.keyboard.off_screen || !self.awaited) && self.host.wants_frame()
         }
 
         /// Brings the window to the front, also a hidden one.
@@ -3255,6 +3273,9 @@ mod x11 {
             let pos = x11_scale::point(finger.at.0, finger.at.1);
             self.host
                 .set_pointer(server_ms(finger.time), PointerKind::Touch);
+            if finger.phase == TouchPhase::Started {
+                follow_focus(&mut self.host, &mut self.keyboard, BUTTON_PRESS);
+            }
             if finger.phase == TouchPhase::Started && self.held.is_none() {
                 let edge = self.edge_at(pos);
                 if edge.is_some() || self.host.is_window_at(pos) {
@@ -3557,7 +3578,7 @@ mod x11 {
                 guarded: false,
                 hide_on_close: false,
                 hidden: None,
-                off_screen: false,
+                keyboard: Keyboard::default(),
             });
             Ok(id)
         }
@@ -3760,7 +3781,7 @@ mod x11 {
                 closing,
                 a11y,
                 grip,
-                off_screen,
+                keyboard,
                 settled,
                 told,
                 pixels,
@@ -3792,7 +3813,7 @@ mod x11 {
                         if matches!(event.kind, FOCUS_OUT | UNMAP) {
                             *last = None;
                         }
-                        follow_focus(host, off_screen, event.kind);
+                        follow_focus(host, keyboard, event.kind);
                         // A window that only comes on the screen, such as a panel, has not got it.
                         if event.kind == FOCUS_IN && !host.input.blurred {
                             TYPED_IN.store(window.id, Relaxed);
@@ -3808,6 +3829,10 @@ mod x11 {
                     }
                     BUTTON_PRESS | BUTTON_RELEASE => {
                         let input = event.input;
+                        // The wheel goes to the window under the pointer and moves no focus.
+                        if event.kind == BUTTON_PRESS && input.detail <= 3 {
+                            follow_focus(host, keyboard, BUTTON_PRESS);
+                        }
                         if host.is_panel() {
                             grasp.note(event.kind, input.state, input.detail, position(&input));
                         }
@@ -3832,7 +3857,8 @@ mod x11 {
         fn service(&mut self) -> Result<bool, String> {
             let mut painted = false;
             for slot in &mut self.slots {
-                slot.host.set_unseen(slot.off_screen || slot.minimized);
+                slot.host
+                    .set_unseen(slot.keyboard.off_screen || slot.minimized);
                 slot.host.pump_wakes();
                 slot.adopt_accessibility(&self.wake);
                 let updates = slot.host.take_updates();
@@ -4190,7 +4216,7 @@ mod x11 {
         fn a_window_that_left_the_screen_under_the_pointer_has_no_keyboard() {
             let config = WindowConfig::desktop("Example", 320, 120, crate::Theme::default_dark());
             let mut host = Host::new(config, crate::TextBox::new()).expect("host");
-            let mut off_screen = false;
+            let mut keyboard = Keyboard::default();
             for (events, blurred) in [
                 // Minimized, then back.
                 ([FOCUS_OUT, FOCUS_IN, UNMAP].as_slice(), true),
@@ -4201,9 +4227,82 @@ mod x11 {
                 (&[FOCUS_OUT], true),
             ] {
                 for kind in events {
-                    follow_focus(&mut host, &mut off_screen, *kind);
+                    follow_focus(&mut host, &mut keyboard, *kind);
                 }
                 assert_eq!(host.input.blurred, blurred, "{events:?}");
+            }
+        }
+
+        /// Whoever came from another program had to click twice whenever the desktop was slower with
+        /// the focus than the finger.
+        #[test]
+        fn a_click_that_brings_a_window_to_the_front_counts() {
+            /// Counts whole clicks as a button does: a change of the focus ends a press.
+            struct Clicks(Rc<std::cell::Cell<usize>>, bool);
+            impl crate::Widget for Clicks {
+                fn id(&self) -> crate::WidgetId {
+                    crate::WidgetId::from_raw(1)
+                }
+                fn measure(&self, c: crate::Constraints, _: &crate::UiContext<'_>) -> crate::Size {
+                    c.constrain(crate::Size::ZERO)
+                }
+                fn layout(
+                    &mut self,
+                    bounds: crate::Rect,
+                    _: &crate::UiContext<'_>,
+                ) -> crate::LayoutNode {
+                    let role = crate::WidgetRole::Container;
+                    crate::LayoutNode::new(self.id(), "Clicks", role, bounds)
+                }
+                fn paint(&self, _: &mut crate::Canvas<'_>, _: &crate::UiContext<'_>) {}
+                fn handle_event(
+                    &mut self,
+                    event: &Event,
+                    _: &crate::UiContext<'_>,
+                ) -> crate::EventResponse {
+                    match event {
+                        Event::PointerDown { .. } => self.1 = true,
+                        Event::PointerUp { .. } if self.1 => self.0.set(self.0.get() + 1),
+                        Event::FocusGained | Event::FocusLost => self.1 = false,
+                        _ => {}
+                    }
+                    crate::EventResponse::IGNORED
+                }
+            }
+            let config = WindowConfig::desktop("Example", 320, 120, crate::Theme::default_dark());
+            let clicks = Rc::default();
+            let mut host = Host::new(config, Clicks(Rc::clone(&clicks), false)).expect("host");
+            host.frame();
+            let mut keyboard = Keyboard::default();
+            let mut last = None;
+            let press = |kind| {
+                let mut event = XEvent { pad: [0; 24] };
+                event.input.header.kind = kind;
+                event.input.detail = 1;
+                (event.input.x, event.input.y) = (20, 20);
+                // SAFETY: the member of these kinds of event.
+                unsafe { event.input }
+            };
+            // The focus comes between press and release, before the press, or after the release.
+            for (nth, order) in [
+                [BUTTON_PRESS, FOCUS_IN, BUTTON_RELEASE],
+                [FOCUS_IN, BUTTON_PRESS, BUTTON_RELEASE],
+                [BUTTON_PRESS, BUTTON_RELEASE, FOCUS_IN],
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                follow_focus(&mut host, &mut keyboard, FOCUS_OUT);
+                for kind in order {
+                    if kind != BUTTON_RELEASE {
+                        follow_focus(&mut host, &mut keyboard, kind);
+                    }
+                    if kind != FOCUS_IN {
+                        button(&mut host, press(kind), &mut last);
+                    }
+                }
+                assert_eq!(clicks.get(), nth + 1, "{order:?}");
+                assert!(!host.input.blurred && !keyboard.pressed || order[0] == FOCUS_IN);
             }
         }
 
