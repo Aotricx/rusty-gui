@@ -16,6 +16,7 @@
 - **`ActivityRings`** shows up to four goals of the day as open rings, and up to seven days to look back at. A reached goal ends in a check mark. [Body and health at a glance](docs/site/glance-body.md#activityrings)
 - **`HomeEnergy`** shows a house with the power moving along its cables, from the sun, the battery and the grid. Drag through the day to see any hour of it. [Glance cards for the home](docs/site/glance-home.md#homeenergy)
 - **`HeartRate`** draws every beat your sensor reports, the range of each hour and the time in each zone. A late signal turns into dots and never into a made-up line. [Body and health at a glance](docs/site/glance-body.md)
+- When text grows in two places at once, only the changed lines are painted again and not everything between them.
 - A link in a `MarkdownView` shows its hover at once when the wheel turns over it at the end of a page.
 - **`Tabs::with_sideways_scroll()`** keeps full page names in one row on phones. Swipe to browse while the page stays open. The gallery uses it on compact screens.
 - `SeriesChart` shows when results are empty, loading or unavailable. Screen readers announce the change and old values stay out of clipboard exports.
