@@ -417,3 +417,120 @@ fn changes_to_a_disconnected_calendar_stay_local_until_retry() {
             .ends_with(" outside")
     );
 }
+
+fn advance(host: &mut HeadlessHost<Root>, minutes: u32) {
+    host.dispatch(&Event::Tick {
+        dt_ms: (minutes * 60_000) as f32,
+    });
+    settle(host);
+}
+
+#[test]
+fn a_reminder_over_mail_can_wait_five_minutes_then_until_the_start() {
+    let (mut host, _) = start("mail", Theme::default_light(), true);
+    advance(&mut host, 20);
+    assert!(!there(&mut host, "Snooze"));
+    assert!(!host.is_tick_armed());
+    advance(&mut host, 1);
+    calendar_item(&mut host, "Lighting review");
+    calendar_item(&mut host, "Today · 11");
+    assert!(there(&mut host, "Join"));
+    press(&mut host, "Snooze");
+    advance(&mut host, 4);
+    assert!(!there(&mut host, "Snooze"));
+    advance(&mut host, 1);
+    press(&mut host, "Remind me");
+    host.press_key(Key::ArrowDown);
+    host.press_key(Key::Enter);
+    settle(&mut host);
+    press(&mut host, "Snooze");
+    advance(&mut host, 9);
+    assert!(!there(&mut host, "Snooze"));
+    advance(&mut host, 1);
+    press(&mut host, "Join");
+    assert!(there(&mut host, "Joining “Lighting review”"));
+    advance(&mut host, 10);
+    assert!(!there(&mut host, "Snooze"));
+    assert!(there(&mut host, "Write a mail"));
+}
+
+#[test]
+fn reminders_wait_for_a_draft_and_open_the_event_offline() {
+    let (mut host, store) = wide("event");
+    store.borrow_mut().set_online(false);
+    host.type_text("Meet the guide");
+    advance(&mut host, 21);
+    assert!(!there(&mut host, "Snooze"));
+    press(&mut host, "Save");
+    assert!(
+        store
+            .borrow()
+            .events
+            .iter()
+            .any(|e| e.title == "Meet the guide")
+    );
+    assert!(!there(&mut host, "Join"));
+    press(&mut host, "Open");
+    assert!(there(&mut host, "Edit event"));
+    press(&mut host, "Cancel");
+    assert!(!there(&mut host, "Snooze"));
+}
+
+#[test]
+fn the_reminder_follows_a_move_and_does_not_ring_twice() {
+    let (mut host, _) = wide("day");
+    let later = |host: &mut HeadlessHost<Root>| {
+        let event = calendar_item(host, "Lighting review,");
+        host.perform_accessibility_action(event.id, &rusty_gui::AccessAction::Focus);
+        for key in [Key::Character('m'), Key::ArrowDown, Key::Enter] {
+            host.press_key(key);
+        }
+        settle(host);
+    };
+    later(&mut host);
+    advance(&mut host, 21);
+    assert!(!there(&mut host, "Snooze"));
+    advance(&mut host, 15);
+    press(&mut host, "Dismiss");
+    later(&mut host);
+    advance(&mut host, 15);
+    assert!(!there(&mut host, "Snooze"));
+}
+
+#[test]
+fn simultaneous_reminders_stay_separate_when_one_is_opened() {
+    let (mut host, _) = start("reminders", Theme::default_dark(), true);
+    assert!(there(&mut host, "Lighting review"));
+    assert!(there(&mut host, "Lunch with Grace"));
+    assert!(host.audit().is_empty(), "{:?}", host.audit());
+    press(&mut host, "Join");
+    assert!(!there(&mut host, "Join"));
+    assert!(there(&mut host, "Lunch with Grace"));
+    press(&mut host, "Open");
+    assert!(there(&mut host, "Edit event"));
+}
+
+#[test]
+fn moving_one_date_out_of_a_series_keeps_its_dismissal() {
+    let (mut host, _) = wide("day");
+    let event = calendar_item(&mut host, "Lighting review,");
+    press(&mut host, &event.label);
+    press(&mut host, "Repeat");
+    for key in [Key::Home, Key::ArrowDown, Key::ArrowDown, Key::Enter] {
+        host.press_key(key);
+    }
+    settle(&mut host);
+    press(&mut host, "Save");
+    advance(&mut host, 21);
+    press(&mut host, "Dismiss");
+    let event = calendar_item(&mut host, "Lighting review,");
+    host.perform_accessibility_action(event.id, &rusty_gui::AccessAction::Focus);
+    for key in [Key::Character('m'), Key::ArrowDown, Key::Enter] {
+        host.press_key(key);
+    }
+    settle(&mut host);
+    press(&mut host, "This one");
+    press(&mut host, "Apply");
+    advance(&mut host, 15);
+    assert!(!there(&mut host, "Snooze"));
+}

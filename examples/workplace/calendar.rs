@@ -9,9 +9,14 @@ use super::{
 use rusty_gui::{
     civil::{civil_from_days, days_from_civil},
     locale,
+    platform::Waker,
     prelude::*,
+    runtime::{TimerId, TimerThread},
 };
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    time::{Duration, Instant},
+};
 
 const DAY: i64 = 1440;
 const CLOCK: SimpleDate = SimpleDate {
@@ -530,6 +535,10 @@ impl Screen for Schedule {
             Target::Command("event") => {
                 self.show(date(today()));
                 self.create(self.day);
+            }
+            Target::Occurrence(id, day) => {
+                self.show(date(*day));
+                self.existing((*id, *day));
             }
             Target::Event(id) => {
                 let day = {
@@ -1199,12 +1208,16 @@ impl Editor {
 // A changed occurrence becomes its own event. A changed tail starts a new series.
 #[derive(Clone, Default)]
 struct Span {
+    // Original series and day offset, or a fixed original day for a detached event.
+    origin: Option<AlarmKey>,
     until: Option<i64>,
     skipped: BTreeSet<i64>,
 }
 impl Span {
-    fn shifted(&self, days: i64) -> Self {
+    fn shifted(&self, id: u64, days: i64) -> Self {
+        let (source, offset) = self.origin.unwrap_or((id, 0));
         Self {
+            origin: Some((source, offset - days)),
             until: self.until.map(|d| d + days),
             skipped: self.skipped.iter().map(|d| d + days).collect(),
         }
@@ -1275,9 +1288,16 @@ impl Data {
                 added = Some(event.id);
             }
             if event.repeats != Repeats::Never {
-                self.series.0.insert(event.id, old_span.shifted(shift));
+                self.series.0.insert(event.id, old_span.shifted(id, shift));
             } else {
-                self.series.0.remove(&event.id);
+                let origin = self.series.key(&change.original);
+                self.series.0.insert(
+                    event.id,
+                    Span {
+                        origin: Some(origin),
+                        ..Span::default()
+                    },
+                );
             }
         }
         let original = self.events[index].clone();
@@ -1416,5 +1436,318 @@ impl Schedule {
                 }
             }
         }
+    }
+}
+
+// An occurrence keeps its reminder when an edit splits it from the series.
+// Single appointments have a stable identity even across a change of date.
+type AlarmKey = (u64, i64);
+impl Series {
+    fn key(&self, event: &Appointment) -> AlarmKey {
+        let (id, offset) = self
+            .0
+            .get(&event.id)
+            .and_then(|s| s.origin)
+            .unwrap_or((event.id, 0));
+        (
+            id,
+            offset
+                + if event.repeats == Repeats::Never {
+                    0
+                } else {
+                    event.from.day()
+                },
+        )
+    }
+}
+
+const MINUTE_MS: i64 = 60_000;
+fn elapsed_at(at: At) -> i64 {
+    (at.0 - now().0) * MINUTE_MS
+}
+
+// Native windows sleep until a single deadline. Headless hosts supply the same
+// elapsed time through Tick, with no timer thread or frame requests.
+struct AlarmClock {
+    start: Instant,
+    timers: TimerThread,
+    wake: Waker,
+    pending: Option<TimerId>,
+}
+impl AlarmClock {
+    fn arm(&mut self, next: Option<i64>) {
+        if let Some(id) = self.pending.take() {
+            self.timers.cancel(id);
+        }
+        if let Some(deadline) =
+            next.and_then(|ms| self.start.checked_add(Duration::from_millis(ms as u64)))
+        {
+            let wake = self.wake.clone();
+            self.pending = Some(self.timers.schedule_at(deadline, move |_| wake()));
+        }
+    }
+}
+
+enum Response {
+    Dismiss,
+    Later(i64),
+    Start,
+}
+struct Notice {
+    upcoming: bool,
+    key: AlarmKey,
+    event: Appointment,
+    join: Shared<Button>,
+    open: Shared<Button>,
+    delay: Shared<PickList>,
+}
+#[derive(Default)]
+pub struct Reminders {
+    clock: Option<AlarmClock>,
+    elapsed: f64,
+    revision: Option<u64>,
+    next: Option<i64>,
+    answers: BTreeMap<AlarmKey, Response>,
+    shown: Vec<Notice>,
+}
+
+impl Reminders {
+    pub fn new(screen: &str, wake: Option<Waker>, data: &mut Data) -> Self {
+        let mut reminders = Self {
+            clock: wake.map(|wake| AlarmClock {
+                start: Instant::now(),
+                timers: TimerThread::new(),
+                wake,
+                pending: None,
+            }),
+            ..Self::default()
+        };
+        if matches!(screen, "reminder" | "reminders") {
+            reminders.elapsed = elapsed_at(at(0, 10, 45)) as f64;
+            if screen == "reminders" {
+                if let Some(lunch) = data.events.iter_mut().find(|e| e.id == 204) {
+                    lunch.from = at(0, 11, 45);
+                    lunch.to = at(0, 12, 30);
+                    lunch.reminder = Some(60);
+                }
+            }
+        }
+        reminders
+    }
+
+    pub fn react(&mut self, desk: &Desk, root: &mut Root, event: &Event) {
+        if let Some(clock) = &self.clock {
+            self.elapsed = clock.start.elapsed().as_secs_f64() * 1000.;
+        } else if let Event::Tick { dt_ms } = event {
+            self.elapsed += f64::from(*dt_ms);
+        }
+
+        if self.shown.is_empty() {
+            return;
+        }
+        if let Some(answer) = root.take_answer("reminders") {
+            for notice in &self.shown {
+                let response = if answer != DialogResult::Confirmed {
+                    Response::Dismiss
+                } else {
+                    match notice.delay.borrow().selected() {
+                        Some(0) => Response::Later(self.elapsed as i64 + 5 * MINUTE_MS),
+                        Some(1) if elapsed_at(notice.event.from) > self.elapsed as i64 => {
+                            Response::Start
+                        }
+                        _ => Response::Dismiss,
+                    }
+                };
+                self.answers.insert(notice.key, response);
+            }
+        } else if let Some(notice) = self
+            .shown
+            .iter()
+            .find(|n| n.open.borrow_mut().was_clicked())
+        {
+            self.answers.insert(notice.key, Response::Dismiss);
+            desk.go(Target::Occurrence(notice.event.id, notice.event.from.day()));
+        } else if let Some(notice) = self
+            .shown
+            .iter()
+            .find(|n| n.join.borrow_mut().was_clicked())
+        {
+            self.answers.insert(notice.key, Response::Dismiss);
+            desk.say(format!("Joining “{}”", notice.event.title), None);
+        } else {
+            return;
+        }
+        self.shown.clear();
+        self.revision = None;
+        root.close_dialog();
+    }
+
+    pub fn refresh(&mut self, desk: &Desk, root: &mut Root) {
+        let data = desk.store.borrow();
+        let time = self.elapsed as i64;
+        if self.revision == Some(data.revision) && self.next.is_none_or(|next| next > time) {
+            return;
+        }
+        // A form in progress keeps the keyboard. Re-evaluate the events when it closes.
+        if self.shown.is_empty() && root.is_dialog_open() {
+            return;
+        }
+        self.revision = Some(data.revision);
+        let (due, next) = self.due(&data, time);
+        if self.next != next {
+            self.next = next;
+            if let Some(clock) = &mut self.clock {
+                clock.arm(next);
+            }
+        }
+        if self
+            .shown
+            .iter()
+            .map(|n| (&n.event, n.upcoming))
+            .eq(due.iter().map(|e| (e, elapsed_at(e.from) > time)))
+        {
+            return;
+        }
+        if !self.shown.is_empty() {
+            root.close_dialog();
+            self.shown.clear();
+        }
+        if !due.is_empty() {
+            self.show(root, &data, due);
+        }
+    }
+
+    // Only search up to the first upcoming alarm in each series, even for a
+    // calendar that continues indefinitely. An ended or skipped date is silent.
+    fn due(&self, data: &Data, time: i64) -> (Vec<Appointment>, Option<i64>) {
+        let mut due = Vec::new();
+        let mut next = None;
+        let current = At(now().0 + time / MINUTE_MS);
+        for event in &data.events {
+            let Some(lead) = event.reminder else { continue };
+            if event.answer == Answer::No
+                || !data.calendars.get(event.calendar).is_some_and(|c| c.shown)
+            {
+                continue;
+            }
+            let span = data.series.0.get(&event.id);
+            let mut day = event
+                .from
+                .day()
+                .max(current.day() - (event.to.0 - event.from.0) / DAY - 1);
+            while span.and_then(|s| s.until).is_none_or(|end| day < end) {
+                if event.repeats == Repeats::Never && day > event.from.day() {
+                    break;
+                }
+                let date = day;
+                day += 1;
+                if !falls_on(event, date) || !data.series.includes(event.id, date) {
+                    continue;
+                }
+                let shift = (date - event.from.day()) * DAY;
+                let mut here = event.clone();
+                here.from.0 += shift;
+                here.to.0 += shift;
+                if here.to <= current {
+                    continue;
+                }
+                let start = elapsed_at(here.from);
+                let alarm = match self.answers.get(&data.series.key(&here)) {
+                    Some(Response::Dismiss) => continue,
+                    Some(Response::Later(ms)) => *ms,
+                    Some(Response::Start) => start,
+                    None => start - i64::from(lead) * MINUTE_MS,
+                };
+                if alarm > time {
+                    next = Some(next.unwrap_or(alarm).min(alarm));
+                    break;
+                }
+                if alarm >= 0 {
+                    // Drop “Until it starts” if the reminder is still open at the start.
+                    if start > time {
+                        next = Some(next.unwrap_or(start).min(start));
+                    }
+                    due.push(here);
+                }
+            }
+        }
+        due.sort_by_key(|e| e.from);
+        (due, next)
+    }
+
+    fn show(&mut self, root: &mut Root, data: &Data, due: Vec<Appointment>) {
+        let many = due.len() > 1;
+        let s = space();
+        let layers = std::rc::Rc::new(std::cell::RefCell::new(LayerStack::default()));
+        let mut form = Column::new().with_gap(s.s4);
+        for event in due {
+            if !self.shown.is_empty() {
+                form = form.push(Rule::horizontal());
+            }
+            let join = shared(Button::new("Join"));
+            let open = shared(Button::new("Open"));
+            let mut actions = Row::new().with_gap(s.s2).push(open.clone());
+            if data.online && event.online {
+                actions = actions.push(join.clone());
+            }
+            let mut options = vec!["5 minutes"];
+            let upcoming = elapsed_at(event.from) > self.elapsed as i64;
+            if upcoming {
+                options.push("Until it starts");
+            }
+            if many {
+                options.push("Dismiss");
+            }
+            let mut picker = PickList::new(options)
+                .with_layers(layers.clone())
+                .with_label("Remind me");
+            picker.set_selected(0);
+            let delay = shared(picker);
+            let when = format!(
+                "{} · {}",
+                if event.from.day() == At(now().0 + self.elapsed as i64 / MINUTE_MS).day() {
+                    "Today".into()
+                } else {
+                    locale::current().long_weekday_month_day(date(event.from.day()))
+                },
+                if event.all_day {
+                    "All day".to_owned()
+                } else {
+                    event.hours()
+                }
+            );
+            let mut info = Column::new()
+                .with_gap(0.)
+                .push(Text::new(&event.title).weight(FontWeight::SemiBold))
+                .push(Text::new(when).tone(Tone::Neutral));
+            if !event.place.is_empty() {
+                info = info.push(Text::new(&event.place).tone(Tone::Neutral));
+            }
+            form = form.push_sized(
+                Column::new()
+                    .with_gap(s.s2)
+                    .push_sized(info, rest())
+                    .push(actions)
+                    .push_sized(FormRow::new("Remind me", delay.clone()), rest()),
+                rest(),
+            );
+            self.shown.push(Notice {
+                upcoming,
+                key: data.series.key(&event),
+                event,
+                join,
+                open,
+                delay,
+            });
+        }
+        let dialog = Dialog::new(if many {
+            "Event reminders"
+        } else {
+            "Event reminder"
+        })
+        .with_layers(layers)
+        .with_actions(if many { "Dismiss all" } else { "Dismiss" }, "Snooze")
+        .with_form(form, None);
+        root.show("reminders", dialog);
     }
 }
