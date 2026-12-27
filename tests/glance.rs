@@ -383,6 +383,12 @@ fn a_departure_says_when_to_leave_and_goes_to_the_next_one_with_a_reason() {
     assert!(news(&mut h).contains("5 min late"));
     assert!(settle(&mut h) > 0);
 
+    // Another platform is told with its name.
+    let [first, second] = delayed(5, false);
+    let moved = first.with_platform("Stand D").with_platform_change(true);
+    h.widget.set_departures([moved, second]);
+    assert!(news(&mut h).contains("Now from Stand D"));
+
     // Too late on foot, and cancelled: the next one, with the reason.
     h.widget.set_departures(delayed(0, false));
     h.widget.set_now(605.);
@@ -399,6 +405,36 @@ fn a_departure_says_when_to_leave_and_goes_to_the_next_one_with_a_reason() {
     h.widget.set_now(640.);
     assert_eq!((line(&h), h.widget.leave_in()), (None, None));
     assert!(news(&mut h).contains("Nothing more today"));
+}
+
+#[test]
+fn the_tall_button_of_a_phone_leaves_the_words_of_a_departure_free() {
+    // The rows of the picture in which the way on foot can be read.
+    let rows = |compact: bool, stops: bool| {
+        let picture = |walk: &str| {
+            let mut to = LineDeparture::new("7", "Harbor", 642).with_platform("Stand B");
+            if stops {
+                to = to.with_stops(["Mill Lane", "Park", "Oak Avenue"], Some(1.4));
+            }
+            let words = DepartureWords {
+                walk: walk.into(),
+                ..DepartureWords::default()
+            };
+            let next = LineDeparture::new("12", "North Tor", 651);
+            let card = DepartureCard::new(624., 6., [to, next]).with_words(words);
+            let size = Size::new(328., 360.);
+            let card = card.with_size(GlanceSize::Large);
+            host(card, size, Theme::default_light(), compact).render()
+        };
+        let (with, without) = (picture("{n} min to go on foot"), picture(""));
+        let long = with.data.len() / 360;
+        let pairs = with.data.chunks(long).zip(without.data.chunks(long));
+        pairs.filter(|(a, b)| a != b).count()
+    };
+    for stops in [true, false] {
+        assert!(rows(false, stops) > 8);
+        assert_eq!(rows(true, stops), rows(false, stops), "with stops: {stops}");
+    }
 }
 
 #[test]
