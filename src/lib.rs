@@ -137,12 +137,12 @@ pub use widgets::MatrixView;
 pub use widgets::agent::quota_window::{QuotaWindow, ResetState};
 pub use widgets::agent::workbench::{
     AnswerState, AnswerVote, CatalogTool, CompareEvent, ComparedAnswer, ComputerStep,
-    ComputerSteps, ComputerStepsEvent, CostEvent, CostMeter, CostOutlook, EvalBoard, EvalCase,
-    EvalEvent, EvalScore, Handoff, HandoffAgent, HandoffGraph, HandoffState, ImageGeneration,
-    ImageGenerationEvent, ImageGenerationState, MemoryEntry, MemoryEvent, MemoryList, Passage,
-    PassageUse, PromptTemplate, PromptVariable, ResponseCompare, RetrievalEvent, RetrievalView,
-    ScoreChange, ScoredToken, StepAction, TokenEvent, TokenView, ToolCatalog, ToolCatalogEvent,
-    ToolEffect, ToolPermission, VariableKind,
+    ComputerSteps, ComputerStepsEvent, ContextMap, ContextPart, CostEvent, CostMeter, CostOutlook,
+    EvalBoard, EvalCase, EvalEvent, EvalScore, Handoff, HandoffAgent, HandoffGraph, HandoffState,
+    ImageGeneration, ImageGenerationEvent, ImageGenerationState, MemoryEntry, MemoryEvent,
+    MemoryList, Passage, PassageUse, PromptTemplate, PromptVariable, ResponseCompare,
+    RetrievalEvent, RetrievalView, ScoreChange, ScoredToken, StepAction, TokenEvent, TokenView,
+    ToolCatalog, ToolCatalogEvent, ToolEffect, ToolPermission, VariableKind,
 };
 pub use widgets::avatar::AvatarPair;
 pub use widgets::busy_rows::{BusyRow, BusyRows, BusyStatus};

@@ -118,9 +118,10 @@ fn every_page_reflows_and_audits_at_both_scroll_limits(compact: bool) {
             ("figures", "AnimatedNumber"),
             ("fields", "TagInput"),
             ("guides", "KanbanBoard"),
+            ("agents", "Plan"),
         ] {
             let mut host = mount(section, mode, compact);
-            if compact && matches!(section, "runs" | "desktop" | "browser") {
+            if compact && matches!(section, "runs" | "desktop" | "browser" | "agents") {
                 // This shorter example fits a tall phone. Exercise both
                 // scroll limits on a shorter screen as well.
                 host.height = 540;
@@ -692,6 +693,7 @@ fn every_page_audits_in_both_densities(width: u32, compact: bool) {
                 "figures",
                 "fields",
                 "guides",
+                "agents",
             ] {
                 let mut host = mount(section, mode, compact);
                 host.width = width;

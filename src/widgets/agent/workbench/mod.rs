@@ -6,6 +6,7 @@
 //! [`crate::untrusted`] and never becomes a link, a label of another control or an action.
 
 pub mod computer_steps;
+pub mod context_map;
 pub mod cost_meter;
 pub mod eval_board;
 pub mod handoff_graph;
@@ -13,12 +14,14 @@ pub mod image_generation;
 mod marked;
 pub mod memory_list;
 pub mod prompt_template;
+mod report;
 pub mod response_compare;
 pub mod retrieval_view;
 pub mod token_view;
 pub mod tool_catalog;
 
 pub use computer_steps::{ComputerStep, ComputerSteps, ComputerStepsEvent, StepAction};
+pub use context_map::{ContextMap, ContextPart};
 pub use cost_meter::{CostEvent, CostMeter, CostOutlook};
 pub use eval_board::{EvalBoard, EvalCase, EvalEvent, EvalScore, ScoreChange};
 pub use handoff_graph::{Handoff, HandoffAgent, HandoffGraph, HandoffState};

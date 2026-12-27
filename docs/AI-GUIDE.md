@@ -199,7 +199,7 @@ Little figures that act out what agents do, and the marks people leave on what t
 | Put a reaction on a message | `ReactionPicker` | `with_count`, `set_counts`, `take_change` (reaction, added, where) |
 | Show that somebody reacted | `ReactionBurst::new(child)` | `burst(reaction, at, seed)` with `ReactionChange::at`; `burst_from` also announces the person |
 | A goal is reached | `Celebration` | Plays once and ends in its still form; `settled()` for an earlier goal, `with_agent`, `with_action` |
-| How sure or how busy the agent is | `MoodMeter` | `MoodScale::{Confidence, Load}`, `set_value(0.0..=1.0)`, optional `MoodReason`s |
+| Agent confidence, unknown confidence or load | `MoodMeter` | `MoodScale::{Confidence, Load}`, `set_value(0.0..=1.0)`, optional `MoodReason`s. Use `MoodMeter::unknown`, `reading()` and `clear_reading()` for missing data |
 
 ### Working with AI Models
 All of them treat text from a model as untrusted, queue what the person did (`while let Some(event) = widget.take_event()`, or the method named below), and keep still under `motion.reduced`. See `examples/ai_workbench.rs` (`--widget <name>`) and the guide with tested examples, [ai-widgets.md](site/ai-widgets.md).
@@ -215,7 +215,9 @@ All of them treat text from a model as untrusted, queue what the person did (`wh
 | Test cases by models | `EvalBoard` | `EvalBoard::new(["Swift 3"]).with_cases(cases)`, `EvalScore::new(0.81).with_interval(0.74, 0.88).with_baseline(0.9)` |
 | Work passing between agents | `HandoffGraph` | `HandoffGraph::new(agents, handoffs)`, `set_agent`, `set_handoff_state`, `take_opened()` |
 | What an agent did on a screen | `ComputerSteps` | `ComputerSteps::new(vec![ComputerStep::new(StepAction::Open("...".into()))])`, `push` while it runs, `ComputerStepsEvent::{Stop, Selected}` |
-| Passages found and used | `RetrievalView` | `RetrievalView::new(query, vec![Passage::new("1", "Handbook", "...")])`, `PassageUse::{Found, Read, Used}`, `RetrievalEvent` |
+| Follow a live plan, new and dropped steps | `Plan` | `Plan::new("Survey").with_steps(steps)`, `revise(steps, reason)`, `set_step_state(index, state)` |
+| Preview context window eviction and pinned tokens | `ContextMap` | `ContextMap::new(limit, parts).with_reserve(tokens)`, `ContextPart::new(name, tokens).pinned()` |
+| Trace a sentence to evidence and cited passages | `RetrievalView` | `RetrievalView::new(query, vec![Passage::new("1", "Handbook", "...")])`, `PassageUse::{Found, Read, Used}`, `with_claim(sentence, [1])`, `RetrievalEvent` |
 | Remaining quota | `QuotaWindow` | `set_usage(32, Some(50))`, `set_reset("in 3 hours · 16:00", ResetState::Current)`. Report stale or elapsed readings until fresh data arrives. |
 | Spend against a limit | `CostMeter` | `CostMeter::new("June", 200.0)`, `outlook()`, `CostEvent::{ChangeLimit, StopAtLimit}` |
 | Tool outcome | `ToolCall` | `with_icon(icon).with_summary(target)` keeps the target distinct. Use `set_not_run(reason)` for skipped work and `is_open()` to reveal a related diff. `set_state` clears the reason. |

@@ -70,9 +70,73 @@ fn follow_one_sentence_even_when_citations_change() {
     node(&mut h, "No matching evidence");
     click_on(&mut h, "Used");
     assert_eq!(h.widget.visible_ids().len(), 2);
-    click_on(&mut h, "Evidence");
+    click_on(&mut h, "Evidence 0");
     assert!(h.widget.visible_ids().is_empty());
     audit_all("unverified", || {
         RetrievalView::new("", vec![]).with_claim("Rain", [])
     });
+}
+
+#[test]
+fn revision_marks_last_delta_and_folds_dropped_work() {
+    let step = |s: &str| PlanStep::new(s, ActivityState::Queued);
+    let make = || {
+        let mut p = Plan::new("Visit").with_steps(vec![
+            PlanStep::new("Read", ActivityState::Done),
+            step("Ask"),
+            step("One"),
+            step("Two"),
+            step("Three"),
+            step("Four"),
+        ]);
+        p.revise(
+            vec![step("Ask"), step("Check"), step("Read")],
+            "Route closed",
+        );
+        p
+    };
+    audit_all("revision", make);
+    let mut h = reduced(make());
+    assert_eq!(h.widget.completed(), 1);
+    let first = node(&mut h, "Read, Done");
+    assert!(first.bounds.y < node(&mut h, "Ask, Queued").bounds.y);
+    node(&mut h, "Check, Queued, New");
+    node(&mut h, "No longer planned");
+    assert!(find(&mut h, "Four").is_none());
+    click_on(&mut h, "Show 1 more");
+    node(&mut h, "Four");
+    keys(&mut h, &[Key::Enter]);
+    assert!(find(&mut h, "Four").is_none());
+    h.widget
+        .revise(vec![step("Read"), step("Ask"), step("Check")], "Proceed");
+    fit(&mut h);
+    assert!(find(&mut h, "No longer planned").is_none());
+    assert!(find(&mut h, "Check, Queued, New").is_none());
+    h.widget.revise(vec![step("Next")], "");
+    fit(&mut h);
+    assert!(find(&mut h, "Plan changed").is_none());
+    assert!(find(&mut h, "Next, Queued, New").is_none());
+}
+
+#[test]
+fn context_reserves_space_without_discarding_pinned_sections() {
+    let make = || {
+        ContextMap::new(
+            100,
+            vec![
+                ContextPart::new("Rules", 20).pinned(),
+                ContextPart::new("Notes", 40),
+                ContextPart::new("Draft", 35),
+            ],
+        )
+        .with_reserve(25)
+    };
+    exercise(make, "Notes", |v| v.open() == Some(1));
+    let mut map = make();
+    assert_eq!(map.evicted(0), 0);
+    assert_eq!(map.evicted(1), 20);
+    map.set_reserve(95);
+    assert_eq!(map.evicted(2), 35);
+    assert_eq!(map.shortfall(), 15);
+    audit_all("empty map", || ContextMap::new(0, vec![]));
 }

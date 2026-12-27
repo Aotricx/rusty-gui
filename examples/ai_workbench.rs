@@ -16,6 +16,8 @@ use rusty_gui::platform::headless::HeadlessHost;
 use rusty_gui::{AccessAction, prelude::*};
 use std::env;
 
+#[path = "gallery/agents.rs"]
+mod agents;
 #[path = "gallery/workbench.rs"]
 mod workbench;
 
@@ -40,7 +42,11 @@ fn sample(name: &str) -> Option<Box<dyn Widget>> {
             Box::new(live)
         }
         "computer-steps-live" => Box::new(workbench::steps_live()),
-        _ => workbench::SAMPLES.iter().find(|s| s.0 == name)?.1(),
+        _ => workbench::SAMPLES
+            .iter()
+            .chain(&agents::SAMPLES)
+            .find(|s| s.0 == name)?
+            .1(),
     })
 }
 
@@ -86,7 +92,7 @@ pub fn build(name: Option<&str>, theme: &Theme) -> Option<Column> {
     match name {
         Some(name) => column = column.push_sized(Sample(sample(name)?), fill()),
         None => {
-            for (_, make) in workbench::SAMPLES {
+            for (_, make) in workbench::SAMPLES.into_iter().chain(agents::SAMPLES) {
                 column = column.push_sized(Sample(make()), fill());
             }
         }
