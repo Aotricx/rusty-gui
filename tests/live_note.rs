@@ -4,6 +4,7 @@
 mod finger;
 use rusty_gui::{
     platform::{headless::HeadlessHost, portable::TouchFeel},
+    prelude::Sizing,
     *,
 };
 type Host = HeadlessHost<LiveNote>;
@@ -207,4 +208,52 @@ fn undo_and_redo_keep_the_insertion_point_among_repeated_letters() {
     assert!(h.widget.redo());
     h.type_text("!");
     assert_eq!(h.widget.source(), "bo!ook");
+}
+#[test]
+fn a_search_marks_its_place_and_leaves_the_keyboard_where_it_is() {
+    let far = format!(
+        "{NOTE}\n\n{}The lamps come on Thursday.\n",
+        "More words.\n\n".repeat(80)
+    );
+    let mut h = host(&far);
+    let at = far.find("lamps").unwrap();
+    assert!(h.widget.select_bytes(at..at + 5));
+    h.layout();
+    assert_eq!(h.widget.selected_text(), Some("lamps"));
+    assert_eq!(h.widget.source(), far);
+    let shown = h.layout();
+    let shown = shown
+        .children
+        .iter()
+        .any(|n| n.label.contains("Edit block"));
+    assert!(shown, "the page goes there");
+    // A page to read goes there as well, and marks nothing.
+    h.widget.set_mode(NoteMode::Reader);
+    assert!(h.widget.select_bytes(at..at + 5));
+    let page = h.layout();
+    assert!(page.children.iter().any(|n| {
+        n.label.contains("lamps")
+            || n.semantics
+                .as_ref()
+                .is_some_and(|s| format!("{s:?}").contains("lamps"))
+    }));
+    assert!(!h.widget.select_bytes(far.len()..far.len() + 1));
+}
+#[test]
+fn tab_reaches_a_page_without_links_and_an_empty_one() {
+    for source in ["", "Only words.\n\nAnd more of them."] {
+        let note = shared(LiveNote::new(SourceBlocks::parse(source)));
+        let page = Column::new()
+            .push(Button::new("Delete"))
+            .push_sized(note.clone(), Sizing::fill());
+        let root = WindowRoot::new(page);
+        let mut h = HeadlessHost::new(root, Theme::default_light(), 390, 600, 2., true);
+        h.layout();
+        h.press_key(Key::Tab);
+        h.press_key(Key::Tab);
+        assert!(h.audit().is_empty(), "{:#?}", h.audit());
+        h.press_key(Key::Enter);
+        h.type_text("New ");
+        assert_eq!(note.borrow().source(), format!("New {source}"));
+    }
 }

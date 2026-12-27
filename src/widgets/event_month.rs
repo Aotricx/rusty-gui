@@ -56,9 +56,10 @@ impl DaySegment {
         c: &mut Canvas<'_>,
         ctx: &UiContext<'_>,
         r: Rect,
-        block: bool,
+        block_label: Option<Rect>,
         hot: bool,
     ) {
+        let block = block_label.is_some();
         let t = ctx.theme;
         let p = &t.palette;
         let s = t.spacing;
@@ -83,11 +84,11 @@ impl DaySegment {
         } else {
             c.fill_circle(Point::new(r.x + s.s1, r.center().y), s.s0_5, ink)
         }
-        let a = r.inset(Insets::symmetric(s.s2, 0.));
+        let a = block_label.unwrap_or(r).inset(Insets::symmetric(s.s2, 0.));
         let title = self.caption();
         let size = t.type_scale.label;
         let line = crate::font::line_height(size);
-        if block && !self.is_all_day() && r.height >= line * 2. {
+        if block && !self.is_all_day() && a.height >= line * 2. {
             let top = Rect::new(
                 a.x,
                 a.y + s.s1.min((a.height - 2. * line) / 2.),
@@ -629,7 +630,7 @@ impl Widget for EventMonth {
                     c,
                     ctx,
                     rect.inset(Insets::symmetric(0., t.border_width())),
-                    false,
+                    None,
                     hot,
                 ),
                 Part::More(_, n) => label(
