@@ -104,6 +104,7 @@ pub const SAMPLES: &[(&str, fn() -> Box<dyn Widget>)] = &[
             coach
         })
     }),
+    ("hall", || Box::new(hall())),
     ("score", || {
         Box::new(Scoreboard::new([MatchScore::from_periods(
             "Q3",
@@ -114,6 +115,47 @@ pub const SAMPLES: &[(&str, fn() -> Box<dyn Widget>)] = &[
         .with_time_left(std::time::Duration::from_secs(252))]))
     }),
 ];
+
+/// A small cinema: a short front row, two aisles and a cross-aisle.
+pub fn hall() -> SeatPicker {
+    let row = |(letter, edge): (char, usize)| {
+        if edge > 3 {
+            return Vec::new();
+        }
+        // Columns: three by the wall, an aisle, six, an aisle, three.
+        (0..14)
+            .map(|col| {
+                let number = if col < 4 { col + 1 } else { col };
+                let number = if col < 11 { number } else { col - 1 };
+                if col == 3 || col == 10 || col < edge || col >= 14 - edge {
+                    String::new()
+                } else {
+                    format!("{letter}{number}")
+                }
+            })
+            .collect()
+    };
+    let mut hall = SeatPicker::new(
+        "Screen 2  ·  19:30",
+        [
+            ('A', 2),
+            ('B', 1),
+            ('C', 0),
+            ('D', 0),
+            (' ', 4),
+            ('E', 0),
+            ('F', 0),
+        ]
+        .map(row),
+    )
+    .with_front("Screen")
+    .with_party_size(2);
+    hall.set_taken([
+        "A5", "A6", "B3", "C1", "C2", "C7", "C8", "D4", "D5", "D6", "E9", "E10", "F6", "F7", "F12",
+    ]);
+    hall.select(["D7", "D8"]);
+    hall
+}
 
 // An original print with several colour treatments. The widget accepts any
 // shared pictures and never computes these treatments itself.

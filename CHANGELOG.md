@@ -6,7 +6,7 @@
 
 - **`Scoreboard`** shows the leading team in bold, the margin and a breakdown by period, with optional team badges and an app-supplied game clock.
 
-- **`SeatPicker`** offers a side-by-side pair in one press, shows optional prices or classes and reports when a chosen seat becomes unavailable.
+- **`SeatPicker`** serves coaches, cinemas, halls and planes from rows of any length, keeps row letters in place while a wide plan scrolls on a phone, offers a side-by-side pair in one press, shows optional prices or classes and reports when a chosen seat becomes unavailable.
 
 - **`PhotoPicker`** compares edits with the original using `CompareSlider::set_after`. A thumbnail changes the preview and keeps the divider in place. The episode player now shows a small tooltip directly above each chapter mark.
 
