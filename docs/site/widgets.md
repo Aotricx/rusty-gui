@@ -188,6 +188,8 @@ Fields for More Than Text
 
 Use `MessageBubble` for grouped messages with selectable text, reply previews, cards and receipts. Run `cargo run --example messages` for the conversation controls.
 
+Use `ReactionPicker` for the built-in animated marks or `ReactionStrip` for your own symbols, counts and participant names. For a searchable catalog, put `SymbolGrid` in the page's `Scrollable`. Call `set_recent` with symbol IDs in display order and `show_recent` to open that group. Updating the order keeps the keyboard on the same symbol if it is still present.
+
 What leads a person through work. The guide to [messages, tours and boards](guides.md) has the examples.
 
 ```demo
