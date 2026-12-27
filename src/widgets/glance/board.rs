@@ -114,6 +114,10 @@ pub struct BoardWords {
     pub label: String,
     /// Shown when no card is on the board.
     pub empty: String,
+    /// Stands above the cards that are put away.
+    pub more: String,
+    /// The button on a card that is put away.
+    pub add: String,
     /// The button that takes a card off.
     pub remove: String,
     /// The corner that changes the size.
@@ -138,6 +142,8 @@ impl Default for BoardWords {
         Self {
             label: "Cards".into(),
             empty: "No cards here".into(),
+            more: "More cards".into(),
+            add: "Add {name}".into(),
             remove: "Remove {name}".into(),
             size: "Size of {name}".into(),
             sizes: ["small".into(), "medium".into(), "large".into()],
@@ -175,6 +181,8 @@ enum Part {
     Card(usize),
     Remove(usize),
     Corner(usize),
+    /// A card that is put away. A press brings it in, a pull puts it where one wants it.
+    Add(usize),
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Deed {
@@ -200,7 +208,8 @@ struct Drag {
 /// scrolls. Two columns fit on a phone. The cards keep their order in every width.
 ///
 /// While it is being arranged, pull a card to another place, pull its corner to make it small,
-/// medium or large, and take it off with its button. A finger holds a card until it lifts, which
+/// medium or large, and take it off with its button. The cards that are put away stand below, and
+/// a press or a pull brings one in. A finger holds a card until it lifts, which
 /// also begins the arranging, and the page scrolls along at its edges. With the keyboard the
 /// arrow keys go from card to card, Space lifts and drops one, plus and minus change the size,
 /// Delete takes it off and Escape ends. Every step can be undone.
@@ -227,10 +236,16 @@ pub struct GlanceBoard {
     columns: usize,
     cell: Size,
     gap: f32,
+    /// How high the cards on the board stand, without the shelf.
+    tall: f32,
     editing: bool,
+    /// Whether the cards that are put away stand below while the others are arranged.
+    shelf: bool,
     cursor: Option<usize>,
     hover: Option<Part>,
     pressed: Option<Part>,
+    /// Where the press began.
+    from: Point,
     drag: Option<Drag>,
     router: Router<usize>,
     undo: Vec<Order>,
@@ -253,10 +268,13 @@ impl GlanceBoard {
             columns: 2,
             cell: Size::ZERO,
             gap: 0.,
+            tall: 0.,
             editing: false,
+            shelf: true,
             cursor: None,
             hover: None,
             pressed: None,
+            from: Point::ZERO,
             drag: None,
             router: Router::new(),
             undo: Vec::new(),
@@ -296,6 +314,14 @@ impl GlanceBoard {
     #[must_use]
     pub fn with_words(mut self, words: BoardWords) -> Self {
         self.words = words;
+        self
+    }
+    /// Whether the cards that are put away stand below the others while the board is arranged.
+    /// They do from the start. An app with a chooser of its own turns it off and uses
+    /// [`Self::away`] and [`Self::add`].
+    #[must_use]
+    pub fn with_shelf(mut self, shelf: bool) -> Self {
+        self.shelf = shelf;
         self
     }
     /// Begins with a saved arrangement, see [`Self::arrange`].
@@ -342,7 +368,7 @@ impl GlanceBoard {
         let Some(i) = found else { return false };
         let before = self.now();
         self.order.push(i);
-        self.cells[i].fresh = true;
+        self.cells[i].fresh |= !self.shows_shelf();
         self.cursor = Some(i);
         self.say(i, |w| &w.added);
         self.commit(before, BoardChange::Added(key.into()));
@@ -357,7 +383,8 @@ impl GlanceBoard {
         let at = self.order.iter().position(|k| *k == i).unwrap_or(0);
         self.order.remove(at);
         let next = self.order.get(at).or(self.order.last()).copied();
-        self.cursor = next;
+        self.cursor = next.or_else(|| self.shelf_cards().first().copied());
+        self.cells[i].fresh |= !self.shows_shelf();
         (self.hover, self.pressed) = (None, None);
         self.router.retain(|k| *k != i);
         self.say(i, |w| &w.removed);
@@ -409,10 +436,13 @@ impl GlanceBoard {
         }
         self.let_go(false);
         self.editing = editing;
+        for i in 0..self.cells.len() {
+            self.cells[i].fresh |= !self.order.contains(&i);
+        }
         self.router = Router::new();
         (self.hover, self.pressed) = (None, None);
         let here = self.cursor.filter(|i| self.order.contains(i));
-        self.cursor = here.or(self.order.first().copied());
+        self.cursor = here.or(self.seats().first().map(|s| s.0));
         self.said.clear();
     }
     /// Takes the next thing the person did.
@@ -460,16 +490,17 @@ impl GlanceBoard {
         self.order.iter().map(with_size).collect()
     }
     fn restore(&mut self, order: &Order) {
+        let shelf = self.shows_shelf();
         for &(i, size) in order {
             self.cells[i].card.size = size;
-            // One that comes back fades in where it was.
-            self.cells[i].fresh |= !self.order.contains(&i);
+            // One that comes back fades in where it was, or glides there from the shelf.
+            self.cells[i].fresh |= !shelf && !self.order.contains(&i);
         }
         self.order = order.iter().map(|o| o.0).collect();
         let on = &self.order;
         self.router.retain(|k| on.contains(k));
         self.cursor = self.cursor.filter(|i| on.contains(i));
-        self.cursor = self.cursor.or(on.first().copied());
+        self.cursor = self.cursor.or(self.seats().first().map(|s| s.0));
         (self.hover, self.pressed) = (None, None);
     }
     fn commit(&mut self, before: Order, change: BoardChange) {
@@ -517,6 +548,28 @@ impl GlanceBoard {
         let used = taken.iter().rposition(|r| r.contains(&true));
         (places, used.map_or(0, |r| r + 1))
     }
+    fn shows_shelf(&self) -> bool {
+        self.editing && self.shelf
+    }
+    /// The cards below the board, while they show.
+    fn shelf_cards(&self) -> Vec<usize> {
+        let away = (0..self.cells.len()).filter(|i| !self.order.contains(i));
+        away.filter(|_| self.shows_shelf()).collect()
+    }
+    /// Every card that shows, with its column and row. The shelf goes on below the board.
+    fn seats(&self) -> Vec<(usize, (usize, usize))> {
+        let (places, rows) = self.pack(&self.order, self.columns);
+        let below = self.shelf_cards().into_iter().enumerate();
+        let below = below.map(|(k, i)| (i, (k % self.columns, rows + k / self.columns)));
+        let on = self.order.iter().copied().zip(places);
+        on.chain(below).collect()
+    }
+    /// The line above the shelf and its height with the room around it.
+    fn shelf_head(ctx: &UiContext<'_>) -> (f32, f32) {
+        let s = ctx.theme.spacing;
+        let line = font::line_height(ctx.theme.type_scale.copy_lg);
+        (line, s.s6 + line + s.s3)
+    }
     fn seat_of(&self, card: usize, order: &[usize]) -> (usize, usize) {
         let (places, _) = self.pack(order, self.columns);
         let at = order.iter().position(|i| *i == card);
@@ -530,10 +583,10 @@ impl GlanceBoard {
         base: &Order,
         far: impl Fn((usize, usize)) -> Option<f32>,
     ) -> Option<Vec<usize>> {
-        let all: Vec<_> = base.iter().map(|o| o.0).collect();
-        let from = all.iter().position(|i| *i == card)?;
-        let mut rest = all;
-        rest.remove(from);
+        let mut rest: Vec<_> = base.iter().map(|o| o.0).collect();
+        let from = rest.iter().position(|i| *i == card);
+        let from = from.unwrap_or(rest.len());
+        rest.retain(|i| *i != card);
         let mut best: Option<(f32, usize, Vec<usize>)> = None;
         for at in 0..=rest.len() {
             let mut order = rest.clone();
@@ -688,7 +741,9 @@ impl GlanceBoard {
             return;
         }
         let key = self.cells[d.card].card.key.clone();
+        let came = d.before.iter().all(|o| o.0 != d.card);
         let change = match d.deed {
+            Deed::Move if came => BoardChange::Added(key),
             Deed::Move => BoardChange::Moved(key),
             Deed::Resize => BoardChange::Resized(key, self.cells[d.card].card.size),
         };
@@ -712,7 +767,11 @@ impl GlanceBoard {
     /// A step of the keyboard from card to card, or of the lifted card.
     fn walk(&mut self, x: isize, y: isize) {
         let Some(card) = self.cursor else { return };
-        let (column, row) = self.seat_of(card, &self.order);
+        let seats = self.seats();
+        let Some(at) = seats.iter().position(|s| s.0 == card) else {
+            return;
+        };
+        let (column, row) = seats[at].1;
         let way = |seat: (usize, usize)| {
             let dx = seat.0 as f32 - column as f32;
             let dy = seat.1 as f32 - row as f32;
@@ -732,19 +791,14 @@ impl GlanceBoard {
             self.say_place(card);
             return;
         }
-        let (places, _) = self.pack(&self.order, self.columns);
-        let others = self.order.iter().zip(places).filter(|o| *o.0 != card);
-        let near = others.filter_map(|(i, seat)| Some((*i, way(seat)?)));
+        let others = seats.iter().filter(|s| s.0 != card);
+        let near = others.filter_map(|s| Some((*s, way(s.1)?)));
         let best = near.min_by(|a, b| a.1.total_cmp(&b.1)).map(|n| n.0);
         // At the end of a row the next one begins.
-        let next = || {
-            let at = self.order.iter().position(|i| *i == card)?;
-            self.order.get(at.checked_add_signed(x)?).copied()
-        };
-        self.cursor = best
-            .filter(|i| x == 0 || self.seat_of(*i, &self.order).1 == row)
-            .or_else(|| if x == 0 { None } else { next() })
-            .or(self.cursor);
+        let next = at.checked_add_signed(x).and_then(|at| seats.get(at));
+        let next = next.filter(|_| x != 0).copied();
+        let best = best.filter(|s| x == 0 || s.1.1 == row).or(next);
+        self.cursor = best.map_or(self.cursor, |s| Some(s.0));
     }
     fn hit(&self, pos: Point) -> Option<Part> {
         let parts = self.order.iter().rev().flat_map(|&i| {
@@ -755,8 +809,10 @@ impl GlanceBoard {
                 (self.cells[i].rect, Part::Card(i)),
             ]
         });
-        let mut parts = parts;
+        let shelf = self.shelf_cards().into_iter();
+        let shelf = shelf.map(|i| (self.cells[i].rect, Part::Add(i)));
         parts
+            .chain(shelf)
             .find(|(r, _)| r.contains_half_open(pos))
             .map(|(_, part)| part)
     }
@@ -817,7 +873,7 @@ impl GlanceBoard {
     fn tick(&mut self, e: &Event, dt: f32, ctx: &UiContext<'_>) -> EventResponse {
         let motion = &ctx.theme.motion;
         let mut result = EventResponse::IGNORED;
-        for &i in &self.order {
+        for (i, _) in self.seats() {
             let child = self.child_ctx(i, ctx);
             let cell = &mut self.cells[i];
             let moves = cell.at.active() || cell.seen.active();
@@ -866,10 +922,24 @@ impl GlanceBoard {
                         ..going
                     };
                 }
+                if let Some(Part::Add(i)) = self.pressed {
+                    let from = self.from;
+                    if length(sub(pos, from)) >= SLOP {
+                        // It leaves the shelf and is on its way to the board.
+                        self.lift(i, Deed::Move, from);
+                        self.set_lifted(false);
+                        self.pressed = None;
+                        return self.arranging(e, ctx);
+                    }
+                    return EventResponse {
+                        handled: true,
+                        ..EventResponse::IGNORED
+                    };
+                }
                 let old = self.hover;
                 self.hover = self.hit(pos);
                 let cursor = self.hover.map(|part| match part {
-                    Part::Remove(_) => CursorIcon::Pointer,
+                    Part::Remove(_) | Part::Add(_) => CursorIcon::Pointer,
                     // A finger on the corner pulls it at once. Elsewhere it scrolls the page.
                     Part::Corner(_) if marks::finger() => CursorIcon::Grabbing,
                     _ => CursorIcon::Grab,
@@ -897,10 +967,11 @@ impl GlanceBoard {
                 let part = self.hit(pos);
                 self.hover = part;
                 self.pressed = part;
+                self.from = pos;
                 match part {
                     Some(Part::Card(i)) => self.lift(i, Deed::Move, pos),
                     Some(Part::Corner(i)) => self.lift(i, Deed::Resize, pos),
-                    Some(Part::Remove(i)) => self.cursor = Some(i),
+                    Some(Part::Remove(i) | Part::Add(i)) => self.cursor = Some(i),
                     None => return EventResponse::IGNORED,
                 }
                 EventResponse {
@@ -927,6 +998,10 @@ impl GlanceBoard {
                         let key = self.cells[i].card.key.clone();
                         self.remove(&key);
                     }
+                    Some(Part::Add(i)) => {
+                        let key = self.cells[i].card.key.clone();
+                        self.add(&key);
+                    }
                     Some(Part::Corner(i)) => {
                         self.grow(i, 1, true);
                     }
@@ -936,9 +1011,10 @@ impl GlanceBoard {
                 going
             }
             Event::LongPress { pos } if self.drag.is_none() => {
-                let Some(Part::Card(i) | Part::Corner(i)) = self.hit(pos) else {
+                let Some(Part::Card(i) | Part::Corner(i) | Part::Add(i)) = self.hit(pos) else {
                     return EventResponse::IGNORED;
                 };
+                self.pressed = None;
                 self.lift(i, Deed::Move, pos);
                 self.set_lifted(false);
                 EventResponse {
@@ -981,7 +1057,13 @@ impl GlanceBoard {
             }
             return EventResponse::IGNORED;
         };
+        let away = !self.order.contains(&card);
         match key {
+            Key::Character(' ' | '+' | '=') | Key::Enter if away => {
+                let key = self.cells[card].card.key.clone();
+                self.add(&key);
+            }
+            Key::Character('-') | Key::Delete | Key::Backspace if away => {}
             Key::ArrowUp => self.walk(0, -1),
             Key::ArrowDown => self.walk(0, 1),
             Key::ArrowLeft => self.walk(-1, 0),
@@ -997,8 +1079,8 @@ impl GlanceBoard {
             }
             Key::Escape => self.set_editing(false),
             _ if lifted => return EventResponse::IGNORED,
-            Key::Home => self.cursor = self.order.first().copied(),
-            Key::End => self.cursor = self.order.last().copied(),
+            Key::Home => self.cursor = self.seats().first().map(|s| s.0),
+            Key::End => self.cursor = self.seats().last().map(|s| s.0),
             Key::Character('+' | '=') => {
                 self.grow(card, 1, false);
             }
@@ -1029,8 +1111,11 @@ impl GlanceBoard {
         let seen = cell.seen.value().clamp(0., 1.);
         let draw = |c: &mut Canvas<'_>| {
             cell.card.widget.paint(c, &child);
-            if self.editing {
+            if self.editing && self.order.contains(&i) {
                 self.paint_handles(i, c, ctx);
+            } else if self.editing {
+                self.paint_ring(i, c, ctx);
+                self.paint_sign(i, Part::Add(i), c, ctx);
             }
         };
         if away == Point::ZERO && seen == 1. {
@@ -1050,8 +1135,8 @@ impl GlanceBoard {
         let held = self.drag.as_ref().filter(|d| d.card == i && d.lifted);
         if held.is_some() {
             c.stroke_rounded_rect(r, round, t.focus_width, p.accent);
-        } else if self.cursor == Some(i) && ctx.is_focus_visible(self.id) {
-            c.draw_focus_ring(r, round, t.focus_width, t.focus_offset, p.focus);
+        } else {
+            self.paint_ring(i, c, ctx);
         }
         // The corner of the card, drawn thick, is what one pulls.
         let far = t.radii.xxl;
@@ -1068,13 +1153,27 @@ impl GlanceBoard {
         };
         stroke(c, &line, (s.s1 + t.focus_width, true), p.surface, r);
         stroke(c, &line, (s.s1, true), ink, r);
+        self.paint_sign(i, Part::Remove(i), c, ctx);
+    }
+    fn paint_ring(&self, i: usize, c: &mut Canvas<'_>, ctx: &UiContext<'_>) {
+        if self.cursor == Some(i) && ctx.is_focus_visible(self.id) {
+            let t = ctx.theme;
+            let round = CornerRadii::all(t.radii.xxl);
+            let (width, off) = (t.focus_width, t.focus_offset);
+            c.draw_focus_ring(self.cells[i].rect, round, width, off, t.palette.focus);
+        }
+    }
+    /// The round button in the corner that takes a card off, or brings it in.
+    fn paint_sign(&self, i: usize, part: Part, c: &mut Canvas<'_>, ctx: &UiContext<'_>) {
+        let t = ctx.theme;
+        let (p, s, r) = (&t.palette, t.spacing, self.cells[i].rect);
         let half = if ctx.compact { s.s3 + s.s0_5 } else { s.s3 };
         let o = Point::new(r.x + half, r.y + half);
         let disc = Rect::new(r.x, r.y, half * 2., half * 2.);
         let whole = CornerRadii::all(half);
         let fill = match () {
-            () if self.pressed == Some(Part::Remove(i)) => p.press,
-            () if is(Part::Remove(i)) => p.hover,
+            () if self.pressed == Some(part) => p.press,
+            () if self.hover == Some(part) => p.hover,
             () => p.surface_overlay,
         };
         c.draw_elevation_shadow(disc, whole, 1, t.mode);
@@ -1082,11 +1181,28 @@ impl GlanceBoard {
         c.stroke_rounded_rect(disc, whole, t.border_width(), p.border_strong);
         let side = s.s3 + s.s0_5;
         let sign = Rect::new(o.x - side * 0.5, o.y - side * 0.5, side, side);
-        draw_icon(c, sign, IconName::Minus, t.focus_width, p.text);
+        let icon = match part {
+            Part::Add(_) => IconName::Plus,
+            _ => IconName::Minus,
+        };
+        draw_icon(c, sign, icon, t.focus_width, p.text);
+    }
+    /// The place of the cards on the board, without the shelf.
+    fn top(&self) -> Rect {
+        let r = self.bounds;
+        Rect::new(r.x, r.y, r.width, self.tall.min(r.height))
+    }
+    fn shelf_line(&self, ctx: &UiContext<'_>) -> Option<Rect> {
+        if self.shelf_cards().is_empty() {
+            return None;
+        }
+        let (r, high) = (self.bounds, Self::shelf_head(ctx).0);
+        let y = r.y + self.tall + ctx.theme.spacing.s6;
+        Some(Rect::new(r.x, y, r.width, high))
     }
     fn paint_empty(&self, c: &mut Canvas<'_>, ctx: &UiContext<'_>) {
         let t = ctx.theme;
-        let (p, r) = (&t.palette, self.bounds);
+        let (p, r) = (&t.palette, self.top());
         let round = CornerRadii::all(t.radii.xxl);
         c.stroke_rounded_rect(r, round, t.border_width(), p.border);
         let size = t.type_scale.copy_lg;
@@ -1100,6 +1216,18 @@ impl GlanceBoard {
         );
         let words = &self.words.empty;
         line_label(c, row, words, size, FontWeight::Regular, p.muted, true);
+    }
+    /// What a screen reader finds of a card that is put away: a button that brings it in.
+    fn away_node(&self, i: usize, t: &Theme) -> LayoutNode {
+        let (cell, p) = (&self.cells[i], &t.palette);
+        let name = display_text(&cell.card.name);
+        LayoutNode::new(cell.node, "BoardAdd", WidgetRole::Control, cell.rect)
+            .with_contrast(p.text, p.surface, false)
+            .with_semantics(
+                Semantics::new(AccessRole::Button)
+                    .named(self.words.add.replace("{name}", &name))
+                    .with_actions(&[AccessActionKind::Press]),
+            )
     }
     /// What a screen reader finds of a card while the board is arranged.
     fn card_node(&self, i: usize, t: &Theme) -> LayoutNode {
@@ -1181,7 +1309,12 @@ impl Widget for GlanceBoard {
         };
         let (columns, cell, gap) = Self::grid(width, ctx);
         let (_, rows) = self.pack(&self.order, columns);
-        c.constrain(Size::new(width, Self::height(rows, cell, gap)))
+        let mut high = Self::height(rows, cell, gap);
+        let shelf = self.shelf_cards().len().div_ceil(columns);
+        if shelf > 0 {
+            high += Self::shelf_head(ctx).1 + Self::height(shelf, cell, gap);
+        }
+        c.constrain(Size::new(width, high))
     }
     fn layout(&mut self, r: Rect, ctx: &UiContext<'_>) -> LayoutNode {
         let motion = &ctx.theme.motion;
@@ -1189,13 +1322,21 @@ impl Widget for GlanceBoard {
         self.bounds = r;
         self.sight = crate::overlay::visible_area().unwrap_or(r);
         (self.columns, self.cell, self.gap) = Self::grid(r.width, ctx);
-        let (places, _) = self.pack(&self.order, self.columns);
+        let (_, rows) = self.pack(&self.order, self.columns);
+        self.tall = Self::height(rows, self.cell, self.gap);
         let pitch = self.pitch();
-        let mut nodes = Vec::with_capacity(self.order.len() + 1);
-        for (k, (column, row)) in places.into_iter().enumerate() {
-            let i = self.order[k];
-            let (wide, high) = self.span(i);
-            let at = Point::new(column as f32 * pitch.width, row as f32 * pitch.height);
+        let seats = self.seats();
+        // The shelf begins below its line of text.
+        let below = Self::shelf_head(ctx).1 + self.tall - rows as f32 * pitch.height;
+        let mut nodes = Vec::with_capacity(seats.len() + 2);
+        for (k, (i, (column, row))) in seats.into_iter().enumerate() {
+            let on = k < self.order.len();
+            let (wide, high) = if on { self.span(i) } else { (1, 1) };
+            let down = if on { 0. } else { below };
+            let at = Point::new(
+                column as f32 * pitch.width,
+                row as f32 * pitch.height + down,
+            );
             let size = Size::new(
                 wide as f32 * pitch.width - self.gap,
                 high as f32 * pitch.height - self.gap,
@@ -1216,20 +1357,30 @@ impl Widget for GlanceBoard {
             cell.focusable = crate::widgets::containers::focusable(&node);
             cell.controls.clear();
             controls(&node, false, &mut cell.controls);
-            nodes.push(if self.editing {
-                self.card_node(i, ctx.theme)
-            } else {
-                node
+            nodes.push(match (self.editing, on) {
+                (true, true) => self.card_node(i, ctx.theme),
+                (true, false) => self.away_node(i, ctx.theme),
+                _ => node,
             });
         }
         let p = &ctx.theme.palette;
         if self.order.is_empty() {
             nodes.push(
-                LayoutNode::new(self.id.derived(2), "BoardEmpty", WidgetRole::Text, r)
-                    .with_contrast(p.muted, p.bg, false)
-                    .with_semantics(
-                        Semantics::new(AccessRole::StaticText).named(&self.words.empty),
-                    ),
+                LayoutNode::new(
+                    self.id.derived(2),
+                    "BoardEmpty",
+                    WidgetRole::Text,
+                    self.top(),
+                )
+                .with_contrast(p.muted, p.bg, false)
+                .with_semantics(Semantics::new(AccessRole::StaticText).named(&self.words.empty)),
+            );
+        }
+        if let Some(line) = self.shelf_line(ctx) {
+            nodes.push(
+                LayoutNode::new(self.id.derived(3), "BoardMore", WidgetRole::Text, line)
+                    .with_contrast(p.text, p.bg, false)
+                    .with_semantics(Semantics::new(AccessRole::StaticText).named(&self.words.more)),
             );
         }
         if !self.said.is_empty() {
@@ -1248,7 +1399,14 @@ impl Widget for GlanceBoard {
                 .with_semantics(Semantics::new(AccessRole::Group).named(&self.words.label))
                 .with_children(nodes);
         }
-        let now = self.cursor.map(|i| self.cells[i].card.name.clone());
+        let now = self.cursor.map(|i| {
+            let name = self.cells[i].card.name.clone();
+            if self.order.contains(&i) {
+                name
+            } else {
+                self.words.add.replace("{name}", &name)
+            }
+        });
         LayoutNode::new(self.id, "GlanceBoard", WidgetRole::Control, r)
             .with_interactive(true)
             .with_semantics(
@@ -1262,8 +1420,13 @@ impl Widget for GlanceBoard {
     fn paint(&self, c: &mut Canvas<'_>, ctx: &UiContext<'_>) {
         if self.order.is_empty() {
             self.paint_empty(c, ctx);
-            return;
         }
+        if let Some(line) = self.shelf_line(ctx) {
+            let (p, size) = (&ctx.theme.palette, ctx.theme.type_scale.copy_lg);
+            let words = &self.words.more;
+            line_label(c, line, words, size, FontWeight::SemiBold, p.text, false);
+        }
+        let seats = self.seats();
         let held = self.drag.as_ref().filter(|d| d.lifted).map(|d| d.card);
         if let Some(i) = held {
             // The place it will have.
@@ -1272,8 +1435,9 @@ impl Widget for GlanceBoard {
         }
         let moves = |i: &usize| self.cells[*i].at.active();
         for on_top in [false, true] {
-            for &i in self.order.iter().filter(|i| moves(i) == on_top) {
-                if Some(i) != held {
+            for (i, _) in &seats {
+                let i = *i;
+                if Some(i) != held && moves(&i) == on_top {
                     self.paint_cell(i, c, ctx);
                 }
             }
@@ -1287,14 +1451,15 @@ impl Widget for GlanceBoard {
             let cell = &self.cells[*i];
             cell.at.active() || cell.seen.active() || cell.card.widget.wants_tick()
         };
-        self.at_edge() || self.order.iter().any(moves)
+        self.at_edge() || self.seats().iter().any(|s| moves(&s.0))
     }
     fn tick_interval_ms(&self) -> Option<f32> {
         let own = |i: &usize| self.cells[*i].at.active() || self.cells[*i].seen.active();
-        if self.at_edge() || self.order.iter().any(own) {
+        let seats = self.seats();
+        if self.at_edge() || seats.iter().any(|s| own(&s.0)) {
             return None;
         }
-        let waiting = self.order.iter().map(|i| &self.cells[*i].card.widget);
+        let waiting = seats.iter().map(|s| &self.cells[s.0].card.widget);
         let mut least: Option<f32> = None;
         for widget in waiting.filter(|w| w.wants_tick()) {
             // One that wants every frame decides for all.
@@ -1333,9 +1498,19 @@ impl Widget for GlanceBoard {
             AccessAction::Decrement => -1,
             _ => 0,
         };
+        let press = matches!(action, AccessAction::Press);
+        for i in self.shelf_cards() {
+            if press && target == self.cells[i].node {
+                let key = self.cells[i].card.key.clone();
+                self.add(&key);
+                return EventResponse {
+                    request_tick: true,
+                    ..EventResponse::HANDLED_REPAINT
+                };
+            }
+        }
         for i in self.order.clone() {
             let node = self.cells[i].node;
-            let press = matches!(action, AccessAction::Press);
             if target == node.derived(1) && press {
                 let key = self.cells[i].card.key.clone();
                 self.remove(&key);
@@ -1374,7 +1549,7 @@ impl Widget for GlanceBoard {
         if let Event::LongPress { pos } = *e {
             let card = match self.hit(pos) {
                 Some(Part::Card(i) | Part::Corner(i) | Part::Remove(i)) => i,
-                None => return response,
+                _ => return response,
             };
             let on_control = |r: &Rect| r.contains_half_open(pos);
             if response.handled || self.cells[card].controls.iter().any(on_control) {

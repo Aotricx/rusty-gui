@@ -92,7 +92,7 @@ fn a_board_passes_the_audit_on_every_width_and_when_it_is_empty() {
                     } else {
                         Theme::default_light()
                     };
-                    let mut h = HeadlessHost::new(board, theme, width, 900, 1., compact)
+                    let mut h = HeadlessHost::new(board, theme, width, 1400, 1., compact)
                         .with_padding(Insets::all(8.));
                     let found = h.audit();
                     assert!(found.is_empty(), "{width} {editing} {full}: {found:#?}");
@@ -328,4 +328,80 @@ fn a_finger_that_holds_a_card_begins_to_arrange_and_the_page_scrolls_along() {
     f.wait(8);
     f.up();
     assert!(look(&board.borrow()).ends_with("medium speed"));
+}
+
+#[test]
+fn a_card_that_is_put_away_stands_below_and_comes_in_by_press_pull_and_key() {
+    let mut h = host(390, false, false);
+    let tree = h.accessibility_tree();
+    assert!(
+        tree.find_by_name("Add Heating").is_none(),
+        "only to arrange"
+    );
+    h.widget.borrow_mut().set_editing(true);
+    h.layout();
+    h.click_on("Add Heating").unwrap();
+    assert!(now(&h).ends_with("large lamp, medium heat"));
+    let change = h.widget.borrow_mut().take_change();
+    assert_eq!(change, Some(BoardChange::Added("heat".into())));
+    settle(&mut h);
+    assert!(!h.is_tick_armed());
+
+    // One that goes away stands below at once, and a pull puts it where one wants it.
+    h.click_on("Remove Water").unwrap();
+    let tree = h.accessibility_tree();
+    let shelf = tree.find_by_name("Add Water").expect("on the shelf").bounds;
+    let lowest = rect(&h, "heat").bottom();
+    assert!(shelf.y > lowest);
+    let first = rect(&h, "speed");
+    let hold = Point::new(shelf.x + 40., shelf.y + 40.);
+    let to = Point::new(first.x + 40., first.y + 40.);
+    pull(&mut h, hold, to);
+    assert!(
+        now(&h).starts_with("small water, small speed"),
+        "{}",
+        now(&h)
+    );
+    // Escape puts it back to where it was.
+    h.press_key(Key::Escape);
+    assert!(h.widget.borrow().is_editing());
+    h.dispatch(&mouse(to, false));
+    assert!(!now(&h).contains("water"));
+    h.layout();
+    pull(&mut h, hold, to);
+    h.dispatch(&mouse(to, false));
+    assert!(now(&h).starts_with("small water, small speed"), "{}", now(&h));
+    assert!(h.widget.borrow_mut().undo());
+    assert!(!now(&h).contains("water"));
+
+    // The arrow keys go on from the last card to the shelf.
+    h.press_key(Key::End);
+    h.press_key(Key::Enter);
+    assert!(now(&h).ends_with("small water"));
+    let mut board = GlanceBoard::new(cards()).with_shelf(false);
+    board.set_editing(true);
+    let theme = Theme::default_light();
+    let mut h = HeadlessHost::new(board, theme, 390, 900, 1., false);
+    assert!(h.accessibility_tree().find_by_name("Add Heating").is_none());
+}
+
+#[test]
+fn the_page_follows_the_keyboard_to_a_card_below() {
+    let board = shared(GlanceBoard::new(cards()));
+    board.borrow_mut().set_editing(true);
+    let shrink = Sizing::new(Length::Fill, Length::Shrink);
+    let page = Column::new().push_sized(board.clone(), shrink);
+    let theme = Theme::default_light();
+    let mut h = HeadlessHost::new(Scrollable::new(page), theme, 390, 500, 1., false);
+    h.press_key(Key::Tab);
+    h.press_key(Key::End);
+    for _ in 0..60 {
+        h.step_tick(16.);
+    }
+    let tree = h.accessibility_tree();
+    let last = tree
+        .find_by_name("Add Heating")
+        .expect("on the shelf")
+        .bounds;
+    assert!(last.bottom() <= 500. && last.y >= 0., "{last:?}");
 }
