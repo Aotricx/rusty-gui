@@ -75,6 +75,17 @@ alt: Tiles fill while a picture is drawn, a lighthouse appears coarse and become
 caption: `ai_workbench --widget image-generation` draws a picture in thirty steps.
 ```
 
+## A home screen to arrange
+
+`home_screen` is a small app of [glance cards](glance.md) that a person makes their own. Move a card, pull its corner to another size, take it off, bring another one in and undo each step, with a mouse, a finger or the keys. It looks the same at the next start. [How the board works](glance-board.md).
+
+```demo
+route: glance-board
+title: Home screen
+size: l
+caption: Press Arrange. Then pull a card, or its corner.
+```
+
 ## Messages and tasks
 
 `message_driven` is a small app of ready controls whose state only `update` changes. It looks something up on another thread and shows the answer when it is there. [How it works](../AI-GUIDE.md#recipe-3-messages-tasks-and-ready-controls).
@@ -156,6 +167,7 @@ cargo run --release --example voice
 cargo run --release --example figures
 cargo run --release --example fields
 cargo run --release --example guides
+cargo run --release --example home_screen
 cargo run --release --example right_to_left
 cargo run --release --example composable_workspace
 cargo run --release --example terminal

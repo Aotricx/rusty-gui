@@ -33,6 +33,7 @@ page /docs/glance-travel/ docs/site/glance-travel.md Glance: travel
 page /docs/glance-home/ docs/site/glance-home.md Glance: home
 page /docs/glance-body/ docs/site/glance-body.md Glance: body and health
 page /docs/glance-time/ docs/site/glance-time.md Glance: time and money
+page /docs/glance-board/ docs/site/glance-board.md Glance: a board people arrange
 page /docs/characters/ docs/site/characters.md Characters and reactions
 page /docs/ai-widgets/ docs/site/ai-widgets.md For AI models
 page /docs/agents/ docs/site/agents.md Agents at work

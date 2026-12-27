@@ -77,6 +77,10 @@ impl Group {
         }
     }
     fn gap(&self, c: &UiContext<'_>) -> f32 {
+        // A page and the bar below it touch, also on a phone.
+        if self.gap == Some(0.) && matches!(self.flow, Flow::Flex(_)) {
+            return 0.;
+        }
         self.gap
             .unwrap_or(c.theme.spacing.s2)
             .max(super::row_gap(c))
@@ -410,7 +414,8 @@ macro_rules! group {
                 self.0.items.push(Item::new(child, sizing));
                 self
             }
-            /// Sets the gap in rows, columns and grids. Compact spacing retains its minimum.
+            /// Sets the gap in rows, columns and grids. Compact spacing retains its minimum, but
+            /// zero in a row or a column joins the parts, as a page and the bar below it.
             #[must_use]
             pub fn with_gap(mut self, gap: f32) -> Self {
                 self.0.gap = Some(gap.max(0.));

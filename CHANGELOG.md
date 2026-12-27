@@ -3,6 +3,7 @@
 ## Unreleased
 
 - What a held finger lifts, such as a card of a `KanbanBoard`, now lands where the finger lets go, also inside a page that scrolls, a `Column` or a `PaneGrid`.
+- `with_gap(0.)` on a `Row` or `Column` joins the parts on a phone too, as a page and the bar below it. Before, 8 pixels stayed between them.
 - `DiffView` says how tall its lines are at a width before it was laid out there, so a page that measures first no longer cuts off the end of a diff with long lines.
 - On Linux a program no longer crashes when it ends while one of its threads opens an encrypted connection.
 - An application in a web page can take the height it needs with `mount(…, {fit: true})`, so that only the page scrolls. The live examples of the documentation do so on phones, and examples no longer show the lines that a doc test hides.
@@ -45,6 +46,7 @@
 - **`AlarmCard`** shows the next alarm and the sleep that is left as a part of its dial. Skip it once, or snooze while it rings. [Glance cards for time and money](docs/site/glance-time.md#alarmcard)
 - **`WorldHours`** puts several places on one small planet between day and night, with light in the windows of those who can be called. Drag it to go through the hours. [Glance cards for time and money](docs/site/glance-time.md#worldhours)
 - **`NextMeeting`** shows the day as a road with a sign for each meeting: the time until the next one, when to leave, what overlaps and the rest of the day. [Glance cards for time and money](docs/site/glance-time.md#nextmeeting)
+- **`GlanceBoard`** lets people arrange cards: move them, make them small, medium or large, take them off and bring them back, by mouse, finger, keyboard or screen reader, with undo. The new example `home_screen` is a whole app around it. [A board people arrange](docs/site/glance-board.md)
 - When text grows in two places at once, only the changed lines are painted again and not everything between them.
 - A link in a `MarkdownView` shows its hover at once when the wheel turns over it at the end of a page.
 - **`Tabs::with_sideways_scroll()`** keeps full page names in one row on phones. Swipe to browse while the page stays open. The gallery uses it on compact screens.

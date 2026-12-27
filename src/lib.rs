@@ -289,6 +289,8 @@ mod guide_pages {
     struct GlanceTime;
     #[doc = include_str!("../docs/site/glance-body.md")]
     struct GlanceBody;
+    #[doc = include_str!("../docs/site/glance-board.md")]
+    struct GlanceBoardPage;
     #[doc = include_str!("../docs/site/fields.md")]
     struct Fields;
     #[doc = include_str!("../docs/site/guides.md")]
