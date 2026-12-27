@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `SeriesChart` shows when results are empty, loading or unavailable. Screen readers announce the change and old values stay out of clipboard exports.
 - **`Dialog::with_fitted_content`** sizes a dialog or phone sheet to its own actions. They line up with the title and scroll when space is short.
 - **`List::set_row_avatar_pair`** places two overlapping faces in a group row. The row keeps its usual keyboard and pointer actions.
 - **`IconButton::with_avatar`** makes a button of a face, for the menu of the person who uses the app, and `set_avatar` changes it after a new photo or status.

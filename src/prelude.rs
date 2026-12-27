@@ -191,7 +191,7 @@ pub use crate::widgets::{ThemeTile, ThemeTileAction};
 // Sound made visible.
 pub use crate::widgets::{
     ActivityCalendar, AnimatedNumber, BarChart, BarDirection, Gauge, GaugeZone, GlowFrame,
-    NumberSize, SeriesChart, ZoneTone,
+    NumberSize, SeriesChart, SeriesState, ZoneTone,
 };
 pub use crate::widgets::{
     AttachmentAction, AttachmentEvent, AttachmentItem, AttachmentTray, file_size,
