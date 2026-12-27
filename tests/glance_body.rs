@@ -172,3 +172,83 @@ fn a_change_of_size_ends_in_the_new_layout() {
     }
     assert!(!h.widget.wants_tick());
 }
+
+fn rings(size: GlanceSize, state: GlanceState) -> ActivityRings {
+    let day = |short: &str, name: &str, move_: Option<f64>, exercise: Option<f64>| {
+        ActivityDay::new(short, name, [move_, exercise])
+    };
+    let has = state.has_value();
+    ActivityRings::new([
+        ActivityGoal::new("Move", has.then_some(412.), 520.).with_unit("kcal"),
+        ActivityGoal::new("Exercise", has.then_some(31.), 30.).with_unit("min"),
+    ])
+    .with_days(
+        [
+            day("Mon", "Monday", Some(540.), Some(34.)),
+            day("Tue", "Tuesday", None, None),
+            day("Wed", "Wednesday", None, None),
+            day("Thu", "Thursday", None, None),
+        ],
+        2,
+    )
+    .with_size(size)
+    .with_state(state)
+}
+
+#[test]
+fn activity_rings_have_no_layout_faults_in_any_size_and_state() {
+    audit(rings);
+}
+
+#[test]
+fn another_day_of_activity_is_chosen_by_key_touch_and_screen_reader() {
+    let size = GlanceSize::Large;
+    let mut h = host(
+        rings(size, GlanceState::Live),
+        size,
+        Theme::default_dark(),
+        true,
+    );
+    let today = "Activity: Today, Move 412 of 520 kcal, Exercise 31 of 30 min";
+    assert_eq!(said(&mut h), today);
+    let days = h.layout().children[0].children.clone();
+    assert!(
+        days.iter()
+            .all(|d| d.bounds.width >= 44. && d.bounds.height >= 44.)
+    );
+    h.press_key(Key::Tab);
+    h.press_key(Key::Home);
+    assert_eq!(h.widget.take_changed(), Some(0));
+    assert_eq!(h.widget.reached(), 2);
+    assert!(said(&mut h).starts_with("Activity: Monday, Move 540 of 520 kcal"));
+    h.click_on(&days[1].label).expect("Tuesday is there");
+    assert_eq!(h.widget.selected_day(), Some(1));
+    assert!(said(&mut h).contains("Move No reading"));
+    h.perform_accessibility_action(days[2].id, &AccessAction::Press);
+    assert_eq!(h.widget.take_changed(), Some(2));
+    assert_eq!(said(&mut h), today);
+    for _ in 0..40 {
+        h.step_tick(16.);
+    }
+    assert!(!h.is_tick_armed(), "nothing moves once the rings are there");
+}
+
+#[test]
+fn a_week_on_a_narrow_phone_keeps_days_wide_enough_to_press() {
+    let size = GlanceSize::Large;
+    for (today, first, last) in [(3, "Day 0", "Day 5"), (6, "Day 1", "Day 6")] {
+        let days = (0..7).map(|i| ActivityDay::new("D", format!("Day {i}"), [Some(1.)]));
+        let goal = ActivityGoal::new("Move", 1., 2.);
+        let card = ActivityRings::new([goal]).with_days(days, today);
+        let card = card.with_size(size);
+        let mut h = HeadlessHost::new(card, Theme::default_light(), 296, 360, 1., true)
+            .with_padding(Insets::ZERO);
+        let days = h.layout().children[0].children.clone();
+        assert!(days.iter().all(|d| d.bounds.width >= 44.));
+        assert!(days[0].label.starts_with(first), "{}", days[0].label);
+        assert!(days[5].label.starts_with(last), "{}", days[5].label);
+        h.press_key(Key::Tab);
+        h.press_key(Key::Home);
+        assert_eq!(h.widget.selected_day(), Some(usize::from(today == 6)));
+    }
+}
