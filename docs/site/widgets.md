@@ -8,6 +8,8 @@ The demos on this page are the gallery application, compiled to WebAssembly and 
 
 Buttons, text entry, pickers, toggles and sliders. Text fields have selection, undo, clipboard, IME composition and a caret that blinks only while focused.
 
+Use `SecureInput` for passwords and keys. **Show** reveals only the current value. Loading another with `set_value` hides it again.
+
 ```demo
 route: controls
 title: Controls

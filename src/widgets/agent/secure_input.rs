@@ -110,9 +110,9 @@ impl SecureInput {
     pub fn value(&self) -> &str {
         &self.value
     }
-    /// Replaces the secret programmatically (for example from a keychain).
+    /// Replaces the secret programmatically (for example from a keychain) and hides it.
     pub fn set_value(&mut self, value: &str) {
-        wipe(&mut self.value);
+        self.clear();
         self.insert(value);
     }
     /// Whether nothing has been entered.
