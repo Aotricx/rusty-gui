@@ -13,6 +13,21 @@ impl SeriesChart {
             .iter()
             .any(|row| row.source == index && !row.hidden)
     }
+    /// Restores a legend choice by original input index without selecting the row.
+    /// Unknown indices have no effect. The row stays in place, as with a switch press.
+    pub fn set_series_visible(&mut self, index: usize, visible: bool) {
+        if let Some(i) = self.rows.iter().position(|row| row.source == index) {
+            if self.rows[i].hidden == visible {
+                self.rows[i].hidden = !visible;
+                if self.details.index == Some(i) {
+                    self.details.clear();
+                }
+                if self.down == Some(Hit::Row(i)) || self.down == Some(Hit::Switch(i)) {
+                    self.down = None;
+                }
+            }
+        }
+    }
     pub(super) fn key_id(&self, i: usize) -> WidgetId {
         self.legend_ids.derived(i as u32)
     }
