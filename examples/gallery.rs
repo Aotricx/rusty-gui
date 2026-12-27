@@ -18,6 +18,8 @@ mod log_view;
 mod matrix_view;
 #[path = "common/responsive.rs"]
 mod responsive;
+#[path = "gallery/theme_tile.rs"]
+mod theme_tile;
 #[path = "thread_sidebar.rs"]
 mod thread_sidebar;
 
@@ -2414,6 +2416,7 @@ fn standalone(route: &str) -> Option<Example> {
         "form_modal" => Some(form_modal::main),
         "log_view" => Some(log_view::main),
         "matrix_view" => Some(matrix_view::main),
+        "theme_tile" => Some(theme_tile::main),
         _ => None,
     }
 }

@@ -61,6 +61,7 @@ Pick the right built-in widget instead of hand-drawing chrome from scratch.
 | Vertical slider | `VerticalSlider` | `VerticalSlider::new(0.0, 100.0, 68.0)`, `value()` |
 | HSB color picker | `ColorPicker` | `ColorPicker::new(color)`, live 2D shade + hue slider + hex input |
 | Full theme switcher | `ThemeSelector` | `ThemeSelector::new().with_selection(sel)`, `take_changed()`, `active_theme()` |
+| Preview and favorite an appearance | [`ThemeTile`](../examples/gallery/theme_tile.rs) | Pass the preview palette, optionally `with_alternate`. Apply `take_action()` in the host, then refresh selection and favorite with `set_flags`. |
 
 Every host tells popups where the window ends, so menus, dropdowns, calendars, tooltips and popovers flip and scroll to stay inside it. Call `set_viewport(rect)` only to keep a popup inside a smaller pane; those bounds then win, however small, so never pass the bounds of a form or a scroll area. A widget with its own popup reads `overlay::window_viewport()`.
 

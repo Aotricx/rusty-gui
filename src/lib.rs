@@ -180,6 +180,7 @@ pub use widgets::{
 };
 pub use widgets::{ConflictChoices, ConflictPart, ConflictSide};
 pub use widgets::{LogAction, LogRecord, LogView};
+pub use widgets::{ThemeTile, ThemeTileAction};
 // Sound made visible.
 pub use widgets::{
     ActivityCalendar, AnimatedNumber, BarChart, BarDirection, Gauge, GaugeZone, GlowFrame,
