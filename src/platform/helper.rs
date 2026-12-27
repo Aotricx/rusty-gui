@@ -32,16 +32,19 @@ pub fn run(command: &mut Command, input: &[u8], limit: Duration) -> io::Result<O
     } else {
         Stdio::piped()
     });
-    let mut child = command.spawn()?;
-    let _known = running::Known::new(child.id());
-    let said = child.stdout.take().map(Said::listen);
-    let failed = child.stderr.take().map(Said::listen);
-    let written = child
-        .stdin
-        .take()
-        .map_or(Ok(()), |mut pipe| pipe.write_all(input));
+    // Stop tracking the PID as soon as we reap it, before draining either pipe.
+    let (status, said, failed, written) = {
+        let (mut child, _known) = running::spawn(command)?;
+        let said = child.stdout.take().map(Said::listen);
+        let failed = child.stderr.take().map(Said::listen);
+        let written = child
+            .stdin
+            .take()
+            .map_or(Ok(()), |mut pipe| pipe.write_all(input));
+        (child.wait()?, said, failed, written)
+    };
     let output = Output {
-        status: child.wait()?,
+        status,
         stdout: said.map_or_else(Vec::new, Said::so_far),
         stderr: failed.map_or_else(Vec::new, Said::so_far),
     };
@@ -102,8 +105,8 @@ pub fn limited(command: &mut Command, limit: Duration) -> &mut Command {
 mod running {
     use std::ffi::{c_int, c_long};
     use std::os::unix::process::{CommandExt, ExitStatusExt};
-    use std::process::{Command, ExitStatus};
-    use std::sync::{Mutex, Once, PoisonError};
+    use std::process::{Child, Command, ExitStatus};
+    use std::sync::{Mutex, OnceLock, PoisonError};
     use std::time::Duration;
 
     const SIGKILL: c_int = 9;
@@ -125,14 +128,15 @@ mod running {
         fn atexit(run: extern "C" fn()) -> c_int;
     }
 
-    static RUNNING: Mutex<Vec<u32>> = Mutex::new(Vec::new());
+    // None once shutdown has taken the list. The lock covers launch and
+    // registration together, never the time the tool spends waiting for a person.
+    static RUNNING: Mutex<Option<Vec<u32>>> = Mutex::new(Some(Vec::new()));
 
     extern "C" fn end_all() {
-        // Whoever holds the lock now is not going to wait for its tool any more.
-        let running = RUNNING.try_lock().map(|r| r.clone()).unwrap_or_default();
-        for pid in running {
+        let mut running = RUNNING.lock().unwrap_or_else(PoisonError::into_inner);
+        for pid in running.take().unwrap_or_default() {
             if let Ok(pid) = c_int::try_from(pid) {
-                // SAFETY: a plain system call. The process is a child nobody has collected.
+                // SAFETY: a plain system call targeting a tool this process started.
                 unsafe {
                     kill(pid, SIGKILL);
                 }
@@ -143,27 +147,29 @@ mod running {
     /// A tool that has to end with this process.
     pub(super) struct Known(u32);
 
-    impl Known {
-        pub(super) fn new(pid: u32) -> Self {
-            static ONCE: Once = Once::new();
-            // SAFETY: the handler only reads the list and sends signals.
-            ONCE.call_once(|| unsafe {
-                atexit(end_all);
-            });
-            RUNNING
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .push(pid);
-            Self(pid)
+    pub(super) fn spawn(command: &mut Command) -> std::io::Result<(Child, Known)> {
+        static REGISTERED: OnceLock<bool> = OnceLock::new();
+        // SAFETY: the callback only needs the static list and sends signals.
+        if !REGISTERED.get_or_init(|| unsafe { atexit(end_all) == 0 }) {
+            return Err(std::io::Error::other("cannot arrange tool cleanup"));
         }
+        let mut running = RUNNING.lock().unwrap_or_else(PoisonError::into_inner);
+        let tools = running
+            .as_mut()
+            .ok_or_else(|| std::io::Error::other("application is exiting"))?;
+        // The child can already be running before spawn returns its PID.
+        let child = command.spawn()?;
+        let known = Known(child.id());
+        tools.push(known.0);
+        Ok((child, known))
     }
 
     impl Drop for Known {
         fn drop(&mut self) {
-            RUNNING
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .retain(|pid| *pid != self.0);
+            let mut running = RUNNING.lock().unwrap_or_else(PoisonError::into_inner);
+            if let Some(tools) = running.as_mut() {
+                tools.retain(|pid| *pid != self.0);
+            }
         }
     }
 
@@ -197,15 +203,11 @@ mod running {
 
 #[cfg(not(unix))]
 mod running {
-    use std::process::{Command, ExitStatus};
+    use std::process::{Child, Command, ExitStatus};
     use std::time::Duration;
 
-    pub(super) struct Known;
-
-    impl Known {
-        pub(super) fn new(_: u32) -> Self {
-            Self
-        }
+    pub(super) fn spawn(command: &mut Command) -> std::io::Result<(Child, ())> {
+        Ok((command.spawn()?, ()))
     }
 
     pub(super) fn limited(_: &mut Command, _: Duration) {}
