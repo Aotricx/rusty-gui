@@ -1,0 +1,102 @@
+//! Studio controls under mouse, keyboard and touch.
+use rusty_gui::{platform::headless::HeadlessHost, *};
+
+fn exercise<W: Widget>(make: impl Fn() -> W, check: impl Fn(&mut HeadlessHost<W>, bool)) {
+    for mut theme in [Theme::default_light(), Theme::default_dark()] {
+        for (width, touch) in [(560, false), (320, true), (390, true)] {
+            theme.motion.reduced = touch;
+            theme.spacing = Spacing::for_density(if width == 320 {
+                Density::Compact
+            } else {
+                Density::Comfortable
+            });
+            let mut h = HeadlessHost::new(make(), theme.clone(), width, 1000, 2., touch);
+            assert!(h.audit().is_empty(), "{:?}", h.audit());
+            check(&mut h, touch);
+            assert!(h.audit().is_empty(), "{:?}", h.audit());
+            assert!(!h.is_tick_armed());
+        }
+    }
+}
+fn press<W: Widget>(h: &mut HeadlessHost<W>, touch: bool, name: &str) {
+    let tree = h.accessibility_tree();
+    let pos = tree
+        .find_by_name(name)
+        .unwrap_or_else(|| {
+            panic!(
+                "missing {name}: {:?}",
+                tree.iter().map(|n| &n.label).collect::<Vec<_>>()
+            )
+        })
+        .bounds
+        .center();
+    tap(h, touch, pos);
+}
+fn tap<W: Widget>(h: &mut HeadlessHost<W>, touch: bool, pos: Point) {
+    let button = MouseButton::Left;
+    let modifiers = Modifiers::default();
+    for e in [
+        Event::PointerDown {
+            pos,
+            button,
+            modifiers,
+        },
+        Event::PointerUp {
+            pos,
+            button,
+            modifiers,
+        },
+    ] {
+        if touch {
+            h.dispatch_pointer(&e, PointerInfo::new(1, PointerKind::Touch));
+        } else {
+            h.dispatch(&e);
+        }
+    }
+}
+#[test]
+fn common_times_exclude_each_persons_busy_hours() {
+    let day = SimpleDate::new(2026, 5, 4).unwrap();
+    let busy = |start| Meeting::new("a", "Private", day, start, start + 30).unwrap();
+    exercise(
+        || {
+            Availability::new(day, &[])
+                .with_hours(540, 660)
+                .with_people([("Kai", vec![busy(540)]), ("Rue", vec![busy(570)])])
+        },
+        |h, t| {
+            assert_eq!(h.widget.openings(), [600..630, 630..660]);
+            press(h, t, &locale::current().minutes(600));
+            assert_eq!(h.widget.take_selection(), Some(600..630));
+            h.press_key(Key::ArrowDown);
+            h.press_key(Key::Enter);
+            assert_eq!(h.widget.take_selection(), Some(630..660));
+            h.widget
+                .update(day, &[Meeting::new("b", "Busy", day, 540, 660).unwrap()]);
+            assert!(h.widget.openings().is_empty());
+            h.widget.update(day, &[]);
+            assert_eq!(h.widget.openings().len(), 4);
+        },
+    );
+}
+#[test]
+fn every_gap_fitting_a_group_meeting_has_a_suggestion() {
+    let day = SimpleDate::new(2026, 5, 4).unwrap();
+    let busy = |a, b| Meeting::new("event", "Busy", day, a, b).unwrap();
+    let group = Availability::new(day, &[]).with_duration(45).with_people([
+        ("Mira", vec![busy(540, 585), busy(780, 840)]),
+        ("Leon", vec![busy(600, 630), busy(780, 870)]),
+        ("Sol", vec![busy(675, 720), busy(915, 955)]),
+        ("Nina", vec![]),
+        ("Lucia Marin Navarro", vec![busy(600, 630)]),
+    ]);
+    let slots = group.openings();
+    assert_eq!(slots, [630..675, 720..765, 870..915, 960..1005]);
+    let group = group
+        .with_exact_starts(true)
+        .with_duration(15)
+        .with_start_step(30);
+    let slots = group.openings();
+    assert!(slots.contains(&(955..970)) && slots.contains(&(990..1005)));
+    assert!(slots.windows(2).all(|p| p[0].end <= p[1].start));
+}
