@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **`QueryBuilder`** lets people combine All and Any conditions, move or undo whole groups and see the result in a sentence. A [live review form](docs/site/studio.md#querybuilder) filters a table with the same rule.
 - The Charts gallery opens with a library report. Change the range, retry a failed year and copy the visible loan goals as CSV. `SeriesChart::set_series_visible` restores branch choices across reports.
 - **`List::at_end`** tells an app when the last row comes fully into view so it can load another page. No changes are needed for existing lists.
 - **Large text on phones** stacks shortcut actions, keeps permission names above their checks and gives long repeat choices and group schedules room to wrap. [Making and choosing](docs/site/studio.md)

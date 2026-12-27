@@ -286,6 +286,7 @@ Guide: [fields.md](site/fields.md). See `examples/fields.rs`.
 | A rating, or an average | `StarRating` | `StarRating::new(3.5).with_halves(true)`, `with_read_only(true)`, `take_changed()` |
 | Record or clear a keyboard shortcut | `ShortcutRecorder` | `ShortcutRecorder::new(action, binding)`, `with_suggestions`, `take_changed()` |
 | Review and edit permissions by role | `PermissionMatrix` | `PermissionMatrix::new(roles, actions)`, `with_grant`, `with_lock`, `granted` |
+| Build nested All or Any conditions for table filters and conditional form fields | `QueryBuilder` | `QueryBuilder::new(fields).with_value(rule)`, `value()`, `summary()`, `is_valid()`, `matches()`, `undo()`. See [Making and choosing](site/studio.md#querybuilder). |
 | Set a repeating event or reminder | `RepeatEditor` | `RepeatEditor::new().with_start(start).with_rule(rule)`, `RepeatRule::dates`, `RepeatEnd::Until`, `summary()` |
 | Group scheduling and free times | `Availability` | `Availability::new(day, &[]).with_people(calendars)`, `with_duration`, `take_selection()` |
 | From and to on a scale, trim audio or video at named cues | `RangeSlider` | `RangeSlider::new(min, max, low, high)`, `with_histogram`, `with_named_markers`, `with_kept_length`, `with_min_gap`, `range()` |

@@ -26,7 +26,12 @@ fn every_studio_sample_fits_phone_text() {
                 assert!(h.audit().is_empty(), "{name} {width} {:?}", h.audit());
                 if matches!(
                     name,
-                    "shortcut" | "repeat" | "monthly" | "long-keys" | "group-schedule"
+                    "shortcut"
+                        | "repeat"
+                        | "monthly"
+                        | "long-keys"
+                        | "group-schedule"
+                        | "review-rule"
                 ) {
                     for cmd in &h.record_scene().commands {
                         if let scene::Primitive::TextRun(run) = &cmd.primitive {
@@ -200,4 +205,25 @@ fn larger_text_keeps_end_options_reachable_by_touch() {
     touch(&mut h, "Increase count");
     assert_eq!(h.widget.value().end, RepeatEnd::After(3));
     assert!(h.audit().is_empty(), "{:?}", h.audit());
+}
+
+#[test]
+fn changing_one_rule_updates_the_form_and_the_table() {
+    let make = studio::SAMPLES
+        .iter()
+        .find(|(name, _)| *name == "review-rule")
+        .unwrap()
+        .1;
+    let mut h = phone(make(), 390, Theme::default_light());
+    h.height += 300;
+    let shows = |h: &mut Phone, label: &str| h.accessibility_tree().find_by_name(label).is_some();
+    assert!(shows(&mut h, "Follow-up note"));
+    assert!(shows(&mut h, "Matches · 2"));
+    touch(&mut h, "Status · Value 1");
+    touch(&mut h, "Closed");
+    assert!(!shows(&mut h, "Follow-up note"));
+    assert!(shows(&mut h, "Matches · 1"));
+    touch(&mut h, "Undo");
+    assert!(shows(&mut h, "Follow-up note"));
+    assert!(shows(&mut h, "Matches · 2"));
 }

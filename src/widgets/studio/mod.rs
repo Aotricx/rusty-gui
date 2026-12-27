@@ -23,3 +23,6 @@ fn word_size(text: &str, width: f32, ctx: &UiContext<'_>) -> f32 {
         })
         .unwrap_or(m.label)
 }
+
+mod query;
+pub use query::{QueryBuilder, QueryField, QueryKind, QueryOp, QueryRule};
