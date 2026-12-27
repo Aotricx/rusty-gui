@@ -14,13 +14,43 @@ fn show(
         Theme::default_dark()
     };
     let (w, h) = if compact { (390, 740) } else { (1120, 880) };
+    let (w, h) = if view == "time" {
+        (if compact { 320 } else { 420 }, 330)
+    } else {
+        (w, h)
+    };
+    let (w, h) = if view == "guests" {
+        if compact { (390, 440) } else { (690, 260) }
+    } else {
+        (w, h)
+    };
     let widget: Box<dyn Widget> = match view {
-        "week" => Box::new(schedule::grid()),
+        "guests" => Box::new(schedule::guests()),
+        "time" => Box::new(schedule::time()),
+        "week" | "drag" => Box::new(schedule::grid()),
         _ => Box::new(schedule::month()),
     };
     if let Some(file) = path {
         let mut host =
             HeadlessHost::new(widget, theme, w, h, 2., compact).with_padding(Insets::ZERO);
+        if view == "guests" {
+            host.padding = Insets::all(host.theme.spacing.s4);
+            host.layout();
+            host.press_key(Key::Tab);
+            host.press_key(Key::ArrowRight);
+        }
+        if view == "time" {
+            host.padding = Insets::all(host.theme.spacing.s4);
+            host.focused = Some(host.widget.id());
+            host.press_key(Key::ArrowDown);
+        }
+        if view == "drag" {
+            host.layout();
+            host.press_key(Key::Tab);
+            host.press_key(Key::ArrowUp);
+            host.press_key(Key::Character(' '));
+            host.press_key(Key::ArrowUp);
+        }
         assert!(host.audit().is_empty(), "{:?}", host.audit());
         host.render_to_png(file)?;
     } else {
@@ -36,7 +66,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if has("--tour") {
         for (theme, light) in [("light", true), ("dark", false)] {
             for (size, compact) in [("phone", true), ("wide", false)] {
-                for view in ["month", "week"] {
+                for view in ["month", "week", "drag", "time", "guests"] {
+                    if has("--details") && !matches!(view, "drag" | "time" | "guests") {
+                        continue;
+                    }
                     show(
                         view,
                         light,
@@ -49,7 +82,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         Ok(())
     } else {
         show(
-            if has("--week") { "week" } else { "month" },
+            if has("--guests") {
+                "guests"
+            } else if has("--time") {
+                "time"
+            } else if has("--drag") {
+                "drag"
+            } else if has("--week") {
+                "week"
+            } else {
+                "month"
+            },
             has("--light"),
             has("--compact"),
             args.windows(2)

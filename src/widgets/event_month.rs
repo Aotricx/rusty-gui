@@ -95,13 +95,17 @@ impl DaySegment {
                 line,
             );
             label(c, top, &title, size, p.text, false);
+            let mut time = self.when();
+            if crate::font::measure_text(&time, size, FontWeight::Medium).width > a.width {
+                time = locale::current().minutes(self.start());
+            }
             label(
                 c,
                 Rect {
                     y: top.bottom(),
                     ..top
                 },
-                &self.when(),
+                &time,
                 size,
                 p.text,
                 false,
@@ -308,11 +312,7 @@ impl Widget for EventMonth {
         let t = ctx.theme;
         let h = ctx.control_height() + t.spacing.s2;
         let narrow = ctx.compact || c.max_width < t.spacing.s8 * 21.;
-        let weeks = if ctx.compact && c.max_width < 7. * t.control_heights.touch {
-            12.
-        } else {
-            6.
-        };
+        let weeks = (42. / columns(c.max_width, ctx) as f32).ceil();
         let rows = if narrow {
             h * (weeks + 1. + self.range(self.cursor).len().min(4) as f32)
         } else {
@@ -360,22 +360,27 @@ impl Widget for EventMonth {
         };
         let gap = if ctx.compact { s.touch_gap } else { s.s1 };
         self.head = ctx.control_height() + s.s2;
-        self.week = t.control_heights.sm;
+        let cols = columns(r.width, ctx);
+        let lines = (42. / cols as f32).ceil();
+        self.week = if cols == 7 { t.control_heights.sm } else { 0. };
         self.narrow = ctx.compact || r.width < s.s8 * 21.;
         let y = r.y + self.head + self.week;
         let available = r.bottom() - y;
         let h = if self.narrow {
-            (hit + gap).min((available - hit - gap) / 6.)
+            let spare = available - lines * hit;
+            let actions = if spare >= 2. * hit + gap {
+                2. * hit + gap
+            } else {
+                hit
+            };
+            (hit + gap).min((available - actions) / lines)
         } else {
-            available / 6.
+            available / lines
         };
-        let w = r.width / 7.;
-        if h < hit || (w < hit && available < (hit + gap) * 13.) {
+        if h < hit || r.width < hit {
             return root;
         }
-        let split = w < hit;
-        let cols = if split { 4. } else { 7. };
-        let step = r.width / cols;
+        let step = r.width / cols as f32;
         let gx = if self.narrow {
             gap.min((step - hit).max(0.))
         } else {
@@ -392,12 +397,8 @@ impl Widget for EventMonth {
             if i > 0 && day == first.add_days(i - 1) {
                 break;
             }
-            let col = if split { i % 7 % 4 } else { i % 7 };
-            let row = if split {
-                2 * (i / 7) + i % 7 / 4
-            } else {
-                i / 7
-            };
+            let col = i % cols;
+            let row = i / cols;
             let cell = Rect::new(
                 r.x + step * col as f32 + gx / 2.,
                 y + h * row as f32,
@@ -456,7 +457,7 @@ impl Widget for EventMonth {
             }
         }
         if self.narrow {
-            let y = y + h * if split { 12. } else { 6. };
+            let y = y + h * lines;
             let stride = hit + gap;
             let slots = ((r.bottom() - y + gap) / stride).floor().max(0.) as usize;
             let range = self.range(self.cursor);
@@ -522,7 +523,7 @@ impl Widget for EventMonth {
             true,
         );
         let w = r.width / 7.;
-        let split = ctx.compact && w < t.control_heights.touch;
+        let split = columns(r.width, ctx) < 7;
         let strip = Rect::new(r.x, r.y + self.head, w, self.week);
         if !split {
             for i in 0..7 {
@@ -556,7 +557,9 @@ impl Widget for EventMonth {
                     let selected = d == self.cursor;
                     let today = d == self.today;
                     let size = t.control_heights.xs;
-                    let mid = if self.narrow {
+                    let mid = if split {
+                        Point::new(rect.center().x, rect.center().y + s.s1_5)
+                    } else if self.narrow {
                         rect.center()
                     } else {
                         Point::new(rect.x + s.s4, rect.y + s.s0_5 + size / 2.)
@@ -601,7 +604,7 @@ impl Widget for EventMonth {
                             c.fill_circle(
                                 Point::new(
                                     mid.x + (j as f32 - (count - 1) as f32 / 2.) * s.s1_5,
-                                    mid.y + s.s4,
+                                    mid.y + if split { s.s3 } else { s.s4 },
                                 ),
                                 s.s0_5,
                                 data_color(t, self.rows[i].source),
@@ -612,10 +615,10 @@ impl Widget for EventMonth {
                         label(
                             c,
                             Rect {
-                                width: rect.width / 3.,
+                                height: t.spacing.s4,
                                 ..rect
                             },
-                            &WEEK[d.weekday() as usize][..1],
+                            WEEK[d.weekday() as usize],
                             t.type_scale.label,
                             p.muted,
                             true,
@@ -762,3 +765,16 @@ impl Widget for EventMonth {
     }
 }
 const WEEK: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+
+// If a pane cannot hold seven touch targets, reflow the dates in
+// chronological order with the weekday above each number.
+fn columns(width: f32, ctx: &UiContext<'_>) -> i32 {
+    let t = ctx.theme;
+    if !ctx.compact || width >= 7. * t.control_heights.touch {
+        7
+    } else {
+        (((width + t.spacing.touch_gap) / (t.control_heights.touch + t.spacing.touch_gap)).floor()
+            as i32)
+            .clamp(1, 6)
+    }
+}

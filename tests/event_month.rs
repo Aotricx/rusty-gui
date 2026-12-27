@@ -113,3 +113,13 @@ fn phone_tap_selects_before_creating_and_exposes_the_days_list() {
         }
     }
 }
+
+#[test]
+fn a_phone_with_page_margins_keeps_the_month_and_day_actions() {
+    let mut h = HeadlessHost::new(sample(), Theme::default_light(), 320, 640, 2., true);
+    let n = h.layout();
+    assert!(n.children.iter().any(|a| a.label.starts_with("New event")));
+    assert!(n.children.iter().any(|a| a.label.contains("more")));
+    assert!(n.children.len() >= 46);
+    check(&mut h);
+}

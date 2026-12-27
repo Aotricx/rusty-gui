@@ -34,10 +34,13 @@ pub fn occurrences() -> Vec<DaySegment> {
     .into_iter()
     .enumerate()
     {
-        let Ok(s) = DaySegment::new(i.to_string(), anchor().add_days(day), start, end) else {
+        let Ok(segment) = DaySegment::new(i.to_string(), anchor().add_days(day), start, end) else {
             continue;
         };
-        let mut s = s.with_title(title).with_source(source).with_editable(true);
+        let mut s = segment
+            .with_title(title)
+            .with_source(source)
+            .with_editable(true);
         if day == 5 {
             s = s.with_state(SegmentState::Declined)
         }
@@ -50,8 +53,8 @@ pub fn occurrences() -> Vec<DaySegment> {
         (3, "Travel", 1),
         (12, "Workshop", 4),
     ] {
-        if let Ok(s) = DaySegment::all_day(title, anchor().add_days(day)) {
-            rows.push(s.with_title(title).with_source(source));
+        if let Ok(segment) = DaySegment::all_day(title, anchor().add_days(day)) {
+            rows.push(segment.with_title(title).with_source(source));
         }
     }
     rows
@@ -68,4 +71,24 @@ pub fn grid() -> TimeGrid {
     grid.set_segments(occurrences());
     grid.set_now(anchor(), 677);
     grid
+}
+
+pub fn time() -> TimeField {
+    let mut field =
+        TimeField::new((*rusty_gui::locale::current()).clone()).with_label("Start time");
+    field.set_time(547);
+    field
+}
+
+pub fn guests() -> BusyRows {
+    let mut people = BusyRows::new(540..1020);
+    people.set_rows(vec![
+        BusyRow::new("a", "Ada Lovelace").with_busy([(540, 600), (735, 780), (900, 970)]),
+        BusyRow::new("g", "Grace Hopper").with_busy([(615, 705), (840, 900)]),
+        BusyRow::new("m", "Mary Jackson").with_busy([]),
+        BusyRow::new("k", "Katherine Johnson").with_status(BusyStatus::Pending),
+        BusyRow::new("d", "Dorothy Vaughan").with_status(BusyStatus::Unknown),
+        BusyRow::new("t", "Alan Turing").with_status(BusyStatus::Failed),
+    ]);
+    people
 }
