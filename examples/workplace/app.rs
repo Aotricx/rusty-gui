@@ -23,6 +23,8 @@ pub mod chat;
 #[allow(dead_code)]
 #[path = "data.rs"]
 pub mod data;
+#[path = "extensions.rs"]
+pub mod extensions;
 #[path = "home.rs"]
 pub mod home;
 #[path = "mail.rs"]
@@ -40,6 +42,9 @@ use std::{cell::RefCell, rc::Rc};
 
 /// The names `--snapshot` takes, and what each shows.
 pub const SCREENS: &[(&str, &str)] = &[
+    ("extensions", "The extension store"),
+    ("extension", "An extension and the access it needs"),
+    ("failed-extension", "An extension that could not load"),
     ("home", "What today brings"),
     ("chat", "A group with a long history"),
     ("mail", "The inbox"),
@@ -230,6 +235,12 @@ pub fn open(screen: &str) -> App {
     let desk = Desk::new(store.clone());
     let s = space();
 
+    let (mut extensions, store_view) = extensions::Extensions::new(desk.clone());
+    match screen {
+        "extension" => extensions.show("labels"),
+        "failed-extension" => extensions.show("polls"),
+        _ => {}
+    }
     let (home, home_view) = home::Home::new(desk.clone());
     let (chat, chat_view) = chat::Chats::new(desk.clone());
     let (mail, mail_view) = mail::Mails::new(desk.clone());
@@ -254,6 +265,7 @@ pub fn open(screen: &str) -> App {
     );
     let pages = shared(
         Pages::new()
+            .push("extensions", store_view)
             .push("home", home_view)
             .push("chat", chat_view)
             .push("mail", mail_view)
@@ -306,6 +318,7 @@ pub fn open(screen: &str) -> App {
         pages,
         more,
         screens: vec![
+            ("extensions", Box::new(extensions)),
             ("home", Box::new(home)),
             ("chat", Box::new(chat)),
             ("mail", Box::new(mail)),
@@ -316,6 +329,7 @@ pub fn open(screen: &str) -> App {
     let mut root: Root =
         WindowRoot::new(ToastStack::new(Responsive::new(phone, wide))).with_margin(0.);
     match screen {
+        "extension" | "failed-extension" => desk.go(Target::Place("extensions")),
         "chat" => desk.go(Target::Chat("exhibition", None)),
         "message" => desk.go(Target::Mail(1)),
         "compose" => desk.go(Target::Command("compose")),
