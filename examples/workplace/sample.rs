@@ -1089,6 +1089,10 @@ pub fn sample() -> Data {
         person("Barbara Liskov", "Sound", "barbara@example.com", Here),
     ];
     data.helpers = super::participants::sample();
+    data.usage = super::usage::sample();
+    data.monitoring = super::monitoring::sample();
+    data.support = super::support::sample();
+    data.autopilot = super::autopilot::sample();
     data.chats = chats();
     data.folders = folders();
     data.mails = mails();

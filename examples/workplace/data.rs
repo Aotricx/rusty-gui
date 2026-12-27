@@ -442,6 +442,10 @@ pub struct Coming {
 }
 
 pub struct Data {
+    pub usage: super::usage::Meter,
+    pub monitoring: super::monitoring::Readings,
+    pub support: super::support::Requests,
+    pub autopilot: super::autopilot::Work,
     pub people: Vec<Person>,
     pub chats: Vec<Chat>,
     pub folders: Vec<Folder>,
@@ -468,6 +472,10 @@ pub struct Data {
 impl Data {
     pub(super) fn empty() -> Self {
         Self {
+            usage: Default::default(),
+            monitoring: Default::default(),
+            support: Default::default(),
+            autopilot: Default::default(),
             people: vec![],
             chats: vec![],
             folders: vec![],
@@ -1470,6 +1478,8 @@ pub const PLACES: &[(&str, &str)] = &[
     ("extensions", "Extensions"),
     ("settings", "Settings"),
     ("notifications", "Notifications"),
+    ("monitoring", "Monitoring"),
+    ("support", "Support"),
 ];
 /// The key, the name, and the letter that calls it together with Cmd or Ctrl and Shift.
 pub const COMMANDS: [(&str, &str, &str); 6] = [

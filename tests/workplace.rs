@@ -6,6 +6,8 @@ use rusty_gui::{platform::headless::HeadlessHost, prelude::*};
 
 #[path = "workplace/assistant.rs"]
 mod assistant;
+#[path = "workplace/autopilot.rs"]
+mod autopilot;
 #[path = "workplace/calendar.rs"]
 mod calendar;
 #[path = "workplace/chat.rs"]
@@ -18,12 +20,20 @@ mod extensions;
 mod files;
 #[path = "workplace/mail.rs"]
 mod mail;
+#[path = "workplace/monitoring.rs"]
+mod monitoring;
 #[path = "workplace/notes.rs"]
 mod notes;
 #[path = "workplace/search.rs"]
 mod search;
+#[path = "workplace/sessions.rs"]
+mod sessions;
 #[path = "workplace/settings.rs"]
 mod settings;
+#[path = "workplace/support.rs"]
+mod support;
+#[path = "workplace/usage.rs"]
+mod usage;
 
 fn start(screen: &str, theme: Theme, compact: bool) -> (HeadlessHost<Root>, app::data::Store) {
     let App {

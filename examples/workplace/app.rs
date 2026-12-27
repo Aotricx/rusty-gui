@@ -66,6 +66,21 @@ pub mod search;
 #[path = "settings.rs"]
 pub mod settings;
 
+#[path = "usage.rs"]
+pub mod usage;
+
+#[path = "monitoring.rs"]
+pub mod monitoring;
+
+#[path = "sessions.rs"]
+pub mod sessions;
+
+#[path = "support.rs"]
+pub mod support;
+
+#[path = "autopilot.rs"]
+pub mod autopilot;
+
 use data::*;
 use parts::*;
 use rusty_gui::{platform::headless::HeadlessHost, prelude::*};
@@ -77,6 +92,11 @@ use std::{
 
 /// The names `--snapshot` takes, and what each shows.
 pub const SCREENS: &[(&str, &str)] = &[
+    ("usage", "Team usage and limits"),
+    ("monitoring", "File service health"),
+    ("sessions", "Find and resume assistant work"),
+    ("support", "Help requests and replies"),
+    ("autopilot", "Prepare the opening handover"),
     ("home", "What today brings"),
     ("chat", "A group with a long history"),
     ("new-chat", "Choose the people of a new chat"),
@@ -116,12 +136,19 @@ pub const SCREENS: &[(&str, &str)] = &[
     ("shortcuts", "Keyboard shortcuts"),
 ];
 /// Pages that [`Target::Page`] opens from another place, and the place that stays marked.
-pub const PAGES: &[(&str, &str)] = &[("participants", "chat")];
+pub const PAGES: &[(&str, &str)] = &[
+    ("usage", "settings"),
+    ("sessions", "assistant"),
+    ("autopilot", "assistant"),
+    ("participants", "chat"),
+];
 /// The places in the bar of a phone. The last one leads to all others.
 const BAR: [&str; 4] = ["home", "chat", "mail", "calendar"];
 
 pub fn icon(place: &str) -> IconName {
     match place {
+        "monitoring" => IconName::Waveform,
+        "support" => IconName::Inbox,
         "home" => IconName::Home,
         "chat" => IconName::Chat,
         "mail" => IconName::Mail,
@@ -424,8 +451,18 @@ pub fn open(screen: &str) -> App {
             .push_sized(more.clone(), Sizing::fill()),
         560.,
     );
+    let (usage, usage_view) = usage::Usage::new(desk.clone());
+    let (monitoring, monitoring_view) = monitoring::Monitoring::new(desk.clone());
+    let (sessions, sessions_view) = sessions::Sessions::new(desk.clone());
+    let (support, support_view) = support::Support::new(desk.clone());
+    let (autopilot, autopilot_view) = autopilot::Autopilot::new(desk.clone());
     let pages = shared(
         Pages::new()
+            .push("autopilot", autopilot_view)
+            .push("support", support_view)
+            .push("sessions", sessions_view)
+            .push("monitoring", monitoring_view)
+            .push("usage", usage_view)
             .push("extensions", store_view)
             .push("assistant", assistant_view)
             .push("files", files_view)
@@ -491,6 +528,11 @@ pub fn open(screen: &str) -> App {
         search: None,
         profile: None,
         screens: vec![
+            ("autopilot", Box::new(autopilot)),
+            ("support", Box::new(support)),
+            ("sessions", Box::new(sessions)),
+            ("monitoring", Box::new(monitoring)),
+            ("usage", Box::new(usage)),
             ("extensions", Box::new(extensions)),
             ("assistant", Box::new(assistant)),
             ("files", Box::new(files)),
@@ -523,6 +565,9 @@ pub fn open(screen: &str) -> App {
         "extension" | "failed-extension" => desk.go(Target::Place("extensions")),
         "approval" => desk.go(Target::Thread(501)),
         "answer" => desk.go(Target::Thread(504)),
+        "usage" => desk.go(Target::Page("usage", 0)),
+        "sessions" => desk.go(Target::Page("sessions", 0)),
+        "autopilot" => desk.go(Target::Page("autopilot", 0)),
         "picture" => desk.go(Target::File(413)),
         "pdf" => desk.go(Target::File(405)),
         "chat" => desk.go(Target::Chat("exhibition", None)),

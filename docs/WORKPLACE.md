@@ -40,3 +40,37 @@ In Chat or Mail, **Save** puts a copy in the top level of Files. **Undo** remove
 that copy. In a note, use **Add** and choose the picture by name. **Preview** opens
 an available sample file without making a copy. Some sample attachments only have
 a name and size and cannot be previewed.
+
+## Usage
+
+In Settings, open Account and choose **View usage**. Pick a period to compare actions
+and tokens across people and services. The hourly and daily allowances always show
+the current window. **Refresh** advances the sample by a minute.
+
+## Monitoring
+
+Choose a time span to see file requests grouped by hour. Select a bar or use the
+arrow keys to inspect an operation. The error list names the people affected.
+Retries count as separate failures. **Refresh** shows another minute of activity.
+
+## Sessions
+
+Choose **Sessions** above the assistant’s threads. Search by title or model and
+switch between rows and cards without losing the search. **Active** includes
+unfinished drafts and running answers. **Waiting** shows decisions you can make
+by opening the conversation. **New session** opens a fresh thread.
+
+## Support
+
+Open **New request**, enter a subject, and use **Picture** to include an image from
+Files. Send the message to start the conversation. Each request keeps its own
+unfinished reply, including pictures, even if the connection drops. **Resolve**
+closes a request. **Reopen** lets you reply again.
+
+## Autopilot
+
+Open **Autopilot** above the assistant’s threads. **Questions** asks once before
+checking today’s Work calendar. Find the result in **Findings**. In **Review**,
+edit the handover and accept it as a private note, or send it back to rebuild
+it from the current checklist. **Access** controls background revisions.
+**Pause** holds unfinished work and **Stop** cancels it. Saved notes stay in Notes.

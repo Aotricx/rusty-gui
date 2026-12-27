@@ -203,6 +203,7 @@ pub struct Settings {
     presence: Shared<PickList>,
     offline: Shared<Switch>,
     online: Shared<Button>,
+    usage: Shared<Button>,
     services: Vec<Service>,
 }
 
@@ -276,6 +277,7 @@ impl Settings {
                     .push(Text::new(me.mail)),
                 rest(),
             );
+        let usage = shared(Button::new("View usage"));
         let groups = [
             vec![
                 Item::field("Theme", "Light or dark", appearance.theme.clone()),
@@ -331,6 +333,7 @@ impl Settings {
                     presence.clone(),
                 )
                 .aliases("available away meeting offline"),
+                Item::field("Team usage", "Activity and limits", usage.clone()),
                 Item::field(
                     "Work offline",
                     "Messages wait until you go online again.",
@@ -358,6 +361,7 @@ impl Settings {
             quiet,
             presence,
             offline,
+            usage,
             online: shared(Button::new("Go online")),
             services: vec![],
         };
@@ -533,6 +537,9 @@ impl Settings {
 
 impl Screen for Settings {
     fn react(&mut self, root: &mut Root, event: &Event) {
+        if self.usage.borrow_mut().was_clicked() {
+            self.desk.go(Target::Page("usage", 0));
+        }
         self.appearance.react(root, &self.desk);
         if self.search.borrow_mut().take_changed() {
             self.filter();
