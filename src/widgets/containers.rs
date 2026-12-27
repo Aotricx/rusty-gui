@@ -354,8 +354,14 @@ impl Widget for Group {
                 self.capture = None;
                 self.hover = None;
             }
-            for item in &mut self.items {
-                result = result.merge(item.child.handle_event(e, &ctx));
+            for i in 0..self.items.len() {
+                let mut response = self.items[i].child.handle_event(e, &ctx);
+                // A form that was sent asks for the keyboard where something is missing.
+                if response.request_focus && matches!(e, Event::Tick { .. }) {
+                    let previous = self.focus.replace(i);
+                    self.blur(previous, c, &mut response);
+                }
+                result = result.merge(response);
             }
             // The keyboard went to a neighbour. Tab comes back to the first control.
             let gone = c.focused.is_some_and(|id| id != self.id);

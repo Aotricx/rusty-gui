@@ -258,7 +258,11 @@ impl Booking {
             let label = self
                 .when()
                 .map_or("Choose a time".into(), |w| format!("Book {w}"));
-            self.book.with(|b| b.set_label(&label));
+            let free = self.times.with(|t| t.selected().is_some());
+            self.book.with(|b| {
+                b.set_label(&label);
+                b.set_disabled(!free);
+            });
             out = EventResponse::HANDLED_REPAINT;
         }
         if let Some(day) = self.times.with(SlotPicker::take_load) {

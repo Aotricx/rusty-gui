@@ -89,6 +89,8 @@ pub struct PaymentField {
     done: bool,
     submitted: bool,
     disabled: bool,
+    /// The field that wants the keyboard because it is wrong.
+    wrong: Option<usize>,
     card: Rect,
     labels: [Rect; 4],
 }
@@ -129,6 +131,7 @@ impl PaymentField {
             done: false,
             submitted: false,
             disabled: false,
+            wrong: None,
             card: Rect::ZERO,
             labels: [Rect::ZERO; 4],
         };
@@ -211,10 +214,7 @@ impl PaymentField {
     /// the button that pays is pressed.
     pub fn check(&mut self) -> Option<PaymentCard> {
         self.left = [true; 4];
-        let fault = self.order().find(|i| self.fault(*i).is_some());
-        if let Some(i) = fault {
-            self.router.set_focused(Some(i));
-        }
+        self.wrong = self.order().find(|i| self.fault(*i).is_some());
         self.card()
     }
     /// Forgets everything that was typed.
@@ -520,10 +520,12 @@ impl Widget for PaymentField {
         }
     }
     fn wants_tick(&self) -> bool {
-        self.turn.value() != self.aim() || self.fields.iter().any(Widget::wants_tick)
+        self.wrong.is_some()
+            || self.turn.value() != self.aim()
+            || self.fields.iter().any(Widget::wants_tick)
     }
     fn tick_interval_ms(&self) -> Option<f32> {
-        if self.turn.value() != self.aim() {
+        if self.wrong.is_some() || self.turn.value() != self.aim() {
             return None;
         }
         let mut all = self.fields.iter().filter_map(Widget::tick_interval_ms);
@@ -584,6 +586,16 @@ impl Widget for PaymentField {
         {
             if self.card.contains_half_open(pos) && !self.disabled && !response.handled {
                 self.router.set_focused(Some(NUMBER));
+                response = response.merge(EventResponse {
+                    request_focus: true,
+                    ..EventResponse::HANDLED_REPAINT
+                });
+            }
+        }
+        // Only an answer to an event can ask the window for the keyboard.
+        if matches!(e, Event::Tick { .. }) {
+            if let Some(i) = self.wrong.take() {
+                self.router.set_focused(Some(i));
                 response = response.merge(EventResponse {
                     request_focus: true,
                     ..EventResponse::HANDLED_REPAINT

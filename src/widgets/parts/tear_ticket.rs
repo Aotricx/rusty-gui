@@ -534,10 +534,16 @@ impl Widget for TearTicket {
                 ..EventResponse::IGNORED
             };
         }
-        // While it tears by itself, Escape and the key that began it stop it.
-        if let (true, Event::KeyDown { key, .. }) = (self.by_itself, e) {
-            if matches!(key, Key::Escape | Key::Enter | Key::Character(' ')) {
-                self.by_itself = false;
+        // Enter tears it slowly enough for Escape to stop it. A key that repeats changes nothing.
+        if let (true, Event::KeyDown { key, .. }) = (ctx.is_focused(self.id), e) {
+            let starts = self.is_ready() && matches!(key, Key::Enter | Key::Character(' '));
+            let stops = self.by_itself && *key == Key::Escape;
+            if starts || stops {
+                if starts && !self.by_itself {
+                    self.controls.set_focus(Some(STUB));
+                    self.act(Act::Press(STUB), ctx);
+                }
+                self.by_itself &= !stops;
                 return EventResponse {
                     request_tick: self.wants_tick(),
                     ..EventResponse::HANDLED_REPAINT
