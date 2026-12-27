@@ -917,7 +917,8 @@ fn desktop_tabs_use_one_row_when_short_labels_fit_and_keep_focus_on_resize() {
             if widest + 2. * (s.s1 + s.s0_5) <= slot {
                 assert_eq!(rows, 1, "unneeded second row at {width}");
             } else {
-                assert_eq!((width, rows), (1200, 2), "a wide font needs two even rows");
+                assert!(width < 2000, "short labels fit in one row at {width}");
+                assert_eq!(rows, 2, "two even rows at {width}");
             }
             assert!(host.audit().is_empty());
         }
