@@ -469,6 +469,7 @@ pub struct Data {
     pub files: Vec<Entry>,
     pub calendars: Vec<Calendar>,
     pub events: Vec<Appointment>,
+    pub series: super::calendar::Series,
     pub threads: Vec<Thread>,
     pub connections: Vec<Connection>,
     pub accounts: super::accounts::Directory,
@@ -515,6 +516,7 @@ impl Data {
             files: vec![],
             calendars: vec![],
             events: vec![],
+            series: Default::default(),
             threads: vec![],
             connections: vec![],
             accounts: Default::default(),
@@ -1260,7 +1262,7 @@ impl Data {
             // One that began on a day before may go on past midnight.
             let days = At(event.to.0 - 1).day() - event.from.day();
             for day in first - days.max(0)..=last {
-                if !falls_on(event, day) {
+                if !falls_on(event, day) || !self.series.includes(event.id, day) {
                     continue;
                 }
                 let shift = (day - event.from.day()) * 24 * 60;

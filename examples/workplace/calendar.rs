@@ -11,6 +11,7 @@ use rusty_gui::{
     locale,
     prelude::*,
 };
+use std::collections::{BTreeMap, BTreeSet};
 
 const DAY: i64 = 1440;
 const CLOCK: SimpleDate = SimpleDate {
@@ -112,7 +113,9 @@ fn disconnected(data: &Data, index: usize) -> bool {
     })
 }
 
+type Agenda = (Shared<List>, Vec<(u64, i64)>);
 pub struct Schedule {
+    question: Option<Question>,
     desk: Desk,
     day: SimpleDate,
     tabs: Shared<Tabs>,
@@ -128,7 +131,7 @@ pub struct Schedule {
     body: Slot,
     month: Shared<EventMonth>,
     grid: Shared<TimeGrid>,
-    agenda: Option<(Shared<List>, Vec<u64>)>,
+    agenda: Option<Agenda>,
     editor: Option<Editor>,
 }
 
@@ -142,7 +145,7 @@ impl Schedule {
         };
         let mode = match screen {
             "month" => "month",
-            "day" | "clock" | "calendar-source" => "day",
+            "day" | "clock" | "calendar-scope" | "calendar-source" => "day",
             _ => "week",
         };
         let tabs = Tabs::new(vec![
@@ -175,6 +178,7 @@ impl Schedule {
             status: slot(Text::new("Loading calendar…")),
             body: slot(Space::fixed(0., 0.)),
             grid: shared(TimeGrid::new([day])),
+            question: None,
             agenda: None,
             editor: None,
         };
@@ -227,6 +231,19 @@ impl Schedule {
             .push_sized(view.status.clone(), rest())
             .push_sized(view.body.clone(), Sizing::fill());
         view.show(day);
+        if screen == "calendar-scope" {
+            let event = view.desk.store.borrow().occurrence(201, today());
+            if let Some(original) = event {
+                let mut next = original.clone();
+                next.from.0 += 15;
+                next.to.0 += 15;
+                view.ask_scope(Change {
+                    original,
+                    after: Some(next),
+                    moving: true,
+                });
+            }
+        }
         (view, padded(page, s.s3, s.s3))
     }
     fn failed<'a>(&self, data: &'a Data) -> Option<&'a super::data::Calendar> {
@@ -412,8 +429,8 @@ impl Schedule {
         self.editor = Some(editor);
         self.desk.ask("event", dialog);
     }
-    fn existing(&mut self, id: u64) {
-        let event = self.desk.store.borrow().event(id).cloned();
+    fn existing(&mut self, (id, day): (u64, i64)) {
+        let event = self.desk.store.borrow().occurrence(id, day);
         match event {
             Some(event) => self.edit(event),
             None => self
@@ -430,7 +447,7 @@ impl Schedule {
         let rows = events
             .iter()
             .map(|e| {
-                ids.push(e.id);
+                ids.push((e.id, e.from.day()));
                 let when = if e.all_day {
                     "All day".to_owned()
                 } else {
@@ -470,38 +487,39 @@ impl Schedule {
             return;
         };
         let mut data = self.desk.store.borrow_mut();
-        let Some(event) = data.event(id) else { return };
-        // Apply the drag delta to the first occurrence, even when the visible
-        // slice starts at midnight or the user grabbed a later repetition.
-        let shift = (day - event.from.day()) * DAY;
-        let first = (event.from.0 + shift).max(self.range().0 * DAY);
-        let (new_start, new_end) = if matches!(intent, ScheduleIntent::Move { .. }) {
-            let delta = from.0 - first;
-            (At(event.from.0 + delta), At(event.to.0 + delta))
+        let Some(mut event) = data.occurrence(id, day) else {
+            return;
+        };
+        let original = event.clone();
+        if matches!(intent, ScheduleIntent::Move { .. }) {
+            // A multi-day event may start above the top of the grid.
+            let delta = from.0 - event.from.0.max(self.range().0 * DAY);
+            event.from.0 += delta;
+            event.to.0 += delta;
         } else {
-            // A clipped day boundary is not the trailing edge of the appointment.
-            if event.to.0 + shift > (self.range().1 + 1) * DAY {
+            if event.to.0 > (self.range().1 + 1) * DAY {
                 return self
                     .desk
                     .trouble("Resize on the last day or edit the end date.");
             }
-            (event.from, At(to.0 - shift))
-        };
-        let repeat = event.repeats;
-        if let Err(error) = validate(At(new_start.0 + shift), At(new_end.0 + shift), repeat)
-            .and_then(|_| validate(new_start, new_end, repeat))
-        {
+            event.to = to;
+        }
+        if event == original {
+            return;
+        }
+        if event.repeats != Repeats::Never {
+            drop(data);
+            return self.ask_scope(Change {
+                original,
+                after: Some(event),
+                moving: true,
+            });
+        }
+        if let Err(error) = validate(event.from, event.to, event.repeats) {
             return self.desk.trouble(error);
         }
-        if let Some(undo) = data.move_event(id, new_start, new_end) {
-            self.desk.say(
-                if repeat == Repeats::Never {
-                    "Event updated"
-                } else {
-                    "Series updated"
-                },
-                Some(undo),
-            );
+        if let Some(token) = data.move_event(id, event.from, event.to) {
+            self.desk.say("Event updated", Some(token));
         }
     }
 }
@@ -519,13 +537,13 @@ impl Screen for Schedule {
                     data.events_between(today(), today())
                         .iter()
                         .find(|e| e.id == *id)
-                        .map(|_| today())
+                        .map(|e| e.from.day())
                         .or_else(|| data.event(*id).map(|e| e.from.day()))
                 };
                 if let Some(day) = day {
                     self.show(date(day));
+                    self.existing((*id, day));
                 }
-                self.existing(*id);
             }
             _ => {}
         }
@@ -579,9 +597,18 @@ impl Screen for Schedule {
     }
     fn react(&mut self, root: &mut Root, _event: &Event) {
         self.retry_source(root);
+        if self.question.is_some() {
+            self.answer_scope(root);
+            return;
+        }
         if let Some(editor) = &mut self.editor {
             match editor.react(root, &self.desk) {
                 Edit::Stay => return,
+                Edit::Choose(change) => {
+                    self.desk.close();
+                    self.ask_scope(*change);
+                    return;
+                }
                 Edit::Close => {}
                 Edit::Reveal(at) => {
                     self.show(date(at.day()));
@@ -640,7 +667,7 @@ impl Screen for Schedule {
             match action {
                 Some(MonthAction::Create(day)) => self.create(day),
                 Some(MonthAction::Open(key, _)) => {
-                    if let Some((id, _)) = occurrence(&key) {
+                    if let Some(id) = occurrence(&key) {
                         self.existing(id);
                     }
                 }
@@ -666,7 +693,7 @@ impl Screen for Schedule {
                     GridHit::Event(key, day) => {
                         self.grid.borrow_mut().set_day(day);
                         self.day = day;
-                        if let Some((id, _)) = occurrence(&key) {
+                        if let Some(id) = occurrence(&key) {
                             self.existing(id);
                         }
                     }
@@ -687,12 +714,14 @@ const REPEATS: [Repeats; 4] = [
 const REMINDERS: [Option<u16>; 5] = [None, Some(0), Some(15), Some(60), Some(1440)];
 
 enum Edit {
+    Choose(Box<Change>),
     Stay,
     Close,
     Reveal(At),
 }
 
 struct Editor {
+    layers: std::rc::Rc<std::cell::RefCell<LayerStack>>,
     original: Appointment,
     title: Shared<TextBox>,
     start: Shared<DatePicker>,
@@ -729,7 +758,6 @@ fn field<W: Widget>(label: &str, widget: W) -> FormRow<W> {
 
 impl Editor {
     fn new(event: Appointment, data: &Data) -> (Self, Dialog) {
-        let s = space();
         let layers = std::rc::Rc::new(std::cell::RefCell::new(LayerStack::default()));
         let picker = |day, name| {
             let mut picker = DatePicker::new()
@@ -824,25 +852,24 @@ impl Editor {
             first_date: date(event.from.day()),
             error: slot(Space::fixed(0., 0.)),
             invalid: false,
-            delete: shared(
-                Button::new(if event.repeats == Repeats::Never {
-                    "Delete event"
-                } else {
-                    "Delete series"
-                })
-                .with_variant(ButtonVariant::Secondary),
-            ),
+            delete: shared(Button::new("Delete event").with_variant(ButtonVariant::Secondary)),
             original: event,
+            layers,
         };
         editor.show_times();
         let draft = editor.read(data);
         editor.availability(data, draft.as_ref().ok());
+        let dialog = Self::dialog(&editor);
+        (editor, dialog)
+    }
+    fn dialog(editor: &Self) -> Dialog {
+        let s = space();
         let event = &editor.original;
         let series = event.repeats != Repeats::Never;
         let heading = if event.id == 0 {
             "New event"
         } else if series {
-            "Edit series"
+            "Edit occurrence"
         } else {
             "Edit event"
         };
@@ -851,10 +878,8 @@ impl Editor {
             .push_sized(editor.error.clone(), rest())
             .push_sized(field("Title", editor.title.clone()), rest());
         if series {
-            form = form.push(
-                Text::new("Dates start at the first event. Changes apply to the whole series.")
-                    .tone(Tone::Neutral),
-            );
+            form = form
+                .push(Text::new("Choose which dates to change when you save.").tone(Tone::Neutral));
         }
         if event.id != 0 && !event.people.is_empty() {
             form = form.push_sized(field("Your answer", editor.answer.clone()), rest());
@@ -894,12 +919,11 @@ impl Editor {
         if event.id != 0 {
             form = form.push(editor.delete.clone());
         }
-        let dialog = Dialog::new(heading)
+        Dialog::new(heading)
             .with_size(DialogSize::Lg)
-            .with_layers(layers)
-            .with_actions("Cancel", if series { "Save series" } else { "Save" })
-            .with_form(form, Some(editor.title.id()));
-        (editor, dialog)
+            .with_layers(editor.layers.clone())
+            .with_actions("Cancel", "Save")
+            .with_form(form, Some(editor.title.id()))
     }
     fn show_times(&self) {
         if self.untimed {
@@ -1044,12 +1068,27 @@ impl Editor {
         event.place = self.place.borrow().value().into();
         event.note = self.note.borrow().value().into();
         event.people = self.people(data)?;
-        validate(event.from, event.to, event.repeats)?;
+        validate(
+            event.from,
+            event.to,
+            if self.original.repeats == Repeats::Never {
+                event.repeats
+            } else {
+                Repeats::Never
+            },
+        )?;
         Ok(event)
     }
     fn react(&mut self, root: &mut Root, desk: &Desk) -> Edit {
         let mut data = desk.store.borrow_mut();
         if self.delete.borrow_mut().was_clicked() && writable(&data, &self.original) {
+            if self.original.repeats != Repeats::Never {
+                return Edit::Choose(Box::new(Change {
+                    original: self.original.clone(),
+                    after: None,
+                    moving: false,
+                }));
+            }
             let undo = data.delete_event(self.original.id);
             desk.say("Removed from calendar", undo);
             return Edit::Close;
@@ -1110,7 +1149,9 @@ impl Editor {
                 return Err("Give this event a title.");
             }
             if !writable(&data, &event)
-                || (event.id != 0 && data.event(event.id) != Some(&self.original))
+                || (event.id != 0
+                    && data.occurrence(event.id, self.original.from.day()).as_ref()
+                        != Some(&self.original))
             {
                 return Err("The event changed. Reopen it to see the latest details.");
             }
@@ -1121,6 +1162,13 @@ impl Editor {
                 let reveal = event.id == 0 || event.from != self.original.from;
                 let at = event.from;
                 if event != self.original {
+                    if self.original.repeats != Repeats::Never {
+                        return Edit::Choose(Box::new(Change {
+                            original: self.original.clone(),
+                            after: Some(event),
+                            moving: false,
+                        }));
+                    }
                     let local = disconnected(&data, event.calendar);
                     let undo = data.save_event(event);
                     desk.say(
@@ -1142,6 +1190,230 @@ impl Editor {
                 self.invalid = true;
                 put(&self.error, Text::new(message).tone(Tone::Danger));
                 Edit::Stay
+            }
+        }
+    }
+}
+
+// Half-open series bounds and holes avoid expanding an unbounded schedule.
+// A changed occurrence becomes its own event. A changed tail starts a new series.
+#[derive(Clone, Default)]
+struct Span {
+    until: Option<i64>,
+    skipped: BTreeSet<i64>,
+}
+impl Span {
+    fn shifted(&self, days: i64) -> Self {
+        Self {
+            until: self.until.map(|d| d + days),
+            skipped: self.skipped.iter().map(|d| d + days).collect(),
+        }
+    }
+}
+#[derive(Default)]
+pub struct Series(BTreeMap<u64, Span>);
+impl Series {
+    pub fn includes(&self, id: u64, day: i64) -> bool {
+        self.0.get(&id).is_none_or(|span| {
+            span.until.is_none_or(|end| day < end) && !span.skipped.contains(&day)
+        })
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Scope {
+    One,
+    Following,
+    All,
+}
+
+struct Change {
+    original: Appointment,
+    after: Option<Appointment>,
+    moving: bool,
+}
+
+impl Data {
+    fn occurrence(&self, id: u64, day: i64) -> Option<Appointment> {
+        self.events_between(day, day)
+            .into_iter()
+            .find(|e| e.id == id && e.from.day() == day)
+    }
+    fn change_repeats(&mut self, change: Change, scope: Scope) -> Result<u64, &'static str> {
+        let id = change.original.id;
+        let day = change.original.from.day();
+        let stale = "This event has changed. Open it again.";
+        if self.occurrence(id, day).as_ref() != Some(&change.original)
+            || !writable(self, &change.original)
+        {
+            return Err(stale);
+        }
+        let index = self.events.iter().position(|e| e.id == id).ok_or(stale)?;
+        let first = self.events[index].from.day();
+        let scope = if scope == Scope::Following && first == day {
+            Scope::All
+        } else {
+            scope
+        };
+        let mut after = change.after;
+        let mut added = None;
+        let before = self.series.0.get(&id).cloned();
+        let mut old_span = before.clone().unwrap_or_default();
+        if let Some(event) = after.as_mut() {
+            let shift = event.from.day() - day;
+            if scope == Scope::One {
+                event.repeats = Repeats::Never;
+            }
+            validate(event.from, event.to, event.repeats)?;
+            if scope == Scope::All {
+                let delta = (day - first) * DAY;
+                event.from.0 -= delta;
+                event.to.0 -= delta;
+                validate(event.from, event.to, event.repeats)?;
+            } else {
+                event.id = self.id();
+                added = Some(event.id);
+            }
+            if event.repeats != Repeats::Never {
+                self.series.0.insert(event.id, old_span.shifted(shift));
+            } else {
+                self.series.0.remove(&event.id);
+            }
+        }
+        let original = self.events[index].clone();
+        match scope {
+            Scope::All => {
+                self.events.remove(index);
+                if after.is_none() {
+                    self.series.0.remove(&id);
+                }
+            }
+            Scope::One | Scope::Following => {
+                if scope == Scope::One {
+                    old_span.skipped.insert(day);
+                } else {
+                    old_span.until = Some(day);
+                }
+                self.series.0.insert(id, old_span);
+            }
+        }
+        self.events.extend(after);
+        Ok(self.undoable(move |data| {
+            data.events.retain(|e| e.id != id && Some(e.id) != added);
+            data.events.insert(index.min(data.events.len()), original);
+            data.series
+                .0
+                .retain(|&key, _| key != id && Some(key) != added);
+            if let Some(span) = before {
+                data.series.0.insert(id, span);
+            }
+        }))
+    }
+}
+
+struct Question {
+    change: Change,
+    radios: [Shared<Radio>; 3],
+    selected: usize,
+}
+impl Schedule {
+    fn ask_scope(&mut self, change: Change) {
+        let removing = change.after.is_none();
+        let verb = if removing {
+            "Delete"
+        } else if change.moving {
+            "Move"
+        } else {
+            "Edit"
+        };
+        let event = &change.original;
+        let mut when = format!("{} · {}", day_name(event.from.day()), event.from.clock());
+        if let Some(after) = &change.after {
+            if after.from != event.from {
+                if after.from.day() != event.from.day() {
+                    when.push_str(&format!(
+                        " → {} · {}",
+                        day_name(after.from.day()),
+                        after.from.clock()
+                    ));
+                } else {
+                    when.push_str(&format!(" → {}", after.from.clock()));
+                }
+            } else if after.to != event.to {
+                when.push_str(&format!(" – {}", after.to.clock()));
+            }
+        }
+        let radios =
+            ["This one", "This and following", "All events"].map(|label| shared(Radio::new(label)));
+        radios[0].borrow_mut().set_selected(true);
+        let mut form = Column::new()
+            .with_gap(space().s2)
+            .push(Text::new(&event.title).weight(FontWeight::SemiBold))
+            .push(Text::new(when).tone(Tone::Neutral))
+            .push(Rule::horizontal());
+        for radio in &radios {
+            form = form.push_sized(radio.clone(), rest());
+        }
+        let mut dialog = Dialog::new(format!("{verb} repeating event"))
+            .with_actions("Cancel", if removing { "Delete" } else { "Apply" })
+            .with_form(form, Some(radios[0].id()));
+        if removing {
+            dialog = dialog.with_danger();
+        }
+        self.question = Some(Question {
+            change,
+            radios,
+            selected: 0,
+        });
+        self.desk.ask("calendar-scope", dialog);
+    }
+    fn answer_scope(&mut self, root: &mut Root) {
+        let Some(q) = &mut self.question else { return };
+        for (i, radio) in q.radios.iter().enumerate() {
+            if i != q.selected && radio.borrow().is_selected() {
+                q.radios[q.selected].borrow_mut().set_selected(false);
+                q.selected = i;
+                break;
+            }
+        }
+        let Some(answer) = root.take_answer("calendar-scope") else {
+            return;
+        };
+        let Some(q) = self.question.take() else {
+            return;
+        };
+        self.desk.close();
+        if answer != DialogResult::Confirmed {
+            if let Some(editor) = &self.editor {
+                self.desk.ask("event", Editor::dialog(editor));
+            }
+            return;
+        }
+        let scope = [Scope::One, Scope::Following, Scope::All][q.selected];
+        let reveal = q.change.after.as_ref().map(|e| e.from);
+        let result = self.desk.store.borrow_mut().change_repeats(q.change, scope);
+        match result {
+            Ok(token) => {
+                self.editor = None;
+                if let Some(time) = reveal {
+                    self.show(date(time.day()));
+                }
+                self.desk.say(
+                    if reveal.is_some() {
+                        "Calendar updated"
+                    } else {
+                        "Removed from calendar"
+                    },
+                    Some(token),
+                );
+            }
+            Err(error) => {
+                if let Some(editor) = &self.editor {
+                    put(&editor.error, Text::new(error).tone(Tone::Danger));
+                    self.desk.ask("event", Editor::dialog(editor));
+                } else {
+                    self.desk.trouble(error);
+                }
             }
         }
     }
