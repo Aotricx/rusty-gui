@@ -72,11 +72,18 @@ impl Widget for Board {
     fn measure(&self, c: Constraints, ctx: &UiContext<'_>) -> Size {
         let width = c.max_width.min(Self::WIDE);
         let room = Constraints::loose(Size::new(width, c.max_height));
-        if width < Self::WIDE {
+        let size = if width < Self::WIDE {
             self.tall.measure(room, ctx)
         } else {
             self.wide.measure(room, ctx)
-        }
+        };
+        // It takes the whole width and stands in the middle of it.
+        let whole = if c.max_width.is_finite() {
+            c.max_width
+        } else {
+            size.width
+        };
+        c.constrain(Size::new(whole, size.height))
     }
     fn layout(&mut self, r: Rect, ctx: &UiContext<'_>) -> LayoutNode {
         self.is_wide = r.width >= Self::WIDE;

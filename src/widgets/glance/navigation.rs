@@ -310,6 +310,10 @@ impl Navigation {
     pub fn preview(&self) -> Option<usize> {
         self.preview
     }
+    /// Shows the place of a step on the map, or the position again with `None`.
+    pub fn set_preview(&mut self, step: Option<usize>) {
+        self.preview = step.filter(|&i| i < self.steps.len());
+    }
     /// The last choice in the list since the last call: a step, or `None` for the position.
     pub fn take_preview(&mut self) -> Option<Option<usize>> {
         self.chosen.take()
@@ -340,7 +344,7 @@ impl Navigation {
             return "\u{2013}".into();
         }
         let left = self.far(step) - self.going.value();
-        if left <= 0.5 {
+        if left < 5. {
             // There is nothing left to count. What to do now says it all.
             self.steps[step].text.clone()
         } else {
@@ -429,7 +433,9 @@ impl Navigation {
                 clear.width -= picture.width * 0.58;
             }
         }
-        let names = (&self.names, clear);
+        let halo = t.spacing.s6 + t.spacing.s0_5;
+        let here = line.place(self.going.value()).0;
+        let names = (&self.names, clear, (here, if has { halo } else { 0. }));
         paint_map(c, &self.map, &view, names, &line.points, state, t);
         let here = self.going.value();
         let wide = if self.card.size() == GlanceSize::Small {
@@ -474,14 +480,12 @@ impl Navigation {
             return;
         }
         let (at, way) = line.place(here);
-        let halo = t.spacing.s6 + t.spacing.s0_5;
         c.fill_circle(at, halo, blue.with_alpha(0.16));
         let arrow = |size: f32| {
-            let shape = [(0., -1.05), (0.82, 0.86), (0., 0.44), (-0.82, 0.86)].map(|(x, y)| {
+            [(0., -1.05), (0.82, 0.86), (0., 0.44), (-0.82, 0.86)].map(|(x, y)| {
                 let q = Point::new(x * size, y * size);
                 add(at, rotated(q, way.x.atan2(-way.y)))
-            });
-            shape
+            })
         };
         let size = t.spacing.s4 - t.spacing.s0_5;
         // The white edge is the same shape drawn along its outline with a wide pen.
@@ -561,7 +565,7 @@ impl Navigation {
             } else if self.strip.hovered() == key {
                 c.fill_rounded_rect(*r, corner, p.hover);
             } else if chosen {
-                c.fill_rounded_rect(*r, corner, p.selected);
+                c.fill_rounded_rect(*r, corner, p.surface.mix(blue, 0.12));
             }
             if self.strip.keyboard && ctx.is_focused(self.id()) && self.strip.focus == key {
                 c.draw_focus_ring(*r, corner, t.focus_width, t.focus_offset, p.focus);

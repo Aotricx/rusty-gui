@@ -13,6 +13,11 @@ pub const MOMENTS: &[(&str, Make)] = &[
         let card = navigation().with_heading_up(true).with_progress(790.);
         Box::new(card.with_size(size).with_state(state))
     }),
+    ("preview", |size, state| {
+        let mut card = navigation().with_size(size).with_state(state);
+        card.set_preview(Some(5));
+        Box::new(card)
+    }),
     ("arrived", |size, state| {
         let card = navigation().with_progress(5000.);
         let card = card

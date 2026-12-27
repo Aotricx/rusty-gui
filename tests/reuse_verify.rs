@@ -270,5 +270,5 @@ macro_rules! sections_free_of_silent_appearance_changes {
 sections_free_of_silent_appearance_changes! {
     themes controls surfaces data overlays composers files calendar email runs desktop code
     browser characters workbench media fields guides
-    studio agents charts scenes
+    studio agents charts scenes glance
 }

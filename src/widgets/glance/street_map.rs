@@ -170,9 +170,12 @@ impl MapView {
     }
 }
 
+/// A name, its angle, its color and the scale of the screen.
+type NameKey = (String, i32, u32, u32);
+
 /// The names of streets as pictures, because they stand along their street.
 #[derive(Debug, Default)]
-pub(super) struct Names(RefCell<HashMap<(String, i32, u32, u32), Arc<Geometry>>>);
+pub(super) struct Names(RefCell<HashMap<NameKey, Arc<Geometry>>>);
 impl Names {
     fn paint(
         &self,
@@ -223,12 +226,13 @@ pub(super) fn road_color(t: &Theme) -> Color {
 }
 
 /// Paints the land, the streets with round corners between them, and their names. Names stand
-/// inside `inner` and keep away from `route`, both in pixels.
+/// inside `inner` and keep away from `route` and from the arrow, all in pixels. They come and go
+/// softly, because the map moves.
 pub(super) fn paint_map(
     c: &mut Canvas<'_>,
     map: &StreetMap,
     view: &MapView,
-    (names, inner): (&Names, Rect),
+    (names, inner, (arrow, halo)): (&Names, Rect, (Point, f32)),
     route: &[Point],
     state: &super::GlanceState,
     t: &Theme,
@@ -308,9 +312,20 @@ pub(super) fn paint_map(
             }
             let (at, way) = street.line.place((part[0] + part[1]) * 0.5);
             let (at, way) = (view.show(at), rotated(way, view.turn));
+            let along = (arrow.x - at.x) * way.x + (arrow.y - at.y) * way.y;
+            let near = add(at, times(way, along.clamp(-wide * 0.5, wide * 0.5)));
+            let mut free = length(sub(arrow, near)) - halo;
             // A name that does not fit in the window is not begun.
             let ends = [-0.5, 0.5].map(|k| add(at, times(way, wide * k)));
-            if !ends.iter().all(|&e| inner.contains(e)) {
+            for e in ends {
+                let side = (e.x - inner.x).min(inner.right() - e.x);
+                free = free
+                    .min(side)
+                    .min((e.y - inner.y).min(inner.bottom() - e.y));
+            }
+            // Eight steps, so that the pictures of the names can be used again.
+            let seen = (free / size * 8.).floor().clamp(-1., 8.) / 8.;
+            if seen <= 0. {
                 continue;
             }
             let crossed = route.windows(2).any(|s| {
@@ -333,7 +348,7 @@ pub(super) fn paint_map(
             } else if angle <= -std::f32::consts::FRAC_PI_2 + 0.01 {
                 angle += std::f32::consts::PI;
             }
-            names.paint(c, &name, (at, angle), size, ink);
+            names.paint(c, &name, (at, angle), size, ink.with_opacity(seen));
         }
     }
 }

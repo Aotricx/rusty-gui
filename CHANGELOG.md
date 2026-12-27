@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Glance cards** answer one question in a small, a medium and a large layout, and move their shapes when the size changes. `GlanceState` marks an old, lost or missing reading. `GlanceCard` is the frame for your own. [Glance cards for travel](docs/site/glance-travel.md)
+- **`Navigation`** gives directions turn by turn on a map drawn from your own streets. The arrow glides between positions, the map can turn with the heading, and a pressed step shows its place.
 - A link in a `MarkdownView` shows its hover at once when the wheel turns over it at the end of a page.
 - **`Tabs::with_sideways_scroll()`** keeps full page names in one row on phones. Swipe to browse while the page stays open. The gallery uses it on compact screens.
 - **`List::set_row_avatar_pair`** places two overlapping faces in a group row. The row keeps its usual keyboard and pointer actions.

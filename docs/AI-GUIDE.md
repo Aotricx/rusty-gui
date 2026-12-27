@@ -235,6 +235,14 @@ They open no microphone and play nothing: feed them, and take what the person as
 | Record a message | `RecordButton` | `with_mode(RecordMode::{Either, Toggle, Hold})`, `with_limit`, `RecordEvent::{Started, Stopped(length), Cancelled}` |
 | Captions word by word | `LiveCaptions` | `LiveCaptions::new([CaptionWord::new("Low", 0, 240)])`, `push`, `set_time`, `take_seek()` |
 
+### Glance Cards
+One subject in three real layouts: small (160 by 160), medium (340 by 160) and large (340 by 360). `with_size(GlanceSize::Small)` picks one, or the rectangle does. `set_state(GlanceState::{Live, Stale, Offline, Missing})` with your words shows how far a reading can be trusted. Guide: [glance-travel.md](site/glance-travel.md). See `examples/glance_travel.rs`.
+
+| Need | Widget | Key Constructors & Methods |
+|---|---|---|
+| Directions turn by turn on a drawn map | `Navigation` | `Navigation::new(StreetMap::new(streets), route).with_steps(steps)`, `set_progress(meters)` with every position, `set_speed`, `set_summary`, `with_heading_up(true)`, `take_preview()` |
+| Your own subject in the same frame | `GlanceCard` | `begin(bounds, ctx)` returns the size, `part(key, place, ctx)` moves a part between sizes, `paint_card`, `paint_picture`, `paint_words`, `advance` on a tick |
+
 ### Places and scenes
 Guide: [scenes.md](site/scenes.md). See `examples/scenes.rs`.
 
