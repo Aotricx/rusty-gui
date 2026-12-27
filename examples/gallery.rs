@@ -84,7 +84,18 @@ impl Navigation {
         };
         let slot = |columns: usize, margin: f32| (width - 2. * margin + gap) / columns as f32 - gap;
         let single = slot(SECTIONS.len(), s.s8);
-        if SECTIONS.iter().all(|&(_, full, _)| measure(full) <= single) {
+        // Tabs shares spare width with long names when the entire set fits.
+        let all: f32 = SECTIONS
+            .iter()
+            .map(|&(_, full, _)| {
+                (font::measure_text(full, size, FontWeight::Medium).width + 2. * s.s3)
+                    .max(ctx.control_height())
+                    + gap
+            })
+            .sum();
+        if all - gap <= width - 2. * s.s8
+            || SECTIONS.iter().all(|&(_, full, _)| measure(full) <= single)
+        {
             return Self::Full;
         }
         let narrow = SECTIONS
@@ -98,6 +109,8 @@ impl Navigation {
             SECTIONS.len().div_ceil(2)
         } else if narrow <= slot(5, s.s3) {
             // Rows of five.
+            SECTIONS.len().div_ceil(2)
+        } else if narrow <= slot(5, s.s3) {
             5
         } else {
             4
@@ -1206,7 +1219,12 @@ impl Panel {
                         // The browser scrolls its own content. Keep the footer on screen
                         // whenever the toolbar and a usable preview will both fit.
                         let available = viewport_height - 2. * s.s5;
-                        let minimum = t.control_heights.touch * 12.;
+                        let minimum = t.control_heights.touch
+                            * if ctx.compact && matches!(item, Item::Browser(_)) {
+                                11.
+                            } else {
+                                12.
+                            };
                         // On shorter phones the header already has to scroll.
                         // Give the file grid room to move with the page.
                         if !ctx.compact
@@ -1873,7 +1891,7 @@ impl Widget for GalleryApp {
             .max(font::line_height(t.type_scale.display));
         // On a phone the page takes its header along, which would fill half of the screen.
         let gone = if ctx.compact { self.scroll } else { 0. };
-        let y = window.y + s.s4 - gone;
+        let y = window.y + if ctx.compact { s.s2 } else { s.s4 } - gone;
         let loose = Constraints::loose(Size::new(width, h));
         let button = self.mode.measure(loose, ctx);
         let mode = Rect::new(x + width - button.width, y, button.width, h);
@@ -1893,7 +1911,7 @@ impl Widget for GalleryApp {
         let title = Rect::new(x, y, badge.x - x - s.s2, h);
         let nav = Rect::new(
             x,
-            y + h + s.s3,
+            y + h + if ctx.compact { s.touch_gap } else { s.s3 },
             width,
             if wrapped {
                 self.tabs.measure(limits(width), ctx).height
@@ -1986,7 +2004,7 @@ impl Widget for GalleryApp {
         self.samples.tooltip.set_viewport(self.body);
         let mut body = LayoutNode::new(self.body_id, "Examples", WidgetRole::Container, self.body)
             .with_clip_policy(ClipPolicy::ScrollViewport);
-        let start = under + s.s5 + gone - self.scroll;
+        let start = under + if ctx.compact { s.s2 } else { s.s5 } + gone - self.scroll;
         let mut y = start;
         let mut bottom = start;
         for (i, panels) in self.pages[page].iter_mut().enumerate() {
