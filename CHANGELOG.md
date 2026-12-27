@@ -15,6 +15,7 @@
 - **Group scheduling** `Availability::with_people` shows busy times by person and offers common openings. [Studio](docs/site/studio.md)
 - **`SeriesChart::funnel`** shows how many people go on from stage to stage, and names the stage that loses the most.
 - `SeriesChart::goals` compares actuals with optional goals. A check means reached. Use `most_behind_first()` to order by shortfall. Selection indices still refer to the input.
+- **`DaylightPanel`** draws the path from sunrise to sunset and counts daylight across midnight.
 - **`WorldClock`** compares local dates and analogue clocks with local calling hours. The weather strip uses softer clouds and hides the sun behind precipitation.
 - **`WeatherPanel`** shows the forecast in a strip of local hours. Choose an hour to see the sky and temperature in the local scale. See [Places and scenes](docs/site/scenes.md).
 - **A `List` with rows that open.** `ListRowItem::branch` gives a row an arrow and `at_depth` sets those below it further in, as the messages of a conversation. Right and Left open, close and go in and out, and `List::take_toggle` tells the application which rows to add. `ListRowItem` has two new fields, `depth` and `expanded`: code that lists all of them needs `..Default::default()`.

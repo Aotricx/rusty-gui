@@ -238,3 +238,16 @@ fn compare_clocks_with_custom_calling_hours() {
         }
     }
 }
+
+#[test]
+fn daylight_handles_a_sunset_after_midnight() {
+    let days = [
+        SunDay::new("Camp", 360, 1080, 720),
+        SunDay::new("North", 240, 60, 30),
+        SunDay::new("Bay", 390, 1140, 1250),
+    ];
+    assert_eq!(days[1].duration_minutes(), 1260);
+    assert!(days[1].is_daylight());
+    assert!(!days[2].is_daylight());
+    exercise(days, ["12h 00m", "21h 00m", "12h 30m"]);
+}
