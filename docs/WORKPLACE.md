@@ -213,3 +213,10 @@ Choose **Background** under **Appearance**. Preview a gallery picture, turn it
 on behind the pages and adjust its strength or add a soft tint. Changes can
 fade between pictures when reduced motion is off. **Reset background** puts
 the plain surface back.
+
+## Updating extensions
+
+In **Extensions**, choose **Refresh** to check the catalog. **Update all** includes
+installed extensions hidden by a filter. The first batch loses the Quick polls
+download. Choose **Retry update** to finish that one. A disabled extension stays
+off after an update.

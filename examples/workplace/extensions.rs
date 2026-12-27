@@ -176,11 +176,19 @@ struct Download {
     id: Id,
     elapsed: f32,
     bar: Shared<ProgressBar>,
+    interrupt: bool,
 }
 
 pub struct Extensions {
     desk: Desk,
     columns: Shared<PageColumns>,
+    check: Shared<Button>,
+    update_all: Shared<Button>,
+    retry_update: Shared<Button>,
+    checking: Option<f32>,
+    checked: bool,
+    interrupted: Option<Id>,
+    progress: Shared<ProgressBar>,
     search: Shared<SearchField>,
     kind: Shared<PickList>,
     kinds: Vec<Id>,
@@ -226,9 +234,17 @@ impl Extensions {
             .with_gap(s.s2)
             .push(search.clone())
             .push(kind.clone());
+        let check = shared(Button::new("Refresh"));
         let store = Column::new()
             .with_gap(s.s4)
-            .push(PageHeader::new("Extensions"))
+            .push_sized(
+                Row::new()
+                    .with_align(Alignment::Center)
+                    .with_gap(s.s2)
+                    .push_sized(PageHeader::new("Extensions"), rest())
+                    .push(check.clone()),
+                rest(),
+            )
             .push_sized(filters, rest())
             .push_sized(results.clone(), rest());
         let columns = shared(
@@ -247,6 +263,13 @@ impl Extensions {
         let screen = Self {
             desk,
             columns: columns.clone(),
+            check,
+            update_all: shared(Button::new("Update all")),
+            retry_update: shared(Button::new("Retry update")),
+            checking: None,
+            checked: false,
+            interrupted: None,
+            progress: shared(ProgressBar::new(0., DOWNLOAD_MS).with_label("Update progress")),
             search,
             kind,
             kinds,
@@ -387,7 +410,130 @@ impl Extensions {
         put(&self.detail, Scrollable::new(page(detail, 640.)));
     }
 
+    fn download(&mut self, id: Id, batch: bool) {
+        let data = self.desk.store.borrow();
+        let Some(e) = data.extension(id) else { return };
+        if !data.online
+            || (e.installed && e.newer.is_none())
+            || self.downloads.iter().any(|job| job.id == id)
+        {
+            return;
+        }
+        let verb = if e.installed {
+            "Updating"
+        } else {
+            "Installing"
+        };
+        let label = format!("{verb} {}", e.name);
+        self.downloads.push(Download {
+            id,
+            elapsed: 0.,
+            bar: shared(ProgressBar::new(0., DOWNLOAD_MS).with_label(label)),
+            // The sample store loses one package on the first batch.
+            interrupt: batch && id == "polls",
+        });
+        self.progress.borrow_mut().set_value(0.);
+        if self.interrupted == Some(id) {
+            self.interrupted = None;
+        }
+    }
+
+    fn catalog(&mut self) {
+        if !self.desk.store.borrow().online {
+            return;
+        }
+        if self.check.borrow_mut().was_clicked() && self.downloads.is_empty() {
+            self.checking = Some(0.);
+            self.refresh();
+        }
+        if self.update_all.borrow_mut().was_clicked() {
+            let ids: Vec<_> = self
+                .desk
+                .store
+                .borrow()
+                .extensions
+                .iter()
+                .filter(|e| e.installed && e.newer.is_some())
+                .map(|e| e.id)
+                .collect();
+            for id in ids {
+                self.download(id, true);
+            }
+            self.refresh();
+        }
+        if self.retry_update.borrow_mut().was_clicked() {
+            if let Some(id) = self.interrupted {
+                self.download(id, false);
+                self.refresh();
+            }
+        }
+    }
+
+    fn summary(&self, data: &Data) -> Column {
+        let s = space();
+        let mut row = Row::new().with_gap(s.s2).with_align(Alignment::Center);
+        let content = Column::new().with_gap(s.s3);
+        if !data.online {
+            return content
+                .push_sized(Notice::new("Offline", "Browsing saved extensions."), rest());
+        }
+        if !self.downloads.is_empty() {
+            return content.push_sized(self.progress.clone(), rest());
+        }
+        if self.checking.is_some() {
+            return content.push(Text::new("Checking for updates").tone(Tone::Neutral));
+        }
+        if let Some(e) = self
+            .interrupted
+            .and_then(|id| data.extension(id))
+            .filter(|e| e.installed && e.newer.is_some())
+        {
+            row = row
+                .push_sized(
+                    Text::new(format!("{} could not update", e.name)).tone(Tone::Danger),
+                    rest(),
+                )
+                .push(self.retry_update.clone());
+        } else {
+            let count = data
+                .extensions
+                .iter()
+                .filter(|e| e.installed && e.newer.is_some())
+                .count();
+            if count == 0 {
+                return if self.checked {
+                    content.push(Text::new("All up to date").tone(Tone::Neutral))
+                } else {
+                    content
+                };
+            }
+            let noun = if count == 1 { "update" } else { "updates" };
+            let label = if self.checked {
+                format!("{count} {noun} found")
+            } else {
+                format!("{count} {noun} available")
+            };
+            row = row
+                .push_sized(Text::new(label).tone(Tone::Neutral), rest())
+                .push(self.update_all.clone());
+        }
+        content.push_sized(row, rest())
+    }
+
     fn advance(&mut self, root: &mut Root, event: &Event) {
+        if let Some(elapsed) = &mut self.checking {
+            if let Event::Tick { dt_ms } = event {
+                *elapsed += dt_ms;
+            }
+            if *elapsed >= CHUNK_MS * 5. {
+                self.checking = None;
+                self.checked = true;
+                self.refresh();
+                root.repaint();
+            } else {
+                root.request_tick();
+            }
+        }
         if self.downloads.is_empty() || !self.desk.store.borrow().online {
             return;
         }
@@ -400,6 +546,12 @@ impl Extensions {
                 if job.elapsed < DOWNLOAD_MS {
                     return true;
                 }
+                if job.interrupt {
+                    self.interrupted = Some(job.id);
+                    data.changed();
+                    return false;
+                }
+                self.checked = true;
                 if self.failed == Some(job.id) {
                     self.failed = None;
                 }
@@ -414,6 +566,9 @@ impl Extensions {
                 });
                 false
             });
+            if let Some(last) = self.downloads.last() {
+                self.progress.borrow_mut().set_value(last.elapsed);
+            }
             root.repaint();
         }
         if !self.downloads.is_empty() {
@@ -424,6 +579,7 @@ impl Extensions {
 
 impl Screen for Extensions {
     fn react(&mut self, root: &mut Root, event: &Event) {
+        self.catalog();
         if self.empty.borrow_mut().was_clicked() {
             self.search.borrow_mut().set_value("");
             self.kind.borrow_mut().set_selected(0);
@@ -478,21 +634,8 @@ impl Screen for Extensions {
                     .change_extension(id, |e| e.on = on);
             }
             if self.install.borrow_mut().was_clicked() || self.update.borrow_mut().was_clicked() {
-                let target = self.desk.store.borrow().extension(id).cloned();
-                if let Some(e) = target {
-                    let verb = if e.installed {
-                        "Updating"
-                    } else {
-                        "Installing"
-                    };
-                    let label = format!("{verb} {}", e.name);
-                    self.downloads.push(Download {
-                        id,
-                        elapsed: 0.,
-                        bar: shared(ProgressBar::new(0., DOWNLOAD_MS).with_label(label)),
-                    });
-                    self.refresh();
-                }
+                self.download(id, false);
+                self.refresh();
             }
             if self.cancel.borrow_mut().was_clicked() {
                 self.downloads.retain(|job| job.id != id);
@@ -504,11 +647,17 @@ impl Screen for Extensions {
 
     fn refresh(&mut self) {
         let data = self.desk.store.borrow();
+        if !data.online {
+            self.checking = None;
+        }
         if !data.online && !self.downloads.is_empty() {
             self.downloads.clear();
             self.desk
                 .trouble("Download stopped. Reconnect and try again.");
         }
+        self.check
+            .borrow_mut()
+            .set_disabled(!data.online || self.checking.is_some() || !self.downloads.is_empty());
         let query = self.search.borrow().value().trim().to_lowercase();
         let kind = self.kind.borrow().selected().unwrap_or(0);
         let mut grid = Grid::fitting(320.).with_gap(space().s3);
@@ -538,11 +687,7 @@ impl Screen for Extensions {
             grid = grid.push(card.clone());
             self.cards.push((e.id, card));
         }
-        let mut content = Column::new().with_gap(space().s3);
-        if !data.online {
-            content =
-                content.push_sized(Notice::new("Offline", "Browsing saved extensions."), rest());
-        }
+        let mut content = self.summary(&data);
         if data.extensions.is_empty() {
             content = content.push_sized(
                 EmptyState::new("No extensions yet", "New extensions will appear here."),

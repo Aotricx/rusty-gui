@@ -1209,15 +1209,18 @@ fn extensions() -> Vec<Extension> {
                 true,
             )
         },
-        ext(
-            "polls",
-            "Quick polls",
-            "Edsger Dijkstra",
-            "Chat",
-            "Ask a question in a chat and see the answers as bars.",
-            &["Write in chats you choose"],
-            true,
-        ),
+        Extension {
+            newer: Some("Summer"),
+            ..ext(
+                "polls",
+                "Quick polls",
+                "Edsger Dijkstra",
+                "Chat",
+                "Ask a question in a chat and see the answers as bars.",
+                &["Write in chats you choose"],
+                true,
+            )
+        },
         ext(
             "labels",
             "Label printer",
