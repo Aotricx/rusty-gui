@@ -1,10 +1,10 @@
 //! A car at its charger. The body of the car is the gauge: it is filled as far as the battery.
 use super::home_parts::{
-    Act, Controls, Deed, Sign, along, card_access, card_methods, draw_sign, ink_on, light, paper,
-    run_along, shape, sign_disc, text, tick, warm, well,
+    Act, BUTTON, Controls, Deed, PICTURE, Sign, Story, Told, Wants, along, card_access,
+    card_methods, draw_sign, ink_on, light, paper, run_along, shape, sign_disc, tick, warm, well,
 };
 use super::{GlanceCard, GlanceSize, GlanceState};
-use crate::{AccessAction, font, prelude::*, theme_presets::data_color};
+use crate::{AccessAction, prelude::*, theme_presets::data_color};
 
 /// What the cable does.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -65,10 +65,6 @@ impl Default for CarWords {
     }
 }
 
-const PICTURE: usize = 0;
-const TITLE: usize = 1;
-const DETAIL: usize = 2;
-const BUTTON: usize = 3;
 const LIMIT: usize = 4;
 
 /// The battery of a car in three sizes. The body of the car fills up, and light runs along the
@@ -110,17 +106,9 @@ pub struct CarCharge {
     waited: f32,
     lively: bool,
     shown: bool,
-    places: Places,
+    places: Story,
 }
-#[derive(Clone, Copy, Debug, Default)]
-struct Places {
-    title: Rect,
-    detail: Rect,
-    range: Rect,
-    facts: Rect,
-    limit: Rect,
-    button: Rect,
-}
+
 impl CarCharge {
     /// A car whose battery is `level` percent full.
     pub fn new(name: impl Into<String>, level: f64) -> Self {
@@ -146,7 +134,7 @@ impl CarCharge {
             waited: 0.,
             lively: true,
             shown: false,
-            places: Places::default(),
+            places: Story::default(),
         }
     }
     /// What the cable does.
@@ -274,7 +262,7 @@ impl CarCharge {
             }
             Act::Drag(_, pos) => {
                 self.before.get_or_insert(limit);
-                let part = along(self.places.limit, pos.x) * 100.;
+                let part = along(self.places.bar, pos.x) * 100.;
                 self.limit = Some(self.fit((part / 5.).round() * 5.));
             }
             Act::Drop(_) => {
@@ -351,61 +339,19 @@ impl CarCharge {
     }
 
     fn arrange(&mut self, r: Rect, ctx: &UiContext<'_>) {
-        let t = ctx.theme;
-        let (s, a) = (t.spacing, t.type_scale);
-        let size = self.card.begin(r, ctx);
-        let margin = GlanceCard::margin(t);
-        let (area, inner) = (r.inset(Insets::all(margin)), self.card.content(t));
-        let small = size == GlanceSize::Small;
-        let disc = t.control_heights.md;
-        let first = font::line_height(match size {
-            GlanceSize::Small => a.copy_lg,
-            GlanceSize::Medium => a.display,
-            GlanceSize::Large => a.heading,
-        });
-        let second = font::line_height(if small { a.meta } else { a.copy });
-        let words = first + s.s0_5 + second;
-        let mut p = Places::default();
-        let (picture, y, wide);
-        match size {
-            GlanceSize::Small => {
-                y = inner.bottom() - words;
-                wide = inner.width;
-                picture = Rect::new(area.x, area.y, area.width, y - s.s2 - area.y);
-            }
-            GlanceSize::Medium => {
-                let left = (area.width * 0.39).round();
-                picture = Rect::new(area.x + left, area.y, area.width - left, area.height);
-                y = inner.y;
-                wide = picture.x - s.s3 - inner.x;
-                p.range = Rect::new(inner.x, y + words + s.s0_5, wide, second);
-                p.button = Rect::new(inner.x, inner.bottom() - disc, disc, disc);
-            }
-            GlanceSize::Large => {
-                let mut bottom = inner.bottom();
-                if self.limit.is_some() {
-                    let bar = ctx.control_height();
-                    p.limit = Rect::new(inner.x, bottom - bar, inner.width, bar);
-                    bottom = p.limit.y - s.s4;
-                }
-                let high = font::line_height(a.copy_lg) + font::line_height(a.meta);
-                p.facts = Rect::new(inner.x, bottom - high, inner.width, high);
-                y = p.facts.y - s.s3 - words;
-                wide = inner.width - disc - s.s3;
-                picture = Rect::new(area.x, area.y, area.width, y - s.s3 - area.y);
-                p.button = Rect::new(inner.right() - disc, y + (words - disc) * 0.5, disc, disc);
-            }
-        }
-        p.title = Rect::new(inner.x, y, wide, first);
-        p.detail = Rect::new(inner.x, y + first + s.s0_5, wide, second);
-        for (key, place) in [(PICTURE, picture), (TITLE, p.title), (DETAIL, p.detail)] {
-            self.card.part(key, place, ctx);
-        }
-        if !p.button.is_empty() {
-            self.card.part(BUTTON, p.button, ctx);
-        }
+        let bar = self.limit.map_or(0., |_| ctx.control_height());
+        let p = Story::arrange(
+            &mut self.card,
+            r,
+            ctx,
+            Wants {
+                bar,
+                beside: Some(0.),
+                small_button: false,
+            },
+        );
         self.places = p;
-
+        let disc = p.button.height;
         let (usable, can) = (self.usable(), self.can_switch());
         self.controls.start();
         let room = ((ctx.control_height() - disc) * 0.5).max(0.);
@@ -419,7 +365,7 @@ impl CarCharge {
             let [low, high] = self.limits;
             let deed = Deed::Turn([limit, low, high, 5.], format!("{limit:.0}%"));
             let name = &self.words.limit;
-            self.controls.add(LIMIT, p.limit, name, deed, usable);
+            self.controls.add(LIMIT, p.bar, name, deed, usable);
         }
     }
 
@@ -623,40 +569,25 @@ impl CarCharge {
         }
     }
 
-    fn paint_facts(&self, c: &mut Canvas<'_>, t: &Theme, seen: f32) {
-        let (r, a) = (self.places.facts, t.type_scale);
-        if r.is_empty() {
-            return;
-        }
-        let ink = self.card.state().ink(t).with_alpha(seen);
-        let muted = t.palette.muted.with_alpha(seen);
+    fn facts<'a>(&'a self, limit: &'a str) -> Vec<(String, &'a str)> {
         let known = self.card.state().has_value();
         let w = &self.words;
-        // The limit follows the hand here, where the hand does not cover it.
-        let limit = self.limit.filter(|_| known);
-        let limit = limit.map(|v| format!("{} {v:.0}%", w.limit));
         let ready = self.ready.filter(|_| self.plug == CarPlug::Charging);
         let ready = ready.map(|m| crate::locale::current().minutes(m));
-        let facts: Vec<_> = [
-            (Some(self.say_level()), limit.as_ref().unwrap_or(&w.battery)),
-            (self.range.clone().filter(|_| known), &w.range),
-            (ready.filter(|_| known), &w.ready),
+        // The limit follows the hand here, where the hand does not cover it.
+        let level = if limit.is_empty() { &w.battery } else { limit };
+        [
+            (Some(self.say_level()), level),
+            (self.range.clone().filter(|_| known), w.range.as_str()),
+            (ready.filter(|_| known), w.ready.as_str()),
         ]
         .into_iter()
         .filter_map(|(value, word)| Some((value?, word)))
-        .collect();
-        let step = r.width / 3.;
-        let high = font::line_height(a.copy_lg);
-        for (i, (value, word)) in facts.iter().enumerate() {
-            let cell = Rect::new(r.x + step * i as f32, r.y, step - t.spacing.s2, high);
-            text(c, cell, value, (a.copy_lg, FontWeight::SemiBold), ink, 0.);
-            let below = Rect::new(cell.x, cell.bottom(), cell.width, r.height - high);
-            text(c, below, word, (a.meta, FontWeight::Regular), muted, 0.);
-        }
+        .collect()
     }
     /// One bar for the charge and the limit: strong up to the charge, pale up to the limit.
     fn paint_limit(&self, c: &mut Canvas<'_>, ctx: &UiContext<'_>, seen: f32) {
-        let r = self.places.limit;
+        let r = self.places.bar;
         let Some(limit) = self.limit.filter(|_| !r.is_empty()) else {
             return;
         };
@@ -755,45 +686,26 @@ impl Widget for CarCharge {
     }
     fn paint(&self, c: &mut Canvas<'_>, ctx: &UiContext<'_>) {
         let t = ctx.theme;
-        let (p, a) = (&t.palette, t.type_scale);
-        let size = self.card.size();
         let seen = self.seen(t);
         self.card.paint_card(c, t);
         let picture = self.card.drawn(PICTURE);
         self.card
             .paint_picture(c, picture, None, t, |c, r| self.paint_scene(c, r, t));
-        let (title, detail) = (self.card.drawn(TITLE), self.card.drawn(DETAIL));
-        let (first, font) = match size {
-            GlanceSize::Small => (self.say_level(), a.copy_lg),
-            GlanceSize::Medium => (self.say_level(), a.display),
-            GlanceSize::Large => (self.name.clone(), a.heading),
+        let ready = self.say_ready();
+        let told = Told {
+            name: self.name.clone(),
+            value: self.say_level(),
+            short: ready.clone().unwrap_or_else(|| self.status().to_owned()),
+            // When it is ready, or how far it goes.
+            more: ready.or_else(|| self.range.clone()).unwrap_or_default(),
+            detail: self.detail(),
         };
-        let second = match size {
-            GlanceSize::Small => self.say_ready().unwrap_or_else(|| self.status().to_owned()),
-            GlanceSize::Medium => self.name.clone(),
-            GlanceSize::Large => self.detail(),
-        };
-        let ink = if size == GlanceSize::Large {
-            p.text
-        } else {
-            self.card.state().ink(t)
-        };
-        text(c, title, &first, (font, FontWeight::SemiBold), ink, 0.);
-        let font = if size == GlanceSize::Small {
-            a.meta
-        } else {
-            a.copy
-        };
-        self.card.paint_detail(c, detail, &second, font, p.muted, t);
-        self.paint_facts(c, t, seen);
-        // In Medium: when it is ready, or how far it goes.
+        self.places.paint(c, &self.card, &told, t, seen);
         let known = self.card.state().has_value();
-        let more = self.say_ready().or_else(|| self.range.clone());
-        if let Some(more) = more.filter(|_| known && !self.places.range.is_empty()) {
-            let ink = p.muted.with_alpha(seen);
-            let font = (a.copy, FontWeight::Regular);
-            text(c, self.places.range, &more, font, ink, 0.);
-        }
+        let limit = self.limit.filter(|_| known);
+        let limit = limit.map_or_else(String::new, |v| format!("{} {v:.0}%", self.words.limit));
+        self.places
+            .paint_facts(c, &self.card, &self.facts(&limit), t, seen);
         self.paint_limit(c, ctx, seen);
         if !self.places.button.is_empty() {
             let look = self.controls.look(self.id, BUTTON, ctx);

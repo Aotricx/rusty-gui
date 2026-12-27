@@ -395,3 +395,234 @@ fn the_limit_counts_once_when_the_hand_lets_go() {
     h.press_key(Key::ArrowDown);
     assert_eq!(h.widget.take_change(), None);
 }
+
+fn air(value: f64) -> AirQuality {
+    AirQuality::new("Bedroom", value)
+        .with_scale([
+            AirBand::new("Good", 50.),
+            AirBand::new("Fair", 100.),
+            AirBand::new("Bad", 200.),
+        ])
+        .with_parts([
+            AirPart::new("Fine dust", "8 µg/m³", 0.2),
+            AirPart::new("CO₂", "900 ppm", 0.5),
+            AirPart::new("Ozone", "24 ppb", 0.1),
+        ])
+        .with_advice("Air the room soon")
+        .with_purifier(false)
+}
+
+#[test]
+fn air_stands_right_in_every_size_and_state() {
+    everywhere(|size, state| air(30.).with_size(size).with_state(state));
+    everywhere_moving(true, |size, state| {
+        air(180.).with_size(size).with_state(state)
+    });
+}
+
+#[test]
+fn a_value_belongs_to_the_step_it_does_not_exceed() {
+    for (value, name) in [(0., "Good"), (50., "Good"), (50.5, "Fair"), (900., "Bad")] {
+        assert_eq!(air(value).band(), Some(name), "{value}");
+    }
+    assert_eq!(AirQuality::new("Bedroom", 40.).band(), None);
+}
+
+#[test]
+fn the_purifier_switches_and_not_while_it_is_offline() {
+    for size in [GlanceSize::Medium, GlanceSize::Large] {
+        let mut h = host(air(30.).with_size(size), size);
+        h.click_on("Air purifier").unwrap();
+        assert_eq!(h.widget.take_purifier_change(), Some(true));
+        h.widget
+            .set_state(GlanceState::Offline("Not connected".into()));
+        h.layout();
+        let _ = h.click_on("Air purifier");
+        assert_eq!(h.widget.take_purifier_change(), None);
+    }
+}
+
+fn washer() -> Appliance {
+    Appliance::new(ApplianceKind::Washer, "Washer")
+        .with_run(ApplianceRun::Running)
+        .with_program([("Wash", 40.), ("Rinse", 20.), ("Spin", 12.)])
+        .with_left(24.)
+        .with_ready(1122)
+        .with_fact("40°", "Cotton")
+        .with_more_time(5.)
+}
+
+#[test]
+fn machines_stand_right_in_every_size_and_state() {
+    for kind in [ApplianceKind::Washer, ApplianceKind::Oven] {
+        let make = |run, size, state| {
+            let machine = Appliance::new(kind, "Machine").with_run(run);
+            let machine = machine.with_program([("Heat up", 10.), ("Bake", 35.)]);
+            let machine = machine.with_left(18.).with_ready(1122).with_more_time(5.);
+            machine.with_size(size).with_state(state)
+        };
+        everywhere_moving(true, |size, state| make(ApplianceRun::Running, size, state));
+        for run in [ApplianceRun::Idle, ApplianceRun::Paused, ApplianceRun::Done] {
+            everywhere(|size, state| make(run, size, state));
+        }
+    }
+}
+
+#[test]
+fn the_time_left_names_the_step() {
+    let mut machine = washer();
+    for (left, step) in [(72., "Wash"), (32.5, "Wash"), (32., "Rinse"), (0., "Spin")] {
+        machine.set_left(left);
+        assert_eq!(machine.step(), Some(step), "{left}");
+    }
+    machine.set_run(ApplianceRun::Done);
+    assert_eq!(machine.step(), None);
+}
+
+#[test]
+fn a_machine_waits_goes_on_and_gets_more_time() {
+    let size = GlanceSize::Large;
+    let mut h = host(washer().with_size(size), size);
+    h.click_on("Pause").unwrap();
+    assert_eq!(
+        h.widget.take_change(),
+        Some(ApplianceChange::Running(false))
+    );
+    h.click_on("Continue").unwrap();
+    assert_eq!(h.widget.take_change(), Some(ApplianceChange::Running(true)));
+    h.click_on("+5 min").unwrap();
+    assert_eq!(h.widget.take_change(), Some(ApplianceChange::MoreTime(5.)));
+    // Done: nothing is left to press.
+    h.widget.set_run(ApplianceRun::Done);
+    h.layout();
+    let _ = h.click_on("+5 min");
+    let _ = h.click_on("Continue");
+    assert_eq!(h.widget.take_change(), None);
+}
+
+fn door(lock: LockState) -> DoorLock {
+    DoorLock::new("Front door", lock)
+        .with_since(1362)
+        .with_log([LockEntry::new(1362, "Ada locked")])
+}
+/// Lets time go by in small steps.
+fn pass(h: &mut HeadlessHost<DoorLock>, ms: u32) {
+    for _ in 0..ms / 20 {
+        h.dispatch(&Event::Tick { dt_ms: 20. });
+    }
+    h.layout();
+}
+
+#[test]
+fn a_lock_stands_right_in_every_size_and_state() {
+    for lock in [LockState::Locked, LockState::Unlocked, LockState::Jammed] {
+        everywhere(|size, state| door(lock).with_size(size).with_state(state));
+    }
+    for lock in [LockState::Locking, LockState::Unlocking] {
+        everywhere_moving(true, |size, state| {
+            door(lock).with_size(size).with_state(state)
+        });
+    }
+    everywhere(|size, state| {
+        let open = door(LockState::Unlocked).with_open(true);
+        open.with_size(size).with_state(state)
+    });
+}
+
+#[test]
+fn a_door_unlocks_only_after_a_whole_hold_by_hand_finger_or_key() {
+    let key = |key, down| {
+        let modifiers = Modifiers::default();
+        if down {
+            Event::KeyDown {
+                key,
+                modifiers,
+                keypad: false,
+            }
+        } else {
+            Event::KeyUp { key, modifiers }
+        }
+    };
+    let touch = |phase, pos| Event::Touch { id: 3, phase, pos };
+    for size in SIZES {
+        for way in ["hand", "finger", "key"] {
+            let mut h = host(door(LockState::Locked).with_size(size), size);
+            let tree = h.accessibility_tree();
+            let at = tree.find_by_name("Unlock").unwrap().bounds.center();
+            let (start, end) = match way {
+                "hand" => (down(at), up(at)),
+                "finger" => (touch(TouchPhase::Started, at), touch(TouchPhase::Ended, at)),
+                _ => {
+                    h.press_key(Key::Tab);
+                    (key(Key::Enter, true), key(Key::Enter, false))
+                }
+            };
+            h.dispatch(&start);
+            pass(&mut h, 600);
+            h.dispatch(&end);
+            pass(&mut h, 600);
+            assert_eq!(h.widget.take_change(), None, "{size:?} {way} let go early");
+            h.dispatch(&start);
+            pass(&mut h, 1000);
+            // The card waits for the lock, and what is still held does nothing more.
+            assert_eq!(h.widget.take_change(), Some(LockChange::Unlock), "{way}");
+            assert_eq!(h.widget.lock(), LockState::Unlocking);
+            h.widget.set_lock(LockState::Unlocked);
+            h.layout();
+            if way == "key" {
+                h.dispatch(&start);
+            }
+            pass(&mut h, 1200);
+            h.dispatch(&end);
+            assert_eq!(h.widget.take_change(), None, "{size:?} {way} went on");
+        }
+    }
+}
+
+#[test]
+fn one_press_locks_unless_the_door_stands_open() {
+    let size = GlanceSize::Medium;
+    let mut h = host(door(LockState::Unlocked).with_size(size), size);
+    h.click_on("Lock").unwrap();
+    assert_eq!(h.widget.take_change(), Some(LockChange::Lock));
+    assert_eq!(h.widget.lock(), LockState::Locking);
+    let _ = h.click_on("Lock");
+    assert_eq!(h.widget.take_change(), None, "asked twice");
+    let mut h = host(
+        door(LockState::Unlocked).with_open(true).with_size(size),
+        size,
+    );
+    let _ = h.click_on("Lock");
+    assert_eq!(h.widget.take_change(), None);
+}
+
+#[test]
+fn a_screen_reader_presses_twice_and_an_offline_lock_takes_nothing() {
+    let size = GlanceSize::Large;
+    let mut h = host(door(LockState::Locked).with_size(size), size);
+    for (name, asks) in [
+        ("Unlock", None),
+        ("Press again to unlock", Some(LockChange::Unlock)),
+    ] {
+        let id = h.accessibility_tree().find_by_name(name).unwrap().id;
+        h.perform_accessibility_action(id, &AccessAction::Press);
+        assert_eq!(h.widget.take_change(), asks, "{name}");
+    }
+    // The first press is forgotten after a while.
+    let mut h = host(door(LockState::Locked).with_size(size), size);
+    let id = h.accessibility_tree().find_by_name("Unlock").unwrap().id;
+    h.perform_accessibility_action(id, &AccessAction::Press);
+    pass(&mut h, 3000);
+    h.perform_accessibility_action(id, &AccessAction::Press);
+    assert_eq!(h.widget.take_change(), None);
+    let offline = GlanceState::Offline("Not connected".into());
+    let mut h = host(
+        door(LockState::Locked).with_size(size).with_state(offline),
+        size,
+    );
+    let tree = h.accessibility_tree();
+    let at = tree.find_by_name("Unlock").unwrap().bounds.center();
+    h.dispatch(&down(at));
+    pass(&mut h, 1200);
+    assert_eq!(h.widget.take_change(), None);
+}
