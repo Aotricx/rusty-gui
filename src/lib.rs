@@ -132,6 +132,7 @@ pub use theme_presets::{
     BUILTIN_PRESETS, DATA_PALETTE_LEN, ThemePreset, ThemeSelection, data_color,
 };
 pub use widget::{LayerEntry, LayerKind, LayerStack, Shared, UiContext, Widget, WidgetId, shared};
+pub use widgets::FileTarget;
 pub use widgets::ListAction;
 pub use widgets::MatrixView;
 pub use widgets::agent::quota_window::{QuotaWindow, ResetState};
@@ -196,7 +197,9 @@ pub use widgets::{
     VirtualList, VoiceCaption, VoiceEvent, VoiceSession, WindowRoot,
 };
 pub use widgets::{ConflictChoices, ConflictPart, ConflictSide, ReadingPosition, WidgetList};
+pub use widgets::{LogAction, LogRecord, LogView};
 pub use widgets::{RowAlign, RowAnchor, RowPositions, Suggestion, SuggestionGroup, SuggestionList};
+pub use widgets::{ThemeTile, ThemeTileAction};
 // Sound made visible.
 pub use widgets::{
     ActivityCalendar, AnimatedNumber, BarChart, BarDirection, Gauge, GaugeZone, GlowFrame,

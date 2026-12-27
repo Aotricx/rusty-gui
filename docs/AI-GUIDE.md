@@ -64,6 +64,7 @@ Pick the right built-in widget instead of hand-drawing chrome from scratch.
 | Vertical slider | `VerticalSlider` | `VerticalSlider::new(0.0, 100.0, 68.0)`, `value()` |
 | HSB color picker | `ColorPicker` | `ColorPicker::new(color)`, live 2D shade + hue slider + hex input |
 | Full theme switcher | `ThemeSelector` | `ThemeSelector::new().with_selection(sel)`, `take_changed()`, `active_theme()` |
+| Preview and favorite an appearance | [`ThemeTile`](../examples/gallery/theme_tile.rs) | Pass the preview palette, optionally `with_alternate`. Apply `take_action()` in the host, then refresh selection and favorite with `set_flags`. |
 
 Every host tells popups where the window ends, so menus, dropdowns, calendars, tooltips and popovers flip and scroll to stay inside it. Call `set_viewport(rect)` only to keep a popup inside a smaller pane; those bounds then win, however small, so never pass the bounds of a form or a scroll area. A widget with its own popup reads `overlay::window_viewport()`.
 
@@ -106,6 +107,7 @@ When fitting picker rows, use local heights for the header, search field and lis
 | Pointer / hover / opaque | `MouseArea<W>`, `Hover<W>`, `Opaque<W>` | Custom pointer actions, cursor overrides, event absorption |
 | Animations & wrappers | `Fade<W>`, `Slide<W>`, `Collapse<W>`, `Crossfade<A, B>`, `Transition` | Calm 120–240ms bounce-free wrappers, analytical `Spring`, `Keyframe`/`AnimationTimeline`, `stagger_delay`, `motion.reduced` |
 | Viewport & memoization | `Sensor`, `Lazy`, `Kept<W>`, `Component` | Viewport observation, memoized subtrees, kept panels of a window you draw yourself, local component state |
+| Keyed file actions | [`FileCollection`](../examples/gallery/file_collection.rs) | `set_keyed` preserves selection on rename and reorder. Use `item_at`, `bounds_for` and `take_context` for drag or menu targets. Existing indexed calls still work. |
 
 ### Phones & Tablets
 | Need | Widget | Key Constructors & Methods |
@@ -150,8 +152,8 @@ See [`examples/phone.rs`](../examples/phone.rs) for all of them in one app, and 
 | Scannable QR code | `QrCode` | `QrCode::new("https://example.com")` (versions 1–10, L/M/Q/H) |
 | Custom 2D vector canvas | `VectorCanvas` | Implement `CanvasProgram` with `PathBuilder`, `Fill`, `Stroke`, `GeometryCache` |
 | Vector icons | `Icon` | `Icon::new(IconName::Search)` (crisp 24-unit strokes) |
-| Resolve competing text | [`ConflictChoices`](../examples/conflict_choices.rs) | Interleave `ConflictPart::clean` with keyed alternatives. `set_parts` keeps decisions on unchanged text. `result()` returns None until every decision is made. |
-| Read a large sheet | [`MatrixView`](../examples/matrix_view.rs) | Supply `(rows, columns)` and a cell lookup. Use `reveal` to navigate, `take_selection()` to open a wrapping row reader, and `replace` for a new sheet. |
+| Resolve competing text | [`ConflictChoices`](../examples/gallery/conflict_choices.rs) | Interleave `ConflictPart::clean` with keyed alternatives. `set_parts` keeps decisions on unchanged text. `result()` returns None until every decision is made. |
+| Read a large sheet | [`MatrixView`](../examples/gallery/matrix_view.rs) | Supply `(rows, columns)` and a cell lookup. Use `reveal` to navigate, `take_selection()` to open a wrapping row reader, and `replace` for a new sheet. |
 
 ### Data Visualization & Agent Activity
 | Need | Widget | Key Constructors & Methods |
@@ -164,6 +166,7 @@ See [`examples/phone.rs`](../examples/phone.rs) for all of them in one app, and 
 | Heatmap / Uptime / Timeline | `Heatmap`, `UptimeStrip`, `Timeline` | Keyboard-navigable, WCAG-verified |
 | Loading placeholders | `Skeleton`, `SkeletonText` | Calm shimmer respecting `motion.reduced` |
 | Agent status & activity | `StatusDot`, `StatusPill`, `ActivityRail`, `AgentCard` | `ActivityState::{Idle, Queued, Working, NeedsInput, Done, Failed}` |
+| Follow an activity stream | [`LogView`](../examples/gallery/log_view.rs) | `append` new arrivals, `set_records` after a filter or expiry. Scrolling away pauses. `take_action` reports a detail or copy request with its key. |
 
 ### Characters & Reactions
 
@@ -299,12 +302,12 @@ If the canvas returns false, draw the software image there. Browser recording ta
 that path too. Stop the clock on loss of visibility and show a still for reduced motion.
 
 ### Overlays & Native Desktop
-| Editable modal | [`Dialog::with_form`](../examples/form_modal.rs) | Give the child and initial field ID to `with_form`. Share a layer stack with pickers. In `WindowRoot`, read `take_answer`, validate, then `close_dialog()`. Set `set_dialog_dirty(true)` to confirm discard. |
 
 | Need | Widget / API | Notes |
 |---|---|---|
 | Anchored popover | `Popover<T, C>` | Collision flipping/clamping + `LayerStack` |
 | Modal dialog / sheet | `Dialog`, `Sheet`, `PromptCard`, `Overlay` | Dirty-guard support, Escape/outside dismiss via `LayerStack`, smooth `open_animated(ctx)` entrances. As high as its words; `with_body_height(128.0)` keeps room for content you draw at `body_bounds()` |
+| Editable modal | [`Dialog::with_form`](../examples/gallery/form_modal.rs) | Give the child and initial field ID to `with_form`. Share a layer stack with pickers. In `WindowRoot`, read `take_answer`, validate, then `close_dialog()`. Set `set_dialog_dirty(true)` to confirm discard. |
 | Passive tooltip | `Tooltip` | Desktop hover + `:focus-visible`, never blocks clicks |
 | Files in a desktop app and in a browser | `FileDialog::new().choose_files()` -> `Reply<Vec<PickedFile>>`, `PickedFile::read(offset, len)`, `DropPayload::into_files()`, `SaveFile::in_downloads(name, size)`, `Transfer` for parts at once, progress, cancel and another try after a lost connection |
 | Native file picker | `FileDialog::new().pick_file()` / `save_file()` | macOS `NSOpenPanel`/`NSSavePanel` FFI |

@@ -100,6 +100,7 @@ pub use crate::tree::{
 pub use crate::widget::{
     LayerEntry, LayerKind, LayerStack, Shared, UiContext, Widget, WidgetId, shared,
 };
+pub use crate::widgets::FileTarget;
 pub use crate::widgets::ListAction;
 pub use crate::widgets::MatrixView;
 pub use crate::widgets::agent::quota_window::{QuotaWindow, ResetState};
@@ -168,9 +169,11 @@ pub use crate::widgets::{
 pub use crate::widgets::{
     ConflictChoices, ConflictPart, ConflictSide, ReadingPosition, WidgetList,
 };
+pub use crate::widgets::{LogAction, LogRecord, LogView};
 pub use crate::widgets::{
     RowAlign, RowAnchor, RowPositions, Suggestion, SuggestionGroup, SuggestionList,
 };
+pub use crate::widgets::{ThemeTile, ThemeTileAction};
 // Sound made visible.
 pub use crate::widgets::{
     ActivityCalendar, AnimatedNumber, BarChart, BarDirection, Gauge, GaugeZone, GlowFrame,

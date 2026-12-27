@@ -8,12 +8,20 @@ mod agent_pointer;
 mod agent_runs;
 #[path = "change_review.rs"]
 mod change_review;
-#[path = "conflict_choices.rs"]
+#[path = "gallery/conflict_choices.rs"]
 mod conflict_choices;
-#[path = "form_modal.rs"]
+#[path = "gallery/file_collection.rs"]
+mod file_collection;
+#[path = "gallery/form_modal.rs"]
 mod form_modal;
-#[path = "matrix_view.rs"]
+#[path = "gallery/log_view.rs"]
+mod log_view;
+#[path = "gallery/matrix_view.rs"]
 mod matrix_view;
+#[path = "common/responsive.rs"]
+mod responsive;
+#[path = "gallery/theme_tile.rs"]
+mod theme_tile;
 #[path = "thread_sidebar.rs"]
 mod thread_sidebar;
 
@@ -2445,8 +2453,11 @@ type Example = fn() -> Result<(), Box<dyn std::error::Error>>;
 fn standalone(route: &str) -> Option<Example> {
     match route {
         "conflict_choices" => Some(conflict_choices::main),
+        "file_collection" => Some(file_collection::main),
         "form_modal" => Some(form_modal::main),
+        "log_view" => Some(log_view::main),
         "matrix_view" => Some(matrix_view::main),
+        "theme_tile" => Some(theme_tile::main),
         _ => None,
     }
 }
