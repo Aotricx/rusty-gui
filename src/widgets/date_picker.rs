@@ -161,7 +161,7 @@ const WEEK: [&str; 7] = ["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"];
 
 /// Editable date field with a calendar. The field, the first day of the week and the names follow
 /// [`crate::locale`]; a date typed as YYYY-MM-DD is understood everywhere. Arrow Down opens the
-/// calendar, Page Up/Down changes month and Enter commits the highlighted day.
+/// calendar. Page Up/Down changes month, Shift+Page Up/Down changes year and Enter commits the day.
 pub struct DatePicker {
     layer: Layer,
     field: TextBox,
@@ -421,7 +421,7 @@ impl DatePicker {
         }
         true
     }
-    fn navigate(&mut self, k: Key, ctx: &UiContext<'_>) -> bool {
+    fn navigate(&mut self, k: Key, shift: bool, ctx: &UiContext<'_>) -> bool {
         let d = self.cursor;
         let column = i32::from(locale::current().week_column(d.weekday()));
         self.cursor = match k {
@@ -431,8 +431,8 @@ impl DatePicker {
             Key::ArrowDown => d.add_days(7),
             Key::Home => d.add_days(-column),
             Key::End => d.add_days(6 - column),
-            Key::PageUp => d.add_months(-1),
-            Key::PageDown => d.add_months(1),
+            Key::PageUp => d.add_months(if shift { -12 } else { -1 }),
+            Key::PageDown => d.add_months(if shift { 12 } else { 1 }),
             Key::Enter | Key::Character(' ') => {
                 self.set_date(d);
                 return true;
@@ -469,7 +469,7 @@ impl DatePicker {
         };
         if let Some(by) = self.leaf.swipe(e, self.month) {
             if by != 0 {
-                self.navigate(if by < 0 { Key::PageUp } else { Key::PageDown }, ctx);
+                self.navigate(if by < 0 { Key::PageUp } else { Key::PageDown }, false, ctx);
             }
             return turned(by);
         }
@@ -477,7 +477,7 @@ impl DatePicker {
         let (next_response, next) = self.next.handle(e, &inactive);
         response = response.merge(next_response);
         if prev || next {
-            self.navigate(if prev { Key::PageUp } else { Key::PageDown }, ctx);
+            self.navigate(if prev { Key::PageUp } else { Key::PageDown }, false, ctx);
             return EventResponse::HANDLED_REPAINT;
         }
         for i in 0..self.count() {
@@ -632,7 +632,11 @@ impl Widget for DatePicker {
                     self.close();
                     response.needs_repaint = true;
                 }
-                Event::KeyDown { key, .. } if self.navigate(*key, ctx) => return focus,
+                Event::KeyDown { key, modifiers, .. }
+                    if self.navigate(*key, modifiers.shift, ctx) =>
+                {
+                    return focus;
+                }
                 Event::PointerDown { pos, .. }
                     if !popup.contains(*pos) && self.field.bounds().contains(*pos) =>
                 {
@@ -784,7 +788,15 @@ impl DatePicker {
         }
         let formats = locale::current();
         let title = formats.month_year(self.cursor);
-        label(c, self.header, &title, t.type_scale.copy_lg, p.text, true);
+        let fits = |size| {
+            crate::font::measure_text(&title, size, crate::FontWeight::Medium).width
+                <= self.header.width
+        };
+        let size = [t.type_scale.copy_lg, t.type_scale.copy]
+            .into_iter()
+            .find(|size| fits(*size))
+            .unwrap_or(t.type_scale.label);
+        label(c, self.header, &title, size, p.text, true);
         for (day, r) in formats.week().into_iter().zip(self.weekdays) {
             label(c, r, WEEK[day as usize], t.type_scale.label, p.muted, true)
         }
@@ -795,7 +807,15 @@ impl DatePicker {
                 ..self.cursor
             };
             let selected = Some(date) == chosen;
-            let inset = if ctx.compact { s.s2 } else { s.s1 };
+            // When seven columns squeeze the day buttons, give the digits the
+            // space normally reserved for the gutters around the highlight.
+            let inset = if day.bounds.width < ctx.control_height() {
+                s.s0_5
+            } else if ctx.compact {
+                s.s2
+            } else {
+                s.s1
+            };
             let r = day.bounds.inset(Insets::all(inset));
             let radii = CornerRadii::all(if t.radii.circle {
                 t.radii.pill
@@ -822,16 +842,24 @@ impl DatePicker {
             if day.pressed {
                 c.stroke_rounded_rect(r, radii, t.focus_width, ink)
             }
-            label(c, r, &date.day.to_string(), copy_size(ctx), ink, true);
+            label(
+                c,
+                day.bounds,
+                &date.day.to_string(),
+                copy_size(ctx),
+                ink,
+                true,
+            );
             if self.marked.binary_search(&date).is_ok() {
-                c.fill_circle(Point::new(r.center().x, r.bottom() + s.s1), s.s0_5, p.text)
+                let y = (r.bottom() + s.s1).min(day.bounds.bottom() - s.s0_5);
+                c.fill_circle(Point::new(r.center().x, y), s.s0_5, p.text)
             }
         }
     }
 }
 
 /// A persistent month calendar whose weeks begin where [`crate::locale`] says. Arrow keys move the cursor,
-/// Page Up and Page Down change month, and Enter selects the highlighted day.
+/// Page Up/Down changes month, Shift+Page Up/Down changes year and Enter selects the day.
 pub struct Calendar {
     grid: DatePicker,
     bounds: Rect,
@@ -934,8 +962,8 @@ impl Widget for Calendar {
         if self.bounds.is_empty() {
             return EventResponse::IGNORED;
         }
-        if let Event::KeyDown { key, .. } = e {
-            if ctx.is_focused(self.id()) && self.grid.navigate(*key, ctx) {
+        if let Event::KeyDown { key, modifiers, .. } = e {
+            if ctx.is_focused(self.id()) && self.grid.navigate(*key, modifiers.shift, ctx) {
                 return EventResponse::HANDLED_REPAINT;
             }
         }

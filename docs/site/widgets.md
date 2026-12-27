@@ -8,6 +8,10 @@ The demos on this page are the gallery application, compiled to WebAssembly and 
 
 Buttons, text entry, pickers, toggles and sliders. Text fields have selection, undo, clipboard, IME composition and a caret that blinks only while focused.
 
+When a text field still shows a word being composed, Tab accepts it in that field before moving on. Escape cancels the composition and restores the previous selection.
+
+Use `SecureInput` for passwords and keys. Each dot stands for one character, including a joined emoji, and Backspace removes that whole character. **Show** reveals only the current value. Loading another with `set_value` hides it again.
+
 ```demo
 route: controls
 title: Controls
@@ -21,6 +25,10 @@ Inputs & Actions
 ## Navigation, layout and containers
 
 Tabs and menus for moving around, containers for arranging children, and virtualized lists for long content. `VirtualList` lays out only the rows on screen, so a hundred thousand rows scroll smoothly.
+
+Pressing the trigger of an open `MenuButton` or `Popover` again with a screen reader closes it. Press a menu item or a button inside the popover to run its command.
+
+When `FileTree::set_children` refreshes a folder, selection follows the file by path. If it has gone, the folder becomes selected. A refresh during a click cancels the press.
 
 ```demo
 route: browser

@@ -20,7 +20,7 @@ caption: The gallery section, running here. The right code is 246 810. For the c
 | The first and the last day | [`DateRangePicker`](#daterangepicker) |
 | One of up to eight commands, quickly | [`CommandDial`](#commanddial) |
 
-For one line of text there is `TextBox`, for one day `DatePicker`, for one choice of many `PickList` and `ComboBox`.
+For one line of text there is `TextBox`, for one day `DatePicker`, for one choice of many `PickList` and `ComboBox`. On a narrow phone with large text, `DatePicker` and `Calendar` use the full width of each day to keep both digits visible.
 
 ## TagInput
 
@@ -80,7 +80,7 @@ if let Some(entered) = code.take_completed() {
 ```
 
 - **Letters.** `with_letters(true)` takes them too. Anything else is left out while typing.
-- **Secret codes.** `with_masked(true)` shows dots.
+- **Secret codes.** `with_masked(true)` shows dots and signals a secret field to the system keyboard. Debug output omits the digits even when the code is visible.
 - **Error.** The text stands below the cells and is read out. It goes with the next key.
 
 ## StarRating
@@ -166,9 +166,9 @@ if report.take_changed() {
 }
 ```
 
-- **Keyboard.** The arrow keys move by a day and a week, Page Up and Page Down by a month. Enter takes a day, and Escape takes the first one back.
+- **Keyboard.** The arrow keys move by a day and a week, Page Up and Page Down by a month. Hold Shift with Page Up or Page Down to move by a year in any calendar. Enter takes a day, and Escape takes the first one back.
 - **Region.** The first day of the week and the names follow the region of the person. `locale::current().date(range.start)` writes a day the same way for a text of your own, and `format_iso()` writes `2026-05-14`.
-- **Limits.** With a last day in the present month, the month before stands beside it, and the arrows stop at the limits. `SimpleDate::today()` is the day where the person is.
+- **Limits.** With a last day in the present month, the month before stands beside it, and the arrows stop at the limits. A preset is disabled if either end falls outside the limits. `SimpleDate::today()` is the day where the person is.
 
 ## CommandDial
 

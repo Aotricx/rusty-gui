@@ -364,19 +364,28 @@ impl FileTree {
     }
     /// Supplies children for a lazy folder and shows them.
     pub fn set_children(&mut self, path: &str, children: Vec<FileNode>) {
-        let target = self
+        let Some(folder) = self.find_path(path) else {
+            return;
+        };
+        // A refresh can put another file at the same child index. Remember names
+        // before replacing the branch, and never finish a click on a different row.
+        let selected = self
             .flat
-            .iter()
-            .map(|f| f.path.clone())
-            .find(|p| self.path_string(p) == path)
-            .or_else(|| self.find_path(path));
-        if let Some(p) = target {
-            if let Some(node) = self.node_mut(&p) {
-                node.children = unique_components(children, FileNode::name);
-                node.loaded = true;
-                node.failure = None;
+            .get(self.selected)
+            .filter(|f| f.path.starts_with(&folder) && f.path.len() > folder.len())
+            .map(|f| self.path_string(&f.path));
+        if let Some(node) = self.node_mut(&folder) {
+            node.children = unique_components(children, FileNode::name);
+            node.loaded = true;
+            node.failure = None;
+        }
+        self.pressed = None;
+        self.hover = None;
+        self.rebuild();
+        if let Some(selected) = selected {
+            if !self.select_path(&selected) {
+                self.select_path(path);
             }
-            self.rebuild();
         }
     }
     fn find_path(&self, path: &str) -> Option<Vec<usize>> {

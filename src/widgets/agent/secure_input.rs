@@ -110,9 +110,9 @@ impl SecureInput {
     pub fn value(&self) -> &str {
         &self.value
     }
-    /// Replaces the secret programmatically (for example from a keychain).
+    /// Replaces the secret programmatically (for example from a keychain) and hides it.
     pub fn set_value(&mut self, value: &str) {
-        wipe(&mut self.value);
+        self.clear();
         self.insert(value);
     }
     /// Whether nothing has been entered.
@@ -186,7 +186,7 @@ impl SecureInput {
         if self.revealed {
             self.value.clone()
         } else {
-            "•".repeat(self.value.chars().count())
+            "•".repeat(crate::text::segmentation::grapheme_count(&self.value))
         }
     }
     fn activate(&mut self, part: Part) {
@@ -554,7 +554,9 @@ impl Widget for SecureInput {
                 Key::Backspace if self.cur == Part::Field => {
                     if modifiers.meta || modifiers.alt || modifiers.ctrl {
                         self.clear();
-                    } else if self.value.pop().is_some() {
+                    } else if !self.value.is_empty() {
+                        let start = crate::text::prev_grapheme(&self.value, self.value.len());
+                        self.value.truncate(start);
                         self.changed = true;
                     }
                     self.blink.restart();

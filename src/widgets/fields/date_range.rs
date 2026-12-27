@@ -67,8 +67,8 @@ struct Month {
 ///
 /// Press the two days one after the other in any order, or drag from one to the other. The days
 /// that would be chosen are shown on the way. With the keyboard the arrow keys move by a day and
-/// a week, Page Up and Page Down by a month, Enter takes a day and Escape takes the first one
-/// back. Weeks and names follow the region of the person.
+/// a week. Page Up/Down moves by a month, or by a year with Shift. Enter takes a day and Escape
+/// takes the first one back. Weeks and names follow the region of the person.
 ///
 /// ```
 /// use rusty_gui::{DateRange, DateRangePicker, SimpleDate};
@@ -186,6 +186,10 @@ impl DateRangePicker {
     }
     fn allowed(&self, d: SimpleDate) -> bool {
         self.limits[0].is_none_or(|f| d >= f) && self.limits[1].is_none_or(|l| d <= l)
+    }
+    fn preset(&self, i: usize) -> Option<DateRange> {
+        let range = self.presets.get(i)?.1;
+        (self.allowed(range.start) && self.allowed(range.end)).then_some(range)
     }
     fn choose(&mut self, range: DateRange) {
         self.changed |= self.range != Some(range);
@@ -325,7 +329,7 @@ impl DateRangePicker {
     }
     fn hit(&self, p: Point) -> Option<Spot> {
         if let Some(i) = self.places.iter().position(|r| r.contains_half_open(p)) {
-            return Some(Spot::Preset(i));
+            return self.preset(i).map(|_| Spot::Preset(i));
         }
         for (r, spot) in self.arrows.iter().zip([Spot::Before, Spot::After]) {
             if r.contains_half_open(p) {
@@ -357,8 +361,7 @@ impl DateRangePicker {
             Spot::After if self.turns()[1] => self.month = self.month.add_months(1),
             Spot::Before | Spot::After => {}
             Spot::Preset(i) => {
-                if let Some((_, range)) = self.presets.get(i) {
-                    let range = *range;
+                if let Some(range) = self.preset(i) {
                     self.choose(range);
                     self.cursor = range.end;
                     self.reveal(range.end);
@@ -450,11 +453,9 @@ impl Widget for DateRangePicker {
             node.semantics = node.semantics.take().map(|s| s.disabled(!on));
         }
         for (i, (name, _)) in self.presets.iter().enumerate() {
-            nodes.push(button(
-                id.derived(10 + i as u32),
-                name.clone(),
-                self.places[i],
-            ));
+            let mut node = button(id.derived(10 + i as u32), name.clone(), self.places[i]);
+            node.semantics = node.semantics.map(|s| s.disabled(self.preset(i).is_none()));
+            nodes.push(node);
         }
         let shown = self.shown();
         for month in &self.months {
@@ -507,8 +508,11 @@ impl Widget for DateRangePicker {
         };
         let small = Self::small(ctx);
         for (i, ((name, range), place)) in self.presets.iter().zip(&self.places).enumerate() {
-            let chosen = self.open.is_none() && self.range == Some(*range);
-            let ground = if chosen {
+            let enabled = self.preset(i).is_some();
+            let chosen = enabled && self.open.is_none() && self.range == Some(*range);
+            let ground = if !enabled {
+                p.surface_sunken
+            } else if chosen {
                 p.selected
             } else {
                 p.surface_control
@@ -520,7 +524,8 @@ impl Widget for DateRangePicker {
                 (t.border_width(), p.border)
             };
             c.stroke_rounded_rect(*place, round, wide, edge);
-            label(c, *place, name, small, p.text, true);
+            let ink = if enabled { p.text } else { p.muted };
+            label(c, *place, name, small, ink, true);
         }
         let [before, after] = self.turns();
         for (place, spot, icon, on) in [
@@ -541,8 +546,20 @@ impl Widget for DateRangePicker {
             let Some(first) = month.first else { continue };
             let title = formats.month_year(first);
             let weight = FontWeight::SemiBold;
-            line_label(c, month.title, &title, copy, weight, p.text, true);
             let d = month.grid.width / 7.;
+            // Leave the two outside columns free for the month arrows.
+            let size =
+                if font::measure_text(&title, copy, weight).width > month.title.width - 2. * d {
+                    t.type_scale.label
+                } else {
+                    copy
+                };
+            line_label(c, month.title, &title, size, weight, p.text, true);
+            let weekday_size = if d < Self::cell(ctx) {
+                t.type_scale.label
+            } else {
+                small
+            };
             for (i, day) in formats.week().into_iter().enumerate() {
                 // The third of May 2026 is a Sunday.
                 let sample = SimpleDate {
@@ -557,7 +574,7 @@ impl Widget for DateRangePicker {
                 }
                 let w = month.weekdays;
                 let place = Rect::new(w.x + i as f32 * d, w.y, d, w.height);
-                label(c, place, &name, small, p.muted, true);
+                label(c, place, &name, weekday_size, p.muted, true);
             }
             let last = SimpleDate {
                 day: SimpleDate::days_in_month(first.year, first.month),
@@ -764,7 +781,8 @@ impl Widget for DateRangePicker {
                     ..EventResponse::IGNORED
                 }
             }
-            Event::KeyDown { key, .. } if ctx.is_focused(self.control.id) => {
+            Event::KeyDown { key, modifiers, .. } if ctx.is_focused(self.control.id) => {
+                let months = if modifiers.shift { 12 } else { 1 };
                 let day = self.cursor;
                 let column = i32::from(locale::current().week_column(day.weekday()));
                 let to = match key {
@@ -774,8 +792,8 @@ impl Widget for DateRangePicker {
                     Key::ArrowDown => day.add_days(7),
                     Key::Home => day.add_days(-column),
                     Key::End => day.add_days(6 - column),
-                    Key::PageUp => day.add_months(-1),
-                    Key::PageDown => day.add_months(1),
+                    Key::PageUp => day.add_months(-months),
+                    Key::PageDown => day.add_months(months),
                     Key::Enter | Key::Character(' ') => {
                         self.take(day);
                         day
