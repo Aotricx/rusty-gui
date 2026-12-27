@@ -305,10 +305,13 @@ impl Widget for RangeSlider {
             let i = usize::from(upper);
             let name = ["from", "to"][i];
             let (now, min, max) = if upper {
-                (self.high, self.low, self.max)
+                (self.high, self.low + self.gap, self.max)
             } else {
-                (self.low, self.min, self.high)
+                (self.low, self.min, self.high - self.gap)
             };
+            // An immovable handle still needs a non-empty numeric range for readers.
+            let min = f64::from(min.min(now));
+            let max = f64::from(max.max(now));
             let mut sem = Semantics::new(AccessRole::Slider);
             let mut description = Vec::new();
             if self.kept {
@@ -328,8 +331,8 @@ impl Widget for RangeSlider {
             sem.named(format!("{}, {name}", self.label))
                 .with_value(AccessValue::Number {
                     now: f64::from(now),
-                    min: f64::from(min),
-                    max: f64::from(max.max(min + f32::EPSILON)),
+                    min,
+                    max: max.max(min + f64::EPSILON * min.abs().max(1.)),
                     step: f64::from(self.step),
                     text: Some(self.cue(now).map_or_else(
                         || self.texts[i].clone(),

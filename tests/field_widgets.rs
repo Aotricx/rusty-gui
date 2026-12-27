@@ -720,3 +720,17 @@ fn a_later_cue_reopens_a_collapsed_cut() {
     click(&mut h, pos);
     assert_eq!(h.widget.range(), (60., 80.));
 }
+
+#[test]
+fn the_reader_announces_only_the_range_allowed_by_the_minimum_gap() {
+    let mut h = host(price(), 448, 160);
+    let tree = h.accessibility_tree();
+    for (name, limits) in [("Price, from", (0., 50.)), ("Price, to", (30., 100.))] {
+        let Some(rusty_gui::AccessValue::Number { min, max, .. }) =
+            tree.find_by_name(name).and_then(|n| n.value.as_ref())
+        else {
+            panic!("no slider for {name}");
+        };
+        assert_eq!((*min, *max), limits);
+    }
+}
