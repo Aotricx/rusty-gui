@@ -48,3 +48,26 @@ fn pressing_the_open_menu_trigger_by_name_never_runs_a_command() {
         assert!(!menu.borrow().is_open());
     });
 }
+
+#[test]
+fn pressing_the_open_popover_trigger_by_name_leaves_its_contents_alone() {
+    cases(|theme, compact| {
+        let popup = shared(Popover::new(Button::new("Options"), Button::new("Remove")));
+        let mut h = HeadlessHost::new(
+            Column::new().push(popup.clone()),
+            theme,
+            320,
+            260,
+            2.,
+            compact,
+        );
+        let trigger = popup.borrow().id();
+        h.layout();
+        h.perform_accessibility_action(trigger, &AccessAction::Press);
+        assert!(popup.borrow().is_open());
+        assert!(h.audit().is_empty());
+        h.perform_accessibility_action(trigger, &AccessAction::Press);
+        assert!(!popup.borrow_mut().content.was_clicked());
+        assert!(!popup.borrow().is_open());
+    });
+}

@@ -146,6 +146,9 @@ impl<T: Widget, C: Widget> Widget for Popover<T, C> {
     fn layout(&mut self, r: Rect, c: &UiContext<'_>) -> LayoutNode {
         self.anchor = r;
         let mut root = self.trigger.layout(r, c);
+        if let Some(trigger) = &mut root.semantics {
+            trigger.states.expanded = Some(self.open);
+        }
         if self.open {
             self.entrance.prepare(c);
             root.children.push(self.position(c));
@@ -182,17 +185,28 @@ impl<T: Widget, C: Widget> Widget for Popover<T, C> {
         action: &AccessAction,
         c: &UiContext<'_>,
     ) -> EventResponse {
-        // The popover shares the trigger's id: activating it toggles the popup, anything else
-        // (setting a value) is for the trigger itself.
-        let toggles = matches!(
-            action,
-            AccessAction::Press
-                | AccessAction::Expand
-                | AccessAction::Collapse
-                | AccessAction::Focus
-        );
-        if target == self.id() && toggles {
-            return crate::widget::keyboard_action(self, target, action, c);
+        if target == self.id() {
+            // Enter goes to the content while the popup is open. A press on the
+            // trigger must never run a command inside it.
+            match action {
+                AccessAction::Press | AccessAction::Collapse if self.open => {
+                    if self.popup.is_some() && !self.layer.top() {
+                        return EventResponse::IGNORED;
+                    }
+                    self.content
+                        .handle_event(&Event::FocusLost, &self.context(c));
+                    self.set_open(false);
+                    return EventResponse {
+                        request_focus: true,
+                        ..EventResponse::HANDLED_REPAINT
+                    };
+                }
+                AccessAction::Press | AccessAction::Expand if !self.open => {
+                    return crate::widget::keyboard_action(self, target, &AccessAction::Press, c);
+                }
+                AccessAction::Expand | AccessAction::Collapse => return EventResponse::IGNORED,
+                _ => return self.trigger.handle_accessibility_action(target, action, c),
+            }
         }
         if self.open {
             let ctx = self.context(c);

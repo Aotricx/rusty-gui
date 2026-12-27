@@ -24,7 +24,7 @@ Inputs & Actions
 
 Tabs and menus for moving around, containers for arranging children, and virtualized lists for long content. `VirtualList` lays out only the rows on screen, so a hundred thousand rows scroll smoothly.
 
-Pressing an open `MenuButton` again with a screen reader closes the menu. Press a menu item to run its command.
+Pressing the trigger of an open `MenuButton` or `Popover` again with a screen reader closes it. Press a menu item or a button inside the popover to run its command.
 
 ```demo
 route: browser
