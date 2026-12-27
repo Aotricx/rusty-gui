@@ -16,7 +16,7 @@ caption: Choose an hour to see the sky change over the valley.
 | Grow a habit garden from seven daily totals | [`HabitGarden`](#habitgarden) |
 | Seek by chapter in a podcast or audiobook | [`EpisodePlayer`](#episodeplayer) |
 | Choose a photo edit and compare it with the original | [`PhotoPicker`](#photopicker) |
-| Choose train or bus seats together by the window or aisle | [`SeatPicker`](#seatpicker) |
+| Choose seats in a coach, cinema, hall or plane | [`SeatPicker`](#seatpicker) |
 | Follow live sports scores, the game clock and the lead | [`Scoreboard`](#scoreboard) |
 
 For the panels that compare readings, data comes from your app. Call `set_pages` and redraw when they change.
@@ -206,7 +206,7 @@ Pass aligned, pre-rendered previews with the same aspect ratio. The picker does 
 
 ## SeatPicker
 
-Choose train or bus seats together by the window or aisle.
+Choose seats in a coach, cinema, hall or plane.
 
 ```shot
 name: widget-seats
@@ -225,11 +225,35 @@ coach.set_taken(["6A", "7B"]);
 coach.select(["7C", "7D"]);
 ```
 
-Tap a seat or move with the arrow keys and press Space or Enter to toggle it. Home and End find the first and last available seats. A single passenger can switch directly. For a full party, deselect one before adding another.
+Rows of exactly four places are a coach: two and two with an aisle between them and windows at both sides. Call `without_aisle` when four seats stand side by side.
 
-For two passengers, tap **Best 2 together** or Tab from the map and press Enter. This keeps the first possible choice and fills its neighbor, otherwise taking the first free pair in row order. It never crosses the aisle. Use `with_details` for short prices or classes. These labels do not affect ranking.
+Any other plan comes from rows of any length. Give the rows from front to back and each row from left to right. An empty string is a gap, a column that is empty in every row is an aisle, and a row without seats is a cross-aisle.
 
-Each row has two places on either side of the aisle. Use a unique short label per seat or an empty string for a gap. Refresh availability with `set_taken`. A lost seat also triggers `take_changed`. The app confirms reservations.
+```shot
+name: widget-hall
+frame: window
+alt: A cinema below its screen with row letters, two aisles and two selected seats
+```
+
+```rust
+use rusty_gui::prelude::*;
+
+let hall = SeatPicker::new("Screen 2", [
+    vec!["", "A2", "A3", "", "A4", "A5", ""],
+    vec!["B1", "B2", "B3", "", "B4", "B5", "B6"],
+])
+.with_front("Screen");
+```
+
+`with_front` names what the first row faces. `with_windows` marks the outermost places as window seats, for a plane or train. When every label in a row starts the same way, such as `A1` or `12F`, that letter or number is shown beside the row.
+
+A plan wider than the widget scrolls sideways inside it while the seats keep their size and the row letters stay. Swipe, drag with the mouse, scroll sideways or hold Shift with the wheel. Up and down still scroll the page.
+
+Tap a seat or move with the arrow keys and press Space or Enter to toggle it. The plan follows the keyboard. Home and End find the first and last available seats. A single passenger can switch directly. For a full party, deselect one before adding another.
+
+For two passengers, tap **Best 2 together** or Tab from the map and press Enter. This keeps a seat already chosen and fills its neighbor. Otherwise a coach gives the first free pair in row order and a hall the free pair nearest the middle. A pair never spans an aisle or gap. Use `with_details` for short prices or classes. These labels do not affect ranking.
+
+Use a unique short label per seat. Refresh availability with `set_taken`. A lost seat also triggers `take_changed`. The app confirms reservations.
 
 ## Scoreboard
 

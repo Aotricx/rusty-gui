@@ -796,3 +796,129 @@ fn a_panel_wraps_its_words_instead_of_cutting_them() {
     let day = SunDay::new("Today", 351, 1162, 570);
     painted_whole([day.clone(), day]);
 }
+
+/// Three rows of two blocks of six with an aisle between them.
+fn hall() -> SeatPicker {
+    let row = |letter: &str| {
+        let mut places: Vec<String> = (1..=12).map(|n| format!("{letter}{n}")).collect();
+        places.insert(6, String::new());
+        places
+    };
+    SeatPicker::new("Screen 2", ["A", "B", "C"].map(row)).with_front("Screen")
+}
+
+fn seat(node: &LayoutNode, name: &str) -> Option<Rect> {
+    if node.label == name {
+        return Some(node.bounds);
+    }
+    node.children.iter().find_map(|n| seat(n, name))
+}
+
+#[test]
+fn a_wide_hall_slides_under_a_finger_and_keeps_its_row_letters() -> Result<(), String> {
+    let mut phone = finger::Finger::new(hall(), Default::default());
+    let at = |phone: &mut finger::Finger<SeatPicker>, name: &str| {
+        seat(&phone.app.host.layout(), name).ok_or_else(|| format!("no seat {name}"))
+    };
+    let letter = |phone: &finger::Finger<SeatPicker>| {
+        phone.words().into_iter().find(|w| w.0 == "B").map(|w| w.1)
+    };
+    assert!(
+        phone.app.host.audit().is_empty(),
+        "{:?}",
+        phone.app.host.audit()
+    );
+    let before = at(&mut phone, "B6, aisle")?;
+    let next = at(&mut phone, "B7, aisle")?;
+    assert!(before.width >= 44. && before.height >= 44.);
+    assert!(
+        next.x - before.right() >= 24.,
+        "an aisle is wider than a gap"
+    );
+    let rail = letter(&phone).ok_or("no row letter")?;
+    // Upwards is the page's business.
+    phone.down(before.center().x, before.center().y);
+    phone.pull(0., -90.);
+    phone.settle();
+    assert_eq!(at(&mut phone, "B6, aisle")?.x, before.x);
+    phone.down(before.center().x, before.center().y);
+    phone.pull(-130., 0.);
+    phone.settle();
+    let after = at(&mut phone, "B6, aisle")?;
+    assert!(after.x < before.x - 90., "{before:?} {after:?}");
+    assert_eq!(letter(&phone), Some(rail));
+    assert!(
+        phone.app.host.widget.selected().is_empty(),
+        "a slide is no tap"
+    );
+    let next = at(&mut phone, "B7, aisle")?;
+    phone.tap(next.center().x, next.center().y);
+    phone.settle();
+    assert_eq!(phone.app.host.widget.selected(), ["B7"]);
+    assert!(phone.app.host.audit().is_empty());
+    Ok(())
+}
+
+#[test]
+fn keys_reach_every_seat_of_a_wide_hall_and_bring_it_into_view() -> Result<(), String> {
+    for theme in [Theme::default_dark(), Theme::default_light()] {
+        for compact in [true, false] {
+            let mut h = HeadlessHost::new(hall(), theme.clone(), 320, 420, 2., compact);
+            assert!(h.audit().is_empty(), "{:?}", h.audit());
+            let shown = |h: &mut HeadlessHost<SeatPicker>, name: &str| {
+                let layout = h.layout();
+                let map = seat(&layout, "Seat map").ok_or("no map")?;
+                let at = seat(&layout, name).ok_or("no seat")?;
+                assert!(
+                    at.x >= map.x && at.right() <= map.right(),
+                    "{name}: {at:?} {map:?}"
+                );
+                Ok::<_, String>(())
+            };
+            h.press_key(Key::Tab);
+            h.press_key(Key::End);
+            shown(&mut h, "C12")?;
+            h.press_key(Key::Home);
+            shown(&mut h, "A1")?;
+            h.press_key(Key::ArrowDown);
+            h.press_key(Key::Enter);
+            assert_eq!(h.widget.selected(), ["B1"]);
+            for _ in 0..6 {
+                h.press_key(Key::ArrowRight);
+            }
+            shown(&mut h, "B7, aisle")?;
+            h.press_key(Key::ArrowUp);
+            h.press_key(Key::Enter);
+            assert_eq!(h.widget.selected(), ["A7"]);
+            assert!(h.audit().is_empty(), "{:?}", h.audit());
+            // A screen reader may name a seat far out of view.
+            let far = h.accessibility_tree().find_by_name("C12").ok_or("C12")?.id;
+            assert!(
+                h.perform_accessibility_action(far, &AccessAction::Press)
+                    .handled
+            );
+            h.layout();
+            shown(&mut h, "C12")?;
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn the_best_two_of_a_hall_sit_near_the_middle_on_one_side_of_the_aisle() -> Result<(), String> {
+    let mut picker = hall().with_party_size(2);
+    picker.set_taken(["B6"]);
+    let mut h = HeadlessHost::new(picker, Theme::default_dark(), 960, 480, 2., false);
+    assert!(h.audit().is_empty(), "{:?}", h.audit());
+    h.click_on("Best 2 together")?;
+    assert_eq!(h.widget.selected(), ["B7", "B8"]);
+    // Four side by side with no aisle are no coach: the middle two are a pair.
+    let mut bench = SeatPicker::new("Van", [["1", "2", "3", "4"]])
+        .without_aisle()
+        .with_party_size(2);
+    bench.set_taken(["1", "4"]);
+    let mut h = HeadlessHost::new(bench, Theme::default_light(), 390, 480, 2., true);
+    h.click_on("Best 2 together")?;
+    assert_eq!(h.widget.selected(), ["2", "3"]);
+    Ok(())
+}
