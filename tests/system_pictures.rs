@@ -37,8 +37,10 @@ fn other_formats_never_reach_the_system() {
 
 /// Whether this system can decode the format. macOS always can. Elsewhere it depends on what is
 /// installed, and without a decoder the answer has to be `Unsupported` so that the app can say it.
+/// `PICTURES_REQUIRED` says that the computer has a decoder for WebP, so nothing is left out quietly.
 fn readable(bytes: &[u8]) -> bool {
     cfg!(target_os = "macos")
+        || (bytes == WEBP && std::env::var_os("PICTURES_REQUIRED").is_some())
         || pictures::decode(bytes, MANY).err() != Some(ImageError::Unsupported)
 }
 

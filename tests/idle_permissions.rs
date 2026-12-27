@@ -1,10 +1,10 @@
 //! Idle time and permission probes against the real OS, plus the Linux D-Bus idle monitors
 //! against the fake bus. Nothing here prompts or changes a setting.
 #![allow(clippy::expect_used)]
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 use rusty_gui::platform::idle;
 use rusty_gui::platform::permissions::{self, Permission, Status};
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 use std::time::Duration;
 
 #[cfg(target_os = "macos")]
@@ -20,6 +20,33 @@ fn macos_idle_time_is_a_live_reading() {
         "idle {first:?} then {second:?}: either it advanced by the sleep or input reset it"
     );
     assert!(idle::idle_seconds().expect("seconds") <= second.as_secs() + 2);
+}
+
+/// Nobody touches a build machine, so there the time is long until this test moves the pointer.
+#[cfg(windows)]
+#[test]
+fn windows_idle_time_grows_until_somebody_moves_the_pointer() {
+    use rusty_gui::platform::synth::Input;
+    let first = idle::idle_time().expect("GetLastInputInfo");
+    std::thread::sleep(Duration::from_millis(1200));
+    let second = idle::idle_time().expect("GetLastInputInfo");
+    assert!(
+        second >= first + Duration::from_millis(900) || second < first,
+        "idle {first:?} then {second:?}: either it advanced by the sleep or input reset it"
+    );
+    if std::env::var_os("GITHUB_ACTIONS").is_none() {
+        eprintln!("not run: it would move the pointer of this computer");
+        return;
+    }
+    let mut input = Input::system().expect("input");
+    input
+        .move_to(rusty_gui::Point::new(40., 40.))
+        .expect("move");
+    input
+        .move_to(rusty_gui::Point::new(80., 60.))
+        .expect("move");
+    let after = idle::idle_time().expect("GetLastInputInfo");
+    assert!(after < Duration::from_secs(1), "still idle for {after:?}");
 }
 
 #[cfg(target_os = "linux")]
