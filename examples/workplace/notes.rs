@@ -3,6 +3,11 @@ use super::{data::*, parts::*, pictures::picture};
 use rusty_gui::{
     code::{Document, Finder},
     prelude::*,
+    scene::ImageData,
+};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
 };
 
 const ALL: &str = "All notes";
@@ -41,6 +46,8 @@ struct Editor {
     next: Shared<IconButton>,
     actions: Slot,
     pictures: Vec<Picture>,
+    pixels: BTreeMap<usize, Arc<ImageData>>,
+    pending: Vec<(PictureToken, usize)>,
 }
 
 impl Editor {
@@ -61,6 +68,8 @@ impl Editor {
             add,
             options: vec![],
             pictures: vec![],
+            pixels: BTreeMap::new(),
+            pending: vec![],
             delete,
             find: shared(
                 SearchField::new()
@@ -168,10 +177,17 @@ impl Editor {
         if self.pictures == images {
             return;
         }
+        self.pending.clear();
         for image in &images {
             let mut block = PictureBlock::new(image.file.to_string(), &image.alt);
             let state = match image.index {
-                Some(index) => ImageState::Ready(picture(index)),
+                Some(index) => match self.pixels.get(&index) {
+                    Some(pixels) => ImageState::Ready(pixels.clone()),
+                    None => {
+                        self.pending.push((block.token(), index));
+                        ImageState::Loading
+                    }
+                },
                 None => ImageState::Unavailable,
             };
             block.set_state(block.token(), state);
@@ -180,7 +196,20 @@ impl Editor {
         self.pictures = images;
     }
 
-    fn picture_action(note: &mut LiveNote, desk: &Desk) {
+    // Draw one requested picture per frame. Identical sources share their pixels,
+    // including while typing shifts the positions of images below the caret.
+    fn load_picture(&mut self, root: &mut Root) {
+        if let Some((token, index)) = self.pending.pop() {
+            let image = self.pixels.entry(index).or_insert_with(|| picture(index));
+            self.note
+                .borrow_mut()
+                .set_picture_state(token, ImageState::Ready(image.clone()));
+            root.repaint();
+        }
+    }
+
+    fn picture_action(&mut self, desk: &Desk) {
+        let mut note = self.note.borrow_mut();
         let Some(action) = note.take_picture_action() else {
             return;
         };
@@ -197,7 +226,7 @@ impl Editor {
         match action {
             PictureAction::Open(_) => desk.go(Target::File(id)),
             PictureAction::Copy(_) => {
-                let image = picture(index);
+                let image = self.pixels.entry(index).or_insert_with(|| picture(index));
                 let bytes = rusty_gui::png::encode_png(image.width(), image.height(), image.rgba());
                 if SystemClipboard::new().write_image(&bytes).is_ok() {
                     desk.say("Picture copied", None);
@@ -206,7 +235,16 @@ impl Editor {
                 }
             }
             PictureAction::Retry(_) => {
-                note.set_picture_state(token, ImageState::Ready(picture(index)));
+                self.pending.push((token, index));
+            }
+        }
+    }
+
+    fn clear_match(&self) {
+        let mut note = self.note.borrow_mut();
+        if let Some(range) = self.matches.current_match() {
+            if note.selection().as_ref() == Some(&range) {
+                note.activate_at(range.end);
             }
         }
     }
@@ -221,6 +259,8 @@ impl Editor {
         let query = self.find.borrow();
         if query.value().is_empty() {
             if changed {
+                self.clear_match();
+                self.matches = Finder::new();
                 put(
                     &self.actions,
                     Row::new()
@@ -241,6 +281,10 @@ impl Editor {
                 note.selection().map_or(0, |r| r.start)
             };
             matches.update(&Document::new(note.source()), near);
+            drop(note);
+            if changed && matches.current().is_none() {
+                self.clear_match();
+            }
             self.matches = matches;
             let mut count = Container::new(self.count.clone());
             count.spec.align_y = Alignment::Center;
@@ -282,7 +326,7 @@ pub struct Notes {
     columns: Shared<PageColumns>,
     folders: Shared<NavigationTree>,
     folder: &'static str,
-    names: std::collections::BTreeSet<&'static str>,
+    names: BTreeSet<&'static str>,
     create: Shared<IconButton>,
     list: Shared<List>,
     collection: Slot,
@@ -391,7 +435,7 @@ impl Notes {
 }
 
 impl Screen for Notes {
-    fn react(&mut self, _root: &mut Root, _event: &Event) {
+    fn react(&mut self, root: &mut Root, event: &Event) {
         let folder = self.folders.borrow_mut().take_event();
         if let Some(NavigationEvent::Open { destination, .. }) = folder {
             self.folder = self.names.get(destination.as_str()).copied().unwrap_or(ALL);
@@ -428,9 +472,12 @@ impl Screen for Notes {
                 .borrow_mut()
                 .write_note(editor.id, note.source());
         }
-        Editor::picture_action(&mut note, &self.desk);
         let link = note.take_activated_link();
         drop(note);
+        if matches!(event, Event::Tick { .. }) {
+            editor.load_picture(root);
+        }
+        editor.picture_action(&self.desk);
         editor.search(edited);
         if editor.delete.borrow_mut().was_clicked() {
             let undo = self.desk.store.borrow_mut().delete_note(editor.id);
@@ -555,6 +602,10 @@ impl Screen for Notes {
             }
             _ => {}
         }
+    }
+
+    fn busy(&self) -> bool {
+        self.editor.as_ref().is_some_and(|e| !e.pending.is_empty())
     }
 
     fn deep(&self) -> bool {

@@ -232,8 +232,14 @@ fn note_search_steps_through_matches_without_changing_the_text() {
     assert!(there(&mut host, "1 of 2"));
     press(&mut host, "Clear search");
     press(&mut host, "Find in note");
-    host.type_text("missing");
+    host.type_text("weeks");
     assert!(there(&mut host, "No matches"));
+    assert!(
+        host.accessibility_tree()
+            .find_by_name("Edit block")
+            .and_then(|block| block.text_selection.clone())
+            .is_none_or(|range| range.is_empty())
+    );
     assert_eq!(store.borrow().note(301).unwrap().source, original);
 }
 
@@ -274,8 +280,15 @@ fn note_links_open_the_destination_and_report_a_deleted_note() {
 
 #[test]
 fn note_picture_follows_its_file_through_delete_and_undo() {
-    let (mut host, store) = start("tides", Theme::default_light(), true);
+    let App {
+        root, store, busy, ..
+    } = open("tides");
+    let mut host = HeadlessHost::new(root, Theme::default_light(), 360, 844, 2., true)
+        .with_padding(Insets::ZERO);
+    assert!(busy.get());
+    assert!(there(&mut host, "Loading picture…"));
     settle(&mut host);
+    assert!(!busy.get());
     assert!(there(&mut host, "Room 7"));
     assert!(there(&mut host, "Open"));
     let token = store.borrow_mut().delete_file(422).unwrap();
@@ -332,5 +345,25 @@ fn note_keyboard_can_start_an_empty_page() {
             .notes
             .iter()
             .any(|n| n.source == "At the harbour")
+    );
+}
+
+#[test]
+fn note_checklist_item_can_be_added_with_the_keyboard() {
+    let (mut host, store) = start("notes", Theme::default_dark(), true);
+    press(&mut host, "New note");
+    press(&mut host, "Add");
+    host.press_key(Key::Home);
+    host.press_key(Key::Enter);
+    settle(&mut host);
+    press(&mut host, "Edit block");
+    host.press_key(Key::End);
+    host.type_text("Collect the key");
+    assert!(
+        store
+            .borrow()
+            .notes
+            .iter()
+            .any(|n| n.source == "- [ ] Collect the key")
     );
 }
