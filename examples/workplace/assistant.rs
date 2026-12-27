@@ -249,7 +249,7 @@ impl Assistant {
     fn routes(&self, thread: &Thread) {
         let mut model = self.model.borrow_mut();
         model.set_options(self.desk.store.borrow().models.routes(&thread.model));
-        model.set_selection("acme", &thread.model, "");
+        model.set_selection(super::models::provider_id(&thread.model), &thread.model, "");
     }
 
     fn show(&mut self, thread: &Thread) {

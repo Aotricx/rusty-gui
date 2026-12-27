@@ -394,6 +394,18 @@ impl Settings {
         ];
         let mut pages = vec![];
         for (id, title, hint, words) in [
+            (
+                "provider-setup",
+                "Set up provider",
+                "Assistant access",
+                "model sign in",
+            ),
+            (
+                "models",
+                "Model settings",
+                "New conversations",
+                "assistant default",
+            ),
             ("providers", "Providers", "Sample access keys", "api"),
             (
                 "advanced",
@@ -610,7 +622,10 @@ impl Settings {
                 .problem
                 .filter(|_| service.state != Link::Connecting)
             {
-                block = block.push(Text::new(problem).tone(Tone::Danger));
+                block = block.push_sized(
+                    Notice::new("Sign in needed", problem).with_tone(Tone::Warning),
+                    rest(),
+                );
             }
             let mut buttons = Row::new()
                 .with_align(Alignment::Center)
@@ -751,6 +766,7 @@ impl Screen for Settings {
                         continue;
                     }
                     root.repaint();
+                    self.desk.say(format!("Signed in to {}", link.name), None);
                     link.problem = None;
                     Link::Connected
                 }

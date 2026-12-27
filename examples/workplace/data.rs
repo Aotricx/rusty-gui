@@ -340,10 +340,16 @@ pub enum Turn {
     },
 }
 /// The minds of the assistant: a key, a name and what each is good for.
-pub const MODELS: [(&str, &str, &str); 3] = [
+pub const MODELS: [(&str, &str, &str); 5] = [
     ("swift", "Swift", "Short answers at once"),
     ("steady", "Steady", "For most questions"),
     ("deep", "Deep", "Thinks longer, for hard ones"),
+    ("beam", "Beam", "Quick summaries and short replies"),
+    (
+        "beacon",
+        "Beacon",
+        "Compare documents and plan longer projects",
+    ),
 ];
 #[derive(Clone, Debug)]
 pub struct Thread {

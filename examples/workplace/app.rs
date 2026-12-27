@@ -131,6 +131,8 @@ pub mod models;
 pub mod notices;
 #[path = "profiles.rs"]
 mod profiles;
+#[path = "provider_setup.rs"]
+pub mod provider_setup;
 use profiles::build;
 #[path = "navigation.rs"]
 pub mod navigation;
@@ -194,6 +196,7 @@ pub const SCREENS: &[(&str, &str)] = &[
     ("console", "Developer console and event log"),
     ("tool-access", "Folder access and past decisions"),
     ("navigation", "Choose the rail side and phone places"),
+    ("provider-setup", "Set up an assistant provider"),
     ("models", "Choose the default assistant model"),
     ("transfer", "Preview archived assistant conversations"),
     ("workspace", "Review edits to a private copy of a note"),
@@ -271,6 +274,7 @@ pub const PAGES: &[(&str, &str)] = &[
     ("console", "settings"),
     ("tool-access", "assistant"),
     ("navigation", "settings"),
+    ("provider-setup", "settings"),
     ("models", "assistant"),
     ("transfer", "assistant"),
     ("workspace", "assistant"),
@@ -739,6 +743,7 @@ fn assemble(
     let (console, console_view) = console::Console::new(desk.clone());
     let (tool_access, tool_access_view) = tool_access::Access::new(desk.clone());
     let (navigation, navigation_view) = navigation::Navigation::new(desk.clone());
+    let (provider_setup, provider_setup_view) = provider_setup::Setup::new(desk.clone());
     let (models, models_view) = models::Models::new(desk.clone());
     let (transfer, transfer_view) = transfer::Transfer::new(desk.clone());
     let (workspace, workspace_view) = workspace::Workspace::new(desk.clone());
@@ -769,6 +774,7 @@ fn assemble(
             .push("console", console_view)
             .push("tool-access", tool_access_view)
             .push("navigation", navigation_view)
+            .push("provider-setup", provider_setup_view)
             .push("models", models_view)
             .push("transfer", transfer_view)
             .push("workspace", workspace_view)
@@ -870,6 +876,7 @@ fn assemble(
             ("console", Box::new(console)),
             ("tool-access", Box::new(tool_access)),
             ("navigation", Box::new(navigation)),
+            ("provider-setup", Box::new(provider_setup)),
             ("models", Box::new(models)),
             ("transfer", Box::new(transfer)),
             ("workspace", Box::new(workspace)),
@@ -970,6 +977,7 @@ fn assemble(
         "console" => desk.go(Target::Page("console", 0)),
         "tool-access" => desk.go(Target::Page("tool-access", 0)),
         "navigation" => desk.go(Target::Page("navigation", 0)),
+        "provider-setup" => desk.go(Target::Page("provider-setup", 0)),
         "models" => desk.go(Target::Page("models", 0)),
         "transfer" => desk.go(Target::Page("transfer", 0)),
         "workspace" => desk.go(Target::Page("workspace", 0)),
