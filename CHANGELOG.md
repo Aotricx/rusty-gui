@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **`CodeEditor` folds code.** Press the arrow beside a line number, or Alt+Cmd+`[` and `]` on a Mac and Ctrl+Shift+`[` and `]` elsewhere. `toggle_fold`, `fold_all`, `unfold_all` and `is_folded` do it from an app. The column of line numbers is 8 px wider.
 - Dart, PHP, Groovy with Gradle, Lua and R have syntax colors in every code view. `Lang` has five new values, so a `match` without a wildcard needs them.
 - `platform::opened::on_open_address` gives a Mac application the links it is asked to open, such as `acme://note/7`, also the one that started it. Name the schemes in the `Info.plist`.
 - `DiffView` says how tall its lines are at a width before it was laid out there, so a page that measures first no longer cuts off the end of a diff with long lines.
