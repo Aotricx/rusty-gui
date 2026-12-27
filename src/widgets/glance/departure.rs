@@ -16,7 +16,7 @@ const ROUND: f32 = 30.;
 
 /// A departure from the stop, with what is known about it.
 #[derive(Clone, Debug, PartialEq)]
-pub struct Departure {
+pub struct LineDeparture {
     line: String,
     to: String,
     planned: u16,
@@ -27,7 +27,7 @@ pub struct Departure {
     stops: Vec<String>,
     away: Option<f32>,
 }
-impl Departure {
+impl LineDeparture {
     /// The name of the line, where it goes, and when it leaves by the timetable, in minutes after
     /// midnight. Go on counting after the next midnight: ten past twelve is 1450.
     #[must_use]
@@ -172,9 +172,9 @@ pub struct DepartureCard {
     words: DepartureWords,
     now: f32,
     walk: f32,
-    departures: Vec<Departure>,
+    departures: Vec<LineDeparture>,
     /// The departure somebody is on the way to.
-    going: Option<Departure>,
+    going: Option<LineDeparture>,
     changed: bool,
     /// Minutes until one leaves, minutes until it departs, minutes around the dial.
     leave: Glide,
@@ -189,7 +189,7 @@ pub struct DepartureCard {
 impl DepartureCard {
     /// Departures from a stop that is `walk` minutes away on foot. `now` is the time in minutes
     /// after midnight, with seconds as a fraction.
-    pub fn new(now: f32, walk: f32, departures: impl IntoIterator<Item = Departure>) -> Self {
+    pub fn new(now: f32, walk: f32, departures: impl IntoIterator<Item = LineDeparture>) -> Self {
         let mut card = Self {
             card: GlanceCard::new(),
             strip: ActionStrip::new(),
@@ -230,14 +230,14 @@ impl DepartureCard {
         self.follow();
     }
     /// Replaces the departures, for example with a new delay.
-    pub fn set_departures(&mut self, departures: impl IntoIterator<Item = Departure>) {
+    pub fn set_departures(&mut self, departures: impl IntoIterator<Item = LineDeparture>) {
         self.departures = sorted(departures);
         self.follow();
     }
     /// The departure the card is about: the first one that takes place and can be reached on foot,
     /// or the one somebody is on the way to.
     #[must_use]
-    pub fn chosen(&self) -> Option<&Departure> {
+    pub fn chosen(&self) -> Option<&LineDeparture> {
         self.pick().map(|i| &self.departures[i])
     }
     /// The whole minutes until one has to leave.
@@ -263,19 +263,19 @@ impl DepartureCard {
     }
     fn pick(&self) -> Option<usize> {
         if let Some(going) = &self.going {
-            let same = |d: &Departure| d.is_same(going);
+            let same = |d: &LineDeparture| d.is_same(going);
             return self.departures.iter().position(same);
         }
-        let fits = |d: &Departure| !d.cancelled && d.expected() as f32 - self.walk >= self.now;
+        let fits = |d: &LineDeparture| !d.cancelled && d.expected() as f32 - self.walk >= self.now;
         self.departures.iter().position(fits)
     }
     /// The last one before the chosen one that did not leave yet, and cannot be taken.
-    fn skipped(&self) -> Option<&Departure> {
+    fn skipped(&self) -> Option<&LineDeparture> {
         let end = self.pick().unwrap_or(self.departures.len());
         let before = self.departures[..end].iter().rev();
         before.into_iter().find(|d| !self.is_gone(d))
     }
-    fn is_gone(&self, d: &Departure) -> bool {
+    fn is_gone(&self, d: &LineDeparture) -> bool {
         (d.expected() as f32) < self.now
     }
     /// Moves everything to what is true now.
@@ -361,7 +361,7 @@ impl DepartureCard {
         let by = (d.expected() as f32 - self.walk).floor() as i32;
         with(&self.words.leave_by, Self::time(by))
     }
-    fn delay_words(&self, d: &Departure) -> Option<String> {
+    fn delay_words(&self, d: &LineDeparture) -> Option<String> {
         let words = match d.delay {
             0 => return None,
             1.. => &self.words.late,
@@ -772,9 +772,9 @@ fn finite(v: f32) -> f32 {
     if v.is_finite() { v } else { 0. }
 }
 /// In the order they leave.
-fn sorted(departures: impl IntoIterator<Item = Departure>) -> Vec<Departure> {
+fn sorted(departures: impl IntoIterator<Item = LineDeparture>) -> Vec<LineDeparture> {
     let mut all: Vec<_> = departures.into_iter().collect();
-    all.sort_by_key(Departure::expected);
+    all.sort_by_key(LineDeparture::expected);
     all
 }
 impl Widget for DepartureCard {

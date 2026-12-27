@@ -66,7 +66,7 @@ mod track;
 mod weather;
 pub use arrival::{ArrivalCard, ArrivalVehicle};
 pub use compass::{CompassCard, CompassWords};
-pub use departure::{Departure, DepartureCard, DepartureWords};
+pub use departure::{DepartureCard, DepartureWords, LineDeparture};
 pub use flight::FlightCard;
 pub use navigation::{Navigation, RouteStep, RouteTurn, draw_turn};
 pub use speed_trip::SpeedTrip;

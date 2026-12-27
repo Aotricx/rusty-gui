@@ -341,8 +341,8 @@ fn a_departure_says_when_to_leave_and_goes_to_the_next_one_with_a_reason() {
             now,
             walk,
             [
-                Departure::new("12", "North Tor", 630).with_last(true),
-                Departure::new("7", "Harbor", 610),
+                LineDeparture::new("12", "North Tor", 630).with_last(true),
+                LineDeparture::new("7", "Harbor", 610),
             ],
         )
     };
@@ -372,10 +372,10 @@ fn a_departure_says_when_to_leave_and_goes_to_the_next_one_with_a_reason() {
     // A delay arrives while one looks: more time, and it is told.
     let delayed = |minutes, cancelled| {
         [
-            Departure::new("7", "Harbor", 610)
+            LineDeparture::new("7", "Harbor", 610)
                 .with_delay(minutes)
                 .with_cancelled(cancelled),
-            Departure::new("12", "North Tor", 630).with_last(true),
+            LineDeparture::new("12", "North Tor", 630).with_last(true),
         ]
     };
     h.widget.set_departures(delayed(5, false));
@@ -405,8 +405,8 @@ fn a_departure_says_when_to_leave_and_goes_to_the_next_one_with_a_reason() {
 fn on_my_way_keeps_the_departure_until_it_leaves_or_is_cancelled() {
     let buses = |cancelled| {
         [
-            Departure::new("7", "Harbor", 610).with_cancelled(cancelled),
-            Departure::new("12", "North Tor", 630),
+            LineDeparture::new("7", "Harbor", 610).with_cancelled(cancelled),
+            LineDeparture::new("12", "North Tor", 630),
         ]
     };
     let mut h = large(DepartureCard::new(602., 6., buses(false)));
@@ -416,10 +416,10 @@ fn on_my_way_keeps_the_departure_until_it_leaves_or_is_cancelled() {
     assert!(h.widget.is_on_my_way() && h.widget.take_change());
     // Half way there, the walk of six minutes no longer decides.
     h.widget.set_now(607.);
-    assert_eq!(h.widget.chosen().map(Departure::line), Some("7"));
+    assert_eq!(h.widget.chosen().map(LineDeparture::line), Some("7"));
     h.widget.set_departures(buses(true));
     assert!(!h.widget.is_on_my_way());
-    assert_eq!(h.widget.chosen().map(Departure::line), Some("12"));
+    assert_eq!(h.widget.chosen().map(LineDeparture::line), Some("12"));
 
     h.widget.set_departures(buses(false));
     h.widget.set_now(602.);
@@ -428,5 +428,5 @@ fn on_my_way_keeps_the_departure_until_it_leaves_or_is_cancelled() {
     assert!(h.widget.is_on_my_way());
     h.widget.set_now(611.);
     assert!(!h.widget.is_on_my_way());
-    assert_eq!(h.widget.chosen().map(Departure::line), Some("12"));
+    assert_eq!(h.widget.chosen().map(LineDeparture::line), Some("12"));
 }

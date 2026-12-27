@@ -69,12 +69,12 @@ pub const MOMENTS: &[(&str, Make)] = &[
         Box::new(card.with_size(size).with_state(state))
     }),
     ("midnight", |size, state| {
-        let last = Departure::new("N3", "Old Mill", 24 * 60 + 14).with_last(true);
+        let last = LineDeparture::new("N3", "Old Mill", 24 * 60 + 14).with_last(true);
         let card = DepartureCard::new(24. * 60. + 7.5, 6., [last.with_platform("Stand A")]);
         Box::new(card.with_size(size).with_state(state))
     }),
     ("over", |size, state| {
-        let last = Departure::new("N3", "Old Mill", 24 * 60 + 14).with_last(true);
+        let last = LineDeparture::new("N3", "Old Mill", 24 * 60 + 14).with_last(true);
         let card = DepartureCard::new(24. * 60. + 11., 6., [last]);
         Box::new(card.with_size(size).with_state(state))
     }),
@@ -345,14 +345,14 @@ pub fn departures(late: i16, cancelled: bool) -> DepartureCard {
         10. * 60. + 24.,
         6.,
         [
-            Departure::new("7", "Harbor", at(42))
+            LineDeparture::new("7", "Harbor", at(42))
                 .with_platform("Stand B")
                 .with_delay(late)
                 .with_cancelled(cancelled)
                 .with_stops(stops, Some(away)),
-            Departure::new("12", "North Tor", at(51)).with_stops(stops, Some(3.)),
-            Departure::new("7", "Harbor", at(62)).with_stops(stops, None),
-            Departure::new("7", "Harbor", at(82)),
+            LineDeparture::new("12", "North Tor", at(51)).with_stops(stops, Some(3.)),
+            LineDeparture::new("7", "Harbor", at(62)).with_stops(stops, None),
+            LineDeparture::new("7", "Harbor", at(82)),
         ],
     )
 }

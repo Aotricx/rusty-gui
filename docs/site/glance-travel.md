@@ -301,17 +301,17 @@ let mut card = DepartureCard::new(
     600., // ten o'clock
     6.,   // minutes to the stop on foot
     [
-        Departure::new("7", "Harbor", 618)
+        LineDeparture::new("7", "Harbor", 618)
             .with_platform("Stand B")
             .with_stops(["Mill Lane", "Park", "Oak Avenue"], Some(1.4)),
-        Departure::new("12", "North Tor", 627).with_last(true),
+        LineDeparture::new("12", "North Tor", 627).with_last(true),
     ],
 );
 assert_eq!(card.leave_in(), Some(12));
 
 // Later the first one can no longer be reached on foot.
 card.set_now(613.);
-assert_eq!(card.chosen().map(Departure::line), Some("12"));
+assert_eq!(card.chosen().map(LineDeparture::line), Some("12"));
 ```
 
 The dial begins at now and goes around in 30 minutes, or in 60 when more are left. The arc is the
