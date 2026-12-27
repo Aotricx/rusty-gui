@@ -3,6 +3,7 @@
 ## Unreleased
 
 - **A whole workplace app as an example.** `cargo run --release --example workplace` opens home, chat and mail with a reader and an editor, in a wide window and as on a phone (`--compact`). Everything works in memory. More screens follow.
+- **`TimeGrid::set_gap`** marks the missing hour when clocks move forward. The cursor skips it, presses and drags cannot start there, and screen readers announce the skipped times.
 - **`PageColumns`** shows folders, a list and what was chosen in it side by side, and one at a time on a phone.
 - **`MarkdownView::with_natural_size`** makes formatted text as large as its words, for messages and cards.
 - **Rows with excerpts** keep status and time at the end of the title's line, also in a narrow list, where they took a line of their own.
