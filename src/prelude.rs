@@ -99,6 +99,7 @@ pub use crate::tree::{
 pub use crate::widget::{
     LayerEntry, LayerKind, LayerStack, Shared, UiContext, Widget, WidgetId, shared,
 };
+pub use crate::widgets::WidgetList;
 pub use crate::widgets::agent::workbench::{
     AnswerState, AnswerVote, CatalogTool, CompareEvent, ComparedAnswer, ComputerStep,
     ComputerSteps, ComputerStepsEvent, CostEvent, CostMeter, CostOutlook, EvalBoard, EvalCase,
@@ -149,6 +150,7 @@ pub use crate::widgets::{
     AgentRun, AgentRunAction, AgentRunStatus, AgentRunStep, AgentRuns, AgentRunsDemo,
     AgentRunsVariant,
 };
+pub use crate::widgets::{RowAlign, RowAnchor, RowPositions};
 // Sound made visible.
 pub use crate::widgets::{
     ActivityCalendar, AnimatedNumber, BarChart, BarDirection, Gauge, GaugeZone, GlowFrame,

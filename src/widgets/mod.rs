@@ -383,6 +383,7 @@ pub mod qr_code;
 pub(crate) mod rail;
 pub mod rich_editor;
 pub mod rich_text;
+pub mod row_positions;
 pub mod rule;
 pub mod scrollable;
 pub mod search_field;
@@ -407,6 +408,7 @@ mod type_ahead;
 pub mod vertical_slider;
 pub mod virtual_list;
 pub mod voice;
+pub mod widget_list;
 mod window_root;
 
 pub use activity::{
@@ -506,6 +508,7 @@ pub use popover::Popover;
 pub use qr_code::{DataTooLong, ErrorCorrection, QrCode};
 pub use rich_editor::{Mention, RichTextEditor};
 pub use rich_text::{Highlight, HighlightKind, RichText, TextSpan};
+pub use row_positions::{RowAlign, RowAnchor, RowPositions};
 pub use rule::{Rule, Space};
 pub use scrollable::Scrollable;
 pub use search_field::SearchField;
@@ -530,6 +533,7 @@ pub use tooltip::Tooltip;
 pub use transition::Transition;
 pub use vertical_slider::VerticalSlider;
 pub use virtual_list::VirtualList;
+pub use widget_list::WidgetList;
 pub use window_root::WindowRoot;
 // Sound made visible.
 pub use fields::{

@@ -706,6 +706,13 @@ fn surfaces() -> Page {
                 ],
             ),
             panel(
+                "Field checklist",
+                vec![single(
+                    WidgetList::new(["Bring maps", "Pack samples"], |name| Checkbox::new(*name))
+                        .with_label("Field checklist"),
+                )],
+            ),
+            panel(
                 "Card styles",
                 vec![
                     single(

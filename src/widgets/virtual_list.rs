@@ -1,12 +1,13 @@
 //! Virtualized list widget materializing only visible rows plus overscan.
 use super::{
     Control, copy_size, label, row_gap,
+    row_positions::{Extent, Offset, RowIndex},
     scrollable::{SmoothScroll, report_wheel},
 };
 use crate::{
     AccessRole, Canvas, ClipPolicy, Constraints, CornerRadii, Event, EventResponse, Insets, Key,
     LayoutNode, MouseButton, Point, Rect, Semantics, Size, UiContext, Widget, WidgetId, WidgetRole,
-    collections::{Bias, Dimension, Item, SumTree, Summary},
+    collections::{Bias, SumTree},
     layout_engine::{ScrollAxes, ScrollState},
 };
 use std::{cell::Cell, collections::HashMap, ops::Range};
@@ -14,47 +15,6 @@ use std::{cell::Cell, collections::HashMap, ops::Range};
 struct Row {
     id: WidgetId,
     text: String,
-}
-
-/// One row's vertical extent (height plus the gap below it) in the height index.
-#[derive(Clone)]
-struct Extent(f32);
-/// Row count and total extent of a run of rows.
-#[derive(Clone, Default)]
-struct Extents {
-    rows: usize,
-    height: f32,
-}
-impl Summary for Extents {
-    fn add_summary(&mut self, other: &Self) {
-        self.rows += other.rows;
-        self.height += other.height;
-    }
-}
-impl Item for Extent {
-    type Summary = Extents;
-    fn summary(&self) -> Extents {
-        Extents {
-            rows: 1,
-            height: self.0,
-        }
-    }
-}
-/// Row index dimension.
-#[derive(Clone, Copy, Default, PartialEq, PartialOrd)]
-struct RowIndex(usize);
-impl Dimension<Extents> for RowIndex {
-    fn add_summary(&mut self, s: &Extents) {
-        self.0 += s.rows;
-    }
-}
-/// Cumulative vertical offset dimension.
-#[derive(Clone, Copy, Default, PartialEq, PartialOrd)]
-struct Offset(f32);
-impl Dimension<Extents> for Offset {
-    fn add_summary(&mut self, s: &Extents) {
-        self.0 += s.height;
-    }
 }
 
 /// Above this many pending single-row updates a full rebuild is cheaper.
@@ -199,7 +159,7 @@ impl VirtualList {
             Some(tree) => {
                 let mut cursor = tree.cursor();
                 cursor.seek(&RowIndex(i), Bias::Right);
-                cursor.start::<Offset>().0
+                cursor.start::<Offset>().0 as f32
             }
             None => i as f32 * (self.height + self.gap),
         }
@@ -251,7 +211,7 @@ impl VirtualList {
                 // Row i starts before y iff row i-1 ends before y, so the answer
                 // is the index of the first row ending at or after y, plus one.
                 let mut cursor = tree.cursor();
-                if cursor.seek(&Offset(y), Bias::Left) {
+                if cursor.seek(&Offset(y.into()), Bias::Left) {
                     (cursor.start::<RowIndex>().0 + 1).min(self.len)
                 } else {
                     self.len
@@ -266,7 +226,7 @@ impl VirtualList {
         match &self.index {
             Some(tree) => {
                 let mut cursor = tree.cursor();
-                cursor.seek(&Offset(pitch_y), Bias::Right);
+                cursor.seek(&Offset(pitch_y.into()), Bias::Right);
                 cursor.start::<RowIndex>().0.min(self.len)
             }
             None => ((pitch_y / (self.height + self.gap)).floor().max(0.) as usize).min(self.len),
