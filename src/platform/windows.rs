@@ -301,7 +301,13 @@ mod win32 {
     unsafe extern "system" {
         fn SystemParametersInfoW(action: u32, ui: u32, data: *mut c_void, flags: u32) -> i32;
         fn RegisterClassW(class: *const Class) -> u16;
-        fn AdjustWindowRect(rect: *mut Rect, style: u32, menu: i32) -> i32;
+        fn AdjustWindowRectExForDpi(
+            rect: *mut Rect,
+            style: u32,
+            menu: i32,
+            ex_style: u32,
+            dpi: u32,
+        ) -> i32;
         fn CreateWindowExW(
             ex_style: u32,
             class: *const u16,
@@ -1680,7 +1686,8 @@ mod win32 {
         }
         // Both need the registry. DefWindowProc would destroy the window now, bypassing
         // the guard and reentering with WM_DESTROY while we still cannot borrow.
-        if matches!(id, WM_DEFER | WM_CLOSE) && WINDOWS.with(|slot| slot.try_borrow_mut().is_err()) {
+        if matches!(id, WM_DEFER | WM_CLOSE) && WINDOWS.with(|slot| slot.try_borrow_mut().is_err())
+        {
             postpone(hwnd, id, w, l);
             return 0;
         }
@@ -1801,12 +1808,29 @@ mod win32 {
         }
     }
 
+    fn win_error() -> WindowError {
+        WindowError::CreationFailed(std::io::Error::last_os_error().to_string())
+    }
+
+    // Only a system caption has a non-client area. A custom title bar keeps
+    // WS_THICKFRAME for resizing but WM_NCCALCSIZE gives the client every pixel.
+    fn add_frame(rect: &mut Rect, style: u32, scale: f32) -> Result<(), WindowError> {
+        const WS_CAPTION: u32 = 0x00c0_0000;
+        if style & WS_CAPTION == WS_CAPTION {
+            let dpi = (scale * 96.).round() as u32;
+            if unsafe { AdjustWindowRectExForDpi(rect, style, 0, 0, dpi) } == 0 {
+                return Err(win_error());
+            }
+        }
+        Ok(())
+    }
+
     /// Where the window's top-left must be so its client area starts at `at`.
-    fn frame_origin(style: u32, at: Point) -> (i32, i32) {
+    fn frame_origin(style: u32, at: Point) -> Result<(i32, i32), WindowError> {
         let mut rect = Rect::default();
-        unsafe { AdjustWindowRect(&mut rect, style, 0) };
+        add_frame(&mut rect, style, windows_scale::scale())?;
         let (x, y) = (windows_scale::pixels(at.x), windows_scale::pixels(at.y));
-        (x + rect.left, y + rect.top)
+        Ok((x.saturating_add(rect.left), y.saturating_add(rect.top)))
     }
 
     fn register_class(name: &[u16], instance: Handle) -> Result<(), String> {
@@ -1883,19 +1907,13 @@ mod win32 {
         unsafe {
             let instance = GetModuleHandleW(null());
             register_class(&name, instance).map_err(fail)?;
-            // A frameless window's client area is the whole window.
-            if kind == WindowKind::Normal
-                && !chrome.is_custom()
-                && AdjustWindowRect(&mut rect, style, 0) == 0
-            {
-                return Err(fail(std::io::Error::last_os_error().to_string()));
-            }
+            add_frame(&mut rect, style, windows_scale::scale())?;
             // The system places only windows with its own frame. Others land in the corner.
             if kind == WindowKind::Normal && chrome.is_custom() && position.is_none() {
                 rect = centered(rect);
             }
             let (x, y) = match position {
-                Some(at) if kind != WindowKind::Normal => frame_origin(0, at),
+                Some(at) if kind != WindowKind::Normal => frame_origin(0, at)?,
                 _ if kind == WindowKind::Normal && chrome.is_custom() => (rect.left, rect.top),
                 _ => (i32::MIN, i32::MIN),
             };
@@ -1963,10 +1981,19 @@ mod win32 {
             window.sync();
             WINDOWS.with_borrow_mut(|windows| windows.push(window));
             LIVE.set(LIVE.get() + 1);
-            refresh_notify();
             if let Some(at) = position.filter(|_| kind == WindowKind::Normal) {
-                Win32WindowExecutor.apply(id, WindowAction::MoveTo(at))?;
+                if let Err(error) = Win32WindowExecutor.apply(id, WindowAction::MoveTo(at)) {
+                    let failed = WINDOWS.with_borrow_mut(|windows| {
+                        let index = windows.iter().position(|window| window.hwnd == hwnd)?;
+                        Some(windows.remove(index))
+                    });
+                    if failed.is_some() {
+                        LIVE.set(LIVE.get().saturating_sub(1));
+                    }
+                    return Err(error);
+                }
             }
+            refresh_notify();
             if kind == WindowKind::Normal && chrome.is_custom() {
                 // The frame was computed before the window was registered: compute it again.
                 SetWindowPos(hwnd, null_mut(), 0, 0, 0, 0, 0x37);
@@ -2102,8 +2129,11 @@ mod win32 {
                             bottom: (size.height * scale).round() as i32,
                             ..Default::default()
                         };
-                        AdjustWindowRect(&mut rect, style, 0);
-                        SetWindowPos(
+                        if style == 0 {
+                            return Err(win_error());
+                        }
+                        add_frame(&mut rect, style, windows_scale::physical(hwnd))?;
+                        if SetWindowPos(
                             hwnd,
                             null_mut(),
                             0,
@@ -2111,7 +2141,10 @@ mod win32 {
                             rect.right - rect.left,
                             rect.bottom - rect.top,
                             SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE,
-                        );
+                        ) == 0
+                        {
+                            return Err(win_error());
+                        }
                     }
                     WindowAction::SetTitle(title) => {
                         SetWindowTextW(hwnd, wide(&title).as_ptr());
@@ -2145,9 +2178,12 @@ mod win32 {
                     }
                     WindowAction::MoveTo(at) => {
                         let style = GetWindowLongPtrW(hwnd, GWL_STYLE) as u32;
+                        if style == 0 {
+                            return Err(win_error());
+                        }
                         let _places = windows_scale::Places::desktop();
-                        let (x, y) = frame_origin(style, at);
-                        SetWindowPos(
+                        let (x, y) = frame_origin(style, at)?;
+                        if SetWindowPos(
                             hwnd,
                             null_mut(),
                             x,
@@ -2155,7 +2191,10 @@ mod win32 {
                             0,
                             0,
                             SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
-                        );
+                        ) == 0
+                        {
+                            return Err(win_error());
+                        }
                     }
                     WindowAction::SetClickThrough(through) => {
                         let style = Self::with(id, |window| match window.host.kind() {
@@ -2203,16 +2242,15 @@ mod win32 {
         /// Enters or leaves borderless fullscreen on the window's monitor, remembering the
         /// windowed style and rectangle.
         fn fullscreen(id: WindowId, hwnd: Handle, on: bool) -> Result<(), WindowError> {
-            let failed = || WindowError::CreationFailed(std::io::Error::last_os_error().to_string());
             unsafe {
                 if on {
                     let mut rect = Rect::default();
                     if GetWindowRect(hwnd, &mut rect) == 0 {
-                        return Err(failed());
+                        return Err(win_error());
                     }
                     let style = GetWindowLongPtrW(hwnd, GWL_STYLE);
                     if style == 0 {
-                        return Err(failed());
+                        return Err(win_error());
                     }
                     let info = Self::monitor(hwnd)?;
                     let first = Self::with(id, |window| {
@@ -2225,7 +2263,7 @@ mod win32 {
                     if first {
                         let full = (STYLE_PANEL | 0x1000_0000) as isize;
                         if SetWindowLongPtrW(hwnd, GWL_STYLE, full) == 0 {
-                            let error = failed();
+                            let error = win_error();
                             Self::with(id, |window| window.windowed = None)?;
                             return Err(error);
                         }
@@ -2242,7 +2280,7 @@ mod win32 {
                             0x34,
                         ) == 0
                         {
-                            let error = failed();
+                            let error = win_error();
                             Self::fullscreen(id, hwnd, false)?;
                             return Err(error);
                         }
@@ -2254,7 +2292,7 @@ mod win32 {
                         rect = middle(rect, Self::monitor(hwnd)?.work);
                     }
                     if SetWindowLongPtrW(hwnd, GWL_STYLE, style) == 0 {
-                        return Err(failed());
+                        return Err(win_error());
                     }
                     round_corners(hwnd);
                     if SetWindowPos(
@@ -2267,7 +2305,7 @@ mod win32 {
                         0x34,
                     ) == 0
                     {
-                        return Err(failed());
+                        return Err(win_error());
                     }
                     Self::with(id, |window| window.windowed = None)?;
                 }
@@ -2355,7 +2393,9 @@ mod win32 {
 
         #[test]
         fn quitting_the_pump_disconnects_the_screen_reader() {
-            let _one = ONE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            let _one = ONE
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             let (send, answer) = std::sync::mpsc::channel();
             Win32WindowExecutor::defer(move |ex| {
                 let hwnd = Win32WindowExecutor::hwnd(ex.ids()[0]).expect("open");
@@ -2463,6 +2503,8 @@ mod win32 {
                         .expect("open")
                 };
                 let (before, points) = look();
+                assert!((points.width - small.width).abs() < 1.);
+                assert!((points.height - small.height).abs() < 1.);
                 let scale = before + 0.5;
                 let place = Rect {
                     left: 10,
