@@ -1,8 +1,22 @@
 # Workplace
 
+A whole app for a team, made only of the widgets of this library: chat, mail, a calendar, notes,
+files, an assistant, settings and extensions, on a wide screen and on a phone. Take it as a
+start for your own. Each screen is one file in [`examples/workplace`](../examples/workplace/app.rs).
+
 Run `cargo run --example workplace` for a window or add `-- --compact` for touch controls.
 The people, network and files are simulated. All changes last until you quit the example.
 Opening it again starts a fresh day with the sample data.
+
+```shot
+name: home-wide
+alt: The first page of the day with events, unread mail, messages and changed files
+```
+
+```shot
+name: mail-wide
+alt: Folders, a list of mails and an open conversation side by side
+```
 
 ## Chat
 

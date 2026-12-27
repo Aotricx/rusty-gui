@@ -34,6 +34,7 @@ page /docs/figures/ docs/site/figures.md Living figures
 page /docs/fields/ docs/site/fields.md Fields for more than text
 page /docs/guides/ docs/site/guides.md Messages, tours and boards
 page /docs/files-and-media/ docs/site/files-and-media.md Files, media and documents
+page /docs/workplace/ docs/WORKPLACE.md A whole app
 
 group Design
 page /docs/design/ docs/UI-DESIGN.md Design system
