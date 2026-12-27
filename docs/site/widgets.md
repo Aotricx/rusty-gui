@@ -140,6 +140,8 @@ Fields for More Than Text
 
 ## Messages, tours and boards
 
+Use `MessageBubble` for grouped messages with selectable text, reply previews, cards and receipts. Run `cargo run --example messages` for the conversation controls.
+
 What leads a person through work. The guide to [messages, tours and boards](guides.md) has the examples.
 
 ```demo

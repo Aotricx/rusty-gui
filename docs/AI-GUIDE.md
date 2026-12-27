@@ -214,6 +214,7 @@ Guide: [guides.md](site/guides.md). See `examples/guides.rs`.
 
 | Need | Widget | Key Constructors & Methods |
 |---|---|---|
+| Aligned messages with cards and receipts | `MessageBubble` | `MessageBubble::new(BubbleSide::Incoming, body).with_header(author).with_quote(reply).with_footer(receipt).with_actions(actions)`. Set `with_group(BubbleGroup::Last)` to omit repeated identity. See [messages](../examples/messages.rs). |
 | Messages with an undo, above a window | `ToastStack::new(root)` | `push(Toast::new("Archived").with_id("m1").with_action("Undo"))`, `Toast::working` then `update(id, toast)`, `ToastEvent::{Action, Closed}` |
 | A tour of a window | `GuidedTour::new(root, steps)` | `TourStep::new(title, text).at("label of a widget")`, `start()`, `take_ended()` |
 | The steps of a longer task | `Stepper` | `Stepper::new([Step::new("Cart")])`, `advance`, `back`, `set_error`, `with_vertical(true)`, `take_chosen()` |

@@ -23,6 +23,8 @@ pub(crate) mod fields;
 pub(crate) mod figures;
 #[path = "gallery/guides.rs"]
 pub(crate) mod guides;
+#[path = "gallery/messages.rs"]
+mod messages;
 #[path = "gallery/sound.rs"]
 mod sound;
 #[path = "gallery/stage.rs"]
@@ -1835,7 +1837,8 @@ impl Widget for GalleryApp {
             _ => None,
         };
         if let Some((samples, first)) = samples.filter(|_| self.pages[page][0].is_empty()) {
-            for (i, (_, make)) in samples.iter().enumerate() {
+            let extra = if page == 19 { messages::SAMPLES } else { &[] };
+            for (i, (_, make)) in samples.iter().chain(extra).enumerate() {
                 let sample = Item::Ambient(make(), Rect::ZERO);
                 self.pages[page][usize::from(i >= first)].push(panel("", vec![full(sample)]));
             }
