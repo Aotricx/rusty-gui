@@ -373,3 +373,29 @@ fn notes_follow_the_quote_and_its_neighbors_or_report_uncertainty() {
     assert!(quote.before.len() + quote.after.len() <= 128);
     assert_eq!(quote.resolve(&long), QuoteMatch::Found(50_000..50_010));
 }
+
+#[test]
+fn search_maps_case_spaces_ligatures_and_line_breaks_back_to_paper() {
+    let doc = open(&page(
+        r"BT /F 12 Tf 10 80 Td (A \256ne sea-) Tj 0 -20 Td (shore sea-shore) Tj ET",
+        "/Font<</F<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>>>",
+        "",
+    ));
+    let text = doc.text(0).unwrap();
+    let mut options = SearchOptions::default();
+    assert_eq!(text.find("a fine"), text.find_with("A 　 FINE", options));
+    assert_eq!(text.find("a fine").len(), 1, "{}", text.text());
+    assert!(text.find_with("seashore", options).is_empty());
+    options.join_hyphens = true;
+    let found = text.find_with("FINE seashore", options);
+    assert_eq!(found.len(), 1);
+    assert_eq!(text.slice(found[0].clone()), "fine sea-\nshore");
+    assert_eq!(text.rects(found[0].clone()).len(), 2);
+    assert_eq!(text.find_with("sea-shore", options).len(), 1);
+    options.case_sensitive = true;
+    assert!(text.find_with("FINE", options).is_empty());
+    assert_eq!(text.find_with("fine", options).len(), 1);
+    assert!(text.find_with(" \n　", options).is_empty());
+    let upper = PdfText::new("İ ÉCOLE".into(), vec![]);
+    assert_eq!(upper.find("école")[0], 3..9);
+}

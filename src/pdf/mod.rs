@@ -52,6 +52,7 @@ pub use source::{PdfAsk, PdfNews, PdfReader, PdfSource, PdfSummary};
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, OnceLock};
 pub use text::{PdfLetter, PdfText};
+pub use text_search::SearchOptions;
 
 /// Pages one document can have, and branches of the lists that lead to them.
 const MAX_PAGES: usize = 1_000_000;

@@ -77,6 +77,8 @@ After layout, use `visible_pages()` and `page_rect(page, rect)` to place an anno
 
 To reopen a note after edits, keep `pdf::PdfQuote::capture(page, &text, range)` alongside the document identifier. `resolve(&updated_text)` compares the quote and both neighbors. Only `QuoteMatch::Found(range)` identifies a passage. Ask the reader to place `Ambiguous` and `Orphan` notes. Page choice and storage belong to the app.
 
+`PdfText::find_with(query, pdf::SearchOptions { case_sensitive: true, join_hyphens: true })` can join a word across a line break. Inline hyphens remain significant. The default matches `find`. Use `text.rects(range)` for all lines of a match.
+
 Without a view, `pdf::PdfDocument` gives you pages as pictures and text:
 
 ```rust,no_run
