@@ -2671,7 +2671,8 @@ mod memory_tests {
             .canvas()
             .fill_rect(Rect::new(0., 0., 2000., 10.), Color::WHITE);
         let drawn = pages_in_memory(&pixmap.data);
-        assert!(drawn > 0 && drawn < 200, "{drawn}");
+        // Some systems give memory in pieces of 2 MB, which is 512 pages. All of it is 54,687.
+        assert!(drawn > 0 && drawn < 2000, "{drawn}");
     }
 }
 
