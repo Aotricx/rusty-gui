@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **A tool that starts as the application quits ends with it.** On Unix a system prompt could stay open until its own timeout if the application quit before it received the tool’s process ID.
+
 - **A scene behind a window keeps its rate on a Mac.** An animation that asks for fewer pictures than the display shows (`tick_interval_ms`) waited its whole interval anew after each picture was drawn: 30 a second came out as 20. The wait now counts from the last tick. `examples/scene_pace` measures it.
 - **A wait that goes on while the computer sleeps.** `platform::power::wait_through_sleep` is over as soon as the computer wakes, when its time has passed. `thread::sleep`, a `Condvar` and the timeout of a socket stand still meanwhile, so a program had to look several times a second to learn of a sleep soon.
 - **Low Power Mode, the battery saver and the `low-power` profile.** `platform::power::saving` tells whether the computer is asked to save energy, so decoration can rest.
