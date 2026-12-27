@@ -48,6 +48,13 @@ fn every_card_passes_the_audit_in_every_size_state_and_theme() {
                 | "alarm-skipped"
                 | "countdown-near"
                 | "match-before"
+                | "vacuum-docked"
+                | "espresso-done"
+                | "intervals-rest"
+                | "plants-well"
+                | "sky-pass"
+                | "print-done"
+                | "boat-shallow"
         );
         for size in GlanceSize::ALL {
             for state in [
@@ -585,6 +592,40 @@ fn free_cards() -> Vec<(&'static str, Box<dyn Widget>)> {
     );
     let score = MatchScore::new("2nd half", "Harbor", 2, "Ridge", 1);
     card!("match", ScoreCard::new(score).with_progress(0.7));
+    let hall = CleanRoom::new("Hall", Rect::new(0., 0., 5., 4.));
+    let bath = CleanRoom::new("Bath", Rect::new(5., 0., 3., 4.));
+    let robot = RobotVacuum::new("Robot", [hall, bath]).with_stage(VacuumStage::Cleaning);
+    card!(
+        "vacuum",
+        robot.with_way([Point::new(1., 1.), Point::new(4., 3.)])
+    );
+    let recipes = [
+        ShotRecipe::new("Ristretto", 24.),
+        ShotRecipe::new("Espresso", 36.),
+    ];
+    let shot = EspressoShot::new("Kitchen", recipes).with_stage(EspressoStage::Brewing);
+    card!("espresso", shot.with_shot(18., 20.));
+    let (hard, rest) = (("Sprint", minutes(1)), ("Rest", minutes(1)));
+    card!(
+        "intervals",
+        IntervalTraining::rounds("Sprints", 8, hard, rest)
+    );
+    let plants = [
+        HousePlant::new("Monstera", PlantKind::Leafy, 54.),
+        HousePlant::new("Fern", PlantKind::Fern, 16.),
+        HousePlant::new("Daisies", PlantKind::Flower, 61.),
+    ];
+    card!("plants", PlantCare::new(plants));
+    let moon = SkyObject::new(SkyKind::Moon(0.4), "Moon", 800, 1430);
+    let planet = SkyObject::new(SkyKind::Ringed, "Saturn", 1000, 200);
+    let sky = SkyTonight::new(1060, 400, [moon, planet]);
+    card!("sky", sky.with_now(1260).with_clouds(0.5));
+    let print = PrintJob::new("Vase", 220).with_stage(PrintStage::Printing);
+    card!("print", print.with_layer(140).with_left(48));
+    let pads = ["Kick", "Snare", "Clap", "Hat", "Tom"].map(|name| DrumPad::new(name, 1));
+    card!("drums", DrumPads::new("Studio", pads));
+    let boat = SailingCard::new("Blue Heron", 6.2).with_wind(48., 14.);
+    card!("boat", boat.with_heading(215.).with_depth(8., 3.));
     all
 }
 /// A card far from the corner of the window, as large as `size` wants it.

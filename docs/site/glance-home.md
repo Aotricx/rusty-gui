@@ -15,6 +15,8 @@ caption: Drag the dome of the thermostat, dim the lamp or lock the door.
 | Watch and steer how a car charges | [`CarCharge`](#carcharge) |
 | See how good the air is | [`AirQuality`](#airquality) |
 | See how long a washing machine or an oven takes | [`HomeAppliance`](#homeappliance) |
+| Make an espresso and stop it at the right weight | [`EspressoShot`](#espressoshot) |
+| See where a robot vacuum was and send it to a room | [`RobotVacuum`](#robotvacuum) |
 | See whether a door is locked, lock and unlock it | [`DoorLock`](#doorlock) |
 | See what plays, pause and skip | [`NowPlaying`](#nowplaying) |
 | See which device needs charging | [`DeviceBatteries`](#devicebatteries) |
@@ -297,6 +299,90 @@ Space press them.
 
 `with_format` writes the minutes your way. The picture stands still with reduced motion
 and while the machine waits.
+
+## EspressoShot
+
+Watch the shot run into a glass cup on a scale, with the pressure on the machine.
+
+```shot
+name: widget-espresso
+frame: window
+alt: Espresso runs from a machine into a glass cup on a scale. The card says 22.8 of 36 grams, 18 seconds and 9.1 bar, with three recipes below
+```
+
+```rust
+use rusty_gui::{EspressoChange, EspressoShot, EspressoStage, ShotRecipe};
+
+let mut shot = EspressoShot::new(
+    "Kitchen",
+    [ShotRecipe::new("Ristretto", 24.), ShotRecipe::new("Espresso", 36.)],
+)
+.with_recipe(1)
+.with_water("93°")
+.with_stage(EspressoStage::Ready);
+
+match shot.take_change() {
+    Some(EspressoChange::SwitchOn) => println!("switch the machine on"),
+    Some(EspressoChange::Brew(on)) => println!("run the pump: {on}"),
+    Some(EspressoChange::Recipe(index)) => println!("use recipe {index}"),
+    None => {}
+}
+
+// Each time the scale and the pump report:
+shot.set_stage(EspressoStage::Brewing);
+shot.set_shot(18., 24.6);
+shot.set_pressure(Some(9.1));
+```
+
+The card orders nothing by itself. The machine stays as it is until your app answers with
+`set_stage`. `Heating` takes how far it is, from 0 to 1, and `Fault` your own words, such
+as "No water". A person can choose another recipe until the shot runs.
+
+A machine without a scale passes `None` for the grams, and the card shows the seconds.
+
+## RobotVacuum
+
+The plan of a home with the way the robot took, so that you see what is clean.
+
+```shot
+name: widget-vacuum
+frame: window
+alt: The plan of a home with five rooms. A light trail shows where the robot was, and it now cleans the living room
+```
+
+```rust
+use rusty_gui::{CleanRoom, Point, Rect, RobotVacuum, VacuumChange, VacuumStage};
+
+let mut robot = RobotVacuum::new("Robot", [
+    CleanRoom::new("Kitchen", Rect::new(0., 0., 4., 3.)),
+    CleanRoom::new("Hall", Rect::new(0., 3., 4., 2.)),
+])
+.with_doors([Point::new(2., 3.)])
+.with_dock(Point::new(0.3, 4.7))
+.with_battery(100.);
+
+match robot.take_change() {
+    // No room means all of them.
+    Some(VacuumChange::Clean(rooms)) => println!("clean {rooms:?}"),
+    Some(VacuumChange::Pause) => println!("wait"),
+    Some(VacuumChange::GoOn) => println!("go on"),
+    Some(VacuumChange::GoHome) => println!("back to the dock"),
+    None => {}
+}
+
+// While it works, for each place it reports:
+robot.set_stage(VacuumStage::Cleaning);
+robot.go_to(Point::new(0.5, 0.5));
+robot.go_to(Point::new(3.5, 0.5));
+robot.set_done(2.4, 3);
+```
+
+Rooms, doors and places are in meters, from any corner you like. The robot glides from one
+report to the next. Call `clear_way` before another round.
+
+In Large, press the rooms it should clean while it stands at its dock, then the button.
+Tab goes through the rooms, and Space or Enter chooses one. On a phone a small room can be
+pressed a little beyond its walls.
 
 ## DoorLock
 

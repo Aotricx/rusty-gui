@@ -71,6 +71,14 @@
 - **`BudgetCard`** shows what may still be spent until payday as a stack of coins for each day, without the money for bills. Try out a price and see what it leaves. [Glance cards for time and money](docs/site/glance-time.md#budgetcard)
 - **`CountdownCard`** shows a day that matters as an island that grows as it comes nearer. [Glance cards for time and money](docs/site/glance-time.md#countdowncard)
 - **`ScoreCard`** shows a match on a board with leaves that turn: the time until it begins, the score live, in a break and at the end. [Glance cards for time and money](docs/site/glance-time.md#scorecard)
+- **`EspressoShot`** shows a shot run into a glass cup on a scale, with its weight, time and pressure. Choose a recipe, start and stop it. [Glance cards for the home](docs/site/glance-home.md#espressoshot)
+- **`RobotVacuum`** draws the plan of a home and the way the robot took. Press the rooms it should clean, make it wait or send it back. [Glance cards for the home](docs/site/glance-home.md#robotvacuum)
+- **`IntervalTraining`** is a road with a gate where each part begins, in the color of what you do now. It counts by itself and tells your app when to play a sound. [Body and health at a glance](docs/site/glance-body.md#intervaltraining)
+- **`PlantCare`** looks into the pots of your plants. A thirsty one lets its leaves hang until you water it. [Glance cards for free time](docs/site/glance-free.md#plantcare)
+- **`SkyTonight`** shows planets, the moon and the next pass of a space station over a landscape. Drag through the night to see it later. [Glance cards for free time](docs/site/glance-free.md#skytonight)
+- **`PrintJob`** lets a 3D print grow layer by layer, also in the shape of your own model. [Glance cards for free time](docs/site/glance-free.md#printjob)
+- **`DrumPads`** are eight pads for the mouse, several fingers and the keyboard, with a loop you can record. [Glance cards for free time](docs/site/glance-free.md#drumpads)
+- **`SailingCard`** has wind, heading, speed and depth of a boat in one picture, and warns of shallow water. [Glance cards for free time](docs/site/glance-free.md#sailingcard)
 - When text grows in two places at once, only the changed lines are painted again and not everything between them.
 - A link in a `MarkdownView` shows its hover at once when the wheel turns over it at the end of a page.
 - **`Tabs::with_sideways_scroll()`** keeps full page names in one row on phones. Swipe to browse while the page stays open. The gallery uses it on compact screens.

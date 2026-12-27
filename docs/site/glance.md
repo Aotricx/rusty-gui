@@ -6,15 +6,16 @@ One subject and one answer, seen in a second. Every card has three layouts drawn
 route: glance
 title: Glance cards
 size: l
-caption: Choose Travel, Body, Home, Time or Board. Press a step of the route, take a glass of water or drag the dome of the thermostat.
+caption: Choose Travel, Body, Home, Time, Free time or Board. Press a step of the route, drag the dome of the thermostat or play the drums.
 ```
 
 | Subjects | Guide |
 | --- | --- |
 | Directions, speed, flights, parcels, the next bus or train, a compass, past tours and the weather | [Travel](glance-travel.md) |
-| Temperature, light, energy, the car, air, washing machine, oven, door lock, music and batteries | [Home](glance-home.md) |
-| Heart rate, goals of the day, steps, sleep, workout, breathing, water, medicines and readings | [Body and health](glance-body.md) |
+| Temperature, light, energy, the car, air, washing machine, oven, espresso, robot vacuum, door lock, music and batteries | [Home](glance-home.md) |
+| Heart rate, goals of the day, steps, sleep, workout, interval training, breathing, water, medicines and readings | [Body and health](glance-body.md) |
 | Timers, the next alarm and meeting, the hours of other places, a price, a budget, a day that matters and a match | [Time and money](glance-time.md) |
+| Plants, the sky tonight, a 3D print, drum pads and a sailing boat | [Free time](glance-free.md) |
 | Cards on a grid that a person arranges | [A board people arrange](glance-board.md) |
 
 ## Choose a size

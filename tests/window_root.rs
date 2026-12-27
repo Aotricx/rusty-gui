@@ -749,8 +749,7 @@ fn a_button_and_a_line_follow_a_value_without_code_in_the_app() {
     let mut host = HeadlessHost::new(screen, Theme::default_dark(), 640, 300, 1., false);
     let place = |h: &mut Host<Column>, name: &str| {
         let tree = h.accessibility_tree();
-        let found = tree.iter().find(|n| n.label == name).map(|n| n.bounds);
-        found
+        tree.iter().find(|n| n.label == name).map(|n| n.bounds)
     };
     let narrow = place(&mut host, "Start").unwrap();
     assert!(place(&mut host, "1 of 1").is_none());
