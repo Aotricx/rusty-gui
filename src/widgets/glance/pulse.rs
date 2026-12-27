@@ -1,5 +1,5 @@
 //! Beats in time, the heart that shows them and the line they draw.
-use super::reading::{line, smooth};
+use super::reading::{smooth, stroked};
 use crate::{Canvas, Color, Point, Rect};
 use std::collections::VecDeque;
 
@@ -165,6 +165,28 @@ pub(super) fn heart(center: Point, width: f32) -> Vec<Point> {
     all
 }
 
+/// The part of an area from `left` to `right`.
+fn between(area: &[Point], left: f32, right: f32) -> Vec<Point> {
+    let cut = |area: &[Point], x: f32, side: f32| {
+        let mut part = Vec::new();
+        let Some(mut a) = area.last().copied() else {
+            return part;
+        };
+        for &b in area {
+            let (from, to) = ((a.x - x) * side, (b.x - x) * side);
+            if (from < 0.) != (to < 0.) {
+                part.push(Point::new(x, a.y + (b.y - a.y) * from / (from - to)));
+            }
+            if to >= 0. {
+                part.push(b);
+            }
+            a = b;
+        }
+        part
+    };
+    cut(&cut(area, left, 1.), right, -1.)
+}
+
 /// Colors and widths of the line the beats draw.
 pub(super) struct Trace {
     pub ink: Color,
@@ -217,33 +239,35 @@ impl Trace {
                 (_, None) => {}
             }
         }
-        for run in &runs {
-            line(c, run, self.width * 2.8, self.paper);
-        }
         // The line fades by its own color, one narrow column after another. Whole pixels meet
-        // without a seam.
-        let solid = r.x + r.width * self.solid;
-        let count = ((solid - r.x) / COLUMN).ceil() as usize;
-        for i in 0..=count {
+        // without a seam. It is stroked once: a piece of it with few edges is quick to fill.
+        let pen = |width: f32| -> Vec<_> {
+            let areas = runs.iter().flat_map(|run| stroked(run, width));
+            areas.collect()
+        };
+        let (edge, middle) = (pen(self.width * 2.8), pen(self.width));
+        for i in 0..(r.width / COLUMN).ceil() as usize {
             let left = r.x + COLUMN * i as f32;
-            let wide = if i < count { COLUMN } else { r.right() - left };
-            let shown = self.shown(r, left + wide.min(COLUMN) * 0.5);
+            // The round end of the line reaches out of the last one.
+            let wide = if left + COLUMN < r.right() {
+                COLUMN
+            } else {
+                r.right() - left + self.width * 1.4
+            };
+            let shown = self.shown(r, left + COLUMN * 0.5);
             let (ink, gap) = (
                 self.paper.mix(self.ink, shown),
                 self.paper.mix(self.gap, shown),
             );
             c.push_clip(Rect::new(left, r.y, wide, r.height));
-            let near = self.width * 2. + COLUMN;
-            for run in &runs {
-                // Newest first: the points go from right to left.
-                let from = run.partition_point(|p| p.x > left + wide + near);
-                let to = run.partition_point(|p| p.x > left - near);
-                line(
-                    c,
-                    &run[from.saturating_sub(1)..(to + 1).min(run.len())],
-                    self.width,
-                    ink,
-                );
+            for (areas, ink) in [(&edge, self.paper), (&middle, ink)] {
+                for area in areas {
+                    // A little more than the column, whose edges are cut by the clip.
+                    let part = between(area, left - 1., left + wide + 1.);
+                    if part.len() > 2 {
+                        c.fill_polygon(&part, ink);
+                    }
+                }
             }
             for dot in dots.iter().filter(|d| (left..left + wide).contains(&d.x)) {
                 c.fill_circle(*dot, self.width * 0.5, gap);
