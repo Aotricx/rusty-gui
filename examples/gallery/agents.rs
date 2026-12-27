@@ -3,7 +3,7 @@ use rusty_gui::prelude::*;
 
 /// Names accepted by the standalone example.
 #[allow(clippy::type_complexity)]
-pub const SAMPLES: [(&str, fn() -> Box<dyn Widget>); 5] = [
+pub const SAMPLES: [(&str, fn() -> Box<dyn Widget>); 6] = [
     ("revised-plan", || {
         let queued = |title: &str| PlanStep::new(title, ActivityState::Queued);
         let mut plan = Plan::new("Map the inlet").with_steps(vec![
@@ -72,6 +72,14 @@ pub const SAMPLES: [(&str, fn() -> Box<dyn Widget>); 5] = [
             UsageTurn::new("Compare six routes", 1830, 940, Some(18600)),
             UsageTurn::new("Draft the itinerary", 950, 620, Some(7900)),
             UsageTurn::new("Check departures", 230, 106, None),
+        ]))
+    }),
+    ("voice-turns", || {
+        Box::new(VoiceTurns::new(vec![
+            VoiceTurn::person(0, 1800, "Which road is quickest?"),
+            VoiceTurn::agent(2100, 3200, "The east road takes you across the…"),
+            VoiceTurn::person(4500, 1500, "Wait, the bridge is closed.").interrupting(),
+            VoiceTurn::agent(6400, 2400, "I’ll check the ferry instead."),
         ]))
     }),
 ];

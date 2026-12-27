@@ -16,6 +16,7 @@ caption: A field survey changes course.
 | Find blocked and overlapping tool calls | [`ToolWaterfall`](#toolwaterfall) |
 | Take over paused agent work or hand it back | [`HandoffCard`](#handoffcard) |
 | Track input and output tokens and cost per turn | [`UsageStream`](#usagestream) |
+| Replay a voice conversation at an interruption | [`VoiceTurns`](#voiceturns) |
 
 ## Plan
 
@@ -135,6 +136,26 @@ assert_eq!(usage.total_micros(), Some(4200));
 ```
 
 Tap a row or use Up, Down and Enter. The legend follows the bar order, input then output. Token counts use the platform language’s grouping character. Each event must use the same currency. The widget does no currency conversion. Try `--widget usage-stream`.
+
+## VoiceTurns
+
+`VoiceTurns` lines up both sides of a conversation and marks interruptions. Use `push` to append turns as they arrive. Select a turn to request replay from its start with `take_seek()`.
+
+```shot
+name: widget-voice-turns
+frame: window
+alt: Two aligned speaker tracks and a transcript with the moment the person interrupted
+```
+
+```rust
+use rusty_gui::prelude::*;
+
+let mut turns = VoiceTurns::new(vec![VoiceTurn::agent(0, 2200, "Take the east road")]);
+turns.push(VoiceTurn::person(1800, 750, "Wait").interrupting());
+assert_eq!(turns.take_seek(), None);
+```
+
+Tap a turn or use Up, Down and Enter. Times show minutes and seconds from the start. Hover, focus with the keyboard or hold a row to see milliseconds. Bind the hint to the host stack with `with_layers`. A reported interruption adds “Cut off” beside the preceding speaker’s time when the speaker changes. The host handles audio and identifies interruptions. Overlap alone may just be an acknowledgment. Try `--widget voice-turns`.
 
 ## Try it
 

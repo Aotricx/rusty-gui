@@ -470,7 +470,7 @@ pub use agent::workbench::{
     MemoryEntry, MemoryEvent, MemoryList, Passage, PassageUse, PromptTemplate, PromptVariable,
     ResponseCompare, RetrievalEvent, RetrievalView, ScoreChange, ScoredToken, StepAction,
     TokenEvent, TokenView, ToolCatalog, ToolCatalogEvent, ToolEffect, ToolPermission, ToolSpan,
-    ToolWaterfall, UsageStream, UsageTurn, VariableKind,
+    ToolWaterfall, UsageStream, UsageTurn, VariableKind, VoiceTurn, VoiceTurns,
 };
 pub use agent::{
     ActivityIndicator, AgentAvatar, AgentRuns, AgentRunsVariant, ArtifactAction, ArtifactCard,

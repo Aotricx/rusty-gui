@@ -252,3 +252,78 @@ fn a_late_price_updates_the_total_and_largest_charge() {
     assert_eq!(h.widget.total_micros(), Some(13500));
     audit_all("no usage", || UsageStream::new(vec![]));
 }
+
+#[test]
+fn replay_an_interruption_without_guessing_from_overlap() {
+    let make = || {
+        VoiceTurns::new(vec![
+            VoiceTurn::agent(0, 2400, "Take the east road"),
+            VoiceTurn::person(2000, 800, "Wait").interrupting(),
+            VoiceTurn::agent(2600, 1500, "I will pause"),
+        ])
+    };
+    audit_all("no speech", || VoiceTurns::new(vec![]));
+    audit_all("overlapping speech", make);
+    for compact in [false, true] {
+        let mut t = Theme::default_light();
+        t.motion.reduced = true;
+        let mut h = host_at(make(), t, 320, compact);
+        node(&mut h, "3 turns · 1 interruption");
+        node(&mut h, "Agent · 0:00 · Cut off. Take the east road");
+        click_on(&mut h, "You · Interrupted · 0:02");
+        assert_eq!(h.widget.take_seek(), Some(2000));
+        assert_eq!(h.widget.take_seek(), None);
+        keys(&mut h, &[Key::ArrowDown, Key::Enter]);
+        assert_eq!(h.widget.take_seek(), Some(2600));
+        assistive_press(&mut h, "Agent");
+        assert_eq!(h.widget.take_seek(), Some(0));
+        assert_still(&mut h);
+    }
+}
+
+#[test]
+fn inspect_exact_voice_offset_without_replaying() {
+    use rusty_gui::input::{PointerInfo, PointerKind};
+    for compact in [false, true] {
+        let mut theme = Theme::default_light();
+        theme.motion.reduced = true;
+        let mut h = host_at(
+            VoiceTurns::new(vec![VoiceTurn::agent(2345, 800, "Wait")]),
+            theme,
+            320,
+            compact,
+        );
+        let row = node(&mut h, "Agent · 0:02.");
+        assert!(row.description.is_some_and(|s| s.contains("0:02.345")));
+        let pos = row.bounds.center();
+        if compact {
+            let info = PointerInfo::new(7, PointerKind::Touch);
+            h.dispatch_pointer(
+                &Event::PointerDown {
+                    pos,
+                    button: MouseButton::Left,
+                    modifiers: Modifiers::default(),
+                },
+                info,
+            );
+            h.dispatch(&Event::LongPress { pos });
+            h.dispatch_pointer(
+                &Event::PointerUp {
+                    pos,
+                    button: MouseButton::Left,
+                    modifiers: Modifiers::default(),
+                },
+                info,
+            );
+        } else {
+            h.dispatch(&Event::PointerMove(pos));
+        }
+        fit(&mut h);
+        node(&mut h, "0:02.345");
+        assert_eq!(h.widget.take_seek(), None);
+        h.dispatch(&Event::FocusLost);
+        fit(&mut h);
+        assert!(find(&mut h, "0:02.345").is_none());
+        assert_still(&mut h);
+    }
+}

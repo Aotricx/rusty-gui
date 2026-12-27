@@ -22,6 +22,7 @@ pub mod token_view;
 pub mod tool_catalog;
 pub mod tool_waterfall;
 pub mod usage_stream;
+pub mod voice_turns;
 
 pub use computer_steps::{ComputerStep, ComputerSteps, ComputerStepsEvent, StepAction};
 pub use context_map::{ContextMap, ContextPart};
@@ -40,6 +41,7 @@ pub use token_view::{ScoredToken, TokenEvent, TokenView};
 pub use tool_catalog::{CatalogTool, ToolCatalog, ToolCatalogEvent, ToolEffect, ToolPermission};
 pub use tool_waterfall::{ToolSpan, ToolWaterfall};
 pub use usage_stream::{UsageStream, UsageTurn};
+pub use voice_turns::{VoiceTurn, VoiceTurns};
 
 use super::common::{Doc, Metrics, Stop};
 use crate::{
