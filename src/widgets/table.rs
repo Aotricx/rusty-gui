@@ -102,6 +102,7 @@ pub struct TableRow {
     pub id: String,
     /// Missing values display and compare as empty strings.
     pub cells: Vec<String>,
+    order: Vec<i64>,
 }
 impl TableRow {
     /// Creates a row.
@@ -109,6 +110,20 @@ impl TableRow {
         Self {
             id: id.into(),
             cells,
+            order: Vec::new(),
+        }
+    }
+    /// Numbers to sort by in place of the shown text, in column order. For cells such as `1.2M`
+    /// or `$4.50`. A column without one sorts by its text.
+    #[must_use]
+    pub fn with_order(mut self, order: Vec<i64>) -> Self {
+        self.order = order;
+        self
+    }
+    fn compare(&self, other: &Self, i: usize) -> std::cmp::Ordering {
+        match (self.order.get(i), other.order.get(i)) {
+            (Some(a), Some(b)) => a.cmp(b),
+            _ => in_order(self.value(i), other.value(i)),
         }
     }
     fn value(&self, i: usize) -> &str {
@@ -184,6 +199,13 @@ impl Table {
         self.label = Some(label.into());
         self
     }
+    /// Starts in an order the person chose before, as when the table is made anew.
+    #[must_use]
+    pub fn with_sort(mut self, sort: Option<TableSort>) -> Self {
+        self.sort = sort.filter(|sort| sort.column < self.columns.len());
+        self.arrange(false);
+        self
+    }
     /// Rows in visible order, including rows outside the viewport.
     pub fn rows(&self) -> &[TableRow] {
         &self.rows
@@ -221,7 +243,7 @@ impl Table {
         paired.sort_unstable_by(|(ia, a), (ib, b)| {
             let source = ia.cmp(ib);
             if let Some(sort) = self.sort {
-                let cmp = in_order(a.value(sort.column), b.value(sort.column));
+                let cmp = a.compare(b, sort.column);
                 return match sort.direction {
                     SortDirection::Asc => cmp,
                     SortDirection::Desc => cmp.reverse(),

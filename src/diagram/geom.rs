@@ -124,6 +124,12 @@ pub fn hit(e: &Element, p: P, tol: f64) -> bool {
                 && local.1 >= e.y - tol / 2.
                 && local.1 <= e.y + e.height + tol / 2.
         }
+        // What lies in a frame is reached through it.
+        ElementKind::Frame => {
+            let name = super::frame::name_box(e);
+            poly_distance(local, &outline_polygon(e), true) <= reach
+                || name.contains_half_open(crate::Point::new(local.0 as f32, local.1 as f32))
+        }
         ElementKind::Line | ElementKind::Arrow | ElementKind::Freedraw => {
             let pts: Vec<P> = e.points.iter().map(|&(a, b)| (e.x + a, e.y + b)).collect();
             let wide = if e.kind == ElementKind::Freedraw {

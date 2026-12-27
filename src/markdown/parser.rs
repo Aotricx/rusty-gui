@@ -1,16 +1,90 @@
-//! Line-oriented Markdown parser. HTML is treated as literal text.
+//! Line-oriented Markdown parser. HTML is literal text, except for the few tags a [`Flavor`]
+//! reads.
 //!
 //! Each line is read once against a stack of open quotes and list items, so [`parse`] and a
 //! growing reply run the same code and settled lines are never read again. Containers nest 32
 //! deep at most, which bounds the work per line.
 
+use super::html;
 use super::inline::spans;
+use std::collections::HashMap;
+use std::sync::Arc;
 
 /// Deepest nesting of quotes and lists. Markers beyond it stay literal text, which keeps every
 /// recursive walk over a [`Document`] within a small stack.
 const MAX_DEPTH: usize = 32;
 /// Columns between tab stops.
 const TAB: usize = 4;
+
+/// How much of what services such as GitHub understand is read besides plain Markdown.
+///
+/// [`Flavor::Page`] and [`Flavor::Message`] add line breaks (two spaces or a backslash at the end
+/// of a line, `<br>`), links whose address stands elsewhere (`[text][name]`), titles of links,
+/// callouts (`> [!NOTE]`), entities, and the HTML tags that only shape text, such as `<b>`,
+/// `<kbd>`, `<sub>`, `<details>` or `<img>`. Comments are left out. Pictures become links and are
+/// never fetched. A tag that is not known stays as typed.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Flavor {
+    /// Markdown alone, as [`parse`] reads it. HTML stays as typed.
+    #[default]
+    Plain,
+    /// A file or a page: a single line end is a space, so wrapped lines flow together.
+    Page,
+    /// A message or a comment: every line end is one the writer wanted.
+    Message,
+}
+
+/// The flavor of a text and the addresses its links are named after.
+#[derive(Clone, Debug, Default)]
+pub(super) struct Reading {
+    flavor: Flavor,
+    links: HashMap<String, String>,
+}
+
+impl Reading {
+    /// Whether more than plain Markdown is read.
+    pub(super) fn github(&self) -> bool {
+        self.flavor != Flavor::Plain
+    }
+    /// Whether any address is given by name.
+    pub(super) fn has_links(&self) -> bool {
+        !self.links.is_empty()
+    }
+    /// The address given for `name`.
+    pub(super) fn link(&self, name: &str) -> Option<&str> {
+        self.links.get(&link_name(name)).map(String::as_str)
+    }
+}
+
+/// Names of links differ neither by case nor by white space.
+fn link_name(name: &str) -> String {
+    let words: Vec<&str> = name.split_whitespace().collect();
+    words.join(" ").to_lowercase()
+}
+
+/// Reads `[name]: address "title"`.
+fn definition(line: &str) -> Option<(String, String)> {
+    let (name, rest) = line.strip_prefix('[')?.split_once("]:")?;
+    let mut parts = rest.trim().splitn(2, char::is_whitespace);
+    let url = parts.next()?.trim_start_matches('<').trim_end_matches('>');
+    let title = parts.next().unwrap_or_default().trim();
+    let quoted = title.is_empty()
+        || title.starts_with(['"', '\'', '('])
+            && title.ends_with(['"', '\'', ')'])
+            && title.len() > 1;
+    let name = name.trim();
+    let named = !name.is_empty() && !name.starts_with('^') && !name.contains(['[', ']']);
+    (named && quoted && !url.is_empty()).then(|| (link_name(name), url.to_owned()))
+}
+
+/// The title of a callout and the rest of its first paragraph.
+fn callout(text: &str) -> Option<(&'static str, &str)> {
+    let (kind, rest) = text.strip_prefix("[!")?.split_once(']')?;
+    let title = ["Note", "Tip", "Important", "Warning", "Caution"]
+        .into_iter()
+        .find(|t| t.eq_ignore_ascii_case(kind))?;
+    (rest.is_empty() || rest.starts_with([' ', '\n'])).then(|| (title, rest.trim()))
+}
 
 /// Blocks in source order.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -259,7 +333,7 @@ fn rule(line: &str) -> bool {
         && marks.all(|c| Some(c) == first)
 }
 
-fn heading(line: &str) -> Option<Block> {
+fn heading(line: &str, how: &Reading) -> Option<Block> {
     let level = line.bytes().take_while(|&c| c == b'#').count();
     let body = &line[level..];
     if !(1..=6).contains(&level) || !(body.is_empty() || body.starts_with(char::is_whitespace)) {
@@ -273,7 +347,7 @@ fn heading(line: &str) -> Option<Block> {
     };
     Some(Block::Heading {
         level: level as u8,
-        content: spans(title.trim()),
+        content: spans(title.trim(), how),
     })
 }
 
@@ -297,13 +371,13 @@ fn fence(line: &str) -> Option<(u8, usize, &str)> {
 }
 
 /// Cells of a body row, at most `columns` of them.
-fn row(line: &str, columns: usize) -> Vec<Vec<Inline>> {
+fn row(line: &str, columns: usize, how: &Reading) -> Vec<Vec<Inline>> {
     // A pipe has to be escaped to stay inside a cell, even in a code span, so the backslash
     // belongs to the table syntax and is removed before inline parsing.
     cells(line)
         .into_iter()
         .take(columns)
-        .map(|cell| spans(&cell.replace("\\|", "|")))
+        .map(|cell| spans(&cell.replace("\\|", "|"), how))
         .collect()
 }
 
@@ -348,6 +422,8 @@ enum Leaf {
         text: String,
         /// Where the latest line starts, which may turn out to be a table header.
         last: usize,
+        /// The latest line ends with the two spaces that keep its line end.
+        ends: bool,
     },
     Code {
         mark: u8,
@@ -368,6 +444,11 @@ enum Leaf {
 struct State {
     open: Vec<Container>,
     leaf: Leaf,
+    how: Arc<Reading>,
+    /// A comment has begun that did not end on its line.
+    comment: bool,
+    /// The addresses given by name so far.
+    found: Vec<(String, String)>,
 }
 
 impl State {
@@ -380,11 +461,34 @@ impl State {
         }
     }
 
+    /// Finishes a paragraph. One of nothing but tags that hold others is none.
+    fn paragraph(&self, mut text: &str) -> Vec<Block> {
+        let mut blocks = Vec::new();
+        let first = matches!(self.open.last(), Some(Container::Quote(b)) if b.is_empty());
+        if self.how.github() && first {
+            if let Some((title, rest)) = callout(text) {
+                let title = Inline::Text(title.to_owned());
+                blocks.push(Block::Paragraph(vec![Inline::Bold(vec![title])]));
+                text = rest;
+            }
+        }
+        let content = spans(text, &self.how);
+        if !self.how.github() || !content.is_empty() {
+            blocks.push(Block::Paragraph(content));
+        }
+        blocks
+    }
+
     /// Ends the open leaf and every container below `depth`.
     fn close(&mut self, depth: usize, done: &mut Vec<Block>) {
         let leaf = match std::mem::take(&mut self.leaf) {
             Leaf::None => None,
-            Leaf::Paragraph { text, .. } => Some(Block::Paragraph(spans(&text))),
+            Leaf::Paragraph { text, .. } => {
+                for block in self.paragraph(&text) {
+                    self.push(block, done);
+                }
+                None
+            }
             Leaf::Code { tag, code, .. } => Some(Block::Code {
                 tag,
                 code: code.unwrap_or_default(),
@@ -461,7 +565,19 @@ impl State {
 
     /// Reads one line, without its line break.
     fn line(&mut self, raw: &str, done: &mut Vec<Block>) {
-        let mut at = Cursor::new(raw.strip_suffix('\r').unwrap_or(raw));
+        let mut raw = raw.strip_suffix('\r').unwrap_or(raw);
+        let kept;
+        if self.how.github()
+            && !matches!(self.leaf, Leaf::Code { .. })
+            && (self.comment || raw.contains("<!--"))
+        {
+            kept = html::without_comments(raw, &mut self.comment);
+            if kept.trim().is_empty() {
+                return;
+            }
+            raw = &kept;
+        }
+        let mut at = Cursor::new(raw);
         let mut depth = self.descend(&mut at);
         let inside = depth == self.open.len();
         if inside && self.code_line(at, done) {
@@ -478,7 +594,7 @@ impl State {
                 self.begin(depth, done);
                 self.open.push(Container::Quote(Vec::new()));
                 at.quote();
-            } else if let Some(block) = heading(text) {
+            } else if let Some(block) = heading(text, &self.how) {
                 self.begin(depth, done);
                 self.push(block, done);
                 return;
@@ -492,7 +608,8 @@ impl State {
                     code: None,
                 };
                 return;
-            } else if rule(text) {
+            } else if rule(text) || self.how.github() && matches!(text, "<hr>" | "<hr/>" | "<hr />")
+            {
                 self.begin(depth, done);
                 self.push(Block::Rule, done);
                 return;
@@ -530,21 +647,42 @@ impl State {
             }
             return;
         }
+        let github = self.how.github();
+        let every = self.how.flavor == Flavor::Message;
+        let ending = at.rest.ends_with("  ");
         let text = at.text().trim();
         match &mut self.leaf {
             // A paragraph goes on even where its quote or item marker was left out.
-            Leaf::Paragraph { text: all, last } if !opened => {
-                all.push(' ');
+            Leaf::Paragraph {
+                text: all,
+                last,
+                ends,
+            } if !opened => {
+                let slashes = all.bytes().rev().take_while(|&b| b == b'\\').count();
+                let slash = github && slashes % 2 == 1;
+                if slash {
+                    all.pop();
+                }
+                let keeps = every || github && (*ends || slash);
+                all.push(if keeps { '\n' } else { ' ' });
                 *last = all.len();
                 all.push_str(text);
+                *ends = ending;
             }
             _ => {
+                if github {
+                    if let Some(found) = definition(text) {
+                        self.found.push(found);
+                        return;
+                    }
+                }
                 if !opened {
                     self.begin(depth, done);
                 }
                 self.leaf = Leaf::Paragraph {
                     text: text.to_owned(),
                     last: 0,
+                    ends: ending,
                 };
             }
         }
@@ -638,11 +776,11 @@ impl State {
     /// Takes the delimiter below a table header, or a row of an open table.
     fn table_line(&mut self, line: &str, done: &mut Vec<Block>) -> bool {
         match &mut self.leaf {
-            Leaf::Paragraph { text, last } if line.contains('|') => {
+            Leaf::Paragraph { text, last, .. } if line.contains('|') => {
                 let Some(alignments) = table(&text[*last..], line) else {
                     return false;
                 };
-                let headers = row(&text[*last..], alignments.len());
+                let headers = row(&text[*last..], alignments.len(), &self.how);
                 text.truncate(last.saturating_sub(1));
                 if text.is_empty() {
                     self.leaf = Leaf::None;
@@ -660,12 +798,12 @@ impl State {
                 alignments, rows, ..
             } if line.contains('|') => {
                 let starts_block = line.starts_with('>')
-                    || heading(line).is_some()
+                    || heading(line, &self.how).is_some()
                     || fence(line).is_some()
                     || rule(line)
                     || marker(line).is_some();
                 if !starts_block {
-                    rows.push(row(line, alignments.len()));
+                    rows.push(row(line, alignments.len(), &self.how));
                 }
                 !starts_block
             }
@@ -715,15 +853,40 @@ impl Stream {
 /// opened by this library.
 #[must_use]
 pub fn parse(source: &str) -> Document {
+    parse_as(source, Flavor::Plain)
+}
+
+/// Parses Markdown as [`parse`] does, with what `flavor` adds.
+#[must_use]
+pub fn parse_as(source: &str, flavor: Flavor) -> Document {
+    let (blocks, found) = read(
+        source,
+        Reading {
+            flavor,
+            links: HashMap::new(),
+        },
+    );
+    if found.is_empty() {
+        return Document { blocks };
+    }
+    // An address may stand after the links it belongs to. The first one of a name counts.
+    let mut links = HashMap::new();
+    for (name, url) in found {
+        links.entry(name).or_insert(url);
+    }
+    let (blocks, _) = read(source, Reading { flavor, links });
+    Document { blocks }
+}
+
+fn read(source: &str, how: Reading) -> (Vec<Block>, Vec<(String, String)>) {
     let mut stream = Stream::default();
+    stream.state.how = Arc::new(how);
     stream.read(source);
     if stream.len < source.len() {
         stream.state.line(&source[stream.len..], &mut stream.done);
     }
     stream.state.close(0, &mut stream.done);
-    Document {
-        blocks: stream.done,
-    }
+    (stream.done, stream.state.found)
 }
 
 #[cfg(test)]

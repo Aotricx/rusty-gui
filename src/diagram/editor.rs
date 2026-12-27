@@ -2,11 +2,13 @@
 //! bindings, undo, clipboard and drawing of the overlay. [`DiagramProgram`] plugs it
 //! into [`crate::graphics::VectorCanvas`].
 
+use super::fonts::DiagramFont;
 use super::geom::{self, hit, local_box, pivot, raw_bounds, rot, union_bounds};
 use super::history::{History, Snapshot};
 use super::images::{self, Loaded};
 use super::render::{
-    ImageCache, ShapeCache, draw_element_cached, in_view, measure_text_block, parse_color, themed,
+    ImageCache, ShapeCache, draw_element_cached, draw_label_gap, in_view, measure_text_block,
+    parse_color, themed,
 };
 use super::rough::P;
 use super::scene::{
@@ -23,9 +25,20 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
+mod arrange;
+mod crop;
+mod elbow;
+mod find;
+mod holder;
+mod text;
+pub use arrange::Align;
+pub(super) use find::Ask;
+pub use find::link_marks;
+use text::TextEdit;
+
 use crate::{
-    Canvas, Color, DragPhase, DropPayload, Event, FontWeight, ImeEvent, Key, Modifiers,
-    MouseButton, Point, Rect, Size, Theme, font,
+    Canvas, Color, DragPhase, DropPayload, Event, ImeEvent, Key, Modifiers, MouseButton, Point,
+    Rect, Size, Theme,
 };
 
 /// The active tool.
@@ -51,12 +64,14 @@ pub enum Tool {
     Text,
     /// Insert an image (9).
     Image,
+    /// Named frame that holds shapes (F).
+    Frame,
     /// Eraser (E).
     Eraser,
 }
 impl Tool {
     /// Every tool in toolbar order.
-    pub const ALL: [Tool; 11] = [
+    pub const ALL: [Tool; 12] = [
         Tool::Select,
         Tool::Hand,
         Tool::Rectangle,
@@ -67,6 +82,7 @@ impl Tool {
         Tool::Freedraw,
         Tool::Text,
         Tool::Image,
+        Tool::Frame,
         Tool::Eraser,
     ];
     /// Human-readable name.
@@ -82,6 +98,7 @@ impl Tool {
             Tool::Freedraw => "Draw",
             Tool::Text => "Text",
             Tool::Image => "Image",
+            Tool::Frame => "Frame",
             Tool::Eraser => "Eraser",
         }
     }
@@ -98,6 +115,7 @@ impl Tool {
             Tool::Freedraw => 'p',
             Tool::Text => 't',
             Tool::Image => '9',
+            Tool::Frame => 'f',
             Tool::Eraser => 'e',
         }
     }
@@ -115,6 +133,7 @@ impl Tool {
             'p' | '7' => Tool::Freedraw,
             't' | '8' => Tool::Text,
             '9' => Tool::Image,
+            'f' => Tool::Frame,
             'e' | '0' => Tool::Eraser,
             _ => return None,
         })
@@ -130,6 +149,9 @@ pub enum DiagramMessage {
     SelectionChanged,
     /// The tool changed.
     ToolChanged(Tool),
+    /// A person wants to open the page or write to the address a shape leads to. It is an
+    /// `http`, `https` or `mailto` address.
+    OpenLink(String),
     /// The image tool was used at this scene point: pick a file and call
     /// [`DiagramState::insert_image`].
     ImageRequested(Point),
@@ -160,6 +182,18 @@ pub struct Style {
     pub rounded: bool,
     /// Text size.
     pub font_size: f64,
+    /// Letters of text.
+    pub font: DiagramFont,
+    /// `left`, `center` or `right`.
+    pub text_align: String,
+    /// Where text sits in a shape: `top`, `middle` or `bottom`.
+    pub vertical_align: String,
+    /// How arrows run.
+    pub arrow: ArrowKind,
+    /// What an arrow starts with.
+    pub start_arrowhead: Option<String>,
+    /// What an arrow ends with.
+    pub end_arrowhead: Option<String>,
 }
 impl Default for Style {
     fn default() -> Self {
@@ -173,7 +207,41 @@ impl Default for Style {
             opacity: 100.,
             rounded: true,
             font_size: 20.,
+            font: DiagramFont::Hand,
+            text_align: "left".into(),
+            vertical_align: "middle".into(),
+            arrow: ArrowKind::Round,
+            start_arrowhead: None,
+            end_arrowhead: Some("arrow".into()),
         }
+    }
+}
+
+/// How an arrow runs from one point to the next.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ArrowKind {
+    /// Straight, with sharp corners.
+    Sharp,
+    /// In a curve.
+    Round,
+    /// Level and upright only, around the shapes it joins.
+    Elbow,
+}
+impl ArrowKind {
+    /// How `e` runs.
+    pub fn of(e: &Element) -> Self {
+        match (e.elbowed, e.roundness.is_some()) {
+            (true, _) => Self::Elbow,
+            (_, true) => Self::Round,
+            _ => Self::Sharp,
+        }
+    }
+    fn wear(self, e: &mut Element) {
+        e.elbowed = self == Self::Elbow;
+        e.roundness = (self == Self::Round).then_some(Roundness {
+            kind: 2,
+            value: None,
+        });
     }
 }
 
@@ -198,6 +266,18 @@ pub enum StyleProp {
     Rounded(bool),
     /// Text size.
     FontSize(f64),
+    /// Letters of text.
+    Font(DiagramFont),
+    /// `left`, `center` or `right`.
+    TextAlign(String),
+    /// `top`, `middle` or `bottom` in a shape.
+    VerticalAlign(String),
+    /// How arrows run.
+    Arrow(ArrowKind),
+    /// What arrows start with: `arrow`, `triangle`, `circle`, `bar`, `diamond`, or nothing.
+    StartArrowhead(Option<String>),
+    /// What arrows end with.
+    EndArrowhead(Option<String>),
 }
 
 /// Stacking command.
@@ -302,6 +382,14 @@ enum Interaction {
         center: P,
         start: f64,
     },
+    /// An edge of the part of a picture that shows is pulled, or the picture behind it.
+    Crop {
+        handle: Option<Handle>,
+        original: Box<Element>,
+        frame: OrientedBox,
+        pad: f64,
+        from: P,
+    },
     Create {
         id: String,
         from: P,
@@ -312,6 +400,12 @@ enum Interaction {
     Vertex {
         id: String,
         index: usize,
+    },
+    /// A new point that begins to exist once it is pulled away.
+    Bend {
+        id: String,
+        index: usize,
+        from: P,
     },
     Multi {
         id: String,
@@ -325,13 +419,6 @@ struct OrientedBox {
     w: f64,
     h: f64,
     angle: f64,
-}
-
-#[derive(Clone, Debug)]
-struct TextEdit {
-    id: String,
-    caret: usize,
-    preedit: Option<String>,
 }
 
 struct Handled {
@@ -384,6 +471,11 @@ pub struct DiagramState {
     hover: Option<String>,
     revision: u64,
     drag_mods: Modifiers,
+    copied_style: Option<Style>,
+    /// The picture whose edges the handles move.
+    cropping: Option<String>,
+    /// What the widget is to ask next.
+    asks: Option<Ask>,
 }
 impl Default for DiagramState {
     fn default() -> Self {
@@ -419,6 +511,9 @@ impl Default for DiagramState {
             hover: None,
             revision: 0,
             drag_mods: Modifiers::default(),
+            copied_style: None,
+            cropping: None,
+            asks: None,
         }
     }
 }
@@ -451,6 +546,7 @@ impl DiagramState {
         self.interaction = Interaction::None;
         self.text = None;
         self.before = None;
+        self.cropping = None;
         // A new inbox drops whatever was still loading for the previous scene.
         self.images.clear();
         self.images_revision += 1;
@@ -588,11 +684,14 @@ impl DiagramState {
     }
     /// Screen position of the text caret, for IME candidate windows.
     pub fn caret_screen_rect(&self) -> Option<Rect> {
-        let t = self.text.as_ref()?;
-        let e = self.scene.element(&t.id)?;
-        let (x, y, h) = caret_geometry(e, t.caret);
-        let s = self.to_screen((x, y));
-        Some(Rect::new(s.x, s.y, 1., (h * self.zoom) as f32))
+        let (top, bottom) = self.caret_ends()?;
+        let (a, b) = (self.to_screen(top), self.to_screen(bottom));
+        Some(Rect::new(
+            a.x.min(b.x),
+            a.y.min(b.y),
+            (a.x - b.x).abs().max(1.),
+            (a.y - b.y).abs().max(1.),
+        ))
     }
 
     /// Screen point of a scene point.
@@ -627,6 +726,7 @@ impl DiagramState {
         if !same(&ids, &self.selection) {
             self.selection = ids;
             self.outbox.push(DiagramMessage::SelectionChanged);
+            self.cropping = None;
         }
     }
     /// Selects every visible element.
@@ -707,6 +807,10 @@ impl DiagramState {
     pub fn set_snap_to_objects(&mut self, on: bool) {
         self.snap_objects = on;
     }
+    /// Whether moved shapes snap to the edges and middles of others.
+    pub fn snaps_to_objects(&self) -> bool {
+        self.snap_objects
+    }
 
     /// Applies a style change to the selection and to the defaults for new elements.
     pub fn apply_style(&mut self, prop: StyleProp) {
@@ -720,17 +824,25 @@ impl DiagramState {
             StyleProp::Opacity(o) => self.style.opacity = *o,
             StyleProp::Rounded(r) => self.style.rounded = *r,
             StyleProp::FontSize(s) => self.style.font_size = *s,
+            StyleProp::Font(f) => self.style.font = *f,
+            StyleProp::TextAlign(a) => self.style.text_align.clone_from(a),
+            StyleProp::VerticalAlign(a) => self.style.vertical_align.clone_from(a),
+            StyleProp::Arrow(a) => self.style.arrow = *a,
+            StyleProp::StartArrowhead(h) => self.style.start_arrowhead.clone_from(h),
+            StyleProp::EndArrowhead(h) => self.style.end_arrowhead.clone_from(h),
         }
         if self.selection.is_empty() {
             return;
         }
         let ids = self.with_bound_text(&self.selection.clone());
         self.edit(|s| {
+            let mut turned = Vec::new();
             for id in &ids {
                 let Some(e) = s.scene.element_mut(id) else {
                     continue;
                 };
                 let text = e.kind == ElementKind::Text;
+                let arrow = e.kind == ElementKind::Arrow;
                 match &prop {
                     StyleProp::StrokeColor(c) => e.stroke_color = c.clone(),
                     StyleProp::Background(c) if !text => e.background_color = c.clone(),
@@ -739,7 +851,7 @@ impl DiagramState {
                     StyleProp::StrokeStyle(v) if !text => e.stroke_style = v.clone(),
                     StyleProp::Roughness(r) if !text => e.roughness = *r,
                     StyleProp::Opacity(o) => e.opacity = *o,
-                    StyleProp::Rounded(r) if !text => {
+                    StyleProp::Rounded(r) if !text && !arrow => {
                         e.roundness = if *r {
                             Some(Roundness {
                                 kind: if e.kind.is_linear() { 2 } else { 3 },
@@ -750,9 +862,33 @@ impl DiagramState {
                         };
                     }
                     StyleProp::FontSize(v) if text => e.font_size = *v,
+                    StyleProp::Font(f) if text => e.font_family = f.family(),
+                    StyleProp::TextAlign(a) if text => e.text_align.clone_from(a),
+                    // Text of its own has no room around it.
+                    StyleProp::VerticalAlign(a) if text && e.container_id.is_some() => {
+                        e.vertical_align.clone_from(a);
+                    }
+                    StyleProp::Arrow(kind) if arrow => {
+                        if ArrowKind::of(e) == *kind {
+                            continue;
+                        }
+                        let was = e.elbowed;
+                        kind.wear(e);
+                        // The corners an elbow arrow found belong to nobody.
+                        if was && e.points.len() > 2 {
+                            e.points = vec![e.points[0], e.points[e.points.len() - 1]];
+                            e.fit_to_points();
+                        }
+                        turned.push(id.clone());
+                    }
+                    StyleProp::StartArrowhead(h) if arrow => e.start_arrowhead.clone_from(h),
+                    StyleProp::EndArrowhead(h) if arrow => e.end_arrowhead.clone_from(h),
                     _ => continue,
                 }
                 e.touch();
+            }
+            for id in &turned {
+                s.run_anew(id);
             }
             for id in &ids {
                 s.refit_text(id);
@@ -863,10 +999,13 @@ impl DiagramState {
         let copies = self.clone_elements(&sel, (10., 10.));
         let ids: Vec<String> = copies
             .iter()
-            .filter(|e| e.container_id.is_none())
+            .filter(|e| e.container_id.is_none() && e.frame_id.is_none())
             .map(|e| e.id.clone())
             .collect();
-        self.edit(|s| s.scene.elements.extend(copies));
+        self.edit(|s| {
+            s.scene.elements.extend(copies);
+            s.settle_frames(&ids);
+        });
         self.set_selection(ids);
     }
     /// Moves the selection by a scene offset (arrow keys).
@@ -884,6 +1023,7 @@ impl DiagramState {
                 }
             }
             s.update_bindings(&ids);
+            s.settle_frames(&ids);
         });
     }
 
@@ -945,6 +1085,8 @@ impl DiagramState {
             "image/png"
         } else if bytes.starts_with(&[0xff, 0xd8]) {
             "image/jpeg"
+        } else if bytes.starts_with(b"GIF8") {
+            "image/gif"
         } else if bytes.starts_with(b"BM") {
             "image/bmp"
         } else {
@@ -979,6 +1121,7 @@ impl DiagramState {
                     .push(FileEntry::from_bytes(file_id.clone(), mime, bytes));
             }
             s.scene.elements.push(e);
+            s.settle_frames(std::slice::from_ref(&id));
         });
         self.set_selection(vec![id]);
         self.tool = Tool::Select;
@@ -1018,7 +1161,7 @@ impl DiagramState {
         let files = scene.files;
         let sel: Vec<String> = copies
             .iter()
-            .filter(|e| e.container_id.is_none())
+            .filter(|e| e.container_id.is_none() && e.frame_id.is_none())
             .map(|e| e.id.clone())
             .collect();
         self.edit(|s| {
@@ -1028,6 +1171,7 @@ impl DiagramState {
                     s.scene.files.push(f);
                 }
             }
+            s.settle_frames(&sel);
         });
         self.set_selection(sel);
         true
@@ -1106,6 +1250,7 @@ impl DiagramState {
             .filter(|id| self.scene.element(id).is_some_and(|e| !e.is_deleted))
             .collect();
         self.text = None;
+        self.cropping = None;
         self.interaction = Interaction::None;
         self.revision += 1;
         self.outbox.push(DiagramMessage::Changed);
@@ -1139,8 +1284,15 @@ impl DiagramState {
         }
     }
 
+    /// The selection with the text in its shapes and all that lies in its frames: what a copy or
+    /// an export of the selection holds.
+    pub fn selection_with_contents(&self) -> Vec<String> {
+        self.with_bound_text(&self.selection)
+    }
+    /// `ids` with the text in those shapes, and with all that lies in those frames.
     fn with_bound_text(&self, ids: &[String]) -> Vec<String> {
-        let mut out: Vec<String> = ids.to_vec();
+        let ids = self.with_contents(ids);
+        let mut out = ids.clone();
         for e in self.scene.visible() {
             if e.kind == ElementKind::Text
                 && e.container_id.as_ref().is_some_and(|c| ids.contains(c))
@@ -1204,6 +1356,8 @@ impl DiagramState {
             e.roughness = st.roughness;
         } else {
             e.font_size = st.font_size;
+            e.font_family = st.font.family();
+            e.text_align = st.text_align;
         }
         if st.rounded {
             e.roundness = match kind {
@@ -1211,7 +1365,7 @@ impl DiagramState {
                     kind: 3,
                     value: None,
                 }),
-                ElementKind::Arrow | ElementKind::Line => Some(Roundness {
+                ElementKind::Line => Some(Roundness {
                     kind: 2,
                     value: None,
                 }),
@@ -1219,10 +1373,19 @@ impl DiagramState {
             };
         }
         if kind == ElementKind::Arrow {
-            e.end_arrowhead = Some("arrow".into());
+            st.arrow.wear(&mut e);
+            e.start_arrowhead = st.start_arrowhead;
+            e.end_arrowhead = st.end_arrowhead;
         }
         if kind.is_linear() {
             e.points = vec![(0., 0.)];
+        }
+        if kind == ElementKind::Frame {
+            // It looks the same whatever the next shape will look like.
+            e.stroke_color = "#bbb".into();
+            e.background_color = "transparent".into();
+            (e.stroke_width, e.roughness, e.opacity) = (2., 0., 100.);
+            e.stroke_style = "solid".into();
         }
         e
     }
@@ -1266,7 +1429,7 @@ impl DiagramState {
                 .filter_map(|(b, t)| Some((remap(b)?, t.clone())))
                 .collect();
             e.container_id = e.container_id.as_deref().and_then(remap);
-            e.frame_id = None;
+            e.frame_id = e.frame_id.as_deref().and_then(remap);
             e.index = None;
             for slot in [&mut e.start_binding, &mut e.end_binding] {
                 *slot = slot.take().and_then(|mut b| {
@@ -1300,44 +1463,6 @@ impl DiagramState {
         }
     }
 
-    fn refit_text(&mut self, id: &str) {
-        let container = self
-            .scene
-            .element(id)
-            .and_then(|e| e.container_id.clone())
-            .and_then(|c| self.scene.element(&c))
-            .map(|c| (c.center(), c.angle));
-        let Some(e) = self.scene.element_mut(id) else {
-            return;
-        };
-        if e.kind != ElementKind::Text {
-            return;
-        }
-        let (w, h) = measure_text_block(&e.text, e.font_size, e.line_height);
-        match container {
-            Some(((cx, cy), a)) => {
-                e.width = w;
-                e.height = h;
-                e.x = cx - w / 2.;
-                e.y = cy - h / 2.;
-                e.angle = a;
-                e.text_align = "center".into();
-                e.vertical_align = "middle".into();
-            }
-            None => {
-                let right = e.x + e.width;
-                let mid = e.x + e.width / 2.;
-                e.width = w;
-                e.height = h;
-                match e.text_align.as_str() {
-                    "right" => e.x = right - w,
-                    "center" => e.x = mid - w / 2.,
-                    _ => {}
-                }
-            }
-        }
-    }
-
     /// Re-attaches arrows to moved or resized shapes and re-centers their text.
     fn update_bindings(&mut self, changed: &[String]) {
         let texts: Vec<String> = self
@@ -1363,8 +1488,12 @@ impl DiagramState {
             })
             .map(|e| e.id.clone())
             .collect();
-        for a in arrows {
-            self.retarget_arrow(&a, changed);
+        for a in &arrows {
+            self.retarget_arrow(a, changed);
+        }
+        let labels = self.with_bound_text(&arrows);
+        for id in labels.iter().filter(|id| !arrows.contains(id)) {
+            self.refit_text(id);
         }
     }
 
@@ -1372,6 +1501,10 @@ impl DiagramState {
         let Some(arrow) = self.scene.element(id).cloned() else {
             return;
         };
+        if arrow.elbowed {
+            self.reroute(id);
+            return;
+        }
         let mut abs: Vec<P> = arrow
             .points
             .iter()
@@ -1407,6 +1540,8 @@ impl DiagramState {
             .find(|e| {
                 !e.is_deleted
                     && e.kind.is_bindable()
+                    // An arrow in a frame meets what is in it, not the frame.
+                    && e.kind != ElementKind::Frame
                     && e.container_id.is_none()
                     && e.id != arrow_id
                     && geom::near_shape(e, p, tol)
@@ -1441,7 +1576,29 @@ impl DiagramState {
             if let Some(s) = self.scene.element_mut(&t) {
                 s.bound_elements.push((arrow_id.to_owned(), "arrow".into()));
             }
+            self.hold(arrow_id, is_end, p);
             self.retarget_arrow(arrow_id, std::slice::from_ref(&t));
+        }
+    }
+    /// An arrow that runs another way now meets its shapes anew.
+    fn run_anew(&mut self, id: &str) {
+        let Some(e) = self.scene.element(id) else {
+            return;
+        };
+        let abs: Vec<P> = e.points.iter().map(|p| (e.x + p.0, e.y + p.1)).collect();
+        let shapes: Vec<String> = [&e.start_binding, &e.end_binding]
+            .into_iter()
+            .flatten()
+            .map(|b| b.element_id.clone())
+            .collect();
+        if let (Some(&a), Some(&b)) = (abs.first(), abs.last()) {
+            self.hold(id, false, a);
+            self.hold(id, true, b);
+        }
+        if shapes.is_empty() {
+            self.reroute(id);
+        } else {
+            self.retarget_arrow(id, &shapes);
         }
     }
 
@@ -1480,6 +1637,11 @@ impl DiagramState {
     }
 }
 
+/// Whether point `i` of a line can be moved. An elbow arrow finds its corners itself.
+fn is_handle(e: &Element, i: usize) -> bool {
+    !e.elbowed || i == 0 || i + 1 == e.points.len()
+}
+
 /// Stores absolute points on a linear element, moving its origin to the first point.
 fn set_linear_points(e: &mut Element, abs: &[P]) {
     let Some(&(ox, oy)) = abs.first() else { return };
@@ -1488,227 +1650,6 @@ fn set_linear_points(e: &mut Element, abs: &[P]) {
     e.points = abs.iter().map(|&(x, y)| (x - ox, y - oy)).collect();
     e.fit_to_points();
     e.touch();
-}
-
-fn caret_geometry(e: &Element, caret: usize) -> (f64, f64, f64) {
-    let before: String = e.text.chars().take(caret).collect();
-    let line = before.matches('\n').count();
-    let last = before.rsplit('\n').next().unwrap_or("");
-    let step = e.font_size * e.line_height;
-    let lines: Vec<&str> = e.text.split('\n').collect();
-    let full = lines.get(line).copied().unwrap_or("");
-    let lw = f64::from(font::measure_text(full, e.font_size as f32, FontWeight::Regular).width);
-    let off = match e.text_align.as_str() {
-        "center" => (e.width - lw) / 2.,
-        "right" => e.width - lw,
-        _ => 0.,
-    };
-    let w = f64::from(font::measure_text(last, e.font_size as f32, FontWeight::Regular).width);
-    (e.x + off + w, e.y + line as f64 * step, step)
-}
-
-// ---------------------------------------------------------------------------------------
-// Text editing
-// ---------------------------------------------------------------------------------------
-impl DiagramState {
-    fn begin_text(&mut self, at: P, container: Option<String>) {
-        self.checkpoint();
-        let mut e = self.make_element(ElementKind::Text, at);
-        e.fill_style = "solid".into();
-        if let Some(c) = &container {
-            e.container_id = Some(c.clone());
-            e.text_align = "center".into();
-            e.vertical_align = "middle".into();
-        }
-        let id = e.id.clone();
-        let (_, h) = measure_text_block("", e.font_size, e.line_height);
-        e.height = h;
-        e.y -= h / 2.;
-        self.scene.elements.push(e);
-        if let Some(c) = container {
-            if let Some(s) = self.scene.element_mut(&c) {
-                s.bound_elements.push((id.clone(), "text".into()));
-            }
-            self.refit_text(&id);
-        }
-        self.text = Some(TextEdit {
-            id,
-            caret: 0,
-            preedit: None,
-        });
-        self.caret_on = true;
-        self.tool = Tool::Select;
-    }
-    fn edit_text_of(&mut self, id: &str) {
-        let Some(e) = self.scene.element(id) else {
-            return;
-        };
-        let caret = e.text.chars().count();
-        self.checkpoint();
-        self.text = Some(TextEdit {
-            id: id.to_owned(),
-            caret,
-            preedit: None,
-        });
-        self.caret_on = true;
-    }
-    /// Ends text editing: empty text is removed, otherwise the text is selected.
-    pub fn commit_text(&mut self) {
-        let Some(t) = self.text.take() else { return };
-        let empty = self
-            .scene
-            .element(&t.id)
-            .is_none_or(|e| e.text.trim().is_empty());
-        if empty {
-            let container = self
-                .scene
-                .element(&t.id)
-                .and_then(|e| e.container_id.clone());
-            self.scene.elements.retain(|e| e.id != t.id);
-            if let Some(c) = container {
-                if let Some(s) = self.scene.element_mut(&c) {
-                    s.bound_elements.retain(|(b, _)| b != &t.id);
-                }
-            }
-        } else if let Some(e) = self.scene.element(&t.id) {
-            let target = e.container_id.clone().unwrap_or_else(|| t.id.clone());
-            self.set_selection(vec![target]);
-        }
-        self.finish();
-    }
-    fn text_insert(&mut self, s: &str) {
-        let Some(t) = &mut self.text else { return };
-        let Some(e) = self.scene.element_mut(&t.id) else {
-            return;
-        };
-        let clean: String = s
-            .chars()
-            .filter(|c| *c == '\n' || (!c.is_control() && !('\u{f700}'..='\u{f8ff}').contains(c)))
-            .collect();
-        if clean.is_empty() {
-            return;
-        }
-        let at = e
-            .text
-            .char_indices()
-            .nth(t.caret)
-            .map_or(e.text.len(), |(i, _)| i);
-        e.text.insert_str(at, &clean);
-        e.original_text = e.text.clone();
-        t.caret += clean.chars().count();
-        t.preedit = None;
-        e.touch();
-        let id = t.id.clone();
-        self.caret_on = true;
-        self.refit_text(&id);
-    }
-    fn text_delete(&mut self, backward: bool) {
-        let Some(t) = &mut self.text else { return };
-        let Some(e) = self.scene.element_mut(&t.id) else {
-            return;
-        };
-        let chars: Vec<char> = e.text.chars().collect();
-        let at = if backward {
-            if t.caret == 0 {
-                return;
-            }
-            t.caret -= 1;
-            t.caret
-        } else {
-            if t.caret >= chars.len() {
-                return;
-            }
-            t.caret
-        };
-        e.text = chars
-            .iter()
-            .enumerate()
-            .filter(|(i, _)| *i != at)
-            .map(|(_, c)| *c)
-            .collect();
-        e.original_text = e.text.clone();
-        e.touch();
-        let id = t.id.clone();
-        self.caret_on = true;
-        self.refit_text(&id);
-    }
-    fn text_move(&mut self, key: Key, shift_line: bool) {
-        let Some(t) = &mut self.text else { return };
-        let Some(e) = self.scene.element(&t.id) else {
-            return;
-        };
-        let chars: Vec<char> = e.text.chars().collect();
-        let line_start = |c: usize| {
-            chars[..c]
-                .iter()
-                .rposition(|&ch| ch == '\n')
-                .map_or(0, |i| i + 1)
-        };
-        let line_end = |c: usize| {
-            chars[c..]
-                .iter()
-                .position(|&ch| ch == '\n')
-                .map_or(chars.len(), |i| c + i)
-        };
-        match key {
-            Key::ArrowLeft => t.caret = t.caret.saturating_sub(1),
-            Key::ArrowRight => t.caret = (t.caret + 1).min(chars.len()),
-            Key::Home => t.caret = line_start(t.caret),
-            Key::End => t.caret = line_end(t.caret),
-            Key::ArrowUp => {
-                let s = line_start(t.caret);
-                if s > 0 {
-                    let col = t.caret - s;
-                    let ps = line_start(s - 1);
-                    t.caret = (ps + col).min(s - 1);
-                } else {
-                    t.caret = 0;
-                }
-            }
-            Key::ArrowDown => {
-                let s = line_start(t.caret);
-                let en = line_end(t.caret);
-                if en < chars.len() {
-                    let col = t.caret - s;
-                    let ne = line_end(en + 1);
-                    t.caret = (en + 1 + col).min(ne);
-                } else {
-                    t.caret = chars.len();
-                }
-            }
-            _ => {}
-        }
-        let _ = shift_line;
-        self.caret_on = true;
-    }
-    fn text_key(&mut self, key: Key, m: Modifiers) -> Handled {
-        match key {
-            Key::Escape => self.commit_text(),
-            Key::Enter if is_cmd(m) => self.commit_text(),
-            Key::Enter => self.text_insert("\n"),
-            Key::Backspace => self.text_delete(true),
-            Key::Delete => self.text_delete(false),
-            Key::ArrowLeft
-            | Key::ArrowRight
-            | Key::ArrowUp
-            | Key::ArrowDown
-            | Key::Home
-            | Key::End => self.text_move(key, m.shift),
-            Key::Character(c) if is_cmd(m) => match c.to_ascii_lowercase() {
-                'v' => {
-                    if let Ok(Some(t)) = self.clipboard.read_text() {
-                        self.text_insert(&t);
-                    }
-                }
-                'z' => {}
-                _ => return IGNORED,
-            },
-            // AppKit needs an unhandled character key to start or commit text.
-            Key::Tab => {}
-            _ => return IGNORED,
-        }
-        HANDLED
-    }
 }
 
 // ---------------------------------------------------------------------------------------
@@ -1754,14 +1695,20 @@ impl DiagramState {
         };
         rot((b.center.0 + off.0, b.center.1 + off.1), b.center, b.angle)
     }
+    /// Whether the selection has a handle to turn it.
+    fn turns(&self) -> bool {
+        let sel = self.selected_elements();
+        self.cropping.is_none() && !sel.iter().any(|e| e.kind == ElementKind::Frame)
+    }
     fn hit_handle(&self, pos: Point) -> Option<Handle> {
         let b = self.selection_box()?;
         let r = if self.touch { 14. } else { 9. };
+        let edges = |h: &Handle| self.turns() || *h != Handle::Rotate;
         let near = |h: Handle| {
             let s = self.to_screen(self.handle_point(&b, h));
             (s.x - pos.x).abs() <= r && (s.y - pos.y).abs() <= r
         };
-        if near(Handle::Rotate) {
+        if edges(&Handle::Rotate) && near(Handle::Rotate) {
             return Some(Handle::Rotate);
         }
         Handle::RESIZE.into_iter().find(|&h| near(h))
@@ -1775,12 +1722,46 @@ impl DiagramState {
         let r = if self.touch { 14. } else { 8. };
         let c = pivot(e);
         for (i, &(px, py)) in e.points.iter().enumerate().rev() {
+            if !is_handle(e, i) {
+                continue;
+            }
             let s = self.to_screen(rot((e.x + px, e.y + py), c, e.angle));
             if (s.x - pos.x).abs() <= r && (s.y - pos.y).abs() <= r {
                 return Some((e.id.clone(), i));
             }
         }
         None
+    }
+    /// Where a single line or arrow can be bent: the middle of each part that is long enough to
+    /// have room for it, with the place of the new point.
+    fn bends(&self) -> Vec<(usize, P)> {
+        let sel = self.selected_elements();
+        let [e] = sel.as_slice() else { return vec![] };
+        if !e.kind.is_linear() || e.kind == ElementKind::Freedraw || e.elbowed {
+            return vec![];
+        }
+        // The label of a straight arrow is there already.
+        if e.points.len() == 2 && e.bound_elements.iter().any(|(_, t)| t == "text") {
+            return vec![];
+        }
+        let c = pivot(e);
+        let parts = e.points.windows(2).enumerate();
+        parts
+            .filter(|(_, w)| (w[0].0 - w[1].0).hypot(w[0].1 - w[1].1) * self.zoom > 48.)
+            .map(|(i, w)| {
+                let at = (e.x + (w[0].0 + w[1].0) / 2., e.y + (w[0].1 + w[1].1) / 2.);
+                (i + 1, rot(at, c, e.angle))
+            })
+            .collect()
+    }
+    fn hit_bend(&self, pos: Point) -> Option<(String, usize)> {
+        let r = if self.touch { 14. } else { 8. };
+        let id = self.selection.first()?;
+        self.bends().into_iter().find_map(|(index, p)| {
+            let s = self.to_screen(p);
+            let near = (s.x - pos.x).abs() <= r && (s.y - pos.y).abs() <= r;
+            near.then(|| (id.clone(), index))
+        })
     }
     fn hit_test(&self, p: P) -> Option<String> {
         let tol = if self.touch { 10. } else { 5. } / self.zoom;
@@ -1913,6 +1894,9 @@ impl DiagramState {
                 return HANDLED;
             }
         }
+        if self.text.is_some() && button == MouseButton::Left && self.text_down(p, m.shift) {
+            return HANDLED;
+        }
         self.commit_text();
         if button == MouseButton::Middle
             || (button == MouseButton::Left && (self.space || self.tool == Tool::Hand))
@@ -1929,13 +1913,19 @@ impl DiagramState {
         match self.tool {
             Tool::Select => self.select_down(pos, p, m),
             Tool::Hand => {}
-            Tool::Rectangle | Tool::Diamond | Tool::Ellipse | Tool::Arrow | Tool::Line => {
+            Tool::Rectangle
+            | Tool::Diamond
+            | Tool::Ellipse
+            | Tool::Arrow
+            | Tool::Line
+            | Tool::Frame => {
                 self.checkpoint();
                 let kind = match self.tool {
                     Tool::Rectangle => ElementKind::Rectangle,
                     Tool::Diamond => ElementKind::Diamond,
                     Tool::Ellipse => ElementKind::Ellipse,
                     Tool::Arrow => ElementKind::Arrow,
+                    Tool::Frame => ElementKind::Frame,
                     _ => ElementKind::Line,
                 };
                 let at = self.snap(p, &[]);
@@ -1988,6 +1978,13 @@ impl DiagramState {
     }
 
     fn select_down(&mut self, pos: Point, p: P, m: Modifiers) {
+        if self.crop_down(pos, p) {
+            return;
+        }
+        if let Some(to) = self.hit_link(pos) {
+            self.outbox.push(DiagramMessage::OpenLink(to));
+            return;
+        }
         if let Some(h) = self.hit_handle(pos) {
             let Some(b) = self.selection_box() else {
                 return;
@@ -2021,6 +2018,11 @@ impl DiagramState {
             self.interaction = Interaction::Vertex { id, index };
             return;
         }
+        if let Some((id, index)) = self.hit_bend(pos) {
+            self.checkpoint();
+            self.interaction = Interaction::Bend { id, index, from: p };
+            return;
+        }
         match self.hit_test(p) {
             Some(id) => {
                 let group = self.expand_groups(vec![id.clone()]);
@@ -2042,7 +2044,7 @@ impl DiagramState {
                     let copies = self.clone_elements(&ids, (0., 0.));
                     let sel: Vec<String> = copies
                         .iter()
-                        .filter(|e| e.container_id.is_none())
+                        .filter(|e| e.container_id.is_none() && e.frame_id.is_none())
                         .map(|e| e.id.clone())
                         .collect();
                     self.scene.elements.extend(copies);
@@ -2085,6 +2087,9 @@ impl DiagramState {
     fn pointer_move(&mut self, pos: Point, m: Modifiers) -> Handled {
         self.pointer = pos;
         let p = self.to_scene(pos);
+        if self.text_drag(p) {
+            return HANDLED;
+        }
         match self.interaction.clone() {
             Interaction::None => {
                 let hover = if self.tool == Tool::Select && self.text.is_none() {
@@ -2173,6 +2178,19 @@ impl DiagramState {
                 };
                 HANDLED
             }
+            Interaction::Crop {
+                handle,
+                original,
+                frame,
+                pad,
+                from,
+            } => {
+                match handle {
+                    Some(h) => self.crop_to(h, &original, frame, pad, p),
+                    None => self.slide_picture(&original, (p.0 - from.0, p.1 - from.1)),
+                }
+                HANDLED
+            }
             Interaction::Resize {
                 handle,
                 originals,
@@ -2211,6 +2229,20 @@ impl DiagramState {
                 }
                 HANDLED
             }
+            Interaction::Bend { id, index, from } => {
+                if (p.0 - from.0).hypot(p.1 - from.1) * self.zoom < 3. {
+                    return IGNORED;
+                }
+                if let Some(e) = self.scene.element_mut(&id) {
+                    let q = rot(p, pivot(e), -e.angle);
+                    let mut abs: Vec<P> =
+                        e.points.iter().map(|&(x, y)| (e.x + x, e.y + y)).collect();
+                    abs.insert(index.min(abs.len()), q);
+                    set_linear_points(e, &abs);
+                }
+                self.interaction = Interaction::Vertex { id, index };
+                HANDLED
+            }
             Interaction::Vertex { id, index } => {
                 let q = self.snap(p, std::slice::from_ref(&id));
                 if let Some(e) = self.scene.element_mut(&id) {
@@ -2223,6 +2255,9 @@ impl DiagramState {
                     }
                     set_linear_points(e, &abs);
                 }
+                self.reroute(&id);
+                // A label stays in the middle.
+                self.update_bindings(std::slice::from_ref(&id));
                 HANDLED
             }
             Interaction::Multi { id } => {
@@ -2254,6 +2289,12 @@ impl DiagramState {
                 let a = (dy.atan2(dx) / (PI15)).round() * PI15;
                 dx = len * a.cos();
                 dy = len * a.sin();
+            }
+            if e.elbowed {
+                // Its start may have moved to the side of a shape.
+                e.points = vec![(0., 0.), (to.0 - e.x, to.1 - e.y)];
+                self.reroute(id);
+                return;
             }
             e.points = vec![(0., 0.), (dx, dy)];
             e.fit_to_points();
@@ -2333,8 +2374,18 @@ impl DiagramState {
             if let Some(end) = end {
                 self.bind_endpoint(id, true, end);
             }
+            // Only now is it known where the start points to.
+            let start = self
+                .scene
+                .element(id)
+                .and_then(|e| e.start_binding.as_ref());
+            if let Some(shape) = start.map(|b| b.element_id.clone()) {
+                self.retarget_arrow(id, &[shape]);
+            }
         }
-        self.set_selection(vec![id.to_owned()]);
+        let id = id.to_owned();
+        self.settle_frames(std::slice::from_ref(&id));
+        self.set_selection(vec![id]);
         if !self.tool_locked {
             self.set_tool(Tool::Select);
         }
@@ -2344,10 +2395,18 @@ impl DiagramState {
     fn pointer_up(&mut self, pos: Point) -> Handled {
         self.pointer = pos;
         let p = self.to_scene(pos);
+        if self
+            .text
+            .as_mut()
+            .is_some_and(|t| std::mem::take(&mut t.selecting))
+        {
+            return HANDLED;
+        }
         let ix = std::mem::replace(&mut self.interaction, Interaction::None);
         self.guides.clear();
         match ix {
             Interaction::None => return IGNORED,
+            Interaction::Bend { .. } => self.finish(),
             Interaction::Pan { .. } | Interaction::Marquee { .. } => {}
             Interaction::Move { moved, toggle, .. } => {
                 if !moved {
@@ -2361,10 +2420,21 @@ impl DiagramState {
                         self.selection.clear();
                         self.set_selection(rest);
                     }
+                } else {
+                    // What was pulled along in its frame stays there.
+                    self.settle_frames(&self.selection.clone());
                 }
                 self.finish();
             }
-            Interaction::Resize { .. } | Interaction::Rotate { .. } => self.finish(),
+            Interaction::Resize { .. } => {
+                let ids = self.selection.clone();
+                for id in &ids {
+                    self.fill_frame(id);
+                }
+                self.settle_frames(&ids);
+                self.finish();
+            }
+            Interaction::Rotate { .. } | Interaction::Crop { .. } => self.finish(),
             Interaction::Create { id, .. } => {
                 let (small, linear, kind) =
                     self.scene
@@ -2389,7 +2459,11 @@ impl DiagramState {
                 } else if linear {
                     self.finish_linear(&id);
                 } else {
-                    let _ = kind;
+                    if kind == ElementKind::Frame {
+                        self.fill_frame(&id);
+                    } else {
+                        self.settle_frames(std::slice::from_ref(&id));
+                    }
                     self.set_selection(vec![id.clone()]);
                     if !self.tool_locked {
                         self.set_tool(Tool::Select);
@@ -2402,6 +2476,7 @@ impl DiagramState {
                     e.fit_to_points();
                     e.touch();
                 }
+                self.settle_frames(std::slice::from_ref(&id));
                 self.finish();
             }
             Interaction::Vertex { id, index } => {
@@ -2580,6 +2655,43 @@ impl DiagramState {
         self.update_bindings(&ids);
     }
 
+    /// What a second press on a shape does, or Enter: a picture is cropped, a frame gets a
+    /// name, everything else text.
+    fn open_up(&mut self, e: &Element) {
+        match e.kind {
+            ElementKind::Image => {
+                self.begin_crop();
+            }
+            ElementKind::Frame => self.asks = Some(Ask::Name(e.id.clone())),
+            _ => {
+                self.label(e);
+            }
+        }
+    }
+    /// A press while a picture is cropped. `false` when it was beside the picture.
+    fn crop_down(&mut self, pos: Point, p: P) -> bool {
+        let Some(id) = self.cropping.clone() else {
+            return false;
+        };
+        let handle = self.hit_handle(pos);
+        let found = self.scene.element(&id).cloned();
+        if let (Some(e), Some(frame)) = (found, self.selection_box()) {
+            if handle.is_some() || hit(&e, p, 0.) {
+                self.checkpoint();
+                self.interaction = Interaction::Crop {
+                    handle,
+                    original: Box::new(e),
+                    frame,
+                    pad: HANDLE_PAD / self.zoom,
+                    from: p,
+                };
+                return true;
+            }
+        }
+        self.end_crop();
+        false
+    }
+
     fn double_click(&mut self, pos: Point) -> Handled {
         self.pointer = pos;
         let p = self.to_scene(pos);
@@ -2594,7 +2706,7 @@ impl DiagramState {
             return IGNORED;
         }
         if let [e] = self.selected_elements().as_slice() {
-            if e.kind.is_linear() && e.kind != ElementKind::Freedraw {
+            if e.kind == ElementKind::Line {
                 let id = e.id.clone();
                 let c = pivot(e);
                 let local = rot(p, c, -e.angle);
@@ -2618,21 +2730,10 @@ impl DiagramState {
             .and_then(|id| self.scene.element(&id).cloned())
         {
             Some(e) if e.kind == ElementKind::Text => self.edit_text_of(&e.id),
-            Some(e) if e.kind.is_bindable() && e.kind != ElementKind::Image => {
-                let bound = e
-                    .bound_elements
-                    .iter()
-                    .find(|(_, t)| t == "text")
-                    .map(|(id, _)| id.clone());
-                match bound {
-                    Some(t) => self.edit_text_of(&t),
-                    None => {
-                        let (cx, cy) = e.center();
-                        self.begin_text((cx, cy), Some(e.id.clone()));
-                    }
-                }
+            Some(e) => {
+                self.set_selection(vec![e.id.clone()]);
+                self.open_up(&e);
             }
-            Some(_) => {}
             None => self.begin_text(p, None),
         }
         HANDLED
@@ -2658,7 +2759,7 @@ const PI15: f64 = std::f64::consts::PI / 12.;
 // Keyboard, clipboard, files and event dispatch
 // ---------------------------------------------------------------------------------------
 impl DiagramState {
-    fn copy_selection(&mut self) -> bool {
+    pub(super) fn copy_selection(&mut self) -> bool {
         let ids = self.with_bound_text(&self.selection.clone());
         if ids.is_empty() {
             return false;
@@ -2684,7 +2785,7 @@ impl DiagramState {
         };
         self.clipboard.write_text(&doc.to_json_string()).is_ok()
     }
-    fn paste(&mut self) {
+    pub(super) fn paste(&mut self) {
         let at = self.to_scene(self.pointer);
         let center = self.to_scene(Point::new(self.view.width / 2., self.view.height / 2.));
         if let Ok(Some(text)) = self.clipboard.read_text() {
@@ -2698,7 +2799,7 @@ impl DiagramState {
                     let mut e = s.make_element(ElementKind::Text, center);
                     e.text = text.clone();
                     e.original_text = text;
-                    let (w, h) = measure_text_block(&e.text, e.font_size, e.line_height);
+                    let (w, h) = measure_text_block(&e);
                     e.width = w;
                     e.height = h;
                     e.x -= w / 2.;
@@ -2725,6 +2826,8 @@ impl DiagramState {
             Key::Escape => {
                 if matches!(self.interaction, Interaction::Multi { .. }) {
                     self.finish_multi();
+                } else if self.cropping.is_some() {
+                    self.end_crop();
                 } else if self.tool != Tool::Select {
                     self.set_tool(Tool::Select);
                 } else {
@@ -2736,25 +2839,26 @@ impl DiagramState {
                     self.finish_multi();
                 } else if let [e] = self.selected_elements().as_slice() {
                     let e = (*e).clone();
-                    if e.kind == ElementKind::Text {
+                    if self.cropping.is_some() {
+                        self.end_crop();
+                    } else if e.kind == ElementKind::Text {
                         self.edit_text_of(&e.id);
-                    } else if e.kind.is_bindable() && e.kind != ElementKind::Image {
-                        match e
-                            .bound_elements
-                            .iter()
-                            .find(|(_, t)| t == "text")
-                            .map(|(i, _)| i.clone())
-                        {
-                            Some(t) => self.edit_text_of(&t),
-                            None => {
-                                let c = e.center();
-                                self.begin_text(c, Some(e.id.clone()));
-                            }
-                        }
+                    } else {
+                        self.open_up(&e);
                     }
                 }
             }
             Key::Delete | Key::Backspace => self.delete_selection(),
+            Key::ArrowLeft | Key::ArrowRight | Key::ArrowUp | Key::ArrowDown
+                if cmd && m.shift && self.selection.len() > 1 =>
+            {
+                self.align(match key {
+                    Key::ArrowLeft => Align::Left,
+                    Key::ArrowRight => Align::Right,
+                    Key::ArrowUp => Align::Top,
+                    _ => Align::Bottom,
+                });
+            }
             Key::ArrowLeft | Key::ArrowRight | Key::ArrowUp | Key::ArrowDown => {
                 if self.selection.is_empty() {
                     return IGNORED;
@@ -2775,6 +2879,12 @@ impl DiagramState {
                 'y' => self.redo(),
                 'a' => self.select_all(),
                 'd' => self.duplicate(),
+                'c' if m.alt => self.copy_style(),
+                'v' if m.alt => self.paste_style(),
+                // Without a selection the key is free for the owner of the editor.
+                'l' if m.shift && !self.selection.is_empty() => self.lock_selection(),
+                'f' if !m.shift => self.asks = Some(Ask::Find),
+                'k' if !self.selection.is_empty() => self.asks = Some(Ask::Link),
                 'g' if m.shift => self.ungroup(),
                 'g' => self.group(),
                 'c' => {
@@ -2802,6 +2912,8 @@ impl DiagramState {
                 }),
                 _ => return IGNORED,
             },
+            Key::Character('h' | 'H') if m.shift && !self.selection.is_empty() => self.flip(true),
+            Key::Character('v' | 'V') if m.shift && !self.selection.is_empty() => self.flip(false),
             Key::Character(c) if m.shift && (c == '!' || c == '1') => self.zoom_to_fit_all(),
             Key::Character(c) if m.shift && (c == '@' || c == '2') => self.zoom_to_fit(),
             Key::Character(c) if m.alt => {
@@ -2820,7 +2932,7 @@ impl DiagramState {
         HANDLED
     }
 
-    fn zoom_to_fit_all(&mut self) {
+    pub(super) fn zoom_to_fit_all(&mut self) {
         let keep = std::mem::take(&mut self.selection);
         self.zoom_to_fit();
         self.selection = keep;
@@ -2874,9 +2986,18 @@ impl DiagramState {
             Event::MultiClick {
                 pos,
                 button: MouseButton::Left,
-                count: 2,
+                count: count @ (2 | 3),
                 ..
-            } => self.double_click(*pos),
+            } => {
+                let at = self.to_scene(*pos);
+                if self.text.is_some() && self.text_press_again(at, *count == 3) {
+                    HANDLED
+                } else if *count == 2 {
+                    self.double_click(*pos)
+                } else {
+                    IGNORED
+                }
+            }
             Event::Scroll {
                 pos,
                 delta_x,
@@ -2973,25 +3094,17 @@ impl DiagramState {
             f64::from(bounds.bottom()) / self.zoom - self.scroll.1,
         );
         let mut out = Vec::new();
+        let composed = self.composed();
         for e in self.scene.visible() {
             let mut e = Cow::Borrowed(e);
             if self.erasing.contains(&e.id) {
                 e.to_mut().opacity *= 0.25;
             }
-            if let Some(t) = self.text.as_ref().filter(|t| t.id == e.id) {
-                if let Some(pre) = &t.preedit {
-                    let shown = e.to_mut();
-                    let at = shown
-                        .text
-                        .char_indices()
-                        .nth(t.caret)
-                        .map_or(shown.text.len(), |(i, _)| i);
-                    shown.text.insert_str(at, pre);
-                    let (w, h) =
-                        measure_text_block(&shown.text, shown.font_size, shown.line_height);
-                    shown.width = w;
-                    shown.height = h;
-                }
+            if let Some((shown, _)) = composed.as_ref().filter(|(c, _)| c.id == e.id) {
+                e = shown.clone();
+            }
+            if let Some(all) = self.behind_crop(&e) {
+                out.push(Cow::Owned(all));
             }
             if in_view(&e, seen) {
                 out.push(e);
@@ -3020,7 +3133,10 @@ impl DiagramState {
             frame.with_transform(view, |f| {
                 for e in elements {
                     let cache = Some(&mut *shapes);
-                    draw_element_cached(f, e, &self.images, dark, canvas, cache);
+                    super::frame::within(f, &self.scene, e, |f| {
+                        draw_label_gap(f, &self.scene, e, canvas);
+                        draw_element_cached(f, e, &self.images, dark, canvas, cache);
+                    });
                 }
             });
         });
@@ -3093,6 +3209,8 @@ impl DiagramState {
             accent: theme.palette.accent,
             surface: theme.palette.surface,
             radius: theme.radii.xs,
+            marks: self.text_marks(),
+            cropping: self.cropping.is_some(),
         };
         if layers.overlay.as_ref().is_none_or(|(k, _)| *k != key) {
             let mut frame = Frame::new(local.size(), scale);
@@ -3155,6 +3273,17 @@ impl DiagramState {
                 Stroke::new(1., accent),
             );
         }
+        for corners in self.text_marks() {
+            let [a, b, c, d] = corners.map(|p| self.to_screen(p));
+            let path = PathBuilder::new()
+                .move_to(a)
+                .line_to(b)
+                .line_to(c)
+                .line_to(d)
+                .close()
+                .build();
+            frame.fill(&path, Fill::new(accent.with_alpha(0.28)));
+        }
         // Selection outlines.
         let sel = self.selected_elements();
         for e in &sel {
@@ -3208,7 +3337,8 @@ impl DiagramState {
                 .close();
             frame.stroke(&pb.build(), line);
             let size = if self.touch { 12. } else { 8. };
-            for h in Handle::RESIZE.into_iter().chain([Handle::Rotate]) {
+            let turns = self.turns().then_some(Handle::Rotate);
+            for h in Handle::RESIZE.into_iter().chain(turns) {
                 let s = self.to_screen(self.handle_point(&b, h));
                 if h == Handle::Rotate {
                     frame.fill(
@@ -3231,7 +3361,16 @@ impl DiagramState {
             if e.kind.is_linear() && e.kind != ElementKind::Freedraw {
                 let c = pivot(e);
                 let r = if self.touch { 7. } else { 5. };
-                for &(px, py) in &e.points {
+                for (_, p) in self.bends() {
+                    let path = PathBuilder::new()
+                        .circle(self.to_screen(p), r - 1.5)
+                        .build();
+                    frame.fill(&path, Fill::new(accent.with_alpha(0.45)));
+                }
+                for (i, &(px, py)) in e.points.iter().enumerate() {
+                    if !is_handle(e, i) {
+                        continue;
+                    }
                     let s = self.to_screen(rot((e.x + px, e.y + py), c, e.angle));
                     let path = PathBuilder::new().circle(s, r).build();
                     frame.fill(&path, Fill::new(theme.palette.surface));
@@ -3263,23 +3402,11 @@ impl DiagramState {
 
     /// Canvas-local ends and color of the text caret while text is edited.
     pub(crate) fn caret_line(&self, theme: &Theme) -> Option<(Point, Point, Color)> {
-        let t = self.text.as_ref()?;
-        let e = self.scene.element(&t.id)?;
-        let mut shown = e.clone();
-        let mut caret = t.caret;
-        if let Some(pre) = &t.preedit {
-            let at = shown
-                .text
-                .char_indices()
-                .nth(t.caret)
-                .map_or(shown.text.len(), |(i, _)| i);
-            shown.text.insert_str(at, pre);
-            caret += pre.chars().count();
-        }
-        let (x, y, h) = caret_geometry(&shown, caret);
+        let e = self.scene.element(&self.text.as_ref()?.id)?;
+        let (top, bottom) = self.caret_ends()?;
         Some((
-            self.to_screen((x, y)),
-            self.to_screen((x, y + h)),
+            self.to_screen(top),
+            self.to_screen(bottom),
             themed(parse_color(&e.stroke_color), theme.mode == ThemeMode::Dark),
         ))
     }
@@ -3315,6 +3442,8 @@ struct OverlayKey {
     accent: Color,
     surface: Color,
     radius: f32,
+    marks: Vec<[P; 4]>,
+    cropping: bool,
 }
 
 /// The rasterized layers of [`DiagramState::paint_layers`], with what each shows.
@@ -3366,7 +3495,10 @@ impl CanvasProgram<DiagramMessage> for DiagramProgram {
     fn cursor(&self, st: &DiagramState, point: Point) -> CursorIcon {
         match st.tool {
             Tool::Select => {
-                if st.hit_handle(point).is_some() || st.hover.is_some() {
+                if st.hit_handle(point).is_some()
+                    || st.hover.is_some()
+                    || st.hit_link(point).is_some()
+                {
                     CursorIcon::Pointer
                 } else {
                     CursorIcon::Default

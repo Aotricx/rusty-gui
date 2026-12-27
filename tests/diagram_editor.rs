@@ -4,6 +4,7 @@ use rusty_gui::clipboard::{Clipboard, MemoryClipboard};
 use rusty_gui::diagram::{
     DiagramEditor, DiagramMessage, DiagramState, Element, ElementKind, Scene, Tool, ZOrder,
 };
+use rusty_gui::ipc::JsonValue;
 use rusty_gui::platform::headless::HeadlessHost;
 use rusty_gui::*;
 use std::{cell::RefCell, rc::Rc};
@@ -184,6 +185,89 @@ impl Rig {
             .widget
             .state_mut()
             .set_selection(ids.iter().map(|s| (*s).to_owned()).collect());
+    }
+    /// Presses the button with this label, scrolling the panel to it first.
+    fn press_button(&mut self, label: &str) {
+        self.focus();
+        let compact = self.h.compact;
+        let find = |r: &Self| {
+            let theme = Theme::default_light();
+            let ctx = UiContext {
+                theme: &theme,
+                focused: None,
+                scale_factor: 1.,
+                compact,
+                focus_visible: false,
+            };
+            let at = r.h.widget.button_rect(&ctx, label);
+            (at, r.h.widget.button_rect(&ctx, "Stroke red"))
+        };
+        let (mut at, over) = find(self);
+        for _ in 0..80 {
+            if at.is_some() {
+                break;
+            }
+            self.h.dispatch(&Event::Scroll {
+                pos: over.expect("the panel is open").center(),
+                delta_x: 0.,
+                delta_y: 20.,
+                modifiers: Modifiers::default(),
+            });
+            at = find(self).0;
+        }
+        let pos = at.unwrap_or_else(|| panic!("no button {label}")).center();
+        self.pull(pos, pos, pos);
+        self.h.layout();
+    }
+    /// Presses at `from`, moves by `mid` and lets go at `to`, all in the window.
+    fn pull(&mut self, from: Point, mid: Point, to: Point) {
+        self.h.dispatch(&Event::PointerDown {
+            pos: from,
+            button: MouseButton::Left,
+            modifiers: self.mods,
+        });
+        self.h.dispatch(&Event::PointerMove(mid));
+        self.h.dispatch(&Event::PointerMove(to));
+        self.h.dispatch(&Event::PointerUp {
+            pos: to,
+            button: MouseButton::Left,
+            modifiers: self.mods,
+        });
+    }
+    /// What the layout shows under this name.
+    fn node(&mut self, name: &str) -> Option<LayoutNode> {
+        fn find(n: &LayoutNode, name: &str) -> Option<LayoutNode> {
+            if n.label == name {
+                return Some(n.clone());
+            }
+            n.children.iter().find_map(|c| find(c, name))
+        }
+        find(&self.h.layout(), name)
+    }
+    fn menu_at(&mut self, p: P) {
+        let pos = self.at(p);
+        self.h.dispatch(&Event::ContextMenu { pos });
+        assert!(self.h.audit().is_empty(), "{:?}", self.h.audit());
+    }
+    fn menu_rows(&mut self) -> Vec<LayoutNode> {
+        let tree = self.h.layout();
+        let named = |n: &&LayoutNode| {
+            let said = n.semantics.as_ref().and_then(|s| s.name.as_deref());
+            said == Some("Context menu")
+        };
+        let menu = tree.children.iter().find(named);
+        menu.map(|m| m.children.clone()).unwrap_or_default()
+    }
+    fn menu_labels(&mut self) -> Vec<String> {
+        self.menu_rows().iter().map(|n| n.label.clone()).collect()
+    }
+    fn choose(&mut self, label: &str) {
+        let rows = self.menu_rows();
+        let row = rows.iter().find(|n| n.label.contains(label));
+        let names: Vec<_> = rows.iter().map(|n| &n.label).collect();
+        let pos = row.unwrap_or_else(|| panic!("{label}: {names:?}")).bounds;
+        self.pull(pos.center(), pos.center(), pos.center());
+        self.h.layout();
     }
     fn messages(&mut self) -> Vec<DiagramMessage> {
         self.h.widget.take_messages()
@@ -393,6 +477,108 @@ fn double_clicking_a_shape_edits_its_bound_label() {
     assert!(
         near(label.x + label.width / 2., c.0, 1.) && near(label.y + label.height / 2., c.1, 1.)
     );
+}
+
+#[test]
+fn a_label_breaks_its_lines_in_the_shape_and_the_shape_grows_with_it() {
+    let mut r = Rig::new(two_boxes());
+    r.focus();
+    r.double_click((460., 240.));
+    r.h.dispatch(&Event::TextInput(
+        "Pears and apples from the old orchard behind the mill".into(),
+    ));
+    let label = |r: &Rig| -> Element {
+        let mut texts = r.live().into_iter().filter(|e| e.kind == ElementKind::Text);
+        texts.next().expect("label").clone()
+    };
+    let text = label(&r);
+    assert!(text.text.contains('\n') && !text.original_text.contains('\n'));
+    assert!(text.width <= r.el("a").width);
+    let tall = r.el("a").height;
+    assert!(tall > 80. && text.height <= tall, "{tall}");
+    r.key(Key::Escape);
+    // A wider shape takes longer lines again.
+    let lines = label(&r).text.lines().count();
+    let (x, y) = (
+        r.el("a").x + r.el("a").width,
+        r.el("a").y + r.el("a").height,
+    );
+    r.drag((x + 6., y + 6.), (x + 246., y + 6.));
+    assert!(label(&r).text.lines().count() < lines);
+}
+
+#[test]
+fn an_arrow_has_a_label_in_its_middle_and_bends_where_its_middle_is_pulled() {
+    let mut r = Rig::new(empty_scene());
+    r.tool(Tool::Arrow);
+    r.drag((300., 200.), (700., 200.));
+    let arrow = r.live()[0].id.clone();
+    r.double_click((500., 200.));
+    r.h.dispatch(&Event::TextInput("carries".into()));
+    r.key(Key::Escape);
+    let label = r.live()[1].clone();
+    assert_eq!(label.container_id.as_deref(), Some(arrow.as_str()));
+    assert!(near(label.x + label.width / 2., 500., 1.));
+    assert!(near(label.y + label.height / 2., 200., 1.));
+    // It goes along, and stays when an end moves.
+    r.drag((350., 200.), (350., 260.));
+    let label = r.el(&label.id).clone();
+    assert!(near(label.y + label.height / 2., 260., 1.));
+    r.drag((700., 260.), (700., 460.));
+    let label = r.el(&label.id).clone();
+    assert!(near(label.y + label.height / 2., 360., 1.));
+
+    let mut r = Rig::new(empty_scene());
+    r.tool(Tool::Arrow);
+    r.drag((300., 200.), (700., 200.));
+    let arrow = r.live()[0].id.clone();
+    r.click((500., 200.));
+    assert_eq!(r.el(&arrow).points.len(), 2, "a press alone adds nothing");
+    r.drag((500., 200.), (500., 320.));
+    let bent = r.el(&arrow);
+    assert_eq!(bent.points.len(), 3);
+    assert!(near(bent.y + bent.points[1].1, 320., 9.));
+}
+
+#[test]
+fn text_is_selected_replaced_copied_and_taken_back_as_in_any_field() {
+    let mut r = Rig::new(empty_scene());
+    let clipboard = Shared::default();
+    r.h.widget
+        .state_mut()
+        .set_clipboard(Box::new(clipboard.clone()));
+    r.tool(Tool::Text);
+    r.click((420., 220.));
+    r.h.dispatch(&Event::TextInput("one two three".into()));
+    let text = |r: &Rig| r.live()[0].original_text.clone();
+    r.mods.alt = true;
+    r.mods.shift = true;
+    r.key(Key::ArrowLeft);
+    r.mods = Modifiers::default();
+    r.cmd('c');
+    let copied = clipboard.0.borrow_mut().read_text().expect("clipboard");
+    assert_eq!(copied.as_deref(), Some("three"));
+    r.h.dispatch(&Event::TextInput("four".into()));
+    assert_eq!(text(&r), "one two four");
+    r.cmd('z');
+    assert_eq!(text(&r), "one two three");
+    r.cmd('a');
+    r.cmd('x');
+    assert_eq!(text(&r), "");
+    r.cmd('v');
+    assert_eq!(text(&r), "one two three");
+    // The pointer puts the caret at the beginning and marks a word with two presses.
+    let e = r.live()[0].clone();
+    let (left, middle) = ((e.x + 1., e.y + e.height / 2.), e.center());
+    r.click(left);
+    r.h.dispatch(&Event::TextInput(">".into()));
+    assert_eq!(text(&r), ">one two three");
+    r.double_click(middle);
+    r.key(Key::Backspace);
+    assert_eq!(text(&r), ">one  three");
+    r.drag(left, (left.0 + 400., left.1));
+    r.key(Key::Delete);
+    assert_eq!(text(&r), "");
 }
 
 #[test]
@@ -1121,4 +1307,424 @@ fn editing_text_only_repaints_when_the_caret_toggles() {
         assert!(!response.needs_repaint);
     }
     assert!(r.h.step_tick(530.).expect("armed").needs_repaint);
+}
+
+fn number(v: Option<&(String, JsonValue)>) -> Option<Vec<f64>> {
+    match v {
+        Some((_, JsonValue::Array(a))) => a.iter().map(JsonValue::as_f64).collect(),
+        _ => None,
+    }
+}
+
+#[test]
+fn an_elbow_arrow_runs_level_and_upright_and_follows_its_shapes() {
+    let mut r = Rig::new(two_boxes());
+    r.tool(Tool::Arrow);
+    r.press_button("Elbow arrow");
+    r.press_button("Ends with triangle");
+    r.press_button("Starts with circle");
+    // From the right side of the first box to the left side of the second one.
+    r.drag((522., 240.), (638., 370.));
+    let level = |e: &Element| {
+        let ways = e.points.windows(2);
+        assert!(e.points.len() > 2, "{:?}", e.points);
+        for w in ways {
+            assert!(w[0].0 == w[1].0 || w[0].1 == w[1].1, "{:?}", e.points);
+        }
+    };
+    let arrow = |r: &Rig| {
+        let all = r.live().into_iter();
+        let mut arrows = all.filter(|e| e.kind == ElementKind::Arrow);
+        arrows.next().cloned().expect("an arrow")
+    };
+    let a = arrow(&r);
+    level(&a);
+    assert_eq!(a.end_arrowhead.as_deref(), Some("triangle"));
+    assert_eq!(a.start_arrowhead.as_deref(), Some("circle"));
+    let end = a.end_binding.as_ref().expect("bound");
+    let held = number(end.extras.iter().find(|(k, _)| k == "fixedPoint"));
+    assert_eq!(held, Some(vec![0., 0.5]), "the middle of the left side");
+    // The second box moves below the first one: the arrow finds another way.
+    r.tool(Tool::Select);
+    r.drag((690., 370.), (450., 480.));
+    let b = arrow(&r);
+    level(&b);
+    assert!(b.points != a.points);
+    let (bx, last) = (r.el("b"), b.points.last().expect("an end"));
+    let tip = (b.x + last.0, b.y + last.1);
+    assert!((tip.1 - (bx.y + bx.height / 2.)).abs() < 0.1 && tip.0 < bx.x);
+    // The scene says so to Excalidraw, and reads the same again.
+    let again = Scene::parse(&r.st().to_json()).expect("a scene");
+    let same = again.element(&b.id).expect("the arrow");
+    assert!(same.elbowed && same.points == b.points);
+    // Straight again, it has no corners.
+    r.select(&[&b.id]);
+    r.press_button("Straight arrow");
+    assert_eq!(arrow(&r).points.len(), 2);
+}
+
+#[test]
+fn shapes_line_up_spread_and_flip_with_their_writing() {
+    let mut scene = two_boxes();
+    let mut c = scene.element("a").expect("a box").clone();
+    c.id = "c".into();
+    (c.x, c.y) = (800., 100.);
+    scene.elements.push(c);
+    let mut r = Rig::new(scene);
+    r.select(&["a", "b", "c"]);
+    let xs = |r: &Rig| ["a", "b", "c"].map(|id| r.el(id).x);
+    r.press_button("Line up at the top");
+    assert_eq!(["a", "b", "c"].map(|id| r.el(id).y), [100.; 3]);
+    r.press_button("Same room side by side");
+    let [a, b, c] = xs(&r);
+    assert_eq!((a, c), (400., 800.), "the outer two stay");
+    assert!((b - (a + 120.) - (c - (b + 100.))).abs() < 0.01);
+    r.press_button("Flip left to right");
+    assert_eq!(xs(&r), [800., 610., 400.]);
+    r.cmd('z');
+    assert_eq!(xs(&r), [a, b, c], "one step back");
+    // One alone has nothing to line up with.
+    r.select(&["a"]);
+    assert!(labels_on_screen(&r, &["Line up at the top"]).is_empty());
+}
+
+#[test]
+fn the_menu_acts_on_what_is_under_the_pointer() {
+    let mut r = Rig::new(two_boxes());
+    r.focus();
+    r.menu_at((460., 240.));
+    assert_eq!(r.st().selection(), ["a"]);
+    r.choose("Copy look");
+    r.menu_at((690., 370.));
+    r.choose("Paste look");
+    assert_eq!(r.el("b").background_color, "#ffc9c9");
+    r.menu_at((690., 370.));
+    r.choose("Lock");
+    assert!(r.el("b").locked && r.st().selection().is_empty());
+    r.click((690., 370.));
+    assert!(r.st().selection().is_empty(), "locked shapes stay alone");
+    r.menu_at((690., 370.));
+    r.choose("Unlock");
+    assert_eq!(r.st().selection(), ["b"]);
+    // Nowhere in particular: the canvas.
+    r.menu_at((300., 560.));
+    assert!(r.menu_labels().contains(&"Canvas color…".to_owned()));
+    r.key(Key::Escape);
+    assert!(r.menu_labels().is_empty());
+    r.menu_at((300., 560.));
+    r.choose("Clear the canvas");
+    assert!(r.live().is_empty());
+    r.cmd('z');
+    assert_eq!(r.live().len(), 2);
+}
+
+#[test]
+fn any_color_can_be_chosen_and_taken_back_in_one_step() {
+    for compact in [false, true] {
+        let mut r = Rig::themed(two_boxes(), Theme::default_dark(), compact);
+        r.select(&["a"]);
+        if compact {
+            r.press_button("Properties");
+        }
+        let before = r.el("a").background_color.clone();
+        r.press_button("Another background color");
+        assert!(r.h.audit().is_empty(), "{:?}", r.h.audit());
+        let shade = r
+            .node("Saturation and brightness")
+            .expect("a field of colors")
+            .bounds;
+        let from = Point::new(shade.x + 4., shade.y + 4.);
+        let to = Point::new(shade.right() - 4., shade.y + 10.);
+        r.pull(from, shade.center(), to);
+        let now = r.el("a").background_color.clone();
+        assert!(
+            now != before && now.starts_with('#') && now.len() == 7,
+            "{now}"
+        );
+        r.key(Key::Escape);
+        assert!(r.node("Saturation and brightness").is_none());
+        r.cmd('z');
+        assert_eq!(r.el("a").background_color, before, "one pull is one step");
+    }
+}
+
+#[test]
+fn letters_and_the_place_of_text_can_be_chosen() {
+    let mut r = Rig::new(two_boxes());
+    r.double_click((460., 240.));
+    r.h.dispatch(&Event::TextInput("plan".into()));
+    r.key(Key::Escape);
+    r.select(&["a"]);
+    r.key(Key::Escape);
+    let before = r.h.render().data;
+    r.select(&["a"]);
+    r.press_button("Code letters");
+    r.key(Key::Escape);
+    let seen = r.h.render().data;
+    assert!(seen != before, "the letters look different");
+    r.select(&["a"]);
+    r.press_button("Text at the right");
+    r.press_button("Text at the bottom");
+    let t = r.live().into_iter().find(|e| e.kind == ElementKind::Text);
+    let t = t.expect("the label").clone();
+    let a = r.el("a").clone();
+    assert_eq!(t.font_family, 8);
+    assert!(t.x + t.width > a.x + a.width - 12. && t.y + t.height > a.y + a.height - 12.);
+    // The next text has these letters too.
+    r.click((300., 520.));
+    r.tool(Tool::Text);
+    r.click((700., 500.));
+    r.h.dispatch(&Event::TextInput("next".into()));
+    r.key(Key::Escape);
+    let next = r.live().into_iter().find(|e| e.text == "next");
+    assert_eq!(next.expect("the text").font_family, 8);
+}
+
+#[test]
+fn a_resting_pointer_shows_the_name_of_a_button() {
+    let mut r = Rig::new(two_boxes());
+    let button = r.node("Zoom in").expect("a button").bounds;
+    r.h.dispatch(&Event::PointerMove(button.center()));
+    let before = r.h.render().data;
+    r.h.layout();
+    for _ in 0..4 {
+        r.h.step_tick(100.);
+    }
+    assert!(r.h.render().data == before, "not at once");
+    r.h.step_tick(100.);
+    assert!(r.h.render().data != before);
+}
+
+// ---------------------------------------------------------------------------------------
+// Frames, cropped pictures, links and searching
+// ---------------------------------------------------------------------------------------
+
+#[test]
+fn a_frame_takes_in_what_lies_in_it_and_carries_it_along() {
+    let mut r = Rig::new(two_boxes());
+    r.tool(Tool::Frame);
+    r.drag((370., 170.), (560., 310.));
+    let frame = r.st().selection()[0].clone();
+    assert_eq!(r.el(&frame).kind, ElementKind::Frame);
+    assert_eq!(r.el("a").frame_id.as_deref(), Some(frame.as_str()));
+    assert_eq!(r.el("b").frame_id, None, "it lies outside");
+    // By its line, as it is empty in the middle.
+    r.drag((370., 200.), (340., 220.));
+    assert_eq!((r.el("a").x, r.el("a").y), (370., 220.));
+    assert_eq!((r.el("b").x, r.el("b").y), (640., 340.));
+    // Pulled out of the frame it belongs to nobody, pulled in it does again.
+    r.drag((430., 260.), (430., 500.));
+    assert_eq!(r.el("a").frame_id, None);
+    r.drag((430., 500.), (430., 260.));
+    assert_eq!(r.el("a").frame_id.as_deref(), Some(frame.as_str()));
+    // A copy has its own frame and its own shapes.
+    r.select(&[&frame]);
+    let whole = r.st().selection_with_contents();
+    assert_eq!(whole, [frame.clone(), "a".into()], "for an export of it");
+    r.cmd('d');
+    let copy = r.st().selection()[0].clone();
+    assert_ne!(copy, frame);
+    let held = |r: &Rig, f: &str| {
+        let live = r.live();
+        let of = live.iter().filter(|e| e.frame_id.as_deref() == Some(f));
+        of.count()
+    };
+    assert_eq!((held(&r, &frame), held(&r, &copy)), (1, 1));
+    // Taken away, it leaves what it held.
+    r.h.widget.state_mut().remove_frames();
+    assert!(r.el(&copy).is_deleted);
+    assert_eq!((r.live().len(), held(&r, &copy)), (4, 0));
+    // Deleted, it takes everything along, and one step brings all of it back.
+    r.select(&[&frame]);
+    r.key(Key::Delete);
+    assert!(r.el("a").is_deleted && r.el(&frame).is_deleted);
+    r.cmd('z');
+    assert_eq!(r.live().len(), 4);
+}
+
+#[test]
+fn a_frame_gets_its_name_in_a_field_and_keeps_it_in_the_file() {
+    let mut r = Rig::new(two_boxes());
+    r.select(&["a"]);
+    r.h.widget.state_mut().frame_selection();
+    let frame = r.st().selection()[0].clone();
+    r.focus();
+    r.key(Key::Enter);
+    assert!(r.h.widget.is_asking());
+    r.h.dispatch(&Event::TextInput("Orchard".into()));
+    r.key(Key::Enter);
+    assert!(!r.h.widget.is_asking());
+    let saved = Scene::parse(&r.st().to_json()).unwrap();
+    let e = saved.element(&frame).unwrap();
+    let name = e.extras.iter().find(|(k, _)| k == "name");
+    assert_eq!(name.and_then(|(_, v)| v.as_str()), Some("Orchard"));
+    // What was typed went nowhere else.
+    assert_eq!(r.live().len(), 3);
+    assert!(saved.to_json_string().contains(r#""frameId":""#));
+}
+
+#[test]
+fn text_is_found_from_match_to_match_and_shown() {
+    let mut r = Rig::new(empty_scene());
+    for (at, text) in [
+        ((100., 100.), "Pear"),
+        ((4000., 3000.), "pear tree"),
+        ((200., 90.), "Plum"),
+    ] {
+        let st = r.h.widget.state_mut();
+        let json = format!(
+            r##"{{"type":"excalidraw","elements":[{{"id":"t","type":"text","x":0,"y":0,"width":90,"height":25,"text":"{text}","originalText":"{text}","fontSize":20}}]}}"##
+        );
+        assert!(st.paste_scene(&json, Some(at)));
+    }
+    r.focus();
+    r.cmd('f');
+    r.h.dispatch(&Event::TextInput("PEAR".into()));
+    assert!(r.node("1 of 2").is_some());
+    let shown = |r: &Rig| {
+        let e = r.el(&r.st().selection()[0]);
+        let p = r.st().to_screen((e.x, e.y));
+        assert!(
+            (0. ..1000.).contains(&p.x) && (0. ..640.).contains(&p.y),
+            "{p:?}"
+        );
+        e.text.clone()
+    };
+    assert_eq!(shown(&r), "Pear");
+    r.key(Key::Enter);
+    assert_eq!(shown(&r), "pear tree");
+    r.key(Key::Enter);
+    assert_eq!(shown(&r), "Pear", "it begins again");
+    r.key(Key::Escape);
+    assert!(!r.h.widget.is_asking());
+    assert_eq!(r.live().len(), 3, "nothing was changed");
+}
+
+#[test]
+fn a_dialog_around_the_editor_keeps_escape_until_nothing_is_open_in_it() {
+    let mut r = Rig::new(two_boxes());
+    r.focus();
+    assert!(!r.h.widget.takes_escape());
+    r.select(&["a"]);
+    r.cmd('f');
+    assert!(r.h.widget.takes_typing() && r.h.widget.takes_escape());
+    r.key(Key::Escape);
+    assert!(!r.h.widget.takes_typing());
+    assert!(r.h.widget.takes_escape(), "a shape is selected");
+    r.key(Key::Escape);
+    assert!(!r.h.widget.takes_escape());
+    r.key(Key::Tab);
+    assert!(r.h.widget.takes_escape(), "a button has the focus");
+    r.key(Key::Escape);
+    assert!(!r.h.widget.takes_escape());
+    r.key(Key::Tab);
+    r.h.widget.leave_buttons();
+    assert!(!r.h.widget.takes_escape());
+}
+
+#[test]
+fn a_shape_leads_to_a_page_and_to_nothing_that_runs() {
+    let mut r = Rig::new(two_boxes());
+    r.select(&["a"]);
+    r.focus();
+    r.cmd('k');
+    r.h.dispatch(&Event::TextInput("javascript:alert(1)".into()));
+    r.key(Key::Enter);
+    assert!(r.h.widget.is_asking(), "it stays open for another try");
+    assert_eq!(r.el("a").link, None);
+    r.cmd('a');
+    r.h.dispatch(&Event::TextInput("example.com/trees".into()));
+    r.key(Key::Enter);
+    assert_eq!(r.el("a").link.as_deref(), Some("https://example.com/trees"));
+    r.messages();
+    let (mark, _) = r.st().links()[0].clone();
+    let c = mark.center();
+    let at = r.win(c.x, c.y);
+    // It says where it leads before anybody presses it.
+    r.h.dispatch(&Event::PointerMove(r.win(300., 600.)));
+    let before = r.h.render().data;
+    r.h.dispatch(&Event::PointerMove(at));
+    assert!(r.h.render().data != before);
+    r.pull(at, at, at);
+    let opened = DiagramMessage::OpenLink("https://example.com/trees".into());
+    assert!(r.messages().contains(&opened));
+    // The mark is no part of the shape: pressing it moved and chose nothing.
+    assert_eq!((r.el("a").x, r.st().selection().len()), (400., 1));
+    // A drawing from somebody else is not trusted with other addresses.
+    for bad in [
+        "javascript:alert(1)",
+        "file:///etc/hosts",
+        "data:text/html,x",
+        "/etc/hosts",
+    ] {
+        let mut scene = two_boxes();
+        scene.elements[0].link = Some(bad.into());
+        assert!(Rig::new(scene.clone()).st().links().is_empty(), "{bad}");
+        let svg = rusty_gui::diagram::export_svg(&scene, &Default::default());
+        assert!(!svg.contains("<a "), "{bad}");
+    }
+}
+
+/// A picture of four colors, 40 by 20.
+fn four_colors() -> Vec<u8> {
+    let mut px = Vec::new();
+    for y in 0..20 {
+        for x in 0..40 {
+            px.extend(match (x < 20, y < 10) {
+                (true, true) => [255, 0, 0, 255],
+                (false, true) => [0, 255, 0, 255],
+                (true, false) => [0, 0, 255, 255],
+                (false, false) => [255, 255, 0, 255],
+            });
+        }
+    }
+    rusty_gui::png::encode_png(40, 20, &px)
+}
+
+#[test]
+fn a_picture_is_cut_by_its_edges_slides_behind_them_and_comes_back_whole() {
+    let mut r = Rig::new(empty_scene());
+    let st = r.h.widget.state_mut();
+    assert!(st.insert_image(&four_colors(), Some(Point::new(500., 300.))));
+    let id = st.selection()[0].clone();
+    // Ten times the size, so that a pixel is easy to hit.
+    r.h.widget.state_mut().set_selection(vec![id.clone()]);
+    let e = r.el(&id).clone();
+    assert_eq!((e.x, e.y, e.width, e.height), (480., 290., 40., 20.));
+    r.double_click((500., 300.));
+    assert_eq!(r.st().cropping(), Some(id.as_str()));
+    // The right edge to the middle: the two left colors stay.
+    r.drag((526., 300.), (506., 300.));
+    let e = r.el(&id).clone();
+    assert!(near(e.width, 20., 0.6) && near(e.x, 480., 0.1), "{e:?}");
+    let part = rusty_gui::diagram::Crop::of(&e).unwrap();
+    assert!(
+        near(part.width, 20., 0.6) && near(part.x, 0., 0.1),
+        "{part:?}"
+    );
+    assert_eq!((part.natural_width, part.natural_height), (40., 20.));
+    // Pulled to the left behind its edges, the right colors show, and no more than there is.
+    r.drag((490., 300.), (400., 300.));
+    let e = r.el(&id).clone();
+    let part = rusty_gui::diagram::Crop::of(&e).unwrap();
+    assert!(near(part.x, 20., 0.6) && near(e.x, 480., 0.1), "{part:?}");
+    let png = rusty_gui::diagram::export_png(r.scene(), &Default::default()).unwrap();
+    let image = rusty_gui::image::decode_png(&png).unwrap();
+    let (w, h) = (image.width(), image.height());
+    let at = |x: u32, y: u32| {
+        let i = ((y * w + x) * 4) as usize;
+        image.rgba()[i..i + 3].to_vec()
+    };
+    assert_eq!(at(w / 2, h / 2 - 4), [0, 255, 0]);
+    assert_eq!(at(w / 2, h / 2 + 4), [255, 255, 0]);
+    let svg = rusty_gui::diagram::export_svg(r.scene(), &Default::default());
+    assert!(svg.contains("<svg x=\"480\""), "the svg cuts it too");
+    // Enter ends it, and the handles resize again.
+    r.key(Key::Enter);
+    assert_eq!(r.st().cropping(), None);
+    r.menu_at((490., 300.));
+    r.choose("Show the whole picture");
+    let e = r.el(&id).clone();
+    assert_eq!(rusty_gui::diagram::Crop::of(&e), None);
+    assert!(near(e.width, 40., 0.1) && near(e.height, 20., 0.1), "{e:?}");
 }

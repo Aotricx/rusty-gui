@@ -1,11 +1,18 @@
 //! PNG and SVG export of a scene.
 
+use super::crop::Crop;
+use super::fonts::DiagramFont;
+use super::frame;
 use super::images;
-use super::render::{ImageCache, draw_element, element_bounds, parse_color, text_lines, themed};
+use super::render::{
+    ImageCache, draw_element, draw_label_gap, element_bounds, label_gap, parse_color, text_lines,
+    themed,
+};
 use super::rough::{Op, SetKind};
 use super::scene::{Element, ElementKind, Scene};
 use super::shape::{Ink, freedraw_ops, shape_sets};
 use crate::graphics::{Fill, Frame, PathBuilder, Transform2D};
+use crate::untrusted::is_safe_web_link;
 use crate::{Color, Rect, Size};
 use std::fmt::Write;
 
@@ -32,6 +39,19 @@ impl Default for ExportOptions {
             dark: false,
             only: None,
         }
+    }
+}
+
+impl ExportOptions {
+    /// The color the picture stands on, or `None` when it is see-through.
+    #[must_use]
+    pub fn page(&self) -> Option<Color> {
+        let color = self.background.as_ref()?;
+        Some(if self.dark && color.eq_ignore_ascii_case("#ffffff") {
+            Color::rgb(18, 18, 18)
+        } else {
+            themed(parse_color(color), self.dark)
+        })
     }
 }
 
@@ -95,13 +115,7 @@ pub fn export_png(scene: &Scene, o: &ExportOptions) -> Option<Vec<u8>> {
     });
     let mut frame = Frame::new(size, scale);
     let canvas = canvas_color(o);
-    if let Some(bg) = &o.background {
-        let c = themed(parse_color(bg), o.dark);
-        let c = if o.dark && bg.eq_ignore_ascii_case("#ffffff") {
-            Color::rgb(18, 18, 18)
-        } else {
-            c
-        };
+    if let Some(c) = o.page() {
         frame.fill(
             &PathBuilder::new()
                 .rect(Rect::new(0., 0., size.width, size.height))
@@ -113,7 +127,12 @@ pub fn export_png(scene: &Scene, o: &ExportOptions) -> Option<Vec<u8>> {
         Transform2D::translate(-(x0 as f32), -(y0 as f32)).then(Transform2D::scale(shrink, shrink));
     frame.with_transform(place, |f| {
         for e in &items {
-            draw_element(f, e, &images, o.dark, canvas);
+            frame::within(f, scene, e, |f| {
+                if o.background.is_some() {
+                    draw_label_gap(f, scene, e, canvas);
+                }
+                draw_element(f, e, &images, o.dark, canvas);
+            });
         }
     });
     let image = frame.into_geometry().rasterize(scale);
@@ -123,8 +142,7 @@ pub fn export_png(scene: &Scene, o: &ExportOptions) -> Option<Vec<u8>> {
 
 /// The color outlined arrowheads are filled with: the export background, or white.
 fn canvas_color(o: &ExportOptions) -> Color {
-    let c = o.background.as_deref().map_or(Color::WHITE, parse_color);
-    themed(c, o.dark)
+    o.page().unwrap_or_else(|| themed(Color::WHITE, o.dark))
 }
 
 fn esc(s: &str) -> String {
@@ -166,6 +184,20 @@ fn d_of(ops: &[Op]) -> String {
 fn hex(c: &str, dark: bool) -> String {
     let k = themed(parse_color(c), dark);
     if k.a == 0 { "none".into() } else { k.to_hex() }
+}
+
+/// A link that leads to a page or writes a mail, with the scheme that was left out.
+pub fn outward(link: &str) -> Option<String> {
+    let link = link.trim();
+    if is_safe_web_link(link) && link.split_once(':').is_some_and(|(_, to)| to.len() > 2) {
+        return Some(link.to_owned());
+    }
+    // `example.com/page`, but not `/some/file`.
+    let host = link.split(['/', '?', '#']).next()?;
+    let (name, port) = host.split_once(':').unwrap_or((host, ""));
+    let named = name == "localhost" || name.trim_matches('.').contains('.');
+    let whole = format!("https://{link}");
+    (named && port.chars().all(|c| c.is_ascii_digit()) && is_safe_web_link(&whole)).then_some(whole)
 }
 
 /// Whether an SVG may carry `url`: an inline raster image. A shared scene could otherwise
@@ -214,7 +246,8 @@ fn svg_element(out: &mut String, e: &Element, scene: &Scene, dark: bool, canvas:
             };
             let _ = write!(
                 out,
-                "<text font-family=\"Excalifont, Virgil, sans-serif\" font-size=\"{}\" fill=\"{}\" text-anchor=\"{anchor}\" xml:space=\"preserve\">",
+                "<text font-family=\"{}\" font-size=\"{}\" fill=\"{}\" text-anchor=\"{anchor}\" xml:space=\"preserve\">",
+                DiagramFont::of(e.font_family).css(),
                 n(size),
                 stroke
             );
@@ -238,15 +271,41 @@ fn svg_element(out: &mut String, e: &Element, scene: &Scene, dark: bool, canvas:
                 .filter(|u| embeddable(u));
             match url {
                 Some(u) => {
+                    let crop = Crop::of(e);
+                    let [x, y, w, h] = crop.map_or([e.x, e.y, e.width, e.height], |c| c.whole(e));
+                    if crop.is_some() {
+                        // An svg in the svg shows no more than its own box.
+                        let _ = write!(
+                            out,
+                            "<svg x=\"{0}\" y=\"{1}\" width=\"{2}\" height=\"{3}\" viewBox=\"{0} {1} {2} {3}\">",
+                            n(e.x),
+                            n(e.y),
+                            n(e.width),
+                            n(e.height)
+                        );
+                    }
+                    let (fx, fy) = (e.scale.0 < 0., e.scale.1 < 0.);
+                    let mirror = if fx || fy {
+                        let side = |on: bool, at: f64, len: f64| {
+                            if on { (-1, 2. * at + len) } else { (1, 0.) }
+                        };
+                        let ((sx, dx), (sy, dy)) = (side(fx, x, w), side(fy, y, h));
+                        format!(" transform=\"matrix({sx} 0 0 {sy} {} {})\"", n(dx), n(dy))
+                    } else {
+                        String::new()
+                    };
                     let _ = write!(
                         out,
-                        "<image href=\"{}\" x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" preserveAspectRatio=\"none\"/>",
+                        "<image href=\"{}\" x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" preserveAspectRatio=\"none\"{mirror}/>",
                         esc(u),
-                        n(e.x),
-                        n(e.y),
-                        n(e.width),
-                        n(e.height)
+                        n(x),
+                        n(y),
+                        n(w),
+                        n(h)
                     );
+                    if crop.is_some() {
+                        out.push_str("</svg>");
+                    }
                 }
                 None => {
                     let _ = write!(
@@ -259,6 +318,28 @@ fn svg_element(out: &mut String, e: &Element, scene: &Scene, dark: bool, canvas:
                     );
                 }
             }
+        }
+        ElementKind::Frame => {
+            let _ = write!(
+                out,
+                "<rect x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" rx=\"{}\" fill=\"none\" stroke=\"{}\" stroke-width=\"2\"/>",
+                n(e.x),
+                n(e.y),
+                n(e.width),
+                n(e.height),
+                n(frame::RADIUS),
+                themed(frame::LINE, dark).to_hex()
+            );
+            let place = frame::name_box(e);
+            let _ = write!(
+                out,
+                "<text x=\"{}\" y=\"{}\" font-family=\"sans-serif\" font-size=\"{}\" fill=\"{}\">{}</text>",
+                n(f64::from(place.x)),
+                n(f64::from(place.y) + frame::NAME_SIZE),
+                n(frame::NAME_SIZE),
+                themed(frame::NAME, dark).to_hex(),
+                esc(frame::name(e))
+            );
         }
         _ => {
             let origin = format!("<g transform=\"translate({} {})\">", n(e.x), n(e.y));
@@ -323,8 +404,8 @@ fn svg_element(out: &mut String, e: &Element, scene: &Scene, dark: bool, canvas:
     out.push_str("</g>");
 }
 
-/// Renders the scene to a standalone SVG document. Text uses the font stack
-/// `Excalifont, Virgil, sans-serif`; embedded images keep their data URLs.
+/// Renders the scene to a standalone SVG document. Text names Excalidraw's fonts and what comes
+/// closest to them; embedded images keep their data URLs.
 pub fn export_svg(scene: &Scene, o: &ExportOptions) -> String {
     let items = chosen(scene, o);
     let Some((x0, y0, x1, y1)) = area(&items, f64::from(o.padding)) else {
@@ -359,8 +440,40 @@ pub fn export_svg(scene: &Scene, o: &ExportOptions) -> String {
         );
     }
     let canvas = hex(o.background.as_deref().unwrap_or("#ffffff"), o.dark);
-    for e in items {
+    for (i, e) in items.into_iter().enumerate() {
+        let frame = frame::around(scene, e);
+        if let Some(r) = frame {
+            let _ = write!(
+                out,
+                "<clipPath id=\"frame-{i}\"><rect x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\"/></clipPath><g clip-path=\"url(#frame-{i})\">",
+                n(r.x),
+                n(r.y),
+                n(r.width),
+                n(r.height)
+            );
+        }
+        // Only what leads out of the drawing: a link in a shared drawing is not code to run.
+        let link = e.link.as_deref().and_then(outward);
+        if let Some(to) = &link {
+            let _ = write!(out, "<a href=\"{}\">", esc(to));
+        }
+        if let Some(gap) = label_gap(scene, e).filter(|_| o.background.is_some()) {
+            let _ = write!(
+                out,
+                "<rect x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" fill=\"{canvas}\"/>",
+                n(f64::from(gap.x)),
+                n(f64::from(gap.y)),
+                n(f64::from(gap.width)),
+                n(f64::from(gap.height)),
+            );
+        }
         svg_element(&mut out, e, scene, o.dark, &canvas);
+        if link.is_some() {
+            out.push_str("</a>");
+        }
+        if frame.is_some() {
+            out.push_str("</g>");
+        }
     }
     out.push_str("</svg>");
     out

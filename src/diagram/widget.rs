@@ -1,7 +1,7 @@
 //! [`DiagramEditor`]: the canvas plus toolbar, property panel and view controls.
 
 use super::editor::{
-    DiagramMessage, DiagramProgram, DiagramState, Layers, StyleProp, Tool, ZOrder,
+    Align, DiagramMessage, DiagramProgram, DiagramState, Layers, Style, StyleProp, Tool, ZOrder,
 };
 use super::render::{parse_color, themed};
 use super::scene::{Element, ElementKind, Scene};
@@ -17,6 +17,11 @@ use crate::{
     MouseButton, OverlapPolicy, Point, Rect, Size, UiContext, Widget, WidgetId, WidgetRole,
 };
 use std::cell::RefCell;
+
+mod ask;
+mod more;
+pub use ask::{paint_link_address, paint_link_mark};
+use more::{Over, Paint, Sign};
 
 /// A line from one unit-square point to another.
 type Segment = ((f32, f32), (f32, f32));
@@ -59,6 +64,11 @@ enum Action {
     Delete,
     Group,
     Ungroup,
+    Align(Align),
+    Distribute(bool),
+    Flip(bool),
+    Lock,
+    Color(Paint),
     Properties,
 }
 
@@ -84,6 +94,7 @@ enum Glyph {
     Group,
     Ungroup,
     Swatch(String),
+    Sign(Sign),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -130,19 +141,12 @@ fn metrics(ctx: &UiContext<'_>) -> Metrics {
     }
 }
 
-fn current_style(st: &DiagramState) -> super::editor::Style {
-    let mut s = st.style().clone();
-    if let Some(e) = st.selection().first().and_then(|id| st.scene().element(id)) {
-        s.stroke_color = e.stroke_color.clone();
-        s.background_color = e.background_color.clone();
-        s.fill_style = e.fill_style.clone();
-        s.stroke_width = e.stroke_width;
-        s.stroke_style = e.stroke_style.clone();
-        s.roughness = e.roughness;
-        s.opacity = e.opacity;
-        s.rounded = e.roundness.is_some();
-    }
-    s
+fn current_style(st: &DiagramState) -> Style {
+    let first = st.selection().first().and_then(|id| st.scene().element(id));
+    first.map_or_else(
+        || st.style().clone(),
+        |e| Style::of(e, st.label_of(e), st.style()),
+    )
 }
 
 /// Lays `items` out in rows of at most `cols`, returning the height used.
@@ -197,7 +201,12 @@ fn build_chrome(
     let avail = bounds.width - 2. * m.margin - 2. * m.pad;
     let cols =
         (((avail + m.gap) / (m.size + m.gap)).floor() as usize).clamp(1, Tool::ALL.len() + 1);
-    let mut tools: Vec<Item> = Tool::ALL.iter().map(|&t| tool_item(t, st.tool())).collect();
+    // A phone has two rows for the tools. There, a frame is put around shapes from their menu.
+    let mut tools: Vec<Item> = Tool::ALL
+        .iter()
+        .filter(|&&t| t != Tool::Frame || !ctx.compact || st.tool() == Tool::Frame)
+        .map(|&t| tool_item(t, st.tool()))
+        .collect();
     tools.push(item(
         Action::Properties,
         "Properties",
@@ -240,8 +249,14 @@ fn build_chrome(
         item(Action::ZoomIn, "Zoom in", Glyph::Plus, false, true),
         item(Action::ZoomFit, "Zoom to fit", Glyph::Fit, false, true),
     ];
-    let wide = m.size * 1.6;
-    let bw = 5. * m.size + wide + 5. * m.gap + 2. * m.pad;
+    // A narrow phone has less room for the percentage, or none.
+    let room = bounds.width - 2. * (m.margin + m.pad) - 5. * (m.size + m.gap);
+    let wide = room.min(m.size * 1.6);
+    let mut bw = 5. * m.size + wide + 5. * m.gap + 2. * m.pad;
+    if wide < m.size {
+        bar.retain(|i| i.action != Action::ZoomReset);
+        bw -= wide + m.gap;
+    }
     let bh = m.size + 2. * m.pad;
     let br = Rect::new(
         bounds.x + m.margin,
@@ -264,7 +279,7 @@ fn build_chrome(
     // Property panel.
     let drawing = !matches!(
         st.tool(),
-        Tool::Select | Tool::Hand | Tool::Eraser | Tool::Image
+        Tool::Select | Tool::Hand | Tool::Eraser | Tool::Image | Tool::Frame
     );
     if panel_open && (!st.selection().is_empty() || drawing) {
         let style = current_style(st);
@@ -273,45 +288,73 @@ fn build_chrome(
             .iter()
             .filter_map(|id| st.scene().element(id))
             .collect();
-        let only_text = !sel.is_empty() && sel.iter().all(|e| e.kind == ElementKind::Text);
+        let all = |kind: ElementKind, tool: Tool| {
+            if sel.is_empty() {
+                st.tool() == tool
+            } else {
+                sel.iter().all(|e| e.kind == kind)
+            }
+        };
+        let only_text = all(ElementKind::Text, Tool::Text);
+        let only_arrows = all(ElementKind::Arrow, Tool::Arrow);
+        let arrows = only_arrows || sel.iter().any(|e| e.kind == ElementKind::Arrow);
+        let writing = only_text
+            || sel
+                .iter()
+                .any(|e| e.kind == ElementKind::Text || st.label_of(e).is_some());
         let pcols = (((bounds.width - 2. * m.margin - 2. * m.pad + m.gap) / (m.size + m.gap))
             .floor() as usize)
-            .clamp(1, 6);
+            .clamp(1, 7);
         let mut rows: Vec<(String, Vec<Item>)> = Vec::new();
         let on = |b: bool| b;
-        rows.push((
-            "Stroke".into(),
-            STROKE_COLORS
+        let mut strokes: Vec<Item> = STROKE_COLORS
+            .iter()
+            .zip(STROKE_NAMES)
+            .map(|(c, name)| {
+                item(
+                    Action::Style(StyleProp::StrokeColor((*c).into())),
+                    &format!("Stroke {name}"),
+                    Glyph::Swatch((*c).into()),
+                    on(style.stroke_color.eq_ignore_ascii_case(c)),
+                    true,
+                )
+            })
+            .collect();
+        strokes.push(item(
+            Action::Color(Paint::Stroke),
+            "Another stroke color",
+            Glyph::Sign(Sign::Any(style.stroke_color.clone())),
+            false,
+            true,
+        ));
+        rows.push(("Stroke".into(), strokes));
+        if !only_text {
+            let mut fills: Vec<Item> = BACKGROUND_COLORS
                 .iter()
-                .zip(STROKE_NAMES)
+                .zip(BACKGROUND_NAMES)
                 .map(|(c, name)| {
                     item(
-                        Action::Style(StyleProp::StrokeColor((*c).into())),
-                        &format!("Stroke {name}"),
+                        Action::Style(StyleProp::Background((*c).into())),
+                        &format!("Background {name}"),
                         Glyph::Swatch((*c).into()),
-                        on(style.stroke_color.eq_ignore_ascii_case(c)),
+                        style.background_color.eq_ignore_ascii_case(c),
                         true,
                     )
                 })
-                .collect(),
-        ));
-        if !only_text {
-            rows.push((
-                "Background".into(),
-                BACKGROUND_COLORS
-                    .iter()
-                    .zip(BACKGROUND_NAMES)
-                    .map(|(c, name)| {
-                        item(
-                            Action::Style(StyleProp::Background((*c).into())),
-                            &format!("Background {name}"),
-                            Glyph::Swatch((*c).into()),
-                            style.background_color.eq_ignore_ascii_case(c),
-                            true,
-                        )
-                    })
-                    .collect(),
-            ));
+                .collect();
+            let any = item(
+                Action::Color(Paint::Fill),
+                "Another background color",
+                Glyph::Sign(Sign::Any(style.background_color.clone())),
+                false,
+                true,
+            );
+            // On a narrow phone it goes to the row below, which has room for it.
+            let below = pcols <= fills.len();
+            if !below {
+                fills.push(any.clone());
+            }
+            rows.push(("Background".into(), fills));
             let fills = [
                 ("hachure", "Hachure fill", 0u8),
                 ("cross-hatch", "Cross-hatch fill", 1),
@@ -329,20 +372,25 @@ fn build_chrome(
                     )
                 })
                 .collect();
-            r.push(item(
-                Action::Style(StyleProp::Rounded(false)),
-                "Sharp edges",
-                Glyph::Sharp,
-                !style.rounded,
-                true,
-            ));
-            r.push(item(
-                Action::Style(StyleProp::Rounded(true)),
-                "Round edges",
-                Glyph::Round,
-                style.rounded,
-                true,
-            ));
+            if !only_arrows {
+                r.push(item(
+                    Action::Style(StyleProp::Rounded(false)),
+                    "Sharp edges",
+                    Glyph::Sharp,
+                    !style.rounded,
+                    true,
+                ));
+                r.push(item(
+                    Action::Style(StyleProp::Rounded(true)),
+                    "Round edges",
+                    Glyph::Round,
+                    style.rounded,
+                    true,
+                ));
+            }
+            if below {
+                r.push(any);
+            }
             rows.push(("Fill".into(), r));
             let mut r: Vec<Item> = [
                 (1., "Thin stroke"),
@@ -394,7 +442,20 @@ fn build_chrome(
                     })
                     .collect(),
             ));
-        } else {
+        }
+        if arrows {
+            rows.extend(
+                more::arrow_rows(&style)
+                    .into_iter()
+                    .map(|r| (String::new(), r)),
+            );
+        }
+        if writing {
+            rows.extend(
+                more::text_rows(st, &style)
+                    .into_iter()
+                    .map(|r| (String::new(), r)),
+            );
             rows.push((
                 "Size".into(),
                 [
@@ -409,7 +470,7 @@ fn build_chrome(
                         Action::Style(StyleProp::FontSize(*v)),
                         &format!("Text size {l}"),
                         Glyph::Text(format!("{}", *v as i64)),
-                        sel.first().is_some_and(|e| (e.font_size - v).abs() < 0.5),
+                        (style.font_size - v).abs() < 0.5,
                         true,
                     )
                 })
@@ -465,6 +526,43 @@ fn build_chrome(
                     ),
                 ],
             ));
+            let sign = |action, label: &str, sign, enabled| {
+                item(action, label, Glyph::Sign(sign), false, enabled)
+            };
+            let things = st.arrangeable();
+            if things > 1 {
+                rows.push(("Line up".into(), more::align_row()));
+            }
+            let mut turn = vec![
+                sign(
+                    Action::Flip(true),
+                    "Flip left to right",
+                    Sign::Mirror(true),
+                    true,
+                ),
+                sign(
+                    Action::Flip(false),
+                    "Flip top to bottom",
+                    Sign::Mirror(false),
+                    true,
+                ),
+            ];
+            if things > 2 {
+                turn.push(sign(
+                    Action::Distribute(true),
+                    "Same room side by side",
+                    Sign::Spread(true),
+                    true,
+                ));
+                turn.push(sign(
+                    Action::Distribute(false),
+                    "Same room one below the other",
+                    Sign::Spread(false),
+                    true,
+                ));
+            }
+            turn.push(sign(Action::Lock, "Lock", Sign::Lock, true));
+            rows.push(("Flip".into(), turn));
             rows.push((
                 "Actions".into(),
                 vec![
@@ -493,8 +591,20 @@ fn build_chrome(
                 ],
             ));
         }
-        let top = tb.bottom() + m.margin;
-        let room = bar_top - m.margin - top - 2. * m.pad;
+        // Nothing but these does something to a frame, and to a picture.
+        let only = |kind: ElementKind| !sel.is_empty() && sel.iter().all(|e| e.kind == kind);
+        if only(ElementKind::Frame) {
+            rows.retain(|(n, _)| matches!(n.as_str(), "Line up" | "Actions"));
+        } else if only(ElementKind::Image) {
+            rows.retain(|(n, _)| {
+                matches!(
+                    n.as_str(),
+                    "Opacity" | "Arrange" | "Line up" | "Flip" | "Actions"
+                )
+            });
+        }
+        let mut top = tb.bottom() + m.margin;
+        let mut room = bar_top - m.margin - top - 2. * m.pad;
         let columns = pcols.max(1);
         let height = |n: usize| n.div_ceil(columns) as f32 * (m.size + m.gap) - m.gap;
         let content: f32 = rows
@@ -502,6 +612,12 @@ fn build_chrome(
             .map(|(_, r)| height(r.len()) + m.gap)
             .sum::<f32>()
             - m.gap;
+        if ctx.compact {
+            // The drawing stays in sight above it, and the thumb reaches it.
+            let lines = (bounds.height * 0.42 / (m.size + m.gap)).floor().max(1.);
+            room = room.min(lines * (m.size + m.gap) - m.gap);
+            top = bar_top - m.margin - content.min(room) - 2. * m.pad;
+        }
         let max_scroll = (content - room).max(0.);
         let scroll = scroll.clamp(0., max_scroll);
         let view_top = top + m.pad;
@@ -566,6 +682,7 @@ pub struct DiagramEditor {
     reduced: bool,
     blink_ms: f32,
     messages: Vec<DiagramMessage>,
+    over: Over,
     window: Option<WindowHandle>,
     pending_image: Option<(DialogRequestId, Point)>,
 }
@@ -594,6 +711,7 @@ impl DiagramEditor {
             reduced: false,
             blink_ms: 0.,
             messages: Vec::new(),
+            over: Over::default(),
             window: None,
             pending_image: None,
         }
@@ -711,6 +829,10 @@ impl DiagramEditor {
             self.panel = Some(!self.panel.unwrap_or(!ctx.compact));
             return;
         }
+        if let Action::Color(paint) = a {
+            self.pick(*paint);
+            return;
+        }
         let s = self.canvas.state_mut();
         match a {
             Action::Tool(t) => s.set_tool(*t),
@@ -726,7 +848,11 @@ impl DiagramEditor {
             Action::Delete => s.delete_selection(),
             Action::Group => s.group(),
             Action::Ungroup => s.ungroup(),
-            Action::Properties => {}
+            Action::Align(how) => s.align(*how),
+            Action::Distribute(beside) => s.distribute(*beside),
+            Action::Flip(across) => s.flip(*across),
+            Action::Lock => s.lock_selection(),
+            Action::Color(_) | Action::Properties => {}
         }
         self.messages
             .extend(self.canvas.state_mut().drain_messages());
@@ -775,6 +901,7 @@ impl Widget for DiagramEditor {
             }
             children.push(node);
         }
+        children.extend(self.layout_over(ctx));
         let mut root = LayoutNode::new(self.id, "Diagram editor", WidgetRole::Container, bounds)
             .with_semantics(
                 crate::Semantics::new(crate::AccessRole::Document).named("Diagram editor"),
@@ -809,18 +936,15 @@ impl Widget for DiagramEditor {
         if !self.caret_off {
             if let Some((a, b, color)) = self.canvas.state().caret_line(t) {
                 canvas.push_clip(self.bounds);
-                canvas.fill_rect(
-                    Rect::new(
-                        self.bounds.x + a.x - 0.75,
-                        self.bounds.y + a.y,
-                        1.5,
-                        b.y - a.y,
-                    ),
-                    color,
-                );
+                // Turned text has a turned caret.
+                let on = |p: Point| Point::new(self.bounds.x + p.x, self.bounds.y + p.y);
+                canvas.draw_line(on(a), on(b), 1.5, color);
                 canvas.pop_clip();
             }
         }
+        canvas.push_clip(self.bounds);
+        self.paint_links(canvas, ctx);
+        canvas.pop_clip();
         let panels = self.chrome(ctx);
         let focused = self.focused(&panels).map(|i| &i.action);
         // Buttons still looking the same are not drawn again. Whatever is left here goes.
@@ -883,8 +1007,12 @@ impl Widget for DiagramEditor {
                 }
             }
         }
+        self.paint_over(canvas, ctx);
     }
     fn handle_event(&mut self, event: &Event, ctx: &UiContext<'_>) -> EventResponse {
+        if let Some(done) = self.over_event(event, ctx) {
+            return done;
+        }
         let panels = self.chrome(ctx);
         match event {
             Event::PointerMove(p) => {
@@ -892,10 +1020,12 @@ impl Widget for DiagramEditor {
                 let over = Self::over_chrome(&panels, *p);
                 if hover != self.hover {
                     self.hover = hover;
+                    self.rest_anew();
                     return EventResponse {
                         handled: true,
                         needs_repaint: true,
                         cursor: Some(crate::input::CursorIcon::Pointer),
+                        request_tick: self.resting(),
                         ..EventResponse::IGNORED
                     };
                 }
@@ -1015,6 +1145,7 @@ impl Widget for DiagramEditor {
                     self.messages.extend(state.drain_messages());
                     repaint = true;
                 }
+                repaint |= self.rest(*dt_ms);
                 let blinking = self.blinking();
                 if blinking {
                     self.blink_ms += dt_ms;
@@ -1027,7 +1158,9 @@ impl Widget for DiagramEditor {
                 }
                 return EventResponse {
                     needs_repaint: repaint,
-                    request_tick: blinking || self.canvas.state().images_loading(),
+                    request_tick: blinking
+                        || self.resting()
+                        || self.canvas.state().images_loading(),
                     ..EventResponse::IGNORED
                 };
             }
@@ -1066,6 +1199,7 @@ impl Widget for DiagramEditor {
             self.blink_ms = 0.;
             self.caret_off = false;
         }
+        self.ask_next();
         let new = self.canvas.take_messages();
         for m in new {
             match (&m, &self.window) {
@@ -1075,7 +1209,7 @@ impl Widget for DiagramEditor {
                             .with_title("Insert image")
                             .with_filter(FileFilter::new(
                                 "Images",
-                                ["png", "jpg", "jpeg", "bmp", "ppm"],
+                                ["png", "jpg", "jpeg", "gif", "bmp", "ppm"],
                             ));
                     self.pending_image = Some((dialog.pick_file_async(win), *at));
                 }
@@ -1085,23 +1219,28 @@ impl Widget for DiagramEditor {
         if self.blinking() || self.canvas.state().images_loading() {
             r.request_tick = true;
         }
-        if r.handled {
+        if r.handled || std::mem::take(&mut self.over.link_moved) {
             r.needs_repaint = true;
         }
         r
     }
-    fn ime_cursor_rect(&self, _ctx: &UiContext<'_>) -> Option<Rect> {
+    fn ime_cursor_rect(&self, ctx: &UiContext<'_>) -> Option<Rect> {
+        if self.is_asking() {
+            return self.ask_caret(ctx);
+        }
         self.canvas
             .state()
             .caret_screen_rect()
             .map(|r| Rect::new(r.x + self.bounds.x, r.y + self.bounds.y, r.width, r.height))
     }
     fn wants_tick(&self) -> bool {
-        self.blinking() || self.canvas.state().images_loading()
+        self.blinking() || self.resting() || self.canvas.state().images_loading()
     }
     fn tick_interval_ms(&self) -> Option<f32> {
         if self.canvas.state().images_loading() {
             Some(50.)
+        } else if self.resting() {
+            Some(100.)
         } else {
             self.blinking().then_some(530.)
         }
@@ -1363,6 +1502,7 @@ fn draw_item(f: &mut Frame, it: &Item, r: Rect, t: &crate::Theme, hover: bool, p
                 });
             }
         }
+        Glyph::Sign(sign) => more::draw_sign(f, sign, inner, ink, stroke, dark),
         Glyph::Sharp => f.stroke(
             &line_path(&[(0.1, 0.9), (0.1, 0.1), (0.9, 0.1)], inner, false),
             stroke,
@@ -1595,6 +1735,12 @@ fn draw_tool(f: &mut Frame, tool: Tool, r: Rect, ink: Color, stroke: Stroke) {
                 &PathBuilder::new().circle(q(0.72, 0.28), 1.6).build(),
                 Fill::new(ink),
             );
+        }
+        Tool::Frame => {
+            for v in [0.2, 0.8] {
+                f.stroke(&line_path(&[(v, 0.), (v, 1.)], r, false), stroke);
+                f.stroke(&line_path(&[(0., v), (1., v)], r, false), stroke);
+            }
         }
         Tool::Eraser => {
             let c = r.center();

@@ -1,66 +1,8 @@
 //! Convert a deliberately small, inert HTML vocabulary directly into styled runs.
 use super::{Block, Document, Inline};
+use crate::markdown::html::{attr, decoded};
 use crate::untrusted::{display_host, display_text, is_safe_link};
 
-fn decoded(mut text: &str) -> String {
-    let mut out = String::new();
-    while let Some((prefix, rest)) = text.split_once('&') {
-        out.push_str(prefix);
-        text = rest;
-        let Some(end) = rest.bytes().take(12).position(|b| b == b';') else {
-            out.push('&');
-            continue;
-        };
-        let entity = &rest[..end];
-        let value = match entity {
-            "amp" => Some('&'),
-            "lt" => Some('<'),
-            "gt" => Some('>'),
-            "nbsp" => Some(' '),
-            "quot" => Some('"'),
-            "apos" => Some('\''),
-            "ndash" => Some('–'),
-            "mdash" => Some('—'),
-            _ => entity
-                .strip_prefix("#x")
-                .and_then(|v| u32::from_str_radix(v, 16).ok())
-                .or_else(|| entity.strip_prefix('#')?.parse().ok())
-                .and_then(char::from_u32),
-        };
-        if let Some(c) = value {
-            out.push(c);
-            text = &rest[end + 1..]
-        } else {
-            out.push('&')
-        }
-    }
-    out.push_str(text);
-    out
-}
-fn attr(mut text: &str, wanted: &str) -> Option<String> {
-    while !text.trim().is_empty() {
-        text = text.trim_start();
-        let end = text
-            .find(|c: char| c == '=' || c.is_whitespace())
-            .unwrap_or(text.len());
-        let key = &text[..end];
-        text = text[end..].trim_start();
-        let Some(value) = text.strip_prefix('=') else {
-            continue;
-        };
-        text = value.trim_start();
-        let (value, rest) = if let Some(q @ ('\'' | '"')) = text.chars().next() {
-            text[1..].split_once(q)?
-        } else {
-            text.split_once(char::is_whitespace).unwrap_or((text, ""))
-        };
-        if key.eq_ignore_ascii_case(wanted) {
-            return Some(decoded(value));
-        }
-        text = rest;
-    }
-    None
-}
 #[derive(Default)]
 struct Body {
     doc: Document,

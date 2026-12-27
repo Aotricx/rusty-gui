@@ -211,6 +211,8 @@ pub struct Element {
     pub start_arrowhead: Option<String>,
     /// Arrowhead at the end.
     pub end_arrowhead: Option<String>,
+    /// An arrow that runs level and upright only.
+    pub elbowed: bool,
     /// Text content (wrapped).
     pub text: String,
     /// Font size.
@@ -274,6 +276,7 @@ impl Element {
             end_binding: None,
             start_arrowhead: None,
             end_arrowhead: None,
+            elbowed: false,
             text: String::new(),
             font_size: 20.,
             font_family: 5,
@@ -567,6 +570,7 @@ impl Element {
         e.end_binding = binding(f.take("endBinding"));
         e.start_arrowhead = f.opt_string("startArrowhead");
         e.end_arrowhead = f.opt_string("endArrowhead");
+        e.elbowed = f.boolean("elbowed", false) && e.kind == ElementKind::Arrow;
         e.text = f.string("text", "");
         e.font_size = f.num("fontSize", 20.).clamp(1., 2000.);
         e.font_family = f.num("fontFamily", 5.) as i64;
@@ -673,6 +677,9 @@ impl Element {
                 put("endBinding", binding_json(&self.end_binding));
                 put("startArrowhead", opt_text(&self.start_arrowhead));
                 put("endArrowhead", opt_text(&self.end_arrowhead));
+                if self.kind == ElementKind::Arrow {
+                    put("elbowed", JsonValue::Bool(self.elbowed));
+                }
             }
             ElementKind::Text => {
                 put("text", text(&self.text));
