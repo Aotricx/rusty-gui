@@ -366,6 +366,13 @@ impl Settings {
             );
             pages.push((id, button));
         }
+        let picture = shared(Button::new("Background"));
+        groups[0].insert(
+            4,
+            Item::field("Picture and motion", "", picture.clone())
+                .aliases("background wallpaper layers"),
+        );
+        pages.push(("background", picture));
         drop(data);
         let initial = section(screen);
         let view = columns.clone();

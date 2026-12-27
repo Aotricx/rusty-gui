@@ -99,6 +99,8 @@ pub mod autopilot;
 
 #[path = "advanced.rs"]
 pub mod advanced;
+#[path = "background.rs"]
+pub mod background;
 #[path = "extension_storage.rs"]
 pub mod extension_storage;
 #[path = "help.rs"]
@@ -144,6 +146,7 @@ pub const SCREENS: &[(&str, &str)] = &[
     ("updates", "Check for an app update"),
     ("help", "Search the Workplace guide"),
     ("extension-storage", "Space used by an extension"),
+    ("background", "Picture and motion preferences"),
     ("home", "What today brings"),
     ("chat", "A group with a long history"),
     ("new-chat", "Choose the people of a new chat"),
@@ -190,6 +193,7 @@ pub const PAGES: &[(&str, &str)] = &[
     ("updates", "settings"),
     ("help", "settings"),
     ("extension-storage", "extensions"),
+    ("background", "settings"),
     ("usage", "settings"),
     ("sessions", "assistant"),
     ("autopilot", "assistant"),
@@ -546,8 +550,10 @@ pub fn open(screen: &str) -> App {
     let (help, help_view) = help::Help::new(desk.clone());
     let (extension_storage, extension_storage_view) =
         extension_storage::ExtensionStorage::new(desk.clone());
+    let (background, background_view) = background::Background::new(desk.clone());
     let pages = shared(
         Pages::new()
+            .push("background", background_view)
             .push("extension-storage", extension_storage_view)
             .push("help", help_view)
             .push("updates", updates_view)
@@ -603,6 +609,7 @@ pub fn open(screen: &str) -> App {
         .push_sized(head, Sizing::shrink().with_width(Length::Fill))
         .push_sized(rail.clone(), Sizing::shrink().with_height(Length::Fill))
         .push(foot.clone());
+    let content = background::behind(&desk, pages.clone());
     let wide = Row::new()
         .with_gap(0.)
         .push_sized(
@@ -610,10 +617,10 @@ pub fn open(screen: &str) -> App {
             Sizing::shrink().with_height(Length::Fill),
         )
         .push(Rule::vertical())
-        .push_sized(pages.clone(), Sizing::fill());
+        .push_sized(content.clone(), Sizing::fill());
     let phone = Column::new()
         .with_gap(0.)
-        .push_sized(pages.clone(), Sizing::fill())
+        .push_sized(content, Sizing::fill())
         .push_sized(bar_slot.clone(), rest());
 
     let place = Rc::new(RefCell::new("home"));
@@ -631,6 +638,7 @@ pub fn open(screen: &str) -> App {
         search: None,
         profile: None,
         screens: vec![
+            ("background", Box::new(background)),
             ("extension-storage", Box::new(extension_storage)),
             ("help", Box::new(help)),
             ("updates", Box::new(updates)),
@@ -706,6 +714,7 @@ pub fn open(screen: &str) -> App {
         "updates" => desk.go(Target::Page("updates", 0)),
         "help" => desk.go(Target::Page("help", 0)),
         "extension-storage" => desk.go(Target::Page("extension-storage", 0)),
+        "background" => desk.go(Target::Page("background", 0)),
         "picture" => desk.go(Target::File(413)),
         "pdf" => desk.go(Target::File(405)),
         "chat" => desk.go(Target::Chat("exhibition", None)),

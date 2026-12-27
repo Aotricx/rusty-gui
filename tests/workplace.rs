@@ -10,6 +10,8 @@ mod advanced;
 mod assistant;
 #[path = "workplace/autopilot.rs"]
 mod autopilot;
+#[path = "workplace/background.rs"]
+mod background;
 #[path = "workplace/calendar.rs"]
 mod calendar;
 #[path = "workplace/chat.rs"]

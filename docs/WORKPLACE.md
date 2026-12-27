@@ -177,3 +177,10 @@ opens the part of Workplace where you can try them.
 Select an installed extension and choose **Manage storage**. Check how much
 space belongs to cached files and preferences. Confirm a cleanup of the cache
 or both sets of data. **Undo** restores the files for that extension.
+
+## Background
+
+Choose **Background** under **Appearance**. Preview a gallery picture, turn it
+on behind the pages and adjust its strength or add a soft tint. Changes can
+fade between pictures when reduced motion is off. **Reset background** puts
+the plain surface back.
