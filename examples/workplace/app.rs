@@ -33,6 +33,8 @@ pub mod extensions;
 pub mod home;
 #[path = "mail.rs"]
 pub mod mail;
+#[path = "notes.rs"]
+pub mod notes;
 #[allow(dead_code)] // A screen takes from it what it needs.
 #[path = "parts.rs"]
 pub mod parts;
@@ -73,6 +75,9 @@ pub const SCREENS: &[(&str, &str)] = &[
     ("sign-in", "Signing back in"),
     ("account", "Profile and availability"),
     ("shortcuts", "Keyboard shortcuts"),
+    ("notes", "Notes by folder"),
+    ("note", "The opening checklist"),
+    ("tides", "A note with a picture"),
 ];
 /// The places in the bar of a phone. The last one leads to all others.
 const BAR: [&str; 4] = ["home", "chat", "mail", "calendar"];
@@ -317,6 +322,7 @@ pub fn open(screen: &str) -> App {
     let (chat, chat_view) = chat::Chats::new(desk.clone());
     let (mail, mail_view) = mail::Mails::new(desk.clone());
     let (settings, settings_view) = settings::Settings::new(desk.clone(), screen);
+    let (notes, notes_view) = notes::Notes::new(desk.clone());
     let more = shared(
         List::new(
             PLACES[BAR.len()..]
@@ -344,6 +350,7 @@ pub fn open(screen: &str) -> App {
             .push("chat", chat_view)
             .push("mail", mail_view)
             .push("settings", settings_view)
+            .push("notes", notes_view)
             .push("more", more_view),
     );
     let rail = shared(NavStrip::new(Frame::places(&store.borrow())).with_axis(Axis::Vertical));
@@ -398,6 +405,7 @@ pub fn open(screen: &str) -> App {
             ("chat", Box::new(chat)),
             ("mail", Box::new(mail)),
             ("settings", Box::new(settings)),
+            ("notes", Box::new(notes)),
         ],
         word_ms: 0.,
         seen: 0,
@@ -416,6 +424,8 @@ pub fn open(screen: &str) -> App {
         "message" => desk.go(Target::Mail(1)),
         "compose" => desk.go(Target::Command("compose")),
         name if settings::section(name).is_some() => desk.go(Target::Place("settings")),
+        "note" => desk.go(Target::Note(301)),
+        "tides" => desk.go(Target::Note(302)),
         name => {
             let place = PLACES.iter().map(|p| p.0).chain(["more"]);
             let place = place.into_iter().find(|p| *p == name).unwrap_or("home");
