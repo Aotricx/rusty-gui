@@ -14,7 +14,7 @@ pub(super) fn build(screen: &str, wake: Option<Waker>) -> App {
     let store = Rc::new(RefCell::new(sample::sample()));
     let place = Rc::new(RefCell::new("home"));
     let busy = Rc::new(Cell::new(false));
-    let (mut frame, root) = assemble(
+    let (mut frame, root, desktop) = assemble(
         screen,
         wake.clone(),
         store.clone(),
@@ -34,7 +34,7 @@ pub(super) fn build(screen: &str, wake: Option<Waker>) -> App {
             let store = frame.desk.store.clone();
             let data = store.replace(sample::private());
             let place = frame.place.replace("mail");
-            let (next, mut window) = assemble(
+            let (next, mut window, _) = assemble(
                 "mail",
                 wake.clone(),
                 store.clone(),
@@ -65,5 +65,6 @@ pub(super) fn build(screen: &str, wake: Option<Waker>) -> App {
         store,
         place,
         busy,
+        desktop,
     }
 }

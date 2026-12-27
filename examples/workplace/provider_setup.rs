@@ -162,10 +162,7 @@ impl Screen for Setup {
             0 => {
                 body = body
                     .push_sized(FormRow::new("Provider", self.provider.clone()), rest())
-                    .push_sized(
-                        FormRow::new("Sign in as", self.account.clone()),
-                        rest(),
-                    );
+                    .push_sized(FormRow::new("Sign in as", self.account.clone()), rest());
                 if let Some(problem) = self.problem {
                     body = body.push_sized(
                         Notice::new("Could not sign in", problem).with_tone(Tone::Warning),

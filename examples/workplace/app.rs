@@ -156,7 +156,10 @@ pub mod updates;
 pub mod workspace;
 use data::*;
 use parts::*;
-use rusty_gui::{platform::headless::HeadlessHost, prelude::*};
+use rusty_gui::{
+    platform::{headless::HeadlessHost, notify::FakeNotifications},
+    prelude::*,
+};
 use std::{
     cell::{Cell, RefCell},
     rc::Rc,
@@ -354,7 +357,7 @@ pub struct App {
     /// Whether the screen in front still loads something, see [`wait`].
     pub busy: Rc<Cell<bool>>,
     /// The desktop that shows the notices.
-    pub desktop: rusty_gui::platform::notify::FakeNotifications,
+    pub desktop: FakeNotifications,
 }
 
 struct Frame {
@@ -682,7 +685,7 @@ fn assemble(
     store: Store,
     place: Rc<RefCell<&'static str>>,
     busy: Rc<Cell<bool>>,
-) -> (Frame, Root) {
+) -> (Frame, Root, FakeNotifications) {
     let reminders = calendar::Reminders::new(screen, wake, &mut store.borrow_mut());
     let desk = Desk::new(store.clone());
     let (notices, desktop) = notices::Notices::new(desk.clone());
@@ -1044,15 +1047,7 @@ fn assemble(
         }
     }
     frame.react(&mut root, &Event::Wake);
-    let root = root.on_event(move |root, event| frame.react(root, event));
-    App {
-        root,
-        store,
-        place,
-        busy,
-        desktop,
-    }
-    (frame, root)
+    (frame, root, desktop)
 }
 
 /// Waits for what the screen in front loads in the background, as a page of a PDF.
