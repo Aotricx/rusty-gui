@@ -206,9 +206,19 @@ fn note_search_steps_through_matches_without_changing_the_text() {
     assert!(there(&mut host, "1 of 2"));
     press(&mut host, "Next match");
     assert!(there(&mut host, "2 of 2"));
+    let tree = host.accessibility_tree();
+    let block = tree.find_by_name("Edit block").unwrap();
+    let Some(rusty_gui::AccessValue::Text(text)) = &block.value else {
+        panic!("missing match")
+    };
+    assert_eq!(&text[block.text_selection.clone().unwrap()], "week");
     assert!(host.audit().is_empty(), "{:#?}", host.audit());
     press(&mut host, "Previous match");
     assert!(there(&mut host, "1 of 2"));
+    press(&mut host, "Clear search");
+    press(&mut host, "Find in note");
+    host.type_text("missing");
+    assert!(there(&mut host, "No matches"));
     assert_eq!(store.borrow().note(301).unwrap().source, original);
 }
 
@@ -233,4 +243,79 @@ fn note_keyboard_can_reach_the_oldest_note_in_a_long_list() {
             .any(|n| n.label.contains("Grace collects the bell"))
     );
     assert!(host.audit().is_empty(), "{:#?}", host.audit());
+}
+
+#[test]
+fn note_links_open_the_destination_and_report_a_deleted_note() {
+    let (mut host, _) = start("tides", Theme::default_dark(), true);
+    press(&mut host, "opening checklist");
+    assert!(there(&mut host, "Collect the bell at gate 4"));
+    press(&mut host, "Delete note");
+    press(&mut host, "Tides, the text for room 7");
+    press(&mut host, "opening checklist");
+    assert!(there(&mut host, "This note is no longer available."));
+    assert!(there(&mut host, "opening checklist"));
+}
+
+#[test]
+fn note_picture_follows_its_file_through_delete_and_undo() {
+    let (mut host, store) = start("tides", Theme::default_light(), true);
+    settle(&mut host);
+    assert!(there(&mut host, "Room 7"));
+    assert!(there(&mut host, "Open"));
+    let token = store.borrow_mut().delete_file(422).unwrap();
+    settle(&mut host);
+    assert!(there(&mut host, "Picture unavailable"));
+    assert!(!there(&mut host, "Open"));
+    store.borrow_mut().undo(token);
+    settle(&mut host);
+    assert!(there(&mut host, "Copy"));
+}
+
+#[test]
+fn note_add_menu_links_a_new_page_to_an_existing_note() {
+    let (mut host, _) = start("notes", Theme::default_light(), true);
+    host.width = 360;
+    press(&mut host, "New note");
+    press(&mut host, "Add");
+    assert!(host.audit().is_empty(), "{:#?}", host.audit());
+    press(&mut host, "Link to Opening checklist");
+    press(&mut host, "Opening checklist");
+    assert!(there(&mut host, "Collect the bell at gate 4"));
+}
+
+#[test]
+fn note_add_menu_appends_a_picture_without_replacing_text() {
+    let (mut host, store) = wide("note");
+    let original = store.borrow().note(301).unwrap().source.clone();
+    press(&mut host, "Add");
+    press(&mut host, "Picture from Room 7.png");
+    assert!(
+        store
+            .borrow()
+            .note(301)
+            .unwrap()
+            .source
+            .starts_with(&original)
+    );
+    assert!(there(&mut host, "Copy"));
+}
+
+#[test]
+fn note_keyboard_can_start_an_empty_page() {
+    let (mut host, store) = start("notes", Theme::default_dark(), true);
+    press(&mut host, "New note");
+    press(&mut host, "Find in note");
+    for _ in 0..3 {
+        host.press_key(Key::Tab);
+    }
+    host.press_key(Key::Enter);
+    host.type_text("At the harbour");
+    assert!(
+        store
+            .borrow()
+            .notes
+            .iter()
+            .any(|n| n.source == "At the harbour")
+    );
 }

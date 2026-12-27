@@ -1,5 +1,5 @@
 //! Folders, notes ordered by last change, and one live Markdown page.
-use super::{data::*, parts::*};
+use super::{data::*, parts::*, pictures::picture};
 use rusty_gui::{
     code::{Document, Finder},
     prelude::*,
@@ -11,33 +11,61 @@ fn tool(icon: IconName, label: &str) -> Shared<IconButton> {
     shared(IconButton::new(icon, label).with_variant(IconButtonVariant::Ghost))
 }
 
+// Only files in this workspace may supply pixels. Pasted URLs never make a request.
+fn image_index(data: &Data, id: u64) -> Option<usize> {
+    match data.file(id)?.what {
+        Stored::Picture(index) => Some(index),
+        _ => None,
+    }
+}
+
+#[derive(PartialEq)]
+struct Picture {
+    byte: usize,
+    alt: String,
+    file: u64,
+    index: Option<usize>,
+}
+
 struct Editor {
     id: u64,
     note: Shared<LiveNote>,
     byline: Shared<Text>,
     delete: Shared<IconButton>,
+    add: Shared<MenuButton>,
+    options: Vec<MenuItem>,
     find: Shared<SearchField>,
     matches: Finder,
     count: Shared<Text>,
     previous: Shared<IconButton>,
     next: Shared<IconButton>,
     actions: Slot,
+    pictures: Vec<Picture>,
 }
 
 impl Editor {
     fn new(item: &Note) -> Self {
         let delete = tool(IconName::Trash, "Delete note");
+        let add = shared(MenuButton::new("Add", []));
         let note = LiveNote::new(SourceBlocks::parse(&item.source));
         Self {
             id: item.id,
             note: shared(note),
             byline: shared(Text::new("").tone(Tone::Neutral).with_tab_stop(false)),
-            actions: slot(delete.clone()),
+            actions: slot(
+                Row::new()
+                    .with_gap(space().touch_gap)
+                    .push(add.clone())
+                    .push(delete.clone()),
+            ),
+            add,
+            options: vec![],
+            pictures: vec![],
             delete,
             find: shared(
                 SearchField::new()
                     .with_label("Find in note")
-                    .with_placeholder("Find in note"),
+                    .with_placeholder("Find"),
             ),
             matches: Finder::new(),
             count: shared(Text::new("").tone(Tone::Neutral).with_tab_stop(false)),
@@ -46,14 +74,141 @@ impl Editor {
         }
     }
 
-    fn header(&self) -> Row {
-        Row::new()
-            .with_gap(space().touch_gap)
-            .push_sized(self.find.clone(), rest())
-            .push_sized(
-                self.actions.clone(),
-                Sizing::shrink().with_height(Length::Fill),
-            )
+    fn refresh_menu(&mut self, data: &Data) {
+        let mut options = vec![
+            MenuItem::action("task", "Checklist item"),
+            MenuItem::Separator,
+        ];
+        for item in data.notes.iter().filter(|n| n.id != self.id) {
+            options.push(MenuItem::action(
+                format!("notes/{}", item.id),
+                format!("Link to {}", item.title),
+            ));
+        }
+        options.push(MenuItem::Separator);
+        for file in data
+            .files
+            .iter()
+            .filter(|f| matches!(f.what, Stored::Picture(_)))
+        {
+            options.push(MenuItem::action(
+                format!("files/{}", file.id),
+                format!("Picture from {}", file.name),
+            ));
+        }
+        if options != self.options {
+            *self.add.borrow_mut() = MenuButton::new("Add", options.clone());
+            self.options = options;
+        }
+    }
+
+    // Append a block in a single undo step, without replacing any selected text.
+    fn append(&self, key: &str, data: &Data) -> bool {
+        let mut note = self.note.borrow_mut();
+        let mut text = String::new();
+        if !note.source().is_empty() && !note.source().ends_with("\n\n") {
+            text.push_str(if note.source().ends_with('\n') {
+                "\n"
+            } else {
+                "\n\n"
+            });
+        }
+        if key == "task" {
+            text.push_str("- [ ] ");
+        } else {
+            let Some((kind, id)) = key.split_once('/') else {
+                return false;
+            };
+            let Ok(id) = id.parse() else { return false };
+            let Some(label) = (match kind {
+                "notes" => data.note(id).map(|n| n.title.as_str()),
+                "files" => data.file(id).map(|f| f.name.as_str()),
+                _ => None,
+            }) else {
+                return false;
+            };
+            if kind == "files" {
+                text.push('!');
+            }
+            let url = format!("https://example.com/{key}");
+            let doc = SourceBlocks::parse(label);
+            let Some(link) = FormatEdit::plan(&doc, 0..label.len(), FormatStyle::Link(&url)) else {
+                return false;
+            };
+            text.push_str(link.text());
+            text.push_str("\n\n");
+        }
+        let end = note.source().len();
+        note.document()
+            .plan(end..end, &text)
+            .is_some_and(|edit| note.apply_edit(edit))
+    }
+
+    fn refresh_pictures(&mut self, data: &Data) {
+        let mut note = self.note.borrow_mut();
+        let images: Vec<_> = note
+            .document()
+            .blocks()
+            .iter()
+            .filter_map(|block| {
+                let line = note.source()[block.range.clone()].trim();
+                let (alt, file) = line
+                    .strip_prefix("![")?
+                    .strip_suffix(')')?
+                    .split_once("](https://example.com/files/")?;
+                let file = file.parse().ok()?;
+                Some(Picture {
+                    byte: block.range.start,
+                    alt: alt.into(),
+                    file,
+                    index: image_index(data, file),
+                })
+            })
+            .collect();
+        if self.pictures == images {
+            return;
+        }
+        for image in &images {
+            let mut block = PictureBlock::new(image.file.to_string(), &image.alt);
+            let state = match image.index {
+                Some(index) => ImageState::Ready(picture(index)),
+                None => ImageState::Unavailable,
+            };
+            block.set_state(block.token(), state);
+            note.attach_picture(image.byte, block);
+        }
+        self.pictures = images;
+    }
+
+    fn picture_action(note: &mut LiveNote, desk: &Desk) {
+        let Some(action) = note.take_picture_action() else {
+            return;
+        };
+        let token = match action {
+            PictureAction::Open(t) | PictureAction::Copy(t) | PictureAction::Retry(t) => t,
+        };
+        let Some(id) = note.picture_key(token).and_then(|key| key.parse().ok()) else {
+            return;
+        };
+        let Some(index) = image_index(&desk.store.borrow(), id) else {
+            desk.trouble("This picture is no longer available.");
+            return;
+        };
+        match action {
+            PictureAction::Open(_) => desk.go(Target::File(id)),
+            PictureAction::Copy(_) => {
+                let image = picture(index);
+                let bytes = rusty_gui::png::encode_png(image.width(), image.height(), image.rgba());
+                if SystemClipboard::new().write_image(&bytes).is_ok() {
+                    desk.say("Picture copied", None);
+                } else {
+                    desk.trouble("Could not copy the picture.");
+                }
+            }
+            PictureAction::Retry(_) => {
+                note.set_picture_state(token, ImageState::Ready(picture(index)));
+            }
+        }
     }
 
     fn search(&mut self, edited: bool) {
@@ -66,7 +221,13 @@ impl Editor {
         let query = self.find.borrow();
         if query.value().is_empty() {
             if changed {
-                put(&self.actions, self.delete.clone());
+                put(
+                    &self.actions,
+                    Row::new()
+                        .with_gap(space().touch_gap)
+                        .push(self.add.clone())
+                        .push(self.delete.clone()),
+                );
             }
             return;
         }
@@ -110,7 +271,7 @@ impl Editor {
         // Recount while editing, but never take the caret away from the writer.
         if !edited {
             if let Some(range) = self.matches.current_match() {
-                self.note.borrow_mut().activate_at(range.start);
+                self.note.borrow_mut().select_bytes(range);
             }
         }
     }
@@ -127,6 +288,7 @@ pub struct Notes {
     collection: Slot,
     order: Vec<u64>,
     header: Slot,
+    tools: Slot,
     body: Slot,
     editor: Option<Editor>,
 }
@@ -144,6 +306,7 @@ impl Notes {
         );
         let collection = slot(list.clone());
         let header = slot(Space::fixed(0., 0.));
+        let tools = slot(Space::fixed(0., 0.));
         let body = slot(Space::fill());
         let columns = shared(
             PageColumns::new()
@@ -159,7 +322,8 @@ impl Notes {
                 .column(
                     PageColumn::new("Note", body.clone())
                         .with_width(396., 620., 2_000.)
-                        .with_header(header.clone()),
+                        .with_header(header.clone())
+                        .with_tools(tools.clone()),
                 ),
         );
         columns.borrow_mut().show(1);
@@ -174,6 +338,7 @@ impl Notes {
             collection,
             order: vec![],
             header,
+            tools,
             body,
             editor: None,
         };
@@ -200,7 +365,8 @@ impl Notes {
 
     fn edit(&mut self, item: &Note) {
         let editor = Editor::new(item);
-        put(&self.header, editor.header());
+        put(&self.header, editor.find.clone());
+        put(&self.tools, editor.actions.clone());
         let page_content = Column::new()
             .with_gap(space().s2)
             .push_sized(padded(editor.byline.clone(), space().s2, 0.), rest())
@@ -248,6 +414,11 @@ impl Screen for Notes {
         let Some(editor) = &mut self.editor else {
             return;
         };
+        if let Some(key) = editor.add.borrow_mut().take_activated() {
+            if !editor.append(&key, &self.desk.store.borrow()) {
+                self.desk.trouble("Could not add this to the note.");
+            }
+        }
         let mut note = editor.note.borrow_mut();
         let edited = note.take_edit().is_some();
         if edited {
@@ -257,6 +428,7 @@ impl Screen for Notes {
                 .borrow_mut()
                 .write_note(editor.id, note.source());
         }
+        Editor::picture_action(&mut note, &self.desk);
         let link = note.take_activated_link();
         drop(note);
         editor.search(edited);
@@ -306,7 +478,9 @@ impl Screen for Notes {
             {
                 self.edit(item);
             }
-            if let Some(editor) = &self.editor {
+            if let Some(editor) = &mut self.editor {
+                editor.refresh_menu(&data);
+                editor.refresh_pictures(&data);
                 let detail = if item.source.is_empty() {
                     "Start writing below. Use # for a title.".to_owned()
                 } else {
@@ -332,6 +506,7 @@ impl Screen for Notes {
             );
             self.editor = None;
             put(&self.header, Space::fixed(0., 0.));
+            put(&self.tools, Space::fixed(0., 0.));
             put(&self.body, Space::fill());
         }
         let rows = notes
