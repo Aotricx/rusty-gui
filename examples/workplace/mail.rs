@@ -657,6 +657,9 @@ impl Screen for Mails {
         while let Some(event) = self.chosen_folder() {
             match event {
                 NavigationEvent::Open { destination, .. } => {
+                    self.keep_draft();
+                    self.open = None;
+                    self.read();
                     self.choose_folder(&destination);
                     self.columns.borrow_mut().show(1);
                 }

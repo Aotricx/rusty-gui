@@ -237,3 +237,11 @@ fn mail_preview_does_not_save_and_save_is_reversible() {
     press(&mut host, "Undo");
     assert_eq!(store.borrow().files.len(), count);
 }
+
+#[test]
+fn switching_folders_clears_the_previous_reader() {
+    let (mut host, _) = wide("message");
+    press(&mut host, "Sent");
+    assert!(!there(&mut host, "Reply"));
+    assert!(there(&mut host, "Nothing chosen"));
+}
