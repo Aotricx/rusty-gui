@@ -173,6 +173,7 @@ pub const SCREENS: &[(&str, &str)] = &[
     ("mail", "The inbox"),
     ("message", "A conversation"),
     ("compose", "An answer that is written"),
+    ("calendar-source", "Reconnect a calendar with saved events"),
     ("calendar", "The working week"),
     ("month", "Six weeks of events"),
     ("day", "Today in detail"),
@@ -781,7 +782,7 @@ pub fn open(screen: &str) -> App {
         name if settings::section(name).is_some() => desk.go(Target::Place("settings")),
         "note" => desk.go(Target::Note(301)),
         "tides" => desk.go(Target::Note(302)),
-        "month" | "day" | "clock" => desk.go(Target::Place("calendar")),
+        "calendar-source" | "month" | "day" | "clock" => desk.go(Target::Place("calendar")),
         "event" => desk.go(Target::Command("event")),
         "invitation" => desk.go(Target::Event(203)),
         name => {

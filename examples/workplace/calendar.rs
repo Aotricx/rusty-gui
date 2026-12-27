@@ -1,6 +1,7 @@
 //! The calendar uses local wall times, like the rest of this in-memory workplace.
 //! Only the dates on screen are expanded. A series has one stored appointment.
 use super::{
+    data::Link,
     data::*,
     mail::{answer_key, answer_of},
     parts::*,
@@ -102,6 +103,15 @@ fn occurrence(key: &str) -> Option<(u64, i64)> {
     Some((id.parse().ok()?, day.parse().ok()?))
 }
 
+// A failed refresh leaves the local copy intact, including changes made offline.
+fn disconnected(data: &Data, index: usize) -> bool {
+    data.calendars.get(index).is_some_and(|calendar| {
+        data.connections
+            .iter()
+            .any(|c| c.account == calendar.account && c.state == Link::SignedOut)
+    })
+}
+
 pub struct Schedule {
     desk: Desk,
     day: SimpleDate,
@@ -113,6 +123,8 @@ pub struct Schedule {
     heading: Shared<Text>,
     header: Shared<Pages>,
     status: Slot,
+    retry: Shared<Button>,
+    reconnect: Option<&'static str>,
     body: Slot,
     month: Shared<EventMonth>,
     grid: Shared<TimeGrid>,
@@ -130,7 +142,7 @@ impl Schedule {
         };
         let mode = match screen {
             "month" => "month",
-            "day" | "clock" => "day",
+            "day" | "clock" | "calendar-source" => "day",
             _ => "week",
         };
         let tabs = Tabs::new(vec![
@@ -158,6 +170,8 @@ impl Schedule {
                     .weight(FontWeight::SemiBold)
                     .with_font_size(Theme::default_dark().type_scale.heading),
             ),
+            retry: shared(Button::new("Retry")),
+            reconnect: None,
             status: slot(Text::new("Loading calendar…")),
             body: slot(Space::fixed(0., 0.)),
             grid: shared(TimeGrid::new([day])),
@@ -214,6 +228,52 @@ impl Schedule {
             .push_sized(view.body.clone(), Sizing::fill());
         view.show(day);
         (view, padded(page, s.s3, s.s3))
+    }
+    fn failed<'a>(&self, data: &'a Data) -> Option<&'a super::data::Calendar> {
+        data.calendars
+            .iter()
+            .enumerate()
+            .find(|(i, c)| c.shown && disconnected(data, *i))
+            .map(|(_, c)| c)
+    }
+
+    fn retry_source(&mut self, root: &mut Root) {
+        if let Some(answer) = root.take_answer("calendar-source") {
+            if let Some(account) = self
+                .reconnect
+                .take()
+                .filter(|_| answer == DialogResult::Confirmed)
+            {
+                let mut data = self.desk.store.borrow_mut();
+                if !data.online {
+                    self.desk.trouble("Go online to reconnect the calendar.");
+                    return;
+                }
+                if let Some(link) = data
+                    .connections
+                    .iter_mut()
+                    .find(|c| c.account == account && c.state == Link::SignedOut)
+                {
+                    link.state = Link::Connected;
+                    link.problem = None;
+                    data.changed();
+                    self.desk.say("Calendar up to date", None);
+                }
+            }
+        }
+        if self.retry.borrow_mut().was_clicked() {
+            let data = self.desk.store.borrow();
+            if let Some(source) = self.failed(&data) {
+                self.reconnect = Some(source.account);
+                let dialog = Dialog::new(format!("Reconnect {}?", source.name))
+                    .with_body(format!(
+                        "Sign in again as {} to refresh this calendar and sync changes saved on this device.",
+                        source.account
+                    ))
+                    .with_actions("Cancel", "Reconnect");
+                self.desk.ask("calendar-source", dialog);
+            }
+        }
     }
     fn month(&self) -> bool {
         self.tabs.borrow().selected() == Some("month")
@@ -483,13 +543,30 @@ impl Screen for Schedule {
         } else if rows.is_empty() {
             status.push("No events here. Choose a time to plan one.");
         }
-        if status.is_empty() {
+        let failed = self.failed(&data).filter(|_| data.online);
+        if status.is_empty() && failed.is_none() {
             put(&self.status, Space::fixed(0., 0.));
         } else {
-            put(
-                &self.status,
-                Text::new(status.join("\n")).tone(Tone::Neutral),
-            );
+            let mut messages = Column::new().with_gap(space().s2);
+            if let Some(source) = failed {
+                let info = Text::new(format!(
+                    "{} · Sign in to sync. Showing saved events.",
+                    source.name
+                ))
+                .tone(Tone::Warning);
+                messages = messages.push_sized(
+                    Row::new()
+                        .with_gap(space().s2)
+                        .with_align(Alignment::Center)
+                        .push_sized(info, rest())
+                        .push(self.retry.clone()),
+                    rest(),
+                );
+            }
+            if !status.is_empty() {
+                messages = messages.push(Text::new(status.join("\n")).tone(Tone::Neutral));
+            }
+            put(&self.status, messages);
         }
         if self.month() {
             self.month.borrow_mut().set_segments(rows);
@@ -501,6 +578,7 @@ impl Screen for Schedule {
         }
     }
     fn react(&mut self, root: &mut Root, _event: &Event) {
+        self.retry_source(root);
         if let Some(editor) = &mut self.editor {
             match editor.react(root, &self.desk) {
                 Edit::Stay => return,
@@ -1043,8 +1121,16 @@ impl Editor {
                 let reveal = event.id == 0 || event.from != self.original.from;
                 let at = event.from;
                 if event != self.original {
+                    let local = disconnected(&data, event.calendar);
                     let undo = data.save_event(event);
-                    desk.say("Event saved", Some(undo));
+                    desk.say(
+                        if local {
+                            "Saved on this device. Retry to sync."
+                        } else {
+                            "Event saved"
+                        },
+                        Some(undo),
+                    );
                 }
                 if reveal {
                     Edit::Reveal(at)

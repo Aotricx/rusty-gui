@@ -287,3 +287,52 @@ fn calendar_follows_a_new_event_to_the_chosen_date() {
     press(&mut host, "Day");
     calendar_item(&mut host, "Meet the guide,");
 }
+
+#[test]
+fn a_failed_calendar_keeps_its_events_and_retries_only_that_account() {
+    let (mut host, store) = start("day", Theme::default_light(), true);
+    let work = store.borrow().connections[0].state;
+    calendar_item(&mut host, "Private · Sign in");
+    calendar_item(&mut host, "Lunch with Grace,");
+    calendar_item(&mut host, "Lighting review,");
+    press(&mut host, "Retry");
+    press(&mut host, "Cancel");
+    press(&mut host, "Retry");
+    press(&mut host, "Reconnect");
+    assert!(!there(&mut host, "Retry"));
+    let data = store.borrow();
+    assert_eq!(data.connections[0].state, work);
+    assert_eq!(data.connections[1].state, app::data::Link::Connected);
+    assert!(data.connections[1].problem.is_none());
+    assert!(host.audit().is_empty());
+}
+
+#[test]
+fn changes_to_a_disconnected_calendar_stay_local_until_retry() {
+    let (mut host, store) = wide("day");
+    let title = calendar_item(&mut host, "Lunch with Grace,").label;
+    press(&mut host, &title);
+    press(&mut host, "Title");
+    host.press_key(Key::End);
+    host.type_text(" outside");
+    press(&mut host, "Save");
+    assert!(there(&mut host, "Saved on this device. Retry to sync."));
+    assert!(
+        store
+            .borrow()
+            .event(204)
+            .unwrap()
+            .title
+            .ends_with(" outside")
+    );
+    press(&mut host, "Retry");
+    press(&mut host, "Reconnect");
+    assert!(
+        store
+            .borrow()
+            .event(204)
+            .unwrap()
+            .title
+            .ends_with(" outside")
+    );
+}
