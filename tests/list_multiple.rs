@@ -102,6 +102,27 @@ fn toggle_range_reverse_and_return_to_one() {
     assert!(!h.press_key(Key::Escape).handled);
 }
 #[test]
+fn primary_arrows_and_space_choose_separate_rows_without_opening() {
+    let mut h = host(Theme::default_dark(), false);
+    press(&mut h, "Ada", Modifiers::default(), false);
+    assert!(h.widget.was_activated());
+    assert!(h.widget.take_selection_changed());
+    key(&mut h, Key::ArrowDown, primary());
+    key(&mut h, Key::ArrowDown, primary());
+    assert_eq!(h.widget.selected_ids(), ["Ada"]);
+    assert!(!h.widget.take_selection_changed());
+    key(&mut h, Key::Character(' '), primary());
+    assert_eq!(h.widget.selected_ids(), ["Ada", "Katherine"]);
+    assert!(h.widget.take_selection_changed());
+    key(&mut h, Key::ArrowUp, primary());
+    key(&mut h, Key::ArrowUp, primary());
+    assert!(!h.widget.take_selection_changed());
+    key(&mut h, Key::Character(' '), primary());
+    assert_eq!(h.widget.selected_ids(), ["Katherine"]);
+    assert!(h.widget.take_selection_changed());
+    assert!(!h.widget.was_activated());
+}
+#[test]
 fn selection_follows_ids_and_programmatic_choice_replaces_the_set() {
     let mut h = host(Theme::default_light(), false);
     h.widget.set_selected_id(Some("Grace"));

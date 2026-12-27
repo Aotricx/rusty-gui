@@ -12,6 +12,7 @@ use crate::{
     WidgetRole, font,
     overlay::{scrolled_height, uncovered},
 };
+use actions::Leading;
 pub use actions::{ActionList, ListAction};
 
 /// The data for a selectable list row.
@@ -416,6 +417,14 @@ impl List {
             ctx.theme.control_heights.xs
         }
     }
+    fn avatar_side(ctx: &UiContext<'_>) -> f32 {
+        ctx.theme.control_heights.md
+            + if ctx.compact {
+                ctx.theme.spacing.s2
+            } else {
+                0.
+            }
+    }
     fn metrics(&self, ctx: &UiContext<'_>) -> (f32, f32, f32) {
         let t = ctx.theme;
         let s = t.spacing;
@@ -426,6 +435,11 @@ impl List {
             } else {
                 0.
             };
+        let line = if self.accessories.avatars != 0 {
+            line.max(Self::avatar_side(ctx))
+        } else {
+            line
+        };
         let h = (line + if dense { s.s2 } else { s.s4 }).max(if dense && !ctx.compact {
             t.control_heights.xs
         } else {
@@ -470,23 +484,29 @@ impl List {
             divider,
         }
     }
-    fn slots(&self, i: usize, ctx: &UiContext<'_>) -> [Rect; 4] {
+    fn slots(&self, i: usize, ctx: &UiContext<'_>) -> [Rect; 5] {
         let t = ctx.theme;
         let s = t.spacing;
         let item = &self.items[i];
         let mut r = self.body(i, ctx).inset(Insets::symmetric(s.s3, 0.));
-        let mark = self.accessory(i);
-        let start = if self.show_checks() { s.s5 + s.s2 } else { 0. }
+        let leading = self.accessory(i).and_then(|a| a.leading.as_ref());
+        let marks = if self.show_checks() { s.s5 + s.s2 } else { 0. }
             + if self.accessories.mark_column {
                 s.s4
             } else {
                 0.
-            }
-            + mark.map_or(0., |a| match (&a.avatar, a.icon) {
-                (Some(_), _) => t.control_heights.md + s.s3,
-                (None, Some(_)) => s.s5 + s.s2,
-                _ => 0.,
-            });
+            };
+        let side = if self.accessories.avatars != 0 {
+            Self::avatar_side(ctx)
+        } else {
+            s.s5
+        };
+        let gap = match leading {
+            Some(Leading::Avatar(_)) => s.s3,
+            _ => s.s2,
+        };
+        let art_x = r.x + marks;
+        let start = marks + if leading.is_some() { side + gap } else { 0. };
         r.x += start;
         r.width = (r.width - start).max(0.);
         let h = font::line_height(copy_size(ctx));
@@ -526,13 +546,15 @@ impl List {
             let badge = trailing(&item.badge, s.s4, 0.25);
             (trailing(&item.meta, 0., 0.4), badge)
         };
-        let title = Rect::new(r.x, top, end - r.x, h);
+        let title = Rect::new(r.x, top, (end - r.x).max(0.), h);
         let below = if self.excerpts { r.width } else { title.width };
+        let art_y = self.rows.row(i).center().y - side * 0.5;
         [
             title,
             Rect::new(r.x, title.bottom() + gap_y, below, d),
             meta,
             badge,
+            Rect::new(art_x, art_y, side, side),
         ]
     }
 }
@@ -561,7 +583,6 @@ impl Widget for List {
                 self.rows.scroll(-self.rows.offset);
             }
         }
-        self.place_avatars(ctx);
         let mut root = self
             .rows
             .node(self.id, "List")
@@ -583,11 +604,13 @@ impl Widget for List {
                 );
                 continue;
             }
-            let face = self.accessory(i).and_then(|a| a.avatar.as_ref());
-            let presence = face.map(|a| a.description()).filter(|s| !s.is_empty());
+            let presence = match self.accessory(i).and_then(|a| a.leading.as_ref()) {
+                Some(Leading::Avatar(face)) => face.presence(),
+                _ => None,
+            };
             let description = [
-                self.accessory(i).filter(|a| a.unread).map(|_| "Unread"),
                 presence.as_deref(),
+                self.accessory(i).filter(|a| a.unread).map(|_| "Unread"),
                 item.description.as_deref(),
                 item.meta.as_deref(),
                 item.badge.as_deref(),
@@ -611,7 +634,7 @@ impl Widget for List {
                     .disabled(item.disabled),
             )
             .with_interactive(!item.disabled);
-            let [title, desc, meta, badge] = self.slots(i, ctx);
+            let [title, desc, meta, badge, art] = self.slots(i, ctx);
             row.children.push(text_node(
                 self.id,
                 &item.title,
@@ -627,6 +650,14 @@ impl Widget for List {
             if let Some(s) = &item.badge {
                 row.children
                     .push(text_node(self.id, s, badge, p.text, p.surface_sunken));
+            }
+            if let Some(Leading::Avatar(face)) = self
+                .accessories
+                .items
+                .get_mut(&item.id)
+                .and_then(|a| a.leading.as_mut())
+            {
+                row.children.push(face.layout_row(art, ctx));
             }
             root.children.push(row);
         }
@@ -655,7 +686,7 @@ impl Widget for List {
                 continue;
             }
             self.rows.decorate(c, i, style, t);
-            let [title, desc, meta, badge] = self.slots(i, ctx);
+            let [title, desc, meta, badge, art] = self.slots(i, ctx);
             let mut x = self.body(i, ctx).x + t.spacing.s3;
             let y = self.body(i, ctx).center().y;
             if self.show_checks() {
@@ -679,20 +710,16 @@ impl Widget for List {
                     ink(p.accent_ink, style.fill, t),
                 );
             }
-            if self.accessories.mark_column {
-                x += t.spacing.s4;
-            }
-            if let Some(face) = self.accessory(i).and_then(|a| a.avatar.as_ref()) {
-                face.paint(c, ctx);
-            } else if let Some(icon) = self.accessory(i).and_then(|a| a.icon) {
-                let side = t.spacing.s5;
-                super::draw_icon(
+            match self.accessory(i).and_then(|a| a.leading.as_ref()) {
+                Some(Leading::Icon(icon)) => super::draw_icon(
                     c,
-                    Rect::new(x, y - side * 0.5, side, side),
-                    icon,
+                    art.inset(Insets::all((art.width - t.spacing.s5) * 0.5)),
+                    *icon,
                     t.input_border_width(),
                     muted,
-                );
+                ),
+                Some(Leading::Avatar(face)) => face.paint(c, ctx),
+                None => {}
             }
             super::line_label(
                 c,
@@ -791,6 +818,8 @@ impl Widget for List {
                     let open = matches!(key, Key::Enter | Key::Character(' '));
                     if modifiers.shift && !open {
                         self.choose(i, modifiers);
+                    } else if modifiers.primary() && matches!(key, Key::ArrowUp | Key::ArrowDown) {
+                        self.move_cursor(i);
                     } else {
                         self.choose_one(i);
                     }

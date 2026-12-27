@@ -1,5 +1,5 @@
 //! Keyed results for fields that keep their own focus and free text.
-use super::{List, ListRowItem, ListVariant, navigate};
+use super::{List, ListRowItem, ListVariant, actions::Leading, navigate};
 use crate::{
     Avatar, Canvas, Constraints, Event, EventResponse, IconName, Key, LayoutNode, Rect, Size,
     UiContext, Widget, WidgetId,
@@ -10,16 +10,14 @@ use std::collections::HashMap;
 #[derive(Clone, Debug)]
 pub struct Suggestion {
     row: ListRowItem,
-    icon: Option<IconName>,
-    person: Option<String>,
+    leading: Option<Leading>,
 }
 impl Suggestion {
     /// Keys must be unique across groups. Titles need not be.
     pub fn new(key: impl Into<String>, title: impl Into<String>) -> Self {
         Self {
             row: ListRowItem::new(key, title),
-            icon: None,
-            person: None,
+            leading: None,
         }
     }
     /// The stable application key.
@@ -32,16 +30,16 @@ impl Suggestion {
         self.row.description = Some(detail.into());
         self
     }
-    /// Adds a leading symbol.
+    /// Adds a leading symbol, replacing any avatar.
     #[must_use]
     pub fn with_icon(mut self, icon: IconName) -> Self {
-        self.icon = Some(icon);
+        self.leading = Some(Leading::Icon(icon));
         self
     }
-    /// Shows the face of a person in place of a symbol. The name chooses initials and tint.
+    /// Replaces the leading symbol with a photo or initials and optional presence.
     #[must_use]
-    pub fn with_person(mut self, name: impl Into<String>) -> Self {
-        self.person = Some(name.into());
+    pub fn with_avatar(mut self, avatar: Avatar) -> Self {
+        self.leading = Some(Leading::Avatar(Box::new(avatar)));
         self
     }
     /// Adds a short trailing status.
@@ -130,6 +128,7 @@ impl SuggestionList {
         self.keys.clear();
         self.list.headings.clear();
         self.list.accessories.items.clear();
+        self.list.accessories.avatars = 0;
         for group in groups {
             if group.rows.is_empty() {
                 continue;
@@ -138,12 +137,9 @@ impl SuggestionList {
                 self.list.headings.push(rows.len());
                 rows.push(ListRowItem::new("", group.heading).with_disabled(true));
             }
-            for Suggestion { row, icon, person } in group.rows {
-                if let Some(name) = person {
-                    self.list.set_row_avatar(&row.id, Avatar::new(name));
-                }
-                if let Some(icon) = icon {
-                    self.list.set_row_icon(&row.id, icon);
+            for Suggestion { row, leading } in group.rows {
+                if let Some(leading) = leading {
+                    self.list.set_leading(&row.id, leading);
                 }
                 if !row.disabled {
                     self.keys.insert(row.id.clone(), rows.len());

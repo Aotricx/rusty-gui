@@ -1,6 +1,6 @@
 //! Accessories belong to keys. Pointer and keyboard targets exist only for visible rows.
 use super::*;
-use crate::{Avatar, AvatarSize, IconName, LayerStack, MenuButton, MenuItem};
+use crate::{Avatar, IconName, LayerStack, MenuButton, MenuItem};
 use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
 /// An independently enabled command beside a list row.
@@ -28,10 +28,22 @@ impl ListAction {
         self
     }
 }
+#[derive(Debug)]
+pub(super) enum Leading {
+    Icon(IconName),
+    Avatar(Box<Avatar>),
+}
+impl Clone for Leading {
+    fn clone(&self) -> Self {
+        match self {
+            Self::Icon(icon) => Self::Icon(*icon),
+            Self::Avatar(face) => Self::Avatar(Box::new(face.duplicate())),
+        }
+    }
+}
 #[derive(Debug, Default)]
 pub(super) struct Accessory {
-    pub icon: Option<IconName>,
-    pub avatar: Option<Avatar>,
+    pub leading: Option<Leading>,
     pub unread: bool,
     actions: Vec<ListAction>,
     action_ids: Option<WidgetId>,
@@ -41,6 +53,7 @@ struct Target(usize, Option<usize>);
 #[derive(Debug, Default)]
 pub(super) struct Accessories {
     pub mark_column: bool,
+    pub avatars: usize,
     pub items: HashMap<String, Accessory>,
     focus: Option<Target>,
     hover: Option<Target>,
@@ -104,8 +117,10 @@ impl Accessories {
         self.reset();
         if !self.items.is_empty() {
             let mut old = std::mem::take(&mut self.items);
+            self.avatars = 0;
             for row in items {
                 if let Some(info) = old.remove(&row.id) {
+                    self.avatars += usize::from(matches!(info.leading, Some(Leading::Avatar(_))));
                     self.items.insert(row.id.clone(), info);
                 }
             }
@@ -138,36 +153,21 @@ impl List {
         self.accessories.mark_column |= unread;
         self.accessories.items.entry(id.into()).or_default().unread = unread;
     }
-    /// Shows an icon before the title.
+    pub(super) fn set_leading(&mut self, id: &str, leading: Leading) {
+        let a = self.accessories.items.entry(id.into()).or_default();
+        self.accessories.avatars -= usize::from(matches!(a.leading, Some(Leading::Avatar(_))));
+        self.accessories.avatars += usize::from(matches!(leading, Leading::Avatar(_)));
+        a.leading = Some(leading);
+    }
+    /// Shows an icon before the title, replacing any avatar for this key.
     pub fn set_row_icon(&mut self, id: &str, icon: IconName) {
-        self.accessories.items.entry(id.into()).or_default().icon = Some(icon);
+        self.set_leading(id, Leading::Icon(icon));
     }
-    /// Shows a person before the title, in place of an icon. The row reads the title and what the
-    /// status means, so the name on the avatar is not repeated.
+    /// Shows a photo or initials with optional presence in the leading icon column.
+    /// The list sizes the avatar to 32 logical pixels, or 40 on compact layouts.
+    /// A later icon replaces it.
     pub fn set_row_avatar(&mut self, id: &str, avatar: Avatar) {
-        let avatar = avatar.with_size(AvatarSize::Md);
-        self.accessories.items.entry(id.into()).or_default().avatar = Some(avatar);
-    }
-    /// Places the faces of the rows that are seen.
-    pub(super) fn place_avatars(&mut self, ctx: &UiContext<'_>) {
-        let s = ctx.theme.spacing;
-        let side = ctx.theme.control_heights.md;
-        let before = s.s3
-            + if self.show_checks() { s.s5 + s.s2 } else { 0. }
-            + if self.accessories.mark_column {
-                s.s4
-            } else {
-                0.
-            };
-        for i in self.rows.visible() {
-            let row = self.body(i, ctx);
-            let side = side.min(row.height - s.s1);
-            let place = Rect::new(row.x + before, row.center().y - side * 0.5, side, side);
-            let info = self.accessories.items.get_mut(&self.items[i].id);
-            if let Some(face) = info.and_then(|a| a.avatar.as_mut()) {
-                face.layout(place, ctx);
-            }
-        }
+        self.set_leading(id, Leading::Avatar(Box::new(avatar)));
     }
     fn commands(&self, i: usize) -> &[ListAction] {
         self.accessory(i).map_or(&[], |a| &a.actions)
@@ -226,9 +226,17 @@ impl ActionList {
     }
     /// Replaces a row's buttons. Pass an empty iterator to remove them.
     pub fn set_row_actions(&mut self, id: &str, actions: impl IntoIterator<Item = ListAction>) {
-        self.menu = None;
-        self.accessories.reset();
-        let info = self.accessories.items.entry(id.into()).or_default();
+        let owns = |i: usize| self.list.items.get(i).is_some_and(|row| row.id == id);
+        if self.menu.as_ref().is_some_and(|(i, ..)| owns(*i)) {
+            self.menu = None;
+        }
+        let a = &mut self.list.accessories;
+        for target in [&mut a.focus, &mut a.hover, &mut a.down] {
+            if target.is_some_and(|t| owns(t.0)) {
+                *target = None;
+            }
+        }
+        let info = a.items.entry(id.into()).or_default();
         info.actions = actions.into_iter().collect();
         info.action_ids = Some(WidgetId::next());
     }

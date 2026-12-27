@@ -35,6 +35,8 @@ impl Multiple {
 
 impl List {
     /// Enables ranges, primary-modifier toggles, select all, and hold-to-select.
+    /// Hold Cmd/Ctrl and use the up and down arrows to move without selecting.
+    /// Cmd/Ctrl+Space toggles the row at the cursor without opening it.
     /// Supply unique row IDs. Ordinary clicks still open one row.
     #[must_use]
     pub fn with_multiple(mut self, enabled: bool) -> Self {
@@ -131,6 +133,14 @@ impl List {
         }
         self.choose(i, Modifiers::default());
     }
+    pub(super) fn move_cursor(&mut self, i: usize) {
+        if let Some(state) = &mut self.multiple {
+            state.group.set_focus(&self.items[i].id);
+            self.selected = Some(i);
+        } else {
+            self.choose_one(i);
+        }
+    }
     pub(super) fn click(&mut self, i: usize, mut modifiers: Modifiers) {
         if let Some(state) = &self.multiple {
             if state.tapping {
@@ -175,6 +185,14 @@ impl List {
             return false;
         }
         match key {
+            Key::Character(' ') if m.primary() && !m.alt => {
+                let Some(i) = self.cursor() else {
+                    return false;
+                };
+                self.choose(i, Modifiers { shift: false, ..m });
+                self.rows.reveal(i);
+                true
+            }
             Key::Character('a' | 'A') if m.primary() && !m.alt => {
                 let Some(first) = self.items.iter().position(|r| !r.disabled) else {
                     return false;

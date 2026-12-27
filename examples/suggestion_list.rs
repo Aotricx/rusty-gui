@@ -18,16 +18,14 @@ fn page() -> WindowRoot<SuggestionList> {
             ],
         ),
         SuggestionGroup::new(
-            "Folders",
+            "People",
             vec![
-                Suggestion::new("notes", "Research notes")
-                    .with_icon(IconName::Folder)
-                    .with_detail("Ada Lovelace")
-                    .with_status("18 files"),
-                Suggestion::new("maps", "Island maps")
-                    .with_icon(IconName::Folder)
-                    .with_detail("Grace Hopper")
-                    .with_status("7 files"),
+                Suggestion::new("ada", "Ada Lovelace")
+                    .with_avatar(Avatar::new("Ada Lovelace").with_status(AvatarStatus::Online))
+                    .with_detail("Research"),
+                Suggestion::new("grace", "Grace Hopper")
+                    .with_avatar(Avatar::new("Grace Hopper").with_status(AvatarStatus::Busy))
+                    .with_detail("Mapping"),
             ],
         ),
     ]);

@@ -73,6 +73,23 @@ fn tab_skips_disabled_and_arrows_return_to_the_row() {
     assert_eq!(h.widget.selected_index(), Some(0));
 }
 #[test]
+fn refreshing_another_row_keeps_the_command_under_keyboard_focus() {
+    let mut h = HeadlessHost::new(list(), Theme::default_dark(), 640, 320, 2., false);
+    h.click_on("Ada Lovelace").unwrap();
+    h.widget.was_activated();
+    h.press_key(Key::ArrowDown);
+    h.press_key(Key::Tab);
+    h.widget
+        .set_row_actions("a", [ListAction::new("pin", "Pin", IconName::Star)]);
+    h.layout();
+    assert!(h.press_key(Key::Enter).handled);
+    assert_eq!(
+        h.widget.take_row_action(),
+        Some(("b".into(), "keep".into()))
+    );
+    assert!(!h.widget.was_activated());
+}
+#[test]
 fn touch_menu_keeps_full_description_and_gap() {
     for t in [Theme::default_light(), Theme::default_dark()] {
         for (w, compact) in [(640, false), (320, true), (390, true)] {
@@ -109,6 +126,8 @@ fn touch_menu_keeps_full_description_and_gap() {
             ] {
                 h.dispatch_pointer(&e, PointerInfo::new(1, PointerKind::Touch));
             }
+            h.widget
+                .set_row_actions("a", [ListAction::new("pin", "Pin", IconName::Star)]);
             assert!(h.audit().is_empty(), "{:?}", h.audit());
             h.click_on("Archive").unwrap();
             assert_eq!(

@@ -19,6 +19,7 @@ struct Live {
     widget: Box<dyn Widget>,
     rect: Rect,
     visible: bool,
+    focusable: bool,
     dirty: bool,
     actions: Vec<WidgetId>,
 }
@@ -207,6 +208,7 @@ impl<K: Clone + Eq + Hash> WidgetList<K> {
                     widget: (self.make)(&key),
                     rect: Rect::ZERO,
                     visible: false,
+                    focusable: false,
                     dirty: false,
                     actions: vec![],
                 });
@@ -282,6 +284,7 @@ impl<K: Clone + Eq + Hash> Widget for WidgetList<K> {
             row.visible = true;
             let ctx = self.router.child_ctx(self.id, key, row.widget.id(), c);
             let child = row.widget.layout(row.rect, &ctx);
+            row.focusable = super::containers::focusable(&child);
             row.actions.clear();
             routing::actions(&child, self.bounds, &mut row.actions);
             let mut semantics =
