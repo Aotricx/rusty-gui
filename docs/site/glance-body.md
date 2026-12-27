@@ -8,6 +8,7 @@ their new places.
 | You want to | Use |
 | --- | --- |
 | Follow a heart rate live and through the day | [`HeartRate`](#heartrate) |
+| See how close the goals of the day are | [`ActivityRings`](#activityrings) |
 
 Every reading comes from your app. `set_state` says how far it can be trusted:
 `GlanceState::Live`, `Stale`, `Offline` or `Missing`, the last three with your
@@ -57,3 +58,40 @@ with its lowest and highest rate. `selected_hour` tells your app which one it is
 
 Hours follow the clock of the current region. Set `HeartWords` for another
 language or other units of time.
+
+## ActivityRings
+
+See how close the goals of the day are, and look back at the days before.
+
+```rust
+use rusty_gui::{ActivityDay, ActivityGoal, ActivityRings};
+
+let mut rings = ActivityRings::new([
+    ActivityGoal::new("Move", 412., 520.).with_unit("kcal"),
+    ActivityGoal::new("Exercise", 31., 30.).with_unit("min"),
+])
+.with_days(
+    [
+        ActivityDay::new("Mon", "Monday", [Some(540.), Some(34.)]),
+        ActivityDay::new("Tue", "Tuesday", [None, None]),
+        ActivityDay::new("Wed", "Wednesday", [None, None]),
+    ],
+    2,
+);
+
+// The ring glides to the new value.
+rings.set_value(0, 430.);
+```
+
+One to four goals, the first one outside. Each ring is open at the upper left,
+where its name stands. A goal that was reached ends in a check mark. Small shows
+how far the first goal is in percent, Medium lists every value, and Large adds
+up to seven days. The number after the days says which of them is today: it shows
+the goals' own values, and the days after it have not come yet. A day without
+readings is drawn as thin lines and not as empty rings.
+
+In Large, press a day to see its rings. With the keyboard, Tab goes to the days,
+the arrow keys choose one, and Home and End go to the first and the last. A
+screen reader hears each day with all its values. `take_changed` tells your app
+which day a person chose. Use `with_format` for grouped digits and
+`ActivityWords` for another language.

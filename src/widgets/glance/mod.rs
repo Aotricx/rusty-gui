@@ -6,9 +6,12 @@
 use super::{draw_icon, line_label};
 use crate::{font, prelude::*};
 
+mod activity_rings;
+mod days;
 mod heart_rate;
 mod pulse;
 mod reading;
+pub use activity_rings::{ActivityDay, ActivityGoal, ActivityRings, ActivityWords};
 pub use heart_rate::{HeartRate, HeartWords, HeartZone};
 
 mod line;

@@ -97,5 +97,32 @@ fn heart_sample(size: GlanceSize, state: GlanceState) -> Box<dyn Widget> {
     })
 }
 
+fn rings_sample(size: GlanceSize, state: GlanceState) -> Box<dyn Widget> {
+    let day = |label: &str, name: &str, values: [f64; 3]| {
+        ActivityDay::new(label, name, values.map(|v| (v > 0.).then_some(v)))
+    };
+    Box::new(
+        ActivityRings::new([
+            ActivityGoal::new("Move", 412., 520.).with_unit("kcal"),
+            ActivityGoal::new("Exercise", 31., 30.).with_unit("min"),
+            ActivityGoal::new("Outside", 55., 90.).with_unit("min"),
+        ])
+        .with_days(
+            [
+                day("Mon", "Monday", [540., 34., 95.]),
+                day("Tue", "Tuesday", [390., 12., 40.]),
+                day("Wed", "Wednesday", [0., 0., 0.]),
+                day("Thu", "Thursday", [470., 41., 120.]),
+                day("Fri", "Friday", [0., 0., 0.]),
+                day("Sat", "Saturday", [0., 0., 0.]),
+                day("Sun", "Sunday", [0., 0., 0.]),
+            ],
+            4,
+        )
+        .with_size(size)
+        .with_state(state),
+    )
+}
+
 /// Subject and card.
-pub const SAMPLES: &[(&str, Make)] = &[("heart-rate", heart_sample)];
+pub const SAMPLES: &[(&str, Make)] = &[("heart-rate", heart_sample), ("activity", rings_sample)];

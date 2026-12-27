@@ -252,6 +252,7 @@ Cards in three sizes, `GlanceSize::{Small, Medium, Large}`, with `with_size`, `s
 | Need | Widget | Key Constructors & Methods |
 |---|---|---|
 | A heart rate with live beats, hours of the day and zones | `HeartRate` | `HeartRate::new(72)`, `with_zones([HeartZone::new("Easy", 70, 95)])`, `with_resting`, `with_day`, `beat(832.)`, `set_bpm`, `selected_hour()` |
+| Goals of the day as rings, with the days before | `ActivityRings` | `ActivityRings::new([ActivityGoal::new("Move", 412., 520.).with_unit("kcal")])`, `with_days`, `set_value`, `take_changed()` |
 
 ### Living Figures
 
