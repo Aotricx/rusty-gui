@@ -135,6 +135,8 @@ fn every_page_reflows_and_audits_at_both_scroll_limits(compact: bool) {
             ("scenes", "A day trip"),
             ("parts", "Map"),
             ("booking", "Map"),
+            ("craft", "Pot on the wheel"),
+            ("film", "Preview"),
         ] {
             let mut host = mount(section, mode, compact);
             if compact && matches!(section, "runs" | "desktop" | "browser" | "agents") {
@@ -157,7 +159,7 @@ fn every_page_reflows_and_audits_at_both_scroll_limits(compact: bool) {
                 }
             }
             let now = bounds(&mut host, example);
-            if section == "booking" {
+            if matches!(section, "booking" | "film") {
                 // An app fits the window. Only its own pages scroll.
                 assert_eq!(now.y, top.y);
             } else if compact {
@@ -719,6 +721,8 @@ fn every_page_audits_in_both_densities(width: u32, compact: bool) {
                 "scenes",
                 "parts",
                 "booking",
+                "craft",
+                "film",
                 "glance",
                 "glance-body",
                 "glance-home",

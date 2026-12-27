@@ -108,7 +108,7 @@ impl TimelineClip {
     #[must_use]
     pub fn source_at(&self, position: f64) -> Option<f64> {
         (position >= self.start && position < self.end())
-            .then(|| self.from + position - self.start)
+            .then_some(self.from + position - self.start)
     }
     /// The id of the clip a person cut it from, or its own. It says which recording it shows.
     #[must_use]
@@ -195,9 +195,7 @@ impl TimelineTrack {
     /// The clip at a second of the film.
     #[must_use]
     pub fn clip_at(&self, position: f64) -> Option<&TimelineClip> {
-        self.clips
-            .iter()
-            .find(|c| c.source_at(position).is_some())
+        self.clips.iter().find(|c| c.source_at(position).is_some())
     }
     fn high(&self, ctx: &UiContext<'_>) -> f32 {
         let s = ctx.theme.spacing;
@@ -583,7 +581,11 @@ impl VideoTimeline {
         None
     }
     fn key_of(&self, t: usize, i: usize) -> usize {
-        CLIP + self.tracks[..t].iter().map(|t| t.clips.len()).sum::<usize>() + i
+        CLIP + self.tracks[..t]
+            .iter()
+            .map(|t| t.clips.len())
+            .sum::<usize>()
+            + i
     }
     fn take(&mut self, t: usize, i: usize) {
         let id = self.tracks[t].clips[i].id.clone();
@@ -596,7 +598,8 @@ impl VideoTimeline {
         let to = self.frame_of(to).clamp(0., self.length());
         if to != self.position {
             self.position = to;
-            self.changes.retain(|c| !matches!(c, TimelineChange::Sought(_)));
+            self.changes
+                .retain(|c| !matches!(c, TimelineChange::Sought(_)));
             self.changes.push_back(TimelineChange::Sought(to));
         }
     }
@@ -859,8 +862,7 @@ impl VideoTimeline {
         let on = self.controls.focused().is_some_and(|k| k >= CLIP);
         if on {
             let key = self.chosen.as_deref().and_then(|id| self.find(id));
-            self.controls
-                .set_focus(key.map(|(t, i)| self.key_of(t, i)));
+            self.controls.set_focus(key.map(|(t, i)| self.key_of(t, i)));
         }
     }
     /// Moves the clip or one of its ends by pictures, or by seconds for a large step.
@@ -973,7 +975,11 @@ impl VideoTimeline {
             self.take(t, i);
             self.controls.set_focus(Some(self.key_of(t, i)));
             let clip = &self.tracks[t].clips[i];
-            let v = clip.start + clip.length.min(f64::from(self.lane.width) / self.view.goal().px) * 0.5;
+            let v = clip.start
+                + clip
+                    .length
+                    .min(f64::from(self.lane.width) / self.view.goal().px)
+                    * 0.5;
             self.view.show(v, self.lane, self.whole(), ctx.theme);
         }
         true
@@ -1056,12 +1062,7 @@ impl VideoTimeline {
         }
         c.pop_clip();
     }
-    fn paint_clip(
-        &self,
-        c: &mut Canvas<'_>,
-        (n, i, r): (usize, usize, Rect),
-        ctx: &UiContext<'_>,
-    ) {
+    fn paint_clip(&self, c: &mut Canvas<'_>, (n, i, r): (usize, usize, Rect), ctx: &UiContext<'_>) {
         let (t, p, s) = (ctx.theme, &ctx.theme.palette, ctx.theme.spacing);
         let track = &self.tracks[n];
         let clip = &track.clips[i];
@@ -1136,9 +1137,16 @@ impl VideoTimeline {
         if named {
             let words = &clip.name;
             // The name stays in view while a long clip goes on to the left.
-            let handle = if on && Self::holds_ends(r, ctx) { s.s3 } else { 0. };
+            let handle = if on && Self::holds_ends(r, ctx) {
+                s.s3
+            } else {
+                0.
+            };
             let x = (r.x + handle).max(self.lane.x) + s.s1_5;
-            let wide = font::measure_text(words, size, FontWeight::Medium).width.ceil() + 1.;
+            let wide = font::measure_text(words, size, FontWeight::Medium)
+                .width
+                .ceil()
+                + 1.;
             let room = (r.right() - handle - x - s.s1).max(0.);
             let y = if track.kind == TrackKind::Words {
                 r.center().y - line * 0.5
@@ -1148,14 +1156,22 @@ impl VideoTimeline {
             let at = Rect::new(x, y, wide.min(room), line);
             if track.kind == TrackKind::Picture && !clip.pictures.is_empty() {
                 let back = Rect::new(at.x - s.s1, at.y, at.width + s.s2, at.height);
-                c.fill_rounded_rect(back, CornerRadii::all(t.radii.xs), p.surface.with_alpha(0.86));
+                c.fill_rounded_rect(
+                    back,
+                    CornerRadii::all(t.radii.xs),
+                    p.surface.with_alpha(0.86),
+                );
             }
             let ink = if track.off { p.muted } else { p.text };
             line_label(c, at, words, size, FontWeight::Medium, ink, false);
         }
         c.pop_clip();
         c.push_clip(self.lane.inflate(t.focus_offset + t.focus_width));
-        let edge = if on { p.accent } else { color.mix(p.surface, 0.35) };
+        let edge = if on {
+            p.accent
+        } else {
+            color.mix(p.surface, 0.35)
+        };
         let width = if on { t.focus_width } else { t.border_width() };
         c.stroke_rounded_rect(r, round, width, edge);
         ring(c, r, round, look, t);
@@ -1207,9 +1223,11 @@ impl VideoTimeline {
     }
     fn paint_ends(&self, c: &mut Canvas<'_>, ctx: &UiContext<'_>) {
         let (t, p, s) = (ctx.theme, &ctx.theme.palette, ctx.theme.spacing);
-        let Some(&(_, _, r)) = self.seen.iter().find(|(t, i, _)| {
-            Some(&self.tracks[*t].clips[*i].id) == self.chosen.as_ref()
-        }) else {
+        let Some(&(_, _, r)) = self
+            .seen
+            .iter()
+            .find(|(t, i, _)| Some(&self.tracks[*t].clips[*i].id) == self.chosen.as_ref())
+        else {
             return;
         };
         for (key, x) in [(START, r.x), (END, r.right())] {
@@ -1286,7 +1304,10 @@ impl VideoTimeline {
             return Rect::ZERO;
         }
         let fine = clock(self.position, true);
-        let wide = font::measure_text(&fine, size, FontWeight::SemiBold).width.ceil() + s.s2 * 2.;
+        let wide = font::measure_text(&fine, size, FontWeight::SemiBold)
+            .width
+            .ceil()
+            + s.s2 * 2.;
         let high = font::line_height(size) + s.s0_5;
         let left = (x - wide * 0.5).clamp(self.lane.x, (self.lane.right() - wide).max(self.lane.x));
         Rect::new(left, self.ruler.y + s.s0_5, wide, high)
@@ -1329,13 +1350,21 @@ impl VideoTimeline {
         let look = self.controls.look(self.id, OVERVIEW, ctx);
         let view = self.view.now;
         let (a, b) = (all.x(r, view.at), all.x(r, view.end(self.lane)));
-        let window = Rect::new(a, bar.y - 1., (b.min(r.right()) - a).max(s.s2), bar.height + 2.);
+        let window = Rect::new(
+            a,
+            bar.y - 1.,
+            (b.min(r.right()) - a).max(s.s2),
+            bar.height + 2.,
+        );
         let tint = if look.hover || look.press { 0.2 } else { 0.12 };
         c.fill_rounded_rect(window, round, p.text.with_alpha(tint));
         c.stroke_rounded_rect(window, round, t.border_width().max(1.), p.border_strong);
         ring(c, window, round, look, t);
         let x = all.x(r, self.position);
-        c.fill_rect(Rect::new(x - 0.75, bar.y - 1., 1.5, bar.height + 2.), p.text);
+        c.fill_rect(
+            Rect::new(x - 0.75, bar.y - 1., 1.5, bar.height + 2.),
+            p.text,
+        );
     }
 }
 impl Widget for VideoTimeline {
@@ -1382,7 +1411,10 @@ impl Widget for VideoTimeline {
             let x = self.view.now.x(lane, self.position);
             if x > lane.right() - s.s4 || x < lane.x {
                 let at = self.position - f64::from(lane.width * 0.1) / self.view.now.px;
-                let to = Span { at, ..self.view.now };
+                let to = Span {
+                    at,
+                    ..self.view.now
+                };
                 self.view.go(to, lane, whole, ctx.theme);
             }
         }
@@ -1467,7 +1499,12 @@ impl Widget for VideoTimeline {
                 [clip.start, 0., whole, 1. / self.rate],
                 clock(clip.start, true),
             );
-            let key = CLIP + self.tracks[..n].iter().map(|t| t.clips.len()).sum::<usize>() + i;
+            let key = CLIP
+                + self.tracks[..n]
+                    .iter()
+                    .map(|t| t.clips.len())
+                    .sum::<usize>()
+                + i;
             self.controls.add(key, zone, name, deed, true);
             self.controls.exact(shown);
             self.controls.among(own);
@@ -1476,7 +1513,11 @@ impl Widget for VideoTimeline {
             }
         }
         let shown = f64::from(lane.width) / view.px;
-        let text = format!("{} – {}", clock(view.at, false), clock(view.end(lane), false));
+        let text = format!(
+            "{} – {}",
+            clock(view.at, false),
+            clock(view.end(lane), false)
+        );
         let deed = Deed::Turn([view.at, 0., (whole - shown).max(0.), shown * 0.25], text);
         if whole - shown > 1e-6 {
             let words = self.words.overview.as_str();
@@ -1517,7 +1558,15 @@ impl Widget for VideoTimeline {
         }
         if self.length() <= 0. {
             let (size, ink) = (t.type_scale.copy, p.muted);
-            line_label(c, self.lane, &self.words.empty, size, FontWeight::Regular, ink, true);
+            line_label(
+                c,
+                self.lane,
+                &self.words.empty,
+                size,
+                FontWeight::Regular,
+                ink,
+                true,
+            );
         }
         c.push_clip(self.lane.inflate(s.s1));
         for &seen in &self.seen {
@@ -1535,7 +1584,12 @@ impl Widget for VideoTimeline {
         const DONE: EventResponse = EventResponse::HANDLED_REPAINT;
         let (lane, whole) = (self.lane, self.whole());
         let inside = |p: Point| {
-            let all = Rect::new(lane.x, self.ruler.y, lane.width, self.strip.bottom() - self.ruler.y);
+            let all = Rect::new(
+                lane.x,
+                self.ruler.y,
+                lane.width,
+                self.strip.bottom() - self.ruler.y,
+            );
             all.contains_half_open(p)
         };
         let mut response = match *e {

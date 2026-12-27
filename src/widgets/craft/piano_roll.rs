@@ -453,8 +453,7 @@ impl PianoRoll {
         let to = to.clamp(0., self.length());
         if to != self.position {
             self.position = to;
-            self.changes
-                .retain(|c| !matches!(c, RollChange::Sought(_)));
+            self.changes.retain(|c| !matches!(c, RollChange::Sought(_)));
             self.changes.push_back(RollChange::Sought(to));
         }
     }
@@ -504,9 +503,17 @@ impl PianoRoll {
                 let to = self.caught(own.start + beats) - own.start;
                 let high = self.lane.height / f32::from(self.rows);
                 let keys = -(dy / high).round() as i32;
-                let was = self.notes.iter().find(|n| n.0 == pull.id).map(|n| n.1.pitch);
+                let was = self
+                    .notes
+                    .iter()
+                    .find(|n| n.0 == pull.id)
+                    .map(|n| n.1.pitch);
                 self.shift(&pull.before, to, keys);
-                let now = self.notes.iter().find(|n| n.0 == pull.id).map(|n| n.1.pitch);
+                let now = self
+                    .notes
+                    .iter()
+                    .find(|n| n.0 == pull.id)
+                    .map(|n| n.1.pitch);
                 if was != now {
                     self.hear(pull.id);
                 }
@@ -685,7 +692,12 @@ impl PianoRoll {
         let r = self.force;
         let v = ((r.bottom() - at.y) / r.height.max(1.)).clamp(0.02, 1.);
         let near = |n: &RollNote| (self.view.now.x(self.lane, n.start) - at.x).abs();
-        let Some(best) = self.seen.iter().map(|s| near(&self.notes[s.0].1)).reduce(f32::min) else {
+        let Some(best) = self
+            .seen
+            .iter()
+            .map(|s| near(&self.notes[s.0].1))
+            .reduce(f32::min)
+        else {
             return;
         };
         if best > 14. {
@@ -821,7 +833,10 @@ impl PianoRoll {
             }
             Event::PointerMove(pos) if self.fresh() => {
                 let to = self.view.now.value(self.lane, pos.x);
-                let far = self.pull.as_ref().is_some_and(|p| (pos.x - p.from.x).abs() >= 6.);
+                let far = self
+                    .pull
+                    .as_ref()
+                    .is_some_and(|p| (pos.x - p.from.x).abs() >= 6.);
                 let (grid, whole) = (self.grid, self.caught(to));
                 if let (true, Some(n)) = (far, self.notes.last_mut()) {
                     n.1.length = (whole - n.1.start).max(grid.max(0.05));
@@ -883,7 +898,12 @@ impl PianoRoll {
         vec![
             Tool::new(PLAY, icon(sign), play, true),
             Tool::new(ADD, icon(IconName::Plus), &w[2], true).apart(),
-            Tool::new(REMOVE, icon(IconName::Trash), &w[3], !self.chosen.is_empty()),
+            Tool::new(
+                REMOVE,
+                icon(IconName::Trash),
+                &w[3],
+                !self.chosen.is_empty(),
+            ),
             Tool::new(UNDO, icon(IconName::Undo), &w[4], self.can_undo()).apart(),
             Tool::new(REDO, icon(IconName::Redo), &w[5], self.can_redo()),
             Tool::new(LOWER, icon(IconName::ArrowDown), &w[6], self.low > 0).apart(),
@@ -911,14 +931,37 @@ impl PianoRoll {
             if dim {
                 c.fill_rect(Rect::new(r.x, y, r.width, high), p.surface_sunken);
             }
-            let ink = if pitch % 12 == 0 { p.border_strong } else { p.border_subtle };
+            let ink = if pitch % 12 == 0 {
+                p.border_strong
+            } else {
+                p.border_subtle
+            };
             c.fill_rect(Rect::new(r.x, y + high - 1., r.width, 1.), ink);
         }
         let view = self.view.now;
-        let steps = [self.grid.max(0.0625), 0.25, 0.5, 1., self.bar, self.bar * 4., self.bar * 16.];
+        let steps = [
+            self.grid.max(0.0625),
+            0.25,
+            0.5,
+            1.,
+            self.bar,
+            self.bar * 4.,
+            self.bar * 16.,
+        ];
         let step = mark_step(f64::from(s.s2) / view.px, &steps);
         let size = t.type_scale.label;
-        let words = mark_step(f64::from(s.s8 * 1.25) / view.px, &[1., self.bar, self.bar * 2., self.bar * 4., self.bar * 8., self.bar * 16., self.bar * 64.]);
+        let words = mark_step(
+            f64::from(s.s8 * 1.25) / view.px,
+            &[
+                1.,
+                self.bar,
+                self.bar * 2.,
+                self.bar * 4.,
+                self.bar * 8.,
+                self.bar * 16.,
+                self.bar * 64.,
+            ],
+        );
         for n in (view.at / step).floor() as i64.. {
             let v = n as f64 * step;
             let x = view.x(r, v).round();
@@ -952,7 +995,14 @@ impl PianoRoll {
     }
     fn paint_keys(&self, c: &mut Canvas<'_>, ctx: &UiContext<'_>) {
         let (t, p, s) = (ctx.theme, &ctx.theme.palette, ctx.theme.spacing);
-        let (white, black) = (paper(t), p.neutral_scale.step(if t.mode == crate::ThemeMode::Dark { 2 } else { 12 }));
+        let (white, black) = (
+            paper(t),
+            p.neutral_scale.step(if t.mode == crate::ThemeMode::Dark {
+                2
+            } else {
+                12
+            }),
+        );
         let playing = |pitch: u8| {
             self.playing
                 && self.notes().any(|n| {
@@ -980,7 +1030,15 @@ impl PianoRoll {
             if pitch % 12 == 0 {
                 let words = Rect::new(at.x + s.s1_5, at.y, at.width - s.s1_5, at.height);
                 let size = t.type_scale.label;
-                line_label(c, words, &self.key_name(pitch), size, FontWeight::Medium, ink_on(fill, t), false);
+                line_label(
+                    c,
+                    words,
+                    &self.key_name(pitch),
+                    size,
+                    FontWeight::Medium,
+                    ink_on(fill, t),
+                    false,
+                );
             }
             ring(c, at, round, look, t);
         }
@@ -1009,13 +1067,24 @@ impl PianoRoll {
             if r.width > s.s8 && r.height >= s.s4 {
                 let at = Rect::new(r.x.max(self.lane.x) + s.s1, r.y, r.width - s.s2, r.height);
                 let words = self.key_name(note.pitch);
-                line_label(c, at, &words, size, FontWeight::Medium, ink_on(fill, t), false);
+                line_label(
+                    c,
+                    at,
+                    &words,
+                    size,
+                    FontWeight::Medium,
+                    ink_on(fill, t),
+                    false,
+                );
             }
             ring(c, r, round, look, t);
         }
         if self.controls.has(END) {
             let look = self.controls.look(self.id, END, ctx);
-            let own = self.seen.iter().find(|s| self.chosen.contains(&self.notes[s.0].0));
+            let own = self
+                .seen
+                .iter()
+                .find(|s| self.chosen.contains(&self.notes[s.0].0));
             if let Some(&(_, r)) = own {
                 let at = Rect::new(r.right() - s.s0_5, r.y + 1., s.s1_5, r.height - 2.);
                 let round = CornerRadii::all(s.s0_5);
@@ -1079,7 +1148,10 @@ impl Widget for PianoRoll {
         if self.playing && self.pull.is_none() && self.carry.is_none() && !self.view.active() {
             let x = self.view.now.x(lane, self.position);
             if x > lane.right() || x < lane.x {
-                let to = Span { at: self.position, ..self.view.now };
+                let to = Span {
+                    at: self.position,
+                    ..self.view.now
+                };
                 self.view.go(to, lane, whole, ctx.theme);
             }
         }
@@ -1088,8 +1160,17 @@ impl Widget for PianoRoll {
             let v = (v * 100.).round() / 100.;
             format!("{}", v + 1.)
         };
-        let deed = Deed::Turn([self.position, 0., whole, self.grid.max(0.25)], beat(self.position));
-        self.controls.add(POSITION, self.ruler, self.words.position.as_str(), deed, true);
+        let deed = Deed::Turn(
+            [self.position, 0., whole, self.grid.max(0.25)],
+            beat(self.position),
+        );
+        self.controls.add(
+            POSITION,
+            self.ruler,
+            self.words.position.as_str(),
+            deed,
+            true,
+        );
         self.controls.grip(self.ruler);
         self.seen.clear();
         let high = lane.height / f32::from(self.rows);
@@ -1108,15 +1189,23 @@ impl Widget for PianoRoll {
             self.seen.push((i, at));
         }
         let least = target(ctx);
-        let own = self.seen.iter().find(|s| self.chosen.contains(&self.notes[s.0].0));
+        let own = self
+            .seen
+            .iter()
+            .find(|s| self.chosen.contains(&self.notes[s.0].0));
         if let (1, Some(&(i, at))) = (self.chosen.len(), own) {
             let n = self.notes[i].1;
             let zone = reach(Rect::new(at.right() - s.s1, at.y, least, at.height), least);
             if at.right() >= lane.x && at.right() <= lane.right() {
                 let zone = kept(zone, lane);
-                let deed = Deed::Turn([n.end(), n.start, whole.max(n.end()), self.grid.max(0.05)], beat(n.end()));
-                self.controls.add(END, zone, self.words.end.as_str(), deed, true);
-                self.controls.exact(Rect::new(at.right() - s.s1, at.y, s.s2 + s.s1, at.height));
+                let deed = Deed::Turn(
+                    [n.end(), n.start, whole.max(n.end()), self.grid.max(0.05)],
+                    beat(n.end()),
+                );
+                self.controls
+                    .add(END, zone, self.words.end.as_str(), deed, true);
+                self.controls
+                    .exact(Rect::new(at.right() - s.s1, at.y, s.s2 + s.s1, at.height));
                 self.controls.grip(zone);
             }
         }
@@ -1126,7 +1215,11 @@ impl Widget for PianoRoll {
                 continue;
             };
             let on = self.chosen.contains(&id);
-            let name = self.words.note.replace("{key}", &self.key_name(n.pitch)).replace("{beat}", &beat(n.start));
+            let name = self
+                .words
+                .note
+                .replace("{key}", &self.key_name(n.pitch))
+                .replace("{beat}", &beat(n.start));
             let deed = Deed::Turn([n.start, 0., whole, self.grid.max(0.05)], beat(n.start));
             let zone = kept(reach(shown, least), lane);
             self.controls.add(NOTE + i, zone, name, deed, true);
@@ -1141,16 +1234,30 @@ impl Widget for PianoRoll {
             let pitch = self.low.saturating_add(n);
             let at = Rect::new(r.x, self.y_of(pitch), head - 1., high);
             let (key, zone) = (KEY + usize::from(pitch), kept(reach(at, least), r));
-            self.controls.add(key, zone, self.key_name(pitch), Deed::Cell(1), true);
+            self.controls
+                .add(key, zone, self.key_name(pitch), Deed::Cell(1), true);
             self.controls.exact(at);
         }
         let first = self.chosen().next().map(|n| f64::from(n.strength));
-        let deed = Deed::Turn([first.unwrap_or(0.), 0., 1., 0.05], format!("{:.0} %", first.unwrap_or(0.) * 100.));
-        self.controls.add(STRENGTH, self.force, self.words.strength.as_str(), deed, !self.notes.is_empty());
+        let deed = Deed::Turn(
+            [first.unwrap_or(0.), 0., 1., 0.05],
+            format!("{:.0} %", first.unwrap_or(0.) * 100.),
+        );
+        self.controls.add(
+            STRENGTH,
+            self.force,
+            self.words.strength.as_str(),
+            deed,
+            !self.notes.is_empty(),
+        );
         let shown = f64::from(lane.width) / view.px;
-        let deed = Deed::Turn([view.at, 0., (whole - shown).max(0.), self.bar], beat(view.at));
+        let deed = Deed::Turn(
+            [view.at, 0., (whole - shown).max(0.), self.bar],
+            beat(view.at),
+        );
         if whole - shown > 1e-6 {
-            self.controls.add(MORE, self.strip, self.words.more.as_str(), deed, true);
+            self.controls
+                .add(MORE, self.strip, self.words.more.as_str(), deed, true);
             self.controls.grip(self.strip);
         }
         let nodes = self.controls.nodes();
@@ -1169,12 +1276,20 @@ impl Widget for PianoRoll {
         c.push_clip(all);
         c.fill_rect(self.force, p.surface_sunken);
         self.paint_grid(c, ctx);
-        c.push_clip(Rect::new(all.x, self.lane.y, all.width, self.force.bottom() - self.lane.y));
+        c.push_clip(Rect::new(
+            all.x,
+            self.lane.y,
+            all.width,
+            self.force.bottom() - self.lane.y,
+        ));
         self.paint_notes(c, ctx);
         c.pop_clip();
         let x = self.view.now.x(self.lane, self.position);
         let look = self.controls.look(self.id, POSITION, ctx);
-        c.fill_rect(Rect::new(x - 0.75, self.ruler.bottom() - s.s1, 1.5, all.height), p.text);
+        c.fill_rect(
+            Rect::new(x - 0.75, self.ruler.bottom() - s.s1, 1.5, all.height),
+            p.text,
+        );
         let y = self.ruler.bottom();
         let head = [
             Point::new(x - s.s1_5, y - s.s2 - s.s0_5),
@@ -1205,7 +1320,12 @@ impl Widget for PianoRoll {
         const DONE: EventResponse = EventResponse::HANDLED_REPAINT;
         let (lane, whole) = (self.lane, self.length());
         let inside = |p: Point| {
-            let all = Rect::new(lane.x, self.ruler.y, lane.width, self.strip.bottom() - self.ruler.y);
+            let all = Rect::new(
+                lane.x,
+                self.ruler.y,
+                lane.width,
+                self.strip.bottom() - self.ruler.y,
+            );
             all.contains_half_open(p)
         };
         let mut response = match *e {
@@ -1220,13 +1340,22 @@ impl Widget for PianoRoll {
                     ..EventResponse::IGNORED
                 }
             }
-            Event::Scroll { pos, delta_x, delta_y, modifiers } if inside(pos) => {
+            Event::Scroll {
+                pos,
+                delta_x,
+                delta_y,
+                modifiers,
+            } if inside(pos) => {
                 if modifiers.primary() || modifiers.ctrl {
                     let by = (-f64::from(delta_y) * 0.01).exp2();
                     self.view.zoom(by, pos.x, (lane, whole), None);
                     DONE
                 } else {
-                    let dx = if modifiers.shift && delta_x == 0. { delta_y } else { delta_x };
+                    let dx = if modifiers.shift && delta_x == 0. {
+                        delta_y
+                    } else {
+                        delta_x
+                    };
                     let sideways = modifiers.shift || delta_x.abs() > delta_y.abs();
                     if sideways && self.view.pan(dx, lane, whole) {
                         DONE

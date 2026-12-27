@@ -248,6 +248,20 @@ size: l
 Parts of an App
 ```
 
+## Creative tools
+
+A timeline for film, a mixing desk, notes on a grid, a photo to crop and grade, paper with layers, steps with lines between them, curves, stickers, and clay on a turning wheel. The guide to [creative tools](creative.md) has an example for each and a film studio made from them.
+
+```demo
+route: craft
+title: Creative tools
+size: l
+```
+
+```widgets
+Creative Tools
+```
+
 ## Fields for more than text
 
 Tags, codes, numbers, stars, spans of numbers and days, and commands in a circle. The guide to [fields for more than text](fields.md) has the keys of each one.

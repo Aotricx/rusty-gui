@@ -1,10 +1,10 @@
 //! Tools for making things, each with something on it to begin with.
 use super::stage::{Parts, Screen, Stage};
 use rusty_gui::prelude::*;
-#[path = "craft/film.rs"]
-pub mod studio;
 #[path = "craft/scenes.rs"]
 pub mod scenes;
+#[path = "craft/film.rs"]
+pub mod studio;
 use scenes::{LONG, loud, picture, strip};
 
 /// Four shots, two titles and two sounds.
@@ -119,7 +119,10 @@ pub fn desk() -> MixerDesk {
         MixerChannel::new("Strings").with_level(-14.).with_pan(-0.6),
         MixerChannel::new("Bass").with_level(-5.),
         MixerChannel::new("Drums").with_level(-3.),
-        MixerChannel::new("Choir").with_level(-18.).with_pan(0.7).with_mute(true),
+        MixerChannel::new("Choir")
+            .with_level(-18.)
+            .with_pan(0.7)
+            .with_mute(true),
     ])
 }
 pub fn mix() -> Stage<Run<MixerDesk>> {
@@ -155,9 +158,9 @@ pub fn tune() -> PianoRoll {
         (14.5, 0.5, 64),
         (15., 1., 65),
     ];
-    let low = chords.into_iter().flat_map(|(at, keys)| {
-        keys.map(|k| RollNote::new(k, at, 3.5).with_strength(0.45))
-    });
+    let low = chords
+        .into_iter()
+        .flat_map(|(at, keys)| keys.map(|k| RollNote::new(k, at, 3.5).with_strength(0.45)));
     let high = song.into_iter().enumerate().map(|(i, (at, long, key))| {
         RollNote::new(key, at, long).with_strength(0.6 + 0.35 * ((i * 5 % 4) as f32 / 3.))
     });
@@ -221,12 +224,18 @@ pub fn moves() -> CurveEditor {
         )
         .with_range(-20., 120.)
         .with_color(0),
-        CurveTrack::new("Down", [key(0., 80.), key(1.6, 34.), key(4.4, 36.), key(6., 12.)])
-            .with_range(0., 100.)
-            .with_color(1),
-        CurveTrack::new("Size", [key(0., 20.), key(1.9, 100.), key(4.2, 92.), key(6., 40.)])
-            .with_range(0., 130.)
-            .with_color(2),
+        CurveTrack::new(
+            "Down",
+            [key(0., 80.), key(1.6, 34.), key(4.4, 36.), key(6., 12.)],
+        )
+        .with_range(0., 100.)
+        .with_color(1),
+        CurveTrack::new(
+            "Size",
+            [key(0., 20.), key(1.9, 100.), key(4.2, 92.), key(6., 40.)],
+        )
+        .with_range(0., 130.)
+        .with_color(2),
     ];
     let mut editor = CurveEditor::new(6., tracks)
         .with_height(300.)
@@ -271,7 +280,8 @@ pub fn flow() -> NodeFlow {
         FlowWire::new("pack", "mail"),
         FlowWire::new("buy", "mail").with_ends(0, 1),
     ])
-    .with_height(340.);
+    .with_height(340.)
+    .with_page_scrolling(true);
     flow.choose(Some("stock"));
     flow.set_running(true);
     flow
@@ -285,7 +295,13 @@ pub fn drawing() -> SketchPad {
         let points = way.first().map(|w| w.points.clone()).unwrap_or_default();
         let last = points.len().max(2) as f32 - 1.;
         // The hand presses in the middle of a line.
-        let force = |i: usize| 0.25 + 0.6 * (i as f32 / last * std::f32::consts::PI).sin().max(0.).sqrt();
+        let force = |i: usize| {
+            0.25 + 0.6
+                * (i as f32 / last * std::f32::consts::PI)
+                    .sin()
+                    .max(0.)
+                    .sqrt()
+        };
         SketchStroke {
             brush,
             color,
@@ -304,31 +320,73 @@ pub fn drawing() -> SketchPad {
     );
     let color = [
         line(Marker, sun, 74., "M618 118C622 114 628 114 632 118"),
-        line(Marker, sea, 58., "M196 300C260 236 380 226 470 262C520 284 560 300 596 290"),
+        line(
+            Marker,
+            sea,
+            58.,
+            "M196 300C260 236 380 226 470 262C520 284 560 300 596 290",
+        ),
         line(Marker, sea, 58., "M190 338C270 300 400 296 500 318"),
         line(Marker, sea, 46., "M622 262C640 240 660 224 690 216"),
         line(Marker, deep, 20., "M212 384C290 412 400 410 480 376"),
-        line(Marker, deep, 26., "M60 470C140 446 200 492 290 468S430 448 520 470S670 490 760 462"),
-        line(Marker, deep, 26., "M110 520C200 500 270 540 360 518S540 506 700 522"),
+        line(
+            Marker,
+            deep,
+            26.,
+            "M60 470C140 446 200 492 290 468S430 448 520 470S670 490 760 462",
+        ),
+        line(
+            Marker,
+            deep,
+            26.,
+            "M110 520C200 500 270 540 360 518S540 506 700 522",
+        ),
     ];
     let pen = |size: f32, path: &str| line(Pen, night, size, path);
     let lines = [
-        pen(9., "M158 356C140 270 246 208 366 210C486 212 540 268 604 268C616 268 624 262 628 250"),
-        pen(8., "M628 250C600 234 588 206 592 176C616 178 640 194 650 218C664 196 690 184 716 188C716 220 690 250 660 262"),
-        pen(9., "M660 262C640 330 560 402 430 410C320 418 180 416 158 356"),
+        pen(
+            9.,
+            "M158 356C140 270 246 208 366 210C486 212 540 268 604 268C616 268 624 262 628 250",
+        ),
+        pen(
+            8.,
+            "M628 250C600 234 588 206 592 176C616 178 640 194 650 218C664 196 690 184 716 188C716 220 690 250 660 262",
+        ),
+        pen(
+            9.,
+            "M660 262C640 330 560 402 430 410C320 418 180 416 158 356",
+        ),
         pen(6., "M160 352C210 372 270 372 316 350"),
-        pen(7., "M356 366C362 402 392 432 430 440C434 410 424 384 404 366"),
+        pen(
+            7.,
+            "M356 366C362 402 392 432 430 440C434 410 424 384 404 366",
+        ),
         pen(20., "M264 313C264 314 265 315 266 315"),
         pen(5., "M248 296C256 288 270 288 278 296"),
-        pen(6., "M330 204C330 170 322 146 300 130C286 122 272 128 268 140"),
-        pen(6., "M334 204C334 168 344 144 366 132C382 126 394 134 396 146"),
+        pen(
+            6.,
+            "M330 204C330 170 322 146 300 130C286 122 272 128 268 140",
+        ),
+        pen(
+            6.,
+            "M334 204C334 168 344 144 366 132C382 126 394 134 396 146",
+        ),
         line(Pencil, night, 3., "M196 384C226 394 256 398 286 398"),
         line(Pencil, night, 3., "M204 372C236 382 268 384 300 382"),
         line(Pencil, night, 3., "M470 236C500 246 530 262 556 276"),
         line(Pencil, night, 3., "M450 252C480 262 508 276 530 288"),
-        pen(5., "M118 150C132 138 146 138 156 152C168 138 184 138 196 148"),
-        pen(4., "M210 108C220 100 230 100 236 110C244 100 256 100 264 106"),
-        pen(6., "M52 458C130 432 206 484 292 456S436 436 524 458S676 478 768 450"),
+        pen(
+            5.,
+            "M118 150C132 138 146 138 156 152C168 138 184 138 196 148",
+        ),
+        pen(
+            4.,
+            "M210 108C220 100 230 100 236 110C244 100 256 100 264 106",
+        ),
+        pen(
+            6.,
+            "M52 458C130 432 206 484 292 456S436 436 524 458S676 478 768 450",
+        ),
     ];
     let mut pad = SketchPad::new(800., 560.)
         .with_paper(ink(0.985, 0.012, 85.))
@@ -361,6 +419,7 @@ pub fn pottery() -> PotteryWheel {
         .with_glaze(0.2, 0.27, 1);
     PotteryWheel::new(pot.with_fired(true)).with_height(400.)
 }
+/// Wet clay, ready for a hand.
 pub fn clay() -> PotteryWheel {
     PotteryWheel::new(Pot::new(PotStart::Belly)).with_height(400.)
 }
@@ -369,10 +428,11 @@ fn studio_at(page: usize) -> Screen<studio::Studio> {
     Screen(studio::Studio::new().at_page(page), 800.)
 }
 
+type Make = fn() -> Box<dyn Widget>;
 /// All of them, for the example and the tests.
-pub const SAMPLES: [(&str, fn() -> Box<dyn Widget>); 20] = [
+pub const SAMPLES: [(&str, Make); 20] = [
+    ("pottery-clay", || Box::new(clay())),
     ("video-timeline", || Box::new(film())),
-    ("video-hour", || Box::new(hour())),
     ("mixer-desk", || Box::new(mix())),
     ("piano-roll", || Box::new(tune())),
     ("photo-crop", || Box::new(crop())),
@@ -380,12 +440,12 @@ pub const SAMPLES: [(&str, fn() -> Box<dyn Widget>); 20] = [
     ("adjust-strip", || Box::new(adjust())),
     ("tone-histogram", || Box::new(tones())),
     ("grading-wheels", || Box::new(wheels())),
-    ("curve-editor", || Box::new(moves())),
-    ("node-flow", || Box::new(flow())),
     ("sketch-pad", || Box::new(drawing())),
+    ("node-flow", || Box::new(flow())),
+    ("curve-editor", || Box::new(moves())),
     ("sticker-maker", || Box::new(sticker())),
     ("pottery-wheel", || Box::new(pottery())),
-    ("pottery-clay", || Box::new(clay())),
+    ("video-hour", || Box::new(hour())),
     ("film-studio", || Box::new(studio_at(0))),
     ("film-color", || Box::new(studio_at(1))),
     ("film-sticker", || Box::new(studio_at(2))),
@@ -394,7 +454,10 @@ pub const SAMPLES: [(&str, fn() -> Box<dyn Widget>); 20] = [
 ];
 /// The first ones have a panel each in the gallery.
 #[allow(dead_code)]
-pub const MAIN: usize = 14;
+pub const MAIN: usize = 13;
+/// These have a picture in the guide.
+#[allow(dead_code)]
+pub const SHOTS: usize = 14;
 /// The app has a page of its own.
 #[allow(dead_code)]
-pub const APP: [(&str, fn() -> Box<dyn Widget>); 1] = [SAMPLES[15]];
+pub const APP: [(&str, Make); 1] = [SAMPLES[15]];

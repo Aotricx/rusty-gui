@@ -92,12 +92,13 @@ caption: Press Arrange. Then pull a card, or its corner.
 
 ## Voice, figures, fields and boards
 
-Five examples show the widgets of one guide each, and the gallery has them all. `--widget <name>` opens a single one.
+Six examples show the widgets of one guide each, and the gallery has them all. `--widget <name>` opens a single one.
 
 - `voice` has an orb with a switch for every state and look, a tune that plays through the player of the system, a recorder and captions. [Guide to voice and sound](voice.md).
 - `figures` has a rolling number, bars with names, a dial that follows a slider, a year of days and a card with a light round it. [Guide to living figures](figures.md).
 - `fields` has tags, a code, stars, two spans and a circle of commands. [Guide to fields for more than text](fields.md).
 - `parts` has a map, a basket, a payment card, a house with lamps and more, and with `--widget booking-app` a small app made from them. [Guide to parts of an app](parts.md).
+- `craft` has a film timeline, a mixing desk, a piano roll, a drawing board, a potter's wheel and more, and with `--widget film-studio` an app made from them. [Guide to creative tools](creative.md).
 - `guides` has messages, a tour, steps, a board and two pictures to compare. [Guide to messages, tours and boards](guides.md).
 
 ## Hebrew and Arabic

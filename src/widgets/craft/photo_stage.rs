@@ -70,7 +70,12 @@ impl PhotoCrop {
             k = low;
         }
         let size = Size::new(whole.width * k, whole.height * k);
-        Rect::new(o.x - size.width * 0.5, o.y - size.height * 0.5, size.width, size.height)
+        Rect::new(
+            o.x - size.width * 0.5,
+            o.y - size.height * 0.5,
+            size.width,
+            size.height,
+        )
     }
 }
 
@@ -152,11 +157,18 @@ const RULE: usize = 31;
 const LINE: usize = 32;
 const PHOTO: usize = 33;
 /// The shapes a frame can have beside free and that of the photo.
-const SHAPES: [(&str, f32); 4] = [("1:1", 1.), ("4:3", 4. / 3.), ("16:9", 16. / 9.), ("4:5", 0.8)];
+const SHAPES: [(&str, f32); 4] = [
+    ("1:1", 1.),
+    ("4:3", 4. / 3.),
+    ("16:9", 16. / 9.),
+    ("4:5", 0.8),
+];
 
 const CROP_SIGN: Glyph = Glyph::Lines("M7 2.5V17H21.5M2.5 7H17V21.5");
 const COMPARE_SIGN: Glyph = Glyph::Lines("M4 5H20V19H4ZM12 3V21M12 9L4.5 16.5M12 13.5L7 18.5");
-const TURN_SIGN: Glyph = Glyph::Lines("M5 11H15V20H5ZM9 7C10 4.8 12 3.8 14 3.8C17.2 3.8 19.6 6.2 19.6 9.4V12M17 9.8L19.6 12.4L22.2 9.8");
+const TURN_SIGN: Glyph = Glyph::Lines(
+    "M5 11H15V20H5ZM9 7C10 4.8 12 3.8 14 3.8C17.2 3.8 19.6 6.2 19.6 9.4V12M17 9.8L19.6 12.4L22.2 9.8",
+);
 const MIRROR_SIGN: Glyph = Glyph::Lines("M12 3V21M9 7V17H3ZM15 7V17H21Z");
 
 /// A photo to work on: crop it with a frame, put the horizon straight, turn and mirror it, look
@@ -314,13 +326,18 @@ impl PhotoStage {
     /// pixels when that is given.
     #[must_use]
     pub fn result(&self, most: Option<u32>) -> ImageData {
-        let base = self.crop.base(self.photo.width() as f32, self.photo.height() as f32);
+        let base = self
+            .crop
+            .base(self.photo.width() as f32, self.photo.height() as f32);
         let frame = self.crop.fitted(base);
         let long = frame.width.max(frame.height).max(1.);
         let k = most.map_or(1., |m| (m.max(1) as f32 / long).min(1.));
         // A smaller picture begins from a smaller one, or fine lines would flicker in it.
         let step = (1. / k).floor().max(1.) as u32;
-        let from = smaller(&self.photo, self.photo.width().max(self.photo.height()).div_ceil(step));
+        let from = smaller(
+            &self.photo,
+            self.photo.width().max(self.photo.height()).div_ceil(step),
+        );
         let ratio = from.width() as f32 / self.photo.width() as f32;
         let from = turned(&from, self.crop.turns, self.crop.mirror);
         let (w, h) = (
@@ -523,7 +540,11 @@ impl PhotoStage {
                 if key == RULE {
                     let to = angle - dx / ctx.theme.spacing.s2 * 0.5;
                     let to = (to * 10.).round() / 10.;
-                    self.crop.straighten = if to.abs() < 0.25 { 0. } else { to.clamp(-45., 45.) };
+                    self.crop.straighten = if to.abs() < 0.25 {
+                        0.
+                    } else {
+                        to.clamp(-45., 45.)
+                    };
                 } else if key == PHOTO {
                     let size = self.kept();
                     self.pan = (
@@ -567,7 +588,7 @@ impl PhotoStage {
             }
             Act::End(RULE, last) => self.crop.straighten = if last { 45. } else { -45. },
             Act::Set(RULE, v) => self.crop.straighten = (v as f32).clamp(-45., 45.),
-            Act::Step(key, by) if key >= SIDE && key < FRAME => {
+            Act::Step(key, by) if (SIDE..FRAME).contains(&key) => {
                 let by = by as f32 * 0.01;
                 self.pull_side(before.frame, key - SIDE, (by, by));
             }
@@ -580,7 +601,12 @@ impl PhotoStage {
         let size = self.kept();
         let (w, h) = (size.width * self.zoom, size.height * self.zoom);
         let o = self.field.center();
-        Rect::new(o.x - w * (0.5 + self.pan.0), o.y - h * (0.5 + self.pan.1), w, h)
+        Rect::new(
+            o.x - w * (0.5 + self.pan.0),
+            o.y - h * (0.5 + self.pan.1),
+            w,
+            h,
+        )
     }
     /// The frame on the stage while it is cropped.
     fn frame_rect(&self) -> Rect {
@@ -601,8 +627,18 @@ impl PhotoStage {
         }
         let changed = self.crop != PhotoCrop::default();
         all.push(Tool::new(AGAIN, Glyph::Icon(IconName::Refresh), &w[4], changed).apart());
-        all.push(Tool::new(UNDO, Glyph::Icon(IconName::Undo), &w[5], self.can_undo()));
-        all.push(Tool::new(REDO, Glyph::Icon(IconName::Redo), &w[6], self.can_redo()));
+        all.push(Tool::new(
+            UNDO,
+            Glyph::Icon(IconName::Undo),
+            &w[5],
+            self.can_undo(),
+        ));
+        all.push(Tool::new(
+            REDO,
+            Glyph::Icon(IconName::Redo),
+            &w[6],
+            self.can_redo(),
+        ));
         all
     }
     /// The rows below the photo while it is cropped: shapes, degrees and rule.
@@ -617,7 +653,12 @@ impl PhotoStage {
     fn paint_photo(&self, c: &mut Canvas<'_>, picture: &Arc<ImageData>, k: f32, o: Point) {
         let base = self.base();
         let size = Size::new(base.width * k, base.height * k);
-        let r = Rect::new(o.x - size.width * 0.5, o.y - size.height * 0.5, size.width, size.height);
+        let r = Rect::new(
+            o.x - size.width * 0.5,
+            o.y - size.height * 0.5,
+            size.width,
+            size.height,
+        );
         let angle = self.crop.straighten.to_radians();
         if angle == 0. {
             c.draw_shared_image(picture, r, r, CornerRadii::ZERO, 1.);
@@ -727,21 +768,33 @@ impl PhotoStage {
             return;
         }
         let x = r.x + r.width * self.split;
-        let left = Rect::new(clip.x, clip.y, (x - clip.x).clamp(0., clip.width), clip.height);
+        let left = Rect::new(
+            clip.x,
+            clip.y,
+            (x - clip.x).clamp(0., clip.width),
+            clip.height,
+        );
         c.push_clip(left);
         self.paint_photo(c, &self.plain, k, o);
         c.pop_clip();
         let size = t.type_scale.label;
         let high = font::line_height(size) + s.s1;
         for (n, words) in self.words.compare[1..].iter().enumerate() {
-            let wide = font::measure_text(words, size, FontWeight::SemiBold).width.ceil() + s.s4;
+            let wide = font::measure_text(words, size, FontWeight::SemiBold)
+                .width
+                .ceil()
+                + s.s4;
             let at = if n == 0 {
                 clip.x + s.s2
             } else {
                 clip.right() - s.s2 - wide
             };
             let at = Rect::new(at, clip.y + s.s2, wide, high);
-            let free = if n == 0 { at.right() < x - s.s2 } else { at.x > x + s.s2 };
+            let free = if n == 0 {
+                at.right() < x - s.s2
+            } else {
+                at.x > x + s.s2
+            };
             if free {
                 c.fill_rounded_rect(at, CornerRadii::all(high * 0.5), p.surface.with_alpha(0.88));
                 line_label(c, at, words, size, FontWeight::SemiBold, p.text, true);
@@ -820,7 +873,8 @@ impl Widget for PhotoStage {
                 if self.zoom > 1.001 {
                     let text = format!("{:.0} %", self.zoom * 100.);
                     let deed = Deed::Turn([f64::from(self.zoom), 1., 12., 0.5], text);
-                    self.controls.add(PHOTO, self.field, self.words.name.as_str(), deed, true);
+                    self.controls
+                        .add(PHOTO, self.field, self.words.name.as_str(), deed, true);
                     self.controls.grip(self.field);
                 }
             }
@@ -831,7 +885,8 @@ impl Widget for PhotoStage {
                 let at = Rect::new(x - side * 0.5, self.field.y, side, self.field.height);
                 let text = format!("{:.0} %", self.split * 100.);
                 let deed = Deed::Turn([f64::from(self.split), 0., 1., 0.02], text);
-                self.controls.add(LINE, at, self.words.compare[0].as_str(), deed, true);
+                self.controls
+                    .add(LINE, at, self.words.compare[0].as_str(), deed, true);
                 self.controls.grip(at);
             }
             PhotoMode::Crop => {
@@ -857,11 +912,13 @@ impl Widget for PhotoStage {
                         self.crop.frame.right(),
                         self.crop.frame.bottom(),
                     ];
-                    let v = part[if side < 4 { side } else { [0, 2, 2, 0][side - 4] }];
-                    let deed = Deed::Turn(
-                        [f64::from(v), 0., 1., 0.01],
-                        format!("{:.0} %", v * 100.),
-                    );
+                    let v = part[if side < 4 {
+                        side
+                    } else {
+                        [0, 2, 2, 0][side - 4]
+                    }];
+                    let deed =
+                        Deed::Turn([f64::from(v), 0., 1., 0.01], format!("{:.0} %", v * 100.));
                     let name = self.words.sides[side].as_str();
                     self.controls.add(SIDE + side, at, name, deed, true);
                     self.controls.grip(at);
@@ -869,7 +926,8 @@ impl Widget for PhotoStage {
                 let v = self.crop.frame.x;
                 let deed = Deed::Turn([f64::from(v), 0., 1., 0.01], format!("{:.0} %", v * 100.));
                 let at = reach(f, least);
-                self.controls.add(FRAME, at, self.words.frame.as_str(), deed, true);
+                self.controls
+                    .add(FRAME, at, self.words.frame.as_str(), deed, true);
                 self.controls.grip(at);
                 self.lay_below(r, ctx);
             }
@@ -908,12 +966,26 @@ impl Widget for PhotoStage {
             }
             ring(c, r, round, look, t);
             let ink = if on { p.text } else { p.muted };
-            line_label(c, r, self.shape_name(n), size, FontWeight::Medium, ink, true);
+            line_label(
+                c,
+                r,
+                self.shape_name(n),
+                size,
+                FontWeight::Medium,
+                ink,
+                true,
+            );
         }
         let r = self.controls.rect(RULE);
         let words = font::line_height(size);
         let now = self.crop.straighten;
-        let sign = if now > 0. { "+" } else if now < 0. { "−" } else { "" };
+        let sign = if now > 0. {
+            "+"
+        } else if now < 0. {
+            "−"
+        } else {
+            ""
+        };
         let at = Rect::new(r.x, r.y - words, r.width, words);
         let said = format!("{sign}{:.1}°", now.abs());
         line_label(c, at, &said, size, FontWeight::SemiBold, p.text, true);
@@ -928,7 +1000,12 @@ impl Widget for PhotoStage {
                 self.zoom_at((1. + delta).max(0.1), pos);
                 return DONE;
             }
-            Event::Scroll { pos, delta_x, delta_y, modifiers } if near(pos) => {
+            Event::Scroll {
+                pos,
+                delta_x,
+                delta_y,
+                modifiers,
+            } if near(pos) => {
                 if modifiers.primary() || modifiers.ctrl {
                     self.zoom_at((-delta_y * 0.01).exp2(), pos);
                     return DONE;
@@ -938,7 +1015,11 @@ impl Widget for PhotoStage {
                     self.pan.0 += delta_x / (size.width * self.zoom);
                     self.pan.1 += delta_y / (size.height * self.zoom);
                     self.hold();
-                    return if was == self.pan { EventResponse::IGNORED } else { DONE };
+                    return if was == self.pan {
+                        EventResponse::IGNORED
+                    } else {
+                        DONE
+                    };
                 }
                 return EventResponse::IGNORED;
             }
@@ -1021,7 +1102,8 @@ impl PhotoStage {
         for (n, wide) in all.into_iter().take(count).enumerate() {
             let at = Rect::new(x, y, wide, high);
             let name = self.shape_name(n).to_owned();
-            self.controls.add(SHAPE + n, at, name, Deed::Pick(n == self.shape), true);
+            self.controls
+                .add(SHAPE + n, at, name, Deed::Pick(n == self.shape), true);
             x += wide + gap;
         }
         let high = high.max(s.s8);
@@ -1029,7 +1111,8 @@ impl PhotoStage {
         let at = Rect::new(r.center().x - wide * 0.5, r.bottom() - high, wide, high);
         let v = self.crop.straighten;
         let deed = Deed::Turn([f64::from(v), -45., 45., 0.5], format!("{v:.1}°"));
-        self.controls.add(RULE, at, self.words.straighten.as_str(), deed, true);
+        self.controls
+            .add(RULE, at, self.words.straighten.as_str(), deed, true);
         self.controls.grip(at);
     }
 }

@@ -146,7 +146,11 @@ impl PhotoLook {
         }
         let curves = self.curves();
         let color = self.get(PhotoSetting::Color);
-        let strong = if color < 0. { 1. + color } else { 1. + color * 1.2 };
+        let strong = if color < 0. {
+            1. + color
+        } else {
+            1. + color * 1.2
+        };
         let corners = self.get(PhotoSetting::Vignette);
         let (ox, oy) = (w as f32 * 0.5, h as f32 * 0.5);
         let far = 1. / (ox * ox + oy * oy).max(1.);
@@ -165,7 +169,13 @@ impl PhotoLook {
                 if corners != 0. {
                     let d = ((x as f32 + 0.5 - ox).powi(2) + dy) * far;
                     let k = d * d * corners;
-                    v = v.map(|v| if k > 0. { v * (1. - k * 0.85) } else { v - (1. - v) * k * 0.7 });
+                    v = v.map(|v| {
+                        if k > 0. {
+                            v * (1. - k * 0.85)
+                        } else {
+                            v - (1. - v) * k * 0.7
+                        }
+                    });
                 }
                 for n in 0..3 {
                     pixel[n] = (v[n] * 255. + 0.5).clamp(0., 255.) as u8;

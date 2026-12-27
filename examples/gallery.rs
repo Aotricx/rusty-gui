@@ -37,6 +37,8 @@ pub(crate) use sections::SECTIONS;
 pub(crate) mod agents;
 #[path = "gallery/charts.rs"]
 pub(crate) mod charts;
+#[path = "gallery/craft.rs"]
+pub(crate) mod craft;
 #[path = "gallery/document.rs"]
 mod document;
 #[path = "gallery/fields.rs"]
@@ -1474,6 +1476,8 @@ impl GalleryApp {
                     )],
                 ],
                 [vec![], vec![]],
+                [vec![], vec![]],
+                [vec![], vec![]],
                 characters::page(),
                 [vec![], vec![]],
                 [vec![], vec![]],
@@ -1959,7 +1963,10 @@ impl Widget for GalleryApp {
         let s = t.spacing;
         let single = ctx.compact
             || window.width < 900.
-            || matches!(SECTIONS[self.page()].0, "scenes" | "booking");
+            || matches!(
+                SECTIONS[self.page()].0,
+                "scenes" | "booking" | "craft" | "film"
+            );
         let navigation = Navigation::fit(window.width, ctx);
         let tight = navigation == Navigation::Sideways || navigation.columns() < SECTIONS.len();
         if navigation != self.navigation {
@@ -2067,13 +2074,15 @@ impl Widget for GalleryApp {
             "scenes" => half(scenes::SAMPLES),
             "parts" => Some((&parts::SAMPLES[..parts::MAIN], 5)),
             "booking" => half(&parts::APP),
+            "craft" => half(&craft::SAMPLES[..craft::MAIN]),
+            "film" => half(&craft::APP),
             _ => None,
         };
         if let Some((samples, first)) = samples.filter(|_| self.pages[page][0].is_empty()) {
             let extra = if page == 19 { messages::SAMPLES } else { &[] };
             for (i, (_, make)) in samples.iter().chain(extra).enumerate() {
                 let sample = make();
-                if SECTIONS[page].0 == "booking" {
+                if matches!(SECTIONS[page].0, "booking" | "film") {
                     self.samples.whole = Some(sample.id());
                 }
                 let sample = Item::Ambient(sample, Rect::ZERO);

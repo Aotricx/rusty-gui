@@ -27,7 +27,7 @@ All of them share one theme engine, one renderer and one set of probes.
 ## How these pages are organized
 
 - **Start here** takes you from a clone to a tested widget.
-- **Widgets** has a guide for each family: characters, AI models, voice and sound, living figures, parts of an app, fields, messages and tours, and files with films and PDFs.
+- **Widgets** has a guide for each family: characters, AI models, voice and sound, living figures, parts of an app, creative tools, fields, messages and tours, and files with films and PDFs.
 - **Design** is the visual system: color, surfaces, geometry, focus and motion, with the checklist used to review a change.
 - **Platforms** covers desktop windows, browsers, iOS and Android.
 - **Project** holds the architecture plan, the rules for contributors and the changelog.

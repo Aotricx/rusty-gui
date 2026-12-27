@@ -90,7 +90,8 @@ impl ToneHistogram {
         for _ in 0..3 {
             let was = all.clone();
             for i in 1..BINS - 1 {
-                all[i] = std::array::from_fn(|n| (was[i - 1][n] + was[i][n] * 2 + was[i + 1][n]) / 4);
+                all[i] =
+                    std::array::from_fn(|n| (was[i - 1][n] + was[i][n] * 2 + was[i + 1][n]) / 4);
             }
         }
         // One flat wall must not press all the rest to the ground.
@@ -147,7 +148,12 @@ impl Widget for ToneHistogram {
                 .collect()
         };
         let colors = [p.danger, p.success, p.info];
-        let order = [(3, p.muted, 0.35), (0, colors[0], 0.34), (1, colors[1], 0.3), (2, colors[2], 0.38)];
+        let order = [
+            (3, p.muted, 0.35),
+            (0, colors[0], 0.34),
+            (1, colors[1], 0.3),
+            (2, colors[2], 0.38),
+        ];
         for (n, color, faint) in order {
             let top = line(n);
             let mut area = top.clone();
@@ -158,9 +164,17 @@ impl Widget for ToneHistogram {
         for (n, lost) in self.lost.into_iter().enumerate() {
             let side = s.s2;
             let y = r.y + s.s1_5;
-            let x = if n == 0 { r.x + s.s1_5 } else { r.right() - s.s1_5 };
+            let x = if n == 0 {
+                r.x + s.s1_5
+            } else {
+                r.right() - s.s1_5
+            };
             let d = if n == 0 { side } else { -side };
-            let mark = [Point::new(x, y), Point::new(x + d, y), Point::new(x, y + side)];
+            let mark = [
+                Point::new(x, y),
+                Point::new(x + d, y),
+                Point::new(x, y + side),
+            ];
             let ink = if lost > 0.005 { p.warning } else { p.border };
             c.fill_polygon(&mark, ink);
         }

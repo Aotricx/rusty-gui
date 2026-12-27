@@ -235,9 +235,7 @@ impl GradingWheels {
                 self.change(key - LEVEL, |t| t.level = v as f32, true);
             }
             Act::Step(key, by) => self.change(key, |t| t.amount += by as f32 * 0.05, true),
-            Act::End(key, last) => {
-                self.change(key, |t| t.amount = f32::from(u8::from(last)), true)
-            }
+            Act::End(key, last) => self.change(key, |t| t.amount = f32::from(u8::from(last)), true),
             Act::Set(key, v) => self.change(key, |t| t.amount = v as f32, true),
             Act::Press(_) => {}
         }
@@ -378,8 +376,16 @@ impl Widget for GradingWheels {
         let side = Self::side(r.width, ctx).min((r.height - target(ctx) * 2. - s.s4).max(1.));
         let head = target(ctx).max(font::line_height(t.type_scale.copy));
         let pixels = (side * 2.) as u32;
-        let gray = p.neutral_scale.step(if t.mode == crate::ThemeMode::Dark { 5 } else { 4 });
-        if self.disc.as_ref().is_none_or(|d| (d.1, d.2) != (gray, pixels)) {
+        let gray = p.neutral_scale.step(if t.mode == crate::ThemeMode::Dark {
+            5
+        } else {
+            4
+        });
+        if self
+            .disc
+            .as_ref()
+            .is_none_or(|d| (d.1, d.2) != (gray, pixels))
+        {
             let disc = Self::paint_disc(pixels.max(1), gray, t.mode == crate::ThemeMode::Dark);
             self.disc = Some((disc, gray, pixels));
         }
@@ -390,7 +396,8 @@ impl Widget for GradingWheels {
             for i in 0..3 {
                 let at = Rect::new(r.x + (wide + gap) * i as f32, r.y, wide, head);
                 let name = self.words.tones[i].as_str();
-                self.controls.add(TAB + i, at, name, Deed::Pick(i == self.shown), true);
+                self.controls
+                    .add(TAB + i, at, name, Deed::Pick(i == self.shown), true);
             }
         }
         self.wheels = [Rect::ZERO; 3];
@@ -410,7 +417,8 @@ impl Widget for GradingWheels {
             self.wheels[i] = wheel;
             let name = self.words.tones[i].clone();
             let deed = Deed::Turn([f64::from(tone.amount), 0., 1., 0.05], self.said(tone));
-            self.controls.add(WHEEL + i, wheel, name.as_str(), deed, true);
+            self.controls
+                .add(WHEEL + i, wheel, name.as_str(), deed, true);
             let far = side * 0.5 - s.s2;
             let a = tone.hue.to_radians();
             let o = wheel.center();
@@ -452,7 +460,11 @@ impl Widget for GradingWheels {
                     c.fill_rounded_rect(r, round, plate(look, p.surface, t));
                 }
                 ring(c, r, round, look, t);
-                let weight = if on { FontWeight::SemiBold } else { FontWeight::Medium };
+                let weight = if on {
+                    FontWeight::SemiBold
+                } else {
+                    FontWeight::Medium
+                };
                 let ink = if on { p.text } else { p.muted };
                 line_label(c, r, &self.words.tones[i], size, weight, ink, true);
             }
@@ -468,7 +480,15 @@ impl Widget for GradingWheels {
             }
             if !self.controls.has(TAB) {
                 let at = Rect::new(wheel.x, reset.y, reset.x - wheel.x, reset.height);
-                line_label(c, at, &self.words.tones[i], size, FontWeight::SemiBold, p.text, false);
+                line_label(
+                    c,
+                    at,
+                    &self.words.tones[i],
+                    size,
+                    FontWeight::SemiBold,
+                    p.text,
+                    false,
+                );
             }
             self.paint_wheel(c, i, ctx);
             let r = self.controls.rect(LEVEL + i);
@@ -483,7 +503,10 @@ impl Widget for GradingWheels {
             let (mid, x) = (way.center().x, a + (b - a) * (level * 0.5 + 0.5));
             let part = Rect::new(mid.min(x), way.y, (x - mid).abs(), way.height);
             c.fill_rounded_rect(part, round, p.text);
-            c.fill_rect(Rect::new(mid - 0.5, way.y - s.s1, 1., way.height + s.s2), p.border_strong);
+            c.fill_rect(
+                Rect::new(mid - 0.5, way.y - s.s1, 1., way.height + s.s2),
+                p.border_strong,
+            );
             knob(c, Point::new(x, r.center().y), s.s4, (look, p.text), t);
         }
     }
@@ -492,7 +515,11 @@ impl Widget for GradingWheels {
             if ctx.is_focused(self.id) {
                 if let Some(back) = undo_key(e) {
                     let done = if back { self.undo() } else { self.redo() };
-                    return if done { EventResponse::HANDLED_REPAINT } else { EventResponse::IGNORED };
+                    return if done {
+                        EventResponse::HANDLED_REPAINT
+                    } else {
+                        EventResponse::IGNORED
+                    };
                 }
                 let wheel = self.controls.focused().filter(|k| *k < 3);
                 if let (Some(i), Some((dx, dy))) = (wheel, arrow(key)) {

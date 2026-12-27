@@ -106,7 +106,7 @@ pub struct CurveTrack {
     color: Option<usize>,
 }
 impl CurveTrack {
-    /// A value from 0 to 1 with these keys.
+    /// A value from 0 to 1 with these keys. Keys beyond that make room for themselves.
     #[must_use]
     pub fn new(name: impl Into<String>, keys: impl IntoIterator<Item = CurveKey>) -> Self {
         let mut track = Self {
@@ -120,6 +120,10 @@ impl CurveTrack {
             color: None,
         };
         track.sort();
+        for key in &track.keys {
+            track.least = track.least.min(key.value);
+            track.most = track.most.max(key.value);
+        }
         track
     }
     /// Other ends of the value.
@@ -197,6 +201,10 @@ const ADD: usize = 0;
 const REMOVE: usize = 1;
 const UNDO: usize = 2;
 const REDO: usize = 3;
+/// What was before a hand came, which key was chosen, where the hand came down, the key it
+/// holds, and whether it has moved.
+type Pull = (Vec<CurveTrack>, Option<usize>, Point, CurveKey, bool);
+
 const POSITION: usize = 5;
 const HANDLE: usize = 6;
 const TRACK: usize = 20;
@@ -242,7 +250,7 @@ pub struct CurveEditor {
     chosen: Option<usize>,
     controls: Controls,
     tools: Tools,
-    pull: Option<(Vec<CurveTrack>, Option<usize>, Point, CurveKey, bool)>,
+    pull: Option<Pull>,
     changes: VecDeque<Option<f32>>,
     field: Rect,
 }
@@ -255,7 +263,11 @@ impl CurveEditor {
             tracks: tracks.into_iter().collect(),
             steps: Steps::new(),
             words: CurveWords::default(),
-            length: if length.is_finite() { length.max(0.01) } else { 1. },
+            length: if length.is_finite() {
+                length.max(0.01)
+            } else {
+                1.
+            },
             unit: " s".into(),
             high: 220.,
             grid: 0.,
@@ -397,7 +409,10 @@ impl CurveEditor {
     fn at(&self, track: &CurveTrack, time: f32, value: f32) -> Point {
         let r = self.field;
         let part = (value - track.least) / (track.most - track.least);
-        Point::new(r.x + time / self.length * r.width, r.bottom() - part * r.height)
+        Point::new(
+            r.x + time / self.length * r.width,
+            r.bottom() - part * r.height,
+        )
     }
     fn caught(&self, time: f32) -> f32 {
         let time = if self.grid > 0. {
@@ -607,7 +622,9 @@ impl CurveEditor {
         let track = self.tracks.get(self.active);
         let own = track.and_then(|t| Some((self.chosen?, t.keys.len())));
         let on = own.is_some_and(|(i, count)| i + 1 < count);
-        let shape = track.and_then(|t| t.keys.get(self.chosen?)).map(|k| k.shape);
+        let shape = track
+            .and_then(|t| t.keys.get(self.chosen?))
+            .map(|k| k.shape);
         for (i, sign) in SHAPES.into_iter().enumerate() {
             let one = Tool::new(SHAPE + i, sign, &self.words.shapes[i], on);
             let one = one.on(on && shape == Some(CurveShape::ALL[i]));
@@ -641,7 +658,11 @@ impl CurveEditor {
         let size = t.type_scale.label;
         for i in 0..=4 {
             let y = (r.y + r.height * i as f32 / 4.).round();
-            let ink = if i == 0 || i == 4 { p.border } else { p.border_subtle };
+            let ink = if i == 0 || i == 4 {
+                p.border
+            } else {
+                p.border_subtle
+            };
             c.fill_rect(Rect::new(r.x, y, r.width, 1.), ink);
         }
         let step = mark_step(
@@ -653,7 +674,10 @@ impl CurveEditor {
             let x = (r.x + time / self.length * r.width).round();
             c.fill_rect(Rect::new(x, r.y, 1., r.height), p.border_subtle);
             let words = format!("{}{}", (time * 100.).round() / 100., self.unit);
-            let wide = font::measure_text(&words, size, FontWeight::Regular).width.ceil() + 1.;
+            let wide = font::measure_text(&words, size, FontWeight::Regular)
+                .width
+                .ceil()
+                + 1.;
             let x = (x - wide * 0.5).clamp(r.x - s.s1_5, r.right() + s.s1_5 - wide);
             let at = Rect::new(x, r.bottom() + s.s2, wide, font::line_height(size));
             line_label(c, at, &words, size, FontWeight::Regular, p.muted, true);
@@ -682,10 +706,17 @@ impl CurveEditor {
                 }
                 sharp.push(point);
             }
-            let ink = if on { color } else { color.mix(p.surface, 0.55) };
+            let ink = if on {
+                color
+            } else {
+                color.mix(p.surface, 0.55)
+            };
             if on {
                 let mut area = sharp.clone();
-                area.extend([Point::new(r.right(), r.bottom()), Point::new(r.x, r.bottom())]);
+                area.extend([
+                    Point::new(r.right(), r.bottom()),
+                    Point::new(r.x, r.bottom()),
+                ]);
                 c.fill_polygon(&area, color.with_alpha(0.1));
             }
             trace(c, &sharp, if on { 2.25 } else { 1.5 }, ink);
@@ -732,11 +763,16 @@ impl CurveEditor {
             if on {
                 let words = format!("{}", (key.value * 100.).round() / 100.);
                 let size = t.type_scale.label;
-                let wide = font::measure_text(&words, size, FontWeight::SemiBold).width.ceil();
+                let wide = font::measure_text(&words, size, FontWeight::SemiBold)
+                    .width
+                    .ceil();
                 let high = font::line_height(size);
                 let above = o.y - self.field.y > high + s.s4;
                 let y = if above { o.y - s.s3 - high } else { o.y + s.s3 };
-                let at = kept(Rect::new(o.x - wide * 0.5 - s.s1_5, y, wide + s.s3, high), self.field);
+                let at = kept(
+                    Rect::new(o.x - wide * 0.5 - s.s1_5, y, wide + s.s3, high),
+                    self.field,
+                );
                 c.fill_rounded_rect(at, CornerRadii::all(t.radii.xs), p.text);
                 line_label(c, at, &words, size, FontWeight::SemiBold, p.bg, true);
             }
@@ -751,9 +787,15 @@ impl Widget for CurveEditor {
         let s = ctx.theme.spacing;
         let wide = c.max_width.min(s.s8 * 28.);
         let tools = Tools::height(&self.tool_list(), wide, ctx);
-        let chips = self.chips(wide, ctx).last().map_or(0., |r| r.bottom() + s.s2);
+        let chips = self
+            .chips(wide, ctx)
+            .last()
+            .map_or(0., |r| r.bottom() + s.s2);
         let below = target(ctx).max(s.s8);
-        c.constrain(Size::new(wide, tools + s.s2 + chips + s.s3 + self.high + below))
+        c.constrain(Size::new(
+            wide,
+            tools + s.s2 + chips + s.s3 + self.high + below,
+        ))
     }
     fn fills_width(&self) -> bool {
         true
@@ -771,13 +813,19 @@ impl Widget for CurveEditor {
         for (i, at) in self.chips(r.width, ctx).into_iter().enumerate() {
             let at = Rect::new(r.x + at.x, top + at.y, at.width, at.height);
             let name = self.tracks[i].name.as_str();
-            self.controls.add(TRACK + i, at, name, Deed::Pick(i == self.active), true);
+            self.controls
+                .add(TRACK + i, at, name, Deed::Pick(i == self.active), true);
         }
         if let Some(last) = self.chips(r.width, ctx).last() {
             top += last.bottom() + s.s2;
         }
         let below = target(ctx).max(s.s8);
-        let field = Rect::new(r.x + s.s3, top + s.s3, r.width - s.s6, r.bottom() - below - top - s.s3);
+        let field = Rect::new(
+            r.x + s.s3,
+            top + s.s3,
+            r.width - s.s6,
+            r.bottom() - below - top - s.s3,
+        );
         self.field = Rect::new(field.x, field.y, field.width.max(1.), field.height.max(1.));
         let least = target(ctx);
         if let Some(bend) = self.bend() {
@@ -799,8 +847,19 @@ impl Widget for CurveEditor {
                 let name = self.words.key.replace("{track}", &track.name);
                 let name = name.replace("{time}", &self.time_said(key.time));
                 let name = name.replace("{value}", &value);
-                let now = [key.value, track.least, track.most, (track.most - track.least) * 0.02];
-                self.controls.add(KEY + i, at, name, Deed::Turn(now.map(f64::from), value), true);
+                let now = [
+                    key.value,
+                    track.least,
+                    track.most,
+                    (track.most - track.least) * 0.02,
+                ];
+                self.controls.add(
+                    KEY + i,
+                    at,
+                    name,
+                    Deed::Turn(now.map(f64::from), value),
+                    true,
+                );
                 self.controls.exact(around(o, s.s5));
                 self.controls.among(self.chosen == Some(i));
                 self.controls.grip(at);
@@ -809,7 +868,8 @@ impl Widget for CurveEditor {
         let bar = Rect::new(self.field.x, r.bottom() - below, self.field.width, below);
         let now = [self.position, 0., self.length, self.step()].map(f64::from);
         let deed = Deed::Turn(now, self.time_said(self.position));
-        self.controls.add(POSITION, bar, self.words.position.as_str(), deed, true);
+        self.controls
+            .add(POSITION, bar, self.words.position.as_str(), deed, true);
         self.controls.grip(bar);
         let nodes = self.controls.nodes();
         frame(self.id, &self.words.name, r, nodes).with_contrast(p.text, p.bg, false)
@@ -826,7 +886,11 @@ impl Widget for CurveEditor {
             let look = self.controls.look(self.id, TRACK + i, ctx);
             let round = CornerRadii::all(t.radii.control().min(r.height * 0.5));
             let on = i == self.active;
-            let fill = if on { p.selected } else { plate(look, p.surface, t) };
+            let fill = if on {
+                p.selected
+            } else {
+                plate(look, p.surface, t)
+            };
             c.fill_rounded_rect(r, round, fill);
             let edge = if on { p.border_strong } else { p.border };
             c.stroke_rounded_rect(r, round, t.border_width(), edge);
@@ -840,12 +904,20 @@ impl Widget for CurveEditor {
         let ground = self.field.inflate(s.s3);
         let ground = Rect::new(ground.x, ground.y, ground.width, ground.height - s.s2);
         well(c, ground, t);
-        c.push_clip(Rect::new(ground.x, ground.y, ground.width, ground.height + s.s8 * 2.));
+        c.push_clip(Rect::new(
+            ground.x,
+            ground.y,
+            ground.width,
+            ground.height + s.s8 * 2.,
+        ));
         self.paint_curves(c, ctx);
         c.pop_clip();
         let x = self.field.x + self.position / self.length * self.field.width;
         let look = self.controls.look(self.id, POSITION, ctx);
-        c.fill_rect(Rect::new(x - 0.75, ground.y, 1.5, ground.height + s.s1), p.text);
+        c.fill_rect(
+            Rect::new(x - 0.75, ground.y, 1.5, ground.height + s.s1),
+            p.text,
+        );
         for (i, track) in self.tracks.iter().enumerate() {
             let o = self.at(track, self.position, track.sample(self.position));
             let color = data_color(t, track.color.unwrap_or(i));

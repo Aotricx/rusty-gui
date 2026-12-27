@@ -96,10 +96,13 @@ const SUN: Glyph = Glyph::Lines(
 const HALF: Glyph =
     Glyph::Lines("M12 20A8 8 0 1 0 12 4A8 8 0 0 0 12 20ZM12 4V20M12 8H18.9M12 12H20M12 16H18.9");
 const BRIGHT: Glyph = Glyph::Lines("M12 5A7 7 0 0 1 12 19ZM9 5H4M8 9.7H3M8 14.3H3M9 19H4");
-const DEEP: Glyph = Glyph::Lines("M12 5A7 7 0 0 1 12 19ZM14 6V18M16.5 7.5V16.5M9 7L4 5M8 12H3M9 17L4 19");
+const DEEP: Glyph =
+    Glyph::Lines("M12 5A7 7 0 0 1 12 19ZM14 6V18M16.5 7.5V16.5M9 7L4 5M8 12H3M9 17L4 19");
 const HEAT: Glyph =
     Glyph::Lines("M10 13.5V5.5A2 2 0 0 1 14 5.5V13.5A4 4 0 1 1 10 13.5ZM12 9V17M17 6H20M17 9.5H19");
-const DROP: Glyph = Glyph::Lines("M12 3.5C15.5 8 18 11 18 14.3A6 6 0 0 1 6 14.3C6 11 8.5 8 12 3.5ZM9 14.5A3 3 0 0 0 12 17.5");
+const DROP: Glyph = Glyph::Lines(
+    "M12 3.5C15.5 8 18 11 18 14.3A6 6 0 0 1 6 14.3C6 11 8.5 8 12 3.5ZM9 14.5A3 3 0 0 0 12 17.5",
+);
 const HUES: Glyph = Glyph::Lines(
     "M9 15A5 5 0 1 0 9 5A5 5 0 0 0 9 15ZM15 15A5 5 0 1 0 15 5A5 5 0 0 0 15 15ZM12 20A5 5 0 1 0 12 10A5 5 0 0 0 12 20Z",
 );
@@ -167,7 +170,9 @@ impl AdjustStrip {
             "Vignette",
         ];
         let signs = [SUN, HALF, BRIGHT, DEEP, HEAT, DROP, HUES, PRINT, CORNERS];
-        let all = PhotoSetting::ALL.into_iter().zip(names.into_iter().zip(signs));
+        let all = PhotoSetting::ALL
+            .into_iter()
+            .zip(names.into_iter().zip(signs));
         Self::new(all.map(|(what, (name, sign))| {
             let mut one = Adjustment::new(name).with_value(look.get(what) * 100.);
             one.sign = Sign::Glyph(sign);
@@ -316,7 +321,8 @@ impl Widget for AdjustStrip {
     fn measure(&self, c: Constraints, ctx: &UiContext<'_>) -> Size {
         let (t, s) = (ctx.theme, ctx.theme.spacing);
         let words = font::line_height(t.type_scale.label);
-        let high = Self::dial_side(ctx) + s.s1 + words + s.s2 + words + s.s1 + t.control_heights.touch;
+        let high =
+            Self::dial_side(ctx) + s.s1 + words + s.s2 + words + s.s1 + t.control_heights.touch;
         let whole = Self::cell(ctx) * self.all.len() as f32;
         c.constrain(Size::new(whole.max(s.s8 * 8.).min(c.max_width), high))
     }
@@ -340,7 +346,10 @@ impl Widget for AdjustStrip {
         for (i, one) in self.all.iter().enumerate() {
             let x = left + cell * i as f32;
             let at = Rect::new(x + (cell - side) * 0.5, r.y, side, side);
-            let Some(shown) = at.intersection(&self.row).filter(|s| s.width >= target(ctx) - 0.5) else {
+            let Some(shown) = at
+                .intersection(&self.row)
+                .filter(|s| s.width >= target(ctx) - 0.5)
+            else {
                 continue;
             };
             let name = format!("{} {}", one.name, one.said());
@@ -353,7 +362,8 @@ impl Widget for AdjustStrip {
         if let Some(one) = self.all.get(self.chosen) {
             let now = [one.value, one.least, one.most, one.step].map(f64::from);
             let deed = Deed::Turn(now, one.said());
-            self.controls.add(RULE, self.line, one.name.as_str(), deed, true);
+            self.controls
+                .add(RULE, self.line, one.name.as_str(), deed, true);
             self.controls.grip(self.line);
         }
         let nodes = self.controls.nodes();
@@ -376,7 +386,11 @@ impl Widget for AdjustStrip {
             let on = i == self.chosen;
             let changed = one.value != one.rest;
             self.paint_dial(c, r, one, (on, look), t);
-            let weight = if on { FontWeight::SemiBold } else { FontWeight::Medium };
+            let weight = if on {
+                FontWeight::SemiBold
+            } else {
+                FontWeight::Medium
+            };
             let ink = if on || changed { p.text } else { p.muted };
             let at = Rect::new(column.x + 1., r.bottom() + s.s1, cell - 2., words);
             line_label(c, at, &one.name, size, weight, ink, true);
@@ -384,16 +398,31 @@ impl Widget for AdjustStrip {
         c.pop_clip();
         if let Some(one) = self.all.get(self.chosen) {
             let look = self.controls.look(self.id, RULE, ctx);
-            let at = Rect::new(self.line.x, self.line.y - s.s1 - words, self.line.width, words);
+            let at = Rect::new(
+                self.line.x,
+                self.line.y - s.s1 - words,
+                self.line.width,
+                words,
+            );
             line_label(c, at, &one.said(), size, FontWeight::SemiBold, p.text, true);
-            rule(c, self.line, [one.value, one.least, one.most, one.step], look, t);
+            rule(
+                c,
+                self.line,
+                [one.value, one.least, one.most, one.step],
+                look,
+                t,
+            );
         }
     }
     fn handle_event(&mut self, e: &Event, ctx: &UiContext<'_>) -> EventResponse {
         const DONE: EventResponse = EventResponse::HANDLED_REPAINT;
         match *e {
             Event::Scroll { pos, .. } if self.row.contains_half_open(pos) => {
-                return if self.slide.scroll(e) { DONE } else { EventResponse::IGNORED };
+                return if self.slide.scroll(e) {
+                    DONE
+                } else {
+                    EventResponse::IGNORED
+                };
             }
             Event::MultiClick { pos, count: 2, .. } if self.controls.at(pos) == Some(RULE) => {
                 let before = self.pull.take().map_or_else(|| self.all.clone(), |p| p.0);
@@ -420,7 +449,14 @@ impl Widget for AdjustStrip {
     craft_access!();
 }
 impl AdjustStrip {
-    fn paint_dial(&self, c: &mut Canvas<'_>, r: Rect, one: &Adjustment, (on, look): (bool, Look), t: &Theme) {
+    fn paint_dial(
+        &self,
+        c: &mut Canvas<'_>,
+        r: Rect,
+        one: &Adjustment,
+        (on, look): (bool, Look),
+        t: &Theme,
+    ) {
         use std::f32::consts::{PI, TAU};
         let (p, s) = (&t.palette, t.spacing);
         let o = r.center();
@@ -428,11 +464,19 @@ impl AdjustStrip {
         let wide = s.s0_5 * 1.25;
         let round = CornerRadii::all(r.width * 0.5);
         let at = around(o, far * 2.);
-        c.fill_rounded_rect(at, round, plate(look, if on { p.selected } else { p.surface }, t));
+        c.fill_rounded_rect(
+            at,
+            round,
+            plate(look, if on { p.selected } else { p.surface }, t),
+        );
         c.stroke_rounded_rect(at, round, wide, p.surface_sunken.mix(p.border, 0.7));
         // The ring fills from the top: to the right for more, to the left for less.
         let (from, to) = (one.part(one.rest), one.part(one.value));
-        let sweep = if one.rest > one.least && one.rest < one.most { TAU } else { TAU * 0.999 };
+        let sweep = if one.rest > one.least && one.rest < one.most {
+            TAU
+        } else {
+            TAU * 0.999
+        };
         let turn = (to - from) * sweep;
         if turn.abs() > 0.01 {
             let n = (turn.abs() * 10.).ceil().max(2.) as usize;
@@ -447,11 +491,29 @@ impl AdjustStrip {
             trace(c, &arc, wide, ink);
         }
         ring(c, at, round, look, t);
-        let ink = if on || one.value != one.rest { p.text } else { p.muted };
+        let ink = if on || one.value != one.rest {
+            p.text
+        } else {
+            p.muted
+        };
         match &one.sign {
-            Sign::Glyph(sign) => glyph(c, middle(r, s.s5), *sign, t.border_width().max(1.) * 1.5, ink),
+            Sign::Glyph(sign) => glyph(
+                c,
+                middle(r, s.s5),
+                *sign,
+                t.border_width().max(1.) * 1.5,
+                ink,
+            ),
             Sign::Words(words) => {
-                line_label(c, r, words, t.type_scale.copy_lg, FontWeight::SemiBold, ink, true);
+                line_label(
+                    c,
+                    r,
+                    words,
+                    t.type_scale.copy_lg,
+                    FontWeight::SemiBold,
+                    ink,
+                    true,
+                );
             }
         }
     }

@@ -47,7 +47,9 @@ impl StickerShape {
         match self {
             Self::Circle => ring(120, &|_| 1.),
             Self::Seal => ring(360, &|a| 0.955 + 0.045 * (a * 20.).cos()),
-            Self::Flower => ring(360, &|a| 0.86 + 0.14 * ((a + PI * 0.5) * 4.).cos().abs().sqrt()),
+            Self::Flower => ring(360, &|a| {
+                0.86 + 0.14 * ((a + PI * 0.5) * 4.).cos().abs().sqrt()
+            }),
             Self::Six => {
                 let side = |a: f32| {
                     let k = PI / 3.;
@@ -114,14 +116,26 @@ impl StickerSign {
     /// Filled areas on a field of 24 by 24.
     fn data(self) -> Glyph {
         Glyph::Shape(match self {
-            Self::Peaks => "M1.5 20L9 7.5L12.4 13.2L14.6 9.8L22.5 20ZM18 8.4A2.7 2.7 0 1 0 18 3A2.7 2.7 0 0 0 18 8.4Z",
+            Self::Peaks => {
+                "M1.5 20L9 7.5L12.4 13.2L14.6 9.8L22.5 20ZM18 8.4A2.7 2.7 0 1 0 18 3A2.7 2.7 0 0 0 18 8.4Z"
+            }
             Self::Boat => "M11 2.5V14.5H3.5ZM12.8 5.5L20 14.5H12.8ZM2.5 16.3H21.5L18.6 21H5.4Z",
-            Self::Leaf => "M20.5 3.5C9.5 3.5 4 8.6 4 14.8C4 16.2 4.3 17.4 4.8 18.4L2.8 21L4.2 22L6.2 19.6C12.8 23 20.5 17.4 20.5 3.5Z",
+            Self::Leaf => {
+                "M20.5 3.5C9.5 3.5 4 8.6 4 14.8C4 16.2 4.3 17.4 4.8 18.4L2.8 21L4.2 22L6.2 19.6C12.8 23 20.5 17.4 20.5 3.5Z"
+            }
             Self::Flash => "M13.8 1.8L4.6 13.6H10.8L9.4 22.2L19.4 9.6H12.8Z",
-            Self::Star => "M12 2L15 8.6L22.2 9.4L16.8 14.2L18.4 21.3L12 17.6L5.6 21.3L7.2 14.2L1.8 9.4L9 8.6Z",
-            Self::Cup => "M4 8H17.5V9.5H18.5A3.3 3.3 0 0 1 18.5 16.1H16.9A6 6 0 0 1 11.5 19.5H10A6 6 0 0 1 4 13.5ZM3.5 20.6H18V22H3.5ZM8 6.4C6.8 4.9 9.2 4 8 2H9.4C10.6 4 8.2 4.9 9.4 6.4ZM12 6.4C10.8 4.9 13.2 4 12 2H13.4C14.6 4 12.2 4.9 13.4 6.4Z",
-            Self::Note => "M9 4.6L20 2.4V15.8A3.4 2.8 0 1 1 18 13.3V7L11 8.4V18.2A3.4 2.8 0 1 1 9 15.7Z",
-            Self::Paw => "M12 11C15.2 11 18.4 14.8 18.4 18C18.4 20.4 16.6 21.4 14.8 21C13 20.6 11 20.6 9.2 21C7.4 21.4 5.6 20.4 5.6 18C5.6 14.8 8.8 11 12 11ZM8.8 9.6A2.2 2.9 0 1 0 8.8 3.8A2.2 2.9 0 0 0 8.8 9.6ZM15.2 9.6A2.2 2.9 0 1 0 15.2 3.8A2.2 2.9 0 0 0 15.2 9.6ZM4.4 14A2 2.6 0 1 0 4.4 8.8A2 2.6 0 0 0 4.4 14ZM19.6 14A2 2.6 0 1 0 19.6 8.8A2 2.6 0 0 0 19.6 14Z",
+            Self::Star => {
+                "M12 2L15 8.6L22.2 9.4L16.8 14.2L18.4 21.3L12 17.6L5.6 21.3L7.2 14.2L1.8 9.4L9 8.6Z"
+            }
+            Self::Cup => {
+                "M4 8H17.5V9.5H18.5A3.3 3.3 0 0 1 18.5 16.1H16.9A6 6 0 0 1 11.5 19.5H10A6 6 0 0 1 4 13.5ZM3.5 20.6H18V22H3.5ZM8 6.4C6.8 4.9 9.2 4 8 2H9.4C10.6 4 8.2 4.9 9.4 6.4ZM12 6.4C10.8 4.9 13.2 4 12 2H13.4C14.6 4 12.2 4.9 13.4 6.4Z"
+            }
+            Self::Note => {
+                "M9 4.6L20 2.4V15.8A3.4 2.8 0 1 1 18 13.3V7L11 8.4V18.2A3.4 2.8 0 1 1 9 15.7Z"
+            }
+            Self::Paw => {
+                "M12 11C15.2 11 18.4 14.8 18.4 18C18.4 20.4 16.6 21.4 14.8 21C13 20.6 11 20.6 9.2 21C7.4 21.4 5.6 20.4 5.6 18C5.6 14.8 8.8 11 12 11ZM8.8 9.6A2.2 2.9 0 1 0 8.8 3.8A2.2 2.9 0 0 0 8.8 9.6ZM15.2 9.6A2.2 2.9 0 1 0 15.2 3.8A2.2 2.9 0 0 0 15.2 9.6ZM4.4 14A2 2.6 0 1 0 4.4 8.8A2 2.6 0 0 0 4.4 14ZM19.6 14A2 2.6 0 1 0 19.6 8.8A2 2.6 0 0 0 19.6 14Z"
+            }
         })
     }
 }
@@ -203,7 +217,13 @@ impl Sticker {
         // The paper it is cut from, thicker at the bottom where the light does not reach.
         let paper = side * 0.035;
         let k = far - paper;
-        edge_of(c, k, side * 0.012, paper * 2., Color::BLACK.with_alpha(0.16));
+        edge_of(
+            c,
+            k,
+            side * 0.012,
+            paper * 2.,
+            Color::BLACK.with_alpha(0.16),
+        );
         edge_of(c, k, 0., paper * 2., Color::WHITE);
         edge_of(c, k * 0.985, 0., side * 0.006, edge);
         let mut ring = at(k * 0.925, 0.);
@@ -217,7 +237,10 @@ impl Sticker {
         // The sign takes the color that can be told from the field.
         let sign = [edge, ink]
             .into_iter()
-            .max_by(|a, b| a.contrast_ratio(middle).total_cmp(&b.contrast_ratio(middle)))
+            .max_by(|a, b| {
+                a.contrast_ratio(middle)
+                    .total_cmp(&b.contrast_ratio(middle))
+            })
             .unwrap_or(ink);
         glyph(c, around(o, field * k * 1.24), self.sign.data(), 1., sign);
         let size = k * 0.185 * (out / 0.735);
@@ -235,14 +258,25 @@ impl Sticker {
         let shine: Vec<Point> = (0..=40)
             .map(|i| {
                 let a = PI + (i as f32 / 40.) * PI * 0.55 + 0.2;
-                Point::new(o.x + a.cos() * field * k * 0.9, o.y + a.sin() * field * k * 0.9)
+                Point::new(
+                    o.x + a.cos() * field * k * 0.9,
+                    o.y + a.sin() * field * k * 0.9,
+                )
             })
             .collect();
         trace(c, &shine, side * 0.012, Color::WHITE.with_alpha(0.28));
     }
 }
 /// Words along a circle, each letter upright on it. Long ones get smaller until they fit.
-fn bend_words(c: &mut Canvas<'_>, words: &str, o: Point, r: f32, size: f32, below: bool, ink: Color) {
+fn bend_words(
+    c: &mut Canvas<'_>,
+    words: &str,
+    o: Point,
+    r: f32,
+    size: f32,
+    below: bool,
+    ink: Color,
+) {
     let words = crate::untrusted::display_text(words.trim());
     let weight = FontWeight::Bold;
     let wide = |size: f32| -> (Vec<(String, f32)>, f32) {
@@ -274,7 +308,13 @@ fn bend_words(c: &mut Canvas<'_>, words: &str, o: Point, r: f32, size: f32, belo
         };
         let own = Rect::new(at.x - w * 0.5, at.y - high * 0.5, w, high);
         c.draw_rotated(around(at, high * 1.6), at, turn, 1., |c| {
-            c.draw_text(&one, Point::new(own.x + size * 0.045, own.y), size, weight, ink);
+            c.draw_text(
+                &one,
+                Point::new(own.x + size * 0.045, own.y),
+                size,
+                weight,
+                ink,
+            );
         });
     }
 }
@@ -302,8 +342,17 @@ impl Default for StickerWords {
             tools: ["Undo", "Redo"].map(Into::into),
             fields: ["Words above", "Words below"].map(Into::into),
             shapes: ["Circle", "Seal", "Flower", "Six sides", "Shield", "Heart"].map(Into::into),
-            signs: ["Mountains", "Boat", "Leaf", "Flash", "Star", "Cup", "Note", "Paw"]
-                .map(Into::into),
+            signs: [
+                "Mountains",
+                "Boat",
+                "Leaf",
+                "Flash",
+                "Star",
+                "Cup",
+                "Note",
+                "Paw",
+            ]
+            .map(Into::into),
             colors: "Colors {}".into(),
         }
     }
@@ -354,11 +403,22 @@ impl Board {
     /// even, and fill the width of a phone.
     fn row(count: usize, wide: f32, ctx: &UiContext<'_>) -> (usize, f32, f32) {
         let s = ctx.theme.spacing;
-        let (side, gap) = (Self::side(ctx), if ctx.compact { s.touch_gap } else { s.s1 });
+        let (side, gap) = (
+            Self::side(ctx),
+            if ctx.compact { s.touch_gap } else { s.s1 },
+        );
         let most = (((wide + gap) / (side + gap)).floor() as usize).clamp(1, count.max(1));
         let per = count.div_ceil(count.div_ceil(most)).max(1);
         let full = (wide + gap) / per as f32 - gap;
-        (per, if ctx.compact { full } else { side.max(full.min(side * 1.4)) }, gap)
+        (
+            per,
+            if ctx.compact {
+                full
+            } else {
+                side.max(full.min(side * 1.4))
+            },
+            gap,
+        )
     }
     fn fields_high(ctx: &UiContext<'_>) -> f32 {
         let (t, s) = (ctx.theme, ctx.theme.spacing);
@@ -395,8 +455,18 @@ impl Board {
         self.picture = Rect::new(left, top, side, side);
         let icon = Glyph::Icon;
         let list = vec![
-            Tool::new(UNDO, icon(IconName::Undo), &self.words.tools[0], self.can[0]),
-            Tool::new(REDO, icon(IconName::Redo), &self.words.tools[1], self.can[1]),
+            Tool::new(
+                UNDO,
+                icon(IconName::Undo),
+                &self.words.tools[0],
+                self.can[0],
+            ),
+            Tool::new(
+                REDO,
+                icon(IconName::Redo),
+                &self.words.tools[1],
+                self.can[1],
+            ),
         ];
         let gap = Tools::gap(ctx);
         let row_wide = tools_high * 2. + gap;
@@ -514,15 +584,19 @@ impl Widget for Board {
         let rows = [(SHAPE, 6), (SIGN, 8), (COLORS, 8)];
         let palettes = Sticker::palettes();
         for (base, count) in rows {
-            for i in 0..count {
+            for (i, palette) in palettes.iter().enumerate().take(count) {
                 let r = self.controls.rect(base + i);
                 let look = self.controls.look(self.id, base + i, ctx);
                 let on = match base {
                     SHAPE => StickerShape::ALL[i] == self.sticker.shape,
                     SIGN => StickerSign::ALL[i] == self.sticker.sign,
-                    _ => palettes[i] == self.sticker.colors,
+                    _ => *palette == self.sticker.colors,
                 };
-                let fill = if on { p.selected } else { plate(look, p.surface, t) };
+                let fill = if on {
+                    p.selected
+                } else {
+                    plate(look, p.surface, t)
+                };
                 c.fill_rounded_rect(r, round, fill);
                 let edge = if on { p.accent } else { p.border };
                 let width = if on { t.focus_width } else { t.border_width() };
@@ -544,7 +618,7 @@ impl Widget for Board {
                         glyph(c, middle(r, s.s6), StickerSign::ALL[i].data(), 1., ink);
                     }
                     _ => {
-                        let [edge, middle, words] = palettes[i];
+                        let [edge, middle, words] = *palette;
                         c.fill_circle(o, r.height * 0.32, p.border_strong);
                         c.fill_circle(o, r.height * 0.32 - 1., edge);
                         c.fill_circle(o, r.height * 0.2, words);
@@ -626,7 +700,11 @@ impl StickerMaker {
     fn name_fields(&mut self) {
         let words = &self.board.words.fields;
         self.fields = [0, 1].map(|i| TextBox::new().with_label(words[i].as_str()));
-        for (field, value) in self.fields.iter_mut().zip([&self.now.top, &self.now.bottom]) {
+        for (field, value) in self
+            .fields
+            .iter_mut()
+            .zip([&self.now.top, &self.now.bottom])
+        {
             field.set_value(value.as_str());
         }
     }
@@ -651,7 +729,11 @@ impl StickerMaker {
 
     fn restored(&mut self) {
         self.board.sticker = self.now.clone();
-        for (field, value) in self.fields.iter_mut().zip([&self.now.top, &self.now.bottom]) {
+        for (field, value) in self
+            .fields
+            .iter_mut()
+            .zip([&self.now.top, &self.now.bottom])
+        {
             if field.value() != value.as_str() {
                 field.set_value(value.as_str());
             }
@@ -714,7 +796,12 @@ impl Widget for StickerMaker {
         let mut y = self.board.fields.y;
         let mut nodes = Vec::new();
         for (i, field) in self.fields.iter_mut().enumerate() {
-            let at = Rect::new(self.board.fields.x, y + words, self.board.fields.width, high);
+            let at = Rect::new(
+                self.board.fields.x,
+                y + words,
+                self.board.fields.width,
+                high,
+            );
             let own = self.router.child_ctx(self.id, &i, field.id(), ctx);
             nodes.push(field.layout(at, &own));
             y += words + high + s.s3;
@@ -755,15 +842,19 @@ impl Widget for StickerMaker {
         let in_text = self.router.focused().is_some_and(|i| *i < BOARD);
         if let (Some(back), true, false) = (undo_key(e), ctx.is_focused(self.id), in_text) {
             let done = if back { self.undo() } else { self.redo() };
-            return if done { EventResponse::HANDLED_REPAINT } else { EventResponse::IGNORED };
+            return if done {
+                EventResponse::HANDLED_REPAINT
+            } else {
+                EventResponse::IGNORED
+            };
         }
         let all = self.board.fields;
         let ground = Rect::new(all.x - 1e4, all.y - 1e4, 3e4, 3e4);
         let [a, b] = &mut self.fields;
         let mut items = [
+            RouteItem::leaf(BOARD, ground, &mut self.board),
             RouteItem::leaf(0, a.bounds(), a),
             RouteItem::leaf(1, b.bounds(), b),
-            RouteItem::leaf(BOARD, ground, &mut self.board),
         ];
         let mut response = self.router.route(self.id, &mut items, e, ctx);
         let before = self.now.clone();

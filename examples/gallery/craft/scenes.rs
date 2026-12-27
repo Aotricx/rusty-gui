@@ -28,7 +28,10 @@ fn sky(c: &mut Canvas<'_>, marks: &[(f32, Color)]) {
         let k = (k - a.0) / (b.0 - a.0).max(1e-3);
         // Down to the end, so that no line shows between two rows at any scale.
         let y = y as f32;
-        c.fill_rect(Rect::new(0., y, WIDE, HIGH - y), a.1.mix(b.1, k.clamp(0., 1.)));
+        c.fill_rect(
+            Rect::new(0., y, WIDE, HIGH - y),
+            a.1.mix(b.1, k.clamp(0., 1.)),
+        );
     }
 }
 /// A light that gets weaker outwards.
@@ -76,7 +79,10 @@ fn pine(c: &mut Canvas<'_>, x: f32, floor: f32, high: f32, color: Color) {
     for i in 0..4 {
         let k = i as f32 / 4.;
         let w = high * (0.13 + 0.17 * k);
-        let (a, b) = (floor - high * (1. - k * 0.75), floor - high * (0.62 - k * 0.62));
+        let (a, b) = (
+            floor - high * (1. - k * 0.75),
+            floor - high * (0.62 - k * 0.62),
+        );
         c.fill_polygon(&[at(x, a), at(x + w, b), at(x - w, b)], color);
     }
 }
@@ -100,7 +106,11 @@ fn boat(c: &mut Canvas<'_>, t: f32) {
         let x = (chance(i + 3) * 520. + t * (3. + i as f32)) % 560. - 60.;
         let long = 60. + chance(i + 40) * 90.;
         let r = Rect::new(x, y, long, 4. + chance(i) * 5.);
-        c.fill_rounded_rect(r, CornerRadii::all(4.), ink(0.8, 0.12, 30.).with_alpha(0.35));
+        c.fill_rounded_rect(
+            r,
+            CornerRadii::all(4.),
+            ink(0.8, 0.12, 30.).with_alpha(0.35),
+        );
     }
     hills(c, sea, 13., 2.4, ink(0.5, 0.09, 310.));
     for y in sea as i32..HIGH as i32 {
@@ -115,7 +125,11 @@ fn boat(c: &mut Canvas<'_>, t: f32) {
         let sway = (i as f32 * 1.9 + t * 2.4).sin() * (4. + k * 16.);
         let w = 26. + k * 34. * chance(i + 9);
         let r = Rect::new(sun.x + sway - w * 0.5, y, w, 1.4 + k * 1.2);
-        c.fill_rounded_rect(r, CornerRadii::all(1.), ink(0.95, 0.1, 84.).with_alpha(0.75 - k * 0.45));
+        c.fill_rounded_rect(
+            r,
+            CornerRadii::all(1.),
+            ink(0.95, 0.1, 84.).with_alpha(0.75 - k * 0.45),
+        );
     }
     let x = 96. + t * 13.;
     let y = sea + 26. + (t * 1.7).sin() * 1.6;
@@ -123,17 +137,35 @@ fn boat(c: &mut Canvas<'_>, t: f32) {
     let dark = ink(0.24, 0.05, 290.);
     for i in 0..8 {
         let k = i as f32;
-        let r = Rect::new(x - 26. + (k + t * 2.).sin() * 4., y + 13. + k * 4., 56. - k * 5., 2.);
+        let r = Rect::new(
+            x - 26. + (k + t * 2.).sin() * 4.,
+            y + 13. + k * 4.,
+            56. - k * 5.,
+            2.,
+        );
         c.fill_rect(r, dark.with_alpha(0.34 - k * 0.04));
     }
-    let hull = [at(x - 32., y), at(x + 36., y), at(x + 23., y + 12.), at(x - 24., y + 12.)];
+    let hull = [
+        at(x - 32., y),
+        at(x + 36., y),
+        at(x + 23., y + 12.),
+        at(x - 24., y + 12.),
+    ];
     c.fill_polygon(&hull, dark);
     c.fill_rect(Rect::new(x - 30., y + 1.5, 62., 1.6), ink(0.86, 0.1, 60.));
     let top = at(x + lean + 2., y - 74.);
     c.draw_line(at(x + 2., y), top, 2., dark);
-    let main = [at(x + 5., y - 5.), at(top.x + 1., top.y + 3.), at(x + 35. + lean * 0.5, y - 9.)];
+    let main = [
+        at(x + 5., y - 5.),
+        at(top.x + 1., top.y + 3.),
+        at(x + 35. + lean * 0.5, y - 9.),
+    ];
     c.fill_polygon(&main, ink(0.96, 0.03, 70.));
-    let fore = [at(x - 1., y - 6.), at(top.x - 1., top.y + 9.), at(x - 29. + lean * 0.4, y - 5.)];
+    let fore = [
+        at(x - 1., y - 6.),
+        at(top.x - 1., top.y + 9.),
+        at(x - 29. + lean * 0.4, y - 5.),
+    ];
     c.fill_polygon(&fore, ink(0.76, 0.15, 36.));
     for i in 0..4 {
         let x = 200. + i as f32 * 19. + t * 8.;
@@ -154,13 +186,31 @@ fn train(c: &mut Canvas<'_>, t: f32) {
         ],
     );
     let mist = ink(0.93, 0.02, 215.);
-    peaks(c, 170., 112., 4, (ink(0.72, 0.05, 250.), ink(0.97, 0.01, 230.)));
+    peaks(
+        c,
+        170.,
+        112.,
+        4,
+        (ink(0.72, 0.05, 250.), ink(0.97, 0.01, 230.)),
+    );
     c.fill_rect(Rect::new(0., 138., WIDE, 34.), mist.with_alpha(0.35));
-    peaks(c, 186., 74., 21, (ink(0.58, 0.06, 236.), ink(0.92, 0.02, 230.)));
+    peaks(
+        c,
+        186.,
+        74.,
+        21,
+        (ink(0.58, 0.06, 236.), ink(0.92, 0.02, 230.)),
+    );
     hills(c, 176., 14., 1.2 + t * 0.012, ink(0.6, 0.09, 158.));
     for i in 0..26 {
         let x = i as f32 * 20. - 6. - t * 1.5;
-        pine(c, x, 192. + chance(i) * 8., 20. + chance(i + 7) * 13., ink(0.46, 0.08, 164.));
+        pine(
+            c,
+            x,
+            192. + chance(i) * 8.,
+            20. + chance(i + 7) * 13.,
+            ink(0.46, 0.08, 164.),
+        );
     }
     let stone = ink(0.83, 0.03, 78.);
     let (road, low) = (150., 238.);
@@ -174,7 +224,12 @@ fn train(c: &mut Canvas<'_>, t: f32) {
         c.fill_rounded_rect(r, round, valley);
         let far = Rect::new(x + 9., road + 18., 46., 34.);
         c.fill_rounded_rect(far, round, ink(0.66, 0.07, 180.));
-        c.draw_line(at(x + 55., road + 44.), at(x + 55., HIGH), 2., ink(0.72, 0.04, 70.));
+        c.draw_line(
+            at(x + 55., road + 44.),
+            at(x + 55., HIGH),
+            2.,
+            ink(0.72, 0.04, 70.),
+        );
     }
     c.fill_rect(Rect::new(0., road - 5., WIDE, 7.), ink(0.72, 0.04, 70.));
     c.fill_rect(Rect::new(0., road + 2., WIDE, 2.), ink(0.6, 0.04, 66.));
@@ -188,7 +243,10 @@ fn train(c: &mut Canvas<'_>, t: f32) {
             (round.top_right, round.bottom_right) = (16., 6.);
         }
         c.fill_rounded_rect(r, round, red);
-        c.fill_rect(Rect::new(r.x + 2., r.y + 17., 96., 3.), ink(0.95, 0.03, 84.));
+        c.fill_rect(
+            Rect::new(r.x + 2., r.y + 17., 96., 3.),
+            ink(0.95, 0.03, 84.),
+        );
         for k in 0..5 {
             let pane = Rect::new(r.x + 9. + k as f32 * 17., r.y + 6., 12., 8.);
             c.fill_rounded_rect(pane, CornerRadii::all(2.), ink(0.3, 0.04, 246.));
@@ -202,8 +260,11 @@ fn train(c: &mut Canvas<'_>, t: f32) {
     let steam = ink(0.99, 0.01, 90.);
     for i in 0..9 {
         let k = i as f32;
-        let o = at(head - 30. - k * 17., road - 46. - k * 4. - (t * 3. + k).sin() * 2.);
-        c.fill_circle(o, 6. + k * 2.2, steam.with_alpha(0.5 - k * 0.05));
+        let o = at(
+            head - 30. - k * 17.,
+            road - 46. - k * 4. - (t * 3. + k).sin() * 2.,
+        );
+        c.fill_circle(o, (6. + k * 2.2).min(3. + (9. - k) * 5.), steam);
     }
 }
 fn balloons(c: &mut Canvas<'_>, t: f32) {
@@ -225,9 +286,27 @@ fn balloons(c: &mut Canvas<'_>, t: f32) {
         c.fill_circle(at(x, y), 7. + chance(i) * 5., ink(0.46, 0.1, 150.));
     }
     let all = [
-        (330., 128., 1., [ink(0.64, 0.2, 28.), ink(0.95, 0.05, 92.)], 7.),
-        (168., 92., 0.62, [ink(0.8, 0.15, 84.), ink(0.62, 0.17, 300.)], 5.),
-        (420., 66., 0.42, [ink(0.6, 0.13, 236.), ink(0.93, 0.04, 100.)], 4.),
+        (
+            330.,
+            128.,
+            1.,
+            [ink(0.64, 0.2, 28.), ink(0.95, 0.05, 92.)],
+            7.,
+        ),
+        (
+            168.,
+            92.,
+            0.62,
+            [ink(0.8, 0.15, 84.), ink(0.62, 0.17, 300.)],
+            5.,
+        ),
+        (
+            420.,
+            66.,
+            0.42,
+            [ink(0.6, 0.13, 236.), ink(0.93, 0.04, 100.)],
+            4.,
+        ),
     ];
     for (n, (x, y, k, [a, b], up)) in all.into_iter().enumerate() {
         let x = x - t * 3.4 * k + (t * 0.9 + n as f32).sin() * 3.;
@@ -258,7 +337,12 @@ fn balloons(c: &mut Canvas<'_>, t: f32) {
         let floor = y + r * 1.45;
         let line = ink(0.4, 0.05, 60.);
         for d in [-0.2, 0.2] {
-            c.draw_line(at(x + d * r, floor), at(x + d * r * 0.8, floor + 15. * k), 1., line);
+            c.draw_line(
+                at(x + d * r, floor),
+                at(x + d * r * 0.8, floor + 15. * k),
+                1.,
+                line,
+            );
         }
         let basket = Rect::new(x - 7. * k, floor + 15. * k, 14. * k, 10. * k);
         c.fill_rounded_rect(basket, CornerRadii::all(2. * k), ink(0.52, 0.09, 58.));
@@ -278,13 +362,21 @@ fn lights(c: &mut Canvas<'_>, t: f32) {
     for i in 0..110 {
         let o = at(chance(i) * WIDE, chance(i + 500) * 170.);
         let blink = 0.45 + 0.5 * (t * 2. + i as f32).sin().abs();
-        c.fill_circle(o, 0.5 + chance(i + 90) * 0.9, Color::WHITE.with_alpha(blink));
+        c.fill_circle(
+            o,
+            0.5 + chance(i + 90) * 0.9,
+            Color::WHITE.with_alpha(blink),
+        );
     }
-    for (n, (hue, base, tall)) in [(164., 126., 74.), (150., 104., 60.), (310., 92., 44.)].into_iter().enumerate() {
+    for (n, (hue, base, tall)) in [(164., 126., 74.), (150., 104., 60.), (310., 92., 44.)]
+        .into_iter()
+        .enumerate()
+    {
         let n = n as f32;
         for i in 0..160 {
             let x = i as f32 * 3.;
-            let wave = (x * 0.013 + t * 0.5 + n * 1.7).sin() * 24. + (x * 0.034 - t * 0.7 + n).sin() * 9.;
+            let wave =
+                (x * 0.013 + t * 0.5 + n * 1.7).sin() * 24. + (x * 0.034 - t * 0.7 + n).sin() * 9.;
             let y = base + wave;
             let k = 0.45 + 0.55 * (x * 0.05 + t * 0.9 + n * 2.).sin().abs();
             for j in 0..12 {
@@ -295,12 +387,26 @@ fn lights(c: &mut Canvas<'_>, t: f32) {
             }
         }
     }
-    peaks(c, 208., 60., 33, (ink(0.33, 0.05, 250.), ink(0.62, 0.06, 200.)));
+    peaks(
+        c,
+        208.,
+        60.,
+        33,
+        (ink(0.33, 0.05, 250.), ink(0.62, 0.06, 200.)),
+    );
     hills(c, 216., 7., 1.9, ink(0.7, 0.05, 220.));
     hills(c, 236., 6., 4.4, ink(0.84, 0.03, 222.));
     for i in 0..13 {
-        let x = [8., 30., 52., 74., 98., 372., 392., 414., 436., 456., 474., 122., 350.][i];
-        pine(c, x, 236. + chance(i) * 12., 46. + chance(i + 3) * 30., ink(0.2, 0.04, 210.));
+        let x = [
+            8., 30., 52., 74., 98., 372., 392., 414., 436., 456., 474., 122., 350.,
+        ][i];
+        pine(
+            c,
+            x,
+            236. + chance(i) * 12.,
+            46. + chance(i + 3) * 30.,
+            ink(0.2, 0.04, 210.),
+        );
     }
     let (x, y) = (232., 236.);
     glow(c, at(x + 22., y - 10.), 64., ink(0.85, 0.13, 76.), 0.5);
@@ -309,7 +415,11 @@ fn lights(c: &mut Canvas<'_>, t: f32) {
         let y = y - 18. + i as f32 * 6.;
         c.draw_line(at(x - 22., y), at(x + 52., y), 1., ink(0.22, 0.04, 50.));
     }
-    let roof = [at(x - 32., y - 22.), at(x + 15., y - 52.), at(x + 62., y - 22.)];
+    let roof = [
+        at(x - 32., y - 22.),
+        at(x + 15., y - 52.),
+        at(x + 62., y - 22.),
+    ];
     c.fill_polygon(&roof, ink(0.9, 0.02, 220.));
     for x in [x - 12., x + 26.] {
         c.fill_rect(Rect::new(x, y - 17., 15., 12.), ink(0.88, 0.15, 80.));
@@ -318,7 +428,11 @@ fn lights(c: &mut Canvas<'_>, t: f32) {
     for i in 0..6 {
         let k = (t * 0.22 + i as f32 / 6.) % 1.;
         let o = at(x + 40. + (k * 7. + t * 0.3).sin() * 7., y - 52. - k * 52.);
-        c.fill_circle(o, 3. + k * 8., ink(0.8, 0.02, 230.).with_alpha(0.3 * (1. - k)));
+        c.fill_circle(
+            o,
+            3. + k * 8.,
+            ink(0.8, 0.02, 230.).with_alpha(0.3 * (1. - k)),
+        );
     }
 }
 fn town(c: &mut Canvas<'_>, t: f32) {
@@ -334,7 +448,14 @@ fn town(c: &mut Canvas<'_>, t: f32) {
     glow(c, at(118., 62.), 60., ink(0.95, 0.04, 90.), 0.5);
     c.fill_circle(at(118., 62.), 15., ink(0.97, 0.03, 92.));
     let mut n = 0;
-    for (depth, color) in [ink(0.42, 0.11, 326.), ink(0.27, 0.08, 300.), ink(0.17, 0.05, 284.)].into_iter().enumerate() {
+    for (depth, color) in [
+        ink(0.42, 0.11, 326.),
+        ink(0.27, 0.08, 300.),
+        ink(0.17, 0.05, 284.),
+    ]
+    .into_iter()
+    .enumerate()
+    {
         let d = depth as f32;
         let mut x = -12. - d * 9. - t * d * 1.6;
         while x < WIDE {
@@ -378,7 +499,11 @@ fn town(c: &mut Canvas<'_>, t: f32) {
         let x = o.x + (t * 1.6 + i as f32).sin() * 4.;
         let color = ink(0.86, 0.13, [82., 30., 330., 210.][i % 4]);
         let a = 0.1 + 0.34 * chance(i + 300);
-        c.fill_rounded_rect(Rect::new(x, o.y, w, 1.6), CornerRadii::all(1.), color.with_alpha(a));
+        c.fill_rounded_rect(
+            Rect::new(x, o.y, w, 1.6),
+            CornerRadii::all(1.),
+            color.with_alpha(a),
+        );
     }
 }
 const FILMS: [fn(&mut Canvas<'_>, f32); 5] = [boat, train, balloons, lights, town];

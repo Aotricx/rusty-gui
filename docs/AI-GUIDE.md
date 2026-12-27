@@ -395,6 +395,24 @@ Guide: [parts.md](site/parts.md). See `examples/parts.rs` and the booking app in
 | A house to turn, with lamps in its rooms | `HouseModel` | `HouseModel::new([HouseFloor::new(name, [HouseRoom::new(id, name, (x, y, wide, deep))])])`, `set_light(id, level)`, `take_event()` |
 | A ticket whose stub is torn off at the door | `TearTicket` | `TearTicket::new(title).with_fact("Date", "Fri").with_stub("Admit one").with_code(address)`, `take_torn()`, `set_state(TicketState::Used(when))` |
 
+### Creative Tools
+Guide: [creative.md](site/creative.md). See `examples/craft.rs` and the film studio in `examples/gallery/craft/film.rs`. Each has `undo`, `redo`, `can_undo` and `can_redo`.
+
+| Need | Widget | Key Constructors & Methods |
+|---|---|---|
+| A video editor: cut, trim and move clips of film, titles and sound | `VideoTimeline` | `VideoTimeline::new([TimelineTrack::new("Film", TrackKind::Picture, [TimelineClip::new(id, name, start, length).with_source(from, whole)])])`, `set_position`, `take_change()`, `clip_at(position)`, `source_at`, `split()`, `missing_pictures()` then `set_pictures` |
+| An audio mixer: faders, meters, pan, mute and solo | `MixerDesk` | `MixerDesk::new([MixerChannel::new("Voice").with_level(-2.).with_pan(0.3)])`, `gains(channel)` for your player, `set_levels(&measured)`, `take_change()` |
+| Notes on a grid, as a MIDI editor or sequencer has them | `PianoRoll` | `PianoRoll::new([RollNote::new(60, 0., 1.)]).with_length(16.).with_scale(0, steps).with_tempo(96.)`, `take_started()` while it plays, `take_change()` |
+| Crop, straighten, turn and compare a photo | `PhotoStage` | `PhotoStage::new(photo)`, `set_mode(PhotoMode::Crop)`, `set_look(look)`, `crop()`, `result(Some(2000))` |
+| Exposure, contrast, warmth and other dials of a photo filter | `AdjustStrip` | `AdjustStrip::photo(&PhotoLook::default())`, `photo_look()`, `take_change()`, or `AdjustStrip::new([Adjustment::new("Bass")])`. `PhotoLook::apply(&picture)` works alone |
+| How bright and dark a picture is | `ToneHistogram` | `ToneHistogram::new(&picture)`, `set_picture`, `lost()` |
+| Color grading: tint shadows, midtones and highlights | `GradingWheels` | `GradingWheels::new(Grade { shadows: GradeTone::new(214., 0.4), ..Grade::default() })`, `grade()`, `take_change()`, `PhotoLook::with_grade` |
+| Keyframes and easing: values that change over time | `CurveEditor` | `CurveEditor::new(6., [CurveTrack::new("Height", [CurveKey::new(0., 0.), CurveKey::new(2., 80.)]).with_range(0., 100.)])`, `sample(track, time)`, `set_position`, `take_change()` |
+| A workflow of nodes and connections | `NodeFlow` | `NodeFlow::new([FlowNode::new(id, title, at).with_inputs(["In"]).with_outputs(["Yes", "No"])]).with_wires([FlowWire::new(from, to)])`, `set_running(true)`, `tidy()`, `take_change()` |
+| Draw and paint with pen pressure, on layers | `SketchPad` | `SketchPad::new(800., 560.).with_layers([SketchLayer::new(name, strokes)])`, `layers()`, `picture(scale)`, `take_change()` |
+| A sticker, badge or emblem with words around it | `StickerMaker` | `StickerMaker::new(Sticker { top: "OLD MILL".into(), ..Sticker::default() })`, `sticker().picture(1024)`, `take_change()` |
+| A pot of clay that turns and is shaped with a finger | `PotteryWheel` | `PotteryWheel::new(Pot::new(PotStart::Vase).with_glaze(0.7, 1., 2))`, `pot().walls()`, `set_tool(PotTool::Glaze)`, `take_change()` |
+
 ### Fields for More Than Text
 Guide: [fields.md](site/fields.md). See `examples/fields.rs`.
 

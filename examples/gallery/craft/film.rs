@@ -140,6 +140,7 @@ impl Studio {
         self.choice = self.choice.with_selected(name);
         self
     }
+    #[allow(dead_code)]
     pub fn is_playing(&self) -> bool {
         self.playing
     }
@@ -163,7 +164,9 @@ impl Studio {
         let at = self.position();
         let clip = self.clip("Film");
         let Some((source, film)) = clip.and_then(|c| {
-            let film = ["a", "b", "c", "d"].iter().position(|id| *id == c.origin())?;
+            let film = ["a", "b", "c", "d"]
+                .iter()
+                .position(|id| *id == c.origin())?;
             Some((c.source_at(at)? as f32, film))
         }) else {
             self.shown = None;
@@ -248,7 +251,8 @@ impl Studio {
         while let Some(change) = self.curves.with(CurveEditor::take_change) {
             if let (Some(time), Some(clip)) = (change, self.clip("Sticker")) {
                 let at = clip.start() + f64::from(time) / 6. * clip.length();
-                self.timeline.with(|t| t.set_position(at.min(clip.end() - 0.01)));
+                self.timeline
+                    .with(|t| t.set_position(at.min(clip.end() - 0.01)));
             }
             changed = true;
         }
@@ -289,7 +293,11 @@ impl Studio {
     }
     /// The place that is open: on a wide window the timeline has its own.
     fn open(&self) -> usize {
-        if self.wide { self.page.max(1) } else { self.page }
+        if self.wide {
+            self.page.max(1)
+        } else {
+            self.page
+        }
     }
     fn paint_frame(&self, c: &mut Canvas<'_>, ctx: &UiContext<'_>) {
         let (t, p) = (ctx.theme, &ctx.theme.palette);
@@ -307,7 +315,10 @@ impl Studio {
             let part = ((at - title.start()).min(title.end() - at) / 0.4).clamp(0., 1.) as f32;
             let size = (76. * k).max(14.);
             let line = Rect::new(r.x, r.bottom() - size * 2.3, r.width, size * 1.4);
-            for (dy, ink) in [(size * 0.05, Color::BLACK.with_alpha(0.45 * part)), (0., Color::WHITE.with_alpha(part))] {
+            for (dy, ink) in [
+                (size * 0.05, Color::BLACK.with_alpha(0.45 * part)),
+                (0., Color::WHITE.with_alpha(part)),
+            ] {
                 let at = Rect::new(line.x, line.y + dy, line.width, line.height);
                 words(c, at, title.name(), (size, FontWeight::SemiBold), ink, 0.5);
             }
@@ -366,7 +377,9 @@ impl Studio {
             let y = r.y + s.s4 + (most.height - high) * 0.5;
             let x = r.x + s.s4 + (most.width - high * shape) * 0.5;
             rects.view = Rect::new(x, y, high * shape, high);
-            let places = self.choice.measure(Constraints::loose(Size::new(side, bar)), ctx);
+            let places = self
+                .choice
+                .measure(Constraints::loose(Size::new(side, bar)), ctx);
             let x = r.right() - side;
             rects.places = Rect::new(x + s.s4, r.y + s.s4, side - s.s4 * 2., places.height);
             let y = rects.places.bottom() + s.s2;
@@ -399,7 +412,13 @@ fn words(
 ) {
     let wide = font::measure_text(text, size, weight).width;
     let y = r.y + (r.height - font::line_height(size)) * 0.5;
-    c.draw_text(text, Point::new(r.x + (r.width - wide) * side, y), size, weight, ink);
+    c.draw_text(
+        text,
+        Point::new(r.x + (r.width - wide) * side, y),
+        size,
+        weight,
+        ink,
+    );
 }
 fn clock(seconds: f64) -> String {
     format!("{}:{:04.1}", (seconds / 60.) as u32, seconds % 60.)
@@ -423,12 +442,17 @@ impl Widget for Studio {
             None => clock(self.position()),
         };
         let mut nodes = vec![
-            LayoutNode::new(self.image, "Preview", WidgetRole::Container, self.rects.view)
-                .with_semantics(
-                    Semantics::new(AccessRole::Image)
-                        .named("Preview")
-                        .described(said),
-                ),
+            LayoutNode::new(
+                self.image,
+                "Preview",
+                WidgetRole::Container,
+                self.rects.view,
+            )
+            .with_semantics(
+                Semantics::new(AccessRole::Image)
+                    .named("Preview")
+                    .described(said),
+            ),
         ];
         for item in self.items() {
             let at = item.rect;
@@ -442,7 +466,14 @@ impl Widget for Studio {
         let size = t.type_scale.copy;
         let long = self.timeline.with(|t| t.length());
         let now = format!("{} / {}", clock(self.position()), clock(long));
-        words(c, self.rects.clock, &now, (size, FontWeight::Medium), p.text, 0.);
+        words(
+            c,
+            self.rects.clock,
+            &now,
+            (size, FontWeight::Medium),
+            p.text,
+            0.,
+        );
         let all = self.router.paint_ctx(self.id, self.focus(), ctx);
         self.play.paint(c, &all);
         let open = self.open();
@@ -473,7 +504,14 @@ impl Widget for Studio {
     fn handle_event(&mut self, e: &Event, ctx: &UiContext<'_>) -> EventResponse {
         // Space plays, wherever the keyboard is not writing or pressing something.
         let own = ctx.is_focused(self.id) && self.router.focused().is_none();
-        if let (Event::KeyDown { key: Key::Character(' '), .. }, true) = (e, own) {
+        if let (
+            Event::KeyDown {
+                key: Key::Character(' '),
+                ..
+            },
+            true,
+        ) = (e, own)
+        {
             self.set_playing(!self.playing);
             return EventResponse {
                 request_tick: true,
@@ -498,7 +536,9 @@ impl Widget for Studio {
         let (mut found, mut response) = (None, EventResponse::IGNORED);
         for item in self.items() {
             let key = item.key;
-            let r = item.widget.handle_accessibility_action(target, action, &child);
+            let r = item
+                .widget
+                .handle_accessibility_action(target, action, &child);
             if r.handled || r.request_focus {
                 (found, response) = (Some(key), r);
                 break;

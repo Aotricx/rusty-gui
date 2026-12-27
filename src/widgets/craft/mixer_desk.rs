@@ -341,7 +341,13 @@ impl MixerDesk {
         if c.mute || main.mute || alone && !c.solo {
             return [0.; 2];
         }
-        let loud = |db: f32| if db <= QUIET { 0. } else { 10_f32.powf(db / 20.) };
+        let loud = |db: f32| {
+            if db <= QUIET {
+                0.
+            } else {
+                10_f32.powf(db / 20.)
+            }
+        };
         let k = loud(c.level) * loud(main.level);
         [k * (1. - c.pan).min(1.), k * (1. + c.pan).min(1.)]
     }
@@ -529,30 +535,62 @@ impl MixerDesk {
         };
         let look = |what: usize| self.controls.look(self.id, PER + i * PER + what, ctx);
         let size = t.type_scale.label;
-        line_label(c, name, self.name(i), size, FontWeight::SemiBold, p.text, true);
+        line_label(
+            c,
+            name,
+            self.name(i),
+            size,
+            FontWeight::SemiBold,
+            p.text,
+            true,
+        );
         let mark = Rect::new(name.x + s.s2, name.bottom() + 1., name.width - s.s4, s.s0_5);
         c.fill_rounded_rect(mark, CornerRadii::all(1.), color);
         if !main {
             let color = color.mix(p.text, 0.15);
-            dial(c, dial_at.inset(Insets::all(1.)), channel.pan * 0.5 + 0.5, 0.5, (look(PAN), color), t);
+            dial(
+                c,
+                dial_at.inset(Insets::all(1.)),
+                channel.pan * 0.5 + 0.5,
+                0.5,
+                (look(PAN), color),
+                t,
+            );
         }
         // The scale, the meter and the fader share one height.
         let cap = Size::new(s.s6 + s.s1, s.s5);
-        let (top, bottom) = (field.y + cap.height * 0.5, field.bottom() - cap.height * 0.5);
+        let (top, bottom) = (
+            field.y + cap.height * 0.5,
+            field.bottom() - cap.height * 0.5,
+        );
         let y_of = |part: f32| bottom - (bottom - top) * part;
         let x = field.x + field.width * 0.68;
         let slot = Rect::new(x - s.s0_5, top, s.s1, bottom - top);
-        c.fill_rounded_rect(slot, CornerRadii::all(s.s0_5), p.surface_sunken.mix(p.border, 0.5));
+        c.fill_rounded_rect(
+            slot,
+            CornerRadii::all(s.s0_5),
+            p.surface_sunken.mix(p.border, 0.5),
+        );
         for db in [MOST, 0., -10., -20., -40.] {
             let y = y_of(part_of(db)).round() + 0.5;
             let half = if db == 0. { s.s3 } else { s.s2 };
             let ink = if db == 0. { p.border_strong } else { p.border };
             c.draw_line(Point::new(x - half, y), Point::new(x + half, y), 1., ink);
         }
-        self.paint_meter(c, i, Rect::new(field.x + s.s1_5, top, s.s2 + s.s0_5, bottom - top), ctx);
+        self.paint_meter(
+            c,
+            i,
+            Rect::new(field.x + s.s1_5, top, s.s2 + s.s0_5, bottom - top),
+            ctx,
+        );
         let level = look(LEVEL);
         let y = y_of(part_of(channel.level));
-        let at = Rect::new(x - cap.width * 0.5, y - cap.height * 0.5, cap.width, cap.height);
+        let at = Rect::new(
+            x - cap.width * 0.5,
+            y - cap.height * 0.5,
+            cap.width,
+            cap.height,
+        );
         let corners = CornerRadii::all(t.radii.xs);
         c.draw_elevation_shadow(at, corners, 2, t.mode);
         c.fill_rounded_rect(at, corners, plate(level, p.surface_raised, t));
@@ -563,7 +601,10 @@ impl MixerDesk {
             c.draw_line(Point::new(a, y), Point::new(b, y), 1., p.border);
         }
         let ink = if main { p.text } else { color };
-        c.fill_rect(Rect::new(at.x + s.s0_5, y - 1., at.width - s.s1, s.s0_5), ink);
+        c.fill_rect(
+            Rect::new(at.x + s.s0_5, y - 1., at.width - s.s1, s.s0_5),
+            ink,
+        );
         ring(c, at, corners, level, t);
         let words = said(channel.level);
         line_label(c, value, &words, size, FontWeight::Medium, p.muted, true);
@@ -595,11 +636,19 @@ impl MixerDesk {
         let (t, p, s) = (ctx.theme, &ctx.theme.palette, ctx.theme.spacing);
         let meter = &self.meters[i];
         let wide = (r.width - 2.) * 0.5;
-        let ends = [(0., p.success), (part_of(-10.), p.warning), (part_of(0.), p.danger)];
+        let ends = [
+            (0., p.success),
+            (part_of(-10.), p.warning),
+            (part_of(0.), p.danger),
+        ];
         for (n, needle) in meter.sides.iter().enumerate() {
             let x = r.x + n as f32 * (wide + 2.);
             let at = Rect::new(x, r.y, wide, r.height);
-            c.fill_rounded_rect(at, CornerRadii::all(1.), p.surface_sunken.mix(p.border, 0.3));
+            c.fill_rounded_rect(
+                at,
+                CornerRadii::all(1.),
+                p.surface_sunken.mix(p.border, 0.3),
+            );
             for (k, (from, color)) in ends.iter().enumerate() {
                 let to = ends.get(k + 1).map_or(1., |e| e.0).min(needle.now);
                 if to > *from {
@@ -650,7 +699,11 @@ impl Widget for MixerDesk {
         let whole = (step * count as f32 - s.s1).max(0.);
         self.slide.settle(room, whole);
         let over = self.slide.far() > 0.5;
-        let high = if over { r.height - target(ctx) } else { r.height };
+        let high = if over {
+            r.height - target(ctx)
+        } else {
+            r.height
+        };
         self.field = Rect::new(r.x, r.y, room, high);
         for i in 0..count {
             let x = r.x + step * i as f32 - self.slide.at;
@@ -736,7 +789,8 @@ impl Widget for MixerDesk {
         self.bar = Rect::new(r.x, r.bottom() - target(ctx), room, target(ctx));
         if over {
             let words = self.words.more.as_str();
-            self.controls.add(MORE, self.bar, words, self.slide.deed(step), true);
+            self.controls
+                .add(MORE, self.bar, words, self.slide.deed(step), true);
             self.controls.grip(self.bar);
         }
         let nodes = self.controls.nodes();

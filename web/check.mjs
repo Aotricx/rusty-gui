@@ -156,7 +156,7 @@ function checkFit(page){
     assert.equal(api.rg_fit(356),height,page+' is not at rest');
     assert.equal(api.rg_event(4,100,100,0,200,0)&1,0,page+' scrolls inside the page');
 }
-const pages=['themes','controls','surfaces','data','overlays','composers','files','calendar','email','runs','desktop','code','browser','characters','workbench','media','voice','figures','fields','guides','studio','agents','charts','scenes','parts','booking','glance','glance-body','glance-home','glance-time','glance-free','glance-work','glance-board'];
+const pages=['themes','controls','surfaces','data','overlays','composers','files','calendar','email','runs','desktop','code','browser','characters','workbench','media','voice','figures','fields','guides','studio','agents','charts','scenes','parts','booking','craft','film','glance','glance-body','glance-home','glance-time','glance-free','glance-work','glance-board'];
 let cases=0;
 for (const compact of [0,1]) for (const dark of [0,1]) {
     for(const page of pages){
@@ -224,5 +224,5 @@ for (const compact of [0,1]) for (const dark of [0,1]) {
         cases++;
     }
 }
-for(const page of pages.filter(p=>p!=='booking')){checkFit(page);api.rg_destroy();cases++;}
+for(const page of pages.filter(p=>!['booking','film'].includes(p))){checkFit(page);api.rg_destroy();cases++;}
 console.log(cases+' WASM gallery cases passed');

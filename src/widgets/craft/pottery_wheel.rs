@@ -168,12 +168,20 @@ const FIRE: usize = 14;
 const POT: usize = 20;
 const GLAZE: usize = 30;
 
-const HAND: Glyph = Glyph::Lines("M4 4C7 8 7 16 4 20M20 4C17 8 17 16 20 20M8.5 12H15.5M10.5 9.8L8.3 12L10.5 14.2M13.5 9.8L15.7 12L13.5 14.2");
+const HAND: Glyph = Glyph::Lines(
+    "M4 4C7 8 7 16 4 20M20 4C17 8 17 16 20 20M8.5 12H15.5M10.5 9.8L8.3 12L10.5 14.2M13.5 9.8L15.7 12L13.5 14.2",
+);
 const SPONGE: Glyph = Glyph::Lines("M3.5 15C6 9 9 19 12 13C15 7 17.5 15 20.5 10M4 20H20");
 const CARVE: Glyph = Glyph::Lines("M4 20L9 15M8 12L14.5 4.5L19.5 9.5L12 16ZM4 20H12");
-const BRUSH: Glyph = Glyph::Lines("M19.5 4.5C14 7 10.5 10.5 9 13.5L11 15.5C14 14 17.5 10.5 19.5 4.5ZM9 13.5C5.5 13.5 6.5 18 3.5 19.5C7.5 21 11.5 19.5 11 15.5");
-const FLAME: Glyph = Glyph::Lines("M12 21.5C8 21.5 5.5 18.8 5.5 15.3C5.5 11 9 9.5 9.5 5C12.5 6.5 13.5 9 13.3 11.2C14.5 10.7 15.2 9.6 15.3 8.5C17.3 10.3 18.5 12.7 18.5 15.3C18.5 18.8 16 21.5 12 21.5Z");
-const TURNS: Glyph = Glyph::Lines("M4 14C4 11.5 7.6 9.5 12 9.5S20 11.5 20 14S16.4 18.5 12 18.5C10 18.5 8.2 18.1 6.8 17.4M9.6 15.8L6.4 17.2L7.8 20.4M12 9.5V4");
+const BRUSH: Glyph = Glyph::Lines(
+    "M19.5 4.5C14 7 10.5 10.5 9 13.5L11 15.5C14 14 17.5 10.5 19.5 4.5ZM9 13.5C5.5 13.5 6.5 18 3.5 19.5C7.5 21 11.5 19.5 11 15.5",
+);
+const FLAME: Glyph = Glyph::Lines(
+    "M12 21.5C8 21.5 5.5 18.8 5.5 15.3C5.5 11 9 9.5 9.5 5C12.5 6.5 13.5 9 13.3 11.2C14.5 10.7 15.2 9.6 15.3 8.5C17.3 10.3 18.5 12.7 18.5 15.3C18.5 18.8 16 21.5 12 21.5Z",
+);
+const TURNS: Glyph = Glyph::Lines(
+    "M4 14C4 11.5 7.6 9.5 12 9.5S20 11.5 20 14S16.4 18.5 12 18.5C10 18.5 8.2 18.1 6.8 17.4M9.6 15.8L6.4 17.2L7.8 20.4M12 9.5V4",
+);
 
 /// A potter's wheel: wet clay turns under a finger, gets narrow or wide where it is touched and
 /// higher as it gets thinner, takes grooves and bands of glaze, and comes out of the oven shining.
@@ -463,11 +471,36 @@ impl PotteryWheel {
             .collect();
         let icon = Glyph::Icon;
         all.push(Tool::new(UNDO, icon(IconName::Undo), &w.deeds[0], self.can_undo()).apart());
-        all.push(Tool::new(REDO, icon(IconName::Redo), &w.deeds[1], self.can_redo()));
+        all.push(Tool::new(
+            REDO,
+            icon(IconName::Redo),
+            &w.deeds[1],
+            self.can_redo(),
+        ));
         all.push(Tool::new(NEW, icon(IconName::Plus), &w.deeds[2], true));
-        all.push(Tool::new(SPIN, TURNS, &w.deeds[3], true).on(self.spins).apart());
+        all.push(
+            Tool::new(SPIN, TURNS, &w.deeds[3], true)
+                .on(self.spins)
+                .apart(),
+        );
         all.push(Tool::new(FIRE, FLAME, &w.deeds[4], true).on(self.pot.fired));
         all
+    }
+    /// How many glazes stand beside each other, and how far apart. Rows are even.
+    fn glaze_row(&self, wide: f32, ctx: &UiContext<'_>) -> (usize, f32) {
+        let count = self.glazes.len() + 1;
+        let gap = if ctx.compact {
+            0.
+        } else {
+            ctx.theme.spacing.s1
+        };
+        let step = Self::glaze_side(ctx) + gap;
+        let most = (((wide + gap) / step) as usize).max(1);
+        (count.div_ceil(count.div_ceil(most)).max(1), step)
+    }
+    fn glazes_high(&self, wide: f32, ctx: &UiContext<'_>) -> f32 {
+        let (per, _) = self.glaze_row(wide, ctx);
+        Self::glaze_side(ctx) * (self.glazes.len() + 1).div_ceil(per) as f32
     }
     fn glaze_side(ctx: &UiContext<'_>) -> f32 {
         target(ctx).max(ctx.theme.spacing.s8)
@@ -539,7 +572,12 @@ impl Kiln<'_> {
             // Fingers leave soft rings in wet clay.
             let hand = (k * high * 34.).sin() * 0.0035 * (1. - self.baked * 0.3);
             let foot = 0.02 * (1. - smooth(k, 0., 0.03));
-            line.push((mix(&self.pot.walls) - groove * 0.022 + hand - foot, k * high, k, false));
+            line.push((
+                mix(&self.pot.walls) - groove * 0.022 + hand - foot,
+                k * high,
+                k,
+                false,
+            ));
         }
         let (top, rim) = (line[n], high);
         for i in 1..6 {
@@ -609,19 +647,22 @@ impl Kiln<'_> {
                 let (p, q) = (at(s0), at(s1));
                 for side in [1., -1.] {
                     let (z0, z1) = (p.0 * side, q.0 * side);
-                    let (y0, y1) = (o.y - (p.1 * ALONG - z0 * DOWN) * k, o.y - (q.1 * ALONG - z1 * DOWN) * k);
+                    let (y0, y1) = (
+                        o.y - (p.1 * ALONG - z0 * DOWN) * k,
+                        o.y - (q.1 * ALONG - z1 * DOWN) * k,
+                    );
                     let (d0, d1) = (p.1 * DOWN + z0 * ALONG, q.1 * DOWN + z1 * ALONG);
                     let (low, high) = (y0.min(y1), y0.max(y1));
                     let first = (low - 0.5).ceil().max(0.) as usize;
                     let last = ((high + 0.5).ceil().max(0.) as usize).min(h);
-                    for py in first..last {
+                    for (py, deep) in depth.iter_mut().enumerate().take(last).skip(first) {
                         let f = if (y1 - y0).abs() > 1e-4 {
                             ((py as f32 + 0.5 - y0) / (y1 - y0)).clamp(0., 1.)
                         } else {
                             0.5
                         };
                         let d = d0 + (d1 - d0) * f;
-                        if d <= depth[py] {
+                        if d <= *deep {
                             continue;
                         }
                         let s = s0 + (s1 - s0) * f;
@@ -634,7 +675,7 @@ impl Kiln<'_> {
                         if face[1] * DOWN + face[2] * ALONG < -0.02 {
                             continue;
                         }
-                        depth[py] = d;
+                        *deep = d;
                         let ring = Ring {
                             place: mix(a.place, b.place),
                             h: mix(a.h, b.h),
@@ -738,7 +779,11 @@ impl Kiln<'_> {
         std::array::from_fn(|i| {
             let v = base[i] * lit * dim + gloss + window + glow[i] * heat * (0.55 + 0.45 * sky);
             // Bright light bends instead of breaking off.
-            let v = if v > 0.7 { 0.7 + 0.3 * (1. - (-(v - 0.7) / 0.3).exp()) } else { v };
+            let v = if v > 0.7 {
+                0.7 + 0.3 * (1. - (-(v - 0.7) / 0.3).exp())
+            } else {
+                v
+            };
             (v.max(0.).powf(1. / 2.2) * 255. + 0.5) as u8
         })
     }
@@ -773,7 +818,8 @@ impl PotteryWheel {
         let p = &t.palette;
         let (k, o) = self.eye();
         let dark = t.mode == crate::ThemeMode::Dark;
-        let step = |light: usize, night: usize| p.neutral_scale.step(if dark { night } else { light });
+        let step =
+            |light: usize, night: usize| p.neutral_scale.step(if dark { night } else { light });
         let (far, flat) = (1.32 * k, 1.32 * k * DOWN);
         let shade = Color::BLACK;
         for i in 0..14 {
@@ -790,7 +836,10 @@ impl PotteryWheel {
         }
         for i in (0..=32).rev() {
             let a = i as f32 / 32. * PI;
-            side.push(Point::new(o.x + a.cos() * far, o.y + a.sin() * flat + thick));
+            side.push(Point::new(
+                o.x + a.cos() * far,
+                o.y + a.sin() * flat + thick,
+            ));
         }
         c.fill_polygon(&side, step(8, 5));
         c.fill_polygon(&Self::oval(o, far, flat), step(6, 7));
@@ -809,7 +858,11 @@ impl PotteryWheel {
         let foot = self.pot.walls[0];
         for i in 0..10 {
             let grow = 1.02 + i as f32 * 0.03;
-            let r = Self::oval(Point::new(o.x + k * 0.03, o.y + k * 0.015), foot * k * grow, foot * k * DOWN * grow);
+            let r = Self::oval(
+                Point::new(o.x + k * 0.03, o.y + k * 0.015),
+                foot * k * grow,
+                foot * k * DOWN * grow,
+            );
             c.fill_polygon(&r, shade.with_alpha(0.055));
         }
     }
@@ -831,7 +884,12 @@ impl PotteryWheel {
             })
             .collect();
         let color = if held { Color::WHITE } else { p.accent };
-        trace(c, &line, if held { 1.5 } else { 2.5 }, color.with_alpha(if held { 0.5 } else { 1. }));
+        trace(
+            c,
+            &line,
+            if held { 1.5 } else { 2.5 },
+            color.with_alpha(if held { 0.5 } else { 1. }),
+        );
         if let Some((.., at)) = &self.pull {
             for (far, a) in [(s.s5, 0.16), (s.s3, 0.3)] {
                 c.fill_circle(*at, far, Color::WHITE.with_alpha(a));
@@ -847,7 +905,10 @@ impl Widget for PotteryWheel {
         let s = ctx.theme.spacing;
         let wide = c.max_width.min(s.s8 * 20.);
         let tools = Tools::height(&self.tool_list(), wide, ctx);
-        c.constrain(Size::new(wide, tools + s.s2 + self.high + s.s2 + Self::glaze_side(ctx)))
+        c.constrain(Size::new(
+            wide,
+            tools + s.s2 + self.high + s.s2 + self.glazes_high(wide, ctx),
+        ))
     }
     fn fills_width(&self) -> bool {
         true
@@ -861,8 +922,14 @@ impl Widget for PotteryWheel {
         row.lay(list, tools, &mut self.controls, ctx);
         self.tools = row;
         let side = Self::glaze_side(ctx);
+        let glazes = self.glazes_high(r.width, ctx);
         let top = tools.bottom() + s.s2;
-        self.field = Rect::new(r.x, top, r.width, (r.bottom() - side - s.s2 - top).max(1.));
+        self.field = Rect::new(
+            r.x,
+            top,
+            r.width,
+            (r.bottom() - glazes - s.s2 - top).max(1.),
+        );
         self.render(ctx.theme);
         let (k, o) = self.eye();
         let widest = self.pot.walls.iter().copied().fold(0., f32::max) * k;
@@ -871,28 +938,33 @@ impl Widget for PotteryWheel {
         // A little beside the wall belongs to it, so that it can be pressed in from outside.
         let around = pot.inflate(s.s5).intersection(&self.field).unwrap_or(pot);
         let wall = self.pot.wall_at(self.ring);
-        let text = self.words.place.replace("{width}", &format!("{:.0}", wall * 100.));
+        let text = self
+            .words
+            .place
+            .replace("{width}", &format!("{:.0}", wall * 100.));
         let text = text.replace("{height}", &format!("{:.0}", self.ring * 100.));
         let now = [wall, THIN, WIDE, 0.04].map(f64::from);
         let name = self.words.name.as_str();
-        self.controls.add(POT, around, name, Deed::Turn(now, text), true);
+        self.controls
+            .add(POT, around, name, Deed::Turn(now, text), true);
         if !self.pot.fired {
             self.controls.grip(around);
         }
         self.controls.next_row();
         let count = self.glazes.len() + 1;
-        let gap = if ctx.compact { 0. } else { s.s1 };
-        let step = (side + gap).min(r.width / count as f32);
-        let left = r.center().x - step * count as f32 * 0.5;
+        let (per, step) = self.glaze_row(r.width, ctx);
+        let left = r.center().x - (step * per as f32 - (step - side)) * 0.5;
         for i in 0..count {
-            let at = Rect::new(left + step * i as f32, r.bottom() - side, side.min(step), side);
+            let (x, y) = ((i % per) as f32 * step, (i / per) as f32 * side);
+            let at = Rect::new(left + x, r.bottom() - glazes + y, side, side);
             let name = if i == 0 {
                 self.words.bare.clone()
             } else {
                 self.words.glaze.replace("{}", &i.to_string())
             };
             let on = self.tool == PotTool::Glaze && usize::from(self.glaze) == i;
-            self.controls.add(GLAZE + i, at, name, Deed::Pick(on), !self.pot.fired);
+            self.controls
+                .add(GLAZE + i, at, name, Deed::Pick(on), !self.pot.fired);
         }
         let nodes = self.controls.nodes();
         frame(self.id, &self.words.name, r, nodes).with_contrast(p.text, p.bg, false)
@@ -909,7 +981,13 @@ impl Widget for PotteryWheel {
         self.paint_hand(c, ctx);
         c.pop_clip();
         let look = self.controls.look(self.id, POT, ctx);
-        ring(c, self.controls.rect(POT), CornerRadii::all(t.radii.md), look, t);
+        ring(
+            c,
+            self.controls.rect(POT),
+            CornerRadii::all(t.radii.md),
+            look,
+            t,
+        );
         for i in 0..=self.glazes.len() {
             let r = self.controls.rect(GLAZE + i);
             let look = self.controls.look(self.id, GLAZE + i, ctx);
@@ -976,7 +1054,9 @@ impl Widget for PotteryWheel {
                 response
             }
         };
-        let quiet = still && self.pull.is_none() && self.oven.value() == f32::from(u8::from(self.pot.fired));
+        let quiet = still
+            && self.pull.is_none()
+            && self.oven.value() == f32::from(u8::from(self.pot.fired));
         response.request_tick |= self.wants_tick() && !quiet;
         response
     }

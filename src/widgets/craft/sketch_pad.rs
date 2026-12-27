@@ -207,11 +207,19 @@ const COLOR: usize = 100;
 const LAYER: usize = 1000;
 const EYE: usize = 5000;
 
-const PEN: Glyph = Glyph::Lines("M4 20L5.2 15.4L15.8 4.8A2 2 0 0 1 18.6 4.8L19.2 5.4A2 2 0 0 1 19.2 8.2L8.6 18.8ZM13.8 6.8L17.2 10.2");
-const PENCIL: Glyph = Glyph::Lines("M12 21L8.5 14V4.5A1.5 1.5 0 0 1 10 3H14A1.5 1.5 0 0 1 15.5 4.5V14ZM8.5 14H15.5M10.8 18.6H13.2");
+const PEN: Glyph = Glyph::Lines(
+    "M4 20L5.2 15.4L15.8 4.8A2 2 0 0 1 18.6 4.8L19.2 5.4A2 2 0 0 1 19.2 8.2L8.6 18.8ZM13.8 6.8L17.2 10.2",
+);
+const PENCIL: Glyph = Glyph::Lines(
+    "M12 21L8.5 14V4.5A1.5 1.5 0 0 1 10 3H14A1.5 1.5 0 0 1 15.5 4.5V14ZM8.5 14H15.5M10.8 18.6H13.2",
+);
 const MARKER: Glyph = Glyph::Lines("M9 13V5L15 3V13M7 13H17V17H7ZM9.5 17V21L14.5 19.5V17");
-const RUBBER: Glyph = Glyph::Lines("M8.5 19.5L3.8 14.8A1.8 1.8 0 0 1 3.8 12.2L12.2 3.8A1.8 1.8 0 0 1 14.8 3.8L20.2 9.2A1.8 1.8 0 0 1 20.2 11.8L12.5 19.5ZM8 8L16 16M8.5 19.5H20");
-const SHEETS: Glyph = Glyph::Lines("M12 3.5L21 8.5L12 13.5L3 8.5ZM3.5 12.5L12 17.2L20.5 12.5M3.5 16.3L12 21L20.5 16.3");
+const RUBBER: Glyph = Glyph::Lines(
+    "M8.5 19.5L3.8 14.8A1.8 1.8 0 0 1 3.8 12.2L12.2 3.8A1.8 1.8 0 0 1 14.8 3.8L20.2 9.2A1.8 1.8 0 0 1 20.2 11.8L12.5 19.5ZM8 8L16 16M8.5 19.5H20",
+);
+const SHEETS: Glyph = Glyph::Lines(
+    "M12 3.5L21 8.5L12 13.5L3 8.5ZM3.5 12.5L12 17.2L20.5 12.5M3.5 16.3L12 21L20.5 16.3",
+);
 
 /// A sheet of paper to draw on with a finger, a mouse or a pen: ink that follows the pressure,
 /// pencil, marker and eraser, layers, and a view one can move closer to.
@@ -271,7 +279,13 @@ impl SketchPad {
     /// An empty paper of this size, in units of its own.
     #[must_use]
     pub fn new(width: f32, height: f32) -> Self {
-        let good = |v: f32| if v.is_finite() { v.clamp(16., 8192.) } else { 512. };
+        let good = |v: f32| {
+            if v.is_finite() {
+                v.clamp(16., 8192.)
+            } else {
+                512.
+            }
+        };
         let paint = |(l, c, h)| Color::from_oklch(Oklch::new(l, c, h));
         let colors: Vec<_> = [
             (0.24, 0.02, 264.),
@@ -468,7 +482,8 @@ impl SketchPad {
             let begins = |n: usize| {
                 n <= layer.strokes.len()
                     && print_of.done.len() >= n
-                    && (print_of.done[..n].iter().zip(&layer.strokes)).all(|(a, b)| Arc::ptr_eq(a, b))
+                    && (print_of.done[..n].iter().zip(&layer.strokes))
+                        .all(|(a, b)| Arc::ptr_eq(a, b))
             };
             let mut from = print_of.done.len();
             if print_of.pixels.is_empty() || !begins(from) {
@@ -498,8 +513,14 @@ impl SketchPad {
             print_of.image = image.map(Arc::new);
         }
         // An eraser shows what lies below its layer while it moves.
-        let own = self.layers.get(self.active).and_then(|l| self.prints.get(&l.id));
-        let rubs = self.live.as_ref().filter(|l| l.brush == SketchBrush::Eraser);
+        let own = self
+            .layers
+            .get(self.active)
+            .and_then(|l| self.prints.get(&l.id));
+        let rubs = self
+            .live
+            .as_ref()
+            .filter(|l| l.brush == SketchBrush::Eraser);
         self.rubbed = own.zip(rubs).and_then(|(own, live)| {
             let mut pixels = own.pixels.clone();
             print(&mut pixels, size, k, live);
@@ -659,9 +680,19 @@ impl SketchPad {
             .collect();
         let icon = Glyph::Icon;
         all.push(Tool::new(UNDO, icon(IconName::Undo), &w.tools[0], self.can_undo()).apart());
-        all.push(Tool::new(REDO, icon(IconName::Redo), &w.tools[1], self.can_redo()));
+        all.push(Tool::new(
+            REDO,
+            icon(IconName::Redo),
+            &w.tools[1],
+            self.can_redo(),
+        ));
         if self.zoom > 1.001 {
-            all.push(Tool::new(FIT_ALL, icon(IconName::Maximize), &w.tools[2], true));
+            all.push(Tool::new(
+                FIT_ALL,
+                icon(IconName::Maximize),
+                &w.tools[2],
+                true,
+            ));
         }
         all.push(Tool::new(LAYERS, SHEETS, &w.tools[3], true).on(self.is_open(ctx)));
         all
@@ -712,6 +743,7 @@ impl SketchPad {
             (DOWN, &w[3], active > 0),
         ];
         let gap = if ctx.compact { s.touch_gap } else { s.s1 };
+        let gap = gap.min((r.width - side * 4.) / 3.).max(0.);
         for (i, (key, name, on)) in all.into_iter().enumerate() {
             let at = Rect::new(r.x + (side + gap) * i as f32, r.y, side, side);
             self.controls.add(key, at, name.as_str(), Deed::Press, on);
@@ -724,10 +756,12 @@ impl SketchPad {
             let eye = target(ctx);
             let at = Rect::new(r.right() - eye, y + (high - eye) * 0.5, eye, eye);
             let name = self.words.show.replace("{}", &layer.name);
-            self.controls.add(EYE + i, at, name, Deed::Toggle(!layer.hidden), true);
+            self.controls
+                .add(EYE + i, at, name, Deed::Toggle(!layer.hidden), true);
             let at = Rect::new(r.x, y, r.width - eye, high);
             let deed = Deed::Pick(i == active);
-            self.controls.add(LAYER + i, at, layer.name.as_str(), deed, true);
+            self.controls
+                .add(LAYER + i, at, layer.name.as_str(), deed, true);
             y += high;
         }
         let shown = f64::from(self.layers[active].opacity);
@@ -777,7 +811,11 @@ impl SketchPad {
             let ink = if layer.hidden { p.muted } else { p.text };
             let size = t.type_scale.copy;
             line_label(c, words, &layer.name, size, FontWeight::Medium, ink, false);
-            let sign = if layer.hidden { IconName::EyeOff } else { IconName::Eye };
+            let sign = if layer.hidden {
+                IconName::EyeOff
+            } else {
+                IconName::Eye
+            };
             let look = self.controls.look(self.id, EYE + i, ctx);
             tool_face(c, eye, &Tool::new(EYE + i, icon(sign), "", true), look, t);
         }
@@ -798,7 +836,10 @@ impl SketchPad {
             if let Some(image) = rubbed.or_else(own) {
                 c.draw_shared_image(image, r, r, CornerRadii::ZERO, layer.opacity);
             }
-            let live = self.live.as_ref().filter(|_| i == self.active && rubbed.is_none());
+            let live = self
+                .live
+                .as_ref()
+                .filter(|_| i == self.active && rubbed.is_none());
             if let Some(live) = live {
                 let k = self.unit();
                 let area: Vec<Point> = live
@@ -904,7 +945,11 @@ impl Widget for SketchPad {
         let beside = self.beside(wide, ctx);
         let room = if beside { wide - s.s8 * 6.5 } else { wide };
         let own = (room * self.paper.height / self.paper.width).min(self.high);
-        high += if beside { own.max(self.panel_high(ctx)) } else { own };
+        high += if beside {
+            own.max(self.panel_high(ctx))
+        } else {
+            own
+        };
         if self.is_open(ctx) && !beside {
             high += s.s3 + self.panel_high(ctx);
         }
@@ -934,7 +979,8 @@ impl Widget for SketchPad {
         let size = self.sizes[self.brush as usize];
         let at = Rect::new(r.x + slider.x, top + slider.y, slider.width, slider.height);
         let deed = Deed::Turn([f64::from(size), 1., 120., 1.], format!("{size:.0}"));
-        self.controls.add(SIZE, at, self.words.size.as_str(), deed, true);
+        self.controls
+            .add(SIZE, at, self.words.size.as_str(), deed, true);
         self.controls.grip(at);
         let top = top + high + s.s2;
         let beside = self.beside(r.width, ctx);
@@ -959,7 +1005,8 @@ impl Widget for SketchPad {
         }
         // The paper takes every finger by itself. The control is there for keys and readers.
         let shown = self.sheet.intersection(&self.field).unwrap_or(self.field);
-        self.controls.add(PAPER, shown, self.words.name.as_str(), Deed::Press, true);
+        self.controls
+            .add(PAPER, shown, self.words.name.as_str(), Deed::Press, true);
         self.controls.grip(shown);
         let nodes = self.controls.nodes();
         frame(self.id, &self.words.name, r, nodes).with_contrast(p.text, p.bg, false)
@@ -997,8 +1044,7 @@ impl Widget for SketchPad {
     fn handle_event(&mut self, e: &Event, ctx: &UiContext<'_>) -> EventResponse {
         const DONE: EventResponse = EventResponse::HANDLED_REPAINT;
         let force = e.pointer_info().and_then(|i| i.pressure());
-        let on_paper =
-            |pad: &Self, pos: Point| pad.controls.rect(PAPER).contains_half_open(pos);
+        let on_paper = |pad: &Self, pos: Point| pad.controls.rect(PAPER).contains_half_open(pos);
         match *e {
             Event::PointerDown {
                 pos,
@@ -1026,7 +1072,9 @@ impl Widget for SketchPad {
                 return DONE;
             }
             Event::PointerMove(pos) => {
-                let mouse = e.pointer_info().is_some_and(|i| i.kind != crate::PointerKind::Touch);
+                let mouse = e
+                    .pointer_info()
+                    .is_some_and(|i| i.kind != crate::PointerKind::Touch);
                 let here = (mouse && on_paper(self, pos)).then_some(pos);
                 if here.is_some() || self.hover.is_some() {
                     self.hover = here;
@@ -1051,9 +1099,12 @@ impl Widget for SketchPad {
                 self.zoom_at((1. + delta).max(0.1), pos);
                 return DONE;
             }
-            Event::Scroll { pos, delta_x, delta_y, modifiers }
-                if self.field.contains_half_open(pos) =>
-            {
+            Event::Scroll {
+                pos,
+                delta_x,
+                delta_y,
+                modifiers,
+            } if self.field.contains_half_open(pos) => {
                 if modifiers.primary() || modifiers.ctrl {
                     self.zoom_at((-delta_y * 0.01).exp2(), pos);
                     return DONE;
@@ -1062,7 +1113,11 @@ impl Widget for SketchPad {
                 self.pan.0 += delta_x / self.sheet.width.max(1.);
                 self.pan.1 += delta_y / self.sheet.height.max(1.);
                 self.hold();
-                return if was == self.pan { EventResponse::IGNORED } else { DONE };
+                return if was == self.pan {
+                    EventResponse::IGNORED
+                } else {
+                    DONE
+                };
             }
             Event::FocusLost => {
                 if self.pen.take().is_some() {

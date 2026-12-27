@@ -250,7 +250,11 @@ impl NodeFlow {
             phase: 0.,
             chosen: None,
             loose: None,
-            eye: Eye { x: 0., y: 0., k: 1. },
+            eye: Eye {
+                x: 0.,
+                y: 0.,
+                k: 1.,
+            },
             way: None,
             fresh: true,
             controls: Controls::default(),
@@ -484,7 +488,12 @@ impl NodeFlow {
             let r = Rect::new(node.at.x, node.at.y, WIDE, tall(node));
             all = Some(all.map_or(r, |a| {
                 let (x, y) = (a.x.min(r.x), a.y.min(r.y));
-                Rect::new(x, y, a.right().max(r.right()) - x, a.bottom().max(r.bottom()) - y)
+                Rect::new(
+                    x,
+                    y,
+                    a.right().max(r.right()) - x,
+                    a.bottom().max(r.bottom()) - y,
+                )
             }));
         }
         all.unwrap_or(Rect::new(0., 0., WIDE, HEAD))
@@ -526,7 +535,10 @@ impl NodeFlow {
     }
     fn on(&self, x: f32, y: f32) -> Point {
         let o = self.field.center();
-        Point::new(o.x + (x - self.eye.x) * self.eye.k, o.y + (y - self.eye.y) * self.eye.k)
+        Point::new(
+            o.x + (x - self.eye.x) * self.eye.k,
+            o.y + (y - self.eye.y) * self.eye.k,
+        )
     }
     fn rect(&self, node: &FlowNode) -> Rect {
         let (o, k) = (self.on(node.at.x, node.at.y), self.eye.k);
@@ -546,7 +558,10 @@ impl NodeFlow {
     }
     fn ends(&self, wire: &FlowWire) -> Option<(Point, Point)> {
         let (a, b) = (self.place(&wire.from)?, self.place(&wire.to)?);
-        Some((self.port(a, wire.output, true), self.port(b, wire.input, false)))
+        Some((
+            self.port(a, wire.output, true),
+            self.port(b, wire.input, false),
+        ))
     }
     fn act(&mut self, act: Act, ctx: &UiContext<'_>) {
         match act {
@@ -724,7 +739,12 @@ impl NodeFlow {
             Tool::new(UNDO, icon(IconName::Undo), &w[0], self.can_undo()),
             Tool::new(REDO, icon(IconName::Redo), &w[1], self.can_redo()),
             Tool::new(REMOVE, icon(IconName::Trash), &w[2], self.chosen.is_some()).apart(),
-            Tool::new(TIDY, icon(IconName::Sparkles), &w[3], self.plan.nodes.len() > 1),
+            Tool::new(
+                TIDY,
+                icon(IconName::Sparkles),
+                &w[3],
+                self.plan.nodes.len() > 1,
+            ),
             Tool::new(AWAY, ZOOM_OUT, &w[4], true).apart(),
             Tool::new(CLOSER, ZOOM_IN, &w[5], true),
             Tool::new(ALL, icon(IconName::Maximize), &w[6], true),
@@ -741,7 +761,11 @@ impl NodeFlow {
         let look = self.controls.look(self.id, NODE + i, ctx);
         let on = self.chosen == Some(Chosen::Node(i));
         let round = CornerRadii::all(t.radii.lg * k.min(1.));
-        let raised = if look.press && self.pull.as_ref().is_some_and(|p| p.moved) { 3 } else { 1 };
+        let raised = if look.press && self.pull.as_ref().is_some_and(|p| p.moved) {
+            3
+        } else {
+            1
+        };
         c.draw_elevation_shadow(r, round, raised, t.mode);
         let fill = if look.hover && !on {
             p.surface_raised.mix(p.hover, 0.5)
@@ -762,8 +786,18 @@ impl NodeFlow {
         if let Some(icon) = node.icon {
             let side = 32. * k;
             let at = Rect::new(x, r.y + (head - side) * 0.5, side, side);
-            c.fill_rounded_rect(at, CornerRadii::all(t.radii.md * k.min(1.)), color.mix(p.surface, 0.8));
-            glyph(c, middle(at, 18. * k), Glyph::Icon(icon), (1.6 * k).max(1.), color.mix(p.text, 0.2));
+            c.fill_rounded_rect(
+                at,
+                CornerRadii::all(t.radii.md * k.min(1.)),
+                color.mix(p.surface, 0.8),
+            );
+            glyph(
+                c,
+                middle(at, 18. * k),
+                Glyph::Icon(icon),
+                (1.6 * k).max(1.),
+                color.mix(p.text, 0.2),
+            );
             x = at.right() + 10. * k;
         }
         // Words that cannot be read any more are left out.
@@ -778,13 +812,32 @@ impl NodeFlow {
         let wide = r.right() - x - 10. * k;
         let both = !node.text.is_empty();
         let top = r.y + (head - high - if both { low } else { 0. }) * 0.5;
-        line_label(c, Rect::new(x, top, wide, high), &node.title, size, FontWeight::SemiBold, p.text, false);
+        line_label(
+            c,
+            Rect::new(x, top, wide, high),
+            &node.title,
+            size,
+            FontWeight::SemiBold,
+            p.text,
+            false,
+        );
         if both {
             let at = Rect::new(x, top + high, wide, low);
-            line_label(c, at, &node.text, small, FontWeight::Regular, p.muted, false);
+            line_label(
+                c,
+                at,
+                &node.text,
+                small,
+                FontWeight::Regular,
+                p.muted,
+                false,
+            );
         }
         if named(node) || node.inputs.len().max(node.outputs.len()) > 1 {
-            c.fill_rect(Rect::new(r.x + 1., r.y + head - 1., r.width - 2., 1.), p.border_subtle);
+            c.fill_rect(
+                Rect::new(r.x + 1., r.y + head - 1., r.width - 2., 1.),
+                p.border_subtle,
+            );
             let half = r.width * 0.5 - 14. * k;
             for (n, name) in node.inputs.iter().enumerate() {
                 let y = r.y + head + LINE * k * n as f32;
@@ -833,13 +886,22 @@ impl NodeFlow {
                 if !joined && !held {
                     c.fill_circle(o, far * more - 2., p.surface_raised);
                 }
-                ring(c, around(o, far * 2.8), CornerRadii::all(far * 1.4), look, t);
+                ring(
+                    c,
+                    around(o, far * 2.8),
+                    CornerRadii::all(far * 1.4),
+                    look,
+                    t,
+                );
             }
         }
     }
 }
 fn named(node: &FlowNode) -> bool {
-    node.inputs.iter().chain(&node.outputs).any(|n| !n.is_empty())
+    node.inputs
+        .iter()
+        .chain(&node.outputs)
+        .any(|n| !n.is_empty())
 }
 fn tall(node: &FlowNode) -> f32 {
     let lines = node.inputs.len().max(node.outputs.len());
@@ -948,7 +1010,8 @@ impl Widget for NodeFlow {
             let on = self.chosen == Some(Chosen::Node(i));
             let deed = Deed::Turn([0., 0., 1., 1.], String::new());
             let zone = kept(reach(shown, least), field);
-            self.controls.add(NODE + i, zone, node.title.as_str(), deed, true);
+            self.controls
+                .add(NODE + i, zone, node.title.as_str(), deed, true);
             self.controls.exact(shown);
             self.controls.among(on);
             self.controls.grip(zone);
@@ -972,7 +1035,8 @@ impl Widget for NodeFlow {
         }
         let text = format!("{:.0} %", self.eye.k * 100.);
         let deed = Deed::Turn([f64::from(self.eye.k), 0.2, 2.5, 0.2], text);
-        self.controls.add(PLANE, field, self.words.name.as_str(), deed, true);
+        self.controls
+            .add(PLANE, field, self.words.name.as_str(), deed, true);
         // Whatever can be pressed comes before the plane below it.
         self.controls.exact(Rect::ZERO);
         if !self.fixed {
@@ -1000,7 +1064,10 @@ impl Widget for NodeFlow {
         while y < r.bottom() {
             let mut x = first(o.x, r.x);
             while x < r.right() {
-                c.fill_rect(Rect::new(x - 0.75, y - 0.75, 1.5, 1.5), p.border_strong.with_alpha(0.55));
+                c.fill_rect(
+                    Rect::new(x - 0.75, y - 0.75, 1.5, 1.5),
+                    p.border_strong.with_alpha(0.55),
+                );
                 x += step;
             }
             y += step;
@@ -1042,7 +1109,13 @@ impl Widget for NodeFlow {
             }
             if look.focus {
                 let line = bent(a, b);
-                ring(c, around(line[line.len() / 2], s.s5), CornerRadii::all(s.s2), look, t);
+                ring(
+                    c,
+                    around(line[line.len() / 2], s.s5),
+                    CornerRadii::all(s.s2),
+                    look,
+                    t,
+                );
             }
         }
         for (i, node) in self.plan.nodes.iter().enumerate() {
@@ -1063,9 +1136,17 @@ impl Widget for NodeFlow {
             }
             let size = t.type_scale.label;
             let words = &self.words.hint;
-            let wide = font::measure_text(words, size, FontWeight::Medium).width.ceil() + s.s6;
+            let wide = font::measure_text(words, size, FontWeight::Medium)
+                .width
+                .ceil()
+                + s.s6;
             let high = font::line_height(size) + s.s2;
-            let at = Rect::new(r.center().x - wide * 0.5, r.bottom() - high - s.s3, wide, high);
+            let at = Rect::new(
+                r.center().x - wide * 0.5,
+                r.bottom() - high - s.s3,
+                wide,
+                high,
+            );
             c.fill_rounded_rect(at, CornerRadii::all(high * 0.5), p.text);
             line_label(c, at, words, size, FontWeight::Medium, p.bg, true);
         }
@@ -1104,9 +1185,12 @@ impl Widget for NodeFlow {
                 self.zoom((1. + delta).max(0.1), pos);
                 DONE
             }
-            Event::Scroll { pos, delta_x, delta_y, modifiers }
-                if self.field.contains_half_open(pos) =>
-            {
+            Event::Scroll {
+                pos,
+                delta_x,
+                delta_y,
+                modifiers,
+            } if self.field.contains_half_open(pos) => {
                 if modifiers.primary() || modifiers.ctrl {
                     self.zoom((-delta_y * 0.01).exp2(), pos);
                     DONE

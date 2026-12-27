@@ -336,8 +336,9 @@ enum Glyph {
 const SCISSORS: Glyph = Glyph::Lines(
     "M8.6 8.4L20 18M8.6 15.6L20 6M6 9.2A2.7 2.7 0 1 0 6 3.8A2.7 2.7 0 0 0 6 9.2ZM6 20.2A2.7 2.7 0 1 0 6 14.8A2.7 2.7 0 0 0 6 20.2Z",
 );
-const ZOOM_IN: Glyph =
-    Glyph::Lines("M10.5 17A6.5 6.5 0 1 0 10.5 4A6.5 6.5 0 0 0 10.5 17ZM15.3 15.3L20 20M10.5 8V13M8 10.5H13");
+const ZOOM_IN: Glyph = Glyph::Lines(
+    "M10.5 17A6.5 6.5 0 1 0 10.5 4A6.5 6.5 0 0 0 10.5 17ZM15.3 15.3L20 20M10.5 8V13M8 10.5H13",
+);
 const ZOOM_OUT: Glyph =
     Glyph::Lines("M10.5 17A6.5 6.5 0 1 0 10.5 4A6.5 6.5 0 0 0 10.5 17ZM15.3 15.3L20 20M8 10.5H13");
 const FIT: Glyph = Glyph::Lines("M4 5V19M20 5V19M7.5 12H16.5M10 9L7 12L10 15M14 9L17 12L14 15");
@@ -609,7 +610,6 @@ fn paint_pixels(wide: u32, high: u32, mut f: impl FnMut(u32, u32) -> [u8; 4]) ->
     )
 }
 
-
 /// Things in a row that is longer than the room for them: how far it is moved.
 #[derive(Clone, Copy, Debug, Default)]
 struct Slide {
@@ -710,7 +710,14 @@ impl Slide {
 }
 /// A round dial that shows a value from its middle or its start: the ring, the part that is
 /// turned up and a mark. `part` goes from 0 to 1.
-fn dial(c: &mut Canvas<'_>, r: Rect, part: f32, from: f32, (look, color): (Look, Color), t: &Theme) {
+fn dial(
+    c: &mut Canvas<'_>,
+    r: Rect,
+    part: f32,
+    from: f32,
+    (look, color): (Look, Color),
+    t: &Theme,
+) {
     use std::f32::consts::PI;
     let p = &t.palette;
     let o = r.center();
@@ -727,7 +734,12 @@ fn dial(c: &mut Canvas<'_>, r: Rect, part: f32, from: f32, (look, color): (Look,
             })
             .collect()
     };
-    trace(c, &arc(turn(0.), turn(1.)), wide, p.surface_sunken.mix(p.border_strong, 0.55));
+    trace(
+        c,
+        &arc(turn(0.), turn(1.)),
+        wide,
+        p.surface_sunken.mix(p.border_strong, 0.55),
+    );
     if (part - from).abs() > 0.004 {
         trace(c, &arc(turn(from), turn(part)), wide, color);
     }
