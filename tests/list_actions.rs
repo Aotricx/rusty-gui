@@ -130,3 +130,40 @@ fn actions_at_end_of_long_list_are_reachable() {
         Some(("99999".into(), "keep".into()))
     );
 }
+
+#[test]
+fn reader_presses_the_named_row_even_when_another_row_has_keyboard_focus() {
+    let mut h = HeadlessHost::new(
+        List::new(vec![
+            ListRowItem::new("a", "First"),
+            ListRowItem::new("b", "Second").with_selected(true),
+        ]),
+        Theme::default_light(),
+        640,
+        280,
+        2.,
+        false,
+    );
+    let id = h.accessibility_tree().find_by_name("First").unwrap().id;
+    h.perform_accessibility_action(id, &AccessAction::Press);
+    assert_eq!(h.widget.selected_index(), Some(0));
+}
+#[test]
+fn old_action_cannot_trigger_the_same_label_on_a_different_row() {
+    let mut l = List::new(vec![
+        ListRowItem::new("a", "Draft"),
+        ListRowItem::new("b", "Draft"),
+    ]);
+    for key in ["a", "b"] {
+        l.set_row_actions(
+            key,
+            [ListAction::new("archive", "Archive", IconName::Archive)],
+        );
+    }
+    let mut h = HeadlessHost::new(l, Theme::default_dark(), 640, 280, 2., false);
+    let id = h.accessibility_tree().find_by_name("Archive").unwrap().id;
+    h.widget.set_items(vec![ListRowItem::new("b", "Draft")]);
+    h.layout();
+    h.perform_accessibility_action(id, &AccessAction::Press);
+    assert!(h.widget.take_row_action().is_none());
+}

@@ -33,6 +33,7 @@ pub(super) struct Accessory {
     pub icon: Option<IconName>,
     pub unread: bool,
     actions: Vec<ListAction>,
+    action_ids: Option<WidgetId>,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Target(usize, Option<usize>);
@@ -101,8 +102,9 @@ impl List {
     /// Replaces a row's buttons. Pass an empty iterator to remove them.
     pub fn set_row_actions(&mut self, id: &str, actions: impl IntoIterator<Item = ListAction>) {
         self.accessories.reset();
-        self.accessories.items.entry(id.into()).or_default().actions =
-            actions.into_iter().collect();
+        let info = self.accessories.items.entry(id.into()).or_default();
+        info.actions = actions.into_iter().collect();
+        info.action_ids = Some(WidgetId::next());
     }
     /// Consumes the last (row key, action key) pair. The row selection is unchanged.
     pub fn take_row_action(&mut self) -> Option<(String, String)> {
@@ -161,6 +163,9 @@ impl List {
         }
         let mut anchored = false;
         for i in self.rows.visible() {
+            let Some(ids) = self.accessory(i).and_then(|a| a.action_ids) else {
+                continue;
+            };
             for (target, r) in self.buttons(i, ctx).1 {
                 let enabled = self.enabled(target);
                 let name = self
@@ -169,6 +174,7 @@ impl List {
                     .to_owned();
                 let mut semantics = Semantics::new(AccessRole::Button)
                     .named(&name)
+                    .described(&self.items[i].title)
                     .disabled(!enabled);
                 if target.1.is_none() {
                     let menu = self
@@ -183,9 +189,14 @@ impl List {
                     }
                 }
                 root.children.push(
-                    LayoutNode::new(self.id, &name, WidgetRole::Control, r)
-                        .with_semantics(semantics)
-                        .with_interactive(enabled),
+                    LayoutNode::new(
+                        ids.derived(target.1.map_or(u32::MAX, |j| j as u32)),
+                        &name,
+                        WidgetRole::Control,
+                        r,
+                    )
+                    .with_semantics(semantics)
+                    .with_interactive(enabled),
                 );
             }
         }

@@ -306,6 +306,9 @@ pub(super) struct RowStyle {
 #[derive(Debug)]
 pub struct List {
     id: WidgetId,
+    // Reader presses target the displayed row, even if the list has a different cursor.
+    // An old snapshot must not target a new item at the same index.
+    row_ids: WidgetId,
     items: Vec<ListRowItem>,
     variant: ListVariant,
     rows: Rows,
@@ -325,6 +328,7 @@ impl List {
         let descriptions = items.iter().any(|x| x.description.is_some());
         Self {
             id: WidgetId::next(),
+            row_ids: WidgetId::next(),
             items,
             variant: ListVariant::Default,
             rows: Rows::default(),
@@ -353,6 +357,7 @@ impl List {
     /// Shows other rows, as when a file was read again. The selected row stays selected when its ID
     /// is still there, and the list stays where it was scrolled to.
     pub fn set_items(&mut self, items: Vec<ListRowItem>) {
+        self.row_ids = WidgetId::next();
         self.accessories.refresh(&items);
         let chosen = self
             .selected
@@ -587,17 +592,21 @@ impl Widget for List {
             .flatten()
             .collect::<Vec<_>>()
             .join(", ");
-            let mut row =
-                LayoutNode::new(self.id, &item.id, WidgetRole::Control, self.body(i, ctx))
-                    .with_semantics(
-                        Semantics::new(AccessRole::ListBoxOption)
-                            .named(&item.title)
-                            .described(description)
-                            .selected(self.selected == Some(i))
-                            .with_place(i + 1 - before, self.items.len() - self.headings.len())
-                            .disabled(item.disabled),
-                    )
-                    .with_interactive(!item.disabled);
+            let mut row = LayoutNode::new(
+                self.row_ids.derived(i as u32),
+                &item.id,
+                WidgetRole::Control,
+                self.body(i, ctx),
+            )
+            .with_semantics(
+                Semantics::new(AccessRole::ListBoxOption)
+                    .named(&item.title)
+                    .described(description)
+                    .selected(self.selected == Some(i))
+                    .with_place(i + 1 - before, self.items.len() - self.headings.len())
+                    .disabled(item.disabled),
+            )
+            .with_interactive(!item.disabled);
             let [title, desc, meta, badge] = self.slots(i, ctx);
             row.children.push(text_node(
                 self.id,

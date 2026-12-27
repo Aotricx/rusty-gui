@@ -140,6 +140,7 @@ impl SuggestionList {
                 rows.push(row);
             }
         }
+        self.list.row_ids = WidgetId::next();
         self.list.items = rows;
         self.list.descriptions = self.list.items.iter().any(|r| r.description.is_some());
         self.list.rows.forget();
