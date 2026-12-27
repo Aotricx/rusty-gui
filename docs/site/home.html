@@ -68,7 +68,26 @@
   </div>
 </section>
 
-<section class="band band--sunken" id="themes">
+<section class="band band--sunken" id="glance">
+  <div class="band__in">
+    <div class="band__head">
+      <p class="eyebrow">Glance cards</p>
+      <h2>Fifty cards that answer one question each</h2>
+      <p>The next train, the oven, a pulse, a price, the sky tonight. Every card has a small, a medium and a large layout of its own, works by touch, mouse and keyboard, and says so when its reading is old. Pick a shelf and try them: drag the dome of the thermostat under Home, or play the drums under Free time.</p>
+    </div>
+    ```demo
+    route: glance
+    title: Glance cards
+    size: l
+    ```
+    <div class="hero__actions">
+      <a class="button" href="{{link:/docs/glance/}}">Read the guide</a>
+      <a class="button" href="{{link:/docs/glance-board/}}">Build a board people arrange</a>
+    </div>
+  </div>
+</section>
+
+<section class="band" id="themes">
   <div class="band__in">
     <div class="band__head">
       <p class="eyebrow">Design system</p>
@@ -85,7 +104,7 @@
   </div>
 </section>
 
-<section class="band" id="verify">
+<section class="band band--sunken" id="verify">
   <div class="band__in split">
     <div class="band__head">
       <p class="eyebrow">Verification</p>
@@ -132,7 +151,7 @@
   </div>
 </section>
 
-<section class="band band--sunken" id="platforms">
+<section class="band" id="platforms">
   <div class="band__in split split--flip">
     <div class="band__head">
       <p class="eyebrow">Platforms</p>
@@ -145,8 +164,8 @@
     </div>
     <div class="targets">
       <div class="targets__row"><strong>macOS</strong><span>AppKit windows, Metal with a CPU fallback, CoreText emoji and CJK</span><span>IME, native menus, file dialogs, drag and drop, accessibility</span></div>
-      <div class="targets__row"><strong>Linux</strong><span>X11 loaded at run time, so builds need no development packages</span><span>Headless rendering and a POSIX terminal</span></div>
-      <div class="targets__row"><strong>Windows</strong><span>Win32 windows drawn through GDI</span><span>File drops from the shell</span></div>
+      <div class="targets__row"><strong>Linux</strong><span>X11 loaded at run time, so builds need no development packages</span><span>Input methods, a tray icon, accessibility over AT-SPI and a POSIX terminal</span></div>
+      <div class="targets__row"><strong>Windows</strong><span>Win32 windows drawn through GDI</span><span>A tray icon, touch, file drops and accessibility over UI Automation</span></div>
       <div class="targets__row"><strong>Web</strong><span>WebAssembly drawing to a canvas</span><span>An accessibility tree mirrored into the page</span></div>
       <div class="targets__row"><strong>iOS</strong><span>UIKit, Core Graphics and Core Text</span><span>Simulator and device builds</span></div>
       <div class="targets__row"><strong>Android</strong><span>Android Canvas through JNI</span><span>ARM64 and x86-64 packages</span></div>
@@ -155,7 +174,7 @@
   </div>
 </section>
 
-<section class="band" id="agents">
+<section class="band band--sunken" id="agents">
   <div class="band__in split">
     <div class="band__head">
       <p class="eyebrow">For AI applications</p>
@@ -175,7 +194,7 @@
   </div>
 </section>
 
-<section class="band band--sunken" id="film">
+<section class="band" id="film">
   <div class="band__in split">
     <div class="band__head">
       <p class="eyebrow">In motion</p>
@@ -195,7 +214,7 @@
   </div>
 </section>
 
-<section class="band" id="start">
+<section class="band band--sunken" id="start">
   <div class="band__in start">
     <div class="band__head">
       <p class="eyebrow">Quick start</p>
