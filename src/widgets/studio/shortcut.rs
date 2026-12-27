@@ -252,8 +252,15 @@ impl Model for ShortcutRecorder {
         } else {
             "Record shortcut"
         };
+        // Large text in a wide font needs more than the whole row for both words.
+        let shown = if text_width(record, m.copy) + s.s4 > first {
+            record.split(' ').next().unwrap_or(record)
+        } else {
+            record
+        };
         d.stop(
             Stop::new(0, Rect::new(x, y, first, m.row), record)
+                .labelled(shown)
                 .chrome(Chrome::Button(ButtonVariant::Secondary)),
         );
         let clear = if stacked {
