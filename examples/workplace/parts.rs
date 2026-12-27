@@ -53,22 +53,24 @@ impl Desk {
         if !save {
             return self.wish(Wish::Preview(files.to_vec(), at));
         }
-        let item = &files[at];
-        let mut data = self.store.borrow_mut();
-        let source = data
+        let known = self
+            .store
+            .borrow()
             .files
             .iter()
-            .find(|f| f.name == name && f.what != Stored::Folder);
-        if !data.can_store(item.bytes) {
+            .find_map(|f| (f.name == name && f.what != Stored::Folder).then(|| f.what.clone()));
+        self.keep(&name, known.unwrap_or(Stored::Other), files[at].bytes);
+    }
+    /// Puts a new file into Files, beside one that has the same name.
+    pub fn keep(&self, name: &str, what: Stored, bytes: u64) {
+        let mut data = self.store.borrow_mut();
+        if !data.can_store(bytes) {
             self.trouble("Free up storage before saving this file.");
             self.go(Target::Page("storage", 0));
             return;
         }
-        let what = source.map_or(Stored::Other, |f| f.what.clone());
-        let (base, extension) = name
-            .rfind('.')
-            .map_or((name.as_str(), ""), |i| name.split_at(i));
-        let mut copy = name.clone();
+        let (base, extension) = name.rfind('.').map_or((name, ""), |i| name.split_at(i));
+        let mut copy = name.to_owned();
         let mut n = 2;
         while data.files.iter().any(|f| f.name == copy) {
             copy = format!("{base} ({n}){extension}");
@@ -80,7 +82,7 @@ impl Desk {
             name: copy.clone(),
             parent: None,
             what,
-            bytes: item.bytes,
+            bytes,
             changed: now(),
             by: ME,
         });

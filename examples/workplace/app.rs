@@ -121,6 +121,8 @@ pub mod extension_settings;
 pub mod extension_storage;
 #[path = "help.rs"]
 pub mod help;
+#[path = "pdf_notes.rs"]
+pub mod pdf_notes;
 #[path = "preview.rs"]
 pub mod preview;
 #[path = "providers.rs"]
@@ -198,6 +200,7 @@ pub const SCREENS: &[(&str, &str)] = &[
     ("event", "Plan an event"),
     ("invitation", "An invitation and the guests' availability"),
     ("notes", "Notes by folder"),
+    ("note-blocks", "The blocks a slash offers"),
     ("note", "The opening checklist"),
     ("tides", "A note with a picture"),
     ("search", "Recent chats and commands"),
@@ -207,6 +210,7 @@ pub const SCREENS: &[(&str, &str)] = &[
     ("picture", "A picture in the exhibition"),
     ("preview", "A picture that came with a mail"),
     ("pdf", "A guide with notes"),
+    ("pdf-notes", "All notes in a document"),
     ("assistant", "Assistant threads"),
     ("approval", "A proposed mail"),
     ("answer", "A long answer with code and a table"),
@@ -788,6 +792,7 @@ fn build(screen: &str, wake: Option<rusty_gui::platform::Waker>) -> App {
         "shared" => desk.go(Target::Page("shared", 0)),
         "drafts" => desk.go(Target::Mail(11)),
         "history" => desk.go(Target::Page("history", 431)),
+        "note-blocks" => desk.go(Target::Note(305)),
         "note-history" => desk.go(Target::Page("history", 301)),
         "conflict" => desk.go(Target::Page("conflict", 304)),
         "links" => desk.go(Target::Page("links", 0)),
@@ -819,7 +824,7 @@ fn build(screen: &str, wake: Option<rusty_gui::platform::Waker>) -> App {
             desk.go(Target::Mail(7));
             desk.wish(parts::Wish::Preview(files, 0));
         }
-        "pdf" => desk.go(Target::File(405)),
+        "pdf" | "pdf-notes" => desk.go(Target::File(405)),
         "chat" => desk.go(Target::Chat("exhibition", None)),
         "new-chat" => {
             desk.go(Target::Chat("grace", None));
@@ -881,6 +886,20 @@ pub fn wait(host: &mut HeadlessHost<Root>, busy: &Cell<bool>) {
         std::thread::sleep(Duration::from_millis(5));
         host.dispatch(&Event::Tick { dt_ms: 5. });
         host.layout();
+    }
+    settle(host);
+}
+
+/// Does what a person does in an open screen to see the rest of it.
+pub fn arrive(host: &mut HeadlessHost<Root>, screen: &str) {
+    settle(host);
+    let done = match screen {
+        "pdf-notes" => host.click_on("Notes in this document"),
+        "note-blocks" => host.click_on("Append paragraph"),
+        _ => return,
+    };
+    if done.is_ok() && screen == "note-blocks" {
+        host.type_text("/");
     }
     settle(host);
 }

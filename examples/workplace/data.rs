@@ -4,7 +4,7 @@
 //! People, texts and addresses are made up.
 use super::participants::HELPER;
 use rusty_gui::civil::{CivilDateTime, civil_from_days, days_from_civil};
-use std::{cell::RefCell, rc::Rc};
+use std::{borrow::Cow, cell::RefCell, rc::Rc};
 
 /// Everything is shared between the screens.
 pub type Store = Rc<RefCell<Data>>;
@@ -240,7 +240,7 @@ pub struct Note {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Stored {
     Folder,
-    Words(&'static str),
+    Words(Cow<'static, str>),
     Sheet(&'static [&'static [&'static str]]),
     Pdf,
     Picture(usize),

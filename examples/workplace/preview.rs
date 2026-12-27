@@ -37,7 +37,7 @@ impl Data {
             (Some(file), _) => file.what.clone(),
             (_, "Whale 1.png") => Stored::Picture(4),
             (_, "Whale 2.png") => Stored::Picture(5),
-            (_, "Names.txt") => Stored::Words(NAMES),
+            (_, "Names.txt") => Stored::Words(NAMES.into()),
             (_, name) if name.ends_with(".pdf") => Stored::Pdf,
             _ => Stored::Other,
         }
@@ -168,7 +168,7 @@ impl Preview {
                 };
                 put(&self.body, view);
             }
-            Stored::Words(text) => put(&self.body, MarkdownView::new(text)),
+            Stored::Words(text) => put(&self.body, MarkdownView::new(&text)),
             Stored::Sheet(rows) => {
                 let shape = (rows.len(), rows.first().map_or(0, |r| r.len()));
                 let cell = move |r: usize, c: usize| Some(rows.get(r)?.get(c)?.to_string());

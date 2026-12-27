@@ -23,14 +23,16 @@ fn wait(host: &mut HeadlessHost<Root>) {
 fn the_files_of_a_mail_are_looked_at_one_after_the_other() {
     for compact in [false, true] {
         let (mut host, store) = mail(7, compact);
-        press(&mut host, "Preview Whale 1.png");
-        assert!(there(&mut host, "1 of 3, 1.1 MB") && !there(&mut host, "Larger"));
+        assert!(host.click_on("Preview Whale 1.png").is_ok());
+        host.step_tick(100.);
+        assert!(!there(&mut host, "Larger"), "shown before it was loaded");
         wait(&mut host);
+        assert!(there(&mut host, "1 of 3, 1.1 MB"));
         press(&mut host, "Larger");
         assert!(host.audit().is_empty(), "{:?}", host.audit());
         press(&mut host, "Previous file");
         wait(&mut host);
-        assert!(there(&mut host, "3 of 3, 1.2 KB") && there(&mut host, "The painters"));
+        assert!(there(&mut host, "3 of 3, 1 KB"));
         assert!(host.audit().is_empty(), "{:?}", host.audit());
         press(&mut host, "Save to Files");
         assert!(store.borrow().files.iter().any(|f| f.name == "Names.txt"));

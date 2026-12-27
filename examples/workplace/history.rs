@@ -5,13 +5,13 @@ use rusty_gui::{
     diff::{DiffModel, DiffOptions},
     prelude::*,
 };
-use std::collections::BTreeMap;
+use std::{borrow::Cow, collections::BTreeMap};
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 struct FileCopy {
     at: At,
     by: usize,
-    words: &'static str,
+    words: Cow<'static, str>,
     bytes: u64,
 }
 
@@ -23,7 +23,7 @@ pub fn sample(data: &mut Data) {
         data.versions.0.entry(id).or_default().push(FileCopy {
             at,
             by,
-            words,
+            words: words.into(),
             bytes: words.len() as u64,
         });
     };
@@ -68,7 +68,7 @@ impl Data {
             });
         }
         let file = self.file(id)?;
-        let Stored::Words(words) = file.what else {
+        let Stored::Words(words) = &file.what else {
             return None;
         };
         Some(Texts {
@@ -81,7 +81,7 @@ impl Data {
                 .into_iter()
                 .flatten()
                 .rev()
-                .map(|v| (v.at, v.by, v.words))
+                .map(|v| (v.at, v.by, &*v.words))
                 .collect(),
         })
     }
@@ -108,9 +108,9 @@ impl Data {
             self.replace_note(id, &words);
         } else {
             let past = self.versions.0.get_mut(&id)?;
-            let copy = *past.iter().rev().nth(index)?;
+            let copy = past.iter().rev().nth(index)?.clone();
             let file = self.files.iter_mut().find(|f| f.id == id)?;
-            let Stored::Words(words) = file.what else {
+            let Stored::Words(words) = file.what.clone() else {
                 return None;
             };
             past.push(FileCopy {

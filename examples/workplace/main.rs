@@ -18,7 +18,7 @@ fn draw(screen: &str, light: bool, compact: bool, path: &str) -> Result<(), Stri
     let mut app = app::open(screen);
     app.root.set_theme(theme.clone());
     let mut host = HeadlessHost::new(app.root, theme, w, h, 2., compact).with_padding(Insets::ZERO);
-    app::settle(&mut host);
+    app::arrive(&mut host, screen);
     app::wait(&mut host, &app.busy);
     let findings = host.audit();
     if !findings.is_empty() {

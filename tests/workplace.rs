@@ -84,7 +84,7 @@ fn start(screen: &str, theme: Theme, compact: bool) -> (HeadlessHost<Root>, app:
     root.set_theme(theme.clone());
     let (w, h) = if compact { (390, 844) } else { (1320, 860) };
     let mut host = HeadlessHost::new(root, theme, w, h, 2., compact).with_padding(Insets::ZERO);
-    settle(&mut host);
+    app::arrive(&mut host, screen);
     (host, store)
 }
 fn wide(screen: &str) -> (HeadlessHost<Root>, app::data::Store) {
