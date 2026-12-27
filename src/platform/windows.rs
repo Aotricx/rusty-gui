@@ -388,6 +388,7 @@ mod win32 {
             flags: u32,
         ) -> i32;
         fn MonitorFromWindow(hwnd: Handle, flags: u32) -> Handle;
+        fn MonitorFromRect(rect: *const Rect, flags: u32) -> Handle;
         fn GetMonitorInfoW(monitor: Handle, info: *mut MonitorInfo) -> i32;
     }
 
@@ -409,6 +410,7 @@ mod win32 {
 
     /// `MONITORINFO`.
     #[repr(C)]
+    #[derive(Default)]
     struct MonitorInfo {
         size: u32,
         monitor: Rect,
@@ -731,14 +733,9 @@ mod win32 {
 
     /// The largest size of a window is its screen without the task bar.
     fn maximize_into_work_area(hwnd: Handle, info: &mut MinMaxInfo) {
-        let mut screen = MonitorInfo {
-            size: size_of::<MonitorInfo>() as u32,
-            ..unsafe { std::mem::zeroed() }
-        };
-        // SAFETY: the call writes one record of the size it is told. 2 is the nearest screen.
-        if unsafe { GetMonitorInfoW(MonitorFromWindow(hwnd, 2), &mut screen) } == 0 {
+        let Ok(screen) = Win32WindowExecutor::monitor(hwnd) else {
             return;
-        }
+        };
         let (all, work) = (&screen.monitor, &screen.work);
         info.max_place = WinPoint {
             x: work.left - all.left,
@@ -2189,26 +2186,35 @@ mod win32 {
     }
 
     impl Win32WindowExecutor {
+        fn monitor(hwnd: Handle) -> Result<MonitorInfo, WindowError> {
+            let mut info = MonitorInfo {
+                size: size_of::<MonitorInfo>() as u32,
+                ..Default::default()
+            };
+            // MONITOR_DEFAULTTONEAREST = 2.
+            if unsafe { GetMonitorInfoW(MonitorFromWindow(hwnd, 2), &mut info) } == 0 {
+                return Err(WindowError::CreationFailed(
+                    std::io::Error::last_os_error().to_string(),
+                ));
+            }
+            Ok(info)
+        }
+
         /// Enters or leaves borderless fullscreen on the window's monitor, remembering the
         /// windowed style and rectangle.
         fn fullscreen(id: WindowId, hwnd: Handle, on: bool) -> Result<(), WindowError> {
+            let failed = || WindowError::CreationFailed(std::io::Error::last_os_error().to_string());
             unsafe {
                 if on {
                     let mut rect = Rect::default();
-                    GetWindowRect(hwnd, &mut rect);
-                    let style = GetWindowLongPtrW(hwnd, GWL_STYLE);
-                    let mut info = MonitorInfo {
-                        size: size_of::<MonitorInfo>() as u32,
-                        monitor: Rect::default(),
-                        work: Rect::default(),
-                        flags: 0,
-                    };
-                    // MONITOR_DEFAULTTONEAREST = 2.
-                    if GetMonitorInfoW(MonitorFromWindow(hwnd, 2), &mut info) == 0 {
-                        return Err(WindowError::CreationFailed(
-                            std::io::Error::last_os_error().to_string(),
-                        ));
+                    if GetWindowRect(hwnd, &mut rect) == 0 {
+                        return Err(failed());
                     }
+                    let style = GetWindowLongPtrW(hwnd, GWL_STYLE);
+                    if style == 0 {
+                        return Err(failed());
+                    }
+                    let info = Self::monitor(hwnd)?;
                     let first = Self::with(id, |window| {
                         let first = window.windowed.is_none();
                         if first {
@@ -2217,11 +2223,16 @@ mod win32 {
                         first
                     })?;
                     if first {
-                        SetWindowLongPtrW(hwnd, GWL_STYLE, (STYLE_PANEL | 0x1000_0000) as isize);
+                        let full = (STYLE_PANEL | 0x1000_0000) as isize;
+                        if SetWindowLongPtrW(hwnd, GWL_STYLE, full) == 0 {
+                            let error = failed();
+                            Self::with(id, |window| window.windowed = None)?;
+                            return Err(error);
+                        }
                         round_corners(hwnd);
                         let m = info.monitor;
                         // SWP_FRAMECHANGED | SWP_NOZORDER | SWP_NOACTIVATE
-                        SetWindowPos(
+                        if SetWindowPos(
                             hwnd,
                             null_mut(),
                             m.left,
@@ -2229,13 +2240,24 @@ mod win32 {
                             m.right - m.left,
                             m.bottom - m.top,
                             0x34,
-                        );
+                        ) == 0
+                        {
+                            let error = failed();
+                            Self::fullscreen(id, hwnd, false)?;
+                            return Err(error);
+                        }
                     }
-                } else if let Some((style, rect)) = Self::with(id, |window| window.windowed.take())?
-                {
-                    SetWindowLongPtrW(hwnd, GWL_STYLE, style);
+                } else if let Some((style, mut rect)) = Self::with(id, |window| window.windowed)? {
+                    // A screen may have gone away during sleep. Keep screen coordinates
+                    // for SetWindowPos and only relocate a completely lost window.
+                    if MonitorFromRect(&rect, 0).is_null() {
+                        rect = middle(rect, Self::monitor(hwnd)?.work);
+                    }
+                    if SetWindowLongPtrW(hwnd, GWL_STYLE, style) == 0 {
+                        return Err(failed());
+                    }
                     round_corners(hwnd);
-                    SetWindowPos(
+                    if SetWindowPos(
                         hwnd,
                         null_mut(),
                         rect.left,
@@ -2243,7 +2265,11 @@ mod win32 {
                         rect.right - rect.left,
                         rect.bottom - rect.top,
                         0x34,
-                    );
+                    ) == 0
+                    {
+                        return Err(failed());
+                    }
+                    Self::with(id, |window| window.windowed = None)?;
                 }
             }
             Ok(())
@@ -2490,6 +2516,29 @@ mod win32 {
                 assert!(inside_after(WM_MOUSELEAVE, 0), "still dragging");
                 unsafe { ReleaseCapture() };
                 !inside_after(WM_MOUSELEAVE, 0)
+            });
+        }
+
+        #[test]
+        fn leaving_fullscreen_after_unplugging_a_monitor_restores_a_visible_window() {
+            in_a_window(|ex, id| {
+                let hwnd = Win32WindowExecutor::hwnd(id).expect("open");
+                ex.apply(id, WindowAction::SetFullscreen(true))
+                    .expect("full");
+                // Simulate the saved monitor disappearing without changing the test desktop.
+                Win32WindowExecutor::with(id, |window| {
+                    let (_, rect) = window.windowed.as_mut().expect("saved position");
+                    *rect = Rect {
+                        left: 30000,
+                        top: 30000,
+                        right: 30500,
+                        bottom: 30400,
+                    };
+                })
+                .expect("open");
+                ex.apply(id, WindowAction::SetFullscreen(false))
+                    .expect("restore");
+                !unsafe { MonitorFromWindow(hwnd, 0) }.is_null()
             });
         }
 
