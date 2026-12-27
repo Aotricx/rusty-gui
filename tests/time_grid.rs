@@ -138,3 +138,24 @@ fn compact_date_switch_and_tiny_events_have_named_actions() {
     assert_eq!(h.widget.cursor().date, date().add_days(1));
     check(&mut h);
 }
+
+#[test]
+fn unbounded_phone_page_owns_the_only_vertical_scroll() {
+    let mut host = HeadlessHost::new(grid(), Theme::default_dark(), 390, 720, 2., true)
+        .with_padding(Insets::ZERO);
+    let size = host.widget.measure(
+        Constraints::loose(Size::new(390., f32::INFINITY)),
+        &host.context(),
+    );
+    host.height = size.height.ceil() as u32;
+    host.layout();
+    let pos = host.widget.viewport().center();
+    let response = host.dispatch(&Event::Scroll {
+        pos,
+        delta_x: 0.,
+        delta_y: 80.,
+        modifiers: Modifiers::default(),
+    });
+    assert!(!response.handled);
+    check(&mut host);
+}

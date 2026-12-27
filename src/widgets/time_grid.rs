@@ -1,5 +1,5 @@
 //! A scrollable civil-day schedule with pinned dates and all-day occurrences.
-use super::{label, line_label};
+use super::{ScheduleIntent, TimeGesture, label, line_label};
 use crate::{
     AccessAction, AccessRole, Canvas, Constraints, CornerRadii, DaySegment, Event, EventResponse,
     FontWeight, Insets, Key, LayoutNode, MouseButton, OverlapPolicy, Point, Rect, Semantics,
@@ -60,6 +60,7 @@ struct Placement {
 /// available height. It scrolls the hours while keeping the dates fixed.
 pub struct TimeGrid {
     id: WidgetId,
+    slot_id: WidgetId,
     days: Vec<SimpleDate>,
     shown: Vec<SimpleDate>,
     rows: Vec<DaySegment>,
@@ -80,6 +81,11 @@ pub struct TimeGrid {
     hover: Option<Part>,
     action: Option<GridHit>,
     step: u16,
+    gesture: TimeGesture,
+    origin: Option<Point>,
+    dragging: bool,
+    keyboard: bool,
+    intent: Option<ScheduleIntent>,
 }
 impl TimeGrid {
     /// Use the supplied day order. Invalid and repeated days are ignored.
@@ -93,6 +99,7 @@ impl TimeGrid {
         let day = days.first().copied().unwrap_or_else(SimpleDate::today);
         Self {
             id: WidgetId::next(),
+            slot_id: WidgetId::next(),
             days,
             shown: vec![],
             rows: vec![],
@@ -113,12 +120,195 @@ impl TimeGrid {
             hover: None,
             action: None,
             step: 30,
+            gesture: TimeGesture::new(30),
+            origin: None,
+            dragging: false,
+            keyboard: false,
+            intent: None,
         }
+    }
+    /// Set the selection and drag increment in minutes (default 30).
+    #[must_use]
+    pub fn with_step(mut self, minutes: u16) -> Self {
+        self.step = minutes.clamp(1, 1440);
+        self.gesture = TimeGesture::new(self.step);
+        self
+    }
+    /// Current proposal during a drag or keyboard edit.
+    pub fn preview(&self) -> Option<&ScheduleIntent> {
+        self.gesture.preview()
+    }
+    /// Consume a proposed change. A slot click can also be read with `take_action`.
+    pub fn take_intent(&mut self) -> Option<ScheduleIntent> {
+        if matches!(self.action, Some(GridHit::Slot(_))) {
+            self.action = None;
+        }
+        self.intent.take()
+    }
+    /// Abandon selection on capture loss. Replacing the events also cancels.
+    pub fn cancel(&mut self) {
+        self.gesture.cancel();
+        self.pressed = None;
+        self.origin = None;
+        self.dragging = false;
+        self.keyboard = false;
+    }
+    fn commit(&mut self) {
+        if let Some(intent) = self.gesture.finish() {
+            self.intent = Some(intent);
+        }
+        self.cancel()
+    }
+    fn grab(&mut self, index: usize, at: TimeSlot, resize: bool) -> bool {
+        let row = &self.rows[index];
+        if !row.editable() {
+            return false;
+        }
+        // An occurrence split at midnight still moves as one appointment.
+        let mut parts = self
+            .rows
+            .iter()
+            .filter(|s| s.key() == row.key() && !s.is_all_day());
+        let Some(first) = parts.next() else {
+            return false;
+        };
+        let mut last = first;
+        for part in parts {
+            if !part.editable()
+                || part.start() != 0
+                || last.end() != 1440
+                || part.date() != last.date().add_days(1)
+            {
+                return false;
+            }
+            last = part;
+        }
+        if !first.editable() || resize && last.date() != row.date() {
+            return false;
+        }
+        self.gesture.grab_range(first, last, at, resize)
+    }
+    fn start_drag(&mut self, p: Point, ctx: &UiContext<'_>) {
+        self.origin = Some(p);
+        if let Some(Part::Item(i)) = self.block(p).map(|b| b.part) {
+            let row = &self.rows[i];
+            let end = self.y(row.end());
+            let grip = if ctx.compact {
+                ctx.theme.spacing.s4
+            } else {
+                ctx.theme.spacing.s2
+            };
+            let edge = p.y >= end - grip.min((end - self.y(row.start())) / 3.)
+                && !self
+                    .rows
+                    .iter()
+                    .any(|s| s.key() == row.key() && s.date() > row.date());
+            self.grab(i, TimeSlot::new(row.date(), self.minute(p)), edge);
+        } else if let Some(GridHit::Slot(slot)) = self.pressed {
+            self.gesture.begin(slot)
+        }
+    }
+    fn drag(&mut self, p: Point, ctx: &UiContext<'_>) {
+        let Some(origin) = self.origin else { return };
+        if !self.dragging && (p.x - origin.x).hypot(p.y - origin.y) < ctx.theme.spacing.s1 {
+            return;
+        }
+        self.dragging = true;
+        if let Some(mut slot) = self.slot(p) {
+            slot.minute = self.minute(p);
+            self.gesture.update(slot)
+        }
+    }
+    fn edit_key(&mut self, key: Key) -> bool {
+        if key == Key::Escape && (self.origin.is_some() || self.keyboard) {
+            self.cancel();
+            return true;
+        }
+        if self.keyboard {
+            match key {
+                Key::Enter | Key::Character(' ') => self.commit(),
+                Key::ArrowUp | Key::ArrowDown | Key::ArrowLeft | Key::ArrowRight => {
+                    self.key(key, false);
+                    self.gesture.update(self.cursor)
+                }
+                Key::Tab => {
+                    self.cancel();
+                    return false;
+                }
+                _ => return false,
+            }
+            return true;
+        }
+        if key == Key::Character(' ') && self.active.is_none() && !self.shown.is_empty() {
+            self.gesture.begin(self.cursor);
+            self.keyboard = true;
+            return true;
+        }
+        if let (Some(Part::Item(i)), Key::Character(ch @ ('m' | 'r'))) = (self.active, key) {
+            let row = &self.rows[i];
+            let resize = ch == 'r';
+            let at = TimeSlot::new(
+                row.date(),
+                if resize {
+                    row.end().min(1439)
+                } else {
+                    row.start()
+                },
+            );
+            if self.grab(i, at, resize) {
+                self.cursor = at;
+                self.keyboard = true;
+                self.follow();
+                return true;
+            }
+        }
+        false
+    }
+    fn paint_preview(&self, c: &mut Canvas<'_>, ctx: &UiContext<'_>) {
+        let Some(intent) = self.preview() else { return };
+        let (start, end) = intent.interval();
+        let t = ctx.theme;
+        let p = &t.palette;
+        c.push_clip(self.view);
+        for &day in &self.shown {
+            if day < start.date || day > end.date {
+                continue;
+            }
+            let Some(x) = self.x(day) else { continue };
+            let a = if day == start.date { start.minute } else { 0 };
+            let b = if day == end.date { end.minute } else { 1440 };
+            if a >= b {
+                continue;
+            }
+            let r = Rect::new(
+                x,
+                self.y(a),
+                self.col,
+                (self.y(b) - self.y(a)).max(t.control_heights.xs),
+            );
+            let corners = CornerRadii::all(t.radii.xs);
+            c.fill_rounded_rect(r, corners, p.surface.mix(p.accent, 0.18));
+            c.stroke_rounded_rect(r, corners, t.focus_width, p.focus);
+            label(
+                c,
+                r,
+                &locale::current().time_range(a, b),
+                t.type_scale.label,
+                p.text,
+                true,
+            )
+        }
+        c.pop_clip();
     }
     /// Replace events. Plan horizontal overlap once, independently of scrolling.
     pub fn set_segments(&mut self, mut rows: Vec<DaySegment>) {
         rows.sort_by(|a, b| {
-            (a.date(), a.start(), b.end(), a.key()).cmp(&(b.date(), b.start(), a.end(), b.key()))
+            (a.date(), a.start(), std::cmp::Reverse(a.end()), a.key()).cmp(&(
+                b.date(),
+                b.start(),
+                std::cmp::Reverse(b.end()),
+                b.key(),
+            ))
         });
         self.lanes.clear();
         self.bands.clear();
@@ -136,6 +326,7 @@ impl TimeGrid {
                 span: lane.span,
             });
         }
+        self.cancel();
         self.rows = rows;
         self.blocks.clear();
         self.pressed = None;
@@ -179,6 +370,9 @@ impl TimeGrid {
     }
     /// Consume the latest open or slot request.
     pub fn take_action(&mut self) -> Option<GridHit> {
+        if matches!(self.action, Some(GridHit::Slot(_))) {
+            self.intent = None;
+        }
         self.action.take()
     }
     fn y(&self, minute: u16) -> f32 {
@@ -283,7 +477,9 @@ impl TimeGrid {
                 if let Some(part) = self.active {
                     self.activate(part)
                 } else {
-                    self.action = Some(GridHit::Slot(self.cursor))
+                    self.action = Some(GridHit::Slot(self.cursor));
+                    self.gesture.begin(self.cursor);
+                    self.commit()
                 }
                 return true;
             }
@@ -325,7 +521,19 @@ impl Widget for TimeGrid {
     }
     fn measure(&self, c: Constraints, ctx: &UiContext<'_>) -> Size {
         let s = ctx.theme.spacing;
-        c.constrain(Size::new(c.max_width.min(s.s8 * 38.), s.s8 * 22.))
+        // A phone page may already own vertical scrolling. Give it the
+        // entire day when it can grow, including the pinned rows.
+        let height = if ctx.compact {
+            let band = self
+                .bands
+                .get(&self.cursor.date)
+                .map_or(1, |v| v.len().clamp(1, 2));
+            let stride = ctx.control_height() + s.touch_gap;
+            (1 + band) as f32 * stride + 24. * (2. * ctx.theme.control_heights.md).max(2. * stride)
+        } else {
+            s.s8 * 22.
+        };
+        c.constrain(Size::new(c.max_width.min(s.s8 * 38.), height))
     }
     fn layout(&mut self, r: Rect, ctx: &UiContext<'_>) -> LayoutNode {
         self.bounds = r;
@@ -395,6 +603,30 @@ impl Widget for TimeGrid {
         if self.y(self.cursor.minute) < top || self.y(self.cursor.minute) >= r.bottom() {
             self.cursor.minute =
                 ((self.scroll / self.step as f32).ceil() as u16 * self.step).min(1439);
+        }
+        // One movable assistive target avoids a tab stop for every minute of a week.
+        if let Some(x) = self.x(self.cursor.date) {
+            let height = (self.hour * f32::from(self.step) / 60.)
+                .max(min)
+                .min(self.view.height);
+            let y = self
+                .y(self.cursor.minute)
+                .clamp(top, (r.bottom() - height).max(top));
+            let name = format!(
+                "New event · {} · {}",
+                f.full_date(self.cursor.date),
+                f.minutes(self.cursor.minute)
+            );
+            let bounds = Rect::new(x, y, self.col, height);
+            use crate::AccessActionKind::{Decrement, Focus, Increment, Press};
+            root.children.push(
+                LayoutNode::new(self.slot_id, &name, WidgetRole::Control, bounds).with_semantics(
+                    Semantics::new(AccessRole::Button)
+                        .named(name)
+                        .described("Adjust the time or press to create a draft")
+                        .with_actions(&[Focus, Press, Increment, Decrement]),
+                ),
+            );
         }
         let mut blocks = Vec::new();
         let mut add = |part: Part, rect: Rect, hit: Rect| {
@@ -560,7 +792,20 @@ impl Widget for TimeGrid {
                 c.fill_rounded_rect(rect, corners, p.hover)
             }
             match b.part {
-                Part::Item(i) => self.rows[i].chip(c, ctx, rect, true, hot),
+                Part::Item(i) => {
+                    self.rows[i].chip(c, ctx, rect, true, hot);
+                    if self.rows[i].editable()
+                        && self.y(self.rows[i].end()) <= view.bottom()
+                        && (ctx.compact || hot || self.active == Some(b.part))
+                        && rect.width >= s.s6
+                    {
+                        c.fill_rounded_rect(
+                            Rect::new(rect.center().x - s.s2, rect.bottom() - s.s1, s.s4, s.s0_5),
+                            corners,
+                            p.text,
+                        )
+                    }
+                }
                 Part::More(_) => label(c, rect, "More events", t.type_scale.label, p.text, true),
                 Part::Turn(n) => label(
                     c,
@@ -612,7 +857,9 @@ impl Widget for TimeGrid {
             c.fill_rect(Rect::new(x, y, self.col, t.focus_width), p.accent_ink);
             c.fill_circle(Point::new(x, y), s.s1, p.accent_ink);
         }
-        if self.active.is_none() && ctx.is_focus_visible(self.id) {
+        self.paint_preview(c, ctx);
+        // During a keyboard edit the proposal outline replaces the slot ring.
+        if self.preview().is_none() && self.active.is_none() && ctx.is_focus_visible(self.id) {
             if let Some(x) = self.x(self.cursor.date) {
                 let y = self.y(self.cursor.minute);
                 let h = (self.hour * f32::from(self.step) / 60.)
@@ -646,17 +893,20 @@ impl Widget for TimeGrid {
                     return EventResponse::IGNORED;
                 }
                 self.hover = None;
-                self.pressed = None;
+                self.cancel();
             }
-            Event::PointerDown {
+            Event::LongPress { pos }
+            | Event::PointerDown {
                 pos,
                 button: MouseButton::Left,
                 ..
             } => {
+                self.cancel();
                 self.pressed = self.hit(pos);
                 if self.pressed.is_none() {
                     return EventResponse::IGNORED;
                 }
+                self.start_drag(pos, ctx);
                 if let Some(GridHit::Slot(slot)) = self.pressed {
                     self.cursor = slot;
                     self.active = None
@@ -667,10 +917,17 @@ impl Widget for TimeGrid {
                 };
             }
             Event::PointerMove(pos) => {
+                // The touch host reports a stationary hold ending as a pointer exit.
+                if self.origin.is_some() && pos.x < 0. && pos.y < 0. {
+                    self.cancel();
+                    return EventResponse::HANDLED_REPAINT;
+                }
+                self.drag(pos, ctx);
                 let old = self.hover;
                 self.hover = self.block(pos).map(|b| b.part);
                 return EventResponse {
-                    needs_repaint: old != self.hover,
+                    handled: self.dragging,
+                    needs_repaint: self.dragging || old != self.hover,
                     ..EventResponse::IGNORED
                 };
             }
@@ -682,18 +939,30 @@ impl Widget for TimeGrid {
                 let Some(hit) = self.pressed.take() else {
                     return EventResponse::IGNORED;
                 };
+                self.drag(pos, ctx);
+                if self.dragging {
+                    if self.view.contains_half_open(pos) {
+                        self.commit()
+                    } else {
+                        self.cancel()
+                    }
+                    return EventResponse::HANDLED_REPAINT;
+                }
                 if self.hit(pos) == Some(hit.clone()) {
                     if let Some(part) = self.block(pos).map(|b| b.part) {
                         self.activate(part)
                     } else {
-                        self.action = Some(hit)
+                        self.action = Some(hit);
+                        self.commit()
                     }
                 }
+                self.cancel();
             }
+            Event::KeyDown { key, .. } if ctx.is_focused(self.id) && self.edit_key(key) => {}
             Event::KeyDown { key, modifiers, .. }
                 if ctx.is_focused(self.id) && self.key(key, modifiers.shift) => {}
             Event::FocusLost => {
-                self.pressed = None;
+                self.cancel();
                 self.hover = None;
                 return EventResponse::IGNORED;
             }
@@ -707,6 +976,26 @@ impl Widget for TimeGrid {
         action: &AccessAction,
         ctx: &UiContext<'_>,
     ) -> EventResponse {
+        if id == self.slot_id && !self.shown.is_empty() {
+            self.active = None;
+            match action {
+                AccessAction::Focus => {}
+                AccessAction::Press => {
+                    self.key(Key::Enter, false);
+                }
+                AccessAction::Increment => {
+                    self.key(Key::ArrowDown, false);
+                }
+                AccessAction::Decrement => {
+                    self.key(Key::ArrowUp, false);
+                }
+                _ => return EventResponse::IGNORED,
+            }
+            return EventResponse {
+                request_focus: true,
+                ..EventResponse::HANDLED_REPAINT
+            };
+        }
         if let Some(part) = self.blocks.iter().find(|b| b.id == id).map(|b| b.part) {
             match action {
                 AccessAction::Press => self.activate(part),

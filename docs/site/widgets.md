@@ -76,6 +76,8 @@ Use `Calendar` to choose a date and `Agenda` for invitations. For a schedule, sp
 
 `TimeGrid::new(days)` displays one day or a week with pinned dates, all-day bands and a scrollable timeline. Call `set_segments`, then `set_now` with the local time. Use `reveal` to start at a particular minute. On a phone, give the grid its own page. The date opens the full agenda through `GridHit::Agenda`, and the side buttons change day. Try `--week` in the schedule example.
 
+Drag on empty time to select a range. On touch, hold before dragging. Mark editable occurrences with `with_editable(true)` to drag them or resize from the lower edge. Space starts a range, Tab visits visible events, M moves and R resizes. Adjust with arrows, Enter confirms and Escape cancels. Read `take_intent()` before `take_action()` to receive slot clicks as creations. Validate the proposed civil times and permissions in the host before saving. A refresh cancels any drag in progress.
+
 ## Characters and reactions
 
 Small animated figures that act out what an agent does, and the marks people leave on what it says. The guide to [characters and reactions](characters.md) has an example, the states and the keys of each one.

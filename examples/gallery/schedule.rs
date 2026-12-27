@@ -34,8 +34,10 @@ pub fn occurrences() -> Vec<DaySegment> {
     .into_iter()
     .enumerate()
     {
-        let mut s = DaySegment::new(i.to_string(), anchor().add_days(day), start, end)
-            .unwrap()
+        let Ok(segment) = DaySegment::new(i.to_string(), anchor().add_days(day), start, end) else {
+            continue;
+        };
+        let mut s = segment
             .with_title(title)
             .with_source(source)
             .with_editable(true);
@@ -51,12 +53,9 @@ pub fn occurrences() -> Vec<DaySegment> {
         (3, "Travel", 1),
         (12, "Workshop", 4),
     ] {
-        rows.push(
-            DaySegment::all_day(title, anchor().add_days(day))
-                .unwrap()
-                .with_title(title)
-                .with_source(source),
-        );
+        if let Ok(segment) = DaySegment::all_day(title, anchor().add_days(day)) {
+            rows.push(segment.with_title(title).with_source(source));
+        }
     }
     rows
 }
