@@ -350,7 +350,7 @@ fn espresso_done(size: GlanceSize, state: GlanceState) -> Box<dyn Widget> {
     )
 }
 
-fn robot(stage: VacuumStage) -> RobotVacuum {
+pub fn robot(stage: VacuumStage) -> RobotVacuum {
     // It goes up and down in the living room, and did the kitchen before.
     let mut way = vec![
         Point::new(0.4, 5.6),

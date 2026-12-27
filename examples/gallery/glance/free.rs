@@ -2,8 +2,7 @@
 use super::Make;
 use rusty_gui::prelude::*;
 
-fn plants(size: GlanceSize, state: GlanceState) -> Box<dyn Widget> {
-    Box::new(
+pub fn pots() -> PlantCare {
         PlantCare::new([
             HousePlant::new("Monstera", PlantKind::Leafy, 54.)
                 .with_next("in 4 days")
@@ -18,7 +17,12 @@ fn plants(size: GlanceSize, state: GlanceState) -> Box<dyn Widget> {
                 .with_next("in 2 days")
                 .with_light("Bright"),
         ])
-        .with_size(size)
+}
+
+fn plants(size: GlanceSize, state: GlanceState) -> Box<dyn Widget> {
+    Box::new(
+        pots()
+            .with_size(size)
         .with_state(state),
     )
 }
@@ -38,7 +42,7 @@ fn plants_well(size: GlanceSize, state: GlanceState) -> Box<dyn Widget> {
     Box::new(PlantCare::new(row).with_size(size))
 }
 
-fn night(now: u16) -> SkyTonight {
+pub fn night(now: u16) -> SkyTonight {
     let at = |h: u16, m: u16| h * 60 + m;
     SkyTonight::new(
         at(17, 40),
