@@ -708,3 +708,15 @@ fn the_final_cue_is_reachable_after_a_partial_step() {
     press(&mut h, Key::End);
     assert_eq!(h.widget.range(), (20., 121.));
 }
+
+#[test]
+fn a_later_cue_reopens_a_collapsed_cut() {
+    let mut h = host(
+        RangeSlider::new(0., 100., 60., 60.).with_markers([20., 60., 80.]),
+        448,
+        180,
+    );
+    let pos = on(&mut h, 80.);
+    click(&mut h, pos);
+    assert_eq!(h.widget.range(), (60., 80.));
+}

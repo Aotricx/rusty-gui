@@ -578,7 +578,11 @@ impl Widget for RangeSlider {
                 if strip.contains_half_open(*pos) {
                     if let Some(i) = self.nearest(pos.x) {
                         let cue = self.markers[i].0;
-                        self.upper = (cue - self.high).abs() < (cue - self.low).abs();
+                        self.upper = if self.low == self.high {
+                            cue > self.high
+                        } else {
+                            (cue - self.high).abs() < (cue - self.low).abs()
+                        };
                         if self.upper {
                             self.move_high(cue)
                         } else {
