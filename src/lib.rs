@@ -146,6 +146,7 @@ pub use widgets::agent::workbench::{
 };
 pub use widgets::avatar::AvatarPair;
 pub use widgets::busy_rows::{BusyRow, BusyRows, BusyStatus};
+pub use widgets::data_panel::DataPanel;
 pub use widgets::day_segments::{DaySegment, Lane, SegmentError, SegmentState, arrange_day};
 pub use widgets::document_frame::{DocumentFrame, DocumentInput};
 pub use widgets::drag_area::DragArea;

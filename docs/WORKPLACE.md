@@ -223,13 +223,13 @@ on behind the pages and adjust its strength or add a soft tint. Changes can
 fade between pictures when reduced motion is off. **Reset background** puts
 the plain surface back.
 
-### A disconnected calendar
+## A disconnected calendar
 
 In **Calendar**, the Private calendar needs a fresh sign-in. Its saved events
 stay visible alongside Work. Edit Lunch with Grace to save a local change,
 then choose **Retry** and **Reconnect** to resume sync for that account.
 
-### Changing a repeating event
+## Changing a repeating event
 
 Open Morning round on a weekday, or move it with **M**, the arrow keys and
 **Enter**. Choose **This one**, **This and following** or **All events** when
@@ -243,7 +243,7 @@ installed extensions hidden by a filter. The first batch loses the Quick polls
 download. Choose **Retry update** to finish that one. A disabled extension stays
 off after an update.
 
-### Event reminders
+## Event reminders
 
 The sample starts at 10:24. Stay in Mail and the 11:00 Lighting review
 appears at 10:45. **Open** goes to that date in Calendar. Online meetings
@@ -254,3 +254,24 @@ for each. An open editor keeps its draft and the reminders wait until it closes.
 For an immediate look, use the **reminder** or **reminders** snapshot.
 The native window wakes at the next reminder. Headless tests move the
 sample clock forward with ticks.
+
+## Extension panels
+
+Choose **Tide clock** and **Open panel** to see the harbour, choose a pier and
+add a reminder. For **Quick polls**, choose **Try again** before opening its
+panel. You can create a question even though one part cannot be shown. All
+entries stay in the example. The host chooses the available pictures and
+handles the controls locally. Turning an extension off closes access to its panel.
+
+## Extension settings
+
+Open **Extension settings** on an installed extension. In Tide clock, set the
+harbour and reminder interval, choose which tides to show and add or remove
+harbours. **Save settings** points out any value that needs attention. Clearing
+the cache keeps these settings. Clearing all data restores the defaults.
+
+## Extension log
+
+Choose **View log** on an installed extension. Filter by a word, time or severity,
+then select an entry to see the full line or copy it. The log records events
+such as a failed download without recording what you typed in the panel.

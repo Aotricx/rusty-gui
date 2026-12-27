@@ -203,6 +203,9 @@ pub struct Extensions {
     retry: Shared<Button>,
     enable: Shared<Button>,
     disable: Shared<Button>,
+    panel: Shared<Button>,
+    settings: Shared<Button>,
+    log: Shared<Button>,
     storage: Shared<Button>,
     remove: Shared<Button>,
     cancel: Shared<Button>,
@@ -287,6 +290,9 @@ impl Extensions {
             retry: main_button("Try again"),
             enable: shared(Button::new("Turn on")),
             disable: shared(Button::new("Turn off")),
+            panel: shared(Button::new("Open panel")),
+            settings: shared(Button::new("Extension settings")),
+            log: shared(Button::new("View log")),
             storage: shared(Button::new("Manage storage")),
             remove: shared(Button::new("Remove").with_variant(ButtonVariant::Danger)),
             cancel: shared(Button::new("Cancel")),
@@ -387,14 +393,19 @@ impl Extensions {
                 } else if data.online && e.newer.is_some() {
                     actions = actions.push(self.update.clone());
                 }
+                if e.on && !self.failed(e) && matches!(e.id, "timer" | "polls") {
+                    actions = actions.push(self.panel.clone());
+                }
                 actions = actions
                     .push(if e.on {
                         self.disable.clone()
                     } else {
                         self.enable.clone()
                     })
-                    .push(self.remove.clone())
-                    .push(self.storage.clone());
+                    .push(self.settings.clone())
+                    .push(self.log.clone())
+                    .push(self.storage.clone())
+                    .push(self.remove.clone());
             } else if data.online {
                 actions = actions.push(self.install.clone());
             }
@@ -548,6 +559,8 @@ impl Extensions {
                 }
                 if job.interrupt {
                     self.interrupted = Some(job.id);
+                    data.extension_storage
+                        .record(job.id, "Update interrupted", true);
                     data.changed();
                     return false;
                 }
@@ -555,6 +568,16 @@ impl Extensions {
                 if self.failed == Some(job.id) {
                     self.failed = None;
                 }
+                let installed = data.extension(job.id).is_some_and(|e| e.installed);
+                data.extension_storage.record(
+                    job.id,
+                    if installed {
+                        "Update completed"
+                    } else {
+                        "Installed"
+                    },
+                    false,
+                );
                 data.change_extension(job.id, |e| {
                     if let Some(next) = e.newer.take() {
                         e.version = next;
@@ -600,7 +623,15 @@ impl Screen for Extensions {
             self.show(id);
         }
         if let Some(id) = self.selected {
-            if self.storage.borrow_mut().was_clicked() {
+            for (button, page) in [
+                (&self.panel, "extension-panel"),
+                (&self.settings, "extension-settings"),
+                (&self.log, "extension-log"),
+                (&self.storage, "extension-storage"),
+            ] {
+                if !button.borrow_mut().was_clicked() {
+                    continue;
+                }
                 if let Some(index) = self
                     .desk
                     .store
@@ -609,8 +640,7 @@ impl Screen for Extensions {
                     .iter()
                     .position(|e| e.id == id)
                 {
-                    self.desk
-                        .go(Target::Page("extension-storage", index as u64));
+                    self.desk.go(Target::Page(page, index as u64));
                 }
                 return;
             }
@@ -628,10 +658,13 @@ impl Screen for Extensions {
                 if self.failed == Some(id) {
                     self.failed = None;
                 }
-                self.desk
-                    .store
-                    .borrow_mut()
-                    .change_extension(id, |e| e.on = on);
+                let mut data = self.desk.store.borrow_mut();
+                data.extension_storage.record(
+                    id,
+                    if on { "Turned on" } else { "Turned off" },
+                    false,
+                );
+                data.change_extension(id, |e| e.on = on);
             }
             if self.install.borrow_mut().was_clicked() || self.update.borrow_mut().was_clicked() {
                 self.download(id, false);

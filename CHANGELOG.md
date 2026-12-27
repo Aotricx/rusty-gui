@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **`DataPanel::read`** builds a column of native controls from a bounded JSON description. It reports selections and button presses to the host and marks omitted parts.
 - **A dialog marked `with_danger` begins on its other button**, so that a stray Enter deletes nothing.
 - **`NavigationNode::with_menu`** gives a folder its own commands. The `NavigationTree` shows them after a secondary click, a long press, Shift+F10 or the button at the end of the row, and reports `NavigationEvent::Command`. This is a new case for a `match` over `NavigationEvent`. A secondary click on a row without a menu is reported once and no longer twice.
 - **`FormRow::set_error`** says below a control what is wrong with it. A screen reader reads it at once and with the control.

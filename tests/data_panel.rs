@@ -1,0 +1,96 @@
+//! Only the host decides what an event means.
+use rusty_gui::{ipc::JsonValue, platform::headless::HeadlessHost, *};
+
+#[test]
+fn a_bad_part_does_not_suppress_its_neighbours_or_issue_a_command() {
+    let theme = Theme::default_light();
+    let source = r#"[
+        {"type":"text","label":"é →　\ufeff\u202e"},
+        {"type":"picture","key":"https://example.com","label":"Unavailable"},
+        {"type":"open","url":"https://example.com"},
+        {"type":"svg","label":"Damaged","source":"?"},
+        {"type":"button","id":"keep","label":"Keep"},
+        {"type":"button","id":"keep","label":"Other"}
+    ]"#;
+    let (mut panel, view) =
+        DataPanel::read(source, &theme, &Default::default(), &Default::default());
+    assert_eq!(panel.skipped(), 4);
+    let mut host = HeadlessHost::new(view, theme, 390, 640, 2., true);
+    host.layout();
+    assert!(
+        host.accessibility_tree()
+            .iter()
+            .any(|n| n.label.contains("<U+202E>"))
+    );
+    assert!(host.accessibility_tree().find_by_name("Other").is_none());
+    assert_eq!(panel.take_action(), None);
+    host.click_on("Keep").unwrap();
+    assert_eq!(panel.take_action().as_deref(), Some("keep"));
+    assert_eq!(panel.take_action(), None);
+}
+
+#[test]
+fn outside_descriptions_have_a_finite_work_budget() {
+    for source in [
+        "[".repeat(1 << 20),
+        "[]".into(),
+        format!(
+            "{}{}",
+            r#"[{"type":"column","children":"#.repeat(20),
+            "[]".to_owned() + &"}]".repeat(20)
+        ),
+    ] {
+        let (panel, _) = DataPanel::read(
+            &source,
+            &Theme::default_dark(),
+            &Default::default(),
+            &Default::default(),
+        );
+        assert!(panel.skipped() > 0);
+    }
+}
+
+#[test]
+fn fields_are_keyboard_operable_and_fit_phones() {
+    for mode in [ThemeMode::Light, ThemeMode::Dark] {
+        for density in [Density::Compact, Density::Comfortable] {
+            for (compact, w) in [(true, 320), (true, 390), (false, 800)] {
+                let theme = ThemeSelection {
+                    mode,
+                    density,
+                    ..Default::default()
+                }
+                .build_theme();
+                let (mut panel, view) = DataPanel::read(
+                    r#"[
+                    {"type":"grid","children":[{"type":"input","label":"Room","id":"room"},{"type":"switch","label":"Light","id":"light"}]},
+                    {"type":"button","label":"Apply","id":"apply"}
+                ]"#,
+                    &theme,
+                    &Default::default(),
+                    &Default::default(),
+                );
+                let mut host = HeadlessHost::new(view, theme, w, 640, 2., compact);
+                host.layout();
+                host.click_on("Room").unwrap();
+                host.type_text("East");
+                host.press_key(Key::Tab);
+                host.press_key(Key::Character(' '));
+                host.press_key(Key::Tab);
+                host.press_key(Key::Enter);
+                assert_eq!(panel.take_action().as_deref(), Some("apply"));
+                let values = panel.values();
+                assert_eq!(values["room"].as_str(), Some("East"));
+                assert_eq!(values["light"], JsonValue::Bool(true));
+                panel.set_error("room", "That room is full.");
+                host.layout();
+                assert!(
+                    host.accessibility_tree()
+                        .find_by_name("That room is full.")
+                        .is_some()
+                );
+                assert!(host.audit().is_empty(), "{:?}", host.audit());
+            }
+        }
+    }
+}
