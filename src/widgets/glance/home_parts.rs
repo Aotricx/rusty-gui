@@ -1035,6 +1035,8 @@ pub(super) const BUTTON: usize = 3;
 /// The layout of a card about one device: a picture, how far it is, facts and one round button.
 #[derive(Clone, Copy, Debug, Default)]
 pub(super) struct Story {
+    /// Where the picture and the two lines go, by their number.
+    places: [Rect; 3],
     /// The third line of Medium.
     pub more: Rect,
     /// Three columns in Large.
@@ -1142,13 +1144,18 @@ impl Story {
         }
         let title = Rect::new(inner.x, y, wide, first);
         let detail = Rect::new(inner.x, y + first + s.s0_5, wide, second);
-        for (key, place) in [(PICTURE, picture), (TITLE, title), (DETAIL, detail)] {
+        p.places = [picture, title, detail];
+        for (key, place) in p.places.into_iter().enumerate() {
             card.part(key, place, ctx);
         }
         if !p.button.is_empty() {
             card.part(BUTTON, p.button, ctx);
         }
         p
+    }
+    /// Where [`PICTURE`], [`TITLE`] or [`DETAIL`] goes.
+    pub fn place(&self, key: usize) -> Rect {
+        self.places[key]
     }
     /// The words of the layout that is shown.
     pub fn paint(&self, c: &mut Canvas<'_>, card: &GlanceCard, told: &Told, t: &Theme, seen: f32) {

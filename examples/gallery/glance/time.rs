@@ -32,5 +32,38 @@ fn tea(size: GlanceSize, state: GlanceState) -> Box<dyn Widget> {
     )
 }
 
+fn work_days() -> NextAlarm {
+    NextAlarm::new(420, minutes(432, 0))
+        .named("Work days")
+        .with_bedtime(1380)
+        .then("Tue 7:00 AM")
+}
+fn alarm(size: GlanceSize, state: GlanceState) -> Box<dyn Widget> {
+    Box::new(
+        AlarmCard::new(work_days())
+            .with_size(size)
+            .with_state(state),
+    )
+}
+fn skipped(size: GlanceSize, state: GlanceState) -> Box<dyn Widget> {
+    // Beside the live ones: no alarm at all.
+    let alarm = state.is_live().then(work_days);
+    let card = AlarmCard::new(alarm).with_stage(AlarmStage::Skipped);
+    Box::new(card.with_size(size))
+}
+fn ringing(size: GlanceSize, state: GlanceState) -> Box<dyn Widget> {
+    let alarm = NextAlarm::new(420, Duration::ZERO)
+        .named("Work days")
+        .then("Tue 7:00 AM");
+    let card = AlarmCard::new(alarm).with_stage(AlarmStage::Ringing);
+    Box::new(card.with_size(size).with_state(state))
+}
+
 /// Subject and card.
-pub const SAMPLES: &[(&str, Make)] = &[("timers", timers), ("timers-done", tea)];
+pub const SAMPLES: &[(&str, Make)] = &[
+    ("timers", timers),
+    ("timers-done", tea),
+    ("alarm", alarm),
+    ("alarm-skipped", skipped),
+    ("alarm-ringing", ringing),
+];

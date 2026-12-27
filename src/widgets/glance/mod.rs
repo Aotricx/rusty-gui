@@ -94,6 +94,8 @@ pub use room_light::*;
 mod thermostat;
 pub use thermostat::*;
 
+mod alarm_card;
+pub use alarm_card::*;
 mod time_parts;
 mod timer_card;
 pub use timer_card::*;

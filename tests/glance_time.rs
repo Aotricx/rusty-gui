@@ -155,3 +155,72 @@ fn a_finished_timer_is_cleared_and_an_old_reading_stands_still() {
     assert_eq!(h.widget.timers()[1].left(), secs(12));
     assert!(!h.is_tick_armed());
 }
+
+fn work_day(left: u64) -> NextAlarm {
+    NextAlarm::new(420, secs(left))
+        .named("Work days")
+        .with_bedtime(1380)
+        .then("Tue 7:00 AM")
+}
+
+#[test]
+fn an_alarm_stands_right_in_every_size_state_and_stage() {
+    let stages = [
+        AlarmStage::Set,
+        AlarmStage::Ringing,
+        AlarmStage::Snoozed,
+        AlarmStage::Skipped,
+    ];
+    for stage in stages {
+        everywhere_moving(true, |size, state| {
+            AlarmCard::new(work_day(25_920))
+                .with_stage(stage)
+                .with_size(size)
+                .with_state(state)
+        });
+    }
+    everywhere_moving(false, |size, state| {
+        AlarmCard::new(None).with_size(size).with_state(state)
+    });
+}
+
+#[test]
+fn an_alarm_is_left_out_once_and_that_can_be_taken_back() {
+    for size in SIZES {
+        let mut h = host(AlarmCard::new(work_day(25_920)).with_size(size), size);
+        h.click_on("Skip once").unwrap();
+        assert_eq!(h.widget.take_change(), Some(AlarmChange::Skip(true)));
+        assert!(hears(&mut h, "Skipped"));
+        h.press_key(Key::Enter);
+        assert_eq!(h.widget.take_change(), Some(AlarmChange::Skip(false)));
+        assert!(hears(&mut h, "In 7 h 12 min"));
+    }
+}
+
+#[test]
+fn an_alarm_never_rings_by_itself_and_snoozes_when_it_does() {
+    let size = GlanceSize::Large;
+    let mut h = host(AlarmCard::new(work_day(2)).with_size(size), size);
+    pass(&mut h, 3);
+    assert_eq!(h.widget.left(), Some(Duration::ZERO));
+    assert_eq!(h.widget.stage(), AlarmStage::Set);
+    h.widget.set_stage(AlarmStage::Ringing);
+    h.layout();
+    h.click_on("Snooze").unwrap();
+    assert_eq!(h.widget.take_change(), Some(AlarmChange::Snooze));
+    h.widget.set_alarm(work_day(540));
+    h.layout();
+    assert!(hears(&mut h, "Snoozed · In 9 min"));
+    h.click_on("Stop").unwrap();
+    assert_eq!(h.widget.take_change(), Some(AlarmChange::Stop));
+}
+
+#[test]
+fn the_sleep_begins_at_bedtime_and_later_only_what_is_left_counts() {
+    let size = GlanceSize::Large;
+    // In the afternoon, and in the middle of the night.
+    for (left, sleep) in [(57_600, "Sleep 8 h"), (10_800, "Sleep 3 h")] {
+        let mut h = host(AlarmCard::new(work_day(left)).with_size(size), size);
+        assert!(hears(&mut h, sleep), "{sleep}");
+    }
+}

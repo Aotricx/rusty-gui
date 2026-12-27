@@ -38,7 +38,14 @@ fn every_card_passes_the_audit_in_every_size_state_and_theme() {
         // These samples show a state of their own instead.
         let own_state = matches!(
             *name,
-            "missing" | "cooling" | "light" | "car" | "oven" | "unlocked" | "music"
+            "missing"
+                | "cooling"
+                | "light"
+                | "car"
+                | "oven"
+                | "unlocked"
+                | "music"
+                | "alarm-skipped"
         );
         for size in GlanceSize::ALL {
             for state in [
