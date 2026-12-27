@@ -299,6 +299,12 @@ impl RetrievalView {
             out
         })
     }
+    fn cites(&self, usage: PassageUse) -> bool {
+        match (&self.claim, usage) {
+            (Some((_, numbers)), PassageUse::Used(n)) => numbers.contains(&n),
+            _ => false,
+        }
+    }
     fn visible(&self) -> &[usize] {
         let least = self.least();
         if least == 0 && !self.evidence {
@@ -309,10 +315,12 @@ impl RetrievalView {
                 .iter()
                 .copied()
                 .filter(|&i| {
-                    let usage=self.passages[i].usage;
-                    if self.evidence{
-                        matches!((&self.claim,usage),(Some((_,numbers)),PassageUse::Used(n)) if numbers.contains(&n))
-                    }else{usage.rank()>=least}
+                    let usage = self.passages[i].usage;
+                    if self.evidence {
+                        self.cites(usage)
+                    } else {
+                        usage.rank() >= least
+                    }
                 })
                 .collect()
         })
@@ -651,7 +659,12 @@ impl Model for RetrievalView {
                 if self.claim.is_none() {
                     continue;
                 }
-                name.to_owned()
+                let n = if self.evidence {
+                    self.visible().len()
+                } else {
+                    self.passages.iter().filter(|p| self.cites(p.usage)).count()
+                };
+                format!("{name} {n}")
             } else {
                 format!("{name} {}", self.reached(rank))
             };

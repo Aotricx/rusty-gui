@@ -29,7 +29,7 @@ caption: The gallery section, running here. A script stands in for the model.
 | Watch spending against a limit | [`CostMeter`](#costmeter) |
 | Decide which tools an agent may use | [`ToolCatalog`](#toolcatalog) |
 
-For the conversation itself there are `Message`, `StreamingText`, `ToolCall`, `Confirmation` and `Composer`. To give agents a face, see [Characters and reactions](characters.md).
+For live progress and revised plans, see [Agents at work](agents.md). For the conversation itself there are `Message`, `StreamingText`, `ToolCall`, `Confirmation` and `Composer`. To give agents a face, see [Characters and reactions](characters.md).
 
 ## ResponseCompare
 
@@ -393,6 +393,26 @@ while let Some(event) = view.take_event() {
 - **Events.** `RetrievalEvent::Open` and `Exclude`.
 - **Keyboard.** Up and Down walk the passages. Enter opens one and shows its reason and actions.
 
+### Evidence for one sentence
+
+```shot
+name: widget-sentence-trail
+frame: window
+alt: Evidence 1 shows the cited shore log alongside a sentence about twelve nests
+```
+
+```rust
+use rusty_gui::prelude::*;
+
+let trail = RetrievalView::new("Nests", vec![
+    Passage::new("a", "Shore log", "We counted twelve nests.")
+        .with_use(PassageUse::Used(1)),
+]).with_claim("There were twelve nests. [1]", [1]);
+assert_eq!(trail.visible_ids(), ["a"]);
+```
+
+Tap Evidence to return from Used to the cited passages, or Tab to it and press Enter. The count tracks exact citation numbers supplied by your app. A citation shows attribution. Check the passage itself for support.
+
 ## CostMeter
 
 Spending in a period against its limit. From the last known day on, the line continues dashed at the pace of the last seven days, inside a band that widens with how uneven those days were. A sentence says the outcome and the date.
@@ -476,21 +496,3 @@ cargo run --release --example gallery -- --section workbench
 ```
 
 `--widget` takes any of the names above in lowercase with hyphens. [`examples/gallery/workbench.rs`](../../examples/gallery/workbench.rs) shows how each one is fed.
-
-## Confidence gap
-
-Use `MoodMeter::unknown` for a missing reading. `reading()` distinguishes missing data from zero. Call `set_value` when the measurement arrives and `clear_reading` if it expires.
-
-Run `cargo run --example ai_workbench -- --widget confidence-gap` to try it. Add `--compact --light --snapshot confidence-gap.png` for a phone preview.
-
-## Revised plan
-
-`Plan::revise` replaces a checklist in place, keeps it open or closed and shows why the next steps changed. Supply the current state of each step, then use `set_step_state` as work finishes.
-
-Run `cargo run --example ai_workbench -- --widget revised-plan` to try it. Add `--compact --light --snapshot revised-plan.png` for a phone preview.
-
-## Sentence trail
-
-`RetrievalView::with_claim(sentence, [1, 3])` traces a sentence to the passages cited under those numbers. Switch between Evidence and Used to compare its sources with the rest of the answer. A citation records attribution and makes no claim about truth.
-
-Run `cargo run --example ai_workbench -- --widget sentence-trail` to try it. Add `--compact --light --snapshot sentence-trail.png` for a phone preview.
