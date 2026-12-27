@@ -40,6 +40,8 @@ Pressing the trigger of an open `MenuButton` or `Popover` again with a screen re
 
 When `FileTree::set_children` refreshes a folder, selection follows the file by path. If it has gone, the folder becomes selected. A refresh during a click cancels the press.
 
+Use `NavigationTree` for destinations such as mailboxes, including aliases and unread counts. Give each occurrence its own key. If you scroll away from the keyboard cursor, a count refresh through `set_nodes` keeps the view in place. Call `select` to reveal a destination explicitly.
+
 ```demo
 route: browser
 title: File browser

@@ -154,6 +154,11 @@ impl NavigationTree {
     /// New branch flags specify the desired expansion.
     pub fn set_nodes(&mut self, nodes: impl IntoIterator<Item = NavigationNode>) {
         let focus = self.focused_key().map(str::to_owned);
+        // A reader can scroll away from the keyboard cursor to browse other folders.
+        // A background refresh should not act like a new keyboard selection.
+        let visible = self.list.range(self.rows.len(), self.height);
+        let cursor = self.cursor;
+        let reveal = self.reveal;
         let old: HashMap<_, _> = self.nodes.drain(..).map(|n| (n.key, n.id)).collect();
         self.nodes.extend(nodes.into_iter().map(|mut n| {
             if let Some(&id) = old.get(&n.key) {
@@ -169,6 +174,8 @@ impl NavigationTree {
             self.selected = None;
         }
         self.rebuild(focus.as_deref());
+        self.reveal =
+            reveal || (cursor != self.cursor && cursor.is_some_and(|i| visible.contains(&i)));
     }
     /// Selects a visible occurrence without emitting an open request.
     pub fn select(&mut self, key: &str) -> bool {

@@ -150,3 +150,34 @@ fn empty_refresh_loading_failure_and_a_large_directory() {
     assert_eq!(h.widget.focused_key(), Some("99999"));
     assert!(h.audit().is_empty());
 }
+
+#[test]
+fn unread_refresh_keeps_the_folders_being_browsed_in_view() {
+    let rows = |unread| {
+        (0..50).map(move |i| {
+            NavigationNode::new(i.to_string(), format!("Folder {i}")).with_unread(unread)
+        })
+    };
+    let mut h = HeadlessHost::new(
+        NavigationTree::new(rows(1)),
+        Theme::default_light(),
+        320,
+        320,
+        2.,
+        true,
+    );
+    let start = h.layout();
+    let pos = start.bounds.center();
+    h.dispatch(&Event::Scroll {
+        pos,
+        delta_x: 0.,
+        delta_y: 530.,
+        modifiers: Modifiers::default(),
+    });
+    let before = h.layout().children[0].clone();
+    assert_ne!(before.id, start.children[0].id);
+    h.widget.set_nodes(rows(2));
+    let after = h.layout().children[0].clone();
+    assert_eq!(after.id, before.id);
+    assert_eq!(after.bounds.y, before.bounds.y);
+}
