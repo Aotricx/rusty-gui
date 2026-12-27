@@ -176,6 +176,10 @@ impl<K: Clone + Hash + Eq> GroupSelection<K> {
     pub fn anchor(&self) -> Option<&K> {
         self.anchor.as_ref()
     }
+    // Flat views have no implicit leaves. Counting selections during paint must be constant time.
+    pub(super) fn explicit_keys(&self) -> &HashSet<K> {
+        &self.chosen
+    }
     /// Whether the row itself was selected, independent of its ancestors.
     pub fn is_explicit(&self, key: &K) -> bool {
         self.chosen.contains(key)

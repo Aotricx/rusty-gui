@@ -739,6 +739,7 @@ fn surfaces() -> Page {
                         let mut list = List::new(projects())
                             .with_label("Collections")
                             .with_variant(ListVariant::Inset)
+                            .with_multiple(true)
                             .with_actions();
                         list.set_unread("atlas", true);
                         list.set_row_actions(

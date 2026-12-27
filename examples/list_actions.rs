@@ -27,6 +27,7 @@ fn page() -> WindowRoot<ActionList> {
         .with_label("Documents")
         .with_excerpts(true)
         .with_variant(ListVariant::Plain)
+        .with_multiple(true)
         .with_actions();
     for row in &rows {
         list.set_row_icon(&row.id, IconName::File);
@@ -65,5 +66,33 @@ fn page() -> WindowRoot<ActionList> {
     })
 }
 fn main() {
-    choices::show("list_actions", "Documents", (620, 272), 380, page, |_| {});
+    choices::show("list_actions", "Documents", (620, 272), 380, page, |h| {
+        let tree = h.accessibility_tree();
+        let Some(first) = tree.find_by_name("Field guide") else {
+            panic!("Missing document")
+        };
+        let pos = first.bounds.center();
+        if h.compact {
+            h.dispatch(&Event::LongPress { pos });
+            assert!(h.click_on("Tide charts").is_ok());
+        } else {
+            let button = MouseButton::Left;
+            let modifiers = Modifiers {
+                meta: cfg!(target_os = "macos"),
+                ctrl: !cfg!(target_os = "macos"),
+                ..Default::default()
+            };
+            h.dispatch(&Event::PointerDown {
+                pos,
+                button,
+                modifiers,
+            });
+            h.dispatch(&Event::PointerUp {
+                pos,
+                button,
+                modifiers,
+            });
+        }
+        assert_eq!(h.widget.child.selected_ids(), ["guide", "tide"]);
+    });
 }
