@@ -134,12 +134,22 @@ fn wait_until_none_runs(pids: impl IntoIterator<Item = u32>) {
     }
 }
 
-/// None of the programs in `dir` runs, and none counts on.
+/// None of the programs in `dir` runs, and none counts on. A program that was making its file when
+/// it was ended may show it later: Windows finishes that call first. So those that show up late have
+/// to have ended as well, and then it is looked at again.
 fn stands_still(dir: &Path) {
-    wait_until_none_runs(counts(dir).into_keys());
-    let before = counts(dir);
-    std::thread::sleep(Duration::from_millis(500));
-    assert_eq!(before, counts(dir), "something counts on");
+    let mut known = counts(dir);
+    loop {
+        wait_until_none_runs(known.keys().copied());
+        let before = counts(dir);
+        std::thread::sleep(Duration::from_millis(500));
+        let now = counts(dir);
+        if now.keys().all(|pid| known.contains_key(pid)) {
+            assert_eq!(before, now, "something counts on");
+            return;
+        }
+        known = now;
+    }
 }
 
 /// Ends the job even when the test fails.
