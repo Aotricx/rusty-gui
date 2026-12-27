@@ -12,10 +12,10 @@ mod calendar;
 mod day;
 #[path = "workplace/extensions.rs"]
 mod extensions;
-#[path = "workplace/mail.rs"]
-mod mail;
 #[path = "workplace/files.rs"]
 mod files;
+#[path = "workplace/mail.rs"]
+mod mail;
 #[path = "workplace/notes.rs"]
 mod notes;
 #[path = "workplace/settings.rs"]
@@ -143,5 +143,21 @@ fn a_chat_is_read_when_it_is_seen_and_not_before() {
         press(&mut host, "Chat");
         let left = if compact { 3 } else { 0 };
         assert_eq!(unread(&store), Some(left), "compact {compact}");
+    }
+}
+
+#[test]
+fn home_joins_the_next_event_and_connects_again() {
+    for compact in [false, true] {
+        let (mut host, store) = start("home", Theme::default_light(), compact);
+        assert!(there(&mut host, "In 36 minutes: Lighting review"));
+        press(&mut host, "Join");
+        assert!(there(&mut host, "Joining “Lighting review”"));
+        store.borrow_mut().set_online(false);
+        settle(&mut host);
+        assert!(!there(&mut host, "Join"));
+        assert!(host.audit().is_empty(), "{:?}", host.audit());
+        press(&mut host, "Reconnect");
+        assert!(store.borrow().online && there(&mut host, "Join"));
     }
 }

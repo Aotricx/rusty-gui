@@ -77,7 +77,7 @@ fn check<const V: bool>(theme: Theme, compact: bool) {
 fn a_progress_bar_follows_a_value_that_changes_all_the_time() {
     let theme = Theme::default_light();
     let bar = ProgressBar::new(0., 100.);
-    let mut h = HeadlessHost::new(bar, theme.clone(), 200, 8, 1., false);
+    let mut h = HeadlessHost::new(bar, theme.clone(), 200, 8, 1., false).with_padding(Insets::ZERO);
     h.layout();
     for step in 1..=50 {
         h.widget.set_value(step as f32);

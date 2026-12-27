@@ -154,8 +154,8 @@ impl Button {
     pub fn set_variant(&mut self, variant: ButtonVariant) {
         self.variant = variant;
     }
-    /// Update the visible label without losing focus, identity or an active press.
-    pub(super) fn set_label(&mut self, label: &str) {
+    /// Changes the visible words without losing focus, identity or a press that is under way.
+    pub fn set_label(&mut self, label: &str) {
         label.clone_into(&mut self.label);
     }
     /// Force semicircular ends independently of the global corner style.

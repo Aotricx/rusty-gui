@@ -52,6 +52,12 @@ pub struct Home {
     write: Shared<Button>,
     plan: Shared<Button>,
     summary: Shared<Text>,
+    offline: Slot,
+    connect: Shared<Button>,
+    next: Slot,
+    join: Shared<Button>,
+    /// The event that `next` shows.
+    coming: Option<u64>,
     today: Block,
     mail: Block,
     chats: Block,
@@ -72,6 +78,11 @@ impl Home {
             write: main_button("Write a mail"),
             plan: secondary("Plan an event"),
             summary: shared(Text::new("").tone(Tone::Neutral)),
+            offline: slot(Space::fixed(0., 0.)),
+            connect: secondary("Reconnect"),
+            next: slot(Space::fixed(0., 0.)),
+            join: secondary("Join"),
+            coming: None,
             today: Block::new("Today", "Nothing more today.", false),
             mail: Block::new("Unread mail", "Everything is read.", true),
             chats: Block::new("Unread messages", "Nobody is waiting for you.", false),
@@ -82,7 +93,8 @@ impl Home {
         let head = Column::new()
             .with_gap(s.s1)
             .push(PageHeader::new(title))
-            .push(home.summary.clone());
+            .push(home.summary.clone())
+            .push_sized(home.offline.clone(), rest());
         let buttons = Row::new()
             .with_gap(s.s2)
             .push(home.write.clone())
@@ -98,9 +110,50 @@ impl Home {
             .with_gap(s.s6)
             .push(head)
             .push(buttons)
+            .push_sized(home.next.clone(), rest())
             .push_sized(blocks, rest());
         let view = Scrollable::new(page(all, 1_080.));
         (home, view)
+    }
+}
+impl Home {
+    /// What a person has to be ready for next, with the way into it.
+    fn show_next(&mut self, event: Option<&Appointment>, data: &Data) {
+        self.coming = event.map(|e| e.id);
+        let Some(event) = event else {
+            return put(&self.next, Space::fixed(0., 0.));
+        };
+        let s = space();
+        let start = match event.from.0 - now().0 {
+            ..=0 => "Now".to_owned(),
+            1 => "In one minute".to_owned(),
+            n @ 2..60 => format!("In {n} minutes"),
+            _ => format!("At {}", event.from.clock()),
+        };
+        let label = if event.online && data.online {
+            "Join"
+        } else {
+            "Details"
+        };
+        self.join.borrow_mut().set_label(label);
+        let place = match event.place.as_str() {
+            "" => "Online",
+            place => place,
+        };
+        let words = Column::new()
+            .with_gap(s.s0_5)
+            .push(Text::new(format!("{start}: {}", event.title)).weight(FontWeight::SemiBold))
+            .push(Text::new(format!("{}, {place}", event.hours())).tone(Tone::Neutral));
+        let row = Row::new()
+            .with_gap(s.s3)
+            .push(Icon::new(IconName::Calendar))
+            .push_sized(words, rest())
+            .push(self.join.clone());
+        let row = Column::new().push_sized(row, rest());
+        let line = Container::new(row)
+            .with_padding(Insets::symmetric(s.s4, s.s3))
+            .with_fill();
+        put(&self.next, line);
     }
 }
 impl Screen for Home {
@@ -108,6 +161,20 @@ impl Screen for Home {
         for block in [&self.today, &self.mail, &self.chats, &self.files] {
             if let Some(target) = block.chosen() {
                 self.desk.go(target.clone());
+            }
+        }
+        if self.connect.borrow_mut().was_clicked() {
+            self.desk.store.borrow_mut().set_online(true);
+        }
+        if self.join.borrow_mut().was_clicked() {
+            let store = self.desk.store.borrow();
+            let event = self.coming.and_then(|id| store.event(id));
+            match event {
+                Some(event) if event.online && store.online => {
+                    self.desk.say(format!("Joining “{}”", event.title), None);
+                }
+                Some(event) => self.desk.go(Target::Event(event.id)),
+                None => {}
             }
         }
         for (button, command) in [
@@ -134,7 +201,7 @@ impl Screen for Home {
             let row = if e.all_day {
                 row.with_meta("All day")
             } else {
-                row.with_meta(format!("{} – {}", e.from.clock(), e.to.clock()))
+                row.with_meta(e.hours())
             };
             let place = if e.place.is_empty() && e.online {
                 "Online"
@@ -148,6 +215,18 @@ impl Screen for Home {
             (row, Target::Event(e.id))
         });
         self.today.set(rows.collect());
+        self.show_next(events.iter().find(|e| !e.all_day && e.to > now()), &data);
+        if data.online {
+            put(&self.offline, Space::fixed(0., 0.));
+        } else {
+            let words = Text::new("No connection. This is what was loaded last.");
+            let row = Row::new()
+                .with_gap(space().s2)
+                .push(Icon::new(IconName::Warning))
+                .push_sized(words, rest())
+                .push(self.connect.clone());
+            put(&self.offline, row);
+        }
         let mut mails: Vec<_> = data
             .mails
             .iter()

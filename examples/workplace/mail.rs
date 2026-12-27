@@ -598,12 +598,7 @@ pub fn answer_of(key: Option<&str>) -> Answer {
 fn invitation(invite: &Invitation) -> impl Widget + 'static {
     let event = &invite.event;
     let s = space();
-    let when = format!(
-        "{}, {} to {}",
-        day_name(event.from.day()),
-        event.from.clock(),
-        event.to.clock()
-    );
+    let when = format!("{}, {}", day_name(event.from.day()), event.hours());
     let words = Column::new()
         .with_gap(s.s1)
         .push(Text::new(&event.title).weight(FontWeight::SemiBold))

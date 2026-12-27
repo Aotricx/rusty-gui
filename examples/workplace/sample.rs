@@ -829,6 +829,7 @@ fn events() -> Vec<Appointment> {
         },
         Appointment {
             note: "The plan changed yesterday. We look at the ship model first.".into(),
+            online: true,
             ..event(
                 202,
                 "Lighting review",

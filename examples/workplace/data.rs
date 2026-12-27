@@ -288,6 +288,12 @@ pub struct Appointment {
     pub answer: Answer,
     pub reminder: Option<u16>,
 }
+impl Appointment {
+    /// The hours of an event within one day.
+    pub fn hours(&self) -> String {
+        rusty_gui::locale::current().time_range(self.from.minute(), self.to.minute())
+    }
+}
 pub struct Calendar {
     pub name: &'static str,
     pub account: &'static str,

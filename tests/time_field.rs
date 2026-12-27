@@ -128,7 +128,8 @@ fn the_longest_time_fits_with_large_letters() {
             for compact in [true, false] {
                 let mut w = field(twelve);
                 w.set_time(1200);
-                let mut h = HeadlessHost::new(w, theme.clone(), 600, 60, 1., compact);
+                let mut h = HeadlessHost::new(w, theme.clone(), 600, 60, 1., compact)
+                    .with_padding(Insets::ZERO);
                 let room = Constraints::loose(Size::new(600., 60.));
                 let width = h.widget.measure(room, &h.context()).width;
                 h.width = width as u32;
