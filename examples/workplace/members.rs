@@ -70,6 +70,8 @@ pub struct Members {
     add: Shared<Button>,
     roster: Slot,
     rows: Vec<Member>,
+    view: Shared<SegmentedControl>,
+    permissions: Option<Shared<PermissionMatrix>>,
 }
 
 impl Members {
@@ -82,13 +84,17 @@ impl Members {
         );
         let add = main_button("Invite");
         let roster = slot(Space::fill());
-        let form = Row::new()
-            .with_gap(s.s2)
-            .push_sized(name.clone(), rest())
-            .push(add.clone());
+        let view = shared(
+            SegmentedControl::new(vec![
+                SegmentOption::new("people", "People"),
+                SegmentOption::new("permissions", "Permissions"),
+            ])
+            .with_label("Membership"),
+        );
+
         let body = Column::new()
             .with_gap(s.s4)
-            .push_sized(form, rest())
+            .push_sized(view.clone(), rest())
             .push_sized(roster.clone(), rest());
         let columns = beyond(PageColumn::new(
             "Members",
@@ -103,6 +109,8 @@ impl Members {
                 add,
                 roster,
                 rows: vec![],
+                view,
+                permissions: None,
             },
             columns,
         )
@@ -123,6 +131,7 @@ impl Screen for Members {
                 .filter(|c| c.group)
                 .map(|c| c.id);
             self.name.borrow_mut().clear();
+            self.permissions = None;
             self.refresh();
         }
     }
@@ -136,9 +145,51 @@ impl Screen for Members {
             .borrow_mut()
             .set_title(1, format!("{} members", chat.title));
         self.rows.clear();
-        let mut content=Column::new().with_gap(s.s3)
-            .push(SectionTitle::new(format!("{} people",chat.people.len())))
-            .push(Text::new("Members get access to items shared with the group. Managers can also invite and remove people.").tone(Tone::Neutral))
+        if self.view.borrow().selected() == Some("permissions") {
+            if self.permissions.as_ref().is_some_and(|matrix| {
+                let matrix = matrix.borrow();
+                matrix.granted(1, chat.people.len()).is_none()
+                    && chat
+                        .people
+                        .iter()
+                        .enumerate()
+                        .all(|(row, &i)| matrix.granted(1, row) == Some(data.manages(chat.id, i)))
+            }) {
+                return;
+            }
+            let names = chat.people.iter().map(|&i| data.person(i).name);
+            let mut permissions = PermissionMatrix::new(["Shared files", "Manage members"], names);
+            for (row, &i) in chat.people.iter().enumerate() {
+                permissions = permissions
+                    .with_grant(0, row, true)
+                    .with_lock_reason(0, row, "Everyone in this space can see its shared files.")
+                    .with_grant(1, row, data.manages(chat.id, i));
+                if i == ME {
+                    permissions =
+                        permissions.with_lock_reason(1, row, "The owner always manages the space.");
+                }
+            }
+
+            let matrix = shared(permissions);
+            put(&self.roster, matrix.clone());
+            self.permissions = Some(matrix);
+            return;
+        }
+        self.permissions = None;
+        let form = Row::new()
+            .with_gap(s.s2)
+            .push_sized(self.name.clone(), rest())
+            .push(self.add.clone());
+        let mut content = Column::new()
+            .with_gap(s.s3)
+            .push_sized(form, rest())
+            .push(SectionTitle::new(format!("{} people", chat.people.len())))
+            .push(
+                Text::new(
+                    "Members can see shared files. Managers can also invite and remove people.",
+                )
+                .tone(Tone::Neutral),
+            )
             .push(Rule::horizontal());
         for &i in &chat.people {
             let person = data.person(i);
@@ -191,6 +242,11 @@ impl Screen for Members {
         if went_back(&self.columns, &self.desk) {
             return;
         }
+        if self.view.borrow_mut().take_changed() {
+            self.refresh();
+            root.repaint();
+            return;
+        }
         let Some(key) = self.group else { return };
         let mut data = self.desk.store.borrow_mut();
         if self.add.borrow_mut().was_clicked() {
@@ -202,6 +258,21 @@ impl Screen for Members {
             }
             self.name.borrow_mut().clear();
             root.focus(self.name.id());
+        }
+        if let Some(matrix) = &self.permissions {
+            let mut permissions = matrix.borrow_mut();
+            if permissions.take_changed() {
+                let members = data.chat(key).map(|c| c.people.clone()).unwrap_or_default();
+                for (row, person) in members.into_iter().enumerate() {
+                    if person != ME {
+                        if let Some(on) = permissions.granted(1, row) {
+                            if on != data.manages(key, person) {
+                                data.manage(key, person, on);
+                            }
+                        }
+                    }
+                }
+            }
         }
         for member in &self.rows {
             if let Some(choice) = member.role.borrow_mut().take_changed() {

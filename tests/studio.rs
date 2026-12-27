@@ -281,6 +281,13 @@ fn weekly_rule_is_readable_and_never_silently_loses_days() {
         || RepeatEditor::new().with_weekdays([0, 2]),
         |h, t| {
             assert_eq!(h.widget.summary(), "Every week on Monday and Wednesday");
+            for day in ["Sunday", "Saturday"] {
+                let bounds = h.accessibility_tree().find_by_name(day).unwrap().bounds;
+                assert!(
+                    bounds.x >= 0. && bounds.right() <= h.width as f32,
+                    "{day} off screen: {bounds:?}"
+                );
+            }
             press(h, t, "Tuesday");
             press(h, t, "Increase interval");
             assert_eq!(

@@ -186,6 +186,7 @@ fn removable_files_and_growing_drafts() {
         Some(ComposerAction::Preview("map.png".into()))
     );
     hit(&mut h, "Remove map.png");
+    assert!(h.widget.attachments().eq(["notes.md"]));
     hit(&mut h, "TextEditor(Message)");
     h.dispatch(&Event::TextInput("one\ntwo\nthree\nfour".into()));
     h.layout();

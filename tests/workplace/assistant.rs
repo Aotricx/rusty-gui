@@ -95,6 +95,14 @@ fn assistant_keeps_the_chosen_model_and_only_the_files_left_in_the_draft() {
     assert!(findings.is_empty(), "{findings:#?}");
     press(&mut host, "Deep");
     press(&mut host, "Attach");
+    press(&mut host, "Loan agreement.docx");
+    assert!(!there(&mut host, "Remove Loan agreement.docx"));
+    assert!(
+        host.accessibility_tree()
+            .iter()
+            .any(|n| n.label.contains("File type"))
+    );
+    press(&mut host, "Attach");
     press(&mut host, "Prices.csv");
     press(&mut host, "Remove Prices.csv");
     press(&mut host, "Attach");

@@ -31,6 +31,8 @@
 pub mod accounts;
 #[path = "assistant.rs"]
 pub mod assistant;
+#[path = "attachments.rs"]
+mod attachments;
 #[path = "calendar.rs"]
 pub mod calendar;
 #[path = "chat.rs"]
@@ -133,6 +135,8 @@ pub mod notices;
 mod profiles;
 #[path = "provider_setup.rs"]
 pub mod provider_setup;
+#[path = "transcript.rs"]
+pub mod transcript;
 use profiles::build;
 #[path = "navigation.rs"]
 pub mod navigation;
@@ -200,6 +204,7 @@ pub const SCREENS: &[(&str, &str)] = &[
     ("tool-access", "Folder access and past decisions"),
     ("navigation", "Choose the rail side and phone places"),
     ("provider-setup", "Set up an assistant provider"),
+    ("transcript", "Read a session from the start"),
     ("models", "Choose the default assistant model"),
     ("transfer", "Preview archived assistant conversations"),
     ("workspace", "Review edits to a private copy of a note"),
@@ -252,6 +257,8 @@ pub const SCREENS: &[(&str, &str)] = &[
     ("picture", "A picture in the exhibition"),
     ("preview", "A picture that came with a mail"),
     ("pdf", "A guide with notes"),
+    ("pdf-contents", "Chapters of the guide"),
+    ("attachment-limit", "Choose a smaller attachment"),
     ("pdf-notes", "All notes in a document"),
     ("pdf-conflict", "Two edits to a document note"),
     ("assistant", "Assistant threads"),
@@ -281,6 +288,7 @@ pub const PAGES: &[(&str, &str)] = &[
     ("tool-access", "assistant"),
     ("navigation", "settings"),
     ("provider-setup", "settings"),
+    ("transcript", "assistant"),
     ("models", "assistant"),
     ("transfer", "assistant"),
     ("workspace", "assistant"),
@@ -488,25 +496,7 @@ impl Frame {
             screen.open(target);
         }
     }
-    /// Cmd or Ctrl with K searches, with 1 to 8 goes to a place of the rail and with a comma to the
-    /// settings. With Shift and a letter it gives a command.
-    fn shortcut(&self, key: Key, shift: bool) {
-        let Key::Character(c) = key else { return };
-        let c = c.to_ascii_uppercase();
-        let place = c.to_digit(10).and_then(|n| (n as usize).checked_sub(1));
-        let command = || COMMANDS.iter().find(|k| k.2.chars().eq([c]));
-        if shift {
-            if let Some(command) = command() {
-                self.desk.go(Target::Command(command.0));
-            }
-        } else if c == 'K' {
-            self.desk.go(Target::Command("search"));
-        } else if c == ',' {
-            self.desk.go(Target::Place("settings"));
-        } else if let Some(place) = place.and_then(|i| PLACES[..8].get(i)) {
-            self.desk.go(Target::Place(place.0));
-        }
-    }
+
     fn refresh(&mut self) {
         let store = self.desk.store.clone();
         let data = store.borrow();
@@ -588,8 +578,11 @@ impl Frame {
             }
         }
         if let Event::KeyDown { key, modifiers, .. } = event {
-            if modifiers.primary() && !modifiers.alt && !root.is_dialog_open() {
-                self.shortcut(*key, modifiers.shift);
+            if !root.is_dialog_open() {
+                let data = self.desk.store.borrow();
+                if let Some(target) = data.shortcuts.action(Keystroke::new(*key, *modifiers)) {
+                    self.desk.go(target);
+                }
             }
         }
         if let Some(screen) = self.screen() {
@@ -691,6 +684,7 @@ fn assemble(
     place: Rc<RefCell<&'static str>>,
     busy: Rc<Cell<bool>>,
 ) -> (Frame, Root, FakeNotifications) {
+    let preview = wake.is_none();
     let reminders = calendar::Reminders::new(screen, wake, &mut store.borrow_mut());
     let desk = Desk::new(store.clone());
     let (notices, desktop) = notices::Notices::new(desk.clone());
@@ -752,11 +746,12 @@ fn assemble(
     let (tool_access, tool_access_view) = tool_access::Access::new(desk.clone());
     let (navigation, navigation_view) = navigation::Navigation::new(desk.clone());
     let (provider_setup, provider_setup_view) = provider_setup::Setup::new(desk.clone());
+    let (transcript, transcript_view) = transcript::Transcript::new(desk.clone());
     let (models, models_view) = models::Models::new(desk.clone());
     let (transfer, transfer_view) = transfer::Transfer::new(desk.clone());
     let (workspace, workspace_view) = workspace::Workspace::new(desk.clone());
     let (advanced, advanced_view) = advanced::Advanced::new(desk.clone());
-    let (spelling, spelling_view) = spelling::Spelling::new(desk.clone());
+    let (spelling, spelling_view) = spelling::Spelling::new(desk.clone(), preview);
     let (updates, updates_view) = updates::Updates::new(desk.clone());
     let (help, help_view) = help::Help::new(desk.clone());
     let (extension_panel, extension_panel_view) =
@@ -783,6 +778,7 @@ fn assemble(
             .push("tool-access", tool_access_view)
             .push("navigation", navigation_view)
             .push("provider-setup", provider_setup_view)
+            .push("transcript", transcript_view)
             .push("models", models_view)
             .push("transfer", transfer_view)
             .push("workspace", workspace_view)
@@ -885,6 +881,7 @@ fn assemble(
             ("tool-access", Box::new(tool_access)),
             ("navigation", Box::new(navigation)),
             ("provider-setup", Box::new(provider_setup)),
+            ("transcript", Box::new(transcript)),
             ("models", Box::new(models)),
             ("transfer", Box::new(transfer)),
             ("workspace", Box::new(workspace)),
@@ -986,6 +983,7 @@ fn assemble(
         "tool-access" => desk.go(Target::Page("tool-access", 0)),
         "navigation" => desk.go(Target::Page("navigation", 0)),
         "provider-setup" => desk.go(Target::Page("provider-setup", 0)),
+        "transcript" => desk.go(Target::Page("transcript", 504)),
         "models" => desk.go(Target::Page("models", 0)),
         "transfer" => desk.go(Target::Page("transfer", 0)),
         "workspace" => desk.go(Target::Page("workspace", 0)),
@@ -1006,7 +1004,7 @@ fn assemble(
             desk.go(Target::Mail(7));
             desk.wish(parts::Wish::Preview(files, 0));
         }
-        "pdf" | "pdf-notes" | "pdf-conflict" => desk.go(Target::File(405)),
+        "pdf" | "pdf-contents" | "pdf-notes" | "pdf-conflict" => desk.go(Target::File(405)),
         "chat" => desk.go(Target::Chat("exhibition", None)),
         "new-chat" => {
             desk.go(Target::Chat("grace", None));
@@ -1032,7 +1030,7 @@ fn assemble(
         "older-mail" => desk.go(Target::Place("mail")),
         "message" => desk.go(Target::Mail(1)),
         "mail-job" => desk.go(Target::Command("mail-job")),
-        "receipt" | "compose" => desk.go(Target::Command("compose")),
+        "attachment-limit" | "receipt" | "compose" => desk.go(Target::Command("compose")),
         "search" | "results" => {
             frame.show("home");
             let query = if screen == "results" { "lamps" } else { "" };
@@ -1108,6 +1106,13 @@ pub fn arrive(host: &mut HeadlessHost<Root>, screen: &str) {
             host.type_text(" for children");
             host.click_on("Save")
         }
+        "attachment-limit" => {
+            let _ = host.click_on("Attach a file");
+            settle(host);
+            host.click_on("Panorama.jpg")
+        }
+        "spelling" => host.click_on("Try spelling"),
+        "pdf-contents" => host.click_on("Document contents"),
         "pdf-notes" => host.click_on("Notes in this document"),
         "note-blocks" | "note-unsaved" => host.click_on("Append paragraph"),
         "me" | "private" | "photo" => match host.click_on("Your account") {

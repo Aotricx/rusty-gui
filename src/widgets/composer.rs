@@ -298,6 +298,11 @@ impl Composer {
                 .with_round(true),
         ));
     }
+    /// Names still staged in this draft, in submission order. Hosts can check
+    /// limits before adding another file, including after a removal.
+    pub fn attachments(&self) -> impl ExactSizeIterator<Item = &str> {
+        self.files.iter().map(|(name, ..)| name.as_str())
+    }
     /// Displays Stop while a response is in progress.
     pub fn set_generating(&mut self, generating: bool) {
         self.generating = generating;

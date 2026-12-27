@@ -51,6 +51,7 @@ pub fn sample() -> Readings {
 }
 
 pub struct Monitoring {
+    export: super::usage::Export,
     desk: Desk,
     header: Shared<PageHeader>,
     hours: Shared<SegmentedControl>,
@@ -74,6 +75,7 @@ impl Monitoring {
                 .with_label("Hours shown"),
             ),
             displayed: None,
+            export: Default::default(),
             content: slot(Space::fill()),
         };
         let page = page(
@@ -87,7 +89,7 @@ impl Monitoring {
         (screen, Scrollable::new(page))
     }
 
-    fn report(&self, data: &Data) -> Column {
+    fn report(&mut self, data: &Data) -> Column {
         let s = space();
         let end = data.monitoring.through;
         let hours = self
@@ -118,7 +120,7 @@ impl Monitoring {
                 .enumerate()
             {
                 counts[i] += n;
-                series[i].push(n);
+                series[i].push(f64::from(n));
             }
         }
         let mut errors = [0; 3];
@@ -197,10 +199,10 @@ impl Monitoring {
                 StatTile::new("Errors", failed.to_string()),
                 StatTile::new("Affected", affected.len().to_string()),
             ));
-        let chart = BarChart::grouped(labels, OPERATIONS.into_iter().zip(series))
-            .with_stacked(true)
-            .with_direction(BarDirection::Up)
-            .with_label("Requests by hour");
+        let mut chart = self.export.view(
+            SeriesChart::trends("Hourly requests", OPERATIONS.into_iter().zip(series))
+                .with_positions(labels),
+        );
         let details = Grid::fitting(360.)
             .with_gap(s.s6)
             .push(operations)
@@ -210,22 +212,17 @@ impl Monitoring {
         } else {
             "Offline since"
         };
+        chart = chart.push(Text::new(format!("{status} {}", end.clock())).tone(Tone::Neutral));
         Column::new()
             .with_gap(s.s4)
             .push_sized(summary, rest())
-            .push_sized(
-                Row::new()
-                    .with_gap(s.s2)
-                    .push_sized(SectionTitle::new("By hour"), rest())
-                    .push(Text::new(format!("{status} {}", end.clock())).tone(Tone::Neutral)),
-                rest(),
-            )
             .push_sized(chart, rest())
             .push_sized(details, rest())
     }
 }
 impl Screen for Monitoring {
     fn react(&mut self, root: &mut Root, _: &Event) {
+        self.export.react(&self.desk);
         let changed = self.hours.borrow_mut().take_changed();
         if self.header.borrow_mut().was_clicked() {
             if self.desk.store.borrow().online {
@@ -241,11 +238,13 @@ impl Screen for Monitoring {
         }
     }
     fn refresh(&mut self) {
-        let data = self.desk.store.borrow();
+        let store = self.desk.store.clone();
+        let data = store.borrow();
         let key = (data.monitoring.through, data.online);
         if self.displayed != Some(key) {
             self.displayed = Some(key);
-            put(&self.content, self.report(&data));
+            let report = self.report(&data);
+            put(&self.content, report);
         }
     }
 }

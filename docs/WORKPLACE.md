@@ -87,6 +87,11 @@ The keys work on the chosen or open conversation, and never while you write in a
 
 ## Attachments
 
+Use the paperclip in Mail or the plus in Chat to choose a sample file. Try
+**Panorama.jpg** or **Layout.exe**. The picker explains what to change and keeps
+what you wrote. Mail, Chat and Assistant allow up to three files of 10 MB each.
+When forwarding a message with a larger file, remove it before sending.
+
 In Chat or Mail, **Save** puts a copy in the top level of Files. **Undo** removes
 that copy. In a note, use **Add** and choose the picture by name. **Preview** shows
 the file over the mail: pictures with a zoom, PDFs, text and tables, one after
@@ -110,12 +115,15 @@ their notes in the list and on the pages. Yours always stay visible.
 
 In Settings, open Account and choose **View usage**. Pick a period to compare actions
 and tokens across people and services. The hourly and daily allowances always show
-the current window. **Refresh** advances the sample by a minute.
+the current window. Under **By service**, switch between actions and tokens
+to compare the period with the team's plan. Turn off rows to leave them out
+of **Copy CSV**. **Refresh** advances the sample by a minute.
 
 ## Monitoring
 
-Choose a time span to see file requests grouped by hour. Select a bar or use the
-arrow keys to inspect an operation. The error list names the people affected.
+Choose a time span and move along a line or use the arrow keys to compare
+operations at the same hour. **Copy CSV** takes the checked rows at that hour.
+The error list names the people affected.
 Retries count as separate failures. **Refresh** shows another minute of activity.
 
 ## Sessions
@@ -124,6 +132,10 @@ Choose **Sessions** above the assistant’s threads. Search by title or model an
 switch between rows and cards without losing the search. **Active** includes
 unfinished drafts and running answers. **Waiting** shows decisions you can make
 by opening the conversation. **New session** opens a fresh thread.
+
+Choose **Transcript** beside a thread title to read the session as it stood
+when you opened it. Start at the first question and use **Jump to latest** to
+reach the last reply. Return to the conversation to answer a request.
 
 ## Support
 
@@ -154,7 +166,10 @@ that link. The links work inside the example only.
 
 Choose **Roles and invitations** in the details of the chat, or **Path** and
 **Members** in the Exhibition folder. Invite someone
-by name, make them a manager or remove them. Undo restores their previous role.
+by name. In **People**, change a role or remove someone beside their face. Undo
+restores the previous role. **Permissions** shows the whole space at once. Toggle
+**Manage members** there to change the same role. Locks explain the access
+everyone shares and why the owner stays a manager.
 The conversation and every item shared with this group follow the same roster.
 
 ## Shared with me
@@ -252,6 +267,12 @@ the cross and choose **Undo** to put it back in the original language.
 The switch controls checking throughout the app. These example lists stay
 in memory and leave the system dictionaries unchanged.
 
+In the browser and in headless previews, select the sample sentence to see
+a spelling mark. The local checker knows one mistake for each language.
+Try correcting **recieve** to **receive**, or add the marked word to the
+personal dictionary and remove it again. Native windows use the system
+checker when available.
+
 ## App updates
 
 Open **Updates** in **Workspace**. Check for an update, then download it or
@@ -284,6 +305,10 @@ stay visible alongside Work. Edit Lunch with Grace to save a local change,
 then choose **Retry** and **Reconnect** to resume sync for that account.
 
 ## Changing a repeating event
+
+In the event form, **Repeat** sets the interval, weekdays and last date or
+number of occurrences. A monthly series can follow a day of the month or a
+weekday like the third Wednesday. Reminders follow the same dates.
 
 Open Morning round on a weekday, or move it with **M**, the arrow keys and
 **Enter**. Choose **This one**, **This and following** or **All events** when
@@ -443,6 +468,10 @@ rename, deletion or undo.
 
 ## Simultaneous edits in a PDF
 
+Open **Document contents** in **Lagoon guide.pdf** to see its chapters and
+page numbers. Choose a chapter to turn to that page, or fold the list to keep
+reading where you were.
+
 Edit the first note in **Lagoon guide.pdf** and save to see another person's
 revision. In **Lighting plan.pdf** the first note is removed instead. Choose
 which change to keep or choose **Keep both** and **Save a copy** to make a
@@ -527,3 +556,10 @@ At the foot of **Home**, **From extensions** shows the tide. Open **Tide clock**
 add a reminder and return to see it here. In **Extensions**, choose **Quick
 polls** and **Try again** to bring its panel to Home too. Only running panels
 appear. If none are available, the section says so.
+
+## Recording a shortcut
+
+Open **Settings → Shortcuts** and choose a command. Press **Record shortcut**
+and type a combination, or tap a suggestion. The new shortcut works immediately
+in this profile. A conflict leaves the old shortcut intact. **Clear** removes
+the assignment. The list below shows fixed controls and Mail shortcuts.

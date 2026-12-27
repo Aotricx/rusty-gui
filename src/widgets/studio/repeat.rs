@@ -2,8 +2,8 @@ use super::*;
 use crate::widgets::agent::common::{para_height, text_width};
 use crate::{
     AccessAction, Canvas, Constraints, DatePicker, IconName, LayerStack, LayoutNode, PickList,
-    Router, Scrollable, SegmentOption, SegmentedControl, SimpleDate, Size, Widget, WidgetId,
-    WidgetRole, civil::WEEKDAY_NAMES, input::RouteItem, layout_engine::ScrollAxes, locale,
+    Router, SegmentOption, SegmentedControl, SimpleDate, Size, Widget, WidgetId, WidgetRole,
+    civil::WEEKDAY_NAMES, input::RouteItem, locale,
 };
 use std::{cell::RefCell, rc::Rc};
 
@@ -43,6 +43,13 @@ struct Week {
     shell: Shell,
     days: [bool; 7],
 }
+impl Week {
+    fn columns(w: f32, ctx: &UiContext<'_>) -> usize {
+        let gap = ctx.theme.spacing.touch_gap;
+        let capacity = (((w + gap) / (ctx.control_height() + gap)) as usize).clamp(1, 7);
+        7usize.div_ceil(7usize.div_ceil(capacity))
+    }
+}
 impl Model for Week {
     fn shell(&self) -> &Shell {
         &self.shell
@@ -73,14 +80,15 @@ impl Model for Week {
         let p = &t.palette;
         let s = t.spacing;
         let gap = s.touch_gap;
-        let pitch = (w + gap) / 7.;
+        let columns = Self::columns(w, ctx);
+        let pitch = (w + gap) / columns as f32;
         for (i, day) in locale::current().week().into_iter().enumerate() {
             let name = WEEKDAY_NAMES[day as usize];
             let key = (day + 6) % 7;
             let on = self.days[key as usize];
             let r = Rect::new(
-                o.x + i as f32 * pitch,
-                o.y,
+                o.x + (i % columns) as f32 * pitch,
+                o.y + (i / columns) as f32 * (ctx.control_height() + gap),
                 pitch - gap,
                 ctx.control_height(),
             );
@@ -117,7 +125,7 @@ impl Model for Week {
             };
             d.text_center(r, short, size, if on { p.accent_ink } else { p.muted });
         }
-        d.height = ctx.control_height();
+        d.height = 7usize.div_ceil(columns) as f32 * (ctx.control_height() + gap) - gap;
         d
     }
     fn activate(&mut self, k: u64, _: &UiContext<'_>) -> EventResponse {
@@ -321,7 +329,7 @@ pub struct RepeatEditor {
     router: Router<usize>,
     tabs: SegmentedControl,
     picker: PickList,
-    week: Scrollable<Week>,
+    week: Week,
     details: Details,
     ends: SegmentedControl,
     end_picker: PickList,
@@ -360,11 +368,10 @@ impl RepeatEditor {
             router: Router::new(),
             tabs: segments(0),
             picker,
-            week: Scrollable::new(Week {
+            week: Week {
                 shell: Shell::new(),
                 days,
-            })
-            .with_axes(ScrollAxes::HORIZONTAL),
+            },
             details: Details {
                 shell: Shell::new(),
                 start,
@@ -426,8 +433,8 @@ impl RepeatEditor {
             return self;
         }
         self.details.start = start;
-        self.week.child.days = [false; 7];
-        self.week.child.days[((start.weekday() + 6) % 7) as usize] = true;
+        self.week.days = [false; 7];
+        self.week.days[((start.weekday() + 6) % 7) as usize] = true;
         self.until = start.add_months(1);
         self.date.set_date(self.until);
         self
@@ -443,9 +450,9 @@ impl RepeatEditor {
         self.details.f = r.frequency;
         self.details.every = r.interval.max(1);
         self.week_start = r.week_start % 7;
-        self.week.child.days = r.days;
+        self.week.days = r.days;
         if !r.days.contains(&true) {
-            self.week.child.days[((self.details.start.weekday() + 6) % 7) as usize] = true;
+            self.week.days[((self.details.start.weekday() + 6) % 7) as usize] = true;
         }
         let ending = match r.end {
             RepeatEnd::Never => 0,
@@ -472,7 +479,7 @@ impl RepeatEditor {
         RepeatRule {
             frequency: d.f,
             interval: d.every,
-            days: self.week.child.days,
+            days: self.week.days,
             week_start: self.week_start,
             end: if d.f == Frequency::Never {
                 RepeatEnd::Never
@@ -539,7 +546,7 @@ impl RepeatEditor {
     }
     /// Selected days with Monday at zero.
     pub fn weekdays(&self) -> impl Iterator<Item = usize> + '_ {
-        (0..7).filter(|i| self.week.child.days[*i])
+        (0..7).filter(|i| self.week.days[*i])
     }
     /// Whether the user changed a rule since the previous read.
     pub fn take_changed(&mut self) -> bool {
@@ -655,10 +662,17 @@ impl RepeatEditor {
         rects[0] = Rect::new(x, y, width, if compact { m.row } else { tabs.height });
         y = rects[0].bottom();
         if self.details.f == Frequency::Weekly {
-            let inset = m
-                .pad
-                .min(((r.width - self.week.child.preferred_width(ctx)) * 0.5).max(0.));
-            rects[1] = Rect::new(r.x + inset, y + s.s3, r.width - 2. * inset, m.row);
+            let inset = if r.width < self.week.preferred_width(ctx) {
+                m.pad
+            } else {
+                m.pad.min((r.width - self.week.preferred_width(ctx)) * 0.5)
+            };
+            let w = r.width - 2. * inset;
+            let h = self
+                .week
+                .measure(Constraints::loose(Size::new(w, f32::INFINITY)), ctx)
+                .height;
+            rects[1] = Rect::new(r.x + inset, y + s.s3, w, h);
             y = rects[1].bottom();
         }
         if self.details.f != Frequency::Never {

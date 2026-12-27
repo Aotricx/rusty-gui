@@ -322,6 +322,7 @@ pub struct Chats {
     about: Slot,
     stop: Shared<IconButton>,
     composer: Shared<Field>,
+    files: Option<super::attachments::Picker>,
     emoji: Shared<IconButton>,
     picker: Option<Picker>,
     recent: Vec<String>,
@@ -464,6 +465,7 @@ impl Chats {
                     .with_size(IconButtonSize::Sm),
             ),
             composer,
+            files: None,
             emoji,
             picker: None,
             recent: ["👍", "🎉", "👀"].map(Into::into).into(),
@@ -642,7 +644,20 @@ impl Chats {
             "note" => return self.desk.go(Target::Command("note")),
             "picture" => {
                 let mut field = self.composer.borrow_mut();
-                field.editor_mut().add_attachment("Room three.png");
+                if matches!(self.writing, Writing::Change(_)) {
+                    return self.desk.say("Only the text can be edited", None);
+                }
+                let picture = "Room 3.png";
+                if let Some(file) = super::attachments::sample(picture) {
+                    let editor = field.editor_mut();
+                    if editor.attachments().any(|name| name == picture) {
+                        return;
+                    }
+                    if let Err(why) = file.check(editor.attachments().len()) {
+                        return self.desk.trouble(why);
+                    }
+                    editor.add_attachment(picture);
+                }
                 return;
             }
             "quiet" => {
@@ -758,7 +773,9 @@ impl Chats {
                     _ => None,
                 };
                 let files = submission.attachments.iter();
-                let files = files.map(|f| Attached::new(f, 240_000)).collect();
+                let files = files
+                    .filter_map(|f| super::attachments::sample(f))
+                    .collect();
                 data.send(self.open, &submission.text, answers, files)
             }
         };
@@ -1053,15 +1070,33 @@ impl Screen for Chats {
             self.desk.store.borrow_mut().set_online(true);
             self.desk.say("Connected again. What waited is sent.", None);
         }
+        if self.files.is_some() {
+            let mut field = self.composer.borrow_mut();
+            let editor = field.editor_mut();
+            let picked =
+                super::attachments::Picker::take(&mut self.files, root, editor.attachments());
+            if let Some(file) = picked {
+                editor.add_attachment(file.name);
+            }
+        }
         let action = self.composer.borrow_mut().editor_mut().take_action();
         match action {
             Some(ComposerAction::Send(submission)) => self.send(submission),
+            Some(ComposerAction::Preview(name)) => {
+                let files = self
+                    .composer
+                    .borrow()
+                    .editor()
+                    .attachments()
+                    .filter_map(super::attachments::sample)
+                    .collect::<Vec<_>>();
+                self.desk.attachment(AttachmentEvent::Preview(name), &files);
+            }
             Some(ComposerAction::Attach) if matches!(self.writing, Writing::Change(_)) => {
                 self.desk.say("Only the text can be edited", None);
             }
             Some(ComposerAction::Attach) => {
-                let mut composer = self.composer.borrow_mut();
-                composer.editor_mut().add_attachment("Room three.png");
+                self.files = Some(super::attachments::Picker::open(&self.desk));
             }
             _ => {}
         }

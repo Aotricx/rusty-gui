@@ -6,9 +6,10 @@ use super::{
     pdf_notes::{self, Hidden, PdfNotes},
 };
 use rusty_gui::{
-    pdf::{PdfDocument, PdfReader},
+    pdf::{PdfDocument, PdfReader, PdfTarget},
     prelude::*,
     scene::ImageData,
+    untrusted::display_text,
 };
 use std::{
     borrow::Cow,
@@ -70,6 +71,9 @@ struct Conflict {
 struct Reader {
     id: u64,
     view: Shared<PdfView>,
+    contents: Shared<List>,
+    outline: Slot,
+    expanded: bool,
     mark: Shared<Button>,
     list: Shared<IconButton>,
     notes: Option<PdfNotes>,
@@ -363,7 +367,13 @@ impl Files {
         match file.what {
             Stored::Pdf => {
                 let reader = Reader::new(id, &mut self.marks, &self.hidden);
-                put(&self.aside, reader.view.clone());
+                put(
+                    &self.aside,
+                    Column::new()
+                        .with_gap(0.)
+                        .push_sized(reader.outline.clone(), rest())
+                        .push_sized(reader.view.clone(), Sizing::fill()),
+                );
                 tools = tools.push(reader.mark.clone()).push(reader.list.clone());
                 self.reader = Some(reader);
             }
@@ -678,6 +688,13 @@ impl Reader {
         Self {
             id,
             view: shared(view),
+            outline: slot(Space::fixed(0., 0.)),
+            contents: shared(
+                List::new(vec![])
+                    .with_label("Chapters")
+                    .with_variant(ListVariant::Plain),
+            ),
+            expanded: false,
             mark: shared(Button::new("Mark")),
             list: shared(
                 IconButton::new(IconName::Chat, "Notes in this document")
@@ -688,6 +705,29 @@ impl Reader {
         }
     }
 
+    fn fold(&mut self, view: &PdfView, expanded: bool) {
+        let headings = view
+            .headings()
+            .iter()
+            .enumerate()
+            .filter_map(|(i, heading)| {
+                let Some(PdfTarget::Page { page, .. }) = heading.target else {
+                    return None;
+                };
+                (page < view.page_count()).then(|| {
+                    ListRowItem::new(i.to_string(), display_text(&heading.title))
+                        .at_depth(1 + heading.depth)
+                        .with_meta((page + 1).to_string())
+                })
+            });
+        self.expanded = expanded;
+        let mut rows = vec![ListRowItem::new("contents", "Document contents").branch(expanded)];
+        if expanded {
+            rows.extend(headings);
+        }
+        self.contents.borrow_mut().set_items(rows);
+    }
+
     fn react(
         &mut self,
         desk: &Desk,
@@ -696,7 +736,32 @@ impl Reader {
         hidden: &mut Hidden,
     ) {
         let me = desk.store.borrow().me().name;
-        let mut view = self.view.borrow_mut();
+        let handle = self.view.clone();
+        let mut view = handle.borrow_mut();
+        let toggle = self.contents.borrow_mut().take_toggle();
+        let chosen = self.contents.borrow_mut().was_activated();
+        if let Some((_, expanded)) = toggle {
+            self.fold(&view, expanded);
+            root.repaint();
+        } else if chosen {
+            let chapter = self
+                .contents
+                .borrow()
+                .selected_ids()
+                .first()
+                .and_then(|s| s.parse::<usize>().ok());
+            if let Some(i) = chapter {
+                if let Some(PdfTarget::Page { page, top }) =
+                    view.headings().get(i).and_then(|h| h.target.clone())
+                {
+                    view.go_to(page, top);
+                }
+                self.fold(&view, false);
+            } else {
+                self.fold(&view, !self.expanded);
+            }
+            root.repaint();
+        }
         if self.list.borrow_mut().was_clicked() {
             self.notes = Some(PdfNotes::open(root, notes, hidden, me));
         }
@@ -712,8 +777,19 @@ impl Reader {
             root.repaint();
         }
         while let Some(event) = view.take_event() {
-            if let PdfViewEvent::Address(address) = event {
-                desk.say(address, None);
+            match event {
+                PdfViewEvent::Opened => {
+                    let local = view.headings().iter().any(|h| {
+                        matches!(h.target,Some(PdfTarget::Page {page,..}) if page<view.page_count())
+                    });
+                    if local {
+                        self.fold(&view, false);
+                        put(&self.outline, self.contents.clone());
+                        root.repaint();
+                    }
+                }
+                PdfViewEvent::Address(address) => desk.say(address, None),
+                _ => {}
             }
         }
         if let Some(edit) = self.edit.as_mut() {

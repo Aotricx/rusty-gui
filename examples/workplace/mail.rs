@@ -30,6 +30,7 @@ struct Invitation {
 }
 struct Editor {
     status: Shared<Text>,
+    warning: Slot,
     saving: f32,
     draft: Draft,
     attached: Vec<Attached>,
@@ -41,9 +42,24 @@ struct Editor {
     files: Shared<AttachmentTray>,
     send: Shared<Button>,
     attach: Shared<IconButton>,
+    picker: Option<super::attachments::Picker>,
     discard: Shared<IconButton>,
 }
 impl Editor {
+    // Forwards and saved drafts can already have files from someone else.
+    fn check_files(&self) {
+        let problem = self
+            .attached
+            .iter()
+            .enumerate()
+            .find_map(|(i, file)| file.check(i).err());
+        self.send.borrow_mut().set_disabled(problem.is_some());
+        if let Some(why) = problem {
+            put(&self.warning, Text::new(why).tone(Tone::Warning));
+        } else {
+            put(&self.warning, Space::fixed(0., 0.));
+        }
+    }
     fn draft(&self) -> Draft {
         let tags = |field: &Shared<TagInput>| -> Vec<String> {
             let field = field.borrow();
@@ -951,6 +967,7 @@ impl Mails {
         let mut from = PickList::new([data.me().mail, PRESS]).with_label("From");
         from.set_selected(usize::from(draft.press));
         let new = Editor {
+            warning: slot(Space::fixed(0., 0.)),
             status: shared(
                 Text::new(if draft.id.is_some() { "Saved" } else { "" }).tone(Tone::Neutral),
             ),
@@ -962,12 +979,14 @@ impl Mails {
             body: shared(bar.with_editor(editor)),
             files: shared(AttachmentTray::new(attachments(&draft.files, true))),
             send: main_button("Send"),
+            picker: None,
             attach: shared(IconButton::new(IconName::Attachment, "Attach a file")),
             discard: shared(IconButton::new(IconName::Trash, "Throw this draft away")),
             attached: draft.files.clone(),
             draft,
         };
         drop(data);
+        new.check_files();
         let title = if new.draft.answers.is_some() {
             "Your answer"
         } else {
@@ -990,7 +1009,13 @@ impl Mails {
         // The state has a line of its own, so that large text leaves the buttons their room.
         let actions = Column::new()
             .with_gap(s.s2)
-            .push(new.status.clone())
+            .push_sized(
+                Column::new()
+                    .with_gap(0.)
+                    .push_sized(new.warning.clone(), rest())
+                    .push(new.status.clone()),
+                rest(),
+            )
             .push_sized(actions, rest());
         let form = Column::new()
             .with_gap(0.)
@@ -1190,7 +1215,7 @@ fn letters() -> (Shared<Scrollable<Slot>>, Slot, Option<u64>) {
     (shared(Scrollable::new(inside.clone())), inside, None)
 }
 /// What a key does with the chosen or open conversation.
-fn command(key: Key, m: Modifiers) -> Option<&'static str> {
+pub(super) fn command(key: Key, m: Modifiers) -> Option<&'static str> {
     let Key::Character(c) = key else {
         let delete = matches!(key, Key::Delete | Key::Backspace) && m == Modifiers::default();
         return delete.then_some("delete");
@@ -1486,15 +1511,20 @@ impl Screen for Mails {
         }
         if let Some(AttachmentEvent::Remove(name)) = removed {
             editor.attached.retain(|f| f.name != name);
+            editor.check_files();
             let files = attachments(&editor.attached, true);
             editor.files.borrow_mut().set_items(files);
         }
-        if editor.attach.borrow_mut().was_clicked() {
+        let names = editor.attached.iter().map(|f| f.name.as_str());
+        if let Some(file) = super::attachments::Picker::take(&mut editor.picker, root, names) {
+            editor.attached.push(file);
             editor
-                .attached
-                .push(Attached::new("Lighting plan.pdf", 1_840_000));
-            let files = attachments(&editor.attached, true);
-            editor.files.borrow_mut().set_items(files);
+                .files
+                .borrow_mut()
+                .set_items(attachments(&editor.attached, true));
+        }
+        if editor.attach.borrow_mut().was_clicked() {
+            editor.picker = Some(super::attachments::Picker::open(&self.desk));
         }
         if editor.send.borrow_mut().was_clicked() {
             for field in [&editor.to, &editor.cc] {

@@ -269,13 +269,7 @@ pub enum Answer {
     Maybe,
     No,
 }
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Repeats {
-    Never,
-    Daily,
-    Weekly,
-    Monthly,
-}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Appointment {
     pub id: u64,
@@ -290,7 +284,7 @@ pub struct Appointment {
     pub people: Vec<usize>,
     pub note: String,
     pub online: bool,
-    pub repeats: Repeats,
+    pub repeats: rusty_gui::RepeatRule,
     pub answer: Answer,
     pub reminder: Option<u16>,
 }
@@ -518,6 +512,7 @@ pub struct Data {
     pub versions: super::history::Versions,
     pub incoming_edit: Option<super::conflict::IncomingEdit>,
     pub quota: super::storage::Quota,
+    pub shortcuts: super::settings::Shortcuts,
     pub settings: Settings,
     /// Programs that take part in chats.
     pub helpers: super::participants::Helpers,
@@ -582,6 +577,7 @@ impl Data {
             versions: Default::default(),
             incoming_edit: Default::default(),
             quota: Default::default(),
+            shortcuts: Default::default(),
             settings: Settings {
                 text: 1.,
                 desktop_alerts: true,
@@ -1329,8 +1325,8 @@ impl Data {
         for event in self.events.iter().filter(shown) {
             // One that began on a day before may go on past midnight.
             let days = At(event.to.0 - 1).day() - event.from.day();
-            for day in first - days.max(0)..=last {
-                if !falls_on(event, day) || !self.series.includes(event.id, day) {
+            for day in event.dates().take_while(|&day| day <= last) {
+                if day < first - days.max(0) || !self.series.includes(event.id, day) {
                     continue;
                 }
                 let shift = (day - event.from.day()) * 24 * 60;
@@ -1565,7 +1561,14 @@ impl Data {
         let commands = COMMANDS
             .iter()
             .filter(|c| matches(&words, &c.1.to_lowercase()))
-            .map(|c| hit(c.1, "", keys(true, c.2), Target::Command(c.0)));
+            .map(|c| {
+                hit(
+                    c.1,
+                    "",
+                    self.shortcuts.caption(&Target::Command(c.0)),
+                    Target::Command(c.0),
+                )
+            });
         add("Go to", places.collect(), PLACES.len());
         add("Commands", commands.collect(), COMMANDS.len());
         if words.is_empty() {
@@ -1743,13 +1746,12 @@ fn best_line<'a>(words: &[String], text: &'a str) -> &'a str {
 fn mail_words(m: &Mail) -> String {
     format!("{} {} {} {}", m.from.0, m.from.1, m.subject, m.body).to_lowercase()
 }
-pub(super) fn falls_on(event: &Appointment, day: i64) -> bool {
-    let first = event.from.day();
-    match event.repeats {
-        Repeats::Never => day == first,
-        Repeats::Daily => day >= first && (day + 3).rem_euclid(7) < 5,
-        Repeats::Weekly => day >= first && (day - first) % 7 == 0,
-        Repeats::Monthly => day >= first && civil_from_days(day).2 == civil_from_days(first).2,
+impl Appointment {
+    pub(super) fn dates(&self) -> impl Iterator<Item = i64> + use<> {
+        let (year, month, day) = civil_from_days(self.from.day());
+        self.repeats
+            .dates(rusty_gui::SimpleDate { year, month, day })
+            .map(|d| days_from_civil(d.year, d.month, d.day))
     }
 }
 

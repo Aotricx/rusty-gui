@@ -254,3 +254,29 @@ fn leaving_a_group_needs_confirmation_and_can_be_undone() {
     press(&mut host, "Exhibition");
     assert!(there(&mut host, "Message composer"));
 }
+
+#[test]
+fn attachment_count_follows_the_files_left_in_the_chat_draft() {
+    let (mut host, store) = wide("chat");
+    for name in ["Room 3.png", "Prices.csv", "Names.txt", "Lighting plan.pdf"] {
+        press(&mut host, "Attach file");
+        press(&mut host, name);
+    }
+    assert!(
+        host.accessibility_tree()
+            .iter()
+            .any(|n| n.label.contains("Remove a file"))
+    );
+    host.press_key(Key::Escape);
+    settle(&mut host);
+    press(&mut host, "Remove Names.txt");
+    press(&mut host, "Attach file");
+    press(&mut host, "Lighting plan.pdf");
+    press(&mut host, "Message");
+    host.press_key(Key::Enter);
+    settle(&mut host);
+    let data = store.borrow();
+    let files = &data.chat("exhibition").unwrap().last().unwrap().files;
+    assert_eq!(files.len(), 3);
+    assert_eq!(files[2].bytes, 1_840_000);
+}

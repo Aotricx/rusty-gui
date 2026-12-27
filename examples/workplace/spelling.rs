@@ -1,13 +1,130 @@
 //! Each language keeps its own additions to the sample dictionary.
 use super::{data::*, parts::*};
 use rusty_gui::prelude::*;
-use std::collections::BTreeMap;
+use std::{
+    cell::RefCell,
+    collections::BTreeMap,
+    ops::Range,
+    rc::{Rc, Weak},
+};
 
 const LANGUAGES: [&str; 3] = ["English", "French", "Spanish"];
+// A browser or headless host has no system dictionary. Each example
+// teaches the checker just one mistake and its correction.
+const LESSONS: [(&str, &str, &str); LANGUAGES.len()] = [
+    ("Please recieve the parcel.", "recieve", "receive"),
+    ("Un petit bonjor.", "bonjor", "bonjour"),
+    ("Muchas gracais.", "gracais", "gracias"),
+];
+
+pub(super) struct ExampleChecker {
+    typo: &'static str,
+    correction: &'static str,
+    accepted: bool,
+    store: Weak<RefCell<Data>>,
+}
+impl rusty_gui::spelling::Checker for ExampleChecker {
+    fn misspelled(&mut self, text: &str) -> Vec<Range<usize>> {
+        if self.accepted {
+            return Vec::new();
+        }
+        text.match_indices(self.typo)
+            .map(|(at, word)| at..at + word.len())
+            .filter(|r| {
+                !text[..r.start].ends_with(char::is_alphabetic)
+                    && !text[r.end..].starts_with(char::is_alphabetic)
+            })
+            .collect()
+    }
+    fn suggestions(&mut self, text: &str, word: Range<usize>) -> Vec<String> {
+        if text.get(word) == Some(self.typo) && !self.accepted {
+            vec![self.correction.to_owned()]
+        } else {
+            Vec::new()
+        }
+    }
+    fn learn(&mut self, word: &str) {
+        if word == self.typo {
+            self.accepted = true;
+            if let Some(store) = self.store.upgrade() {
+                let _ = store.borrow_mut().add_word(word);
+            }
+        }
+    }
+    fn ignore(&mut self, word: &str) {
+        if word == self.typo {
+            self.accepted = true;
+            if let Some(store) = self.store.upgrade() {
+                let mut data = store.borrow_mut();
+                let language = data.spelling.language;
+                data.spelling.ignored[language] = true;
+                data.changed();
+            }
+        }
+    }
+}
+
+struct Preview {
+    body: Slot,
+    sentences: [Shared<TextBox>; LANGUAGES.len()],
+    showing: Option<(usize, bool)>,
+}
+
+impl Preview {
+    fn new() -> Self {
+        Self {
+            body: slot(Space::fill()),
+            sentences: LESSONS.map(|(sentence, _, _)| {
+                shared(
+                    TextBox::new()
+                        .with_label("Try spelling")
+                        .with_kind(TextKind::Prose)
+                        .with_value(sentence),
+                )
+            }),
+            showing: None,
+        }
+    }
+
+    fn refresh(&mut self, dictionary: &Dictionary, store: &Store) {
+        let index = dictionary.language;
+        let checker = dictionary.checker(store);
+        let key = (index, checker.accepted);
+        if self.showing == Some(key) {
+            return;
+        }
+        self.showing = Some(key);
+        let hint = format!(
+            "Edit the sentence to try spelling. This sample only checks “{}”.",
+            checker.typo
+        );
+        put(
+            &self.body,
+            Column::new()
+                .with_gap(space().s2)
+                .push_sized(self.sentences[index].clone(), rest())
+                .push(Text::new(hint).tone(Tone::Neutral)),
+        );
+        rusty_gui::spelling::use_checker(checker);
+    }
+}
+
 #[derive(Default)]
 pub struct Dictionary {
     language: usize,
+    ignored: [bool; LANGUAGES.len()],
     words: [BTreeMap<String, String>; LANGUAGES.len()],
+}
+impl Dictionary {
+    pub(super) fn checker(&self, store: &Store) -> ExampleChecker {
+        let (_, typo, correction) = LESSONS[self.language];
+        ExampleChecker {
+            typo,
+            correction,
+            store: Rc::downgrade(store),
+            accepted: self.ignored[self.language] || self.words[self.language].contains_key(typo),
+        }
+    }
 }
 pub fn sample() -> Dictionary {
     let mut dictionary = Dictionary::default();
@@ -55,6 +172,7 @@ impl Data {
 pub struct Spelling {
     desk: Desk,
     columns: Shared<PageColumns>,
+    preview: Option<Preview>,
     enabled: Shared<Switch>,
     language: Shared<PickList>,
     input: Shared<TextBox>,
@@ -63,7 +181,7 @@ pub struct Spelling {
     remove: Vec<(String, Shared<IconButton>)>,
 }
 impl Spelling {
-    pub fn new(desk: Desk) -> (Self, impl Widget + 'static) {
+    pub fn new(desk: Desk, preview: bool) -> (Self, impl Widget + 'static) {
         let s = space();
         let enabled = shared(Switch::new("Check spelling").with_trailing());
         let language = shared(PickList::new(LANGUAGES).with_label("Language"));
@@ -74,10 +192,15 @@ impl Spelling {
         );
         let add = main_button("Add");
         let list = slot(Space::fill());
-        let body = Column::new()
+        let preview = preview.then(Preview::new);
+        let mut body = Column::new()
             .with_gap(s.s4)
             .push_sized(enabled.clone(), rest())
-            .push_sized(FormRow::new("Language", language.clone()), rest())
+            .push_sized(FormRow::new("Language", language.clone()), rest());
+        if let Some(sample) = &preview {
+            body = body.push_sized(sample.body.clone(), rest());
+        }
+        let body = body
             .push_sized(Rule::horizontal(), rest())
             .push(SectionTitle::new("Personal dictionary"))
             .push(
@@ -100,6 +223,7 @@ impl Spelling {
             Self {
                 desk,
                 columns: columns.clone(),
+                preview,
                 enabled,
                 language,
                 input,
@@ -142,6 +266,9 @@ impl Screen for Spelling {
     }
     fn refresh(&mut self) {
         let data = self.desk.store.borrow();
+        if let Some(sample) = &mut self.preview {
+            sample.refresh(&data.spelling, &self.desk.store);
+        }
         let index = data.spelling.language;
         self.enabled
             .borrow_mut()
