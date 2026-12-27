@@ -181,3 +181,120 @@ fn unread_refresh_keeps_the_folders_being_browsed_in_view() {
     assert_eq!(after.id, before.id);
     assert_eq!(after.bounds.y, before.bounds.y);
 }
+
+fn with_commands() -> NavigationTree {
+    let commands = || {
+        [
+            MenuItem::action("rename", "Rename"),
+            MenuItem::Separator,
+            MenuItem::Action {
+                id: "delete".into(),
+                label: "Delete".into(),
+                shortcut_hint: None,
+                danger: true,
+                disabled: false,
+            },
+        ]
+    };
+    NavigationTree::new([
+        NavigationNode::new("in", "Inbox").with_unread(3),
+        NavigationNode::new("a", "Suppliers")
+            .with_unread(2)
+            .with_menu(commands()),
+        NavigationNode::new("b", "Press").with_menu(commands()),
+    ])
+}
+/// The menu key, as every system sends it.
+const MENU: Key = Key::Character('\u{f735}');
+fn command(key: &str, action: &str) -> Option<NavigationEvent> {
+    Some(NavigationEvent::Command {
+        key: key.into(),
+        action: action.into(),
+    })
+}
+fn secondary_click(h: &mut HeadlessHost<NavigationTree>, name: &str) {
+    let pos = h.accessibility_tree().find_by_name(name).unwrap().bounds;
+    let pos = pos.center();
+    let (button, modifiers) = (MouseButton::Right, Modifiers::default());
+    h.dispatch(&Event::PointerDown {
+        pos,
+        button,
+        modifiers,
+    });
+    h.dispatch(&Event::ContextMenu { pos });
+    h.dispatch(&Event::PointerUp {
+        pos,
+        button,
+        modifiers,
+    });
+}
+
+#[test]
+fn a_row_shows_its_own_commands_and_says_which_was_chosen() {
+    for theme in [Theme::default_dark(), Theme::default_light()] {
+        for compact in [false, true] {
+            let mut h = HeadlessHost::new(with_commands(), theme.clone(), 340, 420, 2., compact);
+            secondary_click(&mut h, "Suppliers, 2 unread");
+            assert_eq!(h.widget.take_event(), None);
+            assert!(h.audit().is_empty(), "{:#?}", h.audit());
+            h.click_on("Rename").unwrap();
+            assert_eq!(h.widget.take_event(), command("a", "rename"));
+            assert!(h.accessibility_tree().find_by_name("Rename").is_none());
+
+            // The same with keys. Escape leaves the folder as it is.
+            h.press_key(Key::ArrowDown);
+            h.press_key(MENU);
+            assert!(h.audit().is_empty(), "{:#?}", h.audit());
+            h.press_key(Key::Escape);
+            assert_eq!(h.widget.take_event(), None);
+            h.press_key(MENU);
+            h.press_key(Key::End);
+            h.press_key(Key::Enter);
+            assert_eq!(h.widget.take_event(), command("b", "delete"));
+            assert_eq!(h.widget.focused_key(), Some("b"));
+
+            // A row without a menu leaves it to the host, once for each click.
+            secondary_click(&mut h, "Inbox, 3 unread");
+            let menu = Some(NavigationEvent::Menu("in".into()));
+            assert_eq!((h.widget.take_event(), h.widget.take_event()), (menu, None));
+        }
+    }
+}
+
+#[test]
+fn the_button_of_a_row_opens_its_menu_and_not_the_folder() {
+    let mut h = HeadlessHost::new(with_commands(), Theme::default_light(), 340, 420, 2., false);
+    let row = h.accessibility_tree();
+    let row = row.find_by_name("Suppliers, 2 unread").unwrap().bounds;
+    let end = Point::new(row.right() - row.height / 2., row.center().y);
+    h.dispatch(&Event::PointerMove(end));
+    let (button, modifiers, pos) = (MouseButton::Left, Modifiers::default(), end);
+    h.dispatch(&Event::PointerDown {
+        pos,
+        button,
+        modifiers,
+    });
+    h.dispatch(&Event::PointerUp {
+        pos,
+        button,
+        modifiers,
+    });
+    assert_eq!(h.widget.take_event(), None);
+    h.click_on("Delete").unwrap();
+    assert_eq!(h.widget.take_event(), command("a", "delete"));
+}
+
+#[test]
+fn a_menu_stays_through_a_refresh_and_goes_with_its_row() {
+    let mut h = HeadlessHost::new(folders(), Theme::default_light(), 340, 420, 2., false);
+    let row = |name| NavigationNode::new("a", name).with_menu([MenuItem::action("x", "Rename")]);
+    h.widget.set_nodes([row("Press")]);
+    h.layout();
+    secondary_click(&mut h, "Press");
+    h.widget.set_nodes([row("Press").with_unread(1)]);
+    h.layout();
+    assert!(h.accessibility_tree().find_by_name("Rename").is_some());
+    h.widget.set_nodes([NavigationNode::new("b", "Private")]);
+    h.layout();
+    assert!(h.accessibility_tree().find_by_name("Rename").is_none());
+}

@@ -25,6 +25,7 @@ pub struct PullToRefresh<W> {
     full: bool,
     refreshing: bool,
     asked: bool,
+    next: Option<bool>,
     view: Rect,
 }
 
@@ -41,6 +42,7 @@ impl<W: Widget> PullToRefresh<W> {
             full: false,
             refreshing: false,
             asked: false,
+            next: None,
             view: Rect::ZERO,
         }
     }
@@ -68,6 +70,12 @@ impl<W: Widget> PullToRefresh<W> {
             request_tick: self.wants_tick(),
             ..EventResponse::HANDLED_REPAINT
         }
+    }
+    /// [`Self::set_refreshing`] with the next layout, for an app that reacts after the event and has
+    /// no context, as in [`WindowRoot::on_event`](crate::WindowRoot::on_event). Call
+    /// [`WindowRoot::request_tick`](crate::WindowRoot::request_tick) too, so that it moves.
+    pub fn show_refreshing(&mut self, refreshing: bool) {
+        self.next = (refreshing != self.refreshing).then_some(refreshing);
     }
     fn ask(&mut self, ctx: &UiContext<'_>) -> EventResponse {
         self.asked |= !self.refreshing;
@@ -111,7 +119,8 @@ impl<W: Widget> Widget for PullToRefresh<W> {
         self.child.id()
     }
     fn wants_tick(&self) -> bool {
-        self.shown.active()
+        self.next.is_some()
+            || self.shown.active()
             || (self.refreshing && self.ring.wants_tick())
             || self.child.wants_tick()
     }
@@ -120,6 +129,9 @@ impl<W: Widget> Widget for PullToRefresh<W> {
     }
     fn layout(&mut self, r: Rect, ctx: &UiContext<'_>) -> LayoutNode {
         self.view = r;
+        if let Some(refreshing) = self.next.take() {
+            self.set_refreshing(refreshing, ctx);
+        }
         let down = self.shown.value().min(r.height);
         let below = Rect::new(r.x, r.y + down, r.width, r.height - down);
         let mut all = vec![self.child.layout(below, ctx)];
@@ -155,6 +167,9 @@ impl<W: Widget> Widget for PullToRefresh<W> {
         self.child.handle_accessibility_action(target, action, ctx)
     }
     fn handle_event(&mut self, e: &Event, ctx: &UiContext<'_>) -> EventResponse {
+        if let Some(refreshing) = self.next.take() {
+            self.set_refreshing(refreshing, ctx);
+        }
         if let Event::Tick { dt_ms } = *e {
             let moved = self.shown.active();
             let more = self.shown.advance(dt_ms, &ctx.theme.motion);

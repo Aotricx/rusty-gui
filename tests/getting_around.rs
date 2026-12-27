@@ -135,6 +135,18 @@ fn pulling_a_list_down_at_its_top_refreshes_it() {
     f.change(|w, ctx| w.set_refreshing(false, ctx));
     f.settle();
     assert_eq!(y_of(&f, "row 0"), Some(top));
+
+    // The same from an app that reacts after the event and has no context.
+    for (refreshing, down) in [(true, true), (false, false)] {
+        f.change(|w, _| {
+            w.show_refreshing(refreshing);
+            EventResponse::HANDLED_REPAINT
+        });
+        f.app.frame();
+        f.wait(40);
+        assert_eq!(f.app.host.widget.is_refreshing(), refreshing);
+        assert_eq!(y_of(&f, "row 0") > Some(top), down);
+    }
 }
 
 #[test]

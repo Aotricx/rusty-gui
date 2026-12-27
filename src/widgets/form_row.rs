@@ -2,8 +2,8 @@
 use super::copy_size;
 use crate::{
     AccessAction, AccessRole, Canvas, Color, Constraints, Event, EventResponse, FontWeight,
-    LayoutNode, MouseButton, Point, Rect, Size, UiContext, Widget, WidgetId, WidgetRole, font,
-    text::TextLayout, untrusted::display_text,
+    LayoutNode, LivePoliteness, MouseButton, Point, Rect, Semantics, Size, UiContext, Widget,
+    WidgetId, WidgetRole, font, text::TextLayout, untrusted::display_text,
 };
 
 /// A label with an optional description, and the control they belong to.
@@ -19,6 +19,7 @@ pub struct FormRow<W> {
     id: WidgetId,
     label: Copy,
     description: Option<Copy>,
+    error: Option<Copy>,
     above: bool,
     /// The label, and the middle of the control a click on it means.
     link: Option<(Rect, Point)>,
@@ -84,7 +85,9 @@ struct Plan {
     text_width: f32,
     text_height: f32,
     control: Rect,
+    /// With what is wrong, which takes `error` at the end.
     height: f32,
+    error: f32,
 }
 
 impl<W: Widget> FormRow<W> {
@@ -95,6 +98,7 @@ impl<W: Widget> FormRow<W> {
             id: WidgetId::next(),
             label: Copy::new(label.as_ref()),
             description: None,
+            error: None,
             above: false,
             link: None,
         }
@@ -133,6 +137,18 @@ impl<W: Widget> FormRow<W> {
         self
     }
 
+    /// Says below the control what is wrong with it, or takes that away with an empty text. It is
+    /// read aloud when it appears, and with the control from then on.
+    ///
+    /// The control keeps its look. A text field gets a red edge with
+    /// [`TextBox::set_error`](crate::TextBox::set_error).
+    pub fn set_error(&mut self, text: impl AsRef<str>) {
+        let text = text.as_ref().trim();
+        if self.error.as_ref().map_or("", |e| &e.text) != text {
+            self.error = Some(text).filter(|t| !t.is_empty()).map(Copy::new);
+        }
+    }
+
     fn label_style(ctx: &UiContext<'_>) -> (f32, FontWeight) {
         (copy_size(ctx), FontWeight::Medium)
     }
@@ -157,6 +173,9 @@ impl<W: Widget> FormRow<W> {
         let control = self.control.measure(loose, ctx);
         let (size, weight) = Self::label_style(ctx);
         let label = font::measure_text(&self.label.text, size, weight).width;
+        let error = self.error.as_ref().map_or(0., |text| {
+            s.s1 + Copy::height(&text.wrap(Self::description_style(ctx), width))
+        });
         let beside = (width - control.width - s.s4).floor();
         // A label squeezed into a sliver reads worse than one above its control.
         if !self.above && beside >= label.min(s.s8 * 5.) {
@@ -167,7 +186,8 @@ impl<W: Widget> FormRow<W> {
                 text_width: beside,
                 text_height,
                 control: Rect::from_origin_size(at, control),
-                height,
+                height: height + error,
+                error,
             }
         } else {
             let text_height = self.text_height(width, ctx);
@@ -181,7 +201,8 @@ impl<W: Widget> FormRow<W> {
                 text_width: width,
                 text_height,
                 control: Rect::new(0., top, width, control.height),
-                height: top + control.height,
+                height: top + control.height + error,
+                error,
             }
         }
     }
@@ -220,7 +241,7 @@ impl<W: Widget> Widget for FormRow<W> {
         let top = r.y + (r.height - plan.height).max(0.) * 0.5;
         let beside = plan.control.y < plan.text_height;
         let inset = if beside {
-            (plan.height - plan.text_height) * 0.5
+            (plan.height - plan.error - plan.text_height) * 0.5
         } else {
             0.
         };
@@ -236,10 +257,22 @@ impl<W: Widget> Widget for FormRow<W> {
             let at = Point::new(r.x, below);
             children.push(text.place(style, at, plan.text_width, p.muted, ctx));
         }
+        if let Some(text) = &mut self.error {
+            let at = Point::new(r.x, top + plan.height - plan.error + ctx.theme.spacing.s1);
+            let style = Self::description_style(ctx);
+            let node = text.place(style, at, r.width, p.danger, ctx);
+            let alert = Semantics::new(AccessRole::Alert)
+                .named(&text.text)
+                .live(LivePoliteness::Assertive);
+            children.push(node.with_semantics(alert));
+        }
         let bounds = plan.control;
         let bounds = Rect::new(r.x + bounds.x, top + bounds.y, bounds.width, bounds.height);
         let mut control = self.control.layout(bounds, ctx).labelled_by(&children[0]);
-        if let Some(text) = &self.description {
+        let said = [&self.error, &self.description].into_iter().flatten();
+        let said: Vec<_> = said.map(|text| text.text.as_str()).collect();
+        if !said.is_empty() {
+            let said = said.join(" ");
             let node = match control.labelled_part() {
                 Some(node) => node,
                 None => &mut control,
@@ -247,9 +280,9 @@ impl<W: Widget> Widget for FormRow<W> {
             let own = &mut node.semantics.get_or_insert_default().description;
             // A button is already described by the label.
             *own = Some(match own.take() {
-                Some(own) if own == self.label.text => format!("{own}. {}", text.text),
+                Some(own) if own == self.label.text => format!("{own}. {said}"),
                 Some(own) => own,
-                None => text.text.clone(),
+                None => said,
             });
         }
         self.link = control.labelled_part().and_then(|node| {
@@ -268,6 +301,9 @@ impl<W: Widget> Widget for FormRow<W> {
         self.label.paint(canvas, ctx.theme.palette.text);
         if let Some(text) = &self.description {
             text.paint(canvas, ctx.theme.palette.muted);
+        }
+        if let Some(text) = &self.error {
+            text.paint(canvas, ctx.theme.palette.danger);
         }
         self.control.paint(canvas, ctx);
     }

@@ -367,3 +367,31 @@ fn a_click_on_the_label_means_the_control() {
         assert!(!button.widget.control.was_clicked());
     }
 }
+
+#[test]
+fn a_row_says_what_is_wrong_with_its_field() {
+    const WRONG: &str = "A folder with this name exists.";
+    for mode in modes() {
+        for above in [false, true] {
+            let field = TextBox::new().with_value("Press");
+            let id = field.id();
+            let row = FormRow::new("Name", field);
+            let row = shared(if above { row.with_label_above() } else { row });
+            let mut h = host(Column::new().push(row.clone()), mode.clone(), 640);
+            let before = h.accessibility_tree().find(id).unwrap().bounds;
+            row.borrow_mut().set_error(WRONG);
+            let tree = h.accessibility_tree();
+            let field = tree.find(id).unwrap();
+            assert_eq!(
+                (field.description.as_deref(), field.bounds),
+                (Some(WRONG), before)
+            );
+            let wrong = tree.find_by_name(WRONG).unwrap();
+            assert_eq!(wrong.access_role, AccessRole::Alert);
+            assert!(wrong.bounds.y >= field.bounds.bottom());
+            assert!(h.audit().is_empty(), "{:?}", h.audit());
+            row.borrow_mut().set_error("");
+            assert!(h.accessibility_tree().find_by_name(WRONG).is_none());
+        }
+    }
+}

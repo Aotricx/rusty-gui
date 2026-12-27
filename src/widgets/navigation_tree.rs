@@ -1,7 +1,8 @@
 //! Virtualized navigation with independent disclosure, activation and destination keys.
 use super::{
-    IconName,
+    ContextMenu, IconName, MenuItem, Space,
     agent::kit::{RowList, chevron, row_focus},
+    card::child_ctx,
     copy_size,
     drag_targets::DragTarget,
     draw_icon, line_label, option_gap,
@@ -9,8 +10,8 @@ use super::{
 };
 use crate::{
     AccessAction, AccessActionKind, AccessRole, Canvas, ClipPolicy, Constraints, CornerRadii,
-    Event, EventResponse, FontWeight, Key, LayoutNode, MouseButton, Point, Rect, Semantics, Size,
-    UiContext, Widget, WidgetId, WidgetRole, font, untrusted::display_text,
+    Event, EventResponse, FontWeight, Insets, Key, LayoutNode, MouseButton, Point, Rect, Semantics,
+    Size, UiContext, Widget, WidgetId, WidgetRole, font, untrusted::display_text,
 };
 use std::collections::{HashMap, VecDeque};
 
@@ -24,6 +25,7 @@ pub struct NavigationNode {
     disabled: bool,
     icon: IconName,
     unread: Option<usize>,
+    menu: Vec<MenuItem>,
     id: WidgetId,
 }
 impl NavigationNode {
@@ -43,6 +45,7 @@ impl NavigationNode {
             disabled: false,
             icon: IconName::Folder,
             unread: None,
+            menu: Vec::new(),
             id: WidgetId::next(),
         }
     }
@@ -76,6 +79,13 @@ impl NavigationNode {
         self.unread = (count > 0).then_some(count);
         self
     }
+    /// Commands for this entry. The tree shows them itself, after a secondary click, a long press,
+    /// Shift+F10 or the button at the end of the row, and reports [`NavigationEvent::Command`].
+    #[must_use]
+    pub fn with_menu(mut self, items: impl IntoIterator<Item = MenuItem>) -> Self {
+        self.menu = items.into_iter().collect();
+        self
+    }
     /// Skips an unavailable destination or a loading placeholder. A retry row stays enabled.
     #[must_use]
     pub fn disabled(mut self) -> Self {
@@ -96,8 +106,15 @@ pub enum NavigationEvent {
     },
     /// Expansion changed for a row.
     Toggle(String, bool),
-    /// Show commands for this occurrence.
+    /// Show commands for an occurrence that has no [menu](NavigationNode::with_menu) of its own.
     Menu(String),
+    /// A command was chosen in the menu of a row.
+    Command {
+        /// Unique occurrence.
+        key: String,
+        /// The id of the [`MenuItem`].
+        action: String,
+    },
 }
 
 struct Row {
@@ -128,6 +145,8 @@ pub struct NavigationTree {
     hover: Option<usize>,
     press: Option<(usize, Part)>,
     search: TypeAhead,
+    /// The entry whose menu is open.
+    menu: Option<(String, ContextMenu<Space>)>,
     events: VecDeque<NavigationEvent>,
 }
 
@@ -147,6 +166,7 @@ impl NavigationTree {
             hover: None,
             press: None,
             search: TypeAhead::default(),
+            menu: None,
             events: VecDeque::new(),
         };
         tree.rebuild(None);
@@ -176,6 +196,11 @@ impl NavigationTree {
             self.selected = None;
         }
         self.rebuild(focus.as_deref());
+        // A refresh in the background leaves an open menu alone while its row is there.
+        let there = |key: &str| self.rows.iter().any(|r| self.nodes[r.node].key == key);
+        if self.menu.as_ref().is_some_and(|(key, _)| !there(key)) {
+            self.menu = None;
+        }
         self.reveal =
             reveal || (cursor != self.cursor && cursor.is_some_and(|i| visible.contains(&i)));
     }
@@ -280,13 +305,58 @@ impl NavigationTree {
         self.press = None;
         self.search.clear();
     }
+    /// Whether the button for the menu stands at the end of a row.
+    fn has_button(&self, i: usize, ctx: &UiContext<'_>) -> bool {
+        let n = self.node(i);
+        let open = |(key, _): &(String, _)| *key == n.key;
+        !n.menu.is_empty()
+            && !n.disabled
+            && (self.hover == Some(i)
+                || self.menu.as_ref().is_some_and(open)
+                || ctx.compact && self.selected.as_ref() == Some(&n.key)
+                || self.cursor == Some(i) && ctx.is_focus_visible(self.id))
+    }
+    fn button(&self, i: usize) -> Rect {
+        let r = self.list.row(i, self.height);
+        Rect::new(r.right() - self.height, r.y, self.height, self.height)
+    }
+    /// Shows the menu of a row beside `at`, or leaves it to the host.
+    fn show_menu(&mut self, i: usize, at: Rect, ctx: &UiContext<'_>) {
+        self.cursor = Some(i);
+        self.press = None;
+        self.search.clear();
+        let n = self.node(i);
+        let key = n.key.clone();
+        if n.menu.is_empty() {
+            self.events.push_back(NavigationEvent::Menu(key));
+            return;
+        }
+        let mut menu = ContextMenu::new(Space::fixed(0., 0.), n.menu.iter().cloned());
+        menu.open_beside(at, &child_ctx(ctx, self.id, menu.id()));
+        self.menu = menu.is_open().then_some((key, menu));
+    }
+    /// Events belong to an open menu, except for those that everything has to hear.
+    fn menu_event(&mut self, e: &Event, ctx: &UiContext<'_>) -> Option<EventResponse> {
+        let (key, menu) = self.menu.as_mut()?;
+        let response = menu.handle_event(e, &child_ctx(ctx, self.id, menu.id()));
+        if let Some(action) = menu.take_action() {
+            let key = key.clone();
+            self.events
+                .push_back(NavigationEvent::Command { key, action });
+        }
+        if !menu.is_open() {
+            self.menu = None;
+        }
+        (!matches!(e, Event::FocusLost)).then_some(response)
+    }
     fn activate(&mut self, i: usize, part: Part) {
         self.cursor = Some(i);
         self.reveal = true;
         let n = self.node(i);
         let key = n.key.clone();
         let event = match part {
-            Part::Menu => NavigationEvent::Menu(key),
+            // It opens beside the row, for which `show_menu` knows the place.
+            Part::Menu => return,
             Part::Toggle => {
                 let Some(expanded) = n.expanded else { return };
                 self.nodes[self.rows[i].node].expanded = Some(!expanded);
@@ -313,6 +383,9 @@ impl NavigationTree {
         let n = self.node(i);
         if n.disabled {
             return None;
+        }
+        if self.has_button(i, ctx) && self.button(i).contains_half_open(pos) {
+            return Some((i, Part::Menu));
         }
         let toggle = self.target(i, ctx);
         if n.expanded.is_some() {
@@ -445,6 +518,10 @@ impl Widget for NavigationTree {
                 .with_semantics(a),
             );
         }
+        if let Some((_, menu)) = &mut self.menu {
+            let ctx = child_ctx(ctx, self.id, menu.id());
+            root.children.extend(menu.layout(Rect::ZERO, &ctx).children);
+        }
         root
     }
     fn paint(&self, c: &mut Canvas<'_>, ctx: &UiContext<'_>) {
@@ -471,7 +548,21 @@ impl Widget for NavigationTree {
             }
             let mut x = target.right() + self.list.gap;
             let mut end = r.right() - s.s3;
-            if let Some(num) = n.unread {
+            let button = self.has_button(i, ctx);
+            if button {
+                let b = self.button(i);
+                let icon = b.inset(Insets::all((b.width - s.s4) * 0.5));
+                draw_icon(
+                    c,
+                    icon,
+                    IconName::MoreHorizontal,
+                    t.input_border_width(),
+                    p.text,
+                );
+                end = b.x;
+            }
+            // Under a pointer the button takes the place of the count, so that nothing moves.
+            if let Some(num) = n.unread.filter(|_| !button || ctx.compact) {
                 let text = num.to_string();
                 let size = t.type_scale.label;
                 let w = font::measure_text(&text, size, FontWeight::SemiBold)
@@ -531,6 +622,9 @@ impl Widget for NavigationTree {
         }
         self.list.thumb(c, self.rows.len(), self.height, t);
         c.pop_clip();
+        if let Some((_, menu)) = &self.menu {
+            menu.paint(c, &child_ctx(ctx, self.id, menu.id()));
+        }
     }
     fn handle_accessibility_action(
         &mut self,
@@ -551,7 +645,7 @@ impl Widget for NavigationTree {
                 self.reveal = true;
             }
             AccessAction::Press => self.activate(i, Part::Open),
-            AccessAction::ShowMenu => self.activate(i, Part::Menu),
+            AccessAction::ShowMenu => self.show_menu(i, self.list.row(i, self.height), ctx),
             AccessAction::Expand if self.node(i).expanded == Some(false) => {
                 self.activate(i, Part::Toggle)
             }
@@ -566,6 +660,9 @@ impl Widget for NavigationTree {
         }
     }
     fn handle_event(&mut self, e: &Event, ctx: &UiContext<'_>) -> EventResponse {
+        if let Some(response) = self.menu_event(e, ctx) {
+            return response;
+        }
         match *e {
             Event::Tick { dt_ms } => return self.search.tick(dt_ms),
             Event::FocusLost => {
@@ -580,14 +677,14 @@ impl Widget for NavigationTree {
             Event::KeyDown { key, modifiers, .. } if ctx.is_focused(self.id) => {
                 if key.opens_context_menu(modifiers) {
                     if let Some(i) = self.cursor {
-                        self.activate(i, Part::Menu);
+                        self.show_menu(i, self.list.row(i, self.height), ctx);
                     }
                 } else {
                     return self.keyboard(e, key);
                 }
             }
-            Event::ContextMenu { pos }
-            | Event::PointerDown {
+            // The press goes first. The menu opens with the event that every system sends after it.
+            Event::PointerDown {
                 pos,
                 button: MouseButton::Right,
                 ..
@@ -595,7 +692,17 @@ impl Widget for NavigationTree {
                 let Some((i, _)) = self.hit(pos, ctx) else {
                     return EventResponse::IGNORED;
                 };
-                self.activate(i, Part::Menu);
+                self.cursor = Some(i);
+            }
+            Event::ContextMenu { pos } => {
+                let Some((i, _)) = self.hit(pos, ctx) else {
+                    return EventResponse::IGNORED;
+                };
+                self.show_menu(i, Rect::new(pos.x, pos.y, 0., 0.), ctx);
+                return EventResponse {
+                    request_focus: true,
+                    ..EventResponse::HANDLED_REPAINT
+                };
             }
             Event::PointerMove(pos) => {
                 let old = self.hover;
@@ -628,7 +735,10 @@ impl Widget for NavigationTree {
                     return EventResponse::IGNORED;
                 };
                 if Some(hit) == self.hit(pos, ctx) {
-                    self.activate(hit.0, hit.1);
+                    match hit {
+                        (i, Part::Menu) => self.show_menu(i, self.button(i), ctx),
+                        (i, part) => self.activate(i, part),
+                    }
                 }
             }
             Event::Scroll { pos, delta_y, .. } if self.list.bounds.contains_half_open(pos) => {

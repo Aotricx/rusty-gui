@@ -39,8 +39,12 @@ pub mod conflict;
 pub mod drafts;
 #[path = "find.rs"]
 pub mod find;
+#[path = "folders.rs"]
+pub mod folders;
 #[path = "history.rs"]
 pub mod history;
+#[path = "letter.rs"]
+pub mod letter;
 #[path = "links.rs"]
 pub mod links;
 #[path = "members.rs"]

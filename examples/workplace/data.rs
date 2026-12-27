@@ -394,11 +394,16 @@ pub struct Settings {
     pub previews: bool,
     pub group_mail: bool,
     pub remote_pictures: bool,
+    /// Addresses whose mails may load pictures from outside.
+    pub pictures_from: Vec<String>,
     pub spelling: bool,
     pub assistant_on: bool,
     pub ask_before_sending: bool,
     pub keep_days: usize,
 }
+
+/// Folders with their places in the list, and mails with the folders they were in.
+type Removed = (Vec<(usize, Folder)>, Vec<(u64, &'static str)>);
 
 /// One thing that can be taken back.
 struct Undo {
@@ -451,6 +456,8 @@ pub struct Data {
     pub folders: Vec<Folder>,
     pub mails: Vec<Mail>,
     pub other_draft: Option<Mail>,
+    /// A message on the server, until somebody looks for new mail.
+    pub waiting_mail: Option<Mail>,
     pub notes: Vec<Note>,
     pub files: Vec<Entry>,
     pub calendars: Vec<Calendar>,
@@ -488,6 +495,7 @@ impl Data {
             folders: vec![],
             mails: vec![],
             other_draft: None,
+            waiting_mail: None,
             notes: vec![],
             files: vec![],
             calendars: vec![],
@@ -515,6 +523,7 @@ impl Data {
                 previews: true,
                 group_mail: true,
                 remote_pictures: false,
+                pictures_from: vec![],
                 spelling: true,
                 assistant_on: true,
                 ask_before_sending: true,
@@ -973,6 +982,95 @@ impl Data {
             files: draft.files.clone(),
             invites: None,
         }
+    }
+    fn folder_name(&self, name: &str, but: &str) -> Result<String, &'static str> {
+        let name = name.trim();
+        if name.is_empty() {
+            return Err("Enter a name.");
+        }
+        let taken = |f: &Folder| f.id != but && f.name.to_lowercase() == name.to_lowercase();
+        if self.folders.iter().any(taken) {
+            return Err("A folder with this name exists.");
+        }
+        Ok(name.to_owned())
+    }
+    /// Makes a folder for mails, inside another one or beside the inbox.
+    pub fn new_mail_folder(
+        &mut self,
+        name: &str,
+        parent: Option<&'static str>,
+    ) -> Result<(&'static str, u64), &'static str> {
+        let name = self.folder_name(name, "")?;
+        // Someone makes a handful of folders, so their keys may stay as long as the app.
+        let id: &'static str = format!("folder-{}", self.id()).leak();
+        // The list has those inside a folder right after it.
+        let of = |f: &Folder| parent.is_some() && (Some(f.id) == parent || f.parent == parent);
+        let at = self.folders.iter().rposition(of);
+        let folder = Folder {
+            id,
+            name,
+            parent,
+            kind: FolderKind::Own,
+        };
+        (self.folders).insert(at.map_or(self.folders.len(), |i| i + 1), folder);
+        let token = self.undoable(move |data| {
+            data.remove_folder(id);
+        });
+        Ok((id, token))
+    }
+    pub fn rename_mail_folder(&mut self, id: &str, name: &str) -> Result<u64, &'static str> {
+        let name = self.folder_name(name, id)?;
+        let Some(folder) = self.folders.iter_mut().find(|f| f.id == id) else {
+            return Err("This folder is gone.");
+        };
+        let (id, before) = (folder.id, std::mem::replace(&mut folder.name, name));
+        Ok(self.undoable(move |data| {
+            if let Some(folder) = data.folders.iter_mut().find(|f| f.id == id) {
+                folder.name = before;
+            }
+        }))
+    }
+    /// Takes a folder and those inside it away. What lies there goes to the trash.
+    fn remove_folder(&mut self, id: &str) -> Removed {
+        let gone = |f: &Folder| f.kind == FolderKind::Own && (f.id == id || f.parent == Some(id));
+        let ids: Vec<_> = self
+            .folders
+            .iter()
+            .filter(|f| gone(f))
+            .map(|f| f.id)
+            .collect();
+        let places = self.folders.iter().cloned().enumerate();
+        let folders = places.filter(|(_, f)| ids.contains(&f.id)).collect();
+        self.folders.retain(|f| !ids.contains(&f.id));
+        let mut moved = vec![];
+        for mail in self.mails.iter_mut().filter(|m| ids.contains(&m.folder)) {
+            moved.push((mail.id, mail.folder));
+            mail.folder = "trash";
+        }
+        (folders, moved)
+    }
+    pub fn delete_mail_folder(&mut self, id: &str) -> Option<u64> {
+        let (folders, moved) = self.remove_folder(id);
+        (!folders.is_empty()).then(|| {
+            self.undoable(move |data| {
+                for (at, folder) in folders {
+                    data.folders.insert(at.min(data.folders.len()), folder);
+                }
+                for (id, folder) in moved {
+                    if let Some(mail) = data.mail_mut(id) {
+                        mail.folder = folder;
+                    }
+                }
+            })
+        })
+    }
+    /// What the mail server has that is not here yet: one message, and nothing after it.
+    pub fn fetch_mail(&mut self) -> Option<u64> {
+        let mail = self.waiting_mail.take()?;
+        let id = mail.id;
+        self.mails.push(mail);
+        self.changed();
+        Some(id)
     }
     pub fn empty_trash(&mut self) -> Option<u64> {
         let (gone, kept) = std::mem::take(&mut self.mails)

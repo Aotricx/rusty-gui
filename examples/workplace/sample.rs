@@ -250,7 +250,9 @@ fn chats() -> Vec<Chat> {
 const OFFER: &str = "<p>Dear Ada,</p><p>thank you for the visit. As promised, here is our offer \
     for the lamps in rooms <b>3, 7 and 12</b>.</p><table><tr><th>Lamp</th><th>Pieces</th><th>Price\
     </th></tr><tr><td>Track light, warm white</td><td>14</td><td>1,120.00</td></tr><tr><td>Floor \
-    light for the ship model</td><td>2</td><td>310.00</td></tr></table><p>We can deliver on \
+    light for the ship model</td><td>2</td><td>310.00</td></tr></table><p>So room 3 looks at \
+    night:</p><img src=\"https://pictures.example.com/room-3-with-lamps.png\" alt=\"Room 3 at night \
+    with the new lamps\"><p>We can deliver on \
     Thursday between 9:00 and 12:00. The offer is valid until 30 June.</p><p>Kind regards<br>\
     Radia Perlman</p>";
 
@@ -470,6 +472,25 @@ fn mails() -> Vec<Mail> {
         all.push(mail(id, id, folder, from, subject, body, when));
     }
     all
+}
+
+/// Comes when somebody looks for new mail.
+fn waiting_mail(like: Mail) -> Mail {
+    Mail {
+        id: 90,
+        thread: 90,
+        subject: "The cart is on its way".into(),
+        body: "Dear Ada,\n\nour cart with the lift leaves at two. Please keep the ramp at the \
+               side entrance free until three.\n\nKind regards\nHarbour office"
+            .into(),
+        at: now(),
+        unread: true,
+        flagged: false,
+        quote: None,
+        files: vec![],
+        invites: None,
+        ..like
+    }
 }
 
 fn folders() -> Vec<Folder> {
@@ -1096,6 +1117,7 @@ pub fn sample() -> Data {
     data.chats = chats();
     data.folders = folders();
     data.mails = mails();
+    data.waiting_mail = Some(waiting_mail(data.mails[2].clone()));
     data.notes = notes();
     data.files = files();
     data.calendars = vec![

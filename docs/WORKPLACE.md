@@ -36,6 +36,15 @@ drops, the editor stays open so you can retry.
 Choose **Open in Calendar** on an invitation to see the event. After saving in
 Calendar, return to Mail to see the updated answer.
 
+Right-click a folder, hold it with a finger or use its **…** button to rename it, make one
+inside it, mark all as read or delete it. **Undo** brings a deleted folder back with its mails.
+The arrows above the list look for new mail, as does pulling the list down on a phone. Below
+the search, choose to see only what is unread, flagged or has files.
+
+Pictures from outside are not loaded until you choose **Show pictures**, because loading them
+tells the sender that you read the mail. While writing, **Link** adds an address to the chosen
+words, changes a link or takes it away.
+
 ## Attachments
 
 In Chat or Mail, **Save** puts a copy in the top level of Files. **Undo** removes

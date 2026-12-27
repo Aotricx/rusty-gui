@@ -52,7 +52,7 @@ pub struct Image {
     alt: Option<String>,
 }
 impl Image {
-    /// Shows the full image at natural size when unconstrained.
+    /// Shows the full image at natural size, or smaller in the same shape where less room is.
     pub fn new(data: Arc<ImageData>) -> Self {
         Self {
             id: WidgetId::next(),
@@ -99,7 +99,16 @@ impl Widget for Image {
     fn measure(&self, c: Constraints, ctx: &UiContext<'_>) -> Size {
         let s = self.natural();
         let border = 2. * ctx.theme.border_width();
-        c.constrain(Size::new(s.width + border, s.height + border))
+        // Where it has to be smaller it keeps its shape, so that no empty frame is left around it.
+        let fits = |room: f32, natural: f32| ((room - border).max(0.) / natural.max(1.)).min(1.);
+        let scale = match self.fit {
+            ContentFit::None => 1.,
+            _ => fits(c.max_width, s.width).min(fits(c.max_height, s.height)),
+        };
+        c.constrain(Size::new(
+            s.width * scale + border,
+            s.height * scale + border,
+        ))
     }
     fn layout(&mut self, r: Rect, ctx: &UiContext<'_>) -> LayoutNode {
         self.bounds = r;

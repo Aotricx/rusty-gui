@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **`NavigationNode::with_menu`** gives a folder its own commands. The `NavigationTree` shows them after a secondary click, a long press, Shift+F10 or the button at the end of the row, and reports `NavigationEvent::Command`. This is a new case for a `match` over `NavigationEvent`. A secondary click on a row without a menu is reported once and no longer twice.
+- **`FormRow::set_error`** says below a control what is wrong with it. A screen reader reads it at once and with the control.
+- **`PullToRefresh::show_refreshing`** starts and ends the ring from an app that reacts after the event and has no context.
+- **An `Image` with less room than its natural size keeps its shape**, so a picture in a column has no empty frame above and below it.
 - **A `Composer` and a `PromptInput` can stand in a `Completion`**, which offers names after an `@` or commands after a `/` while a message is written. `insert` puts an emoji where the caret stands and `editor` tells the caret.
 - **`Composer::with_tool`** adds a button of the application beside the one for files.
 - **A draft put back into a `PromptInput` is continued at its end.** Typing went in front of it.

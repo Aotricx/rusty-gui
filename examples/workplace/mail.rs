@@ -1,12 +1,22 @@
 //! Mail: folders, conversations, a reader, and writing with formatting.
-use super::{chat::day_and_time, data::*, parts::*};
-use rusty_gui::{markdown, prelude::*, richtext::ImageSyntax, widgets::recipient_tokens};
+use super::{
+    chat::day_and_time,
+    data::*,
+    folders::{self, Naming},
+    letter::{Letter, LinkForm},
+    parts::*,
+};
+use rusty_gui::{prelude::*, richtext::ImageSyntax, widgets::recipient_tokens};
+
+/// How long the mail server takes to say what is new.
+const LOOK_MS: f32 = 900.;
 
 /// One message of the conversation that is read.
 struct Shown {
     id: u64,
     head: Shared<MessageEnvelope>,
-    words: Shared<MarkdownView>,
+    letter: Letter,
+    pictures: bool,
     files: Shared<AttachmentTray>,
     invitation: Option<Invitation>,
 }
@@ -54,11 +64,24 @@ pub struct Mails {
     area: Shared<DragArea>,
     columns: Shared<PageColumns>,
     tree: Shared<NavigationTree>,
-    folded: bool,
+    /// The folders whose inner ones are hidden.
+    folded: Vec<String>,
+    new_folder: Shared<IconButton>,
+    naming: Option<Naming>,
+    link: Option<LinkForm>,
     write: Shared<IconButton>,
     search: Shared<TextBox>,
     query: String,
+    /// All, or only what is unread, flagged or has files.
+    filter: Shared<SegmentedControl>,
     list: Shared<ActionList>,
+    /// The list, which a finger pulls down to look for new mail.
+    pull: Shared<PullToRefresh<Shared<ActionList>>>,
+    check: Shared<IconButton>,
+    /// Until the server has answered.
+    checking: Option<f32>,
+    /// Mails whose pictures are shown this time only.
+    seen_pictures: Vec<u64>,
     /// The search field, or what can be done with several mails while they are chosen.
     above: Slot,
     several: Shared<ActionStrip>,
@@ -97,6 +120,16 @@ impl Mails {
                 .with_multiple(true)
                 .with_actions(),
         );
+        let button = |icon, name: &str| {
+            shared(IconButton::new(icon, name).with_variant(IconButtonVariant::Ghost))
+        };
+        let new_folder = button(IconName::Plus, "New folder");
+        let check = button(IconName::Refresh, "Check for new mail");
+        let filter = shared(
+            SegmentedControl::new(FILTERS.map(|f| SegmentOption::new(f, f)).into())
+                .with_label("Which conversations"),
+        );
+        let pull = shared(PullToRefresh::new(list.clone()));
         let above = slot(search.clone());
         let nothing = slot(Space::fixed(0., 0.));
         let reader = slot(Space::fill());
@@ -104,16 +137,25 @@ impl Mails {
         let conversations = Column::new()
             .with_gap(0.)
             .push_sized(padded(above.clone(), s.s3, s.s2), rest())
+            .push_sized(padded(filter.clone(), s.s3, s.s1), rest())
             .push_sized(nothing.clone(), rest())
-            .push_sized(list.clone(), Sizing::fill());
+            .push_sized(pull.clone(), Sizing::fill());
+        let above_list = Row::new()
+            .with_gap(s.s1)
+            .push(check.clone())
+            .push(write.clone());
         let folders = padded(tree.clone(), s.s2, s.s2);
         let columns = shared(
             PageColumns::new()
-                .column(PageColumn::new("Mail", folders).with_width(190., 220., 320.))
+                .column(
+                    PageColumn::new("Mail", folders)
+                        .with_width(190., 220., 320.)
+                        .with_tools(new_folder.clone()),
+                )
                 .column(
                     PageColumn::new("Inbox", conversations)
                         .with_width(300., 380., 560.)
-                        .with_tools(write.clone()),
+                        .with_tools(above_list),
                 )
                 .column(PageColumn::new("", reader.clone()).with_width(440., 620., 2_000.)),
         );
@@ -136,11 +178,19 @@ impl Mails {
             area: area.clone(),
             columns: columns.clone(),
             tree,
-            folded: false,
+            folded: vec![],
+            new_folder,
+            naming: None,
+            link: None,
             write,
             search,
             query: String::new(),
+            filter,
             list,
+            pull,
+            check,
+            checking: None,
+            seen_pictures: vec![],
             above,
             several: shared(ActionStrip::new()),
             choosing: 0,
@@ -174,6 +224,104 @@ impl Mails {
         self.search.borrow_mut().set_value("");
         self.tree.borrow_mut().select(id);
         data.changed();
+    }
+    /// Carries out a command of a folder.
+    fn arrange(&mut self, key: &str, action: &str) {
+        let store = self.desk.store.clone();
+        let mut data = store.borrow_mut();
+        let Some(folder) = data.folders.iter().find(|f| f.id == key).cloned() else {
+            return;
+        };
+        let inside = |data: &Data| -> Vec<u64> {
+            let all = data.mails.iter().filter(|m| m.folder == folder.id);
+            all.map(|m| m.id).collect()
+        };
+        match action {
+            "new" => self.naming = Some(Naming::new_folder(&self.desk, Some(&folder))),
+            "rename" => self.naming = Some(Naming::rename(&self.desk, &folder)),
+            "read" => {
+                let ids = inside(&data);
+                data.mark_mail(&ids, false);
+            }
+            "empty" if folder.kind == FolderKind::Trash => {
+                let undo = data.empty_trash();
+                self.desk.say("The trash is empty", undo);
+            }
+            "empty" => {
+                let ids = inside(&data);
+                let undo = data.move_mail(&ids, "trash");
+                self.desk.say("Moved to the trash", undo);
+            }
+            "delete" => {
+                let undo = data.delete_mail_folder(folder.id);
+                let words = format!("{} deleted. Its mails are in the trash", folder.name);
+                self.desk.say(words, undo);
+            }
+            _ => {}
+        }
+        let gone = |id| data.mail(id).is_none_or(|m| m.folder != self.folder);
+        if matches!(action, "empty" | "delete") && self.open.is_some_and(gone) {
+            drop(data);
+            self.open = None;
+            self.read();
+        }
+    }
+    /// Asks the server for new mail, after a pull at the list or the button above it.
+    fn look_for_mail(&mut self, root: &mut Root, event: &Event) {
+        let pulled = self.pull.borrow_mut().take_request();
+        if self.check.borrow_mut().was_clicked() || pulled {
+            let online = self.desk.store.borrow().online;
+            if online {
+                self.checking.get_or_insert(LOOK_MS);
+            } else {
+                self.desk
+                    .trouble("No connection. Look again when you’re online.");
+            }
+            self.pull.borrow_mut().show_refreshing(online);
+            root.request_tick();
+        }
+        let (Some(left), Event::Tick { dt_ms }) = (&mut self.checking, event) else {
+            return;
+        };
+        *left -= dt_ms;
+        if *left > 0. {
+            return;
+        }
+        self.checking = None;
+        self.pull.borrow_mut().show_refreshing(false);
+        root.request_tick();
+        let mut data = self.desk.store.borrow_mut();
+        let new = data.fetch_mail().and_then(|id| data.mail(id));
+        self.desk.say(
+            match new {
+                Some(mail) => format!("New mail from {}: {}", mail.from.0, mail.subject),
+                None => "No new mail".into(),
+            },
+            None,
+        );
+    }
+    fn loads_pictures(&self, data: &Data, mail: &Mail) -> bool {
+        data.settings.remote_pictures
+            || data.settings.pictures_from.contains(&mail.from.1)
+            || self.seen_pictures.contains(&mail.id)
+    }
+    fn load_pictures(&mut self, id: u64, always: bool) {
+        let store = self.desk.store.clone();
+        let mut data = store.borrow_mut();
+        let Some((name, address)) = data.mail(id).map(|m| m.from.clone()) else {
+            return;
+        };
+        if always {
+            data.settings.pictures_from.push(address.clone());
+            let undo = data.undoable(move |data| {
+                data.settings.pictures_from.retain(|a| *a != address);
+            });
+            let words = format!("Pictures from {name} are loaded from now on");
+            self.desk.say(words, Some(undo));
+        } else {
+            self.seen_pictures.push(id);
+            data.changed();
+        }
     }
     /// The messages a command on a row is for.
     fn thread(&self, id: &str) -> Vec<u64> {
@@ -387,6 +535,7 @@ impl Mails {
             FormatCommand::Toggle(rusty_gui::richtext::Mark::Bold),
             FormatCommand::Toggle(rusty_gui::richtext::Mark::Italic),
             FormatCommand::Toggle(rusty_gui::richtext::Mark::Strike),
+            FormatCommand::Link,
             FormatCommand::Block(rusty_gui::richtext::BlockKind::Bullet),
             FormatCommand::Block(rusty_gui::richtext::BlockKind::Quote),
             FormatCommand::Undo,
@@ -479,10 +628,8 @@ impl Mails {
         self.columns.borrow_mut().set_title(2, &last.subject);
         let mut page_of = Column::new().with_gap(s.s6);
         for (i, mail) in all.iter().rev().enumerate() {
-            let document = match mail.html {
-                Some(html) => EmailView::html("", "", html).document().clone(),
-                None => markdown::parse_as(&mail.body, markdown::Flavor::Message),
-            };
+            let pictures = self.loads_pictures(&data, mail);
+            let (letter, body) = Letter::new(mail, pictures);
             let mut fields = vec![DeliveryField::new("To", mail.to.iter())];
             if !mail.cc.is_empty() {
                 fields.push(DeliveryField::new("Copy to", mail.cc.iter()));
@@ -497,7 +644,8 @@ impl Mails {
             let shown = Shown {
                 id: mail.id,
                 head: shared(head),
-                words: shared(MarkdownView::from_document(document).with_natural_size(true)),
+                letter,
+                pictures,
                 files: shared(AttachmentTray::new(attachments(&mail.files, false))),
                 invitation: event.map(|e| {
                     let choices = [("yes", "Yes"), ("maybe", "Maybe"), ("no", "No")];
@@ -524,7 +672,7 @@ impl Mails {
             if let Some(invite) = &shown.invitation {
                 one = one.push(invitation(invite));
             }
-            one = one.push_sized(shown.words.clone(), rest());
+            one = one.push_sized(body, rest());
             if !mail.files.is_empty() {
                 one = one.push_sized(shown.files.clone(), rest());
             }
@@ -584,6 +732,8 @@ impl Mails {
     }
 }
 
+const FILTERS: [&str; 4] = ["All", "Unread", "Flagged", "With files"];
+
 /// Nobody moves a mail to the drafts or among those that were sent.
 fn takes_mail(folder: &str) -> bool {
     !matches!(folder, "drafts" | "sent")
@@ -636,7 +786,7 @@ fn invitation(invite: &Invitation) -> impl Widget + 'static {
 }
 
 impl Screen for Mails {
-    fn react(&mut self, root: &mut Root, _event: &rusty_gui::Event) {
+    fn react(&mut self, root: &mut Root, event: &Event) {
         let back = self.columns.borrow_mut().take_change();
         if back.is_some() && self.editor.is_some() {
             self.keep_draft();
@@ -653,8 +803,9 @@ impl Screen for Mails {
             let ids: Vec<_> = rows.iter().flat_map(|id| self.thread(id)).collect();
             self.carry(&ids, &folder);
         }
-        if self.area.borrow_mut().take_open().is_some() {
-            self.folded = false;
+        let rested_on = self.area.borrow_mut().take_open();
+        if let Some(folder) = rested_on {
+            self.folded.retain(|f| *f != folder);
             self.desk.store.borrow_mut().changed();
         }
         if let Some((list, ids)) = self.places.take() {
@@ -670,10 +821,16 @@ impl Screen for Mails {
             }
         }
         if self.empty_trash.borrow_mut().was_clicked() {
-            let undo = self.desk.store.borrow_mut().empty_trash();
-            self.open = None;
-            self.read();
-            self.desk.say("The trash is empty", undo);
+            self.arrange("trash", "empty");
+        }
+        if self.new_folder.borrow_mut().was_clicked() {
+            self.naming = Some(Naming::new_folder(&self.desk, None));
+        }
+        Naming::react(&mut self.naming, root, &self.desk);
+        LinkForm::react(&mut self.link, root);
+        self.look_for_mail(root, event);
+        if self.filter.borrow_mut().take_changed() {
+            self.refresh();
         }
         while let Some(event) = self.chosen_folder() {
             match event {
@@ -684,16 +841,15 @@ impl Screen for Mails {
                     self.choose_folder(&destination);
                     self.columns.borrow_mut().show(1);
                 }
-                NavigationEvent::Toggle(_, open) => {
-                    self.folded = !open;
+                NavigationEvent::Toggle(folder, open) => {
+                    self.folded.retain(|f| *f != folder);
+                    if !open {
+                        self.folded.push(folder);
+                    }
                     self.desk.store.borrow_mut().changed();
                 }
-                NavigationEvent::Menu(key) => {
-                    if key == "trash" {
-                        let undo = self.desk.store.borrow_mut().empty_trash();
-                        self.desk.say("The trash is empty", undo);
-                    }
-                }
+                NavigationEvent::Command { key, action } => self.arrange(&key, &action),
+                NavigationEvent::Menu(_) => {}
             }
         }
         if self.write.borrow_mut().was_clicked() {
@@ -733,8 +889,10 @@ impl Screen for Mails {
         }
         for shown in &self.shown {
             while shown.head.borrow_mut().take_event().is_some() {}
-            if let Some(link) = shown.words.borrow_mut().take_activated_link() {
-                self.desk.say(format!("Opens {link} in the browser"), None);
+            for words in &shown.letter.words {
+                if let Some(link) = words.borrow_mut().take_activated_link() {
+                    self.desk.say(format!("Opens {link} in the browser"), None);
+                }
             }
             if let Some(event) = shown.files.borrow_mut().take_event() {
                 let files = self
@@ -758,9 +916,17 @@ impl Screen for Mails {
                 }
             }
         }
+        let pictures = self.shown.iter();
+        let mut pictures = pictures.filter_map(|m| Some((m.id, m.letter.take_pictures()?)));
+        if let Some((id, always)) = pictures.next() {
+            self.load_pictures(id, always);
+        }
         let Some(editor) = &mut self.editor else {
             return;
         };
+        if editor.body.borrow_mut().take_link_request() {
+            self.link = Some(LinkForm::open(&self.desk, &editor.body));
+        }
         let removed = editor.files.borrow_mut().take_event();
         if let Some(event @ AttachmentEvent::Preview(_)) = removed.as_ref() {
             self.desk.attachment(event.clone(), &editor.attached);
@@ -821,6 +987,15 @@ impl Screen for Mails {
     fn refresh(&mut self) {
         let store = self.desk.store.clone();
         let data = store.borrow();
+        if !data.folders.iter().any(|f| f.id == self.folder) {
+            // It was deleted here or taken back.
+            drop(data);
+            self.open = None;
+            self.read();
+            self.choose_folder("inbox");
+            return self.refresh();
+        }
+        let folded = |id: &str| self.folded.iter().any(|f| f == id);
         let nodes = data.folders.iter().map(|f| {
             let depth = usize::from(f.parent.is_some());
             let icon = match f.kind {
@@ -839,20 +1014,31 @@ impl Screen for Mails {
             let node = NavigationNode::new(f.id, &f.name)
                 .at_depth(depth)
                 .with_icon(icon)
+                .with_menu(folders::commands(&data, f))
                 .with_unread(count);
             if data.folders.iter().any(|c| c.parent == Some(f.id)) {
-                (f.parent, node.branch(!self.folded))
+                (f.parent, node.branch(!folded(f.id)))
             } else {
                 (f.parent, node)
             }
         });
-        let nodes = nodes.filter(|(parent, _)| parent.is_none() || !self.folded);
+        let nodes = nodes.filter(|(parent, _)| !parent.is_some_and(folded));
         let mut tree = self.tree.borrow_mut();
         tree.set_nodes(nodes.map(|(_, node)| node));
         tree.select(self.folder);
         drop(tree);
 
         self.order = data.threads_in(self.folder, &self.query);
+        let filter = self.filter.borrow().selected().unwrap_or("All").to_owned();
+        if filter != "All" {
+            // What is read stays in sight, though it stops being unread by that.
+            let shows = |m: &Mail| match filter.as_str() {
+                "Unread" => m.unread || self.open == Some(m.id),
+                "Flagged" => m.flagged,
+                _ => !m.files.is_empty(),
+            };
+            (self.order).retain(|t| t.iter().any(|&id| data.mail(id).is_some_and(shows)));
+        }
         let mut rows = vec![];
         for thread in &self.order {
             let Some(mail) = thread.first().and_then(|&id| data.mail(id)) else {
@@ -932,8 +1118,10 @@ impl Screen for Mails {
         }
         drop(list);
         if empty {
-            let (title, words) = if self.query.is_empty() {
-                ("Nothing here", "New messages show up by themselves.")
+            let (title, words) = if self.query.is_empty() && filter == "All" {
+                ("Nothing here", "Mails in this folder are listed here.")
+            } else if self.query.is_empty() {
+                ("Nothing here", "Choose All to see the other conversations.")
             } else {
                 ("Nothing found", "Try fewer words, or search everywhere.")
             };
@@ -949,11 +1137,14 @@ impl Screen for Mails {
             data.conversation(id)
                 .iter()
                 .rev()
-                .map(|mail| (mail.id, mail.invites.and_then(|id| data.event(id))))
-                .ne(self
-                    .shown
-                    .iter()
-                    .map(|m| (m.id, m.invitation.as_ref().map(|i| &i.event))))
+                .map(|mail| {
+                    let event = mail.invites.and_then(|id| data.event(id));
+                    (mail.id, self.loads_pictures(&data, mail), event)
+                })
+                .ne(self.shown.iter().map(|m| {
+                    let event = m.invitation.as_ref().map(|i| &i.event);
+                    (m.id, m.pictures, event)
+                }))
         });
         drop(data);
         if self.editor.is_none() && (stale || self.open.is_none() && self.shown.is_empty()) {
@@ -972,5 +1163,8 @@ impl Screen for Mails {
     }
     fn deep(&self) -> bool {
         self.columns.borrow().shown() > 1
+    }
+    fn busy(&self) -> bool {
+        self.checking.is_some()
     }
 }

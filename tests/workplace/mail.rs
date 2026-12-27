@@ -149,3 +149,182 @@ fn the_sending_address_survives_undo_and_reopening() {
         check("sent");
     }
 }
+
+fn folder_menu(host: &mut HeadlessHost<Root>, name: &str) {
+    let pos = middle(host, AccessRole::TreeItem, name);
+    host.dispatch(&Event::ContextMenu { pos });
+    settle(host);
+}
+fn folder_named(store: &app::data::Store, name: &str) -> Option<app::data::Folder> {
+    let data = store.borrow();
+    data.folders.iter().find(|f| f.name == name).cloned()
+}
+
+#[test]
+fn a_folder_is_made_renamed_and_deleted_with_what_is_in_it() {
+    for compact in [false, true] {
+        let (mut host, store) = start("mail", Theme::default_light(), compact);
+        if compact {
+            press(&mut host, "Back");
+        }
+        folder_menu(&mut host, "Exhibition");
+        assert!(host.audit().is_empty(), "{:?}", host.audit());
+        press(&mut host, "New folder inside");
+        // A name that is there already stays with the reason beside it.
+        host.type_text("press");
+        host.press_key(Key::Enter);
+        settle(&mut host);
+        assert!(there(&mut host, "A folder with this name exists."));
+        assert!(host.audit().is_empty(), "{:?}", host.audit());
+        host.type_text(" photos");
+        press(&mut host, "Create");
+        let made = folder_named(&store, "press photos").expect("the folder");
+        assert_eq!(made.parent, Some("sea"));
+
+        folder_menu(&mut host, "press photos");
+        press(&mut host, "Rename");
+        host.type_text("Photos");
+        press(&mut host, "Rename");
+        assert!(folder_named(&store, "Photos").is_some());
+
+        let id = store.borrow().mails[0].id;
+        store.borrow_mut().move_mail(&[id], made.id);
+        folder_menu(&mut host, "Exhibition");
+        press(&mut host, "Delete folder");
+        assert!(folder_named(&store, "Exhibition").is_none());
+        assert!(folder_named(&store, "Photos").is_none());
+        assert_eq!(store.borrow().mail(id).unwrap().folder, "trash");
+        press(&mut host, "Undo");
+        assert_eq!(store.borrow().mail(id).unwrap().folder, made.id);
+        let names: Vec<_> = store.borrow().folders.iter().map(|f| f.id).collect();
+        assert_eq!(
+            names[6..],
+            ["sea", "suppliers", "press", made.id, "private"]
+        );
+    }
+}
+
+#[test]
+fn a_folder_is_marked_as_read() {
+    let (mut host, store) = wide("mail");
+    assert!(store.borrow().unread_in("inbox") > 0);
+    folder_menu(&mut host, "Inbox");
+    press(&mut host, "Mark all as read");
+    assert_eq!(store.borrow().unread_in("inbox"), 0);
+}
+
+#[test]
+fn the_list_shows_only_unread_flagged_or_those_with_files() {
+    let (mut host, _) = wide("mail");
+    let mut rows = |host: &mut HeadlessHost<Root>, filter: &str| {
+        press(host, filter);
+        assert!(host.audit().is_empty(), "{:?}", host.audit());
+        let tree = host.accessibility_tree();
+        tree.iter()
+            .filter(|n| n.access_role == AccessRole::ListBoxOption)
+            .map(|n| n.label.clone())
+            .collect::<Vec<_>>()
+    };
+    let all = rows(&mut host, "All");
+    for filter in ["Unread", "Flagged", "With files"] {
+        let some = rows(&mut host, filter);
+        assert!(!some.is_empty() && some.len() < all.len(), "{filter}");
+    }
+    assert_eq!(rows(&mut host, "All"), all);
+}
+
+#[test]
+fn new_mail_arrives_when_somebody_looks_for_it() {
+    for compact in [false, true] {
+        let (mut host, store) = start("mail", Theme::default_light(), compact);
+        store.borrow_mut().set_online(false);
+        press(&mut host, "Check for new mail");
+        assert!(there(
+            &mut host,
+            "No connection. Look again when you’re online."
+        ));
+        store.borrow_mut().set_online(true);
+        let before = store.borrow().unread_in("inbox");
+        for words in [
+            "New mail from Harbour office: The cart is on its way",
+            "No new mail",
+        ] {
+            press(&mut host, "Check for new mail");
+            for _ in 0..12 {
+                host.step_tick(100.);
+            }
+            assert!(there(&mut host, words), "{words}");
+        }
+        assert_eq!(store.borrow().unread_in("inbox"), before + 1);
+    }
+}
+
+#[test]
+fn pictures_from_outside_are_loaded_once_or_always() {
+    let missing = "Pictures are not loaded";
+    for compact in [false, true] {
+        let (mut host, store) = start("message", Theme::default_light(), compact);
+        assert!(there(&mut host, missing));
+        press(&mut host, "Always from Radia Perlman");
+        assert!(!there(&mut host, missing));
+        assert!(host.audit().is_empty(), "{:?}", host.audit());
+        press(&mut host, "Undo");
+        assert!(there(&mut host, missing));
+        press(&mut host, "Show pictures");
+        assert!(!there(&mut host, missing));
+        assert!(store.borrow().settings.pictures_from.is_empty());
+    }
+}
+
+#[test]
+fn a_link_is_added_and_changed() {
+    let (mut host, store) = wide("compose");
+    press(&mut host, "Link");
+    assert!(host.audit().is_empty(), "{:?}", host.audit());
+    host.type_text("the plan");
+    press(&mut host, "Address");
+    host.type_text("not an address");
+    press(&mut host, "Save");
+    assert!(there(
+        &mut host,
+        "Enter a web or mail address, such as example.com."
+    ));
+    press(&mut host, "Cancel");
+
+    press(&mut host, "Link");
+    host.type_text("the plan");
+    host.press_key(Key::Tab);
+    host.type_text("example.com/plan");
+    host.press_key(Key::Enter);
+    settle(&mut host);
+
+    // The keyboard is back in the text, at the end of the link.
+    let all = Key::Character('a');
+    let modifiers = Modifiers {
+        meta: cfg!(target_os = "macos"),
+        ctrl: !cfg!(target_os = "macos"),
+        ..PLAIN
+    };
+    let mut change = |to: &str| {
+        press(&mut host, "Link");
+        assert!(there(&mut host, "Change the link"));
+        host.dispatch(&Event::KeyDown {
+            key: all,
+            modifiers,
+            keypad: false,
+        });
+        host.press_key(Key::Backspace);
+        host.type_text(to);
+        press(&mut host, "Save");
+        // Leaving keeps the draft.
+        let to = middle(&mut host, AccessRole::TreeItem, "Archive");
+        button(&mut host, to, true, PLAIN);
+        button(&mut host, to, false, PLAIN);
+        let body = store.borrow().mails.last().unwrap().body.clone();
+        body
+    };
+    assert_eq!(
+        change("grace@example.com"),
+        "[the plan](mailto:grace@example.com)"
+    );
+}

@@ -499,3 +499,21 @@ fn a_qr_payload_stays_out_of_its_name_and_debug_output() {
         "{debug}"
     );
 }
+
+#[test]
+fn a_picture_in_a_narrow_column_keeps_its_shape() {
+    use rusty_gui::{Column, Insets, Text, Widget};
+    let data = Arc::new(ImageData::from_solid(800, 400, Color::WHITE));
+    let picture = Image::new(data);
+    let id = picture.id();
+    let page = Column::new().push(picture).push(Text::new("Below it"));
+    let theme = Theme::default_light();
+    let border = theme.border_width();
+    let mut host = HeadlessHost::new(page, theme, 400, 700, 1., false).with_padding(Insets::ZERO);
+    let page = host.layout();
+    let bounds = page.children.iter().find(|n| n.id == id).unwrap().bounds;
+    let inner = bounds.inflate(-border);
+    assert_eq!(bounds.width, 400.);
+    assert!((inner.width / inner.height - 2.).abs() < 0.02, "{inner:?}");
+    assert!(host.audit().is_empty());
+}
