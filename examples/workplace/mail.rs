@@ -742,6 +742,11 @@ impl Screen for Mails {
                     .trouble("Who should get this? Add an address first.");
                 return;
             }
+            if !self.desk.store.borrow().online {
+                self.desk
+                    .trouble("No connection. Send again when you’re online.");
+                return;
+            }
             let undo = self.desk.store.borrow_mut().send_mail(&draft);
             self.desk.say("Mail sent", undo);
             self.editor = None;

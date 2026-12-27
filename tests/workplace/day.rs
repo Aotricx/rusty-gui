@@ -191,3 +191,18 @@ fn forward_quotes_the_latest_message_in_a_conversation() {
     assert!(sent.body.contains("thank you for the visit"));
     assert_eq!(sent.files[0].name, "Offer 2041.pdf");
 }
+
+#[test]
+fn losing_the_connection_leaves_mail_ready_to_retry() {
+    let (mut host, store) = wide("compose");
+    let before = mails_in(&store.borrow(), "sent");
+    press(&mut host, "To");
+    host.type_text("grace@example.com");
+    host.press_key(Key::Enter);
+    store.borrow_mut().set_online(false);
+    press(&mut host, "Send");
+    assert_eq!(mails_in(&store.borrow(), "sent"), before);
+    store.borrow_mut().set_online(true);
+    press(&mut host, "Send");
+    assert_eq!(mails_in(&store.borrow(), "sent"), before + 1);
+}
