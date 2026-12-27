@@ -1,0 +1,34 @@
+[data-demo-workplace] .work-phone { display: none; }
+[data-demo-workplace] .demo__action { height: var(--h-touch); }
+[data-demo-workplace] .demo__action[hidden] { display: none; }
+[data-demo-workplace] .demo__bar { height: auto; padding: var(--s2); }
+[data-demo-workplace] .demo__title { margin-right: auto; }
+[data-demo-workplace] dialog {
+  position: relative;
+  inset: auto;
+  border: 0;
+  padding: 0;
+  margin: 0;
+  width: 100%;
+  max-width: none;
+  max-height: none;
+  color: var(--text);
+  background: var(--bg);
+}
+[data-demo-workplace] dialog[open] {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  height: min(50rem, 85dvh);
+}
+[data-demo-workplace] dialog:modal {
+  position: fixed;
+  inset: 0;
+  height: 100dvh;
+  padding: env(safe-area-inset-top) env(safe-area-inset-right)
+           env(safe-area-inset-bottom) env(safe-area-inset-left);
+}
+html:has([data-demo-workplace] dialog:modal) { overflow: hidden; }
+@media (max-width: 640px), (pointer: coarse) {
+  [data-demo-workplace] .work-wide, [data-demo-workplace] [data-expand] { display: none; }
+  [data-demo-workplace] .work-phone { display: block; max-width: 18rem; margin: auto; }
+}

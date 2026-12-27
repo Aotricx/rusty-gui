@@ -4,6 +4,10 @@ Run `cargo run --example workplace` for a window or add `-- --compact` for touch
 The people, network and files are simulated. All changes last until you quit the example.
 Opening it again starts a fresh day with the sample data.
 
+```demo
+route: workplace
+```
+
 ## Chat
 
 Each conversation keeps its own text, attachments and reply. You can leave a message

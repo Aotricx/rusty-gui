@@ -24,6 +24,13 @@ echo "docs.sh: building the WebAssembly gallery"
 ./scripts/web.sh "$stage/web"
 cp "$stage/web/portable.wasm" web/host.mjs web/scene.mjs web/access.mjs web/files.mjs web/media.mjs "$out/assets/rt/"
 
+echo "docs.sh: building Workplace"
+CARGO_PROFILE_RELEASE_OPT_LEVEL=s CARGO_PROFILE_RELEASE_LTO=fat \
+  CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1 CARGO_PROFILE_RELEASE_STRIP=true \
+  ./scripts/dev.sh cargo build --example workplace_web --release --target wasm32-unknown-unknown
+cp "${CARGO_TARGET_DIR:-target}/wasm32-unknown-unknown/release/examples/workplace_web.wasm" "$out/assets/rt/"
+node web/check.mjs "$out/assets/rt/workplace_web.wasm" workplace
+
 echo "docs.sh: rendering screenshots"
 ./scripts/dev.sh cargo run --release --example docs -- --out "$stage" --shots
 ./scripts/dev.sh cargo run --release --example hello -- --snapshot "$stage/assets/shots/hello-dark.png"

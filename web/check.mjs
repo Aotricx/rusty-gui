@@ -128,6 +128,23 @@ function checkHeld(){
     api.rg_frame();
     assert(nodes().some(n=>n.label.includes('copy')&&n.label.includes('You chose')));
 }
+if (process.argv[3] === 'workplace') {
+    for (const compact of [0,1]) for (const dark of [0,1]) {
+        api.rg_init(dark,1);
+        api.rg_resize(compact ? 390 : 1200,844,2,compact);
+        assert(api.rg_frame() & 2);
+        press('Skip');
+        press('Write a mail');
+        find('Subject');
+        api.rg_resize(compact ? 1200 : 390,844,2,1-compact);
+        api.rg_frame();
+        find('Subject');
+        press('Throw this draft away');
+        find('Search in this folder');
+    }
+    console.log('Workplace opens, composes and resizes in both modes');
+    process.exit(0);
+}
 const pages=['themes','controls','surfaces','data','overlays','composers','files','calendar','email','runs','desktop','code','browser','characters','workbench','media','voice','figures','fields','guides'];
 let cases=0;
 for (const compact of [0,1]) for (const dark of [0,1]) {

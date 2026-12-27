@@ -11,11 +11,11 @@ use rusty_gui::{
     locale,
     platform::Waker,
     prelude::*,
-    runtime::{TimerId, TimerThread},
+    runtime::{Instant, TimerId, TimerThread},
 };
 use std::{
     collections::{BTreeMap, BTreeSet},
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 const DAY: i64 = 1440;
