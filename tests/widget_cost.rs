@@ -131,3 +131,24 @@ fn search_progress_keeps_the_ranking_until_sources_change() {
         work
     });
 }
+
+#[test]
+fn moving_in_a_filtered_model_catalog_keeps_the_matches() {
+    same_page(|n| {
+        let routes = (0..n)
+            .map(|i| ModelRoute::new("a", "Atlas", &i.to_string(), &format!("Model {i}")))
+            .collect();
+        let mut h = host(ModelPicker::new(routes));
+        h.widget.set_viewport(h.viewport());
+        h.click_on("Model").unwrap();
+        h.type_text("mo");
+        h.layout();
+        let work = bytes(|| {
+            h.press_key(Key::End);
+            h.layout();
+        });
+        h.press_key(Key::Enter);
+        assert_eq!(h.widget.take_changed().unwrap().model, (n - 1).to_string());
+        work
+    });
+}

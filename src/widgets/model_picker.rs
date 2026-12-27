@@ -98,6 +98,11 @@ pub struct ModelPicker {
     options: Vec<ModelRoute>,
     brands: Vec<Brand>,
     selected: ModelSelection,
+    current: Option<usize>,
+    // Only the open search. Indices remain in catalog order, including after filtering.
+    matches: [Vec<usize>; 3],
+    provider_size: usize,
+    effort_start: usize,
     changed: Option<ModelSelection>,
     layers: Rc<RefCell<LayerStack>>,
     viewport: Option<Rect>,
@@ -126,6 +131,10 @@ impl ModelPicker {
             options: vec![],
             brands: vec![],
             selected: ModelSelection::default(),
+            current: None,
+            matches: Default::default(),
+            provider_size: 0,
+            effort_start: 0,
             changed: None,
             layers: Rc::default(),
             viewport: None,
@@ -163,6 +172,7 @@ impl ModelPicker {
         }
         self.close();
         self.options = options;
+        self.resolve_selection();
         self.brands.clear();
         let mut seen = std::collections::BTreeSet::new();
         for (first, o) in self.options.iter().enumerate() {
@@ -184,11 +194,18 @@ impl ModelPicker {
     }
     /// Synchronize the committed value without producing a change event.
     pub fn set_selection(&mut self, provider: &str, model: &str, effort: &str) {
+        if self.selected.provider == provider
+            && self.selected.model == model
+            && self.selected.effort == effort
+        {
+            return;
+        }
         self.selected = ModelSelection {
             provider: provider.into(),
             model: model.into(),
             effort: effort.into(),
         };
+        self.resolve_selection();
     }
     /// Limit the floating cards to the available window or pane.
     pub fn set_viewport(&mut self, r: Rect) {
@@ -226,15 +243,17 @@ impl ModelPicker {
         self.press = None;
         self.hover = None;
         self.model = None;
+        self.matches = Default::default();
         self.wheel = RowWheel::default();
     }
-    fn current(&self) -> Option<usize> {
-        self.options
+    fn resolve_selection(&mut self) {
+        self.current = self
+            .options
             .iter()
-            .position(|o| o.provider == self.selected.provider && o.model == self.selected.model)
+            .position(|o| o.provider == self.selected.provider && o.model == self.selected.model);
     }
     fn caption(&self) -> String {
-        let Some(i) = self.current() else {
+        let Some(i) = self.current else {
             return if self.selected.model.is_empty() {
                 "Choose model".into()
             } else {
@@ -265,20 +284,27 @@ impl ModelPicker {
         if self.options.is_empty() || self.control.disabled {
             return;
         }
-        self.fields.iter_mut().for_each(|f| f.set_value(""));
+        self.fields[0].set_value("");
         self.provider = self
             .brands
             .iter()
             .find(|b| self.options[b.first].provider == self.selected.provider)
             .map_or(0, |b| b.first);
-        self.active = [self.provider, self.current().unwrap_or(self.provider), 0];
+        self.matches[0] = self.search(0);
+        self.reset_models();
+        self.active = [self.provider, self.current.unwrap_or(self.provider), 0];
         self.first = [0; 3];
         self.step = usize::from(!self.narrow(ctx));
         self.position(ctx);
         self.reveal(0);
         self.reveal(1);
     }
-    fn matches(&self, col: usize) -> Vec<usize> {
+    fn reset_models(&mut self) {
+        self.fields[1].set_value("");
+        self.matches[1] = self.search(1);
+        self.provider_size = self.matches[1].len();
+    }
+    fn search(&self, col: usize) -> Vec<usize> {
         let q = self
             .fields
             .get(col)
@@ -307,10 +333,8 @@ impl ModelPicker {
         }
     }
     fn reveal(&mut self, col: usize) {
-        let matches = self.matches(col);
-        let index = matches
-            .iter()
-            .position(|i| *i == self.active[col])
+        let index = self.matches[col]
+            .binary_search(&self.active[col])
             .unwrap_or_default();
         let visible = self.cards[col].visible.max(1);
         self.first[col] = self.first[col]
@@ -325,9 +349,9 @@ impl ModelPicker {
             self.provider = i;
             self.model = None;
             self.step = 1;
-            self.fields[1].set_value("");
+            self.reset_models();
             self.active[1] = self
-                .current()
+                .current
                 .filter(|j| self.options[*j].provider == self.options[i].provider)
                 .unwrap_or(i);
             self.first[1] = 0;
@@ -336,9 +360,11 @@ impl ModelPicker {
         }
         if col == 1 && !self.options[i].efforts.is_empty() {
             self.model = Some(i);
+            self.matches[2] = self.search(2);
+            self.effort_start = self.options[..i].iter().map(|o| o.efforts.len()).sum();
             self.step = 2;
             self.first[2] = 0;
-            let wanted = if self.current() == Some(i) {
+            let wanted = if self.current == Some(i) {
                 &self.selected.effort
             } else {
                 &self.options[i].default
@@ -363,6 +389,7 @@ impl ModelPicker {
             model: o.model.clone(),
             effort,
         };
+        self.resolve_selection();
         self.changed = Some(self.selected.clone());
         self.close();
     }
@@ -411,11 +438,7 @@ impl ModelPicker {
         let required = |col, max_rows: usize| {
             let n = match col {
                 0 => self.brands.len(),
-                1 => self
-                    .options
-                    .iter()
-                    .filter(|o| o.provider == self.options[self.provider].provider)
-                    .count(),
+                1 => self.provider_size,
                 _ => self.model.map_or(0, |m| self.options[m].efforts.len()),
             }
             .min(max_rows);
@@ -466,11 +489,12 @@ impl ModelPicker {
             // origins can otherwise round an exact row count down by one.
             let available = inner.height - h - if col < 2 { h + gap } else { 0. };
             let visible = ((available / (row_h + gap)).floor().max(0.)) as usize;
-            let matches = self.matches(col);
+            let matches = &self.matches[col];
             let count = matches.len();
             self.first[col] = self.first[col].min(count.saturating_sub(visible));
             let rows = matches
-                .into_iter()
+                .iter()
+                .copied()
                 .skip(self.first[col])
                 .take(visible)
                 .enumerate()
@@ -516,9 +540,9 @@ impl ModelPicker {
     fn chosen(&self, col: usize, i: usize) -> bool {
         match col {
             0 => self.options[i].provider == self.selected.provider,
-            1 => self.current() == Some(i),
+            1 => self.current == Some(i),
             _ => self.model.is_some_and(|m| {
-                Some(m) == self.current() && self.options[m].efforts[i].0 == self.selected.effort
+                Some(m) == self.current && self.options[m].efforts[i].0 == self.selected.effort
             }),
         }
     }
@@ -545,14 +569,7 @@ fn square(row: Rect, x: f32, size: f32) -> Rect {
 }
 impl ModelPicker {
     fn row_id(&self, col: usize, i: usize) -> WidgetId {
-        let index = if col == 2 {
-            i + self.options[..self.model.unwrap_or_default()]
-                .iter()
-                .map(|o| o.efforts.len())
-                .sum::<usize>()
-        } else {
-            i
-        };
+        let index = if col == 2 { i + self.effort_start } else { i };
         self.ids[col][index]
     }
     fn header(&self, col: usize) -> &str {
@@ -622,9 +639,9 @@ impl ModelPicker {
             let at = square(r, left, s.s5);
             if let Some(mark) = self
                 .brands
-                .iter()
-                .find(|b| b.first == i)
-                .and_then(|b| b.mark.as_ref())
+                .binary_search_by_key(&i, |b| b.first)
+                .ok()
+                .and_then(|at| self.brands[at].mark.as_ref())
             {
                 mark.paint(c, ctx)
             } else {
@@ -687,7 +704,8 @@ impl ModelPicker {
     fn sync_query(&mut self, col: usize) {
         if self.fields[col].take_changed() {
             self.first[col] = 0;
-            self.active[col] = self.matches(col).first().copied().unwrap_or(usize::MAX);
+            self.matches[col] = self.search(col);
+            self.active[col] = self.matches[col].first().copied().unwrap_or(usize::MAX);
             self.hover = None;
             self.press = None;
         }
@@ -754,9 +772,9 @@ impl Widget for ModelPicker {
                 if col == 0 {
                     if let Some(mark) = self
                         .brands
-                        .iter_mut()
-                        .find(|b| b.first == i)
-                        .and_then(|b| b.mark.as_mut())
+                        .binary_search_by_key(&i, |b| b.first)
+                        .ok()
+                        .and_then(|at| self.brands[at].mark.as_mut())
                     {
                         mark.layout(
                             square(row, row.x + ctx.theme.spacing.s2, ctx.theme.spacing.s5),
@@ -961,11 +979,8 @@ impl Widget for ModelPicker {
             }
             Event::KeyDown { key, modifiers, .. } => {
                 let col = self.step;
-                let list = self.matches(col);
-                let index = list
-                    .iter()
-                    .position(|&i| i == self.active[col])
-                    .unwrap_or_default();
+                let list = &self.matches[col];
+                let index = list.binary_search(&self.active[col]).unwrap_or_default();
                 match key {
                     Key::Escape => self.close(),
                     Key::Tab => {
