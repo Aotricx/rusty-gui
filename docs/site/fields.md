@@ -80,7 +80,7 @@ if let Some(entered) = code.take_completed() {
 ```
 
 - **Letters.** `with_letters(true)` takes them too. Anything else is left out while typing.
-- **Secret codes.** `with_masked(true)` shows dots.
+- **Secret codes.** `with_masked(true)` shows dots and signals a secret field to the system keyboard. Debug output omits the digits even when the code is visible.
 - **Error.** The text stands below the cells and is read out. It goes with the next key.
 
 ## StarRating
