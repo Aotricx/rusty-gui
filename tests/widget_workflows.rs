@@ -150,3 +150,21 @@ fn a_range_preset_cannot_select_a_day_outside_the_limits() {
         assert!(h.audit().is_empty());
     });
 }
+
+#[test]
+fn backspace_in_a_masked_field_erases_one_whole_character() {
+    let mut h = HeadlessHost::new(
+        SecureInput::new("Key"),
+        Theme::default_dark(),
+        320,
+        96,
+        2.,
+        false,
+    );
+    h.focused = Some(h.widget.id());
+    h.type_text("Ae\u{301}👩‍💻");
+    h.press_key(Key::Backspace);
+    assert_eq!(h.widget.value(), "Ae\u{301}");
+    h.press_key(Key::Backspace);
+    assert_eq!(h.widget.value(), "A");
+}

@@ -10,7 +10,7 @@ Buttons, text entry, pickers, toggles and sliders. Text fields have selection, u
 
 When a text field still shows a word being composed, Tab accepts it in that field before moving on. Escape cancels the composition and restores the previous selection.
 
-Use `SecureInput` for passwords and keys. **Show** reveals only the current value. Loading another with `set_value` hides it again.
+Use `SecureInput` for passwords and keys. Each dot stands for one character, including a joined emoji, and Backspace removes that whole character. **Show** reveals only the current value. Loading another with `set_value` hides it again.
 
 ```demo
 route: controls
