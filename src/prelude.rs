@@ -99,6 +99,7 @@ pub use crate::tree::{
 pub use crate::widget::{
     LayerEntry, LayerKind, LayerStack, Shared, UiContext, Widget, WidgetId, shared,
 };
+pub use crate::widgets::FileTarget;
 pub use crate::widgets::MatrixView;
 pub use crate::widgets::agent::workbench::{
     AnswerState, AnswerVote, CatalogTool, CompareEvent, ComparedAnswer, ComputerStep,

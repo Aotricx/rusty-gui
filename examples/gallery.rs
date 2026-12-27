@@ -10,6 +10,8 @@ mod agent_runs;
 mod change_review;
 #[path = "gallery/conflict_choices.rs"]
 mod conflict_choices;
+#[path = "gallery/file_collection.rs"]
+mod file_collection;
 #[path = "gallery/form_modal.rs"]
 mod form_modal;
 #[path = "gallery/log_view.rs"]
@@ -2413,6 +2415,7 @@ type Example = fn() -> Result<(), Box<dyn std::error::Error>>;
 fn standalone(route: &str) -> Option<Example> {
     match route {
         "conflict_choices" => Some(conflict_choices::main),
+        "file_collection" => Some(file_collection::main),
         "form_modal" => Some(form_modal::main),
         "log_view" => Some(log_view::main),
         "matrix_view" => Some(matrix_view::main),

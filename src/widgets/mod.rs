@@ -481,7 +481,7 @@ pub use diff_view::DiffView;
 pub use drag_list::{DragItem, DragList, DropZone};
 pub use email::{EmailAction, EmailView};
 pub use file_browser::{BrowserEntry, BrowserRequest, FileBrowser};
-pub use file_collection::{FileCollection, FileItem, FileLayout};
+pub use file_collection::{FileCollection, FileItem, FileLayout, FileTarget};
 pub use file_preview::{FileContent, FilePreview};
 pub use form_row::FormRow;
 pub use icon::{Icon, IconButton, IconButtonSize, IconButtonVariant, IconName, draw_icon};
