@@ -43,6 +43,12 @@ enum Part {
     Turn(i32),
     More(SimpleDate),
 }
+#[derive(Clone, Copy)]
+enum KeyEdit {
+    Slot,
+    // Unlike the visible slot cursor, the exclusive end can reach 24:00.
+    Resize(u16),
+}
 struct Block {
     part: Part,
     id: WidgetId,
@@ -84,7 +90,7 @@ pub struct TimeGrid {
     gesture: TimeGesture,
     origin: Option<Point>,
     dragging: bool,
-    keyboard: bool,
+    keyboard: Option<KeyEdit>,
     intent: Option<ScheduleIntent>,
 }
 impl TimeGrid {
@@ -123,7 +129,7 @@ impl TimeGrid {
             gesture: TimeGesture::new(30),
             origin: None,
             dragging: false,
-            keyboard: false,
+            keyboard: None,
             intent: None,
         }
     }
@@ -151,7 +157,7 @@ impl TimeGrid {
         self.pressed = None;
         self.origin = None;
         self.dragging = false;
-        self.keyboard = false;
+        self.keyboard = None;
     }
     fn commit(&mut self) {
         if let Some(intent) = self.gesture.finish() {
@@ -219,19 +225,39 @@ impl TimeGrid {
             self.gesture.update(slot)
         }
     }
+    fn resize_to(&mut self, minute: u16) {
+        self.keyboard = Some(KeyEdit::Resize(minute));
+        self.active = None;
+        self.cursor.minute = minute.min(1439);
+        self.follow();
+        self.gesture.update(if minute == 1440 {
+            TimeSlot::new(self.cursor.date.add_days(1), 0)
+        } else {
+            self.cursor
+        });
+    }
     fn edit_key(&mut self, key: Key) -> bool {
-        if key == Key::Escape && (self.origin.is_some() || self.keyboard) {
+        if key == Key::Escape && (self.origin.is_some() || self.keyboard.is_some()) {
             self.cancel();
             return true;
         }
-        if self.keyboard {
-            match key {
-                Key::Enter | Key::Character(' ') => self.commit(),
-                Key::ArrowUp | Key::ArrowDown | Key::ArrowLeft | Key::ArrowRight => {
-                    self.key(key, false);
-                    self.gesture.update(self.cursor)
+        if let Some(edit) = self.keyboard {
+            match (edit, key) {
+                (_, Key::Enter | Key::Character(' ')) => self.commit(),
+                (KeyEdit::Resize(end), Key::ArrowDown) => {
+                    self.resize_to((end + self.step).min(1440))
                 }
-                Key::Tab => {
+                (KeyEdit::Resize(end), Key::ArrowUp) => {
+                    self.resize_to(end.saturating_sub(self.step))
+                }
+                (_, Key::ArrowUp | Key::ArrowDown | Key::ArrowLeft | Key::ArrowRight) => {
+                    self.key(key, false);
+                    match edit {
+                        KeyEdit::Resize(end) => self.resize_to(end),
+                        KeyEdit::Slot => self.gesture.update(self.cursor),
+                    }
+                }
+                (_, Key::Tab) => {
                     self.cancel();
                     return false;
                 }
@@ -241,24 +267,22 @@ impl TimeGrid {
         }
         if key == Key::Character(' ') && self.active.is_none() && !self.shown.is_empty() {
             self.gesture.begin(self.cursor);
-            self.keyboard = true;
+            self.keyboard = Some(KeyEdit::Slot);
             return true;
         }
         if let (Some(Part::Item(i)), Key::Character(ch @ ('m' | 'r'))) = (self.active, key) {
             let row = &self.rows[i];
             let resize = ch == 'r';
-            let at = TimeSlot::new(
-                row.date(),
-                if resize {
-                    row.end().min(1439)
-                } else {
-                    row.start()
-                },
-            );
+            let minute = if resize { row.end() } else { row.start() };
+            let at = TimeSlot::new(row.date(), minute);
             if self.grab(i, at, resize) {
                 self.cursor = at;
-                self.keyboard = true;
-                self.follow();
+                if resize {
+                    self.resize_to(minute);
+                } else {
+                    self.keyboard = Some(KeyEdit::Slot);
+                    self.follow();
+                }
                 return true;
             }
         }

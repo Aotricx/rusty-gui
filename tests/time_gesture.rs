@@ -282,3 +282,39 @@ fn off_grid_appointments_snap_the_new_start_and_keep_the_exact_duration() {
     gesture.update(slot(612));
     assert_eq!(gesture.finish().unwrap().interval(), (slot(600), slot(655)));
 }
+
+#[test]
+fn keyboard_resize_can_finish_at_midnight() {
+    let mut h = host();
+    h.widget.set_segments(vec![
+        DaySegment::new("late", date(), 1380, 1425)
+            .unwrap()
+            .with_title("Late")
+            .with_editable(true),
+    ]);
+    h.widget.reveal(1380);
+    let id = h
+        .layout()
+        .children
+        .into_iter()
+        .find(|c| c.label.starts_with("Late"))
+        .unwrap()
+        .id;
+    h.perform_accessibility_action(id, &AccessAction::Focus);
+    key(&mut h, Key::Character('r'));
+    key(&mut h, Key::ArrowDown);
+    assert_eq!(
+        h.widget.preview().unwrap().interval().1,
+        TimeSlot::new(date().add_days(1), 0)
+    );
+    key(&mut h, Key::ArrowUp);
+    assert_eq!(h.widget.preview().unwrap().interval().1, slot(1425));
+    key(&mut h, Key::ArrowDown);
+    key(&mut h, Key::ArrowDown);
+    key(&mut h, Key::Enter);
+    assert_eq!(
+        h.widget.take_intent().unwrap().interval(),
+        (slot(1380), TimeSlot::new(date().add_days(1), 0))
+    );
+    check(&mut h);
+}
