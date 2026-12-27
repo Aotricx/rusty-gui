@@ -316,10 +316,10 @@ One subject in three real layouts: small (160 by 160), medium (340 by 160) and l
 | Directions turn by turn on a drawn map | `Navigation` | `Navigation::new(StreetMap::new(streets), route).with_steps(steps)`, `set_progress(meters)` with every position, `set_speed`, `set_summary`, `with_heading_up(true)`, `take_preview()` |
 | Set the temperature of a room | `Thermostat` | `Thermostat::new("Hall", 21.5).with_now(19.)`, `with_range(60., 86., 1.)`, `with_activity(ClimateActivity::Heating)`, `with_mode`, `with_plan([ClimatePeriod::new(1350, 17., "Night")], minute)`, `take_change()` |
 | Switch, dim and tint a lamp | `RoomLight` | `RoomLight::new("Desk", 70.).with_kelvin(2700., [2200., 6500.])`, `with_scenes([LightScene::new("Reading", 80.)])`, `set_on`, `set_level`, `take_changes()` |
+| See where the power of a house comes from and goes to | `HomeEnergy` | `HomeEnergy::new("Home", EnergyReading::new(1.3).with_solar(4.2).with_battery(82., 1.8).with_grid(-1.1))`, `with_time(minute)`, `with_day([(minute, reading)])`, `set_reading`, `looked_at()` |
 | A heart rate with live beats, hours of the day and zones | `HeartRate` | `HeartRate::new(72)`, `with_zones([HeartZone::new("Easy", 70, 95)])`, `with_resting`, `with_day`, `beat(832.)`, `set_bpm`, `selected_hour()` |
 | Your own subject in the same frame | `GlanceCard` | `begin(bounds, ctx)` returns the size, `part(key, place, ctx)` moves a part between sizes, `paint_card`, `paint_picture`, `paint_words`, `advance` on a tick |
 
-| See where the power of a house comes from and goes to | `HomeEnergy` | `HomeEnergy::new("Home", EnergyReading::new(1.3).with_solar(4.2).with_battery(82., 1.8).with_grid(-1.1))`, `with_time(minute)`, `with_day([(minute, reading)])`, `set_reading`, `looked_at()` |
 
 ### Living Figures
 

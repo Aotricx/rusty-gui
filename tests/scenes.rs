@@ -921,6 +921,8 @@ fn the_best_two_of_a_hall_sit_near_the_middle_on_one_side_of_the_aisle() -> Resu
     h.click_on("Best 2 together")?;
     assert_eq!(h.widget.selected(), ["2", "3"]);
     Ok(())
+}
+
 #[test]
 fn nothing_darker_than_the_night_sky_covers_the_moon() {
     for theme in [Theme::default_dark(), Theme::default_light()] {

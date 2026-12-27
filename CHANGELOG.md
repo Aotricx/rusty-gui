@@ -13,6 +13,7 @@
 - **Glance cards** answer one question in a small, a medium and a large layout, and move their shapes when the size changes. `GlanceState` marks an old, lost or missing reading. `GlanceCard` is the frame for your own. [Glance cards for travel](docs/site/glance-travel.md)
 - **`Navigation`** gives directions turn by turn on a map drawn from your own streets. The arrow glides between positions, the map can turn with the heading, and a pressed step shows its place.
 - **`Thermostat`** sets the temperature of a room on a dome you drag, and shows the plan of the day. **`RoomLight`** switches, dims and tints a lamp in the color it gives. [Glance cards for the home](docs/site/glance-home.md)
+- **`HomeEnergy`** shows a house with the power moving along its cables, from the sun, the battery and the grid. Drag through the day to see any hour of it. [Glance cards for the home](docs/site/glance-home.md#homeenergy)
 - **`HeartRate`** draws every beat your sensor reports, the range of each hour and the time in each zone. A late signal turns into dots and never into a made-up line. [Body and health at a glance](docs/site/glance-body.md)
 - A link in a `MarkdownView` shows its hover at once when the wheel turns over it at the end of a page.
 - **`Tabs::with_sideways_scroll()`** keeps full page names in one row on phones. Swipe to browse while the page stays open. The gallery uses it on compact screens.

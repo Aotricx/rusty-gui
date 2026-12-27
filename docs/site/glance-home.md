@@ -114,6 +114,12 @@ off keeps its brightness. Without `with_kelvin` there is no bar for the color.
 See at a glance where the power comes from and where it goes. Light runs along the
 cables in that direction, and faster when there is more power.
 
+```shot
+name: widget-energy
+frame: window
+alt: A house in the morning sun, small, medium and large, with power going to the battery and the grid and the curve of the day
+```
+
 ```rust
 use rusty_gui::{EnergyReading, GlanceSize, HomeEnergy};
 
