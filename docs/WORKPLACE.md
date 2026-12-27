@@ -54,6 +54,11 @@ its own commands, so one of them can be opened, moved or deleted alone. In **Set
 **Mail** turns the grouping off, lists the senders whose pictures are always loaded and takes
 them away again.
 
+Hold a conversation on a phone, then tap others to include them. On a computer
+use Ctrl or Cmd while choosing. Move or delete them together and follow the
+count above the list. **Stop** leaves the remaining messages alone. **Failures**
+lists each subject and reason, and one **Undo** restores the messages that moved.
+
 The keys work on the chosen or open conversation, and never while you write in a field:
 
 | Keys | What they do |

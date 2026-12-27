@@ -208,6 +208,7 @@ pub const SCREENS: &[(&str, &str)] = &[
     ("person", "Who somebody is"),
     ("participants", "Programs that take part in chats"),
     ("mail", "The inbox"),
+    ("mail-job", "Moving mail to the archive"),
     ("message", "A conversation"),
     ("receipt", "A missing delivery receipt"),
     ("compose", "An answer that is written"),
@@ -314,6 +315,7 @@ pub struct App {
 }
 
 struct Frame {
+    mail_jobs: Shared<mail::Jobs>,
     reminders: calendar::Reminders,
     appearance: settings::Appearance,
     desk: Desk,
@@ -402,7 +404,7 @@ impl Frame {
             Target::Event(_) | Target::Occurrence(..) => "calendar",
             Target::Thread(_) => "assistant",
             Target::Command(name) => match *name {
-                "compose" => "mail",
+                "compose" | "mail-job" => "mail",
                 "event" => "calendar",
                 "note" => "notes",
                 "chat" | "emoji" | "find" => "chat",
@@ -506,6 +508,7 @@ impl Frame {
         chat::advance(&self.desk, root, event);
         updates::advance(&self.desk, root, event);
         parts::advance_start(&self.desk, root, event);
+        self.mail_jobs.borrow_mut().advance(&self.desk, root, event);
         assistant::advance(&self.desk, root, event, &mut self.word_ms);
         while let Some(event) = root.child.take_event() {
             if let ToastEvent::Action(id) = event {
@@ -754,6 +757,7 @@ fn build(screen: &str, wake: Option<rusty_gui::platform::Waker>) -> App {
 
     let place = Rc::new(RefCell::new("home"));
     let mut frame = Frame {
+        mail_jobs: mail.jobs.clone(),
         reminders,
         appearance: settings.appearance.clone(),
         desk: desk.clone(),
@@ -921,6 +925,7 @@ fn build(screen: &str, wake: Option<rusty_gui::platform::Waker>) -> App {
             desk.go(Target::Page("participants", 0));
         }
         "message" => desk.go(Target::Mail(1)),
+        "mail-job" => desk.go(Target::Command("mail-job")),
         "receipt" | "compose" => desk.go(Target::Command("compose")),
         "search" | "results" => {
             frame.show("home");
