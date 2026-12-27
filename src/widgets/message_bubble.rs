@@ -37,6 +37,7 @@ pub struct MessageBubble {
     actions: Option<Shared<dyn Widget>>,
     content: Column,
     bubble: Rect,
+    marked: bool,
 }
 
 impl MessageBubble {
@@ -54,6 +55,7 @@ impl MessageBubble {
             actions: None,
             content: Column::new(),
             bubble: Rect::ZERO,
+            marked: false,
         }
         .compose()
     }
@@ -116,6 +118,16 @@ impl MessageBubble {
             1.
         };
         self
+    }
+    /// Draws a stronger line around it, as for the message that a quote or a search led to.
+    #[must_use]
+    pub fn with_marked(mut self, marked: bool) -> Self {
+        self.set_marked(marked);
+        self
+    }
+    /// Changes the mark, as when it goes after a moment.
+    pub fn set_marked(&mut self, marked: bool) {
+        self.marked = marked;
     }
     fn context<'a>(&self, c: &UiContext<'a>) -> UiContext<'a> {
         UiContext {
@@ -196,8 +208,16 @@ impl Widget for MessageBubble {
         canvas.stroke_rounded_rect(
             self.bubble,
             radii,
-            t.border_width(),
-            t.palette.border_subtle,
+            if self.marked {
+                t.focus_width
+            } else {
+                t.border_width()
+            },
+            if self.marked {
+                t.palette.accent
+            } else {
+                t.palette.border_subtle
+            },
         );
         self.content.paint(canvas, &self.context(c));
     }

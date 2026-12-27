@@ -3,12 +3,14 @@
 use super::chat_kit::{Targets, gap, icon_in, state_fill, text_in, text_w};
 use super::file_tree::short_name;
 use crate::clipboard::Clipboard;
+use crate::widgets::{CompletionEditor, CompletionIntent};
 use crate::{
     AccessAction, AccessRole, Canvas, Constraints, CornerRadii, Event, EventResponse, FontWeight,
     IconName, Insets, Key, LayoutNode, OverlapPolicy, Rect, Semantics, Size, TextEditor, UiContext,
     Widget, WidgetId, WidgetRole, font, input::CursorIcon, untrusted::display_text,
     widget::pointer_action,
 };
+use std::ops::Range;
 
 /// Content handed over when the user submits.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -153,7 +155,7 @@ impl PromptInput {
     /// Sets the initial text.
     #[must_use]
     pub fn with_value(mut self, text: impl Into<String>) -> Self {
-        self.editor.set_value(text);
+        self.set_value(text);
         self
     }
     /// Sets the number of lines the editor may grow to before scrolling.
@@ -249,9 +251,21 @@ impl PromptInput {
     pub fn value(&self) -> &str {
         self.editor.value()
     }
+    /// The field of the message, to read its caret and selection.
+    #[must_use]
+    pub fn editor(&self) -> &TextEditor {
+        &self.editor
+    }
+    /// Puts text where the caret stands, in place of a selection, as one step to undo.
+    pub fn insert(&mut self, text: &str) {
+        self.editor
+            .replace_completion(self.editor.selected_range(), text);
+        self.cur = Item::Editor;
+    }
     /// Replaces the draft text.
     pub fn set_value(&mut self, text: impl Into<String>) {
         self.editor.set_value(text);
+        self.editor.set_caret(self.editor.value().len());
     }
     /// Takes the pending submission.
     pub fn take_submitted(&mut self) -> Option<Submission> {
@@ -1179,5 +1193,15 @@ impl PromptInput {
                 EventResponse::IGNORED
             }
         }
+    }
+}
+
+impl CompletionEditor for PromptInput {
+    fn completion_revision(&self, range: Range<usize>) -> Option<u64> {
+        let writing = self.cur == Item::Editor && !self.disabled;
+        writing.then(|| self.editor.completion_revision(range))?
+    }
+    fn insert_completion(&mut self, intent: &CompletionIntent, text: &str, mention: bool) -> bool {
+        self.editor.insert_completion(intent, text, mention)
     }
 }

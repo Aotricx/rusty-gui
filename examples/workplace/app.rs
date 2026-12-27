@@ -37,6 +37,8 @@ pub mod chat;
 #[allow(dead_code)]
 #[path = "data.rs"]
 pub mod data;
+#[path = "emoji.rs"]
+pub mod emoji;
 #[path = "extensions.rs"]
 pub mod extensions;
 #[path = "files.rs"]
@@ -47,9 +49,13 @@ pub mod home;
 pub mod mail;
 #[path = "notes.rs"]
 pub mod notes;
+#[path = "participants.rs"]
+pub mod participants;
 #[allow(dead_code)] // A screen takes from it what it needs.
 #[path = "parts.rs"]
 pub mod parts;
+#[path = "people.rs"]
+pub mod people;
 #[allow(dead_code)]
 #[path = "pictures.rs"]
 pub mod pictures;
@@ -73,6 +79,10 @@ use std::{
 pub const SCREENS: &[(&str, &str)] = &[
     ("home", "What today brings"),
     ("chat", "A group with a long history"),
+    ("new-chat", "Choose the people of a new chat"),
+    ("emoji", "Pick an emoji"),
+    ("person", "Who somebody is"),
+    ("participants", "Programs that take part in chats"),
     ("mail", "The inbox"),
     ("message", "A conversation"),
     ("compose", "An answer that is written"),
@@ -147,6 +157,7 @@ struct Frame {
     pages: Shared<Pages>,
     more: Shared<List>,
     search: Option<search::Search>,
+    profile: Option<people::Profile>,
     screens: Vec<(&'static str, Box<dyn Screen>)>,
     word_ms: f32,
     seen: u64,
@@ -200,7 +211,8 @@ impl Frame {
         let place = match target {
             Target::Page(..) => return,
             Target::Place(place) => place,
-            Target::Chat(..) | Target::Person(_) => "chat",
+            Target::Person(_) => return,
+            Target::Chat(..) => "chat",
             Target::Mail(_) => "mail",
             Target::Note(_) => "notes",
             Target::File(_) => "files",
@@ -210,6 +222,7 @@ impl Frame {
                 "compose" => "mail",
                 "event" => "calendar",
                 "note" => "notes",
+                "chat" | "emoji" => "chat",
                 "offline" => {
                     let online = self.desk.store.borrow().online;
                     self.desk.store.borrow_mut().set_online(!online);
@@ -306,6 +319,8 @@ impl Frame {
             screen.react(root, event);
         }
         search::react(&mut self.search, root, &self.desk);
+        people::Profile::react(&mut self.profile, root, &self.desk);
+        chat::advance(&self.desk, root, event);
         assistant::advance(&self.desk, root, event, &mut self.word_ms);
         while let Some(event) = root.child.take_event() {
             if let ToastEvent::Action(id) = event {
@@ -320,6 +335,9 @@ impl Frame {
                 match wish {
                     Wish::Go(Target::Command("search")) => {
                         self.search = Some(search::Search::open(root, &self.desk, ""));
+                    }
+                    Wish::Go(Target::Person(who)) => {
+                        self.profile = Some(people::Profile::open(root, &self.desk, who));
                     }
                     Wish::Go(Target::Command("theme")) => self.appearance.toggle(root),
                     Wish::Go(target) => self.go(&target),
@@ -381,6 +399,7 @@ pub fn open(screen: &str) -> App {
     let (files, files_view) = files::Files::new(desk.clone());
     let (home, home_view) = home::Home::new(desk.clone());
     let (chat, chat_view) = chat::Chats::new(desk.clone());
+    let (participants, participants_view) = participants::Participants::new(desk.clone());
     let (mail, mail_view) = mail::Mails::new(desk.clone());
     let (notifications, alerts) = search::Notifications::new(desk.clone());
     let (settings, settings_view) = settings::Settings::new(desk.clone(), screen);
@@ -412,6 +431,7 @@ pub fn open(screen: &str) -> App {
             .push("files", files_view)
             .push("home", home_view)
             .push("chat", chat_view)
+            .push("participants", participants_view)
             .push("mail", mail_view)
             .push("notifications", alerts)
             .push("settings", settings_view)
@@ -469,12 +489,14 @@ pub fn open(screen: &str) -> App {
         pages,
         more,
         search: None,
+        profile: None,
         screens: vec![
             ("extensions", Box::new(extensions)),
             ("assistant", Box::new(assistant)),
             ("files", Box::new(files)),
             ("home", Box::new(home)),
             ("chat", Box::new(chat)),
+            ("participants", Box::new(participants)),
             ("mail", Box::new(mail)),
             ("notifications", Box::new(notifications)),
             ("settings", Box::new(settings)),
@@ -504,6 +526,22 @@ pub fn open(screen: &str) -> App {
         "picture" => desk.go(Target::File(413)),
         "pdf" => desk.go(Target::File(405)),
         "chat" => desk.go(Target::Chat("exhibition", None)),
+        "new-chat" => {
+            desk.go(Target::Chat("grace", None));
+            desk.go(Target::Command("chat"));
+        }
+        "emoji" => {
+            desk.go(Target::Chat("exhibition", None));
+            desk.go(Target::Command("emoji"));
+        }
+        "person" => {
+            desk.go(Target::Chat("exhibition", None));
+            desk.go(Target::Person(1));
+        }
+        "participants" => {
+            desk.go(Target::Place("chat"));
+            desk.go(Target::Page("participants", 0));
+        }
         "message" => desk.go(Target::Mail(1)),
         "compose" => desk.go(Target::Command("compose")),
         "search" | "results" => {

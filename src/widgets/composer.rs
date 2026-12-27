@@ -1,13 +1,13 @@
 //! Ready-to-use message composers assembled from the standard editor and toolbar controls.
 use super::{
-    Button, ButtonVariant, Chip, IconButton, IconName, PickList, Submission, TextEditor, copy_size,
-    label,
+    Button, ButtonVariant, Chip, CompletionEditor, CompletionIntent, IconButton, IconName,
+    PickList, Submission, TextEditor, copy_size, label,
 };
 use crate::{
     AccessAction, AccessRole, Canvas, Constraints, CornerRadii, Event, EventResponse, Key,
     LayerStack, LayoutNode, Rect, Semantics, Size, UiContext, Widget, WidgetId, WidgetRole, font,
 };
-use std::{cell::RefCell, collections::VecDeque, rc::Rc};
+use std::{cell::RefCell, collections::VecDeque, ops::Range, rc::Rc};
 
 /// Arrangement of the tools around a multiline draft.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -74,6 +74,7 @@ enum Part {
     Queue,
     Send,
     Pick(ComposerSetting),
+    Tool(usize),
     File(usize),
     Remove(usize),
 }
@@ -93,7 +94,8 @@ struct Plan {
 ///
 /// Read [`Self::take_action`] after dispatch. The host owns the actual work and
 /// signals its progress with [`Self::set_generating`].
-#[derive(Debug)]
+///
+/// Inside a [`Completion`](crate::Completion) it offers people, commands or files at the caret.
 pub struct Composer {
     id: WidgetId,
     style: ComposerStyle,
@@ -108,12 +110,21 @@ pub struct Composer {
     choices: [PickList; 4],
     layers: Rc<RefCell<LayerStack>>,
     files: Vec<(String, Button, IconButton)>,
+    tools: Vec<Box<dyn Widget>>,
     generating: bool,
     audio: bool,
     footer: bool,
     focus: Part,
     plan: Plan,
     actions: VecDeque<ComposerAction>,
+}
+impl std::fmt::Debug for Composer {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Composer")
+            .field("style", &self.style)
+            .field("generating", &self.generating)
+            .finish_non_exhaustive()
+    }
 }
 
 impl Composer {
@@ -159,6 +170,7 @@ impl Composer {
             ],
             layers,
             files: vec![],
+            tools: vec![],
             generating: false,
             audio: true,
             footer: true,
@@ -247,6 +259,24 @@ impl Composer {
     pub fn fast(&self) -> bool {
         self.fast.is_selected()
     }
+    /// Adds a button or another control beside the one for files, such as one that opens a
+    /// catalog of emoji. Keep a [`shared`](crate::shared) handle to hear of a press.
+    #[must_use]
+    pub fn with_tool(mut self, tool: impl Widget + 'static) -> Self {
+        self.tools.push(Box::new(tool));
+        self
+    }
+    /// The field of the draft, to read its caret and selection.
+    #[must_use]
+    pub fn editor(&self) -> &TextEditor {
+        &self.editor
+    }
+    /// Puts text where the caret stands, in place of a selection, as one step to undo.
+    pub fn insert(&mut self, text: &str) {
+        self.editor
+            .replace_completion(self.editor.selected_range(), text);
+        self.focus = Part::Draft;
+    }
     /// Current draft.
     #[must_use]
     pub fn value(&self) -> &str {
@@ -314,6 +344,7 @@ impl Composer {
             Part::Queue => &self.queue,
             Part::Send => &self.send,
             Part::Pick(s) => &self.choices[s as usize],
+            Part::Tool(i) => &*self.tools[i],
             Part::File(i) => &self.files[i].1,
             Part::Remove(i) => &self.files[i].2,
         }
@@ -329,6 +360,7 @@ impl Composer {
             Part::Queue => &mut self.queue,
             Part::Send => &mut self.send,
             Part::Pick(s) => &mut self.choices[s as usize],
+            Part::Tool(i) => &mut *self.tools[i],
             Part::File(i) => &mut self.files[i].1,
             Part::Remove(i) => &mut self.files[i].2,
         }
@@ -448,19 +480,16 @@ impl Composer {
         plan.items.push((Draft, editor));
         y = editor.bottom() + gap;
         let command = self.style == ComposerStyle::Command;
+        let mut lead = vec![Attach];
+        lead.extend((0..self.tools.len()).map(Tool));
         let mut actions = vec![];
         if self.generating {
             actions.push(Stop);
         }
         if command {
             actions.extend([Queue, Send]);
-            y = self.row(
-                &mut plan,
-                area(y),
-                &[Attach, Fast, Pick(Model), Pick(Access)],
-                &actions,
-                ctx,
-            );
+            lead.extend([Fast, Pick(Model), Pick(Access)]);
+            y = self.row(&mut plan, area(y), &lead, &actions, ctx);
             // The keyboard on the screen has no such keys.
             if !ctx.compact {
                 plan.hint = Some(Rect::new(
@@ -472,7 +501,6 @@ impl Composer {
                 y += s.s1 + t.control_heights.xs;
             }
         } else {
-            let mut lead = vec![Attach];
             if self.style == ComposerStyle::Workspace {
                 lead.push(Pick(Access));
                 actions.push(Pick(Model));
@@ -747,5 +775,15 @@ impl Widget for Composer {
             }
         }
         crate::widget::keyboard_action(self, target, action, ctx)
+    }
+}
+
+impl CompletionEditor for Composer {
+    fn completion_revision(&self, range: Range<usize>) -> Option<u64> {
+        let writing = self.focus == Part::Draft;
+        writing.then(|| self.editor.completion_revision(range))?
+    }
+    fn insert_completion(&mut self, intent: &CompletionIntent, text: &str, mention: bool) -> bool {
+        self.editor.insert_completion(intent, text, mention)
     }
 }

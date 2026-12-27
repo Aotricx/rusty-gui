@@ -194,3 +194,31 @@ fn escape_while_waiting_cancels_a_late_result() {
     assert_eq!(h.focused, Some(h.widget.id()));
     assert_eq!(h.widget.editor().value(), "é @Ada L→");
 }
+
+#[test]
+fn a_composer_offers_names_and_takes_text_where_the_caret_stands() {
+    let mut composer = Composer::new(ComposerStyle::Minimal);
+    composer.set_value("Hello @Ad");
+    composer.insert("a");
+    let mut h = host(Completion::new(composer).with_tab_accept(true));
+    let token = h.widget.begin(6..10).unwrap();
+    assert!(h.widget.supply(token, choices()));
+    h.layout();
+    h.press_key(Key::Enter);
+    assert_eq!(h.widget.editor().value(), "Hello @ada ");
+    assert!(h.widget.editor_mut().take_action().is_none(), "Enter chose");
+    h.widget.editor_mut().insert("🎉");
+    assert_eq!(h.widget.editor().value(), "Hello @ada 🎉");
+    assert_eq!(h.widget.editor().editor().caret(), 12);
+}
+#[test]
+fn a_prompt_input_offers_names_and_takes_text_where_the_caret_stands() {
+    let mut prompt = PromptInput::new().with_value("Hello @Ad");
+    prompt.insert("a");
+    let mut h = host(Completion::new(prompt));
+    let token = h.widget.begin(6..10).unwrap();
+    assert!(h.widget.supply(token, choices()));
+    h.layout();
+    h.press_key(Key::Enter);
+    assert_eq!(h.widget.editor().value(), "Hello @ada ");
+}

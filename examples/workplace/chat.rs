@@ -1,7 +1,18 @@
 //! Chats: who wrote lately, the conversation with its whole history, and who takes part.
-use super::{data::*, home::preview, parts::*};
+use super::{
+    data::*,
+    emoji::{self, Picker, Purpose},
+    home::preview,
+    participants::HELPER,
+    parts::*,
+    people::NewChat,
+};
 use rusty_gui::prelude::*;
-use std::{cell::RefCell, collections::HashMap, rc::Rc};
+use std::{
+    cell::{Cell, RefCell},
+    collections::HashMap,
+    rc::Rc,
+};
 
 /// Messages of one person belong together until this many minutes went by.
 const GAP: i64 = 5;
@@ -20,12 +31,32 @@ struct Controls {
     files: Shared<AttachmentTray>,
     signs: Shared<ReactionStrip>,
     words: Option<Shared<MarkdownView>>,
+    /// What the message answers, which leads there.
+    source: Option<(u64, Shared<Card>)>,
 }
 type Rows = Rc<RefCell<HashMap<u64, Controls>>>;
 
 /// Whether the words need more than plain text to look right.
 fn marked(text: &str) -> bool {
     text.contains(['*', '`', '[', '#']) || text.contains("\n- ") || text.contains("://")
+}
+
+/// The words with the names of people in bold, if there are any.
+fn with_names(data: &Data, chat: &Chat, text: &str) -> Option<String> {
+    if !text.contains('@') || text.contains('`') {
+        return None;
+    }
+    let mut out = text.to_owned();
+    let everybody = data.askable(chat).into_iter().chain([ME]);
+    for who in everybody.map(|p| data.person(p)) {
+        for name in [who.name, who.first()] {
+            let at = format!("@{name}");
+            if out.contains(&at) && !out.contains(&format!("**{at}")) {
+                out = out.replace(&at, &format!("**{at}**"));
+            }
+        }
+    }
+    (out != text).then_some(out)
 }
 
 fn day_line(day: i64) -> Box<dyn Widget> {
@@ -37,7 +68,13 @@ fn day_line(day: i64) -> Box<dyn Widget> {
     ))
 }
 
-fn message(data: &Data, chat: &Chat, id: u64, rows: &Rows) -> Option<Box<dyn Widget>> {
+fn message(
+    data: &Data,
+    chat: &Chat,
+    id: u64,
+    rows: &Rows,
+    marked_id: Option<u64>,
+) -> Option<Box<dyn Widget>> {
     let s = space();
     let at = chat.said.binary_search_by_key(&id, |m| m.id).ok();
     let at = at.or_else(|| chat.said.iter().position(|m| m.id == id))?;
@@ -58,8 +95,9 @@ fn message(data: &Data, chat: &Chat, id: u64, rows: &Rows) -> Option<Box<dyn Wid
     let mine = said.from == ME;
     let who = data.person(said.from);
 
-    let words =
-        marked(&said.text).then(|| shared(MarkdownView::new(&said.text).with_natural_size(true)));
+    let named = with_names(data, chat, &said.text);
+    let words = named.or_else(|| marked(&said.text).then(|| said.text.clone()));
+    let words = words.map(|w| shared(MarkdownView::new(&w).with_natural_size(true)));
     let files = shared(AttachmentTray::new(said.files.iter().map(|f| {
         AttachmentItem::new(&f.name, &f.name)
             .with_size(f.bytes)
@@ -68,6 +106,7 @@ fn message(data: &Data, chat: &Chat, id: u64, rows: &Rows) -> Option<Box<dyn Wid
     let mut body = Column::new().with_gap(s.s2);
     body = match &words {
         Some(words) => body.push(words.clone()),
+        None if emoji::only(&said.text) => body.push(Text::new(&said.text).with_scale(2.)),
         None => body.push(Text::new(&said.text)),
     };
     if !said.files.is_empty() {
@@ -80,23 +119,39 @@ fn message(data: &Data, chat: &Chat, id: u64, rows: &Rows) -> Option<Box<dyn Wid
     };
     let mut bubble = MessageBubble::new(side, body)
         .with_group(group)
+        .with_marked(marked_id == Some(id))
         .with_width_cap(0.86);
     if first && !mine {
         bubble = bubble.with_header(RichText::new([
             TextSpan::new(who.name).weight(FontWeight::SemiBold),
-            TextSpan::new(format!("   {}", said.at.clock())).tone(Tone::Neutral),
+            TextSpan::new(if said.from >= HELPER {
+                format!("   automated   {}", said.at.clock())
+            } else {
+                format!("   {}", said.at.clock())
+            })
+            .tone(Tone::Neutral),
         ]));
     }
-    if let Some(quoted) = said
-        .reply_to
-        .and_then(|id| chat.said.iter().find(|m| m.id == id))
-    {
-        let words = parse_markdown(&quoted.text).plain_text(90);
-        bubble = bubble.with_quote(RichText::new([
-            TextSpan::new(format!("{}: ", data.person(quoted.from).first()))
-                .weight(FontWeight::SemiBold),
-            TextSpan::new(words).tone(Tone::Neutral),
-        ]));
+    let mut source = None;
+    if let Some(answers) = said.reply_to {
+        match chat.said.iter().find(|m| m.id == answers) {
+            Some(quoted) => {
+                let words = parse_markdown(&quoted.text).plain_text(90);
+                let card = Card::new()
+                    .with_variant(CardVariant::Dense)
+                    .with_title(data.person(quoted.from).name)
+                    .with_subtitle(words)
+                    .with_subtitle_lines(2)
+                    .with_action(true);
+                let card = shared(card);
+                bubble = bubble.with_quote(card.clone());
+                source = Some((answers, card));
+            }
+            None => {
+                let gone = Text::new("The message it answers was deleted.");
+                bubble = bubble.with_quote(gone.tone(Tone::Neutral));
+            }
+        }
     }
     let mut foot = vec![];
     if said.edited {
@@ -126,6 +181,7 @@ fn message(data: &Data, chat: &Chat, id: u64, rows: &Rows) -> Option<Box<dyn Wid
     let mut items = vec![
         MenuItem::action("reply", "Reply"),
         MenuItem::action("like", "React with 👍"),
+        MenuItem::action("sign", "React with another emoji"),
         MenuItem::action("copy", "Copy text"),
     ];
     if mine {
@@ -136,7 +192,7 @@ fn message(data: &Data, chat: &Chat, id: u64, rows: &Rows) -> Option<Box<dyn Wid
     let menu = shared(ContextMenu::new(bubble, items));
     let button =
         |icon, name: &str| shared(IconButton::new(icon, name).with_size(IconButtonSize::Sm));
-    let like = button(IconName::Smile, "React with 👍");
+    let like = button(IconName::Smile, "React with an emoji");
     let reply = button(IconName::Reply, "Reply");
     let tools = Row::new()
         .with_gap(s.s0_5)
@@ -164,6 +220,7 @@ fn message(data: &Data, chat: &Chat, id: u64, rows: &Rows) -> Option<Box<dyn Wid
         files,
         signs,
         words,
+        source,
     };
     rows.borrow_mut().insert(id, controls);
     let line = Container::new(line).with_padding(Insets {
@@ -195,6 +252,43 @@ enum Writing {
     Change(u64),
 }
 
+type Field = Completion<Composer>;
+/// What can be typed after a slash at the beginning of a message.
+const SLASH: [(&str, &str, IconName); 6] = [
+    ("meet", "Plan an event", IconName::Calendar),
+    ("note", "Start a note", IconName::Note),
+    ("picture", "Attach a picture", IconName::Picture),
+    (
+        "busy",
+        "Show everybody that you are busy",
+        IconName::BellOff,
+    ),
+    (
+        "here",
+        "Show everybody that you are available",
+        IconName::Bell,
+    ),
+    ("quiet", "No alerts from this chat", IconName::VolumeOff),
+];
+/// Where a name or a command begins before the caret, and what is typed of it.
+fn asked(text: &str, caret: usize) -> Option<(usize, bool, String)> {
+    let end = text.char_indices().nth(caret).map_or(text.len(), |c| c.0);
+    let before = &text[..end];
+    if let Some(command) = before.strip_prefix('/') {
+        let typed = !command.contains(char::is_whitespace);
+        return typed.then(|| (0, true, command.to_lowercase()));
+    }
+    let start = before.rfind('@')?;
+    let word = before[..start].chars().next_back();
+    let query = &before[start + 1..];
+    let name = !query.contains('\n') && query.chars().count() <= 40;
+    let fits = name && word.is_none_or(char::is_whitespace);
+    fits.then(|| (start, false, query.to_lowercase()))
+}
+
+fn field(emoji: &Shared<IconButton>) -> Field {
+    Completion::new(composer().with_tool(emoji.clone())).with_tab_accept(true)
+}
 fn composer() -> Composer {
     Composer::new(ComposerStyle::Minimal)
         .with_placeholder("Write a message")
@@ -218,9 +312,24 @@ pub struct Chats {
     writing: Writing,
     about: Slot,
     stop: Shared<IconButton>,
-    composer: Shared<Composer>,
-    drafts: HashMap<&'static str, (Composer, Writing)>,
-    before_edit: HashMap<&'static str, (Composer, Writing)>,
+    composer: Shared<Field>,
+    emoji: Shared<IconButton>,
+    picker: Option<Picker>,
+    recent: Vec<String>,
+    start: Shared<IconButton>,
+    starting: Option<NewChat>,
+    /// A command that asks for a dialog as soon as the window is at hand.
+    asked: Option<&'static str>,
+    typing: Slot,
+    members: Shared<List>,
+    helpers: Shared<Button>,
+    /// The message a quote or a search led to, for a moment.
+    marked: Rc<Cell<Option<u64>>>,
+    marked_ms: f32,
+    /// Whether the chat has no message yet.
+    blank: bool,
+    drafts: HashMap<&'static str, (Field, Writing)>,
+    before_edit: HashMap<&'static str, (Field, Writing)>,
     info: Shared<IconButton>,
     details: Slot,
     mute: Shared<Switch>,
@@ -248,7 +357,11 @@ impl Chats {
         let history_slot = slot(Space::fill());
         let offline = slot(Space::fixed(0., 0.));
         let about = slot(Space::fixed(0., 0.));
-        let composer = shared(composer());
+        let quiet = |icon, name| IconButton::new(icon, name).with_variant(ButtonVariant::Ghost);
+        let emoji = shared(quiet(IconName::Smile, "Add an emoji"));
+        let composer = shared(field(&emoji));
+        let start = shared(IconButton::new(IconName::Edit, "New chat"));
+        let typing = slot(Space::fixed(0., 0.));
         let details = slot(Space::fill());
         let info = shared(IconButton::new(IconName::Info, "Show who takes part"));
         let chats = Column::new()
@@ -264,10 +377,29 @@ impl Chats {
             .with_gap(0.)
             .push_sized(offline.clone(), rest())
             .push_sized(history_slot.clone(), Sizing::fill())
-            .push_sized(padded(below, s.s4, s.s3), rest());
+            // Always there, so nothing moves when somebody begins to write.
+            .push_sized(
+                padded(typing.clone(), s.s5, 0.),
+                rest().with_height(Length::Fixed(s.s5)),
+            )
+            .push_sized(
+                Container::new(below)
+                    .with_padding(Insets {
+                        top: 0.,
+                        right: s.s4,
+                        bottom: s.s3,
+                        left: s.s4,
+                    })
+                    .with_fill(),
+                rest(),
+            );
         let columns = shared(
             PageColumns::new()
-                .column(PageColumn::new("Chat", chats).with_width(260., 320., 440.))
+                .column(
+                    PageColumn::new("Chat", chats)
+                        .with_width(260., 320., 440.)
+                        .with_tools(start.clone()),
+                )
                 .column(
                     PageColumn::new("", talk)
                         .with_width(360., 640., 1_200.)
@@ -302,6 +434,24 @@ impl Chats {
                     .with_size(IconButtonSize::Sm),
             ),
             composer,
+            emoji,
+            picker: None,
+            recent: ["👍", "🎉", "👀"].map(Into::into).into(),
+            start,
+            starting: None,
+            asked: None,
+            typing,
+            members: shared(
+                List::new(vec![])
+                    .with_label("Who takes part")
+                    .with_variant(ListVariant::Plain),
+            ),
+            helpers: shared(
+                Button::new("Automated participants").with_variant(ButtonVariant::Secondary),
+            ),
+            marked: Rc::default(),
+            marked_ms: 0.,
+            blank: false,
             drafts: HashMap::new(),
             before_edit: HashMap::new(),
             info,
@@ -323,7 +473,7 @@ impl Chats {
             let (next, writing) = self
                 .drafts
                 .remove(id)
-                .unwrap_or_else(|| (composer(), Writing::New));
+                .unwrap_or_else(|| (field(&self.emoji), Writing::New));
             let previous = std::mem::replace(&mut *self.composer.borrow_mut(), next);
             if !self.open.is_empty() {
                 self.drafts.insert(self.open, (previous, self.writing));
@@ -333,13 +483,15 @@ impl Chats {
             let data = store.borrow();
             let Some(chat) = data.chat(id) else { return };
             let (from, rows) = (store.clone(), self.rows.clone());
+            self.marked.set(None);
+            let marked = self.marked.clone();
             let make = move |line: &Line| -> Box<dyn Widget> {
                 let data = from.borrow();
                 match *line {
                     Line::Day(day) => day_line(day),
                     Line::Said(message_id) => data
                         .chat(id)
-                        .and_then(|chat| message(&data, chat, message_id, &rows))
+                        .and_then(|chat| message(&data, chat, message_id, &rows, marked.get()))
                         .unwrap_or_else(|| Box::new(Space::fixed(0., 0.))),
                 }
             };
@@ -348,7 +500,13 @@ impl Chats {
                 .with_label(format!("Messages in {}", chat.title))
                 .with_reading_position(ReadingPosition::open(unread.map(Line::Said)));
             let history = shared(history);
-            put(&self.history_slot, history.clone());
+            self.blank = chat.said.is_empty();
+            if self.blank {
+                let hello = EmptyState::new("Say hello", "This is the beginning of the chat.");
+                put(&self.history_slot, hello);
+            } else {
+                put(&self.history_slot, history.clone());
+            }
             self.history = Some(history);
             self.known = chat.said.len();
             let mut columns = self.columns.borrow_mut();
@@ -356,12 +514,92 @@ impl Chats {
             drop((columns, data));
             self.write(writing);
         }
-        if let (Some(message), Some(history)) = (at, &self.history) {
-            history
-                .borrow_mut()
-                .scroll_to(&Line::Said(message), RowAlign::Center);
+        if let Some(message) = at {
+            self.lead_to(message);
         }
         store.borrow_mut().changed();
+    }
+    /// Brings a message into view and marks it for a moment.
+    fn lead_to(&mut self, message: u64) {
+        let Some(history) = &self.history else { return };
+        let mut history = history.borrow_mut();
+        let before = self.marked.replace(Some(message));
+        self.marked_ms = 2_500.;
+        for id in before.into_iter().chain([message]) {
+            history.invalidate(&Line::Said(id));
+        }
+        history.scroll_to(&Line::Said(message), RowAlign::Center);
+    }
+    /// Offers names after an at sign and commands after a slash.
+    fn offer(&mut self) {
+        let mut field = self.composer.borrow_mut();
+        let editor = field.editor().editor();
+        let found = asked(editor.value(), editor.caret());
+        let Some((start, command, query)) = found else {
+            field.dismiss();
+            return;
+        };
+        let end = start + 1 + query_len(editor.value(), start, editor.caret());
+        let Some(ticket) = field.begin(start..end) else {
+            return;
+        };
+        let data = self.desk.store.borrow();
+        let items: Vec<_> = if command {
+            let fitting = SLASH.iter().filter(|c| c.0.starts_with(&query));
+            let row = |c: &(&str, &str, IconName)| {
+                Suggestion::new(c.0, format!("/{}", c.0))
+                    .with_icon(c.2)
+                    .with_detail(c.1)
+            };
+            fitting
+                .map(|c| CompletionItem::from_suggestion(row(c)))
+                .collect()
+        } else {
+            let Some(chat) = data.chat(self.open) else {
+                return;
+            };
+            let all = data.askable(chat).into_iter().map(|p| (p, data.person(p)));
+            let fits = |p: &&(usize, &Person)| {
+                let name = p.1.name.to_lowercase();
+                name.starts_with(&query) || name.split(' ').any(|word| word.starts_with(&query))
+            };
+            let all: Vec<_> = all.collect();
+            all.iter()
+                .filter(fits)
+                .map(|(p, who)| {
+                    let face = Avatar::new(who.name).with_status(status(who.presence));
+                    let row = Suggestion::new(p.to_string(), who.name)
+                        .with_avatar(face)
+                        .with_detail(who.role);
+                    CompletionItem::from_suggestion(row).with_text(format!("@{} ", who.name))
+                })
+                .collect()
+        };
+        field.supply(ticket, items);
+    }
+    /// Does what was chosen after a slash.
+    fn command(&mut self, name: &str) {
+        let presence = match name {
+            "meet" => return self.desk.go(Target::Command("event")),
+            "note" => return self.desk.go(Target::Command("note")),
+            "picture" => {
+                let mut field = self.composer.borrow_mut();
+                field.editor_mut().add_attachment("Room three.png");
+                return;
+            }
+            "quiet" => {
+                self.mute.borrow_mut().set_checked(true);
+                self.desk.say("No alerts from this chat", None);
+                return;
+            }
+            "busy" => Presence::Busy,
+            _ => Presence::Here,
+        };
+        let mut data = self.desk.store.borrow_mut();
+        let was = std::mem::replace(&mut data.people[ME].presence, presence);
+        let undo = data.undoable(move |data| data.people[ME].presence = was);
+        let words = format!("You are shown as: {}", presence.words());
+        self.desk.say(words, Some(undo));
     }
     /// A chat counts as read once it is on the screen, not when it is only ready behind another.
     fn read_what_is_shown(&self) {
@@ -425,10 +663,11 @@ impl Chats {
             "edit" => {
                 if let Some(text) = text() {
                     if !matches!(self.writing, Writing::Change(_)) {
-                        let draft = std::mem::replace(&mut *self.composer.borrow_mut(), composer());
+                        let next = field(&self.emoji);
+                        let draft = std::mem::replace(&mut *self.composer.borrow_mut(), next);
                         self.before_edit.insert(self.open, (draft, self.writing));
                     }
-                    self.composer.borrow_mut().set_value(text);
+                    self.composer.borrow_mut().editor_mut().set_value(text);
                     self.write(Writing::Change(message));
                 }
             }
@@ -465,7 +704,7 @@ impl Chats {
             }
         };
         drop(data);
-        self.composer.borrow_mut().set_value("");
+        self.composer.borrow_mut().editor_mut().set_value("");
         self.write(Writing::New);
         if let (Some(_), Some(history)) = (sent, self.history.clone()) {
             self.refresh_history(&history);
@@ -477,6 +716,10 @@ impl Chats {
         let Some(chat) = data.chat(self.open) else {
             return;
         };
+        if self.blank && !chat.said.is_empty() {
+            self.blank = false;
+            put(&self.history_slot, history.clone());
+        }
         let mut history = history.borrow_mut();
         history.set_keys(lines(chat));
         let seen: Vec<_> = self.rows.borrow().keys().copied().collect();
@@ -491,30 +734,35 @@ impl Chats {
     }
     fn details(&self, data: &Data, chat: &Chat) -> impl Widget + 'static {
         let s = space();
-        let mut people = Column::new().with_gap(s.s3);
-        for &i in &chat.people {
+        let mut people = self.members.borrow_mut();
+        let everybody = || {
+            let me = chat.people.contains(&ME).then_some(ME);
+            me.into_iter().chain(data.askable(chat))
+        };
+        let rows = everybody().map(|i| {
             let person = data.person(i);
-            let words = Column::new()
-                .with_gap(0.)
-                .push(Text::new(person.name).weight(FontWeight::Medium))
-                .push(
-                    Text::new(format!("{}, {}", person.role, person.presence.words()))
-                        .tone(Tone::Neutral),
-                );
-            people = people.push(
-                Row::new()
-                    .with_gap(s.s3)
-                    .push(Avatar::new(person.name).with_status(status(person.presence)))
-                    .push_sized(words, rest()),
-            );
+            let about = if i >= HELPER {
+                person.role.to_owned()
+            } else {
+                format!("{}, {}", person.role, person.presence.words())
+            };
+            ListRowItem::new(i.to_string(), person.name).with_description(about)
+        });
+        people.set_items(rows.collect());
+        for i in everybody() {
+            let person = data.person(i);
+            let face = Avatar::new(person.name).with_status(status(person.presence));
+            people.set_row_avatar(&i.to_string(), face);
         }
+        drop(people);
         let all = Column::new()
             .with_gap(s.s5)
             .push(Text::new(chat.topic).tone(Tone::Neutral))
             .push(FormRow::new("Quiet", self.mute.clone()).with_description("No alerts, no number"))
             .push(FormRow::new("Keep at the top", self.pin.clone()))
             .push(SectionTitle::new(format!("{} people", chat.people.len())))
-            .push(people);
+            .push_sized(self.members.clone(), rest())
+            .push(self.helpers.clone());
         padded(all, s.s4, s.s2)
     }
 }
@@ -531,9 +779,95 @@ pub fn status(presence: Presence) -> AvatarStatus {
     }
 }
 
+fn writes(words: String) -> Text {
+    Text::new(words).tone(Tone::Neutral).with_scale(0.9)
+}
+/// The bytes between the sign at `start` and the caret.
+fn query_len(text: &str, start: usize, caret: usize) -> usize {
+    let end = text.char_indices().nth(caret).map_or(text.len(), |c| c.0);
+    end - start - 1
+}
+/// Lets answers arrive while time goes by, whatever screen is in front.
+pub fn advance(desk: &Desk, root: &mut Root, event: &Event) {
+    let mut data = desk.store.borrow_mut();
+    if !data.online || data.coming.is_empty() {
+        return;
+    }
+    if let Event::Tick { dt_ms } = event {
+        data.wait_for_answers(*dt_ms);
+        root.repaint();
+    }
+    root.request_tick();
+}
+
 impl Screen for Chats {
-    fn react(&mut self, _root: &mut Root, _event: &Event) {
+    fn react(&mut self, root: &mut Root, event: &Event) {
         self.read_what_is_shown();
+        let asked = self.asked.take();
+        if self.start.borrow_mut().was_clicked() || asked == Some("chat") {
+            self.starting = Some(NewChat::open(root, &self.desk));
+        }
+        if let Some(id) = NewChat::react(&mut self.starting, root, &self.desk) {
+            self.show(id, None);
+            self.columns.borrow_mut().show(1);
+            root.focus(self.composer.id());
+        }
+        if self.emoji.borrow_mut().was_clicked() || asked == Some("emoji") {
+            self.picker = Some(Picker::open(root, Purpose::Write, &self.recent));
+        }
+        if let Some((purpose, sign)) = Picker::react(&mut self.picker, root) {
+            emoji::remember(&mut self.recent, &sign);
+            match purpose {
+                Purpose::Write => {
+                    self.composer.borrow_mut().editor_mut().insert(&sign);
+                    root.focus(self.composer.id());
+                }
+                Purpose::React(id) => {
+                    self.desk.store.borrow_mut().react(self.open, id, &sign);
+                }
+            }
+        }
+        let chosen = self.composer.borrow_mut().take_intent();
+        if let Some(intent) = chosen {
+            if SLASH.iter().any(|c| c.0 == intent.key) {
+                self.composer.borrow_mut().editor_mut().set_value("");
+                self.command(&intent.key);
+            }
+        }
+        self.offer();
+        if let (Some(id), Event::Tick { dt_ms }) = (self.marked.get(), event) {
+            self.marked_ms -= dt_ms;
+            if self.marked_ms <= 0. {
+                self.marked.set(None);
+                if let Some(history) = &self.history {
+                    history.borrow_mut().invalidate(&Line::Said(id));
+                }
+                root.repaint();
+            }
+        }
+        if self.marked.get().is_some() {
+            root.request_tick();
+        }
+        if self.members.borrow_mut().was_activated() {
+            let list = self.members.borrow();
+            let who = list.selected_index().and_then(|i| {
+                let data = self.desk.store.borrow();
+                let chat = data.chat(self.open)?;
+                let me = chat.people.contains(&ME).then_some(ME);
+                me.into_iter().chain(data.askable(chat)).nth(i)
+            });
+            match who {
+                Some(who) if who >= HELPER => {
+                    let of = (who - HELPER) as u64;
+                    self.desk.go(Target::Page("participants", of));
+                }
+                Some(who) => self.desk.go(Target::Person(who)),
+                None => {}
+            }
+        }
+        if self.helpers.borrow_mut().was_clicked() {
+            self.desk.go(Target::Page("participants", 0));
+        }
         if self.list.borrow_mut().was_activated() {
             let row = self.list.borrow().selected_index();
             if let Some(&id) = row.and_then(|i| self.order.get(i)) {
@@ -563,7 +897,7 @@ impl Screen for Chats {
             self.desk.store.borrow_mut().set_online(true);
             self.desk.say("Connected again. What waited is sent.", None);
         }
-        let action = self.composer.borrow_mut().take_action();
+        let action = self.composer.borrow_mut().editor_mut().take_action();
         match action {
             Some(ComposerAction::Send(submission)) => self.send(submission),
             Some(ComposerAction::Attach) if matches!(self.writing, Writing::Change(_)) => {
@@ -571,16 +905,23 @@ impl Screen for Chats {
             }
             Some(ComposerAction::Attach) => {
                 let mut composer = self.composer.borrow_mut();
-                composer.add_attachment("Room three.png");
+                composer.editor_mut().add_attachment("Room three.png");
             }
             _ => {}
         }
         let mut wanted = vec![];
+        let mut source = None;
+        let mut react = None;
         for (&id, row) in self.rows.borrow().iter() {
             if let Some(action) = row.menu.borrow_mut().take_action() {
                 wanted.push((id, action));
             }
-            for (button, action) in [(&row.like, "like"), (&row.reply, "reply")] {
+            if let Some((of, card)) = &row.source {
+                if card.borrow_mut().was_clicked() {
+                    source = Some(*of);
+                }
+            }
+            for (button, action) in [(&row.like, "sign"), (&row.reply, "reply")] {
                 if button.borrow_mut().was_clicked() {
                     wanted.push((id, action.into()));
                 }
@@ -609,7 +950,17 @@ impl Screen for Chats {
             }
         }
         for (id, action) in wanted {
+            if action == "sign" {
+                react = Some(id);
+            }
             self.act(id, &action);
+        }
+        if let Some(message) = source {
+            self.lead_to(message);
+            root.request_tick();
+        }
+        if let Some(message) = react {
+            self.picker = Some(Picker::open(root, Purpose::React(message), &self.recent));
         }
         let set = (
             self.mute.borrow().is_checked(),
@@ -691,6 +1042,17 @@ impl Screen for Chats {
                 .push(self.connect.clone());
             put(&self.offline, padded(row, s.s4, s.s2));
         }
+        let names: Vec<_> = data.writing_in(self.open);
+        let names: Vec<_> = names.iter().map(|&p| data.person(p).first()).collect();
+        match names[..] {
+            [] => put(&self.typing, Space::fixed(0., 0.)),
+            [one] => put(&self.typing, writes(format!("{one} is writing…"))),
+            [one, other] => put(
+                &self.typing,
+                writes(format!("{one} and {other} are writing…")),
+            ),
+            _ => put(&self.typing, writes("Several people are writing…".into())),
+        }
         if let Some(chat) = data.chat(self.open) {
             self.shown_settings = (chat.muted, chat.pinned);
             self.mute.borrow_mut().set_checked(chat.muted);
@@ -708,21 +1070,7 @@ impl Screen for Chats {
                 self.show(id, message);
                 self.columns.borrow_mut().show(1);
             }
-            Target::Person(person) => {
-                let data = self.desk.store.borrow();
-                let mut chats = data.chats.iter();
-                let id = chats
-                    .find(|c| !c.group && c.people.contains(&person))
-                    .map(|c| c.id);
-                drop(data);
-                match id {
-                    Some(id) => {
-                        self.show(id, None);
-                        self.columns.borrow_mut().show(1);
-                    }
-                    None => self.desk.say("You have no chat with this person yet", None),
-                }
-            }
+            Target::Command(command) => self.asked = Some(command),
             _ => {}
         }
     }

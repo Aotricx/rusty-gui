@@ -366,6 +366,7 @@ impl Search {
                     Target::Command("event") => IconName::Calendar,
                     Target::Command("note") => IconName::Note,
                     Target::Command("theme") => IconName::Palette,
+                    Target::Command("chat") => IconName::Chat,
                     Target::Command(_) => IconName::Laptop,
                 };
                 let title = match hit.target {

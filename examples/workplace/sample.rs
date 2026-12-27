@@ -116,6 +116,7 @@ fn chats() -> Vec<Chat> {
         "@Ada can you bring the plan to the review at 11? I would like to look at the ship model \
          first.",
     );
+    ask.reply_to = Some(plan_id);
     ask.reactions = vec![("👀".into(), vec![1])];
     long.push(ask);
     long.push(said(
@@ -1087,6 +1088,7 @@ pub fn sample() -> Data {
         ),
         person("Barbara Liskov", "Sound", "barbara@example.com", Here),
     ];
+    data.helpers = super::participants::sample();
     data.chats = chats();
     data.folders = folders();
     data.mails = mails();

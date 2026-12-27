@@ -9,6 +9,18 @@ Opening it again starts a fresh day with the sample data.
 Each conversation keeps its own text, attachments and reply. You can leave a message
 unfinished, write in another room and return to send the original with its files.
 
+- **New chat** takes one or more names. With one person it opens the chat you already have.
+- `@` offers everybody in the chat, people and automated participants. `/` at the beginning
+  of a message offers commands, as `/meet`, `/note` and `/busy`. Enter or Tab chooses.
+- The smile beside the text adds an emoji, the one on a message is a reaction. Both begin
+  with the ones you used last.
+- Press the quote in an answer to go to the message it answers, which is marked for a moment.
+- A message that ends with a question mark gets an answer from the person you name, or
+  from somebody who is here. The line above the text tells who is writing.
+- Press a person in the details to see who they are, what you share, and to write to them.
+- **Automated participants** in the details lists the programs that take part. Choose for
+  each which chats it answers in and what it may do there.
+
 ## Mail
 
 Use **Undo** on the sent message to put your latest text and attachments into Drafts.

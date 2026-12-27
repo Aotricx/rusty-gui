@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **A `Composer` and a `PromptInput` can stand in a `Completion`**, which offers names after an `@` or commands after a `/` while a message is written. `insert` puts an emoji where the caret stands and `editor` tells the caret.
+- **`Composer::with_tool`** adds a button of the application beside the one for files.
+- **A draft put back into a `PromptInput` is continued at its end.** Typing went in front of it.
+- **`MessageBubble::with_marked`** marks the message a quote or a search led to.
 - **A screen reader reads the words of a `MarkdownView`** and not only its links and boxes.
 - **A `CodeBlock` with lines wider than itself shows a mark at its lower edge** for how far they go, which on a phone nothing told.
 - **`SearchField::with_results`** keeps Up, Down and Enter for the list of results below, and `take_key` tells them, so the choice moves while the person goes on typing.

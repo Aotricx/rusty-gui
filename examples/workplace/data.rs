@@ -2,6 +2,7 @@
 //! the tests of the example ask here whether something really happened.
 //!
 //! People, texts and addresses are made up.
+use super::participants::HELPER;
 use rusty_gui::civil::{CivilDateTime, civil_from_days, days_from_civil};
 use std::{cell::RefCell, rc::Rc};
 
@@ -429,6 +430,17 @@ pub struct Found {
     pub target: Target,
 }
 
+/// An answer on its way.
+#[derive(Clone, Debug)]
+pub struct Coming {
+    pub chat: &'static str,
+    pub from: usize,
+    pub text: String,
+    /// Until the person begins to write, and until the answer is there.
+    pub begins_ms: f32,
+    pub ready_ms: f32,
+}
+
 pub struct Data {
     pub people: Vec<Person>,
     pub chats: Vec<Chat>,
@@ -442,6 +454,10 @@ pub struct Data {
     pub connections: Vec<Connection>,
     pub extensions: Vec<Extension>,
     pub settings: Settings,
+    /// Programs that take part in chats.
+    pub helpers: super::participants::Helpers,
+    /// Answers that somebody is about to write.
+    pub coming: Vec<Coming>,
     pub online: bool,
     /// Counts every change, so a screen knows when to show itself anew.
     pub revision: u64,
@@ -463,6 +479,8 @@ impl Data {
             threads: vec![],
             connections: vec![],
             extensions: vec![],
+            helpers: Default::default(),
+            coming: vec![],
             settings: Settings {
                 text: 1.,
                 desktop_alerts: true,
@@ -524,6 +542,10 @@ impl Data {
         &self.people[ME]
     }
     pub fn person(&self, i: usize) -> &Person {
+        let helper = i.checked_sub(super::participants::HELPER);
+        if let Some(helper) = helper.and_then(|i| self.helpers.0.get(i)) {
+            return &helper.who;
+        }
         self.people.get(i).unwrap_or(&self.people[ME])
     }
 
@@ -545,7 +567,12 @@ impl Data {
     /// Pinned ones first, then by the last message.
     pub fn chats_in_order(&self) -> Vec<&Chat> {
         let mut all: Vec<_> = self.chats.iter().collect();
-        all.sort_by_key(|c| (!c.pinned, std::cmp::Reverse(c.last().map(|s| s.at))));
+        all.sort_by_key(|c| {
+            (
+                !c.pinned,
+                std::cmp::Reverse(c.last().map_or(now(), |s| s.at)),
+            )
+        });
         all
     }
     pub fn send(
@@ -578,6 +605,130 @@ impl Data {
             delivery,
         });
         chat.unread = 0;
+        let chat = chat.id;
+        if delivery == Delivery::Sent {
+            self.expect_answer(chat, text);
+        }
+        self.changed();
+        Some(id)
+    }
+    /// A question gets an answer: from who is named in it, or else from the first who is there.
+    fn expect_answer(&mut self, id: &'static str, text: &str) {
+        const WORDS: [&str; 3] = [
+            "Yes, that works for me.",
+            "Let me look. I tell you before lunch.",
+            "Good question, I will ask in the workshop.",
+        ];
+        if !text.trim_end().ends_with('?') {
+            return;
+        }
+        let Some(chat) = self.chat(id) else { return };
+        let all = self.askable(chat);
+        let named = |&p: &usize| {
+            let who = self.person(p);
+            let at = |name: &str| text.contains(&format!("@{name}"));
+            at(who.name) || at(who.first())
+        };
+        let is_here = |&p: &usize| p < HELPER && self.person(p).presence == Presence::Here;
+        let from = all.iter().copied().find(named);
+        let Some(from) = from.or_else(|| all.iter().copied().find(is_here)) else {
+            return;
+        };
+        let helper = from.checked_sub(HELPER).map(|i| self.helpers.0[i].answer);
+        let answer = helper.unwrap_or(WORDS[chat.said.len() % WORDS.len()]);
+        self.coming.push(Coming {
+            chat: id,
+            from,
+            text: answer.into(),
+            begins_ms: 900.,
+            ready_ms: 3_400.,
+        });
+    }
+    /// Who writes in a chat right now.
+    pub fn writing_in(&self, id: &str) -> Vec<usize> {
+        let coming = self
+            .coming
+            .iter()
+            .filter(|c| c.chat == id && c.begins_ms <= 0.);
+        coming.map(|c| c.from).collect()
+    }
+    /// Lets time go by for the answers on their way.
+    pub fn wait_for_answers(&mut self, ms: f32) {
+        let mut ready = vec![];
+        let mut changed = false;
+        self.coming.retain_mut(|c| {
+            let before = c.begins_ms;
+            c.begins_ms -= ms;
+            c.ready_ms -= ms;
+            changed |= before > 0. && c.begins_ms <= 0.;
+            if c.ready_ms <= 0. {
+                ready.push(c.clone());
+            }
+            c.ready_ms > 0.
+        });
+        for answer in ready {
+            let id = self.id();
+            let Some(chat) = self.chat_mut(answer.chat) else {
+                continue;
+            };
+            let at = chat.last().map_or(now(), |s| s.at.max(now()));
+            chat.unread += 1;
+            chat.said.push(Said {
+                id,
+                from: answer.from,
+                at,
+                text: answer.text,
+                edited: false,
+                reply_to: None,
+                reactions: vec![],
+                files: vec![],
+                delivery: Delivery::Sent,
+            });
+            changed = true;
+        }
+        if changed {
+            self.changed();
+        }
+    }
+    /// The chat with these people. One that is there already is opened again.
+    pub fn start_chat(&mut self, people: &[usize], title: &str) -> Option<&'static str> {
+        let title = title.trim();
+        let mut all = vec![ME];
+        all.extend(people.iter().copied().filter(|&p| p != ME));
+        all.sort_unstable();
+        all.dedup();
+        let group = all.len() > 2;
+        let known = self.chats.iter().find(|c| {
+            let mut theirs = c.people.clone();
+            theirs.sort_unstable();
+            theirs == all && (!group || title.is_empty() || c.title == title)
+        });
+        if let Some(chat) = known {
+            return Some(chat.id);
+        }
+        let others = || all.iter().filter(|&&p| p != ME).map(|&p| self.person(p));
+        let first = others().next()?;
+        let (title, topic) = match (group, title.is_empty()) {
+            (false, _) => (first.name.to_owned(), first.role),
+            (true, false) => (title.to_owned(), ""),
+            (true, true) => {
+                let names: Vec<_> = others().map(Person::first).collect();
+                (names.join(", "), "")
+            }
+        };
+        // Chats are never removed, so their names may stay as long as the app.
+        let id: &'static str = format!("chat-{}", self.id()).leak();
+        self.chats.push(Chat {
+            id,
+            title,
+            topic,
+            people: all,
+            group,
+            said: vec![],
+            unread: 0,
+            muted: false,
+            pinned: false,
+        });
         self.changed();
         Some(id)
     }
@@ -1321,7 +1472,8 @@ pub const PLACES: &[(&str, &str)] = &[
     ("notifications", "Notifications"),
 ];
 /// The key, the name, and the letter that calls it together with Cmd or Ctrl and Shift.
-pub const COMMANDS: [(&str, &str, &str); 5] = [
+pub const COMMANDS: [(&str, &str, &str); 6] = [
+    ("chat", "Start a chat", "C"),
     ("compose", "Write a mail", "M"),
     ("event", "Plan an event", "E"),
     ("note", "Start a note", "N"),

@@ -47,6 +47,7 @@ fn cancelling_a_chat_edit_brings_back_the_unsent_message() {
         Key::ArrowDown,
         Key::ArrowDown,
         Key::ArrowDown,
+        Key::ArrowDown,
         Key::Enter,
     ] {
         host.press_key(key);
