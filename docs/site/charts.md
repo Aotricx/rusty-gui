@@ -1,0 +1,37 @@
+# Charts that answer a question
+
+```demo
+route: charts
+title: Charts that answer a question
+size: l
+caption: Tap a row or use the arrow keys to inspect it.
+```
+
+| You want to know | Use |
+| --- | --- |
+| Who is furthest from their goal? | [Goals](#goals) |
+
+Each `SeriesChart` exposes a table with named cells for screen readers. Give a large chart a finite height to page through the data without a second scroll area. Only visible rows are laid out and painted. Page Up, Page Down or the header arrows turn pages. Home and End jump to the ends. Read `active()` for the current selection and `take_pressed()` for activation. Both return the original zero-based index.
+
+Values use regional separators and round to two decimal places. Override with `with_separators(group, decimal)`, append `with_unit("kg")`, or supply the whole value using `with_format`.
+
+## Goals
+
+See what each group still needs and which groups have already reached their goal.
+
+```shot
+name: widget-goals
+frame: window
+alt: Funds raised with the largest gaps first, checks beside reached goals and one group without a goal
+```
+
+```rust
+use rusty_gui::SeriesChart;
+
+let chart = SeriesChart::goals("Funds raised", [
+    ("Harbor", 63000., Some(90000.)),
+    ("West", 78000., None),
+]).with_format(|v| format!("€{:.1}k", v / 1000.)).most_behind_first();
+```
+
+Tap a group or use the arrows and Enter to open its details in your app. A missing goal leaves the bar intact. Negative or nonfinite values count as missing.

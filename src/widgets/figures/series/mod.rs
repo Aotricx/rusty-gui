@@ -296,19 +296,23 @@ impl SeriesChart {
                 let note = Rect::new(r.right() - width, r.y, width, r.height);
                 r.width = (r.width - width - s.s2).max(0.);
                 if mark.gap() == Some(0.) {
-                    let mid = note.center();
+                    let mid = Point::new(note.right() - s.s2, note.center().y);
                     let a = Point::new(mid.x - s.s1, mid.y);
                     let b = Point::new(mid.x, mid.y + s.s1);
                     c.draw_line(a, b, s.s0_5, p.muted);
                     c.draw_line(b, Point::new(mid.x + s.s2, mid.y - s.s1), s.s0_5, p.muted);
                 } else {
+                    let text = mark.note(&self.numbers);
+                    let w = font::measure_text(&text, t.type_scale.label, FontWeight::Medium)
+                        .width
+                        .min(note.width);
                     label(
                         c,
-                        note,
-                        &mark.note(&self.numbers),
+                        Rect::new(note.right() - w, note.y, w, note.height),
+                        &text,
                         t.type_scale.label,
                         p.muted,
-                        true,
+                        false,
                     );
                 }
             }
