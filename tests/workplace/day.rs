@@ -127,3 +127,52 @@ fn send_checks_both_recipient_fields_including_unfinished_addresses() {
         assert!(there(&mut host, "Subject"));
     }
 }
+
+#[test]
+fn phone_back_saves_the_draft_before_leaving_mail() {
+    use rusty_gui::{AccessAction, AccessActionKind, BackPhase};
+    let (mut host, store) = start("compose", Theme::default_light(), true);
+    press(&mut host, "Subject");
+    host.type_text("Back tomorrow");
+    let tree = host.accessibility_tree();
+    let page = tree
+        .iter()
+        .find(|n| n.actions.contains(&AccessActionKind::Back))
+        .unwrap();
+    host.perform_accessibility_action(page.id, &AccessAction::Back(BackPhase::Done));
+    settle(&mut host);
+    assert!(there(&mut host, "More"));
+    assert!(
+        store
+            .borrow()
+            .mails
+            .iter()
+            .any(|m| m.folder == "drafts" && m.subject == "Back tomorrow")
+    );
+}
+
+#[test]
+fn unfinished_mail_survives_opening_another_message_and_undoing_discard() {
+    let (mut host, store) = wide("compose");
+    press(&mut host, "Subject");
+    host.type_text("Not ready");
+    press(&mut host, "Radia Perlman");
+    assert!(
+        store
+            .borrow()
+            .mails
+            .iter()
+            .any(|m| m.folder == "drafts" && m.subject == "Not ready")
+    );
+    press(&mut host, "Write a mail");
+    press(&mut host, "Attach a file");
+    press(&mut host, "Throw this draft away");
+    press(&mut host, "Undo");
+    assert!(
+        store
+            .borrow()
+            .mails
+            .iter()
+            .any(|m| m.folder == "drafts" && !m.files.is_empty())
+    );
+}

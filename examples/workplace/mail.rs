@@ -12,6 +12,7 @@ struct Shown {
 }
 struct Editor {
     draft: Draft,
+    attached: Vec<Attached>,
     to: Shared<TagInput>,
     cc: Shared<TagInput>,
     subject: Shared<TextBox>,
@@ -34,6 +35,7 @@ impl Editor {
             cc: tags(&self.cc),
             subject: self.subject.borrow().value().trim().to_owned(),
             body: body.trim().to_owned(),
+            files: self.attached.clone(),
             ..self.draft.clone()
         }
     }
@@ -387,6 +389,7 @@ impl Mails {
             send: main_button("Send"),
             attach: shared(IconButton::new(IconName::Attachment, "Attach a file")),
             discard: shared(IconButton::new(IconName::Trash, "Throw this draft away")),
+            attached: draft.files.clone(),
             draft,
         };
         drop(data);
@@ -425,7 +428,7 @@ impl Mails {
             return;
         };
         let draft = editor.draft();
-        if draft != editor.draft && (!draft.body.is_empty() || !draft.to.is_empty()) {
+        if draft != editor.draft {
             self.desk.store.borrow_mut().save_draft(&draft);
             self.desk.say("Saved as a draft", None);
         }
@@ -516,7 +519,7 @@ impl Mails {
             self.open = None;
             return self.compose(Draft {
                 id: Some(mail.id),
-                answers: None,
+                answers: mail.answers,
                 to: mail.to,
                 cc: mail.cc,
                 subject: mail.subject,
@@ -598,6 +601,11 @@ fn invitation(event: &Appointment, answer: Shared<SegmentedControl>) -> impl Wid
 
 impl Screen for Mails {
     fn react(&mut self, root: &mut Root, _event: &rusty_gui::Event) {
+        let back = self.columns.borrow_mut().take_change();
+        if back.is_some() && self.editor.is_some() {
+            self.keep_draft();
+            self.read();
+        }
         self.show_several();
         let command = self.several.borrow_mut().take_action();
         if let Some(action) = command {
@@ -707,16 +715,15 @@ impl Screen for Mails {
         };
         let removed = editor.files.borrow_mut().take_event();
         if let Some(AttachmentEvent::Remove(name)) = removed {
-            editor.draft.files.retain(|f| f.name != name);
-            let files = attachments(&editor.draft.files, true);
+            editor.attached.retain(|f| f.name != name);
+            let files = attachments(&editor.attached, true);
             editor.files.borrow_mut().set_items(files);
         }
         if editor.attach.borrow_mut().was_clicked() {
             editor
-                .draft
-                .files
+                .attached
                 .push(Attached::new("Lighting plan.pdf", 1_840_000));
-            let files = attachments(&editor.draft.files, true);
+            let files = attachments(&editor.attached, true);
             editor.files.borrow_mut().set_items(files);
         }
         if editor.send.borrow_mut().was_clicked() {
@@ -741,10 +748,14 @@ impl Screen for Mails {
             return;
         }
         if editor.discard.borrow_mut().was_clicked() {
-            let undo = editor
-                .draft
-                .id
-                .and_then(|id| self.desk.store.borrow_mut().move_mail(&[id], "trash"));
+            let draft = editor.draft();
+            let undo = if draft == Draft::default() {
+                None
+            } else {
+                let mut data = self.desk.store.borrow_mut();
+                let id = data.save_draft(&draft);
+                data.move_mail(&[id], "trash")
+            };
             self.editor = None;
             self.desk.say("Draft thrown away", undo);
             self.read();
