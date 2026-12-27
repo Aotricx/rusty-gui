@@ -1708,6 +1708,64 @@ fn macos_offers_only_what_a_node_has() {
     }
 }
 
+#[cfg(target_os = "macos")]
+#[test]
+fn macos_counts_the_whole_list_when_only_five_rows_are_in_view() {
+    use AccessRole as R;
+    use rusty_gui::platform::macos_accessibility::{
+        row_count, row_index, selector_applies, set_attributes,
+    };
+    for (group, item, rows) in [
+        (R::ListBox, R::ListBoxOption, true),
+        (R::List, R::ListItem, true),
+        (R::Tree, R::TreeItem, true),
+        (R::Table, R::Row, true),
+        (R::TabList, R::Tab, false),
+        (R::Menu, R::MenuItem, false),
+    ] {
+        let list = root(
+            (3..=7)
+                .map(|i| {
+                    node(i as u64, "Place").with_semantics(Semantics::new(item).with_place(i, 100))
+                })
+                .collect(),
+        )
+        .with_semantics(Semantics::new(group));
+        let tree = AccessibilityTree::from_layout(&list, None);
+        let first = &tree.root.children[0];
+        assert_eq!(selector_applies("accessibilityRowCount", &tree.root), rows);
+        assert_eq!(selector_applies("accessibilityIndex", first), rows);
+        if rows {
+            assert_eq!(row_count(&tree.root), 100);
+            assert_eq!(row_index(first, &tree), Some(2));
+        }
+        assert_eq!(
+            set_attributes(first),
+            Some([("AXARIAPosInSet", 3), ("AXARIASetSize", 100)])
+        );
+        assert_eq!(set_attributes(&tree.root), None);
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn macos_counts_options_inside_a_group_without_counting_its_heading() {
+    use rusty_gui::platform::macos_accessibility::{row_count, row_index, set_attributes};
+    let group = node(2, "Cities")
+        .with_semantics(Semantics::new(AccessRole::Group))
+        .with_children(vec![
+            node(3, "Spain").with_semantics(Semantics::new(AccessRole::Heading(2))),
+            node(4, "Madrid").with_semantics(Semantics::new(AccessRole::ListBoxOption)),
+            node(5, "Seville").with_semantics(Semantics::new(AccessRole::ListBoxOption)),
+        ]);
+    let list = root(vec![group]).with_semantics(Semantics::new(AccessRole::ListBox));
+    let tree = AccessibilityTree::from_layout(&list, None);
+    let last = tree.find_by_name("Seville").unwrap();
+    assert_eq!(row_count(&tree.root), 2);
+    assert_eq!(row_index(last, &tree), Some(1));
+    assert_eq!(set_attributes(last), None);
+}
+
 /// VoiceOver said the option from before after another was chosen in a pick list, as it asks a
 /// combo box for a text field.
 #[cfg(target_os = "macos")]
