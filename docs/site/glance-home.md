@@ -5,6 +5,7 @@
 | Set the temperature of a room | [`Thermostat`](#thermostat) |
 | Switch, dim and tint a lamp | [`RoomLight`](#roomlight) |
 | See where the power of a house comes from | [`HomeEnergy`](#homeenergy) |
+| Watch and steer how a car charges | [`CarCharge`](#carcharge) |
 
 Every card has a small, a medium and a large layout. `with_size` fixes one. Without
 it the rectangle decides. All values come from your app, and the card reports what a
@@ -160,3 +161,39 @@ are pale. Drag through the day and the picture shows that hour. Let go to come b
 
 `with_format` writes the numbers your way, and `EnergyWords` holds the words. The light
 stands still with reduced motion, and while no power flows the card asks for no frames.
+
+## CarCharge
+
+The body of the car is the gauge: it is filled as far as the battery. Light runs along
+the cable while power flows, and below 15 percent the green turns to amber.
+
+```rust
+use rusty_gui::{CarChange, CarCharge, CarPlug};
+
+let mut car = CarCharge::new("Family car", 62.)
+    .with_plug(CarPlug::Charging)
+    .with_power("11 kW")
+    .with_range("248 km")
+    .with_ready(6 * 60 + 40)
+    .with_limit(80., [50., 100.]);
+
+match car.take_change() {
+    Some(CarChange::Charging(on)) => println!("charge: {on}"),
+    Some(CarChange::Limit(percent)) => println!("up to {percent}%"),
+    None => {}
+}
+```
+
+Small says how full it is and when it is ready. Medium adds the button that starts and
+stops. Large adds the power, the range and a bar with the limit, which goes in steps of
+five percent. The button does nothing without a cable or once the limit is reached.
+
+| Key | On the limit |
+| --- | --- |
+| Up, Right | Five percent more |
+| Down, Left | Five percent less |
+| Home, End | The lowest and the highest limit |
+| Escape | Takes back a drag |
+
+Enter and Space press the button. Power and range are texts of your app, so that miles,
+kilometers and any number format work. `CarWords` holds all other words.
