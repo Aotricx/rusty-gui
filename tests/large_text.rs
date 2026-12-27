@@ -120,3 +120,21 @@ fn the_forecast_shows_both_extremes_and_rain_at_large_text() {
         assert!(words.iter().any(|w| w.0.contains(part)), "{words:?}");
     }
 }
+
+#[test]
+fn the_focused_cue_and_kept_time_stay_readable_together() {
+    let clip = RangeSlider::new(0., 120., 24., 92.)
+        .with_kept_length(true)
+        .with_named_markers([(56., "Wind in the reeds")]);
+    let mut finger = phone(clip, 296., 2.);
+    for key in ["Tab", "PageUp"] {
+        finger.app.buffer(key.len()).copy_from_slice(key.as_bytes());
+        finger.app.event(7, 0., 0., 0., 0., 0);
+    }
+    assert_eq!(finger.app.host.widget.range(), (56., 92.));
+    finger.app.frame();
+    let words = finger.words();
+    for part in ["36 kept", "Wind in the reeds"] {
+        assert!(words.iter().any(|w| w.0.contains(part)), "{words:?}");
+    }
+}
