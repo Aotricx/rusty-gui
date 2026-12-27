@@ -20,7 +20,11 @@ function compiled() {
     return binary;
 }
 
+// On a phone a demo is as high as what it shows, so that the page is all that scrolls.
+const phone = matchMedia('(max-width: 640px)');
+
 async function launch(box, section, label, inline = true) {
+    const fit = inline && phone.matches;
     host ??= import(new URL('host.mjs', runtime));
     const [{ mount }, module] = await Promise.all([host, compiled()]);
     const surface = document.createElement('div');
@@ -29,14 +33,15 @@ async function launch(box, section, label, inline = true) {
     box.append(surface);
     try {
         const app = await mount(surface, module, {
-            route: `${inline && /^(scenes|glance)/.test(section) ? 'inline/' : ''}${section}@${root.dataset.preset}`,
+            route: `${fit ? 'fit/' : inline && /^(scenes|glance)/.test(section) ? 'inline/' : ''}${section}@${root.dataset.preset}`,
             dark: root.dataset.mode === 'dark',
+            fit,
         });
         // The page scrolls past an inline demo until the reader has clicked or tabbed into it.
         if (inline) surface.addEventListener('wheel', event => {
             if (!surface.contains(document.activeElement)) event.stopPropagation();
         }, { capture: true, passive: true });
-        return { surface, stop() { app.destroy(); surface.remove(); } };
+        return { surface, fit, stop() { app.destroy(); surface.remove(); } };
     } catch (error) {
         surface.remove();
         throw error;
@@ -56,7 +61,8 @@ function demo(figure) {
         figure.classList.toggle('is-failed', state === 'failed');
         status.textContent = text;
         toggle.textContent = state === 'live' || state === 'loading' ? 'Stop' : 'Run live';
-        guard.hidden = !(state === 'live' && coarse.matches && !engaged);
+        figure.classList.toggle('is-fit', Boolean(running?.fit));
+        guard.hidden = !(state === 'live' && coarse.matches && !engaged && !running?.fit);
     }
     async function start() {
         // The theme changed while the application was starting: start it once more afterwards.
@@ -81,6 +87,8 @@ function demo(figure) {
         }
     }
     function stop() {
+        // The page must not jump when the picture takes the place of the application.
+        frame.style.minHeight = running?.fit ? `${frame.offsetHeight}px` : '';
         running?.stop();
         running = undefined;
         show('idle', 'Preview');
@@ -109,6 +117,10 @@ function demo(figure) {
         sync();
     }, { rootMargin: '60% 0px' }).observe(figure);
     document.addEventListener('rg:theme', () => { if (running || starting) start(); });
+    phone.addEventListener('change', () => {
+        frame.style.minHeight = '';
+        if (running || starting) start();
+    });
     coarse.addEventListener('change', () => { if (running) show('live', 'Live'); });
     // Readers who asked for less data start a demo themselves.
     held = Boolean(navigator.connection?.saveData);

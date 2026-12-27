@@ -295,14 +295,26 @@ pub fn render(out: &Path) -> Result<(), String> {
         .chain(shelves.iter().map(String::as_str))
     {
         for (mode, name) in MODES {
-            for (width, suffix) in [(1200, ""), (390, "-compact")] {
+            // A phone of 390 less the margins of the page.
+            for (width, suffix) in [(1200, ""), (356, "-compact")] {
                 let inline = section == "scenes" || section.starts_with("glance");
-                let route = format!("{}{section}", if inline { "inline/" } else { "" });
+                let kind = match suffix {
+                    "" if inline => "inline/",
+                    "" => "",
+                    _ => "fit/",
+                };
+                let route = format!("{kind}{section}");
                 let app = gallery::GalleryApp::new(&route, mode);
                 let theme = app.active_theme.clone();
                 let mut host = HeadlessHost::new(app, theme, width, 840, 2., !suffix.is_empty())
                     .with_padding(Insets::all(0.));
                 gallery::settle(&mut host);
+                if !suffix.is_empty() {
+                    // As high as the demo makes itself there.
+                    let room = Constraints::loose(Size::new(width as f32, f32::INFINITY));
+                    host.height = host.widget.measure(room, &host.context()).height as u32;
+                    gallery::settle(&mut host);
+                }
                 save(
                     &mut host,
                     &folder.join(format!("gallery-{section}-{name}{suffix}.png")),

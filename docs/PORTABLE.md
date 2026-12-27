@@ -154,6 +154,12 @@ and an optional theme preset from it, such as `data@ember`, so a host page can
 open the gallery in its own colors. The [documentation site](SITES.md#build-the-documentation-site)
 embeds the gallery this way.
 
+Inside an article an application that scrolls by itself traps the finger of the reader. With
+`fit: true` it is as high as its root measures without a limit, and grows and shrinks with it. The
+page scrolls under a finger and the wheel, while taps and sideways drags reach the application.
+Give the containing element a width and no height. The live examples of the documentation site do
+this on phones.
+
 The optional `compact(width, height, coarse)` callback
 selects touch layout in logical pixels. Set `trustedInput` to ignore synthetic
 surface input, including synthetic events on the accessibility mirror. A paste

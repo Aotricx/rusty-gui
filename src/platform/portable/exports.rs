@@ -70,6 +70,10 @@ macro_rules! export_portable {
                 with(|app| app.resize(w, h, s, c != 0))
             }
             #[unsafe(no_mangle)]
+            extern "C" fn rg_fit(w: f32) -> f32 {
+                with(|app| app.fit_height(w))
+            }
+            #[unsafe(no_mangle)]
             extern "C" fn rg_buffer(n: u32) -> *mut u8 {
                 with_or(std::ptr::null_mut(), |app| {
                     let buf = app.buffer(n as usize);

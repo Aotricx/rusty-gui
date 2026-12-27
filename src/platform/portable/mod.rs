@@ -578,6 +578,24 @@ impl<W: Widget> PortableHost<W> {
         self.dirty = true;
         self.flags()
     }
+    /// The height the whole application needs at a width, so that a page can give it that and
+    /// scroll by itself. It is what the root measures without a limit, and 0 where it has none.
+    #[must_use]
+    pub fn fit_height(&self, width: f32) -> f32 {
+        let edge = self.host.padding;
+        let room = Size::new((width - edge.left - edge.right).max(1.), f32::INFINITY);
+        let ctx = self.host.context();
+        let height = self
+            .host
+            .widget
+            .measure(Constraints::loose(room), &ctx)
+            .height;
+        if height.is_finite() && height > 0. {
+            (height + edge.top + edge.bottom).min(16384.)
+        } else {
+            0.
+        }
+    }
     /// Dispatch an ABI v1 event. Flags: handled 1, paint 2, tick 4, text editor 8, 16 when
     /// the widget copied something the host must write to the system clipboard now, and 32 when
     /// the tick may come 80 ms later instead of with the next picture of the display. That is so

@@ -1221,3 +1221,47 @@ fn the_glance_cards_are_chosen_by_travel_body_and_home() {
     let root = alone.layout();
     assert!(find(&root, "Tabs").is_none() && find(&root, "Travel").is_none());
 }
+
+/// A guide on a phone shows the first samples of a section as high as they are, so that the page is
+/// the only thing that scrolls and no card is cut.
+#[test]
+fn a_demo_on_a_phone_is_as_high_as_its_samples() {
+    let shelves = ["glance-body", "glance-home"];
+    let mut faults = Vec::new();
+    for route in gallery::SECTIONS
+        .map(|(id, ..)| id)
+        .into_iter()
+        .chain(shelves)
+    {
+        for width in [320, 356, 398] {
+            let app = GalleryApp::new(&format!("fit/{route}"), ThemeMode::Light);
+            let theme = app.active_theme.clone();
+            let mut h = Host::new(app, theme, width, 320, 1., true).with_padding(Insets::all(0.));
+            let height = |h: &Host| {
+                let room = Constraints::loose(Size::new(width as f32, f32::INFINITY));
+                h.widget.measure(room, &h.context()).height
+            };
+            for _ in 0..3 {
+                gallery::settle(&mut h);
+                h.height = height(&h) as u32;
+            }
+            let mut fault = |what: &str| faults.push(format!("{route} at {width}: {what}"));
+            let page = find(&h.layout(), "Examples").expect("page").clone();
+            if h.height as f32 != height(&h) || !(200..=2000).contains(&h.height) {
+                fault(&format!("{} and then {}", h.height, height(&h)));
+            }
+            if page.children.last().expect("samples").bounds.bottom() > h.height as f32 {
+                fault("cut");
+            }
+            scroll(&mut h, 200.);
+            let after = find(&h.layout(), "Examples").expect("page").children[0].bounds;
+            if after.y != page.children[0].bounds.y {
+                fault("scrolls");
+            }
+            if let Some(found) = h.audit().first() {
+                fault(&format!("{found:?}"));
+            }
+        }
+    }
+    assert!(faults.is_empty(), "{}", faults.join("\n"));
+}

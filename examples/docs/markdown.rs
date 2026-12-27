@@ -145,6 +145,24 @@ const fn token_class(kind: TokenKind) -> Option<&'static str> {
     })
 }
 
+/// The lines of a Rust example that are meant for readers. A doc test hides a line that begins with
+/// `# ` and writes `##` for one that shall begin with `#`. An attribute has no space there.
+fn shown(tag: &str, code: &str) -> String {
+    if tag.split([',', ' ']).next() != Some("rust") {
+        return code.to_owned();
+    }
+    let lines = code.lines().filter_map(|line| {
+        let text = line.trim_start();
+        let space = &line[..line.len() - text.len()];
+        match text.strip_prefix('#') {
+            Some(rest) if rest.is_empty() || rest.starts_with(' ') => None,
+            Some(rest) if rest.starts_with('#') => Some(format!("{space}{rest}")),
+            _ => Some(line.to_owned()),
+        }
+    });
+    lines.collect::<Vec<_>>().join("\n")
+}
+
 /// A source listing colored by the same lexer as the `CodeBlock` widget.
 pub fn code_block(tag: &str, code: &str) -> String {
     let language = Language::from_tag(tag);
@@ -155,7 +173,7 @@ pub fn code_block(tag: &str, code: &str) -> String {
         let _ = write!(out, " data-lang=\"{}\"", escaped(label));
     }
     out.push_str("><pre tabindex=\"0\"><code>");
-    for (index, line) in highlight(language, code).iter().enumerate() {
+    for (index, line) in highlight(language, &shown(tag, code)).iter().enumerate() {
         if index > 0 {
             out.push('\n');
         }

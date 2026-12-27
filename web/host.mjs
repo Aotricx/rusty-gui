@@ -14,10 +14,10 @@ export function keyName(e){
 let nextHelpId=0;
 // Larger pastes cross into Rust in pieces and are refused above the Rust host's limit.
 const CHUNK=1<<20, PASTE_LIMIT=16<<20;
-export async function mount(root,url,{route='',dark=false,compact,onActivity,onError,onInputRejected,trustedInput=false,touchDrag=false,files,back=false,readClipboard,writeClipboard,labels={}}={}) {
+export async function mount(root,url,{route='',dark=false,compact,onActivity,onError,onInputRejected,trustedInput=false,touchDrag=false,fit=false,files,back=false,readClipboard,writeClipboard,labels={}}={}) {
     const surface=document.createElement('div'), canvas=document.createElement('canvas');
     const editor=document.createElement('textarea'), tree=document.createElement('div');
-    surface.className='rg-surface'; tree.className='rg-tree';editor.className='rg-editor';
+    surface.className=fit?'rg-surface rg-fit':'rg-surface'; tree.className='rg-tree';editor.className='rg-editor';
     canvas.tabIndex=0; canvas.setAttribute('role','application');
     canvas.setAttribute('aria-label',root.getAttribute('aria-label')||'Application');
     editor.tabIndex=-1; editor.autocomplete='off';editor.spellcheck=false;
@@ -308,6 +308,7 @@ export async function mount(root,url,{route='',dark=false,compact,onActivity,onE
         if(flags&2) {
             const ptr=api.rg_data(),len=api.rg_size();
             paint(api.memory.buffer,ptr,len,scale,api,systemPalette);
+            if(fit)grow();
             const current=api.rg_access_revision();
             if(current!==revision){
                 nodes=JSON.parse(string(api.rg_access(),api.rg_access_size()));
@@ -398,6 +399,11 @@ export async function mount(root,url,{route='',dark=false,compact,onActivity,onE
         covered=now;
         flags=api.rg_insets(0,0,0,0,now);
         draw();
+    }
+    // As high as what it shows, so that the page around it is the only thing that scrolls.
+    function grow(){
+        const height=Math.ceil(api.rg_fit(surface.clientWidth/zoomX)*zoomY);
+        if(height>0&&height!==surface.clientHeight)surface.style.height=height+'px';
     }
     let previousSize, wide=0, tall=0;
     function resize() {

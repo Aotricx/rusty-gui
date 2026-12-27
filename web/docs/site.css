@@ -766,6 +766,9 @@ td code { overflow-wrap: break-word; }
 .demo__stage .shot { height: 100%; }
 .demo__stage .shot img { height: 100%; object-fit: cover; object-position: left top; }
 .demo__app { position: absolute; inset: 0; }
+.demo.is-fit.is-live .demo__stage { display: none; }
+.demo.is-fit.is-live .demo__app { position: relative; }
+.demo__more { display: none; }
 .demo__guard {
   position: absolute;
   inset: 0;
@@ -1430,4 +1433,18 @@ td code { overflow-wrap: break-word; }
   .shell { display: block; }
   .doc { max-width: none; padding: 0; }
   body { background: none; }
+}
+
+/* The whole picture on a phone, as the application behind it takes the height it needs. */
+@media (max-width: 640px) {
+  .demo[data-demo] .demo__stage, .demo[data-demo] .demo__stage .shot, .demo[data-demo] .demo__stage .shot img { height: auto; }
+  .demo__more {
+    display: block;
+    padding: var(--s3) var(--s4);
+    border-top: var(--stroke) solid var(--border);
+    color: var(--accent-text);
+    font-size: var(--t-copy);
+    font-weight: 600;
+    text-align: center;
+  }
 }

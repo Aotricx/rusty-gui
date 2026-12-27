@@ -250,7 +250,9 @@ impl Cx<'_> {
              Full page</a></div>\
              <div class=\"demo__frame\"><div class=\"demo__stage\">{poster}</div>\
              <button type=\"button\" class=\"demo__guard\" data-demo-guard hidden>\
-             <span>Tap to interact</span></button></div>{caption}</figure>\n",
+             <span>Tap to interact</span></button></div>\
+             <a class=\"demo__more\" href=\"{open}\">See everything in the full gallery</a>\
+             {caption}</figure>\n",
             if eager { " data-eager" } else { "" },
             title = escaped(title),
         )

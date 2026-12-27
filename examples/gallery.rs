@@ -1333,6 +1333,9 @@ pub(crate) struct GalleryApp {
     header: PageHeader,
     top_id: WidgetId,
     inline: bool,
+    /// Only as much as a phone shows at once, for a page that scrolls by itself.
+    fit: bool,
+    content: f32,
     one_shelf: bool,
     badge: Badge,
     badge_shown: bool,
@@ -1350,6 +1353,9 @@ pub(crate) struct GalleryApp {
     prompt: PromptCard,
 }
 impl GalleryApp {
+    /// Samples up to this height stand in the page of a guide on a phone.
+    const FIT: f32 = 900.;
+
     pub(crate) fn new(section: &str, mode: ThemeMode) -> Self {
         Self::open(section, mode)
     }
@@ -1361,8 +1367,10 @@ impl GalleryApp {
     /// unknown section opens the controls, and an unknown preset keeps the default.
     pub(crate) fn open(route: &str, mode: ThemeMode) -> Self {
         // The docs frame already has its own navigation and appearance controls.
-        let inline = route.starts_with("inline/");
-        let route = route.strip_prefix("inline/").unwrap_or(route);
+        // On a phone it shows the first samples and takes the height they need.
+        let fit = route.starts_with("fit/");
+        let inline = fit || route.starts_with("inline/");
+        let route = route.split_once('/').map_or(route, |(_, route)| route);
         let (section, preset) = route.split_once('@').unwrap_or((route, ""));
         let shelf = glance::shelf(section);
         let section = if shelf.is_some() { "glance" } else { section };
@@ -1381,7 +1389,8 @@ impl GalleryApp {
             ..Default::default()
         };
         let mut app = Self::themed(section, selection);
-        app.inline = inline && matches!(section, "scenes" | "glance");
+        app.inline = inline;
+        app.fit = fit;
         if let Some(shelf) = shelf {
             app.samples.shelf = glance::choice(shelf);
         }
@@ -1476,6 +1485,8 @@ impl GalleryApp {
             header: PageHeader::new("rusty-gui Gallery"),
             top_id: WidgetId::next(),
             inline: false,
+            fit: false,
+            content: 0.,
             one_shelf: false,
             badge_shown: true,
             badge: Badge::new(preset.name)
@@ -1896,6 +1907,9 @@ impl Widget for GalleryApp {
         self.id
     }
     fn measure(&self, c: Constraints, _: &UiContext<'_>) -> Size {
+        if self.fit && !c.max_height.is_finite() {
+            return Size::new(c.max_width, self.content);
+        }
         c.constrain(Size::new(WIDTH as f32, HEIGHT as f32))
     }
     // The film and the document begin their work when their page is opened, without an event.
@@ -2074,7 +2088,15 @@ impl Widget for GalleryApp {
         let start = under + if ctx.compact { s.s2 } else { s.s5 } + gone - self.scroll;
         let mut y = start;
         let mut bottom = start;
-        for (i, panels) in self.pages[page].iter_mut().enumerate() {
+        // What fills the window has a height of its own here, as the window follows the samples.
+        let room = if self.fit {
+            Self::FIT * 0.7
+        } else {
+            // The header leaves on a phone, and nothing may grow because of that.
+            (window.bottom() - under - gone).max(0.)
+        };
+        let mut shown = 0;
+        'page: for (i, panels) in self.pages[page].iter_mut().enumerate() {
             let left = if single {
                 x
             } else {
@@ -2082,15 +2104,21 @@ impl Widget for GalleryApp {
                 x + i as f32 * (column + gap)
             };
             for panel in panels {
+                let stops = self.stops.len();
                 let node = panel.layout(
                     Point::new(left, y),
                     column,
-                    // The header leaves on a phone, and nothing may grow because of that.
-                    (window.bottom() - under - gone).max(0.),
+                    room,
                     &mut self.samples,
                     ctx,
                     &mut self.stops,
                 );
+                // Whole samples only. The chooser of the glance cards does not count as one.
+                if self.fit && shown > 0 && node.bounds.bottom() - start > Self::FIT {
+                    self.stops.truncate(stops);
+                    break 'page;
+                }
+                shown += usize::from(node.bounds.height > s.s8 * 3.);
                 if page == 4 {
                     for child in &node.children {
                         if child.id == self.samples.hint.id() {
@@ -2109,6 +2137,10 @@ impl Widget for GalleryApp {
             }
         }
         self.max_scroll = (bottom + self.scroll + safe.bottom - window.bottom()).max(0.);
+        if self.fit {
+            self.content = (bottom - gap + s.s2 - window.y).max(0.).ceil();
+            self.max_scroll = 0.;
+        }
         // The on-screen keyboard may shrink the viewport after the user taps
         // an editor. Reveal it once per resize, without fighting manual scroll.
         let smaller = self.body.bottom() < previous.0 || self.body.width != previous.1;
