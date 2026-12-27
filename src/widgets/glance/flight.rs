@@ -429,18 +429,13 @@ impl Widget for FlightCard {
             (a.display, a.copy)
         };
         let title = self.card.drawn(TITLE);
-        // A long time is written smaller before it would be cut.
-        let fits =
-            |size: f32| font::measure_text(&self.headline.0, size, bold).width <= title.width;
-        let tall = [tall, a.heading]
-            .into_iter()
-            .find(|size| *size <= tall && fits(*size))
-            .unwrap_or(tall.min(a.heading));
         let number = if state.has_value() {
             self.headline.0.as_str()
         } else {
             "\u{2013}"
         };
+        // A long time is written smaller before it would be cut.
+        let tall = fitted(number, [tall, a.heading], bold, title.width);
         line_label(c, title, number, tall, bold, state.ink(t), false);
         let detail = self.card.drawn(DETAIL);
         self.card

@@ -221,3 +221,25 @@ fn a_flight_glides_tells_a_new_gate_and_keeps_the_bell() {
     assert_eq!(h.widget.take_reminder(), Some(false));
     assert_eq!(h.widget.take_reminder(), None);
 }
+
+#[test]
+fn what_comes_drives_to_the_door_says_its_stage_and_has_two_buttons() {
+    let mut h = large(travel::parcel());
+    h.layout();
+    assert!(!h.is_tick_armed());
+    h.widget.set_progress(f32::INFINITY);
+    assert_eq!(h.widget.progress(), 0.);
+    h.widget.set_progress(1e6);
+    assert_eq!(h.widget.progress(), h.widget.route_length());
+    h.widget.set_stage(9);
+    assert_eq!(h.widget.stage(), 2);
+    h.layout();
+    assert!(settle(&mut h) > 0);
+    assert!(format!("{:?}", h.accessibility_tree()).contains("Delivered"));
+    h.click_on("Message Robin").expect("Large has the buttons");
+    assert_eq!(h.widget.take_action(), Some(0));
+    h.press_key(Key::Tab);
+    h.press_key(Key::Enter);
+    assert_eq!(h.widget.take_action(), Some(1));
+    assert_eq!(h.widget.take_action(), None);
+}

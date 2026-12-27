@@ -42,11 +42,13 @@ pub use activity_rings::{ActivityDay, ActivityGoal, ActivityRings, ActivityWords
 pub use heart_rate::{HeartRate, HeartWords, HeartZone};
 pub use sleep::{SleepNight, SleepStage, SleepWords};
 
+mod arrival;
 mod flight;
 mod line;
 mod navigation;
 mod speed_trip;
 mod street_map;
+pub use arrival::{ArrivalCard, ArrivalVehicle};
 pub use flight::FlightCard;
 pub use navigation::{Navigation, RouteStep, RouteTurn, draw_turn};
 
@@ -635,6 +637,13 @@ fn paint_round(
     if strip.keyboard && ctx.is_focused(strip.id()) && strip.focus == key {
         c.draw_focus_ring(r, round, t.focus_width, t.focus_offset, p.focus);
     }
+}
+
+/// The first of `sizes`, the largest first, in which `text` fits into `width`, or the last.
+fn fitted<const N: usize>(text: &str, sizes: [f32; N], weight: FontWeight, width: f32) -> f32 {
+    let fits = |size: &f32| font::measure_text(text, *size, weight).width <= width;
+    let last = sizes.last().copied().unwrap_or_default();
+    sizes.into_iter().find(fits).unwrap_or(last)
 }
 
 /// One line at the right end of `row`.

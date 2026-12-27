@@ -12,6 +12,9 @@ pub const SAMPLES: &[(&str, Make)] = &[
     ("flight", |size, state| {
         Box::new(flight().with_size(size).with_state(state))
     }),
+    ("arrival", |size, state| {
+        Box::new(parcel().with_size(size).with_state(state))
+    }),
 ];
 
 /// Moments that a picture of the board does not show, for a look at them.
@@ -28,6 +31,27 @@ pub const MOMENTS: &[(&str, Make)] = &[
     }),
     ("fast", |size, state| {
         let card = speed().with_speed(58.);
+        Box::new(card.with_size(size).with_state(state))
+    }),
+    ("meal", |size, state| {
+        let card = parcel()
+            .with_vehicle(ArrivalVehicle::Other)
+            .with_progress(560.);
+        let card = card
+            .with_title("Your meal")
+            .with_headline("4 min", "arrives 10:38");
+        let card = card.with_person("Kim", "By bicycle");
+        let card = card.with_stages(["Ordered", "Cooking", "On its way", "Here"], 2);
+        Box::new(card.with_size(size).with_state(state))
+    }),
+    ("ride", |size, state| {
+        let card = parcel()
+            .with_vehicle(ArrivalVehicle::Car)
+            .with_progress(760.);
+        let card = card
+            .with_title("Your ride")
+            .with_headline("2 min", "pickup 10:36");
+        let card = card.with_stages(["Booked", "Coming", "Here"], 1);
         Box::new(card.with_size(size).with_state(state))
     }),
     ("gate", |size, state| {
@@ -158,4 +182,27 @@ pub fn flight() -> FlightCard {
         .with_facts([("Gate", "B12"), ("Seat", "14C"), ("Belt", "3")])
         .with_progress(0.61)
         .with_reminder("Tell me before landing", false)
+}
+
+pub fn parcel() -> ArrivalCard {
+    let way = points(&[
+        (-240., 250.),
+        (-240., 6.),
+        (-120., 6.),
+        (-120., -120.),
+        (118., -120.),
+        (118., -246.),
+        (180., -246.),
+    ]);
+    ArrivalCard::new(town(), way)
+        .with_title("Parcel from Acme")
+        .with_vehicle(ArrivalVehicle::Van)
+        .with_headline("8 min", "arrives 10:42")
+        .with_stages(["Packed", "On its way", "Delivered"], 1)
+        .with_progress(300.)
+        .with_person("Robin", "White van  ·  TOR 214")
+        .with_actions([
+            (IconName::Chat, "Message Robin"),
+            (IconName::Note, "Leave a note"),
+        ])
 }

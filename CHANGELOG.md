@@ -14,6 +14,7 @@
 - **`Navigation`** gives directions turn by turn on a map drawn from your own streets. The arrow glides between positions, the map can turn with the heading, and a pressed step shows its place.
 - **`SpeedTrip`** shows the speed on a dial with the limit of the road, the last minutes as a line and the trip.
 - **`FlightCard`** shows how far a flight is on an arc over the globe, the time until the next thing, and the gate and seat. A new gate is read out.
+- **`ArrivalCard`** follows a parcel, a meal or a ride to your door. The map holds the vehicle and the door and moves closer as the way gets shorter.
 - **`Thermostat`** sets the temperature of a room on a dome you drag, and shows the plan of the day. **`RoomLight`** switches, dims and tints a lamp in the color it gives. [Glance cards for the home](docs/site/glance-home.md)
 - **`CarCharge`** shows how far a car is charged by filling the car itself. Start, stop and set the limit on the card. [Glance cards for the home](docs/site/glance-home.md#carcharge)
 - **`SleepNight`** draws a night as one line through the depths of sleep, in the colors of dusk. Point at a phase to see when it began and ended. [Body and health at a glance](docs/site/glance-body.md#sleepnight)
