@@ -112,7 +112,11 @@ impl Frame {
         PLACES[..8]
             .iter()
             .map(|(id, name)| NavItem::new(*id, *name, icon(id)).with_count(count(id) as u32))
-            .chain([NavItem::new("notifications", "Notifications", IconName::Bell)])
+            .chain([NavItem::new(
+                "notifications",
+                "Notifications",
+                icon("notifications"),
+            )])
             .collect()
     }
     fn screen(&mut self) -> Option<&mut Box<dyn Screen>> {

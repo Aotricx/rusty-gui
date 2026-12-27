@@ -265,3 +265,30 @@ fn opening_a_notification_reads_its_mail() {
     assert!(there(&mut host, "Reply"));
     assert!(!store.borrow().mail(3).unwrap().unread);
 }
+
+#[test]
+fn a_muted_chat_can_be_unmuted_below_a_long_inbox() {
+    let (mut host, store) = start("notifications", Theme::default_dark(), true);
+    host.width = 360;
+    {
+        let mut data = store.borrow_mut();
+        for mail in &mut data.mails {
+            if mail.folder == "inbox" {
+                mail.unread = true;
+            }
+        }
+        data.read_chat("workshop");
+    }
+    settle(&mut host);
+    host.dispatch(&Event::Scroll {
+        pos: host.viewport().center(),
+        delta_x: 0.,
+        delta_y: 5000.,
+        modifiers: Modifiers::default(),
+    });
+    settle(&mut host);
+    press(&mut host, "Unmute chat");
+    assert!(!store.borrow().chat("workshop").unwrap().muted);
+    let found = host.audit();
+    assert!(found.is_empty(), "{found:#?}");
+}
