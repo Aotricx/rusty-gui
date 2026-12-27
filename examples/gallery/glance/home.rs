@@ -188,6 +188,37 @@ fn haze(size: GlanceSize, state: GlanceState) -> Box<dyn Widget> {
     air_at(168., size, state)
 }
 
+fn washer(size: GlanceSize, state: GlanceState) -> Box<dyn Widget> {
+    Box::new(
+        Appliance::new(ApplianceKind::Washer, "Washer")
+            .with_run(ApplianceRun::Running)
+            .with_program([("Wash", 40.), ("Rinse", 22.), ("Spin", 14.)])
+            .with_left(28.)
+            .with_ready(1122)
+            .with_fact("40°", "Cotton")
+            .with_size(size)
+            .with_state(state),
+    )
+}
+fn oven(size: GlanceSize, state: GlanceState) -> Box<dyn Widget> {
+    // Beside the live ones: done.
+    let run = if state.is_live() {
+        ApplianceRun::Running
+    } else {
+        ApplianceRun::Done
+    };
+    Box::new(
+        Appliance::new(ApplianceKind::Oven, "Oven")
+            .with_run(run)
+            .with_program([("Heat up", 10.), ("Bake", 35.)])
+            .with_left(18.)
+            .with_ready(1122)
+            .with_fact("200°", "Top and bottom")
+            .with_more_time(5.)
+            .with_size(size),
+    )
+}
+
 /// Subject and card.
 pub const SAMPLES: &[(&str, Make)] = &[
     ("thermostat", thermostat),
@@ -199,4 +230,6 @@ pub const SAMPLES: &[(&str, Make)] = &[
     ("low-car", low_car),
     ("air", air),
     ("haze", haze),
+    ("washer", washer),
+    ("oven", oven),
 ];

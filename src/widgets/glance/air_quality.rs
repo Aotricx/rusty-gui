@@ -1,7 +1,7 @@
 //! The air as a view over hills: clear air shows the last mountain, bad air swallows it.
 use super::home_parts::{
     Act, Controls, Deed, Sign, card_access, card_methods, cool, draw_sign, grade, light, paper,
-    sign_disc, smooth, text, tick, warm, well,
+    sign_disc, smooth, text, tick, warm, well, word_button, word_width,
 };
 use super::{GlanceCard, GlanceSize, GlanceState};
 use crate::{AccessAction, font, prelude::*, scene::ImageData};
@@ -50,6 +50,23 @@ impl AirPart {
     }
 }
 
+/// The words on an [`AirQuality`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AirWords {
+    /// Name of the button for the device that cleans the air.
+    pub purifier: String,
+    /// On that button in Large, while the device is off and on.
+    pub states: [String; 2],
+}
+impl Default for AirWords {
+    fn default() -> Self {
+        Self {
+            purifier: "Air purifier".into(),
+            states: ["Purifier off", "Purifier on"].map(Into::into),
+        }
+    }
+}
+
 const PICTURE: usize = 0;
 const NUMBER: usize = 1;
 const TITLE: usize = 2;
@@ -87,7 +104,7 @@ pub struct AirQuality {
     parts: Vec<AirPart>,
     advice: Option<String>,
     purifier: Option<bool>,
-    purifier_name: String,
+    words: AirWords,
     change: Option<bool>,
     haze: Animated<f32>,
     drift: f32,
@@ -116,7 +133,7 @@ impl AirQuality {
             parts: Vec::new(),
             advice: None,
             purifier: None,
-            purifier_name: "Air purifier".into(),
+            words: AirWords::default(),
             change: None,
             haze: Animated::new(0., Pace::Slow, Easing::EaseOutCubic),
             drift: 0.,
@@ -151,10 +168,10 @@ impl AirQuality {
         self.purifier = Some(on);
         self
     }
-    /// Names that button.
+    /// Other words.
     #[must_use]
-    pub fn with_purifier_name(mut self, name: impl Into<String>) -> Self {
-        self.purifier_name = name.into();
+    pub fn with_words(mut self, words: AirWords) -> Self {
+        self.words = words;
         self
     }
     /// The value on the scale.
@@ -265,6 +282,7 @@ impl AirQuality {
         let first = font::line_height(if small { a.copy_lg } else { a.display });
         let second = font::line_height(if small { a.meta } else { a.copy });
         let words = first + s.s0_5 + second;
+        let size_is_large = size == GlanceSize::Large;
         let mut p = Places::default();
         let (picture, y, wide);
         let mut fan = Rect::ZERO;
@@ -298,9 +316,14 @@ impl AirQuality {
                     bottom = p.scale.y - s.s4;
                 }
                 y = bottom - words;
-                wide = inner.width - disc - s.s3;
+                wide = inner.width;
                 picture = Rect::new(area.x, area.y, area.width, y - s.s3 - area.y);
-                fan = Rect::new(inner.right() - disc, y + (words - disc) * 0.5, disc, disc);
+                // As wide as its longer word, so that it stays when it is pressed.
+                let long = self.words.states.iter().map(|w| word_width(true, w, t));
+                let long = long.fold(0., f32::max);
+                let high = t.control_heights.md;
+                let place = y + (first - high) * 0.5;
+                fan = Rect::new(inner.right() - long, place, long, high);
             }
         }
         if self.purifier.is_none() {
@@ -312,7 +335,12 @@ impl AirQuality {
         let size = if small { a.copy_lg } else { a.display };
         let taken = font::measure_text(&self.say(), size, FontWeight::SemiBold).width + s.s2;
         let drop = if small { 0. } else { s.s0_5 * 1.5 };
-        let left = (wide - taken).max(0.);
+        let button = if size_is_large && self.purifier.is_some() {
+            fan.width + s.s2
+        } else {
+            0.
+        };
+        let left = (wide - taken - button).max(0.);
         p.word = Rect::new(number.x + taken, number.y + drop, left, number.height);
         for (key, place) in [(PICTURE, picture), (NUMBER, number), (TITLE, p.title)] {
             self.card.part(key, place, ctx);
@@ -333,7 +361,7 @@ impl AirQuality {
             } else {
                 fan.inflate(room)
             };
-            let name = &self.purifier_name;
+            let name = &self.words.purifier;
             self.controls
                 .add(FAN, place, name, Deed::Toggle(on), usable);
         }
@@ -676,9 +704,15 @@ impl Widget for AirQuality {
             let look = self.controls.look(self.id, FAN, ctx);
             let tone = (on && self.usable()).then(|| self.tone(self.badness(self.step()), t));
             let r = self.card.drawn(FAN);
-            sign_disc(c, r, look, tone, self.usable(), t, |c, r, ink| {
-                draw_sign(c, r, Sign::Fan, t.input_border_width(), ink);
-            });
+            if size == GlanceSize::Large {
+                let soft = tone.map(|tone| p.surface.mix(tone, 0.3));
+                let told = (Some(Sign::Fan), self.words.states[usize::from(on)].as_str());
+                word_button(c, r, told, (look, soft), self.usable(), t, seen);
+            } else {
+                sign_disc(c, r, look, tone, self.usable(), t, |c, r, ink| {
+                    draw_sign(c, r, Sign::Fan, t.input_border_width(), ink);
+                });
+            }
         }
     }
     fn wants_tick(&self) -> bool {

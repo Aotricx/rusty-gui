@@ -7,6 +7,7 @@
 | See where the power of a house comes from | [`HomeEnergy`](#homeenergy) |
 | Watch and steer how a car charges | [`CarCharge`](#carcharge) |
 | See how good the air is | [`AirQuality`](#airquality) |
+| See how long a washing machine or an oven takes | [`Appliance`](#appliance) |
 
 Every card has a small, a medium and a large layout. `with_size` fixes one. Without
 it the rectangle decides. All values come from your app, and the card reports what a
@@ -243,5 +244,46 @@ scale, and its value is a text of your app.
 
 Small says the number and the step. Medium adds the scale and the worst part. Large has
 up to four parts and the advice. With `with_purifier` Tab reaches a button for the device
-that cleans the air, and Enter or Space presses it. The picture stands still in good air
+that cleans the air, and Enter or Space presses it. `AirWords` names it. The picture stands still in good air
 and with reduced motion.
+
+## Appliance
+
+Look into the machine and see that it works. The frame of its door is the time, strong
+for what is left and pale for what is done.
+
+```shot
+name: widget-oven
+frame: window
+alt: An oven that bakes a loaf for another 18 minutes, small, medium and large with the steps of its program, and a small one that is done
+```
+
+```rust
+use rusty_gui::{Appliance, ApplianceChange, ApplianceKind, ApplianceRun};
+
+let mut oven = Appliance::new(ApplianceKind::Oven, "Oven")
+    .with_run(ApplianceRun::Running)
+    .with_program([("Heat up", 10.), ("Bake", 35.)])
+    .with_left(18.)
+    .with_ready(18 * 60 + 42)
+    .with_fact("200°", "Top and bottom")
+    .with_more_time(5.);
+
+match oven.take_change() {
+    Some(ApplianceChange::Running(on)) => println!("work: {on}"),
+    Some(ApplianceChange::MoreTime(minutes)) => println!("{minutes} minutes more"),
+    None => {}
+}
+```
+
+`ApplianceKind::Washer` has a round door with clothes that tumble in the water, also for
+a dryer. The steps of the program add up to the whole time, and `with_left` tells which
+one it is in. Call `set_left` when the machine reports, and `set_run` when it is done.
+
+Small says how long it takes. Medium adds the button that makes it wait. Large adds the
+program, one fact of your own and, with `with_more_time`, a button that asks for more.
+Your app decides and answers with `set_left`. Tab goes through the buttons, Enter and
+Space press them.
+
+`with_format` writes the minutes your way. The picture stands still with reduced motion
+and while the machine waits.

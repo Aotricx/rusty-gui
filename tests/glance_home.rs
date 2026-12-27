@@ -441,3 +441,61 @@ fn the_purifier_switches_and_not_while_it_is_offline() {
         assert_eq!(h.widget.take_purifier_change(), None);
     }
 }
+
+fn washer() -> Appliance {
+    Appliance::new(ApplianceKind::Washer, "Washer")
+        .with_run(ApplianceRun::Running)
+        .with_program([("Wash", 40.), ("Rinse", 20.), ("Spin", 12.)])
+        .with_left(24.)
+        .with_ready(1122)
+        .with_fact("40°", "Cotton")
+        .with_more_time(5.)
+}
+
+#[test]
+fn machines_stand_right_in_every_size_and_state() {
+    for kind in [ApplianceKind::Washer, ApplianceKind::Oven] {
+        let make = |run, size, state| {
+            let machine = Appliance::new(kind, "Machine").with_run(run);
+            let machine = machine.with_program([("Heat up", 10.), ("Bake", 35.)]);
+            let machine = machine.with_left(18.).with_ready(1122).with_more_time(5.);
+            machine.with_size(size).with_state(state)
+        };
+        everywhere_moving(true, |size, state| make(ApplianceRun::Running, size, state));
+        for run in [ApplianceRun::Idle, ApplianceRun::Paused, ApplianceRun::Done] {
+            everywhere(|size, state| make(run, size, state));
+        }
+    }
+}
+
+#[test]
+fn the_time_left_names_the_step() {
+    let mut machine = washer();
+    for (left, step) in [(72., "Wash"), (32.5, "Wash"), (32., "Rinse"), (0., "Spin")] {
+        machine.set_left(left);
+        assert_eq!(machine.step(), Some(step), "{left}");
+    }
+    machine.set_run(ApplianceRun::Done);
+    assert_eq!(machine.step(), None);
+}
+
+#[test]
+fn a_machine_waits_goes_on_and_gets_more_time() {
+    let size = GlanceSize::Large;
+    let mut h = host(washer().with_size(size), size);
+    h.click_on("Pause").unwrap();
+    assert_eq!(
+        h.widget.take_change(),
+        Some(ApplianceChange::Running(false))
+    );
+    h.click_on("Continue").unwrap();
+    assert_eq!(h.widget.take_change(), Some(ApplianceChange::Running(true)));
+    h.click_on("+5 min").unwrap();
+    assert_eq!(h.widget.take_change(), Some(ApplianceChange::MoreTime(5.)));
+    // Done: nothing is left to press.
+    h.widget.set_run(ApplianceRun::Done);
+    h.layout();
+    let _ = h.click_on("+5 min");
+    let _ = h.click_on("Continue");
+    assert_eq!(h.widget.take_change(), None);
+}

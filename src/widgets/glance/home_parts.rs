@@ -1,9 +1,10 @@
 //! What the cards for home and energy share: the controls inside one card, bands,
 //! light and small signs.
+use super::{GlanceCard, GlanceSize};
 use crate::scene::ImageData;
 use crate::{
     AccessAction, AccessRole, AccessValue, Animated, Canvas, Color, CornerRadii, Event,
-    EventResponse, FontWeight, Key, LayoutNode, MouseButton, Point, Rect, Semantics, Theme,
+    EventResponse, FontWeight, Insets, Key, LayoutNode, MouseButton, Point, Rect, Semantics, Theme,
     TouchPhase, UiContext, WidgetId, WidgetRole, color::Oklch, font, theme::ThemeMode,
     theme_presets::data_color,
 };
@@ -658,7 +659,7 @@ impl Sign {
             ),
             Self::Bolt => ("", "M13 2.5L4.5 13.5H11L10 21.5L19.5 10H12.5Z"),
             Self::Fan => (
-                "M11.2 10C8.4 8.2 8 3 12 2.6C15.6 2.4 16.2 6.4 13.2 10ZM14 11.2C15.8 8.4 21 8 21.4 12C21.6 15.6 17.6 16.2 14 13.2ZM12.8 14C15.6 15.8 16 21 12 21.4C8.4 21.6 7.8 17.6 10.8 14ZM10 12.8C8.2 15.6 3 16 2.6 12C2.4 8.4 6.4 7.8 10 10.8Z",
+                "M11.2 9.9C9.2 7.2 9.6 2.6 13.4 2.2C16.6 1.9 18.2 4.9 16.8 7.2C15.8 8.8 13.9 9 13.1 9.9ZM14.2 12.4C17.6 12 21.3 14.6 19.8 18.1C18.4 21 15 20.9 13.8 18.6C12.9 16.9 13.6 15.1 13.3 14ZM10.6 13.7C9.2 16.8 5.1 18.8 2.8 15.7C1 13.1 2.8 10.2 5.4 10.2C7.3 10.3 8.5 11.9 9.6 12.1ZM12 10.4A1.6 1.6 0 1 1 12 13.6A1.6 1.6 0 1 1 12 10.4Z",
                 "",
             ),
         }
@@ -777,6 +778,52 @@ pub(super) fn round_button(
     );
 }
 
+/// A button with words, and with a sign before them if it has one. `tone` fills it while what it
+/// stands for is on.
+pub(super) fn word_button(
+    c: &mut Canvas<'_>,
+    r: Rect,
+    (sign, words): (Option<Sign>, &str),
+    (look, tone): (Look, Option<Color>),
+    usable: bool,
+    t: &Theme,
+    seen: f32,
+) {
+    let (p, s) = (&t.palette, t.spacing);
+    let round = CornerRadii::all(t.radii.control().min(r.height * 0.5));
+    let fill = match look {
+        Look { press: true, .. } => p.press,
+        Look { hover: true, .. } => p.hover,
+        _ => tone.unwrap_or_else(|| well(t)),
+    };
+    c.fill_rounded_rect(r, round, fill.with_alpha(seen));
+    if look.focus {
+        c.draw_focus_ring(r, round, t.focus_width, t.focus_offset, p.focus);
+    }
+    let ink = match (usable, tone) {
+        (false, _) => p.muted,
+        (_, Some(_)) => ink_on(fill, t),
+        _ => p.text,
+    };
+    let ink = ink.with_alpha(seen);
+    let font = (t.type_scale.copy, FontWeight::Medium);
+    let width = font::measure_text(words, font.0, font.1).width.ceil() + 1.;
+    let before = if sign.is_some() { s.s4 + s.s1_5 } else { 0. };
+    let left = r.center().x - (before + width) * 0.5;
+    if let Some(sign) = sign {
+        let place = Rect::new(left, r.center().y - s.s2, s.s4, s.s4);
+        draw_sign(c, place, sign, t.input_border_width(), ink);
+    }
+    let place = Rect::new(left + before, r.y, width, r.height);
+    text(c, place, words, font, ink, 0.);
+}
+/// How wide a [`word_button`] wants to be.
+pub(super) fn word_width(sign: bool, words: &str, t: &Theme) -> f32 {
+    let s = t.spacing;
+    let before = if sign { s.s4 + s.s1_5 } else { 0. };
+    let font = (t.type_scale.copy, FontWeight::Medium);
+    before + font::measure_text(words, font.0, font.1).width.ceil() + s.s6
+}
 /// A round button that stands on a picture or beside a title. While what it stands for is on, it
 /// is filled with `tone`.
 pub(super) fn sign_disc(
@@ -875,4 +922,154 @@ pub(super) fn run_along(
 pub(super) fn smooth(t: f32) -> f32 {
     let t = t.clamp(0., 1.);
     t * t * (3. - 2. * t)
+}
+
+/// Parts of a [`Story`] in its card.
+pub(super) const PICTURE: usize = 0;
+pub(super) const TITLE: usize = 1;
+pub(super) const DETAIL: usize = 2;
+pub(super) const BUTTON: usize = 3;
+
+/// The layout of a card about one device: a picture, how far it is, facts and one round button.
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) struct Story {
+    /// The third line of Medium.
+    pub more: Rect,
+    /// Three columns in Large.
+    pub facts: Rect,
+    /// A control over the whole width in Large.
+    pub bar: Rect,
+    /// The round button, in Medium and Large.
+    pub button: Rect,
+    /// Room to the left of the button in Large, for a second one.
+    pub beside: Rect,
+}
+/// The words of a [`Story`]. Each layout takes what it has room for.
+#[derive(Clone, Debug, Default)]
+pub(super) struct Told {
+    /// What the device is called.
+    pub name: String,
+    /// How far it is.
+    pub value: String,
+    /// Below the value in Small.
+    pub short: String,
+    /// The third line of Medium.
+    pub more: String,
+    /// Below the name in Large.
+    pub detail: String,
+}
+impl Story {
+    /// Gives every part its place. `bar` is the height of the control in Large, and `beside` the
+    /// width of a second button.
+    pub fn arrange(
+        card: &mut GlanceCard,
+        r: Rect,
+        ctx: &UiContext<'_>,
+        [bar, beside]: [f32; 2],
+    ) -> Self {
+        let t = ctx.theme;
+        let (s, a) = (t.spacing, t.type_scale);
+        let size = card.begin(r, ctx);
+        let margin = GlanceCard::margin(t);
+        let (area, inner) = (r.inset(Insets::all(margin)), card.content(t));
+        let small = size == GlanceSize::Small;
+        let disc = t.control_heights.md;
+        let first = font::line_height(match size {
+            GlanceSize::Small => a.copy_lg,
+            GlanceSize::Medium => a.display,
+            GlanceSize::Large => a.heading,
+        });
+        let second = font::line_height(if small { a.meta } else { a.copy });
+        let words = first + s.s0_5 + second;
+        let mut p = Self::default();
+        let (picture, y, mut wide);
+        match size {
+            GlanceSize::Small => {
+                y = inner.bottom() - words;
+                wide = inner.width;
+                picture = Rect::new(area.x, area.y, area.width, y - s.s2 - area.y);
+            }
+            GlanceSize::Medium => {
+                let left = (area.width * 0.39).round();
+                picture = Rect::new(area.x + left, area.y, area.width - left, area.height);
+                y = inner.y;
+                wide = picture.x - s.s3 - inner.x;
+                p.more = Rect::new(inner.x, y + words + s.s0_5, wide, second);
+                p.button = Rect::new(inner.x, inner.bottom() - disc, disc, disc);
+            }
+            GlanceSize::Large => {
+                let mut bottom = inner.bottom();
+                if bar > 0. {
+                    p.bar = Rect::new(inner.x, bottom - bar, inner.width, bar);
+                    bottom = p.bar.y - s.s4;
+                }
+                let high = font::line_height(a.copy_lg) + font::line_height(a.meta);
+                p.facts = Rect::new(inner.x, bottom - high, inner.width, high);
+                y = p.facts.y - s.s3 - words;
+                wide = inner.width - disc - s.s3;
+                picture = Rect::new(area.x, area.y, area.width, y - s.s3 - area.y);
+                p.button = Rect::new(inner.right() - disc, y + (words - disc) * 0.5, disc, disc);
+                if beside > 0. {
+                    let gap = if ctx.compact { s.s4 } else { s.s2 };
+                    p.beside = Rect::new(
+                        p.button.x - gap - beside,
+                        p.button.y,
+                        beside,
+                        p.button.height,
+                    );
+                    wide -= beside + gap;
+                }
+            }
+        }
+        let title = Rect::new(inner.x, y, wide, first);
+        let detail = Rect::new(inner.x, y + first + s.s0_5, wide, second);
+        for (key, place) in [(PICTURE, picture), (TITLE, title), (DETAIL, detail)] {
+            card.part(key, place, ctx);
+        }
+        if !p.button.is_empty() {
+            card.part(BUTTON, p.button, ctx);
+        }
+        p
+    }
+    /// The words of the layout that is shown.
+    pub fn paint(&self, c: &mut Canvas<'_>, card: &GlanceCard, told: &Told, t: &Theme, seen: f32) {
+        let (p, a) = (&t.palette, t.type_scale);
+        let ink = card.state().ink(t);
+        let (first, font, ink, second, size) = match card.size() {
+            GlanceSize::Small => (&told.value, a.copy_lg, ink, &told.short, a.meta),
+            GlanceSize::Medium => (&told.value, a.display, ink, &told.name, a.copy),
+            GlanceSize::Large => (&told.name, a.heading, p.text, &told.detail, a.copy),
+        };
+        let font = (font, FontWeight::SemiBold);
+        text(c, card.drawn(TITLE), first, font, ink, 0.);
+        card.paint_detail(c, card.drawn(DETAIL), second, size, p.muted, t);
+        if !self.more.is_empty() && card.state().has_value() {
+            let font = (a.copy, FontWeight::Regular);
+            text(c, self.more, &told.more, font, p.muted.with_alpha(seen), 0.);
+        }
+    }
+    /// Up to three values with a word below each.
+    pub fn paint_facts(
+        &self,
+        c: &mut Canvas<'_>,
+        card: &GlanceCard,
+        facts: &[(String, &str)],
+        t: &Theme,
+        seen: f32,
+    ) {
+        let (r, a) = (self.facts, t.type_scale);
+        if r.is_empty() {
+            return;
+        }
+        let ink = card.state().ink(t).with_alpha(seen);
+        let muted = t.palette.muted.with_alpha(seen);
+        let step = (r.width + t.spacing.s3) / 3.;
+        let high = font::line_height(a.copy_lg);
+        for (i, (value, word)) in facts.iter().take(3).enumerate() {
+            let cell = Rect::new(r.x + step * i as f32, r.y, step - t.spacing.s3, high);
+            text(c, cell, value, (a.copy_lg, FontWeight::SemiBold), ink, 0.);
+            let below = Rect::new(cell.x, cell.bottom(), cell.width, r.height - high);
+            text(c, below, word, (a.meta, FontWeight::Regular), muted, 0.);
+        }
+    }
 }

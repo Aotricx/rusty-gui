@@ -1,7 +1,7 @@
 //! A thermostat: a dome to turn, warm or cool light, and the plan of the day.
 use super::home_parts::{
-    Act, Controls, Deed, Look, Sign, band, blended_band, card_access, card_methods, cool,
-    draw_sign, ink_on, light, on_ring, round_button, text, tick, warm, well,
+    Act, Controls, Deed, Sign, band, blended_band, card_access, card_methods, cool, light, on_ring,
+    round_button, text, tick, warm, well, word_button,
 };
 use super::{GlanceCard, GlanceSize, GlanceState};
 use crate::{AccessAction, font, prelude::*, widgets::draw_icon};
@@ -801,38 +801,23 @@ impl Thermostat {
     }
     fn paint_fan(&self, c: &mut Canvas<'_>, ctx: &UiContext<'_>, on: bool, seen: f32) {
         let t = ctx.theme;
-        let (p, s, r) = (&t.palette, t.spacing, self.places.fan);
         let look = self.controls.look(self.id, FAN, ctx);
         // The color of the mode, not one more.
-        let soft = p.surface.mix(self.tone(self.part(self.target), t), 0.3);
-        let round = CornerRadii::all(t.radii.control().min(r.height * 0.5));
-        let fill = match look {
-            Look { press: true, .. } => p.press,
-            Look { hover: true, .. } => p.hover,
-            _ if on => soft,
-            _ => well(t),
-        };
-        c.fill_rounded_rect(r, round, fill.with_alpha(seen));
-        if look.focus {
-            c.draw_focus_ring(r, round, t.focus_width, t.focus_offset, p.focus);
-        }
-        let ink = match (self.usable(), on) {
-            (false, _) => p.muted,
-            (_, true) => ink_on(soft, t),
-            _ => p.text,
-        };
-        let ink = ink.with_alpha(seen);
-        let word = &self.words.fan[usize::from(!on)];
-        let font = (t.type_scale.copy, FontWeight::Medium);
-        let width = font::measure_text(word, font.0, font.1).width.ceil() + 1.;
-        let left = r.center().x - (s.s4 + s.s1_5 + width) * 0.5;
-        let sign = Rect::new(left, r.center().y - s.s2, s.s4, s.s4);
-        draw_sign(c, sign, Sign::Fan, t.input_border_width(), ink);
-        let place = Rect::new(sign.right() + s.s1_5, r.y, width, r.height);
-        text(c, place, word, font, ink, 0.);
+        let tone = self.tone(self.part(self.target), t);
+        let soft = on.then(|| t.palette.surface.mix(tone, 0.3));
+        let word = self.words.fan[usize::from(!on)].as_str();
+        let told = (Some(Sign::Fan), word);
+        word_button(
+            c,
+            self.places.fan,
+            told,
+            (look, soft),
+            self.usable(),
+            t,
+            seen,
+        );
     }
 }
-
 /// Where everything belongs in the layout in use.
 #[derive(Clone, Copy, Debug, Default)]
 struct Places {
