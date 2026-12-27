@@ -48,5 +48,26 @@ fn cooling(size: GlanceSize, state: GlanceState) -> Box<dyn Widget> {
     }
 }
 
+fn lamp(size: GlanceSize, state: GlanceState) -> Box<dyn Widget> {
+    let on = state.is_live();
+    let scenes = [
+        ("Dinner", 35., 2400.),
+        ("Reading", 75., 3000.),
+        ("Work", 100., 5000.),
+    ];
+    let scenes = scenes.map(|(name, level, k)| LightScene::new(name, level).with_kelvin(k));
+    Box::new(
+        RoomLight::new("Dining table", 75.)
+            .with_kelvin(3000., [2200., 6500.])
+            .with_scenes(scenes)
+            .with_on(on)
+            .with_size(size),
+    )
+}
+
 /// Subject and card.
-pub const SAMPLES: &[(&str, Make)] = &[("thermostat", thermostat), ("cooling", cooling)];
+pub const SAMPLES: &[(&str, Make)] = &[
+    ("thermostat", thermostat),
+    ("cooling", cooling),
+    ("light", lamp),
+];

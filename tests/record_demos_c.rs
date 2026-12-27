@@ -490,3 +490,69 @@ fn memory_list() {
     r.wait(6);
     r.finish();
 }
+
+/// The dome turned from heating to cooling. The device answers as a real one would: it heats
+/// below the target, cools above it and rests in between.
+#[test]
+#[ignore]
+fn thermostat() {
+    const NOW: f64 = 20.5;
+    let plan = [
+        ClimatePeriod::new(390, 21., "Morning"),
+        ClimatePeriod::new(540, 18.5, "Away"),
+        ClimatePeriod::new(1020, 24., "Evening"),
+        ClimatePeriod::new(1350, 17., "Night"),
+    ];
+    let card = Thermostat::new("Living room", 24.)
+        .with_now(NOW)
+        .with_mode(ClimateMode::Auto)
+        .with_activity(ClimateActivity::Heating)
+        .with_humidity(46)
+        .with_fan(false)
+        .with_plan(plan, 1105)
+        .with_size(GlanceSize::Large);
+    let mut r = Recorder::centered("thermostat", card, 480, 420);
+    let dome = r.bounds("Target temperature");
+    let (center, radius) = (Point::new(dome.center().x, dome.y + 16. + 94.), 94.);
+    let at = |target: f64| {
+        let turn = ((target - 10.) / 20. * 2. - 1.) as f32 * 0.28 * std::f32::consts::TAU;
+        Point::new(
+            center.x + turn.sin() * radius,
+            center.y - turn.cos() * radius,
+        )
+    };
+    r.approach(at(24.));
+    r.pressed = true;
+    let (button, modifiers) = (MouseButton::Left, Modifiers::default());
+    r.host.dispatch(&Event::PointerDown {
+        pos: at(24.),
+        button,
+        modifiers,
+    });
+    for i in 1..=64 {
+        let t = i as f32 / 64.;
+        let t = f64::from(t * t * (3. - 2. * t));
+        r.cursor = at(24. - 9. * t);
+        r.host.dispatch(&Event::PointerMove(r.cursor));
+        let target = r.host.widget.target();
+        r.host.widget.set_activity(if target > NOW {
+            ClimateActivity::Heating
+        } else if target < NOW {
+            ClimateActivity::Cooling
+        } else {
+            ClimateActivity::Idle
+        });
+        r.wait(1);
+    }
+    r.pressed = false;
+    r.host.dispatch(&Event::PointerUp {
+        pos: r.cursor,
+        button,
+        modifiers,
+    });
+    r.wait(6);
+    r.leave();
+    r.wait(19);
+    assert_eq!(r.host.widget.target(), 15.);
+    r.finish();
+}

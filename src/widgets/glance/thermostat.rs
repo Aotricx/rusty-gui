@@ -1,7 +1,7 @@
 //! A thermostat: a dome to turn, warm or cool light, and the plan of the day.
 use super::home_parts::{
-    Act, Controls, Deed, Look, Sign, band, blended_band, cool, draw_sign, light, on_ring,
-    round_button, text, tick, warm, well,
+    Act, Controls, Deed, Look, Sign, band, blended_band, card_access, card_methods, cool,
+    draw_sign, ink_on, light, on_ring, round_button, text, tick, warm, well,
 };
 use super::{GlanceCard, GlanceSize, GlanceState};
 use crate::{AccessAction, font, prelude::*, widgets::draw_icon};
@@ -166,6 +166,8 @@ pub struct Thermostat {
     before: Option<f64>,
     knob: Animated<f32>,
     glow: Animated<f32>,
+    /// From warm to cool.
+    cold: Animated<f32>,
     shown: bool,
     places: Places,
 }
@@ -194,6 +196,7 @@ impl Thermostat {
             before: None,
             knob: still(0.),
             glow: still(0.),
+            cold: still(0.),
             shown: false,
             places: Places::default(),
         };
@@ -266,26 +269,7 @@ impl Thermostat {
         self.words = words;
         self
     }
-    /// One layout for good. Otherwise the rectangle decides.
-    #[must_use]
-    pub fn with_size(mut self, size: GlanceSize) -> Self {
-        self.set_size(Some(size));
-        self
-    }
-    /// How far the readings can be trusted.
-    #[must_use]
-    pub fn with_state(mut self, state: GlanceState) -> Self {
-        self.set_state(state);
-        self
-    }
-    /// Chooses the layout, or lets the rectangle decide.
-    pub fn set_size(&mut self, size: Option<GlanceSize>) {
-        self.card.set_size(size);
-    }
-    /// Says how far the readings can be trusted. Nobody can turn a dome that is not connected.
-    pub fn set_state(&mut self, state: GlanceState) {
-        self.card.set_state(state);
-    }
+    card_methods!();
     /// A new measurement.
     pub fn set_now(&mut self, now: Option<f64>) {
         self.now = now.filter(|v| v.is_finite());
@@ -367,10 +351,16 @@ impl Thermostat {
     }
     /// The color of a temperature: amber to red when it heats, sea to blue when it cools.
     fn tone(&self, part: f32, t: &Theme) -> Color {
-        let color = if self.cools() {
-            cool(t, part)
+        let cold = if t.motion.reduced {
+            f32::from(self.cools())
         } else {
+            self.cold.value()
+        };
+        // Between the two the light is gray for a moment.
+        let color = if cold <= 0. {
             warm(t, part)
+        } else {
+            warm(t, part).mix(cool(t, part), cold)
         };
         self.card.state().tint(color, t)
     }
@@ -384,9 +374,6 @@ impl Thermostat {
         (self.plan.iter().rev())
             .find(|p| p.from <= self.minute)
             .or_else(|| self.plan.last())
-    }
-    fn usable(&self) -> bool {
-        matches!(self.card.state(), GlanceState::Live | GlanceState::Stale(_))
     }
     /// The center of the dome, the radius of its band and how wide that is.
     fn dome(r: Rect, t: &Theme) -> (Point, f32, f32) {
@@ -816,11 +803,13 @@ impl Thermostat {
         let t = ctx.theme;
         let (p, s, r) = (&t.palette, t.spacing, self.places.fan);
         let look = self.controls.look(self.id, FAN, ctx);
+        // The color of the mode, not one more.
+        let soft = p.surface.mix(self.tone(self.part(self.target), t), 0.3);
         let round = CornerRadii::all(t.radii.control().min(r.height * 0.5));
         let fill = match look {
             Look { press: true, .. } => p.press,
             Look { hover: true, .. } => p.hover,
-            _ if on => p.selected,
+            _ if on => soft,
             _ => well(t),
         };
         c.fill_rounded_rect(r, round, fill.with_alpha(seen));
@@ -829,7 +818,7 @@ impl Thermostat {
         }
         let ink = match (self.usable(), on) {
             (false, _) => p.muted,
-            (_, true) => p.accent_ink,
+            (_, true) => ink_on(soft, t),
             _ => p.text,
         };
         let ink = ink.with_alpha(seen);
@@ -878,6 +867,7 @@ impl Widget for Thermostat {
             // Nothing moves before it was seen.
             self.knob.snap_to(self.part(self.target));
             self.glow.snap_to(self.warmth());
+            self.cold.snap_to(f32::from(self.cools()));
         }
         self.arrange(r, ctx);
         let p = &ctx.theme.palette;
@@ -892,11 +882,7 @@ impl Widget for Thermostat {
         let (p, s, a) = (&t.palette, t.spacing, t.type_scale);
         let size = self.card.size();
         let state = self.card.state();
-        let seen = if t.motion.reduced {
-            1.
-        } else {
-            self.card.arrival()
-        };
+        let seen = self.seen(t);
         self.card.paint_card(c, t);
         let (o, r, _) = Self::dome(self.card.drawn(DOME), t);
         let glow = if t.motion.reduced {
@@ -1009,6 +995,7 @@ impl Widget for Thermostat {
         self.card.is_moving()
             || self.knob.value() != self.part(self.target)
             || self.glow.value() != self.warmth()
+            || self.cold.value() != f32::from(self.cools())
     }
     fn handle_event(&mut self, e: &Event, ctx: &UiContext<'_>) -> EventResponse {
         let (mut response, act) = self.controls.event(self.id, e, ctx);
@@ -1019,29 +1006,13 @@ impl Widget for Thermostat {
             response.needs_repaint |= self.card.advance(*dt_ms, &ctx.theme.motion);
         }
         let (part, warmth) = (self.part(self.target), self.warmth());
+        let cold = f32::from(self.cools());
         response = response
             .merge(tick(&mut self.knob, part, e, ctx.theme))
-            .merge(tick(&mut self.glow, warmth, e, ctx.theme));
+            .merge(tick(&mut self.glow, warmth, e, ctx.theme))
+            .merge(tick(&mut self.cold, cold, e, ctx.theme));
         response.request_tick |= self.card.is_moving();
         response
     }
-    fn handle_accessibility_action(
-        &mut self,
-        id: WidgetId,
-        action: &AccessAction,
-        ctx: &UiContext<'_>,
-    ) -> EventResponse {
-        let Some(act) = self.controls.access(id, action) else {
-            return EventResponse::IGNORED;
-        };
-        if let Some(act) = act {
-            self.act(act);
-        }
-        let _ = ctx;
-        EventResponse {
-            request_focus: true,
-            request_tick: self.wants_tick(),
-            ..EventResponse::HANDLED_REPAINT
-        }
-    }
+    card_access!();
 }

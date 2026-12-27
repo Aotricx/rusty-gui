@@ -7,6 +7,8 @@ use super::{draw_icon, line_label};
 use crate::{font, prelude::*};
 
 mod home_parts;
+mod room_light;
+pub use room_light::*;
 mod thermostat;
 pub use thermostat::*;
 

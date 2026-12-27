@@ -195,3 +195,52 @@ fn the_dome_glides_and_then_asks_for_no_more_frames() {
     h.step_tick(16.);
     assert!(!h.is_tick_armed());
 }
+
+fn lamp() -> RoomLight {
+    RoomLight::new("Dining table", 70.)
+        .with_kelvin(3000., [2200., 6500.])
+        .with_scenes([
+            LightScene::new("Dinner", 35.).with_kelvin(2400.),
+            LightScene::new("Work", 100.).with_kelvin(5000.),
+        ])
+}
+
+#[test]
+fn a_lamp_stands_right_in_every_size_and_state() {
+    everywhere(|size, state| lamp().with_size(size).with_state(state));
+}
+
+#[test]
+fn a_lamp_switches_and_keeps_its_brightness() {
+    for size in SIZES {
+        let mut h = host(lamp().with_size(size), size);
+        h.click_on("Light").unwrap();
+        assert!(!h.widget.is_on());
+        assert_eq!(h.widget.level(), 70.);
+        assert_eq!(h.widget.take_changes(), [LightChange::On(false)]);
+    }
+}
+
+#[test]
+fn a_lamp_follows_the_hand_and_scenes_set_both() {
+    let size = GlanceSize::Large;
+    let mut h = host(lamp().with_size(size).with_on(false), size);
+    let tree = h.accessibility_tree();
+    let bar = tree.find_by_name("Brightness").unwrap().bounds;
+    let far = Point::new(bar.right() - 1., bar.center().y);
+    h.dispatch(&down(bar.center()));
+    h.dispatch(&Event::PointerMove(far));
+    // Turning it up switches it on, and many steps are one change.
+    assert!(h.widget.is_on());
+    assert_eq!(h.widget.take_changes(), [LightChange::Level(100.)]);
+    h.press_key(Key::Escape);
+    assert_eq!(h.widget.level(), 70.);
+    h.widget.take_changes();
+    h.click_on("Dinner").unwrap();
+    assert_eq!(h.widget.take_changes(), [LightChange::Scene(0)]);
+    assert_eq!((h.widget.level(), h.widget.kelvin()), (35., Some(2400.)));
+    let tree = h.accessibility_tree();
+    let warmth = tree.find_by_name("Warmth").unwrap().id;
+    h.perform_accessibility_action(warmth, &AccessAction::Increment);
+    assert_eq!(h.widget.take_changes(), [LightChange::Kelvin(2500.)]);
+}

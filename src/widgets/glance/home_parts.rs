@@ -9,6 +9,68 @@ use crate::{
 };
 use std::{collections::HashMap, f32::consts::TAU};
 
+/// The size and the state every card of the home has, for a type with a `card`.
+macro_rules! card_methods {
+    () => {
+        /// One layout for good. Otherwise the rectangle decides.
+        #[must_use]
+        pub fn with_size(mut self, size: GlanceSize) -> Self {
+            self.set_size(Some(size));
+            self
+        }
+        /// How far the readings can be trusted.
+        #[must_use]
+        pub fn with_state(mut self, state: GlanceState) -> Self {
+            self.set_state(state);
+            self
+        }
+        /// Chooses the layout, or lets the rectangle decide.
+        pub fn set_size(&mut self, size: Option<GlanceSize>) {
+            self.card.set_size(size);
+        }
+        /// Says how far the readings can be trusted. What is not connected takes no orders.
+        pub fn set_state(&mut self, state: GlanceState) {
+            self.card.set_state(state);
+        }
+        /// Whether a person can give orders.
+        fn usable(&self) -> bool {
+            matches!(self.card.state(), GlanceState::Live | GlanceState::Stale(_))
+        }
+        /// How much shows of what only this size has.
+        fn seen(&self, t: &Theme) -> f32 {
+            if t.motion.reduced {
+                1.
+            } else {
+                self.card.arrival()
+            }
+        }
+    };
+}
+/// What a card answers to a screen reader, when its controls know the target.
+macro_rules! card_access {
+    () => {
+        fn handle_accessibility_action(
+            &mut self,
+            id: WidgetId,
+            action: &AccessAction,
+            _: &UiContext<'_>,
+        ) -> EventResponse {
+            let Some(act) = self.controls.access(id, action) else {
+                return EventResponse::IGNORED;
+            };
+            if let Some(act) = act {
+                self.act(act);
+            }
+            EventResponse {
+                request_focus: true,
+                request_tick: self.wants_tick(),
+                ..EventResponse::HANDLED_REPAINT
+            }
+        }
+    };
+}
+pub(super) use {card_access, card_methods};
+
 /// What a control of a card does.
 #[derive(Clone, Debug)]
 pub(super) enum Deed {
@@ -131,6 +193,11 @@ impl Controls {
     /// Whether `key` is there and can be used.
     pub fn enabled(&self, key: usize) -> bool {
         self.part(key).is_some_and(|p| p.enabled)
+    }
+    /// Whether `key` is on or chosen.
+    pub fn is_on(&self, key: usize) -> bool {
+        self.part(key)
+            .is_some_and(|p| matches!(p.deed, Deed::Toggle(true) | Deed::Pick(true)))
     }
     /// The controls for the layout tree.
     pub fn nodes(&self) -> Vec<LayoutNode> {
@@ -621,6 +688,32 @@ pub(super) fn text(
     let free = (r.width - width).max(0.);
     let r = Rect::new(r.x + free * side, r.y, r.width.min(width + 1.), r.height);
     crate::widgets::line_label(c, r, &words, size, weight, ink, false);
+}
+
+/// The lightest neutral color of either mode: paper, or a lit wall.
+pub(super) fn paper(t: &Theme) -> Color {
+    let p = &t.palette;
+    match t.mode {
+        ThemeMode::Dark => p.neutral_scale.step(12),
+        ThemeMode::Light => p.neutral_scale.step(1),
+    }
+}
+/// The one of the two inks that reads better on `ground`.
+pub(super) fn ink_on(ground: Color, t: &Theme) -> Color {
+    let (a, b) = (
+        t.palette.neutral_scale.step(1),
+        t.palette.neutral_scale.step(12),
+    );
+    if a.contrast_ratio(ground) > b.contrast_ratio(ground) {
+        a
+    } else {
+        b
+    }
+}
+/// How far along `r` a pointer is, from 0 to 1. Both ends can be reached.
+pub(super) fn along(r: Rect, x: f32) -> f64 {
+    let end = r.height * 0.5;
+    f64::from(((x - r.x - end) / (r.width - end * 2.).max(1.)).clamp(0., 1.))
 }
 
 /// The quiet fill of a button or a track, which shows on a card of either mode.
