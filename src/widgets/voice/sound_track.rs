@@ -198,7 +198,7 @@ impl SoundTrack {
             SoundTrackEvent::Pause
         });
     }
-    fn seek(&mut self, to: Duration) {
+    pub(crate) fn seek(&mut self, to: Duration) {
         let to = to.min(self.length);
         if to != self.at {
             self.at = to;

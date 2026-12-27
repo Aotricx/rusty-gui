@@ -14,8 +14,9 @@ caption: Choose an hour to see the sky change over the valley.
 | Check sunrise, sunset and the hours of daylight | [`DaylightPanel`](#daylightpanel) |
 | Compare high and low tide times and heights | [`TideChart`](#tidechart) |
 | Grow a habit garden from seven daily totals | [`HabitGarden`](#habitgarden) |
+| Seek by chapter in a podcast or audiobook | [`EpisodePlayer`](#episodeplayer) |
 
-Readings come from your app. Call `set_pages` and redraw when they change.
+For the panels that compare readings, data comes from your app. Call `set_pages` and redraw when they change.
 The panel keeps the same index where possible. Use `select` for a particular
 index, `current` for the visible item and `take_changed` for the index a
 person chose. Empty collections explain what is missing. A single reading
@@ -136,3 +137,29 @@ let garden = HabitGarden::new([HabitWeek::new("Reading minutes", [24,9,0,16,7,21
 Tap an arrow or press Left or Right to change habits. A sprout grows with progress and blooms when the goal is met.
 
 Pass totals oldest first. Use `with_first_weekday(1)` for Monday or accept the region’s week start. Use `with_unit("min")` to name the goal unit and `through_today()` to keep the last day open. An incomplete day today preserves the streak. The streak counts consecutive successes ending on the last supplied day. Keep history in your app.
+
+## EpisodePlayer
+
+Seek by chapter in a podcast or audiobook.
+
+```shot
+name: widget-episode
+frame: window
+alt: The second chapter of The hidden orchard above one playable waveform
+```
+
+```rust
+use rusty_gui::prelude::*;
+
+use std::time::Duration;
+
+let audio = SoundTrack::new(vec![], Duration::from_secs(90));
+let player = audio.with_chapters("Orchard", [
+    Chapter::new(Duration::ZERO, "Gate"),
+    Chapter::new(Duration::from_secs(42), "First harvest"),
+]);
+```
+
+Tap an arrow to seek by chapter. On the waveform use Space to play or pause, Left and Right for five seconds or drag to seek.
+
+Pass known recording length and chapter starts. Connect `take_event` to your player and feed its status to `follow`. The example is silent. Use `Chapter::with_cover` to provide your own picture.

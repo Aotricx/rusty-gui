@@ -292,3 +292,79 @@ fn todays_seed_does_not_end_a_streak_or_sound_like_a_missed_day() {
     assert!(description.contains("Monday 24, Tuesday 9"));
     assert!(description.contains("Sunday 0 (today)"));
 }
+
+#[test]
+fn chapter_controls_seek_the_existing_waveform_and_follow_scrubbing() {
+    use std::time::Duration;
+    let sec = Duration::from_secs;
+    for theme in [Theme::default_dark(), Theme::default_light()] {
+        for touch in [false, true] {
+            let mut t = theme.clone();
+            t.motion.reduced = touch;
+            let track = || SoundTrack::new(vec![0.5; 100], sec(300));
+            let mut empty = HeadlessHost::new(
+                track().with_chapters("Story", []),
+                t.clone(),
+                320,
+                390,
+                2.,
+                touch,
+            );
+            assert!(empty.audit().is_empty());
+            assert_eq!(empty.widget.chapter(), None);
+            let player = track().with_chapters(
+                "Story",
+                [
+                    Chapter::new(sec(0), "Beginning"),
+                    Chapter::new(sec(120), "A surprise"),
+                    Chapter::new(sec(200), "Home"),
+                ],
+            );
+            let mut h = HeadlessHost::new(player, t, if touch { 320 } else { 560 }, 390, 2., touch);
+            let issues = h.audit();
+            assert!(issues.is_empty(), "{issues:?}");
+            let tree = h.accessibility_tree();
+            let next = tree
+                .find_by_name("Next chapter")
+                .unwrap_or_else(|| panic!("missing chapter button"));
+            let pos = next.bounds.center();
+            let button = MouseButton::Left;
+            let modifiers = Modifiers::default();
+            for e in [
+                Event::PointerDown {
+                    pos,
+                    button,
+                    modifiers,
+                },
+                Event::PointerUp {
+                    pos,
+                    button,
+                    modifiers,
+                },
+            ] {
+                h.dispatch_pointer(
+                    &e,
+                    PointerInfo::new(
+                        0,
+                        if touch {
+                            PointerKind::Touch
+                        } else {
+                            PointerKind::Mouse
+                        },
+                    ),
+                );
+            }
+            assert_eq!(h.widget.chapter().as_deref(), Some("A surprise"));
+            assert_eq!(h.widget.take_event(), Some(SoundTrackEvent::Seek(sec(120))));
+            h.press_key(Key::Enter);
+            assert_eq!(h.widget.take_event(), Some(SoundTrackEvent::Seek(sec(200))));
+            h.widget.set_position(sec(30));
+            assert_eq!(h.widget.chapter().as_deref(), Some("Beginning"));
+            h.press_key(Key::Tab);
+            h.press_key(Key::End);
+            assert_eq!(h.widget.chapter().as_deref(), Some("Home"));
+            assert_eq!(h.widget.take_event(), Some(SoundTrackEvent::Seek(sec(300))));
+            assert!(!h.is_tick_armed());
+        }
+    }
+}

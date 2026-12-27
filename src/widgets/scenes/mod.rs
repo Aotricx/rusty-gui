@@ -10,6 +10,8 @@ mod tide;
 pub use tide::*;
 mod garden;
 pub use garden::*;
+mod episode;
+pub use episode::*;
 mod weather;
 pub use weather::{Forecast, Sky, TemperatureUnit, WeatherPanel};
 

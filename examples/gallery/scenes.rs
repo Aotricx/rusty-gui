@@ -63,4 +63,23 @@ pub const SAMPLES: &[(&str, fn() -> Box<dyn Widget>)] = &[
                 .through_today(),
         ]))
     }),
+    ("episode", || {
+        Box::new({
+            use std::time::Duration;
+            let seconds = Duration::from_secs;
+            let peaks = (0..128)
+                .map(|i| 0.12 + (i as f32 * 0.21).sin().abs() * ((i * 41 % 97) as f32 / 110.))
+                .collect();
+            let mut track = SoundTrack::new(peaks, seconds(1800));
+            track.set_position(seconds(456));
+            track.with_chapters(
+                "The hidden orchard",
+                [
+                    Chapter::new(seconds(0), "The old map"),
+                    Chapter::new(seconds(320), "A gate in the hedge"),
+                    Chapter::new(seconds(940), "First harvest"),
+                ],
+            )
+        })
+    }),
 ];
