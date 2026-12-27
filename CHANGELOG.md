@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- **`HabitGarden`** grows one plant for each day and counts the run of goals reached.
+- **`HabitGarden`** names the days and goal unit and shows a seed while today is still open.
 
 - **`TideChart`** compares consecutive tide turns by time and water level.
 

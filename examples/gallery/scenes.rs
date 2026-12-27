@@ -49,9 +49,18 @@ pub const SAMPLES: &[(&str, fn() -> Box<dyn Widget>)] = &[
     }),
     ("garden", || {
         Box::new(HabitGarden::new([
-            HabitWeek::new("Reading minutes", [24, 9, 0, 16, 7, 21, 28], 15),
-            HabitWeek::new("Walking minutes", [12, 20, 30, 41, 15, 8, 30], 30),
-            HabitWeek::new("Piano practice", [5, 10, 12, 13, 14, 19, 22], 10),
+            HabitWeek::new("Reading", [24, 9, 0, 16, 17, 21, 0], 15)
+                .with_unit("min")
+                .with_first_weekday(1)
+                .through_today(),
+            HabitWeek::new("Walking", [12, 20, 30, 41, 15, 8, 30], 30)
+                .with_unit("min")
+                .with_first_weekday(1)
+                .through_today(),
+            HabitWeek::new("Piano practice", [5, 10, 12, 13, 14, 19, 22], 10)
+                .with_unit("min")
+                .with_first_weekday(1)
+                .through_today(),
         ]))
     }),
 ];
