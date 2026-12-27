@@ -1327,6 +1327,7 @@ pub(crate) struct GalleryApp {
     pages: [Page; SECTIONS.len()],
     header: PageHeader,
     top_id: WidgetId,
+    inline: bool,
     badge: Badge,
     badge_shown: bool,
     mode: Button,
@@ -1352,6 +1353,9 @@ impl GalleryApp {
     /// A page that embeds the gallery uses the preset to match its own theme. A missing or
     /// unknown section opens the controls, and an unknown preset keeps the default.
     pub(crate) fn open(route: &str, mode: ThemeMode) -> Self {
+        // The docs frame already has its own navigation and appearance controls.
+        let inline = route.starts_with("inline/");
+        let route = route.strip_prefix("inline/").unwrap_or(route);
         let (section, preset) = route.split_once('@').unwrap_or((route, ""));
         let section = SECTIONS
             .iter()
@@ -1367,7 +1371,9 @@ impl GalleryApp {
             corners: BUILTIN_PRESETS[preset_index].default_corners,
             ..Default::default()
         };
-        Self::themed(section, selection)
+        let mut app = Self::themed(section, selection);
+        app.inline = inline && section == "scenes";
+        app
     }
 
     pub(crate) fn launch(section: &str, mode: ThemeMode, circle: bool, lively: bool) -> Self {
@@ -1453,6 +1459,7 @@ impl GalleryApp {
             window: Rect::ZERO,
             header: PageHeader::new("rusty-gui Gallery"),
             top_id: WidgetId::next(),
+            inline: false,
             badge_shown: true,
             badge: Badge::new(preset.name)
                 .with_dot(true)
@@ -1873,7 +1880,7 @@ impl Widget for GalleryApp {
         };
         let t = ctx.theme;
         let s = t.spacing;
-        let single = ctx.compact || window.width < 900.;
+        let single = ctx.compact || window.width < 900. || SECTIONS[self.page()].0 == "scenes";
         let navigation = Navigation::fit(window.width, ctx);
         let tight = navigation == Navigation::Sideways || navigation.columns() < SECTIONS.len();
         if navigation != self.navigation {
@@ -1937,7 +1944,13 @@ impl Widget for GalleryApp {
             root.children.insert(1, theme);
         }
         self.stops = vec![(self.tabs.id(), nav), (self.mode.id(), mode)];
-        let under = nav.bottom() + s.s1;
+        let under = if self.inline {
+            root.children.clear();
+            self.stops.clear();
+            window.y - gone
+        } else {
+            nav.bottom() + s.s1
+        };
         if ctx.compact {
             // It leaves over the upper edge.
             let place = Rect::new(window.x, window.y, window.width, (under - window.y).max(0.));
@@ -2106,14 +2119,16 @@ impl Widget for GalleryApp {
         let t = ctx.theme;
         // Fill rather than clear so a recorded gallery stays capturable as a reusable fragment.
         c.fill_rect(c.current_clip(), t.palette.bg);
-        c.push_clip(self.window);
-        self.header.paint(c, ctx);
-        if self.badge_shown {
-            self.badge.paint(c, ctx);
+        if !self.inline {
+            c.push_clip(self.window);
+            self.header.paint(c, ctx);
+            if self.badge_shown {
+                self.badge.paint(c, ctx);
+            }
+            self.mode.paint(c, ctx);
+            self.tabs.paint(c, ctx);
+            c.pop_clip();
         }
-        self.mode.paint(c, ctx);
-        self.tabs.paint(c, ctx);
-        c.pop_clip();
         let b = self.body;
         c.fill_rect(
             Rect::new(b.x, b.y, b.width, t.border_width()),
@@ -2313,9 +2328,11 @@ impl Widget for GalleryApp {
             }
         }
         if !response.handled {
-            response = response
-                .merge(deliver(&mut self.tabs, e))
-                .merge(deliver(&mut self.mode, e));
+            if !self.inline {
+                response = response
+                    .merge(deliver(&mut self.tabs, e))
+                    .merge(deliver(&mut self.mode, e));
+            }
             // A scrolled-off control must never receive a press in the header.
             // Moves and releases still cancel captured presses on leaving the body.
             let outside = Point::new(self.body.x - self.active_theme.spacing.s8, self.body.y);
@@ -2394,6 +2411,14 @@ impl Widget for GalleryApp {
         } = e
         {
             if !response.handled {
+                if self.inline && left.is_some() {
+                    self.focus = None;
+                    return EventResponse {
+                        release_focus: true,
+                        needs_repaint: true,
+                        ..EventResponse::IGNORED
+                    };
+                }
                 let n = self.stops.len();
                 let i = self.stops.iter().position(|&(id, _)| Some(id) == left);
                 let next = if modifiers.shift {
@@ -2403,7 +2428,7 @@ impl Widget for GalleryApp {
                 };
                 let (id, r) = self.stops[next];
                 self.focus = Some(id);
-                if next >= 2 {
+                if self.inline || next >= 2 {
                     let r = r.inflate(self.active_theme.spacing.s2);
                     let dy = if r.height > self.body.height {
                         r.y - self.body.y

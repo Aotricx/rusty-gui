@@ -2,10 +2,15 @@
 
 ```demo
 route: scenes
-title: Places and scenes
+title: A day trip
 size: l
-caption: Choose an hour to see the sky change over the valley.
+load: eager
+caption: Pick an hour on Plan and check the tide on Shore. Choose seats together on Train and play the silent window guide. A photo edit becomes the cover for the trip.
 ```
+
+The trip to Gull Sound keeps your choices while you switch views. The fares, forecasts and tide times are fictional. No seats are booked. The guide pauses when you leave Train and ends after the last caption.
+
+Run the same screen with `cargo run --example scenes`. For individual examples use `--widget weather` or another widget name from `examples/gallery/scenes.rs`. Both support `--snapshot FILE`, `--compact`, `--width N` and `--light`.
 
 | You want to | Use |
 | --- | --- |

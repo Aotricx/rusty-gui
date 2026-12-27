@@ -5,6 +5,7 @@
 - The Widgets page of the documentation has a named card for every widget, with new sections for conversations with agents, calendars, charts and scenes.
 - `Composer::attachments` lists the files still in a draft so a host can check limits before staging more. Existing callers need no changes.
 - **`QueryBuilder`** lets people combine All and Any conditions, move or undo whole groups and see the result in a sentence. A [live review form](docs/site/studio.md#querybuilder) filters a table with the same rule.
+- **A day trip** on the scenes page links an hourly forecast to an itinerary, daylight and tides. Choose seats, follow a captioned train guide and pick a cover photo. The standalone scenes example now opens the trip by default.
 - The Charts gallery opens with a library report. Change the range, retry a failed year and copy the visible loan goals as CSV. `SeriesChart::set_series_visible` restores branch choices across reports.
 - **`List::at_end`** tells an app when the last row comes fully into view so it can load another page. No changes are needed for existing lists.
 - **Large text on phones** stacks shortcut actions, keeps permission names above their checks and gives long repeat choices and group schedules room to wrap. [Making and choosing](docs/site/studio.md)

@@ -132,6 +132,7 @@ fn every_page_reflows_and_audits_at_both_scroll_limits(compact: bool) {
             ("agents", "Plan"),
             ("studio", "Availability"),
             ("charts", "SeriesChart"),
+            ("scenes", "A day trip"),
         ] {
             let mut host = mount(section, mode, compact);
             if compact && matches!(section, "runs" | "desktop" | "browser" | "agents") {
@@ -1134,4 +1135,61 @@ fn compact_gallery_scrolls_one_row_of_full_names_and_opens_the_last_section() {
             assert!(h.audit().is_empty(), "{:?}", h.audit());
         }
     }
+}
+
+#[test]
+fn day_trip_holds_the_seats_and_cover_when_switching_plans() -> Result<(), String> {
+    for mode in [ThemeMode::Dark, ThemeMode::Light] {
+        for compact in [true, false] {
+            let mut h = mount("inline/scenes", mode, compact);
+            h.theme.motion.reduced = true;
+            h.height = if compact { 600 } else { 710 };
+            assert!(find(&h.layout(), "A day trip").is_some());
+            assert!(bounds(&mut h, "Plan").y < 150.);
+            let check = |h: &mut Host| {
+                let findings = h.audit();
+                assert!(findings.is_empty(), "{findings:?}");
+            };
+            let has = |h: &mut Host, part: &str| {
+                h.accessibility_tree()
+                    .iter()
+                    .any(|n| n.label.contains(part))
+            };
+            check(&mut h);
+            assert!(has(&mut h, "Gull Sound"));
+            press(&mut h, "Plan");
+            key(&mut h, Key::Tab);
+            key(&mut h, Key::Home);
+            press(&mut h, "Shore");
+            check(&mut h);
+            assert!(has(&mut h, "Rising"));
+            key(&mut h, Key::ArrowRight);
+            check(&mut h);
+            assert!(has(&mut h, "Coach 4"));
+            scroll(&mut h, 200.);
+            press(&mut h, "Best 2 together");
+            assert!(has(&mut h, "7A, 7B"));
+            scroll(&mut h, 10000.);
+            check(&mut h);
+            h.click_on("Play")?;
+            assert!(h.is_tick_armed());
+            for _ in 0..9 {
+                h.step_tick(1000.);
+            }
+            assert!(has(&mut h, "The salt marsh"));
+            h.click_on("Pause")?;
+            assert!(!h.is_tick_armed());
+            scroll(&mut h, -10000.);
+            press(&mut h, "Photo");
+            check(&mut h);
+            scroll(&mut h, 200.);
+            press(&mut h, "Orchid");
+            scroll(&mut h, -10000.);
+            press(&mut h, "Plan");
+            assert!(has(&mut h, "Orchid cover"));
+            assert!(has(&mut h, "7A, 7B"));
+            assert!(!h.is_tick_armed());
+        }
+    }
+    Ok(())
 }

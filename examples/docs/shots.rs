@@ -269,7 +269,7 @@ fn widgets() -> Vec<(&'static str, Make)> {
         charts::SAMPLES,
         &fields::SAMPLES,
         &guides::SAMPLES,
-        scenes::SAMPLES,
+        scenes::WIDGETS,
     ];
     let more: Vec<_> = (more.concat().into_iter())
         .filter(|sample| !other(sample.0))
@@ -291,7 +291,12 @@ pub fn render(out: &Path) -> Result<(), String> {
     for (section, _, _) in gallery::SECTIONS {
         for (mode, name) in MODES {
             for (width, suffix) in [(1200, ""), (390, "-compact")] {
-                let app = gallery::GalleryApp::new(section, mode);
+                let route = if section == "scenes" {
+                    "inline/scenes"
+                } else {
+                    section
+                };
+                let app = gallery::GalleryApp::new(route, mode);
                 let theme = app.active_theme.clone();
                 let mut host = HeadlessHost::new(app, theme, width, 840, 2., !suffix.is_empty())
                     .with_padding(Insets::all(0.));
