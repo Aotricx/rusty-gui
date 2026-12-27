@@ -24,6 +24,8 @@ mod drafts;
 mod extensions;
 #[path = "workplace/files.rs"]
 mod files;
+#[path = "workplace/help.rs"]
+mod help;
 #[path = "workplace/history.rs"]
 mod history;
 #[path = "workplace/links.rs"]

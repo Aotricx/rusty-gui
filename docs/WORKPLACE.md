@@ -165,3 +165,9 @@ in memory and leave the system dictionaries unchanged.
 Open **Updates** in **Workspace**. Check for an update, then download it or
 choose **Later**. You can leave the page during a download. If you go offline,
 reconnect and choose **Try again** to continue. Installation is simulated.
+
+## Help
+
+Open **Help** in **Workspace**. Search across topic names and instructions,
+then select a topic to read the steps. The button under the instructions
+opens the part of Workplace where you can try them.

@@ -356,6 +356,7 @@ impl Settings {
             ),
             ("spelling", "Spelling", "Languages and words", "dictionary"),
             ("updates", "Updates", "Check for updates", "app download"),
+            ("help", "Help", "Workplace guide", "support"),
         ] {
             let button = shared(Button::new(title));
             groups[5].push(

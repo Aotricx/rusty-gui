@@ -99,6 +99,8 @@ pub mod autopilot;
 
 #[path = "advanced.rs"]
 pub mod advanced;
+#[path = "help.rs"]
+pub mod help;
 #[path = "providers.rs"]
 pub mod providers;
 #[path = "spelling.rs"]
@@ -138,6 +140,7 @@ pub const SCREENS: &[(&str, &str)] = &[
     ("advanced", "Managed preferences and automation"),
     ("spelling", "Spelling and personal dictionary"),
     ("updates", "Check for an app update"),
+    ("help", "Search the Workplace guide"),
     ("home", "What today brings"),
     ("chat", "A group with a long history"),
     ("new-chat", "Choose the people of a new chat"),
@@ -182,6 +185,7 @@ pub const PAGES: &[(&str, &str)] = &[
     ("advanced", "settings"),
     ("spelling", "settings"),
     ("updates", "settings"),
+    ("help", "settings"),
     ("usage", "settings"),
     ("sessions", "assistant"),
     ("autopilot", "assistant"),
@@ -535,8 +539,10 @@ pub fn open(screen: &str) -> App {
     let (advanced, advanced_view) = advanced::Advanced::new(desk.clone());
     let (spelling, spelling_view) = spelling::Spelling::new(desk.clone());
     let (updates, updates_view) = updates::Updates::new(desk.clone());
+    let (help, help_view) = help::Help::new(desk.clone());
     let pages = shared(
         Pages::new()
+            .push("help", help_view)
             .push("updates", updates_view)
             .push("spelling", spelling_view)
             .push("advanced", advanced_view)
@@ -618,6 +624,7 @@ pub fn open(screen: &str) -> App {
         search: None,
         profile: None,
         screens: vec![
+            ("help", Box::new(help)),
             ("updates", Box::new(updates)),
             ("spelling", Box::new(spelling)),
             ("advanced", Box::new(advanced)),
@@ -689,6 +696,7 @@ pub fn open(screen: &str) -> App {
         "advanced" => desk.go(Target::Page("advanced", 0)),
         "spelling" => desk.go(Target::Page("spelling", 0)),
         "updates" => desk.go(Target::Page("updates", 0)),
+        "help" => desk.go(Target::Page("help", 0)),
         "picture" => desk.go(Target::File(413)),
         "pdf" => desk.go(Target::File(405)),
         "chat" => desk.go(Target::Chat("exhibition", None)),
