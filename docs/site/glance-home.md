@@ -4,6 +4,7 @@
 | --- | --- |
 | Set the temperature of a room | [`Thermostat`](#thermostat) |
 | Switch, dim and tint a lamp | [`RoomLight`](#roomlight) |
+| See where the power of a house comes from | [`HomeEnergy`](#homeenergy) |
 
 Every card has a small, a medium and a large layout. `with_size` fixes one. Without
 it the rectangle decides. All values come from your app, and the card reports what a
@@ -107,3 +108,49 @@ End go to the ends. Enter and Space press the switch and the scenes.
 The lamp can follow the hand: a drag reports every step, and `take_changes` gives the
 latest of them. Turning up a lamp that is off switches it on. A lamp that is switched
 off keeps its brightness. Without `with_kelvin` there is no bar for the color.
+
+## HomeEnergy
+
+See at a glance where the power comes from and where it goes. Light runs along the
+cables in that direction, and faster when there is more power.
+
+```rust
+use rusty_gui::{EnergyReading, GlanceSize, HomeEnergy};
+
+let night = EnergyReading::new(0.4)
+    .with_solar(0.)
+    .with_battery(30., -0.4)
+    .with_grid(0.);
+let noon = EnergyReading::new(1.3)
+    .with_solar(4.2)
+    .with_battery(82., 1.8)
+    .with_grid(-1.1);
+
+let mut home = HomeEnergy::new("Birch House", noon)
+    .with_time(12 * 60)
+    .with_daylight([6 * 60, 20 * 60])
+    .with_day([(0, night), (12 * 60, noon), (22 * 60, night)])
+    .with_size(GlanceSize::Large);
+
+// When the meter reports:
+home.set_reading(noon);
+```
+
+All powers are in kilowatts. The battery takes its level in percent and what goes into
+it, below zero when it gives power. The grid is below zero while the house sells. Leave
+out what a house does not have, and it is not in the picture.
+
+Small says what the house uses and what feeds it most. Medium lists the sun, the
+battery and the grid. Large adds the day: the hill is what the sun gave, the line is
+what the house used. Readings after the time of `with_time` count as a forecast and
+are pale. Drag through the day and the picture shows that hour. Let go to come back.
+
+| Key | On the day |
+| --- | --- |
+| Left, Right | One reading back or on |
+| Page Down, Page Up | Ten readings |
+| Home, End | The first and the last reading |
+| Escape | Back to now |
+
+`with_format` writes the numbers your way, and `EnergyWords` holds the words. The light
+stands still with reduced motion, and while no power flows the card asks for no frames.
