@@ -19,6 +19,7 @@ fn clearing_cache_needs_confirmation_and_only_affects_one_extension() {
     press(&mut host, "Clear all data");
     press(&mut host, "Clear files");
     assert_eq!(used(), 0);
+    assert!(store.borrow().extension_storage.log("timer").is_empty());
     assert!(!there(&mut host, "Clear cache"));
     press(&mut host, "Back");
     assert!(there(&mut host, "Manage storage"));

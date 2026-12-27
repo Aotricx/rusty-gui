@@ -109,6 +109,8 @@ pub mod autopilot;
 pub mod advanced;
 #[path = "background.rs"]
 pub mod background;
+#[path = "extension_log.rs"]
+pub mod extension_log;
 #[path = "extension_panel.rs"]
 pub mod extension_panel;
 #[path = "extension_settings.rs"]
@@ -167,6 +169,7 @@ pub const SCREENS: &[(&str, &str)] = &[
     ("help", "Search the Workplace guide"),
     ("extension-panel", "A harbour reminder from an extension"),
     ("extension-settings", "One extension’s preferences"),
+    ("extension-log", "Events from an installed extension"),
     ("extension-storage", "Space used by an extension"),
     ("background", "Picture and motion preferences"),
     ("home", "What today brings"),
@@ -217,6 +220,7 @@ pub const PAGES: &[(&str, &str)] = &[
     ("help", "settings"),
     ("extension-panel", "extensions"),
     ("extension-settings", "extensions"),
+    ("extension-log", "extensions"),
     ("extension-storage", "extensions"),
     ("background", "settings"),
     ("usage", "settings"),
@@ -587,6 +591,7 @@ pub fn open(screen: &str) -> App {
         extension_panel::ExtensionPanel::new(desk.clone());
     let (extension_settings, extension_settings_view) =
         extension_settings::ExtensionSettings::new(desk.clone());
+    let (extension_log, extension_log_view) = extension_log::ExtensionLog::new(desk.clone());
     let (extension_storage, extension_storage_view) =
         extension_storage::ExtensionStorage::new(desk.clone());
     let (background, background_view) = background::Background::new(desk.clone());
@@ -595,6 +600,7 @@ pub fn open(screen: &str) -> App {
             .push("background", background_view)
             .push("extension-panel", extension_panel_view)
             .push("extension-settings", extension_settings_view)
+            .push("extension-log", extension_log_view)
             .push("extension-storage", extension_storage_view)
             .push("help", help_view)
             .push("updates", updates_view)
@@ -683,6 +689,7 @@ pub fn open(screen: &str) -> App {
             ("background", Box::new(background)),
             ("extension-panel", Box::new(extension_panel)),
             ("extension-settings", Box::new(extension_settings)),
+            ("extension-log", Box::new(extension_log)),
             ("extension-storage", Box::new(extension_storage)),
             ("help", Box::new(help)),
             ("updates", Box::new(updates)),
@@ -764,6 +771,7 @@ pub fn open(screen: &str) -> App {
         "help" => desk.go(Target::Page("help", 0)),
         "extension-panel" => desk.go(Target::Page("extension-panel", 0)),
         "extension-settings" => desk.go(Target::Page("extension-settings", 0)),
+        "extension-log" => desk.go(Target::Page("extension-log", 0)),
         "extension-storage" => desk.go(Target::Page("extension-storage", 0)),
         "background" => desk.go(Target::Page("background", 0)),
         "picture" => desk.go(Target::File(413)),

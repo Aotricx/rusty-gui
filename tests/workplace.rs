@@ -24,6 +24,8 @@ mod conflict;
 mod day;
 #[path = "workplace/drafts.rs"]
 mod drafts;
+#[path = "workplace/extension_log.rs"]
+mod extension_log;
 #[path = "workplace/extension_panel.rs"]
 mod extension_panel;
 #[path = "workplace/extension_settings.rs"]

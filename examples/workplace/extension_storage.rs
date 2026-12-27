@@ -3,10 +3,12 @@ use super::{data::*, parts::*};
 use rusty_gui::{ipc::JsonValue, prelude::*};
 use std::collections::BTreeMap;
 
-#[derive(Default, Clone)]
+#[derive(Default)]
 struct Files {
+    log: Vec<super::extension_log::Entry>,
     cache: u64,
     preferences: u64,
+    log_bytes: u64,
     records: Vec<String>,
     settings: BTreeMap<String, JsonValue>,
 }
@@ -17,6 +19,8 @@ pub fn sample() -> Storage {
         (
             "timer",
             Files {
+                log: super::extension_log::sample(false),
+                log_bytes: 1_200,
                 cache: 3_400_000,
                 preferences: 240_000,
                 ..Files::default()
@@ -25,6 +29,8 @@ pub fn sample() -> Storage {
         (
             "polls",
             Files {
+                log: super::extension_log::sample(true),
+                log_bytes: 320,
                 cache: 860_000,
                 preferences: 80_000,
                 ..Files::default()
@@ -33,6 +39,19 @@ pub fn sample() -> Storage {
     ]))
 }
 impl Storage {
+    pub fn log(&self, id: &str) -> &[super::extension_log::Entry] {
+        self.0.get(id).map_or(&[], |f| &f.log)
+    }
+    pub fn record(&mut self, id: &'static str, event: &'static str, problem: bool) {
+        let files = self.0.entry(id).or_default();
+        files.log_bytes += event.len() as u64 + now().clock().len() as u64;
+        files.log.push(super::extension_log::Entry {
+            when: now(),
+            event,
+            problem,
+        });
+    }
+
     pub fn settings(&self, id: &str) -> Option<&BTreeMap<String, JsonValue>> {
         self.0.get(id).map(|f| &f.settings)
     }
@@ -41,7 +60,9 @@ impl Storage {
     }
 
     pub fn bytes(&self, id: &str) -> u64 {
-        self.0.get(id).map_or(0, |f| f.cache + f.preferences)
+        self.0
+            .get(id)
+            .map_or(0, |f| f.cache + f.preferences + f.log_bytes)
     }
 }
 impl Data {
@@ -54,6 +75,7 @@ impl Data {
         files.settings = settings;
         // A newly installed extension gets its first preferences file.
         files.preferences = files.preferences.max(1_000);
+        self.extension_storage.record(id, "Settings saved", false);
         self.changed();
     }
 
@@ -61,6 +83,15 @@ impl Data {
         let files = self.extension_storage.0.entry(id).or_default();
         files.preferences += text.len() as u64;
         files.records.push(text);
+        self.extension_storage.record(
+            id,
+            if id == "timer" {
+                "Reminder added"
+            } else {
+                "Poll created"
+            },
+            false,
+        );
         self.changed();
     }
 
@@ -144,7 +175,7 @@ impl Screen for ExtensionStorage {
             };
             self.pending = Some((ext.id, all));
             let body = if all {
-                "This removes cached files, saved entries and local preferences."
+                "This removes cached files, saved entries, the log and local preferences."
             } else {
                 "Only downloaded files will be removed. Your preferences will stay."
             };
@@ -189,6 +220,7 @@ impl Screen for ExtensionStorage {
                     rest(),
                 )
                 .push_sized(line("Preferences", files.preferences), rest())
+                .push_sized(line("Event log", files.log_bytes), rest())
                 .push_sized(Rule::horizontal(), rest());
             let mut buttons = WrapRow::new().with_gap(s.s2);
             if files.cache > 0 {

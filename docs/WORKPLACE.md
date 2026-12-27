@@ -235,3 +235,9 @@ Open **Extension settings** on an installed extension. In Tide clock, set the
 harbour and reminder interval, choose which tides to show and add or remove
 harbours. **Save settings** points out any value that needs attention. Clearing
 the cache keeps these settings. Clearing all data restores the defaults.
+
+## Extension log
+
+Choose **View log** on an installed extension. Filter by a word, time or severity,
+then select an entry to see the full line or copy it. The log records events
+such as a failed download without recording what you typed in the panel.
