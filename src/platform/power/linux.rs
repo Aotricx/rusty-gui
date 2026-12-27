@@ -123,6 +123,14 @@ pub(super) fn supply() -> Option<Supply> {
     read_supply(std::path::Path::new("/sys/class/power_supply"))
 }
 
+pub(super) fn saving() -> bool {
+    read_saving(std::path::Path::new("/sys/firmware/acpi/platform_profile"))
+}
+
+fn read_saving(profile: &std::path::Path) -> bool {
+    std::fs::read_to_string(profile).is_ok_and(|p| p.trim() == "low-power")
+}
+
 /// The kernel's list of power supplies: one folder each, with a file for each fact.
 fn read_supply(list: &std::path::Path) -> Option<Supply> {
     let mut mains = None;
@@ -200,4 +208,67 @@ mod tests {
         std::fs::remove_dir_all(&dir).expect("clean");
         assert_eq!(read_supply(&dir), None);
     }
+
+    #[test]
+    fn the_platform_profile_says_whether_energy_is_saved() {
+        let file = std::env::temp_dir().join(format!("rg-profile-{}", std::process::id()));
+        assert!(!read_saving(&file), "a computer without profiles");
+        for (profile, saves) in [("balanced\n", false), ("low-power\n", true)] {
+            std::fs::write(&file, profile).expect("profile");
+            assert_eq!(read_saving(&file), saves);
+        }
+        std::fs::remove_file(&file).expect("clean");
+    }
+}
+
+#[cfg(any(target_os = "linux", target_os = "android"))]
+pub(super) fn wait_through_sleep(time: Duration) -> bool {
+    use std::ffi::{c_int, c_long};
+    const CLOCK_BOOTTIME: c_int = 7;
+    const TIMER_ABSTIME: c_int = 1;
+    const EINTR: c_int = 4;
+    #[repr(C)]
+    struct Timespec {
+        sec: c_long,
+        nsec: c_long,
+    }
+    unsafe extern "C" {
+        fn clock_gettime(clock: c_int, out: *mut Timespec) -> c_int;
+        fn clock_nanosleep(
+            clock: c_int,
+            flags: c_int,
+            until: *const Timespec,
+            left: *mut Timespec,
+        ) -> c_int;
+    }
+    let mut until = Timespec { sec: 0, nsec: 0 };
+    // SAFETY: `until` is a live timespec, written once during the call.
+    if unsafe { clock_gettime(CLOCK_BOOTTIME, &raw mut until) } != 0 {
+        return false;
+    }
+    let nsec = until.nsec + time.subsec_nanos() as c_long;
+    let sec = c_long::try_from(time.as_secs()).unwrap_or(c_long::MAX);
+    until.sec = until.sec.saturating_add(sec);
+    until.sec = until.sec.saturating_add(nsec / 1_000_000_000);
+    until.nsec = nsec % 1_000_000_000;
+    loop {
+        // SAFETY: `until` is a valid point in time. An absolute wait writes no rest.
+        match unsafe {
+            clock_nanosleep(
+                CLOCK_BOOTTIME,
+                TIMER_ABSTIME,
+                &raw const until,
+                std::ptr::null_mut(),
+            )
+        } {
+            0 => return true,
+            EINTR => {}
+            _ => return false,
+        }
+    }
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "android")))]
+pub(super) fn wait_through_sleep(_time: Duration) -> bool {
+    false
 }

@@ -22,3 +22,11 @@ impl Hold {
 pub(super) fn supply() -> Option<super::Supply> {
     None
 }
+
+pub(super) fn saving() -> bool {
+    false
+}
+
+pub(super) fn wait_through_sleep(_time: std::time::Duration) -> bool {
+    false
+}

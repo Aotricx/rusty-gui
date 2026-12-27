@@ -1,6 +1,6 @@
 //! IOKit power assertions.
 use super::{Mechanism, PowerError, Supply};
-use std::ffi::c_void;
+use std::ffi::{c_char, c_void};
 
 pub(super) const MECHANISM: Mechanism = Mechanism::IoPmAssertion;
 
@@ -67,6 +67,32 @@ fn number(dictionary: Cf, key: &str) -> Option<i32> {
             && CFGetTypeID(value) == CFNumberGetTypeID()
             && CFNumberGetValue(value, NUMBER_SINT32, std::ptr::from_mut(&mut out).cast()) != 0)
             .then_some(out)
+    }
+}
+
+#[link(name = "Foundation", kind = "framework")]
+unsafe extern "C" {
+    fn objc_getClass(name: *const c_char) -> Cf;
+    fn sel_registerName(name: *const c_char) -> Cf;
+    fn class_respondsToSelector(class: Cf, selector: Cf) -> u8;
+    fn objc_msgSend();
+}
+
+pub(super) fn saving() -> bool {
+    // SAFETY: names are C strings. `processInfo` returns a shared object that lives as long as the
+    // process, and the second message goes out only where its class knows it (macOS 12).
+    unsafe {
+        let class = objc_getClass(c"NSProcessInfo".as_ptr());
+        let low = sel_registerName(c"isLowPowerModeEnabled".as_ptr());
+        if class.is_null() || class_respondsToSelector(class, low) == 0 {
+            return false;
+        }
+        let object: unsafe extern "C" fn(Cf, Cf) -> Cf =
+            std::mem::transmute(objc_msgSend as *const c_void);
+        let flag: unsafe extern "C" fn(Cf, Cf) -> u8 =
+            std::mem::transmute(objc_msgSend as *const c_void);
+        let info = object(class, sel_registerName(c"processInfo".as_ptr()));
+        !info.is_null() && flag(info, low) & 1 != 0
     }
 }
 
@@ -199,5 +225,70 @@ mod tests {
         }
         assert!(Hold::collect(Err(-1), Ok(7), release).is_err());
         assert_eq!(RELEASED.load(Ordering::SeqCst), 7);
+    }
+}
+
+pub(super) fn wait_through_sleep(time: std::time::Duration) -> bool {
+    use std::ffi::c_int;
+    use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+    #[repr(C)]
+    struct KEvent {
+        ident: usize,
+        filter: i16,
+        flags: u16,
+        fflags: u32,
+        data: isize,
+        udata: *mut c_void,
+    }
+    #[repr(C)]
+    struct Timespec {
+        sec: i64,
+        nsec: i64,
+    }
+    unsafe extern "C" {
+        fn kqueue() -> c_int;
+        fn kevent(
+            kq: c_int,
+            changes: *const KEvent,
+            nchanges: c_int,
+            events: *mut KEvent,
+            nevents: c_int,
+            timeout: *const Timespec,
+        ) -> c_int;
+    }
+    const EVFILT_TIMER: i16 = -7;
+    const EV_ADD_ONESHOT: u16 = 0x11;
+    const EV_ERROR: u16 = 0x4000;
+    const NOTE_NSECONDS: u32 = 4;
+    const NOTE_MACH_CONTINUOUS_TIME: u32 = 0x80;
+    // SAFETY: takes no arguments, and returns a new descriptor or -1.
+    let kq = unsafe { kqueue() };
+    if kq < 0 {
+        return false;
+    }
+    // SAFETY: a fresh descriptor that nobody else has.
+    let kq = unsafe { OwnedFd::from_raw_fd(kq) };
+    let mut event = KEvent {
+        ident: 1,
+        filter: EVFILT_TIMER,
+        flags: EV_ADD_ONESHOT,
+        fflags: NOTE_NSECONDS | NOTE_MACH_CONTINUOUS_TIME,
+        data: isize::try_from(time.as_nanos()).unwrap_or(isize::MAX),
+        udata: std::ptr::null_mut(),
+    };
+    let mut changes = 1;
+    loop {
+        let one = &raw mut event;
+        // SAFETY: one live event, read as the change and then written as the answer. Without a
+        // timeout the call ends with the timer.
+        let n = unsafe { kevent(kq.as_raw_fd(), one, changes, one, 1, std::ptr::null()) };
+        if n > 0 {
+            return event.flags & EV_ERROR == 0;
+        }
+        // A signal ends the call after the timer was set.
+        if n == 0 || std::io::Error::last_os_error().kind() != std::io::ErrorKind::Interrupted {
+            return false;
+        }
+        changes = 0;
     }
 }

@@ -94,3 +94,19 @@ fn the_supply_says_what_the_computer_runs_on() {
         assert_eq!(supply.battery, told.contains("InternalBattery"), "{told}");
     }
 }
+
+/// Nobody can put the computer to sleep in a test, so this holds what can be held: it ends, and not
+/// before its time.
+#[test]
+fn a_wait_that_counts_sleep_is_never_short() {
+    for ms in [0, 1, 40] {
+        let time = std::time::Duration::from_millis(ms);
+        let began = std::time::Instant::now();
+        rusty_gui::platform::power::wait_through_sleep(time);
+        assert!(
+            began.elapsed() >= time,
+            "{ms} ms took {:?}",
+            began.elapsed()
+        );
+    }
+}
