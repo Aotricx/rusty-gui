@@ -122,10 +122,38 @@ impl Widget for Board {
     }
 }
 
-/// Every sample of the gallery section, in the order of the files.
+/// A route, a name and samples.
+pub type Shelf = (&'static str, &'static str, &'static [(&'static str, Make)]);
+
+/// The shelves of the gallery section: the end of the route, such as `glance-body`, the name and
+/// the samples.
+#[allow(dead_code)]
+pub const SHELVES: [Shelf; 3] = [
+    ("travel", "Travel", travel::SAMPLES),
+    ("body", "Body", body::SAMPLES),
+    ("home", "Home", home::SAMPLES),
+];
+
+/// Every sample of the gallery section, in the order of the shelves.
 #[allow(dead_code)]
 pub fn samples() -> Vec<(&'static str, Make)> {
-    [travel::SAMPLES, body::SAMPLES, home::SAMPLES].concat()
+    SHELVES.map(|(_, _, samples)| samples).concat()
+}
+
+/// Chooses between the shelves.
+#[allow(dead_code)]
+pub fn choice(shelf: usize) -> SegmentedControl {
+    let names = SHELVES.map(|(id, name, _)| SegmentOption::new(id, name));
+    SegmentedControl::new(names.into())
+        .with_label("Glance cards")
+        .with_selected(SHELVES[shelf].0)
+}
+
+/// Which shelf a route such as `glance-body` names.
+#[allow(dead_code)]
+pub fn shelf(route: &str) -> Option<usize> {
+    let name = route.strip_prefix("glance-")?;
+    SHELVES.iter().position(|(id, ..)| *id == name)
 }
 
 /// Boards for [`super::sheet::run_wide`].

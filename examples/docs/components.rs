@@ -223,7 +223,13 @@ impl Cx<'_> {
                 </figure>"#
             );
         }
-        let Some(&(_, section, _)) = gallery::SECTIONS.iter().find(|(id, _, _)| *id == route)
+        // One shelf of the glance cards has a route of its own.
+        let known = if gallery::glance::shelf(route).is_some() {
+            "glance"
+        } else {
+            route
+        };
+        let Some(&(_, section, _)) = gallery::SECTIONS.iter().find(|(id, _, _)| *id == known)
         else {
             self.problem(format!("demo names an unknown gallery section `{route}`"));
             return String::new();

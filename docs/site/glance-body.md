@@ -5,6 +5,13 @@ large layout. Choose one with `with_size`, or give the card a rectangle and it
 picks the layout that fits. When the size changes, the same shapes move to
 their new places.
 
+```demo
+route: glance-body
+title: Body and health cards
+size: l
+caption: Take a glass of water, breathe along or pause the workout.
+```
+
 | You want to | Use |
 | --- | --- |
 | Follow a heart rate live and through the day | [`HeartRate`](#heartrate) |

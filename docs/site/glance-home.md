@@ -1,5 +1,12 @@
 # Glance cards for the home
 
+```demo
+route: glance-home
+title: Home cards
+size: l
+caption: Drag the dome of the thermostat, dim the lamp or lock the door.
+```
+
 | You want to | Use |
 | --- | --- |
 | Set the temperature of a room | [`Thermostat`](#thermostat) |

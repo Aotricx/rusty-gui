@@ -1,5 +1,12 @@
 # Glance cards for travel
 
+```demo
+route: glance-travel
+title: Travel cards
+size: l
+caption: Press a step of the route, hold a direction on the compass or point at the heights of the tour.
+```
+
 | You want to | Use |
 | --- | --- |
 | Give directions turn by turn | [`Navigation`](#navigation) |

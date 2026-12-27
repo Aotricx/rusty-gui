@@ -712,6 +712,8 @@ fn every_page_audits_in_both_densities(width: u32, compact: bool) {
                 "charts",
                 "scenes",
                 "glance",
+                "glance-body",
+                "glance-home",
             ] {
                 let mut host = mount(section, mode, compact);
                 host.width = width;
@@ -1192,4 +1194,30 @@ fn day_trip_holds_the_seats_and_cover_when_switching_plans() -> Result<(), Strin
         }
     }
     Ok(())
+}
+
+/// The glance cards stand on three shelves. Each keeps what was done with its cards, and a guide
+/// about one shelf shows that one alone.
+#[test]
+fn the_glance_cards_are_chosen_by_travel_body_and_home() {
+    let mut h = mount("glance", ThemeMode::Dark, false);
+    let first = |h: &mut Host| {
+        let page = find(&h.layout(), "Examples").expect("page").clone();
+        page.children.last().expect("cards").id
+    };
+    let travel = first(&mut h);
+    press(&mut h, "Body");
+    let body = first(&mut h);
+    assert_ne!(travel, body);
+    press(&mut h, "Travel");
+    assert_eq!(first(&mut h), travel);
+    press(&mut h, "Body");
+    assert_eq!(first(&mut h), body);
+
+    let mut whole = mount("glance-home", ThemeMode::Dark, true);
+    let root = whole.layout();
+    assert!(find(&root, "Tabs").is_some());
+    let mut alone = mount("inline/glance-home", ThemeMode::Dark, true);
+    let root = alone.layout();
+    assert!(find(&root, "Tabs").is_none() && find(&root, "Travel").is_none());
 }

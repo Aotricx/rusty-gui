@@ -288,15 +288,17 @@ fn save<W: Widget>(host: &mut HeadlessHost<W>, path: &Path) -> Result<(), String
 pub fn render(out: &Path) -> Result<(), String> {
     let folder = out.join("assets/shots");
     fs::create_dir_all(&folder).map_err(|error| format!("{}: {error}", folder.display()))?;
-    for (section, _, _) in gallery::SECTIONS {
+    let shelves = glance::SHELVES.map(|(id, ..)| format!("glance-{id}"));
+    let sections = gallery::SECTIONS.map(|(id, ..)| id);
+    for section in sections
+        .into_iter()
+        .chain(shelves.iter().map(String::as_str))
+    {
         for (mode, name) in MODES {
             for (width, suffix) in [(1200, ""), (390, "-compact")] {
-                let route = if section == "scenes" {
-                    "inline/scenes"
-                } else {
-                    section
-                };
-                let app = gallery::GalleryApp::new(route, mode);
+                let inline = section == "scenes" || section.starts_with("glance");
+                let route = format!("{}{section}", if inline { "inline/" } else { "" });
+                let app = gallery::GalleryApp::new(&route, mode);
                 let theme = app.active_theme.clone();
                 let mut host = HeadlessHost::new(app, theme, width, 840, 2., !suffix.is_empty())
                     .with_padding(Insets::all(0.));
