@@ -346,10 +346,18 @@ impl Model for ToolWaterfall {
             if let Some(n) = parent {
                 detail.push_str(&format!("Inside {}\n", self.spans[n].name));
             }
-            detail.push_str(&format!(
-                "Start +{}\u{a0}ms · {}\u{a0}ms long",
-                span.start, span.elapsed
-            ));
+            let began = if span.start == 0 {
+                "Started at once".to_owned()
+            } else {
+                format!("Started after {}", duration(span.start))
+            };
+            let lasted = duration(span.elapsed);
+            detail.push_str(&match span.state {
+                ToolState::Completed | ToolState::Error => format!("{began} · took {lasted}"),
+                ToolState::Running if stopped => format!("{began} · ran {lasted}"),
+                ToolState::Running => format!("{began} · {lasted} so far"),
+                _ => "Not started".to_owned(),
+            });
             let row = r.row(i, self.open == Some(i), &span.name, &meta, &detail);
             branches.push(row.bottom());
             if let Some(n) = parents[slot] {

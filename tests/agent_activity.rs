@@ -456,3 +456,23 @@ fn a_stopped_plan_says_so_and_marks_where_it_stopped() {
     let mut closed = host(make(false));
     node(&mut closed, "Stopped · Cancelled by you");
 }
+
+#[test]
+fn an_opened_call_tells_its_times_like_the_rest_of_the_card() {
+    let mut h = reduced(ToolWaterfall::new(vec![
+        ToolSpan::new("Plan", 0, 3450, ToolState::Completed),
+        ToolSpan::new("Read", 57_200, 520, ToolState::Completed),
+        ToolSpan::new("Write", 58_000, 700, ToolState::Running),
+        ToolSpan::new("Send", 58_700, 0, ToolState::Pending),
+    ]));
+    for (row, says) in [
+        ("Plan", "Started at once · took 3.5\u{a0}s"),
+        ("Read", "Started after 57.2\u{a0}s · took 520\u{a0}ms"),
+        ("Write", "Started after 58.0\u{a0}s · 700\u{a0}ms so far"),
+        ("Send", "Not started"),
+    ] {
+        click_on(&mut h, row);
+        // The opened text is what a screen reader hears, too.
+        node(&mut h, says);
+    }
+}
