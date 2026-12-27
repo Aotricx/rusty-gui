@@ -21,6 +21,7 @@ pub mod retrieval_view;
 pub mod token_view;
 pub mod tool_catalog;
 pub mod tool_waterfall;
+pub mod usage_stream;
 
 pub use computer_steps::{ComputerStep, ComputerSteps, ComputerStepsEvent, StepAction};
 pub use context_map::{ContextMap, ContextPart};
@@ -38,6 +39,7 @@ pub use retrieval_view::{Passage, PassageUse, RetrievalEvent, RetrievalView};
 pub use token_view::{ScoredToken, TokenEvent, TokenView};
 pub use tool_catalog::{CatalogTool, ToolCatalog, ToolCatalogEvent, ToolEffect, ToolPermission};
 pub use tool_waterfall::{ToolSpan, ToolWaterfall};
+pub use usage_stream::{UsageStream, UsageTurn};
 
 use super::common::{Doc, Metrics, Stop};
 use crate::{

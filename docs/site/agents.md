@@ -15,6 +15,7 @@ caption: A field survey changes course.
 | Preview context window eviction and pinned tokens | [`ContextMap`](#contextmap) |
 | Find blocked and overlapping tool calls | [`ToolWaterfall`](#toolwaterfall) |
 | Take over paused agent work or hand it back | [`HandoffCard`](#handoffcard) |
+| Track input and output tokens and cost per turn | [`UsageStream`](#usagestream) |
 
 ## Plan
 
@@ -112,6 +113,28 @@ assert_eq!(card.take_request(), None);
 ```
 
 Tap the action or use Tab and Enter. The card waits for a host reply. Resolve a lost connection with an error. Taking over never grants permission to run tools. Try `--widget human-handoff`.
+
+## UsageStream
+
+`UsageStream` shows where a run spent tokens and which turn cost the most. Append a `UsageTurn` with input and output counts, then call `set_price` when the charge arrives. Prices are millionths of a shared currency. `total_micros` remains absent until every price arrives. Expand any turn for the running subtotal.
+
+```shot
+name: widget-usage-stream
+frame: window
+alt: Four turns with paired input and output bars, the largest known charge and one missing price
+```
+
+```rust
+use rusty_gui::prelude::*;
+
+let mut usage = UsageStream::new(vec![]);
+let index = usage.push(UsageTurn::new("Draft", 300, 80, None));
+assert_eq!(usage.total_micros(), None);
+usage.set_price(index, Some(4200));
+assert_eq!(usage.total_micros(), Some(4200));
+```
+
+Tap a row or use Up, Down and Enter. The legend follows the bar order, input then output. Token counts use the platform language’s grouping character. Each event must use the same currency. The widget does no currency conversion. Try `--widget usage-stream`.
 
 ## Try it
 

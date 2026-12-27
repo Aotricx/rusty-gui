@@ -229,3 +229,26 @@ fn handoff_waits_for_confirmation_and_can_be_taken_back() {
         assert_still(&mut h);
     }
 }
+
+#[test]
+fn a_late_price_updates_the_total_and_largest_charge() {
+    let make = || {
+        UsageStream::new(vec![
+            UsageTurn::new("Search", 1300, 25, Some(5500)),
+            UsageTurn::new("Draft", 40, 510, None),
+        ])
+    };
+    exercise(make, "Draft", |v| v.open() == Some(1));
+    let mut h = reduced(make());
+    node(&mut h, "Input tokens");
+    node(&mut h, "Output tokens");
+    assert_eq!(h.widget.total_micros(), None);
+    assert!(names(&mut h).iter().any(|s| s.contains("1 price pending")));
+    h.widget.set_price(1, Some(8000));
+    fit(&mut h);
+    assert_eq!(h.widget.total_micros(), Some(13500));
+    node(&mut h, "Draft, Largest charge");
+    h.widget.push(UsageTurn::new("Check", 5, 8, Some(0)));
+    assert_eq!(h.widget.total_micros(), Some(13500));
+    audit_all("no usage", || UsageStream::new(vec![]));
+}

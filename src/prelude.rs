@@ -111,7 +111,7 @@ pub use crate::widgets::agent::workbench::{
     MemoryEntry, MemoryEvent, MemoryList, Passage, PassageUse, PromptTemplate, PromptVariable,
     ResponseCompare, RetrievalEvent, RetrievalView, ScoreChange, ScoredToken, StepAction,
     TokenEvent, TokenView, ToolCatalog, ToolCatalogEvent, ToolEffect, ToolPermission, ToolSpan,
-    ToolWaterfall, VariableKind,
+    ToolWaterfall, UsageStream, UsageTurn, VariableKind,
 };
 pub use crate::widgets::avatar::AvatarPair;
 pub use crate::widgets::busy_rows::{BusyRow, BusyRows, BusyStatus};
