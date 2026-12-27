@@ -20,7 +20,7 @@ caption: The gallery section, running here. A script stands in for the model.
 | Compare two to four answers | [`ResponseCompare`](#responsecompare) |
 | See how sure a model was of each word | [`TokenView`](#tokenview) |
 | Fill in a prompt with gaps | [`PromptTemplate`](#prompttemplate) |
-| Look after what an agent remembers | [`MemoryList`](#memorylist) |
+| See which memories shaped an answer and retry without one | [`MemoryList`](#memorylist) |
 | Follow a picture being generated | [`ImageGeneration`](#imagegeneration) |
 | Compare test scores of models | [`EvalBoard`](#evalboard) |
 | See who gives work to whom and which delivery is missing | [`HandoffGraph`](#handoffgraph) |
@@ -184,6 +184,38 @@ assert_eq!(memories.take_event(), Some(MemoryEvent::Forgotten("food".into())));
 - **States.** A row opens to the words it was learned from. An open row can be edited or forgotten. An edit cannot leave a memory empty.
 - **Events.** `MemoryEvent::Pinned`, `Edited` with the new text, and `Forgotten`, which is sent when the time to undo has passed and never before.
 - **Keyboard.** Enter opens a row. While editing, Enter saves and Escape keeps the old text. In the search, Escape clears it.
+
+### Try an answer without one memory
+
+A route skips the ridge. Open **Avoid steep paths** to see when you asked for level ground. If that preference only applied to an earlier trip, choose **Try without this**. The next request leaves it out once. The saved preference stays available.
+
+```shot
+name: widget-answer-memory
+frame: window
+alt: A route suggestion with two memories used, the original request for level ground and a button to retry without that preference
+```
+
+```rust
+use rusty_gui::prelude::*;
+
+let mut list = MemoryList::new(vec![
+    MemoryEntry::new("slope", "Avoid steep paths"),
+    MemoryEntry::new("water", "Prefer walks by the water"),
+]).with_answer("Stay on the towpath.", ["slope", "water"]);
+
+if let Some(omit) = list.take_retry_without() {
+    // The application supplies a new answer using only the remaining memories.
+    if omit == "slope" {
+        list.set_answer("Return along the river after the climb.", ["water"]);
+    } else {
+        list.set_answer("Take the level meadow path.", ["slope"]);
+    }
+}
+```
+
+Tap a row or use Tab and Enter to open it, then activate **Try without this**. **All** opens the full list for search, edits and forgetting. A retry emits no deletion event. Call `retry_failed` if the request fails so the person can try again.
+
+Supply the memories as they were when the answer was made and the IDs the app recorded. The list cannot infer which facts mattered. It counts missing or changed entries without attributing new text to the old answer. Try `--widget answer-memory`.
 
 ## ImageGeneration
 

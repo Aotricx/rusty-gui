@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `MemoryList::with_answer` shows which memories the app used for one answer. A person can try again without one saved fact and keep it for later. Handle `take_retry_without()` in the host and respond with `set_answer` or `retry_failed`. Existing memory events are unchanged.
 - `HandoffGraph::with_join(recipient, contributors)` shows which expected deliveries arrived. Inspect the first outstanding contributor directly from the heading. A superseded transfer no longer keeps the graph animating.
 - `VoiceTurns` lines up both sides of a conversation and marks both the interruption and the turn cut off beside the speaker’s time. Hover, focus or hold a turn for its exact time. Use `push` to append turns as they arrive. Select a turn to request replay from its start with `take_seek()`.
 - `UsageStream` shows where a run spent tokens and which turn cost the most. Append a `UsageTurn` with input and output counts, then call `set_price` when the charge arrives. Prices are millionths of a shared currency. `total_micros` remains absent until every price arrives. The legend distinguishes input from output. Expand any turn for the running subtotal.

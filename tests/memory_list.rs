@@ -357,3 +357,86 @@ fn an_id_counts_once_and_a_long_list_unfolds_by_pages() {
     assert!(find(&mut h, "fact 79.").is_some());
     assert!(find(&mut h, "fact 80.").is_none());
 }
+
+#[test]
+fn retry_without_one_memory_preserves_the_saved_list() {
+    use rusty_gui::input::{PointerInfo, PointerKind};
+    let make = || {
+        list()
+            .with_answer("Here is the short version.", ["m1", "m3", "m1"])
+            .with_open("m1")
+    };
+    audit_all("memories behind an answer", make);
+    audit_all("without a source quote", || {
+        list().with_answer("Second reply", ["m3"]).with_open("m3")
+    });
+    audit_all("none reported", || {
+        MemoryList::new(vec![]).with_answer("No preferences", [])
+    });
+    for compact in [false, true] {
+        let mut theme = Theme::default_light();
+        theme.motion.reduced = true;
+        let mut h = host_at(make(), theme, if compact { 320 } else { 720 }, compact);
+        assert_eq!(h.widget.visible_ids(), ["m1", "m3"]);
+        node(&mut h, "Here is the short version.");
+        node(&mut h, "Used here 2");
+        let retry = node(&mut h, "Try without this");
+        assert!(
+            retry
+                .description
+                .is_some_and(|s| s.contains("Prefers short answers"))
+        );
+        if compact {
+            let pos = retry.bounds.center();
+            let button = MouseButton::Left;
+            let modifiers = Modifiers::default();
+            for e in [
+                Event::PointerDown {
+                    pos,
+                    button,
+                    modifiers,
+                },
+                Event::PointerUp {
+                    pos,
+                    button,
+                    modifiers,
+                },
+            ] {
+                h.dispatch_pointer(&e, PointerInfo::new(1, PointerKind::Touch));
+            }
+        } else {
+            click_on(&mut h, "Try without this");
+        }
+        assert_eq!(h.widget.take_retry_without().as_deref(), Some("m1"));
+        keys(&mut h, &[Key::Enter]);
+        assert_eq!(h.widget.take_retry_without(), None);
+        assert_eq!(h.widget.take_event(), None);
+        h.widget.retry_failed("Offline");
+        fit(&mut h);
+        node(&mut h, "Offline");
+        keys(&mut h, &[Key::Enter]);
+        assert_eq!(h.widget.take_retry_without().as_deref(), Some("m1"));
+        h.widget.set_answer("The long version", ["m3"]);
+        fit(&mut h);
+        assert_eq!(h.widget.visible_ids(), ["m3"]);
+        assistive_press(&mut h, "All 3");
+        assert_eq!(h.widget.visible_ids(), ["m1", "m2", "m3"]);
+        assert_still(&mut h);
+    }
+}
+
+#[test]
+fn older_answers_never_credit_missing_or_replaced_memories() {
+    let mut h = reduced(list().with_answer("First reply", ["missing", "m1"]));
+    node(&mut h, "1 memory changed or unavailable");
+    h.widget.push(MemoryEntry::new("m1", "New preference"));
+    fit(&mut h);
+    node(&mut h, "2 memories changed or unavailable");
+    assert!(h.widget.visible_ids().is_empty());
+    click_on(&mut h, "All 3");
+    node(&mut h, "New preference");
+    h.widget.set_answer("No records", []);
+    fit(&mut h);
+    node(&mut h, "No memories reported");
+    assert!(h.audit().is_empty());
+}
