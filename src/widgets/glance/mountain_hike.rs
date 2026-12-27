@@ -462,8 +462,14 @@ impl MountainHike {
         let o = self.way(picture).at(k);
         // Only the thumb takes hold, so that a finger on the picture still moves the page.
         let grip = ctx.control_height().max(ctx.theme.spacing.s8) * 0.5;
-        let place = Rect::new(o.x - grip, o.y - grip, grip * 2., grip * 2.);
-        let place = place.intersection(&picture).unwrap_or(place);
+        // At the edge it moves inwards, so that it keeps its size.
+        let within = |at: f32, low: f32, high: f32| (at - grip).min(high - grip * 2.).max(low);
+        let place = Rect::new(
+            within(o.x, picture.x, picture.right()),
+            within(o.y, picture.y, picture.bottom()),
+            grip * 2.,
+            grip * 2.,
+        );
         let range = [self.km(k), self.km(0.), self.km(1.), 0.5].map(f64::from);
         let said = super::spoken([
             self.near(k).map_or("", |s| s.name.as_str()),

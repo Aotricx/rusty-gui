@@ -78,12 +78,12 @@ impl SegmentedControl {
     /// Selects the first available option.
     ///
     /// # Panics
-    /// A segmented track requires two to six options.
+    /// A segmented track requires two to eight options. On a phone, eight stand in two rows of four.
     #[must_use]
     pub fn new(options: Vec<SegmentOption>) -> Self {
         assert!(
-            (2..=6).contains(&options.len()),
-            "expected two to six segments"
+            (2..=8).contains(&options.len()),
+            "expected two to eight segments"
         );
         let active = options.iter().position(|a| !a.disabled);
         Self {
