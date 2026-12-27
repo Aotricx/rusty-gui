@@ -786,13 +786,17 @@ impl Screen for Notes {
                     put(&editor.status, editor.resolve.clone());
                 } else if data.online && matches!(self.unsaved.get(&item.id), Some(Save::Failed(_)))
                 {
-                    let row = Row::new()
-                        .with_gap(space().s2)
-                        .with_align(Alignment::Center)
+                    let row = || {
+                        Row::new()
+                            .with_gap(space().s2)
+                            .with_align(Alignment::Center)
+                    };
+                    let narrow = row().push(Text::new("Not saved")).push(self.again.clone());
+                    let wide = row()
                         .push(Icon::new(IconName::Warning))
                         .push_sized(editor.byline.clone(), rest())
                         .push(self.again.clone());
-                    put(&editor.status, row);
+                    put(&editor.status, Responsive::new(narrow, wide));
                 } else {
                     put(&editor.status, editor.byline.clone());
                 }

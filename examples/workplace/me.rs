@@ -9,7 +9,7 @@ const SEEN: [(&str, Presence, &str); 3] = [
     (
         "In a meeting",
         Presence::Busy,
-        "Others see that an answer can take longer.",
+        "Others see that an answer can take longer. Alerts wait.",
     ),
     (
         "Look offline",

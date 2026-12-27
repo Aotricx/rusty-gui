@@ -469,6 +469,8 @@ pub struct Data {
     pub background: super::background::Layers,
     /// A theme to use from the next frame on: the preset, and light or dark.
     pub wanted_look: Option<(usize, ThemeMode)>,
+    /// Whether the window is the one a person works in.
+    pub in_front: bool,
     /// How long the first answer of the server still takes, in milliseconds.
     pub starting: f32,
     /// How often the server still refuses to save a note.
@@ -529,6 +531,7 @@ impl Data {
             background: Default::default(),
             wanted_look: None,
             starting: 0.,
+            in_front: true,
             failing_saves: 0,
             people: vec![],
             chats: vec![],

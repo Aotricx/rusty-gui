@@ -59,11 +59,11 @@ impl Themes {
                 .push_sized(find.clone(), rest())
                 .push_sized(modes.clone(), Sizing::fixed(s.s8 * 8., s.s8)),
         );
+        // The bar for scrolling has the margin of the page, not the stars of the last column.
         let body = Column::new()
-            .with_gap(s.s4)
-            .push_sized(padded(head, 0., s.s2), rest())
+            .push_sized(page(head, 880.), rest())
             .push_sized(grid.clone(), Sizing::fill());
-        let columns = beyond(PageColumn::new("Themes", page(body, 880.)));
+        let columns = beyond(PageColumn::new("Themes", body));
         let themes = Self {
             desk,
             look,
@@ -120,7 +120,7 @@ impl Themes {
         for (_, tile) in &self.tiles {
             grid = grid.push(tile.clone());
         }
-        put(&self.grid, Scrollable::new(grid));
+        put(&self.grid, Scrollable::new(page(grid, 880.)));
     }
 
     /// The same tiles with new marks, so that the keyboard stays on the one that was pressed.

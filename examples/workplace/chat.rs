@@ -659,7 +659,8 @@ impl Chats {
     }
     /// A chat counts as read once it is on the screen, not when it is only ready behind another.
     fn read_what_is_shown(&self) {
-        if self.columns.borrow().visible().contains(&1) {
+        let front = self.desk.store.borrow().in_front;
+        if front && self.columns.borrow().visible().contains(&1) {
             self.desk.store.borrow_mut().read_chat(self.open);
         }
     }

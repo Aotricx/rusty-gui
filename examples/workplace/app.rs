@@ -127,6 +127,8 @@ pub mod help;
 pub mod me;
 #[path = "models.rs"]
 pub mod models;
+#[path = "notices.rs"]
+pub mod notices;
 #[path = "pdf_notes.rs"]
 pub mod pdf_notes;
 #[path = "preview.rs"]
@@ -304,10 +306,13 @@ pub struct App {
     pub place: Rc<RefCell<&'static str>>,
     /// Whether the screen in front still loads something, see [`wait`].
     pub busy: Rc<Cell<bool>>,
+    /// The desktop that shows the notices.
+    pub desktop: rusty_gui::platform::notify::FakeNotifications,
 }
 
 struct Frame {
     reminders: calendar::Reminders,
+    notices: notices::Notices,
     appearance: settings::Appearance,
     desk: Desk,
     place: Rc<RefCell<&'static str>>,
@@ -495,6 +500,7 @@ impl Frame {
         people::Profile::react(&mut self.profile, root, &self.desk);
         preview::Preview::react(&mut self.preview, root, &self.desk, event);
         self.reminders.react(&self.desk, root, event);
+        self.notices.react(event);
         chat::advance(&self.desk, root, event);
         updates::advance(&self.desk, root, event);
         parts::advance_start(&self.desk, root, event);
@@ -545,6 +551,7 @@ impl Frame {
             self.refresh();
         }
         self.reminders.refresh(&self.desk, root);
+        self.notices.post(&self.reminders);
         self.appearance
             .sync_mode(root, &mut self.desk.store.borrow_mut());
         let busy = self.screen().is_some_and(|s| s.busy());
@@ -579,6 +586,7 @@ fn build(screen: &str, wake: Option<rusty_gui::platform::Waker>) -> App {
     let store: Store = Rc::new(RefCell::new(sample::sample()));
     let reminders = calendar::Reminders::new(screen, wake, &mut store.borrow_mut());
     let desk = Desk::new(store.clone());
+    let (notices, desktop) = notices::Notices::new(desk.clone());
     let s = space();
 
     let (mut extensions, store_view) = extensions::Extensions::new(desk.clone());
@@ -745,6 +753,7 @@ fn build(screen: &str, wake: Option<rusty_gui::platform::Waker>) -> App {
     let place = Rc::new(RefCell::new("home"));
     let mut frame = Frame {
         reminders,
+        notices,
         appearance: settings.appearance.clone(),
         desk: desk.clone(),
         place: place.clone(),
@@ -933,6 +942,7 @@ fn build(screen: &str, wake: Option<rusty_gui::platform::Waker>) -> App {
         store,
         place,
         busy,
+        desktop,
     }
 }
 

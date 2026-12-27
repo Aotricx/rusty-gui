@@ -1337,6 +1337,10 @@ impl Screen for Mails {
                 }
             }
         }
+        if data.is_starting() {
+            rows.clear();
+            lines.clear();
+        }
         let empty = rows.is_empty();
         let mut list = self.list.borrow_mut();
         list.set_items(rows);

@@ -128,7 +128,7 @@ fn a_face_opens_a_menu_beside_it_and_a_sheet_on_a_phone() {
                 host.step_tick(16.);
             }
             let tree = host.accessibility_tree();
-            let dialog = tree.iter().find(|n| n.role == AccessRole::Dialog).unwrap();
+            let dialog = tree.iter().find(|n| n.access_role == AccessRole::Dialog).unwrap();
             let r = dialog.bounds;
             if compact {
                 assert_eq!((r.x, r.right(), r.bottom()), (0., 390., 700.));

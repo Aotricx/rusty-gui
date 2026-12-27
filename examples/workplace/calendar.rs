@@ -1582,6 +1582,11 @@ impl Reminders {
         root.close_dialog();
     }
 
+    /// The events a person is reminded of at the moment.
+    pub fn shown(&self) -> impl Iterator<Item = &Appointment> {
+        self.shown.iter().map(|n| &n.event)
+    }
+
     pub fn refresh(&mut self, desk: &Desk, root: &mut Root) {
         let data = desk.store.borrow();
         let time = self.elapsed as i64;

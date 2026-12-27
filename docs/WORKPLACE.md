@@ -388,3 +388,13 @@ threads. The menu beside the question changes one conversation at a time.
 In **Sessions**, choose **Import sessions** to inspect an invented archive in
 memory. Open a row to read the exchange. Import adds only conversations with
 new titles. Undo keeps any that you have since continued.
+
+## Notices on the desktop
+
+While another window is in front, a new message, a new mail or a reminder is
+told on the desktop. A click opens the place it is about, and the notice goes
+away once you have read it in the app. Quiet hours, **Busy**, a muted chat and
+the switches in **Notifications** are respected; without previews the notice
+does not show the words. The example keeps its desktop in memory
+(`Notifier::fake`), so nothing appears on yours. An app of your own passes
+`Notifier::new` instead.

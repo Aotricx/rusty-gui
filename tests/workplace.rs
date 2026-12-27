@@ -56,6 +56,8 @@ mod models;
 mod monitoring;
 #[path = "workplace/notes.rs"]
 mod notes;
+#[path = "workplace/notices.rs"]
+mod notices;
 #[path = "workplace/preview.rs"]
 mod preview;
 #[path = "workplace/providers.rs"]
