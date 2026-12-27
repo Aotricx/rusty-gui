@@ -42,6 +42,7 @@ Pick the right built-in widget instead of hand-drawing chrome from scratch.
 |---|---|---|
 | Standard button | `Button` | `Button::new("Save").with_variant(ButtonVariant::Primary \| Secondary \| Ghost \| Danger).with_size(ButtonSize::Sm \| Md \| Lg)`, `was_clicked()` |
 | Keyed toolbar | `ActionStrip` | Chain `.action("open", "Open", Some(IconName::File), false)`, consume `take_action()`. For custom layouts call `start()`, `add()` or `tools()`, and include `nodes()` in the parent. Rows that scroll go between `scroll_in(Some(view))` and `scroll_in(None)`. See `examples/action_strip.rs`. |
+| Commands on a row | [`RevealActions`](../examples/reveal_actions.rs) | `RevealActions::new(content, actions)` reserves room before hover or keyboard focus. Compact mode shows commands directly. Use `set_pinned(true)` through a confirmation and `ActionPlacement::Below` for long commands. |
 | Icon-only button | `IconButton` | `IconButton::new(IconName::Plus, "Add").with_variant(...)`, `was_clicked()` |
 | Single-line text input | `TextBox` | `TextBox::new().with_placeholder("...").with_value("...").with_error(true)`, `value()`, `set_value(...)`, `was_submitted()` for Enter, blinking caret + selection + IME + undo/redo |
 | Multi-line text editor | `TextEditor` | `TextEditor::new().with_value("...")`, word wrap, vertical scroll, line/word navigation, undo/redo, clipboard |
@@ -73,6 +74,7 @@ When fitting picker rows, use local heights for the header, search field and lis
 |---|---|---|
 | Segmented switch | `SegmentedControl` | `SegmentedControl::new(vec![SegmentOption::new("day", "Day"), ...])`, `selected()`, `take_changed()` |
 | Nested destinations | `NavigationTree` | Pass `NavigationNode` rows in preorder. Use `branch(true)` on open parents and `at_depth(1)` on their children. `with_destination` lets two keys reach one place. For asynchronous children show a disabled loading row or an enabled retry row, then call `set_nodes`. |
+| Reorderable icon strip | [`NavStrip`](../examples/nav_strip.rs) | Put fixed controls beside it in a `Row` or `Column`. Use `set_axis` to rotate. Handle `take_action()` for activation, relative moves (drag or Alt+arrow) and a placement or reset menu. Apply accepted changes with `set_selected` and `set_items`. |
 | Page tabs | `Tabs` | `Tabs::new(vec![TabItem::new("id", "Label")])`, `with_variant(TabsVariant::Pill)`, `selected()`, `set_selected("id")`, `take_changed()`. Equal parts of the width, or more room for longer names and more rows when they do not fit. Many long names in a `Pill` get cut on a phone, so give it few. `with_natural_widths()` for a page's own tabs: each as wide as its words, from the left, in more rows when they do not fit |
 | The page under the tabs | `Pages` | `Pages::new().push("books", page)`, `show("books")` when `tabs.take_changed()`, `shown()`. Hidden pages keep their state |
 | Closable document tabs | `DocumentTabs` | `DocumentTabs::new(vec![DocumentTab::new("id", "Index").with_dirty(true)])`, `open(...)`, `take_closed()`, `take_add_requested()`. Edges fade on overflow. Down or the chevron opens tab search. Use `with_layers(...)`, `set_viewport(...)`, and route events first and paint last while `is_open()`. |
@@ -83,6 +85,7 @@ When fitting picker rows, use local heights for the header, search field and lis
 | 100k+ row virtual list | `VirtualList` | `VirtualList::new(100_000, \|row\| format!("Row {row}"))`, `set_row_height(key, height)`, `selected_key()`, `scroll_to_row_smooth`; lays out only what is visible |
 | Variable-height live rows | [`WidgetList`](../examples/widget_list.rs) | `WidgetList::new(keys, make_row)`, `set_keys`, `invalidate(&key)`, `scroll_to(&key, RowAlign::Start)`, `visible_keys()` |
 | Reorderable drag list | `DragList` | `DragList::new(vec![DragItem::new("id", "Title")])`, pointer + `Alt+Up/Down`, `take_reordered()` |
+| Drag between views | [`DragTargets<K>`](../examples/drag_targets.rs) | Call `set_targets` each layout with visible `DragTarget`s. Use `begin(keys, event)` on a grip or `command(keys)` from the keyboard. Route `event` first, forward `wants_tick`, handle `take_open()` for folders and validate `take_move()` before writing. |
 | Folder navigation and preview | `FileBrowser::new(root, entries)` or `FileBrowser::lazy(root)`, `take_request()`, `supply_folder()`, `supply_preview()`. Compose separately with `FileTree::new(nodes).with_explorer_style(true)`, `FileCollection` and `FilePreview`. |
 | Code review across threads | `ThreadSidebar::new(groups)`, `take_opened()`, `ChangeReview::new(files)`, `take_event()` |
 | Desktop sharing display | `DesktopView::new(name, AgentPointer::new(agent))`, `set_frame()`, `take_click()`, `ControlBar::new()`, `take_action()` |
