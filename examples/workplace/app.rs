@@ -19,6 +19,8 @@
 //! Then five lines here: the module, the screen and its page in [`open`], its name in
 //! [`SCREENS`], and the target that `--snapshot` opens. The test `workplace` checks every entry of
 //! [`SCREENS`] in both themes and both sizes. Add one test there for each thing a person does.
+#[path = "calendar.rs"]
+pub mod calendar;
 #[path = "chat.rs"]
 pub mod chat;
 // The model answers for all screens. Not each program that uses it needs all of it.
@@ -54,6 +56,12 @@ pub const SCREENS: &[(&str, &str)] = &[
     ("mail", "The inbox"),
     ("message", "A conversation"),
     ("compose", "An answer that is written"),
+    ("calendar", "The working week"),
+    ("month", "Six weeks of events"),
+    ("day", "Today in detail"),
+    ("clock", "The day the clocks go forward"),
+    ("event", "Plan an event"),
+    ("invitation", "An invitation and the guests' availability"),
 ];
 /// The places in the bar of a phone. The last one leads to all others.
 const BAR: [&str; 4] = ["home", "chat", "mail", "calendar"];
@@ -285,6 +293,7 @@ pub fn open(screen: &str) -> App {
     let (home, home_view) = home::Home::new(desk.clone());
     let (chat, chat_view) = chat::Chats::new(desk.clone());
     let (mail, mail_view) = mail::Mails::new(desk.clone());
+    let (calendar, calendar_view) = calendar::Schedule::new(desk.clone(), screen);
     let more = shared(
         List::new(
             PLACES[BAR.len()..]
@@ -309,6 +318,7 @@ pub fn open(screen: &str) -> App {
             .push("home", home_view)
             .push("chat", chat_view)
             .push("mail", mail_view)
+            .push("calendar", calendar_view)
             .push("more", more_view),
     );
     let rail = shared(NavStrip::new(Frame::places(&store.borrow())).with_axis(Axis::Vertical));
@@ -359,6 +369,7 @@ pub fn open(screen: &str) -> App {
             ("home", Box::new(home)),
             ("chat", Box::new(chat)),
             ("mail", Box::new(mail)),
+            ("calendar", Box::new(calendar)),
         ],
         seen: 0,
         deep: None,
@@ -372,6 +383,9 @@ pub fn open(screen: &str) -> App {
         "chat" => desk.go(Target::Chat("exhibition", None)),
         "message" => desk.go(Target::Mail(1)),
         "compose" => desk.go(Target::Command("compose")),
+        "month" | "day" | "clock" => desk.go(Target::Place("calendar")),
+        "event" => desk.go(Target::Command("event")),
+        "invitation" => desk.go(Target::Event(203)),
         name => {
             let place = PLACES.iter().map(|p| p.0).chain(["more"]);
             let place = place.into_iter().find(|p| *p == name).unwrap_or("home");
