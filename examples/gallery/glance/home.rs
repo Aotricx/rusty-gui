@@ -49,6 +49,7 @@ fn cooling(size: GlanceSize, state: GlanceState) -> Box<dyn Widget> {
 }
 
 fn lamp(size: GlanceSize, state: GlanceState) -> Box<dyn Widget> {
+    // Beside the live ones: switched off.
     let on = state.is_live();
     let scenes = [
         ("Dinner", 35., 2400.),
