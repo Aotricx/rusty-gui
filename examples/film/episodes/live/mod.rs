@@ -181,7 +181,7 @@ impl Finger {
             let pose = pose(t);
             let p = pose.place(middle, place);
             let up = 26. * (1. - down);
-            Pose::at(p[0], p[1] + up, pose.size * mix(0.36, 0.29, down))
+            Pose::at(p[0], p[1] + up, pose.size * mix(0.62, 0.5, down))
                 .deep(p[2] - 8.)
                 .seen(seen)
         });
@@ -191,12 +191,16 @@ impl Finger {
 type Draw = fn(&mut Scene, &mut Stage, Look);
 /// A part of the film with its own cards.
 struct Scene {
+    /// When its cards began to live, which can be in the scene before.
+    born: f32,
     from: f32,
     to: f32,
     roles: Vec<Role>,
     fingers: Vec<Finger>,
     /// Where each card belongs, for scenes that have places.
     places: Vec<(f32, f32)>,
+    /// How much light falls on each card.
+    lit: Vec<f32>,
     draw: Draw,
     ready: bool,
     grows: bool,
@@ -209,7 +213,7 @@ impl Scene {
         }
         if !self.ready {
             self.ready = true;
-            let steps = (BEFORE / dt) as usize;
+            let steps = ((t - at(self.born) + BEFORE) / dt).round() as usize;
             for i in 0..steps {
                 self.step(t - dt * (steps - i) as f32, dt, themes);
             }
@@ -228,7 +232,7 @@ impl Scene {
         let now = Now {
             t,
             dt,
-            own: t - at(self.from) + BEFORE,
+            own: t - at(self.born) + BEFORE,
             beat: new(1.),
             half: new(2.),
         };
@@ -311,11 +315,17 @@ impl Subject for Veil {
 
 /// Whether the room is light at a beat.
 fn is_day(beat: f32) -> bool {
-    [(TUNNEL + 4., ROUND), (DAY, NIGHT), (WAVES[0], WAVES[1])]
-        .iter()
-        .any(|(a, b)| (a + 0.3..b + 0.3).contains(&beat))
+    [
+        (PLAY, TUNNEL - 0.3),
+        (TUNNEL + 4., ROUND - 0.3),
+        (DAY, NIGHT),
+        (WAVES[0], WAVES[1]),
+    ]
+    .iter()
+    .any(|(a, b)| (a + 0.3..b + 0.3).contains(&beat))
 }
-/// What is said now, large and only a moment.
+/// What is said now, large and only a moment. It has a band of the picture for itself, where the
+/// cards are hardly seen: above them, or beside them in a wide picture.
 fn words(s: &mut Stage, look: Look) {
     let beat = s.now / BEAT;
     for said in &SAID {
@@ -324,72 +334,72 @@ fn words(s: &mut Stage, look: Look) {
         }
         let last = said.from == END;
         let light = is_day(beat);
-        let middle = last || (TUNNEL..SIZES).contains(&said.from);
-        let top = !middle
-            && (!look.wide
-                || said.from >= ROUND && said.from < HAND
-                || (LAMP..HEART).contains(&said.from));
-        let one = !look.wide && !middle && said.lines.join(" ").len() < 15;
-        let lines: Vec<String> = if one || top && look.wide {
-            vec![said.lines.join(" ")]
-        } else {
-            said.lines.iter().map(ToString::to_string).collect()
-        };
         let color = if light { INK } else { SNOW };
-        let width = |l: &String| Words::new(l, color).width();
-        let widest = lines.iter().map(width).fold(1., f32::max);
-        let (most, large) = match (look.wide, middle || top) {
-            (true, true) => (1200., 1.7),
-            (true, false) => (640., 2.2),
-            (false, _) => (900., 1.9),
+        let middle = (TUNNEL..SIZES).contains(&said.from);
+        let left = look.wide && !middle && said.from != ROUND + 0.2;
+        let mut lines: Vec<Words> = (said.lines.iter()).map(|l| Words::new(l, color)).collect();
+        if last {
+            lines.push(Words::new(ADDRESS, color));
+        }
+        let most = match (look.wide, left) {
+            (true, true) if last => 800.,
+            (true, true) => 640.,
+            (true, false) => 1000.,
+            _ if last => 900.,
+            _ => 850.,
         };
-        let size = (most / widest).min(large);
-        let high = size * 104.;
-        let tall = high * lines.len() as f32;
-        let y0 = if last {
-            -high * 0.55
-        } else if middle {
-            0.
-        } else if top && look.wide {
-            -look.ry + 105.
-        } else if top && look.ry > 700. {
-            -look.ry + 250. + tall * 0.5
-        } else if top {
-            -look.ry + 42. + tall * 0.5
+        let sizes: Vec<f32> = if last {
+            lines.iter().map(|l| (most / l.width()).min(1.9)).collect()
         } else {
-            0.
+            let widest = lines.iter().map(Words::width).fold(1., f32::max);
+            vec![(most / widest).min(if look.wide { 2.1 } else { 1.8 }); lines.len()]
         };
-        let left = !(middle || top);
-        let shown = unit((beat - said.from) * 6.) * (1. - unit((beat - said.to) * 4.));
+        let tall: f32 = sizes.iter().map(|s| s * 106.).sum();
+        let wide = (lines.iter().zip(&sizes))
+            .map(|(l, s)| l.width() * s)
+            .fold(1., f32::max);
+        let edge = 84.;
+        let top = match (middle, left) {
+            (true, _) | (_, true) => -tall * 0.5,
+            _ if look.ry > 700. => -look.ry + 235.,
+            _ => -look.ry + 44.,
+        };
+        let shown = unit((beat - said.from) * 6. + 0.4) * (1. - unit((beat - said.to) * 4.));
         let wall = if light {
             [0.80, 0.82, 0.84]
         } else {
-            [0.003, 0.003, 0.005]
+            [0.004, 0.004, 0.006]
         };
-        let strong = if left { 0.55 } else { 0.86 };
-        let mut veil = Veil {
-            w: widest * size + 420.,
-            h: tall + 330.,
-            color: wall,
-            full: 0.28,
-        };
-        let vx = if left {
-            -look.rx + 70. + widest * size * 0.5
+        // It reaches over the edge of the picture on its own side.
+        let (x, y, w, h, strong) = if middle {
+            (0., 0., 2. * look.rx + 500., tall + 300., 0.9)
+        } else if left {
+            (-look.rx, 0., 2. * (wide + edge + 230.), 9. * look.ry, 0.95)
         } else {
-            0.
+            (
+                0.,
+                -look.ry,
+                9. * look.rx,
+                2. * (top + tall + look.ry + 120.),
+                0.95,
+            )
         };
-        s.show_fixed(&mut veil, move |_| {
-            Pose::at(vx, y0, 1.).seen(strong * shown)
-        });
-        let mut n = 0;
-        for (i, l) in lines.iter().enumerate() {
-            let line = Words::new(l, color);
+        let mut veil = Veil {
+            w,
+            h,
+            color: wall,
+            full: if middle { 0.45 } else { 0.66 },
+        };
+        s.show_fixed(&mut veil, move |_| Pose::at(x, y, 1.).seen(strong * shown));
+        let (mut n, mut y) = (0, top);
+        for (line, size) in lines.iter().zip(sizes) {
             let shift = if left {
-                -look.rx + 70. + line.width() * 0.5 * size
+                -look.rx + edge + line.width() * 0.5 * size
             } else {
                 0.
             };
-            let y = y0 + high * (i as f32 - (lines.len() - 1) as f32 * 0.5);
+            let mid = y + size * 53.;
+            y += size * 106.;
             for (mut word, x) in line.split(true) {
                 let from = at(said.from) + 0.075 * n as f32;
                 n += 1;
@@ -397,30 +407,10 @@ fn words(s: &mut Stage, look: Look) {
                 s.show_fixed(&mut word, move |t| {
                     let up = spring(t - from, 2.6, 0.62);
                     let gone = leave(span(t, to, to + 0.14));
-                    Pose::at(
-                        shift + x * size,
-                        y + 90. * (1. - up) - 60. * gone,
-                        size * mix(1.35, 1., up),
-                    )
-                    .leaning(0., 0., -5. * (1. - up))
-                    .seen(unit((t - from) * 14.) * (1. - gone))
-                });
-            }
-        }
-        if last {
-            let from = at(END + 1.);
-            let address = Words::new(ADDRESS, color);
-            let small = (if look.wide { 900. } else { 860. } / address.width()).min(1.);
-            let rest =
-                Words::new("Pure Rust. No dependencies. Free.", color).weight(FontWeight::Medium);
-            let tiny = (if look.wide { 700. } else { 760. } / rest.width()).min(0.5);
-            for (mut line, size, y, from) in [
-                (address, small, high * 0.62, from),
-                (rest, tiny, high * 0.62 + 128., from + BEAT),
-            ] {
-                s.show_fixed(&mut line, move |t| {
-                    let up = spring(t - from, 2., 0.8);
-                    Pose::at(0., y + 50. * (1. - up), size).seen(unit((t - from) * 8.))
+                    let size = size * mix(1.08, 1., up.min(1.));
+                    Pose::at(shift + x * size, mid + 70. * (1. - up) - 60. * gone, size)
+                        .leaning(0., 0., -3. * (1. - up))
+                        .seen(unit((t - from) * 14.) * (1. - gone))
                 });
             }
         }

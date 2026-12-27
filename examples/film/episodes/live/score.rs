@@ -94,8 +94,9 @@ pub fn score() -> Score {
         b if (HEART..HEART + 4.).contains(&b) => false,
         b if (HEART + 4.0..PRINT).contains(&b) => pad == 4 || pad == 3,
         b if (PRINT..WALL - 2.).contains(&b) => pad != 6,
+        // A breath before the wall, and one before the last hit.
         b if (WALL - 2.0..WALL).contains(&b) => false,
-        b if b >= END + 4. => false,
+        b if b >= LAST - 1. => false,
         _ => true,
     };
     let mut bar = PLAY;
@@ -124,8 +125,8 @@ pub fn score() -> Score {
     }
     // Faster and faster, then nothing for a moment.
     let mut beat = WALL - 4.;
-    while beat < WALL - 0.5 {
-        let k = (beat - WALL + 4.) / 3.5;
+    while beat < WALL - 1. {
+        let k = (beat - WALL + 4.) / 3.;
         drums.put(at(beat), &snare(), 0.10 + 0.22 * k, 0.);
         beat += if k < 0.45 {
             0.5
@@ -138,12 +139,13 @@ pub fn score() -> Score {
 
     // Bass between the kicks, chords on the offbeats, and a figure that runs.
     let mut n = 0;
-    while (n as f32) * 0.25 < END + 4. {
+    while (n as f32) * 0.25 < LAST {
         let beat = n as f32 * 0.25;
         let step = n % 16;
         n += 1;
         let (notes, root) = chord(beat);
-        let quiet = (HEART..HEART + 4.).contains(&beat) || (WALL - 0.5..WALL).contains(&beat);
+        let quiet = (HEART..HEART + 4.).contains(&beat)
+            || ((WALL - 1.0..WALL).contains(&beat) || beat >= LAST - 1.);
         let rises = (PRINT..WALL).contains(&beat);
         if beat >= PLAY && !quiet {
             let up = [
@@ -173,8 +175,8 @@ pub fn score() -> Score {
             b if b < HEART => 0.105,
             b if b < HEART + 4. => 0.04,
             b if b < PRINT => 0.08,
-            b if b < WALL - 0.5 => 0.10,
-            b if b < WALL => 0.,
+            b if b < WALL - 1. => 0.10,
+            b if b < WALL || b >= LAST - 1. => 0.,
             _ => 0.115,
         };
         if run > 0. && [0, 2, 3, 5, 6, 8, 10, 11, 13, 14].contains(&step) {
@@ -217,7 +219,7 @@ pub fn score() -> Score {
     for start in [TUNNEL, ROUND, WALL - 0.] {
         for (i, (b, note)) in tune.iter().chain(&more).enumerate() {
             let beat = start + b;
-            if beat < END + 4. && (beat < HEART || beat >= WALL) {
+            if beat < LAST && (beat < HEART || beat >= WALL) {
                 let side = if i % 2 == 0 { 0.25 } else { -0.25 };
                 band.put(at(beat), &pluck(*note, 0.34, 1.), 0.13, side);
                 band.put(at(beat), &bell(*note, 0.4), 0.06, -side);
@@ -279,12 +281,12 @@ pub fn score() -> Score {
         );
     }
     for (i, from) in SWEEPS.iter().enumerate() {
-        touch.put(at(from + 0.35), &tick(64.), 0.35, 0.);
+        touch.put(at(from + 0.4), &tick(64.), 0.35, 0.);
         // The slider clicks through its steps.
         for k in 0..14 {
             let part = k as f32 / 13.;
             let up = if i % 2 == 0 { part } else { 1. - part };
-            let t = at(from + 0.42 + 1.1 * (0.5 - (part * std::f32::consts::PI).cos() * 0.5));
+            let t = at(from + 0.5 + 1.8 * (0.5 - (part * std::f32::consts::PI).cos() * 0.5));
             let note = [
                 57., 60., 62., 64., 67., 69., 72., 74., 76., 79., 81., 84., 86., 88.,
             ];
@@ -292,7 +294,7 @@ pub fn score() -> Score {
             touch.put(t, &pluck(note[n] + 12., 0.09, 0.6), 0.10, up * 1.4 - 0.7);
         }
     }
-    for wave in [TUNNEL + 4., DAY, NIGHT, WAVES[0], WAVES[1]] {
+    for wave in [PLAY, TUNNEL + 4., DAY, NIGHT, WAVES[0], WAVES[1], LAST] {
         for i in 0..16 {
             let t = at(wave) + 0.03 + i as f32 * 0.034;
             let note = 72. + [0., 4., 7., 12., 16., 19., 24.][i * 3 % 7];
@@ -306,11 +308,11 @@ pub fn score() -> Score {
     }
     touch.put(at(NIGHT), &tick(60.), 0.5, 0.);
     // A long way up to the last layer.
-    let up = rush(at(8.), 200., 7_500., 0.98, 555);
+    let up = rush(at(7.2), 200., 7_500., 0.95, 555);
     touch.put(at(PRINT) - 0.1, &up, 0.30, 0.);
     for i in 0..56 {
         let k = i as f32 / 56.;
-        let t = at(mix(PRINT, WALL - 0.5, k.powf(0.62)));
+        let t = at(mix(PRINT, WALL - 1., k.powf(0.62)));
         touch.put(
             t,
             &tick(60. + 26. * k),
@@ -326,14 +328,14 @@ pub fn score() -> Score {
             i as f32 * 0.35 - 0.7,
         );
         touch.put(
-            at(END + 4.) + i as f32 * 0.04,
+            at(LAST) + i as f32 * 0.04,
             &bell(n, 2.),
             0.13,
             0.7 - i as f32 * 0.35,
         );
     }
-    drums.put(at(END + 4.), &kick(0.7), 0.95, 0.);
-    low.put(at(END + 4.), &bass(33., 1.2), 0.4, 0.);
+    drums.put(at(LAST), &kick(0.7), 0.95, 0.);
+    low.put(at(LAST), &bass(33., 1.2), 0.4, 0.);
 
     band.duck(&kicks, 0.62, 0.26);
     low.duck(&kicks, 0.45, 0.14);
@@ -351,9 +353,36 @@ pub fn score() -> Score {
     all.add(&far.echo(at(0.75), 0.35), 0.2);
     all.left = Biquad::high(30., 0.7).run(&all.left);
     all.right = Biquad::high(30., 0.7).run(&all.right);
-    all.each(|_, s| warm(s, 1.3));
+    // Quiet at first, close to the heart, and in the two breaths: so the hits are hits.
+    let level = [
+        (0., 0.62),
+        (PLAY - 0.2, 0.62),
+        (PLAY, 1.),
+        (HEART - 0.1, 1.),
+        (HEART, 0.6),
+        (HEART + 4., 0.62),
+        (PRINT, 0.72),
+        (WALL - 1.05, 1.),
+        (WALL - 0.95, 0.22),
+        (WALL - 0.04, 0.22),
+        (WALL, 1.12),
+        (LAST - 1.05, 1.),
+        (LAST - 0.95, 0.25),
+        (LAST - 0.04, 0.25),
+        (LAST, 1.1),
+        (LONG, 1.1),
+    ];
+    all.each(|i, s| {
+        let beat = i as f32 / RATE as f32 / BEAT;
+        let n = level.iter().rposition(|l| l.0 <= beat).unwrap_or(0);
+        let (a, b) = (level[n], level[(n + 1).min(level.len() - 1)]);
+        s * mix(a.1, b.1, unit((beat - a.0) / (b.0 - a.0).max(1e-3)))
+    });
+    // The soft end is for the loudest hits only, or everything would be one loud block.
+    let peak = 10_f32.powf((-15.5 - all.loudness()) / 20.);
+    all.each(|_, s| warm(s * peak, 0.9));
     let n = all.len();
-    let fade = (1.4 * RATE as f32) as usize;
+    let fade = (0.25 * RATE as f32) as usize;
     all.each(|i, s| s * ((n - i) as f32 / fade as f32).min(1.));
     all.master(-14., 0.84);
     let heard = all.middle();

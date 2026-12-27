@@ -1,5 +1,5 @@
 //! Where every card is in each scene, and what the camera does.
-use super::{Finger, Look, Role, Scene, body, cast, plan::*};
+use super::{FLIP, Finger, Look, Role, Scene, body, cast, plan::*};
 use crate::kit::{
     card::Tile,
     lens::{Camera, Pose},
@@ -27,11 +27,13 @@ pub fn all(look: Look) -> Vec<Scene> {
 }
 fn scene(from: f32, to: f32, roles: Vec<Role>, draw: super::Draw) -> Scene {
     Scene {
+        born: from,
         from,
         to,
         roles,
         fingers: Vec::new(),
         places: Vec::new(),
+        lit: Vec::new(),
         draw,
         ready: false,
         grows: false,
@@ -99,7 +101,8 @@ fn show_all(c: &mut Scene, s: &mut Stage, poses: Vec<(usize, Box<dyn Fn(f32) -> 
     for (i, pose) in poses {
         let role = &mut c.roles[i];
         let turned = role.turned();
-        s.show(&mut role.actor, 0.5, move |t| {
+        let lit = c.lit.get(i).copied().unwrap_or(0.5);
+        s.show(&mut role.actor, lit, move |t| {
             let mut p = pose(t);
             p.turn += turned(t);
             p
@@ -107,78 +110,136 @@ fn show_all(c: &mut Scene, s: &mut Stage, poses: Vec<(usize, Box<dyn Fn(f32) -> 
     }
 }
 
-// ---------------------------------------------------------------- A finger, a drum, a burst
+// ---------------------------------------------------------------- A finger, a drum, a wall
 
-/// The beat at which a card leaves the drum.
-fn born(n: usize) -> f32 {
-    n as f32 * 0.5 - 3.
+/// How the film begins, and where it ends: near the drum card, with the others around it.
+fn home(look: &Look, drum: (f32, f32)) -> Camera {
+    let zoom = if look.wide { 1.7 } else { 1.72 };
+    let (x, y) = if look.wide { (380., 10.) } else { (0., 170.) };
+    Camera {
+        x: drum.0 - x / zoom,
+        y: drum.1 - y / zoom,
+        zoom,
+        tip: 5.,
+        turn: -7.,
+        roll: -2.5,
+        ..Camera::default()
+    }
 }
-fn burst(_: Look) -> Scene {
-    let mut roles = vec![Role::new("drums-hand", GlanceSize::Large)];
-    let names = others(&["drums", "espresso", "print"]);
-    let sizes = [GlanceSize::Medium, GlanceSize::Small];
-    roles.extend((names.iter().take(22).enumerate()).map(|(i, n)| Role::new(n, sizes[i % 2])));
+/// From one camera to another.
+fn between(a: Camera, b: Camera, k: f32) -> Camera {
+    Camera {
+        x: mix(a.x, b.x, k),
+        y: mix(a.y, b.y, k),
+        zoom: mix(a.zoom, b.zoom, k),
+        tip: mix(a.tip, b.tip, k),
+        turn: mix(a.turn, b.turn, k),
+        roll: mix(a.roll, b.roll, k),
+        open: mix(a.open, b.open, k),
+        focus: mix(a.focus, b.focus, k),
+    }
+}
+/// How high a wave from the drum has lifted a card that is `far` from it, from 0 to 1.
+fn waves(t: f32, far: f32, hits: &[(f32, f32)]) -> f32 {
+    hits.iter()
+        .map(|(beat, strong)| {
+            let since = t - at(*beat) - far / 2300.;
+            if (0.0..0.36).contains(&since) {
+                strong * (since / 0.36 * PI).sin()
+            } else {
+                0.
+            }
+        })
+        .sum()
+}
+const HITS: [(f32, f32); 10] = [
+    (-0.18, 0.9),
+    (1., 0.6),
+    (2., 0.8),
+    (2.5, 0.35),
+    (3., 0.6),
+    (3.5, 0.45),
+    (4., 1.3),
+    (5., 0.5),
+    (6., 0.6),
+    (7., 0.5),
+];
+fn burst(look: Look) -> Scene {
+    let places = board(&look);
+    let mut roles = wall_roles("print", &places);
+    roles[1] = Role::new("drums-hand", GlanceSize::Large);
+    let drum = places[1].1;
+    for (role, (_, p)) in roles.iter_mut().zip(&places) {
+        let far = (p.0 - drum.0).hypot(p.1 - drum.1);
+        role.flip(at(PLAY) + far / 1500., true);
+    }
     let mut c = scene(BURST, TUNNEL, roles, |c, s, look| {
         let t = s.now;
-        night(s, "#ff5d8f", look.hero, 0.34 + 0.4 * kick(t));
+        let drum = c.places[1];
+        night(s, "#ff5d8f", drum, 0.5 + 0.5 * kick(t));
         s.lights.push(Light {
-            x: -look.rx,
-            y: look.ry * 0.6,
+            x: drum.0 - 420.,
+            y: drum.1 + 300.,
             color: glow("#4a7dff"),
-            power: 0.3,
-            reach: 600.,
+            power: 0.4,
+            reach: 500.,
         });
-        s.camera = Box::new(|t| {
+        if t > at(PLAY) {
+            spread(s, t - at(PLAY), (0., look.ry * 0.25), true);
+        }
+        s.camera = Box::new(move |t| {
             let b = t / BEAT;
-            let end = leave(span(b, TUNNEL - 1., TUNNEL));
-            Camera {
-                zoom: 1. + 0.012 * b + 0.05 * kick(t) + 1.2 * end,
-                x: 0.,
-                y: 135. * end,
-                turn: mix(-11., 9., glide(span(b, 0., TUNNEL))),
-                tip: mix(7., -3., span(b, 0., TUNNEL)),
-                roll: mix(-3., 2., span(b, 0., TUNNEL)),
-                ..Camera::default()
-            }
+            let near = home(&look, drum);
+            // A little back with every hit, and off over the wall when the loop begins.
+            let mut far = near;
+            far.zoom = if look.wide { 1.15 } else { 1.18 };
+            far.x = drum.0 - (drum.0 - near.x) * near.zoom / far.zoom * 0.8;
+            far.y = drum.1 - (drum.1 - near.y) * near.zoom / far.zoom;
+            (far.turn, far.tip, far.roll) = (9., 2., 3.);
+            let mut over = far;
+            over.zoom = 1.5;
+            (over.x, over.y) = (-drum.0 * 0.9, -drum.1 * 0.7);
+            (over.turn, over.tip, over.roll) = (-24., 30., -11.);
+            let steps = [1., 2., 3.].map(|n| spring(t - at(n), 1.8, 0.75) / 3.);
+            let mut eye = between(near, far, steps.iter().sum());
+            eye = between(eye, over, glide(span(b, PLAY + 0.1, TUNNEL - 0.4)));
+            eye.zoom *= 1. + 0.035 * kick(t) + 1.5 * leave(span(b, TUNNEL - 1.1, TUNNEL));
+            eye
         });
-        let (hx, hy, size) = if look.wide {
-            (400., 30., 1.95)
-        } else {
-            (0., 185., 1.72)
-        };
+        c.lit = (c.places.iter())
+            .map(|p| {
+                let far = (p.0 - drum.0).hypot(p.1 - drum.1);
+                if far < 1. {
+                    0.12
+                } else {
+                    0.5 + 4.5 * waves(t, far, &HITS)
+                }
+            })
+            .collect();
         let mut poses: Vec<(usize, Box<dyn Fn(f32) -> Pose>)> = Vec::new();
-        for n in 1..c.roles.len() {
-            let start = at(born(n - 1));
-            if t < start || t > start + 1.9 {
-                continue;
-            }
-            let angle = n as f32 * 137.5_f32.to_radians();
-            let wide = (look.rx / 500., look.ry / 500.);
+        for (i, p) in c.places.iter().copied().enumerate() {
+            let (dx, dy) = (p.0 - drum.0, p.1 - drum.1);
+            let far = dx.hypot(dy);
             poses.push((
-                n,
+                i,
                 Box::new(move |t| {
-                    let u = (t - start) / 1.9;
-                    let far = 1050. * (0.55 * arrive(u * 1.6) + 0.75 * u * u);
-                    let z = 420. - 260. * unit(u * 3.) - 1300. * u.max(0.).powi(3);
-                    Pose::at(
-                        hx * (1. - u) + angle.cos() * far * wide.0,
-                        hy * (1. - u) + angle.sin() * far * wide.1,
-                        1.75 * spring(u * 1.9, 1.6, 0.7).max(0.02),
-                    )
-                    .deep(z)
-                    .leaning(
-                        -26. * angle.sin() * u,
-                        34. * angle.cos() * u,
-                        14. * angle.cos() * u,
-                    )
+                    if i == 1 {
+                        return Pose::at(p.0, p.1, 1. + 0.03 * kick(t)).deep(-30.);
+                    }
+                    let up = waves(t, far, &HITS);
+                    let away = 1. + 0.05 * up;
+                    Pose::at(drum.0 + dx * away, drum.1 + dy * away, 1.)
+                        .deep(-300. * up)
+                        .leaning(-dy / far * 16. * up, dx / far * 16. * up, 0.)
                 }),
             ));
         }
-        let hero = move |t: f32| Pose::at(hx, hy, size * (1. + 0.022 * kick(t)));
-        poses.push((0, Box::new(hero)));
         show_all(c, s, poses);
-        c.fingers[0].show(s, &c.roles[0], hero);
+        c.fingers[0].show(s, &c.roles[1], move |t| {
+            Pose::at(drum.0, drum.1, 1. + 0.03 * kick(t)).deep(-30.)
+        });
     });
+    c.places = places.iter().map(|p| p.1).collect();
     // Where the pads and the button of the large card are.
     let pad = |i: usize| (50. + 80. * (i % 4) as f32, PAD_ROWS[i / 4]);
     let mut keys: Vec<(f32, f32, f32)> = (STRIKES.iter())
@@ -186,14 +247,13 @@ fn burst(_: Look) -> Scene {
         .collect();
     let go = PLAY_BUTTON;
     keys.push((at(PLAY), go.0, go.1));
-    keys.push((at(PLAY + 0.5), go.0, go.1));
-    keys.push((at(PLAY + 1.2), go.0 + 30., go.1 + 60.));
+    keys.push((at(PLAY + 0.4), go.0, go.1));
     let mut down: Vec<_> = (STRIKES.iter())
         .map(|(b, _)| (at(*b), at(b + 0.22)))
         .collect();
     down.push((at(PLAY), at(PLAY + 0.25)));
     c.fingers.push(Finger {
-        role: 0,
+        role: 1,
         keys,
         down,
     });
@@ -204,88 +264,136 @@ const PLAY_BUTTON: (f32, f32) = (308., 316.);
 
 // ---------------------------------------------------------------- A flight between walls of cards
 
-/// How cards stand in the tunnel: in a ring, how far apart two rings are, and how far a wall is.
-fn shelves(look: &Look) -> (usize, f32, f32) {
-    let rows = if look.wide {
-        2
+/// Which cards of the small wall are around the one in the middle.
+fn around(look: &Look) -> Vec<(f32, f32)> {
+    let (nx, ny) = if look.wide {
+        (3, 1)
     } else if look.ry > 700. {
-        4
+        (1, 3)
     } else {
-        3
+        (1, 2)
     };
-    (rows, 600., if look.wide { 690. } else { 445. })
+    let mut places = vec![(0., 0.)];
+    for y in -ny..=ny {
+        for x in -nx..=nx {
+            if (x, y) != (0, 0) {
+                places.push((x as f32, y as f32));
+            }
+        }
+    }
+    places
+}
+/// The names of that wall, and of everybody else.
+fn halves(look: &Look) -> (Vec<&'static str>, Vec<&'static str>) {
+    let mut names = others(&["espresso"]);
+    names.reverse();
+    let rest = names.split_off(around(look).len() - 1);
+    names.insert(0, "espresso");
+    (names, rest)
 }
 fn tunnel(look: Look) -> Scene {
-    let names = others(&["espresso"]);
-    let mut roles = vec![Role::new("espresso", GlanceSize::Small)];
-    roles.extend(names.iter().map(|n| Role::new(n, GlanceSize::Medium)));
-    let (rows, ..) = shelves(&look);
+    let (ahead, beside) = halves(&look);
+    let count = ahead.len();
+    let mut roles: Vec<Role> = (ahead.iter())
+        .map(|n| Role::new(n, GlanceSize::Small))
+        .collect();
+    roles.extend(beside.iter().map(|n| Role::new(n, GlanceSize::Medium)));
     for (n, role) in roles.iter_mut().enumerate() {
         // The new light comes from the far end.
-        let ring = n.saturating_sub(1) / (rows * 2);
-        let late = if n == 0 { 0. } else { 0.5 - 0.06 * ring as f32 };
+        let late = if n < count {
+            0.02 * n as f32
+        } else {
+            0.45 - 0.014 * (n - count) as f32
+        };
         role.flip(at(TUNNEL + 4.) + late, true);
     }
-    scene(TUNNEL, SIZES, roles, |c, s, look| {
+    let mut c = scene(TUNNEL, SIZES, roles, |c, s, look| {
         let t = s.now;
         night(s, "#4a7dff", (0., 0.), 0.5 + 0.5 * kick(t));
+        s.lights.push(Light {
+            x: 300.,
+            y: 300.,
+            color: glow("#d65be0"),
+            power: 0.5,
+            reach: 500.,
+        });
         spread(s, t - at(TUNNEL + 4.), (0., 0.), true);
         let sway = look.wide;
         s.camera = Box::new(move |t| {
             let k = span(t / BEAT, TUNNEL, SIZES);
-            let calm = 1. - glide(span(k, 0.7, 1.));
+            let calm = 1. - glide(span(k, 0.6, 1.));
             Camera {
-                x: 60. * (k * TAU * 1.2).sin() * calm,
-                y: 40. * (k * TAU).sin() * calm,
-                roll: (if sway { 9. } else { 13. }) * (k * TAU).sin() * calm,
-                turn: 4. * (k * TAU).cos() * calm,
-                zoom: 1. + 0.03 * kick(t),
+                x: 70. * (k * TAU * 1.2).sin() * calm,
+                y: 50. * (k * TAU).sin() * calm,
+                roll: mix(
+                    (if sway { 9. } else { 14. }) * (k * TAU).sin() * calm,
+                    -2.5,
+                    glide(span(k, 0.6, 1.)),
+                ),
+                turn: 5. * (k * TAU).cos() * calm,
+                zoom: 1. + 0.035 * kick(t),
                 ..Camera::default()
             }
         });
-        let (rows, apart, side) = shelves(&look);
-        let rings = (c.roles.len() - 1).div_ceil(rows * 2) as f32;
-        let whole = apart * rings;
-        let gone = move |t: f32| {
-            let k = span(t / BEAT, TUNNEL, SIZES);
-            whole * (0.75 * k + 0.25 * glide(k)).min(1.)
+        let count = c.places.len();
+        // Two rows, with the middle free for the words.
+        let rows = 2;
+        let side = if look.wide { 640. } else { 415. };
+        let high = match look {
+            l if l.wide => 560.,
+            l if l.ry > 700. => 900.,
+            _ => 780.,
         };
+        // How far the wall at the end is: the last cards of the tunnel pass just before it comes.
+        const FAR: f32 = 4300.;
+        let gone = |t: f32| {
+            let k = span(t / BEAT, TUNNEL, SIZES);
+            FAR * mix(k, arrive(k), 0.35)
+        };
+        let beside = c.roles.len() - count;
+        let apart = 3650. / (beside as f32 / (rows * 2) as f32);
         let mut poses: Vec<(usize, Box<dyn Fn(f32) -> Pose>)> = Vec::new();
-        for n in 1..c.roles.len() {
-            let i = n - 1;
+        for i in 0..beside {
             let ring = (i / (rows * 2)) as f32;
             let row = (i / 2 % rows) as f32 - (rows - 1) as f32 * 0.5;
             let left = i % 2 == 0;
-            let high = if look.wide { 470. } else { 390. };
-            // Bricks: every second row starts later.
-            let z0 = -700. + (ring + 0.5 * ((i / 2 % rows) % 2) as f32) * apart;
+            // Bricks: every second row starts later, and one side after the other.
+            let half = 0.5 * ((i / 2 % rows) % 2) as f32 + if left { 0. } else { 0.25 };
+            let z0 = -900. + (ring + half) * apart;
             poses.push((
-                n,
+                count + i,
                 Box::new(move |t| {
                     let z = z0 - gone(t);
                     let sign = if left { -1. } else { 1. };
-                    let seen = unit((z + 2150.) / 500.) * unit((5200. - z) / 1500.);
+                    let seen = unit((z + 2230.) / 60.) * unit((5600. - z) / 1500.);
                     Pose::at(sign * side, row * high, 1.95)
                         .deep(z)
-                        .leaning(0., -58. * sign, 0.)
+                        .leaning(0., -44. * sign, 0.)
                         .seen(seen)
                 }),
             ));
         }
         let from = look.hero;
         let small = scale(&look, 0.);
-        poses.push((
-            0,
-            Box::new(move |t| {
-                let z = whole - 60. - gone(t);
-                let k = 1. - glide(span(z, 0., 2600.));
-                Pose::at(from.0 * k, from.1 * k, small)
-                    .deep((z + 60.).max(0.))
-                    .seen(unit((4200. - z) / 900.))
-            }),
-        ));
+        for (i, place) in c.places.iter().copied().enumerate() {
+            poses.push((
+                i,
+                Box::new(move |t| {
+                    let z = FAR - gone(t);
+                    let k = 1. - glide(span(z, 0., 2000.));
+                    Pose::at(
+                        from.0 * k + place.0 * 180. * small,
+                        from.1 * k + place.1 * 190. * small,
+                        small,
+                    )
+                    .deep(z)
+                }),
+            ));
+        }
         show_all(c, s, poses);
-    })
+    });
+    c.places = around(&look);
+    c
 }
 
 // ---------------------------------------------------------------- Small, medium, large
@@ -316,33 +424,16 @@ fn scale(look: &Look, t: f32) -> f32 {
     let [a, b, c] = if look.wide {
         [1.7, 1.95, 2.4]
     } else {
-        [1.75, 1.95, 2.35]
+        [1.84, 1.95, 2.35]
     };
     let (m, l) = growing(t);
     mix(mix(a, b, m), c, l)
 }
 fn sizes(look: Look) -> Scene {
-    let around = if look.wide {
-        (3, 1)
-    } else if look.ry > 700. {
-        (2, 3)
-    } else {
-        (2, 2)
-    };
-    let mut places = vec![(0., 0.)];
-    for y in -around.1..=around.1 {
-        for x in -around.0..=around.0 {
-            if (x, y) != (0, 0) {
-                places.push((x as f32, y as f32));
-            }
-        }
-    }
-    let names = others(&["espresso"]);
-    let mut roles = vec![Role::new("espresso", GlanceSize::Small).light()];
-    roles.extend(
-        (names.iter().rev().take(places.len() - 1))
-            .map(|n| Role::new(n, GlanceSize::Small).light()),
-    );
+    let places = around(&look);
+    let roles = (halves(&look).0.iter())
+        .map(|n| Role::new(n, GlanceSize::Small).light())
+        .collect();
     let mut c = scene(SIZES, ROUND, roles, |c, s, look| {
         let t = s.now;
         day(s);
@@ -382,13 +473,14 @@ fn sizes(look: Look) -> Scene {
         }
     });
     c.places = places;
+    c.born = TUNNEL;
     c.grows = true;
     c
 }
 
 // ---------------------------------------------------------------- Round and round
 
-fn round(_: Look) -> Scene {
+fn round(look: Look) -> Scene {
     let names = [
         "track",
         "flight",
@@ -402,7 +494,14 @@ fn round(_: Look) -> Scene {
         "energy",
         "meeting",
     ];
-    let roles = names.map(|n| Role::new(n, GlanceSize::Large)).into();
+    let mut roles: Vec<Role> = names.map(|n| Role::new(n, GlanceSize::Large)).into();
+    if look.ry > 700. {
+        // A tall picture has room for a second ring below, which turns the other way.
+        let more = [
+            "heart", "music", "timers", "plants", "car", "washer", "vacuum", "sky", "score",
+        ];
+        roles.extend(more.map(|n| Role::new(n, GlanceSize::Medium)));
+    }
     scene(ROUND, HAND, roles, |c, s, look| {
         let t = s.now;
         night(s, "#24b7a6", look.hero, 0.4 + 0.25 * kick(t));
@@ -427,7 +526,11 @@ fn round(_: Look) -> Scene {
             poses.push((
                 i,
                 Box::new(move |t| {
-                    let turn = i as f32 * 34. - cast::heading(t);
+                    let (turn, hy) = if i < 11 {
+                        (i as f32 * 34. - cast::heading(t), hy)
+                    } else {
+                        ((i - 11) as f32 * -34. + cast::heading(t), hy + 650.)
+                    };
                     let a = turn.to_radians();
                     Pose::at(far * a.sin(), hy, size)
                         .deep(far * (1. - a.cos()))
@@ -445,8 +548,8 @@ fn round(_: Look) -> Scene {
 /// Where the finger goes on each of the four large cards: from, to, and how high.
 const SLIDES: [(f32, f32, f32); 4] = [
     (24., 316., 292.),
-    (316., 24., 325.),
-    (24., 316., 228.),
+    (26., 316., 325.),
+    (170., 312., 228.),
     (56., 322., 245.),
 ];
 fn hand(look: Look) -> Scene {
@@ -469,12 +572,12 @@ fn hand(look: Look) -> Scene {
         let t = s.now;
         let b = t / BEAT;
         let color = ["#ffb347", "#7a6bff", "#3d8bff", "#ff9a3d"];
-        let i = ((b - HAND).max(0.) / 2.) as usize % 4;
+        let i = ((b - HAND + 0.2).max(0.) / 3.) as usize % 4;
         night(s, color[i], look.hero, 0.42 + 0.2 * kick(t));
         s.camera = Box::new(|t| {
             let b = t / BEAT;
             // It leans with the hand.
-            let lean = (((b - HAND) * PI / 2.).cos()) * (1. - glide(span(b, LAMP - 0.8, LAMP)));
+            let lean = (((b - HAND) * PI / 3.).cos()) * (1. - glide(span(b, LAMP - 0.8, LAMP)));
             Camera {
                 zoom: 1. + 0.02 * kick(t),
                 turn: 7. * lean,
@@ -511,13 +614,13 @@ fn hand(look: Look) -> Scene {
     let _ = look;
     for (i, (a, b, y)) in SLIDES.into_iter().enumerate() {
         let from = SWEEPS[i];
-        let (press, free) = (at(from + 0.35), at(from + 1.75));
+        let (press, free) = (at(from + 0.4), at(from + 2.6));
         c.fingers.push(Finger {
             role: i,
             keys: vec![
                 (at(from + 0.1), a, y),
                 (press, a, y),
-                (at(from + 1.6), b, y),
+                (at(from + 2.3), b, y),
                 (free, b, y),
             ],
             down: vec![(press, free)],
@@ -582,20 +685,20 @@ fn pack(cols: usize, rows: usize, large: &[(usize, usize)]) -> Vec<(GlanceSize, 
 /// The wall of a format: columns, rows, and where the large cards are. The first is the hero.
 fn board(look: &Look) -> Vec<(GlanceSize, (f32, f32))> {
     if look.wide {
-        pack(12, 6, &[(5, 2), (0, 0), (9, 0), (1, 4), (10, 4), (7, 4)])
+        pack(12, 6, &[(5, 1), (8, 3), (0, 0), (10, 0), (1, 4), (5, 4)])
     } else if look.ry > 700. {
-        pack(6, 11, &[(2, 4), (0, 0), (4, 2), (0, 7), (3, 9)])
+        pack(6, 11, &[(2, 4), (3, 8), (0, 0), (4, 1), (0, 7)])
     } else {
-        pack(7, 9, &[(2, 3), (5, 0), (0, 6), (5, 7)])
+        pack(7, 9, &[(2, 3), (4, 6), (5, 0), (0, 6)])
     }
 }
 /// Who is on the wall: the hero, who is good at being large, who is good at being medium, others.
 fn wall_roles(hero: &str, places: &[(GlanceSize, (f32, f32))]) -> Vec<Role> {
     let mut order: Vec<&str> = vec![
         hero,
+        "drums",
         "boat",
         "sky",
-        "drums",
         "espresso",
         "weather",
         "vacuum",
@@ -742,14 +845,14 @@ fn heart(_: Look) -> Scene {
         let (hx, hy) = look.hero;
         let count = c.roles.len() - 1;
         let (rx, ry) = if look.wide {
-            (400., 335.)
+            (430., 345.)
         } else {
-            (385., (look.ry - 265.).min(440.))
+            (398., (look.ry - 265.).min(440.))
         };
         let mut poses: Vec<(usize, Box<dyn Fn(f32) -> Pose>)> = vec![(
             0,
             Box::new(move |t| {
-                let size = if look.wide { 1.7 } else { 1.8 };
+                let size = if look.wide { 1.55 } else { 1.6 };
                 Pose::at(hx, hy, size * (1. + 0.05 * kick(t))).deep(-120.)
             }),
         )];
@@ -761,10 +864,10 @@ fn heart(_: Look) -> Scene {
                     // A step with every beat, and a breath out.
                     let step = b.floor() + spring((b - b.floor()) * BEAT, 1.7, 0.7);
                     let a = (i as f32 + step * 0.5) / count as f32 * TAU;
-                    let come = spring(t - at(HEART) - i as f32 * 0.025 + 0.12, 2., 0.7);
-                    let out = (1. + 0.055 * kick(t)) * mix(2.4, 1., come);
+                    let come = spring(t - at(HEART) - i as f32 * 0.02 + 0.3, 2., 0.7);
+                    let out = (1. + 0.055 * kick(t)) * mix(1.9, 1., come);
                     let deep = 260. - 200. * a.sin();
-                    Pose::at(hx + rx * a.cos() * out, hy + ry * a.sin() * out, 1.6)
+                    Pose::at(hx + rx * a.cos() * out, hy + ry * a.sin() * out, 1.5)
                         .deep(deep)
                         .leaning(0., 24. * a.cos(), 0.)
                 }),
@@ -851,16 +954,20 @@ fn wall(look: Look) -> Scene {
     let places = board(&look);
     let mut roles = wall_roles("print-done", &places);
     let hero = places[0].1;
+    roles[1] = Role::new("drums-wall", GlanceSize::Large);
     for (role, (_, p)) in roles.iter_mut().zip(&places) {
         let far = (p.0 - hero.0).hypot(p.1 - hero.1);
         role.flip(at(WAVES[0]) + far / 1600., true);
         role.flip(at(WAVES[1]) + far / 1600., false);
+        // On the last hit everybody turns once more, from the drum on.
+        let far = (p.0 - places[1].1.0).hypot(p.1 - places[1].1.1);
+        role.flip(at(LAST) + far / 2600., false);
     }
     let mut c = scene(WALL, LONG + 1., roles, |c, s, look| {
         let t = s.now;
         let b = t / BEAT;
         let hero = c.places[0];
-        let end = glide(span(b, END - 0.4, END + 1.2));
+        let drum = c.places[1];
         let (from, light) = if b < WAVES[1] {
             (WAVES[0], true)
         } else {
@@ -874,7 +981,15 @@ fn wall(look: Look) -> Scene {
         spread(s, t - at(from), (0., 0.), light);
         if !light && t - at(from) > 0.8 {
             s.flood = None;
-            night(s, "#5b6cff", hero, 0.3 + 0.25 * kick(t) * (1. - end));
+            let k = glide(span(b, LAST, LONG));
+            night(s, "#5b6cff", hero, (0.3 + 0.25 * kick(t)) * (1. - k));
+            s.lights.push(Light {
+                x: drum.0,
+                y: drum.1,
+                color: glow("#ff5d8f"),
+                power: k,
+                reach: 700.,
+            });
         }
         let fit = {
             let (w, h) = if look.wide {
@@ -890,20 +1005,41 @@ fn wall(look: Look) -> Scene {
         s.camera = Box::new(move |t| {
             let b = t / BEAT;
             let k = spring(t - at(WALL), 0.62, 0.86);
-            let drift = (b - WALL) / 16.;
-            let end = glide(span(b, END - 0.4, END + 1.6));
-            let zoom = mix(look.size * 1.42 * 1.06, fit, k);
-            let calm = (1. - end * 0.4) * k;
-            Camera {
-                x: mix(hero.0 - hx * 0.58 / zoom, 0., k),
-                y: mix(hero.1 - hy * 0.58 / zoom, 0., k),
-                zoom: zoom * (1. + 0.018 * kick(t) * (1. - end) + 0.05 * drift + 0.12 * end),
-                turn: mix(-12., 11. * ((b - WALL) * PI / 6.).sin(), k.min(1.)) * calm.max(1. - k),
-                tip: mix(6., 7. * ((b - WALL) * PI / 5.).cos(), k.min(1.)) * calm.max(1. - k),
-                roll: mix(3., -3. * ((b - WALL) * PI / 8.).sin(), k.min(1.)),
+            let mut all = Camera {
+                x: 0.,
+                y: 0.,
+                zoom: fit * (1. + 0.05 * (b - WALL) / 12.),
+                turn: 11. * ((b - WALL) * PI / 6.).sin(),
+                tip: 7. * ((b - WALL) * PI / 5.).cos(),
+                roll: -3. * ((b - WALL) * PI / 8.).sin(),
                 ..Camera::default()
-            }
+            };
+            // Beside or below the name.
+            let aside = glide(span(b, END - 0.6, END + 1.));
+            all.x -= aside * if look.wide { 330. } else { 0. };
+            all.y -= aside * if look.wide { 0. } else { 130. };
+            let zoom = look.size * 1.42 * 1.06;
+            let near = Camera {
+                x: hero.0 - hx * 0.58 / zoom,
+                y: hero.1 - hy * 0.58 / zoom,
+                zoom,
+                turn: -12.,
+                tip: 6.,
+                roll: 3.,
+                ..Camera::default()
+            };
+            let mut eye = between(near, all, k);
+            eye = between(
+                eye,
+                home(&look, drum),
+                glide(span(b, LAST - 0.6, LONG - 0.05)),
+            );
+            eye.zoom *= 1. + 0.02 * kick(t);
+            eye
         });
+        c.lit = (0..c.roles.len())
+            .map(|i| if i == 1 { 0.12 } else { 0.5 })
+            .collect();
         let mut poses: Vec<(usize, Box<dyn Fn(f32) -> Pose>)> = Vec::new();
         for (i, p) in c.places.iter().copied().enumerate() {
             let (dx, dy) = (p.0 - hero.0, p.1 - hero.1);
@@ -918,14 +1054,27 @@ fn wall(look: Look) -> Scene {
                     };
                     let up = pulse(t - far / 2000., 0.12) * unit(t - at(WALL) - 0.8);
                     let fly = (k.min(1.) * PI).sin();
+                    let from = (p.0 - drum.0).hypot(p.1 - drum.1);
+                    let since = (t - at(LAST) - from / 2600.) / FLIP;
+                    let turn = (unit(since) * PI).sin();
                     Pose::at(hero.0 + dx * k, hero.1 + dy * k, 1.)
-                        .deep(-60. * up - 420. * fly)
+                        .deep(-60. * up - 420. * fly - 260. * turn)
                         .leaning(-dy * 0.06 * fly, dx * 0.06 * fly, dx * 0.03 * fly)
-                        .seen(mix(1., 0.42, end))
                 }),
             ));
         }
         show_all(c, s, poses);
+        c.fingers[0].show(s, &c.roles[1], move |_| Pose::at(drum.0, drum.1, 1.));
+    });
+    // For the next round a finger is already on its way to the first pad.
+    c.fingers.push(Finger {
+        role: 1,
+        keys: vec![
+            (at(LONG - 1.2), 190., 330.),
+            (at(LONG), 50., PAD_ROWS[0]),
+            (at(LONG + 1.), 50., PAD_ROWS[0]),
+        ],
+        down: Vec::new(),
     });
     c.places = places.iter().map(|p| p.1).collect();
     c

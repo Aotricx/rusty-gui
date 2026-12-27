@@ -148,6 +148,7 @@ Before you post: check the account, the cover, the captions and the text. Post b
 | Part | What it does |
 | --- | --- |
 | `kit/actor.rs` | A widget on a card: moves it on, presses it, types into it, draws it |
+| `kit/card.rs` | A glance card and a fingertip as things in the room |
 | `kit/stage.rs` | Room, light that spreads, rims, bloom, shadows, depth of field, blur |
 | `kit/lens.rs` | Camera and perspective |
 | `kit/lettering.rs` | Words in the scene, one by one |

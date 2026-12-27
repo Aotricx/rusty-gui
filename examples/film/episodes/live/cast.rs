@@ -86,7 +86,7 @@ pub const ALL: [&str; 42] = [
 /// The card `name`. A part after a dash is a card with something special to do in one scene.
 pub fn card(name: &str) -> Card {
     match name {
-        "drums" | "drums-hand" => drums(name == "drums"),
+        "drums" | "drums-hand" | "drums-wall" => drums(name),
         "espresso" => espresso(),
         "vacuum" => vacuum(),
         "intervals" => intervals(),
@@ -146,12 +146,18 @@ pub fn layer(t: f32) -> f32 {
     220. * (0.12 + 0.88 * (0.35 * k + 0.65 * k * k))
 }
 
-fn drums(alone: bool) -> Card {
+fn drums(name: &str) -> Card {
+    let (alone, last) = (name != "drums-hand", name == "drums-wall");
     let pads = PADS
         .map(|(name, color, steps)| DrumPad::new(name, color).with_steps(steps.iter().copied()));
     on(
         DrumPads::new("Studio kit", pads).with_tempo(BPM),
         move |c, now| {
+            // It is quiet before the last hit, as the music is.
+            if last && now.t > at(LAST - 1.) {
+                c.set_playing(false);
+                return;
+            }
             // Four beats are one round of the loop.
             if alone && !c.is_playing() && now.beat.is_some_and(|b| b % 4 == 0) {
                 c.set_playing(true);
@@ -168,7 +174,7 @@ fn espresso() -> Card {
         .with_shot(6., 4.)
         .with_water("93°");
     on(card, |c, now| {
-        let s = (6. + now.own * 3.4).min(29.);
+        let s = (6. + now.own * 2.4).min(29.);
         c.set_shot(s, ((s - 5.) * 1.5).min(36.));
         c.set_pressure(Some(8.9 + 0.3 * (now.t * 5.).sin()));
         if s >= 29. {
@@ -688,7 +694,7 @@ fn countdown() -> Card {
         .with_kind(BigDayKind::Holiday)
         .since(start);
     on(CountdownCard::new(before(43), [day]), move |c, now| {
-        let gone = (now.own * 7.) as u32;
+        let gone = (now.own * 4.6) as u32;
         c.set_today(before(43 - gone.min(43)));
     })
 }
@@ -719,7 +725,7 @@ fn way() -> Card {
         let left = (left / 10.).round() * 10.;
         c.set_summary(
             format!("{minutes:.0} min"),
-            format!("{left:.0} m  ·  10:42"),
+            format!("{left:.0} m  ·  {}", gallery::travel::clock(10, 42)),
         );
     })
 }
@@ -755,7 +761,10 @@ fn parcel() -> Card {
         let gone = 60. + now.own * 88.;
         c.set_progress(gone);
         let left = ((900. - gone) / 95.).ceil().max(1.);
-        c.set_headline(format!("{left:.0} min"), "arrives 10:42");
+        c.set_headline(
+            format!("{left:.0} min"),
+            format!("arrives {}", gallery::travel::clock(10, 42)),
+        );
     })
 }
 fn compass(round: bool) -> Card {
