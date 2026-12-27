@@ -515,7 +515,7 @@ Everything that has to be done before **26 June**. Whoever finishes something ti
 | Room | Theme | Who |
 | --- | --- | --- |
 | 3 | The harbour at night | Grace |
-| 7 | Tides | Katherine |
+| 7 | [Tides](https://example.com/notes/302) | Katherine |
 | 12 | The ship model | Margaret |
 
 Questions go to [Grace](https://example.com/people/grace).
@@ -539,6 +539,10 @@ Twice a day the sea comes and goes. Stand at the window: the line on the posts s
 was this morning.
 
 *The moon pulls the water towards it, and the earth turns below.*
+
+![Room 7](https://example.com/files/422)
+
+It hangs before Thursday, see the [opening checklist](https://example.com/notes/301).
 ";
 
 fn notes() -> Vec<Note> {
@@ -961,6 +965,12 @@ fn threads() -> Vec<Thread> {
         turns,
         coming: vec![],
         draft: String::new(),
+        model: MODELS[1].0,
+    };
+    let me = |text: &str| Turn::Me {
+        text: text.into(),
+        files: vec![],
+        model: MODELS[1].0,
     };
     vec![
         thread(
@@ -968,7 +978,7 @@ fn threads() -> Vec<Thread> {
             "What is open before the opening",
             at(0, 9, 58),
             vec![
-                Turn::Me("What is still open before the opening? Look at the notes and my mail.".into()),
+                me("What is still open before the opening? Look at the notes and my mail."),
                 Turn::Thought(
                     "The checklist has two open points for this week. The harbour office wrote this \
                      morning, so the bell can be collected."
@@ -1001,6 +1011,15 @@ fn threads() -> Vec<Thread> {
                             on Thursday at 9:00.”"
                         .into(),
                     verdict: Verdict::Waiting,
+                    mail: Box::new(Draft {
+                        answers: Some(1),
+                        to: vec!["radia@example.com".into()],
+                        subject: "Re: Offer for the lamps".into(),
+                        body: "We accept offer 2041 for 1,430.00. Please deliver on Thursday at \
+                               9:00."
+                            .into(),
+                        ..Draft::default()
+                    }),
                 },
             ],
         ),
@@ -1009,7 +1028,7 @@ fn threads() -> Vec<Thread> {
             "A shorter text about the tides",
             at(-1, 13, 10),
             vec![
-                Turn::Me("Make this shorter: Twice a day the level of the sea rises and falls.".into()),
+                me("Make this shorter: Twice a day the level of the sea rises and falls."),
                 Turn::Reply("Twice a day the sea comes and goes.".into(), false),
             ],
         ),
@@ -1018,11 +1037,24 @@ fn threads() -> Vec<Thread> {
             "Names for the evening",
             at(-5, 18, 45),
             vec![
-                Turn::Me("Three names for the opening evening, please.".into()),
+                me("Three names for the opening evening, please."),
                 Turn::Reply(
                     "- High water\n- First light\n- The long night of the sea".into(),
                     false,
                 ),
+            ],
+        ),
+        thread(
+            504,
+            "How loud the storm may be",
+            at(-6, 15, 20),
+            vec![
+                Turn::Me {
+                    text: "How should the storm in room 9 sound? Show me the code for it, too.".into(),
+                    files: vec![Attached::new("Storm, 90 seconds.wav", 8_600_000)],
+                    model: MODELS[2].0,
+                },
+                Turn::Reply(LONG_ANSWER.into(), false),
             ],
         ),
     ]

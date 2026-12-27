@@ -5,7 +5,10 @@ use crate::{
     FontWeight, Insets, Key, LayoutNode, MouseButton, OverlapPolicy, Point, Rect, Semantics,
     SimpleDate, Size, UiContext, Widget, WidgetId, WidgetRole, arrange_day, font, locale,
 };
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    ops::Range,
+};
 
 /// A minute in the caller's display zone.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -69,6 +72,7 @@ pub struct TimeGrid {
     slot_id: WidgetId,
     days: Vec<SimpleDate>,
     shown: Vec<SimpleDate>,
+    gaps: BTreeMap<SimpleDate, Range<u16>>,
     rows: Vec<DaySegment>,
     lanes: BTreeMap<SimpleDate, Vec<Placement>>,
     bands: BTreeMap<SimpleDate, Vec<usize>>,
@@ -108,6 +112,7 @@ impl TimeGrid {
             slot_id: WidgetId::next(),
             days,
             shown: vec![],
+            gaps: BTreeMap::new(),
             rows: vec![],
             lanes: BTreeMap::new(),
             bands: BTreeMap::new(),
@@ -139,6 +144,70 @@ impl TimeGrid {
         self.step = minutes.clamp(1, 1440);
         self.gesture = TimeGesture::new(self.step);
         self
+    }
+    /// Show the local minutes skipped by a forward clock change, for example
+    /// `120..180` for 02:00 to 03:00. An empty range clears only this date.
+    /// The app supplies the transition and validates proposed times before saving.
+    pub fn set_gap(&mut self, date: SimpleDate, minutes: Range<u16>) {
+        let gap = minutes.start..minutes.end.min(1440);
+        if gap.is_empty() {
+            self.gaps.remove(&date);
+        } else {
+            self.gaps.insert(date, gap);
+        }
+        self.skip_gap(false);
+    }
+
+    // Keep the shared time scale, but only stop on real slots. At a day
+    // boundary there may be a valid slot on just one side of the gap.
+    fn skip_gap(&mut self, back: bool) {
+        let Some(gap) = self.gaps.get(&self.cursor.date) else {
+            return;
+        };
+        if gap.contains(&self.cursor.minute) {
+            let next = gap.end.div_ceil(self.step) * self.step;
+            self.cursor.minute = if (back && gap.start > 0) || next >= 1440 {
+                gap.start.saturating_sub(1) / self.step * self.step
+            } else {
+                next
+            };
+        }
+    }
+
+    fn gap_rect(&self, date: SimpleDate) -> Option<Rect> {
+        let gap = self.gaps.get(&date)?;
+        let top = self.y(gap.start);
+        Rect::new(self.x(date)?, top, self.col, self.y(gap.end) - top).intersection(&self.view)
+    }
+
+    // An appointment stays one target across a clock change. Keep its
+    // caption on the larger visible side of the missing hour.
+    fn label_area(&self, date: SimpleDate, rect: Rect) -> Rect {
+        let Some(gap) = self.gap_rect(date).and_then(|g| g.intersection(&rect)) else {
+            return rect;
+        };
+        let above = gap.y - rect.y;
+        let below = rect.bottom() - gap.bottom();
+        if above >= below {
+            Rect {
+                height: above,
+                ..rect
+            }
+        } else {
+            Rect {
+                y: gap.bottom(),
+                height: below,
+                ..rect
+            }
+        }
+    }
+
+    fn in_gap(&self, p: Point) -> bool {
+        !self.gaps.is_empty()
+            && self
+                .shown
+                .iter()
+                .any(|&date| self.gap_rect(date).is_some_and(|r| r.contains_half_open(p)))
     }
     /// Current proposal during a drag or keyboard edit.
     pub fn preview(&self) -> Option<&ScheduleIntent> {
@@ -226,9 +295,16 @@ impl TimeGrid {
         }
     }
     fn resize_to(&mut self, minute: u16) {
+        let back = minute < self.cursor.minute;
+        self.cursor.minute = minute.min(1439);
+        self.skip_gap(back);
+        let minute = if minute == 1440 {
+            minute
+        } else {
+            self.cursor.minute
+        };
         self.keyboard = Some(KeyEdit::Resize(minute));
         self.active = None;
-        self.cursor.minute = minute.min(1439);
         self.follow();
         self.gesture.update(if minute == 1440 {
             TimeSlot::new(self.cursor.date.add_days(1), 0)
@@ -315,7 +391,7 @@ impl TimeGrid {
             c.stroke_rounded_rect(r, corners, t.focus_width, p.focus);
             label(
                 c,
-                r,
+                self.label_area(day, r),
                 &locale::current().time_range(a, b),
                 t.type_scale.label,
                 p.text,
@@ -361,13 +437,15 @@ impl TimeGrid {
     pub fn set_now(&mut self, date: SimpleDate, minute: u16) {
         self.now = (minute < 1440).then(|| TimeSlot::new(date, minute));
         if self.initial && self.days.contains(&date) {
-            self.cursor.date = date
+            self.cursor.date = date;
+            self.skip_gap(false);
         }
     }
     /// Select a supplied day. Narrow layouts show only this day.
     pub fn set_day(&mut self, date: SimpleDate) {
         if self.days.contains(&date) {
             self.cursor.date = date;
+            self.skip_gap(false);
             self.active = None
         }
     }
@@ -376,6 +454,7 @@ impl TimeGrid {
         self.initial = false;
         self.cursor.minute = minute.min(1439);
         self.scroll = f32::from(self.cursor.minute);
+        self.skip_gap(false);
         self.active = None
     }
     /// Current keyboard position.
@@ -414,13 +493,18 @@ impl TimeGrid {
             .map(|i| self.view.x + self.col * i as f32)
     }
     fn slot(&self, p: Point) -> Option<TimeSlot> {
-        if !self.view.contains_half_open(p) {
+        if !self.view.contains_half_open(p) || self.in_gap(p) {
             return None;
         }
         let d = *self.shown.get(((p.x - self.view.x) / self.col) as usize)?;
-        Some(TimeSlot::new(d, self.minute(p) / self.step * self.step))
+        let minute = self.minute(p) / self.step * self.step;
+        (!self.gaps.get(&d).is_some_and(|gap| gap.contains(&minute)))
+            .then_some(TimeSlot::new(d, minute))
     }
     fn block(&self, p: Point) -> Option<&Block> {
+        if self.in_gap(p) {
+            return None;
+        }
         self.blocks
             .iter()
             .rev()
@@ -534,6 +618,7 @@ impl TimeGrid {
             Key::Escape => {}
             _ => return false,
         }
+        self.skip_gap(matches!(key, Key::ArrowUp | Key::End));
         self.active = None;
         self.follow();
         true
@@ -627,6 +712,22 @@ impl Widget for TimeGrid {
         if self.y(self.cursor.minute) < top || self.y(self.cursor.minute) >= r.bottom() {
             self.cursor.minute =
                 ((self.scroll / self.step as f32).ceil() as u16 * self.step).min(1439);
+        }
+        self.skip_gap(false);
+        for (i, &day) in self.shown.iter().enumerate() {
+            if let Some(rect) = self.gap_rect(day) {
+                let gap = &self.gaps[&day];
+                let name = format!(
+                    "Clock change · {} · {} unavailable",
+                    f.full_date(day),
+                    f.time_range(gap.start, gap.end)
+                );
+                root.children.push(
+                    LayoutNode::new(self.id.derived(i as u32), &name, WidgetRole::Text, rect)
+                        .with_semantics(Semantics::new(AccessRole::StaticText).named(name))
+                        .with_contrast(t.palette.text, t.palette.surface_sunken, false),
+                );
+            }
         }
         // One movable assistive target avoids a tab stop for every minute of a week.
         if let Some(x) = self.x(self.cursor.date) {
@@ -817,7 +918,8 @@ impl Widget for TimeGrid {
             }
             match b.part {
                 Part::Item(i) => {
-                    self.rows[i].chip(c, ctx, rect, true, hot);
+                    let area = self.label_area(self.rows[i].date(), rect);
+                    self.rows[i].chip(c, ctx, rect, Some(area), hot);
                     if self.rows[i].editable()
                         && self.y(self.rows[i].end()) <= view.bottom()
                         && (ctx.compact || hot || self.active == Some(b.part))
@@ -882,6 +984,14 @@ impl Widget for TimeGrid {
             c.fill_circle(Point::new(x, y), s.s1, p.accent_ink);
         }
         self.paint_preview(c, ctx);
+        for &day in &self.shown {
+            if let Some(rect) = self.gap_rect(day) {
+                c.fill_rect(rect, p.surface_sunken);
+                if rect.height >= font::line_height(t.type_scale.label) {
+                    label(c, rect, "Clock change", t.type_scale.label, p.text, true);
+                }
+            }
+        }
         // During a keyboard edit the proposal outline replaces the slot ring.
         if self.preview().is_none() && self.active.is_none() && ctx.is_focus_visible(self.id) {
             if let Some(x) = self.x(self.cursor.date) {
@@ -965,7 +1075,7 @@ impl Widget for TimeGrid {
                 };
                 self.drag(pos, ctx);
                 if self.dragging {
-                    if self.view.contains_half_open(pos) {
+                    if self.slot(pos).is_some() {
                         self.commit()
                     } else {
                         self.cancel()

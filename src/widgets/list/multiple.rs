@@ -65,6 +65,24 @@ impl List {
                 .collect(),
         }
     }
+    /// Whether rows show checks, because several are chosen or a held finger began it. Then is the
+    /// time to offer commands for all of them.
+    #[must_use]
+    pub fn is_choosing(&self) -> bool {
+        self.show_checks()
+    }
+    /// What a drag from this point takes along: all chosen rows from one of them, else the row.
+    /// For a [`DragArea`](crate::widgets::DragArea).
+    #[must_use]
+    pub fn ids_at(&self, pos: Point) -> Vec<String> {
+        match self.rows.hit(pos, &|i| !self.items[i].disabled) {
+            Some(i) if self.is_chosen(i) => {
+                self.selected_ids().into_iter().map(String::from).collect()
+            }
+            Some(i) => vec![self.items[i].id.clone()],
+            None => vec![],
+        }
+    }
     /// Returns true once when the set of chosen rows has changed.
     pub fn take_selection_changed(&mut self) -> bool {
         std::mem::take(&mut self.selection_changed)

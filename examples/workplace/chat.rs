@@ -346,8 +346,13 @@ impl Chats {
                 .borrow_mut()
                 .scroll_to(&Line::Said(message), RowAlign::Center);
         }
-        store.borrow_mut().read_chat(id);
         store.borrow_mut().changed();
+    }
+    /// A chat counts as read once it is on the screen, not when it is only ready behind another.
+    fn read_what_is_shown(&self) {
+        if self.columns.borrow().visible().contains(&1) {
+            self.desk.store.borrow_mut().read_chat(self.open);
+        }
     }
     fn keep_draft(&mut self) {
         let words = match self.writing {
@@ -505,6 +510,7 @@ pub fn status(presence: Presence) -> AvatarStatus {
 
 impl Screen for Chats {
     fn react(&mut self, _root: &mut Root, _event: &Event) {
+        self.read_what_is_shown();
         if self.list.borrow_mut().was_activated() {
             let row = self.list.borrow().selected_index();
             if let Some(&id) = row.and_then(|i| self.order.get(i)) {

@@ -127,3 +127,57 @@ fn reveal_on_long_refresh() {
     assert!(tree.find_by_name(&"É".repeat(300)).unwrap().bounds.bottom() <= 116.);
     assert!(h.audit().is_empty(), "{:?}", h.audit());
 }
+
+#[test]
+fn search_marks_each_word_and_shows_a_late_hit_without_changing_the_choice() {
+    use rusty_gui::scene::Primitive;
+    let detail = format!("{}near Straße and İstanbul", "Earlier notes. ".repeat(20));
+    for theme in [Theme::default_light(), Theme::default_dark()] {
+        for (compact, width) in [(false, 640), (true, 320)] {
+            let mut list = SuggestionList::new(vec![]);
+            list.set_query("istanbul  STRASSE");
+            let token = list.begin_query();
+            list.supply(
+                token,
+                vec![SuggestionGroup::new(
+                    "",
+                    vec![Suggestion::new("note", "İstanbul Straße İstanbul").with_detail(&detail)],
+                )],
+            );
+            let mut h = HeadlessHost::new(list, theme.clone(), width, 160, 2., compact);
+            assert!(h.audit().is_empty(), "{:?}", h.audit());
+            let tree = h.accessibility_tree();
+            let row = tree.find_by_name("İstanbul Straße İstanbul").unwrap();
+            assert_eq!(row.description.as_deref(), Some(detail.as_str()));
+            let scene = h.record_scene();
+            let mut marks = Vec::new();
+            let mut snippet = String::new();
+            for cmd in &scene.commands {
+                match &cmd.primitive {
+                    Primitive::Line(l) => marks.push(l.a.y),
+                    Primitive::TextRun(run) if run.text.starts_with('…') => {
+                        snippet = run.text.clone()
+                    }
+                    _ => {}
+                }
+            }
+            assert!(snippet.contains("near Straße and İstanbul"), "{snippet:?}");
+            let title = h.layout().children[0].children[0].bounds;
+            assert_eq!(marks.iter().filter(|&&y| y < title.bottom()).count(), 3);
+            assert_eq!(marks.iter().filter(|&&y| y > title.bottom()).count(), 2);
+            h.widget.set_query("");
+            let plain = h.record_scene();
+            assert!(plain.commands.iter().any(
+                |c| matches!(&c.primitive, Primitive::TextRun(t) if t.text.starts_with("Earlier"))
+            ));
+            assert!(
+                !plain
+                    .commands
+                    .iter()
+                    .any(|c| matches!(c.primitive, Primitive::Line(_)))
+            );
+            h.perform_accessibility_action(row.id, &AccessAction::Press);
+            assert_eq!(h.widget.take_choice().as_deref(), Some("note"));
+        }
+    }
+}

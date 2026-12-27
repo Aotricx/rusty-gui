@@ -10,7 +10,7 @@ use super::{
 };
 use crate::{
     AccessAction, AccessRole, Animated, Canvas, Color, Constraints, CornerRadii, Event,
-    EventResponse, Insets, LayoutNode, MouseButton, Point, Rect, Semantics, Size, UiContext,
+    EventResponse, Insets, Key, LayoutNode, MouseButton, Point, Rect, Semantics, Size, UiContext,
     Widget, WidgetId, WidgetRole,
     widget::{keyboard_action, pointer_action},
 };
@@ -119,7 +119,14 @@ impl SegmentedControl {
         }
         self
     }
-    /// Current value, or none if the whole group is disabled.
+    /// Begins with nothing chosen, for a question that nobody has answered yet. An arrow key or
+    /// Space then takes the first option.
+    #[must_use]
+    pub fn without_selection(mut self) -> Self {
+        self.active = None;
+        self
+    }
+    /// Current value, or none before the first choice and if the whole group is disabled.
     #[must_use]
     pub fn selected(&self) -> Option<&str> {
         self.active.map(|i| self.options[i].value.as_str())
@@ -152,6 +159,9 @@ impl SegmentedControl {
     }
     fn select(&mut self, i: usize) {
         self.changed |= self.active != Some(i);
+        if self.active.is_none() {
+            self.slide = slide_at(i);
+        }
         self.active = Some(i);
     }
     fn colors(&self, i: usize, ctx: &UiContext<'_>) -> (Color, Color) {
@@ -246,12 +256,12 @@ impl Widget for SegmentedControl {
         }
         LayoutNode::new(self.id, "Segments", WidgetRole::Control, r)
             .with_semantics(group)
-            .with_interactive(self.active.is_some())
+            .with_interactive(self.options.iter().any(|o| !o.disabled))
             .with_children(nodes)
     }
     fn paint(&self, c: &mut Canvas<'_>, ctx: &UiContext<'_>) {
         let radius = self.track_radii(ctx);
-        if self.active.is_some() && ctx.is_focus_visible(self.id) {
+        if ctx.is_focus_visible(self.id) {
             focus(c, self.bounds, radius, ctx);
             if let Some(i) = self.active {
                 // The keyboard is on the chosen segment, as arrow keys move it.
@@ -331,9 +341,23 @@ impl SegmentedControl {
                 }
             }
             Event::KeyDown { key, .. } if ctx.is_focused(self.id) => {
-                let Some(i) = self.active.and_then(|j| {
-                    navigate(key, j, self.options.len(), |n| !self.options[n].disabled)
-                }) else {
+                let enabled = |n: usize| !self.options[n].disabled;
+                let next = match (self.active, key) {
+                    (Some(j), _) => navigate(key, j, self.options.len(), enabled),
+                    (None, Key::ArrowLeft | Key::ArrowUp | Key::End) => {
+                        (0..self.options.len()).rev().find(|&n| enabled(n))
+                    }
+                    (
+                        None,
+                        Key::ArrowRight
+                        | Key::ArrowDown
+                        | Key::Home
+                        | Key::Enter
+                        | Key::Character(' '),
+                    ) => (0..self.options.len()).find(|&n| enabled(n)),
+                    _ => None,
+                };
+                let Some(i) = next else {
                     return EventResponse::IGNORED;
                 };
                 self.select(i);
