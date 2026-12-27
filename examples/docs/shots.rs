@@ -1,6 +1,6 @@
 //! Pictures for the site: every gallery section, and single widgets for the guides.
 use crate::gallery::{
-    self, characters, charts, fields, figures, glance, guides, scenes, voice, workbench,
+    self, characters, charts, fields, figures, glance, guides, parts, scenes, voice, workbench,
 };
 use rusty_gui::platform::headless::HeadlessHost;
 use rusty_gui::{
@@ -269,6 +269,7 @@ fn widgets() -> Vec<(&'static str, Make)> {
         charts::SAMPLES,
         &fields::SAMPLES,
         &guides::SAMPLES,
+        &parts::SAMPLES[..parts::MAIN],
         scenes::WIDGETS,
     ];
     let more: Vec<_> = (more.concat().into_iter())

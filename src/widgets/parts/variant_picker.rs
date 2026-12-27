@@ -8,13 +8,13 @@ use std::sync::Arc;
 
 /// One choice of a [`VariantGroup`], such as "Moss" or "XL".
 #[derive(Clone, Debug)]
-pub struct Variant {
+pub struct VariantChoice {
     name: String,
     text: String,
     colors: Vec<Color>,
     picture: Option<Arc<ImageData>>,
 }
-impl Variant {
+impl VariantChoice {
     /// A choice with its name.
     #[must_use]
     pub fn new(name: impl Into<String>) -> Self {
@@ -51,12 +51,12 @@ impl Variant {
 #[derive(Clone, Debug)]
 pub struct VariantGroup {
     name: String,
-    choices: Vec<Variant>,
+    choices: Vec<VariantChoice>,
 }
 impl VariantGroup {
     /// A group with its name. Give at least one choice.
     #[must_use]
-    pub fn new(name: impl Into<String>, choices: impl IntoIterator<Item = Variant>) -> Self {
+    pub fn new(name: impl Into<String>, choices: impl IntoIterator<Item = VariantChoice>) -> Self {
         Self {
             name: name.into(),
             choices: choices.into_iter().collect(),
@@ -68,7 +68,7 @@ impl VariantGroup {
         name: impl Into<String>,
         choices: impl IntoIterator<Item = T>,
     ) -> Self {
-        Self::new(name, choices.into_iter().map(Variant::new))
+        Self::new(name, choices.into_iter().map(VariantChoice::new))
     }
 }
 

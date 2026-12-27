@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **[Parts of an app](docs/site/parts.md)**: `MapView`, `PullUpSheet`, `Shelf`, `PictureCard`, `SlotPicker`, `VariantPicker`, `Basket`, `PaymentField`, `SyncedLyrics`, `HouseModel` and `TearTicket`, for whole screens of a booking app, a shop, a music app and a home. A small booking app made only from them runs in the guide.
+- A widget that answers a tick with `request_focus` gets the keyboard in a `Row`, `Column`, `Grid` or `Stack` too. A form can so go to what is missing after its button was pressed.
 - **Eight cards that show a whole scene**: `TrainRide`, `MountainHike`, `OrderBook`, `RowingCard`, `Aquarium`, `ChessClock`, `ReleaseLaunch` and `ServerRack`, each small, medium and large. The last two stand on a new shelf [for work](docs/site/glance-work.md).
 - **`PathSlider`** is a slider along a line of your own, such as a trail or a race track. [Fields for more than text](docs/site/fields.md#pathslider)
 - **`PullLever`** acts only when it is pulled all the way, for decisions that nobody should make by accident. [Fields for more than text](docs/site/fields.md#pulllever)

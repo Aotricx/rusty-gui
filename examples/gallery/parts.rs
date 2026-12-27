@@ -241,10 +241,9 @@ pub fn days(from: SimpleDate, count: i32) -> Vec<SlotDay> {
         }
         let full = |n: i32| i == 2 || (n * 7 + i * 5 + n * n) % 4 == 0 || i == 1 && n < 6;
         let hours = [9, 10, 11, 12, 13, 15, 16, 17, 18];
-        let slots = hours
-            .iter()
-            .zip(0..)
-            .map(|(hour, n)| Slot::new(*hour, if n % 2 == 0 { 0 } else { 30 }).with_full(full(n)));
+        let slots = hours.iter().zip(0..).map(|(hour, n)| {
+            TimeSlot::new(*hour, if n % 2 == 0 { 0 } else { 30 }).with_full(full(n))
+        });
         SlotDay::new(date, slots)
     };
     (0..count).map(day).collect()
@@ -280,7 +279,7 @@ pub fn book() -> Stage<Book> {
     let play = |s: &mut Book, _| {
         let formats = rusty_gui::locale::current();
         if let Some(day) = s.times.take_load() {
-            let slots = [9, 11, 14, 16].map(|hour| Slot::new(hour, 30));
+            let slots = [9, 11, 14, 16].map(|hour| TimeSlot::new(hour, 30));
             s.times.set_slots(day, slots);
         }
         let when = |(day, minute): (SimpleDate, u16)| {
@@ -310,10 +309,10 @@ pub fn book() -> Stage<Book> {
 pub fn tent() -> VariantPicker {
     let tone = |l: f32, h: f32| Color::from_oklch(rusty_gui::color::Oklch::new(l, 0.1, h));
     let colors = [
-        Variant::new("Moss").with_color(tone(0.6, 150.)),
-        Variant::new("Clay").with_color(tone(0.62, 40.)),
-        Variant::new("Sand").with_color(tone(0.8, 84.)),
-        Variant::new("Lake and sand")
+        VariantChoice::new("Moss").with_color(tone(0.6, 150.)),
+        VariantChoice::new("Clay").with_color(tone(0.62, 40.)),
+        VariantChoice::new("Sand").with_color(tone(0.8, 84.)),
+        VariantChoice::new("Lake and sand")
             .with_color(tone(0.55, 236.))
             .with_color(tone(0.8, 84.)),
     ];
@@ -323,7 +322,7 @@ pub fn tent() -> VariantPicker {
         ("3 people", "+ $40"),
         ("4 people", "+ $90"),
     ];
-    let sizes = sizes.map(|(name, more)| Variant::new(name).with_text(more));
+    let sizes = sizes.map(|(name, more)| VariantChoice::new(name).with_text(more));
     VariantPicker::new([
         VariantGroup::new("Color", colors),
         VariantGroup::new("Size", sizes),
@@ -629,21 +628,27 @@ fn booking_at(page: usize) -> Screen<booking::Booking> {
 #[allow(clippy::type_complexity)]
 pub const SAMPLES: [(&str, fn() -> Box<dyn Widget>); 18] = [
     ("map-view", || Box::new(find())),
+    ("slot-picker", || Box::new(book())),
+    ("picture-card", || Box::new(cards())),
+    ("basket", || Box::new(basket())),
+    ("tear-ticket", || Box::new(door())),
+    ("house-model", || Box::new(house())),
     ("pull-up-sheet", || Box::new(Screen(pulled(), 560.))),
     ("shelf", || Box::new(shelf())),
-    ("picture-card", || Box::new(cards())),
-    ("slot-picker", || Box::new(book())),
     ("variant-picker", || Box::new(choose())),
-    ("variant-gone", || Box::new(gone())),
-    ("basket", || Box::new(basket())),
     ("payment-field", || Box::new(pay())),
     ("synced-lyrics", || Box::new(sing())),
-    ("house-model", || Box::new(house())),
+    ("variant-gone", || Box::new(gone())),
     ("house-upstairs", || Box::new(upstairs())),
-    ("tear-ticket", || Box::new(door())),
     ("tickets-old", || Box::new(old_tickets())),
     ("booking-app", || Box::new(booking_at(0))),
     ("booking-stay", || Box::new(booking_at(1))),
     ("booking-pay", || Box::new(booking_at(2))),
     ("booking-ticket", || Box::new(booking_at(3))),
 ];
+/// How many of them show each part once. The rest are other states of the same parts.
+#[allow(dead_code)]
+pub const MAIN: usize = 11;
+/// The app alone.
+#[allow(dead_code, clippy::type_complexity)]
+pub const APP: [(&str, fn() -> Box<dyn Widget>); 1] = [SAMPLES[14]];

@@ -549,6 +549,26 @@ impl Widget for PaymentField {
         let before: [String; 4] = std::array::from_fn(|i| self.fields[i].value().to_owned());
         let complete = self.card().is_some();
         let order: Vec<_> = self.order().collect();
+        // Backspace in an empty field goes back to the one before.
+        if let (
+            Event::KeyDown {
+                key: Key::Backspace,
+                ..
+            },
+            Some(now),
+            true,
+        ) = (e, was, ctx.is_focused(self.id) && !self.disabled)
+        {
+            let at = order.iter().position(|i| *i == now).unwrap_or(0);
+            if at > 0 && self.fields[now].value().is_empty() {
+                self.router.set_focused(Some(order[at - 1]));
+                return EventResponse {
+                    request_focus: true,
+                    request_tick: self.wants_tick(),
+                    ..EventResponse::HANDLED_REPAINT
+                };
+            }
+        }
         let mut items = Vec::new();
         for (i, field) in self.fields.iter_mut().enumerate() {
             if order.contains(&i) {
@@ -722,15 +742,14 @@ impl PaymentField {
         let dark = ink_on(gold, t).with_alpha(0.4);
         let core = chip.inset(Insets::symmetric(chip.width * 0.32, chip.height * 0.26));
         c.stroke_rounded_rect(core, CornerRadii::all(t.radii.sm * 0.5), 1., dark);
-        for y in [core.y + core.height * 0.5] {
-            c.draw_line(Point::new(chip.x, y), Point::new(core.x, y), 1., dark);
-            c.draw_line(
-                Point::new(core.right(), y),
-                Point::new(chip.right(), y),
-                1.,
-                dark,
-            );
-        }
+        let y = core.center().y;
+        c.draw_line(Point::new(chip.x, y), Point::new(core.x, y), 1., dark);
+        c.draw_line(
+            Point::new(core.right(), y),
+            Point::new(chip.right(), y),
+            1.,
+            dark,
+        );
         for x in [core.x, core.right()] {
             c.draw_line(Point::new(x, chip.y), Point::new(x, core.y), 1., dark);
             c.draw_line(

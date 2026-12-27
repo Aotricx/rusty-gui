@@ -1364,7 +1364,8 @@ impl HouseModel {
             return;
         }
         // The two sides that look at us, then the top.
-        let sides: [([f32; 2], [f32; 2], (f32, f32)); 4] = [
+        type Side = ([f32; 2], [f32; 2], (f32, f32));
+        let sides: [Side; 4] = [
             ([x0, y0], [x1, y0], (0., -1.)),
             ([x0, y1], [x1, y1], (0., 1.)),
             ([x0, y0], [x0, y1], (-1., 0.)),

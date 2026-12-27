@@ -378,6 +378,23 @@ Guide: [figures.md](site/figures.md). See `examples/figures.rs`.
 | A dial with zones and a goal | `Gauge` | `Gauge::new(min, max, value)`, `with_zones([GaugeZone::new(70., "Normal", ZoneTone::Good)])`, `with_goal` |
 | Light round whatever is being worked on | `GlowFrame::new(child)` | `set_active(true)`, `with_status("Summarizing")` |
 
+### Parts of an App
+Guide: [parts.md](site/parts.md). See `examples/parts.rs` and the booking app in `examples/gallery/parts/booking.rs`.
+
+| Need | Widget | Key Constructors & Methods |
+|---|---|---|
+| A map to move, with pins, a route and where the person is | `MapView` | `MapView::new(MapPlace::new(lat, lon), zoom).with_pins([MapPin::new(id, place, name).with_text("$61")])`, `with_tiles(19)` and `take_tiles()`, `set_tile`, `fail_tile`, or `with_streets` without a connection, `with_page_scrolling(true)` inside a page, `take_event()` |
+| A list pulled up over a map or a picture, beside it on a wide window | `PullUpSheet` | `PullUpSheet::new(behind, pane).with_stops([SheetStop::Height(108.), SheetStop::Part(0.55), SheetStop::Full])`, `set_stop`, `take_change()` |
+| A row of things that goes on sideways | `Shelf` | `Shelf::new("Stay by the water").with_item_width(210.).push(card)`, `with_action("Show all")`, `take_action()` |
+| Something chosen by its pictures | `PictureCard` | `PictureCard::new(title).with_pictures([CardPicture::Ready(picture)])`, `with_price`, `with_rating`, `with_saved(false)`, `with_sold_out`, `with_layout(PictureLayout::Row)`, `was_opened()`, `take_saved()` |
+| A day and a free time | `SlotPicker` | `SlotPicker::new([SlotDay::new(date, [TimeSlot::new(9, 0)]), SlotDay::loading(date)])`, `with_waiting_list()`, `selected()`, `take_change()`, `take_load()` then `set_slots` or `set_failed` |
+| Color, size and what is left | `VariantPicker` | `VariantPicker::new([VariantGroup::of("Size", ["S", "M"])]).with_stock(\|at\| at != [0])`, `selected()`, `is_available()`, `take_change()` |
+| What will be bought, with undo and a total | `Basket` | `Basket::new([BasketItem::new(id, name, cents).with_count(1, 9)]).with_extra("Delivery", 490).with_checkout("Check out")`, `total()`, `take_change()`, `take_checkout()` |
+| A payment card | `PaymentField` | `PaymentField::new().with_name()`, `check()` shows what is missing and goes there, `take_complete()`, `take_submit()`, `clear()` afterwards |
+| The words of a song while it plays | `SyncedLyrics` | `SyncedLyrics::new(LyricLine::from_lrc(file))`, `set_position`, `set_playing(true)`, `take_seek()` |
+| A house to turn, with lamps in its rooms | `HouseModel` | `HouseModel::new([HouseFloor::new(name, [HouseRoom::new(id, name, (x, y, wide, deep))])])`, `set_light(id, level)`, `take_event()` |
+| A ticket whose stub is torn off at the door | `TearTicket` | `TearTicket::new(title).with_fact("Date", "Fri").with_stub("Admit one").with_code(address)`, `take_torn()`, `set_state(TicketState::Used(when))` |
+
 ### Fields for More Than Text
 Guide: [fields.md](site/fields.md). See `examples/fields.rs`.
 

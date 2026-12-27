@@ -653,10 +653,10 @@ impl Widget for PullUpSheet {
         let mut order: Vec<_> = self.stops.iter().map(|s| s.height(r, t)).collect();
         order.sort_by(f32::total_cmp);
         self.heights = order;
-        if !std::mem::replace(&mut self.shown, true) || t.motion.reduced && !self.glide.mine() {
-            if self.grip.held.is_none() {
-                self.high.snap_to(self.aim());
-            }
+        let first = !std::mem::replace(&mut self.shown, true);
+        let still = first || t.motion.reduced && !self.glide.mine();
+        if still && self.grip.held.is_none() {
+            self.high.snap_to(self.aim());
         }
         (self.grip.stop, self.grip.many) = (self.stop, self.stops.len());
         let mut children = Vec::new();

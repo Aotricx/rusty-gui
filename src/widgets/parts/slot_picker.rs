@@ -8,12 +8,12 @@ use crate::{
 
 /// A time that can be booked on a [`SlotDay`].
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Slot {
+pub struct TimeSlot {
     minute: u16,
     text: String,
     full: bool,
 }
-impl Slot {
+impl TimeSlot {
     /// A free time of the day.
     #[must_use]
     pub fn new(hour: u8, minute: u8) -> Self {
@@ -51,7 +51,7 @@ impl Slot {
 enum Times {
     /// Nobody asked for them yet, or they are on their way.
     Loading,
-    Ready(Vec<Slot>),
+    Ready(Vec<TimeSlot>),
     Failed,
 }
 /// A day of a [`SlotPicker`] with its times.
@@ -63,7 +63,7 @@ pub struct SlotDay {
 impl SlotDay {
     /// A day with its times. Without any it is closed.
     #[must_use]
-    pub fn new(date: SimpleDate, slots: impl IntoIterator<Item = Slot>) -> Self {
+    pub fn new(date: SimpleDate, slots: impl IntoIterator<Item = TimeSlot>) -> Self {
         let mut slots: Vec<_> = slots.into_iter().collect();
         slots.sort_by_key(|s| s.minute);
         slots.dedup_by_key(|s| s.minute);
@@ -80,7 +80,7 @@ impl SlotDay {
             times: Times::Loading,
         }
     }
-    fn slots(&self) -> &[Slot] {
+    fn slots(&self) -> &[TimeSlot] {
         match &self.times {
             Times::Ready(slots) => slots,
             _ => &[],
@@ -255,7 +255,7 @@ impl SlotPicker {
     }
     /// Replaces the times of a day. A chosen time that is gone now is no longer chosen, and
     /// [`SlotPicker::take_change`] says so.
-    pub fn set_slots(&mut self, date: SimpleDate, slots: impl IntoIterator<Item = Slot>) {
+    pub fn set_slots(&mut self, date: SimpleDate, slots: impl IntoIterator<Item = TimeSlot>) {
         let Some(day) = self.days.iter_mut().find(|d| d.date == date) else {
             return;
         };
@@ -491,7 +491,11 @@ impl Widget for SlotPicker {
         self.bounds = r;
         self.controls.start();
         let side = ctx.control_height();
-        let least = s.s8 + if ctx.compact { s.s3 } else { s.s5 };
+        let least = if ctx.compact {
+            t.control_heights.touch
+        } else {
+            s.s8 + s.s5
+        };
         let across = ((r.width / least) as usize).clamp(1, if ctx.compact { 7 } else { 14 });
         self.across = across.min(self.days.len().max(1));
         self.reveal();

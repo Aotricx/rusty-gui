@@ -96,7 +96,7 @@ fn near(stay: &Stay) -> PictureCard {
 }
 impl Booking {
     pub fn new() -> Self {
-        let map = Held::new(map().with_locate(false));
+        let map = Held::new(map().with_locate(false).with_page_scrolling(true));
         map.with(|m| m.set_chosen(Some(STAYS[0].id)));
         let first = Held::new(near(&STAYS[0]));
         let mut cards = Vec::new();
@@ -150,7 +150,7 @@ impl Booking {
         }
         if page > 1 {
             self.times.with(|t| t.set_selected(Some((today(), 750))));
-            self.to_pay(ctx);
+            self.pay_page(ctx);
         }
         if page > 2 {
             self.finish(ctx);
@@ -178,7 +178,7 @@ impl Booking {
         let day = formats.weekday_month_day(day);
         Some(format!("{day}, {}", formats.minutes(minute)))
     }
-    fn to_pay(&mut self, ctx: &UiContext<'_>) -> EventResponse {
+    fn pay_page(&mut self, ctx: &UiContext<'_>) -> EventResponse {
         let Some(when) = self.when() else {
             return EventResponse::IGNORED;
         };
@@ -266,12 +266,12 @@ impl Booking {
             out = EventResponse::HANDLED_REPAINT;
         }
         if let Some(day) = self.times.with(SlotPicker::take_load) {
-            let slots = [10, 12, 15].map(|hour| Slot::new(hour, 0));
+            let slots = [10, 12, 15].map(|hour| TimeSlot::new(hour, 0));
             self.times.with(|t| t.set_slots(day, slots));
             out = EventResponse::HANDLED_REPAINT;
         }
         if self.book.with(Button::was_clicked) {
-            out = out.merge(self.to_pay(ctx));
+            out = out.merge(self.pay_page(ctx));
         }
         while self.basket.with(Basket::take_change).is_some() {
             self.tell_price();

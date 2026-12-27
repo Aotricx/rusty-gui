@@ -391,7 +391,7 @@ fn a_day_without_times_leads_to_the_next_and_a_late_one_is_asked_for_again() {
     h.widget.set_failed(late);
     tap(&mut h, "Try again");
     assert_eq!(h.widget.take_load(), Some(late));
-    h.widget.set_slots(late, [Slot::new(8, 15)]);
+    h.widget.set_slots(late, [TimeSlot::new(8, 15)]);
     tap(&mut h, "8:15");
     assert_eq!(h.widget.selected(), Some((late, 495)));
 }
@@ -399,7 +399,10 @@ fn a_day_without_times_leads_to_the_next_and_a_late_one_is_asked_for_again() {
 #[test]
 fn a_taken_time_can_be_waited_for_when_there_is_a_list() {
     let _here = locale::scoped(Formats::for_tag("en-US"));
-    let day = SlotDay::new(today(), [Slot::new(9, 0).with_full(true), Slot::new(10, 0)]);
+    let day = SlotDay::new(
+        today(),
+        [TimeSlot::new(9, 0).with_full(true), TimeSlot::new(10, 0)],
+    );
     let mut h = still(SlotPicker::new([day]).with_waiting_list(), 400, 300);
     tap(&mut h, "9:00");
     assert_eq!(h.widget.take_waiting(), Some((today(), 540, true)));
@@ -590,6 +593,13 @@ fn a_pasted_number_and_a_long_code_are_understood() {
     say(&mut h, "0429");
     say(&mut h, "123");
     assert!(h.widget.card().is_some_and(|c| c.number.len() == 16));
+    // Back through the code into the date.
+    for _ in 0..5 {
+        press(&mut h, Key::Backspace);
+    }
+    say(&mut h, "8");
+    say(&mut h, "123");
+    assert_eq!(h.widget.card().map(|c| c.year), Some(2028));
 }
 
 // --------------------------------------------------------------- SyncedLyrics

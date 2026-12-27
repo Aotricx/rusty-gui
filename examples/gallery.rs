@@ -49,6 +49,8 @@ pub(crate) mod glance;
 pub(crate) mod guides;
 #[path = "gallery/messages.rs"]
 mod messages;
+#[path = "gallery/parts.rs"]
+pub(crate) mod parts;
 #[path = "gallery/scenes.rs"]
 pub(crate) mod scenes;
 #[path = "gallery/sound.rs"]
@@ -1476,6 +1478,8 @@ impl GalleryApp {
                 [vec![], vec![]],
                 [vec![], vec![]],
                 [vec![], vec![]],
+                [vec![], vec![]],
+                [vec![], vec![]],
             ],
             shelves: Default::default(),
             shelf: None,
@@ -1945,7 +1949,9 @@ impl Widget for GalleryApp {
         };
         let t = ctx.theme;
         let s = t.spacing;
-        let single = ctx.compact || window.width < 900. || SECTIONS[self.page()].0 == "scenes";
+        let single = ctx.compact
+            || window.width < 900.
+            || matches!(SECTIONS[self.page()].0, "scenes" | "booking");
         let navigation = Navigation::fit(window.width, ctx);
         let tight = navigation == Navigation::Sideways || navigation.columns() < SECTIONS.len();
         if navigation != self.navigation {
@@ -2051,6 +2057,8 @@ impl Widget for GalleryApp {
             "agents" => half(&agents::SAMPLES),
             "charts" => half(charts::SAMPLES),
             "scenes" => half(scenes::SAMPLES),
+            "parts" => Some((&parts::SAMPLES[..parts::MAIN], 5)),
+            "booking" => half(&parts::APP),
             _ => None,
         };
         if let Some((samples, first)) = samples.filter(|_| self.pages[page][0].is_empty()) {
