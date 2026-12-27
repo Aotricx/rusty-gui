@@ -103,3 +103,23 @@ impl<'a, 'b> Report<'a, 'b> {
         self.doc
     }
 }
+
+pub(super) fn grouped(n: u128, group: char) -> String {
+    let mut text = n.to_string();
+    let mut i = text.len();
+    while i > 3 {
+        i -= 3;
+        text.insert(i, group);
+    }
+    text
+}
+// The platform supplies a language tag. Apps with a regional override can set it directly.
+pub(super) fn group_separator() -> char {
+    let tag = crate::platform::locale::language().unwrap_or_default();
+    match tag.split(['_', '-', '.']).next().unwrap_or_default() {
+        "de" | "it" | "es" | "pt" | "nl" | "da" | "el" | "tr" => '.',
+        "fr" => '\u{202f}',
+        "pl" | "ru" | "sv" | "fi" | "nb" | "cs" => '\u{a0}',
+        _ => ',',
+    }
+}

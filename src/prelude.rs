@@ -106,11 +106,12 @@ pub use crate::widgets::agent::quota_window::{QuotaWindow, ResetState};
 pub use crate::widgets::agent::workbench::{
     AnswerState, AnswerVote, CatalogTool, CompareEvent, ComparedAnswer, ComputerStep,
     ComputerSteps, ComputerStepsEvent, ContextMap, ContextPart, CostEvent, CostMeter, CostOutlook,
-    EvalBoard, EvalCase, EvalEvent, EvalScore, Handoff, HandoffAgent, HandoffGraph, HandoffState,
-    ImageGeneration, ImageGenerationEvent, ImageGenerationState, MemoryEntry, MemoryEvent,
-    MemoryList, Passage, PassageUse, PromptTemplate, PromptVariable, ResponseCompare,
-    RetrievalEvent, RetrievalView, ScoreChange, ScoredToken, StepAction, TokenEvent, TokenView,
-    ToolCatalog, ToolCatalogEvent, ToolEffect, ToolPermission, VariableKind,
+    EvalBoard, EvalCase, EvalEvent, EvalScore, Handoff, HandoffAgent, HandoffCard, HandoffGraph,
+    HandoffRequest, HandoffState, ImageGeneration, ImageGenerationEvent, ImageGenerationState,
+    MemoryEntry, MemoryEvent, MemoryList, Passage, PassageUse, PromptTemplate, PromptVariable,
+    ResponseCompare, RetrievalEvent, RetrievalView, ScoreChange, ScoredToken, StepAction,
+    TokenEvent, TokenView, ToolCatalog, ToolCatalogEvent, ToolEffect, ToolPermission, ToolSpan,
+    ToolWaterfall, UsageStream, UsageTurn, VariableKind, VoiceTurn, VoiceTurns,
 };
 pub use crate::widgets::avatar::AvatarPair;
 pub use crate::widgets::busy_rows::{BusyRow, BusyRows, BusyStatus};

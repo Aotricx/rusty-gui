@@ -213,10 +213,14 @@ All of them treat text from a model as untrusted, queue what the person did (`wh
 | What the agent remembers | `MemoryList` | `MemoryList::new(vec![MemoryEntry::new("food", "Eats no nuts")])`, `MemoryEvent::{Pinned, Edited, Forgotten}`; forgetting can be undone for 8 s |
 | A picture being generated | `ImageGeneration` | `ImageGeneration::new(prompt)`, `set_state`, `set_progress`, `set_preview`, `finish(images)`, `with_pictures(images)` for a saved one, `ImageGenerationEvent` |
 | Test cases by models | `EvalBoard` | `EvalBoard::new(["Swift 3"]).with_cases(cases)`, `EvalScore::new(0.81).with_interval(0.74, 0.88).with_baseline(0.9)` |
-| Work passing between agents | `HandoffGraph` | `HandoffGraph::new(agents, handoffs)`, `set_agent`, `set_handoff_state`, `take_opened()` |
+| Agent handoffs, parallel work and missing contributions at a join | `HandoffGraph` | `HandoffGraph::new(agents, handoffs)`, `with_join(recipient, contributors)`, `set_agent`, `set_handoff_state`, `take_opened()` |
 | What an agent did on a screen | `ComputerSteps` | `ComputerSteps::new(vec![ComputerStep::new(StepAction::Open("...".into()))])`, `push` while it runs, `ComputerStepsEvent::{Stop, Selected}` |
 | Follow a live plan, new and dropped steps | `Plan` | `Plan::new("Survey").with_steps(steps)`, `revise(steps, reason)`, `set_step_state(index, state)` |
 | Preview context window eviction and pinned tokens | `ContextMap` | `ContextMap::new(limit, parts).with_reserve(tokens)`, `ContextPart::new(name, tokens).pinned()` |
+| Find blocked and overlapping tool calls | `ToolWaterfall` | `ToolWaterfall::new(spans)`, `ToolSpan::new(name, start_ms, elapsed_ms, state).under(index)`, `set_wait`, `update` |
+| Take over paused agent work or hand it back | `HandoffCard` | `HandoffCard::new(agent, task).with_next(question)`, `take_request()`, `resolve(result)` |
+| Track input and output tokens and cost per turn | `UsageStream` | `UsageStream::new(turns)`, `UsageTurn::new(name, input, output, price)`, `total_micros()` |
+| Replay a voice conversation at an interruption | `VoiceTurns` | `VoiceTurns::new(turns)`, `VoiceTurn::person(start, duration, text).interrupting()`, `take_seek()` |
 | Trace a sentence to evidence and cited passages | `RetrievalView` | `RetrievalView::new(query, vec![Passage::new("1", "Handbook", "...")])`, `PassageUse::{Found, Read, Used}`, `with_claim(sentence, [1])`, `RetrievalEvent` |
 | Remaining quota | `QuotaWindow` | `set_usage(32, Some(50))`, `set_reset("in 3 hours · 16:00", ResetState::Current)`. Report stale or elapsed readings until fresh data arrives. |
 | Spend against a limit | `CostMeter` | `CostMeter::new("June", 200.0)`, `outlook()`, `CostEvent::{ChangeLimit, StopAtLimit}` |

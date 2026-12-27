@@ -23,7 +23,7 @@ caption: The gallery section, running here. A script stands in for the model.
 | Look after what an agent remembers | [`MemoryList`](#memorylist) |
 | Follow a picture being generated | [`ImageGeneration`](#imagegeneration) |
 | Compare test scores of models | [`EvalBoard`](#evalboard) |
-| See who gives work to whom | [`HandoffGraph`](#handoffgraph) |
+| See who gives work to whom and which delivery is missing | [`HandoffGraph`](#handoffgraph) |
 | Replay what an agent did on a screen | [`ComputerSteps`](#computersteps) |
 | See what a search found and what was used | [`RetrievalView`](#retrievalview) |
 | Watch spending against a limit | [`CostMeter`](#costmeter) |
@@ -310,6 +310,35 @@ if let Some(id) = graph.take_opened() {
 - **States.** An agent has an `ActivityState` and a few words about its task. A handoff is `Waiting`, `Passing`, `Accepted` or `Returned`. Selecting an agent brings out its connections and lists what it got and gave.
 - **Events.** `take_opened()` returns the agent the person asked to see.
 - **Keyboard.** The arrow keys go to the nearest agent in that direction and select it. Enter opens it.
+
+### When several agents contribute to one task
+
+The editor needs both legs of a journey. The graph names the first missing delivery, even when the sender has yet to report a handoff. Select **Inspect Ferries** to see what the agent is working on and what it has exchanged.
+
+```shot
+name: widget-agent-join
+frame: window
+alt: The editor has the road route and still needs a timetable from Ferries
+```
+
+```rust
+use rusty_gui::prelude::*;
+
+let mut graph = HandoffGraph::new(
+    vec![
+        HandoffAgent::new("land", "Roads"),
+        HandoffAgent::new("sea", "Ferries"),
+        HandoffAgent::new("join", "Editor"),
+    ],
+    vec![
+        Handoff::new("land", "join", "Route").with_state(HandoffState::Accepted),
+        Handoff::new("sea", "join", "Timetable").with_state(HandoffState::Waiting),
+    ],
+).with_join("join", ["land", "sea"]);
+graph.set_handoff_state("sea", "join", HandoffState::Accepted);
+```
+
+Tap Inspect or press Tab and Enter to select the contributor. Enter again requests their page. Each distinct contributor counts once. The newest retained handoff to the recipient must be accepted. Missing records stay outstanding. The graph displays up to 48 agents and keeps the last 400 handoffs. The host decides when work can continue. Try `--widget agent-join`.
 
 ## ComputerSteps
 
