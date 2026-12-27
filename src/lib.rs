@@ -138,6 +138,7 @@ pub use widgets::agent::workbench::{
     ScoreChange, ScoredToken, StepAction, TokenEvent, TokenView, ToolCatalog, ToolCatalogEvent,
     ToolEffect, ToolPermission, VariableKind,
 };
+pub use widgets::busy_rows::{BusyRow, BusyRows, BusyStatus};
 pub use widgets::day_segments::{DaySegment, Lane, SegmentError, SegmentState, arrange_day};
 pub use widgets::event_month::{EventMonth, MonthAction};
 pub use widgets::time_field::TimeField;

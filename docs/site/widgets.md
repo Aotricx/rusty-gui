@@ -80,6 +80,8 @@ Drag on empty time to select a range. On touch, hold before dragging. Mark edita
 
 `TimeField::new(formats)` keeps free text separate from committed local minutes. Enter accepts any valid minute. The clock button or Up and Down opens suggestions nearest the draft. Escape closes them first, then restores the previous time. Use `with_step` to change the 15-minute spacing and `with_layers` inside a dialog. Pair the field with a `DatePicker` and let the host resolve daylight saving transitions. Run the schedule example with `--time`.
 
+`BusyRows::new(start..end)` gives each guest a lane within a shared local time window. Pass a complete answer with `BusyRow::with_busy`, including an empty list for confirmed free time. A missing answer stays unknown. Up and Down move between guests, Left and Right between their busy intervals. Hover or tap for times and use `take_person` to open details. Give the widget its measured height in a scrolling editor. A constrained pane uses page buttons. See `--guests` in the schedule example.
+
 ## Characters and reactions
 
 Small animated figures that act out what an agent does, and the marks people leave on what it says. The guide to [characters and reactions](characters.md) has an example, the states and the keys of each one.

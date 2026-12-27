@@ -79,3 +79,16 @@ pub fn time() -> TimeField {
     field.set_time(547);
     field
 }
+
+pub fn guests() -> BusyRows {
+    let mut people = BusyRows::new(540..1020);
+    people.set_rows(vec![
+        BusyRow::new("a", "Ada Lovelace").with_busy([(540, 600), (735, 780), (900, 970)]),
+        BusyRow::new("g", "Grace Hopper").with_busy([(615, 705), (840, 900)]),
+        BusyRow::new("m", "Mary Jackson").with_busy([]),
+        BusyRow::new("k", "Katherine Johnson").with_status(BusyStatus::Pending),
+        BusyRow::new("d", "Dorothy Vaughan").with_status(BusyStatus::Unknown),
+        BusyRow::new("t", "Alan Turing").with_status(BusyStatus::Failed),
+    ]);
+    people
+}

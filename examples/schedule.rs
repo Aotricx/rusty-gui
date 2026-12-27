@@ -19,7 +19,13 @@ fn show(
     } else {
         (w, h)
     };
+    let (w, h) = if view == "guests" {
+        if compact { (390, 440) } else { (690, 260) }
+    } else {
+        (w, h)
+    };
     let widget: Box<dyn Widget> = match view {
+        "guests" => Box::new(schedule::guests()),
         "time" => Box::new(schedule::time()),
         "week" | "drag" => Box::new(schedule::grid()),
         _ => Box::new(schedule::month()),
@@ -27,6 +33,12 @@ fn show(
     if let Some(file) = path {
         let mut host =
             HeadlessHost::new(widget, theme, w, h, 2., compact).with_padding(Insets::ZERO);
+        if view == "guests" {
+            host.padding = Insets::all(host.theme.spacing.s4);
+            host.layout();
+            host.press_key(Key::Tab);
+            host.press_key(Key::ArrowRight);
+        }
         if view == "time" {
             host.padding = Insets::all(host.theme.spacing.s4);
             host.focused = Some(host.widget.id());
@@ -54,7 +66,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if has("--tour") {
         for (theme, light) in [("light", true), ("dark", false)] {
             for (size, compact) in [("phone", true), ("wide", false)] {
-                for view in ["month", "week", "drag", "time"] {
+                for view in ["month", "week", "drag", "time", "guests"] {
+                    if has("--details") && !matches!(view, "drag" | "time" | "guests") {
+                        continue;
+                    }
                     show(
                         view,
                         light,
@@ -67,7 +82,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         Ok(())
     } else {
         show(
-            if has("--time") {
+            if has("--guests") {
+                "guests"
+            } else if has("--time") {
                 "time"
             } else if has("--drag") {
                 "drag"

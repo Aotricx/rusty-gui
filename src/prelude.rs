@@ -108,6 +108,7 @@ pub use crate::widgets::agent::workbench::{
     ScoreChange, ScoredToken, StepAction, TokenEvent, TokenView, ToolCatalog, ToolCatalogEvent,
     ToolEffect, ToolPermission, VariableKind,
 };
+pub use crate::widgets::busy_rows::{BusyRow, BusyRows, BusyStatus};
 pub use crate::widgets::day_segments::{DaySegment, Lane, SegmentError, SegmentState, arrange_day};
 pub use crate::widgets::event_month::{EventMonth, MonthAction};
 pub use crate::widgets::time_field::TimeField;

@@ -195,6 +195,7 @@ pub(super) fn calendar() -> Page {
                 vec![
                     single(SectionTitle::new("Find a time")),
                     single(schedule::time()),
+                    single(schedule::guests()),
                     full(linked!(availability)),
                 ],
             ),
