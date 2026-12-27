@@ -135,6 +135,8 @@ Frames are driven by demand. An idle window paints nothing and wakes for nothing
 
 `layout` returns a `LayoutNode`: an identifier, a label, a `WidgetRole`, a rectangle and children. A node can also declare its padding, the foreground and background colors of its text, and whether it may overlap its siblings.
 
+When a list lays out only the rows in view, give each row its place in the full list. For example, `Semantics::new(AccessRole::ListBoxOption).with_place(3, 100)` tells screen readers that this is the third of 100 options even when only five are visible.
+
 That description is what makes the interface testable. `probe::audit_tree`, also available as `HeadlessHost::audit`, walks the tree and reports a `ProbeFinding` for each problem it finds:
 
 - a node outside its parent or the window

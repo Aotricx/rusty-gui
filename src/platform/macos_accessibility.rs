@@ -516,11 +516,13 @@ pub fn selector_applies(selector: &str, node: &AccessibilityNode) -> bool {
         "accessibilityDisclosureLevel"
         | "accessibilityDisclosedRows"
         | "accessibilityDisclosedByRow" => role == R::TreeItem,
-        "accessibilityIndex" => matches!(role, R::TreeItem | R::Row),
+        "accessibilityIndex" => {
+            matches!(role, R::TreeItem | R::Row | R::ListItem | R::ListBoxOption)
+        }
         "accessibilityRows"
         | "accessibilityVisibleRows"
         | "accessibilitySelectedRows"
-        | "accessibilityRowCount" => matches!(role, R::Tree | R::Table),
+        | "accessibilityRowCount" => matches!(role, R::Tree | R::Table | R::List | R::ListBox),
         "accessibilityColumns" | "accessibilityVisibleColumns" | "accessibilityColumnCount" => {
             role == R::Table
         }
@@ -895,7 +897,54 @@ fn parts(n: &AccessibilityNode, column: Option<usize>) -> Vec<WidgetId> {
     }
 }
 
-// --- Tables and trees -------------------------------------------------------------------------
+// --- Lists, tables and trees ------------------------------------------------------------------
+
+/// The one-based item attributes from AXWebConstants.h. These also work for roles without
+/// a row index, such as tabs and menu items, without changing the name or selection value.
+#[must_use]
+pub fn set_attributes(node: &AccessibilityNode) -> Option<[(&'static str, usize); 2]> {
+    let (position, size) = node.place?;
+    Some([("AXARIAPosInSet", position), ("AXARIASetSize", size)])
+}
+
+// AppKit has no method-based getters for this pair. Add the named attributes to the ones
+// AppKit supplies, as with AXScrollToVisible. Read the current snapshot even for a cached row.
+extern "C" fn el_attribute_names(this: Id, cmd: Sel) -> Id {
+    let base = unsafe {
+        let imp = class_getMethodImplementation(cls("NSAccessibilityElement"), cmd);
+        let names: unsafe extern "C" fn(Id, Sel) -> Id = std::mem::transmute(imp);
+        names(this, cmd)
+    };
+    let Some(attributes) = item_attributes(this) else {
+        return base;
+    };
+    let names = ns_array(attributes.map(|(key, _)| unsafe { nsstring(key) }));
+    if !base.is_null() {
+        unsafe { msg_void_id(names, sel("addObjectsFromArray:"), base) };
+    }
+    names
+}
+
+fn item_attributes(this: Id) -> Option<[(&'static str, usize); 2]> {
+    if column_of(this).is_some() {
+        return None;
+    }
+    with_node(this, |_, n, _| set_attributes(n)).flatten()
+}
+
+extern "C" fn el_attribute_value(this: Id, cmd: Sel, attribute: Id) -> Id {
+    if let Some(attributes) = item_attributes(this) {
+        let name = string(attribute);
+        if let Some((_, value)) = attributes.iter().find(|(key, _)| *key == name) {
+            return unsafe { number(*value as f64) };
+        }
+    }
+    unsafe {
+        let imp = class_getMethodImplementation(cls("NSAccessibilityElement"), cmd);
+        let value: unsafe extern "C" fn(Id, Sel, Id) -> Id = std::mem::transmute(imp);
+        value(this, cmd, attribute)
+    }
+}
 
 fn elements(found: Option<(Id, Vec<WidgetId>)>) -> Id {
     let (view, ids) = found.unwrap_or((std::ptr::null_mut(), Vec::new()));
@@ -903,9 +952,26 @@ fn elements(found: Option<(Id, Vec<WidgetId>)>) -> Id {
 }
 
 fn rows(n: &AccessibilityNode) -> Vec<&AccessibilityNode> {
+    use AccessRole as R;
+    // Groups can hold the options. Stop at each option so a list inside it keeps its own rows.
+    fn options<'a>(node: &'a AccessibilityNode, out: &mut Vec<&'a AccessibilityNode>) {
+        for child in &node.children {
+            match child.access_role {
+                R::ListItem | R::ListBoxOption => out.push(child),
+                R::Group | R::ScrollArea => options(child, out),
+                _ => {}
+            }
+        }
+    }
     match n.access_role {
-        AccessRole::Table => TableShape::of(n).rows.iter().map(|(row, _)| *row).collect(),
-        _ => shape::items(n),
+        R::Table => TableShape::of(n).rows.iter().map(|(row, _)| *row).collect(),
+        R::Tree => shape::items(n),
+        R::List | R::ListBox => {
+            let mut rows = Vec::new();
+            options(n, &mut rows);
+            rows
+        }
+        _ => Vec::new(),
     }
 }
 
@@ -921,13 +987,16 @@ extern "C" fn el_selected_rows(this: Id, _: Sel) -> Id {
         (view, rows.iter().map(|row| row.id).collect())
     }))
 }
+/// The full AXRowCount, even when the list only lays out the rows in view.
+#[must_use]
+pub fn row_count(node: &AccessibilityNode) -> usize {
+    let rows = rows(node);
+    rows.iter()
+        .find_map(|row| row.place.map(|(_, total)| total))
+        .unwrap_or(rows.len())
+}
 extern "C" fn el_row_count(this: Id, _: Sel) -> isize {
-    let count = with_node(this, |_, n, _| {
-        let rows = rows(n);
-        let all = rows.first().and_then(|row| Some(row.place?.1));
-        all.unwrap_or(rows.len())
-    });
-    count.unwrap_or(0) as isize
+    with_node(this, |_, n, _| row_count(n)).unwrap_or(0) as isize
 }
 extern "C" fn el_columns(this: Id, _: Sel) -> Id {
     let Some((view, id, count)) =
@@ -977,19 +1046,28 @@ extern "C" fn el_header(this: Id, _: Sel) -> Id {
     });
     (found.flatten()).map_or(std::ptr::null_mut(), |(view, id)| element_for(view, id))
 }
+/// The zero-based AXIndex of a row in its list, table or outline.
+#[must_use]
+pub fn row_index(n: &AccessibilityNode, tree: &AccessibilityTree) -> Option<usize> {
+    if !selector_applies("accessibilityIndex", n) {
+        return None;
+    }
+    if let Some((place, _)) = n.place {
+        return place.checked_sub(1);
+    }
+    let index_in = |list: &AccessibilityNode| rows(list).iter().position(|row| row.id == n.id);
+    match n.access_role {
+        AccessRole::ListItem | AccessRole::ListBoxOption => tree
+            .iter()
+            .filter(|node| matches!(node.access_role, AccessRole::List | AccessRole::ListBox))
+            .find_map(index_in),
+        _ => index_in(tree.find(shape::rows_of(&tree.root, n.id)?)?),
+    }
+}
 extern "C" fn el_index(this: Id, _: Sel) -> isize {
-    let column = column_of(this);
-    let index = with_node(this, |_, n, tree| {
-        if let Some(at) = column {
-            return Some(at);
-        }
-        if let Some((place, _)) = n.place {
-            return place.checked_sub(1);
-        }
-        let list = tree.find(shape::rows_of(&tree.root, n.id)?)?;
-        rows(list).iter().position(|row| row.id == n.id)
-    });
-    index.flatten().unwrap_or(0) as isize
+    column_of(this)
+        .or_else(|| with_node(this, |_, n, tree| row_index(n, tree)).flatten())
+        .unwrap_or(0) as isize
 }
 /// Row and column of a cell, without the names of the columns.
 fn cell_place(this: Id) -> Option<(usize, usize)> {
@@ -1497,6 +1575,16 @@ fn register_element_class() {
                 "accessibilitySupportsOverriddenAttributes",
                 el_yes as *const c_void,
                 BOOL_GETTER,
+            ),
+            (
+                "accessibilityAttributeNames",
+                el_attribute_names as *const c_void,
+                c"@@:",
+            ),
+            (
+                "accessibilityAttributeValue:",
+                el_attribute_value as *const c_void,
+                c"@@:@",
             ),
             (
                 "accessibilityActionNames",
