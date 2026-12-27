@@ -464,6 +464,7 @@ impl Widget for TrackCard {
         let (p, a) = (&t.palette, t.type_scale);
         let state = self.card.state();
         self.card.paint_card(c, t);
+        c.push_clip(self.card.open_area(c.current_clip(), t));
         self.paint_track(c, self.card.drawn(PICTURE), t);
         let small = self.card.size() == GlanceSize::Small;
         let title = self.card.drawn(TITLE);
@@ -496,6 +497,7 @@ impl Widget for TrackCard {
             let r = r.inflate(-t.spacing.s2);
             reading::bubble(c, r, y, x, &self.place_text(i), t);
         }
+        c.pop_clip();
     }
     fn wants_tick(&self) -> bool {
         self.card.is_moving() || self.shown.is_moving()

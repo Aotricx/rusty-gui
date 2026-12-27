@@ -475,3 +475,237 @@ fn on_my_way_keeps_the_departure_until_it_leaves_or_is_cancelled() {
     assert!(!h.widget.is_on_my_way());
     assert_eq!(h.widget.chosen().map(LineDeparture::line), Some("12"));
 }
+
+/// One of every card, without a fixed layout: the rectangle it gets picks the size.
+fn free_cards() -> Vec<(&'static str, Box<dyn Widget>)> {
+    let mut all: Vec<(&'static str, Box<dyn Widget>)> = Vec::new();
+    macro_rules! card {
+        ($name:literal, $make:expr) => {
+            all.push(($name, Box::new($make)));
+        };
+    }
+    let on = |month, day| SimpleDate {
+        year: 2027,
+        month,
+        day,
+    };
+    let minutes = |m: u64| std::time::Duration::from_secs(m * 60);
+    card!("way", travel::navigation());
+    card!("speed", travel::speed());
+    card!("flight", travel::flight().with_reminder("Tell me", true));
+    card!("parcel", travel::parcel());
+    card!("compass", travel::compass());
+    card!("track", travel::run());
+    card!("weather", travel::weather(9));
+    card!("departures", travel::departures(3, false));
+    let heart = HeartRate::new(72).with_highest(156, 1060).with_resting(54);
+    card!(
+        "heart",
+        heart.with_day([Some((54, 61)), Some((52, 90)), Some((70, 156))], 1)
+    );
+    let goal = ActivityGoal::new("Move", 412., 520.).with_unit("kcal");
+    let day = ActivityDay::new("Mon", "Monday", [Some(540.)]);
+    card!("activity", ActivityRings::new([goal]).with_days([day], 0));
+    let night = [(SleepStage::Light, 90), (SleepStage::Deep, 200)];
+    card!("sleep", SleepNight::new(1392, night));
+    let run = WorkoutCard::new("Evening run", 1476);
+    let distance = WorkoutMeasure::new("Distance", "5.24", "km");
+    let split = WorkoutSplit::new("1", 12., "4:56");
+    card!("run", run.with_measures([distance]).with_splits([split]));
+    let calm = BreathPattern::new("Calm", [4., 1., 6., 1.]);
+    let even = BreathPattern::new("Even", [5., 0., 5., 0.]);
+    card!("breathing", BreathingGuide::new([calm, even], 6));
+    let water = WaterDay::new(2000.).with_drinks([(440, 300.), (900, 250.)]);
+    card!("water", water.with_amounts([200., 300., 500.]));
+    let doses = [
+        MedicineDose::new(480, "Iron", "1 capsule").with_taken(true),
+        MedicineDose::new(780, "Vitamin C", "1 tablet"),
+    ];
+    card!("medicines", DosesToday::new(doses).with_now(785));
+    let heating = Thermostat::new("Living room", 22.5)
+        .with_now(21.)
+        .with_fan(true);
+    let evening = ClimatePeriod::new(1020, 22.5, "Evening");
+    card!("heating", heating.with_plan([evening], 1105));
+    let lamp = RoomLight::new("Dining table", 75.).with_kelvin(3000., [2200., 6500.]);
+    card!("lamp", lamp.with_scenes([LightScene::new("Dinner", 35.)]));
+    let sun = EnergyReading::new(1.2)
+        .with_solar(4.2)
+        .with_battery(46., 1.5);
+    let house = HomeEnergy::new("Birch House", sun).with_time(630);
+    card!("energy", house.with_day([(0, sun), (300, sun), (630, sun)]));
+    let car = CarCharge::new("Family car", 62.).with_plug(CarPlug::Charging);
+    card!("car", car.with_limit(80., [50., 100.]));
+    let air = AirQuality::new("Bedroom", 32.).with_scale([AirBand::new("Good", 50.)]);
+    let air = air.with_parts([AirPart::new("Ozone", "24 ppb", 0.24)]);
+    card!(
+        "air",
+        air.with_advice("Air the room soon").with_purifier(true)
+    );
+    let washer = HomeAppliance::new(ApplianceKind::Washer, "Washer");
+    let washer = washer.with_run(ApplianceRun::Running).with_left(28.);
+    card!(
+        "washer",
+        washer.with_program([("Wash", 40.), ("Spin", 14.)])
+    );
+    let lock = DoorLock::new("Front door", LockState::Locked).with_since(1362);
+    card!("lock", lock.with_log([LockEntry::new(1362, "Ada locked")]));
+    let song = PlayingTrack::new("Low Tide", "Paper Harbour").with_length(minutes(4));
+    card!("music", NowPlaying::new(song).with_playing(true));
+    let laptop = DeviceBattery::new(DeviceShape::Laptop, "Laptop", 64.);
+    let watch = DeviceBattery::new(DeviceShape::Watch, "Watch", 12.);
+    card!("batteries", DeviceBatteries::new([laptop, watch]));
+    let pasta = NamedTimer::new("Pasta", minutes(10)).with_left(minutes(4));
+    let dough = NamedTimer::new("Dough", minutes(45)).with_left(minutes(31));
+    card!("timers", TimerCard::new([pasta, dough]));
+    let alarm = NextAlarm::new(420, minutes(432)).named("Work days");
+    card!("alarm", AlarmCard::new(alarm.with_bedtime(1380)));
+    card!("world", glance::time::places());
+    let review = Meeting::new("a", "Design review", on(3, 8), 625, 685);
+    let budget = Meeting::new("b", "Budget", on(3, 8), 795, 840);
+    let today = review.into_iter().chain(budget).map(Meeting::online);
+    card!("meeting", NextMeeting::new(620, today.collect::<Vec<_>>()));
+    let prices = (0..40_u16).map(|i| (540 + i * 5, 84. + f64::from(i % 7)));
+    card!(
+        "ticker",
+        TickerCard::new("Lantern Works", 84.2).with_day(prices)
+    );
+    let rent = ComingBill::new("Rent", 620., 4);
+    card!(
+        "budget",
+        BudgetCard::new(1180., 12)
+            .with_planned(50.)
+            .with_bills([rent])
+    );
+    let island = BigDay::new("Island", on(5, 21)).with_kind(BigDayKind::Holiday);
+    let party = BigDay::new("Sam turns 30", on(6, 12));
+    card!(
+        "days",
+        CountdownCard::new(on(4, 8), [island.since(on(2, 1)), party])
+    );
+    let score = MatchScore::new("2nd half", "Harbor", 2, "Ridge", 1);
+    card!("match", ScoreCard::new(score).with_progress(0.7));
+    all
+}
+/// A card far from the corner of the window, as large as `size` wants it.
+fn far_away(
+    card: Box<dyn Widget>,
+    size: GlanceSize,
+    theme: Theme,
+) -> HeadlessHost<Box<dyn Widget>> {
+    let mut h = HeadlessHost::new(card, theme, 0, 0, 1., false).with_padding(Insets {
+        left: 260.,
+        top: 180.,
+        right: 30.,
+        bottom: 30.,
+    });
+    resize(&mut h, size);
+    h.layout();
+    h
+}
+fn resize(h: &mut HeadlessHost<Box<dyn Widget>>, size: GlanceSize) {
+    let ideal = size.ideal_size();
+    (h.width, h.height) = (ideal.width as u32 + 290, ideal.height as u32 + 210);
+}
+
+#[test]
+fn a_card_that_grows_or_shrinks_shows_nothing_beside_its_edge() {
+    use GlanceSize::{Large, Medium, Small};
+    let theme = Theme::default_dark();
+    let mut faults = Vec::new();
+    for (from, to) in [(Small, Medium), (Medium, Large), (Large, Small)] {
+        for (name, card) in free_cards() {
+            let mut h = far_away(card, from, theme.clone());
+            resize(&mut h, to);
+            h.layout();
+            // A third of the way.
+            h.step_tick(theme.motion.slow_ms / 3.);
+            let done = 1. - (2_f32 / 3.).powi(3);
+            let (a, b) = (from.ideal_size(), to.ideal_size());
+            let edge = |a: f32, b: f32| a.min(b) + (b - a.min(b)) * done;
+            let card = Rect::new(260., 180., edge(a.width, b.width), edge(a.height, b.height));
+            let picture = h.render();
+            let empty = picture.pixel(2, 2);
+            let beside = (0..h.height).flat_map(|y| (0..h.width).map(move |x| (x, y)));
+            let found = beside
+                .filter(|&(x, y)| !card.inflate(1.).contains(Point::new(x as f32, y as f32)))
+                .filter(|&(x, y)| picture.pixel(x, y) != empty)
+                .count();
+            if found > 0 {
+                faults.push(format!("{name} {from:?} to {to:?}: {found} pixels"));
+            }
+        }
+    }
+    assert!(faults.is_empty(), "{faults:#?}");
+}
+
+#[test]
+fn a_part_that_only_the_new_size_has_begins_in_its_place() {
+    let h = far_away(
+        Box::new(travel::weather(9)),
+        GlanceSize::Small,
+        Theme::default_light(),
+    );
+    let ctx = h.context();
+    let bounds =
+        |size: GlanceSize| Rect::from_origin_size(Point::new(260., 180.), size.ideal_size());
+    let mut card = GlanceCard::new();
+    let small = bounds(GlanceSize::Small);
+    card.begin(small, &ctx);
+    let title = Rect::new(272., 300., 100., 20.);
+    card.part(0, title, &ctx);
+    assert!(card.part(1, Rect::ZERO, &ctx).is_empty());
+    card.begin(bounds(GlanceSize::Large), &ctx);
+    let hours = Rect::new(276., 420., 300., 104.);
+    assert_eq!(card.part(1, hours, &ctx), hours);
+    // What both have still goes its way.
+    assert_eq!(card.part(0, Rect::new(272., 390., 100., 20.), &ctx), title);
+    assert_eq!((card.presence(0), card.presence(1)), (1., 0.));
+    card.advance(240., &ctx.theme.motion);
+    assert_eq!(card.presence(1), 1.);
+}
+
+#[test]
+fn after_a_change_of_size_a_card_looks_as_if_it_had_always_been_that_large() {
+    use GlanceSize::{Large, Small};
+    for reduced in [false, true] {
+        let mut theme = Theme::default_light();
+        theme.motion.reduced = reduced;
+        for (from, to) in [(Small, Large), (Large, Small)] {
+            let make = || Box::new(travel::weather(9));
+            let mut h = far_away(make(), from, theme.clone());
+            resize(&mut h, to);
+            h.layout();
+            if reduced {
+                assert!(!h.is_tick_armed(), "it stands still at once");
+            }
+            settle(&mut h);
+            let fresh = far_away(make(), to, theme.clone()).render();
+            assert!(
+                h.render().data == fresh.data,
+                "{from:?} to {to:?}, reduced: {reduced}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_growing_card_keeps_its_shadow() {
+    let theme = Theme::default_light();
+    let mut h = far_away(
+        Box::new(travel::weather(9)),
+        GlanceSize::Medium,
+        theme.clone(),
+    );
+    resize(&mut h, GlanceSize::Large);
+    h.layout();
+    h.step_tick(theme.motion.slow_ms / 3.);
+    let picture = h.render();
+    let bottom = 180. + 170. + 190. * (1. - (2_f32 / 3.).powi(3));
+    let below = (0..4).map(|y| picture.pixel(430, bottom.ceil() as u32 + y));
+    let empty = picture.pixel(2, 2);
+    assert!(
+        below.into_iter().any(|p| p != empty),
+        "no shadow below {bottom}"
+    );
+}

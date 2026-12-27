@@ -41,4 +41,4 @@ A card never makes up a value. Pass a `GlanceState` with your own words: `Live`,
 
 ## Make your own
 
-`GlanceCard` is the frame of all of them. `begin` tells which layout to draw, `part` moves a piece from one size to the next, and `paint_card`, `paint_picture` and `paint_words` draw the surface, the picture and the two lines of text. It asks for frames only while something moves and stands still with reduced motion.
+`GlanceCard` is the frame of all of them. `begin` tells which layout to draw, `part` moves a piece from one size to the next, and `paint_card`, `paint_picture` and `paint_words` draw the surface, the picture and the two lines of text. After `paint_card`, clip to `open_area` so that nothing shows beside the card while it grows, and paint a part as strong as `presence` says so that a new one fades in. It asks for frames only while something moves and stands still with reduced motion.

@@ -997,6 +997,7 @@ impl Widget for DepartureCard {
         let state = self.card.state();
         let small = self.card.size() == GlanceSize::Small;
         self.card.paint_card(c, t);
+        c.push_clip(self.card.open_area(c.current_clip(), t));
         self.paint_dial(c, self.card.drawn(DIAL), t);
         let title = self.card.drawn(TITLE);
         let detail = self.card.drawn(DETAIL);
@@ -1031,6 +1032,7 @@ impl Widget for DepartureCard {
             }
         }
         self.paint_button(c, ctx);
+        c.pop_clip();
     }
     fn wants_tick(&self) -> bool {
         let glides = [&self.leave, &self.depart, &self.round, &self.away];

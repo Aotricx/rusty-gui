@@ -327,6 +327,8 @@ pub struct GlanceCard {
     frame: Animated<Size>,
     arrival: Animated<f32>,
     parts: Vec<Option<Animated<Rect>>>,
+    /// The parts that came with this size.
+    new: Vec<usize>,
     shown: bool,
 }
 impl Default for GlanceCard {
@@ -347,6 +349,7 @@ impl GlanceCard {
             frame: Animated::new(Size::ZERO, Pace::Slow, Easing::EaseOutCubic),
             arrival: still(1.),
             parts: Vec::new(),
+            new: Vec::new(),
             shown: false,
         }
     }
@@ -415,6 +418,7 @@ impl GlanceCard {
             self.frame.set_target(bounds.size(), motion);
             self.arrival.snap_to(0.);
             self.arrival.set_target(1., motion);
+            self.new.clear();
         } else if self.is_moving() {
             self.frame.set_target(bounds.size(), motion);
         } else {
@@ -427,10 +431,16 @@ impl GlanceCard {
     }
     /// Gives the part number `key` its place and returns where to draw it now. The place itself
     /// is where it can be pressed from the first moment. A part that this layout does not have is
-    /// left out, and appears with [`Self::arrival`] when it comes back.
+    /// left out or gets an empty place, and appears with [`Self::arrival`] when it comes back.
     pub fn part(&mut self, key: usize, place: Rect, ctx: &UiContext<'_>) -> Rect {
         if self.parts.len() <= key {
             self.parts.resize(key + 1, None);
+        }
+        // An empty place says that this layout does not have it. As a target it would send the
+        // part to the corner of the window, and bring it back from there.
+        if place.is_empty() {
+            self.parts[key] = None;
+            return Rect::new(place.x, place.y, 0., 0.);
         }
         let place = Rect::new(
             place.x - self.bounds.x,
@@ -443,7 +453,12 @@ impl GlanceCard {
             match slot {
                 Some(at) if moving => at.set_target(place, &ctx.theme.motion),
                 Some(at) => at.snap_to(place),
-                None => *slot = Some(Animated::new(place, Pace::Slow, Easing::EaseOutCubic)),
+                None => {
+                    *slot = Some(Animated::new(place, Pace::Slow, Easing::EaseOutCubic));
+                    if moving {
+                        self.new.push(key);
+                    }
+                }
             }
         }
         self.drawn(key)
@@ -465,6 +480,16 @@ impl GlanceCard {
     #[must_use]
     pub fn arrival(&self) -> f32 {
         self.arrival.value()
+    }
+    /// How strong part `key` is to be painted: [`Self::arrival`] when the size before did not
+    /// have it, and 1 for a part that only moves.
+    #[must_use]
+    pub fn presence(&self, key: usize) -> f32 {
+        if self.new.contains(&key) {
+            self.arrival()
+        } else {
+            1.
+        }
     }
     /// Whether the parts are still on their way, so that the widget wants ticks.
     #[must_use]
@@ -553,6 +578,20 @@ impl GlanceCard {
         c.fill_rounded_rect(r, corners, theme.palette.surface);
         let edge = theme.palette.border_subtle;
         c.stroke_rounded_rect(r, corners, theme.border_width(), edge);
+    }
+    /// Where to paint after [`Self::paint_card`]. While the size changes this is the surface as it
+    /// is now, a little inside its round corners, so that nothing is seen beside an edge that is
+    /// still on its way. Otherwise it is `rest`, such as the clip that is there already.
+    /// Push it as the clip, and pop that when the picture, the words and the controls are painted.
+    #[must_use]
+    pub fn open_area(&self, rest: Rect, theme: &Theme) -> Rect {
+        if !self.is_moving() {
+            return rest;
+        }
+        let at = Point::new(self.bounds.x, self.bounds.y);
+        // A square corner this far in still lies on a round one.
+        let inside = theme.radii.xxl * (1. - std::f32::consts::FRAC_1_SQRT_2);
+        Rect::from_origin_size(at, self.frame.value()).inset(Insets::all(inside))
     }
     /// Paints `draw` cut to `rect` with corners that share their center with those of the card.
     /// `fades` lets sides melt into the card: `None`, `Some(fade)` or several.

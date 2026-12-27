@@ -617,7 +617,7 @@ impl Widget for ActivityRings {
             return;
         }
         self.card.paint_card(c, t);
-        c.push_clip(r);
+        c.push_clip(self.card.open_area(r, t));
         self.rings(c, self.card.drawn(RINGS), t, 1., |i| {
             let known = self.value(i).is_some();
             let part = self.fills[i].value(t);

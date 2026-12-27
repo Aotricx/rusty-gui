@@ -817,7 +817,7 @@ impl Widget for HeartRate {
             return;
         }
         self.card.paint_card(c, t);
-        c.push_clip(r);
+        c.push_clip(self.card.open_area(r, t));
         self.paint_trace(c, t);
         self.paint_heart(c, t);
         self.paint_number(c, t);

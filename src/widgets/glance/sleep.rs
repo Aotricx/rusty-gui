@@ -503,7 +503,7 @@ impl Widget for SleepNight {
             return;
         }
         self.card.paint_card(c, t);
-        c.push_clip(r);
+        c.push_clip(self.card.open_area(r, t));
         self.band(c, self.card.drawn(NIGHT), t);
         let (p, a) = (&t.palette, t.type_scale);
         let (number, ink) = (self.card.drawn(NUMBER), self.card.state().ink(t));

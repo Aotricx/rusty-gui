@@ -559,7 +559,7 @@ impl Widget for DosesToday {
             return;
         }
         self.card.paint_card(c, t);
-        c.push_clip(r);
+        c.push_clip(self.card.open_area(r, t));
         self.paint_words(c, t);
         self.paint_capsule(c, self.card.drawn(CAPSULE), t);
         let r = self.controls.rect(TAKE);

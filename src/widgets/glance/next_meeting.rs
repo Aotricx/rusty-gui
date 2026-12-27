@@ -833,6 +833,7 @@ impl Widget for NextMeeting {
         let seen = self.seen(t);
         let state = self.card.state();
         self.card.paint_card(c, t);
+        c.push_clip(self.card.open_area(c.current_clip(), t));
         let picture = self.card.drawn(PICTURE);
         self.card.paint_picture(c, picture, None, t, |c, r| {
             self.paint_scene(c, r, t);
@@ -862,6 +863,7 @@ impl Widget for NextMeeting {
         });
         self.paint_words(c, t, seen);
         let Some((action, name)) = self.go() else {
+            c.pop_clip();
             return;
         };
         let look = self.controls.look(self.id, GO, ctx);
@@ -883,6 +885,7 @@ impl Widget for NextMeeting {
         } else {
             word_button(c, place, (None, name), (look, tone), live, t, seen);
         }
+        c.pop_clip();
     }
     fn wants_tick(&self) -> bool {
         self.moves() || (self.card.state().is_live() && self.meeting().is_some())

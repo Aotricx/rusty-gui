@@ -716,6 +716,7 @@ impl Thermostat {
             return;
         }
         let (p, s) = (&t.palette, t.spacing);
+        let come = self.card.presence(RIBBON);
         let x = |minute: u16| r.x + r.width * f32::from(minute) / 1440.;
         let gap = s.s0_5 * 0.5;
         let last = self.plan.len() - 1;
@@ -746,13 +747,17 @@ impl Thermostat {
             let end = |on: bool| if on { gap } else { 0. };
             let (a, b) = (x(from) + end(from > 0), x(to) - end(to < 1440));
             let place = Rect::new(a, r.bottom() - height, (b - a).max(0.), height);
-            c.fill_rounded_rect(place, CornerRadii::all(t.radii.xs * 0.75), ink);
+            c.fill_rounded_rect(
+                place,
+                CornerRadii::all(t.radii.xs * 0.75),
+                ink.with_opacity(come),
+            );
         }
         let at = x(self.minute).clamp(r.x + s.s0_5, r.right() - s.s0_5);
         let mark = Rect::new(at - 1., r.y - s.s0_5, s.s0_5, r.height + s.s1);
         let around = mark.inflate(s.s0_5 * 0.75);
-        c.fill_rounded_rect(around, CornerRadii::all(s.s1), p.surface);
-        c.fill_rounded_rect(mark, CornerRadii::all(s.s0_5), p.text);
+        c.fill_rounded_rect(around, CornerRadii::all(s.s1), p.surface.with_opacity(come));
+        c.fill_rounded_rect(mark, CornerRadii::all(s.s0_5), p.text.with_opacity(come));
         let row = self.places.hours;
         let (Some(here), false) = (self.period(), row.is_empty()) else {
             return;
@@ -869,6 +874,7 @@ impl Widget for Thermostat {
         let state = self.card.state();
         let seen = self.seen(t);
         self.card.paint_card(c, t);
+        c.push_clip(self.card.open_area(c.current_clip(), t));
         let (o, r, _) = Self::dome(self.card.drawn(DOME), t);
         let glow = if t.motion.reduced {
             self.warmth()
@@ -975,6 +981,7 @@ impl Widget for Thermostat {
                 self.paint_fan(c, ctx, on, seen);
             }
         }
+        c.pop_clip();
     }
     fn wants_tick(&self) -> bool {
         self.card.is_moving()

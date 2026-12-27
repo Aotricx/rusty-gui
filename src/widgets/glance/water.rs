@@ -554,7 +554,7 @@ impl Widget for WaterDay {
             return;
         }
         self.card.paint_card(c, t);
-        c.push_clip(r);
+        c.push_clip(self.card.open_area(r, t));
         let tank = self.card.drawn(TANK);
         self.card
             .paint_picture(c, tank, None, t, |c, r| self.paint_water(c, r, t));

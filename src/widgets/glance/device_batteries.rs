@@ -862,6 +862,7 @@ impl Widget for DeviceBatteries {
         let t = ctx.theme;
         let seen = self.seen(t);
         self.card.paint_card(c, t);
+        c.push_clip(self.card.open_area(c.current_clip(), t));
         let picture = self.card.drawn(PICTURE);
         self.card.paint_picture(c, picture, None, t, |c, r| {
             self.paint_scene(c, r, ctx);
@@ -898,6 +899,7 @@ impl Widget for DeviceBatteries {
                 c.draw_focus_ring(r, round, t.focus_width, 0., t.palette.focus);
             }
         }
+        c.pop_clip();
     }
     fn wants_tick(&self) -> bool {
         self.moves() || (self.lively && self.is_charging())

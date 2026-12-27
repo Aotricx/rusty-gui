@@ -348,7 +348,7 @@ One subject in three real layouts: small (160 by 160), medium (340 by 160) and l
 | Show what may be spent until payday, for each day and after the bills | `BudgetCard` | `BudgetCard::new(balance, days).with_planned(50.0).with_bills([ComingBill::new("Rent", 620.0, 4)])`, `set_balance(balance, days)`, `free()`, `a_day()`, `tried()`, currency in `BudgetWords::money` |
 | Show the days to something that matters, growing nearer | `CountdownCard` | `CountdownCard::new(today, [BigDay::new("Island", date).with_kind(BigDayKind::Holiday).since(start)])`, `set_today` when a day begins, `days_left()` |
 | Show a match before it starts, live, in a break or finished | `ScoreCard` | `ScoreCard::new(MatchScore::new("2nd half", "Harbor", 2, "Ridge", 1))`, `set_phase(MatchPhase::{Before(time), Live, Break, Finished})`, `set_score`, `set_progress(0.7)`, `add_moment(MatchMoment::new(side, part, "61'", who))` |
-| Your own subject in the same frame | `GlanceCard` | `begin(bounds, ctx)` returns the size, `part(key, place, ctx)` moves a part between sizes, `paint_card`, `paint_picture`, `paint_words`, `advance` on a tick |
+| Your own subject in the same frame | `GlanceCard` | `begin(bounds, ctx)` returns the size, `part(key, place, ctx)` moves a part between sizes, `paint_card`, `push_clip(open_area(..))`, `paint_picture`, `paint_words`, `advance` on a tick |
 
 ### Living Figures
 

@@ -727,10 +727,12 @@ impl Widget for ScoreCard {
     fn paint(&self, c: &mut Canvas<'_>, ctx: &UiContext<'_>) {
         let t = ctx.theme;
         self.card.paint_card(c, t);
+        c.push_clip(self.card.open_area(c.current_clip(), t));
         let picture = self.card.drawn(PICTURE);
         self.card
             .paint_picture(c, picture, None, t, |c, r| self.paint_scene(c, r, t));
         self.paint_words(c, picture, t, self.seen(t));
+        c.pop_clip();
     }
     fn wants_tick(&self) -> bool {
         self.moves() || self.counts_down()

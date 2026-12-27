@@ -396,6 +396,7 @@ impl Widget for FlightCard {
         let state = self.card.state();
         let size = self.card.size();
         self.card.paint_card(c, t);
+        c.push_clip(self.card.open_area(c.current_clip(), t));
         let picture = self.card.drawn(PICTURE);
         let low = picture.height
             * match size {
@@ -505,6 +506,7 @@ impl Widget for FlightCard {
                 }
             }
         }
+        c.pop_clip();
     }
     fn wants_tick(&self) -> bool {
         self.card.is_moving() || self.progress.is_moving()

@@ -547,7 +547,7 @@ impl Widget for VitalReading {
             return;
         }
         self.card.paint_card(c, t);
-        c.push_clip(r);
+        c.push_clip(self.card.open_area(r, t));
         self.paint_chart(c, self.card.drawn(CHART), t);
         let (p, a, s) = (&t.palette, t.type_scale, t.spacing);
         let ink = self.card.state().ink(t);

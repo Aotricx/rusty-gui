@@ -688,6 +688,7 @@ impl Widget for CarCharge {
         let t = ctx.theme;
         let seen = self.seen(t);
         self.card.paint_card(c, t);
+        c.push_clip(self.card.open_area(c.current_clip(), t));
         let picture = self.card.drawn(PICTURE);
         self.card
             .paint_picture(c, picture, None, t, |c, r| self.paint_scene(c, r, t));
@@ -716,6 +717,7 @@ impl Widget for CarCharge {
                 draw_sign(c, r, Sign::Bolt, t.input_border_width() * 1.15, ink);
             });
         }
+        c.pop_clip();
     }
     fn wants_tick(&self) -> bool {
         self.moves() || (self.lively && self.is_running())

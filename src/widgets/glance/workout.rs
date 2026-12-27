@@ -746,7 +746,7 @@ impl Widget for WorkoutCard {
             return;
         }
         self.card.paint_card(c, t);
-        c.push_clip(r);
+        c.push_clip(self.card.open_area(r, t));
         self.paint_track(c, self.card.drawn(TRACK), t);
         self.paint_words(c, t);
         let seen = self.seen(t);

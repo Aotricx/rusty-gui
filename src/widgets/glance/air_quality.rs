@@ -666,6 +666,7 @@ impl Widget for AirQuality {
         let small = size == GlanceSize::Small;
         let seen = self.seen(t);
         self.card.paint_card(c, t);
+        c.push_clip(self.card.open_area(c.current_clip(), t));
         let picture = self.card.drawn(PICTURE);
         self.card
             .paint_picture(c, picture, None, t, |c, r| self.paint_view(c, r, t));
@@ -714,6 +715,7 @@ impl Widget for AirQuality {
                 });
             }
         }
+        c.pop_clip();
     }
     fn wants_tick(&self) -> bool {
         self.card.is_moving()

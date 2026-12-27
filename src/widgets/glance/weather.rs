@@ -408,6 +408,7 @@ impl Widget for WeatherCard {
         let (p, a) = (&t.palette, t.type_scale);
         let state = self.card.state();
         self.card.paint_card(c, t);
+        c.push_clip(self.card.open_area(c.current_clip(), t));
         self.card
             .paint_picture(c, self.card.drawn(PICTURE), None, t, |c, r| {
                 self.paint_sky(c, r, t);
@@ -458,6 +459,7 @@ impl Widget for WeatherCard {
             }
         }
         self.paint_hours(c, self.card.drawn(HOURS), ctx);
+        c.pop_clip();
     }
     fn wants_tick(&self) -> bool {
         self.card.is_moving() || self.clock.is_moving()

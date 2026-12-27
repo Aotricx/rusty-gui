@@ -776,6 +776,7 @@ impl Widget for Navigation {
         let state = self.card.state();
         let size = self.card.size();
         self.card.paint_card(c, t);
+        c.push_clip(self.card.open_area(c.current_clip(), t));
         let picture = self.card.drawn(PICTURE);
         // The way goes on behind the edge, so it does not stop there with a hard line.
         let end = GlanceFade::new(GlanceEdge::Right, 0., s.s6);
@@ -809,6 +810,7 @@ impl Widget for Navigation {
             }
         }
         let Some(i) = self.current() else {
+            c.pop_clip();
             return;
         };
         // In the list the first row may be another step while one is being looked at.
@@ -857,7 +859,7 @@ impl Widget for Navigation {
                     other,
                     a.copy,
                     FontWeight::Regular,
-                    p.muted,
+                    p.muted.with_opacity(self.card.presence(STREET)),
                     false,
                 );
                 let second = self.card.drawn(SECOND);
@@ -884,9 +886,11 @@ impl Widget for Navigation {
                     line_label(c, first, &step.text, a.copy, FontWeight::Medium, ink, false);
                 }
                 let regular = FontWeight::Regular;
-                line_label(c, street, &step.street, a.meta, regular, p.muted, false);
+                let ink = p.muted.with_opacity(self.card.presence(STREET));
+                line_label(c, street, &step.street, a.meta, regular, ink, false);
             }
         }
+        c.pop_clip();
     }
     fn wants_tick(&self) -> bool {
         self.card.is_moving() || self.going.is_moving() || (self.laid && !self.is_settled())

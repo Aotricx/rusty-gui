@@ -423,7 +423,7 @@ impl Widget for StepsToday {
             return;
         }
         self.card.paint_card(c, t);
-        c.push_clip(r);
+        c.push_clip(self.card.open_area(r, t));
         self.paint_stairs(c, self.card.drawn(STAIRS), t);
         let number = if self.known() {
             (self.format)(self.total())

@@ -542,6 +542,7 @@ impl Widget for ArrivalCard {
         let (p, a) = (&t.palette, t.type_scale);
         let state = self.card.state();
         self.card.paint_card(c, t);
+        c.push_clip(self.card.open_area(c.current_clip(), t));
         let picture = self.card.drawn(PICTURE);
         let fade = match self.card.size() {
             GlanceSize::Small => GlanceFade::new(GlanceEdge::Bottom, 0., picture.height * 0.3),
@@ -567,6 +568,7 @@ impl Widget for ArrivalCard {
             .paint_detail(c, detail, &self.headline.1, low, p.muted, t);
         self.paint_stages(c, self.card.drawn(STAGES), t);
         self.paint_person(c, self.card.drawn(PERSON), ctx);
+        c.pop_clip();
     }
     fn wants_tick(&self) -> bool {
         self.card.is_moving() || self.going.is_moving()

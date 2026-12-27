@@ -567,6 +567,7 @@ impl Widget for TickerCard {
         let t = ctx.theme;
         let seen = self.seen(t);
         self.card.paint_card(c, t);
+        c.push_clip(self.card.open_area(c.current_clip(), t));
         let picture = self.card.drawn(PICTURE);
         self.card.paint_picture(c, picture, None, t, |c, r| {
             self.paint_scene(c, r, t);
@@ -602,6 +603,7 @@ impl Widget for TickerCard {
             let round = CornerRadii::all(t.radii.xxl).inner(GlanceCard::margin(t));
             c.draw_focus_ring(picture, round, t.focus_width, 0., t.palette.focus);
         }
+        c.pop_clip();
     }
     fn wants_tick(&self) -> bool {
         self.moves()

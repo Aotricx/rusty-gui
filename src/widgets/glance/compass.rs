@@ -445,6 +445,7 @@ impl Widget for CompassCard {
         let t = ctx.theme;
         let state = self.card.state();
         self.card.paint_card(c, t);
+        c.push_clip(self.card.open_area(c.current_clip(), t));
         self.paint_dial(c, self.card.drawn(DIAL), t);
         self.paint_arrow(c, self.card.drawn(ARROW), t);
         let (title, detail) = (self.card.drawn(TITLE), self.card.drawn(DETAIL));
@@ -470,6 +471,7 @@ impl Widget for CompassCard {
             let button = (HOLD, self.button, IconName::Lock);
             paint_round(c, &self.strip, button, strong, ctx);
         }
+        c.pop_clip();
     }
     fn wants_tick(&self) -> bool {
         self.card.is_moving() || self.shown != self.heading

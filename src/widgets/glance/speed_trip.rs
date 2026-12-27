@@ -414,6 +414,7 @@ impl Widget for SpeedTrip {
         let t = ctx.theme;
         let (p, a) = (&t.palette, t.type_scale);
         self.card.paint_card(c, t);
+        c.push_clip(self.card.open_area(c.current_clip(), t));
         let state = self.card.state();
         let size = self.card.size();
         let trace = self.card.drawn(TRACE);
@@ -443,10 +444,12 @@ impl Widget for SpeedTrip {
                 detail.height,
             );
             self.card.paint_detail(c, row, "", a.meta, p.muted, t);
+            c.pop_clip();
             return;
         }
         self.paint_limit(c, gap, t);
         if size == GlanceSize::Small {
+            c.pop_clip();
             return;
         }
         let shown = self.card.arrival();
@@ -466,6 +469,7 @@ impl Widget for SpeedTrip {
             let button = (RESET, self.button, IconName::Refresh);
             paint_round(c, &self.strip, button, None, ctx);
         }
+        c.pop_clip();
     }
     fn wants_tick(&self) -> bool {
         self.card.is_moving() || self.speed.is_moving()
