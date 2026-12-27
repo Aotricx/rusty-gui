@@ -239,6 +239,7 @@ Guide: [figures.md](site/figures.md). See `examples/figures.rs`.
 | Need | Widget | Key Constructors & Methods |
 |---|---|---|
 | [Goal bars and remaining shortfalls](site/charts.md#goals) | `SeriesChart` | `SeriesChart::goals(title, rows).most_behind_first()` |
+| [Funnel · Which stage loses the most people?](site/charts.md#funnel) | `SeriesChart` | `SeriesChart::funnel("Visits", [("Viewed", 200), ("Applied", 75)])` |
 | A number that rolls to its new value | `AnimatedNumber` | `AnimatedNumber::new(1204.5).with_decimals(2).with_prefix("$")`, `set_value`, `with_announcements(true)` |
 | [Stacked bars](../examples/stacked_bars.rs) | `BarChart` | `BarChart::grouped(names, parts).with_stacked(true)`. Supply parts, e.g. 8 delivered and 2 failed. Read `active_total()` and `active_segment()`. Incomplete stacks have no total. |
 | Bars with a name and a number each, also in groups and below zero | `BarChart` | `BarChart::new([("May", 1430), ("June", 1512)]).with_label("Loans")`, `BarChart::grouped(names, [("2025", vec![18.2, 24.5])])`, `with_format`, `set_bars`, `take_pressed()` |

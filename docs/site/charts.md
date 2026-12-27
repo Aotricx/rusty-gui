@@ -10,6 +10,7 @@ caption: Tap a row or use the arrow keys to inspect it.
 | You want to know | Use |
 | --- | --- |
 | Who is furthest from their goal? | [Goals](#goals) |
+| Which stage loses the most people? | [Funnel](#funnel) |
 
 Each `SeriesChart` exposes a table with named cells for screen readers. Give a large chart a finite height to page through the data without a second scroll area. Only visible rows are laid out and painted. Page Up, Page Down or the header arrows turn pages. Home and End jump to the ends. Read `active()` for the current selection and `take_pressed()` for activation. Both return the original zero-based index.
 
@@ -35,3 +36,21 @@ let chart = SeriesChart::goals("Funds raised", [
 ```
 
 Tap a group or use the arrows and Enter to open its details in your app. A missing goal leaves the bar intact. Negative or nonfinite values count as missing.
+
+## Funnel
+
+Which stage loses the most people?
+
+```shot
+name: widget-funnel
+frame: window
+alt: Workshop signups with conversion rates and losses beside each stage
+```
+
+```rust
+use rusty_gui::SeriesChart;
+
+let chart = SeriesChart::funnel("Visits", [("Viewed", 200), ("Applied", 75)]);
+```
+
+Tap a row or use the arrow keys and Enter to select it. The pale band shows the previous count. The table includes stepwise and overall conversion. A zero base gives no percentage.

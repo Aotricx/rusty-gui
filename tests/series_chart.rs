@@ -156,3 +156,16 @@ fn local_numbers_follow_the_current_region() {
             .is_some()
     );
 }
+
+#[test]
+fn funnel_reports_conversion_and_step_losses() {
+    inspect(
+        |n| {
+            SeriesChart::funnel(
+                "Results",
+                (0..n).map(|i| ("Step", if i == 0 { 200 } else { 75 })),
+            )
+        },
+        "Share of start 37.5%",
+    );
+}
