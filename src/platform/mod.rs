@@ -791,7 +791,8 @@ impl HostInput {
                     widget.handle_event(&Event::Ime(Commit { text, replacement }), ctx);
                     widget.handle_event(&Event::Ime(End), ctx);
                 }
-                self.settled = true;
+                // What an input method shows after Escape is the person's next word, not this one.
+                self.settled = !cancel;
                 self.outdated = true;
                 return cancel;
             }
