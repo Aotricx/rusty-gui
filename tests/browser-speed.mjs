@@ -41,7 +41,8 @@ const budgets = {
     'companion-species': [20, 55],
     'tear-ticket': [40, 120],
     'photo-crop': [70, 50],
-    'orb-styles': [40, 630],
+    'orb-states': [155, 200],
+    'orb-styles': [40, 235],
     'pottery-wheel': [45, 540],
     'pottery-clay': [45, 840],
 };

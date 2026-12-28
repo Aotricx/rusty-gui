@@ -105,6 +105,7 @@ struct Pictures {
 struct Key {
     frame: u64,
     side: u32,
+    detail: u32,
     reach: f32,
     colors: Colors,
     shine: bool,
@@ -493,11 +494,12 @@ impl Orb {
         }
     }
     /// The pictures for this frame, made only when something changed.
-    fn pictures(&self, side: u32, reach: f32, colors: &Colors, t: &Theme) -> Pictures {
+    fn pictures(&self, side: u32, detail: u32, reach: f32, colors: &Colors, t: &Theme) -> Pictures {
         let mut studio = self.studio.borrow_mut();
         let key = Key {
             frame: self.frame,
             side,
+            detail,
             reach,
             colors: *colors,
             shine: t.palette.surface.to_oklch().l < 0.6,
@@ -513,7 +515,9 @@ impl Orb {
         let own = match self.style {
             OrbStyle::Silk => Some(ball.round(&mut studio.ball, side)),
             OrbStyle::Liquid => Some(ball.drop(&mut studio.ball, side)),
-            OrbStyle::Threads if self.look.sign < 1. => Some(ball.threads(&mut studio.ball, side)),
+            OrbStyle::Threads if self.look.sign < 1. => {
+                Some(ball.threads(&mut studio.ball, side, detail))
+            }
             _ => None,
         };
         let below = clear && self.look.sign > 0.;
@@ -866,8 +870,17 @@ impl Widget for Orb {
         let drop = matches!(self.style, OrbStyle::Liquid | OrbStyle::Threads);
         let room = if drop { r * DROP_ROOM } else { r };
         let scale = ctx.scale_factor * crate::paint::fine::fine();
-        let side = shade::side_for(full * 2. * room / r * scale);
-        let Pictures { ball, ground, glow } = self.pictures(side, reach, &colors, t);
+        // Sample moving light at about one texel per logical pixel. Keep at
+        // least the detail of a medium orb at 2× so small folds stay distinct.
+        // Outlines and signs still use the screen, threads their original width.
+        let diameter = full * 2. * room / r;
+        let detail = shade::side_for(diameter * scale);
+        let side = if c.browser_draws() && self.is_active() {
+            detail.min(shade::side_for(diameter * 1.5).max(72))
+        } else {
+            detail
+        };
+        let Pictures { ball, ground, glow } = self.pictures(side, detail, reach, &colors, t);
         if look.glow > 0. {
             c.draw_shared_image(&glow, disc, disc, CornerRadii::ZERO, 1.);
         }
