@@ -123,3 +123,33 @@ fn a_phone_with_page_margins_keeps_the_month_and_day_actions() {
     assert!(n.children.len() >= 46);
     check(&mut h);
 }
+
+#[test]
+fn the_selected_days_actions_leave_room_on_both_sides() {
+    for width in [320, 390] {
+        for scale in [1., 2.] {
+            let t = Theme::default_light().with_text_scale(scale);
+            let margin = t.spacing.s4;
+            let mut h =
+                HeadlessHost::new(sample(), t, width, 600, 2., true).with_padding(Insets::ZERO);
+            let room = Constraints::loose(Size::new(width as f32, 2000.));
+            h.height = (h.widget.measure(room, &h.context()).height
+                - h.context().control_height()
+                - h.context().theme.control_heights.sm) as u32;
+            let n = h.layout();
+            for label in ["New event", "Holiday", "more"] {
+                let row = n
+                    .children
+                    .iter()
+                    .find(|a| a.label.contains(label))
+                    .expect(label);
+                let r = row.bounds;
+                assert!(
+                    r.x >= margin && r.right() <= width as f32 - margin,
+                    "{label} {r:?}"
+                );
+            }
+            check(&mut h);
+        }
+    }
+}

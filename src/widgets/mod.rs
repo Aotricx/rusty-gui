@@ -187,6 +187,22 @@ fn label(c: &mut Canvas<'_>, r: Rect, text: &str, size: f32, ink: Color, center:
     line_label(c, r, text, size, FontWeight::Medium, ink, center);
 }
 
+// A time or date loses its meaning when the last digits are cut off.
+fn reading_size(text: &str, size: f32, weight: FontWeight, width: f32) -> f32 {
+    let measured = font::measure_text(text, size, weight).width;
+    if measured <= width {
+        return size;
+    }
+    let floor = crate::theme::TypeScale::default().meta.min(size);
+    let fit = (size * (width / measured)).floor().max(floor);
+    // Rounding and hinting can change the width at the new size.
+    if fit > floor && font::measure_text(text, fit, weight).width > width {
+        (fit - 1.).max(floor)
+    } else {
+        fit
+    }
+}
+
 // Only allocate on overflow. Measure whole prefixes, including the ellipsis, so
 // browser/native shaping and kerning stay in sync with the final paint command.
 pub(crate) fn line_label(

@@ -114,7 +114,7 @@ Data Visualization & Agent Activity
 
 Use `Calendar` to choose a date and `Agenda` for invitations. For a schedule, split each occurrence at local midnight into `DaySegment` values with the same key. The end minute is exclusive and can be 1440. `arrange_day` separates overlapping timed events into columns and leaves all-day events for the date header.
 
-`EventMonth` shows six weeks. Move by day or week with the arrows and by month with Page Up or Page Down. Tab through the selected day's appointments and press Enter to open one. Select an empty space to start a draft. On a phone, tap the date first, then choose an event or New event. Handle `MonthAction::More` by opening the requested day or week. See `examples/schedule.rs`.
+`EventMonth` shows six weeks. Move by day or week with the arrows and by month with Page Up or Page Down. Tab through the selected day's appointments and press Enter to open one. Select an empty space to start a draft. On a phone, tap the date first, then choose an event or New event from the inset list below the dates. Handle `MonthAction::More` by opening the requested day or week. See `examples/schedule.rs`.
 
 `TimeGrid::new(days)` displays one day or a week with pinned dates, all-day bands and a scrollable timeline. Call `set_segments`, then `set_now` with the local time. Use `reveal` to start at a particular minute. On a phone, give the grid its own page. The date opens the full agenda through `GridHit::Agenda`, and the side buttons change day. Try `--week` in the schedule example.
 

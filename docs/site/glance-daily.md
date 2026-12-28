@@ -43,7 +43,7 @@ caption: Open Training and tick off a set, then look at the legs. In Music, tap 
 
 ## BedtimeDial
 
-A dial of 24 hours with midnight at the top. The sky around it goes from night to noon.
+A dial of 24 hours with midnight at the top. The sky around it goes from night to noon. Bedtime and wake time stay in full even when the labels have to shorten.
 
 ```shot
 name: widget-bedtime-dial
@@ -204,7 +204,7 @@ for event in day.take_events() {
 }
 ```
 
-Something `lasting()` begins with one tap and ends with the next one. Everything else is a moment. The buttons are large enough for a hand that has a child on the other arm. For a dog take `CareSign::Bowl` and `CareSign::Paw`. Call `set_now` once a minute.
+Something `lasting()` begins with one tap and ends with the next one. Everything else is a moment. The buttons show elapsed time in hours and minutes, using a compact form like `2:05` where space is short. The buttons are large enough for a hand that has a child on the other arm. For a dog take `CareSign::Bowl` and `CareSign::Paw`. Call `set_now` once a minute.
 
 ## SpiritLevel
 

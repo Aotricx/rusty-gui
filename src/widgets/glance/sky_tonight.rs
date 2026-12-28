@@ -1,7 +1,7 @@
 //! What to see in the sky tonight, and when: planets, the moon, and a station that passes.
 use super::home_parts::{
-    Act, Controls, Deed, PICTURE, Story, TITLE, Told, Wants, along, card_access, card_methods,
-    smooth, text, tick, word_button,
+    Act, Controls, DETAIL, Deed, PICTURE, Story, TITLE, Told, Wants, along, card_access,
+    card_methods, smooth, text, tick, timed_line, word_button,
 };
 use super::live_parts::{
     Beat, Field, Tones, choice_height, eases, is_small, live_card, part, title_button,
@@ -325,7 +325,7 @@ impl SkyTonight {
             beside: None,
             small_button: false,
         };
-        self.places = Story::arrange(&mut self.card, r, ctx, wants);
+        self.places = Story::timed(&mut self.card, r, ctx, wants, true);
         self.controls.start();
         let bar = self.places.bar;
         if !bar.is_empty() {
@@ -349,7 +349,7 @@ impl SkyTonight {
     }
     fn paint_parts(&self, c: &mut Canvas<'_>, ctx: &UiContext<'_>, seen: f32) {
         let t = ctx.theme;
-        let a = t.type_scale;
+        let a = self.places.sizes(t);
         let picture = self.card.drawn(PICTURE);
         self.card
             .paint_picture(c, picture, None, t, |c, r| self.paint_scene(c, r, t, seen));
@@ -362,8 +362,10 @@ impl SkyTonight {
         };
         let up = if known { self.up(at) } else { String::new() };
         let large = self.card.size() == GlanceSize::Large;
+        let width = self.card.drawn(DETAIL).width;
         let told = Told {
             name: match () {
+                () if large && known => String::new(),
                 () if large => self.words.tonight.clone(),
                 () if name.is_empty() => sign.clone(),
                 () => name.clone(),
@@ -386,8 +388,10 @@ impl SkyTonight {
             // The picture shows what is up. This line says what comes.
             detail: match () {
                 () if time.is_empty() => up,
-                () if name.is_empty() => format!("{sign} {time}"),
-                () => format!("{name}  ·  {time}"),
+                () if name.is_empty() => {
+                    timed_line(&sign, &time, a.meta, width, |n| format!("{n} {time}"))
+                }
+                () => timed_line(&name, &time, a.meta, width, |n| format!("{n}  ·  {time}")),
             },
         };
         self.places.paint(c, &self.card, &told, t, seen);
@@ -403,20 +407,19 @@ impl SkyTonight {
                 word_button(c, place, words, (look, None), true, t, seen);
                 title.width = place.x - t.spacing.s2 - title.x;
             }
-            let row = Rect::new(title.center().x, title.y, title.width * 0.5, title.height);
             let shown = self.time(self.clock(at));
             let (ink, weight) = match self.looked {
                 Some(_) => (t.palette.text, FontWeight::SemiBold),
                 None => (t.palette.muted, FontWeight::Regular),
             };
-            text(
-                c,
-                row,
-                &shown,
-                (a.heading, weight),
-                ink.with_alpha(seen),
-                1.,
-            );
+            let size = crate::widgets::reading_size(&shown, a.heading, weight, title.width);
+            let wide = font::measure_text(&shown, size, weight).width.ceil();
+            text(c, title, &shown, (size, weight), ink.with_alpha(seen), 1.);
+            title.width -= wide + t.spacing.s2;
+            let name = &self.words.tonight;
+            let weight = FontWeight::SemiBold;
+            let size = crate::widgets::reading_size(name, a.heading, weight, title.width);
+            text(c, title, name, (size, weight), t.palette.text, 0.);
         }
         let [moon_word, clouds_word, dawn_word] = &self.words.facts;
         let mut facts = Vec::new();
@@ -638,7 +641,7 @@ impl SkyTonight {
         [seen, strong]: [f32; 2],
         ink: &Tones<'_>,
     ) {
-        let size = ink.t.type_scale.meta;
+        let size = self.places.sizes(ink.t).meta;
         let wide = font::measure_text(name, size, FontWeight::Medium)
             .width
             .ceil()
@@ -654,13 +657,14 @@ impl SkyTonight {
         let free = |r: &Rect| {
             r.x >= clip.x + 6.
                 && r.right() <= clip.right() - 6.
+                && r.y >= clip.y
                 && r.bottom() <= ground
                 && !taken.iter().any(|t| t.intersection(r).is_some())
         };
         if let Some(r) = [right, left, below].into_iter().find(free) {
             let white = ink.white().with_alpha(0.92 * seen * strong);
             text(f.c, r, name, (size, FontWeight::Medium), white, 0.);
-            taken.push(r);
+            taken.push(r.inflate(ink.t.spacing.s1));
         }
     }
     fn station(

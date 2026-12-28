@@ -158,3 +158,180 @@ fn the_focused_cue_and_kept_time_stay_readable_together() {
         assert!(words.iter().any(|w| w.0.contains(part)), "{words:?}");
     }
 }
+
+#[test]
+fn a_basket_item_without_a_photo_uses_the_whole_row() {
+    let basket = Basket::new([BasketItem::new("mug", "Enamel mug", 1200)]);
+    let mut phone = phone(basket, 320., 1.);
+    let left = phone.app.host.layout().bounds.x;
+    let words = phone.words();
+    assert!(
+        words
+            .iter()
+            .any(|w| w.0 == "Enamel mug" && (w.1 - left).abs() < 1.),
+        "{words:?}"
+    );
+}
+
+#[test]
+fn a_basket_keeps_the_whole_order_deadline_above_the_next_item() {
+    let deadline = "Order before 9:45 tomorrow morning";
+    let basket = Basket::new([
+        BasketItem::new("tent", "Ridge tent for two", 18900)
+            .with_picture(std::sync::Arc::new(scene::ImageData::from_solid(
+                4,
+                3,
+                Color::WHITE,
+            )))
+            .with_text("Moss, light ground sheet")
+            .with_note(deadline),
+        BasketItem::new("tea", "Tea", 200),
+    ]);
+    let phone = phone(basket, 320., 2.);
+    let words = phone.words();
+    let tea = phone.place("Tea").expect("next item");
+    let before = words
+        .iter()
+        .filter(|w| w.2 < tea)
+        .map(|w| w.0.trim())
+        .collect::<Vec<_>>();
+    let drawn = before.join(" ");
+    for text in ["Ridge tent for two", "Moss, light ground sheet", deadline] {
+        assert!(drawn.contains(text), "{words:?}");
+    }
+}
+
+#[test]
+fn a_sold_out_combination_still_explains_the_alternatives() {
+    let picker = VariantPicker::new([
+        VariantGroup::of("Color", ["Moss", "Clay"]),
+        VariantGroup::of("Size", ["1 person", "2 people"]),
+    ])
+    .with_stock(|at| at != [0, 0]);
+    let words = phone(picker, 320., 2.).words();
+    let drawn = words
+        .iter()
+        .map(|w| w.0.trim())
+        .collect::<Vec<_>>()
+        .join(" ");
+    assert!(
+        drawn.contains("Moss, 1 person is sold out. Take instead:"),
+        "{words:?}"
+    );
+}
+
+#[test]
+fn a_phone_month_keeps_the_year_and_the_new_events_date() {
+    let date = SimpleDate::new(2026, 4, 15).expect("valid date");
+    let mut h = phone(EventMonth::new(date), 320., 2.);
+    let height = h.app.fit_height(320.);
+    h.app.resize(320., height, 2., true);
+    h.app.frame();
+    let words = h.words();
+    let day = locale::current().month_day(date);
+    assert!(words.iter().any(|w| w.0.ends_with(&day)), "{words:?}");
+    assert!(
+        words
+            .iter()
+            .any(|w| w.0 == locale::current().month_year(date)),
+        "{words:?}"
+    );
+}
+
+fn card_words(widget: impl Widget, size: GlanceSize) -> Vec<String> {
+    let mut h = phone(widget, 320., 2.);
+    h.app.resize(320., size.ideal_size().height, 2., true);
+    h.app.frame();
+    assert!(h.app.host.audit().is_empty(), "{:?}", h.app.host.audit());
+    h.words().into_iter().map(|w| w.0).collect()
+}
+
+#[test]
+fn care_keeps_the_duration_with_its_own_activity() {
+    for size in [GlanceSize::Large, GlanceSize::Medium] {
+        let day = CareDay::new(
+            "Mia",
+            [
+                CareKind::new("Sleep", CareSign::Sleep, 6).lasting(),
+                CareKind::new("Bottle", CareSign::Bottle, 0),
+                CareKind::new("Diaper", CareSign::Diaper, 2),
+                CareKind::new("Bath", CareSign::Drop, 3),
+            ],
+        )
+        .with_now(585)
+        .with_entries([CareEntry::at(0, 0), CareEntry::at(1, 415)])
+        .with_size(size);
+        let words = card_words(day, size);
+        assert!(words.iter().any(|w| w == "Sleep"), "{words:?}");
+        assert!(
+            words.iter().any(|w| w == "9 h 45 min" || w == "9:45"),
+            "{words:?}"
+        );
+        assert!(
+            words
+                .iter()
+                .any(|w| w.contains("2 h 50 min") || w.contains("2:50")),
+            "{words:?}"
+        );
+    }
+}
+
+#[test]
+fn a_long_care_label_makes_room_for_the_elapsed_time() {
+    let size = GlanceSize::Large;
+    let day = CareDay::new(
+        "Mia",
+        [CareKind::new("Afternoon bottle", CareSign::Bottle, 0)],
+    )
+    .with_now(585)
+    .with_entries([CareEntry::at(0, 440)])
+    .with_size(size);
+    let words = card_words(day, size);
+    assert!(
+        words.iter().any(|w| w.ends_with("2 h 25 min ago")),
+        "{words:?}"
+    );
+}
+
+#[test]
+fn a_sky_card_keeps_the_time_of_the_pass_and_the_time_on_the_dial() {
+    let at = 21 * 60 + 42;
+    for size in [GlanceSize::Medium, GlanceSize::Large] {
+        let sky = SkyTonight::new(
+            1060,
+            410,
+            [SkyObject::new(
+                SkyKind::Station,
+                "Space station",
+                at,
+                at + 6,
+            )],
+        )
+        .with_now(at - 24)
+        .with_size(size);
+        let words = card_words(sky, size);
+        let minutes = if size == GlanceSize::Large {
+            &[at, at - 24, 410][..]
+        } else {
+            &[at][..]
+        };
+        for &minute in minutes {
+            let time = locale::current().minutes(minute);
+            assert!(words.iter().any(|w| w.ends_with(&time)), "{time} {words:?}");
+        }
+    }
+}
+
+#[test]
+fn bedtime_and_waking_times_keep_every_digit() {
+    for size in [GlanceSize::Large, GlanceSize::Medium] {
+        let bed = BedtimeDial::new("Weekdays", 1365, 420)
+            .with_goal(480)
+            .with_size(size);
+        let words = card_words(bed, size);
+        for minute in [1365, 420] {
+            let time = locale::current().minutes(minute);
+            assert!(words.iter().any(|w| w.ends_with(&time)), "{time} {words:?}");
+        }
+    }
+}

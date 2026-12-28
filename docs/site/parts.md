@@ -207,7 +207,7 @@ if times.take_change() {
 
 ## VariantPicker
 
-One choice from each group, such as color, size and extras, with what is sold out in each combination.
+One choice from each group, such as color, size and extras, with what is sold out in each combination. When space is short, the whole stock notice wraps above the alternatives.
 
 ```shot
 name: widget-variant-picker
@@ -238,7 +238,7 @@ What is sold out can still be pressed, since somebody may want exactly that. The
 
 ## Basket
 
-The cart of a shop, with what will be bought: more, less, remove and take back, and a total whose digits roll to the new sum.
+The cart of a shop, with what will be bought: more, less, remove and take back, and a total whose digits roll to the new sum. An item without a picture gives the whole row to its details and quantity controls. The name and options wrap. A note that does not fit beside the quantity wraps below it.
 
 ```shot
 name: widget-basket
