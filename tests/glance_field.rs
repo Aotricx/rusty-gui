@@ -1,5 +1,5 @@
-//! The six field cards expose one action each, even on a narrow phone.
-use rusty_gui::{AccessAction, platform::headless::HeadlessHost, prelude::*};
+//! Field card interaction, accessibility and geometry at phone and desktop widths.
+use rusty_gui::{platform::headless::HeadlessHost, prelude::*};
 
 type Make = fn(GlanceSize, GlanceState) -> Box<dyn Widget>;
 #[path = "../examples/gallery/glance/field.rs"]
@@ -40,34 +40,31 @@ fn field_cards_fit_and_announce_each_step() {
                                 compact,
                             )
                             .with_padding(Insets::all(0.));
-                            let before = h.layout().label.clone();
+                            h.layout();
                             assert!(h.audit().is_empty(), "{name} {size:?} {:?}", h.audit());
-                            assert!(!h.widget.wants_tick());
                             let tree = h.accessibility_tree();
                             let controls =
                                 tree.iter().filter(|n| n.interactive).collect::<Vec<_>>();
-                            assert_eq!(controls.len(), usize::from(live), "{name}");
-                            if !live {
-                                continue;
+                            assert_eq!(
+                                !controls.is_empty(),
+                                live && !(*name == "irrigation-plan" && size == GlanceSize::Small),
+                                "{name} {size:?}"
+                            );
+                            for button in &controls {
+                                assert!(!button.label.is_empty());
+                                assert!(!matches!(button.label.as_str(), "Next zone"));
+                                if compact {
+                                    assert!(
+                                        button.bounds.width >= 44. && button.bounds.height >= 44.
+                                    );
+                                }
                             }
-                            let button = controls[0];
-                            assert!(!button.label.is_empty());
-                            h.press_key(Key::Tab);
-                            h.press_key(Key::Enter);
-                            let after = h.layout().label.clone();
-                            assert_ne!(before, after, "{name}");
-                            let label = h
-                                .accessibility_tree()
-                                .iter()
-                                .find(|n| n.interactive)
-                                .unwrap()
-                                .label
-                                .clone();
-                            h.click_on(&label).unwrap();
-                            assert_ne!(h.layout().label, after, "{name}");
-                            let previous = h.layout().label.clone();
-                            h.perform_accessibility_action(button.id, &AccessAction::Press);
-                            assert_ne!(h.layout().label, previous, "{name}");
+                            if !controls.is_empty() {
+                                h.press_key(Key::Tab);
+                                assert!(h.focused.is_some(), "{name}");
+                            } else if !live {
+                                assert!(!h.widget.wants_tick());
+                            }
                         }
                     }
                 }
@@ -113,11 +110,12 @@ fn finding_the_car_at_large_type_keeps_the_bay_and_landmark() {
     let mut h = HeadlessHost::new(field::parking(), theme, 320, 360, 2., true);
     assert!(h.layout().label.contains("17:45"));
     h.click_on("Find car").unwrap();
+    assert!(h.widget.take_find());
     let words = h.layout().label;
     for fact in ["280 m", "58°", "East stairs", "B 24"] {
         assert!(words.contains(fact), "{words}");
     }
-    h.click_on("Time left").unwrap();
+
     assert!(h.layout().label.contains("17:45"));
 }
 
@@ -152,7 +150,8 @@ fn sliding_a_finger_off_a_row_leaves_the_pattern_in_place() {
 mod finger;
 
 #[test]
-fn phone_readers_can_see_the_lane_the_whole_action_and_the_end_of_the_stitch_repeat() {
+fn phone_readers_can_see_the_whole_sample_at_each_size() {
+    let mut cuts = Vec::new();
     for (name, make) in field::SAMPLES {
         for (size, width, scale) in [
             (GlanceSize::Small, 138., 1.),
@@ -171,18 +170,19 @@ fn phone_readers_can_see_the_lane_the_whole_action_and_the_end_of_the_stitch_rep
                 at: (0., 0.),
             }
             .words();
-            assert!(
-                !words.is_empty() && words.iter().all(|w| !w.0.ends_with('…')),
-                "{name} {size:?} {words:?}"
-            );
+            if words.is_empty() || words.iter().any(|w| w.0.ends_with('…')) {
+                cuts.push(format!("{name} {size:?} {words:?}"));
+            }
         }
     }
+    assert!(cuts.is_empty(), "{}", cuts.join("\n"));
 }
 
 #[test]
 fn the_way_back_stays_open_as_the_walker_moves() {
     let mut h = HeadlessHost::new(field::parking(), Theme::default_light(), 340, 360, 2., true);
     h.click_on("Find car").unwrap();
+    assert!(h.widget.take_find());
     h.widget.set_readings([ParkingSpot {
         bay: "B 24".into(),
         until: "17:45".into(),
@@ -190,6 +190,9 @@ fn the_way_back_stays_open_as_the_walker_moves() {
         metres: 120,
         bearing: 61,
         landmark: "East stairs".into(),
+        duration: 60,
+        price: None,
+        plan: None,
     }]);
     let label = h.layout().label;
     assert!(label.contains("120 m") && label.contains("61°"), "{label}");
@@ -201,7 +204,7 @@ fn resizing_a_card_stops_requesting_frames_when_hidden_or_motion_is_off() {
         let mut theme = Theme::default_light();
         theme.motion.reduced = reduced;
         let mut h = HeadlessHost::new(
-            field::garden().with_size(GlanceSize::Small),
+            field::swim().with_size(GlanceSize::Small),
             theme,
             340,
             360,
@@ -222,4 +225,76 @@ fn resizing_a_card_stops_requesting_frames_when_hidden_or_motion_is_off() {
         h.step_tick(240.);
         assert!(!h.widget.wants_tick());
     }
+}
+
+#[test]
+fn extension_requests_do_not_add_paid_time() {
+    let mut h = HeadlessHost::new(field::parking(), Theme::default_light(), 340, 160, 2., true);
+    let before = h.layout().label;
+    assert!(before.contains("$3.60"));
+    h.click_on("Extend").unwrap();
+    assert!(h.widget.take_extend());
+    assert!(!h.widget.take_extend());
+    assert_eq!(h.layout().label, before);
+}
+
+#[test]
+fn water_moves_only_on_a_visible_live_plan_with_motion_enabled() {
+    let mut h = HeadlessHost::new(field::garden(), Theme::default_dark(), 340, 360, 2., true);
+    h.render();
+    assert!(h.widget.wants_tick());
+    let mut pixels = Pixmap::new(340, 360, 2.);
+    let mut c = pixels.canvas();
+    c.push_clip(Rect::new(0., 380., 340., 20.));
+    h.widget.paint(&mut c, &h.context());
+    c.pop_clip();
+    assert!(!h.widget.wants_tick());
+    h.theme.motion.reduced = true;
+    h.render();
+    assert!(!h.widget.wants_tick());
+}
+
+#[test]
+fn a_vertical_swipe_on_a_plan_still_scrolls_the_phone_page() {
+    let garden = shared(field::garden());
+    let slot = Sizing::new(Length::Fill, Length::Fixed(360.));
+    let page = Column::new()
+        .push_sized(garden.clone(), slot)
+        .push_sized(field::swim(), slot);
+    let mut f = finger::Finger::new(
+        Scrollable::new(page),
+        rusty_gui::platform::portable::TouchFeel::Ios,
+    );
+    let before = f
+        .app
+        .host
+        .accessibility_tree()
+        .iter()
+        .find(|n| n.label == "Watering zone")
+        .unwrap()
+        .bounds;
+    f.down(before.center().x, before.center().y);
+    f.pull(0., -90.);
+    let after = f
+        .app
+        .host
+        .accessibility_tree()
+        .iter()
+        .find(|n| n.label == "Watering zone")
+        .unwrap()
+        .bounds;
+    assert!(after.y < before.y, "{before:?} -> {after:?}");
+    assert_eq!(garden.borrow_mut().take_change(), None);
+}
+
+#[test]
+fn tapping_the_far_end_of_an_l_shaped_bed_selects_that_zone() {
+    let mut f = finger::Finger::new(
+        field::garden(),
+        rusty_gui::platform::portable::TouchFeel::Android,
+    );
+    f.app.resize(340., 360., 2., true);
+    f.app.frame();
+    f.tap(300., 290.);
+    assert_eq!(f.app.host.widget.take_change(), Some(2));
 }

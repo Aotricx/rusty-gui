@@ -26,16 +26,54 @@ pub fn garden() -> IrrigationPlan {
     IrrigationPlan::new(
         "Kitchen garden",
         [
-            ("Herbs", "06:20", 12, 8),
-            ("Tomatoes", "06:32", 20, 0),
-            ("Beans", "06:52", 8, 0),
+            (
+                "Herbs",
+                "06:20",
+                12,
+                8,
+                68,
+                (0.26, 0.31),
+                vec![(0., 0.), (0.54, 0.), (0.54, 0.40), (0.38, 0.60), (0., 0.60)],
+            ),
+            (
+                "Tomatoes",
+                "06:32",
+                20,
+                0,
+                27,
+                (0.78, 0.36),
+                vec![(0.58, 0.), (1., 0.), (1., 0.76), (0.58, 0.76)],
+            ),
+            (
+                "Beans",
+                "06:52",
+                8,
+                0,
+                43,
+                (0.27, 0.82),
+                vec![
+                    (0., 0.64),
+                    (0.40, 0.64),
+                    (0.54, 0.47),
+                    (0.54, 0.80),
+                    (1., 0.80),
+                    (1., 1.),
+                    (0., 1.),
+                ],
+            ),
         ]
-        .map(|(zone, start, minutes, elapsed)| WateringZone {
-            zone: zone.into(),
-            start: start.into(),
-            minutes,
-            elapsed,
-        }),
+        .map(
+            |(zone, start, minutes, elapsed, wetness, (x, y), outline)| WateringZone {
+                zone: zone.into(),
+                start: start.into(),
+                minutes,
+                elapsed,
+                wetness,
+                running: elapsed > 0,
+                outline: outline.into_iter().map(|(x, y)| Point::new(x, y)).collect(),
+                label: Point::new(x, y),
+            },
+        ),
     )
 }
 
@@ -101,6 +139,21 @@ pub fn parking() -> ParkingSession {
         "River garage",
         [ParkingSpot {
             bay: "B 24".into(),
+            duration: 90,
+            price: Some("$3.60".into()),
+            plan: Some(ParkingPlan {
+                bays: (0..8)
+                    .flat_map(|i| {
+                        [0.08, 0.68].map(move |y| Rect::new(0.06 + i as f32 * 0.11, y, 0.10, 0.24))
+                    })
+                    .collect(),
+                stairs: Point::new(0.13, 0.51),
+                route: vec![
+                    Point::new(0.28, 0.51),
+                    Point::new(0.77, 0.51),
+                    Point::new(0.77, 0.20),
+                ],
+            }),
             until: "17:45".into(),
             minutes_left: 42,
             metres: 280,
