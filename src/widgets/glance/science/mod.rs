@@ -312,6 +312,10 @@ trait Model {
     fn gesture(&self) -> Gesture;
     fn reading(&self) -> String;
     fn caption(&self) -> String;
+    // More than the short caption, so a listener can follow the moving parts.
+    fn spoken_detail(&self) -> String {
+        self.caption()
+    }
     fn draw(&self, f: &mut Field<'_, '_>, ink: Tones<'_>, large: bool);
     fn detail(&self, c: &mut Canvas<'_>, r: Rect, t: &Theme);
     fn empty(&self) -> bool {
@@ -490,7 +494,7 @@ macro_rules! instrument {
                 let t = ctx.theme;
                 let valid = self.bench.card.state().has_value() && !self.empty();
                 let read = if valid {
-                    format!("{}, {}", self.reading(), self.caption())
+                    format!("{}, {}", self.reading(), self.spoken_detail())
                 } else {
                     "No reading".into()
                 };

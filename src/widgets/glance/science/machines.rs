@@ -207,6 +207,10 @@ impl Model for Clockwork {
     fn caption(&self) -> String {
         "Turn the brass gear".into()
     }
+    fn spoken_detail(&self) -> String {
+        let a = self.value() as f32;
+        format!("12 teeth {:.0}°, 18 teeth {:.0}°", -2. * a, a * 4. / 3.)
+    }
     fn draw(&self, f: &mut Field<'_, '_>, i: Tones<'_>, large: bool) {
         let a = (self.value() as f32).to_radians();
         let p = (-34., 58.);
@@ -272,6 +276,13 @@ impl Model for BridgeCrane {
     }
     fn caption(&self) -> String {
         "Move the load".into()
+    }
+    fn spoken_detail(&self) -> String {
+        format!(
+            "{} m from west, {} m to east",
+            self.value() * 2,
+            (10 - self.value()) * 2
+        )
     }
     fn draw(&self, f: &mut Field<'_, '_>, i: Tones<'_>, large: bool) {
         let x = self.value() as f32 * 10. - 50.;

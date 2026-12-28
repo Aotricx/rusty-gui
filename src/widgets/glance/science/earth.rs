@@ -30,6 +30,10 @@ impl Model for Orrery {
     fn caption(&self) -> String {
         "Wind the year".into()
     }
+    fn spoken_detail(&self) -> String {
+        let [m, v, e, r] = self.longitudes();
+        format!("Mercury {m:.0}°, Venus {v:.0}°, Earth {e:.0}°, Mars {r:.0}°")
+    }
     fn draw(&self, f: &mut Field<'_, '_>, i: Tones<'_>, large: bool) {
         let night = i.night();
         f.rect([-72., 0., 144., 100.], 8., night);
@@ -119,6 +123,13 @@ impl Model for DiveTank {
     }
     fn caption(&self) -> String {
         format!("{:.1} bar", self.bar())
+    }
+    fn spoken_detail(&self) -> String {
+        format!(
+            "{} absolute, {} m above the seabed",
+            self.caption(),
+            300 - self.value()
+        )
     }
     fn draw(&self, f: &mut Field<'_, '_>, i: Tones<'_>, large: bool) {
         let y = self.y();
@@ -276,6 +287,9 @@ impl Model for Seismograph {
     }
     fn caption(&self) -> String {
         format!("Sample {}", self.value() + 1)
+    }
+    fn spoken_detail(&self) -> String {
+        format!("{}, peak {:.1} µm", self.caption(), self.peak)
     }
     fn draw(&self, f: &mut Field<'_, '_>, i: Tones<'_>, _large: bool) {
         let p = i.t.palette;

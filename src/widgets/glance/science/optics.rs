@@ -165,6 +165,13 @@ impl Model for ElectronShells {
         let [a, b, c] = self.shells();
         format!("{}  {a}·{b}·{c}", ELEMENTS[self.value() - 1].1)
     }
+    fn spoken_detail(&self) -> String {
+        let [k, l, m] = self.shells();
+        format!(
+            "{}, K shell {k}, L shell {l}, M shell {m}",
+            ELEMENTS[self.value() - 1].1
+        )
+    }
     fn draw(&self, f: &mut Field<'_, '_>, i: Tones<'_>, large: bool) {
         let o = (0., 50.);
         let n = self.value();
@@ -277,6 +284,10 @@ impl Model for GlassPrism {
     }
     fn caption(&self) -> String {
         "Aim the beam".into()
+    }
+    fn spoken_detail(&self) -> String {
+        let [red, violet] = self.deviation();
+        format!("Red bend {red:.1}°, violet bend {violet:.1}°")
     }
     fn draw(&self, f: &mut Field<'_, '_>, i: Tones<'_>, large: bool) {
         let edge = i.white();
