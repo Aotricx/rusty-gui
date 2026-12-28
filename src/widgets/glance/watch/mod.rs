@@ -8,6 +8,8 @@ use std::{cell::Cell, f32::consts::TAU};
 
 mod instruments;
 pub use instruments::*;
+mod outside;
+pub use outside::*;
 
 /// A single observation, drawn at the selected position of a [WatchCard].
 pub trait WatchReading {

@@ -25,6 +25,82 @@ fn radar() -> WeatherRadar {
     )
 }
 pub const SAMPLES: &[(&str, Make)] = &[
+    ("aurora", |size, state| {
+        Box::new(
+            AuroraCard::new(
+                "Aurora",
+                [
+                    ("23:00", 78, 84, 605),
+                    ("00:00", 52, 48, 491),
+                    ("01:00", 22, 7, 360),
+                ]
+                .map(|(time, kp_tenths, chance, wind)| AuroraForecast {
+                    time: time.into(),
+                    kp_tenths,
+                    chance,
+                    wind,
+                }),
+            )
+            .with_size(size)
+            .with_state(state),
+        )
+    }),
+    ("ski-area", |size, state| {
+        Box::new(
+            SkiArea::new(
+                "Lift wait",
+                [
+                    ("Glacier", 138, Some(8), 42),
+                    ("Summit", 172, None, 10),
+                    ("Pines", 95, Some(3), 79),
+                ]
+                .map(|(name, snow, wait, position)| SkiLift {
+                    name: name.into(),
+                    snow,
+                    wait,
+                    position,
+                }),
+            )
+            .with_size(size)
+            .with_state(state),
+        )
+    }),
+    ("golf-hole", |size, state| {
+        Box::new(
+            GolfHole::new(
+                "To the pin",
+                [
+                    (7, 4, [125, 142, 164]),
+                    (8, 3, [149, 154, 182]),
+                    (9, 5, [87, 114, 118]),
+                ]
+                .map(|(hole, par, yards)| Approach { hole, par, yards }),
+            )
+            .with_size(size)
+            .with_state(state),
+        )
+    }),
+    ("bee-hive", |size, state| {
+        Box::new(
+            BeeHive::new(
+                "Hive honey",
+                [
+                    ("Clover", 14.5, 8, 36),
+                    ("Orchard", 7.3, 4, 7),
+                    ("Hill", 11.2, 6, 18),
+                ]
+                .map(|(colony, honey, occupied, traffic)| HiveCheck {
+                    colony: colony.into(),
+                    honey,
+                    occupied,
+                    traffic,
+                    frames: 10,
+                }),
+            )
+            .with_size(size)
+            .with_state(state),
+        )
+    }),
     ("flight-horizon", |size, state| {
         Box::new(
             FlightHorizon::new(
