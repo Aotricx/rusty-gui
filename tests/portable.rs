@@ -899,17 +899,11 @@ fn a_night_of_sleep_sends_one_gradient_per_change_of_stage() {
                 app.frame();
             }
             assert!(app.host.audit().is_empty(), "{:?}", app.host.audit());
-            let data = app.data();
-            let (mut at, mut count) = (4, 0);
-            while at < data.len() {
-                at += u32::from_le_bytes(data[at + 4..at + 8].try_into().unwrap()) as usize;
-                count += 1;
-            }
+            let (count, bytes) = load(app.data());
             // Nineteen phases, each with a glow, a connector and a bar, plus labels and card.
             assert!(
-                count < 100 && data.len() < 10 * 1024,
-                "{count} commands, {} bytes",
-                data.len()
+                count < 100 && bytes < 10 * 1024,
+                "{count} commands, {bytes} bytes"
             );
         }
     }
