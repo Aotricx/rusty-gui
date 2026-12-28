@@ -161,9 +161,12 @@ pub fn samples() -> Vec<(&'static str, Make)> {
 
 /// Chooses between the shelves.
 #[allow(dead_code)]
-pub fn choice(shelf: usize) -> SegmentedControl {
-    let names = SHELVES.map(|(id, name, _)| SegmentOption::new(id, name));
-    SegmentedControl::new(names.into())
+pub fn choice(shelf: usize) -> Tabs {
+    let names = SHELVES.map(|(id, name, _)| TabItem::new(id, name));
+    Tabs::new(names.into())
+        // Keep the strip at its measured height as the page scrolls above the viewport.
+        .with_natural_widths()
+        .with_sideways_scroll()
         .with_label("Glance cards")
         .with_selected(SHELVES[shelf].0)
 }
