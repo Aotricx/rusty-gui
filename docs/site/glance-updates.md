@@ -1,0 +1,18 @@
+# Live reports
+
+Pass a report to the constructor and call `update` when the source changes. The picture moves to the new reading and comes to rest. The cards never guess how much time or distance has passed between reports.
+
+```demo
+route: glance-updates
+title: Live reports
+size: m
+caption: Compare the three sizes. The muted copy keeps the last reading and shows its age.
+```
+
+Use `with_size(GlanceSize::Small)` to pin a layout. Call `set_state(GlanceState::Stale("12 min ago".into()))` for an old report, `Missing` to hide the reading or `Live` when reports resume. The caller supplies the age.
+
+Run `cargo run --example glance_updates -- --widget parcel` to see one subject. The sample reports are in `examples/gallery/glance/updates.rs`.
+
+## ParcelRoute
+
+Give `ParcelScan` the stops in order, a fractional position (2.5 means halfway from the third to the fourth stop), a local time and a `ParcelStage`. The map is schematic. Delayed shows the revised time and Delivered puts the parcel at the destination.

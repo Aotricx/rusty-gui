@@ -6,7 +6,7 @@ One subject and one answer, seen in a second. Every card has three layouts drawn
 route: glance
 title: Glance cards
 size: l
-caption: Choose Travel, Body, Home, Time, Free time, Work, Daily life, Live views, Science, Music, Games, Field notes, Little worlds or Board. Press a step of the route, drag the dome of the thermostat or play the drums.
+caption: Choose Travel, Body, Home, Time, Free time, Work, Daily life, Live views, Science, Music, Games, Field notes, Little worlds, Live reports or Board. Press a step of the route, drag the dome of the thermostat or play the drums.
 ```
 
 | Subjects | Guide |
@@ -19,6 +19,7 @@ caption: Choose Travel, Body, Home, Time, Free time, Work, Daily life, Live view
 | A release that a person launches, and a rack of servers | [Work](glance-work.md) |
 | Orbits, engines, wind power, seismic traces, microscopy, depth, gears, cranes, atoms and prisms | [Science and machines](glance-science.md) |
 | Swimming, irrigation, firing clay, knitting, language study and parking | [Field notes](glance-field.md) |
+| Track changing readings and deliveries | [Live reports](glance-updates.md) |
 | Sourdough, a fireplace, a nest box, fireflies, a volcano and butterflies | [Little worlds](glance-worlds.md) |
 | Aim a shot, trace a route, follow a car or cast a line | [Games, sport and nights out](glance-play.md) |
 | Bedtime, blood pressure, a cycle, moods, muscles, the day of a baby or a pet, a spirit level, coffee by hand, a barbell, a run, a metronome and a tuner | [Daily life](glance-daily.md) |

@@ -1373,6 +1373,20 @@ pub fn samples() -> Vec<Sample> {
             [SkyObject::new(SkyKind::Moon(0.4), "Moon", 800, 1430)]
         )
     );
+    card!(
+        ParcelRoute,
+        "",
+        updates,
+        "parcel",
+        ParcelRoute::new(ParcelScan {
+            stops: ["West End", "Grove", "Riverside", "Hill", "Market"]
+                .map(String::from)
+                .into(),
+            position: 2.45,
+            time: "15:40".into(),
+            stage: ParcelStage::Transit
+        })
+    );
     card!(PrintJob, "", free, "print", PrintJob::new("Bowl", 90));
     card!(
         DrumPads,
