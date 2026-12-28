@@ -216,7 +216,7 @@ pub fn stylesheet() -> String {
 }
 
 /// Every icon with the name used on the reference page.
-pub const ICONS: [IconName; 77] = [
+pub const ICONS: [IconName; 78] = [
     IconName::Plus,
     IconName::Minus,
     IconName::Close,
@@ -239,6 +239,7 @@ pub const ICONS: [IconName; 77] = [
     IconName::AlertCircle,
     IconName::Folder,
     IconName::File,
+    IconName::Book,
     IconName::Calendar,
     IconName::Sliders,
     IconName::Menu,
@@ -321,6 +322,7 @@ pub const fn icon_name(icon: IconName) -> &'static str {
         IconName::AlertCircle => "AlertCircle",
         IconName::Folder => "Folder",
         IconName::File => "File",
+        IconName::Book => "Book",
         IconName::Calendar => "Calendar",
         IconName::Sliders => "Sliders",
         IconName::Menu => "Menu",

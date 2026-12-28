@@ -5,8 +5,9 @@ use rusty_gui::platform::headless::HeadlessHost;
 use rusty_gui::prelude::*;
 use rusty_gui::widgets::draw_icon;
 
-const NEW: [IconName; 37] = [
+const NEW: [IconName; 38] = [
     IconName::Link,
+    IconName::Book,
     IconName::Diagram,
     IconName::Branch,
     IconName::Star,

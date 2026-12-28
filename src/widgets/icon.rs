@@ -55,6 +55,8 @@ pub enum IconName {
     Folder,
     /// File symbol.
     File,
+    /// An open book.
+    Book,
     /// Calendar symbol.
     Calendar,
     /// Sliders symbol.
@@ -337,6 +339,23 @@ pub fn draw_icon(c: &mut Canvas<'_>, rect: Rect, icon: IconName, stroke_width: f
         File => {
             path(c, &[(5, 2), (14, 2), (20, 8), (20, 22), (5, 22), (5, 2)]);
             path(c, &[(14, 2), (14, 8), (20, 8)]);
+        }
+        Book => {
+            for edge in [2, 22] {
+                let shoulder = (edge + 12) / 2;
+                path(
+                    c,
+                    &[
+                        (12, 6),
+                        (shoulder, 4),
+                        (edge, 4),
+                        (edge, 18),
+                        (shoulder, 18),
+                        (12, 20),
+                    ],
+                );
+            }
+            path(c, &[(12, 6), (12, 20)]);
         }
         Calendar => {
             outline(c, 2., 4., 20., 18., 3.);
