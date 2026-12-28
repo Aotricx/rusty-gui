@@ -34,6 +34,7 @@ const counts = flag('--counts');
 const budgets = {
     // widget: [commands, KiB]
     sleep: [95, 24],
+    track: [400, 50],
     contrast: [20, 560],
     'companion-states': [25, 65],
     'companion-species': [20, 55],

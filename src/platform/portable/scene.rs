@@ -256,6 +256,11 @@ fn write(
                         (h[22], h[23]) = (source.width(), source.height());
                         (10, transform.then(way))
                     }
+                    Drawing::Bands(points, bytes) => {
+                        h[22] = *points;
+                        payload = bytes;
+                        (12, way)
+                    }
                     Drawing::Dots(bytes) => {
                         payload = bytes;
                         (11, way)

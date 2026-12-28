@@ -277,7 +277,13 @@ impl TrackCard {
             wall(c, a, b, |down| {
                 p.surface.mix(blue, strong * (0.18 + 0.82 * (1. - down)))
             });
-            stroke(c, &[a.1, b.1], (pen, true), blue, near);
+            // The canvas already gives a single segment round ends. Drawing
+            // each top edge as a closed outline sent 22 points for every two.
+            if c.browser_draws() {
+                c.draw_line(a.1, b.1, pen, blue);
+            } else {
+                stroke(c, &[a.1, b.1], (pen, true), blue, near);
+            }
         }
         let ring = |c: &mut Canvas<'_>, at: Point, size: f32, full: bool| {
             c.fill_circle(at, size + t.focus_width, p.surface);

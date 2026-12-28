@@ -9,6 +9,7 @@ pub(crate) enum Drawing {
     Paths(Vec<u8>),
     Turn(Arc<ImageData>, Rect, Transform2D),
     Dots(Vec<u8>),
+    Bands(u32, Vec<u8>),
 }
 
 impl Canvas<'_> {

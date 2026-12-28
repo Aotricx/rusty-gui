@@ -352,7 +352,7 @@ per moving picture, counting each new texture once, including its pixels. A text
 the gesture costs no more bytes during the gesture. Timing alone never fails this check.
 
 The browser host calls the optional Wasm export `rg_canvas_drawings` before `rg_init` to accept
-groups of curves, turned textures and groups of dots (commands 9, 10 and 11). Keep `host.mjs` and
+curves, turned textures, dots and shaded charts ([commands 9–12](../mobile/ABI.md#browser-canvas-drawings)). Keep `host.mjs` and
 `scene.mjs` together when updating. Earlier hosts and the native mobile platforms continue to get
 the original stream without opting in.
 

@@ -253,6 +253,23 @@ export function renderer(ctx,decode,paintings) {
                     ctx.beginPath();ctx.arc(f(6),f(7),f(8),0,2*Math.PI);
                     ctx.fillStyle=css(u(14));ctx.fill();
                     break;
+                case 12: {
+                    // All bands of a shaded chart share the same outline.
+                    const n=u(22),start=24+2*n,end=u(1)/4;
+                    if(n<3 || start>=end || (end-start)%3)throw Error('Invalid chart bands');
+                    const shape=new Path2D();
+                    const x=v=>f(10)*v+f(14), y=v=>f(13)*v+f(15);
+                    shape.moveTo(x(f(24)),y(f(25)));
+                    for(let k=1;k<n;k++)shape.lineTo(x(f(24+2*k)),y(f(25+2*k)));
+                    shape.closePath();
+                    for(let k=start;k<end;k+=3){
+                        ctx.save();
+                        ctx.beginPath();ctx.rect(f(6),y(f(k)),f(8),f(13)*(f(k+1)-f(k)));ctx.clip();
+                        ctx.globalAlpha=f(20);ctx.fillStyle=css(u(k+2));ctx.fill(shape);
+                        ctx.restore();
+                    }
+                    break;
+                }
                 case 9:
                 case 11: {
                     // One compact group of paths or particles, in the original paint order.
