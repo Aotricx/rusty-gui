@@ -137,8 +137,6 @@ impl AuroraForecast {
     }
 }
 
-/// Ski area with individual lift conditions.
-pub type SkiArea = WatchCard<SkiLift>;
 /// One gondola line.
 #[derive(Clone, Debug)]
 pub struct SkiLift {
@@ -151,7 +149,7 @@ pub struct SkiLift {
     /// Position along the ascent in percent.
     pub position: u8,
 }
-impl WatchReading for SkiLift {
+impl SkiLift {
     fn lines(&self) -> [String; 3] {
         [
             self.wait
@@ -240,8 +238,6 @@ impl WatchReading for SkiLift {
     }
 }
 
-/// Approach view for the holes of a round.
-pub type GolfHole = WatchCard<Approach>;
 /// Distances to the front, pin and back of one green.
 #[derive(Clone, Debug)]
 pub struct Approach {
@@ -252,7 +248,7 @@ pub struct Approach {
     /// Front edge, flag and back edge in yards.
     pub yards: [u16; 3],
 }
-impl WatchReading for Approach {
+impl Approach {
     fn lines(&self) -> [String; 3] {
         let [front, pin, back] = self.yards;
         [
@@ -261,7 +257,7 @@ impl WatchReading for Approach {
             format!("{front}–{back} yd"),
         ]
     }
-    fn draw(&self, c: &mut Canvas<'_>, r: Rect, t: &Theme, card: &GlanceCard) {
+    fn draw(&self, c: &mut Canvas<'_>, r: Rect, t: &Theme, card: &GlanceCard, lateral: f32) {
         let ink = Tones::new(t, card);
         let turf = tone(ink, 5, 0.68);
         let dark = tone(ink, 2, 0.38);
@@ -298,7 +294,7 @@ impl WatchReading for Approach {
         let [front, pin, back] = self.yards;
         let depth = pin.saturating_sub(front) as f32 / back.saturating_sub(front).max(1) as f32;
         let y = 53. - depth.min(1.) * 26.;
-        let x = 6.;
+        let x = lateral;
         f.line((-14., 92.), (x, y), 0.9, white);
         f.dot(-14., 92., 3., white);
         f.dot(x, y, 3., dark);
@@ -310,8 +306,6 @@ impl WatchReading for Approach {
     }
 }
 
-/// A beekeeper's inspection of a hive.
-pub type BeeHive = WatchCard<HiveCheck>;
 /// One colony at the last inspection.
 #[derive(Clone, Debug)]
 pub struct HiveCheck {
@@ -326,7 +320,7 @@ pub struct HiveCheck {
     /// Bees observed entering in a minute.
     pub traffic: u16,
 }
-impl WatchReading for HiveCheck {
+impl HiveCheck {
     fn lines(&self) -> [String; 3] {
         [
             format!("{:.1} kg", self.honey),
@@ -392,6 +386,671 @@ impl WatchReading for HiveCheck {
                 );
             }
             f.dot(x + 10. * a.cos(), y + 10. * a.sin(), 4.7, ink.night());
+        }
+    }
+}
+
+#[derive(Default)]
+struct Cable {
+    position: Option<u8>,
+    grab: Option<(f32, u8)>,
+    change: Option<(usize, u8)>,
+}
+face!(
+    SkiArea,
+    SkiLift,
+    Cable,
+    "Lift status and waits, with a cabin you can move along its cable."
+);
+impl SkiArea {
+    /// Last lift index and cable position (%) chosen on the picture.
+    pub fn take_position(&mut self) -> Option<(usize, u8)> {
+        self.state.change.take()
+    }
+    fn cabin(&self) -> SkiLift {
+        let mut line = self.readings[self.index].clone();
+        line.position = self.state.position.unwrap_or(line.position).min(100);
+        line
+    }
+    fn lines_on_page(&self) -> std::ops::Range<usize> {
+        let n = self.readings.len().min(3);
+        let start = self.index.min(self.readings.len() - n);
+        start..start + n
+    }
+    fn wait_row(&self, i: usize, t: &Theme) -> Rect {
+        let rows = self.lines_on_page();
+        let pane = bottom(
+            self.area,
+            3. * t.control_heights.touch + 2. * t.spacing.touch_gap,
+        );
+        row(pane, i - rows.start, rows.len(), t.spacing.touch_gap)
+    }
+}
+impl Face for SkiArea {
+    fn refresh(&mut self) {
+        self.state = Cable::default();
+    }
+    fn summary(&self) -> String {
+        self.cabin().lines().join(", ")
+    }
+    fn arrange(&mut self, ctx: &UiContext<'_>) {
+        let t = ctx.theme;
+        let s = t.spacing;
+        let r = self.area;
+        self.picture = if self.small() {
+            top(r, r.height - s.s6)
+        } else if self.large() {
+            top(
+                r,
+                r.height - 3. * t.control_heights.touch - 2. * s.touch_gap - s.s8,
+            )
+        } else {
+            left(r, r.width * 0.54)
+        };
+        let item = self.cabin();
+        let x = item.position as f32 - 50.;
+        let cab = target(
+            self.picture,
+            point(self.picture, x, 51.5 - x * 0.25),
+            t.control_heights.touch.max(scale(self.picture) * 32.),
+        );
+        self.controls.add(
+            0,
+            cab,
+            "Cabin",
+            Deed::Turn(
+                [item.position as f64, 0., 100., 1.],
+                item.lines()[2].clone(),
+            ),
+            true,
+        );
+        self.controls.grip(cab);
+        if self.large() {
+            for i in self.lines_on_page() {
+                let line = &self.readings[i];
+                self.controls.add(
+                    i + 1,
+                    self.wait_row(i, t),
+                    line.lines().join(", "),
+                    Deed::Pick(i == self.index),
+                    true,
+                );
+            }
+        }
+        if !self.small() && self.readings.len() > if self.large() { 3 } else { 1 } {
+            let r = if self.large() {
+                right(top(r, t.control_heights.touch), t.control_heights.touch)
+            } else {
+                bottom(
+                    right(r, r.width - self.picture.width - s.s2),
+                    t.control_heights.touch,
+                )
+            };
+            self.controls
+                .add(usize::MAX, r, "Next lift", Deed::Press, true);
+        }
+    }
+    fn act(&mut self, a: Act) {
+        let old = self.cabin().position;
+        let next = match a {
+            Act::Drag(_, p) => {
+                let (x, v) = *self.state.grab.get_or_insert((p.x, old));
+                self.state.position = Some(
+                    (v as f32 + (p.x - x) / scale(self.picture))
+                        .round()
+                        .clamp(0., 100.) as u8,
+                );
+                return;
+            }
+            Act::Undo(_) => {
+                self.state.position = self.state.grab.take().map(|(_, v)| v);
+                return;
+            }
+            Act::Drop(_) => {
+                self.state.grab = None;
+                old
+            }
+            Act::Step(_, n) => (old as f64 + n) as u8,
+            Act::Set(_, v) => v.round() as u8,
+            Act::End(_, end) => {
+                if end {
+                    100
+                } else {
+                    0
+                }
+            }
+            Act::Press(k) => {
+                self.index = if k == usize::MAX {
+                    (self.index + 1) % self.readings.len()
+                } else {
+                    k - 1
+                };
+                self.change = Some(self.index);
+                self.refresh();
+                return;
+            }
+        }
+        .min(100);
+        self.state.position = Some(next);
+        self.state.change = Some((self.index, next));
+    }
+    fn paint_face(&self, c: &mut Canvas<'_>, ctx: &UiContext<'_>) {
+        let t = ctx.theme;
+        let s = t.spacing;
+        let r = self.area;
+        let item = self.cabin();
+        self.card.paint_picture(c, self.picture, None, t, |c, r| {
+            item.draw(c, r, t, &self.card)
+        });
+        let wait = item.lines()[0].clone();
+        if self.small() {
+            value(c, bottom(r, s.s6), &wait, t, 0.5);
+            return;
+        }
+        let open = self.readings.iter().filter(|v| v.wait.is_some()).count();
+        let count = format!("{open}/{} open", self.readings.len());
+        if self.large() {
+            let band = Rect::new(r.x, self.picture.bottom(), r.width, s.s8);
+            value(c, left(band, r.width * 0.45), &count, t, 0.);
+            note(
+                c,
+                right(band, r.width * 0.55),
+                &format!("{}% up  ·  {} cm snow", item.position, item.snow),
+                t,
+                1.,
+            );
+            for i in self.lines_on_page() {
+                let line = &self.readings[i];
+                let rr = self.wait_row(i, t);
+                tile(c, rr, i == self.index, t);
+                let inner = rr.inset(Insets::all(s.s2));
+                value(c, left(inner, inner.width * 0.43), &line.name, t, 0.);
+                note(
+                    c,
+                    column(inner, 1, 3, 0.),
+                    &format!("{} cm", line.snow),
+                    t,
+                    1.,
+                );
+                value(c, right(inner, inner.width * 0.32), &line.lines()[0], t, 1.);
+            }
+        } else {
+            let info = right(r, r.width - self.picture.width - s.s2);
+            note(c, top(info, s.s6), &count, t, 0.5);
+            title(c, top(info, info.height - s.s8), &wait, t, 0.5);
+            note(
+                c,
+                top(info, info.height + s.s3),
+                &format!("{} cm snow", item.snow),
+                t,
+                0.5,
+            );
+            if !self.controls.has(usize::MAX) {
+                value(c, bottom(info, s.s8), &item.name, t, 0.5);
+            }
+        }
+        if self.controls.has(usize::MAX) {
+            let btn = self.controls.rect(usize::MAX);
+            tile(c, btn, false, t);
+            value(
+                c,
+                btn,
+                &if self.large() {
+                    "›".into()
+                } else {
+                    format!("{}  ›", item.name)
+                },
+                t,
+                0.5,
+            );
+        }
+    }
+}
+
+#[derive(Default)]
+struct Aim {
+    clubs: Vec<(String, u16)>,
+    pin: Option<(f32, u16)>,
+    start: Option<(f32, u16)>,
+    change: Option<(usize, u16)>,
+}
+face!(
+    GolfHole,
+    Approach,
+    Aim,
+    "A draggable flag and a carry chart for the player's own bag."
+);
+impl GolfHole {
+    /// Club names and normal carry in yards, in any order.
+    #[must_use]
+    pub fn with_clubs(mut self, bag: impl IntoIterator<Item = (impl Into<String>, u16)>) -> Self {
+        self.state.clubs = bag.into_iter().map(|(name, d)| (name.into(), d)).collect();
+        self
+    }
+    /// Last hole index and chosen carry in yards.
+    pub fn take_target(&mut self) -> Option<(usize, u16)> {
+        self.state.change.take()
+    }
+    fn pin(&self) -> (f32, u16) {
+        self.state
+            .pin
+            .unwrap_or((6., self.readings[self.index].yards[1]))
+    }
+    fn club(&self) -> String {
+        self.state
+            .clubs
+            .iter()
+            .min_by_key(|(_, d)| d.abs_diff(self.pin().1))
+            .map_or_else(|| "Target".into(), |(n, _)| n.clone())
+    }
+    fn yardages(&self, t: &Theme) -> Rect {
+        bottom(self.area, t.control_heights.touch + t.spacing.s2)
+    }
+}
+impl Face for GolfHole {
+    fn refresh(&mut self) {
+        self.state.pin = None;
+        self.state.start = None;
+        self.state.change = None;
+    }
+    fn summary(&self) -> String {
+        let l = self.readings[self.index].lines();
+        format!("{} yd, {}, {}, {}", self.pin().1, self.club(), l[1], l[2])
+    }
+    fn arrange(&mut self, ctx: &UiContext<'_>) {
+        let t = ctx.theme;
+        let s = t.spacing;
+        let r = self.area;
+        self.picture = if self.small() {
+            top(r, r.height - s.s6)
+        } else if self.large() {
+            top(r, r.height - self.yardages(t).height - s.s8 * 2.)
+        } else {
+            left(top(r, r.height - self.yardages(t).height), r.width * 0.49)
+        };
+        let [front, _, back] = self.readings[self.index].yards;
+        let k = scale(self.picture);
+        let hit = target(
+            self.picture,
+            point(self.picture, 3., 38.),
+            (k * 68.).max(t.control_heights.touch),
+        );
+        self.controls.add(
+            0,
+            hit,
+            "Target",
+            Deed::Turn(
+                [
+                    self.pin().1 as f64,
+                    front as f64,
+                    back.max(front) as f64,
+                    1.,
+                ],
+                self.summary(),
+            ),
+            true,
+        );
+        self.controls.grip(hit);
+        if !self.small() && self.readings.len() > 1 {
+            let btn = if self.large() {
+                Rect::new(
+                    r.x,
+                    self.picture.bottom() + s.s2,
+                    s.s8 * 3. + s.s4,
+                    t.control_heights.touch,
+                )
+            } else {
+                top(
+                    right(r, r.width - self.picture.width - s.s2),
+                    t.control_heights.touch,
+                )
+            };
+            self.controls.add(1, btn, "Next hole", Deed::Press, true);
+        }
+    }
+    fn act(&mut self, a: Act) {
+        let [front, _, back] = self.readings[self.index].yards;
+        let (x, old) = self.pin();
+        let y = match a {
+            Act::Drag(_, p) => {
+                self.state.start.get_or_insert((x, old));
+                let k = scale(self.picture);
+                let d = ((point(self.picture, 0., 53.).y - p.y) / k / 26.).clamp(0., 1.);
+                let lateral = ((p.x - self.picture.center().x) / k).clamp(-17., 23.);
+                self.state.pin = Some((
+                    lateral,
+                    front + (d * back.saturating_sub(front) as f32).round() as u16,
+                ));
+                return;
+            }
+            Act::Undo(_) => {
+                self.state.pin = self.state.start.take();
+                return;
+            }
+            Act::Drop(_) => {
+                self.state.start = None;
+                old
+            }
+            Act::Step(_, by) => (old as f64 + by) as u16,
+            Act::Set(_, v) => v.round() as u16,
+            Act::End(_, end) => {
+                if end {
+                    back
+                } else {
+                    front
+                }
+            }
+            Act::Press(_) => {
+                self.index = (self.index + 1) % self.readings.len();
+                self.change = Some(self.index);
+                self.refresh();
+                return;
+            }
+        }
+        .clamp(front, back.max(front));
+        self.state.pin = Some((x, y));
+        self.state.change = Some((self.index, y));
+    }
+    fn paint_face(&self, c: &mut Canvas<'_>, ctx: &UiContext<'_>) {
+        let t = ctx.theme;
+        let s = t.spacing;
+        let r = self.area;
+        let mut item = self.readings[self.index].clone();
+        let (x, yd) = self.pin();
+        item.yards[1] = yd;
+        self.card.paint_picture(c, self.picture, None, t, |c, r| {
+            item.draw(c, r, t, &self.card, x)
+        });
+        let dist = format!("{yd} yd");
+        if self.small() {
+            value(c, bottom(r, s.s6), &dist, t, 0.5);
+            return;
+        }
+        let info = if self.large() {
+            Rect::new(r.x, self.picture.bottom(), r.width, s.s8 * 2.)
+        } else {
+            right(
+                top(r, self.picture.height),
+                r.width - self.picture.width - s.s2,
+            )
+        };
+        let hole = format!("Hole {}  ·  Par {}", item.hole, item.par);
+        if self.controls.has(1) {
+            let b = self.controls.rect(1);
+            tile(c, b, false, t);
+            note(c, b, &format!("{hole} ›"), t, 0.5);
+        } else {
+            note(c, top(info, s.s6), &hole, t, 0.5);
+        }
+        let line = if self.large() && self.controls.has(1) {
+            right(info, info.width - self.controls.rect(1).width - s.s2)
+        } else {
+            bottom(info, info.height - t.control_heights.touch)
+        };
+        title(c, left(line, line.width * 0.55), &dist, t, 0.5);
+        value(c, right(line, line.width * 0.45), &self.club(), t, 0.5);
+        let [front, _, back] = item.yards;
+        for (i, (name, d)) in [
+            ("Front", front),
+            ("Middle", front.midpoint(back)),
+            ("Back", back),
+        ]
+        .iter()
+        .enumerate()
+        {
+            let block = column(self.yardages(t), i, 3, s.s2);
+            note(c, top(block, s.s5), name, t, 0.5);
+            title(c, bottom(block, s.s8), &d.to_string(), t, 0.5);
+        }
+    }
+}
+
+#[derive(Default)]
+struct Inspection {
+    notes: Vec<Vec<String>>,
+    frame: usize,
+}
+face!(
+    BeeHive,
+    HiveCheck,
+    Inspection,
+    "Inspect marked frames and compare coverage across colonies."
+);
+impl BeeHive {
+    /// Optional observations, in frame order, one collection per colony.
+    #[must_use]
+    pub fn with_frames(
+        mut self,
+        notes: impl IntoIterator<Item = impl IntoIterator<Item = impl Into<String>>>,
+    ) -> Self {
+        self.state.notes = notes
+            .into_iter()
+            .map(|row| row.into_iter().map(Into::into).collect())
+            .collect();
+        self
+    }
+    /// Zero-based index of the frame being inspected.
+    pub fn frame(&self) -> Option<usize> {
+        self.selected()
+            .and_then(|_| (self.count() > 0).then_some(self.state.frame))
+    }
+    fn count(&self) -> usize {
+        self.readings[self.index].frames as usize
+    }
+    fn detail(&self) -> String {
+        self.state
+            .notes
+            .get(self.index)
+            .and_then(|row| row.get(self.state.frame))
+            .cloned()
+            .unwrap_or_else(|| "No note".into())
+    }
+    fn marked(&self) -> std::ops::Range<usize> {
+        let n = if self.large() { 3 } else { 2 };
+        let start = self.state.frame / n * n;
+        start..(start + n).min(self.count())
+    }
+    fn marker(&self, i: usize, t: &Theme) -> Rect {
+        let x = if self.large() {
+            (i % 3) as f32 * 38. - 38.
+        } else {
+            (i % 2) as f32 * 57. - 28.5
+        };
+        target(
+            self.picture,
+            point(self.picture, x, if self.large() { 33.5 } else { 50. }),
+            t.control_heights.touch,
+        )
+    }
+}
+impl Face for BeeHive {
+    fn refresh(&mut self) {
+        self.state.frame = 0;
+    }
+    fn summary(&self) -> String {
+        let info = self.readings[self.index].lines().join(", ");
+        if self.count() == 0 {
+            return info;
+        }
+        format!("{info}, Frame {}, {}", self.state.frame + 1, self.detail())
+    }
+    fn arrange(&mut self, ctx: &UiContext<'_>) {
+        let t = ctx.theme;
+        let s = t.spacing;
+        let r = self.area;
+        self.picture = if self.small() {
+            top(r, r.height - s.s6)
+        } else if self.large() {
+            top(r, r.height * 0.56)
+        } else {
+            left(r, r.width * 0.55)
+        };
+        if self.small() {
+            if self.count() > 0 {
+                self.controls
+                    .add(0, self.picture, "Next frame", Deed::Press, true);
+            }
+            return;
+        }
+        for i in self.marked() {
+            self.controls.add(
+                i + 2,
+                self.marker(i, t),
+                format!("Frame {}", i + 1),
+                Deed::Pick(i == self.state.frame),
+                true,
+            );
+        }
+        let tray = if self.large() {
+            bottom(r, t.control_heights.touch)
+        } else {
+            right(r, r.width - self.picture.width - s.s2)
+        };
+        if self.count() > 0 {
+            self.controls.add(
+                0,
+                if self.large() {
+                    right(tray, tray.width * 0.48)
+                } else {
+                    bottom(tray, t.control_heights.touch)
+                },
+                "Next frame",
+                Deed::Press,
+                true,
+            );
+        }
+        if self.readings.len() > 1 {
+            self.controls.add(
+                1,
+                if self.large() {
+                    left(tray, tray.width * 0.48)
+                } else {
+                    top(tray, t.control_heights.touch)
+                },
+                "Next colony",
+                Deed::Press,
+                true,
+            );
+        }
+    }
+    fn act(&mut self, a: Act) {
+        if let Act::Press(k) = a {
+            match k {
+                0 => self.state.frame = (self.state.frame + 1) % self.count().max(1),
+                1 => {
+                    self.index = (self.index + 1) % self.readings.len();
+                    self.change = Some(self.index);
+                    self.state.frame = 0;
+                }
+                _ => self.state.frame = k - 2,
+            }
+        }
+    }
+    fn paint_face(&self, c: &mut Canvas<'_>, ctx: &UiContext<'_>) {
+        let t = ctx.theme;
+        let s = t.spacing;
+        let r = self.area;
+        let item = &self.readings[self.index];
+        self.card.paint_picture(c, self.picture, None, t, |c, r| {
+            item.draw(c, r, t, &self.card)
+        });
+        let [honey, _, traffic] = item.lines();
+        let detail = self.detail();
+        if self.small() {
+            value(
+                c,
+                bottom(r, s.s6),
+                &format!("#{}  {detail}", self.state.frame + 1),
+                t,
+                0.5,
+            );
+            return;
+        }
+        for i in self.marked() {
+            let marker = self.marker(i, t).inset(Insets::all(s.s2));
+            let on = i == self.state.frame;
+            let p = &t.palette;
+            c.fill_circle(
+                marker.center(),
+                marker.width * 0.5,
+                if on { p.accent } else { p.surface },
+            );
+            text(
+                c,
+                marker,
+                &(i + 1).to_string(),
+                (t.type_scale.copy, FontWeight::SemiBold),
+                if on { p.accent_text } else { p.text },
+                0.5,
+            );
+        }
+        let panel = if self.large() {
+            bottom(r, r.height - self.picture.height)
+        } else {
+            right(r, r.width - self.picture.width - s.s2)
+        };
+        if self.large() {
+            let line = top(panel, s.s8);
+            title(c, left(line, line.width * 0.48), &honey, t, 0.);
+            note(c, right(line, line.width * 0.52), &traffic, t, 1.);
+            let bars = Rect::new(line.x, line.bottom() + s.s1, line.width, s.s3);
+            let n = self.count().min((bars.width / s.s2) as usize);
+            for i in 0..n {
+                let filled = i * self.count() < n * item.occupied as usize;
+                c.fill_rounded_rect(
+                    column(bars, i, n, s.s1),
+                    CornerRadii::all(t.radii.sm),
+                    if filled {
+                        tone(Tones::new(t, &self.card), 1, 0.68)
+                    } else {
+                        t.palette.field_edge
+                    },
+                );
+            }
+            let label = Rect::new(bars.x, bars.bottom(), bars.width, s.s8);
+            note(
+                c,
+                label,
+                &format!("{} of {} frames occupied", item.occupied, item.frames),
+                t,
+                0.,
+            );
+            value(c, right(label, label.width * 0.38), &self.detail(), t, 1.);
+        } else {
+            value(c, top(panel, panel.height - s.s6), &honey, t, 0.5);
+            note(
+                c,
+                bottom(panel, panel.height - s.s6),
+                &self.detail(),
+                t,
+                0.5,
+            );
+        }
+        let h = t.control_heights.touch;
+        let tray = bottom(panel, h);
+        let colony = if self.large() {
+            left(tray, tray.width * 0.48)
+        } else {
+            top(panel, h)
+        };
+        let frame = if self.large() {
+            right(tray, tray.width * 0.48)
+        } else {
+            tray
+        };
+        if self.controls.has(1) {
+            tile(c, colony, false, t);
+        }
+        value(c, colony, &item.colony, t, 0.5);
+        if self.count() > 0 {
+            tile(c, frame, false, t);
+            note(
+                c,
+                frame,
+                &format!("Frame {} / {}  ›", self.state.frame + 1, item.frames),
+                t,
+                0.5,
+            );
         }
     }
 }

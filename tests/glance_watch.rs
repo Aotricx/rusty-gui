@@ -208,3 +208,79 @@ fn score_changes_count_to_the_localized_total_and_stop() {
     h.widget.set_readings([sample(1700000)]);
     assert!(!h.widget.wants_tick());
 }
+fn touch<W: Widget>(h: &mut HeadlessHost<W>, label: &str, dx: f32, dy: f32) {
+    let r = h
+        .accessibility_tree()
+        .iter()
+        .find(|n| n.label == label)
+        .unwrap()
+        .bounds;
+    let from = r.center();
+    let to = Point::new(from.x + dx, from.y + dy);
+    for (phase, pos) in [
+        (TouchPhase::Started, from),
+        (TouchPhase::Moved, to),
+        (TouchPhase::Ended, to),
+    ] {
+        assert!(
+            h.dispatch(&Event::Touch { id: 2, phase, pos }).handled,
+            "{label}"
+        );
+    }
+    h.layout();
+}
+#[test]
+fn dragging_the_cabin_moves_along_its_own_line() {
+    let mut h = host(SkiArea::new(
+        "Lifts",
+        [SkiLift {
+            name: "Summit".into(),
+            snow: 32,
+            wait: Some(4),
+            position: 40,
+        }],
+    ));
+    touch(&mut h, "Cabin", 170., -40.);
+    assert!(h.accessibility_tree().root.label.contains("100%"));
+    assert_eq!(h.widget.selected(), Some(0));
+}
+#[test]
+fn the_green_changes_the_club_with_the_distance() {
+    let mut h = host(
+        GolfHole::new(
+            "Green",
+            [Approach {
+                hole: 2,
+                par: 3,
+                yards: [95, 120, 135],
+            }],
+        )
+        .with_clubs([("Wedge", 95), ("Iron", 130)]),
+    );
+    touch(&mut h, "Target", 0., 90.);
+    let tree = h.accessibility_tree();
+    assert!(tree.root.label.contains("95 yd") && tree.root.label.contains("Wedge"));
+    let id = tree.iter().find(|n| n.label == "Target").unwrap().id;
+    h.perform_accessibility_action(id, &AccessAction::SetValueNumber(135.));
+    h.layout();
+    assert!(h.accessibility_tree().root.label.contains("Iron"));
+}
+#[test]
+fn pressing_a_comb_reads_its_inspection() {
+    let mut h = host(
+        BeeHive::new(
+            "Colony",
+            [HiveCheck {
+                colony: "Hill".into(),
+                honey: 5.,
+                occupied: 3,
+                frames: 4,
+                traffic: 7,
+            }],
+        )
+        .with_frames([vec!["Brood", "Pollen", "Honey", "Empty"]]),
+    );
+    h.click_on("Frame 2").unwrap();
+    h.layout();
+    assert!(h.accessibility_tree().root.label.contains("Pollen"));
+}

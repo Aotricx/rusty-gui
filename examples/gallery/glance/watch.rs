@@ -77,6 +77,13 @@ pub const SAMPLES: &[(&str, Make)] = &[
                 ]
                 .map(|(hole, par, yards)| Approach { hole, par, yards }),
             )
+            .with_clubs([
+                ("PW", 115),
+                ("9 iron", 130),
+                ("8 iron", 145),
+                ("7 iron", 160),
+                ("6 iron", 175),
+            ])
             .with_size(size)
             .with_state(state),
         )
@@ -98,6 +105,20 @@ pub const SAMPLES: &[(&str, Make)] = &[
                     frames: 10,
                 }),
             )
+            .with_frames([
+                [
+                    "Honey", "Capped", "Brood", "Brood", "Eggs", "Brood", "Pollen", "Honey",
+                    "Empty", "Empty",
+                ],
+                [
+                    "Empty", "Empty", "Pollen", "Brood", "Brood", "Honey", "Empty", "Empty",
+                    "Empty", "Empty",
+                ],
+                [
+                    "Empty", "Honey", "Brood", "Brood", "Eggs", "Brood", "Pollen", "Empty",
+                    "Empty", "Empty",
+                ],
+            ])
             .with_size(size)
             .with_state(state),
         )

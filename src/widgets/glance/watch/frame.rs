@@ -287,3 +287,15 @@ pub(super) fn tile(c: &mut Canvas<'_>, r: Rect, on: bool, t: &Theme) {
         c.stroke_rounded_rect(r, round, t.input_border_width(), p.accent);
     }
 }
+pub(super) fn scale(r: Rect) -> f32 {
+    (r.width / 144.).min(r.height / 100.)
+}
+pub(super) fn point(r: Rect, x: f32, y: f32) -> Point {
+    let k = scale(r);
+    Point::new(r.center().x + x * k, r.center().y + (y - 50.) * k)
+}
+pub(super) fn target(r: Rect, p: Point, d: f32) -> Rect {
+    let x = (p.x - d * 0.5).max(r.x).min(r.right() - d);
+    let y = (p.y - d * 0.5).max(r.y).min(r.bottom() - d);
+    Rect::new(x, y, d, d)
+}
