@@ -154,6 +154,10 @@ pub const SAMPLES: &[(&str, Make)] = &[
                     shutter: "1/250 s".into(),
                 }),
             )
+            .with_histogram([
+                1, 3, 5, 12, 24, 19, 28, 30, 21, 26, 31, 29, 18, 14, 17, 14, 11, 9, 15, 20, 16, 10,
+                9, 11, 17, 14, 10, 6, 4, 3, 1, 1,
+            ])
             .with_size(size)
             .with_state(state),
         )

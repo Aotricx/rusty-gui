@@ -284,3 +284,79 @@ fn pressing_a_comb_reads_its_inspection() {
     h.layout();
     assert!(h.accessibility_tree().root.label.contains("Pollen"));
 }
+
+#[test]
+fn ring_rotation_changes_the_aperture_and_keyboard_steps_back() {
+    let mut h = host(ExposureMeter::new(
+        "Lens",
+        [2.8, 4., 5.6, 8.].map(|aperture| Exposure {
+            aperture,
+            thirds: 0,
+            iso: 200,
+            shutter: "1/125".into(),
+        }),
+    ));
+    let r = h
+        .accessibility_tree()
+        .iter()
+        .find(|n| n.label == "Aperture")
+        .unwrap()
+        .bounds;
+    let top = Point::new(r.center().x, r.y + 4.);
+    let right = Point::new(r.right() - 4., r.center().y);
+    for (phase, pos) in [
+        (TouchPhase::Started, top),
+        (TouchPhase::Moved, right),
+        (TouchPhase::Ended, right),
+    ] {
+        assert!(h.dispatch(&Event::Touch { id: 1, phase, pos }).handled);
+    }
+    assert_eq!(h.widget.take_change(), Some(1));
+    h.press_key(Key::ArrowLeft);
+    assert_eq!(h.widget.take_change(), Some(0));
+}
+
+#[test]
+fn replay_moves_both_axes_and_never_rewrites_the_log() {
+    let mut h = host(FlightHorizon::new(
+        "Replay",
+        [Attitude {
+            time: "10:15".into(),
+            bank: 0,
+            pitch: 0,
+            feet: 3900,
+        }],
+    ));
+    touch(&mut h, "Bank", 32., -22.);
+    let (bank, pitch) = h.widget.attitude().unwrap();
+    assert!(bank > 0 && pitch > 0);
+    assert!(h.widget.wants_tick());
+    h.dispatch(&Event::Tick { dt_ms: 240. });
+    assert!(!h.widget.wants_tick());
+    h.click_on("Recorded attitude").unwrap();
+    assert_eq!(h.widget.attitude(), Some((0, 0)));
+}
+#[test]
+fn turning_the_tuning_knob_previews_static_then_snaps() {
+    let mut h = host(radio());
+    let r = h
+        .accessibility_tree()
+        .iter()
+        .find(|n| n.label == "Tuning knob")
+        .unwrap()
+        .bounds;
+    for (phase, pos) in [
+        (TouchPhase::Started, Point::new(r.center().x, r.y + 3.)),
+        (TouchPhase::Moved, Point::new(r.right() - 3., r.center().y)),
+    ] {
+        h.dispatch(&Event::Touch { id: 4, phase, pos });
+    }
+    h.layout();
+    assert!(h.accessibility_tree().root.label.contains("Static"));
+    h.dispatch(&Event::Touch {
+        id: 4,
+        phase: TouchPhase::Ended,
+        pos: r.center(),
+    });
+    assert_eq!(h.widget.take_change(), Some(1));
+}
