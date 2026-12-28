@@ -29,7 +29,7 @@ impl LiftCar {
         let ink = Tones::new(t, card);
         let (dark, white) = (ink.night(), ink.white());
         let glow = tone(ink, 2, 0.85);
-        let mut f = field(c, r);
+        let mut f = field(c, fit(r, 116.));
         f.rect([-44., 2., 88., 94.], 3., ink.steel(0.43));
         f.rect([-42., 4., 84., 91.], 2., ink.steel(0.92));
         f.rect([-36., 18., 72., 77.], 1., dark);
@@ -116,7 +116,7 @@ impl LockerPickup {
         let ink = Tones::new(t, card);
         let (dark, white) = (ink.night(), ink.white());
         let (blue, light, gold) = (tone(ink, 0, 0.5), tone(ink, 0, 0.72), tone(ink, 1, 0.79));
-        let mut f = field(c, r);
+        let mut f = field(c, fit(r, 118.));
         f.rect([-56., 6., 112., 88.], 3., blue.mix(dark, 0.56));
         f.rect([-55., 5., 111., 5.], 2., light);
         f.rect([36., 16., 16., 34.], 2., ink.steel(0.85));
@@ -188,6 +188,13 @@ impl DiceThrow {
                 (0.6, felt),
                 (1., felt.mix(dark, 0.3)),
             ],
+        );
+        let inlay = r.inset(Insets::all(t.spacing.s2));
+        c.stroke_rounded_rect(
+            inlay,
+            CornerRadii::all(t.radii.xxl).inner(t.spacing.s4),
+            t.border_width(),
+            white.with_alpha(0.28),
         );
         let mut f = field(c, r);
         for (n, (x, y, face, pip)) in self
@@ -275,8 +282,14 @@ impl PinballScore {
         f.rect([-65., 4., 130., 92.], 8., purple);
         f.rect([-62., 6., 124., 29.], 6., dark);
         // Seven segments per reel. The last digit sits against the same stop.
-        let score = format!("{:07}", self.points);
-        let advance = 112. / score.len() as f32;
+        let score = score(self.points);
+        let advance = 112.
+            / score
+                .chars()
+                .map(|d| if d.is_ascii_digit() { 1.0 } else { 0.38 })
+                .sum::<f32>()
+                .max(7.);
+        let mut edge = 56.;
         let segments = [
             ((-3., -9.), (3., -9.)),
             ((4., -8.), (4., -1.)),
@@ -286,11 +299,30 @@ impl PinballScore {
             ((-4., -8.), (-4., -1.)),
             ((-3., 0.), (3., 0.)),
         ];
-        for (i, digit) in score.bytes().enumerate() {
-            let x = -56. + advance * (i as f32 + 0.5);
+        for digit in score.chars().rev() {
+            if !digit.is_ascii_digit() {
+                edge -= advance * 0.38;
+                if !digit.is_whitespace() {
+                    let x = edge + advance * 0.19;
+                    f.dot(x, 28., 1.1, gold);
+                    if digit == ',' {
+                        f.line((x, 28.), (x - 0.9, 30.5), 1.3, gold);
+                    }
+                }
+                continue;
+            }
+            let digit = digit as u8;
+            let x = edge - advance * 0.5;
+            edge -= advance;
             let mask = [63, 6, 91, 79, 102, 109, 125, 7, 127, 111][(digit - b'0') as usize];
             for (bit, &((a, b), (u, v))) in segments.iter().enumerate() {
                 if mask & (1 << bit) != 0 {
+                    f.line(
+                        (x + a, 20. + b),
+                        (x + u, 20. + v),
+                        3.3,
+                        gold.with_alpha(0.16),
+                    );
                     f.line((x + a, 20. + b), (x + u, 20. + v), 2., gold);
                 }
             }
@@ -330,6 +362,7 @@ impl PinballScore {
             let x = i as f32 * 8. - 8.;
             f.dot(x, 40., 3., dark);
             if self.ball as i32 > i {
+                f.dot(x, 40., 4., gold.with_alpha(0.22));
                 f.dot(x, 40., 2., gold);
             }
         }
@@ -341,7 +374,7 @@ impl PinballScore {
 #[derive(Default)]
 struct Throw {
     remaining: f32,
-    history: Vec<usize>,
+    history: Vec<DiceThrow>,
 }
 face!(
     DiceTable,
@@ -349,6 +382,14 @@ face!(
     Throw,
     "Throw the caller's pair of dice by pressing or flicking across the felt."
 );
+impl DiceTable {
+    /// Seed the score slip with the most recent rolls, newest first.
+    #[must_use]
+    pub fn with_history(mut self, rolls: impl IntoIterator<Item = DiceThrow>) -> Self {
+        self.state.history = rolls.into_iter().take(3).collect();
+        self
+    }
+}
 impl Face for DiceTable {
     fn summary(&self) -> String {
         self.readings[self.index].lines().join(", ")
@@ -370,7 +411,9 @@ impl Face for DiceTable {
     }
     fn act(&mut self, a: Act) {
         if matches!(a, Act::Drop(_) | Act::Press(_)) {
-            self.state.history.insert(0, self.index);
+            self.state
+                .history
+                .insert(0, self.readings[self.index].clone());
             self.state.history.truncate(3);
             self.index = (self.index + 1) % self.readings.len();
             self.change = Some(self.index);
@@ -416,23 +459,46 @@ impl Face for DiceTable {
                 1.,
             );
             let tray = bottom(band, band.height - s.s8 - s.s2);
-            for i in 0..3 {
-                let box_r = column(tray, i, 3, s.s2);
-                tile(c, box_r, false, t);
-                if let Some(k) = self.state.history.get(i) {
-                    let old = &self.readings[*k];
-                    note(c, top(box_r, s.s6), &old.player, t, 0.5);
-                    value(
-                        c,
-                        box_r,
-                        &format!("{} + {}", old.dice[0], old.dice[1]),
-                        t,
-                        0.5,
-                    );
-                    note(c, bottom(box_r, s.s6), &old.lines()[0], t, 0.5);
-                } else {
-                    note(c, box_r, &format!("−{}", i + 1), t, 0.5);
+            if self.state.history.is_empty() {
+                note(c, tray, "Tap or flick to throw", t, 0.5);
+            }
+            for (i, old) in self.state.history.iter().enumerate() {
+                let seat = column(tray, i, self.state.history.len(), s.s2);
+                tile(c, seat, false, t);
+                note(c, top(seat, s.s6), &old.player, t, 0.5);
+                let dice = Rect::new(seat.x, seat.y + s.s6, seat.width, seat.height - 2. * s.s6);
+                let ink = Tones::new(t, &self.card);
+                for (j, n) in old.dice.into_iter().enumerate() {
+                    let d = dice.height.min(s.s6);
+                    let mid = dice.center();
+                    let x = mid.x + (j as f32 - 0.5) * (d + s.s1);
+                    let face = Rect::new(x - d * 0.5, mid.y - d * 0.5, d, d);
+                    let bg = if j == 0 {
+                        ink.white()
+                    } else {
+                        tone(ink, 7, 0.52)
+                    };
+                    let fg = if j == 0 { ink.night() } else { ink.white() };
+                    c.fill_rounded_rect(face, CornerRadii::all(t.radii.sm), bg);
+                    for (x, y, min) in [
+                        (-1., -1., 2),
+                        (1., 1., 2),
+                        (-1., 1., 4),
+                        (1., -1., 4),
+                        (-1., 0., 6),
+                        (1., 0., 6),
+                        (0., 0., 1),
+                    ] {
+                        if n >= min && (min != 1 || n % 2 == 1) {
+                            c.fill_circle(
+                                Point::new(face.center().x + d * x * 0.26, mid.y + d * y * 0.26),
+                                d * 0.074,
+                                fg,
+                            );
+                        }
+                    }
                 }
+                note(c, bottom(seat, s.s6), &old.lines()[0], t, 0.5);
             }
         } else {
             let panel = right(r, r.width - self.picture.width - s.s2);
@@ -799,11 +865,41 @@ impl Face for ElevatorCard {
                     car.opening = self.opening();
                 }
                 tile(c, key, k == self.index, t);
-                let scene = top(key, key.height - s.s6).inset(Insets::all(s.s1));
-                self.card
-                    .paint_picture(c, scene, None, t, |c, r| car.draw(c, r, t, &self.card));
+                let mut scene = top(key, key.height - s.s6);
+                if self.large() {
+                    scene = bottom(scene, scene.height - s.s6);
+                    let route = bottom(scene, s.s3);
+                    scene = top(scene, scene.height - s.s4);
+                    let rail = route.inset(Insets::all(s.s1));
+                    let (lo, hi) = (
+                        floors.iter().min().copied().unwrap_or_default(),
+                        floors.iter().max().copied().unwrap_or_default(),
+                    );
+                    let progress = (car.floor as f32 - lo as f32) / (hi as f32 - lo as f32).max(1.);
+                    let pos = Point::new(
+                        rail.x + progress.clamp(0., 1.) * rail.width,
+                        rail.center().y,
+                    );
+                    c.draw_line(
+                        Point::new(rail.x, rail.center().y),
+                        Point::new(rail.right(), rail.center().y),
+                        t.input_border_width(),
+                        t.palette.field_edge,
+                    );
+                    c.fill_circle(pos, s.s1, t.palette.text);
+                }
+                car.draw(c, scene.inset(Insets::all(s.s0_5)), t, &self.card);
                 let text = if self.large() {
-                    car.lines()[1].clone()
+                    car.next.map_or_else(
+                        || {
+                            format!(
+                                "{} · {}",
+                                car.name,
+                                if car.opening > 0 { "Open" } else { "Idle" }
+                            )
+                        },
+                        |f| format!("{} → {f}", car.name),
+                    )
                 } else {
                     format!("{}  {}", car.name, car.floor)
                 };
@@ -886,15 +982,16 @@ impl ParcelLocker {
     }
     fn door(&self, t: &Theme) -> Rect {
         let item = &self.readings[self.index];
+        let grid = fit(self.picture, 118.);
         let center = point(
-            self.picture,
+            grid,
             -39. + 29. * item.column as f32,
             21.5 + 20. * item.row as f32,
         );
         target(
             self.picture,
             center,
-            t.control_heights.touch.max(scale(self.picture) * 24.),
+            t.control_heights.touch.max(scale(grid) * 24.),
         )
     }
     fn status(&self) -> &str {

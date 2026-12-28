@@ -299,3 +299,10 @@ pub(super) fn target(r: Rect, p: Point, d: f32) -> Rect {
     let y = (p.y - d * 0.5).max(r.y).min(r.bottom() - d);
     Rect::new(x, y, d, d)
 }
+
+// Fit a narrower instrument on the common drafting grid, keeping its centre fixed.
+// The same rectangle is used to locate the pointer on its moving parts.
+pub(super) fn fit(r: Rect, span: f32) -> Rect {
+    let width = r.width * 144. / span;
+    Rect::new(r.center().x - width * 0.5, r.y, width, r.height)
+}

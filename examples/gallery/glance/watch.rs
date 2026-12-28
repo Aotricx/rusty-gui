@@ -258,6 +258,15 @@ pub const SAMPLES: &[(&str, Make)] = &[
                     },
                 ),
             )
+            .with_history(
+                [("Ari", 3, [3, 4]), ("Jo", 3, [2, 6]), ("Ari", 2, [5, 5])].map(
+                    |(player, round, dice)| DiceThrow {
+                        player: player.into(),
+                        round,
+                        dice,
+                    },
+                ),
+            )
             .with_size(size)
             .with_state(state),
         )

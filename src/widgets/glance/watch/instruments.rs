@@ -224,7 +224,7 @@ impl Attitude {
         let ink = Tones::new(t, card);
         let (dark, white) = (ink.night(), ink.white());
         let (sky, earth, gold) = (tone(ink, 0, 0.63), tone(ink, 1, 0.5), tone(ink, 3, 0.9));
-        let mut f = field(c, r);
+        let mut f = field(c, fit(r, 106.));
         for (radius, col) in [
             (49., ink.steel(0.4)),
             (48., ink.steel(0.84)),
@@ -254,15 +254,13 @@ impl Attitude {
             });
             f.poly(&band, earth.mix(dark, k * 0.64));
         }
-        for i in 0..4 {
+        for i in 0..3 {
             let angle = (1. - arc / std::f32::consts::PI) * (i as f32 + 1.) * 0.57;
             let cap: [_; 32] = std::array::from_fn(|j| {
                 let a = angle * (j as f32 * 2. / 31. - 1.) * std::f32::consts::FRAC_PI_2;
                 at(41. * a.sin(), -41. * a.cos())
             });
-            if i < 3 {
-                f.poly(&cap, white.with_alpha(0.08));
-            }
+            f.poly(&cap, white.with_alpha(0.08));
         }
         f.line(ground[0], ground[47], 1.2, white);
         for i in -10..=10 {
@@ -320,7 +318,7 @@ impl Exposure {
         let ink = Tones::new(t, card);
         let dark = ink.night();
         let (mint, red) = (tone(ink, 2, 0.78), tone(ink, 7, 0.65));
-        let mut f = field(c, r);
+        let mut f = field(c, fit(r, 94.));
         for (radius, col) in [
             (40., ink.steel(0.6)),
             (39., dark),
@@ -329,6 +327,17 @@ impl Exposure {
             (32., ink.steel(0.55)),
         ] {
             f.dot(0., 41., radius, col);
+        }
+        // The catch light follows the brushed rim.
+        for i in 0..52 {
+            let a = i as f32 * TAU / 52.;
+            let (s, c) = a.sin_cos();
+            f.line(
+                (s * 40., 41. - c * 40.),
+                (s * 41., 41. - c * 41.),
+                1.5,
+                ink.steel(0.5 + c * 0.45),
+            );
         }
         let hole = (32. / self.aperture.max(1.)).clamp(2., 27.);
         for i in 0..9 {
@@ -368,9 +377,12 @@ impl Exposure {
                 ink.steel(0.9),
             );
         }
+        let a = self.aperture.max(1.).log2() * std::f32::consts::PI;
+        let (sn, cs) = a.sin_cos();
+        f.dot(sn * 37., 41. - cs * 37., 2.3, mint);
         f.dot(0., 3., 1.5, red);
         for i in -9..=9 {
-            let x = i as f32 * 6.;
+            let x = i as f32 * 4.8;
             f.line(
                 (x, 96.),
                 (x, if i % 3 == 0 { 89. } else { 93. }),
@@ -378,7 +390,7 @@ impl Exposure {
                 t.palette.muted,
             );
         }
-        let x = self.thirds.clamp(-9, 9) as f32 * 6.;
+        let x = self.thirds.clamp(-9, 9) as f32 * 4.8;
         f.poly(
             &[(x - 4., 84.), (x + 4., 84.), (x, 91.)],
             if self.thirds == 0 { mint } else { red },
@@ -452,7 +464,7 @@ impl Face for RadioDial {
         } else {
             band.y
         };
-        let band = Rect::new(r.x, y, r.width, h);
+        let band = Rect::new(r.center().x - scale(r) * 60., y, scale(r) * 120., h);
         let deed = Deed::Turn(
             [self.index as f64, 0., (self.readings.len() - 1) as f64, 1.],
             self.summary(),
@@ -620,8 +632,9 @@ impl Face for ExposureMeter {
         } else {
             left(a, a.width * 0.52)
         };
-        let k = scale(self.picture);
-        let center = point(self.picture, 0., 41.);
+        let grid = fit(self.picture, 94.);
+        let k = scale(grid);
+        let center = point(grid, 0., 41.);
         let ring = target(self.picture, center, (k * 82.).max(t.control_heights.touch));
         self.controls.add(
             0,
@@ -729,15 +742,12 @@ impl Face for ExposureMeter {
         {
             value(c, column(band, i, 3, s.s2), label, t, 0.5);
         }
+        let pane = pane.inset(Insets::all(s.s1));
         let bins = &self.state.histogram;
         if bins.is_empty() {
-            note(
-                c,
-                pane,
-                "Shutter          Sensitivity          Meter",
-                t,
-                0.5,
-            );
+            for (i, label) in ["Shutter", "Sensitivity", "Meter"].iter().enumerate() {
+                note(c, column(pane, i, 3, s.s2), label, t, 0.5);
+            }
         } else {
             let max = bins.iter().copied().max().unwrap_or(1).max(1);
             let ink = Tones::new(t, &self.card);
@@ -835,7 +845,7 @@ impl Face for FlightHorizon {
         let ball = target(
             self.picture,
             self.picture.center(),
-            scale(self.picture) * 100.,
+            scale(fit(self.picture, 106.)) * 100.,
         );
         self.controls.add(
             0,
@@ -868,7 +878,7 @@ impl Face for FlightHorizon {
             if self.large() {
                 right(top(panel, h), panel.width * 0.48)
             } else {
-                left(keys, keys.width * 0.47)
+                column(keys, 0, 2, s.touch_gap)
             },
             "Recorded attitude",
             Deed::Press,
@@ -890,7 +900,7 @@ impl Face for FlightHorizon {
             } else {
                 self.controls.add(
                     3,
-                    right(keys, keys.width * 0.47),
+                    column(keys, 1, 2, s.touch_gap),
                     "Next sample",
                     Deed::Press,
                     true,
@@ -952,7 +962,7 @@ impl Face for FlightHorizon {
             }
             Act::Drag(k, p) => {
                 let (origin, b, v) = *self.state.start.get_or_insert((p, bank, pitch));
-                let scale = scale(self.picture);
+                let scale = scale(fit(self.picture, 106.));
                 if k == 0 {
                     (
                         (b as f32 + (p.x - origin.x) / scale * 1.8).clamp(-180., 180.) as i16,
@@ -1002,7 +1012,13 @@ impl Face for FlightHorizon {
         if self.large() {
             let band = Rect::new(r.x, self.picture.bottom(), r.width, s.s8);
             note(c, left(band, r.width * 0.32), "REPLAY", t, 0.);
-            title(c, column(band, 1, 3, 0.), &angle, t, 0.5);
+            value(
+                c,
+                Rect::new(band.x + r.width * 0.26, band.y, r.width * 0.48, band.height),
+                &angle,
+                t,
+                0.5,
+            );
             note(
                 c,
                 right(band, r.width * 0.32),

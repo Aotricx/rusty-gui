@@ -107,8 +107,8 @@ fn every_instrument_fits_and_only_live_instruments_take_input() {
                         ] {
                             let live = state.is_live();
                             let ideal = size.ideal_size();
-                            let w = if compact && size != GlanceSize::Small {
-                                296
+                            let w = if compact {
+                                if size == GlanceSize::Small { 138 } else { 296 }
                             } else {
                                 ideal.width as u32
                             };
@@ -126,7 +126,24 @@ fn every_instrument_fits_and_only_live_instruments_take_input() {
                             assert!(issues.is_empty(), "{name} {size:?} {issues:#?}");
                             assert!(!h.widget.wants_tick());
                             let tree = h.accessibility_tree();
-                            let count = tree.iter().filter(|n| n.interactive).count();
+                            let controls =
+                                tree.iter().filter(|n| n.interactive).collect::<Vec<_>>();
+                            let count = controls.len();
+                            if compact {
+                                for (idx, first) in controls.iter().enumerate() {
+                                    for other in &controls[idx + 1..] {
+                                        let (a, b) = (first.bounds, other.bounds);
+                                        let gap = (a.x - b.right())
+                                            .max(b.x - a.right())
+                                            .max(a.y - b.bottom())
+                                            .max(b.y - a.bottom());
+                                        assert!(
+                                            gap + 0.01 >= theme.spacing.touch_gap,
+                                            "{name} {size:?}: {first:?}, {other:?}"
+                                        );
+                                    }
+                                }
+                            }
                             assert_eq!(count > 0, live, "{name} {size:?}");
                             if size == GlanceSize::Small {
                                 assert!(count <= 1, "{name}");

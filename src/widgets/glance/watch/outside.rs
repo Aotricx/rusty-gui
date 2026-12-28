@@ -356,7 +356,7 @@ impl HiveCheck {
                 f.line((x - 6., y - 3.), (x, y - 6.), 1.7, white.with_alpha(0.44));
             }
         }
-        for (i, (x, y, a)) in [(-31., 32., 0.5), (34., 64., -0.8), (-15., 76., 0.25)]
+        for (i, (x, y, a)) in [(-31., 26., 0.5), (34., 74., -0.8), (-15., 76., 0.25)]
             .into_iter()
             .enumerate()
         {
@@ -852,13 +852,13 @@ impl BeeHive {
     }
     fn marker(&self, i: usize, t: &Theme) -> Rect {
         let x = if self.large() {
-            (i % 3) as f32 * 38. - 38.
+            (i % 3) as f32 * 38. - 47.5
         } else {
             (i % 2) as f32 * 57. - 28.5
         };
         target(
             self.picture,
-            point(self.picture, x, if self.large() { 33.5 } else { 50. }),
+            point(self.picture, x, 50.),
             t.control_heights.touch,
         )
     }
