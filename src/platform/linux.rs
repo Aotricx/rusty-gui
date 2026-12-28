@@ -2201,7 +2201,16 @@ mod x11 {
                         }
                     }
                 }
-                let start = panel.is_none().then(|| window.take_start()).flatten();
+                let start = panel
+                    .is_none()
+                    .then(|| {
+                        let passive = settings
+                            .handle
+                            .as_ref()
+                            .is_some_and(|h| h.take_passive_start());
+                        window.take_start(passive)
+                    })
+                    .flatten();
                 window.bare();
                 (x.XMapWindow)(display, id);
                 if let Some(start) = start {
@@ -4603,6 +4612,25 @@ mod x11 {
             open(&mut windows);
             windows.close_finished();
             assert_eq!(windows.ids(), [id], "only the first one is gone");
+        }
+
+        #[test]
+        fn a_background_restart_leaves_the_keyboard_where_it_is() {
+            if std::env::var_os("DISPLAY").is_none() {
+                return;
+            }
+            let mut windows = X11WindowExecutor::connect().expect("display");
+            let handle = crate::platform::WindowHandle::new();
+            handle.open_without_focus();
+            let settings = WindowSettings {
+                handle: Some(handle),
+                ..WindowSettings::default()
+            };
+            let content = WindowContent::Widget(Box::new(crate::TextBox::new()));
+            windows.open_content(settings, content).expect("window");
+            let window = &windows.slots[0].window;
+            let time = window.atom(c"_NET_WM_USER_TIME");
+            assert_eq!(window.c.longs(window.id, time), [0]);
         }
 
         /// Runs only where there is a display. The second start of an app asks for the maximized

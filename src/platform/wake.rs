@@ -46,6 +46,8 @@ struct State {
     capture: bool,
     frame: Option<Arc<Pixmap>>,
     maximized: bool,
+    #[cfg(target_os = "linux")]
+    passive_start: bool,
 }
 
 #[derive(Default)]
@@ -264,6 +266,19 @@ impl WindowHandle {
     /// call this on the UI thread after [`Self::drain`] and apply the result natively.
     pub fn take_updates(&self) -> WindowUpdates {
         std::mem::take(&mut self.lock().pending)
+    }
+
+    /// Ask the Linux desktop to leave the keyboard in the current application when
+    /// opening this window, for example after an automatic update. Call before opening.
+    /// The window manager decides whether to honor the request.
+    #[cfg(target_os = "linux")]
+    pub fn open_without_focus(&self) {
+        self.lock().passive_start = true;
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(in crate::platform) fn take_passive_start(&self) -> bool {
+        std::mem::take(&mut self.lock().passive_start)
     }
 
     /// Whether the window was asked to be maximized before it opened. A backend that can open it
