@@ -1,6 +1,5 @@
 use super::{
-    Act, Controls, Deed, Tone, button, draw_lines, lines_height, middle, part_access, plate, ring,
-    wrap,
+    Act, Controls, Deed, Tone, button, draw_lines, middle, part_access, plate, ring, wrap,
 };
 use crate::scene::ImageData;
 use crate::widgets::{draw_icon, line_label};
@@ -354,24 +353,50 @@ impl Basket {
     fn side(ctx: &UiContext<'_>) -> f32 {
         ctx.theme.spacing.s8 * if ctx.compact { 2.25 } else { 2.5 }
     }
-    fn item_height(&self, item: &BasketItem, wide: f32, ctx: &UiContext<'_>) -> f32 {
+    // Short notes stay beside the stepper. Give a longer one the width of the item.
+    fn note_below(item: &BasketItem, wide: f32, ctx: &UiContext<'_>) -> bool {
+        let t = ctx.theme;
+        let room = wide
+            - Self::inset(item, ctx)
+            - 2. * Self::step_height(ctx)
+            - t.spacing.s8
+            - t.spacing.s3;
+        !item.note.is_empty()
+            && (item.note.contains('\n')
+                || font::measure_text(&item.note, t.type_scale.label, FontWeight::Medium).width
+                    > room)
+    }
+    // Height of the item and the space under its stepper.
+    fn item_heights(&self, item: &BasketItem, wide: f32, ctx: &UiContext<'_>) -> (f32, f32) {
         let (t, s) = (ctx.theme, ctx.theme.spacing);
         if item.removed {
-            return ctx.control_height();
+            return (ctx.control_height(), 0.);
         }
-        let price = self.price_width(item, t);
-        let words = wide - Self::inset(item, ctx) - price - s.s2;
+        let column = wide - Self::inset(item, ctx);
+        let words = column - self.price_width(item, t) - s.s2;
         let name = wrap(&item.name, (t.type_scale.copy, FontWeight::SemiBold), words);
-        let mut high = lines_height(&name, 2);
+        let mut high = name.size.height;
         if !item.text.is_empty() {
-            high += font::line_height(t.type_scale.copy);
+            high += wrap(&item.text, (t.type_scale.copy, FontWeight::Regular), column)
+                .size
+                .height;
         }
+        let below = if Self::note_below(item, wide, ctx) {
+            s.s2 + wrap(&item.note, (t.type_scale.label, FontWeight::Medium), wide)
+                .size
+                .height
+        } else {
+            0.
+        };
         let picture = if item.picture().is_some() {
             Self::side(ctx)
         } else {
             0.
         };
-        (high + s.s2 + Self::step_height(ctx)).max(picture)
+        (
+            (high + s.s2 + Self::step_height(ctx)).max(picture) + below,
+            below,
+        )
     }
     fn step_height(ctx: &UiContext<'_>) -> f32 {
         ctx.control_height()
@@ -403,7 +428,7 @@ impl Basket {
         let items: f32 = self
             .items
             .iter()
-            .map(|i| self.item_height(i, wide, ctx) + gap)
+            .map(|i| self.item_heights(i, wide, ctx).0 + gap)
             .sum();
         let extras = self.extras.len() as f32 * Self::extra_height(t);
         let pay = if self.pay.is_empty() {
@@ -441,7 +466,7 @@ impl Widget for Basket {
         let step = Self::step_height(ctx);
         for i in 0..self.items.len() {
             let item = &self.items[i];
-            let high = self.item_height(item, r.width, ctx);
+            let (high, below) = self.item_heights(item, r.width, ctx);
             let at = Rect::new(r.x, y, r.width, high);
             y += high + s.s4 * 2.;
             let name = |words: &str| words.replace("{}", &item.name);
@@ -461,7 +486,7 @@ impl Widget for Basket {
                 words = name(&self.words.removed);
             } else {
                 let x = at.x + Self::inset(item, ctx);
-                let less = Rect::new(x, at.bottom() - step, step, step);
+                let less = Rect::new(x, at.bottom() - below - step, step, step);
                 let count = s.s8;
                 let more = Rect::new(less.right() + count, less.y, step, step);
                 let less_name = if item.count > 1 {
@@ -668,16 +693,17 @@ impl Basket {
         let price = self.price_width(item, t);
         let words_wide = r.right() - x - price - s.s2;
         let name = wrap(&item.name, (size, FontWeight::SemiBold), words_wide);
-        let high = lines_height(&name, 2);
+        let high = name.size.height;
         let at = Rect::new(x, r.y, words_wide, high);
-        draw_lines(c, &name, at, 2, p.text);
+        draw_lines(c, &name, at, name.lines.len(), p.text);
         let line = font::line_height(size);
         let sum = (self.money)(item.sum());
         let at = Rect::new(r.right() - price, r.y, price, line);
         super::text(c, at, &sum, (size, FontWeight::SemiBold), p.text, 1.);
         if !item.text.is_empty() {
-            let at = Rect::new(x, r.y + high, r.right() - x, line);
-            line_label(c, at, &item.text, size, FontWeight::Regular, p.muted, false);
+            let detail = wrap(&item.text, (size, FontWeight::Regular), r.right() - x);
+            let at = Rect::new(x, r.y + high, r.right() - x, detail.size.height);
+            draw_lines(c, &detail, at, detail.lines.len(), p.muted);
         }
         // Minus, how many, plus.
         let (less, more) = (i * 4 + LESS, i * 4 + MORE);
@@ -703,12 +729,23 @@ impl Basket {
         let at = Rect::new(a.right(), a.y, b.x - a.right(), a.height);
         let count = item.count.to_string();
         line_label(c, at, &count, size, FontWeight::SemiBold, p.text, true);
-        if !item.note.is_empty() {
+        let size = t.type_scale.label;
+        if Self::note_below(item, r.width, ctx) {
+            let words = wrap(&item.note, (size, FontWeight::Medium), r.width);
+            let at = Rect::new(r.x, frame.bottom() + s.s2, r.width, words.size.height);
+            draw_lines(c, &words, at, words.lines.len(), p.warning);
+        } else if !item.note.is_empty() {
             let x = frame.right() + s.s3;
             let at = Rect::new(x, a.y, (r.right() - x).max(0.), a.height);
-            let ink = p.warning;
-            let size = t.type_scale.label;
-            line_label(c, at, &item.note, size, FontWeight::Medium, ink, false);
+            line_label(
+                c,
+                at,
+                &item.note,
+                size,
+                FontWeight::Medium,
+                p.warning,
+                false,
+            );
         }
     }
     /// The total at the right. Digits that changed roll in: up for more, down for less.

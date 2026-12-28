@@ -172,3 +172,31 @@ fn a_basket_item_without_a_photo_uses_the_whole_row() {
         "{words:?}"
     );
 }
+
+#[test]
+fn a_basket_keeps_the_whole_order_deadline_above_the_next_item() {
+    let deadline = "Order before 9:45 tomorrow morning";
+    let basket = Basket::new([
+        BasketItem::new("tent", "Ridge tent for two", 18900)
+            .with_picture(std::sync::Arc::new(scene::ImageData::from_solid(
+                4,
+                3,
+                Color::WHITE,
+            )))
+            .with_text("Moss, light ground sheet")
+            .with_note(deadline),
+        BasketItem::new("tea", "Tea", 200),
+    ]);
+    let phone = phone(basket, 320., 2.);
+    let words = phone.words();
+    let tea = phone.place("Tea").expect("next item");
+    let before = words
+        .iter()
+        .filter(|w| w.2 < tea)
+        .map(|w| w.0.trim())
+        .collect::<Vec<_>>();
+    let drawn = before.join(" ");
+    for text in ["Ridge tent for two", "Moss, light ground sheet", deadline] {
+        assert!(drawn.contains(text), "{words:?}");
+    }
+}
