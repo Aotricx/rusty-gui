@@ -327,6 +327,46 @@ fn a_meeting_stands_right_in_every_size_and_state_through_the_day() {
     });
 }
 
+/// "Until 11:25" stood on the Join button for a person with large text.
+#[test]
+fn the_words_of_a_meeting_stand_above_its_button_in_large_text() {
+    use rusty_gui::scene::Primitive;
+    let date = work()[0].date();
+    let review = Meeting::new("review", "Design review", date, 625, 685).unwrap();
+    for (scale, online) in [1., 1.25, 1.385, 1.5, 2.]
+        .into_iter()
+        .flat_map(|scale| [(scale, true), (scale, false)])
+    {
+        let mut meeting = review.clone();
+        if online {
+            meeting = meeting.online();
+        }
+        let card = NextMeeting::new(650, [meeting]).with_size(GlanceSize::Medium);
+        let theme = Theme::default_dark().with_text_scale(scale);
+        let mut h =
+            HeadlessHost::new(card, theme, 340, 160, 1., false).with_padding(Insets::all(0.));
+        h.layout();
+        pass(&mut h, 1);
+        let tree = h.accessibility_tree();
+        let button = tree.iter().find(|n| n.label == "Join");
+        let end = button.map_or(160. - 16., |n| n.bounds.y);
+        assert_eq!(end < 144., online);
+        let scene = h.record_scene();
+        let runs = scene.commands.iter().filter_map(|c| match &c.primitive {
+            Primitive::TextRun(run) => Some(run),
+            _ => None,
+        });
+        for words in ["Now", "Design review", "Until"] {
+            let run = runs.clone().find(|run| run.text.starts_with(words));
+            let run = run.unwrap_or_else(|| panic!("{scale}: no {words}"));
+            assert!(!run.text.contains('…'), "{scale}: {}", run.text);
+            let bottom = run.origin.y + run.font_size * 1.2;
+            assert!(bottom <= end, "{scale}: {} {bottom} {end}", run.text);
+        }
+        assert!(h.audit().is_empty(), "{scale}: {:#?}", h.audit());
+    }
+}
+
 #[test]
 fn the_card_says_when_to_leave_and_then_shows_what_comes_next() {
     let size = GlanceSize::Large;

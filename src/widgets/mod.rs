@@ -202,7 +202,9 @@ fn usual_size(size: f32, theme: &Theme) -> Option<f32> {
         (now.display, usual.display),
     ];
     let same = sizes.iter().find(|(now, _)| (now - size).abs() < 0.01);
-    Some(same.map_or(size * usual.copy / now.copy, |(_, usual)| *usual))
+    // A size of its own does not get smaller than the smallest of the theme.
+    let own = (size * usual.copy / now.copy).max(size.min(usual.meta));
+    Some(same.map_or(own, |(_, usual)| *usual))
 }
 
 /// The size in which all of `parts`, each a text and the width it has, are whole. Larger text than

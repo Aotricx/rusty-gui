@@ -4,6 +4,8 @@
 
 - **[`MuscleMap`](docs/site/glance-daily.md#musclemap) shows a real body**: one outline with hands and feet, and each muscle in its parts, such as the heads of the thigh and the rows of the belly. The large card says what the colors mean, the muscle below the pointer lights up, and one line goes around the chosen one.
 - **Captions stay whole in large text.** With `Theme::with_text_scale` above 1, the caption of a button, switch, select, menu, model picker, tab or segment and the words on a glance card get smaller, down to their usual size, before they are cut. Tabs and segments of one row keep one size. At the usual text size nothing changes, and no caller has to do anything.
+- **The title of an `EmptyState` and of a `Notice` is whole in a narrow place.** It takes more lines there instead of ending in an ellipsis.
+- The words of a medium `NextMeeting` card stay above its button in large text. "Until 11:15" stood on **Join**.
 - On Windows the first WebP or AVIF picture after a start is shown. While Windows was still starting its decoder, the picture was refused as an unknown format.
 - **[Text is read aloud](docs/site/read-aloud.md)** by the voices of macOS, Windows and Linux: `platform::speech::Speaker` lists them, speaks, stops at once and says which word it is at. `spoken_text` turns Markdown into words worth hearing. The new example is `read_aloud`.
 - **A window on Windows keeps the `min_size` its program names**, also on a screen with another scale. The person could pull it smaller before. On half a screen that is narrower, the window begins at the edge and is as wide as it needs. With large text it never needs more than the screen has.

@@ -261,6 +261,35 @@ impl NextMeeting {
         crate::untrusted::display_text(&parts.join(", ")).into_owned()
     }
 
+    /// The sizes of the value and of the names in the medium layout, and the height of its button.
+    /// Large text gets smaller, down to its usual size, until its lines stand above the button.
+    fn medium(&self, high: f32, t: &Theme) -> (f32, f32, f32) {
+        let (s, a) = (t.spacing, t.type_scale);
+        let usual = |size: f32| crate::widgets::usual_size(size, t).map_or(size, |u| u.min(size));
+        let least = (usual(a.display), usual(a.copy));
+        let lines = |(value, name): (f32, f32)| {
+            font::line_height(value) + 2. * (s.s0_5 + font::line_height(name))
+        };
+        let mut button = 0.;
+        let mut room = high;
+        if self.go().is_some() {
+            let sm = t.control_heights.sm;
+            let small = sm.min(crate::ControlHeights::default().sm);
+            button = sm.min(high - lines(least) - s.s1).max(small);
+            room -= button + s.s1;
+        }
+        const STEPS: u8 = 16;
+        let part = |small: f32, large: f32, step: u8| {
+            small + (large - small) * f32::from(step) / f32::from(STEPS)
+        };
+        let sizes = (0..=STEPS)
+            .rev()
+            .map(|step| (part(least.0, a.display, step), part(least.1, a.copy, step)));
+        let fits = sizes.into_iter().find(|sizes| lines(*sizes) <= room);
+        let (value, name) = fits.unwrap_or(least);
+        (value, name, button)
+    }
+
     fn arrange(&mut self, r: Rect, ctx: &UiContext<'_>) {
         let t = ctx.theme;
         let (s, a) = (t.spacing, t.type_scale);
@@ -293,10 +322,11 @@ impl NextMeeting {
                 let left = (area.width * 0.52).round();
                 picture = Rect::new(area.x + left, area.y, area.width - left, area.height);
                 let wide = picture.x - s.s3 - inner.x;
-                title = Rect::new(inner.x, inner.y, wide, font::line_height(a.display));
-                detail = Rect::new(inner.x, title.bottom() + s.s0_5, wide, copy);
+                let (value, name, high) = self.medium(inner.height, t);
+                title = Rect::new(inner.x, inner.y, wide, font::line_height(value));
+                let y = title.bottom() + s.s0_5;
+                detail = Rect::new(inner.x, y, wide, font::line_height(name));
                 if go.is_some() {
-                    let high = t.control_heights.sm;
                     self.button = Rect::new(inner.x, inner.bottom() - high, wide, high);
                 }
             }
@@ -627,16 +657,17 @@ impl NextMeeting {
                 self.card.paint_detail(c, detail, name, a.meta, p.muted, t);
             }
             GlanceSize::Medium => {
+                let (big, copy, _) = self.medium(self.card.content(t).height, t);
                 let value = self.value();
-                let wide = font::measure_text(&value, a.display, bold).width;
+                let wide = font::measure_text(&value, big, bold).width;
                 let size = if wide > title.width {
-                    a.heading
+                    a.heading.min(big)
                 } else {
-                    a.display
+                    big
                 };
                 text(c, t, title, &value, (size, bold), ink, 0.);
                 let name = m.map_or(free, |m| &m.title);
-                text(c, t, detail, name, (a.copy, FontWeight::Medium), p.text, 0.);
+                text(c, t, detail, name, (copy, FontWeight::Medium), p.text, 0.);
                 let mut row = Rect::new(
                     detail.x,
                     detail.bottom() + s.s0_5,
@@ -645,7 +676,7 @@ impl NextMeeting {
                 );
                 let news = m.map(|m| {
                     let news = self.news(m);
-                    let wide = font::measure_text(&news, a.copy, FontWeight::Regular).width;
+                    let wide = font::measure_text(&news, copy, FontWeight::Regular).width;
                     if wide > row.width && news == Self::span(m) {
                         // The beginning is in the line above already.
                         return (self.words.ends)(&crate::locale::current().minutes(m.end));
@@ -653,12 +684,17 @@ impl NextMeeting {
                     news
                 });
                 let news = news.unwrap_or_default();
-                self.card.paint_detail(c, row, &news, a.copy, muted, t);
+                self.card.paint_detail(c, row, &news, copy, muted, t);
                 row.y += row.height + s.s0_5;
                 let also = m.and_then(|m| self.also(m));
-                let room = self.button.is_empty() || row.bottom() <= self.button.y;
+                let end = if self.button.is_empty() {
+                    self.card.content(t).bottom()
+                } else {
+                    self.button.y
+                };
+                let room = row.bottom() <= end;
                 if let Some(also) = also.filter(|_| room && state.is_live()) {
-                    text(c, t, row, &also, regular, muted, 0.);
+                    text(c, t, row, &also, (copy, regular.1), muted, 0.);
                 }
             }
             GlanceSize::Large => {
