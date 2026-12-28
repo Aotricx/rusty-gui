@@ -881,3 +881,36 @@ fn no_card_asks_more_of_a_phone_than_it_can_do_in_a_frame() {
     }
     assert!(over.is_empty(), "too much for a phone: {over:?}");
 }
+
+#[test]
+fn a_night_of_sleep_sends_one_gradient_per_change_of_stage() {
+    let (_, make) = gallery::glance::samples()
+        .into_iter()
+        .find(|(name, _)| *name == "sleep")
+        .unwrap();
+    for theme in [Theme::default_light(), Theme::default_dark()] {
+        for (width, compact) in [(320., true), (390., true), (900., false)] {
+            let mut app =
+                PortableHost::new(make(GlanceSize::Large, GlanceState::Live), theme.clone());
+            app.resize(width, 340., 3., compact);
+            app.frame();
+            for _ in 0..20 {
+                app.event(0, 0., 0., 16., 0., 0);
+                app.frame();
+            }
+            assert!(app.host.audit().is_empty(), "{:?}", app.host.audit());
+            let data = app.data();
+            let (mut at, mut count) = (4, 0);
+            while at < data.len() {
+                at += u32::from_le_bytes(data[at + 4..at + 8].try_into().unwrap()) as usize;
+                count += 1;
+            }
+            // Nineteen phases, each with a glow, a connector and a bar, plus labels and card.
+            assert!(
+                count < 100 && data.len() < 10 * 1024,
+                "{count} commands, {} bytes",
+                data.len()
+            );
+        }
+    }
+}

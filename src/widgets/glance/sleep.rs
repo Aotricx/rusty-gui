@@ -306,14 +306,22 @@ impl SleepNight {
             let x = snap(edges[i] - thread * 0.5);
             let pull = weight(i - 1).min(weight(i));
             let steps = ((bottom - top) / 2.).ceil().max(1.);
-            for step in 0..steps as usize {
-                let at = |s: usize| snap(top + (bottom - top) * s as f32 / steps);
+            // Keep the original snapped steps, but send the whole thread as one column.
+            let rows = ((bottom - top) * scale).round() as usize;
+            let piece = Rect::new(x, top, thread, bottom - top);
+            let mut step = 0;
+            reading::stripes(c, piece, (rows, true), |row| {
+                let middle = top + (row as f32 + 0.5) / scale;
+                while step + 1 < steps as usize
+                    && middle >= snap(top + (bottom - top) * (step + 1) as f32 / steps)
+                {
+                    step += 1;
+                }
                 let level = high + (low - high) * (step as f32 + 0.5) / steps;
                 let upper = (level.floor() as usize).min(LEVELS - 2);
                 let ink = tones[upper].mix(tones[upper + 1], level - upper as f32);
-                let piece = Rect::new(x, at(step), thread, at(step + 1) - at(step));
-                c.fill_rect(piece, paper.mix(ink, pull));
-            }
+                paper.mix(ink, pull)
+            });
         }
         for (i, (stage, _)) in self.phases.iter().enumerate() {
             let level = stage.level();

@@ -270,7 +270,7 @@ pub(super) fn stripes(
     c: &mut Canvas<'_>,
     r: Rect,
     (count, down): (usize, bool),
-    ink: impl Fn(usize) -> Color,
+    mut ink: impl FnMut(usize) -> Color,
 ) {
     if count == 0 || r.is_empty() {
         return;
