@@ -2890,15 +2890,26 @@ mod x11 {
             MAP => keyboard.off_screen = false,
             _ => {}
         }
-        let told = kind != BUTTON_PRESS && std::mem::take(&mut keyboard.pressed);
         match kind {
-            FOCUS_IN if !keyboard.off_screen && !told => _ = host.dispatch(Event::FocusGained),
-            MAP if back && keyboard.never => _ = host.dispatch(Event::FocusGained),
-            BUTTON_PRESS if host.input.blurred && !keyboard.never => {
-                keyboard.pressed = true;
+            FOCUS_IN if !keyboard.off_screen && !keyboard.focused => {
+                keyboard.focused = true;
                 host.dispatch(Event::FocusGained);
             }
-            FOCUS_OUT | UNMAP if !host.input.blurred => _ = host.dispatch(Event::FocusLost),
+            MAP if back && keyboard.never => _ = host.dispatch(Event::FocusGained),
+            BUTTON_PRESS if !keyboard.never => {
+                // A new host starts unblurred. Its first FocusIn can still arrive
+                // between down and up and would cancel the pending click.
+                keyboard.focused = true;
+                if host.input.blurred {
+                    host.dispatch(Event::FocusGained);
+                }
+            }
+            FOCUS_OUT | UNMAP => {
+                keyboard.focused = false;
+                if !host.input.blurred {
+                    host.dispatch(Event::FocusLost);
+                }
+            }
             _ => {}
         }
     }
@@ -2908,8 +2919,8 @@ mod x11 {
     struct Keyboard {
         /// Taken off the screen, as most desktops do with a minimized or hidden window.
         off_screen: bool,
-        /// A press brought the focus, and the desktop has not said so yet.
-        pressed: bool,
+        /// A press or the desktop has already told the widgets they have focus.
+        focused: bool,
         /// A panel that takes no focus.
         never: bool,
     }
@@ -4393,6 +4404,13 @@ mod x11 {
                 // SAFETY: the member of these kinds of event.
                 unsafe { event.input }
             };
+            // On the first click after launch there was no earlier FocusOut.
+            follow_focus(&mut host, &mut keyboard, BUTTON_PRESS);
+            button(&mut host, press(BUTTON_PRESS), &mut last);
+            follow_focus(&mut host, &mut keyboard, FOCUS_IN);
+            button(&mut host, press(BUTTON_RELEASE), &mut last);
+            assert_eq!(clicks.replace(0), 1, "first press on a new window");
+
             // The focus comes between press and release, before the press, or after the release.
             for (nth, order) in [
                 [BUTTON_PRESS, FOCUS_IN, BUTTON_RELEASE],
@@ -4412,14 +4430,14 @@ mod x11 {
                     }
                 }
                 assert_eq!(clicks.get(), nth + 1, "{order:?}");
-                assert!(!host.input.blurred && !keyboard.pressed, "{order:?}");
+                assert!(!host.input.blurred && keyboard.focused, "{order:?}");
             }
             // A panel such as the jar takes no focus: a press on it means none, and it works again
             // after it was away.
             keyboard.never = true;
             follow_focus(&mut host, &mut keyboard, UNMAP);
             follow_focus(&mut host, &mut keyboard, BUTTON_PRESS);
-            assert!(host.input.blurred && !keyboard.pressed);
+            assert!(host.input.blurred && !keyboard.focused);
             follow_focus(&mut host, &mut keyboard, MAP);
             button(&mut host, press(BUTTON_PRESS), &mut last);
             button(&mut host, press(BUTTON_RELEASE), &mut last);
