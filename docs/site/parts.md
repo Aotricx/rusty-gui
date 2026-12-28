@@ -207,7 +207,7 @@ if times.take_change() {
 
 ## VariantPicker
 
-One choice from each group, such as color, size and extras, with what is sold out in each combination.
+One choice from each group, such as color, size and extras, with what is sold out in each combination. When space is short, the whole stock notice wraps above the alternatives.
 
 ```shot
 name: widget-variant-picker

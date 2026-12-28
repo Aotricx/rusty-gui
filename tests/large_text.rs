@@ -200,3 +200,22 @@ fn a_basket_keeps_the_whole_order_deadline_above_the_next_item() {
         assert!(drawn.contains(text), "{words:?}");
     }
 }
+
+#[test]
+fn a_sold_out_combination_still_explains_the_alternatives() {
+    let picker = VariantPicker::new([
+        VariantGroup::of("Color", ["Moss", "Clay"]),
+        VariantGroup::of("Size", ["1 person", "2 people"]),
+    ])
+    .with_stock(|at| at != [0, 0]);
+    let words = phone(picker, 320., 2.).words();
+    let drawn = words
+        .iter()
+        .map(|w| w.0.trim())
+        .collect::<Vec<_>>()
+        .join(" ");
+    assert!(
+        drawn.contains("Moss, 1 person is sold out. Take instead:"),
+        "{words:?}"
+    );
+}

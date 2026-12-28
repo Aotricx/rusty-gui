@@ -1,6 +1,4 @@
-use super::{
-    Act, Controls, Deed, Tone, button, draw_lines, lines_height, part_access, plate, ring, wrap,
-};
+use super::{Act, Controls, Deed, Tone, button, draw_lines, part_access, plate, ring, wrap};
 use crate::scene::ImageData;
 use crate::widgets::line_label;
 use crate::{AccessAction, AccessRole, Semantics, font, prelude::*};
@@ -297,12 +295,24 @@ impl VariantPicker {
         };
         words.replace("{}", &self.selected_name())
     }
-    fn note_height(&self, ctx: &UiContext<'_>) -> f32 {
+    fn notice(&self, wide: f32, t: &Theme) -> crate::text::TextLayout {
+        wrap(
+            &self.note_text(),
+            (t.type_scale.copy, FontWeight::Regular),
+            wide,
+        )
+    }
+    fn note_height(&self, wide: f32, ctx: &UiContext<'_>) -> f32 {
         if self.stock.is_none() {
             return 0.;
         }
         let (t, s) = (ctx.theme, ctx.theme.spacing);
-        s.s4 + font::line_height(t.type_scale.copy) + s.s2 + ctx.control_height()
+        let high = if self.is_available() {
+            font::line_height(t.type_scale.copy)
+        } else {
+            self.notice(wide, t).size.height
+        };
+        s.s4 + high + s.s2 + ctx.control_height()
     }
 }
 impl Widget for VariantPicker {
@@ -312,7 +322,7 @@ impl Widget for VariantPicker {
     fn measure(&self, c: Constraints, ctx: &UiContext<'_>) -> Size {
         let (t, s) = (ctx.theme, ctx.theme.spacing);
         let wide = c.max_width.min(s.s8 * 18.);
-        let mut high = self.note_height(ctx);
+        let mut high = self.note_height(wide, ctx);
         for g in 0..self.groups.len() {
             high += Self::label_height(t) + self.places(g, wide, ctx).1;
             high += if g > 0 { s.s5 } else { 0. };
@@ -358,7 +368,7 @@ impl Widget for VariantPicker {
         self.note = Rect::ZERO;
         if !self.is_available() {
             y += s.s4;
-            self.note = Rect::new(r.x, y, r.width, font::line_height(t.type_scale.copy));
+            self.note = Rect::new(r.x, y, r.width, self.notice(r.width, t).size.height);
             y = self.note.bottom() + s.s2;
             let mut x = r.x;
             for (i, other) in self.others.iter().enumerate() {
@@ -424,22 +434,8 @@ impl Widget for VariantPicker {
         if self.note.is_empty() {
             return;
         }
-        let words = wrap(
-            &self.note_text(),
-            (size, FontWeight::Regular),
-            self.note.width,
-        );
-        let high = lines_height(&words, 1);
-        draw_lines(
-            c,
-            &words,
-            Rect {
-                height: high,
-                ..self.note
-            },
-            1,
-            p.muted,
-        );
+        let words = self.notice(self.note.width, t);
+        draw_lines(c, &words, self.note, words.lines.len(), p.muted);
         for (i, other) in self.others.iter().enumerate() {
             let key = OTHERS + i;
             if self.controls.has(key) {
