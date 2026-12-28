@@ -185,3 +185,31 @@ fn sensor_changes_while_missing_do_not_schedule_invisible_motion() {
     assert!(says(&mut h, "Waiting"));
     assert!(!h.is_tick_armed());
 }
+
+#[test]
+fn tare_preserves_the_target_and_reports_overshoot() {
+    let mut d = ScaleReading::new(100., vec![("Water".into(), 20.)], 0);
+    let mut h = mount(KitchenScale::new(d.clone()));
+    h.click_on("Tare").unwrap();
+    d.grams = 120.;
+    h.widget.update(d.clone());
+    assert!(says(&mut h, "Target reached"));
+    d.grams += 5.;
+    h.widget.update(d);
+    assert!(says(&mut h, "Too much") && says(&mut h, "5 g"));
+}
+
+#[test]
+fn stops_remaining_count_the_destination_until_delivery() {
+    let mut scan = ParcelScan {
+        stops: ["Mill", "Lake", "Park", "Market"].map(String::from).into(),
+        position: 1.4,
+        time: "3:40 PM".into(),
+        stage: ParcelStage::Transit,
+    };
+    let mut h = mount(ParcelRoute::new(scan.clone()));
+    assert!(says(&mut h, "2 stops away"));
+    scan.position = 2.;
+    h.widget.update(scan);
+    assert!(says(&mut h, "1 stop away"));
+}

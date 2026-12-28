@@ -15,7 +15,7 @@ Run `cargo run --example glance_updates -- --widget parcel` to see one subject. 
 
 ## ParcelRoute
 
-Give `ParcelScan` the stops in order, a fractional position (2.5 means halfway from the third to the fourth stop), a local time and a `ParcelStage`. The map is schematic. Delayed shows the revised time and Delivered puts the parcel at the destination.
+Give `ParcelScan` the stops in order, a fractional position (2.5 means halfway from the third to the fourth stop), a local time and a `ParcelStage`. The schematic map pins the package above the route. Stops remaining include the destination. The large map labels the next stop and destination. Delayed shows the revised time and Delivered puts the parcel at the destination.
 
 ## TideSurf
 
@@ -31,7 +31,7 @@ Pass Celsius, relative humidity, soil moisture, lux and roof opening in `Greenho
 
 ## KitchenScale
 
-Use `ScaleReading::new(gross_grams, recipe, step)` with ingredient names and gram targets. Set the step from zero. Press Tare by touch or keyboard to subtract the current gross weight from later reports. Read `grams()` for net mass and call `clear_tare()` to restore the gross reading. Tare is local and available only with live data.
+Use `ScaleReading::new(gross_grams, recipe, step)` with ingredient names and gram targets. Set the step from zero. The scale displays net grams, a single target bar and the amount left or over. At the target the display confirms it. Press Tare by touch or keyboard to subtract the current gross weight from later reports. Read `grams()` for net mass and call `clear_tare()` to restore the gross reading. Tare is local and available only with live data.
 
 ## PrinterFarm
 

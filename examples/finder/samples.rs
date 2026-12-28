@@ -1383,7 +1383,7 @@ pub fn samples() -> Vec<Sample> {
                 .map(String::from)
                 .into(),
             position: 2.45,
-            time: "15:40".into(),
+            time: "3:40 PM".into(),
             stage: ParcelStage::Transit
         })
     );

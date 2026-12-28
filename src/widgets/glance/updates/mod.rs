@@ -19,13 +19,19 @@ trait Feed {
     fn reading(&self) -> Reading;
     fn targets(&self) -> [f32; 4];
     fn picture(&self, c: &mut Canvas<'_>, r: Rect, ink: Tones<'_>, now: [f32; 4], size: GlanceSize);
+    fn interval(&self) -> Option<f32> {
+        None
+    }
+    fn footer(&self, t: &Theme) -> f32 {
+        t.spacing.s8 * 2. + t.spacing.s4
+    }
+    fn caption(&self, c: &mut Canvas<'_>, panel: Panel, reading: &Reading) {
+        panel.standard(c, reading);
+    }
     fn action(&self) -> Option<&'static str> {
         None
     }
     fn press(&mut self) {}
-    fn short_note(&self) -> Option<String> {
-        None
-    }
     fn replace(&mut self, data: Self)
     where
         Self: Sized,
@@ -41,53 +47,168 @@ trait Feed {
 struct Plan {
     scene: Rect,
     words: Rect,
-    facts: Rect,
     button: Rect,
 }
 
+#[derive(Clone, Copy)]
+struct Panel<'a> {
+    r: Rect,
+    ink: Tones<'a>,
+    size: GlanceSize,
+}
+
+fn row(r: Rect, offset: f32, h: f32) -> Rect {
+    Rect::new(r.x, r.y + offset, r.width, h)
+}
+fn col(r: Rect, start: f32, width: f32) -> Rect {
+    Rect::new(r.x + start, r.y, width, r.height)
+}
+fn line(c: &mut Canvas<'_>, t: &Theme, r: Rect, words: &str, px: f32, color: Color, align: f32) {
+    let f = t.type_scale;
+    let weight = if px > f.copy {
+        FontWeight::SemiBold
+    } else {
+        FontWeight::Medium
+    };
+    let px = super::fitted(
+        words,
+        [
+            px,
+            px.min(f.heading),
+            px.min(f.copy_lg),
+            px.min(f.copy),
+            f.label,
+        ],
+        weight,
+        r.width,
+    );
+    text(c, t, r, words, (px, weight), color, align);
+}
+fn label(c: &mut Canvas<'_>, t: &Theme, r: Rect, words: &str) {
+    let p = &t.palette;
+    c.fill_rounded_rect(r, CornerRadii::all(t.radii.sm), p.surface);
+    line(
+        c,
+        t,
+        r.inset(Insets::symmetric(t.spacing.s1, 0.)),
+        words,
+        t.type_scale.label,
+        p.text,
+        0.5,
+    );
+}
+
+impl Panel<'_> {
+    fn note<'a>(&'a self, n: &'a str) -> &'a str {
+        self.ink.state.words().unwrap_or(n)
+    }
+    fn block(self, c: &mut Canvas<'_>, a: &Reading) {
+        let t = self.ink.t;
+        let f = t.type_scale;
+        let p = &t.palette;
+        let s = t.spacing;
+        let small = self.size == GlanceSize::Small;
+        let align = if small { 0.5 } else { 0. };
+        let r = self.r;
+        let h = if small { s.s6 } else { s.s8 };
+        let gap = s.s1;
+        let cap = ((r.height - h - 2. * gap) * 0.5).min(s.s4);
+        line(c, t, row(r, 0., cap), &a.title, f.label, p.muted, align);
+        line(
+            c,
+            t,
+            row(r, cap + gap, h),
+            &a.value,
+            if small { f.heading } else { f.display },
+            p.text,
+            align,
+        );
+        line(
+            c,
+            t,
+            row(r, cap + h + 2. * gap, cap),
+            self.note(&a.note),
+            if small { f.label } else { f.copy },
+            self.ink.state.ink(t),
+            align,
+        );
+    }
+    fn standard(self, c: &mut Canvas<'_>, a: &Reading) {
+        let t = self.ink.t;
+        let s = t.spacing;
+        let p = &t.palette;
+        let f = t.type_scale;
+        let r = self.r;
+        let large = self.size == GlanceSize::Large;
+        let split = r.width * 0.51;
+        let main = if large { col(r, 0., split - s.s2) } else { r };
+        Self { r: main, ..self }.block(c, a);
+        if self.size == GlanceSize::Small {
+            return;
+        }
+        let area = if large {
+            col(r, split, r.width - split)
+        } else {
+            row(r, r.height - s.s5 * 2., s.s5 * 2.)
+        };
+        let n = if large { 3 } else { 2 };
+        let h = area.height / n as f32;
+        for (i, (key, value)) in a.facts.iter().take(n).enumerate() {
+            let band = row(area, i as f32 * h, h);
+            let w = area.width * 0.44;
+            line(c, t, col(band, 0., w), key, f.label, p.muted, 0.);
+            line(
+                c,
+                t,
+                col(band, w, band.width - w),
+                value,
+                f.copy,
+                p.text,
+                1.,
+            );
+        }
+    }
+}
+
 impl Plan {
-    fn new(card: &GlanceCard, ctx: &UiContext<'_>, button: bool) -> Self {
+    fn new(card: &GlanceCard, ctx: &UiContext<'_>, button: bool, footer: f32) -> Self {
         let t = ctx.theme;
         let s = t.spacing;
         let mut r = card.content(t);
         let mut p = Self::default();
         if button {
             let h = ctx.control_height();
-            let w = if card.size() == GlanceSize::Small {
-                r.width
-            } else {
+            let width = if card.size() == GlanceSize::Large {
                 s.s8 * 3.
+            } else if card.size() == GlanceSize::Medium {
+                r.width * 0.46
+            } else {
+                r.width
             };
-            p.button = Rect::new(r.right() - w, r.bottom() - h, w, h);
+            let x = if card.size() == GlanceSize::Large {
+                r.right() - width
+            } else {
+                r.x
+            };
+            p.button = Rect::new(x, r.bottom() - h, width, h);
             if card.size() != GlanceSize::Large {
-                r.height -= h + s.s1;
+                r.height -= h + s.s2;
             }
         }
         match card.size() {
             GlanceSize::Small => {
-                let high = (r.height * 0.48).min(s.s8 * 2.);
-                p.words = Rect::new(r.x, r.bottom() - high, r.width, high);
-                r.height -= high;
-                p.scene = r;
+                let h = if button { s.s8 } else { s.s8 + s.s6 };
+                p.words = row(r, r.height - h, h);
+                p.scene = row(r, 0., r.height - h - s.s2);
             }
             GlanceSize::Medium => {
                 let w = r.width * 0.46;
-                p.words = Rect::new(r.x, r.y, w, r.height);
-                let x = r.x + w + s.s2;
-                p.scene = Rect::new(x, r.y, r.right() - x, card.content(t).height);
-                if button {
-                    p.button.x = r.x;
-                }
+                p.words = col(r, 0., w);
+                p.scene = col(card.content(t), w + s.s2, r.width - w - s.s2);
             }
             GlanceSize::Large => {
-                let h = t.control_heights.touch + s.s2;
-                p.facts = Rect::new(r.x, r.bottom() - h, r.width, h);
-                if button {
-                    p.facts.width -= p.button.width + s.s2;
-                }
-                let high = s.s8 * 2. + s.s3;
-                p.words = Rect::new(r.x, p.facts.y - high - s.s1, r.width, high);
-                p.scene = Rect::new(r.x, r.y, r.width, p.words.y - r.y - s.s2);
+                p.words = row(r, r.height - footer, footer);
+                p.scene = row(r, 0., r.height - footer - s.s3);
             }
         }
         p
@@ -101,96 +222,39 @@ impl Plan {
         now: [f32; 4],
     ) {
         let t = ctx.theme;
-        let p = &t.palette;
-        let f = t.type_scale;
         let size = card.size();
-        let small = size == GlanceSize::Small;
-        let state = card.state();
-        let label = |c: &mut Canvas<'_>, r: Rect, words: &str, px, weight, color, align| {
-            text(c, t, r, words, (px, weight), color, align)
-        };
-        let muted = FontWeight::Regular;
-        let bold = FontWeight::SemiBold;
-        if !state.has_value() {
-            label(c, self.scene, "–", f.display, bold, p.muted, 0.5);
-            let mut top = self.words;
-            top.height *= 0.5;
-            let mut bottom = top;
-            bottom.y = top.bottom();
-            card.paint_words(c, (top, bottom), (F::NAME, ""), t);
+        if !card.state().has_value() {
+            line(
+                c,
+                t,
+                self.scene,
+                "–",
+                t.type_scale.display,
+                t.palette.muted,
+                0.5,
+            );
+            let h = self.words.height * 0.5;
+            card.paint_words(
+                c,
+                (row(self.words, 0., h), row(self.words, h, h)),
+                (F::NAME, ""),
+                t,
+            );
             return;
         }
+        let ink = Tones::new(t, card);
         card.paint_picture(c, self.scene, [], t, |c, r| {
-            data.picture(c, r, Tones::new(t, card), now, size)
+            data.picture(c, r, ink, now, size)
         });
-        let a = data.reading();
-        let note = state.words().unwrap_or(&a.note);
-        let w = self.words;
-        let band =
-            |r: Rect, y: f32, h: f32| Rect::new(r.x, r.y + y * r.height, r.width, r.height * h);
-        let side = if small { 0.5 } else { 0. };
-        let short = w.height < 58.;
-        let combined = if short && state.is_live() {
-            data.short_note()
-        } else {
-            None
-        };
-        let note = combined.as_deref().unwrap_or(note);
-        if !short {
-            label(
-                c,
-                band(w, 0., 0.28),
-                &a.title,
-                f.label,
-                FontWeight::Medium,
-                p.muted,
-                side,
-            );
-        }
-        let px = if small { f.heading } else { f.display };
-        let value = if short {
-            band(w, 0., 0.55)
-        } else {
-            band(w, 0.26, 0.46)
-        };
-        let px = super::fitted(
-            &a.value,
-            [px, f.heading, f.copy_lg, f.copy, f.label],
-            bold,
-            w.width,
-        );
-        label(c, value, &a.value, px, bold, p.text, side);
-        label(
+        data.caption(
             c,
-            band(
-                w,
-                if short { 0.55 } else { 0.72 },
-                if short { 0.45 } else { 0.28 },
-            ),
-            note,
-            if small {
-                f.label
-            } else {
-                super::fitted(note, [f.copy, f.label], muted, w.width)
+            Panel {
+                r: self.words,
+                ink,
+                size,
             },
-            muted,
-            state.ink(t),
-            side,
+            &data.reading(),
         );
-        if size == GlanceSize::Large {
-            let n = if self.button.is_empty() { 3 } else { 2 };
-            let width = (self.facts.width + t.spacing.s2) / n as f32;
-            for (i, (name, value)) in a.facts.iter().take(n).enumerate() {
-                let r = Rect::new(
-                    w.x + i as f32 * width,
-                    self.facts.y,
-                    width - t.spacing.s2,
-                    self.facts.height,
-                );
-                label(c, band(r, 0.1, 0.4), name, f.label, muted, p.muted, 0.);
-                label(c, band(r, 0.5, 0.5), value, f.copy_lg, bold, p.text, 0.);
-            }
-        }
     }
 }
 
@@ -230,9 +294,13 @@ macro_rules! report {
                 self.data.targets()
             }
             fn runs(&self) -> Option<f32> {
-                None
+                self.data
+                    .interval()
+                    .filter(|_| self.beat.lively && self.card.state().is_live())
             }
-            fn pass(&mut self, _: f32) {}
+            fn pass(&mut self, seconds: f32) {
+                self.beat.clock += seconds.min(0.12);
+            }
             fn act(&mut self, a: Act) {
                 if matches!(a, Act::Press(0)) && self.card.state().is_live() {
                     self.data.press();
@@ -267,14 +335,23 @@ macro_rules! report {
                 }
                 self.controls.start();
                 let button = self.data.action().filter(|_| self.card.state().is_live());
-                self.plan = Plan::new(&self.card, ctx, button.is_some());
+                self.plan = Plan::new(
+                    &self.card,
+                    ctx,
+                    button.is_some(),
+                    self.data.footer(ctx.theme),
+                );
                 if let Some(name) = button {
                     self.controls
                         .add(0, self.plan.button, name, Deed::Press, true);
                 }
             }
             fn paint_parts(&self, c: &mut Canvas<'_>, ctx: &UiContext<'_>, seen: f32) {
-                self.plan.show(c, ctx, &self.card, &self.data, self.now());
+                let mut now = self.now();
+                if self.data.interval().is_some() {
+                    now[3] = self.beat.clock;
+                }
+                self.plan.show(c, ctx, &self.card, &self.data, now);
                 if let Some(name) = self.data.action().filter(|_| self.controls.has(0)) {
                     word_button(
                         c,

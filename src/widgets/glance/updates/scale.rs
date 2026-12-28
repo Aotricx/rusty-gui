@@ -47,10 +47,6 @@ impl Feed for ScaleReading {
     fn action(&self) -> Option<&'static str> {
         self.grams.is_finite().then_some("Tare")
     }
-    fn short_note(&self) -> Option<String> {
-        self.ingredient()
-            .map(|(name, target)| format!("{name} · {target} g"))
-    }
     fn press(&mut self) {
         self.tare = self.grams;
     }
@@ -68,7 +64,14 @@ impl Feed for ScaleReading {
         let mut step = "–".to_string();
         if let Some((name, target)) = self.ingredient() {
             title = name.clone();
-            note = format!("Target {target} g");
+            let delta = ((self.net() - target) * 100.).round() / 100.;
+            note = if delta > 0. {
+                format!("Too much · {delta} g")
+            } else if delta == 0. {
+                "Target reached".into()
+            } else {
+                format!("{} g left", -delta)
+            };
             step = format!("{} of {}", self.step + 1, self.recipe.len());
         }
         let next = self
@@ -82,30 +85,161 @@ impl Feed for ScaleReading {
             facts: [
                 ("Step", step),
                 ("Next", next.into()),
-                ("Tare", format!("{} g", self.tare)),
+                (
+                    "Target",
+                    self.ingredient()
+                        .map_or("–".into(), |(_, g)| format!("{g} g")),
+                ),
             ],
         }
     }
-    fn picture(&self, c: &mut Canvas<'_>, r: Rect, ink: Tones<'_>, now: [f32; 4], _: GlanceSize) {
-        let mut f = field(c, r, 154., 100.);
+    fn caption(&self, c: &mut Canvas<'_>, panel: Panel, a: &Reading) {
+        let Panel { r, ink, size } = panel;
+        let t = ink.t;
+        let s = t.spacing;
+        let f = t.type_scale;
+        let p = &t.palette;
+        let small = size == GlanceSize::Small;
+        let align = if small { 0.5 } else { 0. };
+        let h = if small { s.s4 } else { s.s6 };
+        let title = if small {
+            format!("{} · {}", a.title, a.facts[2].1)
+        } else {
+            a.title.clone()
+        };
+        let status = panel.note(&a.note);
+        let color = if ink.state.is_live()
+            && self
+                .ingredient()
+                .is_some_and(|(_, goal)| self.net() > *goal)
+        {
+            p.danger
+        } else {
+            p.text
+        };
+        if size == GlanceSize::Large {
+            let left = col(r, 0., r.width - s.s8 * 3. - s.s2);
+            line(
+                c,
+                t,
+                row(r, 0., h),
+                &format!("{}  ·  Step {}", a.title, a.facts[0].1),
+                f.copy_lg,
+                p.text,
+                0.,
+            );
+            line(c, t, row(left, h + s.s1, h), status, f.heading, color, 0.);
+            line(
+                c,
+                t,
+                row(left, h * 2. + s.s2, h),
+                &format!("Target {} · Next {}", a.facts[2].1, a.facts[1].1),
+                f.label,
+                p.muted,
+                0.,
+            );
+        } else {
+            line(
+                c,
+                t,
+                row(r, 0., h),
+                &title,
+                if small { f.label } else { f.heading },
+                p.text,
+                align,
+            );
+            if !small {
+                line(
+                    c,
+                    t,
+                    row(r, h, h),
+                    &format!("Target {}", a.facts[2].1),
+                    f.copy,
+                    p.muted,
+                    0.,
+                );
+            }
+            line(
+                c,
+                t,
+                row(r, if small { h } else { h * 2. }, h),
+                status,
+                if small { f.label } else { f.copy },
+                color,
+                align,
+            );
+        }
+    }
+    fn picture(
+        &self,
+        c: &mut Canvas<'_>,
+        r: Rect,
+        ink: Tones<'_>,
+        now: [f32; 4],
+        size: GlanceSize,
+    ) {
+        let t = ink.t;
+        let s = t.spacing;
         let fill = ink.of(0, [0.48, 0.73], 0.16);
         let flour = ink.of(3, [0.89, 0.87], 0.06);
         let metal = ink.steel(0.55);
         let k = now[0];
-        f.light((0., 89.), [79., 10.], ink.night(), 0.39);
-        f.rect([-60., 64., 120., 25.], 6., ink.steel(0.25));
-        f.rect([-60., 62., 120., 18.], 6., metal);
-        f.rect([-46., 68., 92., 7.], 3., ink.night());
-        if k > 0. {
-            f.rect([-45., 69., 90. * k, 5.], 2., fill);
+        let base_h = if size == GlanceSize::Small {
+            r.height
+        } else {
+            (r.height * 0.36).max(s.s8)
+        };
+        let width = if size == GlanceSize::Small {
+            r.width - s.s2
+        } else {
+            (r.height * 1.13).min(r.width - s.s2)
+        };
+        let base = Rect::new(
+            r.center().x - width * 0.5,
+            r.bottom() - base_h,
+            width,
+            base_h,
+        );
+        let corner = CornerRadii::all(t.radii.md);
+        c.fill_rounded_rect(base, corner, metal);
+        let inset = s.s1;
+        let screen = base.inset(Insets::all(inset));
+        c.fill_rounded_rect(screen, corner.inner(inset), t.palette.surface);
+        let h = screen.height - s.s2;
+        let px = if h >= s.s8 {
+            t.type_scale.display
+        } else if h >= s.s6 {
+            t.type_scale.heading
+        } else {
+            t.type_scale.copy
+        };
+        line(
+            c,
+            t,
+            row(screen, 0., h),
+            &self.reading().value,
+            px,
+            t.palette.text,
+            0.5,
+        );
+        if self.ingredient().is_some() {
+            let track = Rect::new(
+                screen.x + s.s2,
+                screen.bottom() - s.s2,
+                screen.width - s.s4,
+                s.s1,
+            );
+            let radius = CornerRadii::all(s.s0_5);
+            c.fill_rounded_rect(track, radius, t.palette.border);
+            if k > 0. {
+                c.fill_rounded_rect(col(track, 0., track.width * k), radius, fill);
+            }
         }
-        for i in 0..=30 {
-            let x = (i - 15) as f32 * 4.5;
-            let h = if i % 5 == 0 { 6. } else { 3. };
-            f.line((x, 96.), (x, 96. + h), 1., ink.t.palette.muted);
+        if size == GlanceSize::Small {
+            return;
         }
-        let x = (k - 0.5) * 135.;
-        f.poly(&[(x - 4., 90.), (x + 4., 90.), (x, 96.)], fill);
+        let mut f = field(c, row(r, 0., r.height - base_h), 140., 62.);
+        f.o.y = base.y - f.scale * 62.;
         f.fill(
             "M-69 17 Q-60 52 -23 62 L23 62 Q60 52 69 17 Z",
             ink.steel(0.81),

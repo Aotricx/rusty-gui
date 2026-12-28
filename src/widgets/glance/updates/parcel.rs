@@ -54,15 +54,88 @@ impl Feed for ParcelScan {
         Reading {
             title: state.into(),
             value: self.time.clone(),
-            note: at(i),
+            note: match self.stops.len().saturating_sub(i + 1) {
+                0 => at(i),
+                1 => "1 stop away".into(),
+                n => format!("{n} stops away"),
+            },
+
             facts: [
-                ("From", at(0)),
-                ("Next", at(i + 1)),
-                ("Destination", at(self.stops.len().saturating_sub(1))),
+                if self.stage == ParcelStage::Delivered {
+                    ("From", at(0))
+                } else {
+                    ("Last", at(i))
+                },
+                if i + 1 < self.stops.len() {
+                    ("Next", at(i + 1))
+                } else {
+                    ("Via", at(i.saturating_sub(1)))
+                },
+                ("To", at(self.stops.len().saturating_sub(1))),
             ],
         }
     }
-    fn picture(&self, c: &mut Canvas<'_>, r: Rect, ink: Tones<'_>, now: [f32; 4], _: GlanceSize) {
+    fn caption(&self, c: &mut Canvas<'_>, panel: Panel, a: &Reading) {
+        if panel.size != GlanceSize::Large {
+            return panel.standard(c, a);
+        }
+        let Panel { r, ink, .. } = panel;
+        let t = ink.t;
+        let s = t.spacing;
+        let p = &t.palette;
+        let width = r.width * 0.48;
+        Panel {
+            r: col(r, 0., width),
+            ..panel
+        }
+        .block(c, a);
+        let x = r.x + width + s.s2;
+        c.draw_line(
+            Point::new(x, r.y + s.s2),
+            Point::new(x, r.y + r.height * 0.5 + s.s2),
+            t.input_border_width(),
+            p.border,
+        );
+        for (i, (key, value)) in a.facts[..2].iter().enumerate() {
+            let y = r.y + r.height * 0.5 * i as f32;
+            c.fill_circle(
+                Point::new(x, y + s.s2),
+                s.s1,
+                if i == 0 {
+                    ink.of(0, [0.5, 0.74], 0.16)
+                } else {
+                    p.muted
+                },
+            );
+            let block = Rect::new(x + s.s3, y, r.right() - x - s.s3, r.height * 0.5);
+            line(
+                c,
+                t,
+                row(block, 0., s.s4),
+                key,
+                t.type_scale.label,
+                p.muted,
+                0.,
+            );
+            line(
+                c,
+                t,
+                row(block, s.s4, s.s5),
+                value,
+                t.type_scale.copy_lg,
+                p.text,
+                0.,
+            );
+        }
+    }
+    fn picture(
+        &self,
+        c: &mut Canvas<'_>,
+        r: Rect,
+        ink: Tones<'_>,
+        now: [f32; 4],
+        size: GlanceSize,
+    ) {
         let mut f = Field::new(c, r, 100.);
         let w = r.width / f.scale;
         let road = ink.t.palette.surface;
@@ -96,7 +169,7 @@ impl Feed for ParcelScan {
         let at = |k: f32| {
             (
                 (k - 0.5) * (w - 30.),
-                67. - 30. * k - 16. * (k * std::f32::consts::TAU).sin(),
+                68. - 16. * k - 13. * (k * std::f32::consts::TAU).sin(),
             )
         };
         let path = |end: f32| {
@@ -129,7 +202,8 @@ impl Feed for ParcelScan {
         f.light((x, y), [29., 29.], color, 0.38);
         f.dot(x, y, 6., road);
         f.dot(x, y, 4., color);
-        let y = y - 19.;
+        f.line((x, y - 6.), (x, y - 17.), 1.6, ink.t.palette.text);
+        let y = y - 34.;
         let gold = ink.of(3, [0.77, 0.81], 0.14);
         f.poly(
             &[(x - 12., y), (x, y - 6.), (x + 12., y), (x, y + 6.)],
@@ -144,5 +218,33 @@ impl Feed for ParcelScan {
         }
         f.line((x - 6., y - 3.), (x + 6., y + 3.), 3., ink.white());
         f.line((x + 6., y + 3.), (x + 6., y + 8.), 3., ink.white());
+        if size == GlanceSize::Large && legs > 0 {
+            let t = ink.t;
+            let s = t.spacing;
+            let next = (self.position as usize).saturating_add(1).min(legs);
+            let first = if self.stage == ParcelStage::Delivered || next == legs {
+                0
+            } else {
+                next
+            };
+            let width = r.width * 0.34;
+            for (i, stop) in [first, legs].into_iter().enumerate() {
+                let (u, v) = at(stop as f32 / legs as f32);
+                let center = f.at(u, v);
+                let x = if i == 1 {
+                    r.right() - width - s.s2
+                } else {
+                    (center.x - width * 0.5).clamp(r.x + s.s2, r.right() - 2. * width - s.s4)
+                };
+                let tag = Rect::new(x, r.bottom() - s.s8, width, s.s6);
+                f.c.draw_line(
+                    Point::new(center.x, center.y + 5. * f.scale),
+                    Point::new(tag.center().x, tag.y),
+                    t.border_width(),
+                    t.palette.muted,
+                );
+                label(f.c, t, tag, &self.stops[stop]);
+            }
+        }
     }
 }
