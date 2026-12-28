@@ -53,7 +53,7 @@ impl AuroraForecast {
             &[(0., night), (0.7, lilac.mix(night, 0.3)), (1., night)],
         );
         let mut f = field(c, r);
-        for i in 0..38 {
+        for i in 0..if f.scale < 1.5 { 20 } else { 32 } {
             f.dot(
                 ((i * 73) % 196) as f32 - 98.,
                 ((i * 37) % 57) as f32,
@@ -64,8 +64,8 @@ impl AuroraForecast {
         // Each fold of the curtain has a sharp lower edge and a diffuse upper edge.
         let activity = self.kp_tenths.min(90) as f32 / 90.;
         for j in 0..2 {
-            let points: [_; 58] = std::array::from_fn(|i| {
-                let x = i as f32 * 4. - 114.;
+            let points: [_; 39] = std::array::from_fn(|i| {
+                let x = i as f32 * 6. - 114.;
                 let phase = x * 0.046 + activity * 4. + j as f32;
                 (
                     x,
@@ -73,8 +73,8 @@ impl AuroraForecast {
                 )
             });
             let color = if j == 0 { mint } else { green };
-            for k in (0..6).rev() {
-                let h = 2. + k as f32 * 6.;
+            for k in (0..4).rev() {
+                let h = 2. + k as f32 * 9.;
                 let mut strip = points.to_vec();
                 strip.extend(
                     points
@@ -84,7 +84,7 @@ impl AuroraForecast {
                 );
                 f.poly(
                     &strip,
-                    color.with_alpha(activity * (0.46 - k as f32 * 0.075)),
+                    color.with_alpha(activity * (0.57 - k as f32 * 0.15)),
                 );
             }
         }
@@ -160,7 +160,7 @@ impl SkiLift {
     }
     fn draw(&self, c: &mut Canvas<'_>, r: Rect, t: &Theme, card: &GlanceCard) {
         let ink = Tones::new(t, card);
-        let (ice, blue, red) = (tone(ink, 0, 0.88), tone(ink, 0, 0.62), tone(ink, 7, 0.6));
+        let (ice, blue) = (tone(ink, 0, 0.88), tone(ink, 0, 0.62));
         let (white, night) = (ink.white(), tone(ink, 0, 0.28));
         fade(c, r, 0., &[(0., blue), (0.68, ice), (1., white)]);
         let mut f = field(c, r);
@@ -213,6 +213,16 @@ impl SkiLift {
         f.line((-130., 63.), (130., -2.), 1.3, night);
         f.line((56., 17.), (56., 74.), 3., night);
         f.line((49., 17.), (63., 17.), 2., night);
+    }
+    fn draw_cabin(&self, c: &mut Canvas<'_>, r: Rect, t: &Theme, card: &GlanceCard) {
+        let ink = Tones::new(t, card);
+        let (night, ice, red, white) = (
+            tone(ink, 0, 0.28),
+            tone(ink, 0, 0.88),
+            tone(ink, 7, 0.6),
+            ink.white(),
+        );
+        let mut f = field(c, r);
         let x = self.position.min(100) as f32 - 50.;
         let y = 30.5 - x * 0.25;
         f.line((x, y), (x, y + 10.), 2., night);
@@ -257,7 +267,7 @@ impl Approach {
             format!("{front}–{back} yd"),
         ]
     }
-    fn draw(&self, c: &mut Canvas<'_>, r: Rect, t: &Theme, card: &GlanceCard, lateral: f32) {
+    fn draw(&self, c: &mut Canvas<'_>, r: Rect, t: &Theme, card: &GlanceCard) {
         let ink = Tones::new(t, card);
         let turf = tone(ink, 5, 0.68);
         let dark = tone(ink, 2, 0.38);
@@ -291,6 +301,11 @@ impl Approach {
             turf.mix(sand, 0.36),
         );
         f.fill("M-46 43 C-37 35 -33 55 -19 57 C-6 62 -22 74 -37 63 Q-52 55 -46 43Z M30 64 C22 56 44 46 44 55 Q45 70 30 64Z",sand);
+    }
+    fn draw_flag(&self, c: &mut Canvas<'_>, r: Rect, t: &Theme, card: &GlanceCard, lateral: f32) {
+        let ink = Tones::new(t, card);
+        let (white, dark) = (ink.white(), tone(ink, 2, 0.38));
+        let mut f = field(c, r);
         let [front, pin, back] = self.yards;
         let depth = pin.saturating_sub(front) as f32 / back.saturating_sub(front).max(1) as f32;
         let y = 53. - depth.min(1.) * 26.;
@@ -392,6 +407,7 @@ impl HiveCheck {
 
 #[derive(Default)]
 struct Cable {
+    mountain: Still,
     position: Option<u8>,
     grab: Option<(f32, u8)>,
     change: Option<(usize, u8)>,
@@ -543,7 +559,10 @@ impl Face for SkiArea {
         let r = self.area;
         let item = self.cabin();
         self.card.paint_picture(c, self.picture, None, t, |c, r| {
-            item.draw(c, r, t, &self.card)
+            self.state
+                .mountain
+                .paint(c, r, t, &self.card, 0, |c| item.draw(c, r, t, &self.card));
+            item.draw_cabin(c, r, t, &self.card);
         });
         let wait = item.lines()[0].clone();
         if self.small() {
@@ -612,6 +631,7 @@ impl Face for SkiArea {
 
 #[derive(Default)]
 struct Aim {
+    course: Still,
     clubs: Vec<(String, u16)>,
     pin: Option<(f32, u16)>,
     start: Option<(f32, u16)>,
@@ -762,7 +782,10 @@ impl Face for GolfHole {
         let (x, yd) = self.pin();
         item.yards[1] = yd;
         self.card.paint_picture(c, self.picture, None, t, |c, r| {
-            item.draw(c, r, t, &self.card, x)
+            self.state
+                .course
+                .paint(c, r, t, &self.card, 0, |c| item.draw(c, r, t, &self.card));
+            item.draw_flag(c, r, t, &self.card, x)
         });
         let dist = format!("{yd} yd");
         if self.small() {
@@ -810,6 +833,7 @@ impl Face for GolfHole {
 
 #[derive(Default)]
 struct Inspection {
+    comb: Still,
     notes: Vec<Vec<String>>,
     frame: usize,
 }
@@ -868,6 +892,7 @@ impl BeeHive {
 }
 impl Face for BeeHive {
     fn refresh(&mut self) {
+        self.state.comb = Still::default();
         self.state.frame = 0;
     }
     fn summary(&self) -> String {
@@ -955,7 +980,9 @@ impl Face for BeeHive {
         let r = self.area;
         let item = &self.readings[self.index];
         self.card.paint_picture(c, self.picture, None, t, |c, r| {
-            item.draw(c, r, t, &self.card)
+            self.state.comb.paint(c, r, t, &self.card, self.index, |c| {
+                item.draw(c, r, t, &self.card)
+            });
         });
         let [honey, _, traffic] = item.lines();
         let detail = self.detail();

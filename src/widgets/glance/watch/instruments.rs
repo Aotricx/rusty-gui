@@ -329,14 +329,17 @@ impl Exposure {
             f.dot(0., 41., radius, col);
         }
         // The catch light follows the brushed rim.
-        for i in 0..52 {
-            let a = i as f32 * TAU / 52.;
+        let ridges = if f.scale > 1.7 { 48 } else { 28 };
+        let edge = ink.steel(0.95);
+        let shadow = ink.steel(0.1);
+        for i in 0..ridges {
+            let a = i as f32 * TAU / ridges as f32;
             let (s, c) = a.sin_cos();
             f.line(
                 (s * 40., 41. - c * 40.),
                 (s * 41., 41. - c * 41.),
                 1.5,
-                ink.steel(0.5 + c * 0.45),
+                shadow.mix(edge, 0.5 + c * 0.5),
             );
         }
         let hole = (32. / self.aperture.max(1.)).clamp(2., 27.);
@@ -367,14 +370,15 @@ impl Exposure {
             hole * 0.17,
             mint.with_alpha(0.55),
         );
-        for notch in 0..48 {
-            let a = notch as f32 * TAU / 48. + self.aperture.max(1.).log2() * TAU * 0.5;
+        let knurl = ink.steel(0.9);
+        for notch in 0..ridges {
+            let a = notch as f32 * TAU / ridges as f32 + self.aperture.max(1.).log2() * TAU * 0.5;
             let (s, c) = a.sin_cos();
             f.line(
                 (s * 36., 41. - c * 36.),
                 (s * 39., 41. - c * 39.),
                 0.8,
-                ink.steel(0.9),
+                knurl,
             );
         }
         let a = self.aperture.max(1.).log2() * std::f32::consts::PI;

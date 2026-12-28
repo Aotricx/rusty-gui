@@ -499,3 +499,35 @@ fn enlarging_the_floor_panel_preserves_access_to_the_top_floor() {
     h.click_on("Floor 16").unwrap();
     assert_eq!(h.widget.take_floor(), Some((0, 16)));
 }
+
+#[test]
+fn repeated_recordings_follow_the_hour_feed_and_theme() {
+    let aurora = |kp_tenths| AuroraForecast {
+        time: "22:00".into(),
+        kp_tenths,
+        chance: 80,
+        wind: 350,
+    };
+    let mut h = host(AuroraCard::new("North", [aurora(80), aurora(0)]));
+    let sky = |h: &mut HeadlessHost<AuroraCard>| {
+        let pix = h.render_via_scene();
+        pix.data[..pix.data.len() / 3].to_vec()
+    };
+    let bright = sky(&mut h);
+    assert!(bright == sky(&mut h));
+    h.widget.select(1);
+    let quiet = sky(&mut h);
+    assert!(quiet != bright);
+    h.widget.set_readings([aurora(0), aurora(80)]);
+    assert!(bright == sky(&mut h));
+    h.theme = Theme::default_light();
+    let light = sky(&mut h);
+    assert!(light == sky(&mut h) && light != bright);
+    h.widget.set_state(GlanceState::Stale("6 min ago".into()));
+    let old = sky(&mut h);
+    h.widget.set_state(GlanceState::Offline("Offline".into()));
+    assert!(
+        old != sky(&mut h),
+        "an offline sky should lose its remaining colour"
+    );
+}

@@ -3,6 +3,7 @@ use super::*;
 
 #[derive(Default)]
 struct Timeline {
+    sky: Still,
     playing: bool,
     elapsed: f32,
     origin: Option<usize>,
@@ -57,6 +58,7 @@ macro_rules! forecast {
                 self.report()
             }
             fn refresh(&mut self) {
+                self.state.sky = Still::default();
                 self.state.pause();
                 self.state.origin = None;
             }
@@ -151,7 +153,11 @@ macro_rules! forecast {
                     } else {
                         left(scene, scene.width * 0.55)
                     };
-                    item.draw(c, sky, t, &self.card);
+                    self.state
+                        .sky
+                        .paint(c, sky, t, &self.card, self.index, |c| {
+                            item.draw(c, sky, t, &self.card)
+                        });
                     if !self.large() && !self.small() {
                         let data = right(scene, scene.width - sky.width);
                         c.fill_rect(data, Tones::new(t, &self.card).night());

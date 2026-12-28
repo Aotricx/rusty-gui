@@ -310,3 +310,58 @@ pub(super) fn fit(r: Rect, span: f32) -> Rect {
     let width = r.width * 144. / span;
     Rect::new(r.center().x - width * 0.5, r.y, width, r.height)
 }
+
+// Keep the vector commands for one illustration. The recorder checks its clip,
+// transform and layer on insertion. A pixmap always takes the direct path.
+#[derive(Default)]
+pub(super) struct Still(std::cell::RefCell<Option<Box<Recorded>>>);
+struct Recorded {
+    theme: Theme,
+    area: Rect,
+    scale: f32,
+    state: std::mem::Discriminant<GlanceState>,
+    index: usize,
+    commands: crate::scene::SceneFragment,
+}
+impl Still {
+    pub(super) fn paint(
+        &self,
+        c: &mut Canvas<'_>,
+        r: Rect,
+        t: &Theme,
+        card: &GlanceCard,
+        index: usize,
+        draw: impl FnOnce(&mut Canvas<'_>),
+    ) {
+        if c.current_clip().intersection(&r).is_none() {
+            return;
+        }
+        let Some(mark) = c.begin_group() else {
+            draw(c);
+            return;
+        };
+        let scale = c.scale_factor();
+        let state = std::mem::discriminant(card.state());
+        if self.0.borrow().as_ref().is_some_and(|p| {
+            p.index == index
+                && p.area == r
+                && p.scale == scale
+                && p.state == state
+                && p.theme == *t
+                && c.insert_fragment(&p.commands)
+        }) {
+            return;
+        }
+        draw(c);
+        if let Some(commands) = c.end_group(mark) {
+            self.0.replace(Some(Box::new(Recorded {
+                theme: t.clone(),
+                area: r,
+                scale,
+                state,
+                index,
+                commands,
+            })));
+        }
+    }
+}
