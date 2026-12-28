@@ -67,6 +67,10 @@ fn main() -> Result<(), String> {
 
 The link that started the program comes too. On Windows and Linux the system starts the program with the link as an argument. `platform::single_instance` hands it to the one that already runs. A link should only show something. Ask before it changes, sends or deletes.
 
+### Read aloud
+
+`platform::speech` reads text with the voices of macOS, Windows and Linux and says which word it is at. [Read aloud](read-aloud.md) shows a button for it.
+
 ### Touch screens
 
 On a Windows or Linux laptop with a touch screen, a finger scrolls and throws lists, holds for the menu, selects a word with handles, pinches, and moves what follows a pointer, such as sliders and dividers. Widgets need nothing for it. A window that Linux runs through XWayland gets fingers too. A pen works as a mouse. The on-screen keyboard is the one of the system, and the app is not told what it covers.

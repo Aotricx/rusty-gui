@@ -64,6 +64,7 @@ page /docs/research/ docs/UI-RESEARCH.md Readable, responsive interfaces
 
 group Platforms
 page /docs/platforms/ docs/site/platforms.md
+page /docs/read-aloud/ docs/site/read-aloud.md Read aloud
 page /docs/web/ docs/PORTABLE.md Web, iOS and Android
 page /docs/browser-scheduling/ docs/PORTABLE-RUNTIME.md
 page /docs/html-sites/ docs/SITES.md

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **[Text is read aloud](docs/site/read-aloud.md)** by the voices of macOS, Windows and Linux: `platform::speech::Speaker` lists them, speaks, stops at once and says which word it is at. `spoken_text` turns Markdown into words worth hearing. The new example is `read_aloud`.
 - **A window on Windows keeps the `min_size` its program names**, also on a screen with another scale. The person could pull it smaller before. On half a screen that is narrower, the window begins at the edge and is as wide as it needs. With large text it never needs more than the screen has.
 - **The window buttons on Windows have the symbols of Windows**: 10 points wide with a line of one, sharp at every scale. They were 16 wide with a line of two, and blurred at 125 and 150 percent. `WindowChrome::with_fine_glyphs` turns them on elsewhere or off. A `WindowChrome` written out field by field needs `fine_glyphs`.
 - **A page paints only what is new.** A browser cleared and painted its whole canvas for every picture, also for a caret or a second hand. Now `web/host.mjs` repaints the areas that changed, which makes most widgets several times faster on a phone. A page that uses it takes the new `host.mjs` and `scene.mjs` together with the module. A host of your own goes on getting whole pictures, or [asks for the areas](mobile/ABI.md#lifecycle-and-ownership) with `rg_patches`.
