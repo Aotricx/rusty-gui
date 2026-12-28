@@ -2,6 +2,13 @@
 
 Run `cargo run --example music` for a silent studio. Try `--widget patch` to isolate the synth. The cards draw what you play and report changes. Your app chooses the audio engine, owns recordings and keeps time.
 
+```demo
+route: glance-music
+title: Silent studio
+size: l
+caption: Drag a cable from Noise to Level. Tap Square and then Filter to unplug the orange cable. Try dropping the needle on the record.
+```
+
 ## Play a card
 
 Touch the instrument itself. Tab moves between controls, arrows adjust a value, Home and End go to its limits and Space or Enter presses a button. Escape cancels a drag. Screen readers get named buttons, choices and adjustable values.
@@ -24,7 +31,7 @@ Pull a point up to boost the band or down to cut it. `gains()` gives ±12 dB at 
 
 ### TapeDeck
 
-Drag across the reels to wind. Use the keys to run the deck. `position()` in percent and `transport()` for direction and stop.
+Drag across the reels to wind. The needle shows how much tape has passed. Use the keys to run the deck. `position()` in percent and `transport()` for direction and stop.
 
 ### GuitarChords
 
@@ -48,7 +55,7 @@ Turn clockwise to go up a fifth. Switch to the relative minor without changing t
 
 ## Connect the player
 
-Read `take_changed()` after each event, including cancellation. Supply elapsed percentages with `TapeDeck::set_position`, `Turntable::set_position` and `LoopStation::set_progress` when visible. Repaint when the reading changes. These updates do not signal user input. Reduced motion keeps decorative rotation still.
+Read `take_changed()` after each event, including cancellation. Supply elapsed percentages with `TapeDeck::set_position`, `Turntable::set_position` and `LoopStation::set_progress` when visible. Repaint when the reading changes. These updates do not signal user input. Reduced motion keeps decorative rotation and guitar strings still. Use `with_state(GlanceState::Stale("12 min ago".into()))` to show a read-only snapshot. A missing reading shows the supplied message.
 
 ```rust
 use rusty_gui::prelude::*;
