@@ -69,13 +69,13 @@ impl Face for KilnCurve {
             format!("Largest drift {} at {}", w.gap(), clock(w.minute))
         });
         format!(
-            "{}, {} elapsed, {}, target {} °C, {}, {} min left. {worst}",
+            "{}, {} elapsed, {}, target {} °C, {}, {} left. {worst}",
             v.phase,
             clock(v.minute),
             self.heat(),
             v.target,
             v.gap(),
-            self.left()
+            clock(self.left())
         )
     }
     fn refresh(&mut self) {
@@ -135,8 +135,8 @@ impl Face for KilnCurve {
             let ember = tone(ink, 7, 0.54).mix(tone(ink, 3, 0.88), k * k);
             crate::widgets::glance::home_parts::light(
                 c,
-                r,
-                t.radii.lg,
+                self.card.bounds(),
+                t.radii.xxl,
                 o,
                 Point::new(radius * 1.65, radius * 1.65),
                 ember,
@@ -355,7 +355,7 @@ impl Face for KilnCurve {
         note(
             c,
             right(footer, r.width * 0.54),
-            &format!("{} min left", self.left()),
+            &format!("{} left", clock(self.left())),
             t,
             1.,
         );
@@ -483,8 +483,8 @@ impl Face for KnitGuide {
                 t,
                 1.,
             );
-            r.y += l;
-            r.height -= l;
+            r.y += l + s.s2;
+            r.height -= l + s.s2;
         }
         let bracket = self.large() && v.repeat.is_some_and(|a| a > 0);
         if bracket {

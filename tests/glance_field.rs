@@ -1,5 +1,5 @@
 //! Field card interaction, accessibility and geometry at phone and desktop widths.
-use rusty_gui::{AccessAction, platform::headless::HeadlessHost, prelude::*};
+use rusty_gui::{AccessAction, platform::headless::HeadlessHost, prelude::*, scene::Primitive};
 
 type Make = fn(GlanceSize, GlanceState) -> Box<dyn Widget>;
 #[path = "../examples/gallery/glance/field.rs"]
@@ -399,4 +399,68 @@ fn an_old_swim_reading_keeps_its_age_below_the_progress() {
         "{:?}",
         f.words()
     );
+}
+
+#[test]
+fn elapsed_and_remaining_firing_times_use_hours_and_minutes() {
+    for size in [GlanceSize::Medium, GlanceSize::Large] {
+        let mut h = HeadlessHost::new(
+            field::kiln().with_size(size),
+            Theme::default_light(),
+            340,
+            size.ideal_size().height as u32,
+            2.,
+            false,
+        );
+        let scene = h.record_scene();
+        for time in ["5:30 elapsed", "4:30 left"] {
+            assert!(
+                scene
+                    .commands
+                    .iter()
+                    .any(|cmd| matches!(&cmd.primitive, Primitive::TextRun(t) if t.text==time)),
+                "{size:?} missing {time}"
+            );
+            assert!(h.layout().label.contains(time));
+        }
+    }
+}
+
+#[test]
+fn yarn_clears_the_row_and_stitch_counts() {
+    for size in [GlanceSize::Medium, GlanceSize::Large] {
+        let mut h = HeadlessHost::new(
+            field::knit().with_size(size),
+            Theme::default_dark(),
+            340,
+            size.ideal_size().height as u32,
+            2.,
+            false,
+        );
+        let scene = h.record_scene();
+        let heading = scene
+            .commands
+            .iter()
+            .find_map(|cmd| match &cmd.primitive {
+                Primitive::TextRun(t) if t.text.ends_with("stitches") => {
+                    Some(t.origin.y + rusty_gui::font::line_height(t.font_size))
+                }
+                _ => None,
+            })
+            .unwrap();
+        let yarn = scene
+            .commands
+            .iter()
+            .filter_map(|cmd| match &cmd.primitive {
+                Primitive::Line(l) => Some(l.a.y.min(l.b.y) - l.width * 0.5),
+                _ => None,
+            })
+            .reduce(f32::min)
+            .unwrap();
+        assert!(
+            yarn - heading >= h.theme.spacing.s1,
+            "{size:?}, gap {}",
+            yarn - heading
+        );
+    }
 }
