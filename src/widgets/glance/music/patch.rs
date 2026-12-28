@@ -107,101 +107,160 @@ impl PatchSynth {
                 at(f.rect(i), if i < 3 { 0.84 } else { 0.16 }, 0.5)
             }
         };
-        for i in 0..n {
-            if !f.small() {
-                for j in [i, i + 3] {
-                    let r = f.rect(j);
-                    let on = self.data.1 == Some(j);
-                    round(
-                        c,
-                        r,
-                        t.radii.md,
-                        if on { p.selected } else { p.surface_sunken },
-                    );
-                    if on {
-                        c.stroke_rounded_rect(
-                            r,
-                            CornerRadii::all(t.radii.md),
-                            t.focus_width,
-                            p.accent_ink,
-                        );
-                    }
-                    if stacked {
-                        let words = if j < 3 { SOURCES[i] } else { INPUTS[i] };
-                        caption(
-                            c,
-                            section(r, 0., if j < 3 { 0. } else { 0.5 }, 1., 0.5),
-                            words,
-                            t,
-                            p.text,
-                        );
-                    } else if j < 3 {
-                        let wave = section(r, 0.1, 0.2, 0.5, 0.26);
-                        let point = |k: usize| {
-                            let x = k as f32 / 20.;
-                            let y = match i {
-                                0 => (TAU * x).sin(),
-                                1 => {
-                                    if k < 10 {
-                                        1.
-                                    } else {
-                                        -1.
-                                    }
-                                }
-                                _ => ((k * 37) % 17) as f32 / 8. - 1.,
-                            };
-                            at(wave, x, 0.5 + y * 0.4)
-                        };
-                        let wire = glance_color(t, i);
-                        for k in 0..20 {
-                            c.draw_line(point(k), point(k + 1), t.input_border_width(), wire);
+        let ink = Tones::new(t, &f.card);
+        plate(c, f.area, ink);
+        let black = ink.night();
+        let white = ink.white();
+        let label = ink_on(ink.steel(0.48), t);
+        let size = if stacked { t.spacing.s3 } else { t.spacing.s4 };
+        for x in [0.034, 0.966] {
+            for y in [0.052, 0.948] {
+                screw(c, at(f.area, x, y), size * 0.22, ink);
+            }
+        }
+        let screen = |c: &mut Canvas<'_>, r: Rect, source: usize| {
+            round(c, r, t.radii.xs, black);
+            let rect = section(r, 0.09, 0.18, 0.82, 0.64);
+            let color = ink.of(source, [0.8; 2], 0.15);
+            let path = std::array::from_fn::<_, 33, _>(|k| {
+                let x = k as f32 / 32.;
+                let y = match source {
+                    0 => (x * TAU * 2.).sin(),
+                    1 => {
+                        if (k / 8) % 2 == 0 {
+                            -1.
+                        } else {
+                            1.
                         }
-                        caption(c, section(r, 0., 0.48, 0.7, 0.5), SOURCES[i], t, p.text);
-                    } else {
-                        caption(c, section(r, 0.3, 0., 0.7, 1.), INPUTS[i], t, p.text);
+                    }
+                    _ => {
+                        // Stable noise when the panel repaints.
+                        let h = (k as u32).wrapping_mul(0x9e3779b9);
+                        (h ^ (h >> 13)).wrapping_mul(0x85ebca6b) as f32 / u32::MAX as f32 * 2. - 1.
+                    }
+                };
+                at(rect, x, 0.5 + 0.46 * y)
+            });
+            if source == 1 {
+                for i in 0..4 {
+                    let a = path[i * 8];
+                    let b = Point::new(path[(i + 1) * 8].x, a.y);
+                    c.draw_line(a, b, t.input_border_width(), color);
+                    if i < 3 {
+                        c.draw_line(b, path[(i + 1) * 8], t.input_border_width(), color);
                     }
                 }
+            } else {
+                for pair in path.windows(2) {
+                    c.draw_line(pair[0], pair[1], t.input_border_width(), color);
+                }
+            }
+        };
+        for i in 0..n {
+            if f.small() {
+                if let Some(src) = self.data.0[0] {
+                    screen(c, section(f.area, 0.24, 0.09, 0.52, 0.23), src);
+                } else {
+                    caption(c, section(f.area, 0., 0.04, 1., 0.24), "Connect", t, label);
+                }
+            } else if stacked {
+                caption(
+                    c,
+                    section(f.rect(i), 0., 0., 1., 0.47),
+                    SOURCES[i],
+                    t,
+                    label,
+                );
+                caption(
+                    c,
+                    section(f.rect(i + 3), 0., 0.54, 1., 0.46),
+                    INPUTS[i],
+                    t,
+                    label,
+                );
+            } else {
+                let r = f.rect(i);
+                screen(c, section(r, 0.11, 0.24, 0.48, 0.3), i);
+                caption(c, section(r, 0., 0.56, 0.7, 0.3), SOURCES[i], t, label);
+                let r = f.rect(i + 3);
+                let o = at(r, 0.65, 0.36);
+                for j in 0..9 {
+                    let a = (j as f32 - 4.) * 0.09;
+                    c.draw_line(
+                        on_ring(o, size * 1.04, a),
+                        on_ring(o, size * 1.19, a),
+                        t.border_width(),
+                        label,
+                    );
+                }
+                hub(c, o, size * 0.93, ink, black);
+                let a = self.data.0[i].map_or(-0.36, |k| k as f32 * 0.22 - 0.11);
+                c.draw_line(
+                    on_ring(o, size * 0.24, a),
+                    on_ring(o, size * 0.69, a),
+                    t.spacing.s0_5,
+                    white,
+                );
+                caption(c, section(r, 0.3, 0.61, 0.7, 0.32), INPUTS[i], t, label);
             }
             for j in [i, i + 3] {
                 let o = jack(j);
-                c.fill_circle(o, t.spacing.s3, p.field_edge);
-                c.fill_circle(o, t.spacing.s2, p.surface);
-                c.fill_circle(o, t.spacing.s1_5, p.text);
+                let nut = std::array::from_fn::<_, 6, _>(|k| on_ring(o, size, k as f32 / 6.));
+                c.fill_polygon(
+                    &nut,
+                    if self.data.1 == Some(j) {
+                        p.accent
+                    } else {
+                        white.mix(black, 0.24)
+                    },
+                );
+                hub(c, o, size * 0.8, ink, black);
+                if self.data.1 == Some(j) {
+                    c.fill_circle(o, size * 0.32, p.accent);
+                }
             }
         }
+        let cable = |c: &mut Canvas<'_>, a: Point, b: Point, j: usize| {
+            let path = std::array::from_fn::<_, 25, _>(|k| {
+                let x = k as f32 / 24.;
+                let y = x * x * (3. - 2. * x);
+                let sag = (x * TAU * 0.5).sin();
+                if stacked {
+                    Point::new(
+                        a.x + (b.x - a.x) * y + sag * size * 0.5,
+                        a.y + (b.y - a.y) * x,
+                    )
+                } else {
+                    Point::new(
+                        a.x + (b.x - a.x) * x,
+                        a.y + (b.y - a.y) * y
+                            + sag * f.area.height * if f.small() { 0.36 } else { 0.122 },
+                    )
+                }
+            });
+            let col = ink.of(j, [0.68, 0.76], 0.18);
+            let w = if stacked {
+                t.spacing.s1_5
+            } else {
+                t.spacing.s2
+            };
+            ribbon(c, &path, w * 1.28, w * 0.58, black.with_alpha(0.47));
+            ribbon(c, &path, w, 0., col.mix(black, 0.48));
+            ribbon(c, &path, w * 0.77, -w * 0.09, col);
+            ribbon(c, &path, w * 0.18, -w * 0.26, white.with_alpha(0.57));
+            for o in [a, b] {
+                c.fill_circle(o, w * 1.18, col.mix(black, 0.4));
+                c.fill_circle(shift(o, 0., -w * 0.16), w * 0.96, col);
+                c.fill_circle(shift(o, -w * 0.26, -w * 0.54), w * 0.23, white);
+            }
+        };
         for (i, &source) in self.data.0.iter().take(n).enumerate() {
             if let Some(j) = source {
-                let a = jack(j);
-                let b = jack(i + 3);
-                let col = glance_color(t, j);
-                let mut prev = a;
-                for k in 1..=28 {
-                    let x = k as f32 / 28.;
-                    let y = x * x * (3. - 2. * x);
-                    let pos = if stacked {
-                        Point::new(a.x + (b.x - a.x) * y, a.y + (b.y - a.y) * x)
-                    } else {
-                        Point::new(
-                            a.x + (b.x - a.x) * x,
-                            a.y + (b.y - a.y) * y
-                                + (x * TAU * 0.5).sin()
-                                    * f.area.height
-                                    * if f.small() { 0.32 } else { 0.12 },
-                        )
-                    };
-                    c.draw_line(prev, pos, t.spacing.s1_5, col);
-                    prev = pos;
-                }
-                for o in [a, b] {
-                    c.fill_circle(o, t.spacing.s2, col);
-                    c.fill_circle(o, t.spacing.s0_5, p.surface);
-                }
+                cable(c, jack(j), jack(i + 3), j);
             }
         }
         if let (Some(cursor), Some(i)) = (self.data.2, f.keys.focused()) {
-            let col = glance_color(t, i);
-            c.draw_line(jack(i), cursor, t.spacing.s1_5, col);
-            c.fill_circle(cursor, t.spacing.s2, col);
+            cable(c, jack(i), cursor, i);
         }
     }
 }
@@ -351,10 +410,17 @@ impl LoopStation {
             };
             let col = glance_color(t, [1, 2, 4][i]);
             let progress = self.data.1[i] as f32 / 100.;
-            if f.large() {
-                round(c, r, t.radii.lg, p.surface.mix(col, 0.07));
+            if f.large() && i > 0 {
+                c.draw_line(at(r, 0., 0.), at(r, 1., 0.), t.border_width(), p.border);
             }
+            let ink = Tones::new(t, &f.card);
+            c.fill_circle(
+                shift(o, 0., t.spacing.s0_5),
+                radius + t.spacing.s1,
+                ink.night().with_alpha(0.24),
+            );
             c.fill_circle(o, radius, p.surface_sunken);
+            c.fill_circle(o, radius - t.spacing.s1_5, p.surface.mix(col, 0.08));
             band(c, o, radius, t.spacing.s2, [0., 1.], p.border);
             if m != LoopMode::Empty {
                 band(c, o, radius, t.spacing.s2, [0., progress], col);
@@ -396,7 +462,7 @@ impl LoopStation {
                     c,
                     section(words, 0., 0.31, 1., 0.32),
                     m.word(),
-                    (t.type_scale.copy, FontWeight::SemiBold),
+                    (t.type_scale.copy, FontWeight::Medium),
                     p.text,
                     0.5,
                 );

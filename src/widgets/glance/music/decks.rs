@@ -71,13 +71,24 @@ impl Turntable {
             format!("{}%", self.data.position),
         );
     }
+    fn platter(&self) -> (Point, f32) {
+        let r = self.panel.rect(0);
+        let radius = (r.height * 0.427).min(r.width * 0.425);
+        (
+            Point::new(
+                r.x + radius * 1.13 + (r.width - radius * 2.32) * 0.22,
+                r.center().y,
+            ),
+            radius,
+        )
+    }
     fn play(&mut self, a: Act) {
         let r = self.panel.rect(key(a));
         match key(a) {
             0 => {
                 self.data.position = amount(a, self.data.position, 0, 100, |p| {
-                    let o = r.center();
-                    let d = (o.x - p.x).hypot(o.y - p.y) / (r.width.min(r.height) * 0.48);
+                    let (o, rad) = self.platter();
+                    let d = (o.x - p.x).hypot(o.y - p.y) / rad;
                     (0.94 - d) / 0.55
                 })
             }
@@ -91,18 +102,26 @@ impl Turntable {
     }
     fn draw(&self, c: &mut Canvas<'_>, t: &Theme) {
         let f = &self.panel;
-        let p = &t.palette;
+
         let r = f.rect(0);
-        let o = r.center();
-        let rad = r.width.min(r.height) * 0.48;
+        let (o, rad) = self.platter();
+        let ink = Tones::new(t, &f.card);
         let col = glance_color(t, 4);
-        // Keep a dark lacquer and a bright reflection in either palette.
-        let (vinyl, light) = if p.surface.relative_luminance() > p.text.relative_luminance() {
-            (p.text, p.surface)
-        } else {
-            (p.surface_sunken, p.text)
-        };
-        c.fill_circle(o, rad + t.spacing.s0_5, p.muted);
+        let (vinyl, light) = (ink.night(), ink.white());
+        let base = Rect::new(r.x, r.y, f.area.width, r.height);
+        plate(c, base, ink);
+        let rim = rad * 1.085;
+        c.fill_circle(
+            shift(o, 0., rad * 0.045),
+            rim * 1.02,
+            vinyl.with_alpha(0.64),
+        );
+        c.fill_circle(o, rim, light);
+        c.fill_circle(o, rim - t.border_width(), vinyl.mix(light, 0.2));
+        for i in 0..56 {
+            let dot = on_ring(o, rad * 1.044, i as f32 / 56.);
+            c.fill_circle(dot, rad * if i % 4 == 0 { 0.024 } else { 0.015 }, light);
+        }
         c.fill_circle(o, rad, vinyl);
         // Concentric grooves use discs so the web scene stays small.
         for i in (0..9).rev() {
@@ -135,30 +154,71 @@ impl Turntable {
             self.data.position as f32 / 12.
         };
         c.fill_circle(on_ring(o, rad * 0.23, phase), t.spacing.s1, ink_on(col, t));
-        let pivot = Point::new(o.x + rad * 0.86, o.y - rad * 0.82);
-        let needle = on_ring(o, rad * (0.94 - 0.0055 * self.data.position as f32), 0.27);
-        let elbow = Point::new(pivot.x, needle.y - rad * 0.15);
-        for (width, color) in [(t.spacing.s2, p.muted), (t.spacing.s1, light)] {
-            c.draw_line(pivot, elbow, width, color);
-            c.draw_line(elbow, needle, width, color);
+        hub(c, o, rad * 0.09, ink, light);
+        let mut pivot = at(r, 0.867, 0.25);
+        pivot.x = pivot.x.min(o.x + 1.39 * rad);
+        // On wide decks there is room for a cue scale beside the arm.
+        if r.right() - pivot.x > rad * 0.38 + t.spacing.s8 {
+            let scale = Rect::new(
+                pivot.x + rad * 0.38,
+                r.y + r.height * 0.13,
+                r.right() - pivot.x - rad * 0.38,
+                r.height * 0.74,
+            );
+            let glass = section(scale, 0., 0., 1., 0.33);
+            round(c, glass, t.radii.xs, vinyl);
+            caption(
+                c,
+                glass,
+                &format!("{:03}", self.data.position),
+                t,
+                ink.of(1, [0.82; 2], 0.16),
+            );
+            for i in 0..10 {
+                let tick = row(section(scale, 0., 0.41, 1., 0.59), 9 - i, 10, 0.);
+                let tint = if i * 10 < self.data.position {
+                    col
+                } else {
+                    vinyl.with_alpha(0.45)
+                };
+                round(c, section(tick, 0.05, 0., 0.9, 0.6), t.radii.xs, tint);
+            }
         }
-        c.fill_circle(pivot, rad * 0.15, p.field_edge);
-        c.fill_circle(pivot, rad * 0.08, p.surface);
-        c.fill_circle(needle, t.spacing.s2, col);
-        c.fill_circle(needle, t.spacing.s1, p.surface);
+        let needle = on_ring(o, rad * (0.94 - 0.0055 * self.data.position as f32), 0.32);
+        let elbow = shift(needle, rad * 0.22, -rad * 0.16);
+        let weight = shift(pivot, (pivot.x - elbow.x) * 0.13, -rad * 0.27);
+        let w = rad * 0.066;
+        let cast = |p| shift(p, w * 0.75, w * 1.16);
+        hub(c, pivot, rad * 0.204, ink, vinyl);
+        for (a, b) in [(weight, elbow), (elbow, needle)] {
+            c.draw_line(cast(a), cast(b), w * 1.4, vinyl.with_alpha(0.73));
+            chrome(c, a, b, w, ink);
+        }
+        hub(c, weight, rad * 0.126, ink, vinyl.mix(light, 0.3));
+        screw(c, pivot, rad * 0.09, ink);
+        c.draw_line(elbow, needle, w * 2.12, vinyl);
+        c.draw_line(elbow, needle, w * 1.6, light.mix(vinyl, 0.42));
+        c.fill_circle(needle, w * 1.06, col);
+        let lamp = at(base, 0.08, 0.87);
+        hub(
+            c,
+            lamp,
+            rad * 0.077,
+            ink,
+            if self.data.playing { col } else { vinyl },
+        );
         if !f.small() {
             let rail = f.rect(1);
-            round(c, rail, t.radii.lg, p.surface_sunken);
             for i in 0..=12 {
                 let y = 0.1 + 0.8 * i as f32 / 12.;
                 c.draw_line(
                     at(rail, if i % 3 == 0 { 0.13 } else { 0.26 }, y),
                     at(rail, 0.87, y),
                     t.border_width(),
-                    p.field_edge,
+                    vinyl.with_alpha(0.68),
                 );
             }
-            c.draw_line(at(rail, 0.5, 0.1), at(rail, 0.5, 0.9), t.spacing.s1, p.text);
+            c.draw_line(at(rail, 0.5, 0.1), at(rail, 0.5, 0.9), t.spacing.s1, vinyl);
             let y = 0.5 - self.data.pitch as f32 / 30.;
             let knob = Rect::new(
                 rail.x + t.spacing.s1,
@@ -166,12 +226,22 @@ impl Turntable {
                 rail.width - t.spacing.s2,
                 t.spacing.s4,
             );
-            round(c, knob, t.radii.xs, col);
+            fade(
+                c,
+                knob,
+                t.radii.xs,
+                &[
+                    (0., light),
+                    (0.25, ink.steel(0.32)),
+                    (0.82, vinyl),
+                    (1., ink.steel(0.7)),
+                ],
+            );
             c.draw_line(
                 at(knob, 0.1, 0.5),
                 at(knob, 0.9, 0.5),
                 t.spacing.s0_5,
-                ink_on(col, t),
+                light,
             );
         }
         if f.large() {
@@ -284,12 +354,20 @@ impl TapeDeck {
         let f = &self.panel;
         let p = &t.palette;
         let r = f.rect(0);
-        round(c, r, t.radii.lg, p.surface_sunken);
+        let ink = Tones::new(t, &f.card);
+        let dark = ink.night();
+        let light = ink.white();
+        plate(c, r, ink);
+        for x in [0.034, 0.966] {
+            for y in [0.06, 0.94] {
+                screw(c, at(r, x, y), r.height * 0.021, ink);
+            }
+        }
         let amount = self.data.1 as f32 / 100.;
-        let rad = (r.width * 0.225).min(r.height * 0.37);
-        let tape = glance_color(t, 1).mix(p.text, 0.42);
+        let rad = (r.width * 0.223).min(r.height * 0.325);
+        let tape = ink.of(1, [0.33; 2], 0.08);
         for side in [0., 1.] {
-            let o = at(r, 0.26 + 0.48 * side, 0.4);
+            let o = at(r, 0.26 + 0.48 * side, 0.376);
             let spool = rad * (0.1 + 0.62 * if side == 0. { 1. - amount } else { amount }).sqrt();
             let guide = at(r, 0.18 + 0.64 * side, 0.86);
             c.draw_line(
@@ -299,10 +377,12 @@ impl TapeDeck {
                 tape,
             );
             c.draw_line(guide, at(r, 0.5, 0.86), t.spacing.s0_5, tape);
-            c.fill_circle(guide, rad * 0.09, p.text);
-            c.fill_circle(o, rad, p.field_edge);
-            c.fill_circle(o, rad * 0.97, p.surface_raised);
-            c.fill_circle(o, rad * 0.9, p.surface_sunken);
+            hub(c, guide, rad * 0.127, ink, dark);
+            hub(c, at(r, 0.25 + 0.50 * side, 0.785), rad * 0.089, ink, light);
+            c.fill_circle(shift(o, 0., rad * 0.06), rad * 1.04, dark.with_alpha(0.57));
+            c.fill_circle(o, rad, light);
+            c.fill_circle(o, rad * 0.976, ink.steel(0.83));
+            c.fill_circle(o, rad * 0.9, dark);
             c.fill_circle(o, spool, tape);
             for winding in [0.94, 0.82, 0.7] {
                 c.fill_circle(o, spool * winding, tape.mix(p.surface, 0.2));
@@ -318,35 +398,58 @@ impl TapeDeck {
             };
             for i in 0..3 {
                 let x = i as f32 / 3. + phase;
-                c.draw_line(o, on_ring(o, rad * 0.77, x), rad * 0.36, p.field_edge);
+                c.draw_line(o, on_ring(o, rad * 0.77, x), rad * 0.36, ink.steel(0.92));
                 c.draw_line(
                     o,
                     on_ring(o, rad * 0.77, x),
                     rad * 0.28,
-                    p.muted.mix(p.surface, 0.45),
+                    light.mix(dark, 0.23),
                 );
-                c.fill_circle(on_ring(o, rad * 0.68, x), rad * 0.1, p.field_edge);
-                c.fill_circle(on_ring(o, rad * 0.68, x), rad * 0.08, p.surface);
+                c.fill_circle(on_ring(o, rad * 0.68, x), rad * 0.1, light);
+                c.fill_circle(on_ring(o, rad * 0.68, x), rad * 0.08, dark);
             }
-            c.fill_circle(o, rad * 0.27, p.muted);
-            c.fill_circle(o, rad * 0.23, p.text);
-            c.fill_circle(o, rad * 0.12, p.surface);
+            hub(c, o, rad * 0.28, ink, dark);
+            screw(c, o, rad * 0.112, ink);
         }
-        round(
+        // The meter follows tape position, including when scrubbing at rest.
+        let meter = section(r, 0.32, 0.706, 0.36, 0.256);
+        round(c, meter, t.radii.sm, dark);
+        let dial = meter.inset(Insets::all(t.spacing.s0_5));
+        let paper = ink.of(1, [0.86; 2], 0.082);
+        fade(
             c,
-            section(r, 0.38, 0.8, 0.24, 0.14),
-            t.radii.xs,
-            p.field_edge,
+            dial,
+            (t.radii.sm - t.spacing.s0_5).max(0.),
+            &[
+                (0., paper.mix(dark, 0.27)),
+                (0.52, paper.mix(light, 0.4)),
+                (1., paper),
+            ],
         );
-        if f.large() {
-            caption(
-                c,
-                section(r, 0.38, 0.8, 0.24, 0.14),
-                &format!("{:03}", self.data.1),
-                t,
-                ink_on(p.field_edge, t),
+        let pivot = at(dial, 0.5, 0.87);
+        let tick = |v: f32, k: f32| {
+            let a = (v - 0.5) * 1.62;
+            shift(
+                pivot,
+                k * dial.width * 0.59 * a.sin(),
+                -k * dial.height * 0.73 * a.cos(),
+            )
+        };
+        for i in 0..=16 {
+            let v = i as f32 / 16.;
+            c.draw_line(
+                tick(v, 1.),
+                tick(v, if i % 4 == 0 { 0.7 } else { 0.84 }),
+                t.border_width(),
+                if i >= 13 {
+                    ink.of(7, [0.49; 2], 0.19)
+                } else {
+                    dark
+                },
             );
         }
+        c.draw_line(pivot, tick(amount, 0.97), t.input_border_width(), dark);
+        c.fill_circle(pivot, dial.height * 0.134, dark);
         for i in 0..4 {
             if f.keys.has(i + 1) {
                 f.button(c, i + 1, NAMES[i], self.data.0 == MODES[i], t);
