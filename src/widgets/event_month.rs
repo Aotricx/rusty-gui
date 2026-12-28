@@ -514,15 +514,10 @@ impl Widget for EventMonth {
             ..r
         }
         .inset(Insets::symmetric(ctx.control_height(), 0.));
-        line_label(
-            c,
-            head,
-            &locale::current().month_year(self.cursor),
-            t.type_scale.heading,
-            FontWeight::SemiBold,
-            p.text,
-            true,
-        );
+        let month = locale::current().month_year(self.cursor);
+        let weight = FontWeight::SemiBold;
+        let size = super::reading_size(&month, t.type_scale.heading, weight, head.width);
+        line_label(c, head, &month, size, weight, p.text, true);
         let w = r.width / 7.;
         let split = columns(r.width, ctx) < 7;
         let strip = Rect::new(r.x, r.y + self.head, w, self.week);
@@ -645,17 +640,17 @@ impl Widget for EventMonth {
                     if !hot {
                         c.fill_rounded_rect(rect, corners, p.surface_sunken)
                     }
-                    label(
-                        c,
-                        rect,
-                        &format!(
-                            "+  New event · {}",
-                            locale::current().month_day(self.cursor)
-                        ),
+                    let words = format!(
+                        "+  New event · {}",
+                        locale::current().month_day(self.cursor)
+                    );
+                    let size = super::reading_size(
+                        &words,
                         t.type_scale.copy,
-                        p.text,
-                        true,
-                    )
+                        FontWeight::Medium,
+                        rect.width - 2. * s.s2,
+                    );
+                    label(c, rect, &words, size, p.text, true)
                 }
                 Part::Turn(n) => {
                     let mid = rect.center();

@@ -219,3 +219,21 @@ fn a_sold_out_combination_still_explains_the_alternatives() {
         "{words:?}"
     );
 }
+
+#[test]
+fn a_phone_month_keeps_the_year_and_the_new_events_date() {
+    let date = SimpleDate::new(2026, 4, 15).expect("valid date");
+    let mut h = phone(EventMonth::new(date), 320., 2.);
+    let height = h.app.fit_height(320.);
+    h.app.resize(320., height, 2., true);
+    h.app.frame();
+    let words = h.words();
+    let day = locale::current().month_day(date);
+    assert!(words.iter().any(|w| w.0.ends_with(&day)), "{words:?}");
+    assert!(
+        words
+            .iter()
+            .any(|w| w.0 == locale::current().month_year(date)),
+        "{words:?}"
+    );
+}
