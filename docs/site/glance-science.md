@@ -2,6 +2,13 @@
 
 Turn a crank, focus a microscope or lower a submarine. Each small card has one reading and one gesture. A medium card adds context. A large card opens a second view of what is happening, such as the power curve under the wind farm.
 
+```demo
+route: glance-science
+title: Science lab
+size: l
+caption: Drag a planet around the Sun. Watch Mercury lap Earth as the orbital day advances.
+```
+
 Run `cargo run --example glance_science` for a single scrolling page or add `-- --widget engine` for the three sizes of one instrument. To save a phone view, add `-- --compact --width 320 --snapshot lab.png`. Add `--light` for the light theme.
 
 ## At the bench

@@ -6,7 +6,7 @@ One subject and one answer, seen in a second. Every card has three layouts drawn
 route: glance
 title: Glance cards
 size: l
-caption: Choose Travel, Body, Home, Time, Free time, Work, Daily life, Live views or Board. Press a step of the route, drag the dome of the thermostat or play the drums.
+caption: Choose Travel, Body, Home, Time, Free time, Work, Daily life, Live views, Science, Music or Board. Press a step of the route, drag the dome of the thermostat or play the drums.
 ```
 
 | Subjects | Guide |
@@ -20,6 +20,7 @@ caption: Choose Travel, Body, Home, Time, Free time, Work, Daily life, Live view
 | Orbits, engines, wind power, seismic traces, microscopy, depth, gears, cranes, atoms and prisms | [Science and machines](glance-science.md) |
 | Bedtime, blood pressure, a cycle, moods, muscles, the day of a baby or a pet, a spirit level, coffee by hand, a barbell, a run, a metronome and a tuner | [Daily life](glance-daily.md) |
 | Forecasts, lifts, golf, bees, flight logs, exposure, radio, radar, elevators, lockers and games | [Live views](glance-watch.md) |
+| Patch cables, records, loops, equalizers, tape, chords, theremin, kalimba, envelopes and the circle of fifths | [Making music](music.md) |
 | Cards on a grid that a person arranges | [A board people arrange](glance-board.md) |
 
 ## Choose a size

@@ -733,6 +733,8 @@ fn every_page_audits_in_both_densities(width: u32, compact: bool) {
                 "glance-work",
                 "glance-daily",
                 "glance-watch",
+                "glance-science",
+                "glance-music",
                 "glance-board",
             ] {
                 let mut host = mount(section, mode, compact);
@@ -1254,6 +1256,8 @@ fn a_demo_on_a_phone_is_as_high_as_its_samples() {
         "glance-work",
         "glance-daily",
         "glance-watch",
+        "glance-science",
+        "glance-music",
         "glance-board",
     ];
     let mut faults = Vec::new();
@@ -1293,4 +1297,28 @@ fn a_demo_on_a_phone_is_as_high_as_its_samples() {
         }
     }
     assert!(faults.is_empty(), "{}", faults.join("\n"));
+}
+
+#[test]
+fn the_last_glance_shelves_open_on_a_phone_and_a_desktop() {
+    for (width, compact) in [(320, true), (1220, false)] {
+        let mut h = mount("glance-science", ThemeMode::Dark, compact);
+        h.width = width;
+        gallery::settle(&mut h);
+        for (tab, control) in [("Science", "Orbital day"), ("Music", "Cycle filter source")] {
+            let r = bounds(&mut h, tab);
+            assert!(
+                r.x >= 0. && r.right() <= width as f32,
+                "{tab} at {width}: {r:?}"
+            );
+            press(&mut h, tab);
+            gallery::settle(&mut h);
+            assert!(
+                h.accessibility_tree()
+                    .iter()
+                    .any(|n| n.label.contains(control)),
+                "{tab} at {width}"
+            );
+        }
+    }
 }
