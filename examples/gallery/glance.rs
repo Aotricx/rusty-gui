@@ -17,6 +17,8 @@ pub mod home;
 pub mod time;
 #[path = "glance/travel.rs"]
 pub mod travel;
+#[path = "glance/watch.rs"]
+pub mod watch;
 #[path = "glance/work.rs"]
 pub mod work;
 
@@ -138,7 +140,7 @@ pub type Shelf = (&'static str, &'static str, &'static [(&'static str, Make)]);
 /// The shelves of the gallery section: the end of the route, such as `glance-body`, the name and
 /// the samples.
 #[allow(dead_code)]
-pub const SHELVES: [Shelf; 8] = [
+pub const SHELVES: [Shelf; 9] = [
     ("travel", "Travel", travel::SAMPLES),
     ("body", "Body", body::SAMPLES),
     ("home", "Home", home::SAMPLES),
@@ -146,6 +148,7 @@ pub const SHELVES: [Shelf; 8] = [
     ("free", "Free time", free::SAMPLES),
     ("work", "Work", work::SAMPLES),
     ("daily", "Daily life", daily::SAMPLES),
+    ("watch", "Live views", watch::SAMPLES),
     // Cards of all shelves on one board, see `board::Sample`.
     ("board", "Board", &[]),
 ];
@@ -158,9 +161,12 @@ pub fn samples() -> Vec<(&'static str, Make)> {
 
 /// Chooses between the shelves.
 #[allow(dead_code)]
-pub fn choice(shelf: usize) -> SegmentedControl {
-    let names = SHELVES.map(|(id, name, _)| SegmentOption::new(id, name));
-    SegmentedControl::new(names.into())
+pub fn choice(shelf: usize) -> Tabs {
+    let names = SHELVES.map(|(id, name, _)| TabItem::new(id, name));
+    Tabs::new(names.into())
+        // Keep the strip at its measured height as the page scrolls above the viewport.
+        .with_natural_widths()
+        .with_sideways_scroll()
         .with_label("Glance cards")
         .with_selected(SHELVES[shelf].0)
 }

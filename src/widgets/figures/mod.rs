@@ -14,7 +14,7 @@ pub use gauge::{Gauge, GaugeZone, ZoneTone};
 pub use glow_frame::GlowFrame;
 
 /// Writes `value` with a sign for every three digits.
-fn write_number(value: f64, decimals: usize, [group, point]: [char; 2]) -> String {
+pub(super) fn write_number(value: f64, decimals: usize, [group, point]: [char; 2]) -> String {
     let plain = format!("{:.decimals$}", value.abs());
     let (whole, rest) = plain.split_once('.').unwrap_or((&plain, ""));
     let zero = plain.bytes().all(|b| matches!(b, b'0' | b'.'));

@@ -308,7 +308,7 @@ Guide: [charts.md](site/charts.md).
 | [Waterfall · How did gains and losses change the balance?](site/charts.md#waterfall) | `SeriesChart` | `SeriesChart::waterfall("Stock", 350., [("Delivery", 280.), ("Orders", -145.)])` |
 
 ### Glance Cards
-One subject in three real layouts: small (160 by 160), medium (340 by 160) and large (340 by 360). `with_size(GlanceSize::Small)` picks one, or the rectangle does. `set_state(GlanceState::{Live, Stale, Offline, Missing})` with your words shows how far a reading can be trusted. Guide: [glance.md](site/glance.md). See `examples/glance_travel.rs`, `examples/glance_home.rs` and `examples/glance_body.rs`.
+One subject in three real layouts: small (160 by 160), medium (340 by 160) and large (340 by 360). `with_size(GlanceSize::Small)` picks one, or the rectangle does. `set_state(GlanceState::{Live, Stale, Offline, Missing})` with your words shows how far a reading can be trusted. Guide: [glance.md](site/glance.md). The [live views](site/glance-watch.md) put controls directly on the drawings in `examples/glance_watch.rs`. See `examples/glance_travel.rs`, `examples/glance_home.rs` and `examples/glance_body.rs`.
 
 | Need | Widget | Key Constructors & Methods |
 |---|---|---|
@@ -376,6 +376,18 @@ One subject in three real layouts: small (160 by 160), medium (340 by 160) and l
 | A chess clock with the position on its board | `ChessClock` | `ChessClock::new(["Ada", "Lin"], time).with_increment(time)`, `set_position(fen, Some("e2e4"))`, `set_running(true)`, `press()`, `set_left(ChessSide::White, time)`, `take_event()` for `ChessEvent::{Pressed, Paused, Resumed, TimeUp}` |
 | A release pipeline that a person launches with a lever | `ReleaseLaunch` | `ReleaseLaunch::new("Website 2.4", ["Build", "Test"])`, `set_step(0, StepState::{Waiting, Running, Done, Failed})`, `is_ready()`, `take_launch()`, `take_again()`, `set_stage(LaunchStage::Live)` |
 | A rack of servers whose lamps flicker as they work, the one in trouble first | `ServerRack` | `ServerRack::new("Rack 4", [RackUnit::new(RackKind::Server, "web-1").with_load(0.4).with_state(RackState::Warning(words)).with_fact("52 °C", "Heat")])`, `set_units(all)`, `shown()`, `running()` |
+| Review aurora forecasts | `AuroraCard` | `AuroraCard::new(title, readings)` with one `AuroraForecast` per entry, `with_clouds(percentages)` |
+| Compare ski lifts, wait times and snow | `SkiArea` | `SkiArea::new(title, readings)` with one `SkiLift` per entry, `take_position()` |
+| Check the distances to the green and pin | `GolfHole` | `GolfHole::new(title, readings)` with one `Approach` per entry, `with_clubs(bag)`, `take_target()` |
+| Compare honey, frames and bee traffic | `BeeHive` | `BeeHive::new(title, readings)` with one `HiveCheck` per entry, `with_frames(notes)`, `frame()` |
+| Replay bank and pitch from a flight | `FlightHorizon` | `FlightHorizon::new(title, readings)` with one `Attitude` per entry, `attitude()` |
+| Compare aperture, shutter and exposure | `ExposureMeter` | `ExposureMeter::new(title, readings)` with one `Exposure` per entry, `with_histogram(bins)` |
+| Tune between FM stations | `RadioDial` | `RadioDial::new(title, readings)` with one `Station` per entry, `set_readings(readings)`, `take_change()` |
+| Replay rain over a range grid | `WeatherRadar` | `WeatherRadar::new(title, readings)` with one `RadarScan` per entry, `set_readings(readings)`, `take_change()` |
+| Watch elevators by landing and direction | `ElevatorCard` | `ElevatorCard::new(title, readings)` with one `LiftCar` per entry, `with_floors(floors)`, `take_floor()` |
+| Find a parcel in a locker bank | `ParcelLocker` | `ParcelLocker::new(title, readings)` with one `LockerPickup` per entry, `take_code()`, `set_open(open)` |
+| See scores and lit bumpers | `PinballBoard` | `PinballBoard::new(title, readings)` with one `PinballScore` per entry, `set_readings(readings)`, `take_change()` |
+| Review pairs of dice and their totals | `DiceTable` | `DiceTable::new(title, readings)` with one `DiceThrow` per entry, `set_readings(readings)`, `take_change()` |
 | Your own subject in the same frame | `GlanceCard` | `begin(bounds, ctx)` returns the size, `part(key, place, ctx)` moves a part between sizes, `paint_card`, `push_clip(open_area(..))`, `paint_picture`, `paint_words`, `advance` on a tick |
 
 ### Living Figures

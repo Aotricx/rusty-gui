@@ -732,6 +732,7 @@ fn every_page_audits_in_both_densities(width: u32, compact: bool) {
                 "glance-free",
                 "glance-work",
                 "glance-daily",
+                "glance-watch",
                 "glance-board",
             ] {
                 let mut host = mount(section, mode, compact);
@@ -1252,6 +1253,7 @@ fn a_demo_on_a_phone_is_as_high_as_its_samples() {
         "glance-free",
         "glance-work",
         "glance-daily",
+        "glance-watch",
         "glance-board",
     ];
     let mut faults = Vec::new();

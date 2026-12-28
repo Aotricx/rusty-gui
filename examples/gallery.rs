@@ -259,7 +259,7 @@ pub(crate) struct Samples {
     reviews: [ChangeReview; 5],
     review_index: usize,
     pub(crate) selector: ThemeSelector,
-    shelf: SegmentedControl,
+    shelf: Tabs,
     pub(crate) picker: ColorPicker,
     drafts: [Composer; 4],
     model: ModelPicker,
