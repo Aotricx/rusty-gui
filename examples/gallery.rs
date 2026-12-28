@@ -371,10 +371,7 @@ impl Samples {
                 glance::choice(0)
             } else {
                 // Nobody sees it without its cards, whose names it would bring along.
-                SegmentedControl::new(vec![
-                    SegmentOption::new("a", "A"),
-                    SegmentOption::new("b", "B"),
-                ])
+                Tabs::new(vec![TabItem::new("a", "A"), TabItem::new("b", "B")])
             },
             picker: ColorPicker::new(Color::from_hex(seed).unwrap_or(theme.palette.accent))
                 .with_label("Accent color"),

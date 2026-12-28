@@ -159,7 +159,7 @@ function checkFit(page){
     assert.equal(api.rg_fit(356),height,page+' is not at rest');
     assert.equal(api.rg_event(4,100,100,0,200,0)&1,0,page+' scrolls inside the page');
 }
-const all=['themes','controls','surfaces','data','overlays','composers','files','calendar','email','runs','desktop','code','browser','characters','workbench','media','voice','figures','fields','guides','studio','agents','charts','scenes','parts','booking','craft','film','day','glance','glance-body','glance-home','glance-time','glance-free','glance-work','glance-daily','glance-board'];
+const all=['themes','controls','surfaces','data','overlays','composers','files','calendar','email','runs','desktop','code','browser','characters','workbench','media','voice','figures','fields','guides','studio','agents','charts','scenes','parts','booking','craft','film','day','glance','glance-body','glance-home','glance-time','glance-free','glance-work','glance-daily','glance-watch','glance-board'];
 // The program may hold one part of the gallery, see examples/gallery/sections.rs.
 const part=process.argv[3];
 const table=readFileSync(new URL('../examples/gallery/sections.rs',import.meta.url),'utf8').split('PARTS:')[1].split('];')[0];
