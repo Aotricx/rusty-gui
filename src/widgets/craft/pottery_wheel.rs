@@ -222,7 +222,7 @@ pub struct PotteryWheel {
     field: Rect,
     picture: Option<(Rect, Arc<ImageData>)>,
     /// What the picture shows.
-    drawn: Option<(Pot, f32, f32, Size, bool, bool)>,
+    drawn: Option<(Pot, f32, f32, Size, bool, bool, f32)>,
 }
 impl PotteryWheel {
     /// A wheel with this pot on it.
@@ -517,6 +517,7 @@ impl PotteryWheel {
                 && (d.1, d.2) == (self.turn, baked)
                 && d.3 == size
                 && (d.4, d.5) == (dark, moves)
+                && d.6 == crate::paint::fine::fine()
         });
         if still {
             return;
@@ -537,7 +538,15 @@ impl PotteryWheel {
             moves,
         };
         self.picture = Some((r, look.picture(Size::new(r.width, r.height), k, o)));
-        self.drawn = Some((self.pot.clone(), self.turn, baked, size, dark, moves));
+        self.drawn = Some((
+            self.pot.clone(),
+            self.turn,
+            baked,
+            size,
+            dark,
+            moves,
+            crate::paint::fine::fine(),
+        ));
     }
 }
 fn linear(c: Color) -> [f32; 3] {
@@ -618,7 +627,7 @@ impl Kiln<'_> {
     }
     fn picture(&self, size: Size, k: f32, o: Point) -> Arc<ImageData> {
         // As fine as a sharp screen, up to a size that still turns smoothly.
-        let most = if self.moves { 480. } else { 680. };
+        let most = if self.moves { 480. } else { 680. } * crate::paint::fine::fine();
         let fine = (most / size.width.max(size.height)).clamp(0.5, 2.);
         let (w, h) = (
             (size.width * fine).round().max(1.) as usize,

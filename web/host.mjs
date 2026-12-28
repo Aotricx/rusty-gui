@@ -1,5 +1,5 @@
 // Framework entry. A mount owns one isolated WASM instance, scene and event loop.
-import { renderer, paintings, font } from './scene.mjs';
+import { renderer, paintings, font, news } from './scene.mjs';
 import { accessibility, field } from './access.mjs';
 import { fileStore, fileRequests } from './files.mjs';
 import { mediaStore } from './media.mjs';
@@ -181,13 +181,15 @@ export async function mount(root,url,{route='',dark=false,compact,onActivity,onE
     on(document,'fullscreenchange',()=>{
         if(film&&!document.fullscreenElement){film=0;dispatch(35,0,0,3);}
     });
-    let scheduled=0, resting=0, last=0, flags=0, scale=1, disposed=false, wheelEnd, revision=-1, nodes=[];
+    let away=false, scheduled=0, resting=0, last=0, flags=0, scale=1, disposed=false, wheelEnd, revision=-1, nodes=[];
     let byKey=false, click, escapeTab=false, escapes=0, chord=0, given='';
     let composition=false, session=0, editing=false, swap=false, drag, inertia=0;
     const cursors=['default','pointer','text','grab','grabbing','ew-resize','ns-resize','not-allowed','crosshair'];
     function request() {
         if(resting&&(flags&38)!==36)rest();
         if(!(flags&6)||scheduled||resting||disposed||document.hidden)return;
+        // Nobody sees it move. What is new is still painted once.
+        if(away&&!(flags&2))return;
         // While something only waits, such as a caret between two blinks, the page sleeps.
         if((flags&38)===36)resting=setTimeout(()=>{resting=0;scheduled=requestAnimationFrame(frame);},80);
         else scheduled=requestAnimationFrame(frame);
@@ -307,7 +309,8 @@ export async function mount(root,url,{route='',dark=false,compact,onActivity,onE
         const mine=surface.contains(document.activeElement);
         if(flags&2) {
             const ptr=api.rg_data(),len=api.rg_size();
-            paint(api.memory.buffer,ptr,len,scale,api,systemPalette);
+            const areas=news(api);
+            if(!areas||areas.length)paint(api.memory.buffer,ptr,len,scale,api,systemPalette,false,areas);
             if(fit)grow();
             const current=api.rg_access_revision();
             if(current!==revision){
@@ -428,10 +431,19 @@ export async function mount(root,url,{route='',dark=false,compact,onActivity,onE
         tree.style.transform='scale('+zoomX+','+zoomY+')';
         const style=forced.matches?getComputedStyle(surface):null;
         systemPalette=style?{ink:style.color,paper:style.backgroundColor}:null;
+        // The colors of the system are found by the first command, which only a whole frame has.
+        api.rg_patches?.(+!systemPalette);
         flags=api.rg_resize(w,h,scale,+small);
         draw();
         // Where the application ends has changed, and the keyboard is where it was.
         keyboard();
+    }
+    // Everything is painted once more, since what stands on the canvas may be gone.
+    function again() {
+        if(disposed||!previousSize)return;
+        if(!api.rg_patches)return request();
+        api.rg_patches(+!systemPalette);
+        draw();
     }
     const mods=e=>+e.shiftKey|(+e.ctrlKey<<1)|(+e.altKey<<2)|(+e.metaKey<<3)|((e.location===3)<<4);
     const point=e=>{const r=canvas.getBoundingClientRect();return [(e.clientX-r.left)/zoomX,(e.clientY-r.top)/zoomY];};
@@ -775,8 +787,10 @@ export async function mount(root,url,{route='',dark=false,compact,onActivity,onE
     }});
     on(document,'visibilitychange',()=>{
         if(document.hidden){stopInertia();cancelAnimationFrame(scheduled);scheduled=0;rest();}
-        else request();
+        // A phone may have taken the canvas away in the meantime.
+        else again();
     });
+    on(canvas,'contextrestored',again);
     on(window,'resize',resize);
     if(view)for(const name of ['resize','scroll'])on(view,name,keyboard);
     on(window,'scroll',settled);
@@ -805,16 +819,21 @@ export async function mount(root,url,{route='',dark=false,compact,onActivity,onE
     on(forced,'change',resize);
     on(coarse,'change',()=>{reachable(true);resize();});
     const observer=new ResizeObserver(()=>{try{resize();}catch(error){fail(error);}});
+    // Scrolled out of the window it stands still, as on a hidden page.
+    const eye=globalThis.IntersectionObserver&&new IntersectionObserver(seen=>{
+        away=!seen.at(-1).isIntersecting;
+        if(!away)request();
+    });
     const previous=[...root.childNodes];
     root.replaceChildren(surface);
     function destroy(){
         if(disposed)return;
-        disposed=true;clearTimeout(wake);fingers?.clear();clicks.close();events.abort();observer.disconnect();clearTimeout(wheelEnd);
+        disposed=true;clearTimeout(wake);fingers?.clear();clicks.close();events.abort();observer.disconnect();eye?.disconnect();clearTimeout(wheelEnd);
         cancelAnimationFrame(scheduled);rest();cancelAnimationFrame(inertia);
         try{api.rg_destroy();}
         finally{pictures.clear();media.clear();if(ownFiles)files.clear();if(surface.parentNode===root)root.replaceChildren(...previous);}
     }
-    try {resize();observer.observe(surface);observer.observe(unit);}
+    try {resize();observer.observe(surface);observer.observe(unit);eye?.observe(surface);}
     catch(error){try{destroy();}catch{}throw error;}
     return {destroy};
 }

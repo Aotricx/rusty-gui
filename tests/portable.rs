@@ -779,3 +779,105 @@ fn a_page_is_told_what_a_program_printed() {
     assert_eq!(told(b"\r\nsrc\r\n$ "), (Some(2.), Some("src\n$".into())));
     assert_eq!(told(b"p"), (Some(2.), Some("src\n$".into())));
 }
+
+/// Commands and bytes of a stream.
+fn load(bytes: &[u8]) -> (usize, usize) {
+    let (mut commands, mut at) = (0, 4);
+    while at < bytes.len() {
+        at += u32::from_le_bytes(bytes[at + 4..at + 8].try_into().unwrap()) as usize;
+        commands += 1;
+    }
+    (commands, bytes.len())
+}
+/// How much of the picture the last frame painted, from 0 to 1.
+fn painted(app: &PortableHost<impl Widget>) -> f32 {
+    let all = app.host.width as f32 * app.host.height as f32;
+    app.areas()
+        .map_or(1., |a| a.chunks(4).map(|r| r[2] * r[3]).sum::<f32>() / all)
+}
+
+#[test]
+fn a_page_that_keeps_its_picture_paints_only_what_is_new() {
+    let open = |keeps| {
+        let gallery = gallery::GalleryApp::new("controls", ThemeMode::Dark);
+        let theme = gallery.active_theme.clone();
+        let mut app = PortableHost::new(gallery, theme);
+        app.paint_changes(keeps);
+        app.resize(390., 844., 3., true);
+        app
+    };
+    let (mut whole, mut parts) = (open(false), open(true));
+    whole.frame();
+    parts.frame();
+    assert_eq!(parts.areas(), None, "there is nothing to paint over yet");
+    assert_eq!(load(parts.data()), load(whole.data()));
+    // A finger on a button changes the button.
+    let tree = parts.host.accessibility_tree();
+    let button = tree
+        .find_by_name("Save")
+        .or_else(|| tree.find_by_name("Light mode"));
+    let at = button.expect("a button").bounds;
+    for app in [&mut whole, &mut parts] {
+        let p = app
+            .host
+            .accessibility_tree()
+            .find_by_name("Save")
+            .map_or(at, |b| b.bounds);
+        app.event(2, p.center().x, p.center().y, 0., 0., 0);
+        assert_ne!(app.frame() & 2, 0);
+    }
+    assert_eq!(whole.areas(), None, "nobody asked this one");
+    let (few, all) = (load(parts.data()), load(whole.data()));
+    assert!(
+        painted(&parts) < 0.3 && few.0 * 2 < all.0,
+        "{few:?} of {all:?}"
+    );
+    let areas = parts.areas().expect("areas").to_vec();
+    let covered = areas
+        .chunks(4)
+        .any(|r| Rect::new(r[0], r[1], r[2], r[3]).contains(at.center()));
+    assert!(covered, "{at:?} in {areas:?}");
+    // The page lost its canvas, or has another size.
+    parts.paint_changes(true);
+    assert_ne!(parts.frame() & 2, 0);
+    assert_eq!(parts.areas(), None);
+    parts.resize(420., 844., 3., true);
+    parts.frame();
+    assert_eq!(parts.areas(), None);
+}
+
+/// What the cards of the gallery cost a phone, in numbers that are the same on every machine. One
+/// that goes over them is felt: raise a limit only for a picture that needs it.
+#[test]
+fn no_card_asks_more_of_a_phone_than_it_can_do_in_a_frame() {
+    let mut over = Vec::new();
+    for (name, make) in gallery::glance::samples() {
+        let theme = Theme::default_dark();
+        let mut app = PortableHost::new(gallery::glance::Board::of(make), theme);
+        app.paint_changes(true);
+        app.resize(390., 760., 3., true);
+        app.frame();
+        let (commands, bytes) = load(app.data());
+        // After it came in, what does it paint in a second while nobody does anything?
+        for _ in 0..90 {
+            app.event(0, 0., 0., 16.7, 0., 0);
+            app.frame();
+        }
+        let (mut work, mut area) = (0, 0.);
+        for _ in 0..60 {
+            app.event(0, 0., 0., 16.7, 0., 0);
+            if app.frame() & 2 != 0 {
+                work += load(app.data()).0;
+                area += painted(&app);
+            }
+        }
+        println!(
+            "{name:26} {commands:6} commands {:5} KB, at rest a second {work:6} commands {area:5.1} pictures",
+            bytes / 1024
+        );
+        if commands > 2500 || bytes > 400 << 10 || work > 40_000 || area > 30. {
+            over.push(name);
+        }
+    }
+    assert!(over.is_empty(), "too much for a phone: {over:?}");
+}

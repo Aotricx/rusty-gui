@@ -2,10 +2,12 @@
 //! The application and its drawing surfaces belong to the platform UI thread.
 mod back;
 pub(crate) mod calls;
+mod changes;
 mod exports;
 mod scene;
 mod touch;
 use super::headless::HeadlessHost;
+use crate::paint::fine::Sharpness;
 use crate::{
     accessibility::{
         AccessibilityNode, announcement_text, terminal_news,
@@ -282,6 +284,10 @@ pub struct PortableHost<W: Widget> {
     pub host: HeadlessHost<W>,
     dirty: bool,
     stream: Vec<u8>,
+    changes: changes::Changes,
+    sharpness: Sharpness,
+    /// When the last picture was begun.
+    drawn: Option<crate::runtime::Instant>,
     textures: Textures,
     /// How much of large pictures each frame may read.
     pixels: usize,
@@ -336,6 +342,9 @@ impl<W: Widget> PortableHost<W> {
             host: host.with_padding(Insets::all(0.)),
             dirty: true,
             stream: vec![],
+            changes: changes::Changes::default(),
+            sharpness: Sharpness::default(),
+            drawn: None,
             textures: HashMap::new(),
             pixels: Allowance::of_a_frame(),
             unfinished: false,
@@ -489,9 +498,23 @@ impl<W: Widget> PortableHost<W> {
     pub fn access_revision(&self) -> u32 {
         self.revision
     }
-    /// Last scene stream, in little-endian portable format v1.
+    /// Last scene stream, in little-endian portable format v1. Only the commands for
+    /// [`Self::areas`] when those are there.
     pub fn data(&self) -> &[u8] {
-        &self.stream
+        self.changes.stream(&self.stream)
+    }
+    /// Says whether the host keeps its last frame and paints only what is new. Call it before the
+    /// first frame, and once more whenever the host lost its canvas: the next frame is whole again.
+    pub fn paint_changes(&mut self, on: bool) {
+        self.changes.asked = on;
+        self.changes.forget();
+        self.dirty = true;
+    }
+    /// The areas of the last frame that are new, as x, y, width and height, one after the other.
+    /// Empty when nothing is different, and `None` when all of it has to be painted.
+    #[must_use]
+    pub fn areas(&self) -> Option<&[f32]> {
+        self.changes.areas()
     }
     /// Puts what a scroll away lies outside of its viewport into the snapshot too, marked with
     /// `off`, so that a screen reader can go on to it. A host that asks for it scrolls there with
@@ -578,6 +601,8 @@ impl<W: Widget> PortableHost<W> {
         self.host.width = w;
         self.host.height = h;
         self.host.scale_factor = scale.clamp(1., 4.);
+        // A canvas of another size is empty.
+        self.changes.forget();
         self.host.compact = compact;
         self.host
             .dispatch(&Event::Resize(Size::new(w as f32, h as f32)));
@@ -882,11 +907,19 @@ impl<W: Widget> PortableHost<W> {
             return self.flags();
         }
         self.surround();
+        let started = crate::runtime::Instant::now();
+        let last = self.drawn.replace(started);
+        let gap = last.map_or(0., |last| {
+            started.saturating_duration_since(last).as_secs_f32() * 1000.
+        });
         crate::input::marks::set_color(None);
         let (((scene, changed), ring), marks) =
             crate::input::marks::with_bars(self.touch.bars(), || {
                 crate::input::marks::collect(|| {
-                    crate::input::ring::of(|| self.host.record_with_changes())
+                    crate::input::ring::of(|| {
+                        let host = &mut self.host;
+                        self.sharpness.paint(|| host.record_with_changes())
+                    })
                 })
             });
         let above = self.touch_over(marks);
@@ -900,6 +933,7 @@ impl<W: Widget> PortableHost<W> {
             above.as_ref(),
             (self.host.scale_factor, self.pixels),
         );
+        self.changes.follow(&self.stream, view);
         let previous_caret = self.caret;
         self.caret = None;
         let base = self.document.as_ref().map_or(0, |part| part.base);
@@ -937,7 +971,9 @@ impl<W: Widget> PortableHost<W> {
             self.previous_focus = self.host.focused;
             self.access_dirty = false;
         }
-        self.dirty = self.unfinished;
+        let took = started.elapsed().as_secs_f32() * 1000.;
+        let moves = self.host.is_tick_armed() || self.host.captured().is_some();
+        self.dirty = self.unfinished | self.sharpness.told(took, gap, moves);
         self.flags() | 2
     }
     fn snapshot(&mut self) {

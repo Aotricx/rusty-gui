@@ -849,7 +849,8 @@ impl Widget for Orb {
         let reach = disc.width * 0.5 / r;
         let drop = matches!(self.style, OrbStyle::Liquid | OrbStyle::Threads);
         let room = if drop { r * DROP_ROOM } else { r };
-        let side = shade::side_for(full * 2. * room / r * ctx.scale_factor);
+        let scale = ctx.scale_factor * crate::paint::fine::fine();
+        let side = shade::side_for(full * 2. * room / r * scale);
         let Pictures { ball, ground, glow } = self.pictures(side, reach, &colors, t);
         if look.glow > 0. {
             c.draw_shared_image(&glow, disc, disc, CornerRadii::ZERO, 1.);

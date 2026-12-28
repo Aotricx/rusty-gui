@@ -1,8 +1,8 @@
 //! The power of a house: what the sun gives, what the battery holds, what the house uses and what
 //! goes through the meter, drawn as light that runs along the cables.
 use super::home_parts::{
-    Act, Controls, Deed, Sign, card_access, card_methods, cool, draw_sign, light, paper, run_along,
-    smooth, text, tick, warm,
+    Act, Controls, Deed, Sign, card_access, card_methods, cool, draw_sign, kept, light, paper,
+    run_along, smooth, text, tick, warm,
 };
 use super::{GlanceCard, GlanceSize, GlanceState};
 use crate::{
@@ -779,18 +779,22 @@ impl Air {
     }
     fn paint(&self, c: &mut Canvas<'_>, r: Rect, ground: f32, u: f32, t: &Theme) {
         const ROWS: u32 = 48;
-        let mut rgba = Vec::with_capacity(ROWS as usize * 8);
-        for y in 0..ROWS {
-            let k = (y as f32 + 0.5) / ROWS as f32;
-            let color = self.top.mix(self.foot, k * k);
-            for _ in 0..2 {
-                rgba.extend([color.r, color.g, color.b, 255]);
+        let key = [self.top, self.foot].map(|c| [c.r, c.g, c.b]);
+        let image = kept(("day", key), || {
+            let mut rgba = Vec::with_capacity(ROWS as usize * 8);
+            for y in 0..ROWS {
+                let k = (y as f32 + 0.5) / ROWS as f32;
+                let color = self.top.mix(self.foot, k * k);
+                for _ in 0..2 {
+                    rgba.extend([color.r, color.g, color.b, 255]);
+                }
             }
-        }
+            ImageData::new(2, ROWS, rgba)
+        });
         let sky = Rect::new(r.x, r.y, r.width, ground - r.y);
         c.fill_rect(sky, self.foot);
-        if let Some(image) = ImageData::new(2, ROWS, rgba) {
-            c.draw_image(&image, sky, sky, CornerRadii::ZERO, 1.);
+        if let Some(image) = image {
+            c.draw_shared_image(&image, sky, sky, CornerRadii::ZERO, 1.);
         }
         let from = u * 0.2;
         let at = Point::new(

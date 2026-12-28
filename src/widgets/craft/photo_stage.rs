@@ -663,8 +663,7 @@ impl PhotoStage {
         if angle == 0. {
             c.draw_shared_image(picture, r, r, CornerRadii::ZERO, 1.);
         } else {
-            let far = size.width.hypot(size.height);
-            c.draw_rotated(around(o, far), o, angle, 1., |c| {
+            c.draw_rotated(r, o, angle, 1., |c| {
                 c.draw_shared_image(picture, r, r, CornerRadii::ZERO, 1.);
             });
         }
