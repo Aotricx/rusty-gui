@@ -465,3 +465,27 @@ fn yarn_clears_the_row_and_stitch_counts() {
         );
     }
 }
+
+#[test]
+fn planting_labels_contrast_with_the_bed_at_each_moisture_level() {
+    for theme in [Theme::default_dark(), Theme::default_light()] {
+        let mut h = HeadlessHost::new(field::garden(), theme, 340, 360, 2., false);
+        let scene = h.record_scene();
+        let mut beds = Vec::new();
+        let mut ground = None;
+        for cmd in &scene.commands {
+            match &cmd.primitive {
+                Primitive::Polygon(poly) => ground = Some(poly.color),
+                Primitive::TextRun(label) => {
+                    if let Some(fill) = ground.take() {
+                        beds.push((&label.text, label.color.contrast_ratio(fill)));
+                    }
+                }
+                _ => {}
+            }
+        }
+        println!("{:?} {beds:?}", h.theme.mode);
+        assert_eq!(beds.len(), 3);
+        assert!(beds.iter().all(|(_, ratio)| *ratio >= 4.5), "{beds:?}");
+    }
+}

@@ -238,7 +238,19 @@ impl Face for IrrigationPlan {
                     continue;
                 }
                 let depth = f32::from(z.wetness.min(100)) / 100.;
-                let fill = green.mix(tone(ink, 2, 0.31), depth);
+                let mut fill = green.mix(tone(ink, 2, 0.31), depth);
+                let pen = ink_on(fill, t);
+                // A mid-green bed can sit too close to both neutral inks.
+                // Move just that fill towards the opposite neutral.
+                if pen.contrast_ratio(fill) < 4.5 {
+                    let toward = ink_on(pen, t);
+                    for _ in 0..10 {
+                        fill = fill.mix(toward, 0.025);
+                        if pen.contrast_ratio(fill) >= 4.5 {
+                            break;
+                        }
+                    }
+                }
                 c.fill_polygon(&poly, fill);
                 // Short furrows stop at the bed edge and clear the planting label.
                 let o = relative(plan, z.label);
@@ -262,7 +274,6 @@ impl Face for IrrigationPlan {
                     }
                     y += s.s4;
                 }
-                let pen = ink_on(fill, t);
                 if i == self.index {
                     for (a, b) in poly.iter().zip(poly.iter().cycle().skip(1)) {
                         c.draw_line(*a, *b, t.focus_width, p.text);
