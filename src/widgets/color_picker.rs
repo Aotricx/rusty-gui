@@ -473,7 +473,7 @@ impl ColorPicker {
                     data: vec![0; len],
                 };
                 let local = Rect::new(0., 0., width as f32 / scale, height as f32 / scale);
-                gradient(&mut layer.canvas(), local, hue, ctx);
+                gradient(&mut layer, local, hue, ctx);
                 let Some(image) = ImageData::new(width, height, layer.data).map(Arc::new) else {
                     return;
                 };
@@ -495,12 +495,12 @@ impl ColorPicker {
 
 // Snap adjacent samples to physical pixel boundaries to avoid alpha seams.
 // HSB at a fixed hue is linear in brightness and in saturation in sRGB.
-fn gradient(c: &mut Canvas<'_>, r: Rect, hue: Option<f32>, ctx: &UiContext<'_>) {
+fn gradient(layer: &mut Pixmap, r: Rect, hue: Option<f32>, ctx: &UiContext<'_>) {
     let scale = ctx.scale_factor.max(1.);
     let radii = CornerRadii::all(ctx.theme.radii.md);
     let radius = (ctx.theme.radii.md * scale).ceil() as usize;
-    let width = (r.width * scale).round() as usize;
-    let height = (r.height * scale).round() as usize;
+    let width = layer.width as usize;
+    let height = layer.height as usize;
     let x0 = (r.x * scale).round();
     let y0 = (r.y * scale).round();
     let step = scale.floor() as usize;
@@ -532,11 +532,19 @@ fn gradient(c: &mut Canvas<'_>, r: Rect, hue: Option<f32>, ctx: &UiContext<'_>) 
                 dy as f32 / scale,
             );
             if edge {
+                let mut c = layer.canvas();
                 c.push_clip(sample);
                 c.fill_rounded_rect(r, radii, color);
                 c.pop_clip();
             } else {
-                c.fill_rect(sample, color);
+                // Interior samples are opaque and land on exact pixels. Going through
+                // the general shape painter for every sample stalls a hue drag.
+                for row in y..y + dy {
+                    let start = (row * width + x) * 4;
+                    for pixel in layer.data[start..start + dx * 4].chunks_exact_mut(4) {
+                        pixel.copy_from_slice(&[color.r, color.g, color.b, color.a]);
+                    }
+                }
             }
             y += dy;
         }
