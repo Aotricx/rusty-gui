@@ -32,32 +32,31 @@ pub const SAMPLES: &[(&str, Make)] = &[
         Box::new(starter().with_size(s).with_state(v))
     }),
     ("hearth", |s, v| {
-        Box::new(
-            Hearth::new(
-                55,
-                [
-                    (0, 22, 0),
-                    (5, 61, 10),
-                    (10, 98, 23),
-                    (20, 147, 34),
-                    (25, 185, 42),
-                    (35, 158, 35),
-                    (45, 119, 18),
-                    (55, 142, 32),
-                ]
-                .map(|(at, temperature, flame_cm)| {
-                    (
-                        at,
-                        HearthSample {
-                            temperature,
-                            flame_cm,
-                        },
-                    )
-                }),
-            )
-            .with_size(s)
-            .with_state(v),
+        let mut fire = Hearth::new(
+            55,
+            [
+                (0, 22, 0),
+                (5, 61, 10),
+                (10, 98, 23),
+                (20, 147, 34),
+                (25, 185, 42),
+                (35, 158, 35),
+                (45, 119, 18),
+                (55, 142, 32),
+            ]
+            .map(|(at, temperature, flame_cm)| {
+                (
+                    at,
+                    HearthSample {
+                        temperature,
+                        flame_cm,
+                    },
+                )
+            }),
         )
+        .with_flue_range(110, 170);
+        fire.set_refuel_at(Some(70));
+        Box::new(fire.with_size(s).with_state(v))
     }),
     ("nest-box", |s, v| {
         Box::new(
@@ -129,15 +128,13 @@ pub const SAMPLES: &[(&str, Make)] = &[
     ("butterfly-house", |s, v| {
         Box::new(
             ButterflyHouse::new(
-                360,
+                5760,
                 [
                     (0, 0, 12),
-                    (60, 1, 11),
-                    (120, 3, 9),
-                    (180, 6, 6),
-                    (240, 6, 6),
-                    (300, 7, 5),
-                    (360, 9, 3),
+                    (1440, 1, 11),
+                    (2880, 3, 9),
+                    (4320, 6, 6),
+                    (5760, 9, 3),
                 ]
                 .map(|(at, adults, pupae)| (at, ButterflyCount { adults, pupae })),
             )

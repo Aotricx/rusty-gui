@@ -397,7 +397,7 @@ One subject in three real layouts: small (160 by 160), medium (340 by 160) and l
 | Practise a word and reveal its meaning | `DailyWord` | `DailyWord::new(language, words)` with this week’s `StudyWord` entries, today first, including pronunciation and streak |
 | Check parking time and find the car | `ParkingSession` | `ParkingSession::new(garage, spots)` with `ParkingSpot` and optional `ParkingPlan`. Handle `take_extend()` and `take_find()`. [Field notes](site/glance-field.md) and `examples/glance_field.rs` cover all six |
 | Track a starter against its feeding height | `StarterRise` | `StarterRise::new(now, readings)` with elapsed minutes and `StarterSample`. [Little worlds](site/glance-worlds.md) |
-| Review a fire by flue temperature and flame height | `Hearth` | `Hearth::new(now, readings)` with `HearthSample` |
+| Review a fire by flue temperature and flame height | `Hearth` | `Hearth::new(now, readings)` with `HearthSample`. Supply the target with `with_flue_range(low, high)` and an optional reminder with `set_refuel_at(Some(minute))`. |
 | Check chicks and unhatched eggs | `NestBox` | `NestBox::new(now, readings)` with `NestCheck` |
 | Count flashes at dusk | `Fireflies` | `Fireflies::new(now, readings)` with `FlashCount` |
 | Follow a plume and tremors | `Volcano` | `Volcano::new(now, readings)` with `PlumeCheck` |

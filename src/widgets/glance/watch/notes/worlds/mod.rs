@@ -5,14 +5,20 @@ mod outdoors;
 pub use indoors::*;
 pub use outdoors::*;
 
-trait Subject {
+trait Subject: Sized {
     const NAME: &'static str;
     const METRIC: &'static str;
-    const HUE: usize;
-    fn amount(&self) -> f32;
     fn value(&self) -> String;
     fn detail(&self) -> String;
-    fn draw(&self, f: &mut Field<'_, '_>, ink: Tones<'_>, phase: f32);
+    fn context(&self, log: &WorldLog<Self>) -> String;
+    fn track(r: Rect) -> Rect;
+    fn when(minute: u32) -> String {
+        format!("After {}", elapsed(minute))
+    }
+    fn pick(log: &WorldLog<Self>, x: f32) -> usize {
+        log.nearest(x)
+    }
+    fn paint(&self, log: &WorldLog<Self>, c: &mut Canvas<'_>, r: Rect, i: Tones<'_>);
     fn active(&self) -> bool {
         false
     }
@@ -32,6 +38,8 @@ pub struct WorldLog<T> {
     reduced: bool,
     phase: f32,
     now: u32,
+    flue: Option<(i16, i16)>,
+    refuel: Option<u32>,
 }
 
 impl<T> WorldLog<T> {
@@ -49,6 +57,8 @@ impl<T> WorldLog<T> {
             reduced: false,
             phase: 0.,
             now,
+            flue: None,
+            refuel: None,
         };
         log.set_readings(now, readings);
         log
@@ -97,9 +107,157 @@ impl<T> WorldLog<T> {
 }
 
 fn elapsed(m: u32) -> String {
-    format!("{}:{:02}", m / 60, m % 60)
+    match (m / 60, m % 60) {
+        (0, n) => format!("{n} min"),
+        (h, 0) => format!("{h} h"),
+        (h, n) => format!("{h} h {n} min"),
+    }
 }
 
+fn day(m: u32) -> String {
+    format!("Day {}", m / 1440)
+}
+
+fn stage(card: &GlanceCard, t: &Theme) -> Rect {
+    let mut r = card.bounds().inset(Insets::all(GlanceCard::margin(t)));
+    if !card.state().is_live() {
+        r.height = (r.height - t.spacing.s8).max(0.);
+    }
+    r
+}
+
+// The same scale locates both a mark on the canvas and its pointer target.
+fn fraction(r: Rect, x: f32) -> f32 {
+    ((x - r.x) / r.width.max(1.)).clamp(0., 1.)
+}
+fn area(r: Rect, [x, y, w, h]: [f32; 4]) -> Rect {
+    Rect::new(
+        r.x + r.width * x / 100.,
+        r.y + r.height * y / 100.,
+        r.width * w / 100.,
+        r.height * h / 100.,
+    )
+}
+
+impl<T> WorldLog<T> {
+    fn minute(&self) -> u32 {
+        self.data[self.index].0
+    }
+    fn x(&self, j: usize) -> f32 {
+        let track = self.browse.track;
+        let first = self.data[0].0;
+        let span = self.data[self.data.len() - 1].0 - first;
+        track.x
+            + track.width
+                * if span == 0 {
+                    0.5
+                } else {
+                    (self.data[j].0 - first) as f32 / span as f32
+                }
+    }
+    fn nearest(&self, x: f32) -> usize {
+        let j = self.data.partition_point(|(at, _)| {
+            let r = self.browse.track;
+            ((*at - self.data[0].0) as f32)
+                < fraction(r, x) * (self.data[self.data.len() - 1].0 - self.data[0].0) as f32
+        });
+        if j == 0 || (j < self.data.len() && self.x(j) - x < x - self.x(j - 1)) {
+            j
+        } else {
+            j - 1
+        }
+    }
+    fn previous(&self) -> Option<&T> {
+        self.index.checked_sub(1).map(|j| &self.data[j].1)
+    }
+}
+
+// Fit to a measured line, including at enlarged type. Keep the prominent
+// reading heavier and the metadata quieter even against a changing sky.
+#[derive(Clone, Copy)]
+struct Lettering<'a> {
+    r: Rect,
+    t: &'a Theme,
+    ink: Color,
+}
+impl<'a> Lettering<'a> {
+    fn new(r: Rect, i: Tones<'a>, ground: Color) -> Self {
+        Self {
+            r,
+            t: i.t,
+            ink: ink_on(ground, i.t),
+        }
+    }
+    fn write(self, c: &mut Canvas<'_>, place: [f32; 4], words: &str, align: f32, hero: bool) {
+        let a = self.t.type_scale;
+        let r = area(self.r, place);
+        let weight = if hero {
+            FontWeight::SemiBold
+        } else {
+            FontWeight::Medium
+        };
+        let start = if hero { a.display * 1.75 } else { a.copy };
+        let mut size = start;
+        while size > 12.
+            && (font::measure_text(words, size, weight).width.ceil() > r.width
+                || font::line_height(size) > r.height)
+        {
+            size = (size - 1.).max(12.);
+        }
+        text(c, r, words, (size, weight), self.ink, align);
+    }
+    fn big(self, c: &mut Canvas<'_>, place: [f32; 4], words: &str, align: f32) {
+        self.write(c, place, words, align, true);
+    }
+    fn say(self, c: &mut Canvas<'_>, place: [f32; 4], words: &str, align: f32) {
+        self.write(c, place, words, align, false);
+    }
+}
+
+// Opaque ramps use one interpolated axis. A large sky never magnifies a
+// small square texture. Reserve the point lights for sparks and insects.
+fn wash(c: &mut Canvas<'_>, r: Rect, start: Color, end: Color, across: bool) {
+    let key = (
+        "world wash",
+        [start.r, start.g, start.b, end.r, end.g, end.b],
+        across,
+    );
+    if let Some(image) = crate::widgets::glance::home_parts::kept(key, || {
+        let mut pixels = Vec::with_capacity(1024);
+        for j in 0..256 {
+            let v = start.mix(end, j as f32 / 255.);
+            pixels.extend([v.r, v.g, v.b, 255]);
+        }
+        let (w, h) = if across { (256, 1) } else { (1, 256) };
+        crate::scene::ImageData::new(w, h, pixels)
+    }) {
+        c.draw_shared_image(&image, r, r, CornerRadii::all(0.), 1.);
+    }
+}
+// A smooth, device-independent pool of light for a large surface. Cache the
+// falloff separately from opacity so a changing flame can reuse its texture.
+fn bloom(c: &mut Canvas<'_>, r: Rect, hue: Color, power: f32) {
+    let key = ("world bloom", hue.r, hue.g, hue.b);
+    const SIDE: u32 = 384;
+    if let Some(image) = crate::widgets::glance::home_parts::kept(key, || {
+        let mut rgba = Vec::with_capacity((SIDE * SIDE * 4) as usize);
+        for y in 0..SIDE {
+            for x in 0..SIDE {
+                let axis = |v: u32| (v as f32 + 0.5) * 2. / SIDE as f32 - 1.;
+                let a = (1. - axis(x).powi(2) - axis(y).powi(2)).max(0.).powi(2);
+                rgba.extend([hue.r, hue.g, hue.b, (a * 255.).round() as u8]);
+            }
+        }
+        crate::scene::ImageData::new(SIDE, SIDE, rgba)
+    }) {
+        c.draw_shared_image(&image, r, r, CornerRadii::all(0.), power);
+    }
+}
+fn cursor(c: &mut Canvas<'_>, p: Point, t: &Theme, ink: Color, ground: Color) {
+    c.fill_circle(p, t.spacing.s1_5, ink);
+    c.fill_circle(p, t.spacing.s1, ground);
+    c.fill_circle(p, t.spacing.s0_5, ink);
+}
 impl<T> WorldLog<T> {
     fn running(&self) -> bool
     where
@@ -126,49 +284,43 @@ impl<T> WorldLog<T> {
         T: Subject,
     {
         let reading = if self.selected().is_some() {
-            let (at, v) = &self.data[self.index];
+            let v = &self.data[self.index].1;
             format!(
-                "{} {}, {}, {} hours {} minutes elapsed",
+                "{} {}, {}, {}",
                 T::METRIC,
                 v.value(),
                 v.detail(),
-                at / 60,
-                at % 60
+                v.context(self)
             )
         } else {
             "—".into()
         };
         spoken([T::NAME, &reading, self.status().unwrap_or_default()])
     }
-    fn act(&mut self, a: Act) {
+    fn act(&mut self, a: Act)
+    where
+        T: Subject,
+    {
         if !self.card.state().is_live() {
             return;
         }
         let r = self.controls.rect(0);
-        let track = self.browse.track;
-        let data = &self.data;
+        let count = self.data.len();
         let i = self.index;
         let chart = self.card.size() == GlanceSize::Large;
-        if let Some(next) = self.browse.choice(a, r, i, data.len(), |p| {
+        let mut browse = std::mem::take(&mut self.browse);
+        self.browse.track = browse.track;
+        let choice = browse.choice(a, r, i, count, |p| {
             if chart {
-                let start = data[0].0;
-                let minute = start as f64
-                    + ((p.x - track.x) / track.width).clamp(0., 1.) as f64
-                        * (data[data.len() - 1].0 - start) as f64;
-                data.iter()
-                    .enumerate()
-                    .min_by(|(_, a), (_, b)| {
-                        (a.0 as f64 - minute)
-                            .abs()
-                            .total_cmp(&(b.0 as f64 - minute).abs())
-                    })
-                    .map(|(j, _)| j)
+                Some(T::pick(self, p.x))
             } else if p.x < r.center().x {
-                Some(i.checked_sub(1).unwrap_or(data.len() - 1))
+                Some(i.checked_sub(1).unwrap_or(count - 1))
             } else {
-                Some((i + 1) % data.len())
+                Some((i + 1) % count)
             }
-        }) {
+        });
+        self.browse = browse;
+        if let Some(next) = choice {
             self.index = next;
             self.change = Some(next);
         }
@@ -187,13 +339,16 @@ impl<T: Subject> Widget for WorldLog<T> {
         self.reduced = t.motion.reduced;
         self.controls.start();
         let name = self.summary();
-        let a = room(&self.card, t);
-        let target = if size == GlanceSize::Large {
-            bottom(a, t.control_heights.touch + t.spacing.s8)
-        } else {
-            a
-        };
-        self.browse.track = target.inset(Insets::symmetric(t.spacing.s2, 0.));
+        let area = stage(&self.card, t);
+        self.browse.track = T::track(area);
+        let mut target = room(&self.card, t);
+        if size == GlanceSize::Large {
+            let track = self.browse.track;
+            let h = track.height.max(t.control_heights.touch).min(target.height);
+            target.y =
+                (track.center().y - h * 0.5).clamp(target.y, (target.bottom() - h).max(target.y));
+            target.height = h;
+        }
         if self.card.state().is_live() && self.data.len() > 1 {
             self.browse.bind(
                 &mut self.controls,
@@ -226,16 +381,31 @@ impl<T: Subject> Widget for WorldLog<T> {
         self.card.paint_card(c, t);
         c.push_clip(self.card.open_area(c.current_clip(), t));
         let a = room(&self.card, t);
+        // Equal consecutive readings still need visible feedback when stepping back.
+        let review = (self.card.size() == GlanceSize::Small
+            && self.card.state().is_live()
+            && self.index + 1 < self.data.len())
+        .then(|| T::when(self.minute()));
         if self.selected().is_some() {
-            self.present(c, t, a);
+            let mut picture = stage(&self.card, t);
+            if review.is_some() {
+                picture.height = (picture.height - t.spacing.s8).max(0.);
+            }
+            let ink = Tones::new(t, &self.card);
+            self.card.paint_picture(c, picture, [], t, |c, r| {
+                self.data[self.index].1.paint(self, c, r, ink);
+            });
         } else {
             value(c, top(a, a.height * 0.5), T::NAME, t, 0.5);
             strong(c, bottom(a, a.height * 0.5), "—", t, 0.5);
         }
-        if let Some(status) = self.status() {
+        if let Some(status) = self.status().or(review.as_deref()) {
             note(
                 c,
-                bottom(self.card.content(t), t.spacing.s6),
+                bottom(
+                    self.card.bounds().inset(Insets::all(t.spacing.s2)),
+                    t.spacing.s6,
+                ),
                 status,
                 t,
                 0.5,
@@ -243,8 +413,8 @@ impl<T: Subject> Widget for WorldLog<T> {
         }
         if self.controls.has(0) {
             let look = self.controls.look(self.id, 0, ctx);
-            let r = self.controls.rect(0);
-            let round = CornerRadii::all(t.radii.md);
+            let r = stage(&self.card, t);
+            let round = CornerRadii::all(t.radii.xxl).inner(GlanceCard::margin(t));
             if look.press || look.hover {
                 c.stroke_rounded_rect(
                     r,
@@ -286,206 +456,4 @@ impl<T: Subject> Widget for WorldLog<T> {
         response
     }
     card_access!();
-}
-
-impl<T> WorldLog<T> {
-    fn present(&self, c: &mut Canvas<'_>, t: &Theme, a: Rect)
-    where
-        T: Subject,
-    {
-        let (at, item) = &self.data[self.index];
-        let s = t.spacing;
-        let clock = elapsed(*at);
-        let number = item.value();
-        let detail = item.detail();
-        let n = self.data.len();
-        let picture = match self.card.size() {
-            GlanceSize::Small => {
-                let caption = T::METRIC;
-                let old = self.index + 1 < n;
-                let mut art = a;
-                if old {
-                    let header = line(t) + s.s1;
-                    note(c, top(a, header), &clock, t, 0.5);
-                    art = bottom(a, a.height - header);
-                }
-                let label = line(t) + s.s1;
-                let h = (t.type_scale.display * 1.5).min(a.height * 0.34);
-                note(c, bottom(a, label), caption, t, 0.5);
-                strong(c, top(bottom(a, h + label), h), &number, t, 0.5);
-                top(art, art.height - h - label - s.s1)
-            }
-            GlanceSize::Medium => {
-                let w = (a.width * 0.49)
-                    .max(t.type_scale.copy * 9.)
-                    .min(a.width * 0.62);
-                let words = left(a, w);
-                let step = (line(t) + s.s1).min(a.height * 0.21);
-                let title_size = [t.type_scale.copy_lg, t.type_scale.copy, t.type_scale.label]
-                    .into_iter()
-                    .find(|size| {
-                        font::measure_text(T::METRIC, *size, FontWeight::SemiBold).width <= w
-                            && font::line_height(*size) <= step
-                    })
-                    .unwrap_or(t.type_scale.label);
-                text(
-                    c,
-                    top(words, step),
-                    T::METRIC,
-                    (title_size, FontWeight::SemiBold),
-                    t.palette.text,
-                    0.,
-                );
-                let h = (a.height - step * 3. - s.s3).max(a.height * 0.3);
-                strong(c, Rect::new(a.x, a.y + step, w, h), &number, t, 0.);
-                note(c, Rect::new(a.x, a.y + step + h, w, step), &detail, t, 0.);
-                let base = bottom(words, step);
-                note(c, base, &clock, t, 0.);
-                let skip =
-                    font::measure_text(&clock, t.type_scale.label, FontWeight::Medium).width + s.s2;
-                if skip < w {
-                    dots(c, right(base, w - skip), self.index, n, t);
-                }
-                // At large type, center a square vignette in the remaining column.
-                let mut art = right(a, a.width - w - s.s2);
-                if art.height > art.width {
-                    art.y += (art.height - art.width) * 0.5;
-                    art.height = art.width;
-                }
-                art
-            }
-            GlanceSize::Large => {
-                let header = top(a, font::line_height(t.type_scale.copy_lg) + s.s1);
-                let time = font::measure_text(&clock, t.type_scale.copy, FontWeight::SemiBold)
-                    .width
-                    .ceil();
-                value(c, left(header, header.width - time - s.s2), T::NAME, t, 0.);
-                text(
-                    c,
-                    right(header, time),
-                    &clock,
-                    (t.type_scale.copy, FontWeight::SemiBold),
-                    t.palette.text,
-                    1.,
-                );
-                let plot = self.browse.track;
-                let h = (t.type_scale.display * 2. + s.s2).min(a.height * 0.23);
-                let info = Rect::new(a.x, plot.y - s.s2 - h, a.width, h);
-                let label = line(t) + s.s1;
-                let detail_size =
-                    if font::measure_text(&detail, t.type_scale.copy, FontWeight::Medium).width
-                        <= info.width * 0.55
-                    {
-                        t.type_scale.copy
-                    } else {
-                        t.type_scale.label
-                    };
-                let need = font::measure_text(&detail, detail_size, FontWeight::Medium)
-                    .width
-                    .ceil()
-                    .max(
-                        font::measure_text(T::METRIC, t.type_scale.label, FontWeight::Medium)
-                            .width
-                            .ceil(),
-                    );
-                let side = right(info, need.min(info.width * 0.6));
-                note(c, top(side, side.height * 0.5), T::METRIC, t, 1.);
-                text(
-                    c,
-                    bottom(side, side.height * 0.5),
-                    &detail,
-                    (detail_size, FontWeight::Medium),
-                    t.palette.text,
-                    1.,
-                );
-                strong(
-                    c,
-                    left(info, info.width - side.width - s.s1),
-                    &number,
-                    t,
-                    0.,
-                );
-                self.chart(c, t, top(plot, plot.height - label - s.s2));
-                let times = bottom(plot, label);
-                note(
-                    c,
-                    left(times, times.width * 0.5),
-                    &elapsed(self.data[0].0),
-                    t,
-                    0.,
-                );
-                if n > 1 {
-                    note(
-                        c,
-                        right(times, times.width * 0.5),
-                        &elapsed(self.data[n - 1].0),
-                        t,
-                        1.,
-                    );
-                }
-                Rect::new(
-                    a.x,
-                    header.bottom() + s.s2,
-                    a.width,
-                    info.y - header.bottom() - s.s2 * 2.,
-                )
-            }
-        };
-        let ink = Tones::new(t, &self.card);
-        let phase = if self.running() { self.phase } else { 0. };
-        self.card.paint_picture(c, picture, [], t, |c, r| {
-            item.draw(&mut Field::new(c, r, 100.), ink, phase);
-        });
-    }
-
-    // Separate stems preserve gaps in the observations. The ring marks the cursor.
-    fn chart(&self, c: &mut Canvas<'_>, t: &Theme, r: Rect)
-    where
-        T: Subject,
-    {
-        let s = t.spacing;
-        let p = &t.palette;
-        let first = self.data[0].0;
-        let span = (self.data[self.data.len() - 1].0 - first).max(1);
-        let (low, high) = self.data.iter().fold((0f32, 0f32), |(lo, hi), (_, v)| {
-            (lo.min(v.amount()), hi.max(v.amount()))
-        });
-        let range = (high - low).max(1.);
-        let color = self
-            .card
-            .state()
-            .tint(crate::widgets::glance::glance_color(t, T::HUE), t);
-        let color = if color.contrast_ratio(p.surface) >= 3. {
-            color
-        } else {
-            p.muted
-        };
-        let mut selected = r.center();
-        let y = |v: f32| r.bottom() - s.s1 - (r.height - 2. * s.s1) * (v - low) / range;
-        c.draw_line(
-            Point::new(r.x, y(0.)),
-            Point::new(r.right(), y(0.)),
-            t.border_width(),
-            p.border,
-        );
-        for (i, (at, v)) in self.data.iter().enumerate() {
-            let x = r.x + r.width * (*at - first) as f32 / span as f32;
-            let at = Point::new(x, y(v.amount()));
-            c.draw_line(Point::new(x, y(0.)), at, s.s1, color);
-            c.fill_circle(at, s.s0_5, color);
-            if i == self.index {
-                selected = at;
-            }
-        }
-        c.fill_circle(selected, s.s2, p.surface);
-        c.fill_circle(selected, s.s1_5, p.text);
-        c.fill_circle(selected, s.s0_5, p.surface);
-    }
-}
-
-// Soft wash behind an illustration. The picture clip owns the sky and every glow.
-fn sky(f: &mut Field<'_, '_>, above: Color, below: Color) {
-    let r = f.c.current_clip();
-    f.c.fill_rect(r, above);
-    f.light((0., 106.), [340., 148.], below, 1.);
 }
