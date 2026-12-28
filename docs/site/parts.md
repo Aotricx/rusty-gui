@@ -238,7 +238,7 @@ What is sold out can still be pressed, since somebody may want exactly that. The
 
 ## Basket
 
-The cart of a shop, with what will be bought: more, less, remove and take back, and a total whose digits roll to the new sum.
+The cart of a shop, with what will be bought: more, less, remove and take back, and a total whose digits roll to the new sum. An item without a picture gives the whole row to its details and quantity controls.
 
 ```shot
 name: widget-basket

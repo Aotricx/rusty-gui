@@ -158,3 +158,17 @@ fn the_focused_cue_and_kept_time_stay_readable_together() {
         assert!(words.iter().any(|w| w.0.contains(part)), "{words:?}");
     }
 }
+
+#[test]
+fn a_basket_item_without_a_photo_uses_the_whole_row() {
+    let basket = Basket::new([BasketItem::new("mug", "Enamel mug", 1200)]);
+    let mut phone = phone(basket, 320., 1.);
+    let left = phone.app.host.layout().bounds.x;
+    let words = phone.words();
+    assert!(
+        words
+            .iter()
+            .any(|w| w.0 == "Enamel mug" && (w.1 - left).abs() < 1.),
+        "{words:?}"
+    );
+}

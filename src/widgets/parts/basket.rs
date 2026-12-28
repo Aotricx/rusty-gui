@@ -27,6 +27,9 @@ pub struct BasketItem {
     removed: bool,
 }
 impl BasketItem {
+    fn picture(&self) -> Option<&Arc<ImageData>> {
+        self.picture.as_ref().filter(|data| !data.is_empty())
+    }
     /// One piece of something. Give each item an id of its own.
     #[must_use]
     pub fn new(id: impl Into<String>, name: impl Into<String>, price: i64) -> Self {
@@ -341,6 +344,13 @@ impl Basket {
         self.changes.push(change);
         self.turn(before);
     }
+    fn inset(item: &BasketItem, ctx: &UiContext<'_>) -> f32 {
+        if item.picture().is_some() {
+            Self::side(ctx) + ctx.theme.spacing.s3
+        } else {
+            0.
+        }
+    }
     fn side(ctx: &UiContext<'_>) -> f32 {
         ctx.theme.spacing.s8 * if ctx.compact { 2.25 } else { 2.5 }
     }
@@ -350,13 +360,18 @@ impl Basket {
             return ctx.control_height();
         }
         let price = self.price_width(item, t);
-        let words = wide - Self::side(ctx) - s.s3 - price - s.s2;
+        let words = wide - Self::inset(item, ctx) - price - s.s2;
         let name = wrap(&item.name, (t.type_scale.copy, FontWeight::SemiBold), words);
         let mut high = lines_height(&name, 2);
         if !item.text.is_empty() {
             high += font::line_height(t.type_scale.copy);
         }
-        (high + s.s2 + Self::step_height(ctx)).max(Self::side(ctx))
+        let picture = if item.picture().is_some() {
+            Self::side(ctx)
+        } else {
+            0.
+        };
+        (high + s.s2 + Self::step_height(ctx)).max(picture)
     }
     fn step_height(ctx: &UiContext<'_>) -> f32 {
         ctx.control_height()
@@ -445,7 +460,7 @@ impl Widget for Basket {
                 );
                 words = name(&self.words.removed);
             } else {
-                let x = at.x + Self::side(ctx) + s.s3;
+                let x = at.x + Self::inset(item, ctx);
                 let less = Rect::new(x, at.bottom() - step, step, step);
                 let count = s.s8;
                 let more = Rect::new(less.right() + count, less.y, step, step);
@@ -638,21 +653,18 @@ impl Basket {
             button(c, undo, &self.words.undo, (Tone::Plain, look, true), t);
             return;
         }
-        let side = Self::side(ctx);
-        let picture = Rect::new(r.x, r.y, side, side);
-        let round = CornerRadii::all(t.radii.lg);
-        c.fill_rounded_rect(picture, round, p.surface_sunken);
-        if let Some(data) = item.picture.as_ref().filter(|d| !d.is_empty()) {
+        if let Some(data) = item.picture() {
+            let side = Self::side(ctx);
+            let picture = Rect::new(r.x, r.y, side, side);
+            let round = CornerRadii::all(t.radii.lg);
+            c.fill_rounded_rect(picture, round, p.surface_sunken);
             let (w, h) = (data.width() as f32, data.height() as f32);
             let k = (side / w).max(side / h);
             let o = picture.center();
             let map = Rect::new(o.x - w * k * 0.5, o.y - h * k * 0.5, w * k, h * k);
             c.draw_shared_image(data, map, picture, round, 1.);
-        } else {
-            let at = middle(picture, s.s6);
-            draw_icon(c, at, IconName::Picture, t.focus_width * 0.75, p.muted);
         }
-        let x = picture.right() + s.s3;
+        let x = r.x + Self::inset(item, ctx);
         let price = self.price_width(item, t);
         let words_wide = r.right() - x - price - s.s2;
         let name = wrap(&item.name, (size, FontWeight::SemiBold), words_wide);
