@@ -19,7 +19,7 @@ jobs:
   check:
     name: ${{ matrix.os }} (stable)
     # Windows machines need 12 to 16 minutes for everything, depending on how busy they are.
-    timeout-minutes: 30
+    timeout-minutes: 45
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
