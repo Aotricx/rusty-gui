@@ -1,8 +1,8 @@
 //! The pixels of the ball and of the light around it.
 //!
 //! The ball is worked out on a small square and stretched: its inside is soft, and the round edge
-//! is cut by the canvas at the full resolution of the screen. Loops here have no branches, so the
-//! compiler turns them into vector code.
+//! is cut by the canvas at the full resolution of the screen. On the web, skip the clear corners before
+//! shading the light inside the ball.
 use super::state::Colors;
 use crate::{Color, scene::ImageData};
 use std::sync::Arc;
@@ -45,9 +45,9 @@ impl Reel {
 /// `sin` with `x` counted in turns, near enough for color.
 #[inline(always)]
 fn wave(x: f32) -> f32 {
-    // Whole numbers are cut off above zero, where cutting is rounding down.
+    // Keep the same rounding at the boundaries of a turn.
     let up = x + 256.;
-    let g = up - (up as i32) as f32 - 0.5;
+    let g = up - up.floor() - 0.5;
     let y = 16. * g * (g.abs() - 0.5);
     y + 0.225 * (y * y.abs() - y)
 }
@@ -125,22 +125,20 @@ fn inside(ball: &Ball, x: f32, y: f32, z: f32, (sin, cos): (f32, f32)) -> [f32; 
     let color = (1. - 0.7 * ball.flat) * (0.25 + 0.75 * ball.shine);
     let dusk = 1. - 0.55 * rim * (1. - ball.shine);
     let halo = edge * 0.22 * ball.shine;
-    let mut out = [0.; 3];
-    let mut k = 0;
-    while k < 3 {
+    let front = unit(front * 0.85 * power);
+    let crest = unit((crest + top) * dusk);
+    let channel = |k: usize| {
         let body = deep[k] + (middle[k] - deep[k]) * back;
-        let body = body + (second[k] - body) * unit(front * 0.85 * power);
+        let body = body + (second[k] - body) * front;
         let body = body + (middle[k] * 1.25 - body) * over * 0.5;
         let body = body * shade * dusk;
-        let body = body + (bright[k] - body) * unit((crest + top) * dusk);
+        let body = body + (bright[k] - body) * crest;
         let even = middle[k] * calm;
         let body = body + (even - body) * ball.flat;
         let body = body + (second[k] * 0.75 + middle[k] * 0.25) * under * 0.9 * color;
-        let body = body + bright[k] * (halo + gloss) * (1. - 0.55 * ball.flat);
-        out[k] = body;
-        k += 1;
-    }
-    out
+        body + bright[k] * (halo + gloss) * (1. - 0.55 * ball.flat)
+    };
+    [channel(0), channel(1), channel(2)]
 }
 
 /// Display value of light. The square root is close to the display curve, and quick.
@@ -154,8 +152,8 @@ fn display(x: f32, grain: f32) -> f32 {
 #[inline(always)]
 fn grain(x: usize, y: f32) -> f32 {
     let g = 0.067_110_56 * x as f32 + y;
-    let g = 52.982_918 * (g - (g as i32) as f32);
-    g - (g as i32) as f32
+    let g = 52.982_918 * (g - g.floor());
+    g - g.floor()
 }
 
 const ROW: usize = MAX_SIDE as usize;
@@ -225,6 +223,10 @@ impl Ball {
                         + w2 * (c2 * p0.1 + s2 * p0.0) * p2.1
                         + w3 * (c3 * p1.1 + s3 * p1.0)
                         + w5 * (c5 * p4.1 + s5 * p4.0);
+                    if cfg!(target_arch = "wasm32") && far - edge >= step * 0.5 {
+                        *a = 0.;
+                        continue;
+                    }
                     let near = far / edge;
                     let (x, y) = (x / edge, y / edge);
                     let z = (1. - near * near).max(0.).sqrt();
@@ -278,6 +280,10 @@ impl Ball {
                     let (c2, s2) = (c1 * c1 - s1 * s1, 2. * c1 * s1);
                     let (c3, s3) = (c2 * c1 - s2 * s1, s2 * c1 + c2 * s1);
                     let (c5, s5) = (c3 * c2 - s3 * s2, s3 * c2 + c3 * s2);
+                    if cfg!(target_arch = "wasm32") && far >= DROP_ROOM {
+                        *a = 0.;
+                        continue;
+                    }
                     let mut sum = [0.; 3];
                     let mut light = 0.;
                     let mut dark = 1.;
