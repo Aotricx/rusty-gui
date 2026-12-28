@@ -171,6 +171,8 @@ pub use cycle_ring::*;
 pub(in crate::widgets) mod daily_parts;
 mod mood_day;
 pub use mood_day::*;
+mod watch;
+pub use watch::*;
 mod pressure_log;
 pub use pressure_log::*;
 
