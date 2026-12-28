@@ -139,8 +139,12 @@ impl Drop for Wake {
     }
 }
 
-/// The name of an error, for a person who asks for help with it.
+/// What went wrong. The number is for a person who asks for help with it.
 fn fault(what: &str, answer: Hresult) -> String {
+    // `SPERR_NOT_FOUND`, seen on a computer without any device for sound.
+    if answer as u32 == 0x8004_503a {
+        return "This computer has no loudspeaker or headphones.".into();
+    }
     format!("{what} (0x{:08X}).", answer as u32)
 }
 
@@ -277,7 +281,7 @@ impl Talker {
                 set(self.voice.0, token.map_or(null_mut(), |(_, token)| token.0))
             };
             if answer < 0 {
-                let why = fault("Windows cannot use this voice", answer);
+                let why = format!("Windows cannot use this voice (0x{:08X}).", answer as u32);
                 return self.reports.failed(part.number, why);
             }
             self.set = part.voice;
