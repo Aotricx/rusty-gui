@@ -1429,6 +1429,21 @@ pub fn samples() -> Vec<Sample> {
             vents: 70
         })
     );
+    card!(
+        KitchenScale,
+        "",
+        updates,
+        "scale",
+        KitchenScale::new(ScaleReading::new(
+            168.,
+            vec![
+                ("Flour".into(), 250.),
+                ("Milk".into(), 140.),
+                ("Honey".into(), 20.)
+            ],
+            0
+        ))
+    );
     card!(PrintJob, "", free, "print", PrintJob::new("Bowl", 90));
     card!(
         DrumPads,

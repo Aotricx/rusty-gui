@@ -23,6 +23,15 @@ trait Feed {
         None
     }
     fn press(&mut self) {}
+    fn short_note(&self) -> Option<String> {
+        None
+    }
+    fn replace(&mut self, data: Self)
+    where
+        Self: Sized,
+    {
+        *self = data;
+    }
     fn details(&self) -> String {
         String::new()
     }
@@ -121,6 +130,12 @@ impl Plan {
             |r: Rect, y: f32, h: f32| Rect::new(r.x, r.y + y * r.height, r.width, r.height * h);
         let side = if small { 0.5 } else { 0. };
         let short = w.height < 58.;
+        let combined = if short && state.is_live() {
+            data.short_note()
+        } else {
+            None
+        };
+        let note = combined.as_deref().unwrap_or(note);
         if !short {
             label(
                 c,
@@ -208,7 +223,7 @@ macro_rules! report {
             }
             /// Replaces the report. The picture follows it without extrapolating.
             pub fn update(&mut self, data: $data) {
-                self.data = data;
+                self.data.replace(data);
             }
             card_methods!();
             fn aims(&self) -> [f32; 4] {
@@ -287,3 +302,5 @@ fn field<'a, 'p>(c: &'a mut Canvas<'p>, r: Rect, w: f32, h: f32) -> Field<'a, 'p
 
 mod greenhouse;
 pub use greenhouse::*;
+mod scale;
+pub use scale::*;

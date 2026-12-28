@@ -406,6 +406,7 @@ One subject in three real layouts: small (160 by 160), medium (340 by 160) and l
 | Read a tide trace and surf window | `TideSurf` | `TideSurf::new(report)`, `update(report)`. [Live reports](site/glance-updates.md) |
 | Check the approach to a golf green | `GolfApproach` | `GolfApproach::new(report)`, `update(report)`. [Live reports](site/glance-updates.md) |
 | Monitor a greenhouse and its vents | `Greenhouse` | `Greenhouse::new(report)`, `update(report)`. [Live reports](site/glance-updates.md) |
+| Tare a scale and weigh recipe ingredients | `KitchenScale` | `KitchenScale::new(report)`, `update(report)`. [Live reports](site/glance-updates.md) |
 | Your own subject in the same frame | `GlanceCard` | `begin(bounds, ctx)` returns the size, `part(key, place, ctx)` moves a part between sizes, `paint_card`, `push_clip(open_area(..))`, `paint_picture`, `paint_words`, `advance` on a tick |
 
 ### Living Figures

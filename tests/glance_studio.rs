@@ -85,3 +85,15 @@ fn greenhouse_reports_dry_soil_and_vent_changes() {
     h.widget.update(data);
     assert!(says(&mut h, "Soil 8%") && says(&mut h, "80% open") && h.widget.wants_tick());
 }
+#[test]
+fn tare_keeps_the_bowl_out_of_later_readings() {
+    let mut d = ScaleReading::new(315., vec![("Flour".into(), 200.), ("Milk".into(), 100.)], 0);
+    let mut h = mount(KitchenScale::new(d.clone()));
+    h.click_on("Tare").unwrap();
+    assert_eq!(h.widget.grams(), 0.);
+    d.grams += 60.;
+    h.widget.update(d);
+    assert!(says(&mut h, "60 g") && says(&mut h, "Milk"));
+    h.press_key(Key::Enter);
+    assert_eq!(h.widget.grams(), 0.);
+}

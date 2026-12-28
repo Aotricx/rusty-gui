@@ -57,4 +57,19 @@ pub const SAMPLES: &[(&str, Make)] = &[
             .with_state(state),
         )
     }),
+    ("scale", |size, state| {
+        Box::new(
+            KitchenScale::new(ScaleReading::new(
+                168.,
+                vec![
+                    ("Flour".into(), 250.),
+                    ("Milk".into(), 140.),
+                    ("Honey".into(), 20.),
+                ],
+                0,
+            ))
+            .with_size(size)
+            .with_state(state),
+        )
+    }),
 ];

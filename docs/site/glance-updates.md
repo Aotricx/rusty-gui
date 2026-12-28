@@ -28,3 +28,7 @@ Set the hole number, par, front, middle and back yardages, wind and ball landing
 ## Greenhouse
 
 Pass Celsius, relative humidity, soil moisture, lux and roof opening in `GreenhouseReport`. The leaves droop as moisture falls and the glazing follows the vents. The picture illustrates readings and makes no watering decisions.
+
+## KitchenScale
+
+Use `ScaleReading::new(gross_grams, recipe, step)` with ingredient names and gram targets. Set the step from zero. Press Tare by touch or keyboard to subtract the current gross weight from later reports. Read `grams()` for net mass and call `clear_tare()` to restore the gross reading. Tare is local and available only with live data.
