@@ -29,6 +29,8 @@ pub mod travel;
 pub mod watch;
 #[path = "glance/work.rs"]
 pub mod work;
+#[path = "glance/worlds.rs"]
+pub mod worlds;
 
 /// A name, and what makes its card in one size and state.
 pub type Make = fn(GlanceSize, GlanceState) -> Box<dyn Widget>;
@@ -148,7 +150,7 @@ pub type Shelf = (&'static str, &'static str, &'static [(&'static str, Make)]);
 /// The shelves of the gallery section: the end of the route, such as `glance-body`, the name and
 /// the samples.
 #[allow(dead_code)]
-pub const SHELVES: [Shelf; 13] = [
+pub const SHELVES: [Shelf; 14] = [
     ("travel", "Travel", travel::SAMPLES),
     ("body", "Body", body::SAMPLES),
     ("home", "Home", home::SAMPLES),
@@ -161,6 +163,7 @@ pub const SHELVES: [Shelf; 13] = [
     ("music", "Music", music::SAMPLES),
     ("play", "Games", play::SAMPLES),
     ("field", "Field notes", field::SAMPLES),
+    ("worlds", "Little worlds", worlds::SAMPLES),
     // Cards of all shelves on one board, see `board::Sample`.
     ("board", "Board", &[]),
 ];
