@@ -10,6 +10,8 @@ mod instruments;
 pub use instruments::*;
 mod outside;
 pub use outside::*;
+mod indoors;
+pub use indoors::*;
 
 /// A single observation, drawn at the selected position of a [WatchCard].
 pub trait WatchReading {

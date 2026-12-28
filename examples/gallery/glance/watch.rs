@@ -158,4 +158,79 @@ pub const SAMPLES: &[(&str, Make)] = &[
     ("weather-radar", |size, state| {
         Box::new(radar().with_size(size).with_state(state))
     }),
+    ("elevator", |size, state| {
+        Box::new(
+            ElevatorCard::new(
+                "Elevators",
+                [
+                    ("Car A", 8, Some(12), 0),
+                    ("Car B", 2, None, 95),
+                    ("Car C", 16, Some(1), 0),
+                ]
+                .map(|(name, floor, next, opening)| LiftCar {
+                    name: name.into(),
+                    floor,
+                    next,
+                    opening,
+                }),
+            )
+            .with_size(size)
+            .with_state(state),
+        )
+    }),
+    ("parcel-locker", |size, state| {
+        Box::new(
+            ParcelLocker::new(
+                "Parcel locker",
+                [
+                    (1, 2, "North hall", "By 18:00"),
+                    (2, 0, "West hall", "By 20:00"),
+                    (0, 3, "South hall", "By 21:00"),
+                ]
+                .map(|(column, row, bank, until)| LockerPickup {
+                    column,
+                    row,
+                    bank: bank.into(),
+                    until: until.into(),
+                }),
+            )
+            .with_size(size)
+            .with_state(state),
+        )
+    }),
+    ("pinball", |size, state| {
+        Box::new(
+            PinballBoard::new(
+                "Pinball",
+                [
+                    ("Ada", 1528300, 2, [true, false, true]),
+                    ("Leo", 986240, 3, [false, true, false]),
+                ]
+                .map(|(player, points, ball, lit)| PinballScore {
+                    player: player.into(),
+                    points,
+                    ball,
+                    lit,
+                }),
+            )
+            .with_size(size)
+            .with_state(state),
+        )
+    }),
+    ("dice-table", |size, state| {
+        Box::new(
+            DiceTable::new(
+                "Last throws",
+                [("Jo", 4, [5, 3]), ("Ari", 4, [6, 4]), ("Jo", 5, [1, 2])].map(
+                    |(player, round, dice)| DiceThrow {
+                        player: player.into(),
+                        round,
+                        dice,
+                    },
+                ),
+            )
+            .with_size(size)
+            .with_state(state),
+        )
+    }),
 ];
