@@ -466,7 +466,9 @@ impl Widget for EventMonth {
             let count = range
                 .len()
                 .min(rows.saturating_sub(usize::from(range.len() > rows)));
-            let rect = |i: usize| Rect::new(r.x, y + stride * i as f32, r.width, hit);
+            let margin = s.s4.min((r.width - hit) * 0.5);
+            let list = r.inset(Insets::symmetric(margin, 0.));
+            let rect = |i: usize| Rect::new(list.x, y + stride * i as f32, list.width, hit);
             if slots > 0 {
                 add(
                     Part::Add,
