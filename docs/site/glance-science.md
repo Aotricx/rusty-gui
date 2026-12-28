@@ -4,9 +4,9 @@ Turn a crank, focus a microscope or lower a submarine. Each small card has one r
 
 ```demo
 route: glance-science
-title: Science and machines
+title: Science lab
 size: l
-caption: Turn the planets to move through the year. Drag the flywheel to see when the valves open and close.
+caption: Drag a planet around the Sun. Watch Mercury lap Earth as the orbital day advances.
 ```
 
 Run `cargo run --example glance_science` for a single scrolling page or add `-- --widget engine` for the three sizes of one instrument. To save a phone view, add `-- --compact --width 320 --snapshot lab.png`. Add `--light` for the light theme.

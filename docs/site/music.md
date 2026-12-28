@@ -6,7 +6,7 @@ Run `cargo run --example music` for a silent studio. Try `--widget patch` to iso
 route: glance-music
 title: Silent studio
 size: l
-caption: Drag a cable from Noise to Level. Tap Square and then Filter to unplug the orange cable. Try dropping the needle on the record.
+caption: Drag a cable from Noise to Level. Tap Square and then Filter to unplug the orange cable.
 ```
 
 ## Play a card
