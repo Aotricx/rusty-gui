@@ -1,7 +1,7 @@
 //! The air as a view over hills: clear air shows the last mountain, bad air swallows it.
 use super::home_parts::{
-    Act, Controls, Deed, Sign, card_access, card_methods, cool, draw_sign, grade, light, paper,
-    sign_disc, smooth, text, tick, warm, well, word_button, word_width,
+    Act, Controls, Deed, Sign, card_access, card_methods, cool, draw_sign, grade, kept, light,
+    paper, sign_disc, smooth, text, tick, warm, well, word_button, word_width,
 };
 use super::{GlanceCard, GlanceSize, GlanceState};
 use crate::{AccessAction, font, prelude::*, scene::ImageData};
@@ -393,16 +393,20 @@ impl AirQuality {
             .mix(thick, much);
         let calm = |c: Color| state.tint(c, t);
         const ROWS: u32 = 48;
-        let mut rgba = Vec::with_capacity(ROWS as usize * 8);
-        for y in 0..ROWS {
-            let color = calm(top.mix(horizon, (y as f32 + 0.5) / ROWS as f32));
-            for _ in 0..2 {
-                rgba.extend([color.r, color.g, color.b, 255]);
+        let key = [calm(top), calm(horizon)].map(|c| [c.r, c.g, c.b]);
+        let image = kept(("haze", key), || {
+            let mut rgba = Vec::with_capacity(ROWS as usize * 8);
+            for y in 0..ROWS {
+                let color = calm(top.mix(horizon, (y as f32 + 0.5) / ROWS as f32));
+                for _ in 0..2 {
+                    rgba.extend([color.r, color.g, color.b, 255]);
+                }
             }
-        }
+            ImageData::new(2, ROWS, rgba)
+        });
         c.fill_rect(r, calm(horizon));
-        if let Some(image) = ImageData::new(2, ROWS, rgba) {
-            c.draw_image(&image, r, r, CornerRadii::ZERO, 1.);
+        if let Some(image) = image {
+            c.draw_shared_image(&image, r, r, CornerRadii::ZERO, 1.);
         }
         let u = r.height.min(r.width * 0.62);
         // The sun, a pale disc in thick air.

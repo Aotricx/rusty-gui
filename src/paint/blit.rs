@@ -59,6 +59,129 @@ fn sample(src: &Pixmap, u: f32, v: f32) -> [f32; 4] {
     out
 }
 
+/// The way through a picture that is drawn turned or scaled: how far one pixel to the right and one
+/// pixel down go in it. Each pixel is then two additions, where the whole transform was worked out.
+#[derive(Clone, Copy)]
+struct Walk {
+    /// Texels of pixel (0, 0) of the target, half a pixel in.
+    start: [f32; 2],
+    right: [f32; 2],
+    down: [f32; 2],
+}
+impl Walk {
+    fn new(
+        inverse: &Transform2D,
+        dest: Rect,
+        (ux, uy): (f32, f32),
+        scale: f32,
+        origin: Point,
+    ) -> Self {
+        let to = |x: f32, y: f32| {
+            let at = Point::new(x / scale + origin.x, y / scale + origin.y);
+            let q = inverse.transform_point(at);
+            // Texels have their centers at a half.
+            [(q.x - dest.x) * ux - 0.5, (q.y - dest.y) * uy - 0.5]
+        };
+        let [a, b, c, d, _, _] = inverse.0;
+        Self {
+            start: to(0.5, 0.5),
+            right: [a / scale * ux, b / scale * uy],
+            down: [c / scale * ux, d / scale * uy],
+        }
+    }
+    /// Draws the pixels from `x0` to `x1` of line `py`, mixing four texels for each.
+    fn row(&self, src: &Pixmap, row: &mut [u8], (x0, x1, py): (u32, u32, u32), opacity: f32) {
+        const ONE: i32 = 128;
+        let size = [src.width as f32, src.height as f32];
+        let line = [0, 1].map(|i| self.start[i] + self.down[i] * py as f32);
+        // Only the part of the line that is inside of the picture, and its soft edge.
+        let (mut from, mut to) = (x0 as f32, x1 as f32);
+        for i in 0..2 {
+            let (step, first, last) = (self.right[i], -1.0 - line[i], size[i] - line[i]);
+            if step.abs() < 1e-6 {
+                if first > 0.0 || last < 0.0 {
+                    return;
+                }
+                continue;
+            }
+            let (a, b) = (first / step, last / step);
+            from = from.max(a.min(b).floor());
+            to = to.min(a.max(b).ceil() + 1.0);
+        }
+        let (wide, high) = (src.width as i32, src.height as i32);
+        let stride = src.width as usize * 4;
+        for px in from as u32..(to.max(from) as u32).min(x1) {
+            let [u, v] = [0, 1].map(|i| line[i] + self.right[i] * px as f32);
+            let (fx, fy) = (u.floor(), v.floor());
+            let (xi, yi) = (fx as i32, fy as i32);
+            if xi < -1 || yi < -1 || xi >= wide || yi >= high {
+                continue;
+            }
+            let tx = ((u - fx) * ONE as f32 + 0.5) as u32;
+            let ty = ((v - fy) * ONE as f32 + 0.5) as u32;
+            let (lx, ly) = (ONE as u32 - tx, ONE as u32 - ty);
+            // Inside of a solid picture nothing shines through, and in one tone nothing is mixed.
+            if xi >= 0 && yi >= 0 && xi + 1 < wide && yi + 1 < high {
+                let at = yi as usize * stride + xi as usize * 4;
+                let pair = |at: usize| src.data.get(at..at + 8);
+                if let (Some(top), Some(low)) = (pair(at), pair(at + stride)) {
+                    let clear = top[3] | top[7] | low[3] | low[7];
+                    if clear == 0 {
+                        continue;
+                    }
+                    if opacity >= 1.0 && top[3] & top[7] & low[3] & low[7] == 255 {
+                        let at = px as usize * 4;
+                        let Some(out) = row.get_mut(at..at + 4) else {
+                            return;
+                        };
+                        if top[..4] == top[4..] && top == low {
+                            out.copy_from_slice(&top[..4]);
+                            continue;
+                        }
+                        for (i, out) in out.iter_mut().enumerate() {
+                            let sum = u32::from(top[i]) * lx * ly
+                                + u32::from(top[i + 4]) * tx * ly
+                                + u32::from(low[i]) * lx * ty
+                                + u32::from(low[i + 4]) * tx * ty;
+                            *out = ((sum + (ONE * ONE / 2) as u32) / (ONE * ONE) as u32) as u8;
+                        }
+                        continue;
+                    }
+                }
+            }
+            let mut sum = [0_u32; 4];
+            let mut add = |x: i32, y: i32, weight: u32| {
+                if weight == 0 || x < 0 || y < 0 || x >= wide || y >= high {
+                    return;
+                }
+                let at = y as usize * stride + x as usize * 4;
+                let Some([r, g, b, a]) = src.data.get(at..at + 4) else {
+                    return;
+                };
+                let part = u32::from(*a) * weight;
+                sum[0] += u32::from(*r) * part;
+                sum[1] += u32::from(*g) * part;
+                sum[2] += u32::from(*b) * part;
+                sum[3] += part;
+            };
+            add(xi, yi, lx * ly);
+            add(xi + 1, yi, tx * ly);
+            add(xi, yi + 1, lx * ty);
+            add(xi + 1, yi + 1, tx * ty);
+            let whole = (255 * ONE * ONE) as f32;
+            let alpha = sum[3] as f32 / whole;
+            if alpha <= 0.002 {
+                continue;
+            }
+            let k = 1.0 / sum[3] as f32;
+            let tone = |n: u32| (n as f32 * k + 0.5) as u8;
+            let color = Color::rgb(tone(sum[0]), tone(sum[1]), tone(sum[2]));
+            let at = px as usize * 4;
+            blend_rgba(&mut row[at..at + 4], color, alpha * opacity);
+        }
+    }
+}
+
 impl Canvas<'_> {
     /// Blits `src` scaled into `dest` with `opacity`, using bilinear filtering (box-averaged
     /// supersampling when minified), clipped to the current clip.
@@ -128,7 +251,7 @@ impl Canvas<'_> {
         let Some(draw) = self.record_layer(bounds, transform, opacity, draw) else {
             return;
         };
-        let scale = self.scale_factor();
+        let scale = super::fine::scale(self.scale_factor());
         if let Some((layer, area)) = render_layer(bounds, scale, draw) {
             self.draw_pixmap_transformed(&layer, area, transform, opacity);
         }
@@ -179,7 +302,8 @@ impl Canvas<'_> {
             }
             Some(group) => {
                 let replay = |c: &mut Canvas<'_>| crate::renderer::cpu::replay_group(&group, c);
-                if let Some((layer, area)) = render_layer(bounds, scale, replay) {
+                if let Some((layer, area)) = render_layer(bounds, super::fine::scale(scale), replay)
+                {
                     self.draw_pixmap_transformed(&layer, area, transform, opacity);
                 }
             }
@@ -360,6 +484,7 @@ impl super::Raster<'_> {
             );
             return;
         }
+        let walk = Walk::new(&inverse, dest, (ux, uy), scale, Point::new(ox, oy));
         let weight = 1.0 / (taps * taps) as f32;
         let stride = self.pixmap.width as usize;
         let rows = (y1 - y0) as usize;
@@ -376,6 +501,10 @@ impl super::Raster<'_> {
                 let mut work = move || {
                     for (dy, row) in chunk.chunks_exact_mut(stride * 4).enumerate() {
                         let py = y0 + (band * per + dy) as u32;
+                        if taps == 1 {
+                            walk.row(src, row, (x0, x1, py), opacity);
+                            continue;
+                        }
                         for px in x0..x1 {
                             let mut acc = [0.0_f32; 4];
                             for j in 0..taps {

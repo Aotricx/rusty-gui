@@ -23,6 +23,14 @@ function light(argb) {
     return y+0.05>=Math.sqrt(1.05*0.05);
 }
 
+// What is new in the last frame, or null for all of it.
+export function news(api) {
+    const count=api.rg_areas_size?.()??-1;
+    if(count<0)return null;
+    const all=new Float32Array(api.memory.buffer,api.rg_areas(),count*4);
+    return Array.from({length:count},(_,i)=>[...all.subarray(i*4,i*4+4)]);
+}
+
 export function renderer(ctx,decode,paintings) {
     const colors = new Map(), images = new Map();
     let bytes = 0, palette, lightPaper, large;
@@ -39,6 +47,21 @@ export function renderer(ctx,decode,paintings) {
         }
         return result;
     }
+    // To make a canvas costs a phone more than to fill one, so those that nobody needs any more are
+    // used again.
+    const spare=[];
+    function sheet(rgba,w,h) {
+        const at=spare.findIndex(c=>c.width===w&&c.height===h);
+        const canvas=at<0?document.createElement('canvas'):spare.splice(at,1)[0];
+        if(at<0){canvas.width=w;canvas.height=h;}
+        canvas.getContext('2d').putImageData(new ImageData(rgba,w,h),0,0);
+        return canvas;
+    }
+    function free(canvas) {
+        if(canvas.width*canvas.height>1<<20)return;
+        spare.push(canvas);
+        if(spare.length>8)spare.shift();
+    }
     function image(key,w,h,read) {
         if (key && large?.key===key) return large.canvas;
         let canvas = images.get(key);
@@ -48,9 +71,7 @@ export function renderer(ctx,decode,paintings) {
             return canvas;
         }
         const rgba=read();
-        canvas = document.createElement('canvas');
-        canvas.width=w; canvas.height=h;
-        canvas.getContext('2d').putImageData(new ImageData(rgba,w,h),0,0);
+        canvas = sheet(rgba,w,h);
         const budget = 16 * 1024 * 1024;
         if (!key) return canvas;
         // One image over the budget, such as a 4K desktop frame, stays beside the cache.
@@ -60,6 +81,7 @@ export function renderer(ctx,decode,paintings) {
             const evicted=images.get(id);
             bytes-=4*evicted.width*evicted.height;
             images.delete(id);
+            free(evicted);
         }
         images.set(key,canvas);
         bytes+=rgba.byteLength;
@@ -68,7 +90,7 @@ export function renderer(ctx,decode,paintings) {
     // A shadow is blurred once, as a small one. Its corners are then copied and its sides drawn out
     // between them. To blur a large one again for each frame costs a page without a graphics chip more
     // than everything else in it. Returns false for one too small to be put together like this.
-    const shades=new Map();
+    const shades=new Map(), blots=new Map();
     function shade(scale,f,color) {
         const [dx,dy,blur,spread]=[16,17,18,19].map(n=>f(n)*scale);
         const left=Math.round(f(6)*scale+dx-spread), right=Math.round((f(6)+f(8))*scale+dx+spread);
@@ -76,7 +98,11 @@ export function renderer(ctx,decode,paintings) {
         const radii=[10,11,12,13].map(n=>Math.min((right-left)/2,(bottom-top)/2,Math.max(0,f(n)*scale+spread)));
         // A blur of n has the standard deviation n/2. Nothing is seen of it beyond three of those.
         const reach=Math.ceil(blur*1.5)+2, side=2*reach+Math.ceil(Math.max(...radii)), size=2*side+2;
-        if(!(blur>0) || right-left<2*(side-reach)+2 || bottom-top<2*(side-reach)+2 || size>2048) return false;
+        if(!(blur>0)) return false;
+        // A round or small one has no sides to draw out. It is kept whole.
+        const whole=right-left<2*(side-reach)+2 || bottom-top<2*(side-reach)+2;
+        if(whole) return blot(right-left,bottom-top,left,top,blur,radii,reach,color);
+        if(size>2048) return false;
         const key=[color,blur,...radii].join();
         let small=shades.get(key);
         shades.delete(key);
@@ -105,8 +131,30 @@ export function renderer(ctx,decode,paintings) {
         }));
         return true;
     }
+    function blot(w,h,left,top,blur,radii,reach,color) {
+        const [across,down]=[w+2*reach,h+2*reach];
+        // What is larger or of a new size in every frame costs more to keep than to draw.
+        if(w<=0 || h<=0 || across*down>512*512) return false;
+        const key=[w,h,color,blur,...radii].join();
+        let one=blots.get(key);
+        blots.delete(key);
+        if(!one) {
+            one=document.createElement('canvas');
+            one.width=across;one.height=down;
+            const pen=one.getContext('2d');
+            if(!pen?.roundRect) return false;
+            pen.shadowColor=css(color);pen.shadowBlur=blur;pen.shadowOffsetX=2*across;
+            pen.beginPath();pen.roundRect(reach-2*across,reach,w,h,radii);pen.fill();
+            if(blots.size>=64)blots.delete(blots.keys().next().value);
+        }
+        blots.set(key,one);
+        ctx.setTransform(1,0,0,1,0,0);
+        ctx.drawImage(one,left-reach,top-reach);
+        return true;
+    }
     // With `keep` it paints over what is there, without the background of the stream.
-    return function paint(buffer,ptr,len,scale,api,systemPalette,keep=false) {
+    // With `areas`, a list of [x,y,width,height], it paints only there and leaves the rest as it is.
+    return function paint(buffer,ptr,len,scale,api,systemPalette,keep=false,areas=null) {
         const view=new DataView(buffer,ptr,len);
         // A root widget may paint over the recorded background after an
         // in-app theme toggle. Follow its first opaque full-surface fill.
@@ -123,6 +171,16 @@ export function renderer(ctx,decode,paintings) {
         if(palette!==systemPalette)colors.clear();
         palette=systemPalette;
         ctx.setTransform(1,0,0,1,0,0);
+        if (areas) {
+            ctx.save();
+            ctx.beginPath();
+            for(const [x,y,w,h] of areas) {
+                // Whole pixels, so that no edge of an area is seen.
+                const left=Math.floor(x*scale), top=Math.floor(y*scale);
+                ctx.rect(left,top,Math.ceil((x+w)*scale)-left,Math.ceil((y+h)*scale)-top);
+            }
+            ctx.clip();
+        }
         if (!keep) {
             ctx.fillStyle=css(view.getUint32(0,true));
             ctx.fillRect(0,0,ctx.canvas.width,ctx.canvas.height);
@@ -195,15 +253,18 @@ export function renderer(ctx,decode,paintings) {
                     ctx.fillStyle=css(u(14));ctx.fill();
                     break;
                 case 6: {
-                    const id=f(21);
+                    const id=f(21), start=id?api.rg_texture(id):ptr+i+96;
+                    // One picture that is gone is left out, instead of ending the whole page.
+                    if(id&&!images.has(id)&&!start)break;
                     const bitmap=image(id,u(22),u(23),()=>{
                         const size=u(22)*u(23)*4;
-                        const start=id?api.rg_texture(id):ptr+i+96;
                         if (!start || (id?api.rg_texture_size(id):u(1)-96)!==size)throw Error('Invalid texture');
                         return new Uint8ClampedArray(buffer,start,size);
                     });
                     ctx.save();path();ctx.clip();ctx.globalAlpha=f(20);
                     ctx.drawImage(bitmap,f(16),f(17),f(18),f(19));ctx.restore();
+                    // One without a number is different every time.
+                    if(!id)free(bitmap);
                     break;
                 }
                 case 8: {
@@ -231,7 +292,7 @@ export function renderer(ctx,decode,paintings) {
                 default: throw Error('Unsupported draw command');
                 }
             }
-        } finally { ctx.restore(); }
+        } finally { ctx.restore();if(areas)ctx.restore(); }
     };
 }
 

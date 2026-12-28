@@ -21,8 +21,8 @@ trap 'rm -rf "$stage"' EXIT
 jobs="$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)"
 
 echo "docs.sh: building the WebAssembly gallery"
-./scripts/web.sh "$stage/web"
-cp "$stage/web/portable.wasm" web/host.mjs web/scene.mjs web/access.mjs web/files.mjs web/media.mjs "$out/assets/rt/"
+./scripts/web.sh "$stage/web" --parts
+cp "$stage/web/"*.wasm web/host.mjs web/scene.mjs web/access.mjs web/files.mjs web/media.mjs "$out/assets/rt/"
 
 echo "docs.sh: building Workplace"
 CARGO_PROFILE_RELEASE_OPT_LEVEL=s CARGO_PROFILE_RELEASE_LTO=fat \

@@ -32,6 +32,8 @@ mod schedule;
 #[path = "gallery/sections.rs"]
 mod sections;
 pub(crate) use sections::SECTIONS;
+use sections::holds;
+pub(crate) use sections::part;
 // These are shared with the examples of the same names.
 #[path = "gallery/agents.rs"]
 pub(crate) mod agents;
@@ -132,6 +134,8 @@ impl Navigation {
         let tabs = Tabs::new(
             SECTIONS
                 .iter()
+                // A program for one part has nothing to show for the others.
+                .filter(|&&(id, _, _)| holds(part(id)))
                 .map(|&(id, full, short)| {
                     TabItem::new(
                         id,
@@ -363,7 +367,15 @@ impl Samples {
             agenda: Agenda::new(day, meetings),
             meeting_status: Badge::new("Local time"),
             selector: ThemeSelector::new().with_selection(selection),
-            shelf: glance::choice(0),
+            shelf: if CARDS {
+                glance::choice(0)
+            } else {
+                // Nobody sees it without its cards, whose names it would bring along.
+                SegmentedControl::new(vec![
+                    SegmentOption::new("a", "A"),
+                    SegmentOption::new("b", "B"),
+                ])
+            },
             picker: ColorPicker::new(Color::from_hex(seed).unwrap_or(theme.palette.accent))
                 .with_label("Accent color"),
             preview: ProgressBar::new(60., 100.).with_label("Preview progress"),
@@ -1366,6 +1378,13 @@ pub(crate) struct GalleryApp {
     pub(crate) sheet: Sheet,
     prompt: PromptCard,
 }
+/// Which parts this program holds.
+const BASE: bool = holds("base");
+const CARDS: bool = holds("cards");
+const TOOLS: bool = holds("tools");
+const WORK: bool = holds("work");
+const SHOWS: bool = holds("shows");
+
 impl GalleryApp {
     /// Samples up to this height stand in the page of a guide on a phone.
     const FIT: f32 = 900.;
@@ -1386,7 +1405,7 @@ impl GalleryApp {
         let inline = fit || route.starts_with("inline/");
         let route = route.split_once('/').map_or(route, |(_, route)| route);
         let (section, preset) = route.split_once('@').unwrap_or((route, ""));
-        let shelf = glance::shelf(section);
+        let shelf = if CARDS { glance::shelf(section) } else { None };
         let section = if shelf.is_some() { "glance" } else { section };
         let section = SECTIONS
             .iter()
@@ -1405,7 +1424,7 @@ impl GalleryApp {
         let mut app = Self::themed(section, selection);
         app.inline = inline;
         app.fit = fit;
-        if let Some(shelf) = shelf {
+        if let Some(shelf) = shelf.filter(|_| CARDS) {
             app.samples.shelf = glance::choice(shelf);
         }
         // A guide about one shelf shows that one alone.
@@ -1432,53 +1451,71 @@ impl GalleryApp {
         let preset = BUILTIN_PRESETS[selection.preset_index];
         let active_theme = selection.build_theme();
         let layers = Layers::default();
+        // A program for one part does not hold these.
+        let base = |page: fn(&Theme) -> Page| {
+            if BASE {
+                page(&active_theme)
+            } else {
+                [vec![], vec![]]
+            }
+        };
         Self {
             id: WidgetId::next(),
             body_id: WidgetId::next(),
             samples: Samples::new(&active_theme, selection, &layers),
             entrance: Animated::new(1., Pace::Normal, Easing::EaseOutCubic),
             pages: [
-                themes(),
-                controls(),
-                surfaces(),
-                data(),
-                overlays(),
-                workspace::composers(),
-                workspace::files(),
-                workspace::calendar(),
-                workspace::email(&active_theme),
-                [
-                    vec![panel(
-                        "",
-                        vec![single(agent_runs::AgentRunsShowcase::new())],
-                    )],
-                    vec![],
-                ],
-                [
-                    vec![panel("", vec![single(agent_pointer::ComputerDemo::new())])],
-                    vec![],
-                ],
-                [
-                    vec![panel(
-                        "",
-                        vec![
-                            single(SectionTitle::new("Project threads")),
-                            full(linked!(threads)),
-                        ],
-                    )],
-                    vec![panel(
-                        "",
-                        vec![
-                            single(SectionTitle::new("File changes")),
-                            full(Item::Linked(
-                                |s| &s.reviews[s.review_index],
-                                |s| &mut s.reviews[s.review_index],
-                            )),
-                        ],
-                    )],
-                ],
+                base(|_| themes()),
+                base(|_| controls()),
+                base(|_| surfaces()),
+                base(|_| data()),
+                base(|_| overlays()),
+                base(|_| workspace::composers()),
+                base(|_| workspace::files()),
+                base(|_| workspace::calendar()),
+                base(workspace::email),
+                base(|_| {
+                    [
+                        vec![panel(
+                            "",
+                            vec![single(agent_runs::AgentRunsShowcase::new())],
+                        )],
+                        vec![],
+                    ]
+                }),
+                base(|_| {
+                    [
+                        vec![panel("", vec![single(agent_pointer::ComputerDemo::new())])],
+                        vec![],
+                    ]
+                }),
+                base(|_| {
+                    [
+                        vec![panel(
+                            "",
+                            vec![
+                                single(SectionTitle::new("Project threads")),
+                                full(linked!(threads)),
+                            ],
+                        )],
+                        vec![panel(
+                            "",
+                            vec![
+                                single(SectionTitle::new("File changes")),
+                                full(Item::Linked(
+                                    |s| &s.reviews[s.review_index],
+                                    |s| &mut s.reviews[s.review_index],
+                                )),
+                            ],
+                        )],
+                    ]
+                }),
                 [vec![], vec![]],
-                characters::page(),
+                if SHOWS {
+                    characters::page()
+                } else {
+                    [vec![], vec![]]
+                },
                 [vec![], vec![]],
                 [vec![], vec![]],
                 [vec![], vec![]],
@@ -1948,7 +1985,7 @@ impl Widget for GalleryApp {
         if let Some(film) = self.film() {
             return film.layout(r.inflate(r.x.min(r.y)), host);
         }
-        if SECTIONS[self.page()].0 == "glance" {
+        if CARDS && SECTIONS[self.page()].0 == "glance" {
             self.show_shelf(self.page());
         }
         // The native widget host insets its root on all sides. Own the full
@@ -2057,7 +2094,7 @@ impl Widget for GalleryApp {
         self.body = Rect::new(window.x, top, window.width, (window.bottom() - top).max(0.));
         let page = self.page();
         // Build thumbnails only on the first visit. Keep the user's place on later visits.
-        if page == 12 && self.pages[page][0].is_empty() {
+        if BASE && page == 12 && self.pages[page][0].is_empty() {
             self.pages[page][0].push(panel(
                 "",
                 vec![full(Item::Browser(Box::new(browser::sample(t))))],
@@ -2066,24 +2103,28 @@ impl Widget for GalleryApp {
         // The samples of a page, and how many of them stand in its first column.
         let half = |samples: &'static [Sample]| Some((samples, samples.len().div_ceil(2)));
         let samples = match SECTIONS[page].0 {
-            "workbench" => Some((&workbench::SAMPLES[..], 6)),
-            "voice" => Some((&voice::SAMPLES[..], 2)),
-            "figures" => Some((&figures::SAMPLES[..], 3)),
-            "fields" => Some((&fields::SAMPLES[..], 4)),
-            "guides" => Some((&guides::SAMPLES[..], 3)),
-            "studio" => half(studio::SAMPLES),
-            "agents" => half(&agents::SAMPLES),
-            "charts" => half(charts::SAMPLES),
-            "scenes" => half(scenes::SAMPLES),
-            "parts" => Some((&parts::SAMPLES[..parts::MAIN], 5)),
-            "booking" => half(&parts::APP),
-            "craft" => half(&craft::SAMPLES[..craft::MAIN]),
-            "film" => half(&craft::APP),
-            "day" => half(&day::APP),
+            "workbench" if WORK => Some((&workbench::SAMPLES[..], 6)),
+            "voice" if WORK => Some((&voice::SAMPLES[..], 2)),
+            "figures" if SHOWS => Some((&figures::SAMPLES[..], 3)),
+            "fields" if SHOWS => Some((&fields::SAMPLES[..], 4)),
+            "guides" if WORK => Some((&guides::SAMPLES[..], 3)),
+            "studio" if SHOWS => half(studio::SAMPLES),
+            "agents" if WORK => half(&agents::SAMPLES),
+            "charts" if SHOWS => half(charts::SAMPLES),
+            "scenes" if SHOWS => half(scenes::SAMPLES),
+            "parts" if SHOWS => Some((&parts::SAMPLES[..parts::MAIN], 5)),
+            "booking" if SHOWS => half(&parts::APP),
+            "craft" if TOOLS => half(&craft::SAMPLES[..craft::MAIN]),
+            "film" if TOOLS => half(&craft::APP),
+            "day" if CARDS => half(&day::APP),
             _ => None,
         };
         if let Some((samples, first)) = samples.filter(|_| self.pages[page][0].is_empty()) {
-            let extra = if page == 19 { messages::SAMPLES } else { &[] };
+            let extra = if WORK && page == 19 {
+                messages::SAMPLES
+            } else {
+                &[]
+            };
             for (i, (_, make)) in samples.iter().chain(extra).enumerate() {
                 let sample = make();
                 if matches!(SECTIONS[page].0, "booking" | "film" | "day") {
@@ -2094,7 +2135,7 @@ impl Widget for GalleryApp {
             }
         }
         let glance = SECTIONS[page].0 == "glance";
-        if page == 15 && self.pages[page][0].is_empty() {
+        if BASE && page == 15 && self.pages[page][0].is_empty() {
             self.samples.media.begin();
             self.pages[page] = media::page();
         }

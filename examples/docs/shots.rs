@@ -239,7 +239,7 @@ fn tour() -> Box<dyn Widget> {
 }
 
 /// Every widget picture by name. Most samples are the ones the gallery runs.
-fn widgets() -> Vec<(&'static str, Make)> {
+pub(crate) fn widgets() -> Vec<(&'static str, Make)> {
     let mut all: Vec<(&'static str, Make)> = vec![
         ("companion-states", states),
         ("companion-species", species),

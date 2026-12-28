@@ -1,6 +1,6 @@
 //! A lamp over a table: how bright and how warm it is, drawn as the light it gives.
 use super::home_parts::{
-    Act, Controls, Deed, Look, along, band, card_access, card_methods, cool, ink_on, paper,
+    Act, Controls, Deed, Look, along, band, card_access, card_methods, cool, ink_on, kept, paper,
     sign_disc, smooth, text, tick, warm, well,
 };
 use super::{GlanceCard, GlanceSize, GlanceState};
@@ -476,29 +476,34 @@ impl RoomLight {
         let strength = shine.max(0.).powf(0.6);
         if strength > 0.01 {
             let (w, h) = (96_u32, 64_u32);
-            let mut rgba = Vec::with_capacity((w * h * 4) as usize);
             // White paper is warm in this light, a dark room keeps the color of the lamp.
             let core = color.mix(paper(t), if dark { 0.45 } else { 0.9 });
-            for y in 0..h {
-                for x in 0..w {
-                    let at = Point::new(
-                        r.x + (x as f32 + 0.5) / w as f32 * r.width - bulb.x,
-                        r.y + (y as f32 + 0.5) / h as f32 * r.height - bulb.y,
-                    );
-                    let far = at.x.hypot(at.y) / unit;
-                    // Below the shade the light opens like a cone with a soft edge.
-                    let open = (at.y + unit * 0.05).max(0.) / (at.x.abs() + unit * 0.05);
-                    let cone = smooth((open - 0.28) / 0.9);
-                    let beam = cone / (1. + 2.2 * far * far);
-                    let air = 0.34 / (1. + 9. * far * far);
-                    let a = (beam * 0.92 + air).min(1.);
-                    let near = core.mix(color, (far * 1.9).min(1.));
-                    rgba.extend([near.r, near.g, near.b, (a * 255.).round() as u8]);
+            let place = [r.width, r.height].map(f32::to_bits);
+            let key = [core, color].map(|c| [c.r, c.g, c.b]);
+            let image = kept(("lamp", place, key), || {
+                let mut rgba = Vec::with_capacity((w * h * 4) as usize);
+                for y in 0..h {
+                    for x in 0..w {
+                        let at = Point::new(
+                            r.x + (x as f32 + 0.5) / w as f32 * r.width - bulb.x,
+                            r.y + (y as f32 + 0.5) / h as f32 * r.height - bulb.y,
+                        );
+                        let far = at.x.hypot(at.y) / unit;
+                        // Below the shade the light opens like a cone with a soft edge.
+                        let open = (at.y + unit * 0.05).max(0.) / (at.x.abs() + unit * 0.05);
+                        let cone = smooth((open - 0.28) / 0.9);
+                        let beam = cone / (1. + 2.2 * far * far);
+                        let air = 0.34 / (1. + 9. * far * far);
+                        let a = (beam * 0.92 + air).min(1.);
+                        let near = core.mix(color, (far * 1.9).min(1.));
+                        rgba.extend([near.r, near.g, near.b, (a * 255.).round() as u8]);
+                    }
                 }
-            }
-            if let Some(image) = ImageData::new(w, h, rgba) {
+                ImageData::new(w, h, rgba)
+            });
+            if let Some(image) = image {
                 let most = if dark { 0.82 } else { 1. };
-                c.draw_image(&image, r, r, CornerRadii::ZERO, strength * most);
+                c.draw_shared_image(&image, r, r, CornerRadii::ZERO, strength * most);
             }
         }
         // The table with a pool of light, a cup and a book.
@@ -658,15 +663,19 @@ impl RoomLight {
         // One picture of the whole range, so that the round corners cut it.
         let (w, h) = (64_u32, 1_u32);
         let end = r.height * 0.5 / r.width;
-        let rgba: Vec<u8> = (0..w)
-            .flat_map(|x| {
-                let part = ((x as f32 + 0.5) / w as f32 - end) / (1. - end * 2.);
-                let color = p.surface.mix(self.color(part.clamp(0., 1.), t), 0.86);
-                [color.r, color.g, color.b, 255]
-            })
-            .collect();
-        if let Some(image) = ImageData::new(w, h, rgba) {
-            c.draw_image(&image, r, r, round, seen);
+        let key = [self.color(0., t), self.color(1., t), p.surface].map(|c| [c.r, c.g, c.b]);
+        let image = kept(("warmth", end.to_bits(), key), || {
+            let rgba: Vec<u8> = (0..w)
+                .flat_map(|x| {
+                    let part = ((x as f32 + 0.5) / w as f32 - end) / (1. - end * 2.);
+                    let color = p.surface.mix(self.color(part.clamp(0., 1.), t), 0.86);
+                    [color.r, color.g, color.b, 255]
+                })
+                .collect();
+            ImageData::new(w, h, rgba)
+        });
+        if let Some(image) = image {
+            c.draw_shared_image(&image, r, r, round, seen);
         }
         if t.mode == ThemeMode::Light {
             c.stroke_rounded_rect(r, round, t.border_width(), p.border_subtle.with_alpha(seen));

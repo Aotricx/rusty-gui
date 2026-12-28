@@ -140,6 +140,19 @@ macro_rules! export_portable {
                 with_or(std::ptr::null(), |app| app.data().as_ptr())
             }
             #[unsafe(no_mangle)]
+            extern "C" fn rg_patches(on: i32) {
+                with(|app| app.paint_changes(on != 0));
+            }
+            #[unsafe(no_mangle)]
+            extern "C" fn rg_areas() -> *const f32 {
+                let none = std::ptr::null();
+                with_or(none, |app| app.areas().map_or(none, <[f32]>::as_ptr))
+            }
+            #[unsafe(no_mangle)]
+            extern "C" fn rg_areas_size() -> i32 {
+                with_or(-1, |app| app.areas().map_or(-1, |a| a.len() as i32 / 4))
+            }
+            #[unsafe(no_mangle)]
             extern "C" fn rg_texture(id: u32) -> *const u8 {
                 with_or(std::ptr::null(), |app| {
                     app.texture(id)

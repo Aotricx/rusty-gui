@@ -186,6 +186,15 @@ impl Tracker {
         }
     }
 
+    /// What is different from the frame whose cells are in `before`, which then has these.
+    pub(crate) fn changed(self, before: &mut Vec<u64>, window: (f32, f32)) -> FrameDamage {
+        let last = std::mem::replace(before, self.cells);
+        if last.len() != before.len() {
+            return FrameDamage::Full;
+        }
+        compare(&last, before, self.cols, window)
+    }
+
     /// Notes a call whose result depends on pixels this tracker cannot see.
     pub(crate) fn mark_opaque(&self, at: &'static std::panic::Location<'static>) {
         if self.opaque_at.get().is_none() {
@@ -556,35 +565,42 @@ impl FramePainter {
             self.full(pixmap, bg, layered, paint);
             return FrameDamage::Full;
         }
-        let mut dirty = Vec::new();
-        for (i, (a, b)) in previous.iter().zip(&tracker.cells).enumerate() {
-            if a != b {
-                let (x, y) = ((i % tracker.cols) as f32, (i / tracker.cols) as f32);
-                dirty.push(Rect::new(x * CELL, y * CELL, CELL, CELL));
-            }
-        }
-        if dirty.is_empty() {
-            return FrameDamage::None;
-        }
-        let covered = dirty.len() as f32 * CELL * CELL;
-        if covered > FULL_SHARE * lw * lh {
+        let damage = compare(&previous, &tracker.cells, tracker.cols, (lw, lh));
+        if damage == FrameDamage::Full {
             self.full(pixmap, bg, layered, paint);
-            return FrameDamage::Full;
         }
-        let window = Rect::new(0.0, 0.0, lw, lh);
-        let regions: Vec<Rect> = merge_regions(dirty, MAX_REGIONS)
-            .into_iter()
-            .filter_map(|r| r.intersection(&window))
-            .collect();
-        for region in &regions {
+        let FrameDamage::Regions(regions) = &damage else {
+            return damage;
+        };
+        for region in regions {
             let mut canvas = pixmap.canvas().with_blurs(&mut self.blurs);
             canvas.set_layered(layered);
             canvas.limit_replay(*region);
             canvas.clear_clip(bg);
             paint(&mut canvas);
         }
-        FrameDamage::Regions(regions)
+        damage
     }
+}
+
+/// The areas whose cells are different from those before, in a window of this size.
+fn compare(before: &[u64], now: &[u64], cols: usize, (lw, lh): (f32, f32)) -> FrameDamage {
+    let mut dirty = Vec::new();
+    for (i, (a, b)) in before.iter().zip(now).enumerate() {
+        if a != b {
+            let (x, y) = ((i % cols) as f32, (i / cols) as f32);
+            dirty.push(Rect::new(x * CELL, y * CELL, CELL, CELL));
+        }
+    }
+    if dirty.is_empty() {
+        return FrameDamage::None;
+    }
+    if dirty.len() as f32 * CELL * CELL > FULL_SHARE * lw * lh {
+        return FrameDamage::Full;
+    }
+    let window = Rect::new(0.0, 0.0, lw, lh);
+    let regions = merge_regions(dirty, MAX_REGIONS).into_iter();
+    FrameDamage::Regions(regions.filter_map(|r| r.intersection(&window)).collect())
 }
 
 #[cfg(test)]

@@ -436,10 +436,17 @@ pub(crate) fn polygon_runs(
     edges(&mut all, corners, Transform2D::IDENTITY, false);
     rows(all, width, height, FillRule::NonZero, 0, |py, row, span| {
         let mut run = (span.start, 0.);
+        let mut last = 0.;
         for x in span.clone() {
             let Some(area) = row.get_mut(x) else { break };
+            let area = std::mem::take(area);
+            // Most pixels are inside, where one is as the other.
+            if area == last {
+                continue;
+            }
+            last = area;
             // Sums of slabs differ in their last bits inside an area.
-            let coverage = ((std::mem::take(area) * 255.).round() / 255.) as f32;
+            let coverage = ((area * 255.).round() / 255.) as f32;
             if coverage != run.1 {
                 if run.1 > 0. {
                     each(py, run.0 as u32, x as u32, run.1);

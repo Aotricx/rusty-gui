@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- **A page paints only what is new.** A browser cleared and painted its whole canvas for every picture, also for a caret or a second hand. Now `web/host.mjs` repaints the areas that changed, which makes most widgets several times faster on a phone. A page that uses it takes the new `host.mjs` and `scene.mjs` together with the module. A host of your own goes on getting whole pictures, or [asks for the areas](mobile/ABI.md#lifecycle-and-ownership) with `rg_patches`.
+- On a phone that cannot keep up, photos that turn, characters, the orb and the potter's wheel are drawn with fewer pixels while they move, and sharp again as soon as they rest.
+- An application that is scrolled out of view stands still, as one on a hidden page does. A page that comes back from the background, or whose canvas the phone took away, is painted anew.
+- A picture that is gone is left out of a page. It ended the whole application before.
+- The guides of the documentation site load the part of the gallery that they show, and not all of it. They show it without the tabs of the gallery, which the home page keeps.
+- Pictures that are turned and shapes that are filled by the processor take down to half the time.
+- `scripts/speed.sh` measures what every widget costs a phone in Chromium and WebKit.
 - **A screen reader reads formatted text in a browser** with its words, the links in their places and the check boxes with their state. A text with a link in it was announced only as "Formatted text". A group, a scroll area or a picture with a name of its own says that name when nothing inside says it, such as the numbers on a card with a button. Pages with a host of their own take the new `web/access.mjs`.
 - **[Creative tools](docs/site/creative.md)**: `VideoTimeline`, `MixerDesk`, `PianoRoll`, `PhotoStage`, `AdjustStrip`, `ToneHistogram`, `GradingWheels`, `CurveEditor`, `NodeFlow`, `SketchPad`, `StickerMaker` and `PotteryWheel`, all with undo. A film studio made from seven of them runs in the guide. `PhotoLook` is a ready filter for pictures, also without a window.
 - **Pens say how hard they press.** `PointerInfo::pressure()` has it in the browser, on a Mac, an iPad and Android, and `None` elsewhere. An app that hosts the library through `mobile/` takes the new files from there; an older host goes on working without pressure.

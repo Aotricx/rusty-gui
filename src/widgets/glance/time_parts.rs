@@ -1,5 +1,5 @@
 //! What the cards for time and money share.
-use super::home_parts::{Look, on_ring, paper, well};
+use super::home_parts::{Look, kept, on_ring, paper, well};
 use crate::prelude::*;
 use std::time::Duration;
 
@@ -111,24 +111,30 @@ pub(in crate::widgets) fn fade(c: &mut Canvas<'_>, r: Rect, corner: f32, stops: 
     let (Some(first), Some(last)) = (stops.first(), stops.last()) else {
         return;
     };
-    let mut rgba = Vec::with_capacity(ROWS as usize * 8);
-    for row in 0..ROWS {
-        let y = row as f32 / (ROWS - 1) as f32;
-        let after = stops.iter().position(|s| s.0 >= y);
-        let color = match after {
-            Some(0) => first.1,
-            None => last.1,
-            Some(i) => {
-                let (a, b) = (stops[i - 1], stops[i]);
-                a.1.mix(b.1, (y - a.0) / (b.0 - a.0).max(0.001))
+    let colors = stops
+        .iter()
+        .map(|(at, c)| (at.to_bits(), [c.r, c.g, c.b, c.a]));
+    let image = kept(("fade", colors.collect::<Vec<_>>()), || {
+        let mut rgba = Vec::with_capacity(ROWS as usize * 8);
+        for row in 0..ROWS {
+            let y = row as f32 / (ROWS - 1) as f32;
+            let after = stops.iter().position(|s| s.0 >= y);
+            let color = match after {
+                Some(0) => first.1,
+                None => last.1,
+                Some(i) => {
+                    let (a, b) = (stops[i - 1], stops[i]);
+                    a.1.mix(b.1, (y - a.0) / (b.0 - a.0).max(0.001))
+                }
+            };
+            for _ in 0..2 {
+                rgba.extend([color.r, color.g, color.b, color.a]);
             }
-        };
-        for _ in 0..2 {
-            rgba.extend([color.r, color.g, color.b, color.a]);
         }
-    }
-    if let Some(image) = crate::scene::ImageData::new(2, ROWS, rgba) {
-        c.draw_image(&image, r, r, CornerRadii::all(corner), 1.);
+        crate::scene::ImageData::new(2, ROWS, rgba)
+    });
+    if let Some(image) = image {
+        c.draw_shared_image(&image, r, r, CornerRadii::all(corner), 1.);
     }
 }
 /// Numbers from 0 to 1 that look like chance and are always the same.

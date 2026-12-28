@@ -241,7 +241,7 @@ impl Cx<'_> {
         let caption = self.caption(&fields);
         let open = self.href(&format!("/gallery/?section={route}"));
         format!(
-            "<figure class=\"demo demo--{size}\" data-demo data-route=\"{route}\"{}>\
+            "<figure class=\"demo demo--{size}\" data-demo data-route=\"{route}\" data-part=\"{part}\"{}>\
              <div class=\"demo__bar\"><span class=\"demo__lights\" aria-hidden=\"true\"><i></i><i></i>\
              <i></i></span><span class=\"demo__title\">{title}</span>\
              <span class=\"demo__status\" data-demo-status role=\"status\">Preview</span>\
@@ -254,6 +254,7 @@ impl Cx<'_> {
              <a class=\"demo__more\" href=\"{open}\">See everything in the full gallery</a>\
              {caption}</figure>\n",
             if eager { " data-eager" } else { "" },
+            part = gallery::part(known),
             title = escaped(title),
         )
     }
