@@ -1,0 +1,179 @@
+//! Drive the silent instruments through the window host.
+use rusty_gui::{AccessAction, platform::headless::HeadlessHost, prelude::*};
+
+fn host<W: Widget>(widget: W) -> HeadlessHost<W> {
+    let mut h = HeadlessHost::new(widget, Theme::default_dark(), 320, 360, 1., true)
+        .with_padding(Insets::all(0.));
+    h.layout();
+    h
+}
+fn act<W: Widget>(h: &mut HeadlessHost<W>, name: &str, action: AccessAction) {
+    let id = h
+        .accessibility_tree()
+        .iter()
+        .find(|n| n.label == name)
+        .unwrap_or_else(|| panic!("{name}"))
+        .id;
+    h.perform_accessibility_action(id, &action);
+    h.layout();
+}
+fn at<W: Widget>(h: &mut HeadlessHost<W>, name: &str) -> Rect {
+    h.accessibility_tree()
+        .iter()
+        .find(|n| n.label == name)
+        .unwrap_or_else(|| panic!("{name}"))
+        .bounds
+}
+fn finger<W: Widget>(h: &mut HeadlessHost<W>, phase: TouchPhase, pos: Point) {
+    h.dispatch(&Event::Touch { id: 1, phase, pos });
+    h.layout();
+}
+
+#[test]
+fn instruments_fit_and_sleep() {
+    fn check<W: Widget + Default>() {
+        for mut theme in [Theme::default_dark(), Theme::default_light()] {
+            for density in [Density::Comfortable, Density::Compact] {
+                theme.spacing = Spacing::for_density(density);
+                for compact in [true, false] {
+                    for (w, h) in [
+                        (144, 160),
+                        (260, 160),
+                        (320, 160),
+                        (340, 360),
+                        (296, 360),
+                        (390, 360),
+                    ] {
+                        theme.motion.reduced = compact;
+                        let mut host =
+                            HeadlessHost::new(W::default(), theme.clone(), w, h, 1., compact)
+                                .with_padding(Insets::all(0.));
+                        host.layout();
+                        let faults = host.audit();
+                        assert!(
+                            faults.is_empty(),
+                            "{} {w}: {faults:?}",
+                            std::any::type_name::<W>()
+                        );
+                        assert!(!host.widget.wants_tick());
+                        let tree = host.accessibility_tree();
+                        let targets: Vec<_> = tree
+                            .iter()
+                            .filter(|n| n.interactive)
+                            .map(|n| n.bounds)
+                            .collect();
+                        assert!(!targets.is_empty());
+                        if compact {
+                            for (i, r) in targets.iter().enumerate() {
+                                assert!(
+                                    r.width >= 44. && r.height >= 44.,
+                                    "{} {w}: {r:?}",
+                                    std::any::type_name::<W>()
+                                );
+                                for other in &targets[i + 1..] {
+                                    assert!(
+                                        !r.inflate(8.).overlaps(other, 0.01),
+                                        "{}: {r:?} {other:?}",
+                                        std::any::type_name::<W>()
+                                    );
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    check::<LoopStation>();
+    check::<PatchSynth>();
+    check::<Theremin>();
+    check::<Kalimba>();
+    check::<GuitarChords>();
+    check::<FifthsWheel>();
+}
+
+#[test]
+fn a_finger_can_sweep_across_tines() {
+    let mut h = host(Kalimba::default());
+    let a = at(&mut h, "C4").center();
+    let b = at(&mut h, "D4").center();
+    finger(&mut h, TouchPhase::Started, a);
+    finger(&mut h, TouchPhase::Moved, b);
+    finger(&mut h, TouchPhase::Ended, b);
+    assert_eq!(h.widget.take_notes(), vec![60, 62]);
+}
+#[test]
+fn releasing_the_field_ends_the_note() {
+    let mut h = host(Theremin::default());
+    let r = at(&mut h, "Pitch");
+    finger(&mut h, TouchPhase::Started, r.center());
+    assert!(h.widget.tone().is_some());
+    finger(&mut h, TouchPhase::Ended, r.center());
+    assert!(h.widget.tone().is_none());
+}
+#[test]
+fn one_loop_can_be_layered_without_stopping_another() {
+    let mut h = host(LoopStation::default());
+    for i in [1, 1, 2, 1] {
+        h.click_on(&format!("Loop {i}")).unwrap();
+        h.layout();
+    }
+    assert_eq!(
+        h.widget.tracks(),
+        [LoopMode::Overdub, LoopMode::Record, LoopMode::Empty]
+    );
+}
+#[test]
+fn patch_a_source_then_unplug_it() {
+    let mut h = host(PatchSynth::default());
+    for value in [Some(1), None] {
+        for name in [
+            "Square",
+            if value.is_some() {
+                "Filter"
+            } else {
+                "Filter from Square"
+            },
+        ] {
+            h.click_on(name).unwrap();
+            h.layout();
+        }
+        assert_eq!(h.widget.routes()[0], value);
+    }
+}
+#[test]
+fn minor_chord_has_playable_frets() {
+    let mut h = host(GuitarChords::default());
+    act(&mut h, "Root", AccessAction::SetValueNumber(9.));
+    h.click_on("Minor").unwrap();
+    assert_eq!(h.widget.frets(), [-1, 0, 2, 2, 1, 0]);
+}
+#[test]
+fn move_a_fifth_by_keyboard() {
+    let mut h = host(FifthsWheel::default());
+    h.press_key(Key::Tab);
+    h.press_key(Key::ArrowRight);
+    assert_eq!(h.widget.tonic(), 7);
+    assert!(h.widget.take_changed());
+    assert!(!h.widget.take_changed());
+}
+
+#[test]
+fn a_patch_cable_can_be_carried_to_a_jack() {
+    let mut h = host(PatchSynth::new());
+    let source = at(&mut h, "Sine").center();
+    let socket = at(&mut h, "Pitch").center();
+    finger(&mut h, TouchPhase::Started, source);
+    finger(&mut h, TouchPhase::Moved, socket);
+    finger(&mut h, TouchPhase::Ended, socket);
+    assert_eq!(h.widget.routes()[1], Some(0));
+}
+
+#[test]
+fn compact_theremin_can_be_played_by_a_screen_reader() {
+    let mut h = host(Theremin::new().with_size(GlanceSize::Small));
+    act(&mut h, "Play note", AccessAction::Press);
+    assert!(h.widget.tone().is_some());
+    act(&mut h, "Play note", AccessAction::Press);
+    assert!(h.widget.tone().is_none());
+}

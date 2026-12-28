@@ -158,6 +158,8 @@ mod barbell_load;
 pub use barbell_load::*;
 mod run_splits;
 pub use run_splits::*;
+mod music;
+pub use music::*;
 mod metronome;
 pub use metronome::*;
 mod pitch_tuner;
