@@ -292,3 +292,32 @@ fn a_long_care_label_makes_room_for_the_elapsed_time() {
         "{words:?}"
     );
 }
+
+#[test]
+fn a_sky_card_keeps_the_time_of_the_pass_and_the_time_on_the_dial() {
+    let at = 21 * 60 + 42;
+    for size in [GlanceSize::Medium, GlanceSize::Large] {
+        let sky = SkyTonight::new(
+            1060,
+            410,
+            [SkyObject::new(
+                SkyKind::Station,
+                "Space station",
+                at,
+                at + 6,
+            )],
+        )
+        .with_now(at - 24)
+        .with_size(size);
+        let words = card_words(sky, size);
+        let minutes = if size == GlanceSize::Large {
+            &[at, at - 24, 410][..]
+        } else {
+            &[at][..]
+        };
+        for &minute in minutes {
+            let time = locale::current().minutes(minute);
+            assert!(words.iter().any(|w| w.ends_with(&time)), "{time} {words:?}");
+        }
+    }
+}

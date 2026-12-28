@@ -65,7 +65,7 @@ Your app decides what it means and answers with `set_moisture`.
 ## SkyTonight
 
 The night above your place: planets, the moon in its phase, and the arc of a space
-station.
+station. On a narrow card the title makes room for the time.
 
 ```shot
 name: widget-sky
