@@ -122,14 +122,23 @@ impl Bench {
 // keep their whole span in a medium card. The large lower panel belongs to the model.
 #[derive(Clone, Copy)]
 enum Panel {
-    Bottom,
-    Left,
+    Gears,
+    Orbits,
+    Atom,
     Right,
     Wide,
     Cylinder,
     Ocean,
     Landscape,
     Spectrum,
+}
+impl Panel {
+    fn has_backdrop(self) -> bool {
+        matches!(
+            self,
+            Self::Orbits | Self::Spectrum | Self::Ocean | Self::Landscape
+        )
+    }
 }
 #[derive(Debug, Default)]
 struct Plan {
@@ -148,11 +157,15 @@ impl Plan {
         let large = card.size() == GlanceSize::Large;
         let rail = large && matches!(panel, Panel::Cylinder);
         if rail {
-            let wide = (words.width * 0.31).max(s.s8 * 2. + s.s4);
+            let wide =
+                crate::font::measure_text("Compress", t.type_scale.label, FontWeight::SemiBold)
+                    .width
+                    .ceil()
+                    + s.s4;
             words.height = s.s8 + s.s5;
             let y = words.bottom() + s.s2;
             detail = Rect::new(words.right() - wide, y, wide, area.bottom() - y);
-            area = Rect::new(area.x, y, detail.x - s.s1 - area.x, detail.height);
+            area = Rect::new(area.x, y, detail.x - s.s2 - area.x, detail.height);
         } else if large {
             let h = s.s8 + s.s6;
             if matches!(panel, Panel::Spectrum) {
@@ -169,7 +182,8 @@ impl Plan {
             && !large
             && matches!(
                 panel,
-                Panel::Left
+                Panel::Orbits
+                    | Panel::Atom
                     | Panel::Right
                     | Panel::Cylinder
                     | Panel::Ocean
@@ -178,13 +192,13 @@ impl Plan {
             )
         {
             words.width = (words.width * 0.43).round();
-            if matches!(panel, Panel::Left | Panel::Landscape) {
-                let x = words.right() + s.s1;
+            if matches!(panel, Panel::Orbits | Panel::Atom | Panel::Landscape) {
+                let x = words.right() + s.s3;
                 area.width = area.right() - x;
                 area.x = x;
             } else {
                 words.x = card.content(t).right() - words.width;
-                area.width = words.x - s.s1 - area.x;
+                area.width = words.x - s.s3 - area.x;
             }
         } else if !rail {
             let h = if small {
@@ -208,14 +222,25 @@ impl Plan {
                 area.height = words.y - s.s1 - area.y;
             }
         }
-        let width = if matches!(panel, Panel::Cylinder) {
-            110.
-        } else {
-            144.
+        // The medium train is straight and has two extra wheels.
+        let (width, height) = match panel {
+            Panel::Gears if !large && !small => (224., 70.),
+            Panel::Cylinder if rail => (76., 100.),
+            Panel::Cylinder => (110., 100.),
+            _ => (144., 100.),
         };
         let scale = (area.width / width)
-            .min(area.height / 100.)
+            .min(area.height / height)
             .max(f32::EPSILON);
+        if rail {
+            // Start the stroke list at the valve head and end it at the crankcase.
+            area.height = height * scale;
+            detail.height = area.height;
+        } else if panel.has_backdrop() {
+            let center = area.center();
+            let (w, h) = (width * scale, height * scale);
+            area = Rect::new(center.x - w / 2., center.y - h / 2., w, h);
+        }
         Self {
             picture: area,
             words,
@@ -326,7 +351,7 @@ trait Model {
             let size = match Self::PANEL {
                 Panel::Cylinder => 46.,
                 Panel::Landscape => 82.,
-                Panel::Bottom => 68.,
+                Panel::Gears => 68.,
                 _ => 98.,
             };
             return Some(plan.grip(t, x, y, size, size));
@@ -335,7 +360,7 @@ trait Model {
     }
 }
 
-fn paint(model: &impl Model, b: &Bench, c: &mut Canvas<'_>, ctx: &UiContext<'_>) {
+fn paint<M: Model>(model: &M, b: &Bench, c: &mut Canvas<'_>, ctx: &UiContext<'_>) {
     let t = ctx.theme;
     let r = b.card.bounds();
     if c.current_clip().intersection(&r).is_none() {
@@ -363,9 +388,22 @@ fn paint(model: &impl Model, b: &Bench, c: &mut Canvas<'_>, ctx: &UiContext<'_>)
     let read = model.reading();
     let look = b.controls.look(b.id, 0, ctx);
     let picture = plan.picture;
-    c.push_clip(picture);
-    model.draw(&mut plan.field(c), Tones::new(t, &b.card), large);
-    c.pop_clip();
+    if picture.is_empty() {
+        return;
+    }
+    let draw =
+        |c: &mut Canvas<'_>, _: Rect| model.draw(&mut plan.field(c), Tones::new(t, &b.card), large);
+    if M::PANEL.has_backdrop() {
+        let fades = [GlanceEdge::Left, GlanceEdge::Right]
+            .into_iter()
+            .filter(|_| matches!(M::PANEL, Panel::Landscape))
+            .map(|edge| GlanceFade::new(edge, 0., t.spacing.s4));
+        b.card.paint_picture(c, picture, fades, t, draw);
+    } else {
+        c.push_clip(picture);
+        draw(c, picture);
+        c.pop_clip();
+    }
     let corners = CornerRadii::all(t.radii.xxl).inner(GlanceCard::margin(t));
     if look.press || look.hover {
         c.fill_rounded_rect(

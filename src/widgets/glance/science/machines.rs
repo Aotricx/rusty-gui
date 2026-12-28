@@ -41,17 +41,23 @@ impl Model for FourStroke {
         let shine = i.white();
         let phase = self.stroke();
         let gas = tone(i, [0, 6, 1, 7][phase], 0.71);
+        // Keep the bore round and shorten just the two pipes on a narrow engine.
+        let port = if large {
+            (self.bench.plan.picture.width / (2. * f.scale) - 5.).clamp(33., 40.)
+        } else {
+            42.
+        };
         // Ports, fins and cylinder liner.
         for sign in [-1., 1.] {
             let x = sign * 12.;
             f.line((x, 19.), (x * 2., 9.), 9., steel);
             f.line((x, 19.), (x * 2., 9.), 5., dark);
-            f.line((x * 2., 9.), (x * 3.5, 9.), 9., steel);
-            f.line((x * 2., 9.), (x * 3.5, 9.), 5., dark);
+            f.line((x * 2., 9.), (sign * port, 9.), 9., steel);
+            f.line((x * 2., 9.), (sign * port, 9.), 5., dark);
             let open = phase == if sign < 0. { 0 } else { 3 };
             let lift = if open { 3. } else { 0. };
             if open {
-                f.line((x * 3.5, 9.), (x * 2., 9.), 3., gas);
+                f.line((sign * port, 9.), (x * 2., 9.), 3., gas);
                 f.line((x * 2., 9.), (x, 19.), 3., gas);
             }
             f.line((x, 3. + lift), (x, 17. + lift), 2., i.t.palette.text);
@@ -107,17 +113,21 @@ impl Model for FourStroke {
         f.dot(0., y + 2., 1.5, shine);
         if large {
             // Displacement gauge and valve indicators.
+            let gauge = port - 3.;
             for k in 0..=10 {
                 let h = 26. + 3. * k as f32;
                 f.line(
-                    (34., h),
-                    (if k % 5 == 0 { 41. } else { 37. }, h),
+                    (gauge, h),
+                    (gauge + if k % 5 == 0 { 6. } else { 3. }, h),
                     0.8,
                     i.t.palette.muted,
                 );
             }
-            f.poly(&[(32., y), (44., y - 3.), (44., y + 3.)], gas);
-            for (x, open) in [(-49., phase == 0), (49., phase == 3)] {
+            f.poly(
+                &[(gauge - 2., y), (gauge + 7., y - 3.), (gauge + 7., y + 3.)],
+                gas,
+            );
+            for (x, open) in [(-port, phase == 0), (port, phase == 3)] {
                 ring(f, (x, 9.), 4., 1., i.t.palette.muted);
                 if open {
                     f.dot(x, 9., 2.5, gas);
@@ -157,7 +167,7 @@ impl Model for FourStroke {
 
 instrument!(
     Clockwork,
-    "A train of 24, 12 and 18 teeth. Turn the brass wheel by 0–360 degrees."
+    "Turn the brass driver by 0–360 degrees. The medium train repeats the 12- and 18-tooth pair."
 );
 impl Clockwork {
     /// Initial rotation of the driver.
@@ -197,9 +207,13 @@ fn gear(f: &mut Field<'_, '_>, i: Tones<'_>, o: (f32, f32), n: usize, a: f32, hu
 }
 impl Model for Clockwork {
     const NAME: &'static str = "Drive wheel";
-    const PANEL: Panel = Panel::Bottom;
+    const PANEL: Panel = Panel::Gears;
     fn gesture(&self) -> Gesture {
-        Gesture::Wind(-34., 58., 360.)
+        if self.bench.card.size() == GlanceSize::Medium {
+            Gesture::Wind(-78., 50., 360.)
+        } else {
+            Gesture::Wind(-34., 58., 360.)
+        }
     }
     fn reading(&self) -> String {
         format!("{}°", self.value())
@@ -213,6 +227,21 @@ impl Model for Clockwork {
     }
     fn draw(&self, f: &mut Field<'_, '_>, i: Tones<'_>, large: bool) {
         let a = (self.value() as f32).to_radians();
+        if self.bench.card.size() == GlanceSize::Medium {
+            // Pitch radii are 1.3 times the tooth counts. Each neighbouring
+            // pair meets at the pitch point with one half-tooth of phase.
+            let teeth = [24, 12, 18, 12, 18];
+            let mut x = -78.;
+            f.line((x, 50.), (85.8, 50.), 13., i.steel(0.24));
+            for (k, n) in teeth.into_iter().enumerate() {
+                let theta = if k % 2 == 0 { 24. * a } else { PI - 24. * a };
+                gear(f, i, (x, 50.), n, theta / n as f32, [3, 2, 1, 2, 1][k]);
+                if let Some(next) = teeth.get(k + 1) {
+                    x += 1.3 * (n + next) as f32;
+                }
+            }
+            return;
+        }
         let p = (-34., 58.);
         let q = point(p, 46.8, -PI / 6.);
         let h = point(q, 39., PI / 6.);
@@ -264,12 +293,18 @@ impl BridgeCrane {
             bench: Bench::new(bay, 0, 10),
         }
     }
+
+    // Allow for the half width of the load and the columns at either end.
+    fn travel(&self) -> f32 {
+        let plan = &self.bench.plan;
+        (plan.picture.width / (2. * plan.scale) - 22.).max(50.)
+    }
 }
 impl Model for BridgeCrane {
     const NAME: &'static str = "Trolley";
     const PANEL: Panel = Panel::Wide;
     fn gesture(&self) -> Gesture {
-        Gesture::Across(-50., 50.)
+        Gesture::Across(-self.travel(), self.travel())
     }
     fn reading(&self) -> String {
         format!("Bay {}", self.value())
@@ -285,12 +320,16 @@ impl Model for BridgeCrane {
         )
     }
     fn draw(&self, f: &mut Field<'_, '_>, i: Tones<'_>, large: bool) {
-        let x = self.value() as f32 * 10. - 50.;
+        let travel = self.travel();
+        let reach = travel + 20.;
+        let bay = |j: usize| travel * (j as f32 / 5. - 1.);
+        let x = bay(self.value());
         let yellow = tone(i, 3, 0.81);
         let shadow = tone(i, 1, 0.57);
         let steel = i.steel(0.36);
         let dark = i.night();
-        for k in -3..=3 {
+        let panes = (travel / 19.).round() as i32;
+        for k in -panes..=panes {
             let x = k as f32 * 19.;
             f.rect(
                 [x - 8., 32., 16., 40.],
@@ -302,20 +341,22 @@ impl Model for BridgeCrane {
             }
         }
         for sign in [-1., 1.] {
-            let z = sign * 64.;
+            let z = sign * (reach - 6.);
             f.line((z, 16.), (z, 88.), 5., steel);
-            f.line((z, 39.), (sign * 45., 18.), 3., steel);
+            f.line((z, 39.), (sign * (reach - 25.), 18.), 3., steel);
             f.rect([z - 6., 86., 12., 7.], 1., dark);
         }
-        f.rect([-70., 7., 140., 14.], 1., shadow);
-        for j in 0..14 {
-            let x = -70. + 10. * j as f32;
-            f.poly(&[(x, 9.), (x + 5., 18.), (x + 10., 9.)], yellow);
+        f.rect([-reach, 7., 2. * reach, 14.], 1., shadow);
+        let braces = (reach / 5.).round();
+        let pitch = 2. * reach / braces;
+        for j in 0..braces as usize {
+            let x = -reach + pitch * j as f32;
+            f.poly(&[(x, 9.), (x + pitch * 0.5, 18.), (x + pitch, 9.)], yellow);
         }
-        f.line((-69., 21.), (69., 21.), 2., dark);
-        f.line((-70., 94.), (70., 94.), 2., steel);
+        f.line((1. - reach, 21.), (reach - 1., 21.), 2., dark);
+        f.line((-reach, 94.), (reach, 94.), 2., steel);
         for j in 0..11 {
-            let z = -50. + 10. * j as f32;
+            let z = bay(j);
             f.line((z, 94.), (z, 98.), 1., i.t.palette.muted);
         }
         let h = if large { 60. } else { 65. };

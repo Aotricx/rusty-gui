@@ -14,7 +14,7 @@ Run `cargo run --example glance_science` for a single scrolling page or add `-- 
 | quake | `Seismograph::new([0., 2., -1., 0.])` | Pull the stylus across the paper. Compare the nearby samples with the peak of the whole trace. |
 | focus | `Microscope::new(50)` | Turn the rim of the eyepiece to bring different layers of the slide into focus. Look for spores at 25 µm, cells at 50 and fibres at 75. |
 | dive | `DiveTank::new(163)` | Take hold of the yellow submarine and lower it. Compare absolute pressure with the contribution of the water alone. |
-| gears | `Clockwork::new(72)` | Turn the large brass gear. Watch the white witness marks on the other two wheels. The middle one runs backwards at twice the speed. |
+| gears | `Clockwork::new(72)` | Turn the large brass gear. Follow the white marks. The 12-tooth wheels run backwards at twice the speed. The medium card extends the train with a second pair of wheels. |
 | crane | `BridgeCrane::new(7)` | Drag the hanging load across the hall. Each bay is two metres from the next one. |
 | atom | `ElectronShells::new(8)` | Swipe across the nucleus to move through the first three periods. Watch the first shell fill with two electrons and the next with eight. |
 | prism | `GlassPrism::new(54)` | Aim the white beam by moving its bright source. Compare how far the glass bends red and violet light. |

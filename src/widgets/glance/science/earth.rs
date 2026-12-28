@@ -20,7 +20,7 @@ impl Orrery {
 }
 impl Model for Orrery {
     const NAME: &'static str = "Orbital day";
-    const PANEL: Panel = Panel::Left;
+    const PANEL: Panel = Panel::Orbits;
     fn gesture(&self) -> Gesture {
         Gesture::Wind(0., 50., 365.)
     }
@@ -36,7 +36,7 @@ impl Model for Orrery {
     }
     fn draw(&self, f: &mut Field<'_, '_>, i: Tones<'_>, large: bool) {
         let night = i.night();
-        f.rect([-72., 0., 144., 100.], 8., night);
+        f.rect([-72., 0., 144., 100.], 0., night);
         for k in 0..33 {
             let x = ((k * 73 + 9) % 135) as f32 - 67.;
             let y = ((k * 41 + 3) % 93) as f32 + 3.;
@@ -134,7 +134,7 @@ impl Model for DiveTank {
     fn draw(&self, f: &mut Field<'_, '_>, i: Tones<'_>, large: bool) {
         let y = self.y();
         let sea = tone(i, 0, 0.29);
-        f.rect([-72., 0., 144., 100.], 6., sea);
+        f.rect([-72., 0., 144., 100.], 0., sea);
         let surface = tone(i, 2, 0.74);
         for k in 0..28 {
             let h = k as f32 / 28.;

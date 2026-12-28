@@ -15,6 +15,32 @@ impl Microscope {
         ((self.value() + 12) / 25).clamp(1, 3) - 1
     }
 }
+// Approximate a defocused disc with concentric samples of its soft edge.
+// Compositing outside in gives the centre its intended coverage even when
+// the layers overlap. No offscreen image or per-pixel filter is needed.
+fn specimen(f: &mut Field<'_, '_>, (x, y): (f32, f32), radius: f32, ink: Color, blur: f32) {
+    if blur == 0. {
+        f.dot(x, y, radius, ink);
+        return;
+    }
+    let spread = blur * 3.;
+    let opacity = 1. - 0.92 * blur;
+    let mut previous = 0.;
+    for (offset, weight) in [(1., 0.08), (0.55, 0.28), (0., 0.62), (-0.5, 0.9), (-1., 1.)] {
+        let r = radius + offset * spread;
+        if r <= 0. {
+            break;
+        }
+        let cover = opacity * weight;
+        f.dot(
+            x,
+            y,
+            r,
+            ink.with_alpha((cover - previous) / (1. - previous)),
+        );
+        previous = cover;
+    }
+}
 impl Model for Microscope {
     const NAME: &'static str = "Fine focus";
     const PANEL: Panel = Panel::Right;
@@ -47,10 +73,13 @@ impl Model for Microscope {
                 if k == 0 { tone(i, 3, 0.9) } else { i.white() },
             );
         }
-        f.dot(0., 50., 39., tone(i, 2, 0.86));
+        let glass = i.of(2, [0.9, 0.36], 0.055);
+        let cytoplasm = i.of(2, [0.79, 0.54], 0.09);
+        let nucleus = i.of(6, [0.46, 0.78], 0.13);
+        f.dot(0., 50., 39., glass);
         for k in [2, 1, 0] {
             let blur = (self.value().abs_diff((k + 1) * 25) as f32 / 15.).min(1.);
-            let dye = tone(i, [6, 2, 0][k], 0.39).with_alpha(1. - 0.88 * blur);
+            let dye = i.of([6, 2, 0][k], [0.39, 0.82], 0.105);
             for j in 0..if k == 0 { 13 } else { 6 } {
                 let a = 2.4 * j as f32 + k as f32;
                 let (x, y) = point(
@@ -64,35 +93,37 @@ impl Model for Microscope {
                 );
                 match k {
                     0 => {
-                        f.dot(x, y, 2. + blur * 3., dye);
-                        if blur < 0.5 {
-                            f.dot(x - 0.4, y - 0.5, 0.75, i.white());
-                        }
+                        specimen(f, (x, y), 2., dye, blur);
+                        f.dot(
+                            x - 0.4,
+                            y - 0.5,
+                            0.75,
+                            i.white().with_alpha((1. - blur).powi(3)),
+                        );
                     }
                     1 => {
-                        f.dot(x, y, 8. + blur, dye);
-                        if blur < 0.7 {
-                            f.dot(x, y, 7., tone(i, 2, 0.76));
-                            f.dot(x + 1., y + 1., 3., tone(i, 6, 0.48));
-                            f.dot(x, y, 1., i.white());
-                            ring(f, (x - 3., y - 3.), 1.3, 0.6, dye);
-                        }
+                        specimen(f, (x, y), 8., dye, blur);
+                        specimen(f, (x, y), 7., cytoplasm, blur);
+                        specimen(f, (x + 1., y + 1.), 3., nucleus, blur);
+                        let detail = (1. - blur).powi(3);
+                        f.dot(x, y, 1., i.white().with_alpha(detail));
+                        ring(f, (x - 3., y - 3.), 1.3, 0.6, dye.with_alpha(detail));
                     }
                     _ => {
                         f.line(
                             point((x, y), 9., a + PI / 2.),
                             point((x, y), 9., a - PI / 2.),
                             1.4 + 3. * blur,
-                            dye,
+                            dye.with_alpha(1. - 0.94 * blur),
                         );
                     }
                 }
             }
         }
         if large {
-            f.line((-12., 80.), (12., 80.), 1.4, i.night());
+            f.line((-12., 80.), (12., 80.), 1.4, i.t.palette.text);
             for x in [-12., 12.] {
-                f.line((x, 78.), (x, 82.), 1.4, i.night());
+                f.line((x, 78.), (x, 82.), 1.4, i.t.palette.text);
             }
         }
         f.poly(&[(50., 50.), (58., 46.), (58., 54.)], i.t.palette.text);
@@ -154,7 +185,7 @@ impl ElectronShells {
 }
 impl Model for ElectronShells {
     const NAME: &'static str = "Atomic number";
-    const PANEL: Panel = Panel::Left;
+    const PANEL: Panel = Panel::Atom;
     fn gesture(&self) -> Gesture {
         Gesture::Scrub(6.)
     }
@@ -172,7 +203,7 @@ impl Model for ElectronShells {
             ELEMENTS[self.value() - 1].1
         )
     }
-    fn draw(&self, f: &mut Field<'_, '_>, i: Tones<'_>, large: bool) {
+    fn draw(&self, f: &mut Field<'_, '_>, i: Tones<'_>, _large: bool) {
         let o = (0., 50.);
         let n = self.value();
         let radius = if n <= 2 {
@@ -205,20 +236,6 @@ impl Model for ElectronShells {
             for dy in [-4., 4.] {
                 f.line((x, 50.), (x - sign * 4., 50. + dy), 1.5, i.t.palette.muted);
             }
-        }
-        if large {
-            let r = f.area(-70., 2., 27., 24.);
-            let radii = CornerRadii::all(i.t.radii.sm);
-            f.c.fill_rounded_rect(r, radii, i.t.palette.surface_sunken);
-            label(
-                f.c,
-                band(r, 0., 0.62),
-                ELEMENTS[n - 1].0,
-                i.t,
-                i.t.type_scale.copy_lg,
-                0.5,
-            );
-            note(f.c, band(r, 0.58, 1.), &n.to_string(), i.t, 0.5);
         }
     }
     fn detail(&self, c: &mut Canvas<'_>, r: Rect, t: &Theme) {
@@ -292,7 +309,7 @@ impl Model for GlassPrism {
     fn draw(&self, f: &mut Field<'_, '_>, i: Tones<'_>, large: bool) {
         let edge = i.white();
         let sky = tone(i, 0, 0.74);
-        f.rect([-72., 0., 144., 100.], 7., i.night());
+        f.rect([-72., 0., 144., 100.], 0., i.night());
         let a = (-43., 87.);
         let b = (0., 12.52);
         let c = (43., 87.);

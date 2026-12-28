@@ -187,7 +187,7 @@ fn a_quarter_turn_advances_the_four_stroke_crank_ninety_degrees() {
         .find(|n| n.label == "Crank angle")
         .unwrap()
         .bounds;
-    let scale = (r.width / 110.).min(r.height / 100.);
+    let scale = r.height / 100.;
     for (phase, x, y) in [
         (TouchPhase::Started, 15., 26.),
         (TouchPhase::Moved, 0., 41.),
@@ -233,5 +233,32 @@ fn the_prism_reads_out_both_bends() {
     let summary = h.accessibility_tree().root.label;
     for value in h.widget.deviation() {
         assert!(summary.contains(&format!("{value:.1}°")), "{summary}");
+    }
+}
+
+#[test]
+fn a_medium_crane_uses_the_whole_beam_for_travel() {
+    let mut h = HeadlessHost::new(
+        BridgeCrane::new(5),
+        Theme::default_dark(),
+        340,
+        160,
+        1.,
+        true,
+    )
+    .with_padding(Insets::all(0.));
+    h.layout();
+    let beam = h
+        .accessibility_tree()
+        .iter()
+        .find(|n| n.label == "Trolley")
+        .unwrap()
+        .bounds;
+    for (fraction, bay) in [(0.25, 2), (0.75, 8)] {
+        let pos = Point::new(beam.x + fraction * beam.width, beam.y + beam.height * 0.15);
+        for phase in [TouchPhase::Started, TouchPhase::Ended] {
+            h.dispatch(&Event::Touch { id: 1, phase, pos });
+        }
+        assert_eq!(h.widget.take_change(), Some(bay));
     }
 }
