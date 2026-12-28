@@ -2,7 +2,7 @@
 
 Five widgets for apps that listen and talk: a living orb that shows what a voice agent is doing, a live waveform, a recording to play and seek in, a button to record with, and captions that follow a voice word by word.
 
-None of them opens a microphone or plays a sound. They show what you give them and tell you what the person asked for, so they work with any source: a microphone, a model that streams its voice, or a file.
+None of them opens a microphone or plays a sound. They show what you give them and tell you what the person asked for, so they work with any source: a microphone, a model that streams its voice, or a file. To have a text read by the computer itself, see [Read aloud](read-aloud.md).
 
 ```demo
 route: voice
