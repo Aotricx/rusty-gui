@@ -120,7 +120,7 @@ async function run(name) {
             assert.equal(await page.locator('[data-item=Thermostat]').count(), 0);
             await page.click('#reset');
             await page.check('#touch');
-            await page.selectOption('#size','medium');
+            await page.click('#size label:has(input[value="medium"])');
             await page.fill('#find','thermosat');
             await page.waitForSelector('[data-item=Thermostat]');
             await shot('filtered');
@@ -132,9 +132,11 @@ async function run(name) {
             await page.waitForSelector('canvas');
             await shot('live');
             console.log(name, width, {initial, throughDetail:bytes(), wasm:loads.get('assets/rt/finder.wasm')});
-            await page.selectOption('#state','offline');
-            await page.selectOption('#scale','small');
+            await page.click('#state label:has(input[value="offline"])');
+            await page.click('#scale label:has(input[value="small"])');
             await page.getByText('Running',{exact:true}).waitFor();
+            assert.equal(await page.locator('#scale :checked').inputValue(),'small');
+            assert.equal(await page.locator('#state :checked').inputValue(),'offline');
             await shot('small');
             await page.click('#pause');
             assert.equal(await page.locator('canvas').count(),0);
@@ -154,7 +156,7 @@ async function run(name) {
             await shot('table');
             if (width === 320) {
                 await page.goto(base+'all-widgets/picklist/');
-                await page.selectOption('#state','disabled');
+                await page.click('#state label:has(input[value="disabled"])');
                 await page.getByText('Running',{exact:true}).waitFor();
                 await shot('disabled');
                 await page.addInitScript(() => { window.WebAssembly = undefined; });

@@ -49,6 +49,7 @@ export function rank(items, query) {
 }
 
 const get = id => document.getElementById(id);
+const choice = id => get(id)?.querySelector(':checked')?.value;
 function browse() {
     const grid = document.querySelector('.tiles');
     const items = [...grid.children].map(link => {
@@ -65,10 +66,13 @@ function browse() {
     const filters = ['kind', 'size', 'touch', 'moving', 'data'];
     const flags = filters.slice(2);
     const ids = ['find', ...filters];
-    const active = id => flags.includes(id) ? get(id).checked : get(id).value;
+    const active = id => flags.includes(id) ? get(id).checked : choice(id) ?? get(id).value;
     for (const id of ids) {
         if (flags.includes(id)) get(id).checked = url.searchParams.has(id);
-        else get(id).value = url.searchParams.get(id) || '';
+        else if (id === 'size') {
+            const option = [...get(id).querySelectorAll('input')].find(input => input.value === url.searchParams.get(id));
+            (option || get(id).querySelector('input')).checked = true;
+        } else get(id).value = url.searchParams.get(id) || '';
     }
     function update(change) {
         for (const button of topics) button.setAttribute('aria-pressed', String(topic === button.textContent));
@@ -105,6 +109,7 @@ function browse() {
         topic = '';
         for (const id of ids) {
             if (flags.includes(id)) get(id).checked = false;
+            else if (id === 'size') get(id).querySelector('input').checked = true;
             else get(id).value = '';
         }
         update(true);
@@ -186,7 +191,7 @@ async function play(box, name, tile = false) {
         surface.setAttribute('aria-label', name + ' preview');
         surface.addEventListener('wheel', event => event.stopPropagation(), {capture:true, passive:true});
         box.append(surface);
-        const route = [name, tile ? 'medium' : get('scale').value, get('state')?.value || 'live'].join('/');
+        const route = [name, tile ? 'medium' : choice('scale'), choice('state') || 'live'].join('/');
         const app = await mount(surface, wasm, {
             route, dark: document.documentElement.dataset.mode === 'dark',
         });
@@ -208,7 +213,7 @@ function detail(box) {
     }
     let visible = false, paused = Boolean(navigator.connection?.saveData);
     function sync() {
-        box.dataset.size = get('scale').value;
+        box.dataset.size = choice('scale');
         box.style.minHeight = box.dataset.height + 'px';
         get('pause').textContent = paused ? 'Run live' : 'Stop';
         if (visible && !paused) play(box, box.dataset.live);

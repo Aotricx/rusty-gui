@@ -363,6 +363,21 @@ fn topic(e: &Entry) -> &'static str {
     }
 }
 
+fn options(id: &str, label: &str, values: &[&str], selected: &str) -> String {
+    let mut html = format!(r#"<fieldset class="options" id="{id}"><legend>{label}</legend>"#);
+    for &word in values {
+        let value = match word {
+            "Any" => String::new(),
+            "Enabled" => "live".into(),
+            _ => word.to_ascii_lowercase(),
+        };
+        let checked = if word == selected { " checked" } else { "" };
+        let _ = write!(html, r#"<label><input type="radio" name="{id}" value="{value}"{checked}>{word}</label>"#);
+    }
+    html.push_str("</fieldset>");
+    html
+}
+
 fn index(entries: &[Entry]) -> String {
     let mut html = String::from(
         r#"<section class="finder"><h1>All widgets</h1>
@@ -380,11 +395,12 @@ fn index(entries: &[Entry]) -> String {
     }
     let _ = write!(
         html,
-        r#"</select></label><label>Size <select id="size"><option value="">Any size</option><option value="small">Small</option><option value="medium">Medium</option><option value="large">Large</option></select></label>
+        r#"</select></label>{}
 <label><input type="checkbox" id="touch">Touch</label><label><input type="checkbox" id="moving">Moving</label><label><input type="checkbox" id="data">Shows live data</label></div>
 <div id="topics" role="group" aria-label="Topics">{topics}</div>
 <div class="result-line"><output aria-live="polite">{} widgets</output><button hidden id="reset">Clear all</button></div>
 <div class="tiles">"#,
+        options("size","Size",&["Any","Small","Medium","Large"],"Any"),
         entries.len()
     );
     // Start with a cross-section, then follow the guide. Related links still
@@ -493,15 +509,16 @@ fn detail(entries: &[Entry], e: &Entry) -> String {
     let mut html = format!(
         r#"<article class="finder detail"><a class="back" href="../">← All widgets</a>
 <p class="kind">{}</p><h1>{name}</h1><p>{}</p>
-<div class="choices"><label>Size <select id="scale"><option value="small">Small</option><option value="medium">Medium</option><option value="large" selected>Large</option></select></label>"#,
+<div class="choices">{}"#,
         escaped(&e.kind),
-        escaped(&e.need)
+        escaped(&e.need),
+        options("scale","Size",&["Small","Medium","Large"],"Large")
     );
     if s.shelf.is_some() {
-        html.push_str(r#"<label>State <select id="state"><option value="live">Live</option><option value="stale">Stale</option><option value="offline">Offline</option><option value="missing">Missing</option></select></label>"#);
+        html.push_str(&options("state","State",&["Live","Stale","Offline","Missing"],"Live"));
     }
     if s.disabled.is_some() {
-        html.push_str(r#"<label>State <select id="state"><option value="live">Enabled</option><option value="disabled">Disabled</option></select></label>"#);
+        html.push_str(&options("state","State",&["Enabled","Disabled"],"Enabled"));
     }
     let _ = write!(
         html,
