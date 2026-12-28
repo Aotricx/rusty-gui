@@ -1,5 +1,23 @@
 use super::*;
 
+// A timing or position update can arrive between press and release. Keep both
+// the preview and the choice Escape should return to attached to the same number.
+fn update<T>(b: &mut Play, old: &mut Vec<T>, next: Vec<T>, number: fn(&T) -> u16) {
+    let remap = |index| {
+        let id = old.get(index).map(number)?;
+        next.iter().position(|item| number(item) == id)
+    };
+    if let Some(index) = remap(b.value) {
+        b.value = index;
+        b.start = b.start.map(|j| remap(j).unwrap_or_default());
+        b.sent = b.sent.and_then(remap);
+    } else {
+        b.refresh(next.len());
+        b.value = 0;
+    }
+    *old = next;
+}
+
 game!(ClimbingWall,"Trace an ordered route from hold to hold. The move identifies the chosen hold.",holds:Vec<XY>);
 impl ClimbingWall {
     /// Route in climbing order. Coordinates are fractions from the upper left.
@@ -147,13 +165,11 @@ impl RaceCircuit {
     }
     /// Accept a timing update, keeping the followed car even if the order changes.
     pub fn set_positions(&mut self, cars: impl IntoIterator<Item = (u16, f32)>) {
-        let old = self.cars.get(self.value()).map(|a| a.0);
-        self.cars = cars.into_iter().collect();
-        self.set_value(
-            self.cars
-                .iter()
-                .position(|a| Some(a.0) == old)
-                .unwrap_or_default(),
+        update(
+            &mut self.b,
+            &mut self.cars,
+            cars.into_iter().collect(),
+            |entry| entry.0,
         );
     }
     fn at(&self) -> (u16, f32) {
@@ -278,13 +294,11 @@ impl FootballPitch {
     }
     /// Update the formation, tracking the selected shirt.
     pub fn set_team(&mut self, team: impl IntoIterator<Item = (u16, f32, f32)>) {
-        let old = self.team.get(self.value()).map(|p| p.0);
-        self.team = team.into_iter().collect();
-        self.set_value(
-            self.team
-                .iter()
-                .position(|p| Some(p.0) == old)
-                .unwrap_or_default(),
+        update(
+            &mut self.b,
+            &mut self.team,
+            team.into_iter().collect(),
+            |entry| entry.0,
         );
     }
     fn shirts(&self, w: f32) -> impl Iterator<Item = XY> + '_ {
