@@ -18,6 +18,7 @@ caption: Choose Travel, Body, Home, Time, Free time, Work, Daily life, Live view
 | Plants, the sky tonight, a 3D print, drum pads, a sailing boat, an aquarium and a chess clock | [Free time](glance-free.md) |
 | A release that a person launches, and a rack of servers | [Work](glance-work.md) |
 | Orbits, engines, wind power, seismic traces, microscopy, depth, gears, cranes, atoms and prisms | [Science and machines](glance-science.md) |
+| Aim a shot, trace a route, follow a car or cast a line | [Games, sport and nights out](glance-play.md) |
 | Bedtime, blood pressure, a cycle, moods, muscles, the day of a baby or a pet, a spirit level, coffee by hand, a barbell, a run, a metronome and a tuner | [Daily life](glance-daily.md) |
 | Forecasts, lifts, golf, bees, flight logs, exposure, radio, radar, elevators, lockers and games | [Live views](glance-watch.md) |
 | Cards on a grid that a person arranges | [A board people arrange](glance-board.md) |
