@@ -302,7 +302,7 @@ fn lane(w: f32, y: f32) -> f32 {
 }
 impl Game for BowlingLane {
     const NAME: &'static str = "Bowling lane";
-    const CAPTION: Caption = Caption::Left;
+    const CAPTION: Caption = Caption::Pins;
     fn count(&self) -> usize {
         39
     }
@@ -316,7 +316,7 @@ impl Game for BowlingLane {
         format!("{} standing", self.pins.iter().filter(|v| **v).count())
     }
     fn draw(&self, f: &mut Field<'_, '_>, i: Tones<'_>, w: f32, large: bool) {
-        f.rect([-w, 0., 2. * w, 100.], 0., tone(i, 6, 0.27));
+        f.rect([-w, 0., 2. * w, 100.], 0., i.of(0, [0.23; 2], 0.07));
         for side in [-1., 1.] {
             f.line(
                 (side * lane(w, 0.), 0.),
@@ -344,6 +344,25 @@ impl Game for BowlingLane {
                 i.of(1, [0.76 + 0.035 * (j % 3) as f32; 2], 0.105),
             );
         }
+        // Reflections from the overhead light strips and the approach marks.
+        for side in [-1., 1.] {
+            for j in 0..3 {
+                let k = side * (0.75 + 0.06 * j as f32);
+                f.ribbon(
+                    &[(k * lane(w, 28.), 28.), (k * lane(w, 86.), 86.)],
+                    [0.4, 2.4],
+                    i.white().with_alpha(0.25),
+                );
+            }
+            for j in 1..=4 {
+                f.dot(
+                    side * lane(w, 64.) * j as f32 / 5.,
+                    64.,
+                    0.86,
+                    tone(i, 1, 0.41),
+                );
+            }
+        }
         for j in -3i32..=3 {
             let y = 39. + j.abs() as f32 * 3.;
             let x = lane(w, y) * j as f32 / 4.;
@@ -357,9 +376,9 @@ impl Game for BowlingLane {
                 if !self.pins[row * (row + 1) / 2 + col] {
                     continue;
                 }
-                let y = 32. - row as f32 * 4.5;
+                let y = 35. - row as f32 * 4.;
                 let x = (col as f32 - row as f32 / 2.) * lane(w, y) * 0.47;
-                let k = (w / 65.).min(1.);
+                let k = (w / 65.).min(0.88);
                 f.line((x, y), (x + 3., y + 3.), 3. * k, i.night().with_alpha(0.35));
                 f.stamp("M-2 0 Q-5 -3 -2 -8 Q0 -12 -2 -15 Q-3 -20 0 -20 Q3 -20 2 -15 Q0 -12 2 -8 Q5 -3 2 0 Z",(x,y),[0.,k],i.white());
                 for dy in [11., 13.] {
@@ -374,15 +393,22 @@ impl Game for BowlingLane {
         }
         let x = (self.value() as f32 - 19.) / 19.5;
         f.line(
-            (x * lane(w, 33.), 33.),
+            (x * lane(w, 36.), 36.),
             (x * lane(w, 82.), 82.),
             1.,
             i.night(),
         );
         let x = x * lane(w, 82.);
+        let x = x.clamp(-(w - 12.).max(0.), (w - 12.).max(0.));
         f.dot(x + 1., 84., 11., i.night().with_alpha(0.4));
         f.dot(x, 82., 11., tone(i, 6, 0.47));
         f.dot(x - 2., 79., 7., tone(i, 6, 0.57));
+        f.stamp(
+            "M-9 1 Q-10 -8 -2 -9 Q-8 -6 -9 1 Z",
+            (x, 82.),
+            [0., 1.],
+            i.white().with_alpha(0.8),
+        );
         for (u, v) in [(-4., -3.), (1., -5.), (2., 1.)] {
             f.dot(x + u, 82. + v, 1.5, i.night());
         }
@@ -391,25 +417,33 @@ impl Game for BowlingLane {
         }
     }
     fn detail(&self, c: &mut Canvas<'_>, r: Rect, i: Tones<'_>) {
+        let t = i.t;
+        words(c, row(r, 0., 0.1), t, "Pins", t.type_scale.label, 0.5);
         for (j, &up) in self.pins.iter().enumerate() {
-            let a = section(r, j as f32 / 10., (j + 1) as f32 / 10.);
+            let start = 0.1 + j as f32 * 0.09;
+            let band = row(r, start, start + 0.09);
             words(
                 c,
-                row(a, 0., 0.55),
-                i.t,
+                section(band, 0.08, 0.52),
+                t,
                 &(j + 1).to_string(),
-                i.t.type_scale.copy,
+                t.type_scale.copy,
                 0.5,
             );
-            let p = row(a, 0.55, 1.).center();
+            let p = section(band, 0.55, 0.95).center();
             if up {
-                c.fill_circle(p, i.t.spacing.s1, i.t.palette.text);
+                let mut f = Field::new(c, section(band, 0.55, 0.95), 24.);
+                f.fill(
+                    "M-2 21 Q-5 19 -2 13 Q0 9 -2 6 Q-3 2 0 2 Q3 2 2 6 Q0 9 2 13 Q5 19 2 21 Z",
+                    t.palette.text,
+                );
+                f.line((-1., 9.), (1., 9.), 1.5, t.palette.surface);
             } else {
                 c.draw_line(
-                    Point::new(p.x - i.t.spacing.s1, p.y),
-                    Point::new(p.x + i.t.spacing.s1, p.y),
-                    i.t.border_width(),
-                    i.t.palette.muted,
+                    Point::new(p.x - t.spacing.s1, p.y),
+                    Point::new(p.x + t.spacing.s1, p.y),
+                    t.border_width(),
+                    t.palette.muted,
                 );
             }
         }

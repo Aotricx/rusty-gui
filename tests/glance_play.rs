@@ -212,8 +212,8 @@ fn tapping_the_drawn_object_selects_its_feed_entry() {
     choose!(RaceCircuit::new([(3, 0.), (8, 0.5)]), 0.5, 0.15, 1);
     choose!(
         WineCellar::new([("A", 2021, 2), ("B", 2019, 0)]),
-        0.8,
         0.5,
+        0.75,
         1
     );
     choose!(FishingLake::new([2., 6., 3.]), 0.82, 0.55, 2);
@@ -239,4 +239,24 @@ fn release_still_follows_the_tapped_car_after_an_overtake() {
         pos,
     });
     assert_eq!(h.widget.take_move(), Some(0));
+}
+
+#[test]
+fn scrolling_the_claw_out_of_view_stops_frames() {
+    let mut h = host(PrizeClaw::new(["Bear", "Cat"]));
+    let r = field(&mut h);
+    tap(&mut h, r.center());
+    assert!(h.widget.wants_tick());
+    let mut page = Pixmap::new(340, 720, 1.);
+    let mut canvas = page.canvas();
+    canvas.push_clip(Rect::new(0., 400., 340., 320.));
+    h.widget.paint(&mut canvas, &h.context());
+    assert!(!h.widget.wants_tick());
+    assert!(!h.dispatch(&Event::Tick { dt_ms: 100. }).needs_repaint);
+    canvas.pop_clip();
+    h.widget.paint(&mut canvas, &h.context());
+    assert!(h.widget.wants_tick());
+    h.theme.motion.reduced = true;
+    h.layout();
+    assert!(!h.widget.wants_tick());
 }

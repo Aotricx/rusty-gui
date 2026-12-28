@@ -182,8 +182,8 @@ impl RaceCircuit {
 fn circuit(laps: f32, w: f32) -> XY {
     let a = part(laps.fract()) * TAU;
     (
-        (w - 13.) * (a.sin() * 0.82 + (a * 3.).sin() * 0.16),
-        50. + 34. * a.cos() + 11. * (a * 2.).sin(),
+        (w - 13.) * (a.sin() * 0.88 + (a * 3.).sin() * 0.09),
+        50. + 32. * a.cos() + 8. * (a * 2.).sin() + 4. * (a * 3.).cos(),
     )
 }
 impl Game for RaceCircuit {
@@ -236,8 +236,19 @@ impl Game for RaceCircuit {
             }
         }
         if large {
+            // Pit lane and team garages.
+            f.ribbon(
+                &[
+                    (-w * 0.58, 66.),
+                    (-w * 0.38, 54.),
+                    (w * 0.38, 54.),
+                    (w * 0.59, 66.),
+                ],
+                [4., 4.],
+                i.night(),
+            );
             for j in 0..9 {
-                f.rect([-16. + 4. * j as f32, 48., 3., 5.], 0., i.steel(0.76));
+                f.rect([-16. + 4. * j as f32, 48., 3., 5.], 0., tone(i, j, 0.78));
             }
             f.line((-18., 55.), (20., 55.), 1., i.white());
         }

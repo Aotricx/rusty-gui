@@ -181,9 +181,13 @@ impl Game for FireworkShow {
         f.rect([-w, 79., w * 2., 21.], 0., tone(i, 0, 0.31));
         for j in -15i32..=15 {
             let x = 10. * j as f32;
-            let y = 58. + (j * 17).rem_euclid(16) as f32;
+            let y = 58. + (j * 7).rem_euclid(16) as f32;
             f.rect([x, y, 10., 79. - y], 0., i.night());
-            if j % 2 == 0 {
+            if j % 4 == 0 {
+                f.line((x + 5., y - 7.), (x + 5., y), 0.8, i.night());
+                f.dot(x + 5., y - 7., 0.76, tone(i, 7, 0.7));
+            }
+            if j % 3 != 0 {
                 for k in 0..2 {
                     f.rect(
                         [x + 2. + 4. * k as f32, y + 3., 1.5, 2.],
@@ -196,7 +200,7 @@ impl Game for FireworkShow {
         let x = centre(self.value(), w, self.count());
         let u = x * (w - 24.) / w;
         let color = tone(i, [3, 4, 0][self.value() % 3], 0.81);
-        if large {
+        if large || w > 94. {
             burst(f, (-w * 0.64, 42.), 12., tone(i, 2, 0.76), i, 12);
             burst(f, (w * 0.61, 23.), 14., tone(i, 4, 0.8), i, 14);
         }
@@ -210,6 +214,16 @@ impl Game for FireworkShow {
             i,
             24,
         );
+        for j in -5..=5 {
+            let v = j as f32 * w / 6.;
+            f.line((v, 80.), (v + 4., 80.), 0.65, i.white().with_alpha(0.55));
+            f.line(
+                (v + 2., 85.),
+                (v + 7., 85.),
+                0.7,
+                tone(i, 3, 0.85).with_alpha(0.38),
+            );
+        }
         for j in 0..7 {
             let len = 14. - j as f32 * 1.6;
             let x = x + (j as f32 * 5.).sin() * 4.;
@@ -301,13 +315,27 @@ impl Game for FishingLake {
             f.poly(&[(x - 8., 42.), (x, y), (x + 8., 42.)], tone(i, 2, 0.31));
         }
         f.rect([-w, 41., 2. * w, 59.], 0., tone(i, 2, 0.52));
+        for j in 0..4 {
+            f.rect(
+                [-w, 51. + j as f32 * 10., 2. * w, 10.],
+                0.,
+                i.night().with_alpha(0.08 * (j + 1) as f32),
+            );
+        }
+        for x in [-0.74 * w, 0.14 * w, 0.48 * w] {
+            f.poly(
+                &[(x, 41.), (x + 8., 41.), (x - 13., 96.), (x - 27., 96.)],
+                i.white().with_alpha(0.075),
+            );
+        }
         let max = self.deepest().max(f32::EPSILON);
         let mut bed = vec![(-w, 100.), (-w, 50.)];
         for (j, d) in self.depths.iter().enumerate() {
             bed.push((centre(j, w, self.count()), 54. + 40. * (*d / max)));
         }
         bed.extend([(w, 50.), (w, 100.)]);
-        f.poly(&bed, tone(i, 2, 0.29));
+        f.poly(&bed, tone(i, 2, 0.25));
+        f.ribbon(&bed, [1., 1.], tone(i, 2, 0.66));
         for j in 0..7 {
             let x = w * 0.8 * (j as f32 * 7.3).cos();
             let y = 44. + (j % 3) as f32 * 3.;
@@ -336,14 +364,26 @@ impl Game for FishingLake {
         f.dot(x, 42., 3.6, i.white());
         f.dot(x, 40., 3., tone(i, 7, 0.58));
         if large {
-            for j in 0..3 {
-                let u = x - 12. + j as f32 * 11.;
-                f.stamp(
-                    "M-6 -2 L-3 0 Q1 -5 6 0 Q1 5 -3 0 L-6 2 Z",
-                    (u, 53. + (j % 2) as f32 * 4.),
-                    [0., 0.8],
-                    i.night(),
-                );
+            let y = 50. + 40. * (self.depths[self.value()] / max);
+            f.stamp(
+                "M0 -2 L0 0 Q0 5 -3 3 L-4 1 L-2 2 Q-1 3 -1 0 Z",
+                (x, y),
+                [0., 1.],
+                i.white(),
+            );
+            for side in [-1., 1.] {
+                for j in 0..5 {
+                    let x = side * (w - 5. - j as f32 * 3.);
+                    f.ribbon(
+                        &[
+                            (x, 86.),
+                            (x + side * 2., 76.),
+                            (x - side * 3., 65. + j as f32 * 3.),
+                        ],
+                        [2., 0.3],
+                        tone(i, 5, 0.57),
+                    );
+                }
             }
         }
     }
@@ -400,7 +440,7 @@ impl WineCellar {
         self.b.refresh(self.count());
     }
     fn grid(&self, w: f32) -> (usize, usize, f32) {
-        let cols = ((self.count() as f32 * w / 50.).sqrt().ceil() as usize)
+        let cols = ((self.count() as f32 * w / 50.).sqrt().round() as usize)
             .max(1)
             .min(self.count());
         let rows = self.count().div_ceil(cols);
@@ -418,7 +458,7 @@ impl WineCellar {
 }
 impl Game for WineCellar {
     const NAME: &'static str = "Cellar";
-    const CAPTION: Caption = Caption::Left;
+    const CAPTION: Caption = Caption::Rack;
     fn count(&self) -> usize {
         self.lots.len()
     }
@@ -470,15 +510,18 @@ impl Game for WineCellar {
     }
     fn detail(&self, c: &mut Canvas<'_>, r: Rect, i: Tones<'_>) {
         let total: u64 = self.lots.iter().map(|a| u64::from(a.2)).sum();
-        let (_, year, n) = self.lots[self.value()];
-        fact(c, section(r, 0., 0.33), i.t, "Vintage", &year.to_string());
-        fact(c, section(r, 0.33, 0.66), i.t, "In lot", &n.to_string());
-        fact(
-            c,
-            section(r, 0.66, 1.),
-            i.t,
-            "All bottles",
-            &total.to_string(),
-        );
+        let (_, year, _) = self.lots[self.value()];
+        let display = row(r, 0., 0.63);
+        let mut f = Field::new(c, display, 100.);
+        let foil = tone(i, [7, 3, 4, 1][self.value() % 4], 0.62);
+        f.fill("M-5 6 L5 6 L5 30 C5 42 16 39 16 52 L16 92 Q16 97 11 97 L-11 97 Q-16 97 -16 92 L-16 52 C-16 39 -5 42 -5 30 Z",tone(i,5,0.35));
+        f.rect([-5., 5., 10., 18.], 0., foil);
+        f.rect([-6., 7., 12., 3.], 0., tone(i, 3, 0.87));
+        f.rect([-16., 55., 32., 27.], 0., tone(i, 3, 0.94));
+        f.dot(0., 66., 6., foil);
+        f.line((-9., 76.), (9., 76.), 1., i.night());
+        f.line((-12., 49.), (-12., 90.), 2., i.white().with_alpha(0.28));
+        fact(c, row(r, 0.64, 0.81), i.t, "Vintage", &year.to_string());
+        fact(c, row(r, 0.83, 1.), i.t, "All bottles", &total.to_string());
     }
 }

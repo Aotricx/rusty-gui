@@ -15,6 +15,8 @@ pub use teams::*;
 
 #[derive(Clone, Copy)]
 enum Caption {
+    Rack,
+    Pins,
     Above,
     Below,
     Left,
@@ -36,11 +38,16 @@ impl Layout {
         let mut w = card.content(t);
         let small = card.size() == GlanceSize::Small;
         let large = card.size() == GlanceSize::Large;
-        let side = !small && !large && matches!(caption, Caption::Left | Caption::Right);
+        let side = !small
+            && !large
+            && matches!(
+                caption,
+                Caption::Left | Caption::Right | Caption::Pins | Caption::Rack
+            );
         let mut extra = Rect::ZERO;
         if side {
             w.width = (w.width * 0.39).round();
-            if matches!(caption, Caption::Left) {
+            if matches!(caption, Caption::Left | Caption::Rack | Caption::Pins) {
                 let x = w.right() + s.s3;
                 p.width = p.right() - x;
                 p.x = x;
@@ -55,7 +62,11 @@ impl Layout {
                 s.s8
             };
             let above = matches!(caption, Caption::Above | Caption::Right);
-            if large {
+            if large && matches!(caption, Caption::Rack | Caption::Pins) {
+                let width = (w.width * 0.25).round();
+                extra = Rect::new(w.right() - width, w.y, width, w.height - h - s.s2);
+                p.width = extra.x - s.s2 - p.x;
+            } else if large {
                 let height = s.s8 + s.s4;
                 extra = Rect::new(
                     w.x,
