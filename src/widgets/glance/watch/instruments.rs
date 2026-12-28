@@ -106,8 +106,6 @@ impl WatchReading for Station {
     }
 }
 
-/// A loop of local weather radar scans. The map is a range grid centred on the observer.
-pub type WeatherRadar = WatchCard<RadarScan>;
 /// A single scan of precipitation.
 #[derive(Clone, Debug)]
 pub struct RadarScan {
@@ -128,9 +126,8 @@ pub struct RainCell {
     /// Peak precipitation in millimetres per hour.
     pub rate: u16,
 }
-impl WatchReading for RadarScan {
-    const PLAYBACK: bool = true;
-    fn lines(&self) -> [String; 3] {
+impl RadarScan {
+    pub(super) fn lines(&self) -> [String; 3] {
         let rate = self.cells.iter().map(|c| c.rate).max().unwrap_or(0);
         [
             self.time.clone(),
@@ -138,7 +135,7 @@ impl WatchReading for RadarScan {
             "10 km rings".into(),
         ]
     }
-    fn draw(&self, c: &mut Canvas<'_>, r: Rect, t: &Theme, card: &GlanceCard) {
+    pub(super) fn draw(&self, c: &mut Canvas<'_>, r: Rect, t: &Theme, card: &GlanceCard) {
         let ink = Tones::new(t, card);
         let navy = tone(ink, 0, 0.27);
         let white = ink.white();

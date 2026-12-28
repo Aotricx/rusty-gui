@@ -5,6 +5,8 @@ use super::{GlanceCard, GlanceSize, GlanceState, spoken};
 use crate::{AccessAction, prelude::*, widgets::draw_icon};
 use std::{cell::Cell, f32::consts::TAU};
 
+mod forecast;
+pub use forecast::*;
 mod frame;
 use frame::*;
 mod instruments;

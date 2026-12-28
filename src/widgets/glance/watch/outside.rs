@@ -1,8 +1,6 @@
 use super::super::time_parts::fade;
 use super::*;
 
-/// The northern or southern lights across a sequence of forecasts.
-pub type AuroraCard = WatchCard<AuroraForecast>;
 /// An observation window at one site.
 #[derive(Clone, Debug)]
 pub struct AuroraForecast {
@@ -30,9 +28,8 @@ fn pine(f: &mut Field<'_, '_>, x: f32, y: f32, h: f32, color: Color) {
         color,
     );
 }
-impl WatchReading for AuroraForecast {
-    const PLAYBACK: bool = true;
-    fn lines(&self) -> [String; 3] {
+impl AuroraForecast {
+    pub(super) fn lines(&self) -> [String; 3] {
         [
             format!("{}% chance", self.chance.min(100)),
             format!(
@@ -43,7 +40,7 @@ impl WatchReading for AuroraForecast {
             format!("{} km/s", self.wind),
         ]
     }
-    fn draw(&self, c: &mut Canvas<'_>, r: Rect, t: &Theme, card: &GlanceCard) {
+    pub(super) fn draw(&self, c: &mut Canvas<'_>, r: Rect, t: &Theme, card: &GlanceCard) {
         let ink = Tones::new(t, card);
         let night = tone(ink, 0, 0.23);
         let lilac = tone(ink, 6, 0.69);

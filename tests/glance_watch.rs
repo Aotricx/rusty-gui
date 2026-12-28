@@ -76,7 +76,8 @@ fn a_radar_loop_runs_only_on_request_and_manual_scrubbing_stops_it() {
     h.dispatch(&Event::Tick { dt_ms: 500. });
     assert_eq!(h.widget.selected(), Some(1));
     h.layout();
-    h.click_on("Previous").unwrap();
+    h.press_key(Key::Tab);
+    h.press_key(Key::Home);
     assert_eq!(h.widget.selected(), Some(0));
     assert!(!h.widget.wants_tick());
 }
@@ -162,7 +163,8 @@ fn moving_off_screen_suspends_playback_and_reduced_motion_keeps_manual_control()
     h.theme.motion.reduced = true;
     h.layout();
     assert!(!h.widget.wants_tick());
-    h.click_on("Next").unwrap();
+    h.press_key(Key::Tab);
+    h.press_key(Key::End);
     assert_eq!(h.widget.take_change(), Some(1));
 }
 
@@ -187,6 +189,7 @@ fn throwing_uses_the_next_supplied_pair_and_comes_to_rest() {
 
 #[test]
 fn score_changes_count_to_the_localized_total_and_stop() {
+    let _scope = rusty_gui::locale::scoped(rusty_gui::locale::Formats::for_tag("en-US"));
     let sample = |points| PinballScore {
         points,
         ball: 2,
@@ -196,13 +199,7 @@ fn score_changes_count_to_the_localized_total_and_stop() {
     let mut h = host(PinballBoard::new("Scores", [sample(900)]));
     h.widget.set_readings([sample(1528300)]);
     h.layout();
-    let sep = rusty_gui::locale::current().separators[0];
-    assert!(
-        h.accessibility_tree()
-            .root
-            .label
-            .contains(&format!("1{sep}528{sep}300"))
-    );
+    assert!(h.accessibility_tree().root.label.contains("1,528,300"));
     assert!(h.widget.wants_tick());
     h.dispatch(&Event::Tick { dt_ms: 300. });
     assert!(!h.widget.wants_tick());

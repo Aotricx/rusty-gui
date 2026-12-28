@@ -1,4 +1,4 @@
-//! Live views with example readings. Scrub the strip under the picture.
+//! Live views with example readings. Operate the drawings directly.
 use super::Make;
 use rusty_gui::prelude::*;
 
@@ -18,7 +18,7 @@ fn radar() -> WeatherRadar {
                 east: east + step * 4,
                 north: north - step * 2,
                 radius,
-                rate,
+                rate: rate * (6 - step as u16) / 6,
             })
             .into(),
         }),
@@ -41,6 +41,7 @@ pub const SAMPLES: &[(&str, Make)] = &[
                     wind,
                 }),
             )
+            .with_clouds([14, 34, 62])
             .with_size(size)
             .with_state(state),
         )
