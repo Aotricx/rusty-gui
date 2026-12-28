@@ -667,6 +667,9 @@ impl Kiln<'_> {
         surface.width = w;
         surface.height = h;
         surface.samples.clear();
+        if surface.samples.capacity() > w * h * 2 {
+            surface.samples.shrink_to(w * h);
+        }
         let mut solid = vec![false; w * h];
         let mut column = vec![Sample::default(); h];
         let mut depth = vec![f32::NEG_INFINITY; h];
@@ -827,6 +830,7 @@ impl Kiln<'_> {
             all
         })
     }
+    #[inline(always)]
     fn color(&self, ring: &Sample, grain: &[f32], tones: &[u8], heat: f32) -> [u8; 3] {
         let baked = self.baked;
         // This runs for every pixel of every frame, also on a phone in a browser. So there are no
@@ -847,7 +851,8 @@ impl Kiln<'_> {
         let cloud = spot(around * 0.25, ring.h * 0.22) - 0.5;
         let wet = [0.235, 0.125, 0.075];
         let hard = [0.5, 0.235, 0.12];
-        let mut base: [f32; 3] = std::array::from_fn(|i| wet[i] + (hard[i] - wet[i]) * baked);
+        let bare = |i: usize| wet[i] + (hard[i] - wet[i]) * baked;
+        let mut base = [bare(0), bare(1), bare(2)];
         let bare_shine = 0.34 * (1. - baked) + 0.03;
         let mut shine = bare_shine;
         let mut tight = 26.;
@@ -894,10 +899,11 @@ impl Kiln<'_> {
         let gloss = spark(ring.specular, tight) * shine * deep;
         let window = spark(ring.side, tight * 0.5) * shine * 0.22 * deep;
         let glow = [1.5, 0.42, 0.06];
-        std::array::from_fn(|i| {
+        let channel = |i: usize| {
             let v = base[i] * lit * dim + gloss + window + glow[i] * heat * (0.55 + 0.45 * sky);
             tones[((v.max(0.).sqrt() * TONES) as usize).min(tones.len() - 1)]
-        })
+        };
+        [channel(0), channel(1), channel(2)]
     }
 }
 /// Steps of [`tones`] for light of one.
