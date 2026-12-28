@@ -383,7 +383,7 @@ impl ScoreCard {
                 for (leaf, (_, unit)) in places.into_iter().zip(time) {
                     let y = leaf.bottom() + high * 0.035 + t.spacing.s0_5;
                     let row = Rect::new(leaf.x, y, leaf.width, font::line_height(font.0));
-                    text(c, row, unit, font, state.ink(t), 0.5);
+                    text(c, t, row, unit, font, state.ink(t), 0.5);
                 }
             }
             return;
@@ -485,7 +485,7 @@ impl ScoreCard {
                 wide + 2.,
                 high,
             );
-            text(c, place, words, (size, FontWeight::SemiBold), ink, 0.);
+            text(c, t, place, words, (size, FontWeight::SemiBold), ink, 0.);
             // The color of the side along the foot.
             if let Some(color) = color {
                 c.push_clip(Rect::new(r.x, r.bottom() - stripe, r.width, stripe));
@@ -542,7 +542,7 @@ impl ScoreCard {
             } else {
                 FontWeight::Medium
             };
-            text(c, place, self.names()[side], (size, weight), p.text, at);
+            text(c, t, place, self.names()[side], (size, weight), p.text, at);
         };
         let stage = self.stage();
         let leaves = self.places(r, t);
@@ -612,7 +612,7 @@ impl ScoreCard {
             return;
         }
         if self.phase != MatchPhase::Live {
-            text(c, row, words, (size, medium), ink, side);
+            text(c, t, row, words, (size, medium), ink, side);
             return;
         }
         let dot = size * 0.26;
@@ -627,7 +627,7 @@ impl ScoreCard {
         let x = row.x + (row.width - whole) * side;
         c.fill_circle(Point::new(x + dot, row.center().y), dot, data_color(t, 7));
         let place = Rect::new(x + before, row.y, whole - before, row.height);
-        text(c, place, words, (size, medium), ink, 0.);
+        text(c, t, place, words, (size, medium), ink, 0.);
     }
     /// The way of the match, with what happened on the side it belongs to.
     fn paint_line(&self, c: &mut Canvas<'_>, t: &Theme, seen: f32) {
@@ -678,7 +678,7 @@ impl ScoreCard {
                 high,
             );
             let time = Rect { width: wide, ..row };
-            text(c, time, &m.time, regular, p.muted.with_alpha(seen), 0.);
+            text(c, t, time, &m.time, regular, p.muted.with_alpha(seen), 0.);
             let x = row.x + wide + s.s2;
             let mark = Rect::new(x, row.center().y - high * 0.26, s.s1, high * 0.52);
             let color = colors[m.side].with_alpha(seen);
@@ -687,9 +687,9 @@ impl ScoreCard {
             let side = self.names()[m.side];
             let after = measure(side).min(row.width * 0.35);
             let what = Rect::new(x, row.y, (row.right() - after - s.s2 - x).max(0.), high);
-            text(c, what, &m.what, regular, p.text.with_alpha(seen), 0.);
+            text(c, t, what, &m.what, regular, p.text.with_alpha(seen), 0.);
             let side_row = Rect::new(row.right() - after, row.y, after, high);
-            text(c, side_row, side, regular, p.muted.with_alpha(seen), 1.);
+            text(c, t, side_row, side, regular, p.muted.with_alpha(seen), 1.);
         }
     }
 }

@@ -511,7 +511,7 @@ impl DrumPads {
             r.width - pad_in * 2.,
             high,
         );
-        text(c, row, &pad.name, (size, FontWeight::Medium), words, 0.);
+        text(c, t, row, &pad.name, (size, FontWeight::Medium), words, 0.);
     }
     /// The loop as rows of dots, one for each pad, with a light that goes along.
     fn paint_loop(&self, c: &mut Canvas<'_>, r: Rect, ink: &Tones<'_>, seen: f32) {

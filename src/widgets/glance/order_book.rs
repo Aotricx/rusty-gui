@@ -512,7 +512,15 @@ impl OrderBook {
             let title = self.card.drawn(TITLE);
             let row = Rect::new(title.center().x, title.y, title.width * 0.5, title.height);
             let ink = self.card.state().ink(t).with_alpha(seen);
-            text(c, row, &price, (a.heading, FontWeight::SemiBold), ink, 1.);
+            text(
+                c,
+                t,
+                row,
+                &price,
+                (a.heading, FontWeight::SemiBold),
+                ink,
+                1.,
+            );
         }
         let mut facts = Vec::new();
         if known {
@@ -552,8 +560,8 @@ impl OrderBook {
             bar.right() - track.right(),
             bar.height,
         );
-        text(c, left, sell, font, shade(look < 0.), 0.);
-        text(c, right, buy, font, shade(look > 0.), 1.);
+        text(c, t, left, sell, font, shade(look < 0.), 0.);
+        text(c, t, right, buy, font, shade(look > 0.), 1.);
         let tone = Self::tone(look < 0., &ink);
         let state = self.controls.look(self.id, AMOUNT, ctx);
         let to = [0.5, 0.5 + look * 0.5];
@@ -712,6 +720,7 @@ impl OrderBook {
         f.c.fill_rounded_rect(place, CornerRadii::all(t.radii.sm), line);
         text(
             f.c,
+            t,
             place,
             &words,
             font,

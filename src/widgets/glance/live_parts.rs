@@ -360,7 +360,7 @@ pub(in crate::widgets) fn paint_news(
     for (i, line) in lines.take(2).enumerate() {
         let y = y + place.height * (i + 1) as f32;
         let r = Rect::new(place.x, y, place.width, place.height);
-        super::home_parts::text(c, r, &line, (size, weight), ink, 0.);
+        super::home_parts::text(c, t, r, &line, (size, weight), ink, 0.);
     }
 }
 /// Values as a hill in the bar of a [`Story`], with words before it and a mark on its peak.
@@ -383,7 +383,7 @@ pub(in crate::widgets) fn paint_hill(
     let font = (t.type_scale.meta, FontWeight::Regular);
     let place = Rect::new(r.x + s.s2, r.y, r.width, r.height);
     let muted = t.palette.muted.with_alpha(seen);
-    text(c, place, words, font, muted, 0.);
+    text(c, t, place, words, font, muted, 0.);
     let from = place.x + font::measure_text(words, font.0, font.1).width + s.s3;
     let high = r.height - s.s2;
     let hill = Rect::new(from, r.y + s.s1_5, r.right() - from - s.s2, high);
@@ -491,7 +491,15 @@ pub(in crate::widgets) fn choices<'a>(
         };
         let ink = if usable { p.text } else { p.muted };
         let inner = place.inset(Insets::symmetric(t.spacing.s1, 0.));
-        text(c, inner, name, (a.copy, weight), ink.with_alpha(seen), 0.5);
+        text(
+            c,
+            t,
+            inner,
+            name,
+            (a.copy, weight),
+            ink.with_alpha(seen),
+            0.5,
+        );
     }
 }
 /// A sign in the middle of a picture that something is wrong.

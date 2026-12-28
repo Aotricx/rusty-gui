@@ -297,7 +297,7 @@ impl StepsToday {
             }
             free = left + wide + s.s2;
             let row = Rect::new(left, r.bottom() + s.s1, wide + 1., line);
-            text(c, row, &words, font, p.surface.mix(p.muted, shown), 0.);
+            text(c, t, row, &words, font, p.surface.mix(p.muted, shown), 0.);
         }
         let area = self.card.content(t);
         let high = reading::fact_height(t);

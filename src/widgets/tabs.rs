@@ -1,8 +1,8 @@
 //! Page-level `Tabs` (underline & pill variants) and closable `DocumentTabs`.
 use super::{
-    copy_size,
+    caption_size, copy_size,
     icon::{IconName, square, symbol},
-    label,
+    label, usual_size,
 };
 use crate::{
     AccessAction, AccessRole, Animated, Canvas, Color, ComboBox, Constraints, CornerRadii, Event,
@@ -130,24 +130,61 @@ impl Caption<'_> {
     /// The width in which the words are whole: at the smallest size they get, and at their own.
     pub fn whole(&self, ctx: &UiContext<'_>) -> [f32; 2] {
         let (icon, text, badge) = self.metrics(ctx);
-        let least = ctx.theme.type_scale.label.min(copy_size(ctx));
+        let least = Self::least(ctx);
         let small = font::measure_text(self.text, least, FontWeight::Medium).width;
         [small, text].map(|text| (icon + text + badge).ceil() + 2. * ctx.theme.spacing.s1)
     }
-    pub fn paint(&self, c: &mut Canvas<'_>, r: Rect, ink: Color, ctx: &UiContext<'_>) {
-        let t = ctx.theme;
-        let s = t.spacing;
+    /// The smallest size the words get: that of a label, and of larger text the usual one.
+    fn least(ctx: &UiContext<'_>) -> f32 {
+        let full = copy_size(ctx);
+        let label = ctx.theme.type_scale.label.min(full);
+        usual_size(full, ctx.theme).map_or(label, |usual| usual.min(label))
+    }
+    /// The size of the words in `r`. Words that are too wide for it get smaller.
+    fn size(&self, r: Rect, ctx: &UiContext<'_>) -> f32 {
         let (icon, text, badge) = self.metrics(ctx);
-        let r = r.inset(Insets::symmetric(s.s1, 0.));
-        // Words that are too wide for their place get smaller, and only then end early.
+        let r = r.inset(Insets::symmetric(ctx.theme.spacing.s1, 0.));
         let room = (r.width - icon - badge).max(0.);
         let full = copy_size(ctx);
-        let least = t.type_scale.label.min(full);
+        let least = Self::least(ctx);
         let mut size = (full * (room / text.max(1.)).min(1.)).max(least);
         // Letters do not get narrower as evenly as their size, least of all in a browser.
         while size > least && font::measure_text(self.text, size, FontWeight::Medium).width > room {
             size = (size - 0.5).max(least);
         }
+        size
+    }
+    /// The one size of the words of a row whose text is larger than usual, so that none looks less
+    /// important than the one beside it.
+    pub fn shared<'b>(
+        parts: impl Iterator<Item = (Caption<'b>, Rect)>,
+        ctx: &UiContext<'_>,
+    ) -> Option<f32> {
+        usual_size(copy_size(ctx), ctx.theme)?;
+        parts.map(|(part, r)| part.size(r, ctx)).reduce(f32::min)
+    }
+    /// Draws the caption in `r`, in the size of its row when that has one.
+    pub fn paint(
+        &self,
+        c: &mut Canvas<'_>,
+        r: Rect,
+        ink: Color,
+        row: Option<f32>,
+        ctx: &UiContext<'_>,
+    ) {
+        let t = ctx.theme;
+        let s = t.spacing;
+        let (icon, text, badge) = self.metrics(ctx);
+        let size = row.unwrap_or_else(|| self.size(r, ctx));
+        let r = r.inset(Insets::symmetric(s.s1, 0.));
+        let room = (r.width - icon - badge).max(0.);
+        let text = match row {
+            // Smaller words stand in the middle of their place too.
+            Some(size) => font::measure_text(self.text, size, FontWeight::Medium)
+                .width
+                .ceil(),
+            None => text,
+        };
         let text = text.min(room);
         let x = r.x + 0.5 * (r.width - icon - text - badge).max(0.);
         c.push_clip(r);
@@ -776,12 +813,15 @@ impl Widget for Tabs {
                 c.fill_rounded_rect(inner, radius.inner(pad), self.colors(i, ctx).1);
             }
         }
+        let captions = self.items.iter().map(TabItem::caption).enumerate();
+        let row = Caption::shared(captions.map(|(i, words)| (words, content(i))), ctx);
         for (i, item) in self.items.iter().enumerate() {
             let inner = content(i);
             if self.sideways.is_some() && !inner.overlaps(&self.bounds, 0.) {
                 continue;
             }
-            item.caption().paint(c, inner, self.colors(i, ctx).0, ctx);
+            item.caption()
+                .paint(c, inner, self.colors(i, ctx).0, row, ctx);
         }
         if !pill {
             underline(c, r, ctx);
@@ -1510,12 +1550,19 @@ impl Widget for DocumentTabs {
                 fade(c, lane.right() - width, &fades.right);
             }
         }
+        let area = |i| tab_body(self.tab_bounds(i), ctx).inset(Self::title_insets(ctx));
+        // Of all documents, so that the letters stay the same while the tabs move.
+        let room = area(visible.start).width;
+        let titles = self.items.iter().map(|item| {
+            let dot = if item.dirty { 2. * s.s1_5 } else { 0. };
+            (item.title.as_str(), room - dot)
+        });
+        let size = caption_size(titles, copy_size(ctx), FontWeight::Medium, t);
         for i in visible {
             let item = &self.items[i];
-            let title_area = tab_body(self.tab_bounds(i), ctx).inset(Self::title_insets(ctx));
+            let title_area = area(i);
             if item.dirty {
-                let text_w =
-                    font::measure_text(&item.title, copy_size(ctx), FontWeight::Medium).width;
+                let text_w = font::measure_text(&item.title, size, FontWeight::Medium).width;
                 let dot_r = s.s1_5 * 0.5;
                 let dot_span = dot_r * 2. + s.s1_5;
                 let group_w = (dot_span + text_w).min(title_area.width);
@@ -1531,9 +1578,9 @@ impl Widget for DocumentTabs {
                     (title_area.right() - (start_x + dot_span)).max(0.),
                     title_area.height,
                 );
-                label(c, text_rect, &item.title, copy_size(ctx), p.text, false);
+                label(c, text_rect, &item.title, size, p.text, false);
             } else {
-                label(c, title_area, &item.title, copy_size(ctx), p.text, true);
+                label(c, title_area, &item.title, size, p.text, true);
             }
             button(
                 c,

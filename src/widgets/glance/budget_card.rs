@@ -444,7 +444,7 @@ impl BudgetCard {
             GlanceSize::Small => {
                 let words = self.a_day_words();
                 let words = if self.known() { words } else { "–".into() };
-                text(c, title, &words, (a.copy_lg, bold), ink, 0.);
+                text(c, t, title, &words, (a.copy_lg, bold), ink, 0.);
                 let below = if self.free() < 0. {
                     self.words.short.clone()
                 } else {
@@ -455,19 +455,27 @@ impl BudgetCard {
             }
             GlanceSize::Medium => {
                 let value = self.say(self.free());
-                text(c, title, &value, (a.display, bold), ink, 0.);
+                text(c, t, title, &value, (a.display, bold), ink, 0.);
                 self.card
                     .paint_detail(c, detail, &self.about(), a.copy, p.muted, t);
                 if live {
                     let each = self.a_day_words();
-                    text(c, title, &each, (a.heading, bold), ink.with_alpha(seen), 1.);
+                    text(
+                        c,
+                        t,
+                        title,
+                        &each,
+                        (a.heading, bold),
+                        ink.with_alpha(seen),
+                        1.,
+                    );
                     let until = (self.words.until)(self.days);
-                    text(c, detail, &until, regular, p.muted.with_alpha(seen), 1.);
+                    text(c, t, detail, &until, regular, p.muted.with_alpha(seen), 1.);
                 }
             }
             GlanceSize::Large => {
                 let value = self.say(self.free());
-                text(c, title, &value, (a.display, bold), ink, 0.);
+                text(c, t, title, &value, (a.display, bold), ink, 0.);
                 let below = Rect::new(title.x, title.bottom(), title.width, detail.height);
                 let words = (a.copy, FontWeight::Medium);
                 let on = p.text.with_alpha(seen);
@@ -475,11 +483,27 @@ impl BudgetCard {
                     .paint_detail(c, below, &self.about(), a.copy, on, t);
                 if live {
                     let each = self.a_day_words();
-                    text(c, title, &each, (a.heading, bold), ink.with_alpha(seen), 1.);
-                    text(c, below, &(self.words.until)(self.days), words, on, 1.);
+                    text(
+                        c,
+                        t,
+                        title,
+                        &each,
+                        (a.heading, bold),
+                        ink.with_alpha(seen),
+                        1.,
+                    );
+                    text(c, t, below, &(self.words.until)(self.days), words, on, 1.);
                 }
                 let tries = if self.price > 0. { p.text } else { p.muted };
-                text(c, detail, &self.tries(), words, tries.with_alpha(seen), 0.);
+                text(
+                    c,
+                    t,
+                    detail,
+                    &self.tries(),
+                    words,
+                    tries.with_alpha(seen),
+                    0.,
+                );
                 let most = self.free().max(1e-9);
                 let at = (self.price / most) as f32;
                 let look = self.controls.look(self.id, PRICE, ctx);
@@ -517,16 +541,16 @@ impl BudgetCard {
             );
             let amount = self.say(bill.amount);
 
-            text(c, row, &amount, (a.copy, FontWeight::Medium), ink, 1.);
+            text(c, t, row, &amount, (a.copy, FontWeight::Medium), ink, 1.);
             let mut due = (self.words.due)(bill.days);
             if i + 1 == rows && left > 0 {
                 due = format!("{due} · +{left}");
             }
             let after = font::measure_text(&due, a.copy, regular.1).width.ceil() + 1.;
             let place = Rect::new(row.right() - wide - s.s3 - after, row.y, after, high);
-            text(c, place, &due, regular, muted, 0.);
+            text(c, t, place, &due, regular, muted, 0.);
             let name = Rect::new(row.x, row.y, (place.x - s.s2 - row.x).max(0.), high);
-            text(c, name, &bill.name, regular, ink, 0.);
+            text(c, t, name, &bill.name, regular, ink, 0.);
         }
     }
 }

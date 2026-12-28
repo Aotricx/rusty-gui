@@ -460,6 +460,7 @@ impl LoopStation {
                 );
                 text(
                     c,
+                    t,
                     section(words, 0., 0.31, 1., 0.32),
                     m.word(),
                     (t.type_scale.copy, FontWeight::Medium),

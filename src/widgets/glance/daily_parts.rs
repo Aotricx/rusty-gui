@@ -1,5 +1,5 @@
 //! What the instruments for daily life share: times of the day, and a value that a person moves.
-use super::home_parts::{Look, ink_on, paper, text};
+use super::home_parts::{Look, ink_on, paper, text_at};
 use crate::prelude::*;
 use std::time::Duration;
 
@@ -85,5 +85,5 @@ pub(in crate::widgets) fn label(
     let high = crate::font::line_height(size);
     let wide = crate::font::measure_text(words, size, weight).width.ceil() + 2.;
     let r = Rect::new(o.x - wide * 0.5, o.y - high * 0.5, wide, high);
-    text(c, r, words, (size, weight), ink, 0.5);
+    text_at(c, r, words, (size, weight), ink, 0.5);
 }

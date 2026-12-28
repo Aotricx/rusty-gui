@@ -402,7 +402,7 @@ impl BarbellLoad {
             draw_icon(c, place, IconName::Check, t.focus_width, ink);
         } else {
             let font = (t.type_scale.copy_lg, FontWeight::SemiBold);
-            text(c, r, &reps.to_string(), font, ink, 0.5);
+            text(c, t, r, &reps.to_string(), font, ink, 0.5);
         }
     }
 

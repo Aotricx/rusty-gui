@@ -603,14 +603,14 @@ impl Widget for Basket {
             line_label(c, at, name, size, FontWeight::Regular, p.muted, false);
             let ink = if *price < 0 { p.success } else { p.text };
             let words = (self.money)(*price);
-            super::text(c, at, &words, (size, FontWeight::Medium), ink, 1.);
+            super::text(c, t, at, &words, (size, FontWeight::Medium), ink, 1.);
         }
         let size = t.type_scale.heading;
         let at = Rect::new(r.x, y + s.s1, r.width, font::line_height(size));
         let name = &self.words.total;
         let small = t.type_scale.copy_lg;
         line_label(c, at, name, small, FontWeight::SemiBold, p.text, false);
-        self.paint_total(c, at, size, p.text);
+        self.paint_total(c, t, at, size, p.text);
         if self.controls.has(PAY) {
             let look = self.controls.look(self.id, PAY, ctx);
             let can = self.controls.enabled(PAY);
@@ -699,7 +699,7 @@ impl Basket {
         let line = font::line_height(size);
         let sum = (self.money)(item.sum());
         let at = Rect::new(r.right() - price, r.y, price, line);
-        super::text(c, at, &sum, (size, FontWeight::SemiBold), p.text, 1.);
+        super::text(c, t, at, &sum, (size, FontWeight::SemiBold), p.text, 1.);
         if !item.text.is_empty() {
             let detail = wrap(&item.text, (size, FontWeight::Regular), r.right() - x);
             let at = Rect::new(x, r.y + high, r.right() - x, detail.size.height);
@@ -749,12 +749,12 @@ impl Basket {
         }
     }
     /// The total at the right. Digits that changed roll in: up for more, down for less.
-    fn paint_total(&self, c: &mut Canvas<'_>, r: Rect, size: f32, ink: Color) {
+    fn paint_total(&self, c: &mut Canvas<'_>, t: &Theme, r: Rect, size: f32, ink: Color) {
         let weight = FontWeight::SemiBold;
         let now = (self.money)(self.total());
         let k = self.roll.value();
         if k >= 1. {
-            super::text(c, r, &now, (size, weight), ink, 1.);
+            super::text(c, t, r, &now, (size, weight), ink, 1.);
             return;
         }
         let digit = ('0'..='9')

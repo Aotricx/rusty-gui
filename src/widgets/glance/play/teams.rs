@@ -516,6 +516,7 @@ impl Game for FootballPitch {
             if medium || large {
                 text(
                     f.c,
+                    i.t,
                     f.area(x - 5. * k, y - 4. * k, 10. * k, 10. * k),
                     &self.team[j].0.to_string(),
                     (i.t.type_scale.label, FontWeight::SemiBold),

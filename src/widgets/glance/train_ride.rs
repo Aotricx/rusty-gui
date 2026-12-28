@@ -714,7 +714,15 @@ impl TrainRide {
         let board = ink.of(self.color, [0.36, 0.32], 0.09);
         f.c.fill_rounded_rect(place, CornerRadii::all(t.radii.sm), board);
         let white = ink.white();
-        text(f.c, place, name, (size, FontWeight::SemiBold), white, 0.5);
+        text(
+            f.c,
+            t,
+            place,
+            name,
+            (size, FontWeight::SemiBold),
+            white,
+            0.5,
+        );
     }
 }
 

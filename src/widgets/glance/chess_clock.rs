@@ -446,6 +446,7 @@ impl ChessClock {
             let name = Rect::new(inner.x, inner.y, inner.width - wide - s.s2, inner.height);
             text(
                 c,
+                t,
                 name,
                 self.name(side),
                 (a.copy, FontWeight::Medium),
@@ -454,6 +455,7 @@ impl ChessClock {
             );
             text(
                 c,
+                t,
                 inner,
                 &time,
                 (a.heading, FontWeight::SemiBold),

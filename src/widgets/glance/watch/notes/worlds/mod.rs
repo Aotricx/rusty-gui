@@ -204,7 +204,7 @@ impl<'a> Lettering<'a> {
         {
             size = (size - 1.).max(12.);
         }
-        text(c, r, words, (size, weight), self.ink, align);
+        text(c, self.t, r, words, (size, weight), self.ink, align);
     }
     fn big(self, c: &mut Canvas<'_>, place: [f32; 4], words: &str, align: f32) {
         self.write(c, place, words, align, true);

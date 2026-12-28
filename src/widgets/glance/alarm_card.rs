@@ -682,7 +682,7 @@ impl Widget for AlarmCard {
                 let row = Rect::new(r.x + s.s2, r.y + s.s2, r.width * 0.5, high);
                 let ink = state.ink(t).with_alpha(seen);
                 let font = (t.type_scale.display, FontWeight::SemiBold);
-                text(c, row, &self.time(), font, ink, 0.);
+                text(c, t, row, &self.time(), font, ink, 0.);
                 let row = Rect::new(
                     row.x,
                     row.bottom(),
@@ -691,7 +691,7 @@ impl Widget for AlarmCard {
                 );
                 let medium = (t.type_scale.copy, FontWeight::Medium);
                 if state.is_live() {
-                    text(c, row, &self.about(), medium, ink, 0.);
+                    text(c, t, row, &self.about(), medium, ink, 0.);
                 }
             }
         });

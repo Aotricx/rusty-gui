@@ -327,7 +327,8 @@ impl ActionStrip {
             }
             if !icon_only {
                 let label = Rect::new(x, r.y, (r.right() - x - t.spacing.s2).max(0.), r.height);
-                let size = copy_size(ctx);
+                let words = [(part.label.as_str(), label.width)];
+                let size = super::caption_size(words, copy_size(ctx), FontWeight::Medium, t);
                 super::label(
                     c,
                     label,

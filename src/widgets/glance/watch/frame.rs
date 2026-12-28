@@ -256,6 +256,7 @@ pub(super) fn column(r: Rect, i: usize, n: usize, gap: f32) -> Rect {
 pub(super) fn note(c: &mut Canvas<'_>, r: Rect, s: &str, t: &Theme, a: f32) {
     text(
         c,
+        t,
         r,
         s,
         (t.type_scale.label, FontWeight::Medium),
@@ -266,6 +267,7 @@ pub(super) fn note(c: &mut Canvas<'_>, r: Rect, s: &str, t: &Theme, a: f32) {
 pub(super) fn value(c: &mut Canvas<'_>, r: Rect, s: &str, t: &Theme, a: f32) {
     text(
         c,
+        t,
         r,
         s,
         (t.type_scale.copy_lg, FontWeight::SemiBold),
@@ -276,6 +278,7 @@ pub(super) fn value(c: &mut Canvas<'_>, r: Rect, s: &str, t: &Theme, a: f32) {
 pub(super) fn title(c: &mut Canvas<'_>, r: Rect, s: &str, t: &Theme, a: f32) {
     text(
         c,
+        t,
         r,
         s,
         (t.type_scale.heading, FontWeight::SemiBold),

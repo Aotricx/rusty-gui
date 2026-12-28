@@ -918,7 +918,7 @@ impl Widget for HouseModel {
             (self.bar.right() - hold.right()).max(0.),
             r.height,
         );
-        super::text(c, at, &words, (size, FontWeight::Medium), p.muted, 1.);
+        super::text(c, t, at, &words, (size, FontWeight::Medium), p.muted, 1.);
     }
     fn wants_tick(&self) -> bool {
         self.lively && !self.is_still()

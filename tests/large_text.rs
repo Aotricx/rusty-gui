@@ -340,3 +340,105 @@ fn bedtime_and_waking_times_keep_every_digit() {
         }
     }
 }
+
+/// What `widget` draws on a narrow phone, with the size of the letters.
+fn letters<W: Widget>(widget: W, scale: f32) -> Vec<(String, f32)> {
+    let app = phone(widget, 320., scale).app;
+    let data = app.data();
+    let word = |at: usize| data[at..at + 4].try_into().expect("four bytes");
+    let (mut all, mut at) = (vec![], 4);
+    while at < data.len() {
+        if u32::from_le_bytes(word(at)) == 3 {
+            let len = u32::from_le_bytes(word(at + 88)) as usize;
+            let text = String::from_utf8_lossy(&data[at + 96..at + 96 + len]).into_owned();
+            all.push((text, f32::from_le_bytes(word(at + 64))));
+        }
+        at += u32::from_le_bytes(word(at + 4)) as usize;
+    }
+    all
+}
+
+#[test]
+fn a_caption_that_is_whole_in_usual_text_is_whole_in_the_largest() {
+    type Make = fn(&str) -> Vec<(String, f32)>;
+    fn both<W: Widget>(make: impl Fn() -> W) -> Vec<(String, f32)> {
+        let mut all = letters(make(), 1.);
+        all.push((String::new(), 0.));
+        all.extend(letters(make(), LARGEST));
+        all
+    }
+    const LARGEST: f32 = 18. / 13.;
+    let controls: [(&str, Make); 7] = [
+        ("button", |s| both(|| Button::new(s))),
+        ("switch", |s| both(|| Switch::new(s))),
+        ("select", |s| {
+            both(|| {
+                let mut list = PickList::new([s, "Short"]);
+                list.set_selected(0);
+                list
+            })
+        }),
+        ("tabs", |s| {
+            both(|| Tabs::new(vec![TabItem::new("a", s), TabItem::new("b", "Short")]))
+        }),
+        ("segments", |s| {
+            both(|| {
+                let parts = [SegmentOption::new("a", s), SegmentOption::new("b", "Short")];
+                SegmentedControl::new(parts.to_vec())
+            })
+        }),
+        ("model picker", |s| {
+            both(|| {
+                let mut picker = ModelPicker::new(vec![ModelRoute::new("one", "Atlas", "a", s)]);
+                picker.set_selection("one", "a", "");
+                picker
+            })
+        }),
+        ("glance card", |s| {
+            both(|| {
+                let time = std::time::Duration::from_secs(1500);
+                TimerCard::new([NamedTimer::new(s, time)])
+            })
+        }),
+    ];
+    let all = "Go on with it later today when the others are back from their long walk home";
+    for (name, make) in controls {
+        // The longest caption that the usual text has room for, in whatever font there is.
+        let ends = all.match_indices(' ').map(|(i, _)| &all[..i]);
+        let whole = |words: &[(String, f32)], s: &str| words.iter().any(|w| w.0.contains(s));
+        let halves = |s: &str| {
+            let mut usual = make(s);
+            let at = usual.iter().position(|w| w.1 == 0.).expect("both");
+            let large = usual.split_off(at);
+            (usual, large)
+        };
+        // Tabs write a long name smaller in the usual text too. That is not what this is about.
+        let own = make("Go").iter().find(|w| w.0 == "Go").map(|w| w.1);
+        let longest = ends.rev().find(|s| {
+            let usual = halves(s).0;
+            usual.iter().any(|w| w.0.contains(s) && Some(w.1) == own)
+        });
+        let longest = longest.unwrap_or_else(|| panic!("{name} shows no caption"));
+        let (usual, large) = halves(longest);
+        assert!(whole(&large, longest), "{name}: {longest}: {large:?}");
+        // More than that is cut, and not written smaller than usual.
+        let size = |all: &[(String, f32)]| all.iter().find(|w| w.0.starts_with("Go")).map(|w| w.1);
+        let (usual, large) = (size(&usual), size(&halves(all).1));
+        assert!(large >= usual, "{name}: {large:?} under {usual:?}");
+    }
+}
+
+#[test]
+fn the_names_in_one_row_of_large_text_are_written_alike() {
+    let names = ["Day", "Afternoon", "All weekends"];
+    let sizes = |words: Vec<(String, f32)>| {
+        let of = |n: &str| words.iter().find(|w| w.0.starts_with(&n[..2])).map(|w| w.1);
+        names.map(of)
+    };
+    let tabs = Tabs::new(names.map(|n| TabItem::new(n, n)).to_vec());
+    let parts = SegmentedControl::new(names.map(|n| SegmentOption::new(n, n)).to_vec());
+    for all in [letters(tabs, 1.5), letters(parts, 1.5)] {
+        let [a, b, c] = sizes(all.clone());
+        assert!(a.is_some() && a == b && b == c, "{all:?}");
+    }
+}

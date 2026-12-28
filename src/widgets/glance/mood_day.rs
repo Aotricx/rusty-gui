@@ -387,7 +387,7 @@ impl MoodDay {
             let x = r.x + step * i as f32;
             let place = Rect::new(x, r.bottom() - high, step, high);
             let muted = t.palette.muted.with_alpha(seen);
-            text(c, place, name, (a.meta, FontWeight::Regular), muted, 0.5);
+            text(c, t, place, name, (a.meta, FontWeight::Regular), muted, 0.5);
             let side = s.s6 + s.s1;
             let small = Rect::new(x + (step - side) * 0.5, place.y - side - s.s1, side, side);
             let mut f = Field::new(c, small, 100.);

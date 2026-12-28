@@ -33,7 +33,15 @@ fn bottom(r: Rect, h: f32, gap: f32) -> (Rect, Rect) {
     )
 }
 fn caption(c: &mut Canvas<'_>, r: Rect, s: &str, t: &Theme, ink: Color) {
-    text(c, r, s, (t.type_scale.label, FontWeight::Medium), ink, 0.5)
+    text(
+        c,
+        t,
+        r,
+        s,
+        (t.type_scale.label, FontWeight::Medium),
+        ink,
+        0.5,
+    )
 }
 fn round(c: &mut Canvas<'_>, r: Rect, radius: f32, color: Color) {
     c.fill_rounded_rect(r, CornerRadii::all(radius), color);
@@ -259,6 +267,7 @@ macro_rules! instrument {
                 if !f.small() {
                     text(
                         c,
+                        t,
                         section(head, 0., 0., 0.58, 1.),
                         $title,
                         (
@@ -280,6 +289,7 @@ macro_rules! instrument {
                 };
                 text(
                     c,
+                    t,
                     read,
                     f.card.state().words().unwrap_or(&self.reading()),
                     (

@@ -778,7 +778,7 @@ impl PaymentField {
         if let Some((name, _)) = brand {
             let size = t.type_scale.copy_lg;
             let at = Rect::new(inner.x, inner.y, inner.width, font::line_height(size));
-            text(c, at, name, (size, FontWeight::SemiBold), ink, 1.);
+            text(c, t, at, name, (size, FontWeight::SemiBold), ink, 1.);
         }
         // The number, one place for each digit so that nothing moves while it is typed.
         let groups = self.shape().0;

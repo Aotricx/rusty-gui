@@ -469,7 +469,7 @@ impl IntervalTraining {
             let words = self.value();
             let bold = (size, FontWeight::SemiBold);
             let ink = self.card.state().ink(t).with_alpha(seen);
-            text(c, place, &words, bold, ink, 0.);
+            text(c, t, place, &words, bold, ink, 0.);
         }
     }
     /// The whole training from the start to the end, as high as each part is hard.

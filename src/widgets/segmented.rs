@@ -377,9 +377,12 @@ impl Widget for SegmentedControl {
         if let Some(i) = self.active {
             paint_thumb(c, self.thumb(i, ctx).inset(pad), self.thumb_radii(ctx), ctx);
         }
+        let place = |i| self.segment_bounds(i).inset(pad);
+        let captions = self.options.iter().map(SegmentOption::caption).enumerate();
+        let row = Caption::shared(captions.map(|(i, words)| (words, place(i))), ctx);
         for (i, item) in self.options.iter().enumerate() {
-            let r = self.segment_bounds(i).inset(pad);
-            item.caption().paint(c, r, self.colors(i, ctx).0, ctx);
+            item.caption()
+                .paint(c, place(i), self.colors(i, ctx).0, row, ctx);
         }
     }
     fn handle_event(&mut self, e: &Event, ctx: &UiContext<'_>) -> EventResponse {

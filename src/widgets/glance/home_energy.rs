@@ -565,7 +565,15 @@ impl HomeEnergy {
                 let cell = Rect::new(r.x + step * n as f32, r.y, step - s.s3, r.height);
                 let high = font::line_height(a.copy_lg);
                 let first = Rect::new(cell.x, cell.y, cell.width, high);
-                text(c, first, value, (a.copy_lg, FontWeight::SemiBold), ink, 0.);
+                text(
+                    c,
+                    t,
+                    first,
+                    value,
+                    (a.copy_lg, FontWeight::SemiBold),
+                    ink,
+                    0.,
+                );
                 let below = Rect::new(cell.x, first.bottom(), cell.width, r.height - high);
                 let icon = a.meta;
                 sign(
@@ -574,7 +582,15 @@ impl HomeEnergy {
                 );
                 let x = icon + s.s1;
                 let word_at = Rect::new(below.x + x, below.y, below.width - x, below.height);
-                text(c, word_at, word, (a.meta, FontWeight::Regular), muted, 0.);
+                text(
+                    c,
+                    t,
+                    word_at,
+                    word,
+                    (a.meta, FontWeight::Regular),
+                    muted,
+                    0.,
+                );
             } else {
                 let high = r.height / count;
                 let line = Rect::new(r.x, r.y + high * n as f32, r.width, high);
@@ -584,8 +600,8 @@ impl HomeEnergy {
                 let rest = Rect::new(line.x + x, line.y, line.width - x, high);
                 let width = font::measure_text(value, a.label, FontWeight::SemiBold).width;
                 let left = Rect::new(rest.x, rest.y, rest.width - width - s.s1_5, high);
-                text(c, left, word, (a.label, FontWeight::Regular), muted, 0.);
-                text(c, rest, value, (a.label, FontWeight::SemiBold), ink, 1.);
+                text(c, t, left, word, (a.label, FontWeight::Regular), muted, 0.);
+                text(c, t, rest, value, (a.label, FontWeight::SemiBold), ink, 1.);
             }
         }
     }
@@ -689,7 +705,7 @@ impl HomeEnergy {
                 hours.height,
             );
             let font = (t.type_scale.meta, FontWeight::Regular);
-            text(c, place, &words, font, p.muted.with_alpha(seen), 0.);
+            text(c, t, place, &words, font, p.muted.with_alpha(seen), 0.);
         }
     }
 }
@@ -1111,7 +1127,7 @@ impl Widget for HomeEnergy {
         } else {
             self.card.state().ink(t)
         };
-        text(c, title, &first, (font, FontWeight::SemiBold), ink, 0.);
+        text(c, t, title, &first, (font, FontWeight::SemiBold), ink, 0.);
         let font = if small { a.meta } else { a.copy };
         self.card.paint_detail(c, detail, &second, font, p.muted, t);
         if !self.places.time.is_empty() {
@@ -1124,6 +1140,7 @@ impl Widget for HomeEnergy {
             let font = (a.copy, weight);
             text(
                 c,
+                t,
                 self.places.time,
                 &self.time(),
                 font,

@@ -1007,6 +1007,7 @@ impl Face for BeeHive {
             );
             text(
                 c,
+                t,
                 marker,
                 &(i + 1).to_string(),
                 (t.type_scale.copy, FontWeight::SemiBold),

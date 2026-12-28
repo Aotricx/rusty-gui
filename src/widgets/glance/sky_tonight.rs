@@ -414,12 +414,20 @@ impl SkyTonight {
             };
             let size = crate::widgets::reading_size(&shown, a.heading, weight, title.width);
             let wide = font::measure_text(&shown, size, weight).width.ceil();
-            text(c, title, &shown, (size, weight), ink.with_alpha(seen), 1.);
+            text(
+                c,
+                t,
+                title,
+                &shown,
+                (size, weight),
+                ink.with_alpha(seen),
+                1.,
+            );
             title.width -= wide + t.spacing.s2;
             let name = &self.words.tonight;
             let weight = FontWeight::SemiBold;
             let size = crate::widgets::reading_size(name, a.heading, weight, title.width);
-            text(c, title, name, (size, weight), t.palette.text, 0.);
+            text(c, t, title, name, (size, weight), t.palette.text, 0.);
         }
         let [moon_word, clouds_word, dawn_word] = &self.words.facts;
         let mut facts = Vec::new();
@@ -663,7 +671,7 @@ impl SkyTonight {
         };
         if let Some(r) = [right, left, below].into_iter().find(free) {
             let white = ink.white().with_alpha(0.92 * seen * strong);
-            text(f.c, r, name, (size, FontWeight::Medium), white, 0.);
+            text(f.c, ink.t, r, name, (size, FontWeight::Medium), white, 0.);
             taken.push(r.inflate(ink.t.spacing.s1));
         }
     }

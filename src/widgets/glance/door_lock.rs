@@ -525,10 +525,11 @@ impl DoorLock {
         let wide = times.iter().map(width).fold(0., f32::max) + t.spacing.s3;
         for (i, (entry, time)) in self.log.iter().zip(&times).enumerate() {
             let row = Rect::new(r.x, r.y + high * i as f32, r.width, high);
-            text(c, row, time, font, t.palette.muted.with_alpha(seen), 0.);
+            text(c, t, row, time, font, t.palette.muted.with_alpha(seen), 0.);
             let rest = Rect::new(row.x + wide, row.y, row.width - wide, high);
             text(
                 c,
+                t,
                 rest,
                 &entry.text,
                 font,
@@ -585,7 +586,7 @@ impl DoorLock {
         let place = Rect::new(left, r.center().y - s.s2, s.s4, s.s4);
         draw_sign(c, place, sign, t.input_border_width(), ink);
         let place = Rect::new(left + before, r.y, width, r.height);
-        text(c, place, words, font, ink, 0.);
+        text(c, t, place, words, font, ink, 0.);
     }
     fn paint_disc(&self, c: &mut Canvas<'_>, ctx: &UiContext<'_>) {
         if self.places.button.is_empty() {

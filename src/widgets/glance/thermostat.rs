@@ -771,10 +771,10 @@ impl Thermostat {
             let width = font::measure_text(&right, font.0, font.1).width.ceil() + 1.;
             let mut place = row;
             place.width -= width + s.s2;
-            text(c, place, &left, font, p.text.with_alpha(seen), 0.);
-            text(c, row, &right, font, ink, 1.);
+            text(c, t, place, &left, font, p.text.with_alpha(seen), 0.);
+            text(c, t, row, &right, font, ink, 1.);
         } else {
-            text(c, row, &here.name, font, ink, 0.);
+            text(c, t, row, &here.name, font, ink, 0.);
         }
     }
     fn paint_modes(&self, c: &mut Canvas<'_>, ctx: &UiContext<'_>, seen: f32) {
@@ -801,7 +801,7 @@ impl Thermostat {
             let ink = if on && self.usable() { p.text } else { p.muted };
             let font = (t.type_scale.copy, FontWeight::Medium);
             let ink = ink.with_alpha(seen);
-            text(c, thumb, &self.words.modes[i], font, ink, 0.5);
+            text(c, t, thumb, &self.words.modes[i], font, ink, 0.5);
         }
     }
     fn paint_fan(&self, c: &mut Canvas<'_>, ctx: &UiContext<'_>, on: bool, seen: f32) {
@@ -913,7 +913,7 @@ impl Widget for Thermostat {
         };
         let place = Rect::new(number.x + hang, number.y, number.width, number.height);
         let font = (full * scale, FontWeight::SemiBold);
-        text(c, place, &main, font, state.ink(t), 0.5);
+        text(c, t, place, &main, font, state.ink(t), 0.5);
         let steps = [(LESS, IconName::Minus), (MORE, IconName::Plus)];
         for (key, icon) in steps {
             let look = self.controls.look(self.id, key, ctx);
@@ -925,10 +925,10 @@ impl Widget for Thermostat {
         let title = self.card.drawn(TITLE);
         let meta = (a.meta, FontWeight::Medium);
         if size == GlanceSize::Small {
-            text(c, title, &self.name, meta, p.muted, 0.5);
+            text(c, t, title, &self.name, meta, p.muted, 0.5);
         } else {
             let font = (a.heading, FontWeight::SemiBold);
-            text(c, title, &self.name, font, p.text, 0.);
+            text(c, t, title, &self.name, font, p.text, 0.);
             let detail = if size == GlanceSize::Large {
                 self.detail()
             } else {
@@ -945,7 +945,7 @@ impl Widget for Thermostat {
                 } else {
                     (a.meta, FontWeight::Regular)
                 };
-                text(c, self.places.below, &now, font, ink, 0.5);
+                text(c, t, self.places.below, &now, font, ink, 0.5);
             }
         }
         let word = self.places.word;
@@ -957,8 +957,8 @@ impl Widget for Thermostat {
                     let place = Rect::new(o.x - side * 0.5, o.y - side * 0.5, side, side);
                     draw_icon(c, place, icon, t.input_border_width(), p.muted);
                 }
-                (Some(words), _) => text(c, word, words, meta, p.muted, 0.5),
-                _ => text(c, word, self.word(), meta, p.text, 0.5),
+                (Some(words), _) => text(c, t, word, words, meta, p.muted, 0.5),
+                _ => text(c, t, word, self.word(), meta, p.text, 0.5),
             }
         }
         self.paint_plan(c, t, seen);
@@ -969,11 +969,11 @@ impl Widget for Thermostat {
             let first = Rect::new(r.x, r.y, r.width, line);
             let words = format!("{} {time}", self.words.next);
             let ink = p.muted.with_alpha(seen);
-            text(c, first, &words, (a.meta, FontWeight::Regular), ink, 0.);
+            text(c, t, first, &words, (a.meta, FontWeight::Regular), ink, 0.);
             let below = Rect::new(r.x, first.bottom(), r.width, r.bottom() - first.bottom());
             let words = format!("{} {}", next.name, self.say(next.target));
             let font = (a.copy, FontWeight::Medium);
-            text(c, below, &words, font, p.text.with_alpha(seen), 0.);
+            text(c, t, below, &words, font, p.text.with_alpha(seen), 0.);
         }
         if size == GlanceSize::Large {
             self.paint_modes(c, ctx, seen);

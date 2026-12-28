@@ -697,12 +697,16 @@ impl GlanceCard {
     ) {
         let (p, a) = (&theme.palette, theme.type_scale);
         let small = self.size == GlanceSize::Small;
+        let (size, bold) = (
+            if small { a.copy_lg } else { a.heading },
+            FontWeight::SemiBold,
+        );
         line_label(
             c,
             first,
             title,
-            if small { a.copy_lg } else { a.heading },
-            FontWeight::SemiBold,
+            super::caption_size([(title, first.width)], size, bold, theme),
+            bold,
             self.state.ink(theme),
             false,
         );
@@ -743,7 +747,9 @@ impl GlanceCard {
         // Where it is narrow the words are smaller before they are cut.
         let wide = font::measure_text(words, size, FontWeight::Regular).width;
         let small = theme.type_scale.meta;
-        let size = if wide > row.width {
+        let size = if super::usual_size(size, theme).is_some() {
+            super::caption_size([(words, row.width)], size, FontWeight::Regular, theme)
+        } else if wide > row.width {
             size.min(small)
         } else {
             size

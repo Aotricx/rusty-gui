@@ -449,7 +449,7 @@ impl CareDay {
             reading_size(&name, a.label, FontWeight::Medium, r.width)
         });
         let size = sizes.fold(a.label, f32::min);
-        text(c, line, &kind.name, (size, FontWeight::Medium), ink, 0.5);
+        text(c, t, line, &kind.name, (size, FontWeight::Medium), ink, 0.5);
         let since = match self.going(i) {
             _ if !self.known() => None,
             Some(e) => Some((self.now - self.entries[e].from).max(0).unsigned_abs()),
@@ -465,7 +465,7 @@ impl CareDay {
         let line = Rect::new(r.x, y + name, r.width, small);
         let quiet = p.muted.with_alpha(seen);
         let size = reading_size(&words, a.meta, weight, r.width);
-        text(c, line, &words, (size, weight), quiet, 0.5);
+        text(c, t, line, &words, (size, weight), quiet, 0.5);
     }
 
     fn paint_lanes(&self, c: &mut Canvas<'_>, r: Rect, t: &Theme, seen: f32) {

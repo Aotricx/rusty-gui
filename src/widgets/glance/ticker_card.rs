@@ -540,7 +540,7 @@ impl TickerCard {
         draw_icon(c, mark, sign, t.input_border_width(), ink);
         let x = mark.right() + s.s1;
         let row = Rect::new(x, place.y, place.right() - s.s1_5 - x, high);
-        text(c, row, words, (a.label, FontWeight::Medium), ink, 0.);
+        text(c, t, row, words, (a.label, FontWeight::Medium), ink, 0.);
     }
 }
 
@@ -578,10 +578,19 @@ impl Widget for TickerCard {
                 let first = font::line_height(a.display);
                 let row = Rect::new(r.x + s.s2, r.y + s.s2, r.width * 0.6, first);
                 let value = self.value();
-                text(c, row, &value, (a.display, FontWeight::SemiBold), ink, 0.);
+                text(
+                    c,
+                    t,
+                    row,
+                    &value,
+                    (a.display, FontWeight::SemiBold),
+                    ink,
+                    0.,
+                );
                 let row = Rect::new(row.x, row.bottom(), row.width, font::line_height(a.copy));
                 text(
                     c,
+                    t,
                     row,
                     &self.told().more,
                     (a.copy, FontWeight::Medium),

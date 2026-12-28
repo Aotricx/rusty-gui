@@ -184,6 +184,7 @@ fn words(c: &mut Canvas<'_>, r: Rect, t: &Theme, label: &str, size: f32, align: 
     let muted = size == t.type_scale.label;
     text(
         c,
+        t,
         r,
         label,
         (

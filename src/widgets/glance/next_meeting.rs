@@ -592,7 +592,7 @@ impl NextMeeting {
             let bold = FontWeight::SemiBold;
             let wide = font::measure_text(&words, size, bold).width;
             if wide + size * 0.5 < panel.width && size * 1.25 < panel.height {
-                text(c, panel, &words, (size, bold), land.on, 0.5);
+                text(c, t, panel, &words, (size, bold), land.on, 0.5);
                 return;
             }
         }
@@ -622,7 +622,7 @@ impl NextMeeting {
         };
         match self.card.size() {
             GlanceSize::Small => {
-                text(c, title, &self.value(), (a.copy_lg, bold), ink, 0.);
+                text(c, t, title, &self.value(), (a.copy_lg, bold), ink, 0.);
                 let name = m.map_or(free, |m| &m.title);
                 self.card.paint_detail(c, detail, name, a.meta, p.muted, t);
             }
@@ -634,9 +634,9 @@ impl NextMeeting {
                 } else {
                     a.display
                 };
-                text(c, title, &value, (size, bold), ink, 0.);
+                text(c, t, title, &value, (size, bold), ink, 0.);
                 let name = m.map_or(free, |m| &m.title);
-                text(c, detail, name, (a.copy, FontWeight::Medium), p.text, 0.);
+                text(c, t, detail, name, (a.copy, FontWeight::Medium), p.text, 0.);
                 let mut row = Rect::new(
                     detail.x,
                     detail.bottom() + s.s0_5,
@@ -658,12 +658,12 @@ impl NextMeeting {
                 let also = m.and_then(|m| self.also(m));
                 let room = self.button.is_empty() || row.bottom() <= self.button.y;
                 if let Some(also) = also.filter(|_| room && state.is_live()) {
-                    text(c, row, &also, regular, muted, 0.);
+                    text(c, t, row, &also, regular, muted, 0.);
                 }
             }
             GlanceSize::Large => {
                 let name = m.map_or(free, |m| &m.title);
-                text(c, title, name, (a.heading, bold), p.text, 0.);
+                text(c, t, title, name, (a.heading, bold), p.text, 0.);
                 let about = m.map(|m| {
                     let mut about = Self::span(m);
                     if !m.location.is_empty() {
@@ -702,6 +702,7 @@ impl NextMeeting {
             );
             text(
                 c,
+                t,
                 Rect { width: wide, ..row },
                 &times[i],
                 regular,
@@ -718,10 +719,10 @@ impl NextMeeting {
                 String::new()
             };
             let after = measure(&note);
-            text(c, row, &note, regular, muted, 1.);
+            text(c, t, row, &note, regular, muted, 1.);
             let x = row.x + wide + s.s3;
             let name = Rect::new(x, row.y, (row.right() - after - s.s2 - x).max(0.), high);
-            text(c, name, &m.title, regular, ink, 0.);
+            text(c, t, name, &m.title, regular, ink, 0.);
         }
     }
 }
@@ -844,6 +845,7 @@ impl Widget for NextMeeting {
                 let row = Rect::new(r.x + s.s2, r.y + s.s2, r.width - s.s4, high);
                 text(
                     c,
+                    t,
                     row,
                     &self.value(),
                     (a.display, FontWeight::SemiBold),
@@ -856,7 +858,7 @@ impl Widget for NextMeeting {
                     if news != Self::span(m) {
                         let row =
                             Rect::new(row.x, row.bottom(), row.width, font::line_height(a.copy));
-                        text(c, row, &news, (a.copy, FontWeight::Medium), ink, 0.);
+                        text(c, t, row, &news, (a.copy, FontWeight::Medium), ink, 0.);
                     }
                 }
             }

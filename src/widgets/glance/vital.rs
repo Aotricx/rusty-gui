@@ -366,7 +366,7 @@ impl VitalReading {
             }
             for (v, y) in [(to, top), (from, foot)] {
                 let row = Rect::new(left, y, wide, line);
-                text(c, row, &(self.format)(v), font, show(p.muted), 0.);
+                text(c, t, row, &(self.format)(v), font, show(p.muted), 0.);
             }
         }
         let mut free = r.x;
@@ -379,7 +379,7 @@ impl VitalReading {
             }
             free = left + wide + s.s2;
             let row = Rect::new(left, r.bottom() + s.s1, wide + 1., line);
-            text(c, row, &point.label, font, show(p.muted), 0.);
+            text(c, t, row, &point.label, font, show(p.muted), 0.);
         }
         if let Some(sums) = self.sums().filter(|_| self.shown().is_some()) {
             let area = self.card.content(t);
@@ -570,7 +570,15 @@ impl Widget for VitalReading {
         if self.card.size() == GlanceSize::Medium && word.is_some() {
             let shown = p.surface.mix(p.muted, self.card.arrival());
             let name = self.card.drawn(NAME);
-            text(c, name, &self.name, (size, FontWeight::Regular), shown, 0.);
+            text(
+                c,
+                t,
+                name,
+                &self.name,
+                (size, FontWeight::Regular),
+                shown,
+                0.,
+            );
         }
         match self.place().filter(|p| *p != VitalPlace::Within) {
             // An arrow says it too, not the words alone.
@@ -584,7 +592,7 @@ impl Widget for VitalReading {
                 draw_icon(c, sign, icon, t.input_border_width(), p.text);
                 row.x += size + s.s1;
                 row.width -= size + s.s1;
-                text(c, row, &words, (size, FontWeight::Medium), p.text, 0.);
+                text(c, t, row, &words, (size, FontWeight::Medium), p.text, 0.);
             }
             _ => self.card.paint_detail(c, row, &words, size, p.muted, t),
         }

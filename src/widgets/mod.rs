@@ -2,7 +2,7 @@
 
 use crate::{
     Canvas, Color, CornerRadii, Event, EventResponse, FontWeight, Key, MouseButton, Point, Rect,
-    UiContext, WidgetId, font,
+    Theme, UiContext, WidgetId, font,
     text::{Direction, TextLayout, bidi},
     untrusted::display_text,
 };
@@ -185,6 +185,59 @@ macro_rules! control_accessors {
 
 fn label(c: &mut Canvas<'_>, r: Rect, text: &str, size: f32, ink: Color, center: bool) {
     line_label(c, r, text, size, FontWeight::Medium, ink, center);
+}
+
+/// The size of a text of `size` in the usual theme, when `theme` has larger text than that.
+fn usual_size(size: f32, theme: &Theme) -> Option<f32> {
+    let (usual, now) = (crate::theme::TypeScale::default(), theme.type_scale);
+    if now.copy <= usual.copy {
+        return None;
+    }
+    let sizes = [
+        (now.meta, usual.meta),
+        (now.label, usual.label),
+        (now.copy, usual.copy),
+        (now.copy_lg, usual.copy_lg),
+        (now.heading, usual.heading),
+        (now.display, usual.display),
+    ];
+    let same = sizes.iter().find(|(now, _)| (now - size).abs() < 0.01);
+    Some(same.map_or(size * usual.copy / now.copy, |(_, usual)| *usual))
+}
+
+/// The size in which all of `parts`, each a text and the width it has, are whole. Larger text than
+/// usual gets smaller for that, down to its usual size. Usual text keeps its own size.
+fn caption_size<'a>(
+    parts: impl IntoIterator<Item = (&'a str, f32)>,
+    size: f32,
+    weight: FontWeight,
+    theme: &Theme,
+) -> f32 {
+    let Some(usual) = usual_size(size, theme) else {
+        return size;
+    };
+    let mut fit = size;
+    for (text, room) in parts {
+        // Letters do not get narrower as evenly as their size, least of all in a browser.
+        while fit > usual && font::measure_text(text, fit, weight).width > room {
+            fit = (fit - 0.5).max(usual);
+        }
+    }
+    fit
+}
+
+/// The caption of a control on one line. See [`caption_size`].
+fn caption(
+    c: &mut Canvas<'_>,
+    r: Rect,
+    text: &str,
+    size: f32,
+    ink: Color,
+    center: bool,
+    theme: &Theme,
+) {
+    let size = caption_size([(text, r.width)], size, FontWeight::Medium, theme);
+    label(c, r, text, size, ink, center);
 }
 
 // A time or date loses its meaning when the last digits are cut off.

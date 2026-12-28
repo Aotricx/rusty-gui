@@ -351,6 +351,7 @@ impl FifthsWheel {
         if f.large() {
             text(
                 c,
+                t,
                 around(o, radius * 0.42),
                 name(self.tonic()),
                 (t.type_scale.heading, FontWeight::Medium),

@@ -189,6 +189,7 @@ macro_rules! forecast {
                                 Rect::new(p.x - h * 0.5, strip.y + t.spacing.s5, h, t.spacing.s5);
                             text(
                                 c,
+                                t,
                                 label,
                                 &self.readings[i].time,
                                 (t.type_scale.label, FontWeight::Medium),
@@ -252,6 +253,7 @@ fn on_night(c: &mut Canvas<'_>, r: Rect, lines: [String; 3], t: &Theme, card: &G
         };
         text(
             c,
+            t,
             row(r, i, 3, 0.),
             line,
             (size, FontWeight::SemiBold),

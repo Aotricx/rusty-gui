@@ -1,5 +1,5 @@
 //! Action buttons with pointer cancellation and keyboard activation.
-use super::{Control, copy_size, label};
+use super::{Control, caption, copy_size};
 use crate::{
     AccessRole, Animated, Canvas, Color, Constraints, CornerRadii, Easing, Event, EventResponse,
     FontWeight, Insets, LayoutNode, Pace, Rect, Semantics, Size, Theme, UiContext, Widget,
@@ -262,13 +262,14 @@ impl Widget for Button {
             };
             c.stroke_rounded_rect(r, radii, width, color);
         }
-        label(
+        caption(
             c,
             r.inset(Insets::symmetric(t.spacing.s2, 0.)),
             &self.label,
             copy_size(ctx),
             ink,
             true,
+            t,
         );
     }
     fn handle_event(&mut self, event: &Event, ctx: &UiContext<'_>) -> EventResponse {

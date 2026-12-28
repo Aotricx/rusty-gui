@@ -562,7 +562,7 @@ impl WorldHours {
             let ink = if can { state.ink(t) } else { p.muted }.with_alpha(seen);
             let x = row.right() - wide;
             let time = Rect::new(x, row.y, wide, high);
-            text(c, time, &times[i], (a.copy, bold), ink, 1.);
+            text(c, t, time, &times[i], (a.copy, bold), ink, 1.);
             // A filled lamp for one that can be called, a ring for one that rests.
             let dot = t.spacing.s1;
             let o = Point::new(row.x + dot, row.center().y);
@@ -590,9 +590,9 @@ impl WorldHours {
             let day = if fits { long } else { short };
             let after = measure(day);
             let name = Rect::new(from, row.y, (x - after - s.s2 - from).max(0.), high);
-            text(c, name, place.place(), (a.copy, weight), ink, 0.);
+            text(c, t, name, place.place(), (a.copy, weight), ink, 0.);
             let note = Rect::new(x - after, row.y, after, high);
-            text(c, note, day, small, p.muted.with_alpha(seen), 0.);
+            text(c, t, note, day, small, p.muted.with_alpha(seen), 0.);
         }
     }
     /// The way from half a day ago to half a day ahead, with day and night of the first place.
@@ -646,7 +646,15 @@ impl Widget for WorldHours {
         let row = self.card.drawn(DETAIL);
         match self.card.size() {
             GlanceSize::Small => {
-                text(c, place, &self.count(), (a.copy_lg, bold), state.ink(t), 0.);
+                text(
+                    c,
+                    t,
+                    place,
+                    &self.count(),
+                    (a.copy_lg, bold),
+                    state.ink(t),
+                    0.,
+                );
                 let words = &self.words.can_call;
                 self.card.paint_detail(c, row, words, a.meta, p.muted, t);
             }
@@ -655,7 +663,7 @@ impl Widget for WorldHours {
                 let home = self.places.first().filter(|_| self.known());
                 let time = home.map_or_else(|| "–".into(), |x| self.time(x.local()));
                 // The words stand in the sky of the day.
-                text(c, place, &time, (a.display, bold), state.ink(t), 0.);
+                text(c, t, place, &time, (a.display, bold), state.ink(t), 0.);
                 self.card
                     .paint_detail(c, row, &self.moved(), a.copy, p.text, t);
                 self.paint_track(c, ctx, seen);

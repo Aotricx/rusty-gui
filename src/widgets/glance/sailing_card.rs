@@ -655,6 +655,7 @@ impl SailingCard {
             let strong = if i == 0 { 1. } else { 0.8 };
             text(
                 f.c,
+                t,
                 place,
                 name,
                 (size, weight),

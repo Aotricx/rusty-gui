@@ -623,6 +623,7 @@ impl RobotVacuum {
             let row = Rect::new(plate.x + 5. + sign * 0.8, plate.y, wide, high);
             text(
                 c,
+                t,
                 row,
                 &room.name,
                 (size, weight),

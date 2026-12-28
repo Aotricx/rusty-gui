@@ -1039,6 +1039,19 @@ pub(in crate::widgets) fn draw_sign(
 /// One line of text at the left, in the middle or at the right of `r`, as high as `r` allows.
 pub(in crate::widgets) fn text(
     c: &mut Canvas<'_>,
+    t: &Theme,
+    r: Rect,
+    words: &str,
+    (size, weight): (f32, FontWeight),
+    ink: Color,
+    side: f32,
+) {
+    let size = crate::widgets::caption_size([(words, r.width)], size, weight, t);
+    text_at(c, r, words, (size, weight), ink, side);
+}
+/// [`text`] in exactly this size.
+pub(in crate::widgets) fn text_at(
+    c: &mut Canvas<'_>,
     r: Rect,
     words: &str,
     (size, weight): (f32, FontWeight),
@@ -1160,7 +1173,7 @@ pub(in crate::widgets) fn word_button(
         draw_sign(c, place, sign, t.input_border_width(), ink);
     }
     let place = Rect::new(left + before, r.y, width, r.height);
-    text(c, place, words, font, ink, 0.);
+    text(c, t, place, words, font, ink, 0.);
 }
 /// How wide a [`word_button`] wants to be.
 pub(in crate::widgets) fn word_width(sign: bool, words: &str, t: &Theme) -> f32 {
@@ -1514,7 +1527,7 @@ impl Story {
         } else {
             font
         };
-        text(c, place, first, (font, FontWeight::SemiBold), ink, 0.);
+        text(c, t, place, first, (font, FontWeight::SemiBold), ink, 0.);
         let detail = card.drawn(DETAIL);
         let size = if self.clock.is_some() && card.state().words().is_none() {
             reading_size(second, size, FontWeight::Regular, detail.width)
@@ -1532,7 +1545,7 @@ impl Story {
             // It travels with the line above it.
             let y = card.drawn(DETAIL).bottom() + t.spacing.s0_5;
             let place = Rect::new(self.more.x, y, self.more.width, self.more.height);
-            text(c, place, &told.more, font, p.muted.with_alpha(seen), 0.);
+            text(c, t, place, &told.more, font, p.muted.with_alpha(seen), 0.);
         }
     }
     /// Up to three values with a word below each.
@@ -1560,9 +1573,9 @@ impl Story {
         }
         for (i, (value, word)) in facts.iter().take(4).enumerate() {
             let cell = Rect::new(r.x + step * i as f32, r.y, step - t.spacing.s3, high);
-            text(c, cell, value, (size, FontWeight::SemiBold), ink, 0.);
+            text(c, t, cell, value, (size, FontWeight::SemiBold), ink, 0.);
             let below = Rect::new(cell.x, cell.bottom(), cell.width, r.height - high);
-            text(c, below, word, (a.meta, FontWeight::Regular), muted, 0.);
+            text(c, t, below, word, (a.meta, FontWeight::Regular), muted, 0.);
         }
     }
 }

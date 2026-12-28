@@ -695,16 +695,16 @@ impl NowPlaying {
         let (place, bold) = (self.card.drawn(TITLE), FontWeight::SemiBold);
         let ink = state.ink(t);
         if !state.has_value() {
-            text(c, place, "–", (size, bold), ink, 0.);
+            text(c, t, place, "–", (size, bold), ink, 0.);
         } else if self.places.lines > 1 {
             let high = place.height / self.places.lines as f32;
             let lines = title_lines(&self.track.title, size, place.width);
             for (i, line) in lines.iter().enumerate() {
                 let row = Rect::new(place.x, place.y + high * i as f32, place.width, high);
-                text(c, row, line, (size, bold), ink, 0.);
+                text(c, t, row, line, (size, bold), ink, 0.);
             }
         } else {
-            text(c, place, &self.track.title, (size, bold), ink, 0.);
+            text(c, t, place, &self.track.title, (size, bold), ink, 0.);
         }
         let small = self.card.size() == GlanceSize::Small;
         let size = if small { a.meta } else { a.copy };
@@ -728,9 +728,10 @@ impl NowPlaying {
         let end = self.track.length.map(clock);
         let now = clock(self.at());
         let held = if self.hand.is_some() { p.text } else { p.muted };
-        text(c, times, &now, label, held.with_alpha(seen), 0.);
+        text(c, t, times, &now, label, held.with_alpha(seen), 0.);
         text(
             c,
+            t,
             times,
             end.as_ref().unwrap_or(&self.words.endless),
             label,

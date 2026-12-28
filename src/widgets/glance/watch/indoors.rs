@@ -932,6 +932,7 @@ impl Face for ElevatorCard {
                 );
                 text(
                     c,
+                    t,
                     key,
                     &floor.to_string(),
                     (t.type_scale.copy_lg, FontWeight::SemiBold),

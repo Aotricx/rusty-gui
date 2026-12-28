@@ -342,7 +342,7 @@ impl BreathingGuide {
             let size = most * 0.46;
             let row = Rect::new(center.x - near, center.y - size, near * 2., size * 2.);
             let bold = FontWeight::SemiBold;
-            text(c, row, &count.to_string(), (size, bold), ink, 0.5);
+            text(c, t, row, &count.to_string(), (size, bold), ink, 0.5);
         } else {
             let side = most * 0.15;
             let points = [(-0.72, -1.), (1.08, 0.), (-0.72, 1.)];
@@ -423,10 +423,10 @@ impl BreathingGuide {
             };
             let ink = if on { p.text } else { p.muted };
             let row = Rect::new(r.x, top, r.width, line);
-            text(c, row, &pattern.name, (a.copy, weight), show(ink), 0.5);
+            text(c, t, row, &pattern.name, (a.copy, weight), show(ink), 0.5);
             let row = Rect::new(r.x, top + line, r.width, small);
             let font = (a.meta, FontWeight::Regular);
-            text(c, row, &numbers(pattern), font, show(p.muted), 0.5);
+            text(c, t, row, &numbers(pattern), font, show(p.muted), 0.5);
             if look.focus {
                 c.draw_focus_ring(r, round, t.focus_width, -t.focus_width, p.focus);
             }
@@ -566,15 +566,15 @@ impl Widget for BreathingGuide {
         let (word, detail) = (self.card.drawn(WORD), self.card.drawn(DETAIL));
         if size == GlanceSize::Small {
             if live {
-                text(c, word, self.word(), (a.copy, bold), p.text, side);
+                text(c, t, word, self.word(), (a.copy, bold), p.text, side);
             } else {
                 self.paint_state(c, detail, a.meta, side, t);
             }
         } else {
-            text(c, word, self.word(), (a.heading, bold), p.text, side);
+            text(c, t, word, self.word(), (a.heading, bold), p.text, side);
             if live {
                 let font = (a.copy, FontWeight::Regular);
-                text(c, detail, &self.detail(), font, p.muted, side);
+                text(c, t, detail, &self.detail(), font, p.muted, side);
             } else {
                 self.paint_state(c, detail, a.copy, side, t);
             }

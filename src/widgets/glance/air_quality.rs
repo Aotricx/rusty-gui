@@ -528,6 +528,7 @@ impl AirQuality {
         let ink = self.card.state().ink(t).with_alpha(seen);
         text(
             c,
+            t,
             left,
             &part.name,
             (a.label, FontWeight::Regular),
@@ -536,6 +537,7 @@ impl AirQuality {
         );
         text(
             c,
+            t,
             row,
             &part.value,
             (a.label, FontWeight::SemiBold),
@@ -564,13 +566,14 @@ impl AirQuality {
             let left = Rect::new(x, y, (wide - taken - s.s2).max(0.), line);
             text(
                 c,
+                t,
                 left,
                 &part.name,
                 (a.label, FontWeight::Regular),
                 muted,
                 0.,
             );
-            text(c, row, value, (a.label, FontWeight::SemiBold), ink, 1.);
+            text(c, t, row, value, (a.label, FontWeight::SemiBold), ink, 1.);
             let bar = Rect::new(x, y + line + s.s1, wide, s.s1);
             let round = CornerRadii::all(bar.height * 0.5);
             c.fill_rounded_rect(bar, round, well(t).with_alpha(seen));
@@ -680,6 +683,7 @@ impl Widget for AirQuality {
         let font = if small { a.copy_lg } else { a.display };
         text(
             c,
+            t,
             number,
             &self.say(),
             (font, FontWeight::SemiBold),
@@ -694,7 +698,7 @@ impl Widget for AirQuality {
             );
             let w = self.places.word;
             let place = Rect::new(w.x + dx, w.y + dy, w.width, w.height);
-            text(c, place, word, (a.copy_lg, FontWeight::Medium), ink, 0.);
+            text(c, t, place, word, (a.copy_lg, FontWeight::Medium), ink, 0.);
         }
         let mut detail = self.name.clone();
         if let Some(advice) = self.advice.as_ref().filter(|_| size == GlanceSize::Large) {

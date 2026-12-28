@@ -28,7 +28,7 @@ fn strong(c: &mut Canvas<'_>, r: Rect, s: &str, t: &Theme, align: f32) {
             font::line_height(*v) <= r.height && font::measure_text(s, *v, weight).width <= r.width
         })
         .unwrap_or(a.label);
-    text(c, r, s, (size, weight), t.palette.text, align);
+    text(c, t, r, s, (size, weight), t.palette.text, align);
 }
 fn button(c: &mut Canvas<'_>, r: Rect, label: &str, t: &Theme) {
     c.fill_rounded_rect(
@@ -38,6 +38,7 @@ fn button(c: &mut Canvas<'_>, r: Rect, label: &str, t: &Theme) {
     );
     text(
         c,
+        t,
         r,
         label,
         (t.type_scale.copy, FontWeight::SemiBold),

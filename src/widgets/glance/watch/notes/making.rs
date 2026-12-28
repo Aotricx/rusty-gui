@@ -182,6 +182,7 @@ impl Face for KilnCurve {
             );
             text(
                 c,
+                t,
                 inside,
                 &self.heat(),
                 (
@@ -322,6 +323,7 @@ impl Face for KilnCurve {
                 }
                 text(
                     c,
+                    t,
                     b,
                     name,
                     (t.type_scale.label, FontWeight::Medium),

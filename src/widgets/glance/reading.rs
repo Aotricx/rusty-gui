@@ -159,9 +159,9 @@ pub(super) fn pill(
         draw_icon(c, sign, icon, t.input_border_width(), ink);
         let left = sign.right() + s.s1;
         let row = Rect::new(left, r.y, r.right() - left - s.s1, r.height);
-        text(c, row, words, font, ink, 0.);
+        text(c, t, row, words, font, ink, 0.);
     } else {
-        text(c, r, words, font, ink, 0.5);
+        text(c, t, r, words, font, ink, 0.5);
     }
     if look.focus {
         c.draw_focus_ring(r, round, t.focus_width, t.focus_offset, p.focus);

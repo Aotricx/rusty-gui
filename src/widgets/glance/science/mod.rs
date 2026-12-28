@@ -280,6 +280,7 @@ impl Plan {
 fn label(c: &mut Canvas<'_>, r: Rect, words: &str, t: &Theme, size: f32, align: f32) {
     text(
         c,
+        t,
         r,
         words,
         (size, FontWeight::SemiBold),
@@ -290,6 +291,7 @@ fn label(c: &mut Canvas<'_>, r: Rect, words: &str, t: &Theme, size: f32, align: 
 fn note(c: &mut Canvas<'_>, r: Rect, words: &str, t: &Theme, align: f32) {
     text(
         c,
+        t,
         r,
         words,
         (t.type_scale.label, FontWeight::Regular),

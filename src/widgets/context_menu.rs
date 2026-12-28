@@ -1,5 +1,5 @@
 //! Anchored secondary-click commands and horizontal application menus.
-use super::{copy_size, dialog::surface, label, menu::icon_column};
+use super::{caption, copy_size, dialog::surface, label, menu::icon_column};
 use crate::{
     AccessAction, AccessActionKind, AccessRole, Canvas, Constraints, CornerRadii, Event,
     EventResponse, FontWeight, IconName, Insets, Key, LayerStack, LayoutNode, MenuButton, MenuItem,
@@ -284,7 +284,7 @@ impl Popup {
                     r.width -= width + s.s4;
                 }
             }
-            label(c, r, name, copy_size(ctx), sample.fg, false);
+            caption(c, r, name, copy_size(ctx), sample.fg, false, t);
         }
     }
 }

@@ -227,6 +227,7 @@ impl Game for DartBoard {
             if large && f.scale * k >= 1.9 {
                 text(
                     f.c,
+                    i.t,
                     f.area(x - 5., y - 5., 10., 10.),
                     &n.to_string(),
                     (i.t.type_scale.label, FontWeight::SemiBold),

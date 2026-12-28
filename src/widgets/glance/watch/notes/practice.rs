@@ -205,6 +205,7 @@ impl Face for SwimSession {
                     let head = top(cell, l);
                     text(
                         c,
+                        t,
                         left(head, r.width * 0.47),
                         &set.stroke,
                         (t.type_scale.label, FontWeight::SemiBold),
@@ -546,6 +547,7 @@ impl Face for DailyWord {
             );
             text(
                 c,
+                t,
                 Rect::new(r.x, lower.y + l, r.width, l + s.s1),
                 &v.example,
                 (t.type_scale.copy, FontWeight::Medium),
@@ -588,6 +590,7 @@ impl Face for DailyWord {
                 let area = right(cell, cell.width - width);
                 text(
                     c,
+                    t,
                     area,
                     &word.word,
                     (t.type_scale.copy, FontWeight::SemiBold),

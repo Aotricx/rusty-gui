@@ -465,7 +465,15 @@ impl HomeAppliance {
                 let y = r.y + s.s2 + s.s1_5;
                 let below = Rect::new(from, y, width, r.bottom() - y);
                 let ink = if here { p.text } else { p.muted };
-                text(c, below, name, (a.meta, weight), ink.with_alpha(seen), 0.);
+                text(
+                    c,
+                    t,
+                    below,
+                    name,
+                    (a.meta, weight),
+                    ink.with_alpha(seen),
+                    0.,
+                );
                 free = from + width + s.s2;
             }
             x += long + gap;

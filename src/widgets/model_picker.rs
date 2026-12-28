@@ -1,5 +1,5 @@
 //! Provider, model and effort selection in adjacent cards or one touch panel.
-use super::{Control, IconName, SearchField, Svg, draw_icon, label, pick_list::RowWheel};
+use super::{Control, IconName, SearchField, Svg, caption, draw_icon, label, pick_list::RowWheel};
 use crate::{
     AccessRole, Canvas, Constraints, CornerRadii, Event, EventResponse, Insets, Key, LayerEntry,
     LayerKind, LayerStack, LayoutNode, MouseButton, Point, Rect, Semantics, Size, SvgDocument,
@@ -688,12 +688,13 @@ impl ModelPicker {
                 let detail = &self.options[m].efforts[i].2;
                 if !detail.is_empty() {
                     text.y += s.s2;
-                    label(c, text, detail, t.type_scale.label, p.muted, false);
+                    caption(c, text, detail, t.type_scale.label, p.muted, false, t);
                     text.y -= s.s4;
                 }
             }
         }
-        label(c, text, self.text(col, i), t.type_scale.copy, ink, false);
+        let size = t.type_scale.copy;
+        caption(c, text, self.text(col, i), size, ink, false, t);
     }
     fn field_event(&mut self, col: usize, event: &Event, ctx: &UiContext<'_>) -> EventResponse {
         let child = self.field_ctx(col, ctx);
@@ -827,7 +828,8 @@ impl Widget for ModelPicker {
             ink,
         );
         let center = r.inset(Insets::symmetric(s.s8, 0.));
-        label(c, center, &self.caption(), t.type_scale.copy, ink, false);
+        let size = t.type_scale.copy;
+        caption(c, center, &self.caption(), size, ink, false, t);
         draw_icon(
             c,
             square(r, r.right() - s.s6, s.s4),
@@ -861,7 +863,8 @@ impl Widget for ModelPicker {
                 title.x += s.s5;
                 title.width -= s.s5;
             }
-            label(c, title, self.header(col), t.type_scale.copy, p.text, false);
+            let size = t.type_scale.copy;
+            caption(c, title, self.header(col), size, p.text, false, t);
             if col < 2 {
                 self.fields[col].paint(c, &self.field_ctx(col, ctx));
             }

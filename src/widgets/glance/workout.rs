@@ -411,12 +411,12 @@ impl WorkoutCard {
         // A little less than the room, as widths are rounded up when it is drawn.
         size *= ((r.width - 2.) / wide.max(1.)).min(1.);
         let ink = if live { p.text } else { p.muted };
-        text(c, r, &time, (size, bold), ink, side);
+        text(c, t, r, &time, (size, bold), ink, side);
         let size = if small { a.meta } else { a.copy };
         let line = font::line_height(a.meta);
         let above = Rect::new(r.x, r.y - line - t.spacing.s0_5, r.width, line);
         let (name, tone) = (self.name.as_str(), self.name_ink(t));
-        text(c, above, name, (a.meta, FontWeight::Medium), tone, side);
+        text(c, t, above, name, (a.meta, FontWeight::Medium), tone, side);
         let row = self.card.drawn(DETAIL);
         if !self.card.state().is_live() {
             let words = self.card.state().words().unwrap_or_default();
@@ -432,7 +432,15 @@ impl WorkoutCard {
         } else {
             self.way()
         };
-        text(c, row, &words, (size, FontWeight::Regular), p.muted, side);
+        text(
+            c,
+            t,
+            row,
+            &words,
+            (size, FontWeight::Regular),
+            p.muted,
+            side,
+        );
     }
     /// The name in the color of the track, dark enough to read.
     fn name_ink(&self, t: &Theme) -> Color {
@@ -459,6 +467,7 @@ impl WorkoutCard {
             let name = Rect::new(r.x, r.y, r.width, small);
             text(
                 c,
+                t,
                 name,
                 &m.name,
                 (a.meta, FontWeight::Regular),
@@ -469,7 +478,7 @@ impl WorkoutCard {
             let known = self.card.state().has_value();
             let value = if known { m.value.as_str() } else { "\u{2013}" };
             let bold = (a.heading, FontWeight::SemiBold);
-            text(c, row, value, bold, show(self.card.state().ink(t)), 0.);
+            text(c, t, row, value, bold, show(self.card.state().ink(t)), 0.);
             let left = row.x + font::measure_text(value, bold.0, bold.1).width + t.spacing.s1;
             // Both stand on the same line of writing.
             let y = row.y + (large - small) * 0.5 + (a.heading - a.meta) * 0.36;
@@ -477,6 +486,7 @@ impl WorkoutCard {
             if known {
                 text(
                     c,
+                    t,
                     unit,
                     &m.unit,
                     (a.meta, FontWeight::Regular),
@@ -529,7 +539,7 @@ impl WorkoutCard {
             let row = Rect::new(middle - step * 0.5, r.bottom() - line, step, line);
             let ink = if on { p.text } else { p.muted };
             let font = (size, FontWeight::Regular);
-            text(c, row, &split.label, font, show(ink), 0.5);
+            text(c, t, row, &split.label, font, show(ink), 0.5);
             if on {
                 // The word says that higher is better, as a bar alone does not.
                 let (normal, bold) = (FontWeight::Regular, FontWeight::SemiBold);
@@ -545,9 +555,9 @@ impl WorkoutCard {
                 let wide = before + font::measure_text(&split.text, size, bold).width + 1.;
                 let left = (middle - wide * 0.5).clamp(r.x, (r.right() - wide).max(r.x));
                 let mut row = Rect::new(left, bar.y - line - s.s0_5, wide, line);
-                text(c, row, word, (size, normal), show(p.muted), 0.);
+                text(c, t, row, word, (size, normal), show(p.muted), 0.);
                 (row.x, row.width) = (left + before, wide - before);
-                text(c, row, &split.text, (size, bold), show(p.text), 0.);
+                text(c, t, row, &split.text, (size, bold), show(p.text), 0.);
             }
         }
         if self.controls.look(self.id, SPLITS, ctx).focus {

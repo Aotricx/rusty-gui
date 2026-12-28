@@ -480,7 +480,7 @@ impl ReleaseLaunch {
             } else {
                 FontWeight::Regular
             };
-            text(c, words, name, (a.copy, weight), color, 0.);
+            text(c, t, words, name, (a.copy, weight), color, 0.);
         }
     }
     fn tone(&self, ink: &Tones<'_>) -> Color {

@@ -286,6 +286,7 @@ impl Face for IrrigationPlan {
                 let lab = Rect::new(o.x - w * 0.5, o.y - l, w, 2. * l);
                 text(
                     c,
+                    t,
                     top(lab, l),
                     &format!("{} {}", i + 1, z.zone),
                     (t.type_scale.label, FontWeight::SemiBold),
@@ -294,6 +295,7 @@ impl Face for IrrigationPlan {
                 );
                 text(
                     c,
+                    t,
                     bottom(lab, l),
                     &z.start,
                     (t.type_scale.label, FontWeight::Medium),
@@ -353,6 +355,7 @@ impl Face for IrrigationPlan {
                     if cell.height >= l * 2. + s.s1 {
                         text(
                             c,
+                            t,
                             top(bottom(cell, l * 2.), l),
                             &z.zone,
                             (t.type_scale.label, FontWeight::SemiBold),
@@ -583,6 +586,7 @@ impl Face for ParkingSession {
                 c.fill_rounded_rect(tag, CornerRadii::all(t.radii.sm), fill);
                 text(
                     c,
+                    t,
                     tag,
                     &v.bay,
                     (t.type_scale.label, FontWeight::SemiBold),

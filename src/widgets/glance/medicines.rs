@@ -334,7 +334,7 @@ impl DosesToday {
             };
             let ink = if on { p.text } else { p.muted.mix(p.text, 0.3) };
             if font::measure_text(&words, size, weight).width + s.s2 <= wide {
-                text(c, piece, &words, (size, weight), ink, 0.5);
+                text(c, t, piece, &words, (size, weight), ink, 0.5);
             } else {
                 let radius = (r.height * 0.08).max(s.s0_5);
                 c.fill_circle(middle, radius, if on { color } else { ink });
@@ -399,10 +399,10 @@ impl DosesToday {
             (color, ink_on(color, t))
         };
         c.fill_rounded_rect(field, CornerRadii::all(t.radii.xs), ground);
-        text(c, field, word, (a.meta, bold), ink, 0.5);
+        text(c, t, field, word, (a.meta, bold), ink, 0.5);
         let left = field.right() + t.spacing.s1_5;
         let rest = Rect::new(left, row.y, row.right() - left, row.height);
-        text(c, rest, &about, (size, FontWeight::Regular), p.muted, 0.);
+        text(c, t, rest, &about, (size, FontWeight::Regular), p.muted, 0.);
     }
 
     fn paint_list(&self, c: &mut Canvas<'_>, ctx: &UiContext<'_>, shown: f32) {
@@ -435,6 +435,7 @@ impl DosesToday {
             let name = Rect::new(r.x, top, wide, line);
             text(
                 c,
+                t,
                 name,
                 &dose.name,
                 (a.copy, FontWeight::Medium),
@@ -450,6 +451,7 @@ impl DosesToday {
             let below = Rect::new(r.x, top + line, wide, small);
             text(
                 c,
+                t,
                 below,
                 &about,
                 (a.meta, FontWeight::Regular),

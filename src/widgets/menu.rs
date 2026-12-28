@@ -1,6 +1,6 @@
 //! `Menu` / `MenuButton` popup action list with shortcuts, separators, danger items, and roving focus.
 use super::{
-    copy_size,
+    caption, copy_size,
     dialog::{Entrance, Layer, place, shifted, surface},
     label,
     pick_list::RowWheel,
@@ -472,7 +472,7 @@ impl MenuButton {
                     text.width -= width + s.s4;
                 }
             }
-            label(c, text, name, copy_size(ctx), ink, false);
+            caption(c, text, name, copy_size(ctx), ink, false, t);
             if *disabled {
                 let x = row.x + s.s1_5;
                 let y = row.center().y;

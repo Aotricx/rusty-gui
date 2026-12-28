@@ -847,7 +847,7 @@ impl NodeFlow {
             for (n, name) in node.outputs.iter().enumerate() {
                 let y = r.y + head + LINE * k * n as f32;
                 let at = Rect::new(r.center().x, y, half + 2. * k, LINE * k);
-                text(c, at, name, (small, FontWeight::Regular), p.muted, 1.);
+                text(c, t, at, name, (small, FontWeight::Regular), p.muted, 1.);
             }
         }
     }

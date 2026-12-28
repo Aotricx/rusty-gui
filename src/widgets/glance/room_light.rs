@@ -642,6 +642,7 @@ impl RoomLight {
             let place = r.inset(Insets::symmetric(s.s3, 0.));
             text(
                 c,
+                t,
                 place,
                 &self.say_level(),
                 font,
@@ -729,7 +730,7 @@ impl RoomLight {
             };
             let font = (t.type_scale.copy, weight);
             let place = r.inset(Insets::symmetric(t.spacing.s1, 0.));
-            text(c, place, &scene.name, font, ink.with_alpha(seen), 0.5);
+            text(c, t, place, &scene.name, font, ink.with_alpha(seen), 0.5);
         }
     }
 }
@@ -800,7 +801,7 @@ impl Widget for RoomLight {
         } else {
             p.text
         };
-        text(c, title, &first, font, ink, 0.);
+        text(c, t, title, &first, font, ink, 0.);
         let size = if small { a.meta } else { a.copy };
         self.card.paint_detail(c, detail, &second, size, p.muted, t);
         let look = self.controls.look(self.id, POWER, ctx);

@@ -412,6 +412,7 @@ impl CountdownCard {
         let count = |c: &mut Canvas<'_>, at: Rect, size: f32| {
             text(
                 c,
+                t,
                 at,
                 &number,
                 (size, bold),
@@ -423,6 +424,7 @@ impl CountdownCard {
             let row = Rect::new(x, y, (at.right() - x).max(0.), at.height);
             text(
                 c,
+                t,
                 row,
                 &word,
                 (a.copy, FontWeight::Medium),
@@ -433,19 +435,19 @@ impl CountdownCard {
         match self.card.size() {
             GlanceSize::Small => {
                 let words = shown.map_or_else(|| self.words.none.clone(), |i| self.say(i));
-                text(c, title, &words, (a.copy_lg, bold), ink, 0.);
+                text(c, t, title, &words, (a.copy_lg, bold), ink, 0.);
                 let name = if shown.is_some() { name } else { "" };
                 self.card.paint_detail(c, detail, name, a.meta, p.muted, t);
             }
             GlanceSize::Medium => {
                 if shown.is_none() {
-                    text(c, title, name, (a.heading, bold), ink, 0.);
+                    text(c, t, title, name, (a.heading, bold), ink, 0.);
                     self.card.paint_detail(c, detail, "", a.copy, p.text, t);
                     return;
                 }
                 count(c, title, a.display);
                 let on = Rect::new(detail.x, detail.y, detail.width, detail.height);
-                text(c, on, name, (a.copy, bold), p.text, 0.);
+                text(c, t, on, name, (a.copy, bold), p.text, 0.);
                 let below = Rect::new(on.x, on.bottom(), on.width, on.height);
                 self.card.paint_detail(c, below, &date, a.copy, p.text, t);
             }
@@ -459,9 +461,9 @@ impl CountdownCard {
                 if self.known() {
                     let below = Rect::new(on.x, on.bottom(), on.width, font::line_height(a.copy));
                     let words = (a.copy, FontWeight::Medium);
-                    text(c, below, &weeks, words, ink.with_alpha(seen), 0.);
+                    text(c, t, below, &weeks, words, ink.with_alpha(seen), 0.);
                 }
-                text(c, title, name, (a.heading, bold), p.text, 0.);
+                text(c, t, title, name, (a.heading, bold), p.text, 0.);
                 let way = shown.and_then(|i| self.way(i)).filter(|_| self.known());
                 let about = match way {
                     Some(way) => format!("{date} · {}", (self.words.way)(way)),
@@ -499,7 +501,7 @@ impl CountdownCard {
             let bold = FontWeight::SemiBold;
             let wide = font::measure_text(&words, a.copy, bold).width.ceil() + 1.;
             let ink = if on { p.text } else { p.muted }.with_alpha(seen);
-            text(c, inner, &words, (a.copy, bold), ink, 1.);
+            text(c, t, inner, &words, (a.copy, bold), ink, 1.);
             let name = Rect::new(
                 inner.x,
                 inner.y,
@@ -509,6 +511,7 @@ impl CountdownCard {
             let weight = if on { bold } else { FontWeight::Regular };
             text(
                 c,
+                t,
                 name,
                 &self.days[i].name,
                 (a.copy, weight),

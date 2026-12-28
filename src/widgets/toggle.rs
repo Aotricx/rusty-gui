@@ -2,7 +2,7 @@
 use super::{
     Control,
     button::{animate, fast_animation},
-    copy_size, label,
+    caption, copy_size,
 };
 use crate::{
     AccessRole, Animated, Canvas, Constraints, CornerRadii, Event, EventResponse, FontWeight,
@@ -321,12 +321,13 @@ fn paint_choice(
     } else {
         (mark.right() + gap, r.right() - gap)
     };
-    label(
+    caption(
         c,
         Rect::new(start, r.y, end - start, r.height),
         text,
         copy_size(ctx),
         ink,
         false,
+        t,
     );
 }

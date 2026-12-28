@@ -1,9 +1,10 @@
 //! A single-choice trigger and anchored, scrollable listbox.
-use super::{Control, copy_size, label};
+use super::{Control, caption, caption_size, copy_size, label};
 use crate::{
-    AccessAction, AccessRole, Canvas, Constraints, CornerRadii, Event, EventResponse, Insets, Key,
-    LayerEntry, LayerKind, LayerStack, LayoutNode, MouseButton, Point, Rect, Semantics, Size,
-    UiContext, Widget, WidgetId, WidgetRole, overlay::popup_area, widget::keyboard_action,
+    AccessAction, AccessRole, Canvas, Constraints, CornerRadii, Event, EventResponse, FontWeight,
+    Insets, Key, LayerEntry, LayerKind, LayerStack, LayoutNode, MouseButton, Point, Rect,
+    Semantics, Size, UiContext, Widget, WidgetId, WidgetRole, overlay::popup_area,
+    widget::keyboard_action,
 };
 use std::{
     cell::{Cell, RefCell},
@@ -442,6 +443,11 @@ impl PickList {
             c.draw_elevation_shadow(menu, radii, 3, t.mode);
             c.fill_rounded_rect(menu, radii, p.surface_overlay);
             c.stroke_rounded_rect(menu, radii, t.border_width(), p.border);
+            let insets = Self::option_insets(ctx);
+            // Of all options, so that the letters stay the same while the list scrolls.
+            let room = self.rows(ctx).next().unwrap_or_default().1.inset(insets);
+            let names = self.options.iter().map(|(_, name)| (&**name, room.width));
+            let size = caption_size(names, size, FontWeight::Medium, t);
             for (i, row) in self.rows(ctx) {
                 let radius = radii.inner(s.s1);
                 c.fill_rounded_rect(row, radius, self.row_color(i, ctx));
@@ -454,7 +460,7 @@ impl PickList {
                 }
                 label(
                     c,
-                    row.inset(Self::option_insets(ctx)),
+                    row.inset(insets),
                     &self.options[i].1,
                     size,
                     p.text,
@@ -578,11 +584,11 @@ impl Widget for PickList {
                 text.width -= side + s.s2;
             }
             text.width = (text.width - s.s5).max(0.);
-            label(c, text, &self.options[i].1, size, ink, false);
+            caption(c, text, &self.options[i].1, size, ink, false, t);
         } else if let Some(hint) = &self.placeholder {
             let mut text = r.inset(Insets::symmetric(s.s3, 0.));
             text.width = (text.width - s.s5).max(0.);
-            label(c, text, hint, size, p.muted, false);
+            caption(c, text, hint, size, p.muted, false, t);
         }
         let x = r.right() - s.s4;
         let y = r.center().y;

@@ -506,7 +506,7 @@ impl DeviceBatteries {
                 state.ink(t)
             };
             let bold = (a.copy, FontWeight::SemiBold);
-            text(c, cell, &self.say(d), bold, ink.with_alpha(seen), 0.5);
+            text(c, t, cell, &self.say(d), bold, ink.with_alpha(seen), 0.5);
             if state.is_live() {
                 let low = Rect::new(
                     cell.x + 2.,
@@ -518,6 +518,7 @@ impl DeviceBatteries {
                 let ink = if on { t.palette.text } else { t.palette.muted };
                 text(
                     c,
+                    t,
                     low,
                     &d.name,
                     (a.meta, FontWeight::Regular),
@@ -533,6 +534,7 @@ impl DeviceBatteries {
             let ink = t.palette.muted.with_alpha(seen);
             text(
                 c,
+                t,
                 cell,
                 &format!("+{left}"),
                 (a.copy, FontWeight::SemiBold),
@@ -541,7 +543,15 @@ impl DeviceBatteries {
             );
             if state.is_live() {
                 let low = Rect::new(x, cell.bottom(), cell.width, self.rows.height - top);
-                text(c, low, &self.more, (a.meta, FontWeight::Regular), ink, 0.5);
+                text(
+                    c,
+                    t,
+                    low,
+                    &self.more,
+                    (a.meta, FontWeight::Regular),
+                    ink,
+                    0.5,
+                );
             }
         }
         if !state.is_live() {
@@ -578,7 +588,7 @@ impl DeviceBatteries {
             let row = Rect::new(self.rows.x, y, self.rows.width, high);
             let regular = (a.copy, FontWeight::Regular);
             let words = format!("+{left} {}", self.more);
-            text(c, row, &words, regular, p.muted.with_alpha(seen), 0.);
+            text(c, t, row, &words, regular, p.muted.with_alpha(seen), 0.);
         }
         for (i, place) in self.places.iter().enumerate() {
             let d = &self.devices[place.device];
@@ -594,15 +604,31 @@ impl DeviceBatteries {
             let value = self.say(d);
 
             let name = Rect::new(row.x, row.y, names, high);
-            text(c, name, &d.name, (a.copy, weight), ink.with_alpha(seen), 0.);
+            text(
+                c,
+                t,
+                name,
+                &d.name,
+                (a.copy, weight),
+                ink.with_alpha(seen),
+                0.,
+            );
             let number = Rect::new(row.right() - wide, row.y, wide, high);
             let ink = if d.away { p.muted } else { state.ink(t) };
-            text(c, number, &value, (a.copy, bold), ink.with_alpha(seen), 1.);
+            text(
+                c,
+                t,
+                number,
+                &value,
+                (a.copy, bold),
+                ink.with_alpha(seen),
+                1.,
+            );
             if state.is_live() {
                 let x = name.right() + s.s3;
                 let note = Rect::new(x, row.y, (number.x - s.s2 - x).max(0.), high);
                 let regular = (a.copy, FontWeight::Regular);
-                text(c, note, &d.note, regular, p.muted.with_alpha(seen), 0.);
+                text(c, t, note, &d.note, regular, p.muted.with_alpha(seen), 0.);
             }
         }
         if !self.state_row.is_empty() {
@@ -626,6 +652,7 @@ impl DeviceBatteries {
         let row = Rect::new(x, r.y + s.s2, r.right() - s.s2 - x, first);
         text(
             c,
+            t,
             row,
             &self.say(d),
             (a.display, FontWeight::SemiBold),
@@ -633,7 +660,7 @@ impl DeviceBatteries {
             0.,
         );
         let row = Rect::new(x, row.bottom(), row.width, font::line_height(a.copy));
-        text(c, row, &d.name, (a.copy, FontWeight::Medium), ink, 0.);
+        text(c, t, row, &d.name, (a.copy, FontWeight::Medium), ink, 0.);
     }
 }
 
@@ -875,7 +902,7 @@ impl Widget for DeviceBatteries {
                 let value = first.map_or_else(|| "–".into(), |d| self.say(d));
                 let bold = (a.copy_lg, FontWeight::SemiBold);
                 let ink = self.card.state().ink(t);
-                text(c, self.card.drawn(TITLE), &value, bold, ink, 0.);
+                text(c, t, self.card.drawn(TITLE), &value, bold, ink, 0.);
                 let name = first.map_or("", |d| d.name.as_str());
                 let name = crate::untrusted::display_text(name);
                 let place = self.card.drawn(DETAIL);

@@ -372,7 +372,7 @@ impl WaterDay {
                 row.x += size + s.s1;
                 row.width -= size + s.s1;
             }
-            text(c, row, &words, (size, FontWeight::Medium), ink, 0.);
+            text(c, t, row, &words, (size, FontWeight::Medium), ink, 0.);
         });
     }
 

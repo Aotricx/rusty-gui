@@ -629,7 +629,7 @@ impl TimerCard {
             Some(timer) => self.fitting(timer, (big, bold), place.width),
             None => value,
         };
-        text(c, place, &value, (big, bold), ink, 0.);
+        text(c, t, place, &value, (big, bold), ink, 0.);
         let about = timer
             .map(|timer| self.about(timer))
             .filter(|_| state.is_live());
@@ -639,7 +639,7 @@ impl TimerCard {
             let x = place.x + font::measure_text(&value, big, bold).width.ceil() + s.s2;
             let y = place.y + big * 0.13;
             let row = Rect::new(x, y, (place.right() - x).max(0.), place.height);
-            text(c, row, about, regular, p.text.with_alpha(seen), 0.);
+            text(c, t, row, about, regular, p.text.with_alpha(seen), 0.);
         }
         let row = self.card.drawn(DETAIL);
         match (size, timer) {
@@ -648,7 +648,15 @@ impl TimerCard {
                 self.card.paint_detail(c, row, &name, a.copy, p.muted, t);
                 let below = Rect::new(row.x, row.bottom() + s.s0_5, row.width, row.height);
                 let muted = p.muted.with_alpha(seen);
-                text(c, below, about.as_deref().unwrap_or(""), regular, muted, 0.);
+                text(
+                    c,
+                    t,
+                    below,
+                    about.as_deref().unwrap_or(""),
+                    regular,
+                    muted,
+                    0.,
+                );
             }
             _ => self.card.paint_detail(c, row, &name, a.copy, p.text, t),
         }
@@ -671,16 +679,17 @@ impl TimerCard {
                 );
                 let weight = if on { bold } else { FontWeight::Medium };
                 let time = self.fitting(timer, (a.meta, weight), column.width - s.s0_5);
-                text(c, row, &time, (a.meta, weight), ink, 0.5);
+                text(c, t, row, &time, (a.meta, weight), ink, 0.5);
             } else {
                 let high = font::line_height(a.copy);
                 let row = Rect::new(cell.x, cell.y, cell.width, high);
                 let time = self.fitting(timer, (a.copy, bold), cell.width);
-                text(c, row, &time, (a.copy, bold), ink, 0.5);
+                text(c, t, row, &time, (a.copy, bold), ink, 0.5);
                 let row = Rect::new(cell.x, row.bottom(), cell.width, line);
                 let muted = p.muted.with_alpha(seen);
                 text(
                     c,
+                    t,
                     row,
                     &timer.name,
                     (a.meta, FontWeight::Regular),
@@ -710,7 +719,7 @@ impl TimerCard {
                 let bold = (t.type_scale.meta, FontWeight::SemiBold);
                 let place = self.card.drawn(BUTTON);
                 sign_disc(c, place, look(MINUTE), None, live, t, |c, _, ink| {
-                    text(c, place, &w.minute[1], bold, ink, 0.5);
+                    text(c, t, place, &w.minute[1], bold, ink, 0.5);
                 });
                 let place = self.card.drawn(BUTTON + 1);
                 sign_disc(c, place, look(PAUSE), None, live, t, |c, r, ink| {
