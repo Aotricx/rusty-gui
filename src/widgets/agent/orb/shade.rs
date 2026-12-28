@@ -173,6 +173,11 @@ impl Ball {
                 let out = r[..n].iter_mut().zip(&mut g[..n]).zip(&mut b[..n]);
                 for (i, ((r, g), b)) in out.enumerate() {
                     let x = (i as f32 + 0.5) * step - 1.;
+                    // The canvas cuts a circle out of this square. Leave a few
+                    // texels for its filter even on the edge of the smallest ball.
+                    if cfg!(target_arch = "wasm32") && x * x + y * y > (1. + 3. * step).powi(2) {
+                        continue;
+                    }
                     let z = (1. - x * x - y * y).max(0.).sqrt();
                     let c = inside(self, x, y, z, turn);
                     let grain = grain(i, seed);
@@ -300,11 +305,10 @@ impl Ball {
                         let i = unit(core + around * haze);
                         let from = colors[1 + k % 2];
                         let white = core * core * 0.45;
-                        let mut m = 0;
-                        while m < 3 {
-                            sum[m] += (from[m] + (to[m] - from[m]) * white) * i;
-                            m += 1;
-                        }
+                        let light_at = |m: usize| (from[m] + (to[m] - from[m]) * white) * i;
+                        sum[0] += light_at(0);
+                        sum[1] += light_at(1);
+                        sum[2] += light_at(2);
                         light += i;
                         dark *= 1. - i;
                         k += 1;
@@ -364,15 +368,18 @@ pub(super) fn glow(
                 // Lower notes push the light out in two lobes, higher ones in three.
                 let lobes = 1. + 0.22 * low * c2 + 0.20 * mid * c3 + 0.10 * high * s2;
                 let fade = unit(1. - (far - 0.9) / (room * lobes));
+                if cfg!(target_arch = "wasm32") && fade == 0. {
+                    px[3] = 0;
+                    continue;
+                }
                 let a = unit(strength * fade * fade * (0.35 + 0.65 * fade));
                 let inner = unit(1.1 - far);
                 let a = a * (1. - open * (0.35 + inner));
                 let side = unit(0.5 + 0.5 * far * c1);
                 let [_, middle, second, _] = colors;
-                for k in 0..3 {
-                    px[k] = display(middle[k] + (second[k] - middle[k]) * side, 0.5) as u8;
-                }
-                px[3] = (a * 255. + 0.5) as u8;
+                let channel =
+                    |k: usize| display(middle[k] + (second[k] - middle[k]) * side, 0.5) as u8;
+                px.copy_from_slice(&[channel(0), channel(1), channel(2), (a * 255. + 0.5) as u8]);
             }
         }
     })
