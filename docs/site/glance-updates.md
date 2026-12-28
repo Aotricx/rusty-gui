@@ -32,3 +32,7 @@ Pass Celsius, relative humidity, soil moisture, lux and roof opening in `Greenho
 ## KitchenScale
 
 Use `ScaleReading::new(gross_grams, recipe, step)` with ingredient names and gram targets. Set the step from zero. Press Tare by touch or keyboard to subtract the current gross weight from later reports. Read `grams()` for net mass and call `clear_tare()` to restore the gross reading. Tare is local and available only with live data.
+
+## PrinterFarm
+
+Pass a vector of `PrintJob`s in machine order. Use the machine name for each job. The card shows every print and flags the first fault by name. The first row has three time or status labels. Screen readers get the list of jobs.

@@ -1444,6 +1444,30 @@ pub fn samples() -> Vec<Sample> {
             0
         ))
     );
+    card!(
+        PrinterFarm,
+        "",
+        updates,
+        "farm",
+        PrinterFarm::new(vec![
+            PrintJob::new("North", 120)
+                .with_stage(PrintStage::Printing)
+                .with_layer(97)
+                .with_color(0)
+                .with_left(18),
+            PrintJob::new("East", 150)
+                .with_stage(PrintStage::Fault("Refill".into()))
+                .with_shape(PrintShape::Pawn)
+                .with_layer(65)
+                .with_color(1),
+            PrintJob::new("West", 80)
+                .with_stage(PrintStage::Printing)
+                .with_layer(64)
+                .with_shape(PrintShape::Bowl)
+                .with_color(2)
+                .with_left(9)
+        ])
+    );
     card!(PrintJob, "", free, "print", PrintJob::new("Bowl", 90));
     card!(
         DrumPads,

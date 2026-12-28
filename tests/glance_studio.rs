@@ -97,3 +97,19 @@ fn tare_keeps_the_bowl_out_of_later_readings() {
     h.press_key(Key::Enter);
     assert_eq!(h.widget.grams(), 0.);
 }
+#[test]
+fn a_stalled_printer_stands_out_until_it_resumes() {
+    let jobs = |stage| {
+        vec![
+            PrintJob::new("A", 120)
+                .with_layer(55)
+                .with_stage(PrintStage::Printing)
+                .with_left(15),
+            PrintJob::new("B", 90).with_stage(stage),
+        ]
+    };
+    let mut h = mount(PrinterFarm::new(jobs(PrintStage::Fault("Filament".into()))));
+    assert!(says(&mut h, "Filament") && says(&mut h, "15 min"));
+    h.widget.update(jobs(PrintStage::Printing));
+    assert!(!says(&mut h, "Filament") && says(&mut h, "2 printing"));
+}
