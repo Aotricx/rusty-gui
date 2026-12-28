@@ -596,7 +596,8 @@ fn render_surfaces() -> std::io::Result<()> {
 /// Body lines as painted, below the title: text, left edge and width.
 fn painted_body<W: Widget>(widget: W, width: u32) -> (Vec<(String, f32, f32)>, f32) {
     let mut h = HeadlessHost::new(widget, Theme::default_dark(), width, 900, 1., false);
-    let left = h.layout().children[1].bounds.x;
+    let body = h.layout().children[1].bounds;
+    let left = body.x;
     let lines = h
         .record_scene()
         .commands
@@ -605,13 +606,38 @@ fn painted_body<W: Widget>(widget: W, width: u32) -> (Vec<(String, f32, f32)>, f
             Primitive::TextRun(run) => Some(run),
             _ => None,
         })
-        .skip(1)
+        .filter(|run| run.origin.y >= body.y - 1.)
         .map(|run| {
             let w = font::measure_text(&run.text, run.font_size, run.weight).width;
             (run.text.clone(), run.origin.x, w)
         })
         .collect();
     (lines, left)
+}
+
+#[test]
+fn the_title_of_an_empty_screen_or_a_notice_is_whole_in_a_narrow_place() {
+    let (title, body) = ("Make this board your own", "Arrange the cards as you like.");
+    for width in 140..400 {
+        let shown: [Box<dyn Widget>; 2] = [
+            Box::new(EmptyState::new(title, body)),
+            Box::new(Notice::new(title, body)),
+        ];
+        for widget in shown {
+            let mut h = HeadlessHost::new(widget, Theme::default_dark(), width, 900, 1., false);
+            let at = h.layout().children[0].bounds;
+            assert!(h.audit().is_empty(), "{width}: {:?}", h.audit());
+            let scene = h.record_scene();
+            let runs = scene.commands.iter().filter_map(|c| match &c.primitive {
+                Primitive::TextRun(run) => Some(run),
+                _ => None,
+            });
+            let lines = runs
+                .filter(|run| at.contains(run.origin))
+                .map(|run| run.text.trim_end());
+            assert_eq!(lines.collect::<Vec<_>>().join(" "), title, "{width}");
+        }
+    }
 }
 
 #[test]

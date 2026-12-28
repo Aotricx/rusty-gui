@@ -343,6 +343,7 @@ struct Message {
     body: String,
     /// A banner between other rows speaks at their size. An empty screen has the room for more.
     banner: bool,
+    title_lines: Option<TextLayout>,
     lines: Option<TextLayout>,
     title_rect: Rect,
     body_rect: Rect,
@@ -352,6 +353,13 @@ impl Message {
         Self {
             banner: true,
             ..Self::new(title, body)
+        }
+    }
+    fn title_weight(&self) -> FontWeight {
+        if self.banner {
+            FontWeight::SemiBold
+        } else {
+            FontWeight::Medium
         }
     }
     fn title_size(&self, t: &Theme) -> f32 {
@@ -380,6 +388,7 @@ impl Message {
             title: title.into(),
             body: body.into(),
             banner: false,
+            title_lines: None,
             lines: None,
             title_rect: Rect::ZERO,
             body_rect: Rect::ZERO,
@@ -393,16 +402,27 @@ impl Message {
             w.max(t.spacing.s1),
         )
     }
+    /// A title wider than its place goes on in the next line.
+    fn wrap_title(&self, w: f32, t: &Theme) -> TextLayout {
+        TextLayout::wrapped(
+            &display_text(&self.title),
+            self.title_size(t),
+            self.title_weight(),
+            w.max(t.spacing.s1),
+        )
+    }
+    fn title_height(&self, title: &TextLayout, t: &Theme) -> f32 {
+        font::line_height(self.title_size(t)) * title.lines.len().max(1) as f32
+    }
     fn height(&self, w: f32, t: &Theme) -> f32 {
-        font::line_height(self.title_size(t)) + self.gap(t) + self.wrap(w, t).size.height
+        let title = self.title_height(&self.wrap_title(w, t), t);
+        title + self.gap(t) + self.wrap(w, t).size.height
     }
     fn layout(&mut self, n: &mut LayoutNode, r: Rect, bg: Color, t: &Theme) {
-        self.title_rect = Rect::new(
-            r.x,
-            r.y,
-            r.width,
-            font::line_height(self.title_size(t)).min(r.height),
-        );
+        let title = self.wrap_title(r.width, t);
+        let high = self.title_height(&title, t).min(r.height);
+        self.title_rect = Rect::new(r.x, r.y, r.width, high);
+        self.title_lines = Some(title);
         let y = (self.title_rect.bottom() + self.gap(t)).min(r.bottom());
         self.body_rect = Rect::new(r.x, y, r.width, r.bottom() - y);
         self.lines = Some(self.wrap(r.width, t));
@@ -422,20 +442,23 @@ impl Message {
         ));
     }
     fn paint(&self, c: &mut Canvas<'_>, t: &Theme, bg: Color, center: bool) {
-        let weight = if self.banner {
-            FontWeight::SemiBold
-        } else {
-            FontWeight::Medium
-        };
-        line_label(
-            c,
-            self.title_rect,
-            &self.title,
-            self.title_size(t),
-            weight,
-            t.palette.text,
-            center,
-        );
+        if let Some(title) = &self.title_lines {
+            let (r, size) = (self.title_rect, self.title_size(t));
+            let step = r.height / title.lines.len().max(1) as f32;
+            for i in 0..title.lines.len() {
+                let row = Rect::new(r.x, r.y + i as f32 * step, r.width, step);
+                let line = title.line_text(i).trim_end();
+                line_label(
+                    c,
+                    row,
+                    line,
+                    size,
+                    self.title_weight(),
+                    t.palette.text,
+                    center,
+                );
+            }
+        }
         if let Some(lines) = &self.lines {
             let r = self.body_rect;
             c.push_clip(r);
