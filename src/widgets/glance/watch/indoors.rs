@@ -2,8 +2,6 @@ use super::super::daily_parts::label;
 use super::super::time_parts::fade;
 use super::*;
 
-/// A lift dispatch display for the cars in a building.
-pub type ElevatorCard = WatchCard<LiftCar>;
 /// Position of one elevator.
 #[derive(Clone, Debug)]
 pub struct LiftCar {
@@ -16,7 +14,7 @@ pub struct LiftCar {
     /// Percent of the doorway open.
     pub opening: u8,
 }
-impl WatchReading for LiftCar {
+impl LiftCar {
     fn lines(&self) -> [String; 3] {
         [
             format!("Floor {}", self.floor),
@@ -93,9 +91,7 @@ impl WatchReading for LiftCar {
     }
 }
 
-/// A pickup guide for a three-column parcel bank.
-pub type ParcelLocker = WatchCard<LockerPickup>;
-/// One pickup. No opening code is needed or displayed.
+/// One pickup. Entry digits stay separate from the feed.
 #[derive(Clone, Debug)]
 pub struct LockerPickup {
     /// Bank name.
@@ -107,7 +103,7 @@ pub struct LockerPickup {
     /// Time left to collect, in the app's words.
     pub until: String,
 }
-impl WatchReading for LockerPickup {
+impl LockerPickup {
     fn lines(&self) -> [String; 3] {
         let slot = if self.row < 4 && self.column < 3 {
             format!("{}{}", char::from(b'A' + self.column), self.row + 1)
@@ -116,7 +112,7 @@ impl WatchReading for LockerPickup {
         };
         [slot, self.bank.clone(), self.until.clone()]
     }
-    fn draw(&self, c: &mut Canvas<'_>, r: Rect, t: &Theme, card: &GlanceCard) {
+    fn draw(&self, c: &mut Canvas<'_>, r: Rect, t: &Theme, card: &GlanceCard, open: bool) {
         let ink = Tones::new(t, card);
         let (dark, white) = (ink.night(), ink.white());
         let (blue, light, gold) = (tone(ink, 0, 0.5), tone(ink, 0, 0.72), tone(ink, 1, 0.79));
@@ -135,7 +131,12 @@ impl WatchReading for LockerPickup {
         for i in 0..3 {
             for j in 0..4 {
                 let (x, y) = (-53. + i as f32 * 29., 12. + j as f32 * 20.);
-                if (i, j) == (self.column, self.row) {
+                if (i, j) == (self.column, self.row) && !open {
+                    f.rect([x, y, 28., 19.], 1., gold);
+                    f.rect([x + 10., y + 8., 8., 6.], 1., dark);
+                    f.dot(x + 14., y + 8., 3., dark);
+                    f.dot(x + 14., y + 8., 1.4, gold);
+                } else if (i, j) == (self.column, self.row) {
                     f.rect([x, y, 28., 19.], 1., dark);
                     f.rect([x + 4., y + 5., 20., 13.], 0., gold);
                     f.rect([x + 12., y + 5., 4., 13.], 0., white.with_alpha(0.6));
@@ -585,5 +586,591 @@ impl Face for PinballBoard {
                 0.5,
             );
         }
+    }
+}
+
+#[derive(Default)]
+struct Dispatch {
+    floors: Vec<i16>,
+    page: usize,
+    car_page: usize,
+    request: Option<(usize, i16)>,
+    lit: Option<(usize, i16)>,
+    preview: bool,
+    from: u8,
+    remaining: f32,
+}
+face!(
+    ElevatorCard,
+    LiftCar,
+    Dispatch,
+    "Car indicators and landing buttons. Send floor requests to the host with take_floor."
+);
+impl ElevatorCard {
+    /// Landings served by this bank, in panel order. Defaults to observed landings.
+    #[must_use]
+    pub fn with_floors(mut self, floors: impl IntoIterator<Item = i16>) -> Self {
+        self.state.floors = floors.into_iter().collect();
+        self
+    }
+    /// Simulate arrival locally for an interactive illustration without a controller.
+    #[must_use]
+    pub fn with_simulated_arrival(mut self) -> Self {
+        self.state.preview = true;
+        self
+    }
+    /// Selected car index and requested landing. Feed actual travel back through set_readings.
+    pub fn take_floor(&mut self) -> Option<(usize, i16)> {
+        self.state.request.take()
+    }
+    fn landings(&self) -> Vec<i16> {
+        if !self.state.floors.is_empty() {
+            return self.state.floors.clone();
+        }
+        let mut floors: Vec<_> = self
+            .readings
+            .iter()
+            .flat_map(|car| [Some(car.floor), car.next])
+            .flatten()
+            .collect();
+        floors.sort_unstable();
+        floors.dedup();
+        floors
+    }
+    fn cars(&self) -> std::ops::Range<usize> {
+        let start = self.state.car_page * 3;
+        start..(start + 3).min(self.readings.len())
+    }
+    fn capacity(&self) -> usize {
+        if self.large() { 12 } else { 5 }
+    }
+    fn opening(&self) -> u8 {
+        let target = self.readings[self.index].opening.min(100) as f32;
+        let k = self.state.remaining / self.duration.max(1.);
+        (target + (self.state.from as f32 - target) * k).round() as u8
+    }
+}
+const NEXT_PANEL: usize = usize::MAX;
+const NEXT_CAR: usize = usize::MAX - 1;
+impl Face for ElevatorCard {
+    fn summary(&self) -> String {
+        let mut result = self.readings[self.index].lines().join(", ");
+        if let Some((i, floor)) = self.state.lit {
+            if i == self.index {
+                result += &format!(", requested {floor}");
+            }
+        }
+        result
+    }
+    fn refresh(&mut self) {
+        if self.selected().is_some() {
+            self.state.from = self.opening();
+            self.state.remaining = self.duration;
+        }
+        self.state.lit = None;
+        self.state.page = 0;
+    }
+    fn moving(&self) -> bool {
+        self.state.remaining > 0. && self.readings[self.index].opening.min(100) != self.state.from
+    }
+    fn settle(&mut self) {
+        self.state.remaining = 0.;
+    }
+    fn advance(&mut self, dt: f32) -> bool {
+        self.state.remaining = (self.state.remaining - dt).max(0.);
+        true
+    }
+    fn arrange(&mut self, ctx: &UiContext<'_>) {
+        let t = ctx.theme;
+        let s = t.spacing;
+        let a = self.area;
+        let h = t.control_heights.touch;
+        if self.small() {
+            self.picture = top(a, a.height - s.s6);
+            if self.readings.len() > 1 {
+                self.controls
+                    .add(NEXT_CAR, self.picture, "Next car", Deed::Press, true);
+            }
+            return;
+        }
+        let rows = if self.large() { 3 } else { 1 };
+        let panel = bottom(a, rows as f32 * (h + s.touch_gap) - s.touch_gap);
+        self.picture = top(a, a.height - panel.height - s.touch_gap);
+        self.state.car_page = self.index / 3;
+        let count = self.cars().len() + usize::from(self.readings.len() > 3);
+        for (j, i) in self.cars().enumerate() {
+            let rect = column(self.picture, j, count, s.touch_gap);
+            self.controls.add(
+                i,
+                rect,
+                self.readings[i].lines().join(", "),
+                Deed::Pick(i == self.index),
+                true,
+            );
+        }
+        if self.readings.len() > 3 {
+            self.controls.add(
+                NEXT_CAR,
+                column(self.picture, count - 1, count, s.touch_gap),
+                "More cars",
+                Deed::Press,
+                true,
+            );
+        }
+        let floors = self.landings();
+        let slots = self.capacity();
+        let more = floors.len() > slots;
+        let page = slots - usize::from(more);
+        let start = self.state.page * page;
+        let cols = slots.min(floors.len()).div_ceil(rows);
+        for j in 0..slots {
+            let rect = column(
+                row(panel, j / cols, rows, s.touch_gap),
+                j % cols,
+                cols,
+                s.touch_gap,
+            );
+            if j == page {
+                self.controls
+                    .add(NEXT_PANEL, rect, "More floors", Deed::Press, true);
+            } else if let Some(floor) = floors.get(start + j) {
+                self.controls.add(
+                    self.readings.len() + start + j,
+                    rect,
+                    format!("Floor {floor}"),
+                    Deed::Toggle(self.state.lit == Some((self.index, *floor))),
+                    true,
+                );
+            }
+        }
+    }
+    fn act(&mut self, a: Act) {
+        if let Act::Press(k) = a {
+            let floors = self.landings();
+            if k == NEXT_PANEL {
+                self.state.page =
+                    (self.state.page + 1) % floors.len().div_ceil(self.capacity() - 1);
+            } else if k == NEXT_CAR || k < self.readings.len() {
+                self.index = if k != NEXT_CAR {
+                    k
+                } else if self.small() {
+                    (self.index + 1) % self.readings.len()
+                } else {
+                    ((self.index / 3 + 1) % self.readings.len().div_ceil(3)) * 3
+                };
+                self.change = Some(self.index);
+                self.settle();
+            } else if let Some(&floor) = floors.get(k - self.readings.len()) {
+                self.state.request = Some((self.index, floor));
+                self.state.lit = self.state.request;
+                if self.state.preview {
+                    let car = &mut self.readings[self.index];
+                    car.floor = floor;
+                    car.next = None;
+                    car.opening = 100;
+                    self.state.from = 0;
+                    self.state.remaining = self.duration;
+                }
+            }
+        }
+    }
+    fn paint_face(&self, c: &mut Canvas<'_>, ctx: &UiContext<'_>) {
+        let t = ctx.theme;
+        let s = t.spacing;
+        let r = self.area;
+        let floors = self.landings();
+        if self.small() {
+            let mut car = self.readings[self.index].clone();
+            car.opening = self.opening();
+            self.card.paint_picture(c, self.picture, None, t, |c, r| {
+                car.draw(c, r, t, &self.card)
+            });
+            value(c, bottom(r, s.s6), &car.lines()[0], t, 0.5);
+            return;
+        }
+        for k in self.controls.keys_for_paint() {
+            let key = self.controls.rect(k);
+            if k == NEXT_PANEL || k == NEXT_CAR {
+                tile(c, key, false, t);
+                value(c, key, "•••", t, 0.5);
+            } else if k < self.readings.len() {
+                let mut car = self.readings[k].clone();
+                if k == self.index {
+                    car.opening = self.opening();
+                }
+                tile(c, key, k == self.index, t);
+                let scene = top(key, key.height - s.s6).inset(Insets::all(s.s1));
+                self.card
+                    .paint_picture(c, scene, None, t, |c, r| car.draw(c, r, t, &self.card));
+                let text = if self.large() {
+                    car.lines()[1].clone()
+                } else {
+                    format!("{}  {}", car.name, car.floor)
+                };
+                note(c, bottom(key, s.s6), &text, t, 0.5);
+                if self.large() {
+                    value(c, top(key, s.s6), &car.lines()[0], t, 0.5);
+                }
+            } else {
+                let floor = floors[k - self.readings.len()];
+                let on = self.state.lit == Some((self.index, floor));
+                let center = key.center();
+                let radius = key.height * 0.5;
+                c.fill_circle(center, radius, t.palette.field_edge);
+                c.fill_circle(
+                    center,
+                    radius - t.input_border_width(),
+                    if on {
+                        t.palette.accent
+                    } else {
+                        t.palette.surface_sunken
+                    },
+                );
+                text(
+                    c,
+                    key,
+                    &floor.to_string(),
+                    (t.type_scale.copy_lg, FontWeight::SemiBold),
+                    if on {
+                        t.palette.accent_text
+                    } else {
+                        t.palette.text
+                    },
+                    0.5,
+                );
+            }
+        }
+    }
+}
+
+#[derive(Default)]
+struct Pickup {
+    entering: bool,
+    digits: String,
+    pending: Option<(usize, String)>,
+    open: bool,
+    sent: bool,
+    demo: bool,
+}
+face!(
+    ParcelLocker,
+    LockerPickup,
+    Pickup,
+    "Select the highlighted door and enter a masked numeric pickup code."
+);
+const DOOR: usize = 10;
+const ERASE: usize = 11;
+const SEND: usize = 12;
+const OTHER: usize = 13;
+const CANCEL: usize = 14;
+impl ParcelLocker {
+    /// Let the host check the digits. A submission never opens a real door.
+    pub fn take_code(&mut self) -> Option<(usize, String)> {
+        self.state.pending.take()
+    }
+    /// Show the controller's answer. False allows another attempt.
+    pub fn set_open(&mut self, open: bool) {
+        self.refresh();
+        self.state.open = open;
+    }
+    /// Whether the selected pickup is displayed as open.
+    pub fn is_open(&self) -> bool {
+        self.state.open
+    }
+    /// In an offline illustration only, show the parcel after any nonempty submission.
+    /// This mode discards the digits instead of passing them to the host.
+    #[must_use]
+    pub fn with_simulated_pickup(mut self) -> Self {
+        self.state.demo = true;
+        self
+    }
+    fn door(&self, t: &Theme) -> Rect {
+        let item = &self.readings[self.index];
+        let center = point(
+            self.picture,
+            -39. + 29. * item.column as f32,
+            21.5 + 20. * item.row as f32,
+        );
+        target(
+            self.picture,
+            center,
+            t.control_heights.touch.max(scale(self.picture) * 24.),
+        )
+    }
+    fn status(&self) -> &str {
+        if self.state.open {
+            "Open"
+        } else if self.state.sent {
+            "Sent"
+        } else if self.state.entering {
+            "Enter code"
+        } else {
+            "Tap door"
+        }
+    }
+}
+impl Face for ParcelLocker {
+    fn summary(&self) -> String {
+        let slot = self.readings[self.index].lines().join(", ");
+        if self.state.entering {
+            format!("{slot}, Enter code, {} digits", self.state.digits.len())
+        } else {
+            format!("{slot}, {}", self.status())
+        }
+    }
+    fn refresh(&mut self) {
+        self.state = Pickup {
+            demo: self.state.demo,
+            ..Default::default()
+        };
+    }
+    fn settle(&mut self) {
+        if !self.live() {
+            self.refresh();
+        }
+    }
+    fn arrange(&mut self, ctx: &UiContext<'_>) {
+        let t = ctx.theme;
+        let s = t.spacing;
+        let a = self.area;
+        let h = t.control_heights.touch;
+        let slot = &self.readings[self.index];
+        self.picture = if self.small() {
+            top(a, a.height - s.s6)
+        } else if self.large() {
+            top(a, a.height - s.s8 * 3.)
+        } else {
+            left(a, a.width * 0.6)
+        };
+        if !self.state.entering || self.small() {
+            if slot.column < 3 && slot.row < 4 {
+                self.controls.add(
+                    DOOR,
+                    self.door(t),
+                    format!("Door {}", slot.lines()[0]),
+                    Deed::Press,
+                    true,
+                );
+            }
+            if !self.small() && self.readings.len() > 1 {
+                let line = if self.large() {
+                    bottom(a, h)
+                } else {
+                    bottom(right(a, a.width - self.picture.width), h)
+                };
+                self.controls
+                    .add(OTHER, line, "Next parcel", Deed::Press, true);
+            }
+            return;
+        }
+        let gap = s.touch_gap;
+        if self.large() {
+            let pane = bottom(a, h * 4. + gap * 3.);
+            self.picture = left(top(a, a.height - pane.height - gap), a.width * 0.54);
+            let meta = right(
+                top(a, self.picture.height),
+                a.width - self.picture.width - gap,
+            );
+            self.controls
+                .add(CANCEL, bottom(meta, h), "Cancel", Deed::Press, true);
+            for (j, k) in [1, 2, 3, 4, 5, 6, 7, 8, 9, ERASE, 0, SEND]
+                .into_iter()
+                .enumerate()
+            {
+                let key = column(row(pane, j / 3, 4, gap), j % 3, 3, gap);
+                self.controls.add(k, key, key_name(k), Deed::Press, true);
+            }
+        } else {
+            let h = h * 3. + gap * 2.;
+            let pane = Rect::new(a.x, a.center().y - h / 2., a.width, h);
+            self.controls.add(
+                CANCEL,
+                left(top(pane, t.control_heights.touch), a.width * 0.24),
+                "Cancel",
+                Deed::Press,
+                true,
+            );
+            for j in 0..10 {
+                let key = column(row(pane, 1 + j / 5, 3, gap), j % 5, 5, gap);
+                self.controls
+                    .add((j + 1) % 10, key, key_name((j + 1) % 10), Deed::Press, true);
+            }
+            for (i, k) in [ERASE, SEND].into_iter().enumerate() {
+                self.controls.add(
+                    k,
+                    column(top(pane, t.control_heights.touch), i + 3, 5, gap),
+                    key_name(k),
+                    Deed::Press,
+                    true,
+                );
+            }
+        }
+    }
+    fn input(&mut self, e: &Event, ctx: &UiContext<'_>) -> bool {
+        if !self.state.entering {
+            return false;
+        }
+        match e {
+            Event::FocusLost => {
+                self.refresh();
+                false
+            }
+            Event::KeyDown {
+                key: Key::Escape, ..
+            } => {
+                self.act(Act::Press(CANCEL));
+                true
+            }
+            Event::KeyDown {
+                key: Key::Backspace,
+                ..
+            } if ctx.is_focused(self.id) => {
+                self.act(Act::Press(ERASE));
+                true
+            }
+            Event::KeyDown {
+                key: Key::Enter, ..
+            } if ctx.is_focused(self.id) && !ctx.focus_visible => {
+                self.act(Act::Press(SEND));
+                true
+            }
+            Event::TextInput(s) if ctx.is_focused(self.id) => {
+                self.state
+                    .digits
+                    .extend(s.chars().filter(char::is_ascii_digit));
+                true
+            }
+            _ => false,
+        }
+    }
+    fn act(&mut self, a: Act) {
+        if let Act::Press(k) = a {
+            match k {
+                DOOR => {
+                    self.change = Some(self.index);
+                    if self.state.open {
+                        self.refresh();
+                    } else if !self.small() && !self.state.sent {
+                        self.state.entering = true;
+                        self.controls.set_focus(Some(1));
+                    }
+                }
+                CANCEL => {
+                    self.refresh();
+                    self.controls.set_focus(Some(DOOR));
+                }
+                OTHER => {
+                    self.refresh();
+                    self.index = (self.index + 1) % self.readings.len();
+                    self.change = Some(self.index);
+                }
+                SEND if !self.state.digits.is_empty() => {
+                    if self.state.demo {
+                        self.set_open(true);
+                    } else {
+                        self.state.pending =
+                            Some((self.index, std::mem::take(&mut self.state.digits)));
+                        self.state.sent = true;
+                        self.state.entering = false;
+                    }
+                    self.controls.set_focus(Some(DOOR));
+                }
+                ERASE => {
+                    self.state.digits.pop();
+                }
+                0..=9 => self.state.digits.push(char::from(b'0' + k as u8)),
+                _ => {}
+            }
+        }
+    }
+    fn paint_face(&self, c: &mut Canvas<'_>, ctx: &UiContext<'_>) {
+        let t = ctx.theme;
+        let s = t.spacing;
+        let a = self.area;
+        let h = t.control_heights.touch;
+        let item = &self.readings[self.index];
+        let [slot, bank, until] = item.lines();
+        let entry = self.state.entering && !self.small();
+        if !entry || self.large() {
+            self.card.paint_picture(c, self.picture, None, t, |c, r| {
+                item.draw(c, r, t, &self.card, self.state.open)
+            });
+        }
+        if self.small() {
+            value(c, bottom(a, s.s6), &format!("Door {slot}"), t, 0.5);
+            return;
+        }
+        if entry {
+            let digits = if self.state.digits.is_empty() {
+                "Code".to_owned()
+            } else {
+                "•".repeat(self.state.digits.len().min(8))
+            };
+            let meta = if self.large() {
+                let panel = right(
+                    top(a, self.picture.height),
+                    a.width - self.picture.width - s.touch_gap,
+                );
+                note(c, top(panel, s.s8), &format!("Door {slot}"), t, 0.5);
+                top(panel, panel.height - s.s6)
+            } else {
+                Rect::new(
+                    a.x + 0.24 * a.width,
+                    self.controls.rect(CANCEL).y,
+                    self.controls.rect(ERASE).x - a.x - 0.24 * a.width,
+                    h,
+                )
+            };
+            value(c, meta, &digits, t, 0.5);
+            for k in self.controls.keys_for_paint() {
+                let r = self.controls.rect(k);
+                tile(c, r, false, t);
+                if k <= 9 {
+                    value(c, r, &key_name(k), t, 0.5);
+                } else {
+                    note(c, r, &key_name(k), t, 0.5);
+                }
+            }
+            return;
+        }
+        let panel = if self.large() {
+            bottom(a, a.height - self.picture.height)
+        } else {
+            right(a, a.width - self.picture.width)
+        };
+        let info = top(panel, panel.height - h);
+        if self.large() {
+            title(
+                c,
+                left(info, info.width * 0.45),
+                &format!("Door {slot}"),
+                t,
+                0.,
+            );
+            value(c, right(info, info.width * 0.5), self.status(), t, 1.);
+        } else {
+            title(c, top(info, info.height * 0.5), &slot, t, 0.5);
+            note(c, bottom(info, info.height * 0.5), self.status(), t, 0.5);
+        }
+        let line = bottom(panel, h);
+        if self.controls.has(OTHER) {
+            tile(c, line, false, t);
+        }
+        if self.large() {
+            let pad = line.inset(Insets::all(s.s2));
+            value(c, left(pad, pad.width * 0.55), &bank, t, 0.);
+            note(c, right(pad, pad.width * 0.45), &until, t, 1.);
+        } else {
+            note(c, top(line, h * 0.5), &bank, t, 0.5);
+            note(c, bottom(line, h * 0.5), &until, t, 0.5);
+        }
+    }
+}
+fn key_name(k: usize) -> String {
+    match k {
+        ERASE => "Erase".into(),
+        SEND => "Send".into(),
+        CANCEL => "Cancel".into(),
+        _ => k.to_string(),
     }
 }

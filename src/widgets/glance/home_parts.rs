@@ -296,9 +296,20 @@ impl Controls {
         self.part(key)
             .is_some_and(|p| matches!(p.deed, Deed::Toggle(true) | Deed::Pick(true)))
     }
+    /// Leave the controls in place for painting but suspend all input.
+    pub(super) fn deactivate(&mut self) {
+        for part in &mut self.parts {
+            part.enabled = false;
+        }
+        self.focus = None;
+        self.press = None;
+        self.held = None;
+        self.finger = None;
+        self.hover = None;
+    }
     /// The keys in paint order, including controls reached only by pointer.
-    pub(super) fn keys_for_paint(&self) -> impl Iterator<Item=usize> + '_ {
-        self.parts.iter().map(|part|part.key)
+    pub(super) fn keys_for_paint(&self) -> impl Iterator<Item = usize> + '_ {
+        self.parts.iter().map(|part| part.key)
     }
     /// The controls for the layout tree.
     pub fn nodes(&self) -> Vec<LayoutNode> {

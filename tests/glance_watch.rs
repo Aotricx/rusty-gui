@@ -360,3 +360,70 @@ fn turning_the_tuning_knob_previews_static_then_snaps() {
     });
     assert_eq!(h.widget.take_change(), Some(1));
 }
+
+fn car(floor: i16, next: Option<i16>, opening: u8) -> LiftCar {
+    LiftCar {
+        name: "Car A".into(),
+        floor,
+        next,
+        opening,
+    }
+}
+#[test]
+fn calling_a_floor_waits_for_the_car_before_opening() {
+    let mut h = host(ElevatorCard::new("Lobby", [car(2, None, 0)]).with_floors([1, 2, 3, 4]));
+    h.click_on("Floor 4").unwrap();
+    assert_eq!(h.widget.take_floor(), Some((0, 4)));
+    assert!(h.accessibility_tree().root.label.contains("Floor 2"));
+    h.widget.set_readings([car(4, None, 100)]);
+    h.layout();
+    assert!(h.widget.wants_tick());
+    h.dispatch(&Event::Tick { dt_ms: 250. });
+    assert!(!h.widget.wants_tick());
+    assert!(h.accessibility_tree().root.label.contains("100% open"));
+}
+fn locker() -> ParcelLocker {
+    ParcelLocker::new(
+        "Parcel",
+        [LockerPickup {
+            bank: "Hall".into(),
+            column: 1,
+            row: 2,
+            until: "Today".into(),
+        }],
+    )
+}
+#[test]
+fn entering_a_code_does_not_announce_it_or_open_the_locker() {
+    for (w, height) in [(296, 160), (340, 360)] {
+        let mut h = HeadlessHost::new(locker(), Theme::default_light(), w, height, 2., true)
+            .with_padding(Insets::all(0.));
+        h.layout();
+        h.click_on("Door B3").unwrap();
+        h.layout();
+        assert!(h.audit().is_empty(), "{:?}", h.audit());
+        h.click_on("4").unwrap();
+        h.type_text("27");
+        h.layout();
+        let tree = h.accessibility_tree();
+        assert!(!tree.iter().any(|n| n.label.contains("427")));
+        let send = tree.iter().find(|n| n.label == "Send").unwrap().id;
+        h.perform_accessibility_action(send, &AccessAction::Press);
+        assert_eq!(h.widget.take_code(), Some((0, "427".into())));
+        assert!(!h.widget.is_open());
+        h.widget.set_open(true);
+        h.layout();
+        assert!(h.widget.is_open());
+    }
+}
+#[test]
+fn leaving_a_locker_clears_the_partial_entry() {
+    let mut h = host(locker());
+    h.click_on("Door B3").unwrap();
+    h.type_text("17");
+    h.press_key(Key::Escape);
+    h.click_on("Door B3").unwrap();
+    h.type_text("35");
+    h.press_key(Key::Enter);
+    assert_eq!(h.widget.take_code(), Some((0, "35".into())));
+}

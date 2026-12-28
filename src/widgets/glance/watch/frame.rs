@@ -126,7 +126,7 @@ macro_rules! face {
                 if self.selected().is_some() {
                     self.arrange(ctx);
                     if !self.live() {
-                        self.controls = Controls::default();
+                        self.controls.deactivate();
                     }
                 }
                 let name = self.announce();

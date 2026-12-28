@@ -200,6 +200,8 @@ pub const SAMPLES: &[(&str, Make)] = &[
                     opening,
                 }),
             )
+            .with_floors(1..=16)
+            .with_simulated_arrival()
             .with_size(size)
             .with_state(state),
         )
@@ -220,6 +222,7 @@ pub const SAMPLES: &[(&str, Make)] = &[
                     until: until.into(),
                 }),
             )
+            .with_simulated_pickup()
             .with_size(size)
             .with_state(state),
         )
