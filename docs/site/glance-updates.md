@@ -16,3 +16,7 @@ Run `cargo run --example glance_updates -- --widget parcel` to see one subject. 
 ## ParcelRoute
 
 Give `ParcelScan` the stops in order, a fractional position (2.5 means halfway from the third to the fourth stop), a local time and a `ParcelStage`. The map is schematic. Delayed shows the revised time and Delivered puts the parcel at the destination.
+
+## TideSurf
+
+Give `SurfReport` evenly spaced tide levels in metres and the elapsed fraction of the forecast. The dot interpolates between samples. Wave height and period are separate from the tide. Supply the wind and preferred local window.

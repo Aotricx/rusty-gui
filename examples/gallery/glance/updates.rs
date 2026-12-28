@@ -1,16 +1,34 @@
 use super::Make;
 use rusty_gui::prelude::*;
-pub const SAMPLES: &[(&str, Make)] = &[("parcel", |size, state| {
-    Box::new(
-        ParcelRoute::new(ParcelScan {
-            stops: ["West End", "Grove", "Riverside", "Hill", "Market"]
-                .map(String::from)
-                .into(),
-            position: 2.45,
-            time: "15:40".into(),
-            stage: ParcelStage::Transit,
-        })
-        .with_size(size)
-        .with_state(state),
-    )
-})];
+pub const SAMPLES: &[(&str, Make)] = &[
+    ("parcel", |size, state| {
+        Box::new(
+            ParcelRoute::new(ParcelScan {
+                stops: ["West End", "Grove", "Riverside", "Hill", "Market"]
+                    .map(String::from)
+                    .into(),
+                position: 2.45,
+                time: "15:40".into(),
+                stage: ParcelStage::Transit,
+            })
+            .with_size(size)
+            .with_state(state),
+        )
+    }),
+    ("tide", |size, state| {
+        Box::new(
+            TideSurf::new(SurfReport {
+                tide_m: vec![
+                    0.7, 1.1, 1.7, 2.1, 2.2, 1.9, 1.3, 0.7, 0.4, 0.3, 0.5, 1., 1.6,
+                ],
+                now: 0.46,
+                waves_m: 1.4,
+                period_s: 11,
+                wind: "NW 9 kn".into(),
+                best: "08–10".into(),
+            })
+            .with_size(size)
+            .with_state(state),
+        )
+    }),
+];

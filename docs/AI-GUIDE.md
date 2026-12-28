@@ -403,6 +403,7 @@ One subject in three real layouts: small (160 by 160), medium (340 by 160) and l
 | Follow a plume and tremors | `Volcano` | `Volcano::new(now, readings)` with `PlumeCheck` |
 | Watch butterflies emerge | `ButterflyHouse` | `ButterflyHouse::new(now, readings)` with `ButterflyCount` |
 | Follow a parcel through its stops | `ParcelRoute` | `ParcelRoute::new(report)`, `update(report)`. [Live reports](site/glance-updates.md) |
+| Read a tide trace and surf window | `TideSurf` | `TideSurf::new(report)`, `update(report)`. [Live reports](site/glance-updates.md) |
 | Your own subject in the same frame | `GlanceCard` | `begin(bounds, ctx)` returns the size, `part(key, place, ctx)` moves a part between sizes, `paint_card`, `push_clip(open_area(..))`, `paint_picture`, `paint_words`, `advance` on a tick |
 
 ### Living Figures

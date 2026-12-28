@@ -138,6 +138,12 @@ impl Plan {
         } else {
             band(w, 0.26, 0.46)
         };
+        let px = super::fitted(
+            &a.value,
+            [px, f.heading, f.copy_lg, f.copy, f.label],
+            bold,
+            w.width,
+        );
         label(c, value, &a.value, px, bold, p.text, side);
         label(
             c,
@@ -262,3 +268,5 @@ macro_rules! report {
 }
 mod parcel;
 pub use parcel::*;
+mod tide;
+pub use tide::*;

@@ -1,3 +1,4 @@
+//! Live reports follow caller updates and settle.
 use rusty_gui::{platform::headless::HeadlessHost, prelude::*};
 
 fn mount<W: Widget>(widget: W) -> HeadlessHost<W> {
@@ -34,4 +35,21 @@ fn parcel_follows_scans_and_stops_at_delivery() {
     h.widget
         .set_state(GlanceState::Missing("Awaiting scan".into()));
     assert!(!says(&mut h, "Delivered"));
+}
+#[test]
+fn the_tide_marker_follows_the_forecast_without_idle_ticks() {
+    let mut data = SurfReport {
+        tide_m: vec![0.5, 2., 1.],
+        now: 0.25,
+        waves_m: 1.4,
+        period_s: 11,
+        wind: "NW 9 kn".into(),
+        best: "08–10".into(),
+    };
+    let mut h = mount(TideSurf::new(data.clone()));
+    assert!(says(&mut h, "1.25 m") && says(&mut h, "08–10"));
+    assert!(!h.widget.wants_tick());
+    data.now = 1.;
+    h.widget.update(data);
+    assert!(says(&mut h, "1.00 m") && h.widget.wants_tick());
 }

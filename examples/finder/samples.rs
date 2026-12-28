@@ -1387,6 +1387,22 @@ pub fn samples() -> Vec<Sample> {
             stage: ParcelStage::Transit
         })
     );
+    card!(
+        TideSurf,
+        "",
+        updates,
+        "tide",
+        TideSurf::new(SurfReport {
+            tide_m: vec![
+                0.7, 1.1, 1.7, 2.1, 2.2, 1.9, 1.3, 0.7, 0.4, 0.3, 0.5, 1., 1.6
+            ],
+            now: 0.46,
+            waves_m: 1.4,
+            period_s: 11,
+            wind: "NW 9 kn".into(),
+            best: "08–10".into()
+        })
+    );
     card!(PrintJob, "", free, "print", PrintJob::new("Bowl", 90));
     card!(
         DrumPads,
