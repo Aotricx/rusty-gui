@@ -37,21 +37,36 @@ fn parcel_follows_scans_and_stops_at_delivery() {
     assert!(!says(&mut h, "Delivered"));
 }
 #[test]
-fn the_tide_marker_follows_the_forecast_without_idle_ticks() {
+fn live_surf_stops_when_the_sea_is_flat_or_the_report_is_old() {
     let mut data = SurfReport {
         tide_m: vec![0.5, 2., 1.],
-        now: 0.25,
+        start_hour: 6,
+        hours: 12,
+        now: 0.5,
         waves_m: 1.4,
         period_s: 11,
         wind: "NW 9 kn".into(),
-        best: "08–10".into(),
+        best: 2.0..4.0,
     };
     let mut h = mount(TideSurf::new(data.clone()));
-    assert!(says(&mut h, "1.25 m") && says(&mut h, "08–10"));
+    assert!(h.widget.wants_tick());
+    assert!(says(&mut h, "2.00 m"));
+    h.widget.set_state(GlanceState::Stale("Yesterday".into()));
+    h.layout();
     assert!(!h.widget.wants_tick());
-    data.now = 1.;
+    data.waves_m = 0.;
+    h.widget.update(data.clone());
+    h.widget.set_state(GlanceState::Live);
+    h.layout();
+    for _ in 0..4 {
+        h.step_tick(100.);
+    }
+    assert!(!h.widget.wants_tick());
+    data.waves_m = 1.;
+    h.theme.motion.reduced = true;
     h.widget.update(data);
-    assert!(says(&mut h, "1.00 m") && h.widget.wants_tick());
+    h.layout();
+    assert!(!h.widget.wants_tick());
 }
 #[test]
 fn golf_updates_the_approach_and_shot_count() {
@@ -59,7 +74,8 @@ fn golf_updates_the_approach_and_shot_count() {
         hole: 8,
         par: 4,
         yards: [98, 110, 123],
-        wind: "8 mph N".into(),
+        wind: "N 8 mph".into(),
+        wind_from: 0.,
         shots: vec![(0.2, 0.4)],
     };
     let mut h = mount(GolfApproach::new(round.clone()));

@@ -1400,7 +1400,9 @@ pub fn samples() -> Vec<Sample> {
             waves_m: 1.4,
             period_s: 11,
             wind: "NW 9 kn".into(),
-            best: "08–10".into()
+            start_hour: 6,
+            hours: 12,
+            best: 2.0..4.0
         })
     );
     card!(
@@ -1413,6 +1415,7 @@ pub fn samples() -> Vec<Sample> {
             par: 4,
             yards: [94, 108, 123],
             wind: "NW 8 mph".into(),
+            wind_from: 315.,
             shots: vec![(0.26, 0.42), (0.54, 0.55)]
         })
     );

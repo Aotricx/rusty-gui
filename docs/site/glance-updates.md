@@ -19,11 +19,11 @@ Give `ParcelScan` the stops in order, a fractional position (2.5 means halfway f
 
 ## TideSurf
 
-Give `SurfReport` evenly spaced tide levels in metres and the elapsed fraction of the forecast. The dot interpolates between samples. Wave height and period are separate from the tide. Supply the wind and preferred local window.
+Give `SurfReport` evenly spaced levels in meters, the local `start_hour`, the duration in `hours` and the elapsed fraction in `now`. The `best` field now takes a range of hour offsets. For a 6 AM start, `2.0..4.0` shades 8–10 AM. The curve flattens at turning points. The high and low markers refer to the supplied samples. Live waves follow the reported height and period. A flat sea, an old report or reduced motion stops the waves.
 
 ## GolfApproach
 
-Set the hole number, par, front, middle and back yardages, wind and ball landings in `HoleReport`. Each landing is a pair of fractions from left to right and from tee to green. This is a schematic fairway.
+Set the hole number, par, front, middle and back yardages, wind label, bearing in `wind_from` (degrees clockwise from north) and ball landings in `HoleReport`. Each landing is a pair of fractions from left to right and from tee to green. This is a schematic fairway.
 
 ## Greenhouse
 
@@ -39,8 +39,8 @@ Pass a vector of `PrintJob`s in machine order. Use the machine name for each job
 
 ## KiteWind
 
-Use `WindReport` with the bearing the wind comes from, speed and gusts in knots and a preferred range. North is up. The fan opens downwind. The kite shows sustained speed and the inner arc tracks gusts. A gust above the upper bound takes priority over a lull.
+Use `WindReport` with the bearing the wind comes from, speed and gusts in knots and a preferred range. North is up. The fan opens downwind. The speed scale marks sustained wind with a dot and gusts with a triangle. Its highlighted segment shows the preferred range. A gust above the upper bound takes priority over a lull.
 
 ## ChessGame
 
-Create `GameReport::new(clock, score)` from a `ChessClock` with a FEN position, last move and time left for each side. Send another report whenever the move or times change. White’s clock is first. Positive scores favour White, in pawns. The card displays the supplied evaluation without analysing the position.
+Create `GameReport::new(clock, score)` from a `ChessClock` with a FEN position, last move and time left for each side. Send another report whenever the move or times change. White’s clock is first. Positive scores favor White, in pawns. The card displays the supplied evaluation without analyzing the position.

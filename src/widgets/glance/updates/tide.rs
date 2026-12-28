@@ -1,37 +1,95 @@
 use super::*;
-/// Evenly spaced sea levels and the surf forecast for the same window.
+/// Evenly spaced sea levels and a surf forecast on one local timeline.
 #[derive(Clone, Debug)]
 pub struct SurfReport {
-    /// Metres above the local datum.
+    /// Meters above the local datum, including the start and end samples.
     pub tide_m: Vec<f32>,
+    /// Local hour at the left edge, from midnight.
+    pub start_hour: u8,
+    /// Duration in hours.
+    pub hours: u8,
     /// Fraction of the forecast window elapsed.
     pub now: f32,
-    /// Significant wave height in metres.
+    /// Significant wave height in meters.
     pub waves_m: f32,
     /// Wave period in seconds.
     pub period_s: u16,
     /// Direction and speed.
     pub wind: String,
-    /// Preferred local time window.
-    pub best: String,
+    /// Preferred interval in hours after the start, including fractional hours.
+    pub best: std::ops::Range<f32>,
 }
 report!(
     TideSurf,
     SurfReport,
-    "A tide trace, current level and surf window."
+    "A local tide timeline, wave height and surf window."
 );
 impl SurfReport {
+    fn time(&self, h: f32) -> String {
+        let minute = (self.start_hour as u32 * 60
+            + (h.clamp(0., self.hours as f32) * 60.).round() as u32)
+            % 1440;
+        let locale = crate::locale::current();
+        if minute % 60 == 0 {
+            locale.hour((minute / 60) as u8)
+        } else {
+            locale.minutes(minute as u16)
+        }
+    }
+    fn window(&self) -> String {
+        let left = self.time(self.best.start);
+        let right = self.time(self.best.end);
+        let short = match (left.split_once(' '), right.split_once(' ')) {
+            (Some((a, p)), Some((_, q))) if p == q => a,
+            _ => &left,
+        };
+        format!("{short}–{right}")
+    }
+    // Cubic Hermite interpolation with zero slope at each turning point.
     fn height(&self, k: f32) -> Option<f32> {
         let at = part(k) * self.tide_m.len().saturating_sub(1) as f32;
         let i = at.floor() as usize;
         let a = *self.tide_m.get(i)?;
         let b = self.tide_m.get(i + 1).copied().unwrap_or(a);
-        let level = a + (b - a) * at.fract();
+        let d = b - a;
+        let slope = |other: f32| {
+            if other * d > 0. {
+                2. * d * other / (d + other)
+            } else {
+                0.
+            }
+        };
+        let m = i
+            .checked_sub(1)
+            .and_then(|j| self.tide_m.get(j))
+            .map_or(d, |v| slope(a - v));
+        let n = self.tide_m.get(i + 2).map_or(d, |v| slope(v - b));
+        let u = at.fract();
+        let level = a + u * (m + u * (3. * d - 2. * m - n + u * (m + n - 2. * d)));
         level.is_finite().then_some(level)
+    }
+    fn extremes(&self) -> Option<[(f32, f32); 2]> {
+        let last = self.tide_m.len().saturating_sub(1).max(1);
+        let mut points = self
+            .tide_m
+            .iter()
+            .enumerate()
+            .filter(|(_, v)| v.is_finite())
+            .map(|(i, v)| (i as f32 / last as f32, *v));
+        let first = points.next()?;
+        Some(points.fold([first, first], |[lo, hi], v| {
+            [
+                if v.1 < lo.1 { v } else { lo },
+                if v.1 > hi.1 { v } else { hi },
+            ]
+        }))
     }
 }
 impl Feed for SurfReport {
     const NAME: &'static str = "Tide and surf";
+    fn interval(&self) -> Option<f32> {
+        (self.waves_m > 0. && self.period_s > 0).then_some(50.)
+    }
     fn targets(&self) -> [f32; 4] {
         [part(self.now), part(self.waves_m / 5.), 0., 0.]
     }
@@ -39,71 +97,172 @@ impl Feed for SurfReport {
         Reading {
             title: "Surf".into(),
             value: format!("{:.1} m · {} s", self.waves_m, self.period_s),
-            note: format!("Best {}", self.best),
+            note: format!("Best {}", self.window()),
             facts: [
                 (
-                    "Tide now",
+                    "Tide",
                     self.height(self.now)
                         .map_or_else(|| "–".into(), |v| format!("{v:.2} m")),
                 ),
                 ("Wind", self.wind.clone()),
-                ("Period", format!("{} s", self.period_s)),
+                (
+                    "Trend",
+                    match (self.height(self.now - 0.01), self.height(self.now + 0.01)) {
+                        (Some(a), Some(b)) if a < b => "Rising",
+                        (Some(a), Some(b)) if a > b => "Falling",
+                        (Some(_), Some(_)) => "Level",
+                        _ => "–",
+                    }
+                    .into(),
+                ),
             ],
         }
     }
-    fn picture(&self, c: &mut Canvas<'_>, r: Rect, ink: Tones<'_>, now: [f32; 4], _: GlanceSize) {
-        let mut f = Field::new(c, r, 100.);
-        let half = r.width / f.scale / 2.;
-        let sea = ink.of(0, [0.49, 0.66], 0.16);
-        let foam = ink.of(2, [0.49, 0.84], 0.12);
-        let sun = ink.of(3, [0.74, 0.84], 0.16);
+    fn details(&self) -> String {
+        self.extremes().map_or_else(String::new, |[lo, hi]| {
+            format!(
+                "Now {}, high {:.2} m {}, low {:.2} m {}",
+                self.time(part(self.now) * self.hours as f32),
+                hi.1,
+                self.time(hi.0 * self.hours as f32),
+                lo.1,
+                self.time(lo.0 * self.hours as f32)
+            )
+        })
+    }
+    fn picture(
+        &self,
+        c: &mut Canvas<'_>,
+        r: Rect,
+        ink: Tones<'_>,
+        now: [f32; 4],
+        size: GlanceSize,
+    ) {
+        let t = ink.t;
+        let s = t.spacing;
+        let p = &t.palette;
+        let large = size == GlanceSize::Large;
+        let sea = ink.of(0, [0.5, 0.68], 0.16);
+        let foam = ink.of(2, [0.46, 0.82], 0.12);
+        let gold = ink.of(3, [0.54, 0.81], 0.13);
+        let hours = self.hours.max(1) as f32;
+        let top = if large { s.s8 + s.s3 } else { 0. };
+        let bottom = if large { s.s6 } else { 0. };
+        let plot = row(r, top, r.height - top - bottom);
+        let mut f = Field::new(c, plot, 100.);
+        let half = plot.width / f.scale * 0.5;
+        let x = |k: f32| (k * 2. - 1.) * half;
         f.rect([-half, 0., half * 2., 100.], 0., sea.with_alpha(0.08));
-        f.light((half * 0.55, 26.), [52., 44.], sun, 0.29);
-        f.dot(half * 0.55, 26., 11., sun);
-        let (lo, hi) = self
-            .tide_m
-            .iter()
-            .copied()
-            .filter(|v| v.is_finite())
-            .fold((f32::INFINITY, f32::NEG_INFINITY), |(a, b), v| {
-                (a.min(v), b.max(v))
-            });
-        let point = |k: f32| {
-            self.height(k).map(|v| {
-                (
-                    (2. * k - 1.) * half * 0.9,
-                    51. - (v - (lo + hi) / 2.) * 42. / (hi - lo).max(0.01),
-                )
-            })
-        };
-        let Some(mut curve) = (0..=64)
-            .map(|i| point(i as f32 / 64.))
-            .collect::<Option<Vec<_>>>()
-        else {
-            return;
-        };
-        curve.insert(0, (-half, curve[0].1));
-        curve.push((half, curve[65].1));
-        f.ribbon(&curve, [2.5; 2], foam);
-        curve.extend([(half, 100.), (-half, 100.)]);
-        f.poly(&curve, sea.with_alpha(0.32));
-        for j in 0..3 {
-            let mut wave: Vec<_> = (0..=42)
+        if let Some([lo, hi]) = self.extremes() {
+            let y = |v: f32| {
+                if hi.1 == lo.1 {
+                    45.
+                } else {
+                    64. - (v - lo.1) * 40. / (hi.1 - lo.1)
+                }
+            };
+            let from = x(part(self.best.start / hours));
+            let to = x(part(self.best.end / hours));
+            if to > from {
+                f.rect([from, 0., to - from, 100.], 0., gold.with_alpha(0.22));
+            }
+            let n = if large { 4 } else { 2 };
+            for i in 0..=n {
+                let k = i as f32 / n as f32;
+                let u = x(k);
+                f.line((u, 0.), (u, 100.), 0.6, p.muted.with_alpha(0.3));
+                if large {
+                    let w = r.width / (n + 1) as f32;
+                    let tick = Rect::new(
+                        (r.x + k * r.width - w * 0.5).clamp(r.x, r.right() - w),
+                        plot.bottom(),
+                        w,
+                        bottom,
+                    );
+                    line(
+                        f.c,
+                        t,
+                        tick,
+                        &self.time(k * hours),
+                        t.type_scale.label,
+                        p.muted,
+                        0.5,
+                    );
+                }
+            }
+            if let Some(mut curve) = (0..=80)
                 .map(|i| {
-                    let x = i as f32 / 21. - 1.;
+                    let k = i as f32 / 80.;
+                    self.height(k).map(|v| (x(k), y(v)))
+                })
+                .collect::<Option<Vec<_>>>()
+            {
+                f.ribbon(&curve, [2.; 2], foam);
+                curve.extend([(half, 100.), (-half, 100.)]);
+                f.poly(&curve, sea.with_alpha(0.28));
+            }
+            if large {
+                for (i, (name, (k, v), color)) in [("High", hi, foam), ("Low", lo, sea)]
+                    .into_iter()
+                    .enumerate()
+                {
+                    let w = r.width * 0.5;
+                    let info = Rect::new(r.x + i as f32 * w, r.y, w, top);
+                    f.c.fill_circle(Point::new(info.x + s.s2, info.y + s.s2), s.s1, color);
+                    let details = col(info, s.s4, w - s.s4);
+                    line(
+                        f.c,
+                        t,
+                        row(details, 0., s.s4),
+                        &format!("{name} · {}", self.time(k * hours)),
+                        t.type_scale.label,
+                        p.muted,
+                        0.,
+                    );
+                    line(
+                        f.c,
+                        t,
+                        row(details, s.s4, s.s6),
+                        &format!("{v:.2} m"),
+                        t.type_scale.copy_lg,
+                        p.text,
+                        0.,
+                    );
+                    f.dot(x(k), y(v), 3.3, p.surface);
+                    f.dot(x(k), y(v), 2.1, color);
+                }
+            }
+            if let Some(v) = self.height(now[0]) {
+                let u = x(now[0]);
+                f.line((u, 0.), (u, 99.), 1., p.text);
+                f.dot(u, y(v), 4.3, p.text);
+                f.dot(u, y(v), 2.4, p.surface);
+                if large {
+                    let w = s.s8 * 2. + s.s3;
+                    let pos = Rect::new(
+                        (f.at(u, 0.).x - w * 0.5).clamp(r.x, r.right() - w),
+                        plot.y + s.s1,
+                        w,
+                        s.s5,
+                    );
+                    label(f.c, t, pos, &self.time(now[0] * hours));
+                }
+            }
+        }
+        for j in 0..3 {
+            let phase =
+                j as f32 * 1.8 - now[3] * std::f32::consts::TAU / self.period_s.max(1) as f32;
+            let mut wave: Vec<_> = (0..=40)
+                .map(|i| {
+                    let k = i as f32 / 40.;
                     (
-                        x * half,
-                        79. + j as f32 * 7. + (x * 6. + j as f32 * 2.).sin() * (2. + 8. * now[1]),
+                        x(k),
+                        79. + j as f32 * 7. + (k * 15. + phase).sin() * now[1] * 12.,
                     )
                 })
                 .collect();
             wave.extend([(half, 100.), (-half, 100.)]);
             f.poly(&wave, if j == 1 { foam } else { sea }.with_alpha(0.58));
-        }
-        if let Some((x, y)) = point(now[0]) {
-            f.line((x, 7.), (x, 94.), 1., ink.t.palette.text);
-            f.dot(x, y, 6., ink.t.palette.text);
-            f.dot(x, y, 3.5, ink.t.palette.surface);
         }
     }
 }
