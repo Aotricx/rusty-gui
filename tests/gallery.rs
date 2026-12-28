@@ -736,6 +736,7 @@ fn every_page_audits_in_both_densities(width: u32, compact: bool) {
                 "glance-science",
                 "glance-music",
                 "glance-play",
+                "glance-field",
                 "glance-board",
             ] {
                 let mut host = mount(section, mode, compact);
@@ -1260,6 +1261,7 @@ fn a_demo_on_a_phone_is_as_high_as_its_samples() {
         "glance-science",
         "glance-music",
         "glance-play",
+        "glance-field",
         "glance-board",
     ];
     let mut faults = Vec::new();
@@ -1311,6 +1313,7 @@ fn the_last_glance_shelves_open_on_a_phone_and_a_desktop() {
             ("Science", "Orbital day"),
             ("Music", "Cycle filter source"),
             ("Games", "Cue direction"),
+            ("Field notes", "Next set"),
         ] {
             let mut r = bounds(&mut h, tab);
             if r.right() > width as f32 {
