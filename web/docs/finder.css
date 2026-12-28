@@ -114,6 +114,7 @@ body:has(.tiles) .top { position: relative; }
 [data-size=small] .picture:has(> img:not(.ready))::before {
   border-radius: var(--r-control);
 }
+.tiles [data-shot] { max-width: none; }
 .tiles img:not(.ready) { visibility: hidden; }
 
 @media (min-width: 360px) and (max-width: 40rem) {
@@ -173,7 +174,7 @@ body:has(.tiles) .top { position: relative; }
 .options label:has(:checked) { font-weight: 600; background: var(--selected); border-color: var(--accent); }
 .options label:has(:focus-visible) { outline: var(--ring) solid var(--focus); outline-offset: var(--ring-offset); }
 .choices { align-items: flex-end; }
-.choices output { align-self: center; }
+.choices output { display: flex; align-items: center; min-height: var(--h-touch); }
 @media (max-width: 40rem) {
   .options { width: 100%; }
   .options label { flex: 1; padding-inline: var(--s1); }

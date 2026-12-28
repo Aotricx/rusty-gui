@@ -74,7 +74,7 @@ Add a page by writing Markdown and listing it in `site.txt`. A fenced block with
 
 Add a row in the widget picker in [the builder’s guide](AI-GUIDE.md), then add one expression in [samples.rs](../examples/finder/samples.rs). Put everyday search words in the second argument. Use `sample!` for a regular widget, `control!` if it supports `with_disabled`, or `card!` to use an existing gallery shelf and its sample data. The same list feeds the static pages, the light and dark pictures and the portable preview. Each address is `all-widgets/<lowercase type name>/`.
 
-The index loads nearby pictures as you scroll. A sustained mouse hover or a visible detail preview loads the WebAssembly module. On a touch screen, open a tile to try it. With data saving on, choose **Run live**. Without WebAssembly the text, code, search and pictures still work.
+Readers can browse by topic or search by task or Rust type name. The index loads the pictures in view first and fetches one screen ahead as you scroll. A sustained mouse hover or a visible detail preview loads the WebAssembly module. On a touch screen, open a tile to try it. With data saving on, choose **Run live**. Without WebAssembly the text, code, search and pictures still work.
 
 A normal site build compares the list with rustdoc and checks searches, addresses and pictures. To exercise the generated site in Chromium and WebKit, run the following with Playwright’s browsers installed and `PLAYWRIGHT_CORE` pointing to the installed driver.
 

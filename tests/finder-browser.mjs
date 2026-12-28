@@ -1,7 +1,7 @@
 // PLAYWRIGHT_CORE=… node tests/finder-browser.mjs <built site> [engine] [pictures]
 import { createRequire } from 'node:module';
 import { resolve, join } from 'node:path';
-import { readFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
 
 const driver = createRequire(import.meta.url)(process.env.PLAYWRIGHT_CORE || 'playwright-core');
@@ -67,8 +67,14 @@ async function run(name) {
                 return img.getAttribute('fetchpriority') === 'high' &&
                     getComputedStyle(img.parentElement, '::before').content !== 'none';
             })), 'prioritize the visible outlines and request one screen ahead');
-            if (pictures && name === 'chromium' && width === 390)
-                await page.screenshot({path:join(pictures,'loading390.png')});
+            if (pictures && name === 'chromium' && width === 390) {
+                // A normal screenshot waits for document.fonts.ready, which
+                // waits for the very resources we deliberately hold here.
+                const session = await page.context().newCDPSession(page);
+                const {data} = await session.send('Page.captureScreenshot');
+                writeFileSync(join(pictures,'loading390.png'), Buffer.from(data,'base64'));
+                await session.detach();
+            }
             release();
             await page.waitForFunction(() => document.querySelector('.tiles img').naturalWidth > 0);
             assert.ok(![...loads.keys()].some(key => key.endsWith('.wasm')));
@@ -79,11 +85,18 @@ async function run(name) {
                 const cards = await page.locator('.tiles a').evaluateAll(links =>
                     links.slice(0,6).map(link => link.getBoundingClientRect().top));
                 assert.equal(cards[0], cards[1]);
+                assert.ok(await page.locator('[data-item=Table] img').evaluate(img =>
+                    img.getBoundingClientRect().width > img.parentElement.clientWidth * 1.4),
+                    'show the table heading and first row at a readable scale');
                 assert.ok(cards[5] < 800, 'at least three rows start on screen');
             }
             assert.ok(await page.locator('[data-item=HeartRate] img').evaluate(img =>
                 img.getBoundingClientRect().width >= img.parentElement.clientWidth * 0.99),
                 'fill the picture width with the heart rate');
+            assert.ok(await page.locator('[data-item=PickList] img').evaluate(img => {
+                const width = Number(img.parentElement.dataset.frame.split(' ')[2]);
+                return img.getBoundingClientRect().width * width / 320 > img.parentElement.clientWidth * 0.8;
+            }), 'the dropdown uses most of its card');
             await page.emulateMedia({colorScheme:colorScheme === 'dark' ? 'light' : 'dark'});
             await page.waitForFunction(mode => document.querySelector('.tiles img').src.endsWith(mode+'.webp'),
                 colorScheme === 'dark' ? 'light' : 'dark');

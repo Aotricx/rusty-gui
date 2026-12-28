@@ -107,6 +107,7 @@ function browse() {
     for (const id of ids) get(id).addEventListener('input', () => update(true));
     get('reset').onclick = () => {
         topic = '';
+        get('topics').scrollLeft = 0;
         for (const id of ids) {
             if (flags.includes(id)) get(id).checked = false;
             else if (id === 'size') get(id).querySelector('input').checked = true;
@@ -122,7 +123,11 @@ function browse() {
         if (!filters.hidden && filters.getBoundingClientRect().top < 0) window.scrollTo(0, 0);
     };
     document.addEventListener('rg:theme', stop);
-    window.addEventListener('resize', stop);
+    window.addEventListener('resize', () => {
+        stop();
+        const table = grid.querySelector('[data-item=Table] img');
+        if (table) framePicture(table);
+    });
     get('find').onkeydown = event => {
         if (event.key === 'Enter') grid.firstElementChild?.click();
     };
@@ -236,10 +241,12 @@ function framePicture(img) {
     const box = img.parentElement;
     if (!box.dataset.frame) return;
     const [x,y,w,h,width,height] = box.dataset.frame.split(' ').map(Number);
-    const chart = box.parentElement.dataset.kind === 'Charts';
+    const {kind, item} = box.parentElement.dataset;
+    const whole = kind === 'Charts' || item === 'Companion';
+    const table = item === 'Table' && box.clientWidth < 220;
     const aspect = 3 / 5; // Matches the tile aspect ratio.
-    const view = Math.max(160, w + 12, chart ? h / aspect : 0);
-    const left = x + (w - view) / 2;
+    const view = table ? 196 : Math.max(160, w + 12, whole ? (h + 12) / aspect : 0);
+    const left = table ? x - 6 : x + (w - view) / 2;
     const top = y + Math.min((h - view * aspect) / 2, -6);
     img.style.width = 100 * width / view + '%';
     img.style.height = 100 * height / (view * aspect) + '%';
@@ -250,13 +257,20 @@ function framePicture(img) {
 }
 
 function picture(img, visible) {
-    if (!img.style.width) framePicture(img);
+    if (!img.style.width || img.closest('[data-item=Table]')) framePicture(img);
     const src = img.dataset.shot + '-' + document.documentElement.dataset.mode + '.webp';
     img.setAttribute('fetchpriority', visible ? 'high' : 'low');
     if (img.getAttribute('src') === src) return;
     img.classList.remove('ready');
-    img.onload = () => img.classList.add('ready');
+    // The load event can precede rasterization by several frames on a phone.
+    // Keep the outline until these pixels can be painted, even on a theme flip.
+    img.decoding = visible ? 'sync' : 'async';
     img.src = src;
+    img.decode().then(() => {
+        if (img.getAttribute('src') === src) img.classList.add('ready');
+    }).catch(() => {
+        // A new source cancels the previous decode. Keep the outline on failure.
+    });
 }
 
 // Request the first rows synchronously, including when returning to a search.
