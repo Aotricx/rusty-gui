@@ -14,9 +14,14 @@
 
 #[path = "docs/components.rs"]
 mod components;
+#[path = "docs/finder.rs"]
+mod directory;
+#[path = "finder/mod.rs"]
+mod finder;
 #[allow(dead_code)]
 #[path = "gallery.rs"]
 mod gallery;
+use gallery::glance;
 #[path = "docs/layout.rs"]
 mod layout;
 #[path = "docs/markdown.rs"]
@@ -396,6 +401,7 @@ struct Options {
     base: String,
     url: Option<String>,
     shots: bool,
+    finder_shots: bool,
     draft: bool,
 }
 
@@ -405,6 +411,7 @@ fn options() -> Result<Options, String> {
         base: "/".to_owned(),
         url: None,
         shots: false,
+        finder_shots: false,
         draft: false,
     };
     let mut args = std::env::args().skip(1);
@@ -415,6 +422,7 @@ fn options() -> Result<Options, String> {
             "--base" => options.base = value("--base")?,
             "--url" => options.url = Some(value("--url")?),
             "--shots" => options.shots = true,
+            "--finder-shots" => options.finder_shots = true,
             "--draft" => options.draft = true,
             _ => return Err(format!("unknown argument {arg}")),
         }
@@ -430,13 +438,16 @@ fn options() -> Result<Options, String> {
 
 fn build() -> Result<bool, String> {
     let options = options()?;
-    if options.shots {
-        shots::render(&options.out)?;
+    if options.shots || options.finder_shots {
+        directory::pictures(&options.out)?;
+        if options.shots {
+            shots::render(&options.out)?;
+        }
         return Ok(true);
     }
     let draft = options.draft;
     let repo = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let site = Site {
+    let mut site = Site {
         manifest: Manifest::parse(&read(&repo, "docs/site/site.txt")?)?,
         package: Package::parse(&read(&repo, "Cargo.toml")?),
         stats: Stats::count(&repo),
@@ -447,6 +458,7 @@ fn build() -> Result<bool, String> {
         base: options.base,
         url: options.url,
     };
+    let entries = directory::register(&mut site);
     let mut problems = Vec::new();
     let mut absent = Vec::new();
     // The pages say every built-in theme passes its contrast check. Hold them to it.
@@ -469,6 +481,13 @@ fn build() -> Result<bool, String> {
     let mut pages = Vec::new();
     let mut anchors = Vec::new();
     for page in &site.manifest.pages {
+        if page.path.starts_with(directory::ROOT) {
+            pages.push((
+                site::root_prefix(&page.path),
+                directory::render(&entries, page),
+            ));
+            continue;
+        }
         let source = read(&site.repo, &page.source)?;
         let mut cx = Cx::new(&site, page);
         let rendered = if page.source.ends_with(".md") {

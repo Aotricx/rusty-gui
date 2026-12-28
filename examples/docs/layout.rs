@@ -281,6 +281,12 @@ pub fn document(
          <link rel=\"stylesheet\" href=\"{root}assets/tokens.css\">\n\
          <link rel=\"stylesheet\" href=\"{root}assets/site.css\">\n"
     );
+    if page.path.starts_with(crate::directory::ROOT) {
+        let _ = writeln!(
+            html,
+            r#"<link rel="stylesheet" href="{root}assets/host.css"><link rel="stylesheet" href="{root}assets/finder.css"><script type="module" src="{root}assets/finder.mjs"></script>"#
+        );
+    }
     if rendered.body.contains("data-demo") || rendered.body.contains("data-gallery") {
         let _ = writeln!(
             html,

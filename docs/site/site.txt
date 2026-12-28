@@ -7,7 +7,7 @@
 # Pages listed after a group belong to it. Sources are relative to the repository root.
 
 nav /docs/ Docs
-nav /widgets/ Widgets
+nav /all-widgets/ All widgets
 nav /themes/ Themes
 nav /examples/ Examples
 nav /gallery/ Gallery
@@ -16,6 +16,7 @@ nav /api/rusty_gui/ API
 page / docs/site/home.html
 page /gallery/ docs/site/gallery.html
 page /widgets/ docs/site/widgets.md
+page /all-widgets/ examples/finder/samples.rs
 page /themes/ docs/site/themes.md
 page /examples/ docs/site/examples.md
 page /404.html docs/site/404.html

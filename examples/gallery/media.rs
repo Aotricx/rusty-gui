@@ -14,7 +14,7 @@ use std::{
 mod notes;
 #[path = "../media_player/sample.rs"]
 #[allow(dead_code)]
-mod sample;
+pub(crate) mod sample;
 
 const DOCUMENT: &[u8] = include_bytes!("../pdf_view/lagoon.pdf");
 

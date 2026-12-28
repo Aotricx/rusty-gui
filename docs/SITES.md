@@ -69,3 +69,15 @@ cargo run --example docs -- --out .private/site --draft
 Links between pages are relative, so the directory works at any address. Only the not-found page needs to know where the site lives: pass `--base /docs/` when it is not served from the root. The build fails on a link to a page, section or file that does not exist. `--draft` tolerates missing screenshots, recordings and reference pages.
 
 Add a page by writing Markdown and listing it in `site.txt`. A fenced block with one of these tags becomes a component instead of a listing: `demo`, `shot`, `video`, `cards`, `source`, `widgets`, `sections`, `tokens`, `note`, `tip` and `warning`. Serve the result with a policy that allows same-origin scripts and WebAssembly compilation, as described under [site delivery](PORTABLE.md#site-delivery-and-validation).
+
+### Add an example to All widgets
+
+Add a row in the widget picker in [the builder’s guide](AI-GUIDE.md), then add one expression in [samples.rs](../examples/finder/samples.rs). Put everyday search words in the second argument. Use `sample!` for a regular widget, `control!` if it supports `with_disabled`, or `card!` to use an existing gallery shelf and its sample data. The same list feeds the static pages, the light and dark pictures and the portable preview. Each address is `all-widgets/<lowercase type name>/`.
+
+Readers can browse by topic or search by task or Rust type name. The index loads the pictures in view first and fetches one screen ahead as you scroll. A sustained mouse hover or a visible detail preview loads the WebAssembly module. On a touch screen, open a tile to try it. With data saving on, choose **Run live**. Without WebAssembly the text, code, search and pictures still work.
+
+A normal site build compares the list with rustdoc and checks searches, addresses and pictures. To exercise the generated site in Chromium and WebKit, run the following with Playwright’s browsers installed and `PLAYWRIGHT_CORE` pointing to the installed driver.
+
+```sh
+node tests/finder-browser.mjs .private/site
+```
