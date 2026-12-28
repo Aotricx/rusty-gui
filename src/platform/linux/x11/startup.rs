@@ -187,8 +187,16 @@ impl Conn {
 impl Window {
     /// Marks the first window of the program as the one its start was for, before the window
     /// comes on the screen. Afterwards the start is over, see [`Window::end_start`].
-    pub(super) fn take_start(&self) -> Option<&'static str> {
-        let id = id()?;
+    pub(super) fn take_start(&self, passive: bool) -> Option<&'static str> {
+        const CARDINAL: Xid = 6;
+        let start = id();
+        if passive {
+            // EWMH: zero explicitly requests no focus. A launch token inherited
+            // from the original process does not belong to this window or the next.
+            self.set_property(self.atom(c"_NET_WM_USER_TIME"), CARDINAL, &[0]);
+            return None;
+        }
+        let id = start?;
         let (name, utf8) = (self.atom(c"_NET_STARTUP_ID"), self.atom(c"UTF8_STRING"));
         // SAFETY: Xlib copies the bytes, `len` of them.
         unsafe {
@@ -204,7 +212,6 @@ impl Window {
             );
         }
         if let Some(now) = crate::platform::metrics::display_clock() {
-            const CARDINAL: Xid = 6;
             let at = person_was_here(id, now).into();
             self.set_property(self.atom(c"_NET_WM_USER_TIME"), CARDINAL, &[at]);
         }
@@ -270,11 +277,24 @@ mod tests {
 
     #[test]
     fn letting_go_of_the_key_that_started_a_program_does_not_take_the_keyboard_from_it() {
-        assert_eq!(person_was_here("gnome-shell/App/12-3-box_TIME5000", 9_000), 6_000);
+        assert_eq!(
+            person_was_here("gnome-shell/App/12-3-box_TIME5000", 9_000),
+            6_000
+        );
         // Never in the future, or the next click elsewhere would count as older.
-        assert_eq!(person_was_here("gnome-shell/App/12-3-box_TIME5000", 5_400), 5_400);
-        assert_eq!(person_was_here("a7082893-3d14-42c5-b565-3494802410bb", 9_000), 9_000);
-        assert_eq!(person_was_here("menu_TIME9000", 5_000), 9_000, "another clock");
+        assert_eq!(
+            person_was_here("gnome-shell/App/12-3-box_TIME5000", 5_400),
+            5_400
+        );
+        assert_eq!(
+            person_was_here("a7082893-3d14-42c5-b565-3494802410bb", 9_000),
+            9_000
+        );
+        assert_eq!(
+            person_was_here("menu_TIME9000", 5_000),
+            9_000,
+            "another clock"
+        );
     }
 
     #[test]
