@@ -1,6 +1,6 @@
 // What each widget costs in a browser on a phone.
 //
-//   PLAYWRIGHT_CORE=… node tests/browser-speed.mjs <folder> [chromium|webkit]… [--only name,name] [--json file] [--same | --pages]
+//   PLAYWRIGHT_CORE=… node tests/browser-speed.mjs <folder> [chromium|webkit]… [--only name,name] [--json file] [--same | --pages | --counts]
 //
 // The folder holds one_widget.wasm, host.mjs and scene.mjs, which scripts/speed.sh puts there. The
 // script drives the clock, so sixty pictures of a second take as long as the work in them and a run
@@ -28,6 +28,20 @@ const option = name => {
 };
 const flag = name => args.includes(name) && !!args.splice(args.indexOf(name), 1);
 const only = option('--only').split(',').filter(Boolean), json = option('--json'), same = flag('--same'), pages = flag('--pages');
+// Limits on one moving picture, including first uploads of textures. Count at full
+// resolution with a driven clock so the speed of the build machine cannot decide a pass.
+const counts = flag('--counts');
+const budgets = {
+    // widget: [commands, KiB]
+    sleep: [140, 40],
+    'companion-states': [40, 180],
+    'companion-species': [30, 120],
+    'tear-ticket': [60, 1100],
+    'photo-crop': [90, 1600],
+    'orb-styles': [90, 660],
+    'pottery-wheel': [50, 530],
+    'pottery-clay': [50, 825],
+};
 const [directory, ...engines] = args;
 const dir = resolve(directory);
 const base = 'https://speed.example.test/';
@@ -38,7 +52,7 @@ const SEEN = 30;
 const types = { html: 'text/html', mjs: 'text/javascript', wasm: 'application/wasm' };
 
 /// Runs in the page. It has the calls of the host, a clock of its own and nothing that waits.
-async function setup(program) {
+async function setup([program, count]) {
     const { renderer, paintings, font, news } = await import('./scene.mjs');
     const module = await WebAssembly.compileStreaming(fetch(program));
     const decoder = new TextDecoder(), encoder = new TextEncoder();
@@ -78,10 +92,12 @@ async function setup(program) {
         canvas.width = W * SCALE; canvas.height = H * SCALE;
         const paint = renderer(canvas.getContext('2d', { alpha: false, willReadFrequently: !live }), bytes => decoder.decode(bytes),
             { get: pictures.get, film: () => null });
+        api.rg_canvas_drawings?.();
         api.rg_init(0, 0);
         api.rg_patches?.(patches);
         let flags = api.rg_resize(W, H, SCALE, 1);
         const seen = { pictures: 0, bytes: 0, commands: 0, pixels: 0, module: 0, canvas: 0 };
+        const uploaded = new Set();
         begun = started;
         const draw = () => {
             flags = api.rg_frame();
@@ -93,7 +109,16 @@ async function setup(program) {
             if (parts?.length !== 0) paint(api.memory.buffer, at, size, SCALE, api, null, false, parts);
             seen.canvas += performance.now() - made;
             const view = new DataView(api.memory.buffer, at, size);
-            for (let i = 4; i < size; i += view.getUint32(i + 4, true)) seen.commands++;
+            for (let i = 4; i < size; i += view.getUint32(i + 4, true)) {
+                seen.commands++;
+                if (count && [6, 10].includes(view.getUint32(i, true))) {
+                    const id = view.getFloat32(i + 84, true);
+                    if (id && !uploaded.has(id)) {
+                        uploaded.add(id);
+                        seen.bytes += api.rg_texture_size(id);
+                    }
+                }
+            }
             seen.pictures++;
             seen.bytes += size;
             const all = W * H;
@@ -121,7 +146,7 @@ async function setup(program) {
     };
     // One widget: its first picture, what a finger makes of it, and whether it comes to rest.
     globalThis.measure = async name => {
-        const one = await globalThis.open(name);
+        const one = await globalThis.open(name, { live: !count });
         const { seen, event, step, nodes } = one;
         const result = { name, first: one.first, bytes: seen.bytes, commands: seen.commands };
         // The browser draws what the canvas has got when the script lets it.
@@ -229,14 +254,14 @@ async function run(name) {
             } catch { return route.abort(); }
         });
         await page.goto(base + 'index.html');
-        await page.evaluate(setup, pages ? './portable.wasm' : './one_widget.wasm');
-        if (slowed) await (await page.context().newCDPSession(page)).send('Emulation.setCPUThrottlingRate', { rate: 4 });
+        await page.evaluate(setup, [pages ? './portable.wasm' : './one_widget.wasm', counts]);
+        if (slowed && !counts) await (await page.context().newCDPSession(page)).send('Emulation.setCPUThrottlingRate', { rate: 4 });
         return page;
     }
     let compiled = 0;
     try {
         const tabs = await Promise.all(Array.from({ length: 4 }, open));
-        const all = only.length ? [...only] : pages ? sections()
+        const all = only.length ? [...only] : counts ? Object.keys(budgets) : pages ? sections()
             : (await tabs[0].evaluate(async () => (await globalThis.open('')).names())).split(' ');
         if (pages) compiled = await tabs[0].evaluate(async () => {
             const bytes = await (await fetch('./portable.wasm')).arrayBuffer(), started = performance.now();
@@ -253,6 +278,15 @@ async function run(name) {
                         continue;
                     }
                     const r = await page.evaluate(n => globalThis.measure(n), widget);
+                    if (counts) {
+                        const [commands, kb] = budgets[widget];
+                        console.log(name, widget, Math.ceil(r.drawn), 'commands,', Math.ceil(r.moving / 1024), 'KiB');
+                        if (!r.moved || r.drawn > commands || r.moving > kb * 1024) {
+                            console.error(widget, 'expected motion within', commands, 'commands and', kb, 'KiB');
+                            process.exitCode = 1;
+                        }
+                        continue;
+                    }
                     if (!slowed) for (const k of ['first', 'module', 'canvas', 'mid', 'slow']) r[k] *= 4;
                     results.push(r);
                 } catch (error) { console.error(name, widget, error.message.split('\n')[0]); process.exitCode = 1; }
@@ -267,7 +301,7 @@ async function run(name) {
 const all = {};
 for (const name of same ? ['chromium'] : engines.length ? engines : ['chromium', 'webkit']) all[name] = (await run(name))[1];
 if (json) writeFileSync(json, JSON.stringify(all));
-for (const [name, results] of Object.entries(all)) {
+for (const [name, results] of Object.entries(counts ? {} : all)) {
     if (same) {
         console.log(`${name}: ${results.length} widgets compared, painted in parts ${(100 * results.reduce((n, r) => n + r, 0) / results.length).toFixed(0)} % of the area`);
         continue;

@@ -43,6 +43,7 @@ impl From<(Size, u32, u64, u64)> for CacheKey {
 #[derive(Default, Debug)]
 pub struct GeometryCache {
     entry: RefCell<Option<(CacheKey, Arc<Geometry>)>>,
+    paths: RefCell<Option<(CacheKey, Arc<crate::scene::ImageData>)>>,
     hits: Cell<u64>,
     misses: Cell<u64>,
 }
@@ -76,9 +77,34 @@ impl GeometryCache {
         self.entry.replace(Some((key, geometry.clone())));
         geometry
     }
+    /// Keep the compact drawing, just as a raster host keeps the pixels.
+    pub(crate) fn paths(
+        &self,
+        key: CacheKey,
+        scale: f32,
+        build: impl FnOnce(&mut Frame),
+    ) -> Arc<crate::scene::ImageData> {
+        if let Some((known, image)) = &*self.paths.borrow() {
+            if *known == key {
+                return image.clone();
+            }
+        }
+        let mut frame = Frame::new(key.size, scale);
+        build(&mut frame);
+        let image = if let Some(paths) = frame.browser_paths() {
+            Arc::new(crate::scene::ImageData::drawing(
+                crate::platform::portable::drawing::Drawing::Paths(paths),
+            ))
+        } else {
+            frame.into_geometry().image()
+        };
+        self.paths.replace(Some((key, image.clone())));
+        image
+    }
     /// Drops the retained entry without resetting lifetime counters.
     pub fn clear(&self) {
         self.entry.replace(None);
+        self.paths.replace(None);
     }
     /// Number of builds avoided.
     pub fn hits(&self) -> u64 {

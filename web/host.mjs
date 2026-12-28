@@ -154,6 +154,7 @@ export async function mount(root,url,{route='',dark=false,compact,onActivity,onE
     api.rg_reduced_transparency?.(+solid.matches);
     api.rg_contrast?.(+contrast.matches);
     if(!write(route,api.rg_route)) throw Error('Route too long');
+    api.rg_canvas_drawings?.();
     api.rg_init(+dark,+motion.matches);
     api.rg_access_beyond?.(1);
     const events=new AbortController();

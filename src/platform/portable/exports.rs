@@ -53,6 +53,11 @@ macro_rules! export_portable {
             ) {
                 $crate::platform::portable::connect(request, media, wake);
             }
+            #[cfg(target_arch = "wasm32")]
+            #[unsafe(no_mangle)]
+            extern "C" fn rg_canvas_drawings() {
+                $crate::platform::portable::enable_canvas_drawings();
+            }
             #[unsafe(no_mangle)]
             extern "C" fn rg_init(dark: i32, reduced: i32) {
                 set_measure(Some(measure));

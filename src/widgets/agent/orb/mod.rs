@@ -552,6 +552,7 @@ impl Orb {
         };
         let calm = 1. - self.look.flat;
         let seen = 1. - self.look.sign;
+        let mut dots = c.browser_draws().then(|| Vec::with_capacity(count * 16));
         for back in [true, false] {
             for i in 0..count {
                 // Points a golden angle apart cover a ball evenly.
@@ -578,12 +579,27 @@ impl Orb {
                 let crest = (0.5 + 0.5 * ripple).powi(2) * calm;
                 let swell = 0.75 + 0.75 * crest + 1.1 * self.shown_bands[band] * calm;
                 let swell = swell + 0.3 * sound[1] * calm;
-                c.fill_circle(
-                    Point::new(center.x + x * r * push, center.y - y * r * push),
-                    size * (0.45 + 0.95 * depth) * swell,
-                    ink.with_alpha(seen),
-                );
+                let at = Point::new(center.x + x * r * push, center.y - y * r * push);
+                let radius = size * (0.45 + 0.95 * depth) * swell;
+                let color = ink.with_alpha(seen);
+                if let Some(bytes) = &mut dots {
+                    for v in [at.x, at.y, radius] {
+                        bytes.extend_from_slice(&v.to_le_bytes());
+                    }
+                    bytes.extend([color.b, color.g, color.r, color.a]);
+                } else {
+                    c.fill_circle(at, radius, color);
+                }
             }
+        }
+        if let Some(dots) = dots {
+            let reach = r * 1.25 + size * 5.;
+            let area = Rect::new(center.x - reach, center.y - reach, reach * 2., reach * 2.);
+            c.drawing(
+                crate::platform::portable::drawing::Drawing::Dots(dots),
+                area,
+                1.,
+            );
         }
     }
     /// The sign of the state, in a square of `side` around `center`.
