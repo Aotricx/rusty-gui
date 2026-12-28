@@ -310,7 +310,18 @@ impl SleepNight {
             let rows = ((bottom - top) * scale).round() as usize;
             let piece = Rect::new(x, top, thread, bottom - top);
             let mut step = 0;
-            reading::stripes(c, piece, (rows, true), |row| {
+            let colors = tones.map(|v| [v.r, v.g, v.b, v.a]);
+            let key = (
+                colors,
+                [paper.r, paper.g, paper.b, paper.a],
+                from.min(to),
+                from.max(to),
+                top.to_bits(),
+                bottom.to_bits(),
+                scale.to_bits(),
+                pull.to_bits(),
+            );
+            reading::column(c, piece, rows, key, |row| {
                 let middle = top + (row as f32 + 0.5) / scale;
                 while step + 1 < steps as usize
                     && middle >= snap(top + (bottom - top) * (step + 1) as f32 / steps)
