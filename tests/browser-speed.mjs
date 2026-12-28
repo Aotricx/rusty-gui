@@ -33,15 +33,19 @@ const only = option('--only').split(',').filter(Boolean), json = option('--json'
 const counts = flag('--counts');
 const budgets = {
     // widget: [commands, KiB]
-    sleep: [140, 40],
-    'companion-states': [40, 180],
-    'companion-species': [30, 120],
-    'tear-ticket': [60, 1100],
-    'photo-crop': [90, 1600],
-    'orb-styles': [90, 660],
-    'pottery-wheel': [50, 530],
-    'pottery-clay': [50, 825],
+    sleep: [95, 24],
+    contrast: [20, 560],
+    'companion-states': [25, 65],
+    'companion-species': [20, 55],
+    'tear-ticket': [40, 120],
+    'photo-crop': [70, 50],
+    'orb-styles': [40, 630],
+    'pottery-wheel': [45, 540],
+    'pottery-clay': [45, 840],
 };
+if (counts && (same || pages || only.some(name => !Object.hasOwn(budgets, name)))) {
+    throw Error('--counts needs a widget with a budget and cannot be combined with --same or --pages');
+}
 const [directory, ...engines] = args;
 const dir = resolve(directory);
 const base = 'https://speed.example.test/';

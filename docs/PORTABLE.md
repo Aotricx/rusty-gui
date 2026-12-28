@@ -339,9 +339,22 @@ The driver serves the generated files from memory in isolated contexts,
 checks the section menu and each deep link, and tests fallback behavior.
 A WebKit engine run does not cover the Safari application or its device UI.
 
-`PLAYWRIGHT_CORE=… ./scripts/speed.sh` measures every widget on a slowed phone in about a minute,
-once it is built: the time and the commands of a picture while a finger moves it, what it paints at
-rest, and its first picture. With `--same` it compares painting in parts with painting whole.
+`PLAYWRIGHT_CORE=… ./scripts/speed.sh` measures each widget at phone width. It reports the cost
+of the first picture, pictures drawn at rest and the average cost of a picture during interaction.
+Chromium slows the processor four times. WebKit times are multiplied by four after the run, so the
+widget can choose a different level of detail. Use `--json file` to keep both the widget time and the
+canvas time. Add them for the frame time. With `--same` the script compares painting in parts with
+painting whole in Chromium.
+
+Run `PLAYWRIGHT_CORE=… ./scripts/speed.sh .private/speed --counts` to check the drawing budgets.
+It drives the same interactions at full detail with a fixed clock. It checks average commands and bytes
+per moving picture, counting each new texture once, including its pixels. A texture uploaded before
+the gesture costs no more bytes during the gesture. Timing alone never fails this check.
+
+The browser host calls the optional Wasm export `rg_canvas_drawings` before `rg_init` to accept
+groups of curves, turned textures and groups of dots (commands 9, 10 and 11). Keep `host.mjs` and
+`scene.mjs` together when updating. Earlier hosts and the native mobile platforms continue to get
+the original stream without opting in.
 
 The ordinary run checks the static page at multiple widths and font sizes,
 plus canvas input, composition, keyboard navigation, scrolling and unmount.
