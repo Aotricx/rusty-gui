@@ -31,7 +31,6 @@ impl SwimSet {
 fn swimmer(f: &mut Field<'_, '_>, ink: Tones<'_>) {
     let white = ink.white();
     let deep = tone(ink, 0, 0.33);
-    let buoy = tone(ink, 1, 0.77);
     // A swimmer and the wake behind the kick.
     for side in [-1., 1.] {
         for i in 0..4 {
@@ -59,9 +58,7 @@ fn swimmer(f: &mut Field<'_, '_>, ink: Tones<'_>) {
     f.line((31., 39.), (47., 42.), 4., skin);
     f.line((12., 57.), (2., 65.), 5., skin);
     f.line((2., 65.), (-14., 61.), 4., skin);
-    f.dot(19., 50., 7., deep);
-    f.dot(20., 49., 6., buoy);
-    f.line((22., 44.), (22., 54.), 1.6, deep);
+    f.dot(20., 50., 7., white);
 }
 
 face!(
@@ -78,6 +75,9 @@ impl SwimSession {
             .filter(|(_, v)| v.completed > 0 && v.split_seconds > 0 && v.pool_metres > 0)
             .min_by_key(|(_, v)| u64::from(v.split_seconds) * 1000000 / u64::from(v.pool_metres))
             .map(|(i, _)| i)
+    }
+    fn pool(&self) -> Rect {
+        left(self.picture, self.picture.width * 0.65)
     }
     fn lanes(&self, t: &Theme) -> Rect {
         let r = self.picture;
@@ -125,11 +125,12 @@ impl Face for SwimSession {
         self.state.track = if self.large() {
             hit
         } else {
-            let width = hit
+            let strip = if self.small() { hit } else { self.pool() };
+            let width = strip
                 .width
                 .min(self.readings.len() as f32 * ctx.theme.spacing.s3);
             Rect::new(
-                hit.center().x - width * 0.5,
+                strip.center().x - width * 0.5,
                 hit.bottom() - ctx.theme.control_heights.touch,
                 width,
                 ctx.theme.control_heights.touch,
@@ -284,7 +285,7 @@ impl Face for SwimSession {
             }
             return;
         }
-        let foot = bottom(r, s.s3);
+        let foot = bottom(self.state.track, s.s3);
         dots(c, foot, self.index, n, t);
         let area = top(r, r.height - foot.height);
         let a = color(v);
@@ -333,7 +334,7 @@ impl Face for SwimSession {
             let lane = Rect::new(
                 r.x,
                 head.bottom() + s.s1,
-                r.width * 0.65,
+                self.pool().width,
                 (area.height - head.height - s.s2).max(0.),
             );
             let pace = right(area, r.width * 0.32);
@@ -495,12 +496,21 @@ impl Face for DailyWord {
         }
         c.push_clip(leaf);
         let small = self.small();
+        let r = if self.large() {
+            r.inset(Insets::symmetric(0., s.s2))
+        } else {
+            r
+        };
         let info = top(r, l + s.s1);
         let streak = format!("{} days", v.streak);
         if small {
             note(c, info, &self.name, t, 0.5);
         } else {
-            let inset = info.inset(Insets::symmetric(s.s3, 0.));
+            let inset = if self.large() {
+                info.inset(Insets::symmetric(s.s3, 0.))
+            } else {
+                info
+            };
             note(
                 c,
                 left(inset, inset.width * 0.55),
@@ -511,7 +521,13 @@ impl Face for DailyWord {
             note(c, right(inset, inset.width * 0.44), &streak, t, 1.);
         }
         let main = if back { &v.meaning } else { &v.word };
-        let foot = if small { l + s.s2 } else { 2. * l + s.s2 };
+        let foot = if small {
+            l + s.s2
+        } else if self.large() {
+            2. * l + s.s1
+        } else {
+            2. * l + s.s2
+        };
         let middle = Rect::new(
             r.x,
             info.bottom(),
@@ -554,7 +570,7 @@ impl Face for DailyWord {
         c.pop_clip();
         if self.large() {
             let whole = room(&self.card, t);
-            let caption = Rect::new(whole.x, r.bottom() + s.s1, r.width, l + s.s2);
+            let caption = Rect::new(whole.x, self.picture.bottom() + s.s1, r.width, l + s.s2);
             note(c, left(caption, r.width * 0.5), "This week", t, 0.);
             note(c, right(caption, r.width * 0.5), "Turn card ↻", t, 1.);
             let rest = bottom(whole, whole.bottom() - caption.bottom());

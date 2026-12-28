@@ -304,7 +304,8 @@ fn touching_the_last_dot_or_swiping_selects_the_requested_swim_set() {
         let mut f = finger::Finger::new(field::swim(), feel);
         f.app.resize(340., 160., 2., true);
         f.app.frame();
-        f.tap(188., 138.);
+        // The fourth dot sits just right of the centre of the pool.
+        f.tap(134., 138.);
         assert_eq!(f.app.host.widget.take_change(), Some(3));
         f.down(90., 80.);
         f.drag(70., 0., 5);
