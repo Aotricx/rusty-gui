@@ -580,8 +580,29 @@ impl<W: Widget> PortableHost<W> {
         (i32::from(self.dirty) * 2)
             | (i32::from(tick) * 4)
             | (i32::from(self.caret.is_some()) * 8)
-            | (i32::from(tick && !touch && self.host.rests()) * 32)
+            | (i32::from(tick && !touch && self.waits()) * 32)
     }
+    /// Whether the next tick can wait: nothing moves, or what moves asked for a slow pace.
+    fn waits(&self) -> bool {
+        self.host.rests()
+            || self
+                .host
+                .tick_interval_ms()
+                .is_some_and(|ms| ms >= Self::SHORTEST_MS)
+    }
+    /// How many milliseconds a host may wait before the next tick while the flags say 4 and 32:
+    /// nothing moves, and what waits asked for no more than this ([`Widget::tick_interval_ms`]).
+    /// At least 40 and at most 1000.
+    #[must_use]
+    pub fn rest_ms(&self) -> i32 {
+        const LONG: f32 = 1000.;
+        let asked = self.host.tick_interval_ms();
+        asked
+            .unwrap_or(super::REST_MS)
+            .clamp(Self::SHORTEST_MS, LONG) as i32
+    }
+    /// The shortest pace worth a pause: a browser comes back with the frame after it.
+    const SHORTEST_MS: f32 = 40.;
     /// Updates dimensions without replacing the widget tree.
     pub fn resize(&mut self, width: f32, height: f32, scale: f32, compact: bool) -> i32 {
         if ![width, height, scale]

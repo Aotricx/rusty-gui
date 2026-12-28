@@ -719,6 +719,24 @@ test('an application that was scrolled away stands still, and shows once what is
     f.app.destroy();
 });
 
+test('a page where something only waits sleeps as long as it may', async t => {
+    const waits=[], ticks=[];
+    let flags=4|32;
+    const f=await fixture(t,()=>flags,{},undefined,{
+        rg_event:(kind,x,y,dt)=>{if(kind===0)ticks.push(dt);return flags;},rg_frame:()=>flags,rg_data:()=>16,rg_size:()=>4,rg_access_revision:()=>-1,rg_rest_ms:()=>900,
+    });
+    const later=globalThis.setTimeout, now=globalThis.requestAnimationFrame;
+    t.after(()=>{globalThis.setTimeout=later;globalThis.requestAnimationFrame=now;});
+    let ring, frame, time=1;
+    globalThis.setTimeout=(work,ms)=>{waits.push(ms);ring=()=>{time+=ms;work();frame(time+=16);};return 1;};
+    globalThis.requestAnimationFrame=work=>{frame=work;return 1;};
+    for(const hidden of [true,false]){document.hidden=hidden;document.handlers.visibilitychange();}
+    ring();ring();
+    assert.deepEqual(waits,[900,900,900]);
+    assert.equal(ticks.at(-1),916,'the time that went by is told');
+    f.app.destroy();
+});
+
 test('a hidden page rests, and is painted whole when somebody looks again', async t => {
     const asked=[];
     let frames=0;

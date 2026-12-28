@@ -881,3 +881,50 @@ fn no_card_asks_more_of_a_phone_than_it_can_do_in_a_frame() {
     }
     assert!(over.is_empty(), "too much for a phone: {over:?}");
 }
+
+/// The page of a clock or of a card that looks again in a minute was woken eleven times a second.
+#[test]
+fn a_host_may_wait_as_long_as_the_slowest_pace_a_widget_asks_for() {
+    struct Paced(WidgetId, f32);
+    impl Widget for Paced {
+        fn id(&self) -> WidgetId {
+            self.0
+        }
+        fn layout(&mut self, r: Rect, _: &UiContext<'_>) -> LayoutNode {
+            LayoutNode::new(self.0, "Paced", WidgetRole::Surface, r)
+        }
+        fn measure(&self, c: Constraints, _: &UiContext<'_>) -> Size {
+            Size::new(c.max_width, c.max_height)
+        }
+        fn paint(&self, _: &mut Canvas<'_>, _: &UiContext<'_>) {}
+        fn wants_tick(&self) -> bool {
+            true
+        }
+        fn tick_interval_ms(&self) -> Option<f32> {
+            Some(self.1)
+        }
+        fn handle_event(&mut self, e: &Event, _: &UiContext<'_>) -> EventResponse {
+            EventResponse {
+                needs_repaint: matches!(e, Event::Tick { .. }),
+                request_tick: true,
+                ..EventResponse::IGNORED
+            }
+        }
+    }
+    for (asks, slow, rest) in [
+        (16., 0, 40),
+        (50., 32, 50),
+        (100., 32, 100),
+        (60_000., 32, 1000),
+    ] {
+        let mut app = PortableHost::new(Paced(WidgetId::next(), asks), Theme::default_dark());
+        app.resize(100., 100., 1., false);
+        app.frame();
+        app.event(0, 0., 0., asks, 0., 0);
+        assert_eq!(
+            (app.frame() & 36, app.rest_ms()),
+            (4 | slow, rest),
+            "{asks}"
+        );
+    }
+}
