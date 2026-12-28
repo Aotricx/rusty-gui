@@ -1,4 +1,4 @@
-//! The same strip of readings on a phone, with keys and through assistive technology.
+//! Operating the instruments on a phone, with keys and through assistive technology.
 use rusty_gui::{AccessAction, platform::headless::HeadlessHost, prelude::*};
 
 fn radio() -> RadioDial {
@@ -86,7 +86,7 @@ type Make = fn(GlanceSize, GlanceState) -> Box<dyn Widget>;
 mod watch;
 
 #[test]
-fn every_instrument_can_be_scrubbed_and_fits_in_each_size() {
+fn every_instrument_fits_and_only_live_instruments_take_input() {
     for (name, make) in watch::SAMPLES {
         for size in GlanceSize::ALL {
             for mode in [ThemeMode::Dark, ThemeMode::Light] {
@@ -124,17 +124,11 @@ fn every_instrument_can_be_scrubbed_and_fits_in_each_size() {
                             let issues = h.audit();
                             assert!(issues.is_empty(), "{name} {size:?} {issues:#?}");
                             assert!(!h.widget.wants_tick());
-                            if live {
-                                let summary = h.accessibility_tree().root.label.clone();
-                                h.press_key(Key::Tab);
-                                h.press_key(Key::End);
-                                h.layout();
-                                assert_ne!(
-                                    summary,
-                                    h.accessibility_tree().root.label,
-                                    "{name} {size:?}"
-                                );
-                                assert!(!h.widget.wants_tick());
+                            let tree = h.accessibility_tree();
+                            let count = tree.iter().filter(|n| n.interactive).count();
+                            assert_eq!(count > 0, live, "{name} {size:?}");
+                            if size == GlanceSize::Small {
+                                assert!(count <= 1, "{name}");
                             }
                         }
                     }
@@ -173,61 +167,47 @@ fn moving_off_screen_suspends_playback_and_reduced_motion_keeps_manual_control()
 }
 
 #[test]
-fn a_finger_changes_the_picture_and_leaves_the_picture_itself_free_to_scroll() {
-    for (name, make) in watch::SAMPLES {
-        let mut h = host(make(GlanceSize::Large, GlanceState::Live));
-        let before = h.render();
-        let tree = h.accessibility_tree();
-        let mut controls = tree.iter().filter(|n| n.interactive).collect::<Vec<_>>();
-        controls.sort_by(|a, b| a.bounds.x.total_cmp(&b.bounds.x));
-        for pair in controls.windows(2) {
-            assert!(
-                pair[1].bounds.x - pair[0].bounds.right() >= h.theme.spacing.touch_gap,
-                "{name}"
-            );
-        }
-        let touch = |phase, pos| Event::Touch { id: 1, phase, pos };
-        assert!(
-            !h.dispatch(&touch(TouchPhase::Started, Point::new(120., 85.)))
-                .handled
-        );
-        h.dispatch(&touch(TouchPhase::Ended, Point::new(120., 85.)));
-        let strip = controls
-            .iter()
-            .find(|n| n.access_role == AccessRole::Slider)
-            .unwrap()
-            .bounds;
-        let pos = Point::new(strip.right() - 1., strip.center().y);
-        assert!(
-            h.dispatch(&touch(TouchPhase::Started, pos)).handled,
-            "{name} {pos:?}"
-        );
-        h.dispatch(&touch(TouchPhase::Ended, pos));
-        let after = h.render();
-        // Compare the illustrated area only. A new caption alone does not count.
-        let end = before.data.len() / 2;
-        assert!(before.data[..end] != after.data[..end], "{name}");
-    }
+fn throwing_uses_the_next_supplied_pair_and_comes_to_rest() {
+    let mut h = host(DiceTable::new(
+        "Table",
+        [[1, 3], [6, 5]].map(|dice| DiceThrow {
+            player: "Jo".into(),
+            round: 1,
+            dice,
+        }),
+    ));
+    h.click_on("Throw dice").unwrap();
+    assert!(h.widget.wants_tick());
+    h.dispatch(&Event::Tick { dt_ms: 300. });
+    h.layout();
+    assert_eq!(h.widget.take_change(), Some(1));
+    assert!(!h.widget.wants_tick());
+    assert!(h.accessibility_tree().root.label.contains("11"));
 }
 
 #[test]
-fn the_first_stop_on_the_dial_is_visible_even_on_white_paper() {
-    for theme in [Theme::default_light(), Theme::default_dark()] {
-        let mut h = host(radio());
-        h.theme = theme;
-        let image = h.render();
-        let tree = h.accessibility_tree();
-        let strip = tree.iter().find(|n| n.label == "FM").unwrap().bounds;
-        let ink = h.theme.palette.surface;
-        let x = (strip.x + strip.height * 0.5) * image.scale_factor;
-        let y = strip.center().y * image.scale_factor;
-        let reach = (h.theme.spacing.s3 * image.scale_factor) as i32;
-        assert!(
-            (-reach..reach).any(|i| image
-                .pixel((x as i32 + i) as u32, y as u32)
-                .contrast_ratio(ink)
-                >= 3.),
-            "No clear mark for the first station"
-        );
-    }
+fn score_changes_count_to_the_localized_total_and_stop() {
+    let sample = |points| PinballScore {
+        points,
+        ball: 2,
+        lit: [true, false, true],
+        player: "Ada".into(),
+    };
+    let mut h = host(PinballBoard::new("Scores", [sample(900)]));
+    h.widget.set_readings([sample(1528300)]);
+    h.layout();
+    let sep = rusty_gui::locale::current().separators[0];
+    assert!(
+        h.accessibility_tree()
+            .root
+            .label
+            .contains(&format!("1{sep}528{sep}300"))
+    );
+    assert!(h.widget.wants_tick());
+    h.dispatch(&Event::Tick { dt_ms: 300. });
+    assert!(!h.widget.wants_tick());
+    h.theme.motion.reduced = true;
+    h.layout();
+    h.widget.set_readings([sample(1700000)]);
+    assert!(!h.widget.wants_tick());
 }

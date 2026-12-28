@@ -154,8 +154,6 @@ impl WatchReading for LockerPickup {
     }
 }
 
-/// A pair of dice on felt, with a history of reported throws.
-pub type DiceTable = WatchCard<DiceThrow>;
 /// One result in a tabletop game.
 #[derive(Clone, Debug)]
 pub struct DiceThrow {
@@ -166,7 +164,7 @@ pub struct DiceThrow {
     /// Values of the two dice, each 1 to 6.
     pub dice: [u8; 2],
 }
-impl WatchReading for DiceThrow {
+impl DiceThrow {
     fn lines(&self) -> [String; 3] {
         let value = if self.dice.iter().all(|d| (1..=6).contains(d)) {
             format!("Total {}", self.dice[0] + self.dice[1])
@@ -175,7 +173,7 @@ impl WatchReading for DiceThrow {
         };
         [value, self.player.clone(), format!("Round {}", self.round)]
     }
-    fn draw(&self, c: &mut Canvas<'_>, r: Rect, t: &Theme, card: &GlanceCard) {
+    fn draw(&self, c: &mut Canvas<'_>, r: Rect, t: &Theme, card: &GlanceCard, turn: f32) {
         let ink = Tones::new(t, card);
         let (dark, white) = (ink.night(), ink.white());
         let felt = tone(ink, 2, 0.43);
@@ -196,7 +194,15 @@ impl WatchReading for DiceThrow {
             .into_iter()
             .zip([(-26., 39., white, dark), (23., 56., red, white)])
         {
-            let rotate = if x < 0. { -0.24_f32 } else { 0.32 };
+            let side = if x < 0. { -1. } else { 1. };
+            let lift = (turn * TAU * 0.5).sin();
+            let rotate = if x < 0. { -0.24_f32 } else { 0.32 } + turn * TAU * side;
+            let n = if turn > 0. {
+                1 + (n as u16 + (turn * 12.) as u16) % 6
+            } else {
+                n as u16
+            };
+            let (x, y) = (x + side * lift * 9., y - lift * (12. + side * 5.));
             let path = "M-15 -20 H15 Q20 -20 20 -15 V15 Q20 20 15 20 H-15 Q-20 20 -20 15 V-15 Q-20 -20 -15 -20Z";
             for (dy, color) in [
                 (10., dark.with_alpha(0.33)),
@@ -233,8 +239,6 @@ impl WatchReading for DiceThrow {
     }
 }
 
-/// A backglass and a miniature playfield for each player.
-pub type PinballBoard = WatchCard<PinballScore>;
 /// A player's score and progress in a game.
 #[derive(Clone, Debug)]
 pub struct PinballScore {
@@ -247,12 +251,16 @@ pub struct PinballScore {
     /// Which of the three bumpers are lit, left to right.
     pub lit: [bool; 3],
 }
-impl WatchReading for PinballScore {
+impl PinballScore {
     fn lines(&self) -> [String; 3] {
         [
-            self.points.to_string(),
+            score(self.points),
             self.player.clone(),
-            format!("Ball {}", self.ball),
+            format!(
+                "Ball {} · {} bonus",
+                self.ball,
+                self.lit.iter().filter(|v| **v).count()
+            ),
         ]
     }
     fn draw(&self, c: &mut Canvas<'_>, r: Rect, t: &Theme, card: &GlanceCard) {
@@ -317,7 +325,265 @@ impl WatchReading for PinballScore {
                 );
             }
         }
+        for i in 0..3 {
+            let x = i as f32 * 8. - 8.;
+            f.dot(x, 40., 3., dark);
+            if self.ball as i32 > i {
+                f.dot(x, 40., 2., gold);
+            }
+        }
         f.dot(-17., 70., 5., ink.steel(0.5));
         f.dot(-18., 69., 3., white);
+    }
+}
+
+#[derive(Default)]
+struct Throw {
+    remaining: f32,
+    history: Vec<usize>,
+}
+face!(
+    DiceTable,
+    DiceThrow,
+    Throw,
+    "Throw the caller's pair of dice by pressing or flicking across the felt."
+);
+impl Face for DiceTable {
+    fn summary(&self) -> String {
+        self.readings[self.index].lines().join(", ")
+    }
+    fn arrange(&mut self, ctx: &UiContext<'_>) {
+        let r = self.area;
+        let s = ctx.theme.spacing;
+        self.picture = if self.small() {
+            top(r, r.height - s.s6)
+        } else if self.large() {
+            top(r, r.height * 0.55)
+        } else {
+            left(r, r.width * 0.56)
+        };
+        self.controls
+            .add(0, self.picture, "Throw dice", Deed::Pull, true);
+        let grip = self.picture.inset(Insets::all(s.s4));
+        self.controls.grip(grip);
+    }
+    fn act(&mut self, a: Act) {
+        if matches!(a, Act::Drop(_) | Act::Press(_)) {
+            self.state.history.insert(0, self.index);
+            self.state.history.truncate(3);
+            self.index = (self.index + 1) % self.readings.len();
+            self.change = Some(self.index);
+            self.state.remaining = self.duration;
+        }
+    }
+    fn refresh(&mut self) {
+        self.state = Throw::default();
+    }
+    fn moving(&self) -> bool {
+        self.state.remaining > 0.
+    }
+    fn settle(&mut self) {
+        self.state.remaining = 0.;
+    }
+    fn advance(&mut self, dt: f32) -> bool {
+        self.state.remaining = (self.state.remaining - dt).max(0.);
+        true
+    }
+    fn paint_face(&self, c: &mut Canvas<'_>, ctx: &UiContext<'_>) {
+        let t = ctx.theme;
+        let s = t.spacing;
+        let item = &self.readings[self.index];
+        let [sum, who, round] = item.lines();
+        let turn = self.state.remaining / self.duration.max(1.);
+        self.card.paint_picture(c, self.picture, None, t, |c, r| {
+            item.draw(c, r, t, &self.card, turn)
+        });
+        let r = self.area;
+        if self.small() {
+            value(c, bottom(r, s.s6), &sum, t, 0.5);
+            return;
+        }
+        if self.large() {
+            let band = bottom(r, r.height - self.picture.height - s.s2);
+            let line = top(band, s.s8);
+            title(c, left(line, line.width * 0.42), &sum, t, 0.);
+            note(
+                c,
+                right(line, line.width * 0.55),
+                &format!("{who}  ·  {round}"),
+                t,
+                1.,
+            );
+            let tray = bottom(band, band.height - s.s8 - s.s2);
+            for i in 0..3 {
+                let box_r = column(tray, i, 3, s.s2);
+                tile(c, box_r, false, t);
+                if let Some(k) = self.state.history.get(i) {
+                    let old = &self.readings[*k];
+                    note(c, top(box_r, s.s6), &old.player, t, 0.5);
+                    value(
+                        c,
+                        box_r,
+                        &format!("{} + {}", old.dice[0], old.dice[1]),
+                        t,
+                        0.5,
+                    );
+                    note(c, bottom(box_r, s.s6), &old.lines()[0], t, 0.5);
+                } else {
+                    note(c, box_r, &format!("−{}", i + 1), t, 0.5);
+                }
+            }
+        } else {
+            let panel = right(r, r.width - self.picture.width - s.s2);
+            note(c, top(panel, s.s8), &round, t, 0.5);
+            title(c, panel, &sum, t, 0.5);
+            value(c, bottom(panel, s.s8), &who, t, 0.5);
+        }
+    }
+}
+
+fn score(n: u32) -> String {
+    crate::widgets::figures::write_number(n.into(), 0, crate::locale::current().separators)
+}
+#[derive(Default)]
+struct Reels {
+    from: u32,
+    remaining: f32,
+}
+face!(
+    PinballBoard,
+    PinballScore,
+    Reels,
+    "A backglass with counting reels, ball lamps and a scoreboard for each player."
+);
+impl PinballBoard {
+    fn displayed(&self) -> u32 {
+        let n = self.readings[self.index].points;
+        let k = (self.state.remaining / self.duration.max(1.)) as f64;
+        (n as f64 + (self.state.from as f64 - n as f64) * k * k).round() as u32
+    }
+    fn players(&self) -> std::ops::Range<usize> {
+        let page = if self.large() { 3 } else { 2 };
+        let start = self.index / page * page;
+        start..(start + page).min(self.readings.len())
+    }
+    fn scores(&self, t: &Theme) -> Rect {
+        let r = self.area;
+        if self.large() {
+            bottom(r, t.spacing.s8 * 2.)
+        } else {
+            bottom(
+                right(r, r.width - self.picture.width - t.spacing.s2),
+                r.height - t.spacing.s8,
+            )
+        }
+    }
+}
+impl Face for PinballBoard {
+    fn summary(&self) -> String {
+        self.readings[self.index].lines().join(", ")
+    }
+    fn refresh(&mut self) {
+        if self.selected().is_some() {
+            self.state.from = self.displayed();
+            self.state.remaining = self.duration;
+        }
+    }
+    fn moving(&self) -> bool {
+        self.state.remaining > 0. && self.state.from != self.readings[self.index].points
+    }
+    fn settle(&mut self) {
+        self.state.remaining = 0.;
+    }
+    fn advance(&mut self, dt: f32) -> bool {
+        self.state.remaining = (self.state.remaining - dt).max(0.);
+        true
+    }
+    fn arrange(&mut self, ctx: &UiContext<'_>) {
+        let t = ctx.theme;
+        let r = self.area;
+        self.picture = if self.small() {
+            top(r, r.height - t.spacing.s6)
+        } else if self.large() {
+            top(r, r.height - 3. * t.spacing.s8 - t.spacing.s2)
+        } else {
+            left(r, r.width * 0.55)
+        };
+        if self.readings.len() > 1 {
+            self.controls
+                .add(0, self.picture, "Next player", Deed::Press, true);
+        }
+        if !self.small() {
+            let pane = self.scores(t);
+            for (n, i) in self.players().enumerate() {
+                let player = &self.readings[i];
+                let gap = t.spacing.touch_gap;
+                let r = if self.large() {
+                    column(pane, n, self.players().len(), gap)
+                } else {
+                    row(pane, n, self.players().len(), gap)
+                };
+                self.controls.add(
+                    i + 1,
+                    r,
+                    player.lines().join(", "),
+                    Deed::Pick(i == self.index),
+                    true,
+                );
+            }
+        }
+    }
+    fn act(&mut self, a: Act) {
+        if let Act::Press(k) = a {
+            let to = if k == 0 {
+                (self.index + 1) % self.readings.len()
+            } else {
+                k - 1
+            };
+            if to != self.index {
+                self.state.from = 0;
+                self.state.remaining = self.duration;
+                self.index = to;
+                self.change = Some(to);
+            }
+        }
+    }
+    fn paint_face(&self, c: &mut Canvas<'_>, ctx: &UiContext<'_>) {
+        let t = ctx.theme;
+        let mut item = self.readings[self.index].clone();
+        item.points = self.displayed();
+        self.card.paint_picture(c, self.picture, None, t, |c, r| {
+            item.draw(c, r, t, &self.card)
+        });
+        let r = self.area;
+        if self.small() {
+            value(c, bottom(r, t.spacing.s6), &score(item.points), t, 0.5);
+            return;
+        }
+        let pane = self.scores(t);
+        let heading = Rect::new(pane.x, pane.y - t.spacing.s8, pane.width, t.spacing.s8);
+        note(c, heading, &item.lines()[2], t, 0.5);
+        for (n, i) in self.players().enumerate() {
+            let gap = t.spacing.touch_gap;
+            let r = if self.large() {
+                column(pane, n, self.players().len(), gap)
+            } else {
+                row(pane, n, self.players().len(), gap)
+            };
+            let player = &self.readings[i];
+            tile(c, r, self.index == i, t);
+            note(c, top(r, r.height * 0.45), &player.player, t, 0.5);
+            value(
+                c,
+                bottom(r, r.height * 0.55),
+                &score(if i == self.index {
+                    item.points
+                } else {
+                    player.points
+                }),
+                t,
+                0.5,
+            );
+        }
     }
 }

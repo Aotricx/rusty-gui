@@ -296,6 +296,10 @@ impl Controls {
         self.part(key)
             .is_some_and(|p| matches!(p.deed, Deed::Toggle(true) | Deed::Pick(true)))
     }
+    /// The keys in paint order, including controls reached only by pointer.
+    pub(super) fn keys_for_paint(&self) -> impl Iterator<Item=usize> + '_ {
+        self.parts.iter().map(|part|part.key)
+    }
     /// The controls for the layout tree.
     pub fn nodes(&self) -> Vec<LayoutNode> {
         let row = |p: &&Part| matches!(p.deed, Deed::Pick(_));
