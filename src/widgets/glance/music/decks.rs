@@ -176,7 +176,7 @@ impl Turntable {
             );
             for i in 0..10 {
                 let tick = row(section(scale, 0., 0.41, 1., 0.59), 9 - i, 10, 0.);
-                let tint = if i * 10 < self.data.position {
+                let tint = if i as i32 * 10 < self.data.position {
                     col
                 } else {
                     vinyl.with_alpha(0.45)
