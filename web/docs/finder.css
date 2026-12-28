@@ -115,3 +115,17 @@ body:has(.tiles) .top { position: relative; }
   border-radius: var(--r-control);
 }
 .tiles img:not(.ready) { visibility: hidden; }
+
+@media (min-width: 360px) and (max-width: 40rem) {
+  .tiles { grid-template-columns: repeat(2, minmax(0,1fr)); gap: var(--s2); }
+  .tiles a { padding: var(--s2); min-width: 0; }
+  .tiles .picture { margin-bottom: var(--s2); }
+  .tiles strong, .tiles a > span:last-child {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    line-height: 1.5;
+  }
+  .tiles strong { font-size: var(--t-copy); }
+  .tiles a > span:last-child { font-size: var(--t-small); }
+}

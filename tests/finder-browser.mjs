@@ -15,7 +15,7 @@ async function run(name) {
     const browser = await driver[name].launch();
     try {
         const errors = [];
-        for (const [width, colorScheme] of [[320,'light'],[390,'dark'],[1280,'light'],[1920,'dark']]) {
+        for (const [width, colorScheme] of [[320,'light'],[360,'light'],[390,'dark'],[1280,'light'],[1920,'dark']]) {
             const page = await browser.newPage({viewport:{width,height:800}, colorScheme,
                 hasTouch:width < 500, reducedMotion: width === 390 ? 'reduce' : 'no-preference'});
             await page.addInitScript(() => Object.defineProperty(navigator, 'clipboard', {
@@ -74,6 +74,12 @@ async function run(name) {
             assert.ok(![...loads.keys()].some(key => key.endsWith('.wasm')));
             await shot('browse');
             const initial = bytes();
+            if (width >= 360 && width < 500) {
+                const cards = await page.locator('.tiles a').evaluateAll(links =>
+                    links.slice(0,6).map(link => link.getBoundingClientRect().top));
+                assert.equal(cards[0], cards[1]);
+                assert.ok(cards[5] < 800, 'at least three rows start on screen');
+            }
             assert.ok(await page.locator('[data-item=HeartRate] img').evaluate(img =>
                 img.getBoundingClientRect().width >= img.parentElement.clientWidth * 0.99),
                 'fill the picture width with the heart rate');
