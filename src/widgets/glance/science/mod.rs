@@ -20,6 +20,7 @@ enum Gesture {
     Wind(f32, f32, f32),
     Across(f32, f32),
     Down(f32, f32),
+    Incidence,
     // Change by one per notch, measured from where the finger landed.
     Scrub(f32),
 }
@@ -80,6 +81,7 @@ impl Bench {
                 let next = match gesture {
                     Gesture::Across(a, b) => fraction(p.x, a, b),
                     Gesture::Down(a, b) => fraction(p.y, a, b),
+                    Gesture::Incidence => (p.y - 49.76).atan2(-21.5 - p.x).to_degrees() + 30.,
                     Gesture::Scrub(step) => d.value + (p.x - d.last.x) / step,
                     Gesture::Wind(x, y, units) => {
                         let angle = |q: Point| (q.y - y).atan2(q.x - x);
@@ -120,11 +122,14 @@ impl Bench {
 // keep their whole span in a medium card. The large lower panel belongs to the model.
 #[derive(Clone, Copy)]
 enum Panel {
-    Top,
     Bottom,
     Left,
     Right,
     Wide,
+    Cylinder,
+    Ocean,
+    Landscape,
+    Spectrum,
 }
 #[derive(Debug, Default)]
 struct Plan {
@@ -141,19 +146,39 @@ impl Plan {
         let mut detail = Rect::ZERO;
         let small = card.size() == GlanceSize::Small;
         let large = card.size() == GlanceSize::Large;
-        if large {
-            detail = Rect::new(
-                words.x,
-                words.bottom() - s.s8 - s.s6,
-                words.width,
-                s.s8 + s.s6,
-            );
-            area.height = detail.y - s.s2 - area.y;
-            words.height = area.bottom() - words.y;
+        let rail = large && matches!(panel, Panel::Cylinder);
+        if rail {
+            let wide = (words.width * 0.31).max(s.s8 * 2. + s.s4);
+            words.height = s.s8 + s.s5;
+            let y = words.bottom() + s.s2;
+            detail = Rect::new(words.right() - wide, y, wide, area.bottom() - y);
+            area = Rect::new(area.x, y, detail.x - s.s1 - area.x, detail.height);
+        } else if large {
+            let h = s.s8 + s.s6;
+            if matches!(panel, Panel::Spectrum) {
+                detail = band(words, 0., h / words.height);
+                let y = detail.bottom() + s.s2;
+                area = Rect::new(area.x, y, area.width, area.bottom() - y);
+            } else {
+                detail = Rect::new(words.x, words.bottom() - h, words.width, h);
+                area.height = detail.y - s.s2 - area.y;
+                words.height = area.bottom() - words.y;
+            }
         }
-        if !small && !large && matches!(panel, Panel::Left | Panel::Right) {
+        if !small
+            && !large
+            && matches!(
+                panel,
+                Panel::Left
+                    | Panel::Right
+                    | Panel::Cylinder
+                    | Panel::Ocean
+                    | Panel::Landscape
+                    | Panel::Spectrum
+            )
+        {
             words.width = (words.width * 0.43).round();
-            if matches!(panel, Panel::Left) {
+            if matches!(panel, Panel::Left | Panel::Landscape) {
                 let x = words.right() + s.s1;
                 area.width = area.right() - x;
                 area.x = x;
@@ -161,7 +186,7 @@ impl Plan {
                 words.x = card.content(t).right() - words.width;
                 area.width = words.x - s.s1 - area.x;
             }
-        } else {
+        } else if !rail {
             let h = if small {
                 s.s6
             } else if large {
@@ -169,7 +194,10 @@ impl Plan {
             } else {
                 s.s8
             };
-            if matches!(panel, Panel::Top | Panel::Right) {
+            if matches!(
+                panel,
+                Panel::Ocean | Panel::Right | Panel::Landscape | Panel::Cylinder
+            ) {
                 words.height = h;
                 let y = words.bottom() + s.s1;
                 area.height = area.bottom() - y;
@@ -180,7 +208,12 @@ impl Plan {
                 area.height = words.y - s.s1 - area.y;
             }
         }
-        let scale = (area.width / 144.)
+        let width = if matches!(panel, Panel::Cylinder) {
+            110.
+        } else {
+            144.
+        };
+        let scale = (area.width / width)
             .min(area.height / 100.)
             .max(f32::EPSILON);
         Self {
@@ -189,6 +222,22 @@ impl Plan {
             detail,
             scale,
         }
+    }
+    fn grip(&self, t: &Theme, x: f32, y: f32, width: f32, height: f32) -> Rect {
+        let center = self.picture.center();
+        let w = (width * self.scale)
+            .max(t.control_heights.touch)
+            .min(self.picture.width);
+        let h = (height * self.scale)
+            .max(t.control_heights.touch)
+            .min(self.picture.height);
+        let left = (center.x + x * self.scale - w / 2.)
+            .max(self.picture.x)
+            .min(self.picture.right() - w);
+        let top = (center.y + (y - 50.) * self.scale - h / 2.)
+            .max(self.picture.y)
+            .min(self.picture.bottom() - h);
+        Rect::new(left, top, w, h)
     }
     fn local(&self, p: Point) -> Point {
         let o = self.picture.center();
@@ -268,7 +317,16 @@ trait Model {
     fn empty(&self) -> bool {
         false
     }
-    fn grip(&self, _plan: &Plan, _t: &Theme) -> Option<Rect> {
+    fn grip(&self, plan: &Plan, t: &Theme) -> Option<Rect> {
+        if let Gesture::Wind(x, y, _) = self.gesture() {
+            let size = match Self::PANEL {
+                Panel::Cylinder => 46.,
+                Panel::Landscape => 82.,
+                Panel::Bottom => 68.,
+                _ => 98.,
+            };
+            return Some(plan.grip(t, x, y, size, size));
+        }
         None
     }
 }

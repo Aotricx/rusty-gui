@@ -24,7 +24,7 @@ impl FourStroke {
 const STROKES: [&str; 4] = ["Intake", "Compress", "Power", "Exhaust"];
 impl Model for FourStroke {
     const NAME: &'static str = "Crank angle";
-    const PANEL: Panel = Panel::Right;
+    const PANEL: Panel = Panel::Cylinder;
     fn gesture(&self) -> Gesture {
         Gesture::Wind(0., 76., 360.)
     }
@@ -37,7 +37,7 @@ impl Model for FourStroke {
     fn draw(&self, f: &mut Field<'_, '_>, i: Tones<'_>, large: bool) {
         let (pin, y) = self.crank();
         let dark = i.night();
-        let steel = i.steel(0.55);
+        let steel = i.t.palette.muted;
         let shine = i.white();
         let phase = self.stroke();
         let gas = tone(i, [0, 6, 1, 7][phase], 0.71);
@@ -59,10 +59,10 @@ impl Model for FourStroke {
             f.line((sign * 20., 16.), (sign * 20., 59.), 5., steel);
             for k in 0..8 {
                 let h = 23. + 4. * k as f32;
-                f.line((sign * 20., h), (sign * 27., h), 2., i.steel(0.82));
+                f.line((sign * 20., h), (sign * 27., h), 2., steel);
             }
         }
-        f.rect([-17.5, 18., 35., y - 23.], 0., gas.with_alpha(0.45));
+        f.rect([-17.5, 18., 35., y - 23.], 0., gas.with_alpha(0.74));
         if phase == 2 {
             for k in -2..=2 {
                 let x = k as f32 * 6.;
@@ -79,6 +79,15 @@ impl Model for FourStroke {
         f.rect([-3., 7., 6., 11.], 1., steel);
         f.rect([-1., 15., 2., 5.], 0., shine);
         f.dot(0., 76., 22., dark);
+        for k in 0..24 {
+            let a = TAU * k as f32 / 24.;
+            f.line(
+                point((0., 76.), 20., a),
+                point((0., 76.), 22., a),
+                1.,
+                shine,
+            );
+        }
         ring(f, (0., 76.), 22., 3., steel);
         for k in 0..6 {
             let a = self.value() as f32 * PI / 180. + TAU * k as f32 / 6.;
@@ -118,9 +127,17 @@ impl Model for FourStroke {
     }
     fn detail(&self, c: &mut Canvas<'_>, r: Rect, t: &Theme) {
         for (k, name) in STROKES.iter().enumerate() {
-            let part = slice(r, k as f32 / 4., (k + 1) as f32 / 4.);
+            let part = band(r, k as f32 / 4., (k + 1) as f32 / 4.);
             let on = k == self.stroke();
-            let track = band(part, 0.15, 0.25).inset(Insets::symmetric(t.spacing.s0_5, 0.));
+            let track = Rect::new(
+                part.x,
+                part.y + t.spacing.s0_5,
+                t.spacing.s1,
+                part.height - t.spacing.s1,
+            );
+            let words = slice(part, 0.12, 1.);
+            note(c, band(words, 0., 0.48), &format!("{}°", k * 180), t, 0.);
+            let part = band(words, 0.48, 1.);
             c.fill_rect(
                 track,
                 if on {
@@ -130,9 +147,9 @@ impl Model for FourStroke {
                 },
             );
             if on {
-                label(c, band(part, 0.3, 1.), name, t, t.type_scale.label, 0.5);
+                label(c, part, name, t, t.type_scale.label, 0.);
             } else {
-                note(c, band(part, 0.3, 1.), name, t, 0.5);
+                note(c, part, name, t, 0.);
             }
         }
     }
@@ -349,7 +366,10 @@ impl WindTurbine {
     }
     /// Simplified cubic ramp from cut-in to rated power, with cut-out at 25 m/s.
     pub fn kilowatts(&self) -> usize {
-        match self.value() {
+        Self::output(self.value())
+    }
+    fn output(speed: usize) -> usize {
+        match speed {
             0..=2 | 25.. => 0,
             v => 2000 * (v.min(12).pow(3) - 27) / (1728 - 27),
         }
@@ -394,7 +414,7 @@ fn rotor(f: &mut Field<'_, '_>, i: Tones<'_>, x: f32, y: f32, s: f32, a: f32) {
 }
 impl Model for WindTurbine {
     const NAME: &'static str = "Wind speed";
-    const PANEL: Panel = Panel::Top;
+    const PANEL: Panel = Panel::Landscape;
     fn gesture(&self) -> Gesture {
         Gesture::Wind(-12., 44., 30.)
     }
@@ -410,7 +430,14 @@ impl Model for WindTurbine {
     }
     fn draw(&self, f: &mut Field<'_, '_>, i: Tones<'_>, large: bool) {
         let a = TAU * self.value() as f32 / 30.;
-        f.dot(37., 27., 17., tone(i, 3, 0.86));
+        let sun = tone(i, 3, 0.86);
+        for (r, a) in [(29., 0.08), (24., 0.14), (20., 0.22), (16., 1.)] {
+            f.dot(37., 27., r, sun.with_alpha(a));
+        }
+        f.fill(
+            "M-72 67 L-45 49 L-37 53 L-22 44 L8 62 L37 46 L72 64 V76 H-72 Z",
+            i.of(0, [0.84, 0.38], 0.05),
+        );
         for j in 0..4 {
             let y = 14. + j as f32 * 11.;
             let x = -68. + (j * 9 % 16) as f32;
@@ -442,7 +469,7 @@ impl Model for WindTurbine {
     fn detail(&self, c: &mut Canvas<'_>, r: Rect, t: &Theme) {
         let plot = slice(r, 0., 0.6);
         for v in 0..=30 {
-            let h = WindTurbine::new(v).kilowatts() as f32 / 2000.;
+            let h = Self::output(v) as f32 / 2000.;
             let bin = slice(plot, v as f32 / 31., (v + 1) as f32 / 31.);
             let on = v == self.value();
             let bar = band(bin, if on { 0. } else { 0.9 - 0.8 * h }, 1.)

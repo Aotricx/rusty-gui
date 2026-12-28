@@ -107,16 +107,12 @@ impl DiveTank {
 }
 impl Model for DiveTank {
     const NAME: &'static str = "Dive depth";
-    const PANEL: Panel = Panel::Top;
+    const PANEL: Panel = Panel::Ocean;
     fn gesture(&self) -> Gesture {
         Gesture::Down(23., 83.)
     }
     fn grip(&self, p: &Plan, t: &Theme) -> Option<Rect> {
-        let center = p.picture.center();
-        let h = t.control_heights.touch.max(26. * p.scale);
-        let w = t.control_heights.touch.max(66. * p.scale);
-        let y = center.y + (self.y() - 50.) * p.scale;
-        Rect::new(center.x - w / 2., y - h / 2., w, h).intersection(&p.picture)
+        Some(p.grip(t, 0., self.y(), 72., 30.))
     }
     fn reading(&self) -> String {
         format!("{} m", self.value())
@@ -128,13 +124,10 @@ impl Model for DiveTank {
         let y = self.y();
         let sea = tone(i, 0, 0.29);
         f.rect([-72., 0., 144., 100.], 6., sea);
-        for k in 0..14 {
-            let h = k as f32 / 14.;
-            f.rect(
-                [-72., h * 91., 144., 7.],
-                0.,
-                tone(i, 2, 0.74).mix(sea, h.sqrt()),
-            );
+        let surface = tone(i, 2, 0.74);
+        for k in 0..28 {
+            let h = k as f32 / 28.;
+            f.rect([-72., h * 91., 144., 4.], 0., surface.mix(sea, h.sqrt()));
         }
         f.fill(
             "M-70 0 H-16 L-60 72 Z M-9 0 H19 L-35 55 Z",
@@ -162,6 +155,19 @@ impl Model for DiveTank {
                 f.dot(x + 1., y, 1.6, sea);
             }
         }
+        for k in 0..7 {
+            let x = -66. + k as f32 * 3.;
+            let h = 9. + (k * 7 % 17) as f32;
+            f.ribbon(
+                &[(x, 96.), (x + 2., 92. - h * 0.4), (x - 1., 96. - h)],
+                [2.5, 0.3],
+                i.night(),
+            );
+        }
+        f.poly(
+            &[(23., y), (46., y - 7.), (46., y + 7.)],
+            i.white().with_alpha(0.19),
+        );
         let gold = tone(i, 3, 0.86);
         let ochre = tone(i, 1, 0.64);
         for k in 0..5 {
@@ -204,7 +210,7 @@ impl Model for DiveTank {
     }
 }
 
-instrument!(Seismograph,"A signed trace in micrometres, with a movable stylus and a magnified section around its tip.",samples:Vec<f32>,peak:f32);
+instrument!(Seismograph,"A signed trace in micrometres, with a movable stylus and a magnified section around its tip.",samples:Vec<f32>,peak:f32,trace:Vec<(usize,f32,f32)>);
 impl Seismograph {
     /// Equally spaced readings. Non-finite samples are gaps.
     pub fn new(values: impl IntoIterator<Item = f32>) -> Self {
@@ -213,9 +219,26 @@ impl Seismograph {
             .iter()
             .filter(|v| v.is_finite())
             .fold(0f32, |p, v| p.max(v.abs()));
+        // Reduce the immutable overview once. Keep all data for inspection and zoom.
+        let step = samples.len().div_ceil(160).max(1);
+        let trace = samples
+            .chunks(step)
+            .enumerate()
+            .map(|(j, block)| {
+                let (mut lo, mut hi) = (f32::INFINITY, f32::NEG_INFINITY);
+                for &v in block {
+                    if v.is_finite() {
+                        lo = lo.min(v);
+                        hi = hi.max(v);
+                    }
+                }
+                (j * step, lo, hi)
+            })
+            .collect();
         Self {
             bench: Bench::new(0, 0, samples.len().saturating_sub(1)),
             samples,
+            trace,
             peak,
         }
     }
@@ -225,6 +248,10 @@ impl Seismograph {
             .get(self.value())
             .copied()
             .filter(|v| v.is_finite())
+    }
+    fn span(&self) -> f32 {
+        let plan = &self.bench.plan;
+        plan.picture.width / (2. * plan.scale) - 10.
     }
     fn fraction(&self, k: usize) -> f32 {
         if self.peak == 0. {
@@ -241,7 +268,7 @@ impl Model for Seismograph {
         self.samples.is_empty()
     }
     fn gesture(&self) -> Gesture {
-        Gesture::Across(-62., 62.)
+        Gesture::Across(-self.span(), self.span())
     }
     fn reading(&self) -> String {
         self.displacement()
@@ -250,41 +277,36 @@ impl Model for Seismograph {
     fn caption(&self) -> String {
         format!("Sample {}", self.value() + 1)
     }
-    fn draw(&self, f: &mut Field<'_, '_>, i: Tones<'_>, large: bool) {
+    fn draw(&self, f: &mut Field<'_, '_>, i: Tones<'_>, _large: bool) {
         let p = i.t.palette;
+        let span = self.span();
         let trace = super::super::glance_color(i.t, 7);
-        f.rect([-70., 12., 140., 79.], 3., p.surface_sunken);
+        f.rect(
+            [-span - 8., 12., 2. * span + 16., 79.],
+            3.,
+            p.surface_sunken,
+        );
         for j in -6..=6 {
-            let x = j as f32 * 10.;
+            let x = j as f32 * span / 6.;
             f.line((x, 13.), (x, 90.), 0.5, p.border);
         }
         for j in -3..=3 {
             let y = 52. + j as f32 * 10.;
             f.line(
-                (-66., y),
-                (66., y),
+                (-span - 4., y),
+                (span + 4., y),
                 0.5,
                 if j == 0 { p.muted } else { p.border },
             );
         }
-        for x in [-68., 68.] {
+        for x in [-span - 6., span + 6.] {
             f.rect([x - 2., 9., 4., 85.], 2., i.steel(0.5));
             f.line((x, 10.), (x, 92.), 0.9, i.white());
         }
-        let pos = |k: usize| -62. + 124. * k as f32 / self.bench.max.max(1) as f32;
+        let pos = |k: usize| -span + 2. * span * k as f32 / self.bench.max.max(1) as f32;
         let mut previous = None;
-        // Preserve both extrema when several samples land in the same column.
-        let step = self.samples.len().div_ceil(if large { 160 } else { 80 });
-        for (j, block) in self.samples.chunks(step).enumerate() {
-            let x = pos(j * step);
-            let mut lo = f32::INFINITY;
-            let mut hi = f32::NEG_INFINITY;
-            for &v in block {
-                if v.is_finite() {
-                    lo = lo.min(v);
-                    hi = hi.max(v);
-                }
-            }
+        for &(k, lo, hi) in &self.trace {
+            let x = pos(k);
             if lo > hi {
                 previous = None;
                 continue;
@@ -314,7 +336,7 @@ impl Model for Seismograph {
         } else {
             52.
         };
-        f.line((-66., 6.), (66., 6.), 3., i.steel(0.48));
+        f.line((-span - 4., 6.), (span + 4., 6.), 3., i.steel(0.48));
         f.rect([x - 7., 1., 14., 10.], 2., p.text);
         f.line((x, 10.), (x, y), 1.5, p.text);
         if self.displacement().is_some() {

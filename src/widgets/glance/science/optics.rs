@@ -194,18 +194,24 @@ impl Model for ElectronShells {
             f.dot(x - 0.4, y - 0.6, 2.7, tone(i, 1, 0.77));
         }
         for sign in [-1., 1.] {
-            let x = sign * 59.;
-            f.line((x - 4., 50.), (x + 4., 50.), 1.6, i.t.palette.muted);
-            if sign > 0. {
-                f.line((x, 46.), (x, 54.), 1.6, i.t.palette.muted);
+            let x = sign * 60.;
+            for dy in [-4., 4.] {
+                f.line((x, 50.), (x - sign * 4., 50. + dy), 1.5, i.t.palette.muted);
             }
         }
         if large {
-            for k in 0..n {
-                let x = -64. + (k % 2) as f32 * 6.;
-                let y = 4. + (k / 2) as f32 * 4.;
-                f.dot(x, y, 1.4, tone(i, 1, 0.74));
-            }
+            let r = f.area(-70., 2., 27., 24.);
+            let radii = CornerRadii::all(i.t.radii.sm);
+            f.c.fill_rounded_rect(r, radii, i.t.palette.surface_sunken);
+            label(
+                f.c,
+                band(r, 0., 0.62),
+                ELEMENTS[n - 1].0,
+                i.t,
+                i.t.type_scale.copy_lg,
+                0.5,
+            );
+            note(f.c, band(r, 0.58, 1.), &n.to_string(), i.t, 0.5);
         }
     }
     fn detail(&self, c: &mut Canvas<'_>, r: Rect, t: &Theme) {
@@ -259,9 +265,12 @@ impl GlassPrism {
 }
 impl Model for GlassPrism {
     const NAME: &'static str = "Incidence";
-    const PANEL: Panel = Panel::Bottom;
+    const PANEL: Panel = Panel::Spectrum;
     fn gesture(&self) -> Gesture {
-        Gesture::Down(57., 86.)
+        Gesture::Incidence
+    }
+    fn grip(&self, p: &Plan, t: &Theme) -> Option<Rect> {
+        Some(p.grip(t, -58., 68., 32., 46.))
     }
     fn reading(&self) -> String {
         format!("{}°", self.value())
@@ -283,6 +292,15 @@ impl Model for GlassPrism {
         }
         let entry = (-21.5, 49.76);
         let aim = (self.value() as f32 - 30.).to_radians();
+        for k in 0..=8 {
+            let angle = PI - (5. + k as f32 * 5.).to_radians();
+            f.line(
+                point(entry, 42., angle),
+                point(entry, if k % 2 == 0 { 39. } else { 40.5 }, angle),
+                0.8,
+                edge.with_alpha(0.6),
+            );
+        }
         let start = point(entry, 47., PI - aim);
         f.line(start, entry, 5., edge.with_alpha(0.16));
         f.line(start, entry, 1.7, edge);
@@ -292,8 +310,8 @@ impl Model for GlassPrism {
             for j in -6..=4 {
                 let x = j as f32 * 4.;
                 f.line(
-                    point(entry, x, -PI / 6.),
-                    point(entry, x + 2., -PI / 6.),
+                    point(entry, x, PI / 6.),
+                    point(entry, x + 2., PI / 6.),
                     0.6,
                     edge,
                 );
@@ -308,7 +326,8 @@ impl Model for GlassPrism {
             // Fan out the seven rays for visibility while keeping the numerical readout physical.
             let tilt = out - PI / 6. + (j as f32 - 3.) * 0.065;
             let ink = tone(i, hue, 0.76);
-            f.line(exit, point(exit, 78., tilt), 2.1, ink);
+            let length = ((69. - exit.0) / tilt.cos()).min((96. - exit.1) / tilt.sin().max(0.001));
+            f.line(exit, point(exit, length, tilt), 2.1, ink);
         }
     }
     fn detail(&self, c: &mut Canvas<'_>, r: Rect, t: &Theme) {
