@@ -142,7 +142,9 @@ export function renderer(ctx,decode,paintings) {
         if(!one) {
             one=document.createElement('canvas');
             one.width=across;one.height=down;
-            const pen=one.getContext('2d');
+            // A moving chart tooltip changes width with the value. Keep its small
+            // shadow CPU-side to spare WebKit a readback on each new size.
+            const pen=one.getContext('2d',{willReadFrequently:true});
             if(!pen?.roundRect) return false;
             pen.shadowColor=css(color);pen.shadowBlur=blur;pen.shadowOffsetX=2*across;
             pen.beginPath();pen.roundRect(reach-2*across,reach,w,h,radii);pen.fill();
