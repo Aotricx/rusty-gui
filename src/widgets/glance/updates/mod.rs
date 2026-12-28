@@ -276,3 +276,14 @@ mod tide;
 pub use tide::*;
 mod golf;
 pub use golf::*;
+fn field<'a, 'p>(c: &'a mut Canvas<'p>, r: Rect, w: f32, h: f32) -> Field<'a, 'p> {
+    let scale = (r.width / w).min(r.height / h);
+    Field {
+        c,
+        o: Point::new(r.center().x, r.center().y - h * scale * 0.5),
+        scale,
+    }
+}
+
+mod greenhouse;
+pub use greenhouse::*;

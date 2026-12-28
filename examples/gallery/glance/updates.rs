@@ -44,4 +44,17 @@ pub const SAMPLES: &[(&str, Make)] = &[
             .with_state(state),
         )
     }),
+    ("greenhouse", |size, state| {
+        Box::new(
+            Greenhouse::new(GreenhouseReport {
+                celsius: 24.6,
+                humidity: 67,
+                soil: 39,
+                lux: 14500,
+                vents: 70,
+            })
+            .with_size(size)
+            .with_state(state),
+        )
+    }),
 ];

@@ -69,3 +69,19 @@ fn golf_updates_the_approach_and_shot_count() {
     h.widget.update(round);
     assert!(says(&mut h, "2 shots") && says(&mut h, "20 yd"));
 }
+#[test]
+fn greenhouse_reports_dry_soil_and_vent_changes() {
+    let mut data = GreenhouseReport {
+        celsius: 24.,
+        humidity: 67,
+        soil: 45,
+        lux: 14500,
+        vents: 20,
+    };
+    let mut h = mount(Greenhouse::new(data.clone()));
+    assert!(says(&mut h, "Soil 45%"));
+    data.soil = 8;
+    data.vents = 80;
+    h.widget.update(data);
+    assert!(says(&mut h, "Soil 8%") && says(&mut h, "80% open") && h.widget.wants_tick());
+}

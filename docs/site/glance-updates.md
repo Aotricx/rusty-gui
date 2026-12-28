@@ -24,3 +24,7 @@ Give `SurfReport` evenly spaced tide levels in metres and the elapsed fraction o
 ## GolfApproach
 
 Set the hole number, par, front, middle and back yardages, wind and ball landings in `HoleReport`. Each landing is a pair of fractions from left to right and from tee to green. This is a schematic fairway.
+
+## Greenhouse
+
+Pass Celsius, relative humidity, soil moisture, lux and roof opening in `GreenhouseReport`. The leaves droop as moisture falls and the glazing follows the vents. The picture illustrates readings and makes no watering decisions.

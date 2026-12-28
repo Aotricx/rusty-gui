@@ -1416,6 +1416,19 @@ pub fn samples() -> Vec<Sample> {
             shots: vec![(0.26, 0.42), (0.54, 0.55)]
         })
     );
+    card!(
+        Greenhouse,
+        "",
+        updates,
+        "greenhouse",
+        Greenhouse::new(GreenhouseReport {
+            celsius: 24.6,
+            humidity: 67,
+            soil: 39,
+            lux: 14500,
+            vents: 70
+        })
+    );
     card!(PrintJob, "", free, "print", PrintJob::new("Bowl", 90));
     card!(
         DrumPads,
