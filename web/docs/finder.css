@@ -98,3 +98,18 @@ body:has(.tiles) .top { position: relative; }
 }
 #filters label { overflow-wrap: normal; }
 #filters label select { flex: 1; }
+
+/* Leave a quiet silhouette in place until the real picture has decoded. */
+.picture:has(> img:not(.ready))::before {
+  content: "";
+  position: absolute;
+  inset: var(--s2);
+  border: var(--stroke) solid var(--border);
+  border-radius: var(--r-lg);
+  background: var(--surface-sunken);
+}
+[data-size=small] .picture:has(> img:not(.ready))::before {
+  inset: 35% 12%;
+  border-radius: var(--r-control);
+}
+.tiles img:not(.ready) { visibility: hidden; }

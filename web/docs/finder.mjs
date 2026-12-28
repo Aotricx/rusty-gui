@@ -88,6 +88,7 @@ function browse() {
             history.replaceState(null, '', url);
             if (grid.getBoundingClientRect().top < 0) window.scrollTo(0, 0);
         }
+        firstPictures(grid);
     }
     for (const id of ids) get(id).addEventListener('input', () => update(true));
     get('reset').onclick = () => {
@@ -211,25 +212,45 @@ function detail(box) {
     }).observe(box);
 }
 
-if (typeof document !== 'undefined') {
-    const near = new Set();
-    const eye = new IntersectionObserver(entries => {
-        for (const {target, isIntersecting} of entries) {
-            if (isIntersecting) near.add(target);
-            else near.delete(target);
-        }
-        pictures();
-    }, {rootMargin: '160px'});
-    for (const img of document.querySelectorAll('[data-shot]')) eye.observe(img);
-    function pictures() {
-        const mode = document.documentElement.dataset.mode;
-        for (const img of near) {
-            const src = img.dataset.shot + '-' + mode + '.webp';
-            if (img.getAttribute('src') !== src) img.src = src;
-        }
+function picture(img, visible) {
+    const src = img.dataset.shot + '-' + document.documentElement.dataset.mode + '.webp';
+    img.setAttribute('fetchpriority', visible ? 'high' : 'low');
+    if (img.getAttribute('src') === src) return;
+    img.classList.remove('ready');
+    img.onload = () => img.classList.add('ready');
+    img.src = src;
+}
+
+// Request the first rows synchronously, including when returning to a search.
+// WebKit can eagerly fetch an entire catalog of lazy dark-mode picture sources.
+function firstPictures(grid) {
+    for (const tile of grid.children) {
+        const img = tile.querySelector('[data-shot]');
+        const rect = img.getBoundingClientRect();
+        if (rect.top >= innerHeight * 2) break;
+        if (rect.bottom > 0) picture(img, rect.top < innerHeight);
     }
-    pictures();
-    document.addEventListener('rg:theme', pictures);
-    if (get('find')) browse();
-    else detail(document.querySelector('[data-live]'));
+}
+
+if (typeof document !== 'undefined') {
+    const grid = document.querySelector('.tiles');
+    const images = document.querySelectorAll('[data-shot]');
+    if (grid) browse();
+    else {
+        picture(images[0], true);
+        detail(document.querySelector('[data-live]'));
+    }
+    const near = new Set();
+    const observer = new IntersectionObserver(entries => {
+        for (const {target, isIntersecting, boundingClientRect: rect} of entries) {
+            if (isIntersecting) {
+                near.add(target);
+                picture(target, rect.top < innerHeight && rect.bottom > 0);
+            } else near.delete(target);
+        }
+    }, {rootMargin: innerHeight + 'px 0px'});
+    for (const img of images) observer.observe(img);
+    document.addEventListener('rg:theme', () => {
+        for (const img of near) picture(img, img.getBoundingClientRect().top < innerHeight);
+    });
 }

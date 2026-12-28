@@ -24,6 +24,8 @@ async function run(name) {
             page.on('pageerror', error => errors.push(String(error)));
             page.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
             const loads = new Map();
+            let release;
+            const held = new Promise(resolve => { release = resolve; });
             await page.route('**/*', async route => {
                 const url = route.request().url();
                 const path = url.split('?')[0].slice(base.length);
@@ -31,6 +33,7 @@ async function run(name) {
                 const file = join(site, path.endsWith('/') ? path+'index.html' : path);
                 try {
                     const body = readFileSync(file);
+                    if (path.endsWith('.webp')) await held;
                     loads.set(path, body.length);
                     await route.fulfill({body,contentType:mime[file.split('.').pop()] || 'application/octet-stream'});
                 } catch (error) {
@@ -51,11 +54,22 @@ async function run(name) {
                 await fits();
                 await page.waitForFunction(() => [...document.querySelectorAll('[data-shot]')].every(img => {
                     const box = img.getBoundingClientRect();
-                    return box.top >= innerHeight || box.bottom < 0 || img.naturalWidth > 0;
+                    return box.top >= innerHeight || box.bottom < 0 || img.classList.contains('ready') && img.naturalWidth > 0;
                 }));
                 if (pictures && name === 'chromium') await page.screenshot({path:join(pictures,label+width+'.png')});
             };
-            await page.goto(base+'all-widgets/');
+            await page.goto(base+'all-widgets/', {waitUntil:'domcontentloaded'});
+            await page.waitForFunction(() => document.querySelector('.tiles img').hasAttribute('src'));
+            assert.ok(await page.evaluate(() => [...document.querySelectorAll('.tiles img')].every(img => {
+                const {top} = img.getBoundingClientRect();
+                if (top >= innerHeight * 2) return true;
+                if (top >= innerHeight) return img.hasAttribute('src');
+                return img.getAttribute('fetchpriority') === 'high' &&
+                    getComputedStyle(img.parentElement, '::before').content !== 'none';
+            })), 'prioritize the visible outlines and request one screen ahead');
+            if (pictures && name === 'chromium' && width === 390)
+                await page.screenshot({path:join(pictures,'loading390.png')});
+            release();
             await page.waitForFunction(() => document.querySelector('.tiles img').naturalWidth > 0);
             assert.ok(![...loads.keys()].some(key => key.endsWith('.wasm')));
             await shot('browse');
