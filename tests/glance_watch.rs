@@ -444,3 +444,39 @@ fn leaving_a_locker_clears_the_partial_entry() {
     h.press_key(Key::Enter);
     assert_eq!(h.widget.take_code(), Some((0, "35".into())));
 }
+
+#[test]
+fn replay_can_return_to_takeoff_after_visiting_the_last_record() {
+    let mut h = host(FlightHorizon::new(
+        "Log",
+        (0..6).map(|i| Attitude {
+            time: format!("12:0{i}"),
+            bank: 0,
+            pitch: 0,
+            feet: 500 * i,
+        }),
+    ));
+    h.widget.select(5);
+    h.layout();
+    h.click_on("12:02").unwrap();
+    h.layout();
+    h.click_on("12:00").unwrap();
+    assert_eq!(h.widget.selected(), Some(0));
+}
+
+#[test]
+fn a_flick_throws_the_pair_even_if_the_finger_leaves_the_felt() {
+    let mut h = host(DiceTable::new(
+        "Table",
+        [[4, 3], [2, 6]].map(|dice| DiceThrow {
+            player: "Jo".into(),
+            round: 1,
+            dice,
+        }),
+    ));
+    h.theme.motion.reduced = true;
+    h.layout();
+    touch(&mut h, "Throw dice", 160., 120.);
+    assert_eq!(h.widget.take_change(), Some(1));
+    assert!(!h.widget.wants_tick());
+}

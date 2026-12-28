@@ -414,7 +414,10 @@ impl SkiArea {
     }
     fn lines_on_page(&self) -> std::ops::Range<usize> {
         let n = self.readings.len().min(3);
-        let start = self.index.min(self.readings.len() - n);
+        let start = self
+            .index
+            .saturating_sub(n / 2)
+            .min(self.readings.len() - n);
         start..start + n
     }
     fn wait_row(&self, i: usize, t: &Theme) -> Rect {

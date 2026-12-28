@@ -432,7 +432,10 @@ impl RadioDial {
     }
     fn presets(&self) -> std::ops::Range<usize> {
         let n = self.readings.len().min(3);
-        let start = self.index.min(self.readings.len() - n);
+        let start = self
+            .index
+            .saturating_sub(n / 2)
+            .min(self.readings.len() - n);
         start..start + n
     }
 }
@@ -650,7 +653,10 @@ impl Face for ExposureMeter {
         if self.large() {
             let pane = right(top(a, self.picture.height), a.width - self.picture.width);
             let n = self.readings.len().min(4);
-            let start = self.index.min(self.readings.len() - n);
+            let start = self
+                .index
+                .saturating_sub(n / 2)
+                .min(self.readings.len() - n);
             for i in start..start + n {
                 let rect = row(pane, i - start, n, s.touch_gap);
                 self.controls.add(
@@ -724,7 +730,10 @@ impl Face for ExposureMeter {
         }
         let stack = right(top(r, self.picture.height), r.width - self.picture.width);
         let n = self.readings.len().min(4);
-        let start = self.index.min(self.readings.len() - n);
+        let start = self
+            .index
+            .saturating_sub(n / 2)
+            .min(self.readings.len() - n);
         for i in start..start + n {
             let rect = row(stack, i - start, n, s.touch_gap);
             tile(c, rect, i == self.index, t);
@@ -887,7 +896,10 @@ impl Face for FlightHorizon {
         if self.readings.len() > 1 {
             if self.large() {
                 let n = self.readings.len().min(4);
-                let start = self.index.min(self.readings.len() - n);
+                let start = self
+                    .index
+                    .saturating_sub(n / 2)
+                    .min(self.readings.len() - n);
                 for i in start..start + n {
                     self.controls.add(
                         i + 3,
