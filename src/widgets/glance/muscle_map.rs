@@ -574,7 +574,7 @@ impl MuscleMap {
         match act {
             Act::Drag(_, pos) => {
                 self.before.get_or_insert(self.shown);
-                if let Some(i) = self.muscle_at(pos) {
+                if let Some(i) = Self::muscle_at(self.places.place(PICTURE), pos) {
                     self.shown = i;
                 }
             }
@@ -594,8 +594,7 @@ impl MuscleMap {
         (step, [at(-1.), at(1.)])
     }
     /// The muscle under a point, or the nearest one beside it.
-    fn muscle_at(&self, pos: Point) -> Option<usize> {
-        let place = self.places.place(PICTURE);
+    fn muscle_at(place: Rect, pos: Point) -> Option<usize> {
         let (step, bodies) = Self::bodies(place);
         let side = usize::from(pos.x > place.center().x);
         let o = bodies[side];
@@ -641,7 +640,7 @@ impl MuscleMap {
             let deed = Deed::Turn([self.shown as f64 + 1., 1., 14., 1.], words);
             let place = self.places.place(PICTURE);
             self.controls.add(MAP, place, &self.words.map, deed, true);
-            self.controls.follow();
+            self.controls.follow(place, Self::muscle_at);
         }
     }
     fn paint_parts(&self, c: &mut Canvas<'_>, ctx: &UiContext<'_>, seen: f32) {
@@ -731,7 +730,7 @@ impl MuscleMap {
         let (skin, relief) = (neutral(5, 3), neutral(6, 4));
         let look = self.controls.look(self.id, MAP, ctx);
         let marks = self.card.size() == GlanceSize::Large && self.known();
-        let over = self.controls.over().and_then(|pos| self.muscle_at(pos));
+        let over = self.controls.over();
         for (side, o) in bodies.into_iter().enumerate() {
             let at = |k: f32, p: &Point| Point::new(o.x + p.x * k * step, o.y + p.y * step);
             // One piece, without a seam in the middle.

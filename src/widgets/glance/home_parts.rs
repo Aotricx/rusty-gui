@@ -164,6 +164,9 @@ pub(in crate::widgets) struct Look {
     pub focus: bool,
 }
 
+/// What is at a point of a place, by number.
+type Find = fn(Rect, Point) -> Option<usize>;
+
 /// The controls of a card. The card draws them; this knows the pointer, the finger, the keyboard
 /// and the screen reader.
 #[derive(Debug, Default)]
@@ -172,10 +175,9 @@ pub(in crate::widgets) struct Controls {
     ids: HashMap<usize, WidgetId>,
     focus: Option<usize>,
     hover: Option<usize>,
-    /// Where the pointer is over a control.
-    over: Option<Point>,
-    /// Whether the card also shows what is below the pointer within a control.
-    follows: bool,
+    /// How to find what is below the pointer within a control, and what it was last.
+    within: Option<(Rect, Find)>,
+    over: Option<usize>,
     press: Option<usize>,
     finger: Option<u64>,
     /// Held down by a key.
@@ -189,6 +191,7 @@ impl Controls {
     /// Begins a new layout. What had the keyboard keeps it.
     pub fn start(&mut self) {
         self.parts.clear();
+        self.within = None;
         self.row = 0;
     }
     /// What is chosen from here on belongs to another row.
@@ -257,12 +260,12 @@ impl Controls {
             focus: self.focus == Some(key) && ctx.is_focused(id) && ctx.focus_visible,
         }
     }
-    /// Draws again wherever the pointer goes over a control.
-    pub fn follow(&mut self) {
-        self.follows = true;
+    /// Also tells what is below the pointer within a control at `place`.
+    pub fn follow(&mut self, place: Rect, find: Find) {
+        self.within = Some((place, find));
     }
-    /// Where the pointer is over a control.
-    pub fn over(&self) -> Option<Point> {
+    /// What [`Self::follow`] found below the pointer.
+    pub fn over(&self) -> Option<usize> {
         self.hover.and(self.over)
     }
     /// The control the keyboard is on.
@@ -452,11 +455,12 @@ impl Controls {
                     return (REPAINT, self.dragged(key, pos));
                 }
                 let hover = self.at(pos);
-                let changed = hover != self.hover;
-                self.hover = hover;
-                self.over = Some(pos);
+                let within = self.within.filter(|_| hover.is_some());
+                let over = within.and_then(|(place, find)| find(place, pos));
+                let changed = hover != self.hover || over != self.over;
+                (self.hover, self.over) = (hover, over);
                 let response = EventResponse {
-                    needs_repaint: changed || (self.follows && hover.is_some()),
+                    needs_repaint: changed,
                     cursor: hover.map(|_| crate::input::CursorIcon::Pointer),
                     ..EventResponse::IGNORED
                 };
