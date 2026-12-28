@@ -480,3 +480,22 @@ fn a_flick_throws_the_pair_even_if_the_finger_leaves_the_felt() {
     assert_eq!(h.widget.take_change(), Some(1));
     assert!(!h.widget.wants_tick());
 }
+
+#[test]
+fn enlarging_the_floor_panel_preserves_access_to_the_top_floor() {
+    let mut h = host(
+        ElevatorCard::new("Lift", [car(1, None, 0)])
+            .with_floors(1..=16)
+            .with_size(GlanceSize::Medium),
+    );
+    h.height = 160;
+    h.layout();
+    for _ in 0..3 {
+        h.click_on("More floors").unwrap();
+    }
+    h.height = 360;
+    h.widget.set_size(Some(GlanceSize::Large));
+    h.layout();
+    h.click_on("Floor 16").unwrap();
+    assert_eq!(h.widget.take_floor(), Some((0, 16)));
+}

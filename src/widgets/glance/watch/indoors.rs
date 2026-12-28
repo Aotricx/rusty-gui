@@ -392,7 +392,13 @@ impl DiceTable {
 }
 impl Face for DiceTable {
     fn summary(&self) -> String {
-        self.readings[self.index].lines().join(", ")
+        let roll = &self.readings[self.index];
+        format!(
+            "{}, {} and {}",
+            roll.lines().join(", "),
+            roll.dice[0],
+            roll.dice[1]
+        )
     }
     fn arrange(&mut self, ctx: &UiContext<'_>) {
         let r = self.area;
@@ -658,7 +664,7 @@ impl Face for PinballBoard {
 #[derive(Default)]
 struct Dispatch {
     floors: Vec<i16>,
-    page: usize,
+    first_floor: usize,
     car_page: usize,
     request: Option<(usize, i16)>,
     lit: Option<(usize, i16)>,
@@ -734,7 +740,7 @@ impl Face for ElevatorCard {
             self.state.remaining = self.duration;
         }
         self.state.lit = None;
-        self.state.page = 0;
+        self.state.first_floor = 0;
     }
     fn moving(&self) -> bool {
         self.state.remaining > 0. && self.readings[self.index].opening.min(100) != self.state.from
@@ -787,7 +793,8 @@ impl Face for ElevatorCard {
         let slots = self.capacity();
         let more = floors.len() > slots;
         let page = slots - usize::from(more);
-        let start = self.state.page * page;
+        // Anchor the page to a landing when the available button count changes.
+        let start = self.state.first_floor / page * page;
         let cols = slots.min(floors.len()).div_ceil(rows);
         for j in 0..slots {
             let rect = column(
@@ -814,8 +821,10 @@ impl Face for ElevatorCard {
         if let Act::Press(k) = a {
             let floors = self.landings();
             if k == NEXT_PANEL {
-                self.state.page =
-                    (self.state.page + 1) % floors.len().div_ceil(self.capacity() - 1);
+                let per_page = self.capacity() - 1;
+                self.state.first_floor = (self.state.first_floor / per_page + 1)
+                    % floors.len().div_ceil(per_page)
+                    * per_page;
             } else if k == NEXT_CAR || k < self.readings.len() {
                 self.index = if k != NEXT_CAR {
                     k
@@ -876,17 +885,16 @@ impl Face for ElevatorCard {
                         floors.iter().max().copied().unwrap_or_default(),
                     );
                     let progress = (car.floor as f32 - lo as f32) / (hi as f32 - lo as f32).max(1.);
-                    let pos = Point::new(
-                        rail.x + progress.clamp(0., 1.) * rail.width,
-                        rail.center().y,
-                    );
-                    c.draw_line(
-                        Point::new(rail.x, rail.center().y),
-                        Point::new(rail.right(), rail.center().y),
-                        t.input_border_width(),
-                        t.palette.field_edge,
-                    );
-                    c.fill_circle(pos, s.s1, t.palette.text);
+                    let lamps = floors.len().min((rail.width / s.s1_5) as usize).max(1);
+                    let lit = (progress.clamp(0., 1.) * (lamps - 1) as f32).round() as usize;
+                    for j in 0..lamps {
+                        let center = column(rail, j, lamps, 0.).center();
+                        if j == lit {
+                            c.fill_circle(center, s.s1, t.palette.text);
+                        } else {
+                            c.fill_circle(center, s.s0_5, t.palette.field_edge);
+                        }
+                    }
                 }
                 car.draw(c, scene.inset(Insets::all(s.s0_5)), t, &self.card);
                 let text = if self.large() {
