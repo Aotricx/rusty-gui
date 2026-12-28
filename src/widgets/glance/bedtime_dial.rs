@@ -247,7 +247,7 @@ impl BedtimeDial {
         (reach * 0.3).round()
     }
     fn arrange(&mut self, r: Rect, ctx: &UiContext<'_>) {
-        self.places = Story::arrange(&mut self.card, r, ctx, Wants::default());
+        self.places = Story::timed(&mut self.card, r, ctx, Wants::default(), true);
         self.controls.start();
         if self.card.size() != GlanceSize::Large {
             return;
@@ -257,13 +257,19 @@ impl BedtimeDial {
         let far = reach - wide * 0.5;
         let usable = self.usable();
         let ends = self.words.ends.clone();
+        // The enlarged hit area can reach above the card at midnight.
+        let target = |at| {
+            around(at, ctx.control_height().max(wide))
+                .intersection(&r)
+                .unwrap_or_default()
+        };
         for (key, minute, name) in [
             (BED, self.night[0], &ends[0]),
             (UP, self.night[1], &ends[1]),
         ] {
             let at = on_ring(o, far, f32::from(minute) / f32::from(DAY));
             let value = [f64::from(minute), 0., f64::from(DAY - 1), f64::from(STEP)];
-            let room = around(at, ctx.control_height().max(wide));
+            let room = target(at);
             self.controls
                 .add(key, room, name, Deed::Turn(value, time(minute)), usable);
             self.controls.exact(around(at, wide));
@@ -282,8 +288,7 @@ impl BedtimeDial {
             (at.x - end.x).abs().max((at.y - end.y).abs()) > side
         };
         if self.night.into_iter().all(apart) {
-            self.controls
-                .add(NIGHT, around(at, side), name, deed, usable);
+            self.controls.add(NIGHT, target(at), name, deed, usable);
         }
     }
     fn paint_parts(&self, c: &mut Canvas<'_>, ctx: &UiContext<'_>, seen: f32) {
@@ -304,7 +309,17 @@ impl BedtimeDial {
             detail: ahead.unwrap_or_else(|| self.ends()),
         };
         if self.card.size() == GlanceSize::Medium && self.known() {
-            let end = |i: usize| format!("{} {}", self.words.ends[i], time(self.night[i]));
+            let end = |i: usize| {
+                let when = time(self.night[i]);
+                let width = self.places.more.width;
+                super::home_parts::timed_line(
+                    &self.words.ends[i],
+                    &when,
+                    crate::TypeScale::default().meta,
+                    width,
+                    |n| format!("{n} {when}"),
+                )
+            };
             (told.name, told.more) = (end(0), end(1));
         }
         self.places.paint(c, &self.card, &told, t, seen);
@@ -389,8 +404,9 @@ impl BedtimeDial {
                 c.draw_line(on_ring(o, a, turn), on_ring(o, b, turn), 1., tone);
             }
         }
-        if large {
-            let font = (t.type_scale.meta, FontWeight::Medium);
+        let sizes = self.places.sizes(t);
+        if large && face > s.s5 + s.s0_5 + crate::font::line_height(sizes.meta) {
+            let font = (sizes.meta, FontWeight::Medium);
             for (turn, hour) in [(0., 0), (0.5, 12)] {
                 let at = on_ring(o, face - s.s5 - s.s0_5, turn);
                 let hour = crate::locale::current().hour(hour);
@@ -410,9 +426,12 @@ impl BedtimeDial {
         }
         // What it comes to, or the moon where there is no room for words.
         if large && self.known() {
-            let font = (t.type_scale.heading, FontWeight::SemiBold);
+            let long = self.long();
+            let weight = FontWeight::SemiBold;
+            let size =
+                crate::widgets::reading_size(&long, sizes.heading, weight, 2. * (face - s.s3));
             let tone = self.card.state().ink(t).with_alpha(seen);
-            label(c, o, &self.long(), font, tone);
+            label(c, o, &long, (size, weight), tone);
         } else if !large {
             let mut f = Field::new(c, around(o, face * 2.), 100.);
             let moon = ink.of(3, [0.8, 0.86], 0.11);

@@ -321,3 +321,17 @@ fn a_sky_card_keeps_the_time_of_the_pass_and_the_time_on_the_dial() {
         }
     }
 }
+
+#[test]
+fn bedtime_and_waking_times_keep_every_digit() {
+    for size in [GlanceSize::Large, GlanceSize::Medium] {
+        let bed = BedtimeDial::new("Weekdays", 1365, 420)
+            .with_goal(480)
+            .with_size(size);
+        let words = card_words(bed, size);
+        for minute in [1365, 420] {
+            let time = locale::current().minutes(minute);
+            assert!(words.iter().any(|w| w.ends_with(&time)), "{time} {words:?}");
+        }
+    }
+}
