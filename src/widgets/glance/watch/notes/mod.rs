@@ -143,6 +143,36 @@ impl Browse {
         (next != index).then_some(next)
     }
 }
+fn dots(c: &mut Canvas<'_>, r: Rect, i: usize, n: usize, t: &Theme) {
+    if n < 2 {
+        return;
+    }
+    let step = (r.width / n as f32).min(t.spacing.s3);
+    let y = r.center().y;
+    if step < t.spacing.s1 {
+        let x = r.x + r.width * i as f32 / (n - 1) as f32;
+        c.draw_line(
+            Point::new(r.x, y),
+            Point::new(r.right(), y),
+            t.border_width(),
+            t.palette.muted,
+        );
+        c.fill_circle(Point::new(x, y), t.spacing.s1, t.palette.text);
+        return;
+    }
+    for j in 0..n {
+        let x = r.center().x + (j as f32 - (n - 1) as f32 * 0.5) * step;
+        c.fill_circle(
+            Point::new(x, y),
+            if i == j { t.spacing.s1 } else { t.spacing.s0_5 },
+            if i == j {
+                t.palette.text
+            } else {
+                t.palette.muted
+            },
+        );
+    }
+}
 
 struct Page {
     headline: String,

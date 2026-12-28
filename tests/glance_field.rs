@@ -1,5 +1,5 @@
 //! Field card interaction, accessibility and geometry at phone and desktop widths.
-use rusty_gui::{platform::headless::HeadlessHost, prelude::*};
+use rusty_gui::{AccessAction, platform::headless::HeadlessHost, prelude::*};
 
 type Make = fn(GlanceSize, GlanceState) -> Box<dyn Widget>;
 #[path = "../examples/gallery/glance/field.rs"]
@@ -52,7 +52,7 @@ fn field_cards_fit_and_announce_each_step() {
                             );
                             for button in &controls {
                                 assert!(!button.label.is_empty());
-                                assert!(!matches!(button.label.as_str(), "Next zone"));
+                                assert!(!matches!(button.label.as_str(), "Next set" | "Next zone"));
                                 if compact {
                                     assert!(
                                         button.bounds.width >= 44. && button.bounds.height >= 44.
@@ -77,7 +77,7 @@ fn field_cards_fit_and_announce_each_step() {
 fn the_answer_stays_hidden_until_requested_and_resets_for_a_new_word() {
     let mut h = HeadlessHost::new(field::word(), Theme::default_light(), 320, 360, 2., true);
     assert!(!h.layout().label.contains("lighthouse"));
-    h.click_on("Show meaning").unwrap();
+    h.click_on("Turn card").unwrap();
     assert!(h.layout().label.contains("lighthouse"));
     h.widget.select(0);
     assert!(!h.layout().label.contains("lighthouse"));
@@ -228,6 +228,26 @@ fn resizing_a_card_stops_requesting_frames_when_hidden_or_motion_is_off() {
 }
 
 #[test]
+fn comparing_sets_or_zones_never_operates_a_device() {
+    let mut swim = HeadlessHost::new(field::swim(), Theme::default_light(), 340, 360, 2., true);
+    assert!(swim.layout().label.contains("Best"));
+    swim.press_key(Key::Tab);
+    swim.press_key(Key::ArrowRight);
+    assert_eq!(swim.widget.take_change(), Some(1));
+    let tree = swim.accessibility_tree();
+    let id = tree.iter().find(|n| n.interactive).unwrap().id;
+    swim.perform_accessibility_action(id, &AccessAction::Decrement);
+    assert_eq!(swim.widget.take_change(), Some(0));
+    let mut garden = HeadlessHost::new(field::garden(), Theme::default_dark(), 340, 360, 2., true)
+        .with_padding(Insets::all(0.));
+    assert!(garden.layout().label.contains("4 min left"));
+    garden.press_key(Key::Tab);
+    garden.press_key(Key::ArrowRight);
+    assert_eq!(garden.widget.take_change(), Some(1));
+    assert!(garden.layout().label.contains("Tomatoes"));
+}
+
+#[test]
 fn extension_requests_do_not_add_paid_time() {
     let mut h = HeadlessHost::new(field::parking(), Theme::default_light(), 340, 160, 2., true);
     let before = h.layout().label;
@@ -236,6 +256,22 @@ fn extension_requests_do_not_add_paid_time() {
     assert!(h.widget.take_extend());
     assert!(!h.widget.take_extend());
     assert_eq!(h.layout().label, before);
+}
+
+#[test]
+fn touching_the_last_dot_or_swiping_selects_the_requested_swim_set() {
+    use rusty_gui::platform::portable::TouchFeel;
+    for feel in [TouchFeel::Ios, TouchFeel::Android] {
+        let mut f = finger::Finger::new(field::swim(), feel);
+        f.app.resize(340., 160., 2., true);
+        f.app.frame();
+        f.tap(188., 138.);
+        assert_eq!(f.app.host.widget.take_change(), Some(3));
+        f.down(90., 80.);
+        f.drag(70., 0., 5);
+        f.up();
+        assert_eq!(f.app.host.widget.take_change(), Some(2));
+    }
 }
 
 #[test]
@@ -297,4 +333,21 @@ fn tapping_the_far_end_of_an_l_shaped_bed_selects_that_zone() {
     f.app.frame();
     f.tap(300., 290.);
     assert_eq!(f.app.host.widget.take_change(), Some(2));
+}
+
+#[test]
+fn an_old_swim_reading_keeps_its_age_below_the_progress() {
+    let mut f = finger::Finger::new(
+        field::swim()
+            .with_size(GlanceSize::Small)
+            .with_state(GlanceState::Stale("12 min ago".into())),
+        rusty_gui::platform::portable::TouchFeel::Ios,
+    );
+    f.app.resize(160., 160., 2., true);
+    f.app.frame();
+    assert!(
+        f.place("12 min ago").is_some_and(|y| y > 120.),
+        "{:?}",
+        f.words()
+    );
 }

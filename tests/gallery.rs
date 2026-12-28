@@ -1313,7 +1313,7 @@ fn the_last_glance_shelves_open_on_a_phone_and_a_desktop() {
             ("Science", "Orbital day"),
             ("Music", "Cycle filter source"),
             ("Games", "Cue direction"),
-            ("Field notes", "Next set"),
+            ("Field notes", "Swim set"),
         ] {
             let mut r = bounds(&mut h, tab);
             if r.right() > width as f32 {

@@ -6,19 +6,24 @@ pub fn swim() -> SwimSession {
     SwimSession::new(
         "Morning swim",
         [
-            ("Freestyle", 16, 28, 17),
-            ("Backstroke", 8, 34, 20),
-            ("Butterfly", 4, 32, 13),
-            ("Cool down", 6, 45, 19),
+            ("Freestyle", 16, 28, 17, 10, 62, 0),
+            ("Backstroke", 8, 34, 20, 8, 0, 1),
+            ("Butterfly", 4, 26, 13, 4, 0, 2),
+            ("Cool down", 6, 45, 19, 0, 0, 3),
         ]
-        .map(|(stroke, lengths, split_seconds, strokes)| SwimSet {
-            lane: 4,
-            stroke: stroke.into(),
-            lengths,
-            pool_metres: 25,
-            split_seconds,
-            strokes,
-        }),
+        .map(
+            |(stroke, lengths, split_seconds, strokes, completed, lap_percent, style)| SwimSet {
+                completed,
+                lap_percent,
+                style,
+                lane: 4,
+                stroke: stroke.into(),
+                lengths,
+                pool_metres: 25,
+                split_seconds,
+                strokes,
+            },
+        ),
     )
 }
 
@@ -125,12 +130,27 @@ pub fn knit() -> KnitGuide {
 pub fn word() -> DailyWord {
     DailyWord::new(
         "Italian",
-        [StudyWord {
-            word: "il faro".into(),
-            meaning: "lighthouse".into(),
-            example: "Vedo il faro.".into(),
+        [
+            ("il faro", "/ˈfa.ro/", "lighthouse", "Vedo il faro.", "Fri"),
+            ("il mare", "/ˈma.re/", "sea", "Il mare è calmo.", "Thu"),
+            ("la vela", "/ˈve.la/", "sail", "Alza la vela.", "Wed"),
+            (
+                "il porto",
+                "/ˈpɔr.to/",
+                "harbour",
+                "Entriamo in porto.",
+                "Tue",
+            ),
+            ("la nave", "/ˈna.ve/", "ship", "La nave arriva.", "Mon"),
+        ]
+        .map(|(word, sound, meaning, example, day)| StudyWord {
+            word: word.into(),
+            sound: sound.into(),
+            day: day.into(),
+            meaning: meaning.into(),
+            example: example.into(),
             streak: 18,
-        }],
+        }),
     )
 }
 
