@@ -229,3 +229,21 @@ fn stops_remaining_count_the_destination_until_delivery() {
     h.widget.update(scan);
     assert!(says(&mut h, "1 stop away"));
 }
+#[test]
+fn the_twelfth_printer_moves_and_reports_its_own_time() {
+    let jobs = |layer| {
+        (0..12)
+            .map(|i| {
+                PrintJob::new(format!("Bay {i}"), 100)
+                    .with_stage(PrintStage::Printing)
+                    .with_left(i + 1)
+                    .with_layer(if i == 11 { layer } else { 20 })
+            })
+            .collect()
+    };
+    let mut h = mount(PrinterFarm::new(jobs(55)));
+    assert!(!h.widget.wants_tick());
+    h.widget.update(jobs(75));
+    assert!(h.widget.wants_tick());
+    assert!(says(&mut h, "12 min") && says(&mut h, "75 %"));
+}

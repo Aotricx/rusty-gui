@@ -260,6 +260,9 @@ impl Plan {
 
 macro_rules! report {
     ($name:ident,$data:ty,$doc:literal) => {
+        report!($name, $data, $data, $doc);
+    };
+    ($name:ident,$data:ty,$input:ty,$doc:literal) => {
         #[doc=$doc]
         #[derive(Debug)]
         pub struct $name {
@@ -274,7 +277,7 @@ macro_rules! report {
         impl $name {
             const EASES: usize = 4;
             /// Starts with the latest report.
-            pub fn new(data: $data) -> Self {
+            pub fn new(data: $input) -> Self {
                 Self {
                     id: WidgetId::next(),
                     card: GlanceCard::new(),
@@ -282,12 +285,12 @@ macro_rules! report {
                     beat: Beat::default(),
                     ease: eases(),
                     plan: Plan::default(),
-                    data,
+                    data: data.into(),
                 }
             }
             /// Replaces the report. The picture follows it without extrapolating.
-            pub fn update(&mut self, data: $data) {
-                self.data.replace(data);
+            pub fn update(&mut self, data: $input) {
+                self.data.replace(data.into());
             }
             card_methods!();
             fn aims(&self) -> [f32; 4] {
@@ -315,7 +318,13 @@ macro_rules! report {
                     return name.into();
                 }
                 let a = self.data.reading();
-                let facts = a.facts.map(|(k, v)| format!("{k} {v}")).join(", ");
+                let facts = a
+                    .facts
+                    .into_iter()
+                    .filter(|(_, v)| !v.is_empty())
+                    .map(|(k, v)| format!("{k} {v}"))
+                    .collect::<Vec<_>>()
+                    .join(", ");
                 spoken([
                     name,
                     &a.title,

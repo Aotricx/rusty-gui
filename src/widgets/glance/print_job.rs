@@ -303,7 +303,14 @@ impl PrintJob {
         let runs = matches!(self.stage, PrintStage::Printing | PrintStage::Paused);
         self.left.filter(|_| runs).map(self.words.time)
     }
-    pub(super) fn value(&self) -> String {
+    pub(super) fn eta_or_status(&self) -> String {
+        if self.known() && self.stage == PrintStage::Printing {
+            self.time().unwrap_or_else(|| self.status().into())
+        } else {
+            self.status().into()
+        }
+    }
+    fn value(&self) -> String {
         match &self.stage {
             _ if !self.known() => "–".into(),
             PrintStage::Printing | PrintStage::Paused => {

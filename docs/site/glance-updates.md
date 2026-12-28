@@ -27,7 +27,7 @@ Set the hole number, par, front, middle and back yardages, wind label, bearing i
 
 ## Greenhouse
 
-Pass Celsius, relative humidity, soil moisture, lux and roof opening in `GreenhouseReport`. The leaves droop as moisture falls and the glazing follows the vents. The picture illustrates readings and makes no watering decisions.
+Pass Celsius, relative humidity, soil moisture, lux and roof opening in `GreenhouseReport`. Leaves droop and turn yellow as the soil dries. The roof panels lift as the vents open. The large view pairs the light reading with the sun behind the glass and shows separate meters for humidity and soil moisture. The picture illustrates readings and makes no watering decisions.
 
 ## KitchenScale
 
@@ -35,7 +35,7 @@ Use `ScaleReading::new(gross_grams, recipe, step)` with ingredient names and gra
 
 ## PrinterFarm
 
-Pass a vector of `PrintJob`s in machine order. Use the machine name for each job. The card shows every print and flags the first fault by name. The first row has three time or status labels. Screen readers get the list of jobs.
+Pass a vector of `PrintJob`s in machine order. Use the machine name for each job. The card shows every print and flags the first fault by name. On the large card one or two machines share a row, six form two rows of three and twelve form three rows of four. Each has its name, time left or status and progress directly underneath. When there is too little room for labels the card keeps the pictures and a summary. Screen readers get the complete list of jobs.
 
 ## KiteWind
 
