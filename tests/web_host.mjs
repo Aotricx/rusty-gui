@@ -543,6 +543,47 @@ test('a sentence with a link in it is read as words, link, words', t => {
     assert.equal(text.childNodes[1],link,'a reader keeps its place');
 });
 
+// What `MarkdownView` publishes on a page that is scrolled a little: the button of a sample first, then
+// links and check boxes, all in the view of the text.
+const plan='Plan\n\nThere are the notes, and more here.\n\n- [x] Buy milk\n- [ ] Water the plants\n\nlet copy = 1;\n\nThe end.';
+const planned=(more={})=>{
+    const part=(id,role,label,rest)=>item(id,{role,label,in:1,view:[0,-20,300,400],...rest});
+    return [item(1,{role:'Document',label:'Formatted text',value:plan,interactive:false,readonly:true,w:300,h:300,...more}),
+        part(2,'Button','Copy',{y:150}),part(3,'Link','the notes',{y:-20,description:'https://example.com/a',off:true}),
+        part(4,'Link','here',{y:-20,off:true}),part(5,'Checkbox','Buy milk',{y:30,checked:true}),
+        part(6,'Checkbox','Water the plants',{y:60,checked:false})];
+};
+
+test('formatted text is read as its words, with links and check boxes in their places', t => {
+    const {Node}=dom(t);
+    const tree=new Node(), sync=accessibility(tree,()=>{});
+    sync(planned());
+    const [page]=tree.childNodes, [area]=page.childNodes;
+    const read=()=>area.childNodes.filter(n=>!n.dataset.stays).map(n=>
+        [n.getAttribute('role'),n.getAttribute('aria-label')??n.textContent.trim(),n.getAttribute('aria-checked')].filter(Boolean).join(' '));
+    assert.deepEqual([page.getAttribute('role'),page.getAttribute('aria-label')],['document','Formatted text']);
+    assert.deepEqual(read(),['Plan\n\nThere are','link the notes',', and more','link here','.','checkbox Buy milk true',
+        'checkbox Water the plants false','let copy = 1;\n\nThe end.','button Copy']);
+    assert.equal(sync.element(3).getAttribute('aria-description'),'https://example.com/a');
+    // The words lie where the person is, or standing on them would scroll the page away.
+    assert.equal(area.childNodes.find(n=>n.textContent.startsWith('Plan')).style.top,area.scrollTop+'px');
+    const milk=sync.element(5);
+    const [first,...rest]=planned();
+    sync([first,...rest.map(n=>n.id===5?{...n,checked:false}:n)]);
+    assert.equal(sync.element(5),milk);
+    assert.ok(read().includes('checkbox Buy milk false'),'the state follows');
+    sync([planned({value:'Only words now.'})[0]]);
+    assert.equal(page.textContent,'Only words now.');
+});
+
+test('a card says the facts it shows, with a control in it too', t => {
+    const {Node}=dom(t);
+    const tree=new Node(), sync=accessibility(tree,()=>{});
+    sync([item(1,{role:'Group',label:'Dining table, 75%',interactive:false}),item(2,{label:'Turn off',in:1}),
+        item(3,{role:'Toolbar',label:'Session',interactive:false}),item(4,{label:'Pause',in:3})]);
+    assert.deepEqual(shape(tree),[['Dining table, 75%','button Turn off']].map(inside=>['',inside]).concat([['toolbar Session',['button Pause']]]));
+});
+
 test('reading on past the edge of a list scrolls the application', t => {
     const {Node}=dom(t), sent=[];
     const tree=new Node(), sync=accessibility(tree,(...event)=>sent.push(event));

@@ -229,6 +229,48 @@ fn a_sentence_with_a_link_in_it_is_told_to_a_screen_reader() {
     assert!(told.next().unwrap().get("hush").is_none());
 }
 
+/// A card draws its facts and has a button. A frame repeats what is in it.
+#[test]
+fn a_group_is_told_when_its_name_says_more_than_what_is_in_it() {
+    struct Page([WidgetId; 5]);
+    impl Widget for Page {
+        fn id(&self) -> WidgetId {
+            self.0[0]
+        }
+        fn measure(&self, c: rusty_gui::Constraints, _: &UiContext<'_>) -> Size {
+            c.constrain(Size::new(200., 100.))
+        }
+        fn layout(&mut self, r: Rect, _: &UiContext<'_>) -> LayoutNode {
+            let [root, card, off, list, go] = self.0;
+            let button = |id, name: &str| LayoutNode::new(id, name, WidgetRole::Control, r);
+            let named = |id, name: &str| {
+                LayoutNode::new(id, "", WidgetRole::Container, r)
+                    .with_semantics(Semantics::new(AccessRole::Group).named(name))
+            };
+            LayoutNode::new(root, "", WidgetRole::Container, r).with_children(vec![
+                named(card, "Dining table, 75%").with_children(vec![button(off, "Turn off")]),
+                named(list, "Go on").with_children(vec![button(go, "Go on to the next")]),
+            ])
+        }
+        fn paint(&self, _: &mut rusty_gui::Canvas<'_>, _: &UiContext<'_>) {}
+        fn handle_event(&mut self, _: &Event, _: &UiContext<'_>) -> EventResponse {
+            EventResponse::IGNORED
+        }
+    }
+    let ids = std::array::from_fn(|_| WidgetId::next());
+    let mut host = PortableHost::new(Page(ids), Theme::default_light());
+    host.resize(200., 100., 1., true);
+    host.frame();
+    let json = ipc::parse_json(std::str::from_utf8(host.access()).unwrap()).unwrap();
+    let hushed = |label: &str| {
+        let mut all = json.as_array().unwrap().iter();
+        let found = all.find(|n| n.get("label").and_then(|s| s.as_str()) == Some(label));
+        found.unwrap().get("hush").is_some()
+    };
+    assert!(!hushed("Dining table, 75%"));
+    assert!(hushed("Go on"));
+}
+
 fn press_key(app: &mut PortableHost<Terminal>, kind: i32, name: &[u8], mods: i32) -> i32 {
     app.buffer(name.len()).copy_from_slice(name);
     app.event(kind, 0., 0., 0., 0., mods)
