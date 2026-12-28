@@ -263,6 +263,11 @@ fn care_keeps_the_duration_with_its_own_activity() {
         .with_size(size);
         let words = card_words(day, size);
         assert!(words.iter().any(|w| w == "Sleep"), "{words:?}");
+        // The buttons of the large card name what they log.
+        for name in ["Bottle", "Diaper", "Bath"] {
+            let whole = words.iter().any(|w| w == name);
+            assert!(whole || size != GlanceSize::Large, "{name}: {words:?}");
+        }
         assert!(
             words.iter().any(|w| w == "9 h 45 min" || w == "9:45"),
             "{words:?}"

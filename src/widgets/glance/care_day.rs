@@ -443,7 +443,13 @@ impl CareDay {
         y += sign + s.s1;
         let line = Rect::new(r.x, y, r.width, name);
         let ink = p.text.with_alpha(seen);
-        text(c, line, &kind.name, (a.label, FontWeight::Medium), ink, 0.5);
+        // One size for all names, small enough for the longest.
+        let sizes = self.kinds.iter().map(|k| {
+            let name = crate::untrusted::display_text(&k.name);
+            reading_size(&name, a.label, FontWeight::Medium, r.width)
+        });
+        let size = sizes.fold(a.label, f32::min);
+        text(c, line, &kind.name, (size, FontWeight::Medium), ink, 0.5);
         let since = match self.going(i) {
             _ if !self.known() => None,
             Some(e) => Some((self.now - self.entries[e].from).max(0).unsigned_abs()),
