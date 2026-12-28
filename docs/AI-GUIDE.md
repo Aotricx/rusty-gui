@@ -390,12 +390,12 @@ One subject in three real layouts: small (160 by 160), medium (340 by 160) and l
 | Find a parcel in a locker bank | `ParcelLocker` | `ParcelLocker::new(title, readings)` with one `LockerPickup` per entry, `take_code()`, `set_open(open)` |
 | See scores and lit bumpers | `PinballBoard` | `PinballBoard::new(title, readings)` with one `PinballScore` per entry, `set_readings(readings)`, `take_change()` |
 | Review pairs of dice and their totals | `DiceTable` | `DiceTable::new(title, readings)` with one `DiceThrow` per entry, `set_readings(readings)`, `take_change()` |
-| Compare pool sets by lane and stroke | `SwimSession` | `SwimSession::new(title, sets)` with one `SwimSet` per effort |
-| Inspect a garden watering schedule | `IrrigationPlan` | `IrrigationPlan::new(title, zones)` with one `WateringZone` per bed |
-| Compare a firing with its target | `KilnCurve` | `KilnCurve::new(title, samples)` with `KilnSample` in elapsed minutes and °C |
-| Follow a two-colour knitting chart | `KnitGuide` | `KnitGuide::new(title, rows)` with `KnitRow` from the bottom up |
-| Practise a word and reveal its meaning | `DailyWord` | `DailyWord::new(language, words)` with `StudyWord` and a streak in days |
-| Check parking time and find the car | `ParkingSession` | `ParkingSession::new(garage, spots)` with `ParkingSpot`. [Field notes](site/glance-field.md) and `examples/glance_field.rs` cover all six |
+| Compare pool sets by lane and stroke | `SwimSession` | `SwimSession::new(title, sets)` with one `SwimSet` per effort. Supply completed lengths, lap percentage and a style key per stroke |
+| Inspect a garden watering schedule | `IrrigationPlan` | `IrrigationPlan::new(title, zones)` with a `WateringZone` polygon, moisture and schedule per bed |
+| Compare a firing with its target | `KilnCurve` | `KilnCurve::new(title, samples)` with `KilnSample` in elapsed minutes and °C. Use `actual: None` for planned points and `select(now_index)` for the cursor |
+| Follow a two-colour knitting chart | `KnitGuide` | `KnitGuide::new(title, rows)` with `KnitRow` from the bottom up, `worked` stitches and optional repeat width |
+| Practise a word and reveal its meaning | `DailyWord` | `DailyWord::new(language, words)` with this week’s `StudyWord` entries, today first, including pronunciation and streak |
+| Check parking time and find the car | `ParkingSession` | `ParkingSession::new(garage, spots)` with `ParkingSpot` and optional `ParkingPlan`. Handle `take_extend()` and `take_find()`. [Field notes](site/glance-field.md) and `examples/glance_field.rs` cover all six |
 | Your own subject in the same frame | `GlanceCard` | `begin(bounds, ctx)` returns the size, `part(key, place, ctx)` moves a part between sizes, `paint_card`, `push_clip(open_area(..))`, `paint_picture`, `paint_words`, `advance` on a tick |
 
 ### Living Figures
