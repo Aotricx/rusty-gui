@@ -36,3 +36,7 @@ Use `ScaleReading::new(gross_grams, recipe, step)` with ingredient names and gra
 ## PrinterFarm
 
 Pass a vector of `PrintJob`s in machine order. Use the machine name for each job. The card shows every print and flags the first fault by name. The first row has three time or status labels. Screen readers get the list of jobs.
+
+## KiteWind
+
+Use `WindReport` with the bearing the wind comes from, speed and gusts in knots and a preferred range. North is up. The fan opens downwind. The kite shows sustained speed and the inner arc tracks gusts. A gust above the upper bound takes priority over a lull.

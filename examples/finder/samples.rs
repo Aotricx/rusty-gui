@@ -1468,6 +1468,18 @@ pub fn samples() -> Vec<Sample> {
                 .with_left(9)
         ])
     );
+    card!(
+        KiteWind,
+        "",
+        updates,
+        "kite",
+        KiteWind::new(WindReport {
+            from: 315.,
+            knots: 14.,
+            gust: 19.,
+            range: 10.0..=22.0
+        })
+    );
     card!(PrintJob, "", free, "print", PrintJob::new("Bowl", 90));
     card!(
         DrumPads,

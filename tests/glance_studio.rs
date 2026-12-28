@@ -113,3 +113,21 @@ fn a_stalled_printer_stands_out_until_it_resumes() {
     h.widget.update(jobs(PrintStage::Printing));
     assert!(!says(&mut h, "Filament") && says(&mut h, "2 printing"));
 }
+#[test]
+fn gusts_and_lulls_are_checked_against_the_callers_window() {
+    let mut d = WindReport {
+        from: 315.,
+        knots: 12.,
+        gust: 26.,
+        range: 10.0..=22.0,
+    };
+    let mut h = mount(KiteWind::new(d.clone()));
+    assert!(says(&mut h, "Too strong"));
+    d.gust = 14.;
+    d.knots = 8.;
+    h.widget.update(d.clone());
+    assert!(says(&mut h, "Too weak"));
+    d.knots = 11.;
+    h.widget.update(d);
+    assert!(says(&mut h, "In range"));
+}

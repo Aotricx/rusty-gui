@@ -96,4 +96,16 @@ pub const SAMPLES: &[(&str, Make)] = &[
             .with_state(state),
         )
     }),
+    ("kite", |size, state| {
+        Box::new(
+            KiteWind::new(WindReport {
+                from: 315.,
+                knots: 14.,
+                gust: 19.,
+                range: 10.0..=22.0,
+            })
+            .with_size(size)
+            .with_state(state),
+        )
+    }),
 ];
