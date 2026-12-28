@@ -64,6 +64,9 @@ impl WatchReading for LiftCar {
                 );
             }
         }
+        if self.opening == 0 {
+            f.line((0., 20.), (0., 94.), 1.6, dark);
+        }
         f.rect([-15., 5., 30., 11.], 2., dark);
         if let Some(target) = self.next {
             let sign = if target > self.floor { 1. } else { -1. };

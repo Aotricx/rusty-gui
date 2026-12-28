@@ -171,3 +171,63 @@ fn moving_off_screen_suspends_playback_and_reduced_motion_keeps_manual_control()
     h.click_on("Next").unwrap();
     assert_eq!(h.widget.take_change(), Some(1));
 }
+
+#[test]
+fn a_finger_changes_the_picture_and_leaves_the_picture_itself_free_to_scroll() {
+    for (name, make) in watch::SAMPLES {
+        let mut h = host(make(GlanceSize::Large, GlanceState::Live));
+        let before = h.render();
+        let tree = h.accessibility_tree();
+        let mut controls = tree.iter().filter(|n| n.interactive).collect::<Vec<_>>();
+        controls.sort_by(|a, b| a.bounds.x.total_cmp(&b.bounds.x));
+        for pair in controls.windows(2) {
+            assert!(
+                pair[1].bounds.x - pair[0].bounds.right() >= h.theme.spacing.touch_gap,
+                "{name}"
+            );
+        }
+        let touch = |phase, pos| Event::Touch { id: 1, phase, pos };
+        assert!(
+            !h.dispatch(&touch(TouchPhase::Started, Point::new(120., 85.)))
+                .handled
+        );
+        h.dispatch(&touch(TouchPhase::Ended, Point::new(120., 85.)));
+        let strip = controls
+            .iter()
+            .find(|n| n.access_role == AccessRole::Slider)
+            .unwrap()
+            .bounds;
+        let pos = Point::new(strip.right() - 1., strip.center().y);
+        assert!(
+            h.dispatch(&touch(TouchPhase::Started, pos)).handled,
+            "{name} {pos:?}"
+        );
+        h.dispatch(&touch(TouchPhase::Ended, pos));
+        let after = h.render();
+        // Compare the illustrated area only. A new caption alone does not count.
+        let end = before.data.len() / 2;
+        assert!(before.data[..end] != after.data[..end], "{name}");
+    }
+}
+
+#[test]
+fn the_first_stop_on_the_dial_is_visible_even_on_white_paper() {
+    for theme in [Theme::default_light(), Theme::default_dark()] {
+        let mut h = host(radio());
+        h.theme = theme;
+        let image = h.render();
+        let tree = h.accessibility_tree();
+        let strip = tree.iter().find(|n| n.label == "FM").unwrap().bounds;
+        let ink = h.theme.palette.surface;
+        let x = (strip.x + strip.height * 0.5) * image.scale_factor;
+        let y = strip.center().y * image.scale_factor;
+        let reach = (h.theme.spacing.s3 * image.scale_factor) as i32;
+        assert!(
+            (-reach..reach).any(|i| image
+                .pixel((x as i32 + i) as u32, y as u32)
+                .contrast_ratio(ink)
+                >= 3.),
+            "No clear mark for the first station"
+        );
+    }
+}

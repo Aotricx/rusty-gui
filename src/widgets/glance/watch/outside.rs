@@ -160,7 +160,7 @@ impl WatchReading for SkiLift {
             self.wait
                 .map_or_else(|| "Closed".into(), |m| format!("{m} min")),
             format!("{} · {} cm", self.name, self.snow),
-            "Snow depth".into(),
+            format!("{}% up", self.position.min(100)),
         ]
     }
     fn draw(&self, c: &mut Canvas<'_>, r: Rect, t: &Theme, card: &GlanceCard) {
@@ -302,8 +302,8 @@ impl WatchReading for Approach {
         let depth = pin.saturating_sub(front) as f32 / back.saturating_sub(front).max(1) as f32;
         let y = 53. - depth.min(1.) * 26.;
         let x = 6.;
-        f.line((-14., 99.), (x, y), 0.9, white);
-        f.dot(-14., 97., 3., white);
+        f.line((-14., 92.), (x, y), 0.9, white);
+        f.dot(-14., 92., 3., white);
         f.dot(x, y, 3., dark);
         f.line((x, y), (x, y - 24.), 1.3, ink.night());
         f.poly(

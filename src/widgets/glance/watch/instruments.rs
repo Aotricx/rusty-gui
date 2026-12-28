@@ -319,7 +319,11 @@ impl WatchReading for Exposure {
                     point(32., b + twist),
                     point(hole, b),
                 ],
-                ink.steel(0.19 + 0.16 * a.sin()),
+                ink.steel(if ink.dark {
+                    0.58 + 0.24 * a.sin()
+                } else {
+                    0.25 + 0.19 * a.sin()
+                }),
             );
             f.line(point(hole, a), point(32., a + twist), 0.65, dark);
         }

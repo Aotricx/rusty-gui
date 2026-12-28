@@ -1,7 +1,6 @@
 //! A strip of observations. Only a committed change leaves the card.
 use super::home_parts::{Act, Controls, Deed, along, card_access, round_button, text};
 use super::live_parts::{Field, Tones};
-use super::time_parts::slider;
 use super::{GlanceCard, GlanceSize, GlanceState, spoken};
 use crate::{AccessAction, prelude::*, widgets::draw_icon};
 use std::{cell::Cell, f32::consts::TAU};
@@ -241,7 +240,7 @@ impl<R: WatchReading> WatchCard<R> {
                 .add(PREV, button(x), &self.words[0], Deed::Press, true);
             self.controls.add(
                 NEXT,
-                button(x + w - right),
+                button(x + w - right + s.touch_gap),
                 &self.words[1],
                 Deed::Press,
                 true,
@@ -276,10 +275,10 @@ impl<R: WatchReading> WatchCard<R> {
         let extra = if small { 0. } else { line + s.s1 };
         let mut y = r.y + ((r.height - head - line - extra) * 0.5).max(0.);
         let align = if small { 0.5 } else { 0. };
-        let mut row = |words: &str, height, font, weight, color| {
+        let mut row = |words: &str, height, font, weight, color, width| {
             text(
                 c,
-                Rect::new(r.x, y, r.width, height),
+                Rect::new(r.x, y, width, height),
                 words,
                 (font, weight),
                 color,
@@ -294,6 +293,11 @@ impl<R: WatchReading> WatchCard<R> {
                 a.label,
                 FontWeight::Medium,
                 p.muted,
+                if large && !detail.is_empty() {
+                    r.width * 0.56 - s.s2
+                } else {
+                    r.width
+                },
             );
         }
         row(
@@ -302,6 +306,7 @@ impl<R: WatchReading> WatchCard<R> {
             size,
             FontWeight::SemiBold,
             self.card.state().ink(t),
+            r.width,
         );
         row(
             &caption,
@@ -309,6 +314,7 @@ impl<R: WatchReading> WatchCard<R> {
             if large { a.copy } else { a.label },
             FontWeight::Regular,
             p.muted,
+            r.width,
         );
         if large && !detail.is_empty() {
             let width = (r.width * 0.44).floor();
@@ -332,22 +338,41 @@ impl<R: WatchReading> WatchCard<R> {
         }
         let look = self.controls.look(self.id, STRIP, ctx);
         let k = self.selected().unwrap_or(0) as f32 / self.last().max(1) as f32;
-        if self.card.size() == GlanceSize::Small {
-            let round = CornerRadii::all(t.radii.md);
-            if look.hover || look.press {
-                c.fill_rounded_rect(r, round, if look.press { p.press } else { p.hover });
-            }
-            if look.focus {
-                c.draw_focus_ring(r, round, t.focus_width, t.focus_offset, p.focus);
-            }
-            let s = t.spacing;
-            let x = r.x + r.height * 0.5;
-            let w = r.width - r.height;
-            let y = r.bottom() - s.s0_5;
-            c.draw_line(Point::new(x, y), Point::new(x + w, y), s.s0_5, p.border);
-            c.fill_circle(Point::new(x + k * w, y), s.s1, p.accent);
+        let s = t.spacing;
+        let small = self.card.size() == GlanceSize::Small;
+        let round = CornerRadii::all(if small { t.radii.md } else { t.radii.control() });
+        if look.hover || look.press {
+            c.fill_rounded_rect(r, round, if look.press { p.press } else { p.hover });
+        }
+        if look.focus {
+            c.draw_focus_ring(r, round, t.focus_width, t.focus_offset, p.focus);
+        }
+        // Match the stops to the exact travel of the thumb, including the
+        // half-height end caps used by along(). Dense feeds get a continuous rail.
+        let x = r.x + r.height * 0.5;
+        let w = (r.width - r.height).max(0.);
+        let y = if small {
+            r.bottom() - s.s0_5
         } else {
-            slider(c, r, [0., k], (p.accent, true), (look, 1.), t);
+            r.center().y
+        };
+        let at = |k: f32| Point::new(x + k * w, y);
+        c.draw_line(at(0.), at(1.), s.s0_5, p.field_edge);
+        if self.last() > 0 && w / self.last() as f32 >= s.s2 {
+            for i in 0..=self.last() {
+                c.fill_circle(at(i as f32 / self.last() as f32), s.s0_5, p.muted);
+            }
+        }
+        let radius = if small {
+            s.s1
+        } else if look.press {
+            s.s3
+        } else {
+            s.s2
+        };
+        c.fill_circle(at(k), radius, p.accent);
+        if !small {
+            c.fill_circle(at(k), s.s1, p.accent_text);
         }
         for (key, icon) in [
             (PREV, IconName::ChevronLeft),
