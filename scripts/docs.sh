@@ -24,6 +24,12 @@ echo "docs.sh: building the WebAssembly gallery"
 ./scripts/web.sh "$stage/web" --parts
 cp "$stage/web/"*.wasm web/host.mjs web/scene.mjs web/access.mjs web/files.mjs web/media.mjs "$out/assets/rt/"
 
+echo "docs.sh: building individual widget previews"
+CARGO_PROFILE_RELEASE_OPT_LEVEL=s CARGO_PROFILE_RELEASE_LTO=fat \
+  CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1 CARGO_PROFILE_RELEASE_STRIP=true \
+  ./scripts/dev.sh cargo rustc --example finder --release --target wasm32-unknown-unknown --crate-type cdylib
+cp "${CARGO_TARGET_DIR:-target}/wasm32-unknown-unknown/release/examples/finder.wasm" "$out/assets/rt/"
+
 echo "docs.sh: building Workplace"
 CARGO_PROFILE_RELEASE_OPT_LEVEL=s CARGO_PROFILE_RELEASE_LTO=fat \
   CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1 CARGO_PROFILE_RELEASE_STRIP=true \
@@ -71,4 +77,7 @@ fi
 
 echo "docs.sh: writing pages"
 ./scripts/dev.sh cargo run --release --example docs -- --out "$out" "$@"
+if [ -z "${DOCS_SKIP_API:-}" ]; then
+  SITE="$out" node --test tests/finder.test.mjs
+fi
 printf 'Documentation site ready in %s\n' "$out"

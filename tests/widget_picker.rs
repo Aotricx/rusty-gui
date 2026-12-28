@@ -169,6 +169,13 @@ fn every_widget_has_a_card_with_its_name() {
             }
         }
     }
+    // Catch omissions during ordinary cargo test, too. The docs build also checks
+    // rustdoc's full list of implementations, including macro-generated widgets.
+    let examples: std::collections::BTreeSet<_> = include_str!("../examples/finder/samples.rs")
+        .split("!(")
+        .skip(1)
+        .filter_map(|args| args.trim_start().split_once(',').map(|(name, _)| name))
+        .collect();
     let public = std::fs::read_to_string("src/lib.rs").unwrap();
     let public: Vec<_> = public
         .split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
@@ -187,11 +194,13 @@ fn every_widget_has_a_card_with_its_name() {
                 };
                 let end = rest.find(|c: char| !(c.is_ascii_alphanumeric() || c == '_'));
                 let name = &rest[..end.unwrap_or(rest.len())];
-                if start.starts_with("impl")
-                    && public.contains(&name)
-                    && !names.iter().any(|known| known == name)
-                {
-                    faults.push(format!("`{name}` has no row in docs/AI-GUIDE.md"));
+                if start.starts_with("impl") && public.contains(&name) {
+                    if !names.iter().any(|known| known == name) {
+                        faults.push(format!("`{name}` has no row in docs/AI-GUIDE.md"));
+                    }
+                    if !examples.contains(name) {
+                        faults.push(format!("Add `{name}` to examples/finder/samples.rs"));
+                    }
                 }
             }
         }

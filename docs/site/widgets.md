@@ -1,5 +1,7 @@
 # Widgets
 
+[All widgets](/all-widgets/) lets you search by task, filter by size and try each widget on its own.
+
 Every widget below is part of the crate. Each one is themed by tokens, works from the keyboard and the pointer, exposes a name to assistive technology and passes the layout probes in dark and light, desktop and compact.
 
 The demos on this page are the gallery application, compiled to WebAssembly and running here. Click inside one to use it. The cards link to the API reference.
