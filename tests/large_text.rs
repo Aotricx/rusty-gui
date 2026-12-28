@@ -343,7 +343,11 @@ fn bedtime_and_waking_times_keep_every_digit() {
 
 /// What `widget` draws on a narrow phone, with the size of the letters.
 fn letters<W: Widget>(widget: W, scale: f32) -> Vec<(String, f32)> {
-    let app = phone(widget, 320., scale).app;
+    letters_in(widget, 320., scale)
+}
+
+fn letters_in<W: Widget>(widget: W, width: f32, scale: f32) -> Vec<(String, f32)> {
+    let app = phone(widget, width, scale).app;
     let data = app.data();
     let word = |at: usize| data[at..at + 4].try_into().expect("four bytes");
     let (mut all, mut at) = (vec![], 4);
@@ -362,12 +366,15 @@ fn letters<W: Widget>(widget: W, scale: f32) -> Vec<(String, f32)> {
 fn a_caption_that_is_whole_in_usual_text_is_whole_in_the_largest() {
     type Make = fn(&str) -> Vec<(String, f32)>;
     fn both<W: Widget>(make: impl Fn() -> W) -> Vec<(String, f32)> {
-        let mut all = letters(make(), 1.);
+        let mut all = letters_in(make(), 320. - GROWS, 1.);
         all.push((String::new(), 0.));
         all.extend(letters(make(), LARGEST));
         all
     }
     const LARGEST: f32 = 18. / 13.;
+    /// How much of its room a caption may lose to the switch or the arrow beside it, which get
+    /// larger with the text.
+    const GROWS: f32 = 24.;
     let controls: [(&str, Make); 7] = [
         ("button", |s| both(|| Button::new(s))),
         ("switch", |s| both(|| Switch::new(s))),

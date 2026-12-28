@@ -120,7 +120,9 @@ mod decoded {
             pictures::decode(WEBP, 24 * 16 - 1).err(),
             Some(ImageError::TooLarge)
         );
-        assert!(!readable(WEBP) || pictures::decode(WEBP, 24 * 16).is_ok());
+        if readable(WEBP) {
+            assert_eq!(pictures::decode(WEBP, 24 * 16).err(), None);
+        }
         assert!(start.elapsed().as_secs() < 5, "{:?}", start.elapsed());
     }
 
