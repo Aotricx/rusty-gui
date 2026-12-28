@@ -33,6 +33,11 @@ path = "src/lib.rs"
 
 [build-dependencies]
 
+# The accessibility and layout walks exercise real CPU painting across the
+# gallery. Keep test assertions and overflow checks, but optimize those loops.
+[profile.test]
+opt-level = 1
+
 [lints.rust]
 unsafe_op_in_unsafe_fn = "warn"
 missing_docs = "warn"
