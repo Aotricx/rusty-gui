@@ -6,6 +6,9 @@ fn samples() -> Vec<Box<dyn Widget>> {
         Box::new(PoolTable::new((0.2, 0.5), [(3, 0.7, 0.5)])),
         Box::new(DartBoard::new(301)),
         Box::new(BowlingLane::new([true; 10])),
+        Box::new(ClimbingWall::new([(0.2, 0.8), (0.6, 0.4)])),
+        Box::new(RaceCircuit::new([(7, 0.1), (12, 0.6)])),
+        Box::new(FootballPitch::new([(1, 0.1, 0.5), (8, 0.6, 0.3)])),
     ]
 }
 #[test]
@@ -87,4 +90,16 @@ fn bull_and_double_twenty_report_hits_without_changing_the_remaining_score() {
     assert_eq!(h.widget.points(), 40);
     h.layout();
     assert!(h.accessibility_tree().root.label.contains("301"));
+}
+#[test]
+fn car_selection_survives_a_change_in_race_order() {
+    let mut h = host(RaceCircuit::new([(4, 1.2), (6, 1.1)]));
+    h.press_key(Key::Tab);
+    h.press_key(Key::End);
+    assert_eq!(h.widget.take_move(), Some(1));
+    h.widget.set_positions([(6, 1.4), (4, 1.3)]);
+    h.layout();
+    assert_eq!(h.widget.value(), 0);
+    assert!(h.accessibility_tree().root.label.contains("Car 6"));
+    assert_eq!(h.widget.take_move(), None);
 }
