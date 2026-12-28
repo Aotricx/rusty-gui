@@ -82,7 +82,7 @@ pub(super) fn side_for(pixels: f32) -> u32 {
 /// A fold of silk: one crisp edge at zero, and a long soft fall to the other side.
 #[inline(always)]
 fn fold(at: f32, edge: f32, fall: f32) -> f32 {
-    let q = at.max(0.) * edge + (-at).max(0.) * fall;
+    let q = at * if at > 0. { edge } else { fall };
     1. / (1. + q * q)
 }
 
@@ -250,7 +250,7 @@ impl Ball {
         })
     }
     /// Threads of light on a clear ground. The square is `1.3` times as wide as the ball.
-    pub fn threads(&self, reel: &mut Reel, side: u32) -> Arc<ImageData> {
+    pub fn threads(&self, reel: &mut Reel, side: u32, detail: u32) -> Arc<ImageData> {
         reel.next(side, false, |rgba| {
             let n = side as usize;
             let step = 2. * DROP_ROOM / side as f32;
@@ -260,7 +260,7 @@ impl Ball {
             let w2 = (0.075 + 0.05 * self.stir + 0.13 * low) * calm;
             let w3 = (0.035 + 0.05 * self.stir + 0.12 * mid) * calm;
             let w5 = 0.10 * high * calm;
-            let thick = 0.011 + 0.010 * (low + mid) + 1.1 / side as f32;
+            let thick = 0.011 + 0.010 * (low + mid) + 1.1 / detail as f32;
             // Light threads on a dark page, dark ones on a light page.
             let [deep, _, _, bright] = self.colors;
             let colors: Colors = std::array::from_fn(|c| {
@@ -281,14 +281,14 @@ impl Ball {
                 for (i, (((r, g), b), a)) in out.enumerate() {
                     let x = (i as f32 + 0.5) * step - DROP_ROOM;
                     let far = (x * x + y * y).max(1e-6).sqrt();
-                    let (c1, s1) = (x / far, y / far);
-                    let (c2, s2) = (c1 * c1 - s1 * s1, 2. * c1 * s1);
-                    let (c3, s3) = (c2 * c1 - s2 * s1, s2 * c1 + c2 * s1);
-                    let (c5, s5) = (c3 * c2 - s3 * s2, s3 * c2 + c3 * s2);
                     if cfg!(target_arch = "wasm32") && far >= DROP_ROOM {
                         *a = 0.;
                         continue;
                     }
+                    let (c1, s1) = (x / far, y / far);
+                    let (c2, s2) = (c1 * c1 - s1 * s1, 2. * c1 * s1);
+                    let (c3, s3) = (c2 * c1 - s2 * s1, s2 * c1 + c2 * s1);
+                    let (c5, s5) = (c3 * c2 - s3 * s2, s3 * c2 + c3 * s2);
                     let mut sum = [0.; 3];
                     let mut light = 0.;
                     let mut dark = 1.;

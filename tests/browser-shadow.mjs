@@ -9,6 +9,7 @@ export async function checkShadow(page) {
         'the glow of the chosen chat': {box: [40, 40, 300.4, 200.3], radii: [12, 12, 4, 4], move: [0, 0], blur: 12, spread: 4},
         'one far below': {box: [60, 30, 260, 120], radii: [0, 0, 0, 0], move: [10, 60], blur: 8, spread: -2},
         'a ring': {box: [60, 30, 260, 120], radii: [6, 6, 6, 6], move: [0, 0], blur: 0, spread: 3},
+        'a chart tooltip': {box: [50, 50, 125, 71], radii: [8, 8, 8, 8], move: [0, 6], blur: 18, spread: 0},
         'a small one': {box: [50, 50, 24, 18], radii: [6, 6, 6, 6], move: [0, 2], blur: 20, spread: 0},
     };
     for (const [name, shadow] of Object.entries(cases)) {
