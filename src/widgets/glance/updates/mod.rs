@@ -153,7 +153,11 @@ impl Plan {
                 if short { 0.45 } else { 0.28 },
             ),
             note,
-            if small { f.label } else { f.copy },
+            if small {
+                f.label
+            } else {
+                super::fitted(note, [f.copy, f.label], muted, w.width)
+            },
             muted,
             state.ink(t),
             side,
@@ -270,3 +274,5 @@ mod parcel;
 pub use parcel::*;
 mod tide;
 pub use tide::*;
+mod golf;
+pub use golf::*;

@@ -53,3 +53,19 @@ fn the_tide_marker_follows_the_forecast_without_idle_ticks() {
     h.widget.update(data);
     assert!(says(&mut h, "1.00 m") && h.widget.wants_tick());
 }
+#[test]
+fn golf_updates_the_approach_and_shot_count() {
+    let mut round = HoleReport {
+        hole: 8,
+        par: 4,
+        yards: [98, 110, 123],
+        wind: "8 mph N".into(),
+        shots: vec![(0.2, 0.4)],
+    };
+    let mut h = mount(GolfApproach::new(round.clone()));
+    assert!(says(&mut h, "Front 98") && says(&mut h, "Back 123"));
+    round.shots.push((0.5, 0.8));
+    round.yards = [8, 20, 33];
+    h.widget.update(round);
+    assert!(says(&mut h, "2 shots") && says(&mut h, "20 yd"));
+}

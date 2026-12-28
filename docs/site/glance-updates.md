@@ -20,3 +20,7 @@ Give `ParcelScan` the stops in order, a fractional position (2.5 means halfway f
 ## TideSurf
 
 Give `SurfReport` evenly spaced tide levels in metres and the elapsed fraction of the forecast. The dot interpolates between samples. Wave height and period are separate from the tide. Supply the wind and preferred local window.
+
+## GolfApproach
+
+Set the hole number, par, front, middle and back yardages, wind and ball landings in `HoleReport`. Each landing is a pair of fractions from left to right and from tee to green. This is a schematic fairway.

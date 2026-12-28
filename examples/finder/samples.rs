@@ -1403,6 +1403,19 @@ pub fn samples() -> Vec<Sample> {
             best: "08–10".into()
         })
     );
+    card!(
+        GolfApproach,
+        "",
+        updates,
+        "golf",
+        GolfApproach::new(HoleReport {
+            hole: 7,
+            par: 4,
+            yards: [94, 108, 123],
+            wind: "NW 8 mph".into(),
+            shots: vec![(0.26, 0.42), (0.54, 0.55)]
+        })
+    );
     card!(PrintJob, "", free, "print", PrintJob::new("Bowl", 90));
     card!(
         DrumPads,

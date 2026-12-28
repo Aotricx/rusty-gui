@@ -31,4 +31,17 @@ pub const SAMPLES: &[(&str, Make)] = &[
             .with_state(state),
         )
     }),
+    ("golf", |size, state| {
+        Box::new(
+            GolfApproach::new(HoleReport {
+                hole: 7,
+                par: 4,
+                yards: [94, 108, 123],
+                wind: "NW 8 mph".into(),
+                shots: vec![(0.26, 0.42), (0.54, 0.55)],
+            })
+            .with_size(size)
+            .with_state(state),
+        )
+    }),
 ];
