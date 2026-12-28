@@ -51,6 +51,7 @@ pub mod saved;
 pub mod signals;
 pub mod single_instance;
 pub mod site;
+pub mod speech;
 pub(crate) mod spelling;
 pub mod synth;
 pub(crate) mod touch;
