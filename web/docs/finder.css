@@ -129,3 +129,23 @@ body:has(.tiles) .top { position: relative; }
   .tiles strong { font-size: var(--t-copy); }
   .tiles a > span:last-child { font-size: var(--t-small); }
 }
+
+#topics {
+  display: flex;
+  gap: var(--s2);
+  overflow-x: auto;
+  scrollbar-width: thin;
+  padding: var(--s1);
+  margin-inline: calc(-1 * var(--s1));
+}
+#topics button {
+  flex: none;
+  font-size: var(--t-copy);
+  border-color: var(--border);
+  border-radius: var(--r-xl);
+}
+#topics button[aria-pressed=true] {
+  background: var(--selected);
+  border-color: var(--accent);
+  font-weight: 600;
+}

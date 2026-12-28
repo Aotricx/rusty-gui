@@ -103,6 +103,14 @@ async function run(name) {
                 await page.hover('#find');
                 await page.waitForSelector('.tiles canvas',{state:'detached'});
             }
+            for (const [topic,item] of [['Money','BudgetCard'],['Health','HeartRate'],['Lists and tables','Table']]) {
+                const button = page.getByRole('button',{name:topic,exact:true});
+                await button.click();
+                assert.equal(await button.getAttribute('aria-pressed'),'true');
+                await page.waitForSelector('[data-item='+item+']');
+                assert.equal(await page.locator('[data-item=Thermostat]').count(),0);
+            }
+            await page.click('#reset');
             await page.evaluate(() => scrollTo(0, 3000));
             await page.click('#refine');
             await page.selectOption('#kind','Glance · Body');

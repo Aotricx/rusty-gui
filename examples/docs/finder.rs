@@ -273,78 +273,13 @@ pub fn register(site: &mut Site) -> Vec<Entry> {
                     | "Crossfade"
                     | "Transition"
             );
-        let data = !matches!(
-            name,
-            "ProgressRing" | "Skeleton" | "SkeletonText" | "GlowFrame" | "Confirmation"
-        ) && (sample.shelf.is_some()
-            || matches!(
-                kind,
-                "Data Visualization & Agent Activity"
-                    | "Charts"
-                    | "Places & Scenes"
-                    | "Working with AI Models"
-                    | "Living Figures"
-            )
+        let data = matches!(sample.shelf, Some("home" | "body" | "watch" | "travel"))
             || matches!(
                 name,
-                "Table"
-                    | "List"
-                    | "ActionList"
-                    | "MatrixView"
-                    | "VirtualList"
-                    | "WidgetList"
-                    | "FileTree"
-                    | "FileBrowser"
-                    | "FileCollection"
-                    | "NavigationTree"
-                    | "Message"
-                    | "Image"
-                    | "Svg"
-                    | "DiffView"
-                    | "CommitGraph"
-                    | "EventMonth"
-                    | "Agenda"
-                    | "PickList"
-                    | "ComboBox"
-                    | "MapView"
-                    | "GlanceBoard"
-                    | "LogView"
-                    | "AnimatedImage"
-                    | "PdfView"
-                    | "SoundTrack"
-                    | "LiveCaptions"
-                    | "Waveform"
-                    | "MediaPlayer"
-                    | "TimeGrid"
-                    | "BusyRows"
-                    | "Conversation"
-                    | "Sources"
-                    | "TestResults"
-                    | "StackTrace"
-                    | "AgentRuns"
-                    | "Queue"
-                    | "TaskList"
-                    | "KanbanBoard"
-                    | "Basket"
-                    | "SlotPicker"
-                    | "VariantPicker"
-                    | "SyncedLyrics"
-                    | "VideoTimeline"
-                    | "ToneHistogram"
-                    | "PhotoStage"
-                    | "PermissionMatrix"
-                    | "DragList"
-                    | "SuggestionList"
-                    | "ModelSelector"
-                    | "ModelPicker"
-                    | "EmailView"
-                    | "MarkdownView"
-                    | "FilePreview"
-                    | "ImageViewport"
-                    | "PictureBlock"
-                    | "QrCode"
-                    | "CodeBlock"
-            ));
+                "Waveform" | "LiveCaptions" | "TickerCard" | "OrderBook" | "UsageStream"
+                    | "WorldHours" | "WeatherPanel" | "WorldClock" | "LogView" | "Scoreboard"
+                    | "NowPlaying" | "AgentRuns" | "CostMeter" | "Seismograph" | "FlightHorizon"
+            );
         let need = match name {
             "Button" => "Run one action, such as saving changes",
             "IconButton" => "Put an action behind a familiar symbol",
@@ -401,6 +336,33 @@ fn image(root: &str, name: &str) -> String {
     format!(r#"<img data-shot="{src}" decoding="async" alt="">"#)
 }
 
+// These shortcuts span the more specialized guide sections in the Kind filter.
+fn topic(e: &Entry) -> &'static str {
+    match e.sample.name {
+        "List" | "Table" | "ActionList" | "VirtualList" | "WidgetList" | "DragList"
+        | "FileTree" | "NavigationTree" | "MatrixView" | "KanbanBoard" | "GlanceBoard" => "Lists and tables",
+        "OrderBook" | "BudgetCard" | "PaymentField" | "TickerCard" | "CostMeter" | "Basket" => "Money",
+        "NowPlaying" | "PianoRoll" | "SoundTrack" | "MixerDesk" | "SyncedLyrics" | "Waveform" => "Music",
+        "HouseModel" => "Home",
+        "MapView" => "Travel",
+        "MessageBubble" | "ModelPicker" | "ModelSelector" => "AI and chat",
+        _ => match e.sample.shelf {
+            Some("body") => "Health",
+            Some("home") => "Home",
+            Some("travel") => "Travel",
+            Some("music") => "Music",
+            Some("play") => "Games",
+            _ => match e.kind.as_str() {
+                "Inputs & Actions" | "Fields for More Than Text" => "Buttons and input",
+                "Charts" => "Charts",
+                "Conversations & Agent Work" | "Working with AI Models" => "AI and chat",
+                "Calendars & Scheduling" => "Dates and time",
+                _ => "",
+            },
+        },
+    }
+}
+
 fn index(entries: &[Entry]) -> String {
     let mut html = String::from(
         r#"<section class="finder"><h1>All widgets</h1>
@@ -410,10 +372,17 @@ fn index(entries: &[Entry]) -> String {
     for kind in entries.iter().map(|e| &e.kind).collect::<BTreeSet<_>>() {
         let _ = write!(html, "<option>{}</option>", escaped(kind));
     }
+    let mut topics = String::new();
+    for label in ["Buttons and input", "Lists and tables", "Charts", "Health", "Home", "Money", "Travel", "Music", "AI and chat", "Dates and time", "Games"] {
+        if entries.iter().any(|e| topic(e) == label) {
+            let _ = write!(topics, r#"<button aria-pressed="false">{label}</button>"#);
+        }
+    }
     let _ = write!(
         html,
         r#"</select></label><label>Size <select id="size"><option value="">Any size</option><option value="small">Small</option><option value="medium">Medium</option><option value="large">Large</option></select></label>
-<label><input type="checkbox" id="touch">Touch</label><label><input type="checkbox" id="moving">Moving</label><label><input type="checkbox" id="data">Needs data</label></div>
+<label><input type="checkbox" id="touch">Touch</label><label><input type="checkbox" id="moving">Moving</label><label><input type="checkbox" id="data">Shows live data</label></div>
+<div id="topics" role="group" aria-label="Topics">{topics}</div>
 <div class="result-line"><output aria-live="polite">{} widgets</output><button hidden id="reset">Clear all</button></div>
 <div class="tiles">"#,
         entries.len()
@@ -446,12 +415,13 @@ fn index(entries: &[Entry]) -> String {
             .join(" ");
         let _ = write!(
             html,
-            r#"<a href="./{}/" data-item="{n}" data-words="{}|{}" data-kind="{}" data-size="{}" data-flags="{flags}"><span class="picture" data-frame="{}">{}</span><strong>{n}</strong><span>{}</span></a>"#,
+            r#"<a href="./{}/" data-item="{n}" data-words="{}|{}" data-kind="{}" data-size="{}" data-flags="{flags}" data-topic="{}"><span class="picture" data-frame="{}">{}</span><strong>{n}</strong><span>{}</span></a>"#,
             n.to_lowercase(),
             escaped(e.sample.words),
             escaped(&e.terms),
             escaped(&e.kind),
             e.size,
+            topic(e),
             e.frame,
             image("../", n),
             escaped(&e.need)

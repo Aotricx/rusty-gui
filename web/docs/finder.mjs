@@ -56,6 +56,12 @@ function browse() {
         return {...item, fields: index(item)};
     });
     const url = new URL(location.href);
+    const topics = [...get('topics').children];
+    let topic = topics.find(b => b.textContent === url.searchParams.get('topic'))?.textContent;
+    for (const button of topics) button.onclick = () => {
+        topic = topic === button.textContent ? '' : button.textContent;
+        update(true);
+    };
     const filters = ['kind', 'size', 'touch', 'moving', 'data'];
     const flags = filters.slice(2);
     const ids = ['find', ...filters];
@@ -65,19 +71,21 @@ function browse() {
         else get(id).value = url.searchParams.get(id) || '';
     }
     function update(change) {
+        for (const button of topics) button.setAttribute('aria-pressed', String(topic === button.textContent));
         const enabled = flags.filter(active);
         const visible = rank(items.filter(({link: {dataset: d}}) =>
+            (!topic || d.topic === topic) &&
             (!active('kind') || d.kind === active('kind')) &&
             (!active('size') || d.size === 'all' || d.size === active('size')) &&
             enabled.every(flag => d.flags.split(' ').includes(flag))), active('find'));
-        if (change || ids.some(active)) {
+        if (change || topic || ids.some(active)) {
             stop();
             grid.replaceChildren(...visible.map(item => item.link));
         }
         document.querySelector('output').textContent = visible.length
             ? visible.length + (visible.length === 1 ? ' widget' : ' widgets')
             : 'No matches. Try fewer words or clear the filters.';
-        get('reset').hidden = !ids.some(active);
+        get('reset').hidden = !topic && !ids.some(active);
         const count = filters.filter(active).length;
         get('refine').textContent = count ? 'Filters (' + count + ')' : 'Filters';
         if (change) {
@@ -85,6 +93,8 @@ function browse() {
                 if (active(id)) url.searchParams.set(id, flags.includes(id) ? '1' : active(id));
                 else url.searchParams.delete(id);
             }
+            if (topic) url.searchParams.set('topic', topic);
+            else url.searchParams.delete('topic');
             history.replaceState(null, '', url);
             if (grid.getBoundingClientRect().top < 0) window.scrollTo(0, 0);
         }
@@ -92,6 +102,7 @@ function browse() {
     }
     for (const id of ids) get(id).addEventListener('input', () => update(true));
     get('reset').onclick = () => {
+        topic = '';
         for (const id of ids) {
             if (flags.includes(id)) get(id).checked = false;
             else get(id).value = '';
