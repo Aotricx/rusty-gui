@@ -113,7 +113,7 @@ pub(super) fn wait_through_sleep(time: std::time::Duration) -> bool {
     use std::ffi::c_void;
     #[link(name = "kernel32")]
     unsafe extern "system" {
-        fn GetSystemTimeAsFileTime(out: *mut [u32; 2]);
+        fn GetSystemTimePreciseAsFileTime(out: *mut [u32; 2]);
         fn CreateWaitableTimerW(
             security: *const c_void,
             manual: i32,
@@ -131,12 +131,13 @@ pub(super) fn wait_through_sleep(time: std::time::Duration) -> bool {
         fn CloseHandle(handle: *mut c_void) -> i32;
     }
     // A due time of the wall clock: since Windows 8 a relative one leaves out the sleep.
+    // The precise clock, because the other one is up to 16 ms behind and the wait that much short.
     let mut now = [0u32; 2];
-    let hundred_ns = i64::try_from(time.as_nanos() / 100).unwrap_or(i64::MAX);
+    let hundred_ns = i64::try_from(time.as_nanos().div_ceil(100)).unwrap_or(i64::MAX);
     // SAFETY: the structs are live and have the documented layout, the timer is the one made here,
     // and it is closed once.
     unsafe {
-        GetSystemTimeAsFileTime(&raw mut now);
+        GetSystemTimePreciseAsFileTime(&raw mut now);
         let now = (i64::from(now[1]) << 32) | i64::from(now[0]);
         let due = now.saturating_add(hundred_ns);
         let timer = CreateWaitableTimerW(std::ptr::null(), 1, std::ptr::null());
