@@ -1,0 +1,461 @@
+use super::*;
+
+instrument!(
+    FourStroke,
+    "Four-stroke engine cutaway. Turn the flywheel through two revolutions (0–720 crank degrees)."
+);
+impl FourStroke {
+    /// Initial crank angle from the start of intake.
+    pub fn new(degrees: usize) -> Self {
+        Self {
+            bench: Bench::new(degrees, 0, 720),
+        }
+    }
+    fn stroke(&self) -> usize {
+        (self.value() / 180) % 4
+    }
+    fn crank(&self) -> ((f32, f32), f32) {
+        let a = (self.value() as f32).to_radians() - PI / 2.;
+        let pin = point((0., 76.), 15., a);
+        // The connecting rod stays the same length at mid-stroke.
+        (pin, pin.1 - (35. * 35. - pin.0 * pin.0).sqrt())
+    }
+}
+const STROKES: [&str; 4] = ["Intake", "Compress", "Power", "Exhaust"];
+impl Model for FourStroke {
+    const NAME: &'static str = "Crank angle";
+    const PANEL: Panel = Panel::Right;
+    fn gesture(&self) -> Gesture {
+        Gesture::Wind(0., 76., 360.)
+    }
+    fn reading(&self) -> String {
+        format!("{}°", self.value())
+    }
+    fn caption(&self) -> String {
+        STROKES[self.stroke()].into()
+    }
+    fn draw(&self, f: &mut Field<'_, '_>, i: Tones<'_>, large: bool) {
+        let (pin, y) = self.crank();
+        let dark = i.night();
+        let steel = i.steel(0.55);
+        let shine = i.white();
+        let phase = self.stroke();
+        let gas = tone(i, [0, 6, 1, 7][phase], 0.71);
+        // Ports, fins and cylinder liner.
+        for sign in [-1., 1.] {
+            let x = sign * 12.;
+            f.line((x, 19.), (x * 2., 9.), 9., steel);
+            f.line((x, 19.), (x * 2., 9.), 5., dark);
+            f.line((x * 2., 9.), (x * 3.5, 9.), 9., steel);
+            f.line((x * 2., 9.), (x * 3.5, 9.), 5., dark);
+            let open = phase == if sign < 0. { 0 } else { 3 };
+            let lift = if open { 3. } else { 0. };
+            if open {
+                f.line((x * 3.5, 9.), (x * 2., 9.), 3., gas);
+                f.line((x * 2., 9.), (x, 19.), 3., gas);
+            }
+            f.line((x, 3. + lift), (x, 17. + lift), 2., i.t.palette.text);
+            f.line((x - 4., 17. + lift), (x + 4., 17. + lift), 2., shine);
+            f.line((sign * 20., 16.), (sign * 20., 59.), 5., steel);
+            for k in 0..8 {
+                let h = 23. + 4. * k as f32;
+                f.line((sign * 20., h), (sign * 27., h), 2., i.steel(0.82));
+            }
+        }
+        f.rect([-17.5, 18., 35., y - 23.], 0., gas.with_alpha(0.45));
+        if phase == 2 {
+            for k in -2..=2 {
+                let x = k as f32 * 6.;
+                f.poly(
+                    &[
+                        (x - 5., y - 5.),
+                        (x, 19. + (y - 24.) * x.abs() / 19.),
+                        (x + 5., y - 5.),
+                    ],
+                    tone(i, 3, 0.88),
+                );
+            }
+        }
+        f.rect([-3., 7., 6., 11.], 1., steel);
+        f.rect([-1., 15., 2., 5.], 0., shine);
+        f.dot(0., 76., 22., dark);
+        ring(f, (0., 76.), 22., 3., steel);
+        for k in 0..6 {
+            let a = self.value() as f32 * PI / 180. + TAU * k as f32 / 6.;
+            f.line((0., 76.), point((0., 76.), 18., a), 4., i.steel(0.3));
+        }
+        f.line((0., 76.), pin, 10., gas);
+        f.dot(0., 76., 4., shine);
+        f.line(pin, (0., y), 7., steel);
+        f.line(pin, (0., y), 3., i.steel(0.85));
+        f.dot(pin.0, pin.1, 5., gas);
+        f.dot(pin.0, pin.1, 2., dark);
+        f.rect([-17., y - 6., 34., 13.], 2., i.steel(0.9));
+        for h in [-4., -2.] {
+            f.rect([-17., y + h, 34., 1.], 0., dark);
+        }
+        f.dot(0., y + 2., 3., dark);
+        f.dot(0., y + 2., 1.5, shine);
+        if large {
+            // Displacement gauge and valve indicators.
+            for k in 0..=10 {
+                let h = 26. + 3. * k as f32;
+                f.line(
+                    (34., h),
+                    (if k % 5 == 0 { 41. } else { 37. }, h),
+                    0.8,
+                    i.t.palette.muted,
+                );
+            }
+            f.poly(&[(32., y), (44., y - 3.), (44., y + 3.)], gas);
+            for (x, open) in [(-49., phase == 0), (49., phase == 3)] {
+                ring(f, (x, 9.), 4., 1., i.t.palette.muted);
+                if open {
+                    f.dot(x, 9., 2.5, gas);
+                }
+            }
+        }
+    }
+    fn detail(&self, c: &mut Canvas<'_>, r: Rect, t: &Theme) {
+        for (k, name) in STROKES.iter().enumerate() {
+            let part = slice(r, k as f32 / 4., (k + 1) as f32 / 4.);
+            let on = k == self.stroke();
+            let track = band(part, 0.15, 0.25).inset(Insets::symmetric(t.spacing.s0_5, 0.));
+            c.fill_rect(
+                track,
+                if on {
+                    t.palette.accent
+                } else {
+                    t.palette.border
+                },
+            );
+            if on {
+                label(c, band(part, 0.3, 1.), name, t, t.type_scale.label, 0.5);
+            } else {
+                note(c, band(part, 0.3, 1.), name, t, 0.5);
+            }
+        }
+    }
+}
+
+instrument!(
+    Clockwork,
+    "A train of 24, 12 and 18 teeth. Turn the brass wheel by 0–360 degrees."
+);
+impl Clockwork {
+    /// Initial rotation of the driver.
+    pub fn new(degrees: usize) -> Self {
+        Self {
+            bench: Bench::new(degrees, 0, 360),
+        }
+    }
+}
+fn gear(f: &mut Field<'_, '_>, i: Tones<'_>, o: (f32, f32), n: usize, a: f32, hue: usize) {
+    let r = n as f32 * 1.3;
+    let gold = tone(i, hue, 0.75);
+    let shade = tone(i, hue, 0.48);
+    let mut edge = Vec::with_capacity(n * 4);
+    for j in 0..n {
+        for (k, d) in [(-0.35, -2.), (-0.16, 2.), (0.16, 2.), (0.35, -2.)] {
+            edge.push(point(o, r + d, a + TAU * (j as f32 + k) / n as f32));
+        }
+    }
+    f.poly(&edge, shade);
+    for p in &mut edge {
+        p.1 -= 1.3;
+    }
+    f.poly(&edge, gold);
+    let o = (o.0, o.1 - 1.3);
+    f.dot(o.0, o.1, r * 0.75, i.night());
+    ring(f, o, r * 0.82, 0.9, i.white().with_alpha(0.66));
+    for k in 0..6 {
+        let b = a + TAU * k as f32 / 6.;
+        f.line(o, point(o, r * 0.76, b), r * 0.15, gold);
+    }
+    f.dot(o.0, o.1, r * 0.32, shade);
+    f.dot(o.0, o.1, r * 0.24, gold);
+    f.dot(o.0, o.1, r * 0.14, i.night());
+    let mark = point(o, r * 0.62, a);
+    f.dot(mark.0, mark.1, 2., i.white());
+}
+impl Model for Clockwork {
+    const NAME: &'static str = "Drive wheel";
+    const PANEL: Panel = Panel::Bottom;
+    fn gesture(&self) -> Gesture {
+        Gesture::Wind(-34., 58., 360.)
+    }
+    fn reading(&self) -> String {
+        format!("{}°", self.value())
+    }
+    fn caption(&self) -> String {
+        "Turn the brass gear".into()
+    }
+    fn draw(&self, f: &mut Field<'_, '_>, i: Tones<'_>, large: bool) {
+        let a = (self.value() as f32).to_radians();
+        let p = (-34., 58.);
+        let q = point(p, 46.8, -PI / 6.);
+        let h = point(q, 39., PI / 6.);
+        for (u, v) in [(p, q), (q, h)] {
+            f.line(u, v, 21., i.t.palette.surface_sunken);
+            f.line(u, v, 13., i.steel(0.24));
+        }
+        if large {
+            f.line((-33., 86.), (42., 86.), 6., i.steel(0.38));
+            f.line(h, (42., 86.), 6., i.steel(0.38));
+            for x in [-32., 41.] {
+                f.dot(x, 86., 4., i.steel(0.8));
+                f.line((x - 2., 87.), (x + 2., 85.), 1., i.night());
+            }
+        }
+        gear(f, i, p, 24, a, 3);
+        gear(f, i, q, 12, PI / 12. - a * 2., 2);
+        gear(f, i, h, 18, a * 4. / 3. + PI / 6., 1);
+    }
+    fn detail(&self, c: &mut Canvas<'_>, r: Rect, t: &Theme) {
+        let a = self.value() as f32;
+        for (j, (name, v)) in [
+            ("24 teeth", a),
+            ("12 teeth", -2. * a),
+            ("18 teeth", a * 4. / 3.),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            pair(
+                c,
+                slice(r, j as f32 / 3., (j + 1) as f32 / 3.),
+                name,
+                &format!("{v:.0}°"),
+                t,
+            );
+        }
+    }
+}
+
+instrument!(
+    BridgeCrane,
+    "A travelling hoist. Move the load between eleven bays numbered 0–10."
+);
+impl BridgeCrane {
+    /// Initial bay.
+    pub fn new(bay: usize) -> Self {
+        Self {
+            bench: Bench::new(bay, 0, 10),
+        }
+    }
+}
+impl Model for BridgeCrane {
+    const NAME: &'static str = "Trolley";
+    const PANEL: Panel = Panel::Wide;
+    fn gesture(&self) -> Gesture {
+        Gesture::Across(-50., 50.)
+    }
+    fn reading(&self) -> String {
+        format!("Bay {}", self.value())
+    }
+    fn caption(&self) -> String {
+        "Move the load".into()
+    }
+    fn draw(&self, f: &mut Field<'_, '_>, i: Tones<'_>, large: bool) {
+        let x = self.value() as f32 * 10. - 50.;
+        let yellow = tone(i, 3, 0.81);
+        let shadow = tone(i, 1, 0.57);
+        let steel = i.steel(0.36);
+        let dark = i.night();
+        for k in -3..=3 {
+            let x = k as f32 * 19.;
+            f.rect(
+                [x - 8., 32., 16., 40.],
+                0.,
+                i.t.palette.muted.with_alpha(0.08),
+            );
+            for y in [44., 57.] {
+                f.line((x - 8., y), (x + 8., y), 1., i.t.palette.surface);
+            }
+        }
+        for sign in [-1., 1.] {
+            let z = sign * 64.;
+            f.line((z, 16.), (z, 88.), 5., steel);
+            f.line((z, 39.), (sign * 45., 18.), 3., steel);
+            f.rect([z - 6., 86., 12., 7.], 1., dark);
+        }
+        f.rect([-70., 7., 140., 14.], 1., shadow);
+        for j in 0..14 {
+            let x = -70. + 10. * j as f32;
+            f.poly(&[(x, 9.), (x + 5., 18.), (x + 10., 9.)], yellow);
+        }
+        f.line((-69., 21.), (69., 21.), 2., dark);
+        f.line((-70., 94.), (70., 94.), 2., steel);
+        for j in 0..11 {
+            let z = -50. + 10. * j as f32;
+            f.line((z, 94.), (z, 98.), 1., i.t.palette.muted);
+        }
+        let h = if large { 60. } else { 65. };
+        for dx in [-5., 5.] {
+            f.line(
+                (x + dx, 22.),
+                (x + dx * 0.5, h - 14.),
+                1.,
+                i.t.palette.muted,
+            );
+            f.line((x, h - 11.), (x + dx * 2.8, h), 1.4, i.t.palette.text);
+        }
+        f.rect([x - 10., 4., 20., 22.], 2., dark);
+        f.rect([x - 8., 7., 16., 12.], 1., yellow);
+        for j in 0..3 {
+            let z = x - 6. + j as f32 * 5.;
+            f.line((z, 16.), (z + 3., 10.), 2., dark);
+        }
+        f.dot(x, h - 13., 4., yellow);
+        f.dot(x, h - 13., 1.7, dark);
+        f.rect([x - 15., h, 30., 18.], 1., tone(i, 0, 0.48));
+        for j in 0..7 {
+            let z = x - 12. + j as f32 * 4.;
+            f.line((z, h + 3.), (z, h + 15.), 2., tone(i, 0, 0.72));
+        }
+        if large {
+            f.poly(&[(x, 80.), (x - 4., 86.), (x + 4., 86.)], i.t.palette.text);
+        }
+    }
+    fn detail(&self, c: &mut Canvas<'_>, r: Rect, t: &Theme) {
+        let right = 10 - self.value();
+        pair(
+            c,
+            slice(r, 0., 0.5),
+            "From west",
+            &format!("{} m", self.value() * 2),
+            t,
+        );
+        pair(
+            c,
+            slice(r, 0.5, 1.),
+            "To east",
+            &format!("{} m", right * 2),
+            t,
+        );
+    }
+}
+
+instrument!(
+    WindTurbine,
+    "A teaching model of a 2 MW turbine. Turn the rotor to vary wind speed between 0 and 30 m/s."
+);
+impl WindTurbine {
+    /// Initial wind speed in metres per second.
+    pub fn new(speed: usize) -> Self {
+        Self {
+            bench: Bench::new(speed, 0, 30),
+        }
+    }
+    /// Simplified cubic ramp from cut-in to rated power, with cut-out at 25 m/s.
+    pub fn kilowatts(&self) -> usize {
+        match self.value() {
+            0..=2 | 25.. => 0,
+            v => 2000 * (v.min(12).pow(3) - 27) / (1728 - 27),
+        }
+    }
+}
+fn rotor(f: &mut Field<'_, '_>, i: Tones<'_>, x: f32, y: f32, s: f32, a: f32) {
+    let steel = i.steel(0.66);
+    f.poly(
+        &[
+            (x - 1.3 * s, y),
+            (x + 1.3 * s, y),
+            (x + 3. * s, y + 52. * s),
+            (x - 3. * s, y + 52. * s),
+        ],
+        steel,
+    );
+    f.line((x, y), (x - s, y + 51. * s), 1.2 * s, i.white());
+    for n in 0..3 {
+        let a = a + TAU * n as f32 / 3.;
+        f.stamp(
+            "M-2 0 L-4 -12 Q-3 -26 0 -41 Q2 -42 2 -37 L3 -10 L2 0 Z",
+            (x, y),
+            [a, s],
+            i.t.palette.muted,
+        );
+        f.stamp(
+            "M0 -2 L0 -41 L2 -36 L3 -10 L2 0 Z",
+            (x, y),
+            [a, s],
+            i.white(),
+        );
+        f.stamp(
+            "M-1 -35 L0 -41 L2 -37 L2 -35 Z",
+            (x, y),
+            [a, s],
+            tone(i, 7, 0.69),
+        );
+    }
+    f.dot(x, y, 5. * s, i.night());
+    f.dot(x, y, 3.7 * s, i.white());
+    f.dot(x, y, 2. * s, steel);
+}
+impl Model for WindTurbine {
+    const NAME: &'static str = "Wind speed";
+    const PANEL: Panel = Panel::Top;
+    fn gesture(&self) -> Gesture {
+        Gesture::Wind(-12., 44., 30.)
+    }
+    fn reading(&self) -> String {
+        format!("{} m/s", self.value())
+    }
+    fn caption(&self) -> String {
+        match self.value() {
+            0..=3 => "Below cut-in".into(),
+            25.. => "High wind stop".into(),
+            _ => format!("{} kW", self.kilowatts()),
+        }
+    }
+    fn draw(&self, f: &mut Field<'_, '_>, i: Tones<'_>, large: bool) {
+        let a = TAU * self.value() as f32 / 30.;
+        f.dot(37., 27., 17., tone(i, 3, 0.86));
+        for j in 0..4 {
+            let y = 14. + j as f32 * 11.;
+            let x = -68. + (j * 9 % 16) as f32;
+            f.line(
+                (x, y),
+                (x + 8. + self.value() as f32, y),
+                1.2,
+                i.of(0, [0.68, 0.79], 0.08),
+            );
+        }
+        f.fill(
+            "M-72 76 Q-35 55 0 70 Q36 48 72 65 L72 95 H-72 Z",
+            tone(i, 2, 0.66),
+        );
+        if large {
+            rotor(f, i, 54., 51., 0.48, a + 1.);
+        }
+        rotor(f, i, 29., 50., 0.62, a - 1.);
+        f.fill(
+            "M-72 74 Q-40 66 10 82 Q45 66 72 76 L72 96 H-72 Z",
+            tone(i, 5, 0.58),
+        );
+        rotor(f, i, -12., 44., 1., a);
+        f.fill(
+            "M-72 91 Q-26 85 12 94 Q41 86 72 87 V100 H-72 Z",
+            tone(i, 2, 0.4),
+        );
+    }
+    fn detail(&self, c: &mut Canvas<'_>, r: Rect, t: &Theme) {
+        let plot = slice(r, 0., 0.6);
+        for v in 0..=30 {
+            let h = WindTurbine::new(v).kilowatts() as f32 / 2000.;
+            let bin = slice(plot, v as f32 / 31., (v + 1) as f32 / 31.);
+            let on = v == self.value();
+            let bar = band(bin, if on { 0. } else { 0.9 - 0.8 * h }, 1.)
+                .inset(Insets::symmetric(t.border_width(), 0.));
+            c.fill_rect(
+                bar,
+                if on {
+                    t.palette.accent
+                } else {
+                    t.palette.muted
+                },
+            );
+        }
+        pair(c, slice(r, 0.6, 1.), "Rated power", "2 MW", t);
+    }
+}
