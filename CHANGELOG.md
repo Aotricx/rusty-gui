@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **A screen reader reads formatted text in a browser** with its words, the links in their places and the check boxes with their state. A text with a link in it was announced only as "Formatted text". A group, a scroll area or a picture with a name of its own says that name when nothing inside says it, such as the numbers on a card with a button. Pages with a host of their own take the new `web/access.mjs`.
 - **[Creative tools](docs/site/creative.md)**: `VideoTimeline`, `MixerDesk`, `PianoRoll`, `PhotoStage`, `AdjustStrip`, `ToneHistogram`, `GradingWheels`, `CurveEditor`, `NodeFlow`, `SketchPad`, `StickerMaker` and `PotteryWheel`, all with undo. A film studio made from seven of them runs in the guide. `PhotoLook` is a ready filter for pictures, also without a window.
 - **Pens say how hard they press.** `PointerInfo::pressure()` has it in the browser, on a Mac, an iPad and Android, and `None` elsewhere. An app that hosts the library through `mobile/` takes the new files from there; an older host goes on working without pressure.
 - In a browser, words on something that turns or flips are letters again. They were empty boxes.

@@ -133,13 +133,16 @@ export function accessibility(tree,send,trusted=()=>true,say=()=>{},met=()=>{}) 
             if(alone||bare)role=n.interactive?'button':row.parts.length?'group':null;
             else if(n.role==='ListItem'&&n.interactive)role='button';
             attr(el,'role',role);
+            // A group is passed over on a phone, so what a card shows stands in it as text.
+            if(/^(Group|ScrollArea)$/.test(n.role)&&n.label&&row.parts.length&&!n.value&&!n.description&&!alone){role=null;attr(el,'role',null);}
             const words=n.value||(!role||heading?n.label:'');
             // Text is its own name. Named again it would be read twice.
             const own=n.role==='Document'&&n.value?.trimStart().startsWith(n.label);
             // A group with words of its own is passed over on a phone, so they stand in it as text.
             const renamed=n.value&&n.value!==n.label;
-            row.told=row.parts.length&&(!role||heading)&&!renamed?words:'';
-            attr(el,'aria-label',own||row.told?null:(role&&!heading)||renamed||row.parts.length?n.label||null:null);
+            const page=n.role==='Document';
+            row.told=row.parts.length&&(page||(!role||heading)&&!renamed)?words:'';
+            attr(el,'aria-label',own||row.told&&!page?null:(role&&!heading)||renamed||row.parts.length?n.label||null:null);
             if(!role&&!heading&&el.hasAttribute('aria-label'))attr(el,'role','group');
             attr(el,'aria-level',heading?n.role.match(/\d+/)?.[0]:role==='treeitem'?n.level:null);
             const counted=/^(treeitem|option|listitem|menuitem|tab|radio)$/.test(role??'')&&n.place;
@@ -178,26 +181,41 @@ export function accessibility(tree,send,trusted=()=>true,say=()=>{},met=()=>{}) 
             for(const prop of states)attr(el,'aria-'+prop,can.includes(prop)||(prop==='checked'&&has.shown)?has[prop]:null);
             if(!row.parts.length&&el.textContent!==words)el.textContent=words;
         }
-        /** The words of a text around the links and controls in it, each in its place. */
-        function woven(row,list) {
+        /** Where `label` stands in `words`: as whole words if it does anywhere, so not `here` in `there`. */
+        function spot(words,label) {
+            const part=/[\p{L}\p{N}_]/u;
+            let at=words.indexOf(label), first=at;
+            for(;at>=0;at=words.indexOf(label,at+1)) {
+                const joins=(a,b)=>part.test(a??'')&&part.test(b??'');
+                if(!joins(words[at-1],label[0])&&!joins(label.at(-1),words[at+label.length]))return at;
+            }
+            return first;
+        }
+        /** The words of a text around the links and controls in it, each in its place. `top` and `left`
+         *  are where its words lie in a view that is scrolled. */
+        function woven(row,list,top=0,left=0) {
             const pieces=row.el.pieces??=[], out=[], others=[];
             const tell=words=>{
                 if(!words.trim())return;
                 // Apart from each other, or Safari joins the words before a link and those after it.
                 const piece=pieces[count]??=document.createElement('div');
                 count++;
-                Object.assign(piece.style,{width:'100%',height:'100%'});
+                Object.assign(piece.style,{left:left+'px',top:top+'px',width:'100%',height:'100%'});
                 if(piece.textContent!==words)piece.textContent=words;
                 out.push(piece);
             };
             let rest=row.told, count=0;
             for(const el of list) {
-                const label=row.parts.find(part=>part.el===el)?.n.label;
-                const at=label?rest.indexOf(label):-1;
+                const n=row.parts.find(part=>part.el===el)?.n;
+                // The button of a sample is beside the words, though they may say `Copy` too.
+                const label=row.n.role!=='Document'||/^(Link|Checkbox)$/.test(n?.role)?n?.label:null;
+                const at=label?spot(rest,label):-1;
                 // A finger finds it before the words, which take the whole place.
                 el.style.zIndex=1;
                 if(at<0){others.push(el);continue;}
-                tell(rest.slice(0,at));
+                // A check box says its state, so the marks before it are not read.
+                const before=rest.slice(0,at);
+                tell(n.role==='Checkbox'?before.replace(/(^|\n)[^\S\n]*(?:(?:[-*+]|\d+[.)])[^\S\n]+)?\[[ xX]\]\s*$/,'$1'):before);
                 out.push(el);
                 rest=rest.slice(at+label.length);
             }
@@ -236,14 +254,16 @@ export function accessibility(tree,send,trusted=()=>true,say=()=>{},met=()=>{}) 
                 describe(part,el);
                 build(part);
             }
+            // The links of a page are in a view of their own, and its words belong around them.
+            const around=row.told&&[...areas.values()].find(there=>there.list.some(el=>/^(link|checkbox)$/.test(el.getAttribute('role'))));
             for(const there of areas.values()) {
-                fill(there.el,there.list);
+                fill(there.el,there===around?woven(row,there.list,there.above,there.before):there.list);
                 const [,,w,h]=there.el.view;
                 Object.assign(there.el.floor.style,{left:there.before+w-1+'px',top:there.above+h-1+'px'});
                 there.el.base=[there.before,there.above];
             }
             // A text has words in it, not elements.
-            if(row.parts.length||row.el.firstElementChild||row===top)fill(row.el,row.told?woven(row,list):list);
+            if(row.parts.length||row.el.firstElementChild||row===top)fill(row.el,row.told&&!around?woven(row,list):list);
         }
         const before=document.activeElement;
         build(top);
