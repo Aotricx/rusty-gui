@@ -735,6 +735,7 @@ fn every_page_audits_in_both_densities(width: u32, compact: bool) {
                 "glance-watch",
                 "glance-science",
                 "glance-music",
+                "glance-play",
                 "glance-board",
             ] {
                 let mut host = mount(section, mode, compact);
@@ -1218,7 +1219,7 @@ fn day_trip_holds_the_seats_and_cover_when_switching_plans() -> Result<(), Strin
     Ok(())
 }
 
-/// The glance cards stand on eight shelves. Each keeps what was done with its cards, and a guide
+/// The glance cards stand on shelves. Each keeps what was done with its cards, and a guide
 /// about one shelf shows that one alone.
 #[test]
 fn the_glance_cards_are_chosen_by_travel_body_and_home() {
@@ -1258,6 +1259,7 @@ fn a_demo_on_a_phone_is_as_high_as_its_samples() {
         "glance-watch",
         "glance-science",
         "glance-music",
+        "glance-play",
         "glance-board",
     ];
     let mut faults = Vec::new();
@@ -1305,8 +1307,22 @@ fn the_last_glance_shelves_open_on_a_phone_and_a_desktop() {
         let mut h = mount("glance-science", ThemeMode::Dark, compact);
         h.width = width;
         gallery::settle(&mut h);
-        for (tab, control) in [("Science", "Orbital day"), ("Music", "Cycle filter source")] {
-            let r = bounds(&mut h, tab);
+        for (tab, control) in [
+            ("Science", "Orbital day"),
+            ("Music", "Cycle filter source"),
+            ("Games", "Cue direction"),
+        ] {
+            let mut r = bounds(&mut h, tab);
+            if r.right() > width as f32 {
+                let middle = width as f32 / 2.;
+                h.dispatch(&Event::Scroll {
+                    pos: Point::new(middle, r.center().y),
+                    delta_x: r.center().x - middle,
+                    delta_y: 0.,
+                    modifiers: Modifiers::default(),
+                });
+                r = bounds(&mut h, tab);
+            }
             assert!(
                 r.x >= 0. && r.right() <= width as f32,
                 "{tab} at {width}: {r:?}"

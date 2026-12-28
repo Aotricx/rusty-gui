@@ -15,6 +15,8 @@ pub mod free;
 pub mod home;
 #[path = "glance/music.rs"]
 pub mod music;
+#[path = "glance/play.rs"]
+pub mod play;
 #[path = "glance/science.rs"]
 pub mod science;
 #[path = "glance/time.rs"]
@@ -144,7 +146,7 @@ pub type Shelf = (&'static str, &'static str, &'static [(&'static str, Make)]);
 /// The shelves of the gallery section: the end of the route, such as `glance-body`, the name and
 /// the samples.
 #[allow(dead_code)]
-pub const SHELVES: [Shelf; 11] = [
+pub const SHELVES: [Shelf; 12] = [
     ("travel", "Travel", travel::SAMPLES),
     ("body", "Body", body::SAMPLES),
     ("home", "Home", home::SAMPLES),
@@ -155,6 +157,7 @@ pub const SHELVES: [Shelf; 11] = [
     ("watch", "Live views", watch::SAMPLES),
     ("science", "Science", science::SAMPLES),
     ("music", "Music", music::SAMPLES),
+    ("play", "Games", play::SAMPLES),
     // Cards of all shelves on one board, see `board::Sample`.
     ("board", "Board", &[]),
 ];

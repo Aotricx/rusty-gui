@@ -2,6 +2,13 @@
 
 Aim the cue, mark a throw or follow a car through the field. The app supplies the position, applies the rules and decides what happens after a move. Each card works on its own.
 
+```demo
+route: glance-play
+title: Games and sport
+size: l
+caption: Drag across the pool table to aim the cue. Follow the dotted line from the white ball.
+```
+
 Run `cargo run --example glance_play` for all ten together. Add `-- --widget pitch` to isolate the formation or `-- --compact --width 320 --light --snapshot play.png` to save the page at phone width.
 
 ## Make a move
@@ -59,7 +66,7 @@ Index in the timing feed. Pass car number and laps including partial progress to
 
 `FootballPitch::new([(1, 0.1, 0.5), (9, 0.9, 0.4)])`
 
-Index of the nearest shirt. `set_team` tracks the shirt number. The team attacks right. Large shows each shirt number and the selected channel.
+Index of the nearest shirt. `set_team` tracks the shirt number. The team attacks right. Medium and large show shirt numbers. Large adds the selected channel.
 
 ### Prize claw (`claw`)
 
@@ -77,7 +84,7 @@ Launch station from the left. `set_stations` changes the count.
 
 `FishingLake::new([1.2, 4.5, 2.1])`
 
-Index of the sounding under the float. `set_depths` takes equally spaced depths in metres. Large includes the depth range.
+Index of the sounding under the float. `set_depths` takes equally spaced depths in meters. Large includes the depth range.
 
 ### Wine cellar (`cellar`)
 
