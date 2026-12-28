@@ -8,6 +8,8 @@ use crate::image::{
 };
 use std::ffi::c_void;
 use std::ptr::null;
+use std::sync::{Mutex, PoisonError};
+use std::time::Duration;
 
 /// `GUID_WICPixelFormat32bppRGBA`: straight alpha.
 const RGBA: Guid = Guid(
@@ -55,7 +57,41 @@ pub(super) fn ok(answer: Hresult) -> Result<(), ImageError> {
     }
 }
 
+/// The decoders are apps of the Microsoft Store. While Windows starts one for the first time, it
+/// says for a moment that there is none. So the first such answer for a format is asked again a few
+/// times; after that an answer counts at once, and a computer without a decoder waits only once.
+static ASKED_AGAIN: [Mutex<bool>; 2] = [Mutex::new(false), Mutex::new(false)];
+
 pub(super) fn decode(bytes: &[u8], max_pixels: usize) -> Result<ImageData, ImageError> {
+    let format = &ASKED_AGAIN[usize::from(bytes.starts_with(b"RIFF"))];
+    patiently(format, || decode_once(bytes, max_pixels))
+}
+
+fn patiently<T>(
+    asked_again: &Mutex<bool>,
+    mut ask: impl FnMut() -> Result<T, ImageError>,
+) -> Result<T, ImageError> {
+    let settled = || *asked_again.lock().unwrap_or_else(PoisonError::into_inner);
+    let before = settled();
+    let mut answer = ask();
+    if before || !matches!(answer, Err(Unsupported)) {
+        return answer;
+    }
+    // Pictures that come at the same time wait here for the same start.
+    let mut done = asked_again.lock().unwrap_or_else(PoisonError::into_inner);
+    let waits: &[u64] = if *done { &[0] } else { &[50, 200, 750] };
+    for wait in waits {
+        std::thread::sleep(Duration::from_millis(*wait));
+        answer = ask();
+        if !matches!(answer, Err(Unsupported)) {
+            break;
+        }
+    }
+    *done = true;
+    answer
+}
+
+fn decode_once(bytes: &[u8], max_pixels: usize) -> Result<ImageData, ImageError> {
     type Get = unsafe extern "system" fn(*mut c_void, *mut *mut c_void) -> Hresult;
     type FromMemory = unsafe extern "system" fn(*mut c_void, *const u8, u32) -> Hresult;
     type Decoder = unsafe extern "system" fn(
@@ -117,6 +153,20 @@ pub(super) fn decode(bytes: &[u8], max_pixels: usize) -> Result<ImageData, Image
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_decoder_that_is_still_starting_is_asked_again_only_the_first_time() {
+        let asked_again = Mutex::new(false);
+        let mut answers = vec![Ok(7), Err(Unsupported), Err(Unsupported)];
+        let got = patiently(&asked_again, || answers.pop().unwrap_or(Err(Invalid)));
+        assert_eq!(got, Ok(7));
+        let mut times = 0;
+        let got: Result<(), _> = patiently(&asked_again, || {
+            times += 1;
+            Err(Unsupported)
+        });
+        assert_eq!((got, times), (Err(Unsupported), 1));
+    }
 
     #[test]
     fn a_missing_decoder_is_told_apart_from_a_broken_file() {

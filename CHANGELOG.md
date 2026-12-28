@@ -3,6 +3,7 @@
 ## Unreleased
 
 - **Captions stay whole in large text.** With `Theme::with_text_scale` above 1, the caption of a button, switch, select, menu, model picker, tab or segment and the words on a glance card get smaller, down to their usual size, before they are cut. Tabs and segments of one row keep one size. At the usual text size nothing changes, and no caller has to do anything.
+- On Windows the first WebP or AVIF picture after a start is shown. While Windows was still starting its decoder, the picture was refused as an unknown format.
 - **[Text is read aloud](docs/site/read-aloud.md)** by the voices of macOS, Windows and Linux: `platform::speech::Speaker` lists them, speaks, stops at once and says which word it is at. `spoken_text` turns Markdown into words worth hearing. The new example is `read_aloud`.
 - **A window on Windows keeps the `min_size` its program names**, also on a screen with another scale. The person could pull it smaller before. On half a screen that is narrower, the window begins at the edge and is as wide as it needs. With large text it never needs more than the screen has.
 - **The window buttons on Windows have the symbols of Windows**: 10 points wide with a line of one, sharp at every scale. They were 16 wide with a line of two, and blurred at 125 and 150 percent. `WindowChrome::with_fine_glyphs` turns them on elsewhere or off. A `WindowChrome` written out field by field needs `fine_glyphs`.
