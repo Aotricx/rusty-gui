@@ -161,6 +161,13 @@ macro_rules! instrument {
             pub fn set_size(&mut self, size: Option<GlanceSize>) {
                 self.panel.card.set_size(size)
             }
+            /// Show a read-only snapshot when the source is stale or offline.
+            /// A missing reading shows the caller's message alone.
+            #[must_use]
+            pub fn with_state(mut self, state: GlanceState) -> Self {
+                self.panel.card.set_state(state);
+                self
+            }
             /// Whether input changed the instrument since the last call. Read after each event.
             pub fn take_changed(&mut self) -> bool {
                 std::mem::take(&mut self.panel.changed)
@@ -214,9 +221,21 @@ macro_rules! instrument {
                     t.spacing.s6
                 };
                 f.area = Rect::new(body.x, body.y + head, body.width, body.height - head);
-                self.arrange(t);
+                if f.card.state().has_value() {
+                    self.arrange(t);
+                }
+                if !self.panel.card.state().is_live() {
+                    self.panel.keys.deactivate();
+                }
                 let f = &self.panel;
-                let name = format!("{} · {}", $title, self.reading());
+                let name = format!(
+                    "{} · {}",
+                    $title,
+                    f.card
+                        .state()
+                        .words()
+                        .map_or_else(|| self.reading(), str::to_owned)
+                );
                 LayoutNode::new(f.id, &name, WidgetRole::Surface, r)
                     .with_semantics(Semantics::new(AccessRole::Group).named(&name))
                     .with_contrast(t.palette.text, t.palette.surface, false)
@@ -262,7 +281,7 @@ macro_rules! instrument {
                 text(
                     c,
                     read,
-                    &self.reading(),
+                    f.card.state().words().unwrap_or(&self.reading()),
                     (
                         if f.large() {
                             t.type_scale.copy_lg
@@ -274,7 +293,14 @@ macro_rules! instrument {
                     p.muted,
                     if f.small() { 0.5 } else { 1. },
                 );
-                self.draw(c, t);
+                if f.card.state().has_value() {
+                    self.draw(c, t);
+                    if !f.card.state().is_live() {
+                        round(c, f.area, t.radii.md, p.surface.with_alpha(0.46));
+                    }
+                } else {
+                    caption(c, f.area, "—", t, p.muted);
+                }
                 for i in 0..f.count {
                     let r = f.rect(i);
                     if r.is_empty() {

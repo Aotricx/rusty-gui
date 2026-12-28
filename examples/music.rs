@@ -4,40 +4,10 @@ mod sheet;
 use rusty_gui::prelude::*;
 use sheet::Sample;
 
-type Instrument = fn(GlanceSize) -> Box<dyn Widget>;
-const STUDIO: &[(&str, Instrument)] = &[
-    ("patch", |s| {
-        Box::new(
-            PatchSynth::new()
-                .with_routes([Some(1), Some(0), None])
-                .with_size(s),
-        )
-    }),
-    ("vinyl", |s| {
-        let mut deck = Turntable::new();
-        deck.set_position(38);
-        Box::new(deck.with_size(s))
-    }),
-    ("loop", |s| {
-        let mut loops =
-            LoopStation::new().with_tracks([LoopMode::Play, LoopMode::Overdub, LoopMode::Empty]);
-        loops.set_progress([68, 32, 0]);
-        Box::new(loops.with_size(s))
-    }),
-    ("eq", |s| {
-        Box::new(GraphicEq::new().with_gains([6, 2, -4, 5, 3]).with_size(s))
-    }),
-    ("tape", |s| {
-        let mut deck = TapeDeck::new();
-        deck.set_position(32);
-        Box::new(deck.with_size(s))
-    }),
-    ("guitar", |s| Box::new(GuitarChords::new().with_size(s))),
-    ("field", |s| Box::new(Theremin::new().with_size(s))),
-    ("kalimba", |s| Box::new(Kalimba::new().with_size(s))),
-    ("envelope", |s| Box::new(AmpEnvelope::new().with_size(s))),
-    ("fifths", |s| Box::new(FifthsWheel::new().with_size(s))),
-];
+#[allow(dead_code)]
+#[path = "gallery/glance.rs"]
+mod glance;
+use glance::{Make, music::SAMPLES};
 
 #[cfg(target_arch = "wasm32")]
 rusty_gui::export_portable!(Sample, create);
@@ -53,17 +23,20 @@ fn create(
         Theme::default_light()
     };
     theme.motion.reduced = reduced;
-    let maker = STUDIO
+    let maker = SAMPLES
         .iter()
         .find(|(key, _)| *key == route)
-        .unwrap_or(&STUDIO[0])
+        .unwrap_or(&SAMPLES[0])
         .1;
-    rusty_gui::platform::portable::PortableHost::new(Sample(maker(GlanceSize::Large)), theme)
-        .edge_to_edge()
+    rusty_gui::platform::portable::PortableHost::new(
+        Sample(maker(GlanceSize::Large, GlanceState::Live)),
+        theme,
+    )
+    .edge_to_edge()
 }
 
-fn board(make: Instrument) -> Box<dyn Widget> {
-    let [s, m, l] = GlanceSize::ALL.map(|size| shared(Sample(make(size))));
+fn board(make: Make) -> Box<dyn Widget> {
+    let [s, m, l] = GlanceSize::ALL.map(|size| shared(Sample(make(size, GlanceState::Live))));
     let gap = Theme::default_dark().spacing.s4;
     let fill = |height| Sizing::new(Length::Fill, Length::Fixed(height));
     let small = Sizing::new(Length::Fixed(160.), Length::Fixed(160.));
@@ -84,7 +57,7 @@ fn board(make: Instrument) -> Box<dyn Widget> {
 }
 #[allow(dead_code)]
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let samples: Vec<_> = STUDIO
+    let samples: Vec<_> = SAMPLES
         .iter()
         .map(|&(name, make)| (name, move || board(make)))
         .collect();
