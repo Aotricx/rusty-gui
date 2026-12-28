@@ -753,6 +753,28 @@ mod win32 {
         };
     }
 
+    /// The smallest size of a window whose content is `min` points, with `scale` pixels each. With
+    /// large text that can be more than the screen has: the window still fits on it then.
+    fn keep_at_least(hwnd: Handle, min: crate::Size, scale: f32, info: &mut MinMaxInfo) {
+        let mut rect = Rect {
+            right: (min.width * scale).round() as i32,
+            bottom: (min.height * scale).round() as i32,
+            ..Default::default()
+        };
+        // SAFETY: a plain call, zero for a window that is gone.
+        let style = unsafe { GetWindowLongPtrW(hwnd, GWL_STYLE) } as u32;
+        if add_frame(&mut rect, style, windows_scale::physical(hwnd)).is_err() {
+            return;
+        }
+        let (mut width, mut height) = (rect.right - rect.left, rect.bottom - rect.top);
+        if let Ok(screen) = Win32WindowExecutor::monitor(hwnd) {
+            width = width.min(screen.work.right - screen.work.left);
+            height = height.min(screen.work.bottom - screen.work.top);
+        }
+        info.min_track.x = info.min_track.x.max(width);
+        info.min_track.y = info.min_track.y.max(height);
+    }
+
     /// `size` in the middle of the main screen without its task bar, and no larger than that.
     fn centered(size: Rect) -> Rect {
         const SPI_GETWORKAREA: u32 = 0x30;
@@ -889,6 +911,8 @@ mod win32 {
         /// The zoom it was last drawn with.
         zoom: f32,
         error: Option<String>,
+        /// The smallest content the program allows, in points.
+        min: Option<crate::Size>,
         /// Present only for panels, which are layered windows updated with per-pixel alpha.
         layered: Option<Surface>,
         /// Style and rectangle to restore when leaving fullscreen.
@@ -1365,12 +1389,17 @@ mod win32 {
                 }
                 // No window has a menu bar, and Windows would keep the next letter or click for it.
                 WM_SYSCOMMAND if w & 0xfff0 == SC_KEYMENU && l == 0 => return Some(0),
-                WM_GETMINMAXINFO if self.host.chrome().is_custom() => {
-                    // Without a frame Windows would cover the task bar and push the edges out.
+                WM_GETMINMAXINFO if self.min.is_some() || self.host.chrome().is_custom() => {
                     // SAFETY: with this message Windows passes its own structure, live until we
                     // return.
                     if let Some(info) = unsafe { (l as *mut MinMaxInfo).as_mut() } {
-                        maximize_into_work_area(self.hwnd, info);
+                        // Without a frame Windows would cover the task bar and push the edges out.
+                        if self.host.chrome().is_custom() {
+                            maximize_into_work_area(self.hwnd, info);
+                        }
+                        if let Some(min) = self.min {
+                            keep_at_least(self.hwnd, min, self.host.scale(), info);
+                        }
                     }
                     return Some(0);
                 }
@@ -1901,6 +1930,7 @@ mod win32 {
         } else {
             windows_scale::Places::desktop()
         };
+        let min = settings.min_size.filter(|_| kind == WindowKind::Normal);
         let mut host = Host::with_content(settings, content).map_err(fail)?;
         host.set_scale(windows_scale::scale()).map_err(fail)?;
         host.update_motion(reduced_motion().unwrap_or(false));
@@ -1948,6 +1978,7 @@ mod win32 {
                 text: Utf16Input::default(),
                 typing: typing::Typing::default(),
                 error: None,
+                min,
                 layered: None,
                 windowed: None,
                 hide_on_close: false,
@@ -2414,6 +2445,13 @@ mod win32 {
         fn in_a_window(
             ask: impl FnOnce(&mut Win32WindowExecutor, WindowId) -> bool + Send + 'static,
         ) {
+            in_this_window(WindowSettings::default(), ask);
+        }
+
+        fn in_this_window(
+            window: WindowSettings,
+            ask: impl FnOnce(&mut Win32WindowExecutor, WindowId) -> bool + Send + 'static,
+        ) {
             let _one = ONE
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -2425,7 +2463,6 @@ mod win32 {
                 }
             });
             let empty = crate::widgets::Text::new("");
-            let window = WindowSettings::default();
             run_windows([(window, WindowContent::Widget(Box::new(empty)))]).expect("a window");
             assert_eq!(answer.try_recv(), Ok(true));
         }
@@ -2469,6 +2506,76 @@ mod win32 {
                 let chrome = WindowChrome::custom(40.);
                 ex.apply(id, WindowAction::SetChrome(chrome))
                     .expect("no frame");
+                ex.apply(id, WindowAction::Maximize).expect("large");
+                let (mut is, mut free) = (Rect::default(), Rect::default());
+                unsafe {
+                    GetWindowRect(hwnd, &mut is);
+                    SystemParametersInfoW(0x30, 0, (&raw mut free).cast(), 0);
+                }
+                let sides = |r: &Rect| (r.left, r.top, r.right, r.bottom);
+                assert_eq!(sides(&is), sides(&free));
+                true
+            });
+        }
+
+        /// The person pulled a window down to half of what its program named as the smallest.
+        #[test]
+        fn a_window_stays_as_large_as_its_program_needs() {
+            for chrome in [WindowChrome::default(), WindowChrome::custom(40.)] {
+                let own = chrome.is_custom();
+                let window = WindowSettings {
+                    width: 420,
+                    height: 320,
+                    min_size: Some(crate::Size::new(400., 300.)),
+                    chrome,
+                    ..WindowSettings::default()
+                };
+                in_this_window(window, move |_, id| {
+                    let hwnd = Win32WindowExecutor::hwnd(id).expect("open");
+                    // What pulling an edge ends in, and dropping the window at the left edge of the
+                    // screen when half of the screen is less: it begins there and is wider.
+                    let pull = || {
+                        let mut is = Rect::default();
+                        unsafe {
+                            SetWindowPos(hwnd, null_mut(), 0, 0, 200, 200, 0x14);
+                            GetWindowRect(hwnd, &mut is);
+                        }
+                        follow_client_size(hwnd);
+                        let size = Win32WindowExecutor::with(id, |w| w.host.size()).expect("open");
+                        assert_eq!((is.left, is.top), (0, 0));
+                        assert!((size.width - 400.).abs() < 1., "{size:?}");
+                        assert!((size.height - 300.).abs() < 1., "{size:?}");
+                    };
+                    pull();
+                    if own {
+                        // The same points on a screen with more pixels for each.
+                        let scale =
+                            Win32WindowExecutor::with(id, |w| w.host.scale()).expect("open") + 0.5;
+                        let dots = (scale * 96.) as usize;
+                        let place = Rect {
+                            right: 900,
+                            bottom: 700,
+                            ..Default::default()
+                        };
+                        let place = &raw const place as isize;
+                        unsafe { SendMessageW(hwnd, WM_DPICHANGED, dots << 16 | dots, place) };
+                        pull();
+                    }
+                    true
+                });
+            }
+        }
+
+        /// With large text the smallest size can be more than the screen has.
+        #[test]
+        fn a_window_that_needs_more_than_the_screen_still_fits_on_it() {
+            let window = WindowSettings {
+                min_size: Some(crate::Size::new(20000., 20000.)),
+                chrome: WindowChrome::custom(40.),
+                ..WindowSettings::default()
+            };
+            in_this_window(window, |ex, id| {
+                let hwnd = Win32WindowExecutor::hwnd(id).expect("open");
                 ex.apply(id, WindowAction::Maximize).expect("large");
                 let (mut is, mut free) = (Rect::default(), Rect::default());
                 unsafe {
