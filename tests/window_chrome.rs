@@ -379,3 +379,55 @@ fn a_linux_window_shows_the_way_back_and_keeps_close_at_the_corner() {
         ["Close window", "Minimize window", "Maximize window"]
     );
 }
+
+/// On Windows the symbols were about twice as big as those of every other window, and at 125 and 150
+/// percent their lines lay between two pixels.
+#[test]
+fn the_symbols_of_windows_are_small_and_sharp_at_every_scale() {
+    let handle = WindowHandle::new();
+    let chrome = WindowChrome::custom(44.)
+        .with_controls_style(ControlsStyle::Glyphs)
+        .with_controls_side(ControlsSide::Right)
+        .with_desktop_habits(true)
+        .with_fine_glyphs(true);
+    for (scale, size, line) in [(1., 10, 1), (1.25, 13, 1), (1.5, 15, 2), (2., 20, 2)] {
+        for (name, maximized) in [
+            ("Minimize window", false),
+            ("Maximize window", false),
+            ("Restore window", true),
+            ("Close window", false),
+        ] {
+            handle.set_maximized(maximized);
+            let bar = TitleBar::new("", chrome, handle.clone());
+            let mut host = HeadlessHost::new(bar, Theme::default_dark(), 480, 160, scale, false);
+            host.padding = Insets::all(0.);
+            let button = find(&host.layout(), name).unwrap_or_default();
+            let shot = host.render();
+            let px = |v: f32| (v * scale) as u32;
+            let empty = shot.pixel(px(button.x) + 3, px(button.y) + 3);
+            let drawn: Vec<_> = (px(button.x) + 3..px(button.right()) - 3)
+                .flat_map(|x| (px(button.y) + 3..px(button.bottom()) - 3).map(move |y| (x, y)))
+                .map(|(x, y)| (x, y, shot.pixel(x, y)))
+                .filter(|(.., ink)| *ink != empty)
+                .collect();
+            let span = |of: fn(&(u32, u32, Color)) -> u32| {
+                let all = || drawn.iter().map(of);
+                all().max().unwrap_or(0) + 1 - all().min().unwrap_or(0)
+            };
+            let height = if name.starts_with("Min") { line } else { size };
+            let found = (span(|p| p.0), span(|p| p.1));
+            assert_eq!(found, (size, height), "{name} at {scale}");
+            if name != "Close window" {
+                let ink = drawn[0].2;
+                let sharp = drawn.iter().all(|p| p.2 == ink);
+                assert!(sharp, "{name} at {scale} has no pixel in between");
+            }
+            if name == "Maximize window" {
+                let edges = size * size - (size - 2 * line) * (size - 2 * line);
+                assert_eq!(drawn.len(), edges as usize, "the line of {name} at {scale}");
+            }
+        }
+    }
+    // Everywhere else they stay as they were.
+    assert_eq!(WindowChrome::default().fine_glyphs, cfg!(windows));
+}

@@ -295,7 +295,10 @@ impl Widget for TitleBar {
                         } else {
                             ink
                         };
-                    if b.control == WindowControl::ToggleMaximize && self.restores() {
+                    let restores = b.control == WindowControl::ToggleMaximize && self.restores();
+                    if self.chrome.fine_glyphs {
+                        fine_glyph(c, b.control, restores, center, glyph_ink);
+                    } else if restores {
                         restore(c, center, t.spacing.s2, glyph_ink, t.focus_width);
                     } else {
                         glyph(c, b.control, center, t.spacing.s2, glyph_ink, t.focus_width);
@@ -429,6 +432,50 @@ fn restore(c: &mut Canvas<'_>, center: Point, half: f32, ink: Color, w: f32) {
         ((right - edge, bottom - back), (right - back, bottom - back)),
     ] {
         c.draw_line(Point::new(a.0, a.1), Point::new(b.0, b.1), w, ink);
+    }
+}
+
+/// The symbol as Windows draws it, see [`WindowChrome::with_fine_glyphs`]. Everything is counted in
+/// physical pixels, so no edge falls between two of them and gets blurred.
+fn fine_glyph(
+    c: &mut Canvas<'_>,
+    control: WindowControl,
+    restores: bool,
+    center: Point,
+    ink: Color,
+) {
+    let scale = c.scale_factor();
+    let whole = |v: f32| (v * scale).round().max(1.);
+    let (size, line) = (whole(10.), whole(1.));
+    let start = |v: f32| (v * scale - size * 0.5).round();
+    let (x, y) = (start(center.x), start(center.y));
+    let mut bar = |left: f32, top: f32, width: f32, height: f32| {
+        let (x, y) = ((x + left) / scale, (y + top) / scale);
+        c.fill_rect(Rect::new(x, y, width / scale, height / scale), ink);
+    };
+    match control {
+        WindowControl::Minimize => bar(0., ((size - line) * 0.5).floor(), size, line),
+        WindowControl::ToggleMaximize => {
+            // The window in front leaves room for the one behind it.
+            let back = if restores { whole(2.) } else { 0. };
+            let side = size - back;
+            bar(0., back, side, line);
+            bar(0., size - line, side, line);
+            bar(0., back + line, line, side - 2. * line);
+            bar(side - line, back + line, line, side - 2. * line);
+            if restores {
+                // Of the one behind only its upper and right edges show.
+                bar(back, 0., side, line);
+                bar(size - line, line, line, side - line);
+            }
+        }
+        WindowControl::Close => {
+            let edge = line * 0.5;
+            let at = |left: f32, top: f32| Point::new((x + left) / scale, (y + top) / scale);
+            let (from, to) = (edge, size - edge);
+            c.draw_line(at(from, from), at(to, to), line / scale, ink);
+            c.draw_line(at(from, to), at(to, from), line / scale, ink);
+        }
     }
 }
 

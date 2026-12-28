@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **The window buttons on Windows have the symbols of Windows**: 10 points wide with a line of one, sharp at every scale. They were 16 wide with a line of two, and blurred at 125 and 150 percent. `WindowChrome::with_fine_glyphs` turns them on elsewhere or off. A `WindowChrome` written out field by field needs `fine_glyphs`.
 - **A page paints only what is new.** A browser cleared and painted its whole canvas for every picture, also for a caret or a second hand. Now `web/host.mjs` repaints the areas that changed, which makes most widgets several times faster on a phone. A page that uses it takes the new `host.mjs` and `scene.mjs` together with the module. A host of your own goes on getting whole pictures, or [asks for the areas](mobile/ABI.md#lifecycle-and-ownership) with `rg_patches`.
 - On a phone that cannot keep up, photos that turn, characters, the orb and the potter's wheel are drawn with fewer pixels while they move, and sharp again as soon as they rest.
 - An application that is scrolled out of view stands still, as one on a hidden page does. A page that comes back from the background, or whose canvas the phone took away, is painted anew.
