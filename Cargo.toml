@@ -67,3 +67,7 @@ crate-type = ["cdylib"]
 [[example]]
 name = "one_widget"
 crate-type = ["cdylib"]
+
+[[example]]
+name = "finder"
+crate-type = ["cdylib"]
