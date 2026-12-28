@@ -3,6 +3,13 @@
 mod back;
 pub(crate) mod calls;
 mod changes;
+pub(crate) mod drawing;
+
+/// Enables canvas drawing commands for a browser host that understands them.
+#[doc(hidden)]
+pub fn enable_canvas_drawings() {
+    drawing::ENABLED.set(true);
+}
 mod exports;
 mod scene;
 mod touch;

@@ -373,13 +373,28 @@ pub(in crate::widgets) fn area(c: &mut Canvas<'_>, line: &[Point], floor: f32, c
     let scale = c.scale_factor().max(1.);
     let snap = |y: f32| (y * scale).round() / scale;
     let steps = ((floor - top) / 2.).clamp(1., 64.) as usize;
-    for i in 0..steps {
-        let at = |i: usize| snap(top + (floor - top) * i as f32 / steps as f32);
-        let (y, end) = (at(i), at(i + 1));
-        let left = first.x.floor();
-        c.push_clip(Rect::new(left, y, last.x.ceil() - left, end - y));
+    let at = |i: usize| snap(top + (floor - top) * i as f32 / steps as f32);
+    let left = first.x.floor();
+    let wide = last.x.ceil() - left;
+    let ink = |i: usize| {
         let t = 1. - (i as f32 + 0.5) / steps as f32;
-        c.fill_polygon(&shape, color.with_opacity(0.03 + 0.27 * t));
+        color.with_opacity(0.03 + 0.27 * t)
+    };
+    // A chart has one outline. Send it once with its pixel-snapped bands.
+    if c.browser_draws() && steps > 1 {
+        let bounds = Rect::new(left, at(0), wide, at(steps) - at(0));
+        c.bands(
+            bounds,
+            &shape,
+            0.,
+            (0..steps).map(|i| (at(i), at(i + 1), ink(i))),
+        );
+        return;
+    }
+    for i in 0..steps {
+        let (y, end) = (at(i), at(i + 1));
+        c.push_clip(Rect::new(left, y, wide, end - y));
+        c.fill_polygon(&shape, ink(i));
         c.pop_clip();
     }
 }

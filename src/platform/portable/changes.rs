@@ -52,10 +52,15 @@ impl Changes {
         tracker.record(view, view, paper.u64(u64::from(back)).finish());
         for (command, reach) in commands(whole) {
             let mut hash = Hash64::new(2);
-            for eight in command.chunks(8) {
-                let mut part = [0; 8];
-                part[..eight.len()].copy_from_slice(eight);
-                hash.u64(u64::from_le_bytes(part));
+            // The stream is word-aligned. Only the last word can be short.
+            let mut chunks = command.chunks_exact(8);
+            for eight in &mut chunks {
+                if let Ok(bytes) = eight.try_into() {
+                    hash.u64(u64::from_le_bytes(bytes));
+                }
+            }
+            if let Ok(last) = chunks.remainder().try_into() {
+                hash.u64(u64::from(u32::from_le_bytes(last)));
             }
             if number(command, 0) == 8 {
                 // A film or a painting of the host. Its pixels change behind the same number.

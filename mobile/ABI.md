@@ -106,6 +106,19 @@ The stream starts with a little-endian ARGB background word. Each command has 24
 
 For nonzero texture IDs, look up pixels only on cache misses. Check `rg_texture_size(id)` against width × height × 4 before reading `rg_texture(id)`. Cache a platform-owned copy with bounded eviction. ID zero indicates inline pixels starting at byte 96. Pixel format is straight-alpha RGBA8.
 
+### Browser canvas drawings
+
+A Wasm host that can play all four commands below calls the optional export `rg_canvas_drawings()` before `rg_init`. Without that call only kinds 1–8 are sent. Native hosts need no changes.
+
+For these commands, words 6–9 give the bounds **after** the transform. Words 10–15 hold the six floats of the Canvas 2D matrix (a, b, c, d, e, f). Apply the clip first, then the matrix and opacity 20. Draw in stream order.
+
+| Kind | Operation | Details |
+| --- | --- | --- |
+| 9 | Illustration | Clip to the bounds as well. Each path starts with an ARGB word, a floating-point stroke width, its own six-float matrix and an unsigned verb count. Each unsigned verb is followed by float coordinate pairs. Move (0) and line (1) take one pair, quadratic (2) takes two, cubic (3) takes three, close (4) takes none. Zero width fills with nonzero winding. Strokes use round joins and caps. Preserve illustration colors as for images. |
+| 10 | Transformed image | As for kind 6, with the original image rectangle in 16–19 and the matrix in place of the rounded clip. |
+| 11 | Dots | Each dot has three floats (center x, center y, radius) and one ARGB word. |
+| 12 | Banded area | Word 22 counts float pairs (x, y) in the outline. The remaining payload repeats top and bottom as floats and an ARGB fill word for each horizontal strip. The matrix scales and translates the chart. A positive stroke width in word 16 selects an open line with round joins and ends instead. Each color then covers a column from left to right along the x axis. |
+
 ## Requests
 
 Work whose result comes later goes out as a request with a number of its own. A browser supplies the import `env.rg_request(number, what, id, a: f64, b: f64, ptr, len)`. An iOS or Android host registers a function of the same shape with `rusty_gui::platform::portable::set_requests`. `rg_connect` does it from C. Without one, files use the dialogs of the system or say that they are not available. Copy the `len` bytes at `ptr` during the call, never answer inside it, and answer once with event 30.

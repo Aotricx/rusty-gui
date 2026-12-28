@@ -244,7 +244,8 @@ pub(super) fn light(c: &mut Canvas<'_>, r: Rect, paper: Color, tint: Color) {
     let count = (r.height * scale).round();
     let high = 1. / scale;
     let place = Rect::new(r.x, r.y, r.width, count * high);
-    stripes(c, place, (count as usize, true), |i| {
+    let colors = [paper, tint].map(|v| [v.r, v.g, v.b, v.a]);
+    column(c, place, count as usize, ("light", colors), |i| {
         let left = 1. - (i as f32 + 0.5) / count;
         between(paper, tint, left * left, TURNS[i % 4])
     });
@@ -259,6 +260,30 @@ pub(super) fn deepen(c: &mut Canvas<'_>, r: Rect, from: Color, to: Color) {
     stripes(c, place, (count as usize, true), |i| {
         between(from, to, (i as f32 + 0.5) / count, TURNS[i % 4])
     });
+}
+
+/// Repeated columns in one chart share their pixels without resampling their colors.
+pub(super) fn column(
+    c: &mut Canvas<'_>,
+    r: Rect,
+    count: usize,
+    key: impl std::hash::Hash,
+    mut ink: impl FnMut(usize) -> Color,
+) {
+    if r.is_empty() || count == 0 || ImageData::byte_len(1, count as u32).is_none() {
+        return;
+    }
+    let image = kept(("column", count, key), || {
+        let mut rgba = Vec::with_capacity(count * 4);
+        for i in 0..count {
+            let v = ink(i);
+            rgba.extend([v.r, v.g, v.b, v.a]);
+        }
+        ImageData::new(1, count as u32, rgba)
+    });
+    if let Some(image) = image {
+        c.draw_shared_image(&image, r, r, CornerRadii::ZERO, 1.);
+    }
 }
 
 /// Fills `r` with `count` stripes of one device pixel each, one below the other when `down` and

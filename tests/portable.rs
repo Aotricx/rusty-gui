@@ -928,3 +928,30 @@ fn a_host_may_wait_as_long_as_the_slowest_pace_a_widget_asks_for() {
         );
     }
 }
+
+#[test]
+fn a_night_of_sleep_sends_one_gradient_per_change_of_stage() {
+    let (_, make) = gallery::glance::samples()
+        .into_iter()
+        .find(|(name, _)| *name == "sleep")
+        .unwrap();
+    for theme in [Theme::default_light(), Theme::default_dark()] {
+        for (width, compact) in [(320., true), (390., true), (900., false)] {
+            let mut app =
+                PortableHost::new(make(GlanceSize::Large, GlanceState::Live), theme.clone());
+            app.resize(width, 340., 3., compact);
+            app.frame();
+            for _ in 0..20 {
+                app.event(0, 0., 0., 16., 0., 0);
+                app.frame();
+            }
+            assert!(app.host.audit().is_empty(), "{:?}", app.host.audit());
+            let (count, bytes) = load(app.data());
+            // Nineteen phases, each with a glow, a connector and a bar, plus labels and card.
+            assert!(
+                count < 100 && bytes < 10 * 1024,
+                "{count} commands, {bytes} bytes"
+            );
+        }
+    }
+}

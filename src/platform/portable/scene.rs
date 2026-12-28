@@ -1,4 +1,5 @@
 //! Packed, pointer-free draw stream. See mobile/ABI.md.
+use super::drawing::Drawing;
 use crate::platform::touch::Over;
 use crate::{
     Color, CornerRadii, Point, Rect, Transform2D, font,
@@ -213,16 +214,61 @@ fn write(
                 (5, [x, y, place.length(c.radius), 0.], [0.; 4], c.color)
             }
             Primitive::Polygon(area) => {
-                corners = area.points.iter().fold(Vec::new(), |mut bytes, at| {
-                    for v in place.point(at.x + p.x, at.y + p.y) {
-                        bytes.extend_from_slice(&v.to_le_bytes());
-                    }
-                    bytes
-                });
+                corners = area.points.iter().fold(
+                    Vec::with_capacity(area.points.len() * 8),
+                    |mut bytes, at| {
+                        for v in place.point(at.x + p.x, at.y + p.y) {
+                            bytes.extend_from_slice(&v.to_le_bytes());
+                        }
+                        bytes
+                    },
+                );
                 payload = &corners;
                 h[22] = area.points.len() as u32;
                 let bounds = crate::scene::primitive::corners_bounds(&area.points);
                 (7, place.rect(rect(bounds, p)), [0.; 4], area.color)
+            }
+            Primitive::Image(i) if i.data.browser_drawing().is_some() => {
+                let Some(drawing) = i.data.browser_drawing() else {
+                    continue;
+                };
+                let bounds = place.rect(rect(i.bounds, p));
+                h[20] = (i.opacity * place.opacity).to_bits();
+                let [x, y] = place.point(p.x, p.y);
+                let (sx, sy) = place.scale;
+                let way = Transform2D([sx, 0., 0., sy, x, y]);
+                let (kind, matrix) = match drawing {
+                    Drawing::Paths(bytes) => {
+                        payload = bytes;
+                        (9, Transform2D::translate(i.bounds.x, i.bounds.y).then(way))
+                    }
+                    Drawing::Turn(source, area, transform) => {
+                        h[16..20].copy_from_slice(&rect(*area, Point::ZERO).map(f32::to_bits));
+                        let id = source.texture_id().0;
+                        if let Some(textures) = textures.as_mut().filter(|_| id <= 0xff_ffff) {
+                            h[21] = (id as f32).to_bits();
+                            textures
+                                .entry(id as u32)
+                                .or_insert_with(|| source.as_ref().clone());
+                        } else {
+                            payload = source.rgba();
+                        }
+                        (h[22], h[23]) = (source.width(), source.height());
+                        (10, transform.then(way))
+                    }
+                    Drawing::Bands(points, stroke, bytes) => {
+                        h[16] = stroke.to_bits();
+                        h[22] = *points;
+                        payload = bytes;
+                        (12, way)
+                    }
+                    Drawing::Dots(bytes) => {
+                        payload = bytes;
+                        (11, way)
+                    }
+                };
+                h[10..16].copy_from_slice(&matrix.0.map(f32::to_bits));
+                (kind, bounds, [0.; 4], Color::TRANSPARENT)
             }
             Primitive::Image(i) => {
                 let whole = place.rect(rect(i.mapped_rect(), p));
@@ -293,11 +339,12 @@ fn write(
         h[0] = kind;
         h[1] = (96 + payload.len().next_multiple_of(4)) as u32;
         h[6..10].copy_from_slice(&bounds.map(f32::to_bits));
-        h[10..14].copy_from_slice(&radius.map(|r| place.length(r).to_bits()));
-        h[14] = argb(place.color(color));
-        for n in h {
-            out.extend_from_slice(&n.to_le_bytes());
+        if kind < 9 {
+            h[10..14].copy_from_slice(&radius.map(|r| place.length(r).to_bits()));
+            h[14] = argb(place.color(color));
         }
+        // Append the fixed header in one copy, even for a frame of thousands of shapes.
+        out.extend_from_slice(h.map(u32::to_le_bytes).as_flattened());
         out.extend_from_slice(payload);
         out.resize(out.len().next_multiple_of(4), 0);
     }

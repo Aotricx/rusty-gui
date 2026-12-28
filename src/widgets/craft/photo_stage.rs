@@ -662,6 +662,8 @@ impl PhotoStage {
         let angle = self.crop.straighten.to_radians();
         if angle == 0. {
             c.draw_shared_image(picture, r, r, CornerRadii::ZERO, 1.);
+        } else if c.browser_draws() {
+            c.turn(picture, r, crate::Transform2D::rotate_about(angle, o), 1.);
         } else {
             c.draw_rotated(r, o, angle, 1., |c| {
                 c.draw_shared_image(picture, r, r, CornerRadii::ZERO, 1.);

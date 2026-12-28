@@ -4,7 +4,7 @@ use crate::{
     animation::{Easing, Pace},
     font,
     graphics::Transform2D,
-    platform::{Haptic, haptic},
+    platform::{Haptic, haptic, portable::drawing::TurnLayer},
     prelude::*,
     widgets::glance::home_parts::of_hue,
 };
@@ -73,6 +73,8 @@ pub struct TearTicket {
     main: Rect,
     end: Rect,
     upright: bool,
+    stub_layer: TurnLayer,
+    stamp_layer: TurnLayer,
 }
 impl std::fmt::Debug for TearTicket {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -106,6 +108,8 @@ impl TearTicket {
             main: Rect::ZERO,
             end: Rect::ZERO,
             upright: false,
+            stub_layer: TurnLayer::default(),
+            stamp_layer: TurnLayer::default(),
         }
     }
     /// Where it is or who it is from, below the title.
@@ -123,18 +127,21 @@ impl TearTicket {
     /// The words on the stub, such as "Admit one".
     #[must_use]
     pub fn with_stub(mut self, words: impl Into<String>) -> Self {
+        self.stub_layer.clear();
         self.stub = words.into();
         self
     }
     /// A code on the stub for the reader at the door. One that is too long is left out.
     #[must_use]
     pub fn with_code(mut self, code: &str) -> Self {
+        self.stub_layer.clear();
         self.code = QrCode::new(code).ok();
         self
     }
     /// The color of its paper by hue, from 0 to 360. Without it, the accent of the theme.
     #[must_use]
     pub fn with_hue(mut self, hue: f32) -> Self {
+        self.stub_layer.clear();
         self.hue = hue.is_finite().then_some(hue.rem_euclid(360.));
         self
     }
@@ -147,6 +154,7 @@ impl TearTicket {
     /// The words in another language.
     #[must_use]
     pub fn with_words(mut self, words: TicketWords) -> Self {
+        self.stamp_layer.clear();
         self.words = words;
         self
     }
@@ -160,6 +168,8 @@ impl TearTicket {
         if state == TicketState::Ready {
             self.fall = None;
         }
+        self.stamp_layer.clear();
+        self.stub_layer.clear();
         self.state = state;
         self.torn.snap_to(0.);
         (self.drag, self.by_itself) = (None, false);
@@ -366,7 +376,11 @@ impl Widget for TearTicket {
     }
     fn layout(&mut self, r: Rect, ctx: &UiContext<'_>) -> LayoutNode {
         let (t, s) = (ctx.theme, ctx.theme.spacing);
-        self.upright = r.width < s.s8 * 15.;
+        let upright = r.width < s.s8 * 15.;
+        if upright != self.upright {
+            self.stub_layer.clear();
+        }
+        self.upright = upright;
         if t.motion.reduced {
             if self.drag.is_none() && !self.by_itself {
                 self.torn.snap_to(0.);
@@ -487,7 +501,7 @@ impl Widget for TearTicket {
                     let way =
                         Transform2D::rotate_about(turn, o).then(Transform2D::translate(dx, dy));
                     let room = rest.inflate(s.s2);
-                    c.draw_layer(room, way, 1. - fall, |c| {
+                    self.stub_layer.paint(c, room, way, 1. - fall, t, |c| {
                         piece(c, rest, edge + 2);
                         self.paint_stub(c, t);
                     });
@@ -702,11 +716,12 @@ impl TearTicket {
             .then(Transform2D::scale(grow, grow))
             .then(Transform2D::rotate_about(-0.16, Point::ZERO))
             .then(Transform2D::translate(o.x, o.y));
-        c.draw_layer(at.inflate(s.s2), way, k * 0.9, |c| {
-            let round = CornerRadii::all(t.radii.md);
-            c.stroke_rounded_rect(at, round, t.focus_width * 1.5, ink);
-            line_label(c, at, words, size, FontWeight::SemiBold, ink, true);
-        });
+        self.stamp_layer
+            .paint(c, at.inflate(s.s2), way, k * 0.9, t, |c| {
+                let round = CornerRadii::all(t.radii.md);
+                c.stroke_rounded_rect(at, round, t.focus_width * 1.5, ink);
+                line_label(c, at, words, size, FontWeight::SemiBold, ink, true);
+            });
     }
     /// Where the stub was, or below the stamp: when or why.
     fn paint_when(&self, c: &mut Canvas<'_>, words: &str, seen: f32, t: &Theme) {

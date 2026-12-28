@@ -10,6 +10,14 @@ use crate::scene::composite::CompositePrim;
 use crate::scene::reduce::{Allowance, Reduced, reduce};
 use crate::theme::ThemeMode;
 
+use crate::platform::portable::drawing::Drawing;
+
+#[derive(Debug, Clone)]
+enum Hosted {
+    Painting(u32),
+    Drawing(Arc<Drawing>),
+}
+
 static NEXT_TEXTURE_ID: AtomicU64 = AtomicU64::new(1);
 
 /// Opaque identifier for a shared image texture resource used during batching.
@@ -37,7 +45,7 @@ pub struct ImageData {
     /// Every pixel has full alpha. Found once: the pixels never change.
     opaque: bool,
     /// The host's number of a painting that has the pixels, when they are not here.
-    hosted: Option<u32>,
+    hosted: Option<Hosted>,
     /// One picture of many that follow each other, such as a frame of an animation. A host keeps
     /// its texture only while it is shown.
     passing: bool,
@@ -147,7 +155,7 @@ impl ImageData {
             height,
             rgba: Arc::default(),
             opaque: true,
-            hosted: Some(painting),
+            hosted: Some(Hosted::Painting(painting)),
             passing: false,
             reduced: Reduced::default(),
         }
@@ -174,7 +182,22 @@ impl ImageData {
     }
     /// The number of the host's painting that has the pixels.
     pub(crate) const fn painting(&self) -> Option<u32> {
-        self.hosted
+        match &self.hosted {
+            Some(Hosted::Painting(id)) => Some(*id),
+            _ => None,
+        }
+    }
+    pub(crate) fn drawing(drawing: Drawing) -> Self {
+        let mut data = Self::hosted(1, 1, 0);
+        data.hosted = Some(Hosted::Drawing(Arc::new(drawing)));
+        data.opaque = false;
+        data
+    }
+    pub(crate) fn browser_drawing(&self) -> Option<&Drawing> {
+        match &self.hosted {
+            Some(Hosted::Drawing(drawing)) => Some(drawing),
+            _ => None,
+        }
     }
     /// Its pixels, to paint on.
     #[cfg(not(target_arch = "wasm32"))]

@@ -337,11 +337,19 @@ pub(crate) fn faded_picture(
         0,
         digest.0,
     );
+    let x = (area.x * scale).round() / scale;
+    let y = (area.y * scale).round() / scale;
+    if opacity == 1. && c.browser_draws() {
+        let image = cache.paths(key, scale, build);
+        let at = Rect::new(x, y, area.width, area.height);
+        c.draw_shared_image(&image, at, at, CornerRadii::ZERO, opacity);
+        return;
+    }
     let image = cache.draw_at(key, scale, build).image();
     // One texel per pixel: a picture between two pixels would be blurred.
     let at = Rect::new(
-        (area.x * scale).round() / scale,
-        (area.y * scale).round() / scale,
+        x,
+        y,
         image.width() as f32 / scale,
         image.height() as f32 / scale,
     );

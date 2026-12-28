@@ -34,6 +34,7 @@ export function news(api) {
 export function renderer(ctx,decode,paintings) {
     const colors = new Map(), images = new Map();
     let bytes = 0, palette, lightPaper, large;
+    const rgba=argb=>'#' + ((argb << 8 | argb >>> 24) >>> 0).toString(16).padStart(8,'0');
     function css(argb) {
         let result = colors.get(argb);
         if (!result) {
@@ -41,7 +42,7 @@ export function renderer(ctx,decode,paintings) {
                 const base=light(argb)===lightPaper?palette.paper:palette.ink;
                 const opacity=argb>>>24;
                 result=opacity===255?base:'color-mix(in srgb, '+base+' '+opacity*100/255+'%, transparent)';
-            } else result = '#' + ((argb << 8 | argb >>> 24) >>> 0).toString(16).padStart(8,'0');
+            } else result = rgba(argb);
             if (colors.size >= 1024) colors.clear();
             colors.set(argb,result);
         }
@@ -54,7 +55,7 @@ export function renderer(ctx,decode,paintings) {
         const at=spare.findIndex(c=>c.width===w&&c.height===h);
         const canvas=at<0?document.createElement('canvas'):spare.splice(at,1)[0];
         if(at<0){canvas.width=w;canvas.height=h;}
-        canvas.getContext('2d').putImageData(new ImageData(rgba,w,h),0,0);
+        canvas.getContext('2d',{willReadFrequently:true}).putImageData(new ImageData(rgba,w,h),0,0);
         return canvas;
     }
     function free(canvas) {
@@ -252,6 +253,92 @@ export function renderer(ctx,decode,paintings) {
                     ctx.beginPath();ctx.arc(f(6),f(7),f(8),0,2*Math.PI);
                     ctx.fillStyle=css(u(14));ctx.fill();
                     break;
+                case 12: {
+                    // All bands of a shaded chart share the same outline.
+                    const n=u(22),start=24+2*n,end=u(1)/4;
+                    const stroke=f(16);
+                    if(n<(stroke>0?2:3) || start>=end || (end-start)%3)throw Error('Invalid chart bands');
+                    const shape=new Path2D();
+                    const x=v=>f(10)*v+f(14), y=v=>f(13)*v+f(15);
+                    shape.moveTo(x(f(24)),y(f(25)));
+                    for(let k=1;k<n;k++)shape.lineTo(x(f(24+2*k)),y(f(25+2*k)));
+                    if(stroke>0){
+                        // A pair of stops keeps each column a single color.
+                        const from=f(start),to=f(end-2),span=to-from;
+                        if(!(span>0))break;
+                        const ink=ctx.createLinearGradient(x(from),0,x(to),0);
+                        for(let k=start;k<end;k+=3){
+                            const color=css(u(k+2));
+                            ink.addColorStop((f(k)-from)/span,color);
+                            ink.addColorStop((f(k+1)-from)/span,color);
+                        }
+                        ctx.save();
+                        ctx.beginPath();ctx.rect(f(6),f(7),f(8),f(9));ctx.clip();
+                        ctx.globalAlpha=f(20);ctx.lineJoin='round';
+                        ctx.lineWidth=stroke*Math.abs(f(10));ctx.strokeStyle=ink;
+                        ctx.stroke(shape);ctx.restore();
+                        break;
+                    }
+                    shape.closePath();
+                    for(let k=start;k<end;k+=3){
+                        ctx.save();
+                        ctx.beginPath();ctx.rect(f(6),y(f(k)),f(8),f(13)*(f(k+1)-f(k)));ctx.clip();
+                        ctx.globalAlpha=f(20);ctx.fillStyle=css(u(k+2));ctx.fill(shape);
+                        ctx.restore();
+                    }
+                    break;
+                }
+                case 9:
+                case 11: {
+                    // One compact group of paths or particles, in the original paint order.
+                    const end=u(1)/4;
+                    ctx.save();
+                    try {
+                        if(u(0)===9){
+                            ctx.beginPath();ctx.rect(f(6),f(7),f(8),f(9));ctx.clip();
+                        }
+                        ctx.transform(f(10),f(11),f(12),f(13),f(14),f(15));
+                        ctx.globalAlpha=f(20);
+                        if(u(0)===11){
+                            if((end-24)%4)throw Error('Invalid dots');
+                            for(let n=24;n<end;n+=4){
+                                ctx.beginPath();ctx.arc(f(n),f(n+1),f(n+2),0,2*Math.PI);
+                                ctx.fillStyle=css(u(n+3));ctx.fill();
+                            }
+                            break;
+                        }
+                        ctx.lineJoin='round';
+                        for(let n=24;n<end;){
+                            if(n+9>end)throw Error('Invalid path header');
+                            // The illustration keeps its own colors just like the raster image.
+                            const ink=palette?rgba(u(n)):css(u(n)),width=f(n+1),count=u(n+8);
+                            ctx.save();
+                            try {
+                                ctx.transform(f(n+2),f(n+3),f(n+4),f(n+5),f(n+6),f(n+7));
+                                n+=9;
+                                ctx.beginPath();
+                                for(let k=0;k<count;k++){
+                                    if(n>=end)throw Error('Missing path verb');
+                                    const verb=u(n++),size=verb===4?0:verb<2?2:verb*2;
+                                    if(n+size>end)throw Error('Invalid path points');
+                                    switch(verb){
+                                    case 0: ctx.moveTo(f(n),f(n+1));break;
+                                    case 1: ctx.lineTo(f(n),f(n+1));break;
+                                    case 2: ctx.quadraticCurveTo(f(n),f(n+1),f(n+2),f(n+3));break;
+                                    case 3: ctx.bezierCurveTo(f(n),f(n+1),f(n+2),f(n+3),f(n+4),f(n+5));break;
+                                    case 4: ctx.closePath();break;
+                                    default: throw Error('Invalid path verb');
+                                    }
+                                    n+=size;
+                                }
+                                if(width){ctx.lineWidth=width;ctx.strokeStyle=ink;ctx.stroke();}
+                                else {ctx.fillStyle=ink;ctx.fill();}
+                            } finally {ctx.restore();}
+                        }
+                    } finally {ctx.restore();}
+                    break;
+                }
+                case 10:
                 case 6: {
                     const id=f(21), start=id?api.rg_texture(id):ptr+i+96;
                     // One picture that is gone is left out, instead of ending the whole page.
@@ -261,7 +348,17 @@ export function renderer(ctx,decode,paintings) {
                         if (!start || (id?api.rg_texture_size(id):u(1)-96)!==size)throw Error('Invalid texture');
                         return new Uint8ClampedArray(buffer,start,size);
                     });
-                    ctx.save();path();ctx.clip();ctx.globalAlpha=f(20);
+                    // A plain, whole texture already stops at its own edges.
+                    if(u(0)===6 && (u(22)===1 || u(23)===1) && f(20)===1 && !(u(10)|u(11)|u(12)|u(13))
+                        && f(6)===f(16) && f(7)===f(17) && f(8)===f(18) && f(9)===f(19)){
+                        ctx.drawImage(bitmap,f(16),f(17),f(18),f(19));
+                        if(!id)free(bitmap);
+                        break;
+                    }
+                    ctx.save();
+                    if(u(0)===10)ctx.transform(f(10),f(11),f(12),f(13),f(14),f(15));
+                    else {path();ctx.clip();}
+                    ctx.globalAlpha=f(20);
                     ctx.drawImage(bitmap,f(16),f(17),f(18),f(19));ctx.restore();
                     // One without a number is different every time.
                     if(!id)free(bitmap);

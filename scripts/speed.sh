@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Measure what every widget costs in a browser on a phone, in about a minute.
+# Measure what every widget costs in a browser at phone width.
 #
-#   PLAYWRIGHT_CORE=… ./scripts/speed.sh [out] [chromium|webkit]… [--only name,name] [--json file] [--same | --pages]
+#   PLAYWRIGHT_CORE=… ./scripts/speed.sh [out] [chromium|webkit]… [--only name,name] [--json file] [--same | --pages | --counts]
 #
 # What the numbers mean stands at the top of tests/browser-speed.mjs. `--pages` measures the sections
 # of the gallery and needs the files of ./scripts/web.sh in the same folder.

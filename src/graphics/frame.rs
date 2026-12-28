@@ -285,6 +285,48 @@ impl Frame {
         self.clips.pop();
         result
     }
+    /// One compact picture of solid paths. Unsupported styles still use the usual raster.
+    pub(crate) fn browser_paths(&self) -> Option<Vec<u8>> {
+        use super::{FillRule, LineCap, LineJoin, PathCommand::*};
+        let mut bytes = Vec::new();
+        let mut word = |n: u32| bytes.extend_from_slice(&n.to_le_bytes());
+        for cmd in &self.commands {
+            if !cmd.clips.is_empty() {
+                return None;
+            }
+            let (path, color, width) = match &cmd.draw {
+                Draw::Fill(p, f) if f.rule == FillRule::NonZero => (p, f.color, 0.),
+                Draw::Stroke(p, s)
+                    if s.width > 0. && s.cap == LineCap::Round && s.join == LineJoin::Round =>
+                {
+                    (p, s.color, s.width)
+                }
+                _ => return None,
+            };
+            word(u32::from_be_bytes([color.a, color.r, color.g, color.b]));
+            word(width.to_bits());
+            for v in cmd.transform.0 {
+                word(v.to_bits());
+            }
+            word(path.commands().len() as u32);
+            for verb in path.commands() {
+                let (kind, points): (u32, &[Point]) = match *verb {
+                    MoveTo(a) => (0, &[a]),
+                    LineTo(a) => (1, &[a]),
+                    QuadTo(a, b) => (2, &[a, b]),
+                    CubicTo(a, b, c) => (3, &[a, b, c]),
+                    Close => (4, &[]),
+                };
+                word(kind);
+                for p in points {
+                    word(p.x.to_bits());
+                    word(p.y.to_bits());
+                }
+            }
+        }
+        Some(bytes)
+    }
+
     /// Freezes the recording and creates the reusable raster once.
     pub fn into_geometry(self) -> Geometry {
         let image = rasterize(&self.commands, self.size, self.scale_factor);
