@@ -585,7 +585,7 @@ struct Ring {
 struct Surface {
     width: usize,
     height: usize,
-    samples: Vec<Sample>,
+    columns: Vec<Vec<Sample>>,
 }
 #[derive(Clone, Copy, Default)]
 struct Sample {
@@ -666,9 +666,11 @@ impl Kiln<'_> {
         let widest = rings.iter().map(|r| r.r).fold(0., f32::max);
         surface.width = w;
         surface.height = h;
-        surface.samples.clear();
-        if surface.samples.capacity() > w * h * 2 {
-            surface.samples.shrink_to(w * h);
+        // The wall grows a little with each pull. Reuse small columns instead
+        // of repeatedly growing a several-megabyte allocation in Wasm memory.
+        surface.columns.resize_with(w, Vec::new);
+        for samples in &mut surface.columns {
+            samples.clear();
         }
         let mut solid = vec![false; w * h];
         let mut column = vec![Sample::default(); h];
@@ -677,7 +679,7 @@ impl Kiln<'_> {
             (o.x - widest * k).floor().max(0.) as usize,
             ((o.x + widest * k).ceil() as usize + 1).min(w),
         );
-        for px in from..to {
+        for (px, samples) in surface.columns.iter_mut().enumerate().take(to).skip(from) {
             depth.fill(f32::NEG_INFINITY);
             let x = (px as f32 + 0.5 - o.x) / k;
             let far = x.abs();
@@ -749,12 +751,12 @@ impl Kiln<'_> {
             }
             for (&d, &sample) in depth.iter().zip(&column) {
                 if d > f32::NEG_INFINITY {
-                    surface.samples.push(sample);
+                    samples.push(sample);
                 }
             }
         }
         // Pixels at the edge of the pot let some of the ground through.
-        for sample in &mut surface.samples {
+        for sample in surface.columns.iter_mut().flatten() {
             let i = sample.offset;
             if i >= w && i + w < w * h && i % w != 0 && i % w + 1 < w {
                 let open = [i - 1, i + 1, i - w, i + w]
@@ -809,7 +811,7 @@ impl Kiln<'_> {
         } else {
             0.
         };
-        for sample in &surface.samples {
+        for sample in surface.columns.iter().flatten() {
             let i = sample.offset * 4;
             rgba[i..i + 3].copy_from_slice(&self.color(sample, grain, tones, heat));
             rgba[i + 3] = sample.alpha;
