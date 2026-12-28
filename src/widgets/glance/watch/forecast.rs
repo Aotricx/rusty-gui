@@ -172,7 +172,11 @@ macro_rules! forecast {
                         };
                         c.draw_line(at(0), at(last), t.border_width(), ink.white());
                         let jump = (last as f32 / (w / h).floor().max(1.)).ceil() as usize;
-                        for i in (0..last).step_by(jump).chain([last]) {
+                        for i in (0..last)
+                            .step_by(jump)
+                            .filter(|&i| i == 0 || last - i >= jump)
+                            .chain([last])
+                        {
                             let p = at(i);
                             c.fill_circle(p, t.spacing.s0_5, ink.white());
                             let label =

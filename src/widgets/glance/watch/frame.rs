@@ -131,7 +131,11 @@ macro_rules! face {
                 }
                 let name = self.announce();
                 LayoutNode::new(self.id, &name, WidgetRole::Surface, r)
-                    .with_semantics(Semantics::new(AccessRole::Group).named(&name))
+                    .with_semantics(
+                        Semantics::new(AccessRole::Group)
+                            .named(&name)
+                            .live(crate::LivePoliteness::Polite),
+                    )
                     .with_contrast(t.palette.muted, t.palette.surface, false)
                     .with_children(self.controls.nodes())
             }
