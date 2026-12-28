@@ -249,3 +249,27 @@ fn a_patch_still_has_both_ends_after_the_window_narrows() {
     h.click_on("Filter from Noise").unwrap();
     assert_eq!(h.widget.routes()[0], None);
 }
+
+#[test]
+fn strumming_moves_strings_then_the_neck_rests() {
+    for reduced in [true, false] {
+        let mut t = Theme::default_dark();
+        t.motion.reduced = reduced;
+        let mut h = HeadlessHost::new(GuitarChords::new(), t, 320, 360, 1., true)
+            .with_padding(Insets::all(0.));
+        h.layout();
+        let r = at(&mut h, "Root");
+        finger(&mut h, TouchPhase::Started, r.center());
+        finger(
+            &mut h,
+            TouchPhase::Moved,
+            Point::new(r.right() - 10., r.center().y),
+        );
+        finger(&mut h, TouchPhase::Ended, r.center());
+        assert_eq!(h.widget.wants_tick(), !reduced);
+        for _ in 0..20 {
+            h.dispatch(&Event::Tick { dt_ms: 16. });
+        }
+        assert!(!h.widget.wants_tick());
+    }
+}

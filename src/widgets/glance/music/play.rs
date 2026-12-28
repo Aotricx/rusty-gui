@@ -82,58 +82,104 @@ impl Kalimba {
         }
     }
     fn draw(&self, c: &mut Canvas<'_>, t: &Theme) {
-        let p = &t.palette;
         let f = &self.panel;
+        let ink = Tones::new(t, &f.card);
+        let dark = ink.night();
+        let shine = ink.white();
         let r = f.rect(2);
         let body = Rect::new(f.area.x, r.y, f.area.width, r.height);
-        let wood = glance_color(t, 3);
-        round(c, body, t.radii.xl, p.surface.mix(wood, 0.24));
-        for i in 1..8 {
-            let y = i as f32 / 9.;
-            c.draw_line(
-                at(body, 0.05, y),
-                at(body, 0.95, y),
-                t.border_width(),
-                wood.with_alpha(0.18),
+        grain(c, body, ink, true);
+        let hole = at(body, 0.5, 0.683);
+        let rad = body.height * 0.27;
+        let brass = ink.of(1, [0.83; 2], 0.11);
+        for (scale, tint) in [
+            (1., dark),
+            (0.97, brass),
+            (0.91, dark),
+            (0.86, brass),
+            (0.84, dark),
+        ] {
+            c.fill_circle(hole, rad * scale, tint);
+        }
+        for i in 0..24 {
+            c.fill_circle(
+                on_ring(hole, rad * 0.936, i as f32 / 24.),
+                rad * 0.021,
+                dark,
             );
         }
-        if f.large() {
-            let o = at(body, 0.5, 0.56);
-            for (k, color) in [(0.36, wood), (0.33, p.surface), (0.31, p.text)] {
-                c.fill_circle(o, body.height * k, color);
-            }
-        }
-        for y in [0.12, 0.29] {
-            round(c, section(body, 0.02, y, 0.96, 0.05), t.radii.sm, p.text);
+        let bar = body.height * 0.055;
+        for y in [0.11, 0.29] {
+            c.draw_line(at(body, 0.065, y), at(body, 0.935, y), bar, dark);
+            c.draw_line(at(body, 0.065, y), at(body, 0.935, y), bar * 0.58, brass);
         }
         for i in 0..5 {
-            let k = f.rect(i);
-            if k.is_empty() {
+            if !f.keys.has(i) {
                 continue;
             }
-            let w = (k.width * 0.75).min(t.control_heights.touch);
-            let stem = Rect::new(
-                k.center().x - w * 0.5,
-                k.y + t.spacing.s1,
-                w,
-                k.height - t.spacing.s2,
-            );
+            let hit = f.rect(i);
+            let w = (hit.width * 0.63).min(body.height * 0.25);
             let active = self.data.last == Some(self.pitch(i));
-            let col = glance_color(t, i);
-            round(c, stem, t.radii.md, if active { col } else { p.field_edge });
-            let face = stem.inset(Insets::all(t.spacing.s0_5));
-            round(c, face, (t.radii.md - t.spacing.s0_5).max(0.), p.surface);
-            round(c, section(face, 0.38, 0.06, 0.24, 0.44), t.radii.xs, col);
-            caption(
-                c,
-                section(face, 0., 0.57, 1., 0.4),
-                &note(self.pitch(i)),
-                t,
-                p.text,
+            let face = Rect::new(
+                hit.center().x - w * 0.5,
+                hit.y + body.height * 0.046,
+                w,
+                hit.height - body.height * 0.103,
             );
-            if active {
-                c.fill_circle(at(face, 0.5, 0.56), t.spacing.s1, col);
+            let shade = Rect::new(face.x + bar * 0.3, face.y + bar * 0.54, w, face.height);
+            round(c, shade, t.radii.sm, dark.with_alpha(0.43));
+            let steel = shine.mix(dark, 0.26);
+            let tip = if active { brass } else { steel };
+            fade(
+                c,
+                face,
+                t.radii.sm,
+                &[
+                    (0., shine),
+                    (0.06, steel),
+                    (0.21, ink.steel(0.09)),
+                    (0.35, steel),
+                    (0.53, shine),
+                    (0.73, tip),
+                    (0.94, tip),
+                    (0.98, shine),
+                    (1., dark),
+                ],
+            );
+            c.draw_line(
+                at(face, 0.075, 0.06),
+                at(face, 0.075, 0.94),
+                t.input_border_width(),
+                shine,
+            );
+            c.draw_line(
+                at(face, 0.95, 0.05),
+                at(face, 0.95, 0.95),
+                t.input_border_width(),
+                dark.with_alpha(0.4),
+            );
+            if !f.small() {
+                caption(
+                    c,
+                    section(hit, 0., 0.72, 1., 0.19),
+                    &note(self.pitch(i)),
+                    t,
+                    dark,
+                );
             }
+            if active || i == 2 {
+                let mark = at(face, 0.5, 0.55);
+                c.fill_circle(mark, w * 0.15, dark);
+                c.fill_circle(
+                    mark,
+                    w * 0.1,
+                    if active { glance_color(t, 1) } else { brass },
+                );
+            }
+        }
+        chrome(c, at(body, 0.054, 0.2), at(body, 0.946, 0.2), bar, ink);
+        for x in [0.055, 0.945] {
+            screw(c, at(body, x, 0.2), bar * 0.72, ink);
         }
         if f.large() {
             for (i, name) in ["Low", "Middle", "High"].iter().enumerate() {
@@ -234,33 +280,53 @@ impl Theremin {
         let p = &t.palette;
         let x = (self.data.pitch - 5700) as f32 / 2400.;
         let v = self.data.level as f32 / 100.;
-        round(c, r, t.radii.lg, p.surface_sunken);
-        for i in 1..24 {
-            let k = i as f32 / 24.;
-            let col = if i % 12 == 0 { p.field_edge } else { p.border };
-            c.draw_line(at(r, k, 0.06), at(r, k, 0.94), t.border_width(), col);
-        }
-        let o = at(r, x, 1. - v);
-        let wave = |k: f32| at(r, k, 0.5 + v * 0.4 * ((k - x) * TAU * (2. + 5. * x)).sin());
+        let ink = Tones::new(t, &f.card);
         let color = glance_color(t, 2);
+        let wire = r.height * 0.032;
+        let o = at(r, x, 1. - v);
         c.push_clip(r);
-        for i in 0..96 {
-            c.draw_line(
-                wave(i as f32 / 96.),
-                wave((i + 1) as f32 / 96.),
-                t.spacing.s0_5,
-                color,
+        // Equipotential lines converge towards the hand between the aerials.
+        for j in -5..=5 {
+            let k = j as f32 / 5.;
+            let path = std::array::from_fn::<_, 35, _>(|i| {
+                let u = i as f32 / 34.;
+                let a = 0.12 + 0.79 * u;
+                let y = 0.57 - 0.21 * u + k * (0.09 + 0.19 * u + 0.16 * (u * TAU * 0.5).sin());
+                let pull = 1. / (1. + ((a - x) * 5.).powi(2));
+                at(r, a, y + (1. - v - y + 0.078 * k) * pull)
+            });
+            let tint = color.mix(glance_color(t, 0), 0.5 + 0.5 * k);
+            ribbon(
+                c,
+                &path,
+                t.input_border_width(),
+                0.,
+                tint.with_alpha(0.83 - 0.42 * k.abs()),
             );
         }
-        c.draw_line(
-            at(r, 0., 1. - v),
-            at(r, 1., 1. - v),
-            t.border_width(),
-            p.muted,
+        chrome(c, at(r, 0.91, 0.055), at(r, 0.91, 0.86), wire, ink);
+        let loop_wire = std::array::from_fn::<_, 33, _>(|i| {
+            let a = i as f32 * TAU / 32.;
+            at(r, 0.123 + 0.093 * a.cos(), 0.575 + 0.105 * a.sin())
+        });
+        ribbon(c, &loop_wire, wire, 0., ink.white().mix(ink.night(), 0.64));
+        ribbon(c, &loop_wire, wire * 0.4, -wire * 0.15, ink.white());
+        chrome(c, at(r, 0.125, 0.68), at(r, 0.125, 0.85), wire, ink);
+        grain(c, section(r, 0.05, 0.80, 0.94, 0.19), ink, false);
+        for a in [0.125, 0.91] {
+            hub(c, at(r, a, 0.88), wire * 2., ink, ink.night());
+        }
+        for j in 0..10 {
+            let a = 0.35 + 0.033 * j as f32;
+            c.draw_line(at(r, a, 0.85), at(r, a, 0.93), wire * 0.54, ink.night());
+        }
+        c.fill_circle(
+            at(r, 0.76, 0.89),
+            wire,
+            if self.data.gate { color } else { ink.night() },
         );
-        c.draw_line(at(r, x, 0.), at(r, x, 1.), t.border_width(), p.text);
-        for i in [3., 2., 1.] {
-            c.fill_circle(o, t.spacing.s3 * i, color.with_alpha(0.17));
+        for i in [4., 3., 2.] {
+            c.fill_circle(o, wire * i, color.with_alpha(0.16));
         }
         c.fill_circle(o, t.spacing.s2, p.text);
         if !self.data.gate {
@@ -269,12 +335,17 @@ impl Theremin {
         c.pop_clip();
         if !f.small() {
             let level = f.rect(1);
-            round(c, level, t.radii.md, p.surface_sunken);
-            round(
-                c,
-                section(level, 0., 0., v, 1.),
-                t.radii.md,
-                color.with_alpha(0.18),
+            c.draw_line(
+                at(level, 0., 0.88),
+                at(level, 1., 0.88),
+                t.spacing.s0_5,
+                p.border,
+            );
+            c.draw_line(
+                at(level, 0., 0.88),
+                at(level, v, 0.88),
+                t.spacing.s0_5,
+                color,
             );
             let prefix = if f.large() { "Volume " } else { "" };
             caption(

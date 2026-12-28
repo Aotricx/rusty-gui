@@ -1,7 +1,10 @@
 //! Silent instruments. The host owns the audio clock and supplies transport positions.
+use super::{live_parts::Tones, time_parts::fade};
+mod finish;
 use super::daily_parts::{around, turn_of};
 use super::home_parts::{Act, Controls, Deed, band, ink_on, on_ring, text};
 use crate::{AccessAction, prelude::*};
+use finish::*;
 use std::f32::consts::TAU;
 
 fn at(r: Rect, x: f32, y: f32) -> Point {
@@ -30,14 +33,7 @@ fn bottom(r: Rect, h: f32, gap: f32) -> (Rect, Rect) {
     )
 }
 fn caption(c: &mut Canvas<'_>, r: Rect, s: &str, t: &Theme, ink: Color) {
-    text(
-        c,
-        r,
-        s,
-        (t.type_scale.label, FontWeight::SemiBold),
-        ink,
-        0.5,
-    )
+    text(c, r, s, (t.type_scale.label, FontWeight::Medium), ink, 0.5)
 }
 fn round(c: &mut Canvas<'_>, r: Rect, radius: f32, color: Color) {
     c.fill_rounded_rect(r, CornerRadii::all(radius), color);
@@ -51,6 +47,7 @@ struct Panel {
     area: Rect,
     count: usize,
     changed: bool,
+    vibration: f32,
 }
 impl Default for Panel {
     fn default() -> Self {
@@ -61,6 +58,7 @@ impl Default for Panel {
             area: Rect::ZERO,
             count: 0,
             changed: false,
+            vibration: 0.,
         }
     }
 }
@@ -89,14 +87,13 @@ impl Panel {
     fn button(&self, c: &mut Canvas<'_>, i: usize, s: &str, on: bool, t: &Theme) {
         let p = &t.palette;
         let r = self.rect(i);
-        round(
-            c,
-            r,
-            t.radii.md,
-            if on { p.selected } else { p.surface_sunken },
-        );
         if on {
-            c.stroke_rounded_rect(r, CornerRadii::all(t.radii.md), t.focus_width, p.accent_ink);
+            c.draw_line(
+                at(r, 0.33, 0.87),
+                at(r, 0.67, 0.87),
+                t.focus_width,
+                p.accent_ink,
+            );
         }
         caption(c, r, s, t, p.text);
     }
@@ -203,7 +200,14 @@ macro_rules! instrument {
                 f.card.advance(t.motion.slow_ms, &t.motion);
                 f.keys.start();
                 f.count = 0;
-                let body = r.inset(Insets::all(t.spacing.s3));
+                if t.motion.reduced {
+                    f.vibration = 0.;
+                }
+                let body = r.inset(Insets::all(if f.small() {
+                    t.spacing.s2
+                } else {
+                    t.spacing.s3
+                }));
                 let head = if f.large() {
                     t.spacing.s8 + t.spacing.s2
                 } else {
@@ -227,7 +231,11 @@ macro_rules! instrument {
                 let p = &t.palette;
                 f.card.paint_card(c, t);
                 c.push_clip(clip);
-                let body = f.card.bounds().inset(Insets::all(t.spacing.s3));
+                let body = f.card.bounds().inset(Insets::all(if f.small() {
+                    t.spacing.s2
+                } else {
+                    t.spacing.s3
+                }));
                 let head = Rect::new(body.x, body.y, body.width, f.area.y - body.y - t.spacing.s1);
                 if !f.small() {
                     text(
@@ -240,7 +248,7 @@ macro_rules! instrument {
                             } else {
                                 t.type_scale.copy_lg
                             },
-                            FontWeight::SemiBold,
+                            FontWeight::Medium,
                         ),
                         p.text,
                         0.,
@@ -261,9 +269,9 @@ macro_rules! instrument {
                         } else {
                             t.type_scale.label
                         },
-                        FontWeight::SemiBold,
+                        FontWeight::Regular,
                     ),
-                    p.text,
+                    p.muted,
                     if f.small() { 0.5 } else { 1. },
                 );
                 self.draw(c, t);
@@ -287,11 +295,25 @@ macro_rules! instrument {
                 }
                 c.pop_clip();
             }
+            fn wants_tick(&self) -> bool {
+                self.panel.vibration > 0.
+            }
             fn handle_event(&mut self, e: &Event, ctx: &UiContext<'_>) -> EventResponse {
-                let (response, act) = self.panel.keys.event(self.panel.id, e, ctx);
+                let (mut response, act) = self.panel.keys.event(self.panel.id, e, ctx);
                 if let Some(a) = act {
                     self.apply(a);
                 }
+                let motion = &ctx.theme.motion;
+                if motion.reduced || matches!(act, Some(Act::Undo(_))) {
+                    self.panel.vibration = 0.;
+                } else if let Event::Tick { dt_ms } = e {
+                    if self.wants_tick() {
+                        self.panel.vibration =
+                            (self.panel.vibration - dt_ms / motion.slow_ms.max(1.)).max(0.);
+                        response.needs_repaint = true;
+                    }
+                }
+                response.request_tick |= self.wants_tick();
                 response
             }
             fn handle_accessibility_action(

@@ -93,6 +93,9 @@ impl GuitarChords {
         if let Act::Press(i) = a {
             self.data.1 = i - 1;
         } else {
+            if matches!(a, Act::Drag(..)) {
+                self.panel.vibration = 1.;
+            }
             let r = self.panel.rect(0);
             self.data.0 = amount(a, self.data.0 as i32, 0, 11, |p| (p.x - r.x) / r.width) as u8;
         }
@@ -110,42 +113,32 @@ impl GuitarChords {
             .unwrap_or(0)
             .max(1);
         let neck = section(r, 0.16, 0.18, 0.76, if f.large() { 0.62 } else { 0.78 });
-        let wood = glance_color(t, 1);
-        // Leave a strip of wood beyond both outside strings.
+        let ink = Tones::new(t, &f.card);
         let edge = neck.width * 0.065;
         let board = Rect::new(neck.x - edge, neck.y, neck.width + 2. * edge, neck.height);
-        round(c, board, t.radii.sm, p.surface.mix(wood, 0.16));
-        if f.large() {
-            for j in 0..6 {
-                let x = (j as f32 + 0.5) / 6.;
-                c.draw_line(
-                    at(board, x, 0.),
-                    at(board, x, 1.),
-                    t.spacing.s1,
-                    wood.with_alpha(0.06),
+        grain(c, board, ink, true);
+        round(c, board, t.radii.md, ink.night().with_alpha(0.44));
+        for j in 0..4 {
+            if matches!(start + j, 3 | 5 | 7 | 9) {
+                c.fill_circle(
+                    at(neck, 0.5, (j as f32 + 0.5) / 4.),
+                    board.height * 0.034,
+                    ink.white().with_alpha(0.68),
                 );
-            }
-            for j in 0..4 {
-                if matches!(start + j, 3 | 5 | 7 | 9) {
-                    c.fill_circle(
-                        at(neck, 0.5, (j as f32 + 0.5) / 4.),
-                        t.spacing.s1_5,
-                        p.surface,
-                    );
-                }
             }
         }
         for i in 0..=4 {
             let y = i as f32 / 4.;
-            c.draw_line(
-                at(board, 0., y),
-                at(board, 1., y),
+            chrome(
+                c,
+                at(board, 0.01, y),
+                at(board, 0.99, y),
                 if i == 0 && start == 1 {
-                    t.spacing.s1
+                    t.spacing.s1_5
                 } else {
-                    t.input_border_width()
+                    t.spacing.s0_5 + t.border_width()
                 },
-                p.muted,
+                ink,
             );
         }
         caption(
@@ -157,12 +150,35 @@ impl GuitarChords {
         );
         for (i, &n) in frets.iter().enumerate() {
             let x = i as f32 / 5.;
-            c.draw_line(
-                at(neck, x, 0.),
-                at(neck, x, 1.),
-                t.border_width() * (2.5 - 1.5 * x),
-                p.muted,
-            );
+            let w = t.border_width() * (3.2 - 2.2 * x);
+            let energy = f.vibration;
+            let swing = t.spacing.s1 * energy.powi(2) * ((1. - energy) * TAU * (3. + x * 2.)).sin();
+            let point = |y: f32| shift(at(neck, x, y), swing * (y * TAU * 0.5).sin(), 0.);
+            let wire = if i < 3 {
+                ink.of(1, [0.82; 2], 0.09)
+            } else {
+                ink.white()
+            };
+            let count = if energy > 0. { 6 } else { 1 };
+            for j in 0..count {
+                let a = point(j as f32 / count as f32);
+                let b = point((j + 1) as f32 / count as f32);
+                c.draw_line(
+                    shift(a, w, 0.),
+                    shift(b, w, 0.),
+                    w * 1.3,
+                    ink.night().with_alpha(0.61),
+                );
+                c.draw_line(a, b, w, wire);
+                if i < 3 {
+                    c.draw_line(
+                        shift(a, -w * 0.21, 0.),
+                        shift(b, -w * 0.21, 0.),
+                        w * 0.32,
+                        ink.white(),
+                    );
+                }
+            }
             let wide = neck.width / 5.;
             let col = if n >= 0 && ([4, 9, 2, 7, 11, 4][i] + n as u8) % 12 == self.data.0 {
                 glance_color(t, 2)
@@ -176,9 +192,10 @@ impl GuitarChords {
                     c.fill_circle(
                         Point::new(o.x, o.y + t.spacing.s0_5),
                         rad,
-                        p.text.with_alpha(0.24),
+                        ink.night().with_alpha(0.64),
                     );
                 }
+                c.fill_circle(o, rad + t.border_width(), ink.white());
                 c.fill_circle(o, rad, col);
                 if f.large() {
                     caption(c, around(o, rad * 2.), &n.to_string(), t, ink_on(col, t));
@@ -263,7 +280,9 @@ impl FifthsWheel {
             Act::Press(1) => self.data.1 = !self.data.1,
             Act::Step(_, by) => self.data.0 = (self.data.0 as i32 + by as i32).rem_euclid(12) as u8,
             Act::Drag(_, p) => {
-                self.data.0 = (turn_of(self.panel.rect(0).center(), p) * 12.).round() as u8 % 12
+                let offset = self.before.map_or(0, |v| v.0);
+                self.data.0 =
+                    (offset + (turn_of(self.panel.rect(0).center(), p) * 12.).round() as u8) % 12
             }
             _ => self.data.0 = amount(a, self.data.0 as i32, 0, 11, |_| 0.) as u8,
         }
@@ -274,53 +293,67 @@ impl FifthsWheel {
         let o = r.center();
         let radius = r.width.min(r.height) * 0.49;
         let p = &t.palette;
-        if f.large() {
-            c.fill_circle(o, radius * 0.63, p.surface_sunken);
-            c.fill_circle(o, radius * 0.32, p.surface);
-        }
-        for i in 0..12 {
-            let phase = i as f32 / 12.;
-            let col = glance_color(t, i as usize % 6);
-            let on = i == self.data.0;
-            let fill = if on { col } else { p.surface.mix(col, 0.18) };
-            let pos = on_ring(o, radius * 0.8, phase);
-            if f.large() {
-                let inner = on_ring(o, radius * 0.48, phase);
-                c.draw_line(inner, pos, t.spacing.s1, col.with_alpha(0.25));
-                c.fill_circle(inner, radius * 0.121, if on { fill } else { p.surface });
-            }
-            c.fill_circle(pos, radius * 0.195, fill);
+        let inner = if f.large() { 0.66 } else { 0.52 };
+        let ink = Tones::new(t, &f.card);
+        c.fill_circle(
+            shift(o, 0., t.spacing.s0_5),
+            radius,
+            ink.night().with_alpha(0.24),
+        );
+        c.fill_circle(o, radius, p.surface);
+        for slot in 0..12 {
+            let phase = slot as f32 / 12.;
+            let i = (self.data.0 + slot) % 12;
+            let color = glance_color(t, [0, 2, 4, 1][i as usize / 3]);
+            let wedge = |low: f32, high: f32| {
+                std::array::from_fn::<_, 14, _>(|k| {
+                    let (index, r) = if k < 7 { (k, high) } else { (13 - k, low) };
+                    on_ring(o, radius * r, phase + (index as f32 - 3.) * 0.0133)
+                })
+            };
+            let fill = if slot == 0 {
+                color
+            } else {
+                p.surface.mix(color, 0.21)
+            };
+            c.fill_polygon(&wedge(inner, 1.), fill);
             caption(
                 c,
-                around(pos, radius * 0.42),
+                around(
+                    on_ring(o, radius * (inner + 1.) * 0.5, phase),
+                    radius * 0.43,
+                ),
                 name(i * 7 + if self.minor() { 9 } else { 0 }),
                 t,
                 ink_on(fill, t),
             );
             if f.large() {
+                let fill = p.surface.mix(color, if slot == 0 { 0.28 } else { 0.09 });
+                c.fill_polygon(&wedge(0.36, inner - 0.018), fill);
                 caption(
                     c,
-                    around(on_ring(o, radius * 0.48, phase), radius * 0.27),
+                    around(on_ring(o, radius * 0.51, phase), radius * 0.29),
                     name(i * 7 + if self.minor() { 0 } else { 9 }),
                     t,
-                    if on { ink_on(fill, t) } else { p.text },
-                );
-            }
-            if on {
-                c.draw_line(
-                    on_ring(o, radius * 0.19, phase),
-                    on_ring(o, radius * if f.large() { 0.32 } else { 0.55 }, phase),
-                    t.spacing.s1,
-                    p.text,
+                    ink_on(fill, t),
                 );
             }
         }
+        let tip = if f.large() { 0.36 } else { 0.52 };
+        c.fill_polygon(
+            &[
+                on_ring(o, radius * tip, 0.),
+                on_ring(o, radius * (tip - 0.1), -0.042),
+                on_ring(o, radius * (tip - 0.1), 0.042),
+            ],
+            p.text,
+        );
         if f.large() {
             text(
                 c,
                 around(o, radius * 0.42),
                 name(self.tonic()),
-                (t.type_scale.heading, FontWeight::SemiBold),
+                (t.type_scale.heading, FontWeight::Medium),
                 p.text,
                 0.5,
             );
