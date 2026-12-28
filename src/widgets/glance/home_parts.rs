@@ -172,6 +172,10 @@ pub(in crate::widgets) struct Controls {
     ids: HashMap<usize, WidgetId>,
     focus: Option<usize>,
     hover: Option<usize>,
+    /// Where the pointer is over a control.
+    over: Option<Point>,
+    /// Whether the card also shows what is below the pointer within a control.
+    follows: bool,
     press: Option<usize>,
     finger: Option<u64>,
     /// Held down by a key.
@@ -252,6 +256,14 @@ impl Controls {
             press: self.press == Some(key),
             focus: self.focus == Some(key) && ctx.is_focused(id) && ctx.focus_visible,
         }
+    }
+    /// Draws again wherever the pointer goes over a control.
+    pub fn follow(&mut self) {
+        self.follows = true;
+    }
+    /// Where the pointer is over a control.
+    pub fn over(&self) -> Option<Point> {
+        self.hover.and(self.over)
     }
     /// The control the keyboard is on.
     pub fn focused(&self) -> Option<usize> {
@@ -442,8 +454,9 @@ impl Controls {
                 let hover = self.at(pos);
                 let changed = hover != self.hover;
                 self.hover = hover;
+                self.over = Some(pos);
                 let response = EventResponse {
-                    needs_repaint: changed,
+                    needs_repaint: changed || (self.follows && hover.is_some()),
                     cursor: hover.map(|_| crate::input::CursorIcon::Pointer),
                     ..EventResponse::IGNORED
                 };

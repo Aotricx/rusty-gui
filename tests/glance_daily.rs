@@ -436,6 +436,11 @@ fn a_finger_finds_a_muscle_on_either_side_of_the_body() {
     for (pos, muscle) in [
         (at(-27. + 5., 25.), Muscle::Chest),
         (at(-27. - 15., 34.), Muscle::Biceps),
+        (at(-27. + 8., 33.), Muscle::Obliques),
+        (at(-27. - 9., 60.), Muscle::Quads),
+        (at(27. + 1., 28.), Muscle::UpperBack),
+        (at(27. - 7., 35.), Muscle::Lats),
+        (at(27. + 2.5, 45.), Muscle::LowerBack),
         (at(27. + 5., 55.), Muscle::Glutes),
         (at(27. - 6., 68.), Muscle::Hamstrings),
         (at(27. - 15., 34.), Muscle::Triceps),
@@ -443,6 +448,17 @@ fn a_finger_finds_a_muscle_on_either_side_of_the_body() {
         pull(&mut h, pos, pos);
         assert_eq!(h.widget.shown(), muscle);
     }
+    // Beside the body nothing is meant.
+    let beside = at(-1., 90.);
+    pull(&mut h, beside, beside);
+    assert_eq!(h.widget.shown(), Muscle::Triceps);
+    // The muscle below the pointer shows that it can be pressed, before anyone presses.
+    let mut seen = |x: f32, y: f32| {
+        h.dispatch(&Event::PointerMove(at(x, y)));
+        h.render().data
+    };
+    let (chest, belly) = (seen(-22., 27.), seen(-24.5, 34.));
+    assert!(chest != belly);
     h.widget.add_load(Muscle::Triceps, 9.);
     h.layout();
     assert!(hears(&mut h, "Triceps") && h.widget.load(Muscle::Triceps) == 1.);

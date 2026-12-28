@@ -154,7 +154,7 @@ A body from the front and from the back. Each muscle takes the color of its load
 ```shot
 name: widget-muscle-map
 frame: window
-alt: Two figures, one from the front and one from the back. The thighs are red, the back and the seat orange, and the rest is gray
+alt: A body from the front and from the back with its muscles drawn in parts. The thighs are red, the back and the seat orange, and the rest is gray. A scale goes from Rested to Hard
 ```
 
 ```rust
@@ -169,7 +169,7 @@ week.add_load(Muscle::Quads, 0.25);
 assert!(week.load(Muscle::Quads) > 0.9);
 ```
 
-Tap a muscle to read its load and your note. The arrow keys go through all fourteen. How load is counted and how fast it fades is up to your app.
+Tap a muscle on the large card to read its load and your note. The arrow keys go through all fourteen. How load is counted and how fast it fades is up to your app.
 
 ## CareDay
 

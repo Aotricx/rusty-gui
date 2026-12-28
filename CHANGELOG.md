@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **[`MuscleMap`](docs/site/glance-daily.md#musclemap) shows a real body**: one outline with hands and feet, and each muscle in its parts, such as the heads of the thigh and the rows of the belly. The large card says what the colors mean, the muscle below the pointer lights up, and one line goes around the chosen one.
 - **Captions stay whole in large text.** With `Theme::with_text_scale` above 1, the caption of a button, switch, select, menu, model picker, tab or segment and the words on a glance card get smaller, down to their usual size, before they are cut. Tabs and segments of one row keep one size. At the usual text size nothing changes, and no caller has to do anything.
 - On Windows the first WebP or AVIF picture after a start is shown. While Windows was still starting its decoder, the picture was refused as an unknown format.
 - **[Text is read aloud](docs/site/read-aloud.md)** by the voices of macOS, Windows and Linux: `platform::speech::Speaker` lists them, speaks, stops at once and says which word it is at. `spoken_text` turns Markdown into words worth hearing. The new example is `read_aloud`.
