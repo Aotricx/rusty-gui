@@ -140,6 +140,10 @@ macro_rules! export_portable {
                 with_or(std::ptr::null(), |app| app.data().as_ptr())
             }
             #[unsafe(no_mangle)]
+            extern "C" fn rg_rest_ms() -> i32 {
+                with_or(80, |app| app.rest_ms())
+            }
+            #[unsafe(no_mangle)]
             extern "C" fn rg_patches(on: i32) {
                 with(|app| app.paint_changes(on != 0));
             }
