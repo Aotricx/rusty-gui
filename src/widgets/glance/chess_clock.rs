@@ -281,7 +281,7 @@ impl ChessClock {
             _ => {}
         }
     }
-    fn clock(&self, side: ChessSide) -> String {
+    pub(super) fn clock(&self, side: ChessSide) -> String {
         let left = self.left[side as usize];
         let (s, tenths) = (left.as_secs(), left.subsec_millis() / 100);
         match s {
@@ -303,7 +303,7 @@ impl ChessClock {
             () => stands,
         }
     }
-    fn last_move(&self) -> String {
+    pub(super) fn last_move(&self) -> String {
         let field = |i: usize| {
             let file = b"abcdefgh"[i % 8] as char;
             format!("{file}{}", 8 - i / 8)
@@ -473,6 +473,15 @@ impl ChessClock {
 
     fn paint_scene(&self, c: &mut Canvas<'_>, r: Rect, t: &Theme) {
         let ink = Tones::new(t, &self.card);
+        let gone = f32::from(self.moves) - self.now()[0];
+        let k = if (0.0..1.).contains(&gone) {
+            1. - gone
+        } else {
+            1.
+        };
+        self.paint_board(c, r, ink, k);
+    }
+    pub(super) fn paint_board(&self, c: &mut Canvas<'_>, r: Rect, ink: Tones<'_>, k: f32) {
         let table = [
             (0., ink.of(1, [0.8, 0.2], 0.03)),
             (0.4, ink.of(1, [0.87, 0.27], 0.03)),
@@ -513,12 +522,6 @@ impl ChessClock {
             f.poly(&quad, color);
         }
         // What stands behind is drawn first.
-        let gone = f32::from(self.moves) - self.now()[0];
-        let k = if (0.0..1.).contains(&gone) {
-            1. - gone
-        } else {
-            1.
-        };
         let mut pieces: Vec<_> = (0..64)
             .filter_map(|i| {
                 let piece = self.fields[i]?;

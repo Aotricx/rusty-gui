@@ -108,4 +108,22 @@ pub const SAMPLES: &[(&str, Make)] = &[
             .with_state(state),
         )
     }),
+    ("game", |size, state| {
+        Box::new(
+            ChessGame::new(GameReport::new(
+                ChessClock::new(["White", "Black"], std::time::Duration::from_secs(300))
+                    .with_position(
+                        "r2q1rk1/pp3ppp/2pb1n2/3p4/3P4/2NB1N2/PP3PPP/R2Q1RK1 w",
+                        Some("e7d6"),
+                    )
+                    .with_left(
+                        std::time::Duration::from_secs(208),
+                        std::time::Duration::from_secs(177),
+                    ),
+                0.7,
+            ))
+            .with_size(size)
+            .with_state(state),
+        )
+    }),
 ];

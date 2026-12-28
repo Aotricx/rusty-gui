@@ -131,3 +131,57 @@ fn gusts_and_lulls_are_checked_against_the_callers_window() {
     h.widget.update(d);
     assert!(says(&mut h, "In range"));
 }
+#[test]
+fn chess_follows_the_latest_move_and_both_clocks() {
+    let clock = |fen, last| {
+        ChessClock::new(["White", "Black"], std::time::Duration::from_secs(120))
+            .with_position(fen, Some(last))
+    };
+    let mut h = mount(ChessGame::new(GameReport::new(
+        clock("4k3/8/8/8/8/8/3K4/8 b", "e1d2"),
+        0.,
+    )));
+    assert!(says(&mut h, "Even") && says(&mut h, "2:00"));
+    h.widget.update(GameReport::new(
+        clock("8/4k3/8/8/8/8/3K4/8 w", "e8e7"),
+        -0.6,
+    ));
+    assert!(says(&mut h, "Black +0.6") && says(&mut h, "e8–e7"));
+    assert!(h.widget.wants_tick());
+}
+
+#[test]
+fn reduced_motion_shows_the_new_position_without_frames() {
+    let mut theme = Theme::default_light();
+    theme.motion.reduced = true;
+    let mut data = WindReport {
+        from: 350.,
+        knots: 9.,
+        gust: 11.,
+        range: 10.0..=17.0,
+    };
+    let mut h = HeadlessHost::new(KiteWind::new(data.clone()), theme, 320, 360, 2., true);
+    h.layout();
+    data.from = 10.;
+    data.knots = 11.;
+    h.widget.update(data);
+    assert!(says(&mut h, "From 10°"));
+    assert!(!h.is_tick_armed());
+}
+
+#[test]
+fn sensor_changes_while_missing_do_not_schedule_invisible_motion() {
+    let mut data = GreenhouseReport {
+        celsius: 21.,
+        humidity: 65,
+        soil: 14,
+        lux: 2000,
+        vents: 10,
+    };
+    let mut h =
+        mount(Greenhouse::new(data.clone()).with_state(GlanceState::Missing("Waiting".into())));
+    data.vents = 90;
+    h.widget.update(data);
+    assert!(says(&mut h, "Waiting"));
+    assert!(!h.is_tick_armed());
+}

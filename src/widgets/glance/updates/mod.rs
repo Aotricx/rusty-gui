@@ -259,6 +259,12 @@ macro_rules! report {
             }
             fn arrange(&mut self, r: Rect, ctx: &UiContext<'_>) {
                 self.card.begin(r, ctx);
+                // Hidden values must not keep the host awake or replay when it reconnects.
+                if !self.card.state().is_live() || ctx.theme.motion.reduced {
+                    for (ease, target) in self.ease.iter_mut().zip(self.data.targets()) {
+                        ease.snap_to(target);
+                    }
+                }
                 self.controls.start();
                 let button = self.data.action().filter(|_| self.card.state().is_live());
                 self.plan = Plan::new(&self.card, ctx, button.is_some());
@@ -308,3 +314,5 @@ mod farm;
 pub use farm::*;
 mod kite;
 pub use kite::*;
+mod game;
+pub use game::*;

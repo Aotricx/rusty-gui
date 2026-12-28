@@ -2688,7 +2688,10 @@ pub fn run(default: &str) -> Result<(), Box<dyn std::error::Error>> {
             "--section" => {
                 section = args
                     .next()
-                    .filter(|name| SECTIONS.iter().any(|&(id, _, _)| id == name))
+                    .filter(|name| {
+                        SECTIONS.iter().any(|&(id, _, _)| id == name)
+                            || glance::shelf(name).is_some()
+                    })
                     .ok_or("Unknown gallery section")?
             }
             _ => return Err(format!("Unknown argument {arg}").into()),

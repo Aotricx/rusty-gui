@@ -40,3 +40,7 @@ Pass a vector of `PrintJob`s in machine order. Use the machine name for each job
 ## KiteWind
 
 Use `WindReport` with the bearing the wind comes from, speed and gusts in knots and a preferred range. North is up. The fan opens downwind. The kite shows sustained speed and the inner arc tracks gusts. A gust above the upper bound takes priority over a lull.
+
+## ChessGame
+
+Create `GameReport::new(clock, score)` from a `ChessClock` with a FEN position, last move and time left for each side. Send another report whenever the move or times change. White’s clock is first. Positive scores favour White, in pawns. The card displays the supplied evaluation without analysing the position.
