@@ -18,6 +18,93 @@ fn update<T>(b: &mut Play, old: &mut Vec<T>, next: Vec<T>, number: fn(&T) -> u16
     *old = next;
 }
 
+// The facets and lip are part of the silhouette, so the grips also differ
+// when a stale feed turns the wall gray.
+struct Hold {
+    name: &'static str,
+    outline: &'static str,
+    facet: &'static str,
+}
+
+const HOLDS: [Hold; 5] = [
+    Hold {
+        name: "Jug",
+        outline: "M-7 -2 Q-6 -6 0 -5 Q8 -6 7 0 Q5 6 0 5 Q-6 5 -7 -2 Z",
+        facet: "M-6 -1 Q-5 -6 1 -4 Q6 -4 6 -1 Q0 -3 -6 -1 Z",
+    },
+    Hold {
+        name: "Crimp",
+        outline: "M-8 -1 L5 -3 L8 -1 L6 2 L-6 2 Z",
+        facet: "M-8 -1 L5 -3 L8 -1 L-6 0 Z",
+    },
+    Hold {
+        name: "Sloper",
+        outline: "M-7 3 Q-7 -6 0 -6 Q7 -6 7 3 Q2 6 -7 3 Z",
+        facet: "M-6 1 Q-5 -6 1 -5 Q5 -5 6 -1 Q0 -4 -6 1 Z",
+    },
+    Hold {
+        name: "Pinch",
+        outline: "M-3 -7 L2 -8 L4 -5 L2 1 L4 6 L-1 8 L-4 4 L-3 0 Z",
+        facet: "M-3 -7 L0 -7 L-1 1 L0 7 L-4 4 L-3 0 Z",
+    },
+    Hold {
+        name: "Volume",
+        outline: "M-9 5 L-4 -8 L10 3 L3 7 Z",
+        facet: "M-9 5 L-4 -8 L0 0 Z",
+    },
+];
+fn hold(f: &mut Field<'_, '_>, i: Tones<'_>, (x, y): XY, index: usize, active: bool) {
+    let kind = index % HOLDS.len();
+    let grip = &HOLDS[kind];
+    let angle = (index as f32 * 3.8).sin() * 0.45;
+    let transform = [angle, if active { 1. } else { 0.76 }];
+    let family = if active {
+        1
+    } else if index % 2 == 0 {
+        2
+    } else {
+        6
+    };
+    f.stamp(
+        grip.outline,
+        (x + 0.6, y + 1.4),
+        transform,
+        i.night().with_alpha(0.68),
+    );
+    f.stamp(
+        grip.outline,
+        (x, y),
+        transform,
+        tone(i, family, if active { 0.74 } else { 0.58 }),
+    );
+    f.stamp(
+        grip.facet,
+        (x, y),
+        transform,
+        tone(
+            i,
+            if active { 3 } else { family },
+            if active { 0.91 } else { 0.74 },
+        ),
+    );
+    if kind == 0 {
+        f.stamp(
+            "M-5 -1 Q0 -3 5 -1 Q2 2 -5 -1 Z",
+            (x, y),
+            transform,
+            tone(i, family, 0.35),
+        );
+    }
+    if kind == 4 {
+        f.stamp(
+            "M0 0 L10 3 L3 7 L-9 5 Z",
+            (x, y),
+            transform,
+            tone(i, family, 0.45),
+        );
+    }
+    f.dot(x, y + 0.6, 0.85, i.night());
+}
 game!(ClimbingWall,"Trace an ordered route from hold to hold. The move identifies the chosen hold.",holds:Vec<XY>);
 impl ClimbingWall {
     /// Route in climbing order. Coordinates are fractions from the upper left.
@@ -35,7 +122,7 @@ impl ClimbingWall {
     fn route(&self, w: f32) -> impl Iterator<Item = XY> + '_ {
         self.holds
             .iter()
-            .map(move |&(x, y)| ((part(x) * 2. - 1.) * (w - 10.), 9. + 82. * part(y)))
+            .map(move |&(x, y)| ((part(x) * 2. - 1.) * (w - 12.), 12. + 76. * part(y)))
     }
 }
 impl Game for ClimbingWall {
@@ -48,7 +135,15 @@ impl Game for ClimbingWall {
         nearest(p, self.route(w))
     }
     fn read(&self) -> String {
-        format!("Hold {}", self.value() + 1)
+        let j = self.value();
+        let kind = HOLDS[j % HOLDS.len()].name;
+        if j == 0 {
+            format!("Start · {kind}")
+        } else if j + 1 == self.count() {
+            format!("Top · {kind}")
+        } else {
+            format!("{kind} {}", j + 1)
+        }
     }
     fn note(&self) -> String {
         format!("{} to top", self.count() - self.value() - 1)
@@ -74,6 +169,29 @@ impl Game for ClimbingWall {
                 );
             }
         }
+        // Neighboring routes are quieter. Leave the active route clear even
+        // when the app supplies a completely different set of positions.
+        for (j, (u, y)) in [
+            (-0.76, 16.),
+            (0.24, 12.),
+            (0.76, 21.),
+            (-0.68, 46.),
+            (0.52, 39.),
+            (-0.31, 62.),
+            (0.75, 73.),
+            (-0.86, 69.),
+            (0.45, 90.),
+            (-0.12, 11.),
+            (0., 51.),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let x = w * u;
+            if self.route(w).all(|p| (x - p.0).hypot(y - p.1) > 16.) {
+                hold(f, i, (x, y), j + 2, false);
+            }
+        }
         let mut prev = None;
         for (j, p) in self.route(w).enumerate() {
             if let Some(q) = prev {
@@ -88,19 +206,24 @@ impl Game for ClimbingWall {
             prev = Some(p);
         }
         for (j, (x, y)) in self.route(w).enumerate() {
-            let a = (j as f32 * 3.8).sin() * 0.7;
-            let rock = "M-6 1 Q-5 -4 -1 -4 L5 -3 Q8 0 4 3 L-3 4 Z";
-            f.stamp(rock, (x + 0.6, y + 1.6), [a, 1.], i.night().with_alpha(0.7));
-            f.stamp(rock, (x, y), [a, 1.], tone(i, 1, 0.72));
-            f.stamp(
-                "M-5 0 L-2 -3 L5 -3 L2 -1 Z",
-                (x, y),
-                [a, 1.],
-                tone(i, 3, 0.9),
-            );
-            f.dot(x, y, 0.9, i.night());
+            hold(f, i, (x, y), j, true);
+            if j == 0 {
+                for dx in [-3., 3.] {
+                    f.line((x + dx, y + 6.), (x + dx, y + 9.), 2., i.white());
+                }
+            }
+            if j + 1 == self.count() {
+                // Two chevrons mark the top even on the smallest wall.
+                for dy in [-6., -9.] {
+                    f.ribbon(
+                        &[(x - 4., y + dy + 2.), (x, y + dy), (x + 4., y + dy + 2.)],
+                        [1.4; 2],
+                        i.white(),
+                    );
+                }
+            }
             if j == self.value() {
-                ring(f, (x, y), 8., 1.4, i.white());
+                ring(f, (x, y), 10., 1.3, i.white());
             }
         }
         if large {
@@ -132,7 +255,7 @@ impl Game for ClimbingWall {
             } else if x > 0.6 {
                 "Right"
             } else {
-                "Centre"
+                "Center"
             },
         );
         let next = self.holds.get(self.value() + 1);
@@ -183,7 +306,7 @@ fn circuit(laps: f32, w: f32) -> XY {
     let a = part(laps.fract()) * TAU;
     (
         (w - 13.) * (a.sin() * 0.88 + (a * 3.).sin() * 0.09),
-        50. + 32. * a.cos() + 8. * (a * 2.).sin() + 4. * (a * 3.).cos(),
+        50. + 29. * a.cos() + 8. * (a * 2.).sin() + 4. * (a * 3.).cos(),
     )
 }
 impl Game for RaceCircuit {
@@ -235,23 +358,14 @@ impl Game for RaceCircuit {
                 );
             }
         }
-        if large {
-            // Pit lane and team garages.
-            f.ribbon(
-                &[
-                    (-w * 0.58, 66.),
-                    (-w * 0.38, 54.),
-                    (w * 0.38, 54.),
-                    (w * 0.59, 66.),
-                ],
-                [4., 4.],
-                i.night(),
-            );
-            for j in 0..9 {
-                f.rect([-16. + 4. * j as f32, 48., 3., 5.], 0., tone(i, j, 0.78));
-            }
-            f.line((-18., 55.), (20., 55.), 1., i.white());
-        }
+        // Keep the cars readable across the short, wide circuit.
+        let k = if self.b.card.size() == GlanceSize::Medium {
+            1.95
+        } else if large {
+            1.2
+        } else {
+            1.
+        };
         for (j, &(number, laps)) in self.cars.iter().enumerate() {
             let p = circuit(laps, w);
             let q = circuit(laps.fract() + 0.002, w);
@@ -260,18 +374,19 @@ impl Game for RaceCircuit {
             f.stamp(
                 "M-5 -3 L-2 -3 L-2 -2 L2 -2 L2 -3 L4 -3 L4 3 L2 3 L2 2 L-2 2 L-2 3 L-5 3 Z",
                 p,
-                [a, 1.],
+                [a, k],
                 i.night(),
             );
             f.stamp(
                 "M-5 -3 L-4 -3 L-4 -1 L1 -2 L5 0 L1 2 L-4 1 L-4 3 L-5 3 Z",
                 p,
-                [a, 1.],
+                [a, k],
                 color,
             );
-            f.dot(p.0, p.1, 1., i.night());
+            f.stamp("M-3 -2 L1 -2 L3 0 L1 2 L-3 2 Z", p, [a, k], color);
+            f.stamp("M-1 -1 L1 -1 L1 1 L-1 1 Z", p, [a, k], i.night());
             if j == self.value() {
-                ring(f, p, 8.5, 1.4, i.white());
+                ring(f, p, 6.6 * k, 1.4, i.white());
             }
         }
     }
@@ -320,7 +435,7 @@ impl FootballPitch {
 }
 impl Game for FootballPitch {
     const NAME: &'static str = "Formation";
-    const CAPTION: Caption = Caption::Below;
+    const CAPTION: Caption = Caption::Pitch;
     fn count(&self) -> usize {
         self.team.len()
     }
@@ -335,7 +450,7 @@ impl Game for FootballPitch {
         if x < 0.15 {
             "Goal area"
         } else if x < 0.35 {
-            "Defence"
+            "Defense"
         } else if x < 0.67 {
             "Midfield"
         } else {
@@ -375,9 +490,15 @@ impl Game for FootballPitch {
         ring(f, (0., 50.), 12., 0.8, chalk);
         f.dot(0., 50., 1., chalk);
         for (j, (x, y)) in self.shirts(w).enumerate() {
-            let k = if large { 1.15 } else { 0.9 };
-            let shirt =
-                "M-3 -5 L-1 -5 Q0 -3 1 -5 L3 -5 L7 -2 L5 1 L4 0 L4 6 L-4 6 L-4 0 L-5 1 L-7 -2 Z";
+            let medium = self.b.card.size() == GlanceSize::Medium;
+            let k = if medium {
+                1.52
+            } else if large {
+                1.15
+            } else {
+                0.9
+            };
+            let shirt = "M-3 -5 L-1 -5 Q0 -3 1 -5 L3 -5 L7 -2 L5 1 L4.7 0 L4.7 6 L-4.7 6 L-4.7 0 L-5 1 L-7 -2 Z";
             f.stamp(shirt, (x, y + 0.8), [0., k * 1.12], i.night());
             f.stamp(
                 shirt,
@@ -390,12 +511,12 @@ impl Game for FootballPitch {
                 },
             );
             if j == self.value() {
-                ring(f, (x, y), 9.5, 1.1, i.white());
+                ring(f, (x, y), 8.2 * k, 1.1, i.white());
             }
-            if large {
+            if medium || large {
                 text(
                     f.c,
-                    f.area(x - 5., y - 4., 10., 10.),
+                    f.area(x - 5. * k, y - 4. * k, 10. * k, 10. * k),
                     &self.team[j].0.to_string(),
                     (i.t.type_scale.label, FontWeight::SemiBold),
                     i.night(),
@@ -425,7 +546,7 @@ impl Game for FootballPitch {
             } else if y > 0.67 {
                 "Right"
             } else {
-                "Centre"
+                "Center"
             },
         );
         fact(

@@ -9,7 +9,7 @@ fn names(input: impl IntoIterator<Item = impl AsRef<str>>) -> Vec<String> {
 fn column(x: f32, w: f32, count: usize) -> usize {
     (part((x / w + 1.) / 2.) * count as f32) as usize
 }
-fn centre(j: usize, w: f32, count: usize) -> f32 {
+fn center(j: usize, w: f32, count: usize) -> f32 {
     w * ((2. * j as f32 + 1.) / count as f32 - 1.)
 }
 game!(PrizeClaw,"Move a claw above a row of prizes and release to drop it. The move identifies the bay.",prizes:Vec<String>);
@@ -78,14 +78,14 @@ impl Game for PrizeClaw {
                 i.white().with_alpha(0.06),
             );
         }
-        let x = centre(self.value(), w, self.count());
+        let x = center(self.value(), w, self.count());
         let k = (w / self.count() as f32 / 12.).min(1.25);
         f.poly(
             &[(x - 3., 16.), (x + 3., 16.), (x + 14., 86.), (x - 14., 86.)],
             i.white().with_alpha(0.16),
         );
         for j in 0..self.count() {
-            plush(f, i, j, centre(j, w, self.count()), 74., k);
+            plush(f, i, j, center(j, w, self.count()), 74., k);
         }
         let y = 30. + (PI * self.b.progress).sin() * 32.;
         f.line((-w, 9.), (w, 9.), 3., i.steel(0.8));
@@ -197,7 +197,7 @@ impl Game for FireworkShow {
                 }
             }
         }
-        let x = centre(self.value(), w, self.count());
+        let x = center(self.value(), w, self.count());
         let u = x * (w - 24.) / w;
         let color = tone(i, [3, 4, 0][self.value() % 3], 0.81);
         if large || w > 94. {
@@ -240,7 +240,7 @@ impl Game for FireworkShow {
         let mut f = Field::new(c, r, 30.);
         let w = r.width / 2. / f.scale;
         for j in 0..3 {
-            let x = centre(j, w, 3);
+            let x = center(j, w, 3);
             burst(
                 &mut f,
                 (x, 15.),
@@ -258,7 +258,7 @@ impl Game for FireworkShow {
 
 game!(FishingLake,"Cast at a depth sounding. The move identifies the selected sounding.",depths:Vec<f32>);
 impl FishingLake {
-    /// Equally spaced soundings in metres, from left to right.
+    /// Equally spaced soundings in meters, from left to right.
     pub fn new(depths: impl IntoIterator<Item = f32>) -> Self {
         let mut g = Self {
             b: Play::new(),
@@ -331,7 +331,7 @@ impl Game for FishingLake {
         let max = self.deepest().max(f32::EPSILON);
         let mut bed = vec![(-w, 100.), (-w, 50.)];
         for (j, d) in self.depths.iter().enumerate() {
-            bed.push((centre(j, w, self.count()), 54. + 40. * (*d / max)));
+            bed.push((center(j, w, self.count()), 54. + 40. * (*d / max)));
         }
         bed.extend([(w, 50.), (w, 100.)]);
         f.poly(&bed, tone(i, 2, 0.25));
@@ -341,7 +341,7 @@ impl Game for FishingLake {
             let y = 44. + (j % 3) as f32 * 3.;
             f.line((x - 6., y), (x + 6., y), 0.8, i.white().with_alpha(0.55));
         }
-        let x = centre(self.value(), w, self.count());
+        let x = center(self.value(), w, self.count());
         let boat = if x > 0. { -0.53 * w } else { 0.53 * w };
         f.stamp(
             "M-18 0 L18 0 L11 7 L-11 7 Z",

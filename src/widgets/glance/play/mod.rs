@@ -17,6 +17,7 @@ pub use teams::*;
 enum Caption {
     Rack,
     Pins,
+    Pitch,
     Above,
     Below,
     Left,
@@ -42,11 +43,18 @@ impl Layout {
             && !large
             && matches!(
                 caption,
-                Caption::Left | Caption::Right | Caption::Pins | Caption::Rack
+                Caption::Left | Caption::Right | Caption::Pins | Caption::Rack | Caption::Pitch
             );
         let mut extra = Rect::ZERO;
         if side {
-            w.width = (w.width * 0.39).round();
+            w.width = if matches!(caption, Caption::Pitch) {
+                crate::font::measure_text("Shirt 88", t.type_scale.copy_lg, FontWeight::SemiBold)
+                    .width
+                    .ceil()
+                    + s.s2
+            } else {
+                (w.width * 0.39).round()
+            };
             if matches!(caption, Caption::Left | Caption::Rack | Caption::Pins) {
                 let x = w.right() + s.s3;
                 p.width = p.right() - x;
@@ -199,7 +207,7 @@ fn fact(c: &mut Canvas<'_>, r: Rect, t: &Theme, label: &str, value: &str) {
     words(c, row(r, 0.45, 1.), t, value, t.type_scale.copy_lg, 0.5);
 }
 
-// Drawing and aiming share coordinates: centre x = 0, height = 100, half width = w.
+// Drawing and aiming share coordinates: center x = 0, height = 100, half width = w.
 trait Game {
     const ANIMATE: bool = false;
     const NAME: &'static str;
@@ -260,7 +268,12 @@ fn paint<G: Game>(g: &G, b: &Play, c: &mut Canvas<'_>, ctx: &UiContext<'_>) {
     let caption = state.words().unwrap_or(&note);
     if l.side {
         words(c, row(w, 0.16, 0.36), t, G::NAME, a.label, 0.);
-        words(c, row(w, 0.36, 0.62), t, &read, a.heading, 0.);
+        let size = if matches!(G::CAPTION, Caption::Pitch) {
+            a.copy_lg
+        } else {
+            a.heading
+        };
+        words(c, row(w, 0.36, 0.62), t, &read, size, 0.);
         words(c, row(w, 0.62, 0.84), t, caption, a.label, 0.);
     } else if b.card.size() == GlanceSize::Small {
         words(c, w, t, state.words().unwrap_or(&read), a.copy, 0.5);

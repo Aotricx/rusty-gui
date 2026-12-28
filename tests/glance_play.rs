@@ -260,3 +260,47 @@ fn scrolling_the_claw_out_of_view_stops_frames() {
     h.layout();
     assert!(!h.widget.wants_tick());
 }
+
+#[test]
+fn the_route_names_both_ends_and_the_hold_under_your_hand() {
+    let mut h = host(ClimbingWall::new([(0.3, 0.9), (0.6, 0.5), (0.4, 0.1)]));
+    assert!(h.accessibility_tree().root.label.contains("Start"));
+    h.press_key(Key::Tab);
+    h.press_key(Key::ArrowRight);
+    assert!(h.accessibility_tree().root.label.contains("Crimp"));
+    h.press_key(Key::End);
+    assert!(h.accessibility_tree().root.label.contains("Top"));
+}
+
+#[test]
+fn medium_formation_shows_shirt_numbers_and_you_can_pick_them() {
+    for width in [280, 340] {
+        let mut h = HeadlessHost::new(
+            FootballPitch::new([(1, 0.05, 0.5), (10, 0.6, 0.25), (11, 0.75, 0.75)]),
+            Theme::default_dark(),
+            width,
+            160,
+            1.,
+            true,
+        )
+        .with_padding(Insets::all(0.));
+        h.layout();
+        let scene = h.record_scene();
+        for (index, number) in ["1", "10", "11"].iter().enumerate() {
+            let run = scene
+                .commands
+                .iter()
+                .find_map(|command| match &command.primitive {
+                    rusty_gui::scene::Primitive::TextRun(run) if run.text == *number => Some(run),
+                    _ => None,
+                })
+                .unwrap_or_else(|| panic!("missing shirt {number}"));
+            let pos = Point::new(
+                run.origin.x + run.font_size / 2.,
+                run.origin.y + run.font_size / 2.,
+            );
+            tap(&mut h, pos);
+            assert_eq!(h.widget.take_move(), Some(index));
+        }
+    }
+}

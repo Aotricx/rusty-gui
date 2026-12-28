@@ -2,7 +2,7 @@ use super::*;
 
 game!(PoolTable,"Aim the cue on a six-pocket pool table. Moves are clockwise degrees from right.",cue:XY, balls:Vec<(u8,f32,f32)>);
 impl PoolTable {
-    /// Cue and object ball centres are fractions from the top left of the cloth.
+    /// Cue and object ball centers are fractions from the top left of the cloth.
     pub fn new(cue: XY, balls: impl IntoIterator<Item = (u8, f32, f32)>) -> Self {
         Self {
             b: Play::new(),
