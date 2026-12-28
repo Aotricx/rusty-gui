@@ -127,11 +127,11 @@ impl PatchSynth {
                     if j < 3 {
                         let wave = section(r, 0.1, 0.2, 0.5, 0.26);
                         let point = |k: usize| {
-                            let x = k as f32 / 40.;
+                            let x = k as f32 / 20.;
                             let y = match i {
                                 0 => (TAU * x).sin(),
                                 1 => {
-                                    if k < 20 {
+                                    if k < 10 {
                                         1.
                                     } else {
                                         -1.
@@ -141,13 +141,9 @@ impl PatchSynth {
                             };
                             at(wave, x, 0.5 + y * 0.4)
                         };
-                        for k in 0..40 {
-                            c.draw_line(
-                                point(k),
-                                point(k + 1),
-                                t.input_border_width(),
-                                glance_color(t, i),
-                            );
+                        let wire = glance_color(t, i);
+                        for k in 0..20 {
+                            c.draw_line(point(k), point(k + 1), t.input_border_width(), wire);
                         }
                         caption(c, section(r, 0., 0.48, 0.7, 0.5), SOURCES[i], t, p.text);
                     } else {
@@ -162,8 +158,8 @@ impl PatchSynth {
                 c.fill_circle(o, t.spacing.s1_5, p.text);
             }
         }
-        for i in 0..n {
-            if let Some(j) = self.data.0[i] {
+        for (i, &source) in self.data.0.iter().take(n).enumerate() {
+            if let Some(j) = source {
                 let a = jack(if j >= n { 0 } else { j });
                 let b = jack(i + 3);
                 let col = glance_color(t, j);
@@ -259,13 +255,14 @@ impl LoopStation {
     fn arrange(&mut self, t: &Theme) {
         let f = &mut self.panel;
         let gap = t.spacing.touch_gap;
-        for i in 0..if f.small() {
+        let visible = if f.small() {
             1
         } else if f.large() {
             3
         } else {
             2
-        } {
+        };
+        for (i, &mode) in self.data.0.iter().take(visible).enumerate() {
             let r = if f.large() {
                 row(f.area, i, 3, gap)
             } else if f.small() {
@@ -273,7 +270,6 @@ impl LoopStation {
             } else {
                 column(f.area, i, 2, gap)
             };
-            let mode = self.data.0[i];
             let play = if f.large() {
                 section(r, 0., 0., 0.68, 1.)
             } else {
@@ -340,6 +336,10 @@ impl LoopStation {
             };
             let col = glance_color(t, [1, 2, 4][i]);
             let progress = self.data.1[i] as f32 / 100.;
+            if f.large() {
+                round(c, r, t.radii.lg, p.surface.mix(col, 0.07));
+            }
+            c.fill_circle(o, radius, p.surface_sunken);
             band(c, o, radius, t.spacing.s2, [0., 1.], p.border);
             if m != LoopMode::Empty {
                 band(c, o, radius, t.spacing.s2, [0., progress], col);
@@ -356,6 +356,11 @@ impl LoopStation {
                     p.muted,
                 );
             }
+            if m != LoopMode::Empty {
+                let head = on_ring(o, radius, progress);
+                c.fill_circle(head, t.spacing.s1_5, col);
+                c.fill_circle(head, t.spacing.s0_5, p.surface);
+            }
             if f.large() {
                 caption(
                     c,
@@ -367,12 +372,26 @@ impl LoopStation {
                 let words = Rect::new(r.x + r.height, r.y, r.width - r.height, r.height);
                 caption(
                     c,
-                    section(words, 0., 0., 1., 0.5),
+                    section(words, 0., 0.03, 1., 0.3),
                     &format!("Loop {}", i + 1),
                     t,
                     p.muted,
                 );
-                caption(c, section(words, 0., 0.4, 1., 0.5), m.word(), t, p.text);
+                text(
+                    c,
+                    section(words, 0., 0.31, 1., 0.32),
+                    m.word(),
+                    (t.type_scale.copy, FontWeight::SemiBold),
+                    p.text,
+                    0.5,
+                );
+                let next = match m {
+                    LoopMode::Empty => "Tap to start",
+                    LoopMode::Play => "Add layer",
+                    LoopMode::Record | LoopMode::Overdub => "Finish take",
+                    LoopMode::Stop => "Resume",
+                };
+                caption(c, section(words, 0., 0.64, 1., 0.3), next, t, p.muted);
                 if f.keys.has(i + 3) {
                     f.button(
                         c,
@@ -387,7 +406,18 @@ impl LoopStation {
                     );
                 }
             } else if f.small() {
-                c.fill_circle(o, radius * 0.35, col);
+                if matches!(m, LoopMode::Play | LoopMode::Stop) {
+                    c.fill_polygon(
+                        &[
+                            on_ring(o, radius * 0.38, 0.25),
+                            on_ring(o, radius * 0.38, 0.58),
+                            on_ring(o, radius * 0.38, 0.92),
+                        ],
+                        col,
+                    );
+                } else {
+                    c.fill_circle(o, radius * 0.28, col);
+                }
             } else {
                 caption(c, around(o, radius * 1.7), m.word(), t, p.text);
             }

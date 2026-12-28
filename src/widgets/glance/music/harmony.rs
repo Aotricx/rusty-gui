@@ -110,13 +110,36 @@ impl GuitarChords {
             .unwrap_or(0)
             .max(1);
         let neck = section(r, 0.16, 0.18, 0.76, if f.large() { 0.62 } else { 0.78 });
-        let wood = glance_color(t, 3);
-        round(c, neck, t.radii.sm, p.surface.mix(wood, 0.13));
+        let wood = glance_color(t, 1);
+        // Leave a strip of wood beyond both outside strings.
+        let edge = neck.width * 0.065;
+        let board = Rect::new(neck.x - edge, neck.y, neck.width + 2. * edge, neck.height);
+        round(c, board, t.radii.sm, p.surface.mix(wood, 0.16));
+        if f.large() {
+            for j in 0..6 {
+                let x = (j as f32 + 0.5) / 6.;
+                c.draw_line(
+                    at(board, x, 0.),
+                    at(board, x, 1.),
+                    t.spacing.s1,
+                    wood.with_alpha(0.06),
+                );
+            }
+            for j in 0..4 {
+                if matches!(start + j, 3 | 5 | 7 | 9) {
+                    c.fill_circle(
+                        at(neck, 0.5, (j as f32 + 0.5) / 4.),
+                        t.spacing.s1_5,
+                        p.surface,
+                    );
+                }
+            }
+        }
         for i in 0..=4 {
             let y = i as f32 / 4.;
             c.draw_line(
-                at(neck, 0., y),
-                at(neck, 1., y),
+                at(board, 0., y),
+                at(board, 1., y),
                 if i == 0 && start == 1 {
                     t.spacing.s1
                 } else {
@@ -141,10 +164,21 @@ impl GuitarChords {
                 p.muted,
             );
             let wide = neck.width / 5.;
-            let col = glance_color(t, 2);
+            let col = if n >= 0 && ([4, 9, 2, 7, 11, 4][i] + n as u8) % 12 == self.data.0 {
+                glance_color(t, 2)
+            } else {
+                glance_color(t, 0)
+            };
             if n > 0 {
                 let o = at(neck, x, (n as f32 - start as f32 + 0.5) / 4.);
                 let rad = (wide.min(neck.height / 4.) * 0.39).min(t.spacing.s4);
+                if f.large() {
+                    c.fill_circle(
+                        Point::new(o.x, o.y + t.spacing.s0_5),
+                        rad,
+                        p.text.with_alpha(0.24),
+                    );
+                }
                 c.fill_circle(o, rad, col);
                 if f.large() {
                     caption(c, around(o, rad * 2.), &n.to_string(), t, ink_on(col, t));
@@ -240,12 +274,21 @@ impl FifthsWheel {
         let o = r.center();
         let radius = r.width.min(r.height) * 0.49;
         let p = &t.palette;
+        if f.large() {
+            c.fill_circle(o, radius * 0.63, p.surface_sunken);
+            c.fill_circle(o, radius * 0.32, p.surface);
+        }
         for i in 0..12 {
             let phase = i as f32 / 12.;
             let col = glance_color(t, i as usize % 6);
             let on = i == self.data.0;
             let fill = if on { col } else { p.surface.mix(col, 0.18) };
             let pos = on_ring(o, radius * 0.8, phase);
+            if f.large() {
+                let inner = on_ring(o, radius * 0.48, phase);
+                c.draw_line(inner, pos, t.spacing.s1, col.with_alpha(0.25));
+                c.fill_circle(inner, radius * 0.121, if on { fill } else { p.surface });
+            }
             c.fill_circle(pos, radius * 0.195, fill);
             caption(
                 c,
@@ -260,7 +303,7 @@ impl FifthsWheel {
                     around(on_ring(o, radius * 0.48, phase), radius * 0.27),
                     name(i * 7 + if self.minor() { 0 } else { 9 }),
                     t,
-                    p.muted,
+                    if on { ink_on(fill, t) } else { p.text },
                 );
             }
             if on {
@@ -272,7 +315,18 @@ impl FifthsWheel {
                 );
             }
         }
-        caption(c, around(o, radius * 0.4), name(self.tonic()), t, p.text);
+        if f.large() {
+            text(
+                c,
+                around(o, radius * 0.42),
+                name(self.tonic()),
+                (t.type_scale.heading, FontWeight::SemiBold),
+                p.text,
+                0.5,
+            );
+        } else {
+            caption(c, around(o, radius * 0.4), name(self.tonic()), t, p.text);
+        }
         if !f.small() {
             f.button(
                 c,

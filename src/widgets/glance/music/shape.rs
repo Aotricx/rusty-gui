@@ -74,25 +74,22 @@ impl GraphicEq {
             }
             let end = if i == 5 { at(r, 1., 0.43) } else { node(i) };
             let color = glance_color(t, i.min(4));
+            let mut shade = [prev; 15];
             let mut a = prev;
-            for j in 1..=12 {
+            for (j, point) in shade.iter_mut().enumerate().take(13).skip(1) {
                 let x = j as f32 / 12.;
                 let b = Point::new(
                     prev.x + x * (end.x - prev.x),
                     prev.y + x * x * (3. - 2. * x) * (end.y - prev.y),
                 );
-                c.fill_polygon(
-                    &[
-                        a,
-                        b,
-                        Point::new(b.x, at(r, 0., 0.81).y),
-                        Point::new(a.x, at(r, 0., 0.81).y),
-                    ],
-                    color.with_alpha(0.16),
-                );
+                *point = b;
                 c.draw_line(a, b, t.spacing.s0_5, color);
                 a = b;
             }
+            let floor = at(r, 0., 0.81).y;
+            shade[13] = Point::new(end.x, floor);
+            shade[14] = Point::new(prev.x, floor);
+            c.fill_polygon(&shade, color.with_alpha(0.16));
             prev = end;
         }
         for (i, name) in BANDS.iter().enumerate() {

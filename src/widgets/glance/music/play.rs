@@ -178,25 +178,20 @@ impl Theremin {
         let gap = t.spacing.touch_gap;
         let a = f.area;
         let side = t.control_heights.touch;
-        let (r, hold) = if f.small() {
+        if f.small() {
             f.add(0, a, "Play note", Deed::Pull);
             return;
-        } else if f.large() {
+        }
+        let (r, level, hold) = if f.large() {
             let (body, foot) = bottom(a, side, gap);
-            let level = column(foot, 0, 2, gap);
-            f.value(
-                1,
-                level,
-                "Volume",
-                [self.data.level, 0, 100],
-                format!("{}%", self.data.level),
-            );
-            (body, column(foot, 1, 2, gap))
+            (body, column(foot, 0, 2, gap), column(foot, 1, 2, gap))
         } else {
             let w = t.spacing.s8 * 2.;
+            let strip = Rect::new(a.right() - w, a.y, w, a.height);
             (
                 Rect::new(a.x, a.y, a.width - w - gap, a.height),
-                Rect::new(a.right() - w, a.y, w, a.height),
+                row(strip, 0, 2, gap),
+                row(strip, 1, 2, gap),
             )
         };
         let pitch = self.data.pitch;
@@ -207,9 +202,14 @@ impl Theremin {
             [pitch, 5700, 8100],
             format!("{:.1} Hz", 440. * 2f32.powf((pitch - 6900) as f32 / 1200.)),
         );
-        if !hold.is_empty() {
-            f.add(2, hold, "Hold", Deed::Toggle(self.data.gate));
-        }
+        f.value(
+            1,
+            level,
+            "Volume",
+            [self.data.level, 0, 100],
+            format!("{}%", self.data.level),
+        );
+        f.add(2, hold, "Hold", Deed::Toggle(self.data.gate));
     }
     fn play(&mut self, a: Act) {
         let r = self.panel.rect(key(a));
@@ -267,7 +267,7 @@ impl Theremin {
             c.fill_circle(o, t.spacing.s1, p.surface);
         }
         c.pop_clip();
-        if f.large() {
+        if !f.small() {
             let level = f.rect(1);
             round(c, level, t.radii.md, p.surface_sunken);
             round(
@@ -276,7 +276,14 @@ impl Theremin {
                 t.radii.md,
                 color.with_alpha(0.18),
             );
-            caption(c, level, &format!("Volume {}%", self.data.level), t, p.text);
+            let prefix = if f.large() { "Volume " } else { "" };
+            caption(
+                c,
+                level,
+                &format!("{prefix}{}%", self.data.level),
+                t,
+                p.text,
+            );
         }
         if !f.small() {
             f.button(

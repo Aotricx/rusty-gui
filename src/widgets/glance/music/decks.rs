@@ -96,30 +96,49 @@ impl Turntable {
         let o = r.center();
         let rad = r.width.min(r.height) * 0.48;
         let col = glance_color(t, 4);
-        let vinyl = p.text;
+        // Keep a dark lacquer and a bright reflection in either palette.
+        let (vinyl, light) = if p.surface.relative_luminance() > p.text.relative_luminance() {
+            (p.text, p.surface)
+        } else {
+            (p.surface_sunken, p.text)
+        };
+        c.fill_circle(o, rad + t.spacing.s0_5, p.muted);
         c.fill_circle(o, rad, vinyl);
-        for i in 0..10 {
-            band(
-                c,
+        // Concentric grooves use discs so the web scene stays small.
+        for i in (0..9).rev() {
+            let radius = rad * (0.4 + i as f32 * 0.065);
+            c.fill_circle(
                 o,
-                rad * (0.4 + i as f32 * 0.06),
-                t.border_width(),
-                [0., 1.],
-                p.surface.with_alpha(if i % 3 == 0 { 0.42 } else { 0.17 }),
+                radius,
+                vinyl.mix(light, if i % 3 == 0 { 0.32 } else { 0.14 }),
             );
+            c.fill_circle(o, radius - t.border_width(), vinyl);
         }
+        for axis in [0.14, 0.64] {
+            for width in [0.058, 0.037, 0.018] {
+                c.fill_polygon(
+                    &[
+                        o,
+                        on_ring(o, rad, axis - width),
+                        on_ring(o, rad, axis + width),
+                    ],
+                    light.with_alpha(0.075),
+                );
+            }
+        }
+        c.fill_circle(o, rad * 0.37, light);
         c.fill_circle(o, rad * 0.35, col);
-        c.fill_circle(o, rad * 0.09, p.surface);
+        c.fill_circle(o, rad * 0.09, vinyl);
         let phase = if t.motion.reduced {
             0.
         } else {
             self.data.position as f32 / 12.
         };
-        c.fill_circle(on_ring(o, rad * 0.23, phase), t.spacing.s1, p.surface);
+        c.fill_circle(on_ring(o, rad * 0.23, phase), t.spacing.s1, ink_on(col, t));
         let pivot = Point::new(o.x + rad * 0.86, o.y - rad * 0.82);
         let needle = on_ring(o, rad * (0.94 - 0.0055 * self.data.position as f32), 0.27);
         let elbow = Point::new(pivot.x, needle.y - rad * 0.15);
-        for (width, color) in [(t.spacing.s2, p.surface), (t.spacing.s1, p.muted)] {
+        for (width, color) in [(t.spacing.s2, p.muted), (t.spacing.s1, light)] {
             c.draw_line(pivot, elbow, width, color);
             c.draw_line(elbow, needle, width, color);
         }
@@ -268,7 +287,7 @@ impl TapeDeck {
         round(c, r, t.radii.lg, p.surface_sunken);
         let amount = self.data.1 as f32 / 100.;
         let rad = (r.width * 0.225).min(r.height * 0.37);
-        let tape = glance_color(t, 3);
+        let tape = glance_color(t, 1).mix(p.text, 0.42);
         for side in [0., 1.] {
             let o = at(r, 0.26 + 0.48 * side, 0.4);
             let spool = rad * (0.1 + 0.62 * if side == 0. { 1. - amount } else { amount }).sqrt();
@@ -282,14 +301,34 @@ impl TapeDeck {
             c.draw_line(guide, at(r, 0.5, 0.86), t.spacing.s0_5, tape);
             c.fill_circle(guide, rad * 0.09, p.text);
             c.fill_circle(o, rad, p.field_edge);
-            c.fill_circle(o, rad * 0.94, p.surface);
+            c.fill_circle(o, rad * 0.97, p.surface_raised);
+            c.fill_circle(o, rad * 0.9, p.surface_sunken);
             c.fill_circle(o, spool, tape);
-            let phase = if t.motion.reduced { 0. } else { amount * 4. };
+            for winding in [0.94, 0.82, 0.7] {
+                c.fill_circle(o, spool * winding, tape.mix(p.surface, 0.2));
+                c.fill_circle(o, (spool * winding - t.border_width()).max(0.), tape);
+            }
+            // The reel carrying less tape winds faster.
+            let phase = if t.motion.reduced {
+                0.
+            } else if side == 0. {
+                (0.72f32.sqrt() - spool / rad) * 8.
+            } else {
+                (spool / rad - 0.1f32.sqrt()) * 8.
+            };
             for i in 0..3 {
                 let x = i as f32 / 3. + phase;
-                c.draw_line(o, on_ring(o, rad * 0.77, x), rad * 0.34, p.muted);
+                c.draw_line(o, on_ring(o, rad * 0.77, x), rad * 0.36, p.field_edge);
+                c.draw_line(
+                    o,
+                    on_ring(o, rad * 0.77, x),
+                    rad * 0.28,
+                    p.muted.mix(p.surface, 0.45),
+                );
+                c.fill_circle(on_ring(o, rad * 0.68, x), rad * 0.1, p.field_edge);
                 c.fill_circle(on_ring(o, rad * 0.68, x), rad * 0.08, p.surface);
             }
+            c.fill_circle(o, rad * 0.27, p.muted);
             c.fill_circle(o, rad * 0.23, p.text);
             c.fill_circle(o, rad * 0.12, p.surface);
         }
@@ -303,7 +342,7 @@ impl TapeDeck {
             caption(
                 c,
                 section(r, 0.38, 0.8, 0.24, 0.14),
-                "HEAD",
+                &format!("{:03}", self.data.1),
                 t,
                 ink_on(p.field_edge, t),
             );

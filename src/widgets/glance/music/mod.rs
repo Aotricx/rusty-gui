@@ -169,10 +169,10 @@ macro_rules! instrument {
                 std::mem::take(&mut self.panel.changed)
             }
             fn apply(&mut self, a: Act) {
-                let old = self.data.clone();
+                let old = Clone::clone(&self.data);
                 match a {
                     Act::Drag(..) => {
-                        self.before.get_or_insert_with(|| old.clone());
+                        self.before.get_or_insert_with(|| Clone::clone(&old));
                         self.play(a);
                     }
                     Act::Undo(_) => {
@@ -314,14 +314,13 @@ macro_rules! instrument {
         }
     };
 }
-mod shape;
-pub use shape::*;
-
 mod decks;
 mod harmony;
 mod patch;
 mod play;
+mod shape;
 pub use decks::*;
 pub use harmony::*;
 pub use patch::*;
 pub use play::*;
+pub use shape::*;
