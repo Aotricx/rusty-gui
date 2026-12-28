@@ -62,6 +62,7 @@ impl GeometryCache {
         scale: f32,
         build: impl FnOnce(&mut Frame),
     ) -> Arc<Geometry> {
+        let scale = crate::paint::fine::scale(scale);
         if let Some((prev, g)) = &*self.entry.borrow() {
             if *prev == key && g.scale_factor == scale.clamp(1., 4.) {
                 self.hits.set(self.hits.get() + 1);

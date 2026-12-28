@@ -3,6 +3,11 @@
 //!
 //! OKLab constants are Björn Ottosson's published perceptual color space matrices (2020).
 
+use std::{
+    cell::Cell,
+    hash::{DefaultHasher, Hash, Hasher},
+};
+
 /// An 8-bit sRGB color with alpha.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Color {
@@ -185,14 +190,25 @@ impl Color {
     /// Converts this color into perceptual OKLCH space.
     #[must_use]
     pub fn to_oklch(self) -> Oklch {
-        linear_to_oklab(self.to_linear_rgb()).to_oklch()
+        thread_local!(static SEEN: Memo<[u8; 3], Oklch> = const { Memo::new() });
+        // The alpha plays no part in it.
+        SEEN.with(|seen| {
+            seen.of([self.r, self.g, self.b], || {
+                linear_to_oklab(self.to_linear_rgb()).to_oklch()
+            })
+        })
     }
 
     /// Converts an OKLCH color into gamut-mapped sRGB, preserving lightness and hue.
     #[must_use]
     pub fn from_oklch(color: Oklch) -> Self {
-        let mapped = color.to_srgb_gamut();
-        Self::from_linear_rgb(oklab_to_linear(mapped.to_oklab()))
+        thread_local!(static SEEN: Memo<[u32; 3], Color> = const { Memo::new() });
+        SEEN.with(|seen| {
+            seen.of(color.bits(), || {
+                let mapped = color.to_srgb_gamut();
+                Self::from_linear_rgb(oklab_to_linear(mapped.to_oklab()))
+            })
+        })
     }
 }
 
@@ -272,6 +288,13 @@ impl Oklch {
     /// near the edge of the sRGB gamut.
     #[must_use]
     pub fn to_srgb_gamut(self) -> Self {
+        thread_local!(static SEEN: Memo<[u32; 3], Oklch> = const { Memo::new() });
+        SEEN.with(|seen| seen.of(self.bits(), || self.fitted()))
+    }
+    fn bits(self) -> [u32; 3] {
+        [self.l, self.c, self.h].map(f32::to_bits)
+    }
+    fn fitted(self) -> Self {
         let l = self.l.clamp(0.0, 1.0);
         if l <= 0.0 {
             return Self::new(0.0, 0.0, self.h);
@@ -294,6 +317,26 @@ impl Oklch {
             }
         }
         Self::new(l, lo, self.h)
+    }
+}
+
+/// The last answers of a slow calculation. A widget that draws itself asks for the same few colors
+/// in every frame, and the way from one space to another costs more than all the rest of a frame.
+struct Memo<K, V>([Cell<Option<(K, V)>>; 256]);
+impl<K: Copy + PartialEq + Hash, V: Copy> Memo<K, V> {
+    const fn new() -> Self {
+        Self([const { Cell::new(None) }; 256])
+    }
+    fn of(&self, key: K, work: impl FnOnce() -> V) -> V {
+        let mut hash = DefaultHasher::new();
+        key.hash(&mut hash);
+        let slot = &self.0[hash.finish() as usize % self.0.len()];
+        if let Some((_, value)) = slot.get().filter(|(known, _)| *known == key) {
+            return value;
+        }
+        let value = work();
+        slot.set(Some((key, value)));
+        value
     }
 }
 

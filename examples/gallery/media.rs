@@ -38,14 +38,14 @@ pub(crate) struct Media {
     /// Whether the film plays. A picture of the gallery has one that stands still.
     pub(crate) plays: bool,
     opened: bool,
-    file: PickedFile,
+    file: Option<PickedFile>,
     work: Work,
     /// The film has the whole window.
     pub(super) whole: bool,
 }
 impl Media {
     pub(super) fn new() -> Self {
-        let mut media = Self {
+        Self {
             player: MediaPlayer::new("A day at the lagoon", sample::Still::new(false, false)),
             paper: notes::annotated(DOCUMENT),
             zone: DropZone::new("Film, sound or PDF").with_browse(true),
@@ -55,30 +55,30 @@ impl Media {
             cancel: Button::new("Cancel"),
             plays: false,
             opened: false,
-            file: sample::film(),
+            file: None,
             work: Work::Idle,
             whole: false,
-        };
-        media.rest("A sample");
-        media
+        }
     }
     /// Begins with the player of the system, on the first visit of the page.
     pub(super) fn begin(&mut self) {
         self.opened = true;
+        // Only the gallery part that opens this page needs to download the film.
+        let file = sample::film();
         if self.plays {
-            self.player = MediaPlayer::open("A day at the lagoon", &self.file).with_full_screen();
+            self.player = MediaPlayer::open("A day at the lagoon", &file).with_full_screen();
         }
+        self.file = Some(file);
+        self.rest("A sample");
     }
     fn rest(&mut self, said: &str) {
         self.work = Work::Idle;
         self.save.set_disabled(false);
         self.cancel.set_disabled(true);
-        let kilobytes = self.file.size().div_ceil(1024);
-        self.state = Badge::new(format!(
-            "{said}   ·   {}   ·   {kilobytes} KB",
-            self.file.name()
-        ))
-        .with_live(LivePoliteness::Polite);
+        let Some(file) = &self.file else { return };
+        let kilobytes = file.size().div_ceil(1024);
+        self.state = Badge::new(format!("{said}   ·   {}   ·   {kilobytes} KB", file.name()))
+            .with_live(LivePoliteness::Polite);
     }
     fn take(&mut self, files: Vec<PickedFile>) {
         let Some(file) = files.into_iter().next() else {
@@ -96,12 +96,15 @@ impl Media {
             };
         }
         self.whole = false;
-        self.file = file;
+        self.file = Some(file);
         self.progress.set_value(0.);
         self.rest("Chosen");
     }
     fn begin_saving(&mut self) {
-        let (transfer, file) = (Transfer::new(), self.file.clone());
+        let Some(file) = self.file.clone() else {
+            return;
+        };
+        let transfer = Transfer::new();
         let follow = transfer.clone();
         let work = async move {
             let to = SaveFile::in_downloads(file.name(), Some(file.size())).await?;

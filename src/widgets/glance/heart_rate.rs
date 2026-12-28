@@ -109,6 +109,8 @@ pub struct HeartRate {
     phase: f32,
     /// The effort the color shows. It follows the rate softly.
     warmth: f32,
+    /// Milliseconds since the heart was drawn last.
+    waited: f32,
     zones: Vec<HeartZone>,
     resting: Option<u16>,
     highest: Option<(u16, u16)>,
@@ -136,6 +138,7 @@ impl HeartRate {
             beats: Beats::default(),
             phase: 0.2,
             warmth: 0.,
+            waited: 0.,
             zones: Vec::new(),
             resting: None,
             highest: None,
@@ -844,12 +847,15 @@ impl Widget for HeartRate {
         match e {
             Event::Tick { dt_ms } => {
                 let mut moved = self.card.advance(*dt_ms, &t.motion);
-                if self.is_beating() && !t.motion.reduced {
-                    self.beats.advance(*dt_ms);
-                    let left = (-dt_ms.max(0.) / 500.).exp();
+                self.waited += dt_ms.max(0.);
+                // Thirty pictures a second are a smooth heart, and half the work for a phone.
+                if self.waited >= 32. && self.is_beating() && !t.motion.reduced {
+                    let gone = std::mem::take(&mut self.waited);
+                    self.beats.advance(gone);
+                    let left = (-gone / 500.).exp();
                     self.warmth = self.goal() + (self.warmth - self.goal()) * left;
                     if let Some(bpm) = self.bpm {
-                        let step = dt_ms.max(0.) * f32::from(bpm) / 60_000.;
+                        let step = gone * f32::from(bpm) / 60_000.;
                         self.phase = (self.phase + step).fract();
                     }
                     moved = true;

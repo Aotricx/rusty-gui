@@ -1,6 +1,6 @@
 //! A run, a ride or a hike: where it went and how high.
-use super::{line::*, scrub::Scrub, *};
-use crate::AccessAction;
+use super::{home_parts::kept, line::*, scrub::Scrub, *};
+use crate::{AccessAction, scene::ImageData};
 
 const PICTURE: usize = 0;
 const TITLE: usize = 1;
@@ -274,26 +274,9 @@ impl TrackCard {
             let way = unit(sub(b.0, a.0));
             let shade = 0.5 + 0.5 * (way.y * 1.6).clamp(-1., 1.) * way.x.signum();
             let strong = if dark { 0.3 } else { 0.2 } + 0.26 * shade;
-            // Each piece fades toward the ground in steps too small to see.
-            let tall = (a.0.y - a.1.y).max(b.0.y - b.1.y);
-            let bands = (tall / 2.5).clamp(3., 20.) as usize;
-            let at = |(foot, top): (Point, Point), k: usize| {
-                add(top, times(sub(foot, top), k as f32 / bands as f32))
-            };
-            // Neighbors overlap a little, or the card would shine through between them.
-            let more = times(unit(sub(b.1, a.1)), 0.6);
-            for k in 0..bands {
-                let part = 1. - k as f32 / bands as f32;
-                let color = p.surface.mix(blue, strong * (0.18 + 0.82 * part));
-                let below = Point::new(0., if k + 1 < bands { 0.6 } else { 0. });
-                let wall = [
-                    at(a, k),
-                    add(at(b, k), more),
-                    add(add(at(b, k + 1), more), below),
-                    add(at(a, k + 1), below),
-                ];
-                c.fill_polygon(&wall, color);
-            }
+            wall(c, a, b, |down| {
+                p.surface.mix(blue, strong * (0.18 + 0.82 * (1. - down)))
+            });
             stroke(c, &[a.1, b.1], (pen, true), blue, near);
         }
         let ring = |c: &mut Canvas<'_>, at: Point, size: f32, full: bool| {
@@ -381,6 +364,41 @@ impl TrackCard {
         (self.format)(self.far(i), height)
     }
 }
+
+/// An upright wall between two places, each with its foot and its top. `ink` is its color on the way
+/// down from 0 to 1.
+///
+/// It is put together of columns one point wide, whose upper edge the line of the track covers. Each
+/// is one small picture drawn out, so a track of a hundred walls stays a few hundred pieces.
+fn wall(c: &mut Canvas<'_>, a: (Point, Point), b: (Point, Point), ink: impl Fn(f32) -> Color) {
+    const ROWS: u32 = 32;
+    let (a, b) = if a.0.x <= b.0.x { (a, b) } else { (b, a) };
+    let scale = c.scale_factor().max(1.);
+    let snap = |x: f32| (x * scale).round() / scale;
+    let (from, to) = (snap(a.0.x), snap(b.0.x));
+    // Seen from its end, a wall is only its upper edge.
+    let count = ((to - from) * scale / scale.round()).ceil();
+    if count < 1. {
+        return;
+    }
+    // Steps of the color that nobody can tell apart share a picture.
+    let ends = [ink(0.), ink(1.)].map(|c| [c.r, c.g, c.b].map(|v| v / 2));
+    let image = kept(("wall", ends), || {
+        let rows = (0..ROWS).map(|y| ink((y as f32 + 0.5) / ROWS as f32));
+        ImageData::new(1, ROWS, rows.flat_map(|c| [c.r, c.g, c.b, 255]).collect())
+    });
+    let Some(image) = image else { return };
+    let edge = |i: f32| snap(from + (to - from) * i / count);
+    for i in 0..count as usize {
+        let (x, right) = (edge(i as f32), edge(i as f32 + 1.));
+        let k = ((x + right) * 0.5 - a.0.x) / (b.0.x - a.0.x);
+        let y = |a: Point, b: Point| a.y + (b.y - a.y) * k;
+        let (top, foot) = (y(a.1, b.1), y(a.0, b.0));
+        let column = Rect::new(x, top, right - x, foot - top);
+        c.draw_shared_image(&image, column, column, CornerRadii::ZERO, 1.);
+    }
+}
+
 impl Widget for TrackCard {
     fn id(&self) -> WidgetId {
         self.id

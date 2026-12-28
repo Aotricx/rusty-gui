@@ -686,6 +686,75 @@ test('dictation that corrects a word leaves the caret behind all of it, and a wh
     assert.ok(sent.some(([kind])=>kind===4));
 });
 
+test('an application that was scrolled away stands still, and shows once what is new', async t => {
+    let look, flags=2|4, ticks=0;
+    globalThis.IntersectionObserver=class{constructor(f){look=yes=>f([{isIntersecting:yes}]);}observe(){}disconnect(){}};
+    t.after(()=>{delete globalThis.IntersectionObserver;});
+    const waiting=[];
+    const f=await fixture(t,kind=>{ticks+=kind===0;return flags;},{},undefined,{
+        rg_frame:()=>flags,rg_data:()=>16,rg_size:()=>4,rg_access_revision:()=>-1,rg_resize:()=>flags,
+    });
+    // The fake page answered the first request with nothing.
+    for(const hidden of [true,false]){document.hidden=hidden;document.handlers.visibilitychange();}
+    globalThis.requestAnimationFrame=work=>waiting.push(work);
+    const beat=()=>waiting.splice(0).forEach(work=>work(0));
+    for(const hidden of [true,false]){document.hidden=hidden;document.handlers.visibilitychange();}
+    beat();beat();
+    assert.ok(ticks>=2&&waiting.length===1);
+    look(false);
+    // The frame that was asked for before is the last one.
+    flags=4;
+    beat();
+    ticks=0;
+    assert.equal(waiting.length,0);
+    // Something arrives for it.
+    flags=2;
+    f.press('a');
+    assert.equal(waiting.length,1);
+    flags=4;
+    beat();
+    assert.equal(waiting.length,0);
+    look(true);
+    assert.equal(waiting.length,1);
+    f.app.destroy();
+});
+
+test('a hidden page rests, and is painted whole when somebody looks again', async t => {
+    const asked=[];
+    let frames=0;
+    const f=await fixture(t,()=>6,{},undefined,{
+        // Something moves all the time.
+        rg_frame:()=>{frames++;return 2|4;},rg_data:()=>16,rg_size:()=>4,rg_access_revision:()=>-1,
+        rg_patches:on=>{asked.push(on);},rg_areas_size:()=>0,rg_areas:()=>0,
+    });
+    const waiting=new Map();
+    let number=0;
+    globalThis.requestAnimationFrame=work=>{waiting.set(++number,work);return number;};
+    globalThis.cancelAnimationFrame=n=>waiting.delete(n);
+    const beat=()=>{const all=[...waiting.values()];waiting.clear();all.forEach(work=>work(0));};
+    f.imports.env.rg_wake_after(0);
+    for(const hidden of [true,false]){document.hidden=hidden;document.handlers.visibilitychange();}
+    beat();beat();
+    assert.ok(waiting.size===1&&frames>2);
+    document.hidden=true;
+    document.handlers.visibilitychange();
+    assert.equal(waiting.size,0);
+    // A timer of the application may still ring. It does not make the page draw.
+    const before=frames;
+    await new Promise(done=>setTimeout(done,5));
+    beat();
+    assert.deepEqual([waiting.size,frames],[0,before]);
+    asked.length=0;
+    document.hidden=false;
+    document.handlers.visibilitychange();
+    assert.deepEqual(asked,[1]);
+    assert.ok(frames>before&&waiting.size===1);
+    // The same after the system took the canvas away.
+    f.canvas.handlers.contextrestored();
+    assert.deepEqual(asked,[1,1]);
+    f.app.destroy();
+});
+
 test('trustedInput also covers synthetic events on mirrored nodes', async t => {
     const snapshot=new TextEncoder().encode(JSON.stringify([item(1)]));
     const f=await fixture(t,()=>0,{trustedInput:true},undefined,{

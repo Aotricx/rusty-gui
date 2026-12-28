@@ -39,6 +39,7 @@ page /docs/glance-work/ docs/site/glance-work.md Glance: work
 page /docs/glance-science/ docs/site/glance-science.md Glance: science and machines
 page /docs/glance-play/ docs/site/glance-play.md Glance: games, sport and nights out
 page /docs/glance-daily/ docs/site/glance-daily.md Glance: daily life
+page /docs/music/ docs/site/music.md Making music
 page /docs/glance-watch/ docs/site/glance-watch.md Glance: live views
 page /docs/glance-board/ docs/site/glance-board.md Glance: a board people arrange
 page /docs/characters/ docs/site/characters.md Characters and reactions

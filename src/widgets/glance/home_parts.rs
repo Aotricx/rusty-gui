@@ -8,7 +8,13 @@ use crate::{
     TouchPhase, UiContext, WidgetId, WidgetRole, color::Oklch, font, theme::ThemeMode,
     theme_presets::data_color,
 };
-use std::{collections::HashMap, f32::consts::TAU};
+use std::{
+    cell::RefCell,
+    collections::HashMap,
+    f32::consts::TAU,
+    hash::{DefaultHasher, Hash, Hasher},
+    sync::Arc,
+};
 
 /// The size and the state every card of the home has, for a type with a `card`.
 macro_rules! card_methods {
@@ -848,6 +854,37 @@ pub(in crate::widgets) fn blended_band(
     }
 }
 
+/// The picture that `make` paints for `key`. The same few come back in every frame, so the last ones
+/// are kept: nothing is computed again, and a page or a graphics chip still has its copy.
+pub(in crate::widgets) fn kept(
+    key: impl Hash,
+    make: impl FnOnce() -> Option<ImageData>,
+) -> Option<Arc<ImageData>> {
+    const MOST: usize = 128;
+    type Known = Vec<(u64, Arc<ImageData>)>;
+    thread_local!(static ALL: RefCell<Known> = const { RefCell::new(Vec::new()) });
+    let mut hasher = DefaultHasher::new();
+    key.hash(&mut hasher);
+    let key = hasher.finish();
+    let known = ALL.with_borrow_mut(|all| {
+        let at = all.iter().position(|(k, _)| *k == key)?;
+        // The one that was used last goes to the end.
+        all[at..].rotate_left(1);
+        all.last().map(|(_, image)| image.clone())
+    });
+    if known.is_some() {
+        return known;
+    }
+    let image = Arc::new(make()?);
+    ALL.with_borrow_mut(|all| {
+        if all.len() >= MOST {
+            all.remove(0);
+        }
+        all.push((key, image.clone()));
+    });
+    Some(image)
+}
+
 /// Soft light around `at`, cut off by the round corners of `card`.
 pub(in crate::widgets) fn light(
     c: &mut Canvas<'_>,
@@ -862,16 +899,19 @@ pub(in crate::widgets) fn light(
     if strength <= 0.004 {
         return;
     }
-    let mut rgba = Vec::with_capacity((SIDE * SIDE * 4) as usize);
-    for y in 0..SIDE {
-        for x in 0..SIDE {
-            let to = |v: u32| (v as f32 + 0.5) / SIDE as f32 * 2. - 1.;
-            let near = (1. - to(x).hypot(to(y))).max(0.);
-            let a = near * near * (3. - 2. * near) * 255.;
-            rgba.extend([color.r, color.g, color.b, a.round() as u8]);
+    let image = kept(("light", color.r, color.g, color.b), || {
+        let mut rgba = Vec::with_capacity((SIDE * SIDE * 4) as usize);
+        for y in 0..SIDE {
+            for x in 0..SIDE {
+                let to = |v: u32| (v as f32 + 0.5) / SIDE as f32 * 2. - 1.;
+                let near = (1. - to(x).hypot(to(y))).max(0.);
+                let a = near * near * (3. - 2. * near) * 255.;
+                rgba.extend([color.r, color.g, color.b, a.round() as u8]);
+            }
         }
-    }
-    if let Some(image) = ImageData::new(SIDE, SIDE, rgba) {
+        ImageData::new(SIDE, SIDE, rgba)
+    });
+    if let Some(image) = image {
         let place = Rect::new(at.x - reach.x, at.y - reach.y, reach.x * 2., reach.y * 2.);
         let Some(seen) = place.intersection(&card) else {
             return;
@@ -886,7 +926,7 @@ pub(in crate::widgets) fn light(
             bottom_right: round(r, b),
             bottom_left: round(l, b),
         };
-        c.draw_image(&image, place, seen, radii, strength);
+        c.draw_shared_image(&image, place, seen, radii, strength);
     }
 }
 

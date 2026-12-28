@@ -2,7 +2,8 @@
 //! left and pale for what is done.
 use super::home_parts::{
     Act, BUTTON, Controls, Deed, PICTURE, Story, Told, Wants, band, card_access, card_methods,
-    cool, ink_on, light, paper, shape, sign_disc, text, tick, warm, well, word_button, word_width,
+    cool, ink_on, kept, light, paper, shape, sign_disc, text, tick, warm, well, word_button,
+    word_width,
 };
 use super::{GlanceCard, GlanceSize, GlanceState};
 use crate::{
@@ -787,18 +788,21 @@ impl Work<'_> {
     fn glow(&self, c: &mut Canvas<'_>, r: Rect, round: CornerRadii, heat: f32, t: &Theme) {
         let (w, h) = (24_u32, 32_u32);
         let hot = self.color.mix(paper(t), 0.12);
-        let mut rgba = Vec::with_capacity((w * h * 4) as usize);
-        for y in 0..h {
-            for x in 0..w {
-                let y = (y as f32 + 0.5) / h as f32;
-                let x = (x as f32 + 0.5) / w as f32 * 2. - 1.;
-                let near = (1. - y).powi(3) * 0.55 + y.powi(3) * 0.75;
-                let a = (0.34 + near) * (1. - 0.45 * x * x);
-                rgba.extend([hot.r, hot.g, hot.b, (a.min(1.) * 255.) as u8]);
+        let image = kept(("oven", hot.r, hot.g, hot.b), || {
+            let mut rgba = Vec::with_capacity((w * h * 4) as usize);
+            for y in 0..h {
+                for x in 0..w {
+                    let y = (y as f32 + 0.5) / h as f32;
+                    let x = (x as f32 + 0.5) / w as f32 * 2. - 1.;
+                    let near = (1. - y).powi(3) * 0.55 + y.powi(3) * 0.75;
+                    let a = (0.34 + near) * (1. - 0.45 * x * x);
+                    rgba.extend([hot.r, hot.g, hot.b, (a.min(1.) * 255.) as u8]);
+                }
             }
-        }
-        if let Some(image) = ImageData::new(w, h, rgba) {
-            c.draw_image(&image, r, r, round, heat);
+            ImageData::new(w, h, rgba)
+        });
+        if let Some(image) = image {
+            c.draw_shared_image(&image, r, r, round, heat);
         }
     }
 }
