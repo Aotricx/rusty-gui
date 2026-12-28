@@ -124,6 +124,8 @@ pub struct WindowChrome {
     pub show_title: bool,
     /// Habits of Linux desktops, see [`Self::with_desktop_habits`].
     pub desktop_habits: bool,
+    /// Symbols of the size and line of Windows, see [`Self::with_fine_glyphs`].
+    pub fine_glyphs: bool,
 }
 
 impl Default for WindowChrome {
@@ -135,6 +137,7 @@ impl Default for WindowChrome {
             title_bar_color: None,
             show_title: true,
             desktop_habits: false,
+            fine_glyphs: cfg!(windows),
         }
     }
 }
@@ -198,6 +201,15 @@ impl WindowChrome {
     #[must_use]
     pub fn with_desktop_habits(mut self, on: bool) -> Self {
         self.desktop_habits = on;
+        self
+    }
+
+    /// Draws the symbols of [`Glyphs`](ControlsStyle::Glyphs) as Windows does: 10 logical pixels
+    /// wide with a line of one, on whole physical pixels at every scale. On by default on Windows
+    /// only. Without it they are 16 wide with the line of the theme's focus ring.
+    #[must_use]
+    pub fn with_fine_glyphs(mut self, on: bool) -> Self {
+        self.fine_glyphs = on;
         self
     }
 

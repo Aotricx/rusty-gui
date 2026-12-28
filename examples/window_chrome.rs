@@ -2,7 +2,8 @@
 //!
 //! Live window: `cargo run --release --example window_chrome`.
 //! Audited 2x PNG: `cargo run --example window_chrome -- --snapshot out.png [--light]
-//! [--compact] [--left|--right] [--native|--circles|--glyphs] [--tint] [--selftest]`.
+//! [--compact] [--left|--right] [--native|--circles|--glyphs] [--tint] [--selftest]
+//! [--fine] [--maximized] [--scale 1.5]`.
 
 use std::{env, process};
 
@@ -97,17 +98,23 @@ fn main() {
         } else {
             ControlsSide::Right
         });
+    if has("--fine") {
+        chrome = chrome.with_fine_glyphs(true).with_desktop_habits(true);
+    }
     if has("--tint") {
         chrome = chrome.with_title_bar_color(Some(theme.palette.accent));
     }
     let handle = WindowHandle::new();
+    handle.set_maximized(has("--maximized"));
     let demo = Demo::new(chrome, handle.clone());
     if let Some(i) = args.iter().position(|a| a == "--snapshot") {
         let Some(path) = args.get(i + 1) else {
             eprintln!("Missing PNG path");
             process::exit(2)
         };
-        let mut host = HeadlessHost::new(demo, theme, WIDTH, HEIGHT, 2., compact);
+        let scale = args.iter().position(|a| a == "--scale");
+        let scale = scale.and_then(|i| args.get(i + 1)?.parse().ok());
+        let mut host = HeadlessHost::new(demo, theme, WIDTH, HEIGHT, scale.unwrap_or(2.), compact);
         host.padding = Insets::all(0.);
         let findings = host.audit();
         if !findings.is_empty() {
