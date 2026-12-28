@@ -100,6 +100,7 @@ pub struct Entry {
     data: bool,
     speech: String,
     height: u32,
+    frame: String,
 }
 
 fn fallback(name: &str) -> (&'static str, &'static str) {
@@ -204,6 +205,12 @@ pub fn register(site: &mut Site) -> Vec<Entry> {
             "Missing guide for {name}"
         );
         let mut h = host(&sample, true, true);
+        // WindowRoot and Container surround the actual widget in every sample.
+        let rect = h.layout().children[0].children[0].bounds;
+        let frame = format!(
+            "{:.0} {:.0} {:.0} {:.0} {} {}",
+            rect.x, rect.y, rect.width, rect.height, h.width, h.height
+        );
         let height = h.height.max(host(&sample, true, false).height);
         if sample.shelf.is_some() {
             h.widget = sample.preview(GlanceSize::Large, GlanceState::Live, false);
@@ -367,6 +374,7 @@ pub fn register(site: &mut Site) -> Vec<Entry> {
             data,
             speech,
             height,
+            frame,
         });
     }
     let mut addresses = BTreeSet::new();
@@ -438,12 +446,13 @@ fn index(entries: &[Entry]) -> String {
             .join(" ");
         let _ = write!(
             html,
-            r#"<a href="./{}/" data-item="{n}" data-words="{}|{}" data-kind="{}" data-size="{}" data-flags="{flags}"><span class="picture">{}</span><strong>{n}</strong><span>{}</span></a>"#,
+            r#"<a href="./{}/" data-item="{n}" data-words="{}|{}" data-kind="{}" data-size="{}" data-flags="{flags}"><span class="picture" data-frame="{}">{}</span><strong>{n}</strong><span>{}</span></a>"#,
             n.to_lowercase(),
             escaped(e.sample.words),
             escaped(&e.terms),
             escaped(&e.kind),
             e.size,
+            e.frame,
             image("../", n),
             escaped(&e.need)
         );

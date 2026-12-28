@@ -53,7 +53,7 @@ async function run(name) {
             const shot = async label => {
                 await fits();
                 await page.waitForFunction(() => [...document.querySelectorAll('[data-shot]')].every(img => {
-                    const box = img.getBoundingClientRect();
+                    const box = img.parentElement.getBoundingClientRect();
                     return box.top >= innerHeight || box.bottom < 0 || img.classList.contains('ready') && img.naturalWidth > 0;
                 }));
                 if (pictures && name === 'chromium') await page.screenshot({path:join(pictures,label+width+'.png')});
@@ -61,7 +61,7 @@ async function run(name) {
             await page.goto(base+'all-widgets/', {waitUntil:'domcontentloaded'});
             await page.waitForFunction(() => document.querySelector('.tiles img').hasAttribute('src'));
             assert.ok(await page.evaluate(() => [...document.querySelectorAll('.tiles img')].every(img => {
-                const {top} = img.getBoundingClientRect();
+                const {top} = img.parentElement.getBoundingClientRect();
                 if (top >= innerHeight * 2) return true;
                 if (top >= innerHeight) return img.hasAttribute('src');
                 return img.getAttribute('fetchpriority') === 'high' &&
@@ -74,6 +74,9 @@ async function run(name) {
             assert.ok(![...loads.keys()].some(key => key.endsWith('.wasm')));
             await shot('browse');
             const initial = bytes();
+            assert.ok(await page.locator('[data-item=HeartRate] img').evaluate(img =>
+                img.getBoundingClientRect().width >= img.parentElement.clientWidth * 0.99),
+                'fill the picture width with the heart rate');
             await page.emulateMedia({colorScheme:colorScheme === 'dark' ? 'light' : 'dark'});
             await page.waitForFunction(mode => document.querySelector('.tiles img').src.endsWith(mode+'.webp'),
                 colorScheme === 'dark' ? 'light' : 'dark');

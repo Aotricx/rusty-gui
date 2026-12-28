@@ -165,10 +165,12 @@ async function play(box, name, tile = false) {
             const img = box.querySelector('[data-shot]');
             const width = img.naturalWidth / 2, height = img.naturalHeight / 2;
             if (!width || !height) return;
-            const scale = Math.min(box.clientWidth / width, box.clientHeight / height);
+            const scale = img.getBoundingClientRect().width / width;
             surface.style.width = width + 'px';
             surface.style.height = height + 'px';
-            surface.style.transform = 'translate(-50%, -50%) scale(' + scale + ')';
+            surface.style.left = img.style.left;
+            surface.style.top = img.style.top;
+            surface.style.transform = 'scale(' + scale + ')';
         }
         surface.setAttribute('aria-label', name + ' preview');
         surface.addEventListener('wheel', event => event.stopPropagation(), {capture:true, passive:true});
@@ -212,7 +214,27 @@ function detail(box) {
     }).observe(box);
 }
 
+// Frame the measured widget, with a little room for its shadow. Keep charts
+// whole. For a tall calendar or table, start with the heading and first rows.
+function framePicture(img) {
+    const box = img.parentElement;
+    if (!box.dataset.frame) return;
+    const [x,y,w,h,width,height] = box.dataset.frame.split(' ').map(Number);
+    const chart = box.parentElement.dataset.kind === 'Charts';
+    const aspect = 3 / 5; // Matches the tile aspect ratio.
+    const view = Math.max(160, w + 12, chart ? h / aspect : 0);
+    const left = x + (w - view) / 2;
+    const top = y + Math.min((h - view * aspect) / 2, -6);
+    img.style.width = 100 * width / view + '%';
+    img.style.height = 100 * height / (view * aspect) + '%';
+    img.style.left = -100 * left / view + '%';
+    img.style.top = -100 * top / (view * aspect) + '%';
+    box.style.setProperty('--outline-w', Math.min(100, 100 * w / view) + '%');
+    box.style.setProperty('--outline-h', Math.min(100, 100 * h / (view * aspect)) + '%');
+}
+
 function picture(img, visible) {
+    if (!img.style.width) framePicture(img);
     const src = img.dataset.shot + '-' + document.documentElement.dataset.mode + '.webp';
     img.setAttribute('fetchpriority', visible ? 'high' : 'low');
     if (img.getAttribute('src') === src) return;
@@ -226,7 +248,7 @@ function picture(img, visible) {
 function firstPictures(grid) {
     for (const tile of grid.children) {
         const img = tile.querySelector('[data-shot]');
-        const rect = img.getBoundingClientRect();
+        const rect = img.parentElement.getBoundingClientRect();
         if (rect.top >= innerHeight * 2) break;
         if (rect.bottom > 0) picture(img, rect.top < innerHeight);
     }

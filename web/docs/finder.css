@@ -68,7 +68,7 @@ body:has(.tiles) .top { position: relative; }
 .tiles .picture { overflow: hidden; aspect-ratio: 5 / 3; margin-bottom: var(--s3); }
 .picture img { position: absolute; inset: 0; display: block; width: 100%; height: 100%; object-fit: contain; }
 .picture .surface { position: absolute; inset: 0; }
-.tiles .surface { inset: 50% auto auto 50%; pointer-events: none; }
+.tiles .surface { transform-origin: top left; pointer-events: none; }
 .tiles strong { font-weight: 620; }
 .detail { max-width: 56rem; }
 .back, .related a { text-underline-offset: .2em; }
@@ -103,13 +103,15 @@ body:has(.tiles) .top { position: relative; }
 .picture:has(> img:not(.ready))::before {
   content: "";
   position: absolute;
-  inset: var(--s2);
+  inset: 0;
+  width: var(--outline-w, 90%);
+  height: var(--outline-h, 80%);
+  margin: auto;
   border: var(--stroke) solid var(--border);
   border-radius: var(--r-lg);
   background: var(--surface-sunken);
 }
 [data-size=small] .picture:has(> img:not(.ready))::before {
-  inset: 35% 12%;
   border-radius: var(--r-control);
 }
 .tiles img:not(.ready) { visibility: hidden; }
