@@ -2,6 +2,7 @@
 //! light and small signs.
 use super::{GlanceCard, GlanceSize};
 use crate::scene::ImageData;
+use crate::widgets::reading_size;
 use crate::{
     AccessAction, AccessRole, AccessValue, Animated, Canvas, Color, CornerRadii, Event,
     EventResponse, FontWeight, Insets, Key, LayoutNode, MouseButton, Point, Rect, Semantics, Theme,
@@ -1283,6 +1284,7 @@ pub(in crate::widgets) const BUTTON: usize = 3;
 pub(in crate::widgets) struct Story {
     /// Where the picture and the two lines go, by their number.
     places: [Rect; 3],
+    clock: Option<crate::TypeScale>,
     /// The third line of Medium.
     pub more: Rect,
     /// Three columns in Large.
@@ -1318,6 +1320,26 @@ pub(in crate::widgets) struct Told {
     /// Below the name in Large.
     pub detail: String,
 }
+/// Keep the reading when the name beside it is too long.
+pub(super) fn timed_line(
+    name: &str,
+    time: &str,
+    size: f32,
+    width: f32,
+    line: impl Fn(&str) -> String,
+) -> String {
+    let weight = FontWeight::Regular;
+    let room = width - font::measure_text(&line(""), size, weight).width;
+    let mut trimmed = String::new();
+    let place = Rect::new(0., 0., room, font::line_height(size));
+    let (name, _) = crate::widgets::fitted_label(place, name, size, weight, &mut trimmed);
+    if name.is_empty() {
+        time.into()
+    } else {
+        line(name)
+    }
+}
+
 impl Story {
     /// Gives every part its place.
     pub fn arrange(card: &mut GlanceCard, r: Rect, ctx: &UiContext<'_>, wants: Wants) -> Self {
@@ -1331,17 +1353,67 @@ impl Story {
         wants: Wants,
         facts: bool,
     ) -> Self {
+        Self::layout(card, r, ctx, wants, facts, false)
+    }
+    /// A time has to fit in full, even in the fixed height of a home screen card.
+    pub fn timed(
+        card: &mut GlanceCard,
+        r: Rect,
+        ctx: &UiContext<'_>,
+        wants: Wants,
+        facts: bool,
+    ) -> Self {
+        Self::layout(card, r, ctx, wants, facts, true)
+    }
+    fn layout(
+        card: &mut GlanceCard,
+        r: Rect,
+        ctx: &UiContext<'_>,
+        wants: Wants,
+        facts: bool,
+        timed: bool,
+    ) -> Self {
         let Wants {
             bar,
             beside,
             small_button,
         } = wants;
         let t = ctx.theme;
-        let (s, a) = (t.spacing, t.type_scale);
+        let (s, mut a) = (t.spacing, t.type_scale);
         let size = card.begin(r, ctx);
         let margin = GlanceCard::margin(t);
         let (area, inner) = (r.inset(Insets::all(margin)), card.content(t));
         let small = size == GlanceSize::Small;
+        let mut p = Self::default();
+        if timed {
+            // Leave half of a large dial for the picture and its handles. A medium
+            // card has three lines down the side and no room to grow vertically.
+            let line = font::line_height;
+            let factor = match size {
+                GlanceSize::Medium => {
+                    (inner.height - 2. * s.s0_5) / (line(a.display) + 2. * line(a.copy))
+                }
+                GlanceSize::Large if facts => {
+                    (inner.height * 0.5 - s.s3 - s.s0_5)
+                        / (line(a.heading) + line(a.copy) + line(a.copy_lg) + line(a.meta))
+                }
+                _ => 1.,
+            };
+            if factor < 1. {
+                for size in [
+                    &mut a.display,
+                    &mut a.heading,
+                    &mut a.copy,
+                    &mut a.copy_lg,
+                    &mut a.meta,
+                ] {
+                    *size = (*size * factor)
+                        .floor()
+                        .max(crate::TypeScale::default().meta);
+                }
+            }
+            p.clock = Some(a);
+        }
         let disc = t.control_heights.md;
         let first = font::line_height(match size {
             GlanceSize::Small => a.copy_lg,
@@ -1350,7 +1422,6 @@ impl Story {
         });
         let second = font::line_height(if small { a.meta } else { a.copy });
         let words = first + s.s0_5 + second;
-        let mut p = Self::default();
         let (picture, y, mut wide);
         match size {
             GlanceSize::Small => {
@@ -1412,13 +1483,17 @@ impl Story {
         }
         p
     }
+    /// Type that fits the height of this card.
+    pub fn sizes(&self, t: &Theme) -> crate::TypeScale {
+        self.clock.unwrap_or(t.type_scale)
+    }
     /// Where [`PICTURE`], [`TITLE`] or [`DETAIL`] goes.
     pub fn place(&self, key: usize) -> Rect {
         self.places[key]
     }
     /// The words of the layout that is shown.
     pub fn paint(&self, c: &mut Canvas<'_>, card: &GlanceCard, told: &Told, t: &Theme, seen: f32) {
-        let (p, a) = (&t.palette, t.type_scale);
+        let (p, a) = (&t.palette, self.sizes(t));
         let ink = card.state().ink(t);
         let (first, font, ink, second, size) = match card.size() {
             GlanceSize::Small => (&told.value, a.copy_lg, ink, &told.short, a.meta),
@@ -1433,10 +1508,27 @@ impl Story {
         } else {
             font
         };
+        let font = if self.clock.is_some() && card.size() != GlanceSize::Large && wide > place.width
+        {
+            reading_size(first, font, FontWeight::SemiBold, place.width)
+        } else {
+            font
+        };
         text(c, place, first, (font, FontWeight::SemiBold), ink, 0.);
-        card.paint_detail(c, card.drawn(DETAIL), second, size, p.muted, t);
+        let detail = card.drawn(DETAIL);
+        let size = if self.clock.is_some() && card.state().words().is_none() {
+            reading_size(second, size, FontWeight::Regular, detail.width)
+        } else {
+            size
+        };
+        card.paint_detail(c, detail, second, size, p.muted, t);
         if !self.more.is_empty() && card.state().has_value() {
-            let font = (a.copy, FontWeight::Regular);
+            let size = if self.clock.is_some() {
+                reading_size(&told.more, a.copy, FontWeight::Regular, self.more.width)
+            } else {
+                a.copy
+            };
+            let font = (size, FontWeight::Regular);
             // It travels with the line above it.
             let y = card.drawn(DETAIL).bottom() + t.spacing.s0_5;
             let place = Rect::new(self.more.x, y, self.more.width, self.more.height);
@@ -1452,7 +1544,7 @@ impl Story {
         t: &Theme,
         seen: f32,
     ) {
-        let (r, a) = (self.facts, t.type_scale);
+        let (r, a) = (self.facts, self.sizes(t));
         if r.is_empty() {
             return;
         }
@@ -1460,9 +1552,15 @@ impl Story {
         let muted = t.palette.muted.with_alpha(seen);
         let step = (r.width + t.spacing.s3) / facts.len().clamp(3, 4) as f32;
         let high = font::line_height(a.copy_lg);
+        let mut size = a.copy_lg;
+        if self.clock.is_some() {
+            for (value, _) in facts {
+                size = reading_size(value, size, FontWeight::SemiBold, step - t.spacing.s3);
+            }
+        }
         for (i, (value, word)) in facts.iter().take(4).enumerate() {
             let cell = Rect::new(r.x + step * i as f32, r.y, step - t.spacing.s3, high);
-            text(c, cell, value, (a.copy_lg, FontWeight::SemiBold), ink, 0.);
+            text(c, cell, value, (size, FontWeight::SemiBold), ink, 0.);
             let below = Rect::new(cell.x, cell.bottom(), cell.width, r.height - high);
             text(c, below, word, (a.meta, FontWeight::Regular), muted, 0.);
         }

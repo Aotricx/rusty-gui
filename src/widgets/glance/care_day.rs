@@ -1,11 +1,12 @@
 //! The day of a baby or a pet: when it slept, ate and was out, and one tap for what happens now.
 use super::daily_parts::{DAY, around, label, minutes, time};
 use super::home_parts::{
-    Act, Controls, Deed, Look, PICTURE, Story, Told, Wants, card_access, card_methods, text, tick,
-    well,
+    Act, Controls, DETAIL, Deed, Look, PICTURE, Story, Told, Wants, card_access, card_methods,
+    text, tick, timed_line, well,
 };
-use super::live_parts::{Beat, Field, Tones, choice_place, eases, is_small, live_card, paint_news};
+use super::live_parts::{Beat, Field, Tones, choice_place, eases, is_small, live_card};
 use super::{GlanceCard, GlanceSize, GlanceState};
+use crate::widgets::reading_size;
 use crate::{AccessAction, font, prelude::*, theme_presets::data_color};
 
 /// The picture of a [`CareKind`].
@@ -342,7 +343,7 @@ impl CareDay {
             bar: bar.max(ctx.control_height()).ceil(),
             ..Wants::default()
         };
-        self.places = Story::arrange_with(&mut self.card, r, ctx, wants, false);
+        self.places = Story::timed(&mut self.card, r, ctx, wants, false);
         self.controls.start();
         if self.places.bar.is_empty() {
             return;
@@ -371,9 +372,20 @@ impl CareDay {
             value,
             short: name.clone(),
             more: String::new(),
-            detail: self.line(),
+            detail: self.words.empty.clone(),
         };
-        let mut news = String::new();
+        if let (GlanceSize::Large, Some((_, m))) = (self.card.size(), head) {
+            let width = self.card.drawn(DETAIL).width;
+            let size = t.type_scale.meta;
+            told.detail = if on {
+                timed_line(name, &told.value, size, width, |n| {
+                    (self.words.going)(n, &told.value)
+                })
+            } else {
+                let ago = (self.words.ago)(m);
+                timed_line(name, &ago, size, width, |n| format!("{n}  ·  {ago}"))
+            };
+        }
         if let (GlanceSize::Medium, Some((shown, minutes))) = (self.card.size(), head) {
             told.name.clone_from(name);
             if !on {
@@ -383,10 +395,18 @@ impl CareDay {
             let other = (0..self.kinds.len()).filter(|k| *k != shown);
             let other = other.filter_map(|k| self.since(k).map(|m| (k, m)));
             if let Some((k, m)) = other.min_by_key(|(_, m)| *m) {
-                news = format!("{} {}", self.kinds[k].name, (self.words.ago)(m));
+                let mut ago = (self.words.ago)(m);
+                let width = self.places.more.width;
+                let size = crate::TypeScale::default().meta;
+                let name = &self.kinds[k].name;
+                let full = format!("{name} {ago}");
+                if font::measure_text(&full, size, FontWeight::Regular).width > width {
+                    ago = compact_minutes(m);
+                }
+                told.more = timed_line(name, &ago, size, width, |n| format!("{n} {ago}"));
             }
         }
-        paint_news(c, &self.card, &self.places, (&mut told, &news), t, seen);
+        self.places.paint(c, &self.card, &told, t, seen);
         for i in 0..self.kinds.len() {
             if self.controls.has(KINDS + i) {
                 let look = self.controls.look(self.id, KINDS + i, ctx);
@@ -425,13 +445,21 @@ impl CareDay {
         let ink = p.text.with_alpha(seen);
         text(c, line, &kind.name, (a.label, FontWeight::Medium), ink, 0.5);
         let since = match self.going(i) {
-            _ if !self.known() => "–".into(),
-            Some(e) => minutes((self.now - self.entries[e].from).max(0).unsigned_abs()),
-            None => self.since(i).map_or("–".into(), minutes),
+            _ if !self.known() => None,
+            Some(e) => Some((self.now - self.entries[e].from).max(0).unsigned_abs()),
+            None => self.since(i),
         };
+        let mut words = since.map_or_else(|| "–".into(), minutes);
+        let weight = FontWeight::Regular;
+        if let Some(m) = since {
+            if m >= 60 && font::measure_text(&words, a.meta, weight).width > r.width {
+                words = compact_minutes(m);
+            }
+        }
         let line = Rect::new(r.x, y + name, r.width, small);
         let quiet = p.muted.with_alpha(seen);
-        text(c, line, &since, (a.meta, FontWeight::Regular), quiet, 0.5);
+        let size = reading_size(&words, a.meta, weight, r.width);
+        text(c, line, &words, (size, weight), quiet, 0.5);
     }
 
     fn paint_lanes(&self, c: &mut Canvas<'_>, r: Rect, t: &Theme, seen: f32) {
@@ -467,13 +495,19 @@ impl CareDay {
             let soft = p.surface.mix(tone, if ink.dark { 0.14 } else { 0.1 });
             c.fill_rounded_rect(lane, round, soft);
             if large {
-                let side = s.s6;
+                let side = s.s6.min(step);
                 let o = Point::new(r.x + left * 0.5 - s.s0_5, lane.center().y);
                 kind.sign.paint(c, around(o, side), tone);
             }
         }
         // Night, and a line for every quarter of the day.
         let line = p.text.with_alpha(0.1);
+        let now = (large && self.known()).then(|| time(self.now.rem_euclid(HOURS) as u16));
+        let size = t.type_scale.meta.min(foot);
+        let right = now.as_ref().map_or(area.right(), |words| {
+            area.right() - font::measure_text(words, size, FontWeight::SemiBold).width - s.s2
+        });
+        let mut next = area.x;
         let first = from.div_euclid(360) + 1;
         for quarter in first..first + 4 {
             let at = x(quarter * 360);
@@ -483,8 +517,12 @@ impl CareDay {
                 let hour = (quarter.rem_euclid(4) * 6) as u8;
                 let words = crate::locale::current().hour(hour);
                 let o = Point::new(at, r.bottom() - foot * 0.5);
-                let font = (t.type_scale.meta, FontWeight::Regular);
-                label(c, o, &words, font, p.muted.with_alpha(seen));
+                let font = (size, FontWeight::Regular);
+                let half = font::measure_text(&words, font.0, font.1).width * 0.5;
+                if at - half >= next && at + half <= right {
+                    label(c, o, &words, font, p.muted.with_alpha(seen));
+                    next = at + half + s.s2;
+                }
             }
         }
         if !self.known() {
@@ -511,7 +549,11 @@ impl CareDay {
                 let words = minutes((end - entry.from).max(0).unsigned_abs());
                 let font = (t.type_scale.meta, FontWeight::SemiBold);
                 let wide = font::measure_text(&words, font.0, font.1).width + s.s2;
-                if large && entry.from >= from && wide < place.width {
+                if large
+                    && entry.from >= from
+                    && wide < place.width
+                    && high >= font::line_height(font.0)
+                {
                     let ink = super::home_parts::ink_on(tone, t);
                     label(c, place.center(), &words, font, ink.with_alpha(seen));
                 }
@@ -531,17 +573,16 @@ impl CareDay {
             }
         }
         // The time of now, where the lanes end.
-        if large {
-            let words = time(self.now.rem_euclid(HOURS) as u16);
+        if let Some(words) = now {
             let font = (t.type_scale.meta, FontWeight::SemiBold);
             let wide = font::measure_text(&words, font.0, font.1).width;
             let o = Point::new(area.right() - wide * 0.5, r.bottom() - foot * 0.5);
-            c.fill_rect(
-                Rect::new(o.x - wide * 0.5 - s.s1, o.y - 8., wide + s.s2, 16.),
-                p.surface,
-            );
             label(c, o, &words, font, p.text.with_alpha(seen));
         }
     }
 }
 live_card!(CareDay);
+
+fn compact_minutes(m: u32) -> String {
+    format!("{}:{:02}", m / 60, m % 60)
+}

@@ -237,3 +237,58 @@ fn a_phone_month_keeps_the_year_and_the_new_events_date() {
         "{words:?}"
     );
 }
+
+fn card_words(widget: impl Widget, size: GlanceSize) -> Vec<String> {
+    let mut h = phone(widget, 320., 2.);
+    h.app.resize(320., size.ideal_size().height, 2., true);
+    h.app.frame();
+    assert!(h.app.host.audit().is_empty(), "{:?}", h.app.host.audit());
+    h.words().into_iter().map(|w| w.0).collect()
+}
+
+#[test]
+fn care_keeps_the_duration_with_its_own_activity() {
+    for size in [GlanceSize::Large, GlanceSize::Medium] {
+        let day = CareDay::new(
+            "Mia",
+            [
+                CareKind::new("Sleep", CareSign::Sleep, 6).lasting(),
+                CareKind::new("Bottle", CareSign::Bottle, 0),
+                CareKind::new("Diaper", CareSign::Diaper, 2),
+                CareKind::new("Bath", CareSign::Drop, 3),
+            ],
+        )
+        .with_now(585)
+        .with_entries([CareEntry::at(0, 0), CareEntry::at(1, 415)])
+        .with_size(size);
+        let words = card_words(day, size);
+        assert!(words.iter().any(|w| w == "Sleep"), "{words:?}");
+        assert!(
+            words.iter().any(|w| w == "9 h 45 min" || w == "9:45"),
+            "{words:?}"
+        );
+        assert!(
+            words
+                .iter()
+                .any(|w| w.contains("2 h 50 min") || w.contains("2:50")),
+            "{words:?}"
+        );
+    }
+}
+
+#[test]
+fn a_long_care_label_makes_room_for_the_elapsed_time() {
+    let size = GlanceSize::Large;
+    let day = CareDay::new(
+        "Mia",
+        [CareKind::new("Afternoon bottle", CareSign::Bottle, 0)],
+    )
+    .with_now(585)
+    .with_entries([CareEntry::at(0, 440)])
+    .with_size(size);
+    let words = card_words(day, size);
+    assert!(
+        words.iter().any(|w| w.ends_with("2 h 25 min ago")),
+        "{words:?}"
+    );
+}
