@@ -23,6 +23,7 @@ mod blur;
 pub(crate) use blur::kernel as blur_kernel;
 mod damage;
 mod dashed;
+pub(crate) mod fine;
 mod text_wrap;
 
 pub(crate) use damage::Hash64;
@@ -1980,7 +1981,7 @@ impl<'a> Canvas<'a> {
         let Some(region) = bounds.intersection(&self.current_clip()) else {
             return;
         };
-        if let Some((pix, area)) = render_layer(region, self.scale_factor(), draw) {
+        if let Some((pix, area)) = render_layer(region, fine::scale(self.scale_factor()), draw) {
             if let Some(image) = ImageData::new(pix.width, pix.height, pix.data) {
                 self.draw_image(&image, area, area, CornerRadii::all(0.), 1.);
             }

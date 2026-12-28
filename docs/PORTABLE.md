@@ -140,6 +140,10 @@ const surface = await mount(document.querySelector('main'),
 surface.destroy();
 ```
 
+The host paints only the areas of its canvas that are new. A host of your own can do the same with
+`rg_patches`, see the [ABI](../mobile/ABI.md#lifecycle-and-ownership). A hidden page draws nothing
+and wakes the application only for its own timers.
+
 A page with several applications compiles the module once and passes it in
 place of the address. Each mount still gets its own instance and memory.
 
@@ -334,6 +338,10 @@ PLAYWRIGHT_CORE="$driver/node_modules/playwright-core" node tests/browser-engine
 The driver serves the generated files from memory in isolated contexts,
 checks the section menu and each deep link, and tests fallback behavior.
 A WebKit engine run does not cover the Safari application or its device UI.
+
+`PLAYWRIGHT_CORE=… ./scripts/speed.sh` measures every widget on a slowed phone in about a minute,
+once it is built: the time and the commands of a picture while a finger moves it, what it paints at
+rest, and its first picture. With `--same` it compares painting in parts with painting whole.
 
 The ordinary run checks the static page at multiple widths and font sizes,
 plus canvas input, composition, keyboard navigation, scrolling and unmount.

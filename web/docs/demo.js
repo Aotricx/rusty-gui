@@ -1,40 +1,43 @@
 // Runs the gallery inside a page. Every demo is a separate WebAssembly instance of the same
-// Rust application that the desktop, iOS and Android hosts run. The module is compiled once.
+// Rust application that the desktop, iOS and Android hosts run. A guide loads the part of it that
+// holds its section, which is about half of the whole, and each part is compiled once.
 const root = document.documentElement;
 const runtime = new URL('./rt/', import.meta.url);
 const coarse = matchMedia('(pointer: coarse)');
-let host, binary;
+const binaries = new Map();
+let host;
 
-function compiled() {
-    const url = new URL('portable.wasm', runtime);
+function compiled(part) {
+    const url = new URL(part ? `gallery-${part}.wasm` : 'portable.wasm', runtime);
     const load = async () => {
         const response = await fetch(url, { credentials: 'same-origin' });
         if (!response.ok) throw Error('WASM load failed: ' + response.status);
         return response;
     };
-    binary ??= WebAssembly.compileStreaming(load())
+    if (!binaries.has(part)) binaries.set(part, WebAssembly.compileStreaming(load())
         // A server that sends another content type still works, just without streaming.
         .catch(async () => WebAssembly.compile(await (await load()).arrayBuffer()))
         // A failure is not kept, so starting a demo again retries.
-        .catch(error => { binary = undefined; throw error; });
-    return binary;
+        .catch(error => { binaries.delete(part); throw error; }));
+    return binaries.get(part);
 }
 
 // On a phone a demo is as high as what it shows, so that the page is all that scrolls.
 const phone = matchMedia('(max-width: 640px)');
 
-async function launch(box, section, label, inline = true) {
+async function launch(box, section, part, label, inline = true) {
     // An app has parts that scroll by themselves, so it keeps its frame.
     const fit = inline && phone.matches && !['booking', 'film'].includes(section);
+    // Without a part it is the gallery with its tabs, for which it needs all sections.
     host ??= import(new URL('host.mjs', runtime));
-    const [{ mount }, module] = await Promise.all([host, compiled()]);
+    const [{ mount }, module] = await Promise.all([host, compiled(part)]);
     const surface = document.createElement('div');
     surface.className = 'demo__app';
     surface.setAttribute('aria-label', label);
     box.append(surface);
     try {
         const app = await mount(surface, module, {
-            route: `${fit ? 'fit/' : inline && /^(scenes|glance|parts|booking|craft|film|day)/.test(section) ? 'inline/' : ''}${section}@${root.dataset.preset}`,
+            route: `${fit ? 'fit/' : part ? 'inline/' : ''}${section}@${root.dataset.preset}`,
             dark: root.dataset.mode === 'dark',
             fit,
         });
@@ -54,6 +57,8 @@ function demo(figure) {
     const status = figure.querySelector('[data-demo-status]');
     const toggle = figure.querySelector('[data-demo-toggle]');
     const guard = figure.querySelector('[data-demo-guard]');
+    // The home page shows the gallery itself, on a phone without its tabs.
+    const whole = figure.classList.contains('demo--xl');
     const label = `${figure.querySelector('.demo__title').textContent}, a running rusty-gui application`;
     let running, starting = false, again = false, wanted = false, held = false, visible = false, engaged = false;
 
@@ -71,7 +76,7 @@ function demo(figure) {
         starting = true;
         if (!running) show('loading', 'Starting');
         try {
-            const next = await launch(frame, figure.dataset.route, label);
+            const next = await launch(frame, figure.dataset.route, whole && !phone.matches ? '' : figure.dataset.part, label);
             running?.stop();
             running = next;
             if (wanted) show('live', 'Live');
@@ -142,7 +147,7 @@ if (stage) {
         starting = true;
         try {
             const focused = running?.surface.contains(document.activeElement);
-            const next = await launch(stage, section, 'rusty-gui gallery', false);
+            const next = await launch(stage, section, '', 'rusty-gui gallery', false);
             running?.stop();
             running = next;
             stage.dataset.ready = 'true';

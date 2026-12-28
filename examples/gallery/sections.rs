@@ -31,3 +31,48 @@ pub(crate) const SECTIONS: [(&str, &str, &str); 30] = [
     ("film", "Film studio", "Film"),
     ("day", "Daily app", "Day"),
 ];
+
+/// The gallery in parts, for a page that shows one section and should not load all others with it.
+/// `scripts/docs.sh` builds one program for each. What is not named here is in `base`.
+#[allow(dead_code)]
+pub(crate) const PARTS: [(&str, &[&str]); 5] = [
+    ("base", &[]),
+    ("cards", &["glance", "day"]),
+    ("tools", &["craft", "film"]),
+    ("work", &["workbench", "agents", "voice", "guides"]),
+    (
+        "shows",
+        &[
+            "characters",
+            "figures",
+            "fields",
+            "studio",
+            "charts",
+            "scenes",
+            "parts",
+            "booking",
+        ],
+    ),
+];
+/// The part that holds a section.
+#[allow(dead_code)]
+pub(crate) fn part(section: &str) -> &'static str {
+    let found = PARTS.iter().find(|(_, all)| all.contains(&section));
+    found.map_or("base", |(name, _)| *name)
+}
+/// Whether this program holds a part. All of them do, except those that `GALLERY_PART` cut down
+/// while they were compiled.
+#[allow(dead_code)]
+pub(crate) const fn holds(part: &str) -> bool {
+    let Some(own) = option_env!("GALLERY_PART") else {
+        return true;
+    };
+    let (own, part) = (own.as_bytes(), part.as_bytes());
+    let mut same = own.len() == part.len();
+    let mut i = 0;
+    while same && i < own.len() {
+        same = own[i] == part[i];
+        i += 1;
+    }
+    same
+}

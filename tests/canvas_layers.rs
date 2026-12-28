@@ -78,6 +78,24 @@ fn quarter_turn_rotation_about_a_pivot_moves_a_marker() {
 }
 
 #[test]
+fn a_solid_picture_turns_the_same_on_the_short_way() {
+    // Solid pixels are mixed without their opacity. A hint of it takes the long way.
+    let mut src = Pixmap::new(40, 30, 1.0);
+    src.canvas().clear(BLUE);
+    src.canvas().fill_circle(Point::new(20.0, 15.0), 9.0, RED);
+    let turned = |opacity: f32| {
+        let mut dst = Pixmap::new(60, 60, 1.0);
+        dst.canvas().clear(Color::rgb(255, 255, 255));
+        let way = Transform2D::rotate_about(0.4, Point::new(30.0, 30.0));
+        dst.canvas()
+            .draw_pixmap_transformed(&src, Rect::new(10.0, 15.0, 40.0, 30.0), way, opacity);
+        dst.data
+    };
+    let both = turned(1.0).into_iter().zip(turned(0.99999));
+    assert!(both.into_iter().all(|(a, b)| a.abs_diff(b) <= 1));
+}
+
+#[test]
 fn rotation_antialiases_edges() {
     let mut src = Pixmap::new(24, 24, 2.0);
     src.canvas().clear(BLUE);

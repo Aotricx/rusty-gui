@@ -1,6 +1,7 @@
 // Test the actual optimized module in a separate JS engine host without a DOM.
 import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
+import { gzipSync } from 'node:zlib';
 const module = new WebAssembly.Module(readFileSync(process.argv[2]));
 const decoder = new TextDecoder('utf-8', {fatal:true});
 const encoder = new TextEncoder();
@@ -158,7 +159,17 @@ function checkFit(page){
     assert.equal(api.rg_fit(356),height,page+' is not at rest');
     assert.equal(api.rg_event(4,100,100,0,200,0)&1,0,page+' scrolls inside the page');
 }
-const pages=['themes','controls','surfaces','data','overlays','composers','files','calendar','email','runs','desktop','code','browser','characters','workbench','media','voice','figures','fields','guides','studio','agents','charts','scenes','parts','booking','craft','film','day','glance','glance-body','glance-home','glance-time','glance-free','glance-work','glance-daily','glance-board'];
+const all=['themes','controls','surfaces','data','overlays','composers','files','calendar','email','runs','desktop','code','browser','characters','workbench','media','voice','figures','fields','guides','studio','agents','charts','scenes','parts','booking','craft','film','day','glance','glance-body','glance-home','glance-time','glance-free','glance-work','glance-daily','glance-watch','glance-board'];
+// The program may hold one part of the gallery, see examples/gallery/sections.rs.
+const part=process.argv[3];
+const table=readFileSync(new URL('../examples/gallery/sections.rs',import.meta.url),'utf8').split('PARTS:')[1].split('];')[0];
+const parts=[...table.matchAll(/"(\w+)",\s*&\[([^\]]*)\]/g)].map(([,name,list])=>[name,[...list.matchAll(/\w+/g)].map(m=>m[0])]);
+const home=page=>parts.find(([,list])=>list.includes(page.split('-')[0]))?.[0]??'base';
+assert(!part||parts.some(([name])=>name===part),'No part '+part);
+const pages=all.filter(page=>!part||home(page)===part);
+// Everybody who opens a page waits for this download. Raise a limit only for something worth it.
+const weight=gzipSync(readFileSync(process.argv[2]),{level:9}).length/1e6, most=part?1.9:3.6;
+assert(weight<=most,`${process.argv[2]} is ${weight.toFixed(2)} MB compressed, more than ${most}`);
 let cases=0;
 for (const compact of [0,1]) for (const dark of [0,1]) {
     for(const page of pages){

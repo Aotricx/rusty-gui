@@ -1,11 +1,12 @@
 //! What the cards about the body share: the large number with its unit, and the words over a point
 //! of a picture.
-use super::home_parts::{Look, text};
+use super::home_parts::{Look, kept, text};
 use super::{GlanceSize, draw_icon, line_label};
 use crate::{
     font,
     graphics::{Polyline, pen_contours},
     prelude::*,
+    scene::ImageData,
 };
 
 /// Height of the row for [`figure`].
@@ -214,7 +215,7 @@ pub(super) fn shaded_bar(c: &mut Canvas<'_>, r: Rect, tone: impl Fn(f32) -> Colo
     let r = Rect::new(snap(r.x), snap(r.y), snap(r.width), snap(r.height));
     let cap = r.width * 0.5;
     let length = r.height - r.width;
-    let count = length.floor().max(0.) as usize;
+    let count = (length * scale).round().max(0.) as usize;
     if count == 0 {
         c.fill_rounded_rect(r, CornerRadii::all(cap), tone(0.5));
         return;
@@ -224,12 +225,10 @@ pub(super) fn shaded_bar(c: &mut Canvas<'_>, r: Rect, tone: impl Fn(f32) -> Colo
     for (end, part) in [(foot, 0.), (head, 1.)] {
         c.fill_rounded_rect(end, CornerRadii::all(cap), tone(part));
     }
-    let at = |i: usize| snap(r.bottom() - cap - length * i as f32 / count as f32);
-    for i in 0..count {
-        let (low, high) = (at(i), at(i + 1));
-        let piece = Rect::new(r.x, high, r.width, low - high);
-        c.fill_rect(piece, tone((i as f32 + 0.5) / count as f32));
-    }
+    let middle = Rect::new(r.x, r.y + cap, r.width, length);
+    stripes(c, middle, (count, true), |i| {
+        tone(1. - (i as f32 + 0.5) / count as f32)
+    });
 }
 
 /// From 0 to 1, slow at both ends.
@@ -244,11 +243,11 @@ pub(super) fn light(c: &mut Canvas<'_>, r: Rect, paper: Color, tint: Color) {
     let scale = c.scale_factor().max(1.);
     let count = (r.height * scale).round();
     let high = 1. / scale;
-    for i in 0..count as usize {
+    let place = Rect::new(r.x, r.y, r.width, count * high);
+    stripes(c, place, (count as usize, true), |i| {
         let left = 1. - (i as f32 + 0.5) / count;
-        let ink = between(paper, tint, left * left, TURNS[i % 4]);
-        c.fill_rect(Rect::new(r.x, r.y + i as f32 * high, r.width, high), ink);
-    }
+        between(paper, tint, left * left, TURNS[i % 4])
+    });
 }
 
 /// Fills `r` with a color that goes from `from` at its top to `to` at its bottom.
@@ -256,9 +255,37 @@ pub(super) fn deepen(c: &mut Canvas<'_>, r: Rect, from: Color, to: Color) {
     let scale = c.scale_factor().max(1.);
     let count = (r.height * scale).round();
     let high = 1. / scale;
-    for i in 0..count as usize {
-        let ink = between(from, to, (i as f32 + 0.5) / count, TURNS[i % 4]);
-        c.fill_rect(Rect::new(r.x, r.y + i as f32 * high, r.width, high), ink);
+    let place = Rect::new(r.x, r.y, r.width, count * high);
+    stripes(c, place, (count as usize, true), |i| {
+        between(from, to, (i as f32 + 0.5) / count, TURNS[i % 4])
+    });
+}
+
+/// Fills `r` with `count` stripes of one device pixel each, one below the other when `down` and
+/// side by side otherwise.
+///
+/// They are one picture of a single row of pixels that is drawn out. Hundreds of rectangles would
+/// have to be packed and painted for every frame, which a phone feels.
+pub(super) fn stripes(
+    c: &mut Canvas<'_>,
+    r: Rect,
+    (count, down): (usize, bool),
+    ink: impl Fn(usize) -> Color,
+) {
+    if count == 0 || r.is_empty() {
+        return;
+    }
+    let mut rgba = Vec::with_capacity(count * 4);
+    for i in 0..count {
+        let ink = ink(i);
+        rgba.extend([ink.r, ink.g, ink.b, ink.a]);
+    }
+    let (wide, high) = if down { (1, count) } else { (count, 1) };
+    let image = kept((down, rgba.clone()), || {
+        ImageData::new(wide as u32, high as u32, rgba)
+    });
+    if let Some(image) = image {
+        c.draw_shared_image(&image, r, r, CornerRadii::ZERO, 1.);
     }
 }
 
@@ -280,11 +307,11 @@ pub(super) fn wash(c: &mut Canvas<'_>, r: Rect, solid: f32, paper: Color, tint: 
     let scale = c.scale_factor().max(1.);
     let count = (r.width * solid * scale).round();
     let wide = 1. / scale;
-    for i in 0..count as usize {
+    let place = Rect::new(r.x, r.y, count * wide, r.height);
+    stripes(c, place, (count as usize, false), |i| {
         let part = smooth((i as f32 + 0.5) / count);
-        let ink = between(paper, tint, part, TURNS[i % 4]);
-        c.fill_rect(Rect::new(r.x + i as f32 * wide, r.y, wide, r.height), ink);
-    }
+        between(paper, tint, part, TURNS[i % 4])
+    });
     let left = count * wide;
     c.fill_rect(Rect::new(r.x + left, r.y, r.width - left, r.height), tint);
 }

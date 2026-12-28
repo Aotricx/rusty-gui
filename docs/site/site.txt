@@ -36,6 +36,7 @@ page /docs/glance-body/ docs/site/glance-body.md Glance: body and health
 page /docs/glance-time/ docs/site/glance-time.md Glance: time and money
 page /docs/glance-free/ docs/site/glance-free.md Glance: free time
 page /docs/glance-work/ docs/site/glance-work.md Glance: work
+page /docs/glance-science/ docs/site/glance-science.md Glance: science and machines
 page /docs/glance-daily/ docs/site/glance-daily.md Glance: daily life
 page /docs/music/ docs/site/music.md Making music
 page /docs/glance-watch/ docs/site/glance-watch.md Glance: live views
