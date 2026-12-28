@@ -596,10 +596,12 @@ impl Subject for PlumeCheck {
             foot.big(c, [4., 9., 36., 27.], &reading, 0.);
             foot.say(c, [4., 39., 36., 16.], &self.change(log), 0.);
             foot.say(c, [4., 57., 36., 17.], &self.detail(), 0.);
-            foot.say(
+            let since = elapsed(log.minute());
+            foot.say_or(
                 c,
                 [4., 76., 36., 18.],
-                &format!("After {}", elapsed(log.minute())),
+                &format!("After {since}"),
+                &since,
                 0.,
             );
         }

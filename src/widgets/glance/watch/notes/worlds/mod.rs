@@ -209,6 +209,15 @@ impl<'a> Lettering<'a> {
     fn big(self, c: &mut Canvas<'_>, place: [f32; 4], words: &str, align: f32) {
         self.write(c, place, words, align, true);
     }
+    // Letters are wider on some systems. Say it shorter before cutting it off.
+    fn say_or(self, c: &mut Canvas<'_>, place: [f32; 4], words: &str, short: &str, align: f32) {
+        let room = area(self.r, place).width;
+        let wide = font::measure_text(words, 12., FontWeight::Medium)
+            .width
+            .ceil()
+            > room;
+        self.say(c, place, if wide { short } else { words }, align);
+    }
     fn say(self, c: &mut Canvas<'_>, place: [f32; 4], words: &str, align: f32) {
         self.write(c, place, words, align, false);
     }

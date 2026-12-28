@@ -515,3 +515,32 @@ fn a_small_nest_distinguishes_two_visits_with_the_same_count() {
         );
     }
 }
+
+#[test]
+fn a_long_watch_of_the_volcano_keeps_its_time_readable() {
+    let check = |metres, tremors| PlumeCheck { metres, tremors };
+    let mut host = HeadlessHost::new(
+        Volcano::new(
+            23 * 60 + 50,
+            [(0, check(900, 3)), (23 * 60 + 50, check(1200, 7))],
+        )
+        .with_size(GlanceSize::Medium),
+        Theme::default_light(),
+        276,
+        GlanceSize::Medium.ideal_size().height as u32,
+        2.,
+        true,
+    )
+    .with_padding(Insets::all(0.));
+    let texts: Vec<_> = host
+        .record_scene()
+        .commands
+        .iter()
+        .filter_map(|cmd| match &cmd.primitive {
+            Primitive::TextRun(run) => Some(run.text.to_string()),
+            _ => None,
+        })
+        .collect();
+    assert!(texts.iter().any(|t| t.contains("23 h 50 min")), "{texts:?}");
+    assert!(texts.iter().all(|t| !t.contains('…')), "{texts:?}");
+}
