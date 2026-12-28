@@ -56,6 +56,11 @@ fn instruments_fit_and_sleep() {
                             std::any::type_name::<W>()
                         );
                         assert!(!host.widget.wants_tick());
+                        let mut scene = rusty_gui::scene::SceneBuilder::new();
+                        let mut canvas = Canvas::record(&mut scene, w as f32, h as f32 + 80.);
+                        canvas.push_clip(Rect::new(0., h as f32, w as f32, 80.));
+                        host.widget.paint(&mut canvas, &host.context());
+                        assert_eq!(canvas.recorded_commands(), Some(0));
                         let tree = host.accessibility_tree();
                         let targets: Vec<_> = tree
                             .iter()
@@ -216,4 +221,31 @@ fn compact_theremin_can_be_played_by_a_screen_reader() {
     assert!(h.widget.tone().is_some());
     act(&mut h, "Play note", AccessAction::Press);
     assert!(h.widget.tone().is_none());
+}
+
+#[test]
+fn playback_feedback_does_not_seek_again_or_steal_a_drag() {
+    let mut h = host(TapeDeck::new());
+    h.widget.set_position(38);
+    assert!(!h.widget.take_changed());
+    let r = at(&mut h, "Tape position");
+    finger(&mut h, TouchPhase::Started, r.center());
+    assert!(h.widget.take_changed());
+    h.widget.set_position(39);
+    assert_eq!(h.widget.position(), 50);
+    finger(&mut h, TouchPhase::Ended, r.center());
+    h.widget.set_position(51);
+    assert_eq!(h.widget.position(), 51);
+    assert!(!h.widget.take_changed());
+}
+
+#[test]
+fn a_patch_still_has_both_ends_after_the_window_narrows() {
+    let mut h = host(PatchSynth::new().with_routes([Some(2), None, None]));
+    h.widget.set_size(Some(GlanceSize::Medium));
+    h.height = 160;
+    h.layout();
+    assert!(at(&mut h, "Noise").width >= 44.);
+    h.click_on("Filter from Noise").unwrap();
+    assert_eq!(h.widget.routes()[0], None);
 }

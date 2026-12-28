@@ -36,20 +36,25 @@ impl PatchSynth {
             f.add(6, r, "Cycle filter source", Deed::Press);
             return;
         }
-        let n = if f.large() { 3 } else { 2 };
-        for i in 0..n {
-            let strip = row(r, i, n, t.spacing.touch_gap);
-            f.add(i, section(strip, 0., 0., 0.32, 1.), SOURCES[i], Deed::Pull);
+        for (i, &source) in SOURCES.iter().enumerate() {
+            let (output, input) = if f.large() {
+                let strip = row(r, i, 3, t.spacing.touch_gap);
+                (
+                    section(strip, 0., 0., 0.32, 1.),
+                    section(strip, 0.68, 0., 0.32, 1.),
+                )
+            } else {
+                let strip = column(r, i, 3, t.spacing.touch_gap);
+                let seam = (strip.height - 2. * t.control_heights.touch)
+                    .clamp(t.spacing.touch_gap, t.spacing.s6);
+                (row(strip, 0, 2, seam), row(strip, 1, 2, seam))
+            };
+            f.add(i, output, source, Deed::Pull);
             let label = self.data.0[i].map_or_else(
                 || INPUTS[i].to_string(),
                 |j| format!("{} from {}", INPUTS[i], SOURCES[j]),
             );
-            f.add(
-                i + 3,
-                section(strip, 0.68, 0., 0.32, 1.),
-                &label,
-                Deed::Toggle(self.data.0[i].is_some()),
-            );
+            f.add(i + 3, input, &label, Deed::Toggle(self.data.0[i].is_some()));
         }
     }
     fn play(&mut self, a: Act) {
@@ -91,16 +96,13 @@ impl PatchSynth {
     fn draw(&self, c: &mut Canvas<'_>, t: &Theme) {
         let f = &self.panel;
         let p = &t.palette;
-        let n = if f.small() {
-            1
-        } else if f.large() {
-            3
-        } else {
-            2
-        };
+        let n = if f.small() { 1 } else { 3 };
+        let stacked = f.card.size() == GlanceSize::Medium;
         let jack = |i: usize| {
             if f.small() {
                 at(f.area, if i < 3 { 0.16 } else { 0.84 }, 0.45)
+            } else if stacked {
+                at(f.rect(i), 0.5, if i < 3 { 0.82 } else { 0.18 })
             } else {
                 at(f.rect(i), if i < 3 { 0.84 } else { 0.16 }, 0.5)
             }
@@ -124,7 +126,16 @@ impl PatchSynth {
                             p.accent_ink,
                         );
                     }
-                    if j < 3 {
+                    if stacked {
+                        let words = if j < 3 { SOURCES[i] } else { INPUTS[i] };
+                        caption(
+                            c,
+                            section(r, 0., if j < 3 { 0. } else { 0.5 }, 1., 0.5),
+                            words,
+                            t,
+                            p.text,
+                        );
+                    } else if j < 3 {
                         let wave = section(r, 0.1, 0.2, 0.5, 0.26);
                         let point = |k: usize| {
                             let x = k as f32 / 20.;
@@ -160,20 +171,24 @@ impl PatchSynth {
         }
         for (i, &source) in self.data.0.iter().take(n).enumerate() {
             if let Some(j) = source {
-                let a = jack(if j >= n { 0 } else { j });
+                let a = jack(j);
                 let b = jack(i + 3);
                 let col = glance_color(t, j);
                 let mut prev = a;
                 for k in 1..=28 {
                     let x = k as f32 / 28.;
                     let y = x * x * (3. - 2. * x);
-                    let pos = Point::new(
-                        a.x + (b.x - a.x) * x,
-                        a.y + (b.y - a.y) * y
-                            + (x * TAU * 0.5).sin()
-                                * f.area.height
-                                * if f.small() { 0.32 } else { 0.12 },
-                    );
+                    let pos = if stacked {
+                        Point::new(a.x + (b.x - a.x) * y, a.y + (b.y - a.y) * x)
+                    } else {
+                        Point::new(
+                            a.x + (b.x - a.x) * x,
+                            a.y + (b.y - a.y) * y
+                                + (x * TAU * 0.5).sin()
+                                    * f.area.height
+                                    * if f.small() { 0.32 } else { 0.12 },
+                        )
+                    };
                     c.draw_line(prev, pos, t.spacing.s1_5, col);
                     prev = pos;
                 }
