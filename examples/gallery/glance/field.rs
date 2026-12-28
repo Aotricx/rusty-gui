@@ -100,7 +100,15 @@ pub fn kiln() -> KilnCurve {
         .map(|(minute, target, actual)| KilnSample {
             minute,
             target,
-            actual,
+            actual: (minute <= 330).then_some(actual),
+            phase: match minute {
+                0..=209 => "Warm up",
+                210..=239 => "Hold",
+                240..=389 => "Fire",
+                390..=419 => "Soak",
+                _ => "Cool",
+            }
+            .into(),
         }),
     );
     kiln.select(5);
@@ -111,15 +119,17 @@ pub fn knit() -> KnitGuide {
     let mut guide = KnitGuide::new(
         "Winter cowl",
         [
-            "...#...#...",
-            "..###.###..",
-            ".##.###.##.",
-            "##...#...##",
-            ".##.###.##.",
-            "..###.###..",
-            "...#...#...",
+            "..#.....#...",
+            ".###...###..",
+            ".##..#.##..#",
+            "##..####..##",
+            ".##..#.##..#",
+            ".###...###..",
+            "..#.....#...",
         ]
         .map(|pattern| KnitRow {
+            worked: 1,
+            repeat: Some(6),
             contrast: pattern.chars().map(|c| c == '#').collect(),
         }),
     );

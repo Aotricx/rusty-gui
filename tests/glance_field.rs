@@ -52,7 +52,10 @@ fn field_cards_fit_and_announce_each_step() {
                             );
                             for button in &controls {
                                 assert!(!button.label.is_empty());
-                                assert!(!matches!(button.label.as_str(), "Next set" | "Next zone"));
+                                assert!(!matches!(
+                                    button.label.as_str(),
+                                    "Next set" | "Next zone" | "Next reading"
+                                ));
                                 if compact {
                                     assert!(
                                         button.bounds.width >= 44. && button.bounds.height >= 44.
@@ -91,13 +94,15 @@ fn browsing_a_firing_reports_the_sample_and_preserves_the_hosts_selection() {
     let mut h = HeadlessHost::new(field::kiln(), Theme::default_dark(), 340, 360, 2., false);
     assert!(h.layout().label.contains("912 °C"));
     assert_eq!(h.widget.take_change(), None);
-    h.click_on("Next reading").unwrap();
-    assert_eq!(h.widget.take_change(), Some(6));
-    assert!(h.layout().label.contains("-34 °C"));
+    h.press_key(Key::Tab);
+    h.press_key(Key::ArrowLeft);
+    assert_eq!(h.widget.take_change(), Some(4));
+    assert!(h.layout().label.contains("-6 °C"));
     h.widget.set_readings([KilnSample {
         minute: 0,
         target: 20,
-        actual: 18,
+        actual: Some(18),
+        phase: "Warm up".into(),
     }]);
     assert_eq!(h.widget.selected(), Some(0));
     assert!(h.layout().label.contains("18 °C"));
@@ -228,6 +233,30 @@ fn resizing_a_card_stops_requesting_frames_when_hidden_or_motion_is_off() {
 }
 
 #[test]
+fn a_firing_has_no_measured_trace_after_now() {
+    let render = |future| {
+        let mut k = KilnCurve::new(
+            "Clay",
+            [(0, 20, 20), (40, 400, 350), (80, 760, future)].map(|(minute, target, actual)| {
+                KilnSample {
+                    minute,
+                    target,
+                    actual: Some(actual),
+                    phase: "Warm up".into(),
+                }
+            }),
+        );
+        k.select(1);
+        let mut h = HeadlessHost::new(k, Theme::default_light(), 340, 360, 2., false);
+        h.render().data
+    };
+    assert!(
+        render(740) == render(300),
+        "A future measurement changed the firing"
+    );
+}
+
+#[test]
 fn comparing_sets_or_zones_never_operates_a_device() {
     let mut swim = HeadlessHost::new(field::swim(), Theme::default_light(), 340, 360, 2., true);
     assert!(swim.layout().label.contains("Best"));
@@ -256,6 +285,16 @@ fn extension_requests_do_not_add_paid_time() {
     assert!(h.widget.take_extend());
     assert!(!h.widget.take_extend());
     assert_eq!(h.layout().label, before);
+}
+
+#[test]
+fn a_knitter_can_see_how_many_stitches_remain_before_switching_yarn() {
+    let mut h = HeadlessHost::new(field::knit(), Theme::default_light(), 160, 160, 2., false)
+        .with_padding(Insets::all(0.));
+    assert!(h.layout().label.contains("2 contrast"));
+    h.press_key(Key::Tab);
+    h.press_key(Key::Enter);
+    assert_eq!(h.widget.take_change(), Some(3));
 }
 
 #[test]
@@ -333,6 +372,16 @@ fn tapping_the_far_end_of_an_l_shaped_bed_selects_that_zone() {
     f.app.frame();
     f.tap(300., 290.);
     assert_eq!(f.app.host.widget.take_change(), Some(2));
+}
+
+#[test]
+fn tapping_a_peak_on_the_firing_uses_elapsed_time() {
+    let mut f = finger::Finger::new(field::kiln(), rusty_gui::platform::portable::TouchFeel::Ios);
+    f.app.resize(340., 360., 2., true);
+    f.app.frame();
+    // The warm-up ends 210 minutes into the 600-minute schedule.
+    f.tap(126., 170.);
+    assert_eq!(f.app.host.widget.take_change(), Some(3));
 }
 
 #[test]
