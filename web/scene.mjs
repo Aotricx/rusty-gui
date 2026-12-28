@@ -34,6 +34,7 @@ export function news(api) {
 export function renderer(ctx,decode,paintings) {
     const colors = new Map(), images = new Map();
     let bytes = 0, palette, lightPaper, large;
+    const rgba=argb=>'#' + ((argb << 8 | argb >>> 24) >>> 0).toString(16).padStart(8,'0');
     function css(argb) {
         let result = colors.get(argb);
         if (!result) {
@@ -41,7 +42,7 @@ export function renderer(ctx,decode,paintings) {
                 const base=light(argb)===lightPaper?palette.paper:palette.ink;
                 const opacity=argb>>>24;
                 result=opacity===255?base:'color-mix(in srgb, '+base+' '+opacity*100/255+'%, transparent)';
-            } else result = '#' + ((argb << 8 | argb >>> 24) >>> 0).toString(16).padStart(8,'0');
+            } else result = rgba(argb);
             if (colors.size >= 1024) colors.clear();
             colors.set(argb,result);
         }
@@ -54,7 +55,7 @@ export function renderer(ctx,decode,paintings) {
         const at=spare.findIndex(c=>c.width===w&&c.height===h);
         const canvas=at<0?document.createElement('canvas'):spare.splice(at,1)[0];
         if(at<0){canvas.width=w;canvas.height=h;}
-        canvas.getContext('2d').putImageData(new ImageData(rgba,w,h),0,0);
+        canvas.getContext('2d',{willReadFrequently:true}).putImageData(new ImageData(rgba,w,h),0,0);
         return canvas;
     }
     function free(canvas) {
@@ -274,7 +275,8 @@ export function renderer(ctx,decode,paintings) {
                         ctx.lineJoin='round';
                         for(let n=24;n<end;){
                             if(n+9>end)throw Error('Invalid path header');
-                            const ink=css(u(n)),width=f(n+1),count=u(n+8);
+                            // The illustration keeps its own colors just like the raster image.
+                            const ink=palette?rgba(u(n)):css(u(n)),width=f(n+1),count=u(n+8);
                             ctx.save();
                             try {
                                 ctx.transform(f(n+2),f(n+3),f(n+4),f(n+5),f(n+6),f(n+7));
@@ -311,6 +313,13 @@ export function renderer(ctx,decode,paintings) {
                         if (!start || (id?api.rg_texture_size(id):u(1)-96)!==size)throw Error('Invalid texture');
                         return new Uint8ClampedArray(buffer,start,size);
                     });
+                    // A plain, whole texture already stops at its own edges.
+                    if(u(0)===6 && (u(22)===1 || u(23)===1) && f(20)===1 && !(u(10)|u(11)|u(12)|u(13))
+                        && f(6)===f(16) && f(7)===f(17) && f(8)===f(18) && f(9)===f(19)){
+                        ctx.drawImage(bitmap,f(16),f(17),f(18),f(19));
+                        if(!id)free(bitmap);
+                        break;
+                    }
                     ctx.save();
                     if(u(0)===10)ctx.transform(f(10),f(11),f(12),f(13),f(14),f(15));
                     else {path();ctx.clip();}

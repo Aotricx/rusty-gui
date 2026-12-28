@@ -214,12 +214,15 @@ fn write(
                 (5, [x, y, place.length(c.radius), 0.], [0.; 4], c.color)
             }
             Primitive::Polygon(area) => {
-                corners = area.points.iter().fold(Vec::new(), |mut bytes, at| {
-                    for v in place.point(at.x + p.x, at.y + p.y) {
-                        bytes.extend_from_slice(&v.to_le_bytes());
-                    }
-                    bytes
-                });
+                corners = area.points.iter().fold(
+                    Vec::with_capacity(area.points.len() * 8),
+                    |mut bytes, at| {
+                        for v in place.point(at.x + p.x, at.y + p.y) {
+                            bytes.extend_from_slice(&v.to_le_bytes());
+                        }
+                        bytes
+                    },
+                );
                 payload = &corners;
                 h[22] = area.points.len() as u32;
                 let bounds = crate::scene::primitive::corners_bounds(&area.points);
@@ -334,9 +337,8 @@ fn write(
             h[10..14].copy_from_slice(&radius.map(|r| place.length(r).to_bits()));
             h[14] = argb(place.color(color));
         }
-        for n in h {
-            out.extend_from_slice(&n.to_le_bytes());
-        }
+        // Append the fixed header in one copy, even for a frame of thousands of shapes.
+        out.extend_from_slice(h.map(u32::to_le_bytes).as_flattened());
         out.extend_from_slice(payload);
         out.resize(out.len().next_multiple_of(4), 0);
     }

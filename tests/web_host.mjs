@@ -1219,3 +1219,16 @@ test('the frame around the application goes with a press of the mouse', async t 
     f.press('Tab');
     assert.equal(f.canvas.style.outline,'');
 });
+
+test('forced colors preserve the original inks in a companion picture', () => {
+    const fills=[];
+    const ctx=new Proxy({canvas:{width:100,height:100},fill(){fills.push(this.fillStyle);}},
+        {get:(target,name)=>name in target?target[name]:()=>{}});
+    const buffer=new ArrayBuffer(4+96+9*4+10*4),view=new DataView(buffer);
+    for(const [word,v] of [[0,9],[1,buffer.byteLength-4],[24,0xff112233],[32,4],[33,0],[36,1],[39,1],[42,4]])
+        view.setUint32(4+word*4,v,true);
+    for(const [word,v] of [[4,100],[5,100],[8,100],[9,100],[10,1],[13,1],[20,1],[26,1],[29,1],[37,40],[41,40]])
+        view.setFloat32(4+word*4,v,true);
+    renderer(ctx,()=>'')(buffer,0,buffer.byteLength,1,{}, {paper:'white',ink:'black'});
+    assert.deepEqual(fills,['#112233ff']);
+});
