@@ -222,7 +222,8 @@ pub struct PotteryWheel {
     field: Rect,
     picture: Option<(Rect, Arc<ImageData>)>,
     /// What the picture shows.
-    drawn: Option<(Pot, f32, f32, Size, bool, bool, f32)>,
+    drawn: Option<(Pot, f32, f32, Rect, bool, bool, f32)>,
+    surface: Surface,
 }
 impl PotteryWheel {
     /// A wheel with this pot on it.
@@ -259,11 +260,13 @@ impl PotteryWheel {
             field: Rect::ZERO,
             picture: None,
             drawn: None,
+            surface: Surface::default(),
         }
     }
     /// Other glazes to choose from.
     #[must_use]
     pub fn with_glazes(mut self, glazes: impl IntoIterator<Item = Color>) -> Self {
+        self.drawn = None;
         self.glazes = glazes.into_iter().take(200).collect();
         self
     }
@@ -508,18 +511,17 @@ impl PotteryWheel {
     }
     /// The picture of the pot for the size it has on the screen.
     fn render(&mut self, t: &Theme) {
-        let size = Size::new(self.field.width, self.field.height);
         let dark = t.mode == crate::ThemeMode::Dark;
         let baked = self.oven.value();
         let moves = self.spins && !t.motion.reduced;
-        let still = self.drawn.as_ref().is_some_and(|d| {
+        let same_shape = self.drawn.as_ref().is_some_and(|d| {
             d.0 == self.pot
-                && (d.1, d.2) == (self.turn, baked)
-                && d.3 == size
+                && d.2 == baked
+                && d.3 == self.field
                 && (d.4, d.5) == (dark, moves)
                 && d.6 == crate::paint::fine::fine()
         });
-        if still {
+        if same_shape && self.drawn.as_ref().is_some_and(|d| d.1 == self.turn) {
             return;
         }
         let (k, o) = self.eye();
@@ -537,12 +539,15 @@ impl PotteryWheel {
             dark,
             moves,
         };
-        self.picture = Some((r, look.picture(Size::new(r.width, r.height), k, o)));
+        if !same_shape {
+            look.project(r.size(), k, o, &mut self.surface);
+        }
+        self.picture = Some((r, look.picture(&self.surface)));
         self.drawn = Some((
             self.pot.clone(),
             self.turn,
             baked,
-            size,
+            self.field,
             dark,
             moves,
             crate::paint::fine::fine(),
@@ -574,6 +579,29 @@ struct Ring {
     place: f32,
     inner: bool,
 }
+// Rotation changes the glaze and grain, but not which wall the eye sees, the
+// direction it faces or how the light falls on it. Keep just the visible samples.
+#[derive(Default)]
+struct Surface {
+    width: usize,
+    height: usize,
+    samples: Vec<Sample>,
+}
+#[derive(Clone, Copy, Default)]
+struct Sample {
+    offset: usize,
+    angle: f32,
+    h: f32,
+    place: f32,
+    inner: bool,
+    sky: f32,
+    deep: f32,
+    lit: f32,
+    specular: f32,
+    side: f32,
+    alpha: u8,
+}
+
 impl Kiln<'_> {
     fn rings(&self) -> Vec<Ring> {
         let high = self.pot.height();
@@ -625,7 +653,7 @@ impl Kiln<'_> {
             })
             .collect()
     }
-    fn picture(&self, size: Size, k: f32, o: Point) -> Arc<ImageData> {
+    fn project(&self, size: Size, k: f32, o: Point, surface: &mut Surface) {
         // As fine as a sharp screen, up to a size that still turns smoothly.
         let most = if self.moves { 480. } else { 680. } * crate::paint::fine::fine();
         let fine = (most / size.width.max(size.height)).clamp(0.5, 2.);
@@ -636,13 +664,16 @@ impl Kiln<'_> {
         let (k, o) = (k * fine, Point::new(o.x * fine, o.y * fine));
         let rings = self.rings();
         let widest = rings.iter().map(|r| r.r).fold(0., f32::max);
-        let mut rgba = vec![0_u8; w * h * 4];
+        surface.width = w;
+        surface.height = h;
+        surface.samples.clear();
+        let mut solid = vec![false; w * h];
+        let mut column = vec![Sample::default(); h];
         let mut depth = vec![f32::NEG_INFINITY; h];
         let (from, to) = (
             (o.x - widest * k).floor().max(0.) as usize,
             ((o.x + widest * k).ceil() as usize + 1).min(w),
         );
-        let (noise, tones) = (self.grain(), tones());
         for px in from..to {
             depth.fill(f32::NEG_INFINITY);
             let x = (px as f32 + 0.5 - o.x) / k;
@@ -707,45 +738,105 @@ impl Kiln<'_> {
                             h: mix(a.h, b.h),
                             ..a
                         };
-                        let color = self.color(face, &ring, (cos, sin), &noise, tones);
-                        let i = (py * w + px) * 4;
-                        rgba[i..i + 3].copy_from_slice(&color);
-                        rgba[i + 3] = 255;
+                        let offset = py * w + px;
+                        solid[offset] = true;
+                        column[py] = self.sample(face, &ring, around(cos, sin), offset);
                     }
                 }
             }
+            for (&d, &sample) in depth.iter().zip(&column) {
+                if d > f32::NEG_INFINITY {
+                    surface.samples.push(sample);
+                }
+            }
         }
-        soften(&mut rgba, w, h);
+        // Pixels at the edge of the pot let some of the ground through.
+        for sample in &mut surface.samples {
+            let i = sample.offset;
+            if i >= w && i + w < w * h && i % w != 0 && i % w + 1 < w {
+                let open = [i - 1, i + 1, i - w, i + w]
+                    .iter()
+                    .filter(|n| !solid[**n])
+                    .count();
+                sample.alpha = [255, 175, 110, 70, 40][open];
+            }
+        }
+    }
+    fn sample(&self, n: [f32; 3], ring: &Ring, angle: f32, offset: usize) -> Sample {
+        let light = [-0.52, 0.62, 0.585];
+        let side = [0.83, 0.2, 0.52];
+        let dot = |a: [f32; 3], b: [f32; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+        let main = dot(n, light).max(0.);
+        let other = dot(n, side).max(0.);
+        let sky = 0.5 + 0.5 * n[1];
+        // The foot stands in its own shade, and the inside gets darker towards the floor.
+        let foot = 0.55 + 0.45 * smooth(ring.place, 0., 0.12);
+        let deep = if ring.inner {
+            0.16 + 0.6 * ring.place * ring.place
+        } else {
+            1.
+        };
+        let ground = if self.dark { 0.16 } else { 0.26 };
+        let lit = (ground * sky + main * 1.02 + other * 0.2) * foot * deep;
+        let half = {
+            let v = [light[0], light[1] + DOWN, light[2] + ALONG];
+            let long = dot(v, v).sqrt();
+            v.map(|x| x / long)
+        };
+        Sample {
+            offset,
+            angle,
+            h: ring.h,
+            place: ring.place,
+            inner: ring.inner,
+            sky,
+            deep,
+            lit,
+            specular: dot(n, half),
+            side: dot(n, side),
+            alpha: 255,
+        }
+    }
+    fn picture(&self, surface: &Surface) -> Arc<ImageData> {
+        let (w, h) = (surface.width, surface.height);
+        let mut rgba = vec![0; w * h * 4];
+        let (grain, tones) = (Self::grain(), tones());
+        let heat = if self.pot.fired && self.baked < 1. {
+            (self.baked * PI).sin().max(0.)
+        } else {
+            0.
+        };
+        for sample in &surface.samples {
+            let i = sample.offset * 4;
+            rgba[i..i + 3].copy_from_slice(&self.color(sample, grain, tones, heat));
+            rgba[i + 3] = sample.alpha;
+        }
         let empty = || ImageData::from_solid(1, 1, Color::rgba(0, 0, 0, 0));
         Arc::new(ImageData::new(w as u32, h as u32, rgba).unwrap_or_else(empty))
     }
     /// Specks and soft spots of the clay, around and up.
-    fn grain(&self) -> Vec<f32> {
-        let mut all = vec![0.; 128 * 64];
-        for (i, v) in all.iter_mut().enumerate() {
-            let n = (i as u32).wrapping_mul(2_654_435_761);
-            let n = (n ^ (n >> 15)).wrapping_mul(0x2c1b_3c6d);
-            *v = ((n ^ (n >> 12)) & 1023) as f32 / 1023.;
-        }
-        all
+    fn grain() -> &'static [f32] {
+        static NOISE: OnceLock<Vec<f32>> = OnceLock::new();
+        NOISE.get_or_init(|| {
+            let mut all = vec![0.; 128 * 64];
+            for (i, v) in all.iter_mut().enumerate() {
+                let n = (i as u32).wrapping_mul(2_654_435_761);
+                let n = (n ^ (n >> 15)).wrapping_mul(0x2c1b_3c6d);
+                *v = ((n ^ (n >> 12)) & 1023) as f32 / 1023.;
+            }
+            all
+        })
     }
-    fn color(
-        &self,
-        n: [f32; 3],
-        ring: &Ring,
-        (cos, sin): (f32, f32),
-        grain: &[f32],
-        tones: &[u8],
-    ) -> [u8; 3] {
+    fn color(&self, ring: &Sample, grain: &[f32], tones: &[u8], heat: f32) -> [u8; 3] {
         let baked = self.baked;
         // This runs for every pixel of every frame, also on a phone in a browser. So there are no
         // powers and no angles here but the ones below.
         let part = |v: f32| v - v.floor();
-        let around = part(around(cos, sin) + self.turn);
+        let around = part(ring.angle + self.turn);
         let spot = |u: f32, v: f32| {
             let (x, y) = (part(u) * 128., part(v * 0.375) * 64.);
             let (i, j) = (x as usize % 128, y as usize % 64);
-            let (fx, fy) = (smooth(x.fract(), 0., 1.), smooth(y.fract(), 0., 1.));
+            let (fx, fy) = (smooth(part(x), 0., 1.), smooth(part(y), 0., 1.));
             let at = |i: usize, j: usize| grain[(j % 64) * 128 + i % 128];
             let (a, b) = (at(i, j), at(i + 1, j));
             let (c, d) = (at(i, j + 1), at(i + 1, j + 1));
@@ -791,26 +882,6 @@ impl Kiln<'_> {
             of(at) + (of(at + 1) - of(at)) * (along - at as f32)
         };
         let dim = (1. - groove * 0.5) * (1. + rough * 0.16 * (1. - shine * 0.6) + cloud * 0.2);
-        let light = [-0.52, 0.62, 0.585];
-        let side = [0.83, 0.2, 0.52];
-        let dot = |a: [f32; 3], b: [f32; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-        let main = dot(n, light).max(0.);
-        let other = dot(n, side).max(0.);
-        let sky = 0.5 + 0.5 * n[1];
-        // The foot stands in its own shade, and the inside gets darker towards the floor.
-        let foot = 0.55 + 0.45 * smooth(ring.place, 0., 0.12);
-        let deep = if ring.inner {
-            0.16 + 0.6 * ring.place * ring.place
-        } else {
-            1.
-        };
-        let ground = if self.dark { 0.16 } else { 0.26 };
-        let lit = (ground * sky + main * 1.02 + other * 0.2) * foot * deep;
-        let half = {
-            let v = [light[0], light[1] + DOWN, light[2] + ALONG];
-            let long = dot(v, v).sqrt();
-            v.map(|x| x / long)
-        };
         // Close to `near` to the power of `tight`.
         let spark = |near: f32, tight: f32| {
             let v = (1. - (1. - near) * tight / 16.).max(0.);
@@ -819,14 +890,9 @@ impl Kiln<'_> {
             let v = v * v;
             v * v
         };
-        let gloss = spark(dot(n, half), tight) * shine * deep;
-        let window = spark(dot(n, side), tight * 0.5) * shine * 0.22 * deep;
-        // The heat of the oven.
-        let heat = if self.pot.fired && baked < 1. {
-            (baked * PI).sin().max(0.)
-        } else {
-            0.
-        };
+        let (deep, sky, lit) = (ring.deep, ring.sky, ring.lit);
+        let gloss = spark(ring.specular, tight) * shine * deep;
+        let window = spark(ring.side, tight * 0.5) * shine * 0.22 * deep;
         let glow = [1.5, 0.42, 0.06];
         std::array::from_fn(|i| {
             let v = base[i] * lit * dim + gloss + window + glow[i] * heat * (0.55 + 0.45 * sky);
@@ -863,23 +929,6 @@ fn around(x: f32, y: f32) -> f32 {
     let a = if high > wide { 0.25 - a } else { a };
     let a = if x < 0. { 0.5 - a } else { a };
     if y < 0. { -a } else { a }
-}
-/// Pixels at the edge of the pot let some of the ground through.
-fn soften(rgba: &mut [u8], w: usize, h: usize) {
-    let solid: Vec<bool> = rgba.chunks_exact(4).map(|p| p[3] > 0).collect();
-    for y in 1..h.saturating_sub(1) {
-        for x in 1..w.saturating_sub(1) {
-            let i = y * w + x;
-            if !solid[i] {
-                continue;
-            }
-            let near = [i - 1, i + 1, i - w, i + w];
-            let open = near.iter().filter(|n| !solid[**n]).count();
-            if open > 0 {
-                rgba[i * 4 + 3] = [255, 175, 110, 70, 40][open];
-            }
-        }
-    }
 }
 impl PotteryWheel {
     fn oval(o: Point, wide: f32, high: f32) -> Vec<Point> {
