@@ -73,6 +73,7 @@ async function run(name) {
             await page.waitForFunction(() => document.querySelector('.tiles img').naturalWidth > 0);
             assert.ok(![...loads.keys()].some(key => key.endsWith('.wasm')));
             await shot('browse');
+            assert.equal(await page.locator('[data-item=HeartRate] strong').innerText(), 'Heart rate');
             const initial = bytes();
             if (width >= 360 && width < 500) {
                 const cards = await page.locator('.tiles a').evaluateAll(links =>

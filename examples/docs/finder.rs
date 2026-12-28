@@ -276,9 +276,21 @@ pub fn register(site: &mut Site) -> Vec<Entry> {
         let data = matches!(sample.shelf, Some("home" | "body" | "watch" | "travel"))
             || matches!(
                 name,
-                "Waveform" | "LiveCaptions" | "TickerCard" | "OrderBook" | "UsageStream"
-                    | "WorldHours" | "WeatherPanel" | "WorldClock" | "LogView" | "Scoreboard"
-                    | "NowPlaying" | "AgentRuns" | "CostMeter" | "Seismograph" | "FlightHorizon"
+                "Waveform"
+                    | "LiveCaptions"
+                    | "TickerCard"
+                    | "OrderBook"
+                    | "UsageStream"
+                    | "WorldHours"
+                    | "WeatherPanel"
+                    | "WorldClock"
+                    | "LogView"
+                    | "Scoreboard"
+                    | "NowPlaying"
+                    | "AgentRuns"
+                    | "CostMeter"
+                    | "Seismograph"
+                    | "FlightHorizon"
             );
         let need = match name {
             "Button" => "Run one action, such as saving changes",
@@ -336,13 +348,40 @@ fn image(root: &str, name: &str) -> String {
     format!(r#"<img data-shot="{src}" decoding="async" alt="">"#)
 }
 
+// Preserve the Rust identifier for search, addresses and copyable code.
+fn display_name(name: &str) -> String {
+    match name {
+        "QrCode" => return "QR code".into(),
+        "PdfView" => return "PDF view".into(),
+        "Svg" => return "SVG".into(),
+        "PickList" => return "Dropdown".into(),
+        _ => {}
+    }
+    let mut title = String::new();
+    for c in name.chars() {
+        if c.is_ascii_uppercase() && !title.is_empty() {
+            title.push(' ');
+            title.push(c.to_ascii_lowercase());
+        } else {
+            title.push(c);
+        }
+    }
+    title
+}
+
 // These shortcuts span the more specialized guide sections in the Kind filter.
 fn topic(e: &Entry) -> &'static str {
     match e.sample.name {
         "List" | "Table" | "ActionList" | "VirtualList" | "WidgetList" | "DragList"
-        | "FileTree" | "NavigationTree" | "MatrixView" | "KanbanBoard" | "GlanceBoard" => "Lists and tables",
-        "OrderBook" | "BudgetCard" | "PaymentField" | "TickerCard" | "CostMeter" | "Basket" => "Money",
-        "NowPlaying" | "PianoRoll" | "SoundTrack" | "MixerDesk" | "SyncedLyrics" | "Waveform" => "Music",
+        | "FileTree" | "NavigationTree" | "MatrixView" | "KanbanBoard" | "GlanceBoard" => {
+            "Lists and tables"
+        }
+        "OrderBook" | "BudgetCard" | "PaymentField" | "TickerCard" | "CostMeter" | "Basket" => {
+            "Money"
+        }
+        "NowPlaying" | "PianoRoll" | "SoundTrack" | "MixerDesk" | "SyncedLyrics" | "Waveform" => {
+            "Music"
+        }
         "HouseModel" => "Home",
         "MapView" => "Travel",
         "MessageBubble" | "ModelPicker" | "ModelSelector" => "AI and chat",
@@ -372,7 +411,10 @@ fn options(id: &str, label: &str, values: &[&str], selected: &str) -> String {
             _ => word.to_ascii_lowercase(),
         };
         let checked = if word == selected { " checked" } else { "" };
-        let _ = write!(html, r#"<label><input type="radio" name="{id}" value="{value}"{checked}>{word}</label>"#);
+        let _ = write!(
+            html,
+            r#"<label><input type="radio" name="{id}" value="{value}"{checked}>{word}</label>"#
+        );
     }
     html.push_str("</fieldset>");
     html
@@ -388,7 +430,19 @@ fn index(entries: &[Entry]) -> String {
         let _ = write!(html, "<option>{}</option>", escaped(kind));
     }
     let mut topics = String::new();
-    for label in ["Buttons and input", "Lists and tables", "Charts", "Health", "Home", "Money", "Travel", "Music", "AI and chat", "Dates and time", "Games"] {
+    for label in [
+        "Buttons and input",
+        "Lists and tables",
+        "Charts",
+        "Health",
+        "Home",
+        "Money",
+        "Travel",
+        "Music",
+        "AI and chat",
+        "Dates and time",
+        "Games",
+    ] {
         if entries.iter().any(|e| topic(e) == label) {
             let _ = write!(topics, r#"<button aria-pressed="false">{label}</button>"#);
         }
@@ -400,7 +454,7 @@ fn index(entries: &[Entry]) -> String {
 <div id="topics" role="group" aria-label="Topics">{topics}</div>
 <div class="result-line"><output aria-live="polite">{} widgets</output><button hidden id="reset">Clear all</button></div>
 <div class="tiles">"#,
-        options("size","Size",&["Any","Small","Medium","Large"],"Any"),
+        options("size", "Size", &["Any", "Small", "Medium", "Large"], "Any"),
         entries.len()
     );
     // Start with a cross-section, then follow the guide. Related links still
@@ -431,7 +485,7 @@ fn index(entries: &[Entry]) -> String {
             .join(" ");
         let _ = write!(
             html,
-            r#"<a href="./{}/" data-item="{n}" data-words="{}|{}" data-kind="{}" data-size="{}" data-flags="{flags}" data-topic="{}"><span class="picture" data-frame="{}">{}</span><strong>{n}</strong><span>{}</span></a>"#,
+            r#"<a href="./{}/" data-item="{n}" data-words="{}|{}" data-kind="{}" data-size="{}" data-flags="{flags}" data-topic="{}"><span class="picture" data-frame="{}">{}</span><strong>{}</strong><span>{}</span></a>"#,
             n.to_lowercase(),
             escaped(e.sample.words),
             escaped(&e.terms),
@@ -440,6 +494,7 @@ fn index(entries: &[Entry]) -> String {
             topic(e),
             e.frame,
             image("../", n),
+            display_name(n),
             escaped(&e.need)
         );
     }
@@ -449,32 +504,36 @@ fn index(entries: &[Entry]) -> String {
 
 fn advice(e: &Entry) -> &'static str {
     match e.sample.name {
-        "Text" => "Use RichText when only part of a sentence is a link.",
-        "Button" => "Use a Switch when the action has a persistent on or off state.",
-        "IconButton" => "Prefer a Button with a visible label for an unfamiliar action.",
+        "Text" => "Use rich text when only part of a sentence is a link.",
+        "Button" => "Use a switch when the action has a persistent on or off state.",
+        "IconButton" => "Prefer a button with a visible label for an unfamiliar action.",
         "TimeGrid" | "EventMonth" => {
-            "Use Agenda when the order of events matters more than gaps between them."
+            "Use an agenda when the order of events matters more than gaps between them."
         }
-        "Calendar" => "Use DatePicker if the calendar should close after one choice.",
-        "DatePicker" => "Use DateRangePicker for a start and end date.",
-        "ComboBox" => "Use PickList for a short set of fixed options.",
-        "Slider" | "VerticalSlider" => "Use NumberField when people must specify an exact value.",
-        "TextEditor" => "Use CodeEditor for syntax highlighting.",
+        "Calendar" => "Use a date picker if the calendar should close after one choice.",
+        "DatePicker" => "Use a date range picker for a start and end date.",
+        "ComboBox" => "Use a dropdown for a short set of fixed options.",
+        "Slider" | "VerticalSlider" => {
+            "Use a number field when people must specify an exact value."
+        }
+        "TextEditor" => "Use a code editor for syntax highlighting.",
         "ProgressRing" | "Skeleton" | "SkeletonText" => {
-            "Use ProgressBar when the amount of work left is known."
+            "Use a progress bar when the amount of work left is known."
         }
         "Thermostat" => "Use a temperature readout alone if the person cannot change the target.",
-        "HeartRate" => "Use VitalReading for a single measurement without beat history.",
-        "Table" => "Use MatrixView for very large sheets or List for a single column.",
-        "PickList" | "Radio" => "Use ComboBox when people need to search a long list.",
-        "TextBox" => "Use SecureInput for secrets or TextEditor for multiple lines.",
-        "SecureInput" => "Use TextBox for values people need to check and copy.",
-        "Switch" => "Use Checkbox when a choice takes effect only after submission.",
-        "Checkbox" => "Use Radio for mutually exclusive options.",
-        _ if e.kind.contains("Games") => "For a finished match, show the result with Scoreboard.",
-        _ if e.kind.contains("Music") => "For playback of a recorded track, use NowPlaying.",
+        "HeartRate" => "Use a vital reading for a single measurement without beat history.",
+        "Table" => "Use a matrix view for very large sheets or a list for a single column.",
+        "PickList" | "Radio" => "Use a combo box when people need to search a long list.",
+        "TextBox" => "Use secure input for secrets or a text editor for multiple lines.",
+        "SecureInput" => "Use a text box for values people need to check and copy.",
+        "Switch" => "Use a checkbox when a choice takes effect only after submission.",
+        "Checkbox" => "Use radio buttons for mutually exclusive options.",
+        _ if e.kind.contains("Games") => "For a finished match, show the result with a scoreboard.",
+        _ if e.kind.contains("Music") => {
+            "For playback of a recorded track, use the Now playing card."
+        }
         _ if e.kind.contains("Characters") => {
-            "For important status changes, include a written Notice that remains after the reaction."
+            "For important status changes, include a written notice that remains after the reaction."
         }
         _ if e.kind.contains("Overlays") => {
             "Keep information people need throughout a task in the main page."
@@ -483,22 +542,22 @@ fn advice(e: &Entry) -> &'static str {
             "Pair audio with a written transcript when people need to refer back to it."
         }
         _ if e.kind.contains("Creative") => {
-            "For a finished picture with no editing tools, use Image."
+            "For a finished picture with no editing tools, use an image."
         }
         _ if e.sample.shelf.is_some() => {
             "Use a full chart or table when people need to compare individual readings."
         }
         _ if e.kind.contains("Layout") || e.kind == "Phones & Tablets" => {
-            "For a single action, start with a Button and add layout only when several controls share the view."
+            "For a single action, start with a button and add layout only when several controls share the view."
         }
         _ if e.kind.contains("Agent") || e.kind.contains("AI") => {
-            "For a plain announcement, use Notice so readers do not have to follow a conversation."
+            "For a plain announcement, use a notice so readers do not have to follow a conversation."
         }
         _ if e.kind.contains("Inputs") || e.kind.contains("Fields") => {
-            "For a read-only value, use Text with a label so readers do not expect an edit."
+            "For a read-only value, use text with a label so readers do not expect an edit."
         }
-        _ if e.data => "For an exact list of numbers, prefer a Table with named columns.",
-        _ => "For a short, read-only label, use Text instead.",
+        _ if e.data => "For an exact list of numbers, prefer a table with named columns.",
+        _ => "For a short, read-only label, use text instead.",
     }
 }
 
@@ -508,17 +567,28 @@ fn detail(entries: &[Entry], e: &Entry) -> String {
     let height = if s.shelf.is_some() { 0 } else { e.height };
     let mut html = format!(
         r#"<article class="finder detail"><a class="back" href="../">← All widgets</a>
-<p class="kind">{}</p><h1>{name}</h1><p>{}</p>
+<p class="kind">{}</p><h1>{}</h1><p>{}</p>
 <div class="choices">{}"#,
         escaped(&e.kind),
+        display_name(name),
         escaped(&e.need),
-        options("scale","Size",&["Small","Medium","Large"],"Large")
+        options("scale", "Size", &["Small", "Medium", "Large"], "Large")
     );
     if s.shelf.is_some() {
-        html.push_str(&options("state","State",&["Live","Stale","Offline","Missing"],"Live"));
+        html.push_str(&options(
+            "state",
+            "State",
+            &["Live", "Stale", "Offline", "Missing"],
+            "Live",
+        ));
     }
     if s.disabled.is_some() {
-        html.push_str(&options("state","State",&["Enabled","Disabled"],"Enabled"));
+        html.push_str(&options(
+            "state",
+            "State",
+            &["Enabled", "Disabled"],
+            "Enabled",
+        ));
     }
     let _ = write!(
         html,
@@ -578,7 +648,12 @@ fn detail(entries: &[Entry], e: &Entry) -> String {
     {
         let n = peers[other].sample.name;
         if n != name {
-            let _ = write!(html, r#"<a href="../{}/">{n}</a>"#, n.to_lowercase());
+            let _ = write!(
+                html,
+                r#"<a href="../{}/">{}</a>"#,
+                n.to_lowercase(),
+                display_name(n)
+            );
         }
     }
     html.push_str("</nav></article>");
@@ -603,7 +678,11 @@ pub fn render(entries: &[Entry], page: &Page) -> Rendered {
             .iter()
             .find(|e| e.sample.name.eq_ignore_ascii_case(slug))
             .unwrap_or_else(|| panic!("Missing example for {slug}"));
-        (e.sample.name.into(), e.need.clone(), detail(entries, e))
+        (
+            display_name(e.sample.name),
+            e.need.clone(),
+            detail(entries, e),
+        )
     };
     Rendered {
         title,

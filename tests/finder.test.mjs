@@ -14,7 +14,12 @@ test('every tile opens its own readable example, including without scripts', () 
     assert.equal(new Set(items.map(i => i.name.toLowerCase())).size, items.length);
     for (const {name} of items) {
         const page = read('all-widgets/' + name.toLowerCase() + '/index.html');
-        assert.ok(page.includes('<h1>' + name + '</h1>'), name);
+        const title = page.match(/<h1>([^<]+)<\/h1>/)?.[1];
+        assert.ok(title, name);
+        if (name === 'HeartRate') {
+            assert.equal(title, 'Heart rate');
+            assert.ok(page.includes('HeartRate'));
+        }
         assert.match(page, /<code>/);
         assert.match(page, /data-live/);
         const related = page.match(/<nav class="related".*?<\/nav>/s)?.[0] || '';

@@ -188,7 +188,7 @@ async function play(box, name, tile = false) {
             surface.style.top = img.style.top;
             surface.style.transform = 'scale(' + scale + ')';
         }
-        surface.setAttribute('aria-label', name + ' preview');
+        surface.setAttribute('aria-label', document.querySelector('.finder h1').textContent + ' preview');
         surface.addEventListener('wheel', event => event.stopPropagation(), {capture:true, passive:true});
         box.append(surface);
         const route = [name, tile ? 'medium' : choice('scale'), choice('state') || 'live'].join('/');
