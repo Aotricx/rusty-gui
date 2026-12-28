@@ -307,6 +307,8 @@ mod guide_pages {
     struct GlanceScience;
     #[doc = include_str!("../docs/site/glance-field.md")]
     struct GlanceField;
+    #[doc = include_str!("../docs/site/glance-worlds.md")]
+    struct GlanceWorlds;
     #[doc = include_str!("../docs/site/glance-play.md")]
     struct GlancePlay;
     #[doc = include_str!("../docs/site/glance-daily.md")]

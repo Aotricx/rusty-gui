@@ -396,6 +396,12 @@ One subject in three real layouts: small (160 by 160), medium (340 by 160) and l
 | Follow a two-colour knitting chart | `KnitGuide` | `KnitGuide::new(title, rows)` with `KnitRow` from the bottom up, `worked` stitches and optional repeat width |
 | Practise a word and reveal its meaning | `DailyWord` | `DailyWord::new(language, words)` with this week’s `StudyWord` entries, today first, including pronunciation and streak |
 | Check parking time and find the car | `ParkingSession` | `ParkingSession::new(garage, spots)` with `ParkingSpot` and optional `ParkingPlan`. Handle `take_extend()` and `take_find()`. [Field notes](site/glance-field.md) and `examples/glance_field.rs` cover all six |
+| Track a starter against its feeding height | `StarterRise` | `StarterRise::new(now, readings)` with elapsed minutes and `StarterSample`. [Little worlds](site/glance-worlds.md) |
+| Review a fire by flue temperature and flame height | `Hearth` | `Hearth::new(now, readings)` with `HearthSample` |
+| Check chicks and unhatched eggs | `NestBox` | `NestBox::new(now, readings)` with `NestCheck` |
+| Count flashes at dusk | `Fireflies` | `Fireflies::new(now, readings)` with `FlashCount` |
+| Follow a plume and tremors | `Volcano` | `Volcano::new(now, readings)` with `PlumeCheck` |
+| Watch butterflies emerge | `ButterflyHouse` | `ButterflyHouse::new(now, readings)` with `ButterflyCount` |
 | Your own subject in the same frame | `GlanceCard` | `begin(bounds, ctx)` returns the size, `part(key, place, ctx)` moves a part between sizes, `paint_card`, `push_clip(open_area(..))`, `paint_picture`, `paint_words`, `advance` on a tick |
 
 ### Living Figures
