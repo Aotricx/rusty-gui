@@ -383,21 +383,11 @@ pub(in crate::widgets) fn area(c: &mut Canvas<'_>, line: &[Point], floor: f32, c
     // A chart has one outline. Send it once with its pixel-snapped bands.
     if c.browser_draws() && steps > 1 {
         let bounds = Rect::new(left, at(0), wide, at(steps) - at(0));
-        let mut bytes = Vec::with_capacity(shape.len() * 8 + steps * 12);
-        for point in &shape {
-            bytes.extend(point.x.to_le_bytes());
-            bytes.extend(point.y.to_le_bytes());
-        }
-        for i in 0..steps {
-            let color = ink(i);
-            bytes.extend(at(i).to_le_bytes());
-            bytes.extend(at(i + 1).to_le_bytes());
-            bytes.extend([color.b, color.g, color.r, color.a]);
-        }
-        c.drawing(
-            crate::platform::portable::drawing::Drawing::Bands(shape.len() as u32, bytes),
+        c.bands(
             bounds,
-            1.,
+            &shape,
+            0.,
+            (0..steps).map(|i| (at(i), at(i + 1), ink(i))),
         );
         return;
     }

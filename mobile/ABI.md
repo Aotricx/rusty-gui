@@ -115,7 +115,7 @@ For these commands, words 6–9 give the bounds **after** the transform. Words 1
 | 9 | Illustration | Clip to the bounds as well. Each path starts with an ARGB word, a floating-point stroke width, its own six-float matrix and an unsigned verb count. Each unsigned verb is followed by float coordinate pairs. Move (0) and line (1) take one pair, quadratic (2) takes two, cubic (3) takes three, close (4) takes none. Zero width fills with nonzero winding. Strokes use round joins and caps. Preserve illustration colors as for images. |
 | 10 | Transformed image | As for kind 6, with the original image rectangle in 16–19 and the matrix in place of the rounded clip. |
 | 11 | Dots | Each dot has three floats (center x, center y, radius) and one ARGB word. |
-| 12 | Banded area | Word 22 counts float pairs (x, y) in the outline. The remaining payload repeats top and bottom as floats and an ARGB fill word for each horizontal strip. The matrix scales and translates the chart. |
+| 12 | Banded area | Word 22 counts float pairs (x, y) in the outline. The remaining payload repeats top and bottom as floats and an ARGB fill word for each horizontal strip. The matrix scales and translates the chart. A positive stroke width in word 16 selects an open line with round joins and ends instead. Each color then covers a column from left to right along the x axis. |
 
 ## Requests
 

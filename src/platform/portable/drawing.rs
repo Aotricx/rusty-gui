@@ -1,5 +1,5 @@
 //! Extra commands for a canvas that can draw curves and transform textures itself.
-use crate::{Canvas, CornerRadii, Rect, Transform2D, scene::ImageData};
+use crate::{Canvas, Color, CornerRadii, Point, Rect, Transform2D, scene::ImageData};
 use std::{cell::Cell, sync::Arc};
 
 thread_local!(pub(super) static ENABLED: Cell<bool> = const { Cell::new(false) });
@@ -9,7 +9,7 @@ pub(crate) enum Drawing {
     Paths(Vec<u8>),
     Turn(Arc<ImageData>, Rect, Transform2D),
     Dots(Vec<u8>),
-    Bands(u32, Vec<u8>),
+    Bands(u32, f32, Vec<u8>),
 }
 
 impl Canvas<'_> {
@@ -20,6 +20,31 @@ impl Canvas<'_> {
     pub(crate) fn drawing(&mut self, drawing: Drawing, area: Rect, opacity: f32) {
         let data = ImageData::drawing(drawing);
         self.draw_image(&data, area, area, CornerRadii::ZERO, opacity);
+    }
+
+    /// A closed area shaded in rows, or an open stroke shaded in columns.
+    pub(crate) fn bands(
+        &mut self,
+        bounds: Rect,
+        points: &[Point],
+        stroke: f32,
+        bands: impl ExactSizeIterator<Item = (f32, f32, Color)>,
+    ) {
+        let mut bytes = Vec::with_capacity(points.len() * 8 + bands.len() * 12);
+        for point in points {
+            bytes.extend(point.x.to_le_bytes());
+            bytes.extend(point.y.to_le_bytes());
+        }
+        for (from, to, color) in bands {
+            bytes.extend(from.to_le_bytes());
+            bytes.extend(to.to_le_bytes());
+            bytes.extend([color.b, color.g, color.r, color.a]);
+        }
+        self.drawing(
+            Drawing::Bands(points.len() as u32, stroke, bytes),
+            bounds,
+            1.,
+        );
     }
 
     /// The source stays resident when only its position, angle or opacity changes.

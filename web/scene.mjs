@@ -256,11 +256,29 @@ export function renderer(ctx,decode,paintings) {
                 case 12: {
                     // All bands of a shaded chart share the same outline.
                     const n=u(22),start=24+2*n,end=u(1)/4;
-                    if(n<3 || start>=end || (end-start)%3)throw Error('Invalid chart bands');
+                    const stroke=f(16);
+                    if(n<(stroke>0?2:3) || start>=end || (end-start)%3)throw Error('Invalid chart bands');
                     const shape=new Path2D();
                     const x=v=>f(10)*v+f(14), y=v=>f(13)*v+f(15);
                     shape.moveTo(x(f(24)),y(f(25)));
                     for(let k=1;k<n;k++)shape.lineTo(x(f(24+2*k)),y(f(25+2*k)));
+                    if(stroke>0){
+                        // A pair of stops keeps each column a single color.
+                        const from=f(start),to=f(end-2),span=to-from;
+                        if(!(span>0))break;
+                        const ink=ctx.createLinearGradient(x(from),0,x(to),0);
+                        for(let k=start;k<end;k+=3){
+                            const color=css(u(k+2));
+                            ink.addColorStop((f(k)-from)/span,color);
+                            ink.addColorStop((f(k+1)-from)/span,color);
+                        }
+                        ctx.save();
+                        ctx.beginPath();ctx.rect(f(6),f(7),f(8),f(9));ctx.clip();
+                        ctx.globalAlpha=f(20);ctx.lineJoin='round';
+                        ctx.lineWidth=stroke*Math.abs(f(10));ctx.strokeStyle=ink;
+                        ctx.stroke(shape);ctx.restore();
+                        break;
+                    }
                     shape.closePath();
                     for(let k=start;k<end;k+=3){
                         ctx.save();

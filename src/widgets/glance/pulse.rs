@@ -239,6 +239,27 @@ impl Trace {
                 (_, None) => {}
             }
         }
+        // A continuous trace has the same round stroke through every column.
+        // Send its centerline with the color steps instead of clipping the
+        // outline twice per column. A gap keeps its individual dots below.
+        let columns = (r.width / COLUMN).ceil() as usize;
+        if c.browser_draws() && runs.len() == 1 && runs[0].len() >= 2 && dots.is_empty() {
+            let bounds = Rect::new(r.x, r.y, r.width + self.width * 1.4, r.height);
+            let edge = std::iter::once((r.x, bounds.right(), self.paper));
+            c.bands(bounds, &runs[0], self.width * 2.8, edge);
+            let colors = (0..columns).map(|i| {
+                let left = r.x + COLUMN * i as f32;
+                let shown = self.shown(r, left + COLUMN * 0.5);
+                let right = if i + 1 == columns {
+                    bounds.right()
+                } else {
+                    left + COLUMN
+                };
+                (left, right, self.paper.mix(self.ink, shown))
+            });
+            c.bands(bounds, &runs[0], self.width, colors);
+            return Point::new(r.right(), base - beats.height(0.).unwrap_or(0.) * high);
+        }
         // The line fades by its own color, one narrow column after another. Whole pixels meet
         // without a seam. It is stroked once: a piece of it with few edges is quick to fill.
         let pen = |width: f32| -> Vec<_> {
@@ -246,7 +267,7 @@ impl Trace {
             areas.collect()
         };
         let (edge, middle) = (pen(self.width * 2.8), pen(self.width));
-        for i in 0..(r.width / COLUMN).ceil() as usize {
+        for i in 0..columns {
             let left = r.x + COLUMN * i as f32;
             // The round end of the line reaches out of the last one.
             let wide = if left + COLUMN < r.right() {
