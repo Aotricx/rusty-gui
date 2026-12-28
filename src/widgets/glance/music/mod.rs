@@ -314,10 +314,14 @@ macro_rules! instrument {
         }
     };
 }
+mod shape;
+pub use shape::*;
 
+mod decks;
 mod harmony;
 mod patch;
 mod play;
+pub use decks::*;
 pub use harmony::*;
 pub use patch::*;
 pub use play::*;

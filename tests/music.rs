@@ -84,14 +84,37 @@ fn instruments_fit_and_sleep() {
             }
         }
     }
+    check::<GraphicEq>();
+    check::<TapeDeck>();
+    check::<Turntable>();
     check::<LoopStation>();
     check::<PatchSynth>();
     check::<Theremin>();
     check::<Kalimba>();
     check::<GuitarChords>();
     check::<FifthsWheel>();
+    check::<AmpEnvelope>();
 }
 
+#[test]
+fn eq_bends_and_cancels() {
+    let mut h = host(GraphicEq::default());
+    let r = at(&mut h, "1 kHz");
+    finger(&mut h, TouchPhase::Started, r.center());
+    finger(&mut h, TouchPhase::Moved, Point::new(r.center().x, r.y));
+    assert_eq!(h.widget.gains()[2], 12);
+    finger(&mut h, TouchPhase::Cancelled, r.center());
+    assert_eq!(h.widget.gains()[2], 0);
+    act(&mut h, "1 kHz", AccessAction::Increment);
+    assert_eq!(h.widget.gains()[2], 1);
+}
+#[test]
+fn the_envelope_retains_the_other_stages() {
+    let mut h = host(AmpEnvelope::default());
+    let before = h.widget.stages();
+    act(&mut h, "Sustain", AccessAction::SetValueNumber(72.));
+    assert_eq!(h.widget.stages(), [before[0], before[1], 72, before[3]]);
+}
 #[test]
 fn a_finger_can_sweep_across_tines() {
     let mut h = host(Kalimba::default());
@@ -140,6 +163,23 @@ fn patch_a_source_then_unplug_it() {
         }
         assert_eq!(h.widget.routes()[0], value);
     }
+}
+#[test]
+fn playing_a_record_at_a_different_pitch() {
+    let mut h = host(Turntable::default());
+    act(&mut h, "Pitch percent", AccessAction::SetValueNumber(-4.));
+    act(&mut h, "Needle", AccessAction::SetValueNumber(35.));
+    assert_eq!(h.widget.pitch(), -4);
+    assert_eq!(h.widget.position(), 35);
+}
+#[test]
+fn tape_can_rewind_from_play() {
+    let mut h = host(TapeDeck::default());
+    h.click_on("Play").unwrap();
+    h.layout();
+    assert_eq!(h.widget.transport(), TapeMode::Play);
+    act(&mut h, "Rewind", AccessAction::Press);
+    assert_eq!(h.widget.transport(), TapeMode::Rewind);
 }
 #[test]
 fn minor_chord_has_playable_frets() {
