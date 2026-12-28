@@ -1,0 +1,173 @@
+//! The same strip of readings on a phone, with keys and through assistive technology.
+use rusty_gui::{AccessAction, platform::headless::HeadlessHost, prelude::*};
+
+fn radio() -> RadioDial {
+    RadioDial::new(
+        "FM",
+        [885, 967, 1021].map(|tenths_mhz| Station {
+            tenths_mhz,
+            name: "Harbor".into(),
+            signal: 74,
+        }),
+    )
+}
+fn host<W: Widget>(w: W) -> HeadlessHost<W> {
+    let mut h = HeadlessHost::new(w, Theme::default_dark(), 340, 360, 2., true)
+        .with_padding(Insets::all(0.));
+    h.layout();
+    h
+}
+#[test]
+fn tuning_is_previewed_until_release_and_escape_restores_the_station() {
+    let mut h = host(radio());
+    h.press_key(Key::Tab);
+    h.press_key(Key::ArrowRight);
+    assert_eq!(h.widget.take_change(), Some(1));
+    h.layout();
+    let tree = h.accessibility_tree();
+    let station = tree.iter().find(|n| n.label == "FM").unwrap();
+    let r = station.bounds;
+    let pos = Point::new(r.right() - 1., r.center().y);
+    let button = MouseButton::Left;
+    let modifiers = Modifiers::default();
+    h.dispatch(&Event::PointerDown {
+        pos,
+        button,
+        modifiers,
+    });
+    assert_eq!(h.widget.selected(), Some(2));
+    assert_eq!(h.widget.take_change(), None);
+    h.press_key(Key::Escape);
+    assert_eq!(h.widget.selected(), Some(1));
+    h.dispatch(&Event::PointerDown {
+        pos,
+        button,
+        modifiers,
+    });
+    h.dispatch(&Event::PointerUp {
+        pos,
+        button,
+        modifiers,
+    });
+    assert_eq!(h.widget.take_change(), Some(2));
+    h.layout();
+    h.perform_accessibility_action(station.id, &AccessAction::Decrement);
+    assert_eq!(h.widget.take_change(), Some(1));
+    assert!(!h.widget.wants_tick());
+    h.widget.set_readings([]);
+    h.layout();
+    assert_eq!(h.widget.selected(), None);
+    assert!(h.audit().is_empty());
+}
+#[test]
+fn a_radar_loop_runs_only_on_request_and_manual_scrubbing_stops_it() {
+    let radar = WeatherRadar::new(
+        "Bay",
+        ["15:00", "15:10"].map(|time| RadarScan {
+            time: time.into(),
+            cells: vec![],
+        }),
+    );
+    let mut h = host(radar);
+    h.render();
+    assert!(!h.widget.wants_tick());
+    h.click_on("Play").unwrap();
+    assert!(h.widget.wants_tick());
+    h.dispatch(&Event::Tick { dt_ms: 500. });
+    assert_eq!(h.widget.selected(), Some(1));
+    h.layout();
+    h.click_on("Previous").unwrap();
+    assert_eq!(h.widget.selected(), Some(0));
+    assert!(!h.widget.wants_tick());
+}
+
+type Make = fn(GlanceSize, GlanceState) -> Box<dyn Widget>;
+#[path = "../examples/gallery/glance/watch.rs"]
+mod watch;
+
+#[test]
+fn every_instrument_can_be_scrubbed_and_fits_in_each_size() {
+    for (name, make) in watch::SAMPLES {
+        for size in GlanceSize::ALL {
+            for mode in [ThemeMode::Dark, ThemeMode::Light] {
+                for density in [Density::Comfortable, Density::Compact] {
+                    let theme = ThemeSelection {
+                        density,
+                        mode,
+                        ..Default::default()
+                    }
+                    .build_theme();
+                    for compact in [false, true] {
+                        for state in [
+                            GlanceState::Live,
+                            GlanceState::Stale("6 min ago".into()),
+                            GlanceState::Offline("Offline".into()),
+                            GlanceState::Missing("Waiting".into()),
+                        ] {
+                            let live = state.is_live();
+                            let ideal = size.ideal_size();
+                            let w = if compact && size != GlanceSize::Small {
+                                296
+                            } else {
+                                ideal.width as u32
+                            };
+                            let mut h = HeadlessHost::new(
+                                make(size, state),
+                                theme.clone(),
+                                w,
+                                ideal.height as u32,
+                                2.,
+                                compact,
+                            )
+                            .with_padding(Insets::all(0.));
+                            h.layout();
+                            let issues = h.audit();
+                            assert!(issues.is_empty(), "{name} {size:?} {issues:#?}");
+                            assert!(!h.widget.wants_tick());
+                            if live {
+                                let summary = h.accessibility_tree().root.label.clone();
+                                h.press_key(Key::Tab);
+                                h.press_key(Key::End);
+                                h.layout();
+                                assert_ne!(
+                                    summary,
+                                    h.accessibility_tree().root.label,
+                                    "{name} {size:?}"
+                                );
+                                assert!(!h.widget.wants_tick());
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn moving_off_screen_suspends_playback_and_reduced_motion_keeps_manual_control() {
+    let mut h = host(WeatherRadar::new(
+        "Windward",
+        ["10:00", "10:15"].map(|time| RadarScan {
+            time: time.into(),
+            cells: vec![],
+        }),
+    ));
+    h.click_on("Play").unwrap();
+    h.layout();
+    let mut image = Pixmap::new(340, 720, 1.);
+    let mut canvas = image.canvas();
+    canvas.push_clip(Rect::new(0., 400., 340., 320.));
+    h.widget.paint(&mut canvas, &h.context());
+    assert!(!h.widget.wants_tick());
+    assert!(!h.dispatch(&Event::Tick { dt_ms: 500. }).needs_repaint);
+    assert_eq!(h.widget.selected(), Some(0));
+    canvas.pop_clip();
+    h.widget.paint(&mut canvas, &h.context());
+    assert!(h.widget.wants_tick());
+    h.theme.motion.reduced = true;
+    h.layout();
+    assert!(!h.widget.wants_tick());
+    h.click_on("Next").unwrap();
+    assert_eq!(h.widget.take_change(), Some(1));
+}
