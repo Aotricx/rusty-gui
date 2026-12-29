@@ -206,7 +206,9 @@ impl Feed for ScaleReading {
         let screen = base.inset(Insets::all(inset));
         c.fill_rounded_rect(screen, corner.inner(inset), t.palette.surface);
         let h = screen.height - s.s2;
-        let px = if h >= s.s8 {
+        let px = if h >= s.s8 + s.s5 {
+            t.type_scale.display * 1.5
+        } else if h >= s.s8 {
             t.type_scale.display
         } else if h >= s.s6 {
             t.type_scale.heading
@@ -249,12 +251,22 @@ impl Feed for ScaleReading {
             "M-69 17 Q-67 4 0 5 Q67 4 69 17 Q66 31 0 30 Q-66 31 -69 17 Z",
             ink.steel(0.19),
         );
+        f.fill(
+            "M12 31 Q41 30 61 25 Q51 47 21 57 Q35 45 36 32 Z",
+            ink.white().with_alpha(0.18),
+        );
         if k > 0. {
             f.stamp(
                 "M-52 1 Q-30 -6 -4 -21 Q8 -26 52 1 Q24 9 -52 1 Z",
                 (0., 23.),
                 [0., k.sqrt()],
                 flour,
+            );
+            f.stamp(
+                "M-4 -21 Q8 -26 52 1 Q32 4 15 4 Q9 -14 -4 -21 Z",
+                (0., 23.),
+                [0., k.sqrt()],
+                ink.of(3, [0.75, 0.71], 0.11).with_alpha(0.48),
             );
         }
         f.fill(
