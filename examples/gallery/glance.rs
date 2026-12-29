@@ -25,6 +25,8 @@ pub mod science;
 pub mod time;
 #[path = "glance/travel.rs"]
 pub mod travel;
+#[path = "glance/updates.rs"]
+pub mod updates;
 #[path = "glance/watch.rs"]
 pub mod watch;
 #[path = "glance/work.rs"]
@@ -150,7 +152,7 @@ pub type Shelf = (&'static str, &'static str, &'static [(&'static str, Make)]);
 /// The shelves of the gallery section: the end of the route, such as `glance-body`, the name and
 /// the samples.
 #[allow(dead_code)]
-pub const SHELVES: [Shelf; 14] = [
+pub const SHELVES: [Shelf; 15] = [
     ("travel", "Travel", travel::SAMPLES),
     ("body", "Body", body::SAMPLES),
     ("home", "Home", home::SAMPLES),
@@ -164,6 +166,7 @@ pub const SHELVES: [Shelf; 14] = [
     ("play", "Games", play::SAMPLES),
     ("field", "Field notes", field::SAMPLES),
     ("worlds", "Little worlds", worlds::SAMPLES),
+    ("updates", "Live reports", updates::SAMPLES),
     // Cards of all shelves on one board, see `board::Sample`.
     ("board", "Board", &[]),
 ];

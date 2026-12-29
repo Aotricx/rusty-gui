@@ -26,7 +26,7 @@ pub enum PrintShape {
 }
 impl PrintShape {
     /// Half its width at a height from 0 to 1, how tall it is and how much it is twisted.
-    fn wide(&self, k: f32) -> f32 {
+    pub(super) fn wide(&self, k: f32) -> f32 {
         const VASE: &[f32] = &[
             0.52, 0.62, 0.76, 0.89, 0.97, 1., 0.98, 0.91, 0.8, 0.68, 0.57, 0.49, 0.46, 0.47, 0.53,
             0.62,
@@ -50,7 +50,7 @@ impl PrintShape {
         let (a, b) = (value(i).unwrap_or(0.5), value(i + 1).unwrap_or(0.5));
         part(a + (b - a) * at.fract()).max(0.03)
     }
-    fn size(&self) -> (f32, f32, f32) {
+    pub(super) fn size(&self) -> (f32, f32, f32) {
         match self {
             Self::Vase => (19., 52., 0.5),
             Self::Pawn => (16., 52., 0.),
@@ -144,6 +144,12 @@ pub struct PrintJob {
     places: Story,
 }
 impl PrintJob {
+    pub(super) fn machine(&self) -> &str {
+        &self.name
+    }
+    pub(super) fn profile(&self) -> &PrintShape {
+        &self.shape
+    }
     const EASES: usize = 2;
     /// What is printed, and of how many layers.
     pub fn new(name: impl Into<String>, layers: u32) -> Self {
@@ -239,7 +245,7 @@ impl PrintJob {
     fn known(&self) -> bool {
         self.card.state().has_value()
     }
-    fn part(&self) -> f32 {
+    pub(super) fn part(&self) -> f32 {
         match self.stage {
             PrintStage::Idle | PrintStage::Heating => 0.,
             PrintStage::Done => 1.,
@@ -297,6 +303,13 @@ impl PrintJob {
         let runs = matches!(self.stage, PrintStage::Printing | PrintStage::Paused);
         self.left.filter(|_| runs).map(self.words.time)
     }
+    pub(super) fn eta_or_status(&self) -> String {
+        if self.known() && self.stage == PrintStage::Printing {
+            self.time().unwrap_or_else(|| self.status().into())
+        } else {
+            self.status().into()
+        }
+    }
     fn value(&self) -> String {
         match &self.stage {
             _ if !self.known() => "–".into(),
@@ -314,7 +327,7 @@ impl PrintJob {
             _ => String::new(),
         }
     }
-    fn summary(&self) -> String {
+    pub(super) fn summary(&self) -> String {
         if !self.known() {
             return self.name.clone();
         }
@@ -405,7 +418,7 @@ impl PrintJob {
         let own = (&self.card, &self.controls, self.id);
         story_button(c, own, icon, tone, ctx);
     }
-    fn tone(&self, ink: &Tones<'_>) -> Color {
+    pub(super) fn tone(&self, ink: &Tones<'_>) -> Color {
         ink.of(self.color, [0.68, 0.74], 0.14)
     }
 
