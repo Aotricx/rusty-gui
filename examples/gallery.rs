@@ -135,7 +135,7 @@ impl Navigation {
             SECTIONS
                 .iter()
                 // A program for one part has nothing to show for the others.
-                .filter(|&&(id, _, _)| holds(part(id)))
+                .filter(|&&(id, _, _)| holds(part(id)) || FEEDS && id == "glance")
                 .map(|&(id, full, short)| {
                     TabItem::new(
                         id,
@@ -367,7 +367,7 @@ impl Samples {
             agenda: Agenda::new(day, meetings),
             meeting_status: Badge::new("Local time"),
             selector: ThemeSelector::new().with_selection(selection),
-            shelf: if CARDS {
+            shelf: if GLANCE {
                 glance::choice(0)
             } else {
                 // Nobody sees it without its cards, whose names it would bring along.
@@ -1378,6 +1378,9 @@ pub(crate) struct GalleryApp {
 /// Which parts this program holds.
 const BASE: bool = holds("base");
 const CARDS: bool = holds("cards");
+/// Shelves of the glance section, which `cards` holds the others of.
+const FEEDS: bool = holds("feeds");
+const GLANCE: bool = CARDS || FEEDS;
 const TOOLS: bool = holds("tools");
 const WORK: bool = holds("work");
 const SHOWS: bool = holds("shows");
@@ -1402,7 +1405,7 @@ impl GalleryApp {
         let inline = fit || route.starts_with("inline/");
         let route = route.split_once('/').map_or(route, |(_, route)| route);
         let (section, preset) = route.split_once('@').unwrap_or((route, ""));
-        let shelf = if CARDS { glance::shelf(section) } else { None };
+        let shelf = if GLANCE { glance::shelf(section) } else { None };
         let section = if shelf.is_some() { "glance" } else { section };
         let section = SECTIONS
             .iter()
@@ -1421,7 +1424,7 @@ impl GalleryApp {
         let mut app = Self::themed(section, selection);
         app.inline = inline;
         app.fit = fit;
-        if let Some(shelf) = shelf.filter(|_| CARDS) {
+        if let Some(shelf) = shelf.filter(|_| GLANCE) {
             app.samples.shelf = glance::choice(shelf);
         }
         // A guide about one shelf shows that one alone.
@@ -1657,7 +1660,7 @@ impl GalleryApp {
                 panel("", vec![full(board)])
             };
             cards.extend(glance::SHELVES[at].2.iter().map(board));
-            if cards.is_empty() {
+            if CARDS && cards.is_empty() {
                 let own = Item::Ambient(Box::new(glance::board::Sample::new()), Rect::ZERO);
                 cards.push(panel("", vec![full(own)]));
             }
@@ -1982,7 +1985,7 @@ impl Widget for GalleryApp {
         if let Some(film) = self.film() {
             return film.layout(r.inflate(r.x.min(r.y)), host);
         }
-        if CARDS && SECTIONS[self.page()].0 == "glance" {
+        if GLANCE && SECTIONS[self.page()].0 == "glance" {
             self.show_shelf(self.page());
         }
         // The native widget host insets its root on all sides. Own the full

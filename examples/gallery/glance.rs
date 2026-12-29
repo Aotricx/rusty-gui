@@ -21,6 +21,9 @@ pub mod music;
 pub mod play;
 #[path = "glance/science.rs"]
 pub mod science;
+#[allow(dead_code)]
+#[path = "sections.rs"]
+mod sections;
 #[path = "glance/time.rs"]
 pub mod time;
 #[path = "glance/travel.rs"]
@@ -147,26 +150,48 @@ impl Widget for Board {
 }
 
 /// A route, a name and samples.
-pub type Shelf = (&'static str, &'static str, &'static [(&'static str, Make)]);
+pub type Shelf = (&'static str, &'static str, Samples);
+
+type Samples = &'static [(&'static str, Make)];
+/// A shelf of the part `cards` or `feeds`, empty in a program that leaves that part out.
+const fn card(samples: Samples) -> Samples {
+    if sections::holds("cards") {
+        samples
+    } else {
+        &[]
+    }
+}
+const fn feed(samples: Samples) -> Samples {
+    if sections::holds("feeds") {
+        samples
+    } else {
+        &[]
+    }
+}
+/// Whether this program has the shelf at this place.
+#[allow(dead_code)]
+fn holds(shelf: usize) -> bool {
+    !SHELVES[shelf].2.is_empty() || SHELVES[shelf].0 == "board" && sections::holds("cards")
+}
 
 /// The shelves of the gallery section: the end of the route, such as `glance-body`, the name and
 /// the samples.
 #[allow(dead_code)]
 pub const SHELVES: [Shelf; 15] = [
-    ("travel", "Travel", travel::SAMPLES),
-    ("body", "Body", body::SAMPLES),
-    ("home", "Home", home::SAMPLES),
-    ("time", "Time", time::SAMPLES),
-    ("free", "Free time", free::SAMPLES),
-    ("work", "Work", work::SAMPLES),
-    ("daily", "Daily life", daily::SAMPLES),
-    ("watch", "Live views", watch::SAMPLES),
-    ("science", "Science", science::SAMPLES),
-    ("music", "Music", music::SAMPLES),
-    ("play", "Games", play::SAMPLES),
-    ("field", "Field notes", field::SAMPLES),
-    ("worlds", "Little worlds", worlds::SAMPLES),
-    ("updates", "Live reports", updates::SAMPLES),
+    ("travel", "Travel", card(travel::SAMPLES)),
+    ("body", "Body", card(body::SAMPLES)),
+    ("home", "Home", card(home::SAMPLES)),
+    ("time", "Time", card(time::SAMPLES)),
+    ("free", "Free time", card(free::SAMPLES)),
+    ("work", "Work", card(work::SAMPLES)),
+    ("daily", "Daily life", card(daily::SAMPLES)),
+    ("watch", "Live views", feed(watch::SAMPLES)),
+    ("science", "Science", feed(science::SAMPLES)),
+    ("music", "Music", feed(music::SAMPLES)),
+    ("play", "Games", feed(play::SAMPLES)),
+    ("field", "Field notes", feed(field::SAMPLES)),
+    ("worlds", "Little worlds", feed(worlds::SAMPLES)),
+    ("updates", "Live reports", feed(updates::SAMPLES)),
     // Cards of all shelves on one board, see `board::Sample`.
     ("board", "Board", &[]),
 ];
@@ -177,11 +202,13 @@ pub fn samples() -> Vec<(&'static str, Make)> {
     SHELVES.map(|(_, _, samples)| samples).concat()
 }
 
-/// Chooses between the shelves.
+/// Chooses between the shelves this program has.
 #[allow(dead_code)]
 pub fn choice(shelf: usize) -> Tabs {
-    let names = SHELVES.map(|(id, name, _)| TabItem::new(id, name));
-    Tabs::new(names.into())
+    let names = (0..SHELVES.len())
+        .filter(|at| holds(*at))
+        .map(|at| TabItem::new(SHELVES[at].0, SHELVES[at].1));
+    Tabs::new(names.collect())
         // Keep the strip at its measured height as the page scrolls above the viewport.
         .with_natural_widths()
         .with_sideways_scroll()
@@ -193,7 +220,8 @@ pub fn choice(shelf: usize) -> Tabs {
 #[allow(dead_code)]
 pub fn shelf(route: &str) -> Option<usize> {
     let name = route.strip_prefix("glance-")?;
-    SHELVES.iter().position(|(id, ..)| *id == name)
+    let at = SHELVES.iter().position(|(id, ..)| *id == name)?;
+    holds(at).then_some(at)
 }
 
 /// Boards for [`super::sheet::run_wide`].

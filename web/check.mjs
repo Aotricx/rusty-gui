@@ -163,8 +163,8 @@ const all=['themes','controls','surfaces','data','overlays','composers','files',
 // The program may hold one part of the gallery, see examples/gallery/sections.rs.
 const part=process.argv[3];
 const table=readFileSync(new URL('../examples/gallery/sections.rs',import.meta.url),'utf8').split('PARTS:')[1].split('];')[0];
-const parts=[...table.matchAll(/"(\w+)",\s*&\[([^\]]*)\]/g)].map(([,name,list])=>[name,[...list.matchAll(/\w+/g)].map(m=>m[0])]);
-const home=page=>parts.find(([,list])=>list.includes(page.split('-')[0]))?.[0]??'base';
+const parts=[...table.matchAll(/"(\w+)",\s*&\[([^\]]*)\]/g)].map(([,name,list])=>[name,[...list.matchAll(/[\w-]+/g)].map(m=>m[0])]);
+const home=page=>parts.find(([,list])=>list.includes(page))?.[0]??parts.find(([,list])=>list.includes(page.split('-')[0]))?.[0]??'base';
 assert(!part||parts.some(([name])=>name===part),'No part '+part);
 const pages=all.filter(page=>!part||home(page)===part);
 // Everybody who opens a page waits for this download. Raise a limit only for something worth it.

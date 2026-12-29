@@ -254,7 +254,7 @@ impl Cx<'_> {
              <a class=\"demo__more\" href=\"{open}\">See everything in the full gallery</a>\
              {caption}</figure>\n",
             if eager { " data-eager" } else { "" },
-            part = gallery::part(known),
+            part = gallery::part(route),
             title = escaped(title),
         )
     }

@@ -35,9 +35,22 @@ pub(crate) const SECTIONS: [(&str, &str, &str); 30] = [
 /// The gallery in parts, for a page that shows one section and should not load all others with it.
 /// `scripts/docs.sh` builds one program for each. What is not named here is in `base`.
 #[allow(dead_code)]
-pub(crate) const PARTS: [(&str, &[&str]); 5] = [
+pub(crate) const PARTS: [(&str, &[&str]); 6] = [
     ("base", &[]),
     ("cards", &["glance", "day"]),
+    // Shelves of the cards. Those not named here stay with `glance`.
+    (
+        "feeds",
+        &[
+            "glance-watch",
+            "glance-science",
+            "glance-music",
+            "glance-play",
+            "glance-field",
+            "glance-worlds",
+            "glance-updates",
+        ],
+    ),
     ("tools", &["craft", "film"]),
     ("work", &["workbench", "agents", "voice", "guides"]),
     (
@@ -54,11 +67,15 @@ pub(crate) const PARTS: [(&str, &[&str]); 5] = [
         ],
     ),
 ];
-/// The part that holds a section.
+/// The part that holds a section or a shelf of the cards.
 #[allow(dead_code)]
 pub(crate) fn part(section: &str) -> &'static str {
     let found = PARTS.iter().find(|(_, all)| all.contains(&section));
-    found.map_or("base", |(name, _)| *name)
+    match found {
+        Some((name, _)) => name,
+        None if section.starts_with("glance-") => "cards",
+        None => "base",
+    }
 }
 /// Whether this program holds a part. All of them do, except those that `GALLERY_PART` cut down
 /// while they were compiled.
