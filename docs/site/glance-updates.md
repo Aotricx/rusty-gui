@@ -19,7 +19,7 @@ Give `ParcelScan` the stops in order, a fractional position (2.5 means halfway f
 
 ## TideSurf
 
-Give `SurfReport` evenly spaced levels in meters, the local `start_hour`, the duration in `hours` and the elapsed fraction in `now`. The `best` field now takes a range of hour offsets. For a 6 AM start, `2.0..4.0` shades 8–10 AM. The curve flattens at turning points. The high and low markers refer to the supplied samples. Live waves follow the reported height and period. A flat sea, an old report or reduced motion stops the waves.
+Give `SurfReport` evenly spaced levels in meters, the local `start_hour`, the duration in `hours` and the elapsed fraction in `now`. The `best` field takes a range of hour offsets. For a 6 AM start, `2.0..4.0` shades 8–10 AM. The curve flattens at turning points. The high and low markers refer to the supplied samples. Live waves follow the reported height and period. A flat sea, an old report or reduced motion stops the waves.
 
 ## GolfApproach
 

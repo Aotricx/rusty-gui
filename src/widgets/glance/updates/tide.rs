@@ -186,7 +186,12 @@ impl Feed for SurfReport {
                         &self.time(k * hours),
                         t.type_scale.label,
                         p.muted,
-                        0.5,
+                        // The first and the last hour stand at the edges of the picture.
+                        match i {
+                            0 => 0.,
+                            i if i == n => 1.,
+                            _ => 0.5,
+                        },
                     );
                 }
             }
