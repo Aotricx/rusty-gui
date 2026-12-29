@@ -13,8 +13,8 @@ fn find<'a>(node: &'a LayoutNode, label: &str) -> Option<&'a LayoutNode> {
     }
 }
 
-fn press(host: &mut HeadlessHost<GalleryApp>, label: &str) {
-    let place = |host: &mut HeadlessHost<GalleryApp>| {
+fn press<W: Widget>(host: &mut HeadlessHost<W>, label: &str) {
+    let place = |host: &mut HeadlessHost<W>| {
         find(&host.layout(), label)
             .unwrap_or_else(|| panic!("Missing {label}"))
             .bounds
@@ -68,6 +68,49 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         } else {
             ThemeMode::Dark
         };
+        if args.iter().any(|a| a == "--accounts" || a == "--providers") {
+            let mark =
+                r##"<svg viewBox="0 0 24 24"><path fill="#d86930" d="M12 1L23 21H1Z"/></svg>"##;
+            let mut picker = ModelPicker::new(vec![
+                ModelRoute::new("auto", "Automatic", "", "Automatic")
+                    .provider_only()
+                    .with_symbol(IconName::Clock),
+                ModelRoute::new("a", "Atlas", "s", "Atlas Small")
+                    .with_icon(mark)
+                    .with_accounts(
+                        AccountStep::Last,
+                        vec![
+                            ModelAccount::new("one", "Studio", "Daily and weekly")
+                                .usage(32)
+                                .usage(78),
+                            ModelAccount::new("two", "Home", "Personal").usage(21),
+                            ModelAccount::new("three", "Travel", "").unavailable("Signed out"),
+                        ],
+                        "one",
+                    ),
+                ModelRoute::new("b", "Aurora", "", "Aurora")
+                    .provider_only()
+                    .unavailable("Offline"),
+            ]);
+            let width = if compact { 390 } else { 960 };
+            picker.set_viewport(Rect::new(0., 0., width as f32, 600.));
+            picker.set_selection("a", "s", "");
+            let mut host = HeadlessHost::new(
+                picker,
+                Theme::dark_if(mode == ThemeMode::Dark),
+                width,
+                600,
+                2.,
+                compact,
+            );
+            press(&mut host, "Model picker");
+            if args.iter().any(|a| a == "--accounts") {
+                press(&mut host, "Atlas");
+                press(&mut host, "Atlas Small");
+            }
+            host.render_to_png(path)?;
+            return Ok(());
+        }
         demo(mode, if compact { 390 } else { 1200 }, compact).render_to_png(path)?;
         Ok(())
     } else {

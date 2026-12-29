@@ -17,6 +17,59 @@ pub struct ModelSelection {
     /// Reasoning setting, empty for models without an effort choice.
     pub effort: String,
 }
+/// Where a provider asks for an account during selection.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AccountStep {
+    /// Pick the account before browsing models.
+    AfterProvider,
+    /// Pick the account after the model and any effort.
+    Last,
+}
+
+/// One account in a provider's list. Usage percentages are displayed in order.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ModelAccount {
+    id: String,
+    name: String,
+    detail: String,
+    usage: Vec<u8>,
+    reason: String,
+}
+impl ModelAccount {
+    /// Create an account with a stable identifier, title and optional second line.
+    #[must_use]
+    pub fn new(id: &str, name: &str, detail: &str) -> Self {
+        Self {
+            id: id.into(),
+            name: name.into(),
+            detail: detail.into(),
+            usage: vec![],
+            reason: String::new(),
+        }
+    }
+    /// Add a percentage, up to two bars. A missing measurement draws no bar.
+    #[must_use]
+    pub fn usage(mut self, percent: u8) -> Self {
+        if self.usage.len() < 2 {
+            self.usage.push(percent.min(100));
+        }
+        self
+    }
+    /// Keep this account in search and explain why it cannot be chosen.
+    #[must_use]
+    pub fn unavailable(mut self, reason: &str) -> Self {
+        self.reason = reason.into();
+        self
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Accounts {
+    step: AccountStep,
+    rows: Vec<ModelAccount>,
+    current: String,
+}
+
 /// A model in a provider's catalog and the reasoning choices it supports.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ModelRoute {
@@ -27,6 +80,11 @@ pub struct ModelRoute {
     efforts: Vec<(String, String, String)>,
     icon: String,
     default: String,
+    symbol: Option<IconName>,
+    terminal: bool,
+    reason: String,
+    provider_reason: String,
+    accounts: Option<Arc<Accounts>>,
 }
 impl ModelRoute {
     /// Create a directly selectable model with separate identifiers and captions.
@@ -40,7 +98,63 @@ impl ModelRoute {
             efforts: vec![],
             icon: String::new(),
             default: String::new(),
+            symbol: None,
+            terminal: false,
+            reason: String::new(),
+            provider_reason: String::new(),
+            accounts: None,
         }
+    }
+    /// End this provider's route without a model step. Set on its first entry.
+    #[must_use]
+    pub fn provider_only(mut self) -> Self {
+        self.terminal = true;
+        self
+    }
+    /// Draw a plain symbol for a special choice such as an inherited default.
+    #[must_use]
+    pub fn with_symbol(mut self, symbol: IconName) -> Self {
+        self.symbol = Some(symbol);
+        self
+    }
+    /// Explain why this model (or terminal provider) cannot be chosen.
+    #[must_use]
+    pub fn unavailable(mut self, reason: &str) -> Self {
+        self.reason = reason.into();
+        self
+    }
+    /// Keep a provider visible but disable its entire branch. Set on its first entry.
+    #[must_use]
+    pub fn provider_unavailable(mut self, reason: &str) -> Self {
+        self.provider_reason = reason.into();
+        self
+    }
+    /// Offer an account list for this provider. Set on its first entry. An empty list skips this step.
+    #[must_use]
+    pub fn with_accounts(
+        mut self,
+        step: AccountStep,
+        rows: Vec<ModelAccount>,
+        current: &str,
+    ) -> Self {
+        self.accounts = (!rows.is_empty()).then(|| {
+            Arc::new(Accounts {
+                step,
+                rows,
+                current: current.into(),
+            })
+        });
+        self
+    }
+    /// The identifier of the provider this route belongs to.
+    #[must_use]
+    pub fn provider_id(&self) -> &str {
+        &self.provider
+    }
+    /// Identifier of this model within its provider.
+    #[must_use]
+    pub fn model_id(&self) -> &str {
+        &self.model
     }
     /// Add an effort level in display order, with optional supporting copy.
     #[must_use]
@@ -89,6 +203,7 @@ impl Card {
 struct Brand {
     first: usize,
     mark: Option<Svg>,
+    trigger: Option<Svg>,
 }
 /// A model trigger with a searchable provider and model browser. Paint after siblings.
 /// Desktop shows adjacent cards. Narrow windows use one card and a back button.
@@ -98,9 +213,12 @@ pub struct ModelPicker {
     options: Vec<ModelRoute>,
     brands: Vec<Brand>,
     selected: ModelSelection,
+    account: Option<String>,
+    staged_account: Option<usize>,
+    staged_effort: Option<usize>,
     current: Option<usize>,
     // Only the open search. Indices remain in catalog order, including after filtering.
-    matches: [Vec<usize>; 3],
+    matches: [Vec<usize>; 4],
     provider_size: usize,
     effort_start: usize,
     changed: Option<ModelSelection>,
@@ -111,16 +229,16 @@ pub struct ModelPicker {
     step: usize,
     provider: usize,
     model: Option<usize>,
-    active: [usize; 3],
-    first: [usize; 3],
-    fields: [SearchField; 2],
-    cards: [Card; 3],
+    active: [usize; 4],
+    first: [usize; 4],
+    fields: [SearchField; 4],
+    cards: [Card; 4],
     hover: Option<Hit>,
     press: Option<Hit>,
     wheel: RowWheel,
     overlay_id: WidgetId,
     back_id: WidgetId,
-    ids: [Vec<WidgetId>; 3],
+    ids: [Vec<WidgetId>; 4],
 }
 impl ModelPicker {
     /// Create a picker in catalog order. The first occurrence supplies provider art.
@@ -131,6 +249,9 @@ impl ModelPicker {
             options: vec![],
             brands: vec![],
             selected: ModelSelection::default(),
+            account: None,
+            staged_account: None,
+            staged_effort: None,
             current: None,
             matches: Default::default(),
             provider_size: 0,
@@ -143,9 +264,9 @@ impl ModelPicker {
             step: 0,
             provider: 0,
             model: None,
-            active: [0; 3],
-            first: [0; 3],
-            fields: ["Search providers", "Search models"]
+            active: [0; 4],
+            first: [0; 4],
+            fields: ["Search providers", "Search models", "", "Search accounts"]
                 .map(|s| SearchField::new().with_label(s).with_placeholder(s)),
             cards: std::array::from_fn(|_| Card::empty()),
             hover: None,
@@ -177,17 +298,27 @@ impl ModelPicker {
         let mut seen = std::collections::BTreeSet::new();
         for (first, o) in self.options.iter().enumerate() {
             if seen.insert(&o.provider) {
-                let mark = SvgDocument::parse(&o.icon)
-                    .ok()
-                    .map(|doc| Svg::decorative(Arc::new(doc)));
-                self.brands.push(Brand { first, mark });
+                let doc = SvgDocument::parse(&o.icon).ok().map(Arc::new);
+                let mark = doc.clone().map(Svg::decorative);
+                self.brands.push(Brand {
+                    first,
+                    mark,
+                    trigger: doc.map(Svg::decorative),
+                });
             }
         }
+        self.reset_account();
+        let accounts = self
+            .options
+            .iter()
+            .filter_map(|o| o.accounts.as_ref())
+            .map(|a| a.rows.len())
+            .sum();
         let efforts = self.options.iter().map(|o| o.efforts.len()).sum();
         for (ids, count) in
             self.ids
                 .iter_mut()
-                .zip([self.options.len(), self.options.len(), efforts])
+                .zip([self.options.len(), self.options.len(), efforts, accounts])
         {
             ids.resize_with(count, WidgetId::next);
         }
@@ -206,10 +337,52 @@ impl ModelPicker {
             effort: effort.into(),
         };
         self.resolve_selection();
+        self.reset_account();
+    }
+    fn reset_account(&mut self) {
+        self.account = self
+            .options
+            .iter()
+            .find(|o| o.provider == self.selected.provider)
+            .and_then(|o| o.accounts.as_ref())
+            .map(|a| a.current.clone());
+    }
+    /// The account of the committed selection, including after taking the change.
+    /// An empty identifier may mean an automatic account. None means no account step.
+    pub fn account(&self) -> Option<&str> {
+        self.account.as_deref()
     }
     /// Limit the floating cards to the available window or pane.
     pub fn set_viewport(&mut self, r: Rect) {
         self.viewport = Some(r)
+    }
+    /// Continue at the account step when the account list arrives after model selection.
+    /// Returns false if the current provider or model no longer offers that step.
+    pub fn open_accounts(&mut self, ctx: &UiContext<'_>) -> bool {
+        let Some(m) = self.current else {
+            return false;
+        };
+        if self.control.disabled || self.is_open() {
+            return false;
+        }
+        self.open(ctx);
+        if self.accounts().is_empty()
+            || !self.reason(0, self.provider).is_empty()
+            || !self.reason(1, m).is_empty()
+        {
+            self.close();
+            return false;
+        }
+        if !self.before() && !self.provider_route().terminal {
+            self.choose(1, m);
+            if self.step == 2 {
+                self.choose(2, self.active[2]);
+            }
+        }
+        self.step = 3;
+        self.position(ctx);
+        self.reveal(3);
+        true
     }
     /// Disable input, also dismissing any open cards.
     pub fn set_disabled(&mut self, disabled: bool) {
@@ -243,6 +416,8 @@ impl ModelPicker {
         self.press = None;
         self.hover = None;
         self.model = None;
+        self.staged_account = None;
+        self.staged_effort = None;
         self.matches = Default::default();
         self.wheel = RowWheel::default();
     }
@@ -261,6 +436,15 @@ impl ModelPicker {
             };
         };
         let o = &self.options[i];
+        if o.terminal && o.accounts.is_some() {
+            if let Some(row) = o.accounts.as_ref().and_then(|a| {
+                a.rows
+                    .iter()
+                    .find(|r| Some(r.id.as_str()) == self.account())
+            }) {
+                return row.name.clone();
+            }
+        }
         match o.efforts.iter().find(|v| v.0 == self.selected.effort) {
             Some(v) => format!("{} · {}", o.name, v.1),
             None => o.name.clone(),
@@ -292,12 +476,70 @@ impl ModelPicker {
             .map_or(0, |b| b.first);
         self.matches[0] = self.search(0);
         self.reset_models();
-        self.active = [self.provider, self.current.unwrap_or(self.provider), 0];
-        self.first = [0; 3];
-        self.step = usize::from(!self.narrow(ctx));
+        self.active = [self.provider, self.current.unwrap_or(self.provider), 0, 0];
+        self.first = [0; 4];
+        self.reset_accounts();
+        self.step = if self.narrow(ctx) {
+            0
+        } else {
+            self.next_provider().unwrap_or(0)
+        };
         self.position(ctx);
-        self.reveal(0);
-        self.reveal(1);
+        for col in 0..4 {
+            self.reveal(col);
+        }
+    }
+    fn provider_route(&self) -> &ModelRoute {
+        &self.options[self.provider]
+    }
+    fn accounts(&self) -> &[ModelAccount] {
+        self.provider_route()
+            .accounts
+            .as_ref()
+            .map_or(&[], |a| a.rows.as_slice())
+    }
+    fn before(&self) -> bool {
+        self.provider_route()
+            .accounts
+            .as_ref()
+            .is_some_and(|a| a.step == AccountStep::AfterProvider)
+    }
+    fn next_provider(&self) -> Option<usize> {
+        let route = self.provider_route();
+        if !self.reason(0, self.provider).is_empty() {
+            None
+        } else if self.before() || route.terminal && route.accounts.is_some() {
+            Some(3)
+        } else if route.terminal {
+            None
+        } else {
+            Some(1)
+        }
+    }
+    fn reset_accounts(&mut self) {
+        self.staged_account = None;
+        self.fields[3].set_value("");
+        self.matches[3] = self.search(3);
+        let selected = if self.provider_route().provider == self.selected.provider {
+            self.account()
+        } else {
+            None
+        };
+        self.active[3] = self
+            .accounts()
+            .iter()
+            .position(|a| Some(a.id.as_str()) == selected)
+            .unwrap_or_default();
+        self.first[3] = 0;
+    }
+    fn reason(&self, col: usize, i: usize) -> &str {
+        match col {
+            0 if !self.options[i].provider_reason.is_empty() => &self.options[i].provider_reason,
+            0 if self.options[i].terminal => &self.options[i].reason,
+            1 => &self.options[i].reason,
+            3 => &self.accounts()[i].reason,
+            _ => "",
+        }
     }
     fn reset_models(&mut self) {
         self.fields[1].set_value("");
@@ -327,6 +569,12 @@ impl ModelPicker {
                 })
                 .map(|(i, _)| i)
                 .collect(),
+            3 => self
+                .accounts()
+                .iter()
+                .enumerate()
+                .filter_map(|(i, a)| (has(&a.name) || has(&a.detail)).then_some(i))
+                .collect(),
             _ => self
                 .model
                 .map_or_else(Vec::new, |i| (0..self.options[i].efforts.len()).collect()),
@@ -344,22 +592,47 @@ impl ModelPicker {
     fn choose(&mut self, col: usize, i: usize) {
         self.hover = None;
         self.press = None;
+        self.step = col;
         self.active[col] = i;
+        if !self.reason(col, i).is_empty() {
+            return;
+        }
         if col == 0 {
             self.provider = i;
             self.model = None;
-            self.step = 1;
+            self.staged_effort = None;
+            self.reset_accounts();
             self.reset_models();
             self.active[1] = self
                 .current
                 .filter(|j| self.options[*j].provider == self.options[i].provider)
                 .unwrap_or(i);
             self.first[1] = 0;
-            self.reveal(1);
+            if let Some(next) = self.next_provider() {
+                self.step = next;
+                self.reveal(next);
+                return;
+            }
+            self.commit(i);
             return;
         }
-        if col == 1 && !self.options[i].efforts.is_empty() {
+        if col == 3 {
+            self.staged_account = Some(i);
+            if self.before() && !self.provider_route().terminal {
+                self.model = None;
+                self.staged_effort = None;
+                self.step = 1;
+                self.reveal(1);
+                return;
+            }
+            self.commit(self.model.unwrap_or(self.provider));
+            return;
+        }
+        if col == 1 {
+            self.staged_effort = None;
             self.model = Some(i);
+        }
+        if col == 1 && self.options[i].efforts.len() > 1 {
             self.matches[2] = self.search(2);
             self.effort_start = self.options[..i].iter().map(|o| o.efforts.len()).sum();
             self.step = 2;
@@ -377,13 +650,26 @@ impl ModelPicker {
             self.reveal(2);
             return;
         }
-        let (model, effort) = if col == 2 {
-            let Some(m) = self.model else { return };
-            (m, self.options[m].efforts[i].0.clone())
-        } else {
-            (i, String::new())
-        };
+        if col == 2 {
+            self.staged_effort = Some(i);
+        }
+        if !self.before() && !self.accounts().is_empty() {
+            self.step = 3;
+            self.reveal(3);
+            return;
+        }
+        if let Some(m) = self.model {
+            self.commit(m);
+        }
+    }
+    fn commit(&mut self, model: usize) {
+        self.account = self.staged_account.map(|i| self.accounts()[i].id.clone());
         let o = &self.options[model];
+        let effort = o
+            .efforts
+            .get(self.staged_effort.unwrap_or_default())
+            .map(|e| e.0.clone())
+            .unwrap_or_default();
         self.selected = ModelSelection {
             provider: o.provider.clone(),
             model: o.model.clone(),
@@ -398,27 +684,77 @@ impl ModelPicker {
             self.close();
             return;
         }
-        self.step -= 1;
-        self.model = None;
+        self.step = self.previous(self.step);
+        self.staged_effort = None;
+        if self.step != 2 {
+            self.model = None;
+        }
+        if self.step == 0 || self.step == 3 {
+            self.staged_account = None;
+        }
         self.hover = None;
         self.press = None;
+    }
+    fn previous(&self, col: usize) -> usize {
+        match col {
+            1 if self.before() => 3,
+            2 => 1,
+            3 if !self.before() && !self.provider_route().terminal => {
+                if self
+                    .model
+                    .is_some_and(|m| self.options[m].efforts.len() > 1)
+                {
+                    2
+                } else {
+                    1
+                }
+            }
+            _ => 0,
+        }
+    }
+    fn columns(&self) -> Vec<usize> {
+        if self.compact {
+            return vec![self.step];
+        }
+        let mut columns = vec![0];
+        if let Some(next) = self.next_provider() {
+            columns.push(next);
+            if next == 3 && self.staged_account.is_some() && !self.provider_route().terminal {
+                columns.push(1);
+            }
+            if self
+                .model
+                .is_some_and(|i| self.options[i].efforts.len() > 1)
+            {
+                columns.push(2);
+            }
+            if next == 1
+                && self.model.is_some()
+                && self.provider_route().accounts.is_some()
+                && (self.step == 3 || self.staged_effort.is_some())
+            {
+                columns.push(3);
+            }
+        }
+        columns
     }
     fn position(&mut self, ctx: &UiContext<'_>) {
         let t = ctx.theme;
         let s = t.spacing;
         let margin = s.s2;
-        let view = self.viewport(ctx).inset(Insets::all(margin));
-        self.compact = self.narrow(ctx);
-        let count = if self.compact {
-            1
-        } else if self.model.is_some() {
-            3
+        let view = if ctx.compact {
+            self.viewport(ctx)
         } else {
-            2
+            self.viewport(ctx).inset(Insets::all(margin))
         };
+        self.compact = self.narrow(ctx);
+        let columns = self.columns();
+        let count = columns.len();
         let gap = if ctx.compact { s.touch_gap } else { s.s1 };
         let h = ctx.control_height();
-        let width = view.width.min(if self.compact {
+        let width = view.width.min(if ctx.compact {
+            view.width
+        } else if self.compact {
             s.s8 * 12. + s.s4
         } else {
             count as f32 * (s.s8 * 7. + s.s5) + s.s2 * (count - 1) as f32
@@ -428,8 +764,18 @@ impl ModelPicker {
         let below = (view.bottom() - anchor.bottom() - margin).max(0.);
         let high = above.max(below);
         // Size against the unfiltered catalog so that typing doesn't move the search field.
-        let row_height = |col| {
-            if col == 2 {
+        let details = [
+            self.brands
+                .iter()
+                .any(|b| !self.reason(0, b.first).is_empty()),
+            self.options.iter().any(|o| !o.reason.is_empty()),
+            true,
+            true,
+        ];
+        let row_height = |col: usize| {
+            if ctx.compact {
+                h
+            } else if details[col] {
                 h.max(t.type_scale.copy + t.type_scale.label + s.s5)
             } else {
                 h
@@ -439,23 +785,25 @@ impl ModelPicker {
             let n = match col {
                 0 => self.brands.len(),
                 1 => self.provider_size,
+                3 => self.accounts().len(),
                 _ => self.model.map_or(0, |m| self.options[m].efforts.len()),
             }
             .min(max_rows);
-            s.s2 * 2. + h + if col < 2 { h + gap } else { 0. } + n as f32 * (row_height(col) + gap)
+            s.s2 * 2. + h + if col != 2 { h + gap } else { 0. } + n as f32 * (row_height(col) + gap)
         };
         let fit = |rows| {
-            (0..count)
-                .map(|k| required(if self.compact { self.step } else { k }, rows))
+            columns
+                .iter()
+                .map(|&col| required(col, rows))
                 .fold(0., f32::max)
         };
         let target = fit(if self.compact { 6 } else { 7 });
-        let height = view.height.min(if high >= fit(2) {
+        let height = view.height.min(if !ctx.compact && high >= fit(2) {
             target.min(high)
         } else {
             target
         });
-        let y = if high < height {
+        let y = if ctx.compact || high < height {
             view.bottom() - height
         } else if above > below {
             anchor.y - margin - height
@@ -471,13 +819,12 @@ impl ModelPicker {
         self.popup = Some(panel);
         let w = (width - s.s2 * (count - 1) as f32) / count as f32;
         self.cards = std::array::from_fn(|_| Card::empty());
-        for k in 0..count {
-            let col = if self.compact { self.step } else { k };
+        for (k, col) in columns.into_iter().enumerate() {
             let rect = Rect::new(panel.x + k as f32 * (w + s.s2), panel.y, w, height);
             let inner = rect.inset(Insets::all(s.s2));
             let title = Rect::new(inner.x, inner.y, inner.width, h);
             let mut top = title.bottom() + gap;
-            let field = if col < 2 {
+            let field = if col != 2 {
                 let field = Rect::new(inner.x, top, inner.width, h);
                 top = field.bottom() + gap;
                 field
@@ -487,7 +834,7 @@ impl ModelPicker {
             let row_h = row_height(col);
             // Subtract local heights, not absolute coordinates. Fractional trigger
             // origins can otherwise round an exact row count down by one.
-            let available = inner.height - h - if col < 2 { h + gap } else { 0. };
+            let available = inner.height - h - if col != 2 { h + gap } else { 0. };
             let visible = ((available / (row_h + gap)).floor().max(0.)) as usize;
             let matches = &self.matches[col];
             let count = matches.len();
@@ -532,6 +879,7 @@ impl ModelPicker {
         match col {
             0 => &self.options[i].brand,
             1 => &self.options[i].name,
+            3 => &self.accounts()[i].name,
             _ => self
                 .model
                 .map_or("", |m| self.options[m].efforts[i].1.as_str()),
@@ -541,6 +889,10 @@ impl ModelPicker {
         match col {
             0 => self.options[i].provider == self.selected.provider,
             1 => self.current == Some(i),
+            3 => {
+                self.provider_route().provider == self.selected.provider
+                    && self.account() == Some(self.accounts()[i].id.as_str())
+            }
             _ => self.model.is_some_and(|m| {
                 Some(m) == self.current && self.options[m].efforts[i].0 == self.selected.effort
             }),
@@ -569,18 +921,53 @@ fn square(row: Rect, x: f32, size: f32) -> Rect {
 }
 impl ModelPicker {
     fn row_id(&self, col: usize, i: usize) -> WidgetId {
-        let index = if col == 2 { i + self.effort_start } else { i };
+        let index = match col {
+            2 => i + self.effort_start,
+            3 => {
+                i + self.options[..self.provider]
+                    .iter()
+                    .filter_map(|o| o.accounts.as_ref())
+                    .map(|a| a.rows.len())
+                    .sum::<usize>()
+            }
+            _ => i,
+        };
         self.ids[col][index]
     }
-    fn header(&self, col: usize) -> &str {
-        if self.compact && col > 0 {
-            if col == 1 {
-                "Back to providers"
-            } else {
-                "Back to models"
-            }
-        } else {
-            ["Provider", "Model", "Reasoning effort"][col]
+    fn header(&self, col: usize) -> &'static str {
+        ["Provider", "Model", "Reasoning effort", "Account"][col]
+    }
+    fn back_label(&self, col: usize) -> &'static str {
+        [
+            "Back to providers",
+            "Back to models",
+            "Back to effort",
+            "Back to accounts",
+        ][self.previous(col)]
+    }
+    fn detail(&self, col: usize, i: usize) -> &str {
+        let why = self.reason(col, i);
+        if !why.is_empty() {
+            return why;
+        }
+        match col {
+            3 => &self.accounts()[i].detail,
+            2 => self
+                .model
+                .map_or("", |m| self.options[m].efforts[i].2.as_str()),
+            _ => "",
+        }
+    }
+    fn continues(&self, col: usize, i: usize) -> bool {
+        if !self.reason(col, i).is_empty() {
+            return false;
+        }
+        let last = || !self.before() && !self.accounts().is_empty();
+        match col {
+            0 => !self.options[i].terminal || self.options[i].accounts.is_some(),
+            1 => self.options[i].efforts.len() > 1 || last(),
+            2 => last(),
+            _ => self.before() && !self.provider_route().terminal,
         }
     }
     fn paint_row(&self, c: &mut Canvas<'_>, ctx: &UiContext<'_>, col: usize, i: usize, r: Rect) {
@@ -613,7 +1000,7 @@ impl ModelPicker {
         let mut left = r.x + s.s2;
         let mut right = r.right() - s.s2;
         let ink = if selected { p.accent_ink } else { p.text };
-        if col == 0 || col == 1 && !self.options[i].efforts.is_empty() {
+        if self.continues(col, i) {
             right -= s.s4;
             draw_icon(
                 c,
@@ -637,7 +1024,9 @@ impl ModelPicker {
         }
         if col == 0 {
             let at = square(r, left, s.s5);
-            if let Some(mark) = self
+            if let Some(symbol) = self.options[i].symbol {
+                draw_icon(c, at, symbol, t.input_border_width(), ink);
+            } else if let Some(mark) = self
                 .brands
                 .binary_search_by_key(&i, |b| b.first)
                 .ok()
@@ -682,16 +1071,44 @@ impl ModelPicker {
             }
             left += s.s6 + s.s2;
         }
-        let mut text = Rect::new(left, r.y, (right - left).max(0.), r.height);
-        if col == 2 {
-            if let Some(m) = self.model {
-                let detail = &self.options[m].efforts[i].2;
-                if !detail.is_empty() {
-                    text.y += s.s2;
-                    caption(c, text, detail, t.type_scale.label, p.muted, false, t);
-                    text.y -= s.s4;
-                }
+        if col == 3 && !self.accounts()[i].usage.is_empty() {
+            let bars = &self.accounts()[i].usage;
+            let width = (s.s8 + s.s2).min((right - left) / 4.);
+            let percent = t.type_scale.label * 3.;
+            let x = right - width - percent - s.s1;
+            for (n, value) in bars.iter().enumerate() {
+                let line = t.type_scale.label + s.s1;
+                let y = r.center().y + (n as f32 - (bars.len() - 1) as f32 * 0.5) * line;
+                let track = Rect::new(x, y - s.s0_5, width, s.s1);
+                let radius = CornerRadii::all(s.s0_5);
+                c.fill_rounded_rect(track, radius, p.border);
+                c.fill_rounded_rect(
+                    Rect {
+                        width: width * f32::from(*value) / 100.,
+                        ..track
+                    },
+                    radius,
+                    p.muted,
+                );
+                caption(
+                    c,
+                    Rect::new(x + width + s.s1, y - line / 2., percent, line),
+                    &format!("{value}%"),
+                    t.type_scale.label,
+                    p.text,
+                    false,
+                    t,
+                );
             }
+            right = x - s.s1;
+        }
+        let mut text = Rect::new(left, r.y, (right - left).max(0.), r.height);
+        let detail = self.detail(col, i);
+        if !detail.is_empty() {
+            let offset = (t.type_scale.copy + t.type_scale.label + s.s1) / 4.;
+            text.y += offset;
+            caption(c, text, detail, t.type_scale.label, p.muted, false, t);
+            text.y -= 2. * offset;
         }
         let size = t.type_scale.copy;
         caption(c, text, self.text(col, i), size, ink, false, t);
@@ -723,6 +1140,16 @@ impl Widget for ModelPicker {
     fn layout(&mut self, mut r: Rect, ctx: &UiContext<'_>) -> LayoutNode {
         r.height = r.height.min(ctx.control_height());
         self.control.bounds = r;
+        for brand in &mut self.brands {
+            if self.options[brand.first].provider == self.selected.provider {
+                if let Some(mark) = &mut brand.trigger {
+                    mark.layout(
+                        square(r, r.x + ctx.theme.spacing.s2, ctx.theme.spacing.s4),
+                        ctx,
+                    );
+                }
+            }
+        }
         let disabled = self.control.disabled || self.options.is_empty();
         let mut node = LayoutNode::new(self.id(), "Model picker", WidgetRole::Control, r)
             .with_semantics(
@@ -740,7 +1167,7 @@ impl Widget for ModelPicker {
             self.position(ctx);
         }
         let mut nodes = Vec::new();
-        for col in 0..3 {
+        for col in 0..4 {
             let card = &self.cards[col];
             if card.rect.is_empty() {
                 continue;
@@ -749,24 +1176,36 @@ impl Widget for ModelPicker {
                 nodes.push(
                     LayoutNode::new(
                         self.back_id,
-                        self.header(col),
+                        self.back_label(col),
                         WidgetRole::Control,
                         card.title,
                     )
-                    .with_semantics(Semantics::new(AccessRole::Button).named(self.header(col))),
+                    .with_semantics(Semantics::new(AccessRole::Button).named(self.back_label(col))),
                 );
             }
-            if col < 2 {
+            if col != 2 {
                 let cx = self.field_ctx(col, ctx);
                 nodes.push(self.fields[col].layout(card.field, &cx));
             }
             for &(i, row) in &card.rows {
                 let caption = self.text(col, i);
+                let mut description = self.detail(col, i).to_string();
+                if col == 3 {
+                    for percent in &self.accounts()[i].usage {
+                        description.push_str(&format!(" {percent}%"));
+                    }
+                }
                 nodes.push(
                     LayoutNode::new(self.row_id(col, i), caption, WidgetRole::Control, row)
                         .with_semantics(
                             Semantics::new(AccessRole::ListBoxOption)
                                 .named(caption)
+                                .described(description)
+                                .disabled(!self.reason(col, i).is_empty())
+                                .with_place(
+                                    self.matches[col].binary_search(&i).unwrap_or_default() + 1,
+                                    self.matches[col].len(),
+                                )
                                 .selected(self.chosen(col, i)),
                         ),
                 );
@@ -820,13 +1259,30 @@ impl Widget for ModelPicker {
             p.field_border(self.control.hovered),
         );
         self.control.focus(c, ctx);
-        draw_icon(
-            c,
-            square(r, r.x + s.s2, s.s4),
-            IconName::Sparkles,
-            t.input_border_width(),
-            ink,
-        );
+        let at = square(r, r.x + s.s2, s.s4);
+        if let Some(brand) = self
+            .brands
+            .iter()
+            .find(|b| self.options[b.first].provider == self.selected.provider)
+        {
+            let route = &self.options[brand.first];
+            if let Some(symbol) = route.symbol {
+                draw_icon(c, at, symbol, t.input_border_width(), ink);
+            } else if let Some(mark) = &brand.trigger {
+                mark.paint(c, ctx);
+            } else {
+                label(
+                    c,
+                    at,
+                    &route.brand.chars().take(1).collect::<String>(),
+                    t.type_scale.label,
+                    ink,
+                    true,
+                );
+            }
+        } else {
+            draw_icon(c, at, IconName::Sparkles, t.input_border_width(), ink);
+        }
         let center = r.inset(Insets::symmetric(s.s8, 0.));
         let size = t.type_scale.copy;
         caption(c, center, &self.caption(), size, ink, false, t);
@@ -844,10 +1300,25 @@ impl Widget for ModelPicker {
             if card.rect.is_empty() {
                 continue;
             }
-            let radius = CornerRadii::all(t.radii.xl);
+            let radius = if ctx.compact {
+                CornerRadii {
+                    top_left: t.radii.xl,
+                    top_right: t.radii.xl,
+                    ..CornerRadii::all(0.)
+                }
+            } else {
+                CornerRadii::all(t.radii.xl)
+            };
             c.draw_elevation_shadow(card.rect, radius, 3, t.mode);
             c.fill_rounded_rect(card.rect, radius, p.surface_overlay);
             c.stroke_rounded_rect(card.rect, radius, t.border_width(), p.border);
+            if ctx.compact {
+                c.fill_rounded_rect(
+                    Rect::new(card.rect.center().x - s.s4, card.rect.y + s.s1, s.s8, s.s1),
+                    CornerRadii::all(s.s0_5),
+                    p.muted,
+                );
+            }
             let mut title = card.title.inset(Insets::symmetric(s.s2, 0.));
             if self.compact && col > 0 {
                 if self.press == Some(Hit::Back) || self.hover == Some(Hit::Back) {
@@ -865,7 +1336,7 @@ impl Widget for ModelPicker {
             }
             let size = t.type_scale.copy;
             caption(c, title, self.header(col), size, p.text, false, t);
-            if col < 2 {
+            if col != 2 {
                 self.fields[col].paint(c, &self.field_ctx(col, ctx));
             }
             if card.count == 0 {
@@ -922,11 +1393,11 @@ impl Widget for ModelPicker {
             self.close();
             return EventResponse::HANDLED_REPAINT;
         }
-        for col in 0..3 {
+        for col in 0..4 {
             if self.cards[col].rect.is_empty() {
                 continue;
             }
-            if col < 2 && target == self.fields[col].id() {
+            if col != 2 && target == self.fields[col].id() {
                 self.step = col;
                 let cx = self.field_ctx(col, ctx);
                 let response = self.fields[col].handle_accessibility_action(target, action, &cx);
@@ -987,13 +1458,12 @@ impl Widget for ModelPicker {
                 match key {
                     Key::Escape => self.close(),
                     Key::Tab => {
+                        let columns = self.columns();
+                        let pos = columns.iter().position(|v| *v == col).unwrap_or_default();
                         if modifiers.shift && col > 0 {
-                            self.step -= 1
-                        } else if !modifiers.shift
-                            && !self.compact
-                            && col < if self.model.is_some() { 2 } else { 1 }
-                        {
-                            self.step += 1
+                            self.back()
+                        } else if !modifiers.shift && pos + 1 < columns.len() {
+                            self.step = columns[pos + 1];
                         } else {
                             self.close();
                             return EventResponse {
@@ -1002,7 +1472,9 @@ impl Widget for ModelPicker {
                             };
                         }
                     }
-                    Key::ArrowLeft if col == 2 || col == 1 && self.fields[1].value().is_empty() => {
+                    Key::ArrowLeft
+                        if col == 2 || col != 0 && self.fields[col].value().is_empty() =>
+                    {
                         self.back()
                     }
                     Key::ArrowDown | Key::ArrowUp | Key::Home | Key::End => {
@@ -1019,13 +1491,14 @@ impl Widget for ModelPicker {
                         self.hover = None;
                     }
                     Key::Enter | Key::ArrowRight
-                        if *key == Key::Enter || col < 2 && self.fields[col].value().is_empty() =>
+                        if *key == Key::Enter
+                            || col != 2 && self.fields[col].value().is_empty() =>
                     {
                         if let Some(&i) = list.get(index) {
                             self.choose(col, i);
                         }
                     }
-                    _ if col < 2 => return self.field_event(col, e, ctx),
+                    _ if col != 2 => return self.field_event(col, e, ctx),
                     _ => {}
                 }
             }
@@ -1038,7 +1511,7 @@ impl Widget for ModelPicker {
                     self.close();
                     return handled;
                 }
-                for col in 0..2 {
+                for col in [0, 1, 3] {
                     if self.cards[col].field.contains_half_open(*pos) {
                         self.step = col;
                         self.field_event(col, e, ctx);
@@ -1059,13 +1532,13 @@ impl Widget for ModelPicker {
                             Hit::Row(col, i) => self.choose(col, i),
                         }
                     }
-                } else if self.step < 2 {
+                } else if self.step != 2 {
                     self.field_event(self.step, e, ctx);
                 }
             }
             Event::PointerMove(pos) => {
                 self.hover = self.hit(*pos);
-                if self.step < 2 {
+                if self.step != 2 {
                     self.field_event(self.step, e, ctx);
                 }
             }
@@ -1090,7 +1563,7 @@ impl Widget for ModelPicker {
                     }
                 }
             }
-            _ if self.step < 2 => return self.field_event(self.step, e, ctx),
+            _ if self.step != 2 => return self.field_event(self.step, e, ctx),
             _ => return EventResponse::IGNORED,
         }
         handled

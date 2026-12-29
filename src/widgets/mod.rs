@@ -638,7 +638,7 @@ pub use media_player::{MediaPlayer, MediaPlayerEvent};
 pub use menu::{Menu, MenuButton, MenuItem};
 pub use message_bubble::{BubbleGroup, BubbleSide, MessageBubble};
 pub use message_envelope::{DeliveryField, EnvelopeEvent, MessageEnvelope};
-pub use model_picker::{ModelPicker, ModelRoute, ModelSelection};
+pub use model_picker::{AccountStep, ModelAccount, ModelPicker, ModelRoute, ModelSelection};
 pub use mouse_area::{Hover, MouseAction, MouseArea, Opaque};
 pub use nav_strip::{NavIntent, NavItem, NavStrip};
 pub use navigation::{

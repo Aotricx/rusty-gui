@@ -178,3 +178,105 @@ fn widths_follow_the_spacing_tokens() {
     assert_eq!(width(1.), 240.);
     assert_eq!(width(2.), 480.);
 }
+
+#[test]
+fn touch_sheet_ends_at_viewport_and_one_effort_finishes_the_choice() {
+    for light in [true, false] {
+        for (width, compact) in [(920, false), (320, true), (390, true)] {
+            let mut h = sample(compact, light, width);
+            h.widget.set_options(vec![
+                ModelRoute::new("one", "Atlas", "a", "Small").effort("low", "Low", ""),
+            ]);
+            click(&mut h, "Model picker");
+            let bounds = find(&h.layout(), "Listbox").unwrap();
+            if compact {
+                assert_eq!(bounds.bottom(), 520.);
+                assert_eq!(find(&h.layout(), "Atlas").unwrap().height, 44.);
+                click(&mut h, "Atlas");
+            }
+            click(&mut h, "Small");
+            assert_eq!(
+                h.widget.take_changed().map(|v| v.effort),
+                Some("low".into())
+            );
+        }
+    }
+}
+
+#[test]
+fn scope_and_unavailable_rows_can_be_explored_without_an_extra_confirmation() {
+    for compact in [false, true] {
+        for light in [false, true] {
+            let mut h = sample(compact, light, if compact { 320 } else { 860 });
+            h.widget.set_options(vec![
+                ModelRoute::new("one", "Atlas", "", "Atlas")
+                    .provider_only()
+                    .unavailable("Offline"),
+                ModelRoute::new("all", "All providers", "", "All providers")
+                    .provider_only()
+                    .with_symbol(IconName::People),
+            ]);
+            click(&mut h, "Model picker");
+            click(&mut h, "Atlas");
+            key(&mut h, Key::Enter);
+            assert!(h.widget.take_changed().is_none());
+            assert!(h.audit().is_empty(), "{:?}", h.audit());
+            key(&mut h, Key::ArrowDown);
+            key(&mut h, Key::Enter);
+            assert_eq!(h.widget.take_changed().unwrap().provider, "all");
+        }
+    }
+}
+
+#[test]
+fn account_search_and_back_keep_the_choice_atomic() {
+    for step in [AccountStep::AfterProvider, AccountStep::Last] {
+        for compact in [false, true] {
+            for light in [false, true] {
+                let mut h = sample(compact, light, if compact { 390 } else { 1000 });
+                h.widget.set_options(vec![
+                    ModelRoute::new("one", "Atlas", "a", "Small")
+                        .effort("low", "Low", "")
+                        .effort("high", "High", "")
+                        .with_accounts(
+                            step,
+                            vec![
+                                ModelAccount::new("a", "Home", "Personal")
+                                    .usage(80)
+                                    .usage(25),
+                                ModelAccount::new("b", "Studio", "Team").unavailable("Signed out"),
+                                ModelAccount::new("c", "Work", "Team").usage(47),
+                            ],
+                            "a",
+                        ),
+                    ModelRoute::new("one", "Atlas", "b", "Large").unavailable("Not installed"),
+                ]);
+                click(&mut h, "Model picker");
+                click(&mut h, "Atlas");
+                let model = |h: &mut Host| {
+                    click(h, "Large");
+                    assert!(h.widget.take_changed().is_none());
+                    click(h, "Small");
+                    click(h, "High");
+                };
+                if step == AccountStep::Last {
+                    model(&mut h);
+                }
+                assert!(h.audit().is_empty(), "{:?}", h.audit());
+                click(&mut h, "Studio");
+                assert!(h.widget.take_changed().is_none());
+                assert_eq!(h.widget.account(), Some("a"));
+                key(&mut h, Key::ArrowLeft);
+                key(&mut h, Key::Enter);
+                h.dispatch(&Event::TextInput("work".into()));
+                assert!(find(&h.layout(), "Studio").is_none());
+                key(&mut h, Key::Enter);
+                if step == AccountStep::AfterProvider {
+                    model(&mut h);
+                }
+                assert_eq!(h.widget.take_changed().unwrap().effort, "high");
+                assert_eq!(h.widget.account(), Some("c"));
+            }
+        }
+    }
+}
