@@ -82,6 +82,9 @@ fn line(c: &mut Canvas<'_>, t: &Theme, r: Rect, words: &str, px: f32, color: Col
         weight,
         r.width,
     );
+    // A row lower than the line would cut the tails of its letters.
+    let short = (px * 1.4 - r.height).max(0.);
+    let r = r.inset(Insets::symmetric(0., -short * 0.5));
     text(c, t, r, words, (px, weight), color, align);
 }
 fn label(c: &mut Canvas<'_>, t: &Theme, r: Rect, words: &str) {
@@ -111,7 +114,7 @@ impl Panel<'_> {
         let align = if small { 0.5 } else { 0. };
         let r = self.r;
         let h = if small { s.s6 } else { s.s8 };
-        let gap = s.s1;
+        let gap = if small { 0. } else { s.s1 };
         let cap = ((r.height - h - 2. * gap) * 0.5).min(s.s4);
         line(c, t, row(r, 0., cap), &a.title, f.label, p.muted, align);
         line(
