@@ -22,6 +22,7 @@ report!(
 );
 impl Feed for Bank {
     const NAME: &'static str = "Printer farm";
+    const FILLS: bool = false;
     fn replace(&mut self, mut data: Self) {
         data.previous = data
             .jobs

@@ -89,14 +89,7 @@ impl Feed for GreenhouseReport {
             );
         }
     }
-    fn picture(
-        &self,
-        c: &mut Canvas<'_>,
-        r: Rect,
-        ink: Tones<'_>,
-        [water, open, light, mist]: [f32; 4],
-        size: GlanceSize,
-    ) {
+    fn around(&self, c: &mut Canvas<'_>, r: Rect, ink: Tones<'_>, size: GlanceSize) {
         if size == GlanceSize::Large {
             let t = ink.t;
             let s = t.spacing;
@@ -111,6 +104,15 @@ impl Feed for GreenhouseReport {
                 1.,
             );
         }
+    }
+    fn picture(
+        &self,
+        c: &mut Canvas<'_>,
+        r: Rect,
+        ink: Tones<'_>,
+        [water, open, light, mist]: [f32; 4],
+        _: GlanceSize,
+    ) {
         let mut f = field(c, r, 152., 110.);
         f.o.y += f.scale * 7.;
         let frame = ink.steel(0.6);

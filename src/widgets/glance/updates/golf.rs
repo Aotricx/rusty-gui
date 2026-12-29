@@ -169,7 +169,14 @@ impl Feed for HoleReport {
         }
         f.dot(end.0, end.1, 6., ink.night().with_alpha(0.4));
         f.dot(end.0, end.1, 3.4, ink.white());
-        let wind = (-half + 11., 12.);
+        // Far enough down the diagonal that a very round corner leaves the arrow whole.
+        let reach = 8. * f.scale + ink.t.spacing.s0_5;
+        let mut down = 12. * f.scale;
+        while past_corner(r, ink.t, down, reach) > down && down < r.height * 0.5 {
+            down += 1.;
+        }
+        let down = down / f.scale;
+        let wind = (-half + down.max(11.), down);
         f.dot(wind.0, wind.1, 8., ink.t.palette.surface);
         f.stamp(
             "M0 6 L-4 -5 L0 -3 L4 -5 Z",

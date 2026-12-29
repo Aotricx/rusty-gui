@@ -16,9 +16,17 @@ struct Reading {
 
 trait Feed {
     const NAME: &'static str;
+    /// The picture fills its place, so its corners follow those of the card. One of single
+    /// things on the card keeps its own.
+    const FILLS: bool = true;
     fn reading(&self) -> Reading;
     fn targets(&self) -> [f32; 4];
     fn picture(&self, c: &mut Canvas<'_>, r: Rect, ink: Tones<'_>, now: [f32; 4], size: GlanceSize);
+    /// The part of `r` with the rounded picture. [`Feed::around`] writes beside it.
+    fn frame(&self, r: Rect, _: &Theme, _: GlanceSize) -> Rect {
+        r
+    }
+    fn around(&self, _: &mut Canvas<'_>, _: Rect, _: Tones<'_>, _: GlanceSize) {}
     fn interval(&self) -> Option<f32> {
         None
     }
@@ -86,6 +94,19 @@ fn line(c: &mut Canvas<'_>, t: &Theme, r: Rect, words: &str, px: f32, color: Col
     let short = (px * 1.4 - r.height).max(0.);
     let r = r.inset(Insets::symmetric(0., -short * 0.5));
     text(c, t, r, words, (px, weight), color, align);
+}
+/// How far from the side of the picture `r` the middle of a round thing has to stay so that the
+/// rounded corner does not cut it. `up` is how far it is from the top or the bottom.
+fn past_corner(r: Rect, t: &Theme, up: f32, reach: f32) -> f32 {
+    let corner = CornerRadii::all(t.radii.xxl)
+        .inner(GlanceCard::margin(t))
+        .top_left
+        .min(r.width.min(r.height) * 0.5);
+    let (free, down) = (corner - reach, (corner - up).max(0.));
+    if free <= down {
+        return corner.max(reach);
+    }
+    (corner - (free * free - down * down).sqrt()).max(reach)
 }
 fn label(c: &mut Canvas<'_>, t: &Theme, r: Rect, words: &str) {
     let p = &t.palette;
@@ -246,9 +267,15 @@ impl Plan {
             return;
         }
         let ink = Tones::new(t, card);
-        card.paint_picture(c, self.scene, [], t, |c, r| {
-            data.picture(c, r, ink, now, size)
-        });
+        let frame = data.frame(self.scene, t, size);
+        if F::FILLS {
+            card.paint_picture(c, frame, [], t, |c, r| data.picture(c, r, ink, now, size));
+        } else {
+            c.push_clip(frame);
+            data.picture(c, frame, ink, now, size);
+            c.pop_clip();
+        }
+        data.around(c, self.scene, ink, size);
         data.caption(
             c,
             Panel {

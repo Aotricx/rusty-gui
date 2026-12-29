@@ -130,6 +130,73 @@ impl Feed for SurfReport {
             )
         })
     }
+    fn frame(&self, r: Rect, t: &Theme, size: GlanceSize) -> Rect {
+        if size != GlanceSize::Large {
+            return r;
+        }
+        let s = t.spacing;
+        let top = s.s8 + s.s3;
+        row(r, top, r.height - top - s.s6)
+    }
+    /// High and low water above the picture, the hours below it.
+    fn around(&self, c: &mut Canvas<'_>, r: Rect, ink: Tones<'_>, size: GlanceSize) {
+        let Some([lo, hi]) = self.extremes().filter(|_| size == GlanceSize::Large) else {
+            return;
+        };
+        let t = ink.t;
+        let s = t.spacing;
+        let p = &t.palette;
+        let hours = self.hours.max(1) as f32;
+        let plot = self.frame(r, t, size);
+        let sea = ink.of(0, [0.5, 0.68], 0.16);
+        let foam = ink.of(2, [0.46, 0.82], 0.12);
+        let n = 4;
+        let w = r.width / (n + 1) as f32;
+        for i in 0..=n {
+            let k = i as f32 / n as f32;
+            let x = (r.x + k * r.width - w * 0.5).clamp(r.x, r.right() - w);
+            // The first and the last hour stand at the edges of the picture.
+            let align = match i {
+                0 => 0.,
+                i if i == n => 1.,
+                _ => 0.5,
+            };
+            line(
+                c,
+                t,
+                Rect::new(x, plot.bottom(), w, s.s6),
+                &self.time(k * hours),
+                t.type_scale.label,
+                p.muted,
+                align,
+            );
+        }
+        let ends = [("High", hi, foam), ("Low", lo, sea)];
+        for (i, (name, (k, v), color)) in ends.into_iter().enumerate() {
+            let w = r.width * 0.5;
+            let info = Rect::new(r.x + i as f32 * w, r.y, w, plot.y - r.y);
+            c.fill_circle(Point::new(info.x + s.s2, info.y + s.s2), s.s1, color);
+            let details = col(info, s.s4, w - s.s4);
+            line(
+                c,
+                t,
+                row(details, 0., s.s4),
+                &format!("{name} · {}", self.time(k * hours)),
+                t.type_scale.label,
+                p.muted,
+                0.,
+            );
+            line(
+                c,
+                t,
+                row(details, s.s4, s.s6),
+                &format!("{v:.2} m"),
+                t.type_scale.copy_lg,
+                p.text,
+                0.,
+            );
+        }
+    }
     fn picture(
         &self,
         c: &mut Canvas<'_>,
@@ -146,11 +213,8 @@ impl Feed for SurfReport {
         let foam = ink.of(2, [0.46, 0.82], 0.12);
         let gold = ink.of(3, [0.54, 0.81], 0.13);
         let hours = self.hours.max(1) as f32;
-        let top = if large { s.s8 + s.s3 } else { 0. };
-        let bottom = if large { s.s6 } else { 0. };
-        let plot = row(r, top, r.height - top - bottom);
-        let mut f = Field::new(c, plot, 100.);
-        let half = plot.width / f.scale * 0.5;
+        let mut f = Field::new(c, r, 100.);
+        let half = r.width / f.scale * 0.5;
         let x = |k: f32| (k * 2. - 1.) * half;
         f.rect([-half, 0., half * 2., 100.], 0., sea.with_alpha(0.08));
         if let Some([lo, hi]) = self.extremes() {
@@ -171,29 +235,6 @@ impl Feed for SurfReport {
                 let k = i as f32 / n as f32;
                 let u = x(k);
                 f.line((u, 0.), (u, 100.), 0.6, p.muted.with_alpha(0.3));
-                if large {
-                    let w = r.width / (n + 1) as f32;
-                    let tick = Rect::new(
-                        (r.x + k * r.width - w * 0.5).clamp(r.x, r.right() - w),
-                        plot.bottom(),
-                        w,
-                        bottom,
-                    );
-                    line(
-                        f.c,
-                        t,
-                        tick,
-                        &self.time(k * hours),
-                        t.type_scale.label,
-                        p.muted,
-                        // The first and the last hour stand at the edges of the picture.
-                        match i {
-                            0 => 0.,
-                            i if i == n => 1.,
-                            _ => 0.5,
-                        },
-                    );
-                }
             }
             if let Some(mut curve) = (0..=80)
                 .map(|i| {
@@ -207,32 +248,7 @@ impl Feed for SurfReport {
                 f.poly(&curve, sea.with_alpha(0.28));
             }
             if large {
-                for (i, (name, (k, v), color)) in [("High", hi, foam), ("Low", lo, sea)]
-                    .into_iter()
-                    .enumerate()
-                {
-                    let w = r.width * 0.5;
-                    let info = Rect::new(r.x + i as f32 * w, r.y, w, top);
-                    f.c.fill_circle(Point::new(info.x + s.s2, info.y + s.s2), s.s1, color);
-                    let details = col(info, s.s4, w - s.s4);
-                    line(
-                        f.c,
-                        t,
-                        row(details, 0., s.s4),
-                        &format!("{name} · {}", self.time(k * hours)),
-                        t.type_scale.label,
-                        p.muted,
-                        0.,
-                    );
-                    line(
-                        f.c,
-                        t,
-                        row(details, s.s4, s.s6),
-                        &format!("{v:.2} m"),
-                        t.type_scale.copy_lg,
-                        p.text,
-                        0.,
-                    );
+                for ((k, v), color) in [(hi, foam), (lo, sea)] {
                     f.dot(x(k), y(v), 3.3, p.surface);
                     f.dot(x(k), y(v), 2.1, color);
                 }
@@ -246,7 +262,7 @@ impl Feed for SurfReport {
                     let w = s.s8 * 2. + s.s3;
                     let pos = Rect::new(
                         (f.at(u, 0.).x - w * 0.5).clamp(r.x, r.right() - w),
-                        plot.y + s.s1,
+                        r.y + s.s1,
                         w,
                         s.s5,
                     );

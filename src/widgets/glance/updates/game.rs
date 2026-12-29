@@ -179,7 +179,9 @@ impl Feed for GameReport {
         let large = size == GlanceSize::Large;
         let inset = if large { s.s3 } else { s.s2 };
         let h = if large { s.s2 } else { s.s1 };
-        let bar = Rect::new(r.x + inset, r.bottom() - inset - h, r.width - inset * 2., h);
+        let side = past_corner(r, t, inset + h * 0.5, h * 0.5 + s.s0_5) - h * 0.5;
+        let side = side.max(inset);
+        let bar = Rect::new(r.x + side, r.bottom() - inset - h, r.width - side * 2., h);
         let room = bar.y - r.y;
         let high = room.min(r.width / 1.42);
         let board = row(r, (room - high) * 0.5, high);

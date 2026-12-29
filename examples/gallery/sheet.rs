@@ -46,7 +46,8 @@ impl Widget for Sample {
 }
 
 /// Opens a window with the samples, or one of them, or renders a picture:
-/// `--widget NAME`, `--snapshot FILE`, `--light`, `--compact`, `--reduced`, `--width N`, `--at MS`.
+/// `--widget NAME`, `--snapshot FILE`, `--light`, `--compact`, `--reduced`, `--round` for the roundest corners, `--width N`,
+/// `--at MS`.
 #[allow(dead_code)]
 pub fn run(title: &str, samples: &Samples) -> Result<(), Box<dyn std::error::Error>> {
     run_wide(title, samples, 560)
@@ -71,6 +72,7 @@ pub fn run_wide<F: Fn() -> Box<dyn Widget>>(
             "--light" => theme = Theme::default_light(),
             "--compact" => compact = true,
             "--reduced" => theme.motion.reduced = true,
+            "--round" => theme.radii = Radii::from_factor(2.),
             _ => return Err(format!("Unknown argument {arg}").into()),
         }
     }

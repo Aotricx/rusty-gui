@@ -18,6 +18,7 @@ report!(
 );
 impl Feed for WindReport {
     const NAME: &'static str = "Wind";
+    const FILLS: bool = false;
     fn targets(&self) -> [f32; 4] {
         let (s, c) = if self.from.is_finite() {
             self.from.to_radians().sin_cos()

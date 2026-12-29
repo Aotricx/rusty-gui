@@ -44,6 +44,7 @@ impl KitchenScale {
 }
 impl Feed for ScaleReading {
     const NAME: &'static str = "Kitchen scale";
+    const FILLS: bool = false;
     fn action(&self) -> Option<&'static str> {
         self.grams.is_finite().then_some("Tare")
     }

@@ -255,3 +255,45 @@ fn the_twelfth_printer_moves_and_reports_its_own_time() {
     assert!(h.widget.wants_tick());
     assert!(says(&mut h, "12 min") && says(&mut h, "75 %"));
 }
+
+#[test]
+fn the_roundest_corners_leave_the_hours_and_light_level_whole() {
+    let mut surf = TideSurf::new(SurfReport {
+        tide_m: vec![0.5, 2., 1.],
+        start_hour: 6,
+        hours: 12,
+        now: 0.5,
+        waves_m: 0.,
+        period_s: 11,
+        wind: "NW 9 kn".into(),
+        best: 2.0..4.0,
+    });
+    // The last hour stands under a corner of the plot.
+    surf.set_size(Some(GlanceSize::Large));
+    same_with_round_corners(surf, 231, 248);
+    let mut greenhouse = Greenhouse::new(GreenhouseReport {
+        celsius: 24.,
+        humidity: 60,
+        soil: 50,
+        lux: 12_000,
+        vents: 70,
+    });
+    greenhouse.set_size(Some(GlanceSize::Large));
+    same_with_round_corners(greenhouse, 21, 35);
+}
+/// Compares the right half of rows `top..bottom` between the usual and the roundest corners.
+fn same_with_round_corners<W: Widget>(widget: W, top: usize, bottom: usize) {
+    let mut h = mount(widget);
+    h.theme.motion.reduced = true;
+    let mut rows = |factor| {
+        h.theme.radii = Radii::from_factor(factor);
+        h.layout();
+        let picture = h.render();
+        let line = picture.data.len() / picture.height as usize;
+        // The outermost points hold the edge of the card itself, which does change.
+        (top..bottom)
+            .flat_map(|y| picture.data[y * line + line / 2..(y + 1) * line - line / 24].to_vec())
+            .collect::<Vec<_>>()
+    };
+    assert!(rows(1.) == rows(2.), "a corner cuts what stands beside it");
+}
