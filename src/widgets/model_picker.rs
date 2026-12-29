@@ -436,19 +436,30 @@ impl ModelPicker {
             };
         };
         let o = &self.options[i];
-        if o.terminal && o.accounts.is_some() {
-            if let Some(row) = o.accounts.as_ref().and_then(|a| {
+        let account = self
+            .options
+            .iter()
+            .find(|route| route.provider == o.provider)
+            .and_then(|route| route.accounts.as_ref())
+            .and_then(|a| {
                 a.rows
                     .iter()
                     .find(|r| Some(r.id.as_str()) == self.account())
-            }) {
-                return row.name.clone();
-            }
-        }
-        match o.efforts.iter().find(|v| v.0 == self.selected.effort) {
+            });
+        let mut caption = match o.efforts.iter().find(|v| v.0 == self.selected.effort) {
             Some(v) => format!("{} · {}", o.name, v.1),
             None => o.name.clone(),
+        };
+        if let Some(row) = account {
+            if o.terminal {
+                return row.name.clone();
+            }
+            if !row.id.is_empty() {
+                caption.push_str(" · ");
+                caption.push_str(&row.name);
+            }
         }
+        caption
     }
     fn viewport(&self, ctx: &UiContext<'_>) -> Rect {
         let s = ctx.theme.spacing;

@@ -276,6 +276,7 @@ fn account_search_and_back_keep_the_choice_atomic() {
                 }
                 assert_eq!(h.widget.take_changed().unwrap().effort, "high");
                 assert_eq!(h.widget.account(), Some("c"));
+                assert!(format!("{:?}", h.layout().semantics).contains("Work"));
             }
         }
     }
