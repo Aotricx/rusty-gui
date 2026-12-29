@@ -479,16 +479,23 @@ impl ChessClock {
         } else {
             1.
         };
-        self.paint_board(c, r, ink, k);
+        self.paint_board(c, r, ink, k, None);
     }
-    pub(super) fn paint_board(&self, c: &mut Canvas<'_>, r: Rect, ink: Tones<'_>, k: f32) {
+    pub(super) fn paint_board(
+        &self,
+        c: &mut Canvas<'_>,
+        r: Rect,
+        ink: Tones<'_>,
+        k: f32,
+        spectator: Option<Rect>,
+    ) {
         let table = [
             (0., ink.of(1, [0.8, 0.2], 0.03)),
             (0.4, ink.of(1, [0.87, 0.27], 0.03)),
             (1., ink.of(1, [0.8, 0.21], 0.035)),
         ];
         fade(c, r, 0., &table);
-        let mut f = Field::new(c, r, 100.);
+        let mut f = Field::new(c, spectator.unwrap_or(r), 100.);
         // The shadow of the board, its edge, and the board.
         f.light((0., 91.), [82., 12.], ink.night(), 0.6);
         let corner = |x: f32, y: f32| see(x, y);
@@ -521,6 +528,20 @@ impl ChessClock {
             }
             f.poly(&quad, color);
         }
+        if let Some([from, to]) = self.last.filter(|_| spectator.is_some() && self.known()) {
+            let center = |square| {
+                let (x, y) = self.place_of(square);
+                see(x - 3.5, y + 0.5)
+            };
+            let a = center(from);
+            let b = center(to);
+            let mark = ink.of(0, [0.43, 0.39], 0.18);
+            f.line(a, b, 3., ink.white());
+            f.line(a, b, 1.7, mark);
+            f.dot(a.0, a.1, 3.5, ink.white());
+            f.dot(a.0, a.1, 2.5, mark);
+            f.dot(b.0, b.1, 6., mark);
+        }
         // What stands behind is drawn first.
         let mut pieces: Vec<_> = (0..64)
             .filter_map(|i| {
@@ -542,6 +563,19 @@ impl ChessClock {
             let one = 15.2 * NEAR / (NEAR + y);
             stand(&mut f, (o, one, lift), piece, self.turned, &ink);
         }
+    }
+    pub(super) fn pawn(c: &mut Canvas<'_>, r: Rect, side: ChessSide, ink: Tones<'_>) {
+        let mut f = Field::new(c, r, 24.);
+        stand(
+            &mut f,
+            ((0., 21.), 21., 0.),
+            Piece {
+                kind: Kind::Pawn,
+                black: side == ChessSide::Black,
+            },
+            false,
+            &ink,
+        );
     }
     /// The left front corner of a field on the table: across and away from who looks.
     fn place_of(&self, field: usize) -> (f32, f32) {

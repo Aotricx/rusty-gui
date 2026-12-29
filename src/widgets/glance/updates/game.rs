@@ -7,7 +7,7 @@ pub struct GameReport {
     phase: f32,
 }
 impl GameReport {
-    /// Uses a snapshot of the clock. Positive scores in pawns favour White.
+    /// Uses a snapshot of the clock. Positive scores in pawns favor White.
     pub fn new(clock: ChessClock, score: f32) -> Self {
         Self {
             clock,
@@ -49,36 +49,153 @@ impl Feed for GameReport {
             )
         };
         Reading {
-            title: format!("{player} to move"),
-            value: format!("{white} · {black}"),
-            note: score,
-            facts: [
-                ("White", white),
-                ("Last move", self.clock.last_move()),
-                ("Black", black),
-            ],
+            title: if self.clock.is_running() {
+                format!("{player} to move")
+            } else if [ChessSide::Black, ChessSide::White]
+                .iter()
+                .any(|&side| self.clock.left(side).is_zero())
+            {
+                "Time up".into()
+            } else {
+                "Paused".into()
+            },
+            value: score,
+            note: self.clock.last_move(),
+            facts: [("White", white), ("Black", black), ("", String::new())],
+        }
+    }
+    fn caption(&self, c: &mut Canvas<'_>, panel: Panel, a: &Reading) {
+        let Panel { r, size, ink } = panel;
+        let t = ink.t;
+        let s = t.spacing;
+        let p = &t.palette;
+        let f = t.type_scale;
+        let small = size == GlanceSize::Small;
+        let stacked = size == GlanceSize::Medium;
+        let h = if small { s.s6 } else { s.s8 + s.s1 };
+        let w = if stacked {
+            r.width
+        } else {
+            (r.width - s.s1) * 0.5
+        };
+        let clocks = if stacked {
+            row(r, r.height - 2. * h - s.s1, 2. * h + s.s1)
+        } else {
+            row(r, 0., h)
+        };
+        for (i, side) in [ChessSide::White, ChessSide::Black].into_iter().enumerate() {
+            let box_r = if stacked {
+                row(clocks, i as f32 * (h + s.s1), h)
+            } else {
+                col(clocks, i as f32 * (w + s.s1), w)
+            };
+            let on = ink.state.is_live() && self.clock.is_running() && self.clock.turn() == side;
+            let bg = if on {
+                p.accent.with_alpha(0.19)
+            } else {
+                ink.steel(0.5).with_alpha(0.16)
+            };
+            c.fill_rounded_rect(box_r, CornerRadii::all(t.radii.sm), bg);
+            let piece = if small { s.s4 } else { s.s6 };
+            let pawns = col(box_r, if small { s.s0_5 } else { s.s2 }, piece);
+            c.fill_circle(pawns.center(), piece * 0.5, ink.of(0, [0.57; 2], 0.015));
+            ChessClock::pawn(c, row(pawns, (h - piece) * 0.5, piece), side, ink);
+            let left = pawns.right() - box_r.x;
+            let right = if small { s.s2 } else { s.s5 };
+            line(
+                c,
+                t,
+                col(box_r, left, w - left - right),
+                &a.facts[i].1,
+                if small { f.copy } else { f.heading },
+                p.text,
+                0.5,
+            );
+            if on {
+                let edge = if small { s.s1 } else { s.s3 };
+                let d = if small { s.s1 } else { s.s1_5 };
+                c.fill_rounded_rect(
+                    Rect::new(
+                        box_r.right() - edge - d * 0.5,
+                        box_r.center().y - d * 0.5,
+                        d,
+                        d,
+                    ),
+                    CornerRadii::all(d * 0.5),
+                    p.accent,
+                );
+            }
+        }
+        let text = if stacked {
+            row(r, 0., r.height - clocks.height - s.s1)
+        } else {
+            row(r, h + s.s1, r.height - h - s.s1)
+        };
+        let status = panel.note(&a.title);
+        if size == GlanceSize::Large {
+            line(
+                c,
+                t,
+                col(text, 0., text.width * 0.52),
+                status,
+                f.copy,
+                p.muted,
+                0.,
+            );
+            line(
+                c,
+                t,
+                col(text, text.width * 0.52, text.width * 0.48),
+                &a.value,
+                f.heading,
+                p.text,
+                1.,
+            );
+        } else {
+            let half = text.height * 0.5;
+            let align = if small { 0.5 } else { 0. };
+            line(c, t, row(text, 0., half), status, f.label, p.muted, align);
+            line(
+                c,
+                t,
+                row(text, half, half),
+                &a.value,
+                if small { f.copy } else { f.heading },
+                p.text,
+                align,
+            );
         }
     }
     fn picture(
         &self,
         c: &mut Canvas<'_>,
-        mut r: Rect,
+        r: Rect,
         ink: Tones<'_>,
         now: [f32; 4],
-        _: GlanceSize,
+        size: GlanceSize,
     ) {
-        let s = ink.t.spacing;
-        let bar = Rect::new(r.x, r.bottom() - s.s1, r.width, s.s1);
-        c.fill_rect(bar, ink.steel(0.4));
-        c.fill_rect(
-            Rect::new(bar.x, bar.y, bar.width * now[1], bar.height),
-            ink.of(0, [0.47, 0.78], 0.15),
-        );
-        r.height -= s.s2;
-        let high = r.height.min(r.width / 1.4);
-        r.y += (r.height - high) * 0.5;
-        r.height = high;
+        let t = ink.t;
+        let s = t.spacing;
+        let large = size == GlanceSize::Large;
+        let inset = if large { s.s3 } else { s.s2 };
+        let h = if large { s.s2 } else { s.s1 };
+        let bar = Rect::new(r.x + inset, r.bottom() - inset - h, r.width - inset * 2., h);
+        let room = bar.y - r.y;
+        let high = room.min(r.width / 1.42);
+        let board = row(r, (room - high) * 0.5, high);
         self.clock
-            .paint_board(c, r, ink, 1. - (now[0] - self.phase).abs());
+            .paint_board(c, r, ink, 1. - (now[0] - self.phase).abs(), Some(board));
+        let radius = CornerRadii::all(h * 0.5);
+        c.fill_rounded_rect(bar, radius, ink.night());
+        c.fill_rounded_rect(col(bar, 0., bar.width * now[1]), radius, ink.white());
+        let last = self.clock.last_move();
+        if size != GlanceSize::Small && !last.is_empty() {
+            label(
+                c,
+                t,
+                Rect::new(r.x + s.s2, r.y + s.s2, s.s8 * 2., s.s5),
+                &last,
+            );
+        }
     }
 }

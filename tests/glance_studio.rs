@@ -19,7 +19,7 @@ fn parcel_follows_scans_and_stops_at_delivery() {
     let mut scan = ParcelScan {
         stops: ["Depot", "Park", "Home"].map(String::from).into(),
         position: 1.2,
-        time: "16:20".into(),
+        time: "4:20 PM".into(),
         stage: ParcelStage::Delayed,
     };
     let mut h = mount(ParcelRoute::new(scan.clone()));
@@ -158,10 +158,18 @@ fn chess_follows_the_latest_move_and_both_clocks() {
         0.,
     )));
     assert!(says(&mut h, "Even") && says(&mut h, "2:00"));
+    assert!(says(&mut h, "Paused"));
     h.widget.update(GameReport::new(
-        clock("8/4k3/8/8/8/8/3K4/8 w", "e8e7"),
+        clock("8/4k3/8/8/8/8/3K4/8 w", "e8e7")
+            .with_running(true)
+            .with_left(
+                std::time::Duration::from_secs(103),
+                std::time::Duration::from_secs(97),
+            ),
         -0.6,
     ));
+    assert!(says(&mut h, "White 1:43") && says(&mut h, "Black 1:37"));
+    assert!(!says(&mut h, "Paused"));
     assert!(says(&mut h, "Black +0.6") && says(&mut h, "e8–e7"));
     assert!(h.widget.wants_tick());
 }

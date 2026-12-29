@@ -1,6 +1,6 @@
 # Live reports
 
-Pass a report to the constructor and call `update` when the source changes. The picture moves to the new reading and comes to rest. The cards never guess how much time or distance has passed between reports.
+Pass a report to the constructor and call `update` when the source changes. The picture moves to the new reading and comes to rest. Live surf also animates between readings. The cards never guess how much time or distance has passed between reports.
 
 ```demo
 route: glance-updates
@@ -43,4 +43,4 @@ Use `WindReport` with the bearing the wind comes from, speed and gusts in knots 
 
 ## ChessGame
 
-Create `GameReport::new(clock, score)` from a `ChessClock` with a FEN position, last move and time left for each side. Send another report whenever the move or times change. White’s clock is first. Positive scores favor White, in pawns. The card displays the supplied evaluation without analyzing the position.
+Create `GameReport::new(clock, score)` from a `ChessClock` with a FEN position, last move and time left for each side. Send another report whenever the move or times change. Set `with_running(true)` on the clock to mark the active side. The white and black pawns identify the clocks. The trail connects the start and end of the last move. Positive scores favor White, in pawns. The card displays the supplied evaluation without analyzing the position.
