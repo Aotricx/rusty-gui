@@ -40,7 +40,7 @@ impl Feed for HoleReport {
             facts: [
                 ("Front", format!("{front} yd")),
                 ("Back", format!("{back} yd")),
-                ("Wind", self.wind.clone()),
+                ("", String::new()),
             ],
         }
     }
@@ -180,15 +180,14 @@ impl Feed for HoleReport {
         if large {
             let t = ink.t;
             let s = t.spacing;
-            for (i, (name, yd)) in ["Back", "Middle", "Front"]
+            for (i, (name, yd)) in [("Back", self.yards[2]), ("Front", self.yards[0])]
                 .into_iter()
-                .zip(self.yards.iter().rev())
                 .enumerate()
             {
                 let top = r.y + s.s2 + i as f32 * s.s6;
                 let width = s.s8 * 3.;
                 let tag = Rect::new(r.center().x - width * 0.65, top, width, s.s5);
-                let pin = f.at(gx - 4., gy + (i as f32 - 1.) * 10.);
+                let pin = f.at(gx - 4., gy + (2. * i as f32 - 1.) * 10.);
                 f.c.draw_line(
                     Point::new(tag.right(), tag.center().y),
                     pin,
@@ -199,14 +198,23 @@ impl Feed for HoleReport {
                 label(f.c, t, tag, &format!("{name}  {yd}"));
             }
             let mid = f.at((end.0 + gx) * 0.5, (end.1 + gy) * 0.5);
-            let w = s.s8 * 2.;
-            let tag = Rect::new(
-                (mid.x - w * 0.5).clamp(r.x, r.right() - w),
-                mid.y.max(r.y + r.height * 0.42) - s.s2,
-                w,
-                s.s6,
+            let w = s.s8 * 3. + s.s2;
+            let left = (mid.x - w * 0.5).clamp(r.x, (r.right() - w).max(r.x));
+            let ball = f.at(end.0, end.1);
+            let near = ball.x >= left - s.s5 && ball.x <= left + w + s.s5;
+            let mut top = mid.y + s.s5;
+            if near {
+                top = top.max(ball.y + s.s5);
+            }
+            let tag = Rect::new(left, top.min(r.bottom() - s.s6 - s.s1), w, s.s6);
+            f.c.draw_line(
+                mid,
+                Point::new(mid.x, tag.y),
+                t.border_width(),
+                t.palette.surface,
             );
-            label(f.c, t, tag, &format!("{} yd", self.yards[1]));
+            f.c.fill_circle(mid, s.s0_5, t.palette.surface);
+            label(f.c, t, tag, &format!("Middle  {} yd", self.yards[1]));
         }
     }
 }
