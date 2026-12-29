@@ -21,9 +21,6 @@ pub mod music;
 pub mod play;
 #[path = "glance/science.rs"]
 pub mod science;
-#[allow(dead_code)]
-#[path = "sections.rs"]
-mod sections;
 #[path = "glance/time.rs"]
 pub mod time;
 #[path = "glance/travel.rs"]
@@ -152,26 +149,34 @@ impl Widget for Board {
 /// A route, a name and samples.
 pub type Shelf = (&'static str, &'static str, Samples);
 
+/// Whether this program holds a part. All of them do, except those that `GALLERY_PART` cut down
+/// while they were compiled.
+#[allow(dead_code)]
+pub const fn holds(part: &str) -> bool {
+    let Some(own) = option_env!("GALLERY_PART") else {
+        return true;
+    };
+    let (own, part) = (own.as_bytes(), part.as_bytes());
+    let mut same = own.len() == part.len();
+    let mut i = 0;
+    while same && i < own.len() {
+        same = own[i] == part[i];
+        i += 1;
+    }
+    same
+}
 type Samples = &'static [(&'static str, Make)];
 /// A shelf of the part `cards` or `feeds`, empty in a program that leaves that part out.
 const fn card(samples: Samples) -> Samples {
-    if sections::holds("cards") {
-        samples
-    } else {
-        &[]
-    }
+    if holds("cards") { samples } else { &[] }
 }
 const fn feed(samples: Samples) -> Samples {
-    if sections::holds("feeds") {
-        samples
-    } else {
-        &[]
-    }
+    if holds("feeds") { samples } else { &[] }
 }
 /// Whether this program has the shelf at this place.
 #[allow(dead_code)]
-fn holds(shelf: usize) -> bool {
-    !SHELVES[shelf].2.is_empty() || SHELVES[shelf].0 == "board" && sections::holds("cards")
+fn has(shelf: usize) -> bool {
+    !SHELVES[shelf].2.is_empty() || SHELVES[shelf].0 == "board" && holds("cards")
 }
 
 /// The shelves of the gallery section: the end of the route, such as `glance-body`, the name and
@@ -206,7 +211,7 @@ pub fn samples() -> Vec<(&'static str, Make)> {
 #[allow(dead_code)]
 pub fn choice(shelf: usize) -> Tabs {
     let names = (0..SHELVES.len())
-        .filter(|at| holds(*at))
+        .filter(|at| has(*at))
         .map(|at| TabItem::new(SHELVES[at].0, SHELVES[at].1));
     Tabs::new(names.collect())
         // Keep the strip at its measured height as the page scrolls above the viewport.
@@ -221,7 +226,7 @@ pub fn choice(shelf: usize) -> Tabs {
 pub fn shelf(route: &str) -> Option<usize> {
     let name = route.strip_prefix("glance-")?;
     let at = SHELVES.iter().position(|(id, ..)| *id == name)?;
-    holds(at).then_some(at)
+    has(at).then_some(at)
 }
 
 /// Boards for [`super::sheet::run_wide`].

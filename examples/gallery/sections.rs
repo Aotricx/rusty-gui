@@ -77,19 +77,3 @@ pub(crate) fn part(section: &str) -> &'static str {
         None => "base",
     }
 }
-/// Whether this program holds a part. All of them do, except those that `GALLERY_PART` cut down
-/// while they were compiled.
-#[allow(dead_code)]
-pub(crate) const fn holds(part: &str) -> bool {
-    let Some(own) = option_env!("GALLERY_PART") else {
-        return true;
-    };
-    let (own, part) = (own.as_bytes(), part.as_bytes());
-    let mut same = own.len() == part.len();
-    let mut i = 0;
-    while same && i < own.len() {
-        same = own[i] == part[i];
-        i += 1;
-    }
-    same
-}

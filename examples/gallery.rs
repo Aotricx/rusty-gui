@@ -31,8 +31,8 @@ const HEIGHT: u32 = 840;
 mod schedule;
 #[path = "gallery/sections.rs"]
 mod sections;
+use glance::holds;
 pub(crate) use sections::SECTIONS;
-use sections::holds;
 pub(crate) use sections::part;
 // These are shared with the examples of the same names.
 #[path = "gallery/agents.rs"]
