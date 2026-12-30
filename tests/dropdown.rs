@@ -363,3 +363,25 @@ fn four_mode_audit_of_open_dropdown() {
         }
     }
 }
+
+#[test]
+fn disabling_a_picker_after_typing_stops_its_timer_and_forgets_the_prefix() {
+    let mut h = HeadlessHost::new(
+        PickList::new(OPTIONS),
+        Theme::default_dark(),
+        220,
+        88,
+        2.,
+        false,
+    );
+    h.focused = Some(h.widget.id());
+    h.press_key(Key::Character('b'));
+    assert_eq!(h.widget.selected(), Some(2));
+    h.widget.set_disabled(true);
+    h.step_tick(1100.);
+    h.layout();
+    assert!(!h.is_tick_armed());
+    h.widget.set_disabled(false);
+    h.press_key(Key::Character('a'));
+    assert_eq!(h.widget.selected(), Some(0));
+}

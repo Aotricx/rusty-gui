@@ -196,6 +196,7 @@ impl PickList {
     pub fn set_disabled(&mut self, disabled: bool) {
         self.control.disabled = disabled;
         if disabled {
+            self.typeahead.clear();
             self.close();
             self.control.reset();
         }
