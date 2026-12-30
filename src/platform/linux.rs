@@ -3857,7 +3857,8 @@ mod x11 {
                     // The input method may have been started since.
                     self.typing.connect(0);
                 }
-                FOCUS_OUT | UNMAP => {
+                // A panel can disappear while another window is composing text.
+                FOCUS_OUT | UNMAP if target == self.typist => {
                     self.typing.leave(&mut acts);
                     self.typing.aim(Target::Nowhere, &mut acts);
                 }
@@ -4646,6 +4647,45 @@ mod x11 {
             let window = &windows.slots[0].window;
             let time = window.atom(c"_NET_WM_USER_TIME");
             assert_eq!(window.c.longs(window.id, time), [0]);
+        }
+
+        #[test]
+        fn hiding_another_window_keeps_the_accent_being_typed() {
+            if std::env::var_os("DISPLAY").is_none() {
+                return;
+            }
+            let Some(typing) = Typing::with_compose() else {
+                return;
+            };
+            let mut windows = X11WindowExecutor::connect().expect("display");
+            for _ in 0..2 {
+                let content = WindowContent::Widget(Box::new(crate::TextBox::new()));
+                windows
+                    .open_content(WindowSettings::default(), content)
+                    .expect("window");
+            }
+            windows.typing = typing;
+            windows.typist = windows.slots[0].window.id;
+            let mut acts = Vec::new();
+            windows.typing.aim(Target::Field([0, 0, 1, 16]), &mut acts);
+            let key = |symbol| Press {
+                symbol,
+                ..Press::default()
+            };
+            windows.typing.key(key(0xfe51), &mut acts); // dead acute
+            acts.clear();
+            let mut event = XEvent { pad: [0; 24] };
+            event.header.kind = UNMAP;
+            event.header.window = windows.slots[1].window.id;
+            windows.route(&event).expect("hide");
+            windows.typing.key(key(0x65), &mut acts);
+            assert!(
+                matches!(
+                    acts.first(),
+                    Some(Act::Event(Event::Ime(crate::ImeEvent::Commit { text, .. }))) if text == "é"
+                ),
+                "{acts:?}"
+            );
         }
 
         /// Runs only where there is a display. The second start of an app asks for the maximized

@@ -110,6 +110,14 @@ impl Typing {
         }
     }
 
+    #[cfg(test)]
+    pub(super) fn with_compose() -> Option<Self> {
+        Some(Self {
+            compose: Some(Compose::for_locale("en_US.UTF-8")?),
+            ..Self::new(Arc::new(|| {}))
+        })
+    }
+
     /// Looks for a framework on a worker unless one is connected. `again` is how often to repeat
     /// it, once a second.
     pub(super) fn connect(&mut self, again: u32) {
