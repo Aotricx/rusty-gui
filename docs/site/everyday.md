@@ -247,7 +247,7 @@ let screen = WindowRoot::new(page).on_event(move |_, _| {
 # drop(screen);
 ```
 
-The table draws only the rows in view, and keeps its order and what is chosen when other rows come. Fifty thousand rows are filtered between two letters. For millions, or rows from a server, filter on another thread and wake the window with a [`WindowHandle`](concepts.md#async-work).
+The table draws only the rows in view, and keeps its order and what is chosen when other rows come. A refresh lets you keep reading if you have scrolled away from the selection. Call `reveal_id` to jump to a particular row. Filtering still visits every row. On desktop, move slow filters to a worker and wake the window with a [`WindowHandle`](concepts.md#async-work).
 
 ## Ask first
 

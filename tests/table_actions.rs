@@ -88,3 +88,39 @@ fn reveal_and_activate_by_key_after_sort_and_refresh() {
         }
     }
 }
+
+#[test]
+fn live_updates_do_not_pull_a_reader_back_to_an_offscreen_selection() {
+    for compact in [true, false] {
+        let rows = |value| {
+            (0..100)
+                .map(|i| TableRow::new(i.to_string(), vec![format!("{i} · {value}")]))
+                .collect()
+        };
+        let table = Table::new(vec![TableColumn::new("n", "Reading")], rows(10));
+        let mut host = HeadlessHost::new(table, Theme::default_light(), 390, 360, 2., compact);
+        let body = |host: &mut HeadlessHost<Table>| host.layout().children.pop().unwrap();
+        let first = body(&mut host).children[0].bounds.center();
+        host.dispatch(&Event::PointerDown {
+            pos: first,
+            button: MouseButton::Left,
+            modifiers: Modifiers::default(),
+        });
+        host.dispatch(&Event::PointerUp {
+            pos: first,
+            button: MouseButton::Left,
+            modifiers: Modifiers::default(),
+        });
+        host.dispatch(&Event::Scroll {
+            pos: first,
+            delta_x: 0.,
+            delta_y: 720.,
+            modifiers: Modifiers::default(),
+        });
+        let reading = body(&mut host).children[0].label.clone();
+        assert_ne!(reading, "0");
+        host.widget.set_rows(rows(11));
+        assert_eq!(host.widget.selected_index(), Some(0));
+        assert_eq!(body(&mut host).children[0].label, reading);
+    }
+}

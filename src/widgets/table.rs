@@ -314,8 +314,14 @@ impl Table {
         self.activated = Some(self.rows[i].id.clone());
     }
     /// Shows other rows, as when a file was read again. The order the person chose stays, and so
-    /// does the selected row when its ID is still there.
+    /// does the selected row when its ID is still there. Refreshing a table
+    /// after scrolling away from the selection leaves it offscreen unless
+    /// [Self::reveal_id] requested otherwise.
     pub fn set_rows(&mut self, rows: Vec<TableRow>) {
+        let follow = self.pending_reveal
+            || self
+                .selected
+                .is_some_and(|i| self.body.visible().contains(&i));
         let chosen = self
             .selected
             .and_then(|i| self.rows.get(i))
@@ -324,7 +330,7 @@ impl Table {
         self.source = (0..rows.len()).collect();
         self.rows = rows;
         self.row_ids = WidgetId::next();
-        self.pending_reveal = self.selected.is_some();
+        self.pending_reveal = follow && self.selected.is_some();
         self.body.forget();
         self.arrange(false);
     }
