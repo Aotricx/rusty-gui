@@ -1163,6 +1163,8 @@ pub struct Heatmap {
     cols: usize,
     active: Option<(usize, usize)>,
     offset: (usize, usize),
+    /// Wheel travel that has not yet covered a whole cell.
+    pending: Point,
     label: Option<String>,
 }
 impl Heatmap {
@@ -1182,6 +1184,7 @@ impl Heatmap {
             cols,
             active: None,
             offset: (0, 0),
+            pending: Point::ZERO,
             label: None,
         }
     }
@@ -1217,10 +1220,35 @@ impl Heatmap {
             d,
         )
     }
-    fn reveal(&mut self, t: &Theme) {
+    fn visible(&self, t: &Theme) -> (usize, usize) {
         let (r, pitch, d) = self.grid(t);
-        let adjust = |offset: usize, at: Option<usize>, len: f32, total: usize| {
-            let visible = 1 + ((len - d) / pitch + 0.01).floor() as usize;
+        let count = |len: f32| 1 + ((len - d) / pitch + 0.01).floor() as usize;
+        (count(r.height), count(r.width))
+    }
+    fn scroll(&mut self, dx: f32, dy: f32, t: &Theme) -> bool {
+        use crate::layout_engine::{ScrollAxes, ScrollState};
+
+        let (_, pitch, _) = self.grid(t);
+        let (rows, cols) = self.visible(t);
+        let size = |rows: usize, cols: usize| Size::new(cols as f32 * pitch, rows as f32 * pitch);
+        let mut scroll = ScrollState::new(size(self.rows.len(), self.cols), size(rows, cols));
+        let origin = size(self.offset.0, self.offset.1);
+        scroll.set_offset(
+            origin.width + self.pending.x,
+            origin.height + self.pending.y,
+        );
+        let wheel = scroll.apply_wheel(dx, dy, ScrollAxes::BOTH);
+        super::scrollable::report_wheel(wheel);
+        let x = scroll.offset_x - origin.width;
+        let y = scroll.offset_y - origin.height;
+        self.pending = Point::new(x % pitch, y % pitch);
+        self.offset.0 = self.offset.0.saturating_add_signed((y / pitch) as isize);
+        self.offset.1 = self.offset.1.saturating_add_signed((x / pitch) as isize);
+        wheel.consumed_any()
+    }
+    fn reveal(&mut self, t: &Theme) {
+        let (rows, cols) = self.visible(t);
+        let adjust = |offset: usize, at: Option<usize>, visible: usize, total: usize| {
             let start = offset.min(total.saturating_sub(visible));
             at.map_or(start, |i| start.min(i).max(i.saturating_sub(visible - 1)))
         };
@@ -1228,10 +1256,10 @@ impl Heatmap {
             adjust(
                 self.offset.0,
                 self.active.map(|p| p.0),
-                r.height,
+                rows,
                 self.rows.len(),
             ),
-            adjust(self.offset.1, self.active.map(|p| p.1), r.width, self.cols),
+            adjust(self.offset.1, self.active.map(|p| p.1), cols, self.cols),
         );
     }
     fn hit(&self, pos: Point, t: &Theme) -> Option<(usize, usize)> {
@@ -1322,21 +1350,27 @@ impl Widget for Heatmap {
                 delta_y,
                 ..
             } if self.control.bounds.contains(*pos) => {
-                let (_, pitch, _) = self.grid(ctx.theme);
-                let step = |delta: f32| (delta / pitch).abs().ceil().copysign(delta) as isize;
                 let previous = self.offset;
-                self.offset.0 = self.offset.0.saturating_add_signed(step(*delta_y));
-                self.offset.1 = self.offset.1.saturating_add_signed(step(*delta_x));
-                self.active = None;
-                self.reveal(ctx.theme);
-                if self.offset == previous {
-                    self.active = old;
+                if !self.scroll(*delta_x, *delta_y, ctx.theme) {
                     return EventResponse::IGNORED;
+                }
+                if self.offset == previous {
+                    return EventResponse {
+                        handled: true,
+                        ..EventResponse::IGNORED
+                    };
                 }
                 self.active = self.hit(*pos, ctx.theme);
                 return EventResponse::HANDLED_REPAINT;
             }
-            Event::FocusLost => self.active = None,
+            Event::FocusLost => {
+                self.active = None;
+                self.pending = Point::ZERO;
+            }
+            Event::ScrollPhase {
+                phase: crate::ScrollPhase::Began,
+                ..
+            } => self.pending = Point::ZERO,
             Event::KeyDown { key, .. } if ctx.is_focused(self.id()) => {
                 match key {
                     Key::ArrowLeft => col = col.saturating_sub(1),
@@ -1354,6 +1388,7 @@ impl Widget for Heatmap {
                     _ => return EventResponse::IGNORED,
                 }
                 self.active = Some((row, col));
+                self.pending = Point::ZERO;
                 self.reveal(ctx.theme);
                 return EventResponse::HANDLED_REPAINT;
             }

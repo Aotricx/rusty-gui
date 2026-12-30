@@ -732,3 +732,23 @@ fn streamed_steps_keep_scroll_selection_expansion_and_ids() {
         }
     }
 }
+
+#[test]
+fn heatmap_trackpad_motion_depends_on_distance_instead_of_event_count() {
+    let t = Theme::default_dark();
+    let ctx = context(&t);
+    let mut grid = Heatmap::new(vec![vec![Some(1.); 12]; 12]);
+    grid.layout(Rect::new(0., 0., 42., 42.), &ctx);
+    let pos = Point::new(6., 6.);
+    grid.handle_event(&Event::PointerMove(pos), &ctx);
+    let drag = Event::Scroll {
+        pos,
+        delta_x: 3.,
+        delta_y: 6.,
+        modifiers: Modifiers::default(),
+    };
+    for _ in 0..5 {
+        assert!(grid.handle_event(&drag, &ctx).handled);
+    }
+    assert_eq!(grid.active_cell(), Some((2, 1)));
+}

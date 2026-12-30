@@ -187,7 +187,7 @@ See [`examples/phone.rs`](../examples/phone.rs) for all of them in one app, and 
 | Loads side by side, such as processor cores | `Bars` | `Bars::new(vec![0.4, 0.9]).with_label("Cores")`. Each value is a load from 0 to 1, colored when it gets high. For numbers with names take `BarChart` |
 | Progress / segmented bar | `ProgressBar`, `Meter` | `ProgressBar::new(62.0, 100.0)`, `Meter::new(0.62).with_label("Compute").with_value("62%")` |
 | Ring / dual ring gauge | `RingGauge`, `DualRing`, `ProgressRing` | `RingGauge::new(0.72).with_readout("72%")`, `DualRing::new(0.88, 0.54)`, `ProgressRing::new(None)` |
-| Heatmap / Uptime / Timeline | `Heatmap`, `UptimeStrip`, `Timeline` | Keyboard-navigable, WCAG-verified |
+| Heatmap / Uptime / Timeline | `Heatmap`, `UptimeStrip`, `Timeline` | Keyboard-navigable, WCAG-verified. A heatmap accumulates trackpad movement until a whole cell has passed and lets the surrounding page scroll at the edge. |
 | Loading placeholders | `Skeleton`, `SkeletonText` | Calm shimmer respecting `motion.reduced` |
 | Agent status & activity | `StatusDot`, `StatusPill`, `ActivityRail`, `AgentCard` | `ActivityState::{Idle, Queued, Working, NeedsInput, Done, Failed}` |
 | Follow an activity stream | [`LogView`](../examples/gallery/log_view.rs) | `append` new arrivals, `set_records` after a filter or expiry. Scrolling away pauses. `take_action` reports a detail or copy request with its key. |
