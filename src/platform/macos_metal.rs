@@ -181,7 +181,7 @@ macro_rules! send {
 
 mod flights;
 mod legacy;
-use crate::renderer::textures::{Backing, COUNT, DamageHistory, TextureBytes};
+use crate::renderer::textures::{Backing, COUNT, DamageHistory, TextureBytes, keep_backdrop};
 use flights::Flights;
 
 // Own exactly one +1 reference. Autoreleased descriptors, encoders and drawables
@@ -1862,6 +1862,10 @@ impl MetalRenderer {
         }
         self.invalidate();
         self.images = ImageCache::default();
+        self.pictures.clear();
+        if super::frame_stats::level() > 0 {
+            self.texture_bytes().report("metal");
+        }
         self.rest.give_back();
         None
     }
@@ -2016,17 +2020,24 @@ impl MetalRenderer {
         } else {
             rects
         };
-        if !self.scene_inputs.is_empty()
-            && (scene.is_some()
-                || backdrop_changed.is_none()
-                || !self
-                    .backdrop
+        let backdrop = if scene.is_none() && backdrop_changed.is_some() {
+            &self.backdrop[..]
+        } else {
+            &[]
+        };
+        keep_backdrop(
+            &mut self.pictures,
+            &mut self.scene_inputs,
+            &mut self.scene_frame,
+            backdrop
+                .iter()
+                .any(|op| matches!(op, Backdrop::Scene { .. })),
+            |id| {
+                backdrop
                     .iter()
-                    .any(|op| matches!(op, Backdrop::Scene { .. })))
-        {
-            self.scene_inputs.clear();
-            self.scene_frame = None;
-        }
+                    .any(|op| matches!(op, Backdrop::Image { texture, .. } if *texture == id))
+            },
+        );
         let slot = self.flights.available()?;
         unsafe {
             // A shader scene to render into its texture before the frame composites it.

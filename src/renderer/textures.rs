@@ -81,6 +81,22 @@ mod rotating {
         }
     }
 
+    pub(crate) fn keep_backdrop<T, F>(
+        pictures: &mut Vec<(u64, T)>,
+        inputs: &mut Vec<(u64, T)>,
+        frame: &mut Option<F>,
+        has_scene: bool,
+        shown: impl Fn(u64) -> bool,
+    ) {
+        // The command buffer keeps anything the GPU still needs. A scene
+        // can have a full-size result even when it has no image inputs.
+        pictures.retain(|(id, _)| shown(*id));
+        if !has_scene {
+            inputs.clear();
+            *frame = None;
+        }
+    }
+
     pub(crate) struct Uploads<T> {
         slots: [Option<(T, Instant)>; COUNT],
         history: DamageHistory,
@@ -162,6 +178,21 @@ mod rotating {
     #[cfg(test)]
     mod tests {
         use super::*;
+        #[test]
+        fn changing_the_theme_releases_the_old_scene_and_overlay() {
+            let bytes = TextureBytes::rgba((3024, 1800));
+            let mut pictures = vec![(1, bytes), (2, bytes)];
+            let mut frame = Some(bytes);
+            keep_backdrop(&mut pictures, &mut Vec::new(), &mut frame, false, |id| {
+                id == 2
+            });
+            assert_eq!(
+                pictures.iter().map(|p| p.1).sum::<u64>() + frame.unwrap_or(0),
+                bytes
+            );
+            assert_eq!(pictures[0].0, 2);
+        }
+
         #[test]
         fn layered_drawing_needs_no_second_window_between_upload_and_display()
         -> Result<(), &'static str> {
@@ -283,4 +314,4 @@ mod rotating {
     }
 }
 #[cfg(target_os = "macos")]
-pub(crate) use rotating::{Backing, COUNT, DamageHistory};
+pub(crate) use rotating::{Backing, COUNT, DamageHistory, keep_backdrop};
