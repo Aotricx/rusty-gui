@@ -28,7 +28,7 @@ On X11, changing the desktop scale while the app runs keeps a normal window insi
 
 Because Linux loads X11 at run time, the crate compiles on machines with no X11 development packages installed, which is why continuous integration can build and test it on a plain container.
 
-### Clipboard
+On Linux, `platform::more_contrast()` also recognizes a desktop portal that reports the GNOME high-contrast switch as a boolean.\n\n### Clipboard
 
 Windows ends clipboard text at the first null character. Copying text that contains one returns an error and leaves the clipboard alone. Cut keeps the selection in the document.
 
