@@ -178,6 +178,7 @@ See [`examples/phone.rs`](../examples/phone.rs) for all of them in one app, and 
 | Vector icons | `Icon` | `Icon::new(IconName::Search)` (crisp 24-unit strokes) |
 | Resolve competing text | [`ConflictChoices`](../examples/gallery/conflict_choices.rs) | Interleave `ConflictPart::clean` with keyed alternatives. `set_parts` keeps decisions on unchanged text. `result()` returns None until every decision is made. |
 | Read a large sheet | [`MatrixView`](../examples/gallery/matrix_view.rs) | Supply `(rows, columns)` and a cell lookup. Use `reveal` to navigate, `take_selection()` to open a wrapping row reader, and `replace` for a new sheet. |
+| Edit large grouped tables with frozen columns | [`DataGrid`](../examples/desks.rs) · `desks-records` | `DataGrid::new(headers, rows).frozen(1).grouped_by(1)`. Tap or press Enter to edit, Escape to discard. Read `rows()` in source order after `take_changed()`. Drag headers or their edges to move or resize. Alt+Down opens column actions. Shift+arrows extend a range, Ctrl or Command+C copies TSV. Alt+Left or Right moves a column, with Shift resizes it. Phone cards open a detail page with a menu beside each field. |
 
 ### Data Visualization & Agent Activity
 | Need | Widget | Key Constructors & Methods |

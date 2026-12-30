@@ -2117,6 +2117,14 @@ pub fn samples() -> Vec<Sample> {
         "",
         QueryBuilder::new([QueryField::new("city", "City", QueryKind::Text)])
     );
+    sample!(
+        DataGrid,
+        "Edit large grouped tables with frozen columns",
+        DataGrid::new(
+            ["Order", "Stage"],
+            [["PO-120", "Ready"], ["PO-121", "Sent"]]
+        )
+    );
     sample!(RepeatEditor, "", RepeatEditor::new());
     sample!(
         Availability,

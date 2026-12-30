@@ -1,5 +1,5 @@
 // Stable route, full caption and narrow caption.
-pub(crate) const SECTIONS: [(&str, &str, &str); 30] = [
+pub(crate) const SECTIONS: [(&str, &str, &str); 31] = [
     ("themes", "Themes", "Style"),
     ("controls", "Controls", "Input"),
     ("surfaces", "Surfaces", "Cards"),
@@ -30,13 +30,15 @@ pub(crate) const SECTIONS: [(&str, &str, &str); 30] = [
     ("craft", "Creative tools", "Create"),
     ("film", "Film studio", "Film"),
     ("day", "Daily app", "Day"),
+    ("desks", "Data tools", "Tools"),
 ];
 
 /// The gallery in parts, for a page that shows one section and should not load all others with it.
 /// `scripts/docs.sh` builds one program for each. What is not named here is in `base`.
 #[allow(dead_code)]
-pub(crate) const PARTS: [(&str, &[&str]); 6] = [
+pub(crate) const PARTS: [(&str, &[&str]); 7] = [
     ("base", &[]),
+    ("desks", &["desks"]),
     ("cards", &["glance", "day"]),
     // Shelves of the cards. Those not named here stay with `glance`.
     (
@@ -73,6 +75,7 @@ pub(crate) fn part(section: &str) -> &'static str {
     let found = PARTS.iter().find(|(_, all)| all.contains(&section));
     match found {
         Some((name, _)) => name,
+        None if section.starts_with("desks-") => "desks",
         None if section.starts_with("glance-") => "cards",
         None => "base",
     }

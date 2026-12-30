@@ -1,0 +1,171 @@
+//! Keyboard, pointer, accessibility and layout checks through real hosts.
+use rusty_gui::{platform::headless::HeadlessHost, *};
+fn host<W: Widget>(w: W) -> HeadlessHost<W> {
+    let mut h = HeadlessHost::new(w, Theme::default_dark(), 900, 640, 2., false);
+    h.layout();
+    h
+}
+fn audit<W: Widget>(make: impl Fn() -> W) {
+    for dark in [true, false] {
+        for width in [320, 390, 900, 1440] {
+            for density in [Density::Compact, Density::Comfortable] {
+                let mut t = if dark {
+                    Theme::default_dark()
+                } else {
+                    Theme::default_light()
+                };
+                t.spacing = Spacing::for_density(density);
+                t.motion.reduced = true;
+                let mut h = HeadlessHost::new(make(), t, width, 740, 2., width < 600);
+                h.press_key(Key::Tab);
+                assert!(h.audit().is_empty(), "{:?}", h.audit());
+                assert!(!h.widget.wants_tick());
+            }
+        }
+    }
+}
+fn point<W: Widget>(h: &mut HeadlessHost<W>, name: &str) -> Point {
+    h.accessibility_tree()
+        .find_by_name(name)
+        .unwrap_or_else(|| panic!("Missing {name}"))
+        .bounds
+        .center()
+}
+fn drag<W: Widget>(h: &mut HeadlessHost<W>, a: Point, b: Point) {
+    let button = MouseButton::Left;
+    let modifiers = Modifiers::default();
+    h.dispatch(&Event::PointerDown {
+        pos: a,
+        button,
+        modifiers,
+    });
+    h.dispatch(&Event::PointerMove(b));
+    h.layout();
+    h.dispatch(&Event::PointerUp {
+        pos: b,
+        button,
+        modifiers,
+    });
+    h.layout();
+}
+#[test]
+fn dragging_down_the_checkbox_column_only_selects() {
+    let mut h = host(DataGrid::new(["Send"], [["true"], ["false"]]).with_kinds([CellKind::Check]));
+    let a = point(&mut h, "Send · true");
+    let b = point(&mut h, "Send · false");
+    drag(&mut h, a, b);
+    assert_eq!(h.widget.rows()[1][0], "false");
+    assert_eq!(h.widget.tsv(), "true\nfalse");
+}
+#[test]
+fn filtering_to_no_rows_can_be_cleared_from_the_same_menu() {
+    let mut h = host(grid());
+    h.click_on("Team options").unwrap();
+    h.click_on("Filter").unwrap();
+    h.type_text("Central");
+    h.press_key(Key::Enter);
+    assert_eq!(h.widget.visible_rows(), 0);
+    h.click_on("Team options").unwrap();
+    h.click_on("Clear filter").unwrap();
+    assert_eq!(h.widget.visible_rows(), 3);
+}
+#[test]
+fn field_menu_does_not_leave_a_hidden_dimension_in_the_copied_range() {
+    let mut h = host(grid());
+    h.click_on("Team options").unwrap();
+    h.click_on("Hide column").unwrap();
+    h.press_keys("shift-end").unwrap();
+    assert_eq!(h.widget.tsv(), "A\t12");
+    h.click_on("Order options").unwrap();
+    h.click_on("Show all").unwrap();
+    assert_eq!(h.widget.columns(), [0, 1, 2]);
+}
+#[test]
+fn the_phone_list_has_a_general_record_name() {
+    let mut h = HeadlessHost::new(grid(), Theme::default_dark(), 390, 720, 2., true);
+    h.layout();
+    assert!(h.accessibility_tree().find_by_name("Records").is_some())
+}
+#[test]
+fn a_phone_user_can_group_by_a_detail_field_without_a_keyboard() {
+    let mut h = HeadlessHost::new(grid(), Theme::default_light(), 390, 740, 2., true);
+    h.layout();
+    h.click_on("A").unwrap();
+    h.click_on("Team options").unwrap();
+    h.click_on("Group rows").unwrap();
+    h.click_on("Fold North").unwrap();
+    assert_eq!(h.widget.visible_rows(), 1)
+}
+#[test]
+fn a_phone_editor_offers_apply_and_cancel_in_place_of_paging() {
+    let mut h = HeadlessHost::new(grid(), Theme::default_light(), 390, 740, 2., true);
+    h.layout();
+    h.click_on("A").unwrap();
+    h.click_on("Order").unwrap();
+    h.type_text("C");
+    assert!(h.audit().is_empty());
+    assert!(h.accessibility_tree().find_by_name("Next page").is_none());
+    h.click_on("Cancel edit").unwrap();
+    assert_eq!(h.widget.rows()[0][0], "A");
+    h.click_on("Order").unwrap();
+    h.type_text("D");
+    h.click_on("Apply edit").unwrap();
+    assert_eq!(h.widget.rows()[0][0], "D");
+}
+fn grid() -> DataGrid {
+    DataGrid::new(
+        ["Order", "Team", "Units"],
+        [
+            ["A", "North", "12"],
+            ["B", "East", "7"],
+            ["C", "North", "10"],
+        ],
+    )
+    .with_kinds([CellKind::Text, CellKind::Text, CellKind::Number])
+}
+#[test]
+fn grid_range_copies_and_totals_visible_cells() {
+    audit(grid);
+    let mut h = host(grid());
+    let a = point(&mut h, "Team · North");
+    let b = point(&mut h, "Units · 7");
+    drag(&mut h, a, b);
+    assert_eq!(h.widget.tsv(), "North\t12\nEast\t7");
+    assert_eq!(h.widget.statistics(), (2, 19.));
+}
+#[test]
+fn grouped_edits_respect_source_order_and_tab_commits() {
+    let mut h = host(
+        DataGrid::new(
+            ["ID", "Team", "Rank"],
+            (0..100_000).map(|i| [i.to_string(), (i % 2).to_string(), "B".into()]),
+        )
+        .grouped_by(1),
+    );
+    h.press_key(Key::Tab);
+    h.press_key(Key::ArrowDown);
+    h.press_key(Key::End);
+    h.press_key(Key::Enter);
+    h.type_text("A");
+    h.press_key(Key::Tab);
+    assert_eq!(h.widget.rows()[2][2], "A");
+}
+#[test]
+fn column_drag_changes_display_order_without_rewriting_rows() {
+    let mut h = host(grid());
+    let a = point(&mut h, "Sort Team");
+    let b = point(&mut h, "Sort Units");
+    drag(&mut h, a, b);
+    assert_eq!(h.widget.columns(), [0, 2, 1]);
+}
+#[test]
+fn numeric_sort_and_fold_remove_hidden_rows_from_navigation() {
+    let mut h = host(grid());
+    h.click_on("Sort Units").unwrap();
+    h.press_key(Key::Home);
+    assert_eq!(h.widget.tsv(), "B");
+    h.click_on("Team options").unwrap();
+    h.click_on("Group rows").unwrap();
+    h.click_on("Fold North").unwrap();
+    assert_eq!(h.widget.visible_rows(), 1);
+}
