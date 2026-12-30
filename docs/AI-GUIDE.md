@@ -179,6 +179,7 @@ See [`examples/phone.rs`](../examples/phone.rs) for all of them in one app, and 
 | Resolve competing text | [`ConflictChoices`](../examples/gallery/conflict_choices.rs) | Interleave `ConflictPart::clean` with keyed alternatives. `set_parts` keeps decisions on unchanged text. `result()` returns None until every decision is made. |
 | Read a large sheet | [`MatrixView`](../examples/gallery/matrix_view.rs) | Supply `(rows, columns)` and a cell lookup. Use `reveal` to navigate, `take_selection()` to open a wrapping row reader, and `replace` for a new sheet. |
 | Edit large grouped tables with frozen columns | [`DataGrid`](../examples/desks.rs) · `desks-records` | `DataGrid::new(headers, rows).frozen(1).grouped_by(1)`. Tap or press Enter to edit, Escape to discard. Read `rows()` in source order after `take_changed()`. Drag headers or their edges to move or resize. Alt+Down opens column actions. Shift+arrows extend a range, Ctrl or Command+C copies TSV. Alt+Left or Right moves a column, with Shift resizes it. Phone cards open a detail page with a menu beside each field. |
+| Move dependent project tasks | [`GanttPlanner`](../examples/desks.rs) · `desks-plan` | `GanttPlanner::new(tasks)?` takes `PlanTask::new(label,start,days).after(index)`. Day offsets and task indices start at zero. Use `with_calendar` for dates. Drag bars, ends or the link port. Arrows move, Shift/Alt resize, L then Enter links, M opens settings. Read `tasks()` after rescheduling. |
 
 ### Data Visualization & Agent Activity
 | Need | Widget | Key Constructors & Methods |

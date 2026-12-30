@@ -29,6 +29,7 @@ fn stage(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let phone = width < 600;
     let w: Box<dyn Widget> = match key {
+        "plan" => Box::new(samples::plan(state)),
         "records" => Box::new(samples::orders(state, 32)),
         _ => return Err("Unknown widget".into()),
     };
@@ -53,6 +54,30 @@ fn stage(
     .with_padding(Insets::all(pad));
     h.layout();
     match (key, state) {
+        ("plan", "drag") => {
+            let mut pos = h
+                .accessibility_tree()
+                .find_by_name("Move Drawings")
+                .ok_or("No bar")?
+                .bounds
+                .center();
+            h.dispatch(&Event::PointerDown {
+                pos,
+                button: MouseButton::Left,
+                modifiers: Modifiers::default(),
+            });
+            pos.x += if phone { 32. } else { 72. };
+            h.dispatch(&Event::PointerMove(pos));
+        }
+        ("plan", "menu") => {
+            h.click_on("Plan settings")?;
+        }
+        ("plan", "edit") => {
+            for k in [Key::Tab, Key::ArrowDown, Key::ArrowDown, Key::Enter] {
+                h.press_key(k);
+            }
+        }
+
         ("records", "drag") if phone => start(&mut h, "Walnut shelving", "Oak credenza"),
         ("records", "drag") => start(&mut h, "Sort Owner", "Sort Units"),
         ("records", "grouped") => {

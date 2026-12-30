@@ -169,3 +169,52 @@ fn numeric_sort_and_fold_remove_hidden_rows_from_navigation() {
     h.click_on("Fold North").unwrap();
     assert_eq!(h.widget.visible_rows(), 1);
 }
+fn project() -> GanttPlanner {
+    GanttPlanner::new([
+        PlanTask::new("Build", 0, 4),
+        PlanTask::new("Ship", 4, 2).after(0),
+    ])
+    .unwrap()
+}
+#[test]
+fn snapped_drag_moves_followers_before_release_and_escape_reverts() {
+    audit(project);
+    let mut h = host(project());
+    let pos = point(&mut h, "Move Build");
+    h.dispatch(&Event::PointerDown {
+        pos,
+        button: MouseButton::Left,
+        modifiers: Modifiers::default(),
+    });
+    h.dispatch(&Event::PointerMove(Point::new(pos.x + 90., pos.y)));
+    assert!(h.widget.tasks()[1].start > 4);
+    assert_eq!(h.widget.tasks()[0].start + 4, h.widget.tasks()[1].start);
+    h.press_key(Key::Escape);
+    assert_eq!(h.widget.tasks()[1].start, 4)
+}
+#[test]
+fn a_finish_handle_changes_duration_and_updates_the_critical_path() {
+    let mut h = host(project());
+    let a = point(&mut h, "Finish Build");
+    drag(&mut h, a, Point::new(a.x + 72., a.y));
+    assert!(h.widget.tasks()[0].days > 4);
+    assert!(h.widget.critical(1));
+    h.press_keys("ctrl-z").unwrap();
+    assert_eq!(h.widget.tasks()[0].days, 4);
+}
+#[test]
+fn linking_independent_tasks_and_rejecting_a_cycle() {
+    let mut h =
+        host(GanttPlanner::new([PlanTask::new("Cut", 0, 4), PlanTask::new("Pack", 1, 3)]).unwrap());
+    let a = point(&mut h, "Link Cut");
+    let b = point(&mut h, "Move Pack");
+    drag(&mut h, a, b);
+    assert_eq!(h.widget.tasks()[1].start, 4);
+    assert!(
+        GanttPlanner::new([
+            PlanTask::new("A", 0, 1).after(1),
+            PlanTask::new("B", 1, 1).after(0)
+        ])
+        .is_err()
+    )
+}

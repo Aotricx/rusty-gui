@@ -1,7 +1,10 @@
 //! Datasets used in both the gallery and the stand-alone examples.
 use rusty_gui::prelude::*;
 type Sample = (&'static str, fn() -> Box<dyn Widget>);
-pub(crate) const SAMPLES: &[Sample] = &[("records", || Box::new(orders("", 32)))];
+pub(crate) const SAMPLES: &[Sample] = &[
+    ("plan", || Box::new(plan(""))),
+    ("records", || Box::new(orders("", 32))),
+];
 
 pub fn orders(state: &str, n: usize) -> DataGrid {
     use CellKind::*;
@@ -39,4 +42,42 @@ pub fn orders(state: &str, n: usize) -> DataGrid {
     .frozen(1);
     grid.set_loading(state == "loading");
     grid
+}
+
+pub fn plan(state: &str) -> GanttPlanner {
+    let mut tasks = vec![
+        PlanTask::new("Studio build", 0, 15)
+            .phase()
+            .with_progress(52),
+        PlanTask::new("Survey", 0, 3).with_progress(100),
+        PlanTask::new(
+            if state == "long" {
+                "Detailed interior elevations and accessibility drawings for the ground floor"
+            } else {
+                "Drawings"
+            },
+            3,
+            4,
+        )
+        .after(1)
+        .with_progress(68),
+        PlanTask::new("Materials", 2, 4).with_progress(40),
+        PlanTask::new("Fabrication", 7, 5)
+            .after(2)
+            .after(3)
+            .with_progress(25),
+        PlanTask::new("Install", 12, 3).after(4),
+        PlanTask::new("Handover", 15, 0).after(5),
+    ];
+    if state == "empty" {
+        tasks.clear()
+    }
+    let mut p = GanttPlanner::new(tasks)
+        .unwrap_or_else(|_| unreachable!())
+        .with_calendar(
+            SimpleDate::new(2027, 4, 1).unwrap_or_else(SimpleDate::today),
+            5,
+        );
+    p.set_loading(state == "loading");
+    p
 }

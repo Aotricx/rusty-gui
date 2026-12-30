@@ -2125,6 +2125,15 @@ pub fn samples() -> Vec<Sample> {
             [["PO-120", "Ready"], ["PO-121", "Sent"]]
         )
     );
+    sample!(
+        GanttPlanner,
+        "Move dependent project tasks",
+        GanttPlanner::new([
+            PlanTask::new("Draft", 0, 2),
+            PlanTask::new("Review", 2, 1).after(0)
+        ])
+        .unwrap_or_else(|_| unreachable!())
+    );
     sample!(RepeatEditor, "", RepeatEditor::new());
     sample!(
         Availability,
