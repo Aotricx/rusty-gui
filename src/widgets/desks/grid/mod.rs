@@ -77,10 +77,13 @@ pub struct DataGrid {
     phone_page: usize,
     filtering: bool,
     changed: bool,
+    edit_at: Option<Pos>,
+    choice: Option<Pos>,
     undo: Vec<(Pos, String)>,
     stats: (usize, f64),
     reveal: bool,
 }
+desk!(DataGrid);
 impl DataGrid {
     /// Supply headers and rows in original order.
     pub fn new(
@@ -114,6 +117,8 @@ impl DataGrid {
             phone_page: 0,
             filtering: false,
             changed: false,
+            edit_at: None,
+            choice: None,
             undo: vec![],
             stats: (0, 0.),
             reveal: true,
@@ -211,6 +216,18 @@ impl DataGrid {
     /// Number of data rows after filtering and folding.
     pub fn visible_rows(&self) -> usize {
         self.visible.len()
+    }
+    /// Source row and column of the last committed edit, including undo.
+    pub fn take_edit(&mut self) -> Option<(usize, usize)> {
+        self.edit_at.take()
+    }
+    /// Source row and column last chosen with the pointer or keyboard.
+    pub fn take_choice(&mut self) -> Option<(usize, usize)> {
+        self.choice.take()
+    }
+    fn choose(&mut self) {
+        let (r, k) = self.cursor;
+        self.choice = self.visible.get(r).copied().zip(self.order.get(k).copied());
     }
     /// Drain the changed flag.
     pub fn take_changed(&mut self) -> bool {

@@ -92,6 +92,8 @@ impl DataGrid {
             self.undo.push(((id, k), old))
         }
         self.changed = true;
+        self.edit_at = Some((id, k));
+        self.choice = None;
         let detail = self.detail;
         let page = self.phone_page;
         let offset = self.layout.offset;
@@ -188,6 +190,9 @@ impl DataGrid {
             }
             Up(part, start, pos) => {
                 let hit = self.hits.at(pos);
+                if matches!(part, Cell(_) | Card(_)) && hit.is_some() {
+                    self.choose()
+                }
                 match part {
                     Title(j) => {
                         if let Some(Title(to)) = hit {
@@ -370,6 +375,7 @@ impl DataGrid {
                     _ => return EventResponse::IGNORED,
                 };
                 self.select(next, m.shift);
+                self.choose();
                 self.reveal = true;
                 if c.compact && !self.detail {
                     self.phone_page = self.cursor.0 / cap

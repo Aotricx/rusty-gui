@@ -713,6 +713,21 @@ macro_rules! input_methods {
         }
     };
 }
+/// A data tool that can temporarily own text input or a menu in an enclosing page.
+pub trait Desk {
+    /// Keep the editor alive while new data is on its way.
+    fn editing(&self) -> bool;
+    /// Route outside presses and Escape to this menu first.
+    fn menu_open(&self) -> bool;
+}
+macro_rules! desk {
+    ($($ty:ty),*) => {$(
+        impl Desk for $ty {
+            fn editing(&self) -> bool { self.hits.editor.is_some() }
+            fn menu_open(&self) -> bool { self.hits.menu.is_some() }
+        }
+    )*};
+}
 mod grid;
 pub use grid::*;
 

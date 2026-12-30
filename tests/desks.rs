@@ -148,6 +148,7 @@ fn grouped_edits_respect_source_order_and_tab_commits() {
     h.press_key(Key::Enter);
     h.type_text("A");
     h.press_key(Key::Tab);
+    assert_eq!(h.widget.take_edit(), Some((2, 2)));
     assert_eq!(h.widget.rows()[2][2], "A");
 }
 #[test]
@@ -197,6 +198,7 @@ fn a_finish_handle_changes_duration_and_updates_the_critical_path() {
     let mut h = host(project());
     let a = point(&mut h, "Finish Build");
     drag(&mut h, a, Point::new(a.x + 72., a.y));
+    assert_eq!(h.widget.take_edits(), [0, 1]);
     assert!(h.widget.tasks()[0].days > 4);
     assert!(h.widget.critical(1));
     h.press_keys("ctrl-z").unwrap();
@@ -292,6 +294,7 @@ fn filling_a_formula_shifts_relative_references_and_undo_restores_the_range() {
     drag(&mut h, from, to);
     assert_eq!(h.widget.result(2, 2), "28");
     h.press_keys("ctrl-z").unwrap();
+    assert_eq!(h.widget.take_edits(), [(2, 2)]);
     assert_eq!(h.widget.rows()[2][2], "");
 }
 #[test]
@@ -354,6 +357,7 @@ fn holding_a_shift_in_a_scrolling_phone_page_moves_it_to_a_free_person() {
         button: MouseButton::Left,
         modifiers: Modifiers::default(),
     });
+    assert_eq!(roster.borrow_mut().take_edits(), [(2, 0), (1, 0)]);
     assert_eq!(roster.borrow().hours(1), 16.);
 }
 
@@ -431,7 +435,7 @@ fn moving_a_dimension_builds_foldable_subtotals() {
     let a = point(&mut h, "Field Item");
     let b = point(&mut h, "Rows");
     drag(&mut h, a, b);
-    assert_eq!(h.widget.row_fields(), [0, 2]);
+    assert_eq!(h.widget.axes(), &[vec![0, 2], vec![1], vec![3], vec![]]);
     let n = h.widget.visible_count();
     h.click_on("Fold Art").unwrap();
     assert!(h.widget.visible_count() < n);
