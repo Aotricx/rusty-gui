@@ -30,10 +30,12 @@ const HEIGHT: u32 = 840;
 #[path = "gallery/schedule.rs"]
 mod schedule;
 #[path = "gallery/sections.rs"]
-mod sections;
+pub(crate) mod sections;
+#[cfg(target_arch = "wasm32")]
+#[path = "gallery/web.rs"]
+mod web;
 use glance::holds;
 pub(crate) use sections::SECTIONS;
-pub(crate) use sections::part;
 // These are shared with the examples of the same names.
 #[path = "gallery/agents.rs"]
 pub(crate) mod agents;
@@ -134,8 +136,6 @@ impl Navigation {
         let tabs = Tabs::new(
             SECTIONS
                 .iter()
-                // A program for one part has nothing to show for the others.
-                .filter(|&&(id, _, _)| holds(part(id)) || FEEDS && id == "glance")
                 .map(|&(id, full, short)| {
                     TabItem::new(
                         id,
@@ -1365,6 +1365,8 @@ pub(crate) struct GalleryApp {
     mode: Button,
     tabs: Tabs,
     navigation: Navigation,
+    #[cfg(target_arch = "wasm32")]
+    web: web::NavigationState,
     focus: Option<WidgetId>,
     stops: Vec<(WidgetId, Rect)>,
     body: Rect,
@@ -1551,6 +1553,8 @@ impl GalleryApp {
             mode: mode_button(mode),
             tabs: Navigation::Full.tabs(section),
             navigation: Navigation::Full,
+            #[cfg(target_arch = "wasm32")]
+            web: web::NavigationState::default(),
             focus: None,
             stops: Vec::new(),
             body: Rect::ZERO,
@@ -1707,6 +1711,10 @@ impl GalleryApp {
             self.focus = Some(self.mode.id());
         }
         self.restyle(selection);
+        #[cfg(target_arch = "wasm32")]
+        {
+            self.web.changed = true;
+        }
     }
     /// Follows the settings of the phone around it.
     #[allow(dead_code)]
@@ -1732,20 +1740,25 @@ impl GalleryApp {
         s.parts = parts(&self.active_theme);
         s.cover = cover(&self.active_theme, &self.layers);
     }
+    fn leave_page(&mut self) {
+        self.scroll = 0.;
+        self.prompt.close();
+        self.samples.menu.close();
+        self.samples.pick.close();
+        self.samples.docs.close_search();
+        self.samples.teammate.close();
+        self.samples.date.close();
+        self.samples.model.close();
+        self.samples.permission.close();
+        for composer in &mut self.samples.drafts {
+            composer.close();
+        }
+    }
     fn actions(&mut self, host: &UiContext<'_>) -> EventResponse {
+        #[cfg(target_arch = "wasm32")]
+        self.request_page();
         if self.tabs.take_changed() {
-            self.scroll = 0.;
-            self.prompt.close();
-            self.samples.menu.close();
-            self.samples.pick.close();
-            self.samples.docs.close_search();
-            self.samples.teammate.close();
-            self.samples.date.close();
-            self.samples.model.close();
-            self.samples.permission.close();
-            for composer in &mut self.samples.drafts {
-                composer.close();
-            }
+            self.leave_page();
         }
         self.sync_theme();
         self.sync_motion(host);

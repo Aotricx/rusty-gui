@@ -1449,3 +1449,24 @@ td code { overflow-wrap: break-word; }
     font-weight: 600;
   }
 }
+
+.gallery-notice {
+  position: absolute;
+  z-index: 1;
+  inset-inline: var(--s3);
+  bottom: var(--s3);
+  width: fit-content;
+  max-width: calc(100% - 2 * var(--s3));
+  margin: auto;
+  display: flex;
+  align-items: center;
+  gap: var(--s3);
+  padding: var(--s2) var(--s3);
+  background: var(--surface);
+  color: var(--text);
+  border: var(--stroke) solid var(--border);
+  border-radius: var(--r-lg);
+  font-size: var(--t-copy);
+}
+.gallery-notice button { min-height: var(--h-touch); }
+.gallery-notice button:active { background: var(--press); }

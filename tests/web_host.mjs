@@ -814,30 +814,32 @@ test('an image over the cache budget is uploaded once', t => {
 });
 
 test('a failed module load is not cached, so the docs gallery can retry', async t => {
-    dom(t);
-    let retry, fetched=0, ok=false;
-    const status={}, stage={dataset:{gallery:'controls'},querySelector:()=>status};
+    const {Node}=dom(t);
+    const stage=new Node();
+    stage.dataset.gallery='controls:base';
+    stage.querySelector=()=>new Node();
     Object.assign(document,{documentElement:{dataset:{}},querySelectorAll:()=>[],
         querySelector:()=>stage});
-    document.addEventListener=(name,fn)=>{retry=fn;};
     const replaced=(name,value)=>{
         const old=Object.getOwnPropertyDescriptor(globalThis,name);
         Object.defineProperty(globalThis,name,{value,configurable:true,writable:true});
         t.after(()=>old ? Object.defineProperty(globalThis,name,old) : delete globalThis[name]);
     };
     replaced('location',{search:''});
-    replaced('fetch',async()=>{fetched++;return {ok,status:503,arrayBuffer:async()=>new ArrayBuffer(0)};});
-    t.mock.method(WebAssembly,'compileStreaming',async source=>{await source;return {};});
-    t.mock.method(console,'error',()=>{});
-    const settle=()=>new Promise(done=>setTimeout(done,20));
+    const requests=[];
+    replaced('fetch',async url=>{
+        requests.push(url.pathname);
+        return {ok:false,status:503};
+    });
     await import('../web/docs/demo.js');
-    await settle();
-    const first=fetched;
-    assert.ok(first>0);
-    ok=true;
-    retry();
-    await settle();
-    assert.equal(fetched,first+1);
+    await new Promise(resolve=>setImmediate(resolve));
+    const [notice]=stage.firstChild.childNodes;
+    const retry=notice.childNodes[1];
+    assert.equal(notice.hidden,false);
+    assert.equal(retry.textContent,'Retry');
+    retry.onclick();
+    await new Promise(resolve=>setImmediate(resolve));
+    assert.deepEqual(requests.map(path=>path.split('/').pop()),['gallery-base.wasm','gallery-base.wasm']);
 });
 
 const MONO='ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace';

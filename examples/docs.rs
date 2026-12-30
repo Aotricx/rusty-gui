@@ -252,6 +252,17 @@ fn markdown_page(cx: &mut Cx<'_>, source: &str) -> Rendered {
     }
 }
 
+// The page can choose its first download before starting WebAssembly.
+fn gallery_routes() -> String {
+    gallery::SECTIONS
+        .iter()
+        .map(|(id, ..)| id.to_string())
+        .chain(gallery::glance::SHELVES.map(|(id, ..)| format!("glance-{id}")))
+        .map(|id| format!("{id}:{}", gallery::sections::part(&id)))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 /// Replaces `{{name}}` and `{{name:argument}}` in one line of a page template.
 fn placeholders(cx: &mut Cx<'_>, line: &str, out: &mut String) {
     let mut rest = line;
@@ -271,12 +282,7 @@ fn placeholders(cx: &mut Cx<'_>, line: &str, out: &mut String) {
             "version" => escaped(&site.package.version),
             "rust" => escaped(&site.package.rust),
             "mark" => layout::mark("mark"),
-            // Also the shelves of the cards: "Full page" of their guides names them.
-            "sections" => {
-                let shelves = gallery::glance::SHELVES.map(|(id, ..)| format!("glance-{id}"));
-                let sections = gallery::SECTIONS.map(|(id, ..)| id.to_owned());
-                [&sections[..], &shelves[..]].concat().join(" ")
-            }
+            "sections" => gallery_routes(),
             "icon" => match tokens::icon_named(argument) {
                 Some(icon) => tokens::icon(icon),
                 None => {

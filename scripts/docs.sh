@@ -22,7 +22,7 @@ jobs="$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)"
 
 echo "docs.sh: building the WebAssembly gallery"
 ./scripts/web.sh "$stage/web" --parts
-cp "$stage/web/"*.wasm web/host.mjs web/scene.mjs web/access.mjs web/files.mjs web/media.mjs "$out/assets/rt/"
+cp "$stage/web/"gallery-*.wasm web/host.mjs web/scene.mjs web/access.mjs web/files.mjs web/media.mjs "$out/assets/rt/"
 
 echo "docs.sh: building individual widget previews"
 CARGO_PROFILE_RELEASE_OPT_LEVEL=s CARGO_PROFILE_RELEASE_LTO=fat \

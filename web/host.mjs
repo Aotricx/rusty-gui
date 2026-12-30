@@ -839,7 +839,15 @@ export async function mount(root,url,{route='',dark=false,compact,onActivity,onE
     }
     try {resize();observer.observe(surface);observer.observe(unit);eye?.observe(surface);}
     catch(error){try{destroy();}catch{}throw error;}
-    return {destroy};
+    // A page can park a mounted application off the DOM, then show it with
+    // its edits intact. Lay it out before exposing the first frame again.
+    function resume(route, choices) {
+        if(choices)send(36,0,0,0,0,0,choices);
+        if(route)send(37,0,0,0,0,0,route);
+        previousSize=undefined;
+        resize();
+    }
+    return {destroy,resume};
 }
 
 // The menu a mouse gets for text. What the application draws is a picture to the browser, whose own
