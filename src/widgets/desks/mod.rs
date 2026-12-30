@@ -714,7 +714,7 @@ macro_rules! input_methods {
     };
 }
 /// A data tool that can temporarily own text input or a menu in an enclosing page.
-pub trait Desk {
+pub trait DataTool {
     /// Keep the editor alive while new data is on its way.
     fn editing(&self) -> bool;
     /// Route outside presses and Escape to this menu first.
@@ -722,7 +722,7 @@ pub trait Desk {
 }
 macro_rules! desk {
     ($($ty:ty),*) => {$(
-        impl Desk for $ty {
+        impl DataTool for $ty {
             fn editing(&self) -> bool { self.hits.editor.is_some() }
             fn menu_open(&self) -> bool { self.hits.menu.is_some() }
         }
