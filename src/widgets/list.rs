@@ -390,7 +390,7 @@ impl List {
     pub fn set_items(&mut self, items: Vec<ListRowItem>) {
         self.row_ids = WidgetId::next();
         self.arrow_ids = WidgetId::next();
-        self.accessories.refresh(&items);
+        self.accessories.refresh(&self.items, &items);
         self.refresh_selection(&items);
         self.descriptions = items.iter().any(|row| row.description.is_some());
         self.branches = items.iter().any(|row| row.expanded.is_some());
@@ -634,6 +634,7 @@ impl Widget for List {
                 self.rows.scroll(-self.rows.offset);
             }
         }
+        self.reveal_command(ctx);
         let mut root = self
             .rows
             .node(self.id, "List")
