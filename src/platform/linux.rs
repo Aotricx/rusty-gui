@@ -3761,18 +3761,23 @@ mod x11 {
             }
         }
 
+        /// A press can arrive before the desktop transfers focus. The composition
+        /// still belongs to the window that received the keys.
+        fn settle_typing(&mut self) {
+            let mut acts = Vec::new();
+            self.typing.leave(&mut acts);
+            self.perform(acts);
+        }
+
         /// Hands what a finger did to its window.
         fn touch(&mut self, finger: fingers::Finger) {
-            let Some(slot) = (self.slots.iter_mut()).find(|s| s.window.id == finger.window) else {
+            let Some(index) = self.slots.iter().position(|s| s.window.id == finger.window) else {
                 return;
             };
-            // As before a click.
             if finger.phase == TouchPhase::Started {
-                let mut acts = Vec::new();
-                self.typing.leave(&mut acts);
-                slot.window.perform(&mut slot.host, acts);
+                self.settle_typing();
             }
-            slot.touch(finger);
+            self.slots[index].touch(finger);
         }
 
         /// Routes one X event to the window it belongs to.
@@ -3835,16 +3840,18 @@ mod x11 {
                 }
                 return Ok(());
             }
-            let Some(slot) = self.slots.iter_mut().find(|s| s.window.id == target) else {
+            let Some(index) = self.slots.iter().position(|s| s.window.id == target) else {
                 return Ok(());
             };
             if passes_by(event) {
                 return Ok(());
             }
-            // The text being composed belongs to the field it was typed in, so it is settled before
-            // a click or another window takes the focus.
-            let mut acts = Vec::new();
             let kind = unsafe { event.kind };
+            if kind == BUTTON_PRESS && unsafe { event.input.detail } <= 3 {
+                self.settle_typing();
+            }
+            let slot = &mut self.slots[index];
+            let mut acts = Vec::new();
             match kind {
                 KEY_PRESS | KEY_RELEASE => {
                     self.typist = target;
@@ -3857,11 +3864,11 @@ mod x11 {
                     // The input method may have been started since.
                     self.typing.connect(0);
                 }
-                FOCUS_OUT | UNMAP => {
+                // A panel can disappear while another window is composing text.
+                FOCUS_OUT | UNMAP if target == self.typist => {
                     self.typing.leave(&mut acts);
                     self.typing.aim(Target::Nowhere, &mut acts);
                 }
-                BUTTON_PRESS if unsafe { event.input.detail } <= 3 => self.typing.leave(&mut acts),
                 CONFIGURE => {
                     slot.origin = None;
                     if let Some(berth) = &slot.window.berth {
@@ -4646,6 +4653,88 @@ mod x11 {
             let window = &windows.slots[0].window;
             let time = window.atom(c"_NET_WM_USER_TIME");
             assert_eq!(window.c.longs(window.id, time), [0]);
+        }
+
+        #[test]
+        fn hiding_another_window_keeps_the_accent_being_typed() {
+            if std::env::var_os("DISPLAY").is_none() {
+                return;
+            }
+            let Some(typing) = Typing::with_compose() else {
+                return;
+            };
+            let mut windows = X11WindowExecutor::connect().expect("display");
+            for _ in 0..2 {
+                let content = WindowContent::Widget(Box::new(crate::TextBox::new()));
+                windows
+                    .open_content(WindowSettings::default(), content)
+                    .expect("window");
+            }
+            windows.typing = typing;
+            windows.typist = windows.slots[0].window.id;
+            let mut acts = Vec::new();
+            windows.typing.aim(Target::Field([0, 0, 1, 16]), &mut acts);
+            let key = |symbol| Press {
+                symbol,
+                ..Press::default()
+            };
+            windows.typing.key(key(0xfe51), &mut acts); // dead acute
+            acts.clear();
+            let mut event = XEvent { pad: [0; 24] };
+            event.header.kind = UNMAP;
+            event.header.window = windows.slots[1].window.id;
+            windows.route(&event).expect("hide");
+            windows.typing.key(key(0x65), &mut acts);
+            assert!(
+                matches!(
+                    acts.first(),
+                    Some(Act::Event(Event::Ime(crate::ImeEvent::Commit { text, .. }))) if text == "é"
+                ),
+                "{acts:?}"
+            );
+        }
+
+        #[test]
+        fn pressing_in_a_second_window_commits_in_the_first_before_focus_changes() {
+            if std::env::var_os("DISPLAY").is_none() {
+                return;
+            }
+            for touch in [false, true] {
+                let mut windows = X11WindowExecutor::connect().expect("display");
+                let fields = [
+                    crate::shared(crate::TextBox::new()),
+                    crate::shared(crate::TextBox::new()),
+                ];
+                for field in &fields {
+                    let content = WindowContent::Widget(Box::new(field.clone()));
+                    windows
+                        .open_content(WindowSettings::default(), content)
+                        .expect("window");
+                }
+                windows.typist = windows.slots[0].window.id;
+                let acts = windows.typing.preedit("한");
+                windows.perform(acts);
+                if touch {
+                    windows.touch(fingers::Finger {
+                        window: windows.slots[1].window.id,
+                        id: 1,
+                        phase: TouchPhase::Started,
+                        time: 1,
+                        at: (40., 40.),
+                        root: (40, 40),
+                    });
+                } else {
+                    let mut event = XEvent { pad: [0; 24] };
+                    event.input.header.kind = BUTTON_PRESS;
+                    event.input.header.window = windows.slots[1].window.id;
+                    event.input.detail = 1;
+                    event.input.x = 40;
+                    event.input.y = 40;
+                    windows.route(&event).expect("click");
+                }
+                assert_eq!(fields[1].borrow().value(), "");
+                assert_eq!(fields[0].borrow().value(), "한");
+            }
         }
 
         /// Runs only where there is a display. The second start of an app asks for the maximized

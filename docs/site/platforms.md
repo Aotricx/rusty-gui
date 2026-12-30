@@ -28,11 +28,19 @@ On X11, changing the desktop scale while the app runs keeps a normal window insi
 
 Because Linux loads X11 at run time, the crate compiles on machines with no X11 development packages installed, which is why continuous integration can build and test it on a plain container.
 
+On Linux, `platform::more_contrast()` also recognizes a desktop portal that reports the GNOME high-contrast switch as a boolean.
+
+On X11, hiding a background window leaves a pending accent or composition in the active window. Clicking or tapping another window commits a pending syllable in the field where you typed it.
+
 ### Clipboard
 
 Windows ends clipboard text at the first null character. Copying text that contains one returns an error and leaves the clipboard alone. Cut keeps the selection in the document.
 
-On X11 and XWayland, Paste and middle-click accept Unicode text, plain text from a desktop bridge and Latin-1 text from older X11 applications. A clipboard manager must keep a copy if you want to paste after the source program exits.
+On X11 and XWayland, Paste and middle-click accept Unicode text, plain text from a desktop bridge and Latin-1 text from older X11 applications. Both `charset=utf-8` and `charset=UTF-8` work. A clipboard manager must keep a copy if you want to paste after the source program exits.
+
+On X11, copying a relative file path uses the application’s working directory so the file manager receives its full path.
+
+On Linux, a dropped or pasted file link can name a local path, localhost or the computer’s own hostname. A link naming another computer never selects the same path on this one.
 
 ### Links to your app
 

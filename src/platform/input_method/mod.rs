@@ -110,6 +110,28 @@ impl Typing {
         }
     }
 
+    #[cfg(test)]
+    pub(super) fn with_compose() -> Option<Self> {
+        Some(Self {
+            compose: Some(Compose::for_locale("en_US.UTF-8")?),
+            ..Self::new(Arc::new(|| {}))
+        })
+    }
+
+    #[cfg(test)]
+    pub(super) fn preedit(&mut self, text: &str) -> Vec<Act> {
+        let mut acts = Vec::new();
+        self.heard(
+            Heard::Preedit {
+                text: text.to_owned(),
+                caret: text.len(),
+                keep: true,
+            },
+            &mut acts,
+        );
+        acts
+    }
+
     /// Looks for a framework on a worker unless one is connected. `again` is how often to repeat
     /// it, once a second.
     pub(super) fn connect(&mut self, again: u32) {

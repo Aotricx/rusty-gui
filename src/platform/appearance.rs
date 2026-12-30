@@ -61,7 +61,9 @@ pub(super) fn prefers_contrast() -> bool {
 
 /// The answer from settings read with `read`.
 fn contrast(read: impl Fn(&str, &str) -> Option<Value>) -> bool {
-    let on = |value: &Value| value.as_u32() == Some(1) || value.as_str() == Some("true");
+    let on = |value: &Value| {
+        value.as_bool() == Some(true) || value.as_u32() == Some(1) || value.as_str() == Some("true")
+    };
     let theme = || {
         let theme = read("org.gnome.desktop.interface", "gtk-theme")?;
         Some(theme.as_str()?.to_lowercase().contains("highcontrast"))
@@ -234,6 +236,20 @@ mod tests {
         assert!(!says("high-contrast", Value::str("false")));
         assert!(says("gtk-theme", Value::str("HighContrastInverse")));
         assert!(!says("gtk-theme", Value::str("Adwaita")));
+    }
+
+    #[test]
+    fn a_portal_can_report_high_contrast_as_a_boolean() {
+        let bus = FakeBus::start().expect("bus");
+        let client = Connection::connect_address(&bus.address()).expect("client");
+        bus.set_handler(|m| {
+            if m.body.get(1).and_then(Value::as_str) == Some("high-contrast") {
+                FakeReply::Return(vec![Value::variant(Value::Bool(true))])
+            } else {
+                FakeReply::Error("org.freedesktop.X".into(), String::new())
+            }
+        });
+        assert!(contrast(|space, key| portal(&client, space, key)));
     }
 
     #[test]
