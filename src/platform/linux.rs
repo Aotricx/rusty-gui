@@ -46,7 +46,7 @@ pub(in crate::platform) mod desktop {
         bgra: Vec<u8>,
         /// Repaints only what changed between widget frames.
         painter: crate::paint::FramePainter,
-        /// The backdrop of layered frames, drawn on the CPU when it changes.
+        /// The layered compositor can ask GL for the scene while keeping widgets on the CPU.
         backdrop: crate::paint::CpuBackdrop,
         /// The drawn backdrop; `pixmap` then holds only the foreground over it.
         backdrop_pixmap: Option<Pixmap>,

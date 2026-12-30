@@ -15,7 +15,7 @@ use std::sync::Arc;
 mod blit;
 pub(crate) use blit::render_layer;
 mod gpu_scene;
-pub use gpu_scene::GpuScene;
+pub use gpu_scene::{GlScene, GpuScene};
 mod layers;
 pub use layers::{CpuBackdrop, composite_bgra};
 mod blur;
@@ -1946,6 +1946,65 @@ impl<'a> Canvas<'a> {
             // actual sink. Avoid building an expensive CPU substitute here.
             Target::Record(_) => self.require_pixels(),
         }
+    }
+    /// Offers the Linux or Windows host a full-window OpenGL 3.3 fragment shader.
+    /// Use only trusted static source, without a version directive. The host sets
+    /// `vec2 extent`, `float moment`, `bool dark`, and up to two `sampler2D` inputs
+    /// (`pigment`, `strokes`). The shader writes opaque RGBA with bottom-left origin.
+    /// The optional overlay and the inputs are top-down. All frosted regions share
+    /// one reduced copy of this exact frame, including the overlay. Pass a strength
+    /// from 0 to 100 and an empty slice for no glass. On false, paint the usual
+    /// fallback in the same backdrop section.
+    pub fn backdrop_gl_scene(
+        &mut self,
+        source: &'static str,
+        rect: Rect,
+        time: f32,
+        dark: bool,
+        textures: (&[&ImageData], Option<&ImageData>),
+        frost: (u8, &[(Rect, CornerRadii)]),
+    ) -> bool {
+        let (inputs, overlay) = textures;
+        if source.is_empty()
+            || !gpu_scene::valid_inputs(inputs)
+            || overlay.is_some_and(|i| !gpu_scene::valid_inputs(&[i]))
+        {
+            return false;
+        }
+        let Target::Pixmap(r) = &mut self.target else {
+            return false;
+        };
+        if r.skip {
+            return r.scene_taken;
+        }
+        let scale = r.scale_factor();
+        let size = (r.pixmap.width, r.pixmap.height);
+        if rect.x != 0.
+            || rect.y != 0.
+            || (rect.width * scale - size.0 as f32).abs() > 1.
+            || (rect.height * scale - size.1 as f32).abs() > 1.
+        {
+            return false;
+        }
+        let scene = GlScene {
+            source,
+            size,
+            scale,
+            time,
+            dark,
+            inputs,
+            overlay,
+            strength: frost.0.min(100),
+            panes: frost.1,
+        };
+        if let (Some(sink), Some(t)) = (r.sink.as_deref_mut(), r.tracker.as_deref_mut()) {
+            if t.in_backdrop && sink.gl_scene(&scene) {
+                t.backdrop_op(scene.key());
+                t.scene_taken = true;
+                return true;
+            }
+        }
+        false
     }
     /// Reads a pixel, or returns None for recording canvases and out-of-bounds positions.
     #[track_caller]

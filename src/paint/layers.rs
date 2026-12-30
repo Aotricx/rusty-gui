@@ -18,6 +18,8 @@ const KEPT_PICTURES: usize = 3;
 
 /// One recorded backdrop call.
 enum Op {
+    #[cfg(any(target_os = "linux", windows))]
+    Scene,
     Fill(Rect, CornerRadii, Color),
     Image {
         data: Arc<ImageData>,
@@ -30,11 +32,12 @@ enum Op {
 
 /// Records the backdrop of layered frames and draws it on the CPU.
 ///
-/// It takes fills and images but no shader scenes: a window offered
-/// [`crate::Canvas::backdrop_scene`] is told no and paints its own picture of the scene.
+/// The desktop host may supply a single GL-rendered layer before the usual fills and images.
 #[derive(Default)]
 pub struct CpuBackdrop {
     ops: Vec<Op>,
+    #[cfg(any(target_os = "linux", windows))]
+    scene: (Option<u64>, Vec<u8>),
     pictures: Vec<(u64, Arc<ImageData>)>,
 }
 
@@ -48,10 +51,26 @@ impl CpuBackdrop {
     /// Draws the recorded backdrop over an opaque black window into `target`, which must be the
     /// window's size and scale.
     pub fn render(&self, target: &mut Pixmap) {
+        #[cfg(not(any(target_os = "linux", windows)))]
+        let ops = self.ops.as_slice();
+        #[cfg(any(target_os = "linux", windows))]
+        let mut ops = self.ops.as_slice();
+        #[cfg(any(target_os = "linux", windows))]
+        if let [Op::Scene, rest @ ..] = ops {
+            let data = &self.scene.1;
+            if data.len() == target.data.len() {
+                target.data.copy_from_slice(data);
+                ops = rest;
+            }
+        }
         let mut canvas = target.canvas();
-        canvas.clear(Color::BLACK);
-        for op in &self.ops {
+        if ops.len() == self.ops.len() {
+            canvas.clear(Color::BLACK);
+        }
+        for op in ops {
             match op {
+                #[cfg(any(target_os = "linux", windows))]
+                Op::Scene => {}
                 Op::Fill(rect, radii, color) => canvas.fill_rounded_rect(*rect, *radii, *color),
                 Op::Image {
                     data,
@@ -66,6 +85,23 @@ impl CpuBackdrop {
 }
 
 impl BackdropSink for CpuBackdrop {
+    #[cfg(any(target_os = "linux", windows))]
+    fn gl_scene(&mut self, scene: &super::GlScene<'_>) -> bool {
+        let (key, buf) = &mut self.scene;
+        let id = scene.key().finish();
+        if *key != Some(id) {
+            *key = None;
+            if !crate::platform::gl_scene::render(scene, buf) {
+                return false;
+            }
+            *key = Some(id);
+        }
+        // This opaque, window-sized image replaces any base colour.
+        self.ops.clear();
+        self.ops.push(Op::Scene);
+        true
+    }
+
     fn begin(&mut self) {
         self.ops.clear();
     }
@@ -256,13 +292,13 @@ mod tests {
         sink.image(&img, all, all, CornerRadii::ZERO, 1.0);
         let first = match &sink.ops[0] {
             Op::Image { data, .. } => data.clone(),
-            Op::Fill(..) => return,
+            _ => panic!("expected an image"),
         };
         sink.begin();
         sink.image(&img, all, all, CornerRadii::ZERO, 1.0);
         let again = match &sink.ops[0] {
             Op::Image { data, .. } => data.clone(),
-            Op::Fill(..) => return,
+            _ => panic!("expected an image"),
         };
         assert!(Arc::ptr_eq(&first, &again));
     }
@@ -284,4 +320,58 @@ mod tests {
         assert_eq!(&out[(3 * 8 + 6) * 4..][..4], [0, 0, 0, 255]);
         assert_eq!(out[0], 7, "outside every rectangle");
     }
+}
+
+#[cfg(all(test, any(target_os = "linux", windows)))]
+#[test]
+#[ignore = "needs an offscreen OpenGL device"]
+fn gl_scene_moves_under_six_panes_without_repainting_widgets() -> Result<(), &'static str> {
+    use crate::paint::{FrameDamage, FramePainter};
+    crate::platform::gl_scene::allow_test_renderer();
+    let mut sink = CpuBackdrop::new();
+    let panes: Vec<_> = (0..6)
+        .map(|i| {
+            (
+                Rect::new(i as f32 * 40. + 2., 5., 36., 110.),
+                CornerRadii::all(5.),
+            )
+        })
+        .collect();
+    let mut painter = FramePainter::new();
+    let mut fg = Pixmap::new(240, 120, 2.);
+    let mut out = fg.clone();
+    let bounds = Rect::new(0., 0., 240., 120.);
+    let source = "uniform vec2 extent; uniform float moment; out vec4 c;
+    void main(){c=vec4(step(2.,mod(gl_FragCoord.x,4.)),gl_FragCoord.y/extent.y,moment,1.);}";
+    for time in [0.25, 0.75] {
+        let frame = painter
+            .paint_layered(&mut fg, &mut sink, |canvas| {
+                canvas.begin_backdrop();
+                assert!(canvas.backdrop_gl_scene(
+                    source,
+                    bounds,
+                    time,
+                    false,
+                    (&[], None),
+                    (50, &panes)
+                ));
+                canvas.begin_foreground();
+                canvas.fill_rect(Rect::new(5., 5., 10., 10.), Color::BLACK);
+            })
+            .ok_or("missing layered frame")?;
+        assert!(frame.backdrop_changed);
+        if time > 0.5 {
+            assert_eq!(frame.damage, FrameDamage::None);
+        }
+        sink.render(&mut out);
+        assert_eq!(out.data[0], 0);
+        assert!(out.data[1] > 250);
+        assert!((out.data[2] as f32 - time * 255.).abs() < 2.);
+        for i in 0..6 {
+            let at = 4 * (480 * 120 + i * 80 + 40);
+            assert!((50..210).contains(&out.data[at]));
+            assert!((out.data[at + 2] as f32 - time * 255.).abs() < 10.);
+        }
+    }
+    Ok(())
 }

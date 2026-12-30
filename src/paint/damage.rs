@@ -110,6 +110,10 @@ pub trait BackdropSink {
     fn scene(&mut self, _scene: &GpuScene, _rect: Rect, _time: f32) -> bool {
         false
     }
+    /// A full-window GL program, with its shared soft copy. Decline to request software paint.
+    fn gl_scene(&mut self, _scene: &super::GlScene<'_>) -> bool {
+        false
+    }
     /// A scene with ordered RGBA inputs. Hosts without texture support decline it.
     fn textured_scene(
         &mut self,

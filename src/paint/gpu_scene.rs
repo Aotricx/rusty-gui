@@ -65,3 +65,51 @@ impl GpuScene {
         }
     }
 }
+
+/// A built-in OpenGL backdrop and optional frosted regions. See
+/// [`crate::Canvas::backdrop_gl_scene`] for the fragment program contract.
+pub struct GlScene<'a> {
+    /// A trusted, static fragment program without a version line.
+    pub source: &'static str,
+    /// Physical output size in pixels.
+    pub size: (u32, u32),
+    /// Logical to physical pixel ratio.
+    pub scale: f32,
+    /// Scene clock in seconds.
+    pub time: f32,
+    /// Whether this is the dark palette.
+    pub dark: bool,
+    /// Top-down RGBA8 textures for the program, in order.
+    pub inputs: &'a [&'a ImageData],
+    /// Optional top-down straight-alpha artwork over the moving scene.
+    pub overlay: Option<&'a ImageData>,
+    /// Strength of the shared blur, from zero to 100.
+    pub strength: u8,
+    /// Rounded regions in logical coordinates that show the blurred copy.
+    pub panes: &'a [(crate::Rect, crate::CornerRadii)],
+}
+impl GlScene<'_> {
+    pub(super) fn key(&self) -> super::Hash64 {
+        let mut h = super::Hash64::new(16);
+        h.u64(self.source.as_ptr() as u64)
+            .u64(self.source.len() as u64)
+            .u64(self.size.0.into())
+            .u64(self.size.1.into())
+            .f32(self.scale)
+            .f32(self.time)
+            .u64(self.dark.into())
+            .u64(self.strength.into())
+            .u64(self.inputs.len() as u64);
+        for input in self.inputs.iter().copied().chain(self.overlay) {
+            h.u64(input.texture_id().0);
+        }
+        for &(r, c) in self.panes {
+            h.rect(r)
+                .f32(c.top_left)
+                .f32(c.top_right)
+                .f32(c.bottom_left)
+                .f32(c.bottom_right);
+        }
+        h
+    }
+}

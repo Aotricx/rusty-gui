@@ -19,6 +19,8 @@ pub(crate) mod decoders;
 pub mod dialogs;
 pub mod events;
 mod frame_stats;
+#[cfg(any(target_os = "linux", windows))]
+pub(crate) mod gl_scene;
 mod haptic;
 pub mod headless;
 pub mod helper;

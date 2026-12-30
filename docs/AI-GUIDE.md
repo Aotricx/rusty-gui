@@ -554,6 +554,18 @@ side and together up to 64 MiB. Test with `GpuScene::render_textured_rgba`.
 If the canvas returns false, draw the software image there. Browser recording takes
 that path too. Stop the clock on loss of visibility and show a still for reduced motion.
 
+On X11 and Windows use
+`canvas.backdrop_gl_scene(source, rect, seconds, dark, (inputs, overlay), (strength, panes))`.
+Supply a trusted static GLSL 3.30 fragment body without the version line. It writes an
+opaque picture using `vec2 extent`, `float moment`, `bool dark` and optional
+`sampler2D pigment, strokes`. Pass a full-window rect and a list of logical
+`(Rect, CornerRadii)` pairs for widgets that show frosted glass. One pair of small
+texture passes softens the same frame for all panes at a strength from 0 to 100.
+Use an empty slice to skip the blur. The host loads EGL or WGL on demand and
+reads back one finished backdrop for the existing compositor. Missing functions,
+software drivers or rejected programs return false for immediate software paint.
+An unchanged scene is reused while typing or scrolling.
+
 ### Overlays & Native Desktop
 
 | Need | Widget / API | Notes |
