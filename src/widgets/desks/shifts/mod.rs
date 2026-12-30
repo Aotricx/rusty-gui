@@ -89,6 +89,7 @@ pub struct ShiftBoard {
     target: Vec<f32>,
     rest: f32,
     totals: Vec<f32>,
+    edits: Vec<Pos>,
     history: Vec<Vec<(Pos, String)>>,
     cursor: Pos,
     grab: Option<Pos>,
@@ -100,7 +101,17 @@ pub struct ShiftBoard {
     area: R,
     edit: R,
 }
+desk!(ShiftBoard);
 impl ShiftBoard {
+    /// Indices of the last transaction's shifts, with row zero for open shifts and one for the first person.
+    /// Read once after each input, including undo.
+    pub fn take_edits(&mut self) -> Vec<(usize, usize)> {
+        std::mem::take(&mut self.edits)
+    }
+    /// Whether this is an empty slot or a shift that the editor can accept.
+    pub fn valid_shift(text: &str) -> bool {
+        text.is_empty() || Job::parse(text).is_some()
+    }
     /// One assignment per person per day, for example `08:00-16:00 Studio`.
     /// A bare role uses 09:00–17:00. Empty strings are available. Overnight spans cross midnight.
     pub fn new(
@@ -141,6 +152,7 @@ impl ShiftBoard {
             jobs,
             rest: 11.,
             totals,
+            edits: vec![],
             history: vec![],
             cursor: (0, 0),
             grab: None,
@@ -285,12 +297,14 @@ impl ShiftBoard {
         if let Some(p) = source {
             before.push((p, self.set(p, String::new())))
         }
+        self.edits = before.iter().map(|c| c.0).collect();
         self.history.push(before);
         self.select(at);
         self.notice.clear()
     }
     fn undo(&mut self) {
         if let Some(transaction) = self.history.pop() {
+            self.edits = transaction.iter().map(|c| c.0).collect();
             for (at, v) in transaction {
                 self.set(at, v);
                 self.select(at)

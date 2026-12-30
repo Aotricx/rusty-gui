@@ -22,14 +22,20 @@ enum Action {
     DownPage,
     Undo,
 }
-#[derive(Clone, Copy, Default)]
-enum Format {
+/// Number presentation, independent of the stored formula.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub enum SheetFormat {
+    /// Use the sheet default.
     #[default]
     General,
+    /// Two places.
     Decimal,
+    /// Percentage.
     Percent,
+    /// Dollar amount.
     Currency,
 }
+use SheetFormat as Format;
 struct Change {
     at: Pos,
     text: String,
@@ -53,6 +59,7 @@ pub struct FormulaSheet {
     formats: HashMap<Pos, Format>,
     styled: HashMap<usize, bool>,
     formatter: Option<NumberFormatter>,
+    edits: Vec<Pos>,
     history: Vec<Transaction>,
     bar: R,
     completion: R,
@@ -67,7 +74,13 @@ fn range(a: Pos, b: Pos) -> (Pos, Pos) {
 fn points((a, b): (Pos, Pos)) -> impl Iterator<Item = Pos> {
     (a.0..=b.0).flat_map(move |r| (a.1..=b.1).map(move |k| (r, k)))
 }
+desk!(FormulaSheet);
 impl FormulaSheet {
+    /// Indices of the last transaction's cells, including number format changes.
+    /// Read once after each input, including undo.
+    pub fn take_edits(&mut self) -> Vec<(usize, usize)> {
+        std::mem::take(&mut self.edits)
+    }
     /// Create from raw strings. Formulas start with an equals sign.
     pub fn new(
         rows: impl IntoIterator<Item = impl IntoIterator<Item = impl Into<String>>>,
@@ -89,6 +102,7 @@ impl FormulaSheet {
             formats: HashMap::new(),
             styled: HashMap::new(),
             formatter: None,
+            edits: vec![],
             history: vec![],
             bar: R::ZERO,
             completion: R::ZERO,
@@ -112,6 +126,17 @@ impl FormulaSheet {
     ) -> Self {
         self.formatter = Some(Box::new(format));
         self
+    }
+    /// Presentation of a cell, also for cells with no value.
+    pub fn cell_format(&self, row: usize, column: usize) -> SheetFormat {
+        self.formats
+            .get(&(row, column))
+            .copied()
+            .unwrap_or_default()
+    }
+    /// Restore saved presentation without creating an undo entry.
+    pub fn set_cell_format(&mut self, row: usize, column: usize, format: SheetFormat) {
+        self.formats.insert((row, column), format);
     }
     /// Raw cells, including formulas.
     pub fn rows(&self) -> &[Vec<String>] {
@@ -200,11 +225,13 @@ impl FormulaSheet {
             })
         }
         if !tr.changes.is_empty() {
+            self.edits = tr.changes.iter().map(|c| c.at).collect();
             self.history.push(tr)
         }
     }
     fn undo(&mut self) {
         if let Some(tr) = self.history.pop() {
+            self.edits = tr.changes.iter().map(|c| c.at).collect();
             for v in tr.changes {
                 self.data.write(v.at, v.text);
                 self.formats.insert(v.at, v.format);

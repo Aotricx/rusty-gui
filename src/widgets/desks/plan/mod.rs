@@ -13,7 +13,7 @@ pub enum TaskKind {
     Milestone,
 }
 /// A task in project-local days, with finish-to-start predecessors.
-#[derive(Clone)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct PlanTask {
     /// Display name.
     pub name: String,
@@ -104,12 +104,19 @@ pub struct GanttPlanner {
     chart: R,
     row: f32,
     gesture: Option<Gesture>,
+    edits: Vec<usize>,
     history: Vec<Vec<PlanTask>>,
     link: Option<usize>,
     warning: String,
     show_path: bool,
 }
+desk!(GanttPlanner);
 impl GanttPlanner {
+    /// Indices of the last transaction's tasks, including successors moved by a dependency.
+    /// Read once after each input, including undo.
+    pub fn take_edits(&mut self) -> Vec<usize> {
+        std::mem::take(&mut self.edits)
+    }
     /// Validate references, reject cycles and resolve the earliest legal starts.
     pub fn new(tasks: impl IntoIterator<Item = PlanTask>) -> Result<Self, &'static str> {
         let mut planner = Self {
@@ -125,6 +132,7 @@ impl GanttPlanner {
             chart: R::ZERO,
             row: 0.,
             gesture: None,
+            edits: vec![],
             history: vec![],
             critical: vec![],
             link: None,
@@ -198,12 +206,22 @@ impl GanttPlanner {
         }
         Ok(())
     }
+    fn record(&mut self, base: &[PlanTask]) {
+        self.edits = self
+            .tasks
+            .iter()
+            .zip(base)
+            .enumerate()
+            .filter_map(|(i, (a, b))| (a != b).then_some(i))
+            .collect();
+    }
     fn save(&mut self, base: Vec<PlanTask>) {
         if let Err(reason) = self.resolve() {
             self.warning = reason.into();
             self.tasks = base;
             let _ = self.resolve();
         } else {
+            self.record(&base);
             self.history.push(base);
             self.warning.clear()
         }

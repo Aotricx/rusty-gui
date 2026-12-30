@@ -71,6 +71,7 @@ pub struct PivotTable {
     field_offset: [usize; 4],
     fields: bool,
 }
+desk!(PivotTable);
 impl PivotTable {
     /// Start with one dimension on each axis and one measure.
     pub fn new<X: Into<String>, Y: Into<String>>(
@@ -174,6 +175,37 @@ impl PivotTable {
     /// Display a loading placeholder.
     pub fn set_loading(&mut self, v: bool) {
         self.hits.loading = v
+    }
+    /// Ordered field indices in Rows, Columns, Values and Available.
+    pub fn axes(&self) -> &[Vec<usize>; 4] {
+        &self.axes
+    }
+    /// Current aggregation (sum, average or count), row totals and comparison bars.
+    pub fn settings(&self) -> (usize, bool, bool) {
+        (self.stat, self.totals, self.bars)
+    }
+    /// Restore a complete arrangement in one pass. Every field must occur exactly once.
+    pub fn configure(
+        &mut self,
+        axes: [Vec<usize>; 4],
+        statistic: usize,
+        totals: bool,
+        bars: bool,
+    ) -> bool {
+        let mut fields = axes.iter().flatten().copied().collect::<Vec<_>>();
+        fields.sort_unstable();
+        if statistic > 2 || fields.into_iter().ne(0..self.names.len()) {
+            return false;
+        }
+        self.axes = axes;
+        self.stat = statistic;
+        self.totals = totals;
+        self.bars = bars;
+        self.chip = None;
+        self.field_offset = [0; 4];
+        self.focus = Action::More;
+        self.rebuild();
+        true
     }
     /// Field indices used for grouping in order from outermost to innermost.
     pub fn row_fields(&self) -> &[usize] {

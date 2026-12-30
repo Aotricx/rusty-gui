@@ -15,6 +15,7 @@ impl GanttPlanner {
     }
     fn undo(&mut self) {
         if let Some(v) = self.history.pop() {
+            self.record(&v);
             self.tasks = v;
             let _ = self.resolve();
         }
@@ -248,6 +249,7 @@ impl GanttPlanner {
             Submit(text, _) => {
                 if !text.trim().is_empty() {
                     self.history.push(self.tasks.clone());
+                    self.edits = vec![i];
                     self.tasks[i].name = text
                 }
             }

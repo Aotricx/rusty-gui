@@ -49,6 +49,7 @@ pub struct JsonInspector {
     anchor: usize,
     search: R,
 }
+desk!(JsonInspector);
 impl JsonInspector {
     /// Parse one document using the IPC JSON depth and count checks.
     pub fn parse(source: &str) -> Result<Self, IpcError> {
