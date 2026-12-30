@@ -301,6 +301,7 @@ impl X11Clipboard {
         let targets = [
             "UTF8_STRING",
             "text/plain;charset=utf-8",
+            "text/plain;charset=UTF-8",
             "text/plain",
             "STRING",
         ];
@@ -756,6 +757,7 @@ mod tests {
         for (target, bytes, expected) in [
             ("STRING", &b"caf\xe9"[..], "café"),
             ("text/plain;charset=utf-8", "東京".as_bytes(), "東京"),
+            ("text/plain;charset=UTF-8", "Å".as_bytes(), "Å"),
             ("text/plain", "π".as_bytes(), "π"),
         ] {
             source.own(vec![(target, bytes.to_vec())])?;

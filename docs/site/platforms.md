@@ -32,7 +32,7 @@ Because Linux loads X11 at run time, the crate compiles on machines with no X11 
 
 Windows ends clipboard text at the first null character. Copying text that contains one returns an error and leaves the clipboard alone. Cut keeps the selection in the document.
 
-On X11 and XWayland, Paste and middle-click accept Unicode text, plain text from a desktop bridge and Latin-1 text from older X11 applications. A clipboard manager must keep a copy if you want to paste after the source program exits.
+On X11 and XWayland, Paste and middle-click accept Unicode text, plain text from a desktop bridge and Latin-1 text from older X11 applications. Both `charset=utf-8` and `charset=UTF-8` work. A clipboard manager must keep a copy if you want to paste after the source program exits.
 
 On Linux, a dropped or pasted file link can name a local path, localhost or the computer’s own hostname. A link naming another computer never selects the same path on this one.
 
