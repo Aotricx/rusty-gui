@@ -2150,6 +2150,11 @@ pub fn samples() -> Vec<Sample> {
         "Reassign shifts across people and days",
         ShiftBoard::new(["Ada", "Jo"], ["Mon", "Tue"], [["Desk", ""], ["", "Shop"]])
     );
+    sample!(
+        PivotTable,
+        "Compare totals across two dimensions",
+        PivotTable::new([("Art", "East", 8.), ("Ops", "West", 3.)])
+    );
     sample!(RepeatEditor, "", RepeatEditor::new());
     sample!(
         Availability,

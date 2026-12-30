@@ -580,3 +580,6 @@ pub use sheetcalc::*;
 
 mod shifts;
 pub use shifts::*;
+
+mod pivot;
+pub use pivot::*;

@@ -414,3 +414,60 @@ fn overnight_work_blocks_an_overlapping_assignment_even_on_a_free_day() {
     assert_eq!(h.widget.hours(0), 9.);
     assert_eq!(h.widget.open_shifts()[1], "06:30-10:00 Cafe")
 }
+fn sales() -> PivotTable {
+    PivotTable::from_records(
+        ["Team", "Region", "Item", "Sales"],
+        [
+            ["Art", "East", "Pen", "3"],
+            ["Art", "West", "Ink", "7"],
+            ["Ops", "East", "Pen", "2"],
+        ],
+    )
+}
+#[test]
+fn moving_a_dimension_builds_foldable_subtotals() {
+    audit(sales);
+    let mut h = host(sales());
+    let a = point(&mut h, "Field Item");
+    let b = point(&mut h, "Rows");
+    drag(&mut h, a, b);
+    assert_eq!(h.widget.row_fields(), [0, 2]);
+    let n = h.widget.visible_count();
+    h.click_on("Fold Art").unwrap();
+    assert!(h.widget.visible_count() < n);
+}
+#[test]
+fn drill_down_uses_the_actual_intersection() {
+    let mut h = host(sales());
+    h.click_on("Art · East · 3").unwrap();
+    assert_eq!(h.widget.drill_indices(), [0]);
+    h.press_key(Key::Escape);
+    assert!(h.widget.drill_indices().is_empty());
+}
+#[test]
+fn sorting_by_a_measure_orders_groups_by_their_subtotals() {
+    let mut h = host(sales());
+    h.click_on("Sort East").unwrap();
+    assert_eq!(h.widget.first_label(), Some("Art"));
+    h.click_on("Sort East").unwrap();
+    assert_eq!(h.widget.first_label(), Some("Ops"));
+}
+#[test]
+fn values_have_independent_subtotals_and_drill_records() {
+    let mut h = host(PivotTable::from_records(
+        ["Group", "Zone", "Units", "Sales"],
+        [
+            ["A", "East", "2", "16"],
+            ["A", "East", "3", ""],
+            ["B", "West", "4", "24"],
+        ],
+    ));
+    let a = point(&mut h, "Field Units");
+    let b = point(&mut h, "Values");
+    drag(&mut h, a, b);
+    h.click_on("A · East · Units · 5").unwrap();
+    assert_eq!(h.widget.drill_indices(), [0, 1]);
+    h.press_key(Key::Escape);
+    h.click_on("A · East · Sales · 16").unwrap();
+    assert_eq!(h.widget.drill_indices(), [0]);
+}

@@ -2,11 +2,12 @@
 use rusty_gui::prelude::*;
 type Sample = (&'static str, fn() -> Box<dyn Widget>);
 pub(crate) const SAMPLES: &[Sample] = &[
-    ("shifts", || Box::new(shifts(""))),
-    ("sheetcalc", || Box::new(sheetcalc(""))),
-    ("inspect", || Box::new(inspect(""))),
-    ("plan", || Box::new(plan(""))),
     ("records", || Box::new(orders("", 32))),
+    ("plan", || Box::new(plan(""))),
+    ("shifts", || Box::new(shifts(""))),
+    ("inspect", || Box::new(inspect(""))),
+    ("sheetcalc", || Box::new(sheetcalc(""))),
+    ("pivot", || Box::new(pivot(""))),
 ];
 
 pub fn orders(state: &str, n: usize) -> DataGrid {
@@ -181,6 +182,43 @@ pub fn shifts(state: &str) -> ShiftBoard {
         "10:00-16:00 Cafe",
         "",
     ]);
+    v.set_loading(state == "loading");
+    v
+}
+
+pub fn pivot(state: &str) -> PivotTable {
+    let mut rows = vec![];
+    for (team, products) in [
+        ("Furniture", ["Desks", "Seating"]),
+        ("Lighting", ["Floor", "Pendant"]),
+        ("Textiles", ["Curtains", "Rugs"]),
+    ] {
+        for item in products {
+            for area in ["Central", "East", "North", "West"] {
+                for qty in [2, 4, 6] {
+                    let price = 15 + ((rows.len() * 19 + 31) % 43);
+                    rows.push([
+                        if state == "long" && team == "Lighting" {
+                            "Interior and exterior architectural lighting"
+                        } else {
+                            team
+                        }
+                        .to_owned(),
+                        area.into(),
+                        item.into(),
+                        qty.to_string(),
+                        (qty * price).to_string(),
+                    ])
+                }
+            }
+        }
+    }
+    if state == "empty" {
+        rows.clear()
+    }
+    let mut v =
+        PivotTable::from_records(["Department", "Region", "Product", "Units", "Sales"], rows);
+    v.assign(2, 0);
     v.set_loading(state == "loading");
     v
 }
