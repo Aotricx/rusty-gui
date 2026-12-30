@@ -201,3 +201,12 @@ chart.set_state(SeriesState::Ready);
 Leaving `Ready` clears the selection and any pending press. The rows, switches and tooltip disappear, and `shown_csv()` returns an empty string. Set `Ready` and lay out again to show the original rows with the same page and legend settings. Build a new chart for new measurements. The app handles requests and retries.
 
 To preview these states, run the `goals` example with `--loading`, `--empty` or `--failed`. Add `--phone` for a compact window.
+
+## A live trend
+
+For a small plot beside a number, keep a `shared(Sparkline::new(samples))`.
+Call `plot.borrow_mut().set_values(samples)` when new readings arrive.
+Each sample is `Some(value)` or a gap (`None`). The arrow keys keep their
+place by index, so a rolling series shows the new reading at that position.
+Read it with `scrub_value()`. In a `WindowRoot` tick, call `screen.repaint()`
+after updating the plot.

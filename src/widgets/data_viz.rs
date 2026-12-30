@@ -543,17 +543,27 @@ impl Sparkline {
     }
     /// Creates a plot. Non-finite values are treated as gaps.
     #[must_use]
-    pub fn new(mut values: Vec<Option<f32>>) -> Self {
-        for v in &mut values {
-            *v = v.filter(|x| x.is_finite());
-        }
-        Self {
+    pub fn new(values: Vec<Option<f32>>) -> Self {
+        let mut plot = Self {
             control: Control::new(),
-            values,
+            values: Vec::new(),
             goal: None,
             active: None,
             label: None,
+        };
+        plot.set_values(values);
+        plot
+    }
+    /// Replaces the samples without moving focus. The cursor stays at the same
+    /// index unless the new series ends sooner or has a gap there.
+    pub fn set_values(&mut self, mut values: Vec<Option<f32>>) {
+        for value in &mut values {
+            *value = value.filter(|x| x.is_finite());
         }
+        self.active = self
+            .active
+            .filter(|&i| values.get(i).is_some_and(Option::is_some));
+        self.values = values;
     }
     /// Includes a dashed reference in the vertical scale.
     #[must_use]

@@ -752,3 +752,22 @@ fn heatmap_trackpad_motion_depends_on_distance_instead_of_event_count() {
     }
     assert_eq!(grid.active_cell(), Some((2, 1)));
 }
+
+#[test]
+fn refreshing_a_trend_keeps_the_keyboard_on_the_same_slot_until_it_disappears() {
+    let theme = Theme::default_dark();
+    let mut ctx = context(&theme);
+    let mut plot = Sparkline::new(vec![Some(2.), Some(4.)]);
+    ctx.focused = Some(plot.id());
+    plot.handle_event(&key(Key::End), &ctx);
+    plot.set_values(vec![Some(3.), Some(5.), Some(7.)]);
+    assert_eq!(plot.scrub_value(), Some(5.));
+    plot.handle_event(&key(Key::ArrowRight), &ctx);
+    assert_eq!(plot.scrub_value(), Some(7.));
+    plot.set_values(vec![Some(5.), Some(7.), Some(f32::NAN)]);
+    assert_eq!(plot.hovered_index(), None);
+    plot.handle_event(&key(Key::End), &ctx);
+    assert_eq!(plot.scrub_value(), Some(7.));
+    plot.set_values(Vec::new());
+    assert_eq!(plot.scrub_value(), None);
+}
