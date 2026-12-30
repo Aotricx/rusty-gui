@@ -124,6 +124,13 @@ try {
     await page.keyboard.press('Escape');
     await selected(/^(Controls|Input)$/);
 
+    // Guides have no part switcher. Only offer the shelves that can open there.
+    await page.goto('https://example.test/docs/glance/');
+    const demo = page.locator('[data-demo][data-route=glance]').first();
+    await demo.locator('[data-demo-toggle]').click();
+    const local = demo.getByRole('tablist', { name: 'Glance cards' });
+    await local.getByRole('tab', { name: 'Travel' }).waitFor({ state: 'attached' });
+    assert.equal(await local.getByRole('tab', { name: 'Music' }).count(), 0);
     assert.deepEqual(errors, []);
 } finally {
     await browser.close();

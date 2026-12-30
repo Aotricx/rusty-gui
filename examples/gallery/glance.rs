@@ -210,10 +210,11 @@ pub fn samples() -> Vec<(&'static str, Make)> {
     SHELVES.map(|(_, _, samples)| samples).concat()
 }
 
-/// All shelves stay reachable, including those loaded by the browser on demand.
+/// Only the tabbed gallery can ask the browser for more shelves.
 #[allow(dead_code)]
-pub fn choice(shelf: usize) -> Tabs {
+pub fn choice(shelf: usize, inline: bool) -> Tabs {
     let names = (0..SHELVES.len())
+        .filter(|at| !inline || has(*at))
         .map(|at| TabItem::new(SHELVES[at].0, SHELVES[at].1));
     Tabs::new(names.collect())
         // Keep the strip at its measured height as the page scrolls above the viewport.

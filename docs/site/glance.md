@@ -6,7 +6,7 @@ One subject and one answer, seen in a second. Every card has three layouts drawn
 route: glance
 title: Glance cards
 size: l
-caption: Choose Travel, Body, Home, Time, Free time, Work, Daily life, Live views, Science, Music, Games, Field notes, Little worlds, Live reports or Board. Press a step of the route, drag the dome of the thermostat or play the drums.
+caption: Press a step of the route, drag the dome of the thermostat or play the drums. Open the full gallery to try every shelf, including Music and Science.
 ```
 
 | Subjects | Guide |

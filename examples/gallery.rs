@@ -368,7 +368,7 @@ impl Samples {
             meeting_status: Badge::new("Local time"),
             selector: ThemeSelector::new().with_selection(selection),
             shelf: if GLANCE {
-                glance::choice(0)
+                glance::choice(0, false)
             } else {
                 // Nobody sees it without its cards, whose names it would bring along.
                 Tabs::new(vec![TabItem::new("a", "A"), TabItem::new("b", "B")])
@@ -1426,8 +1426,8 @@ impl GalleryApp {
         let mut app = Self::themed(section, selection);
         app.inline = inline;
         app.fit = fit;
-        if let Some(shelf) = shelf.filter(|_| GLANCE) {
-            app.samples.shelf = glance::choice(shelf);
+        if GLANCE && section == "glance" {
+            app.samples.shelf = glance::choice(shelf.unwrap_or_default(), inline);
         }
         // A guide about one shelf shows that one alone.
         app.one_shelf = app.inline && shelf.is_some();
