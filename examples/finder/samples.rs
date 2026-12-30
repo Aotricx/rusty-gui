@@ -2145,6 +2145,11 @@ pub fn samples() -> Vec<Sample> {
         "Calculate cells and ranges",
         FormulaSheet::new([["8", "4", "=A1*B1"]])
     );
+    sample!(
+        ShiftBoard,
+        "Reassign shifts across people and days",
+        ShiftBoard::new(["Ada", "Jo"], ["Mon", "Tue"], [["Desk", ""], ["", "Shop"]])
+    );
     sample!(RepeatEditor, "", RepeatEditor::new());
     sample!(
         Availability,

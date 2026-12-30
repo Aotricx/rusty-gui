@@ -577,3 +577,6 @@ pub use inspect::*;
 
 mod sheetcalc;
 pub use sheetcalc::*;
+
+mod shifts;
+pub use shifts::*;

@@ -29,6 +29,7 @@ fn stage(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let phone = width < 600;
     let w: Box<dyn Widget> = match key {
+        "shifts" => Box::new(samples::shifts(state)),
         "sheetcalc" => Box::new(samples::sheetcalc(state)),
         "inspect" => Box::new(samples::inspect(state)),
         "plan" => Box::new(samples::plan(state)),
@@ -56,6 +57,14 @@ fn stage(
     .with_padding(Insets::all(pad));
     h.layout();
     match (key, state) {
+        ("shifts", "drag") => start(&mut h, "Open · Mon 12 · Events", "Aya West · Mon 12 · Free"),
+        ("shifts", "edit") => {
+            h.click_on("Aya West · Mon 12 · Free")?;
+        }
+        ("shifts", "menu") => {
+            h.click_on("Shift actions")?;
+        }
+
         ("sheetcalc", "drag") => start(&mut h, "B2 · 8", "C5 · 120"),
         ("sheetcalc", "menu") => {
             h.click_on("C2 · 42")?;

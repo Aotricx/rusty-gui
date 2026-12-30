@@ -2,6 +2,7 @@
 use rusty_gui::prelude::*;
 type Sample = (&'static str, fn() -> Box<dyn Widget>);
 pub(crate) const SAMPLES: &[Sample] = &[
+    ("shifts", || Box::new(shifts(""))),
     ("sheetcalc", || Box::new(sheetcalc(""))),
     ("inspect", || Box::new(inspect(""))),
     ("plan", || Box::new(plan(""))),
@@ -139,6 +140,47 @@ pub fn sheetcalc(state: &str) -> FormulaSheet {
         rows.clear()
     }
     let mut v = FormulaSheet::new(rows);
+    v.set_loading(state == "loading");
+    v
+}
+
+pub fn shifts(state: &str) -> ShiftBoard {
+    let mut people = vec!["Mira Chen", "Jon Bell", "Aya West", "Noor Ali", "Leo Park"];
+    let mut days = vec![
+        "Mon 12", "Tue 13", "Wed 14", "Thu 15", "Fri 16", "Sat 17", "Sun 18",
+    ];
+    let early = "06:00-14:00 Studio";
+    let late = "15:00-23:00 Gallery";
+    let desk = "09:00-17:00 Desk";
+    let cafe = "08:00-14:00 Cafe";
+    if state == "long" {
+        people[0] = "Mira Thompson Rodriguez, exhibition coordinator"
+    }
+    if state == "empty" {
+        people.clear();
+        days.clear()
+    }
+    let mut v = ShiftBoard::new(
+        people,
+        days,
+        [
+            [desk, desk, "", early, desk, "", early],
+            [early, late, early, "", "", desk, late],
+            ["", cafe, cafe, desk, "", early, cafe],
+            [late, "", desk, desk, late, late, ""],
+            [cafe, early, "", cafe, cafe, "", desk],
+        ],
+    )
+    .with_targets([40., 40., 32., 36., 32.])
+    .with_open([
+        "16:00-20:00 Events",
+        "",
+        "",
+        "14:00-19:00 Events",
+        "",
+        "10:00-16:00 Cafe",
+        "",
+    ]);
     v.set_loading(state == "loading");
     v
 }

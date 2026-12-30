@@ -328,3 +328,89 @@ fn currency_and_absolute_references_survive_a_fill() {
     drag(&mut h, a, b);
     assert_eq!(h.widget.result(1, 2), "$12.00");
 }
+#[test]
+fn holding_a_shift_in_a_scrolling_phone_page_moves_it_to_a_free_person() {
+    use rusty_gui::prelude::{Length, Sizing};
+    let roster = shared(rota());
+    let page = Column::new().push_sized(
+        roster.clone(),
+        Sizing::new(Length::Fill, Length::Fixed(640.)),
+    );
+    let mut h = HeadlessHost::new(
+        Scrollable::new(page),
+        Theme::default_light(),
+        390,
+        540,
+        2.,
+        true,
+    );
+    h.layout();
+    let a = point(&mut h, "Ada · Mon · Desk");
+    let b = point(&mut h, "Jo · Mon · Free");
+    h.dispatch(&Event::LongPress { pos: a });
+    h.dispatch(&Event::PointerMove(b));
+    h.dispatch(&Event::PointerUp {
+        pos: b,
+        button: MouseButton::Left,
+        modifiers: Modifiers::default(),
+    });
+    assert_eq!(roster.borrow().hours(1), 16.);
+}
+
+#[test]
+fn a_screen_reader_can_read_shift_times() {
+    let mut h = host(rota());
+    let tree = h.accessibility_tree();
+    let slot = tree.find_by_name("Ada · Mon · Desk").unwrap();
+    assert!(
+        slot.description
+            .as_ref()
+            .is_some_and(|s| s.contains("08:00"))
+    )
+}
+fn rota() -> ShiftBoard {
+    ShiftBoard::new(
+        ["Ada", "Jo"],
+        ["Mon", "Tue"],
+        [["08:00-16:00 Desk", ""], ["", "06:00-14:00 Shop"]],
+    )
+}
+#[test]
+fn assigning_an_open_shift_updates_hours_and_rest_warnings() {
+    audit(rota);
+    let mut h = host(rota().with_open(["17:00-23:00 Desk", ""]));
+    let a = point(&mut h, "Open · Mon · Desk");
+    let b = point(&mut h, "Jo · Mon · Free");
+    drag(&mut h, a, b);
+    assert_eq!(h.widget.hours(1), 14.);
+    assert!(h.widget.warning(1, 1).is_some());
+}
+#[test]
+fn conflicting_drop_keeps_both_assignments() {
+    let mut h = host(rota());
+    let a = point(&mut h, "Ada · Mon · Desk");
+    let b = point(&mut h, "Jo · Tue · Shop");
+    drag(&mut h, a, b);
+    assert_eq!(h.widget.hours(0), 8.);
+    assert_eq!(h.widget.hours(1), 8.)
+}
+#[test]
+fn resizing_a_shift_snaps_to_half_hour_and_undo_restores_it() {
+    let mut h = host(rota());
+    let a = point(&mut h, "Extend Ada Mon");
+    drag(&mut h, a, Point::new(a.x + 24., a.y));
+    assert!(h.widget.hours(0) > 8.);
+    h.press_keys("ctrl-z").unwrap();
+    assert_eq!(h.widget.hours(0), 8.)
+}
+#[test]
+fn overnight_work_blocks_an_overlapping_assignment_even_on_a_free_day() {
+    let mut h = host(
+        ShiftBoard::new(["Kai"], ["Sat", "Sun"], [["22:00-07:00 Events", ""]])
+            .with_open(["", "06:30-10:00 Cafe"]),
+    );
+    h.click_on("Open · Sun · Cafe").unwrap();
+    h.click_on("Kai · Sun · Free").unwrap();
+    assert_eq!(h.widget.hours(0), 9.);
+    assert_eq!(h.widget.open_shifts()[1], "06:30-10:00 Cafe")
+}
