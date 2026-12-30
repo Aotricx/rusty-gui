@@ -967,6 +967,10 @@ In a checked field, paths, addresses, names of files and functions, words with d
 
 ## Input methods
 
+In a `RichTextEditor`, composing over a selection leaves the saved document and
+`take_changed()` alone until confirmation. Undo restores the original selection
+and formatting together. Cancelling keeps any available Redo.
+
 For an external completion list, leave `RichTextEditor` people empty and anchor it at
 `Widget::ime_cursor_rect`. Let the input method handle Enter while `is_composing()`.
 Keep the selection and `editor().revision()` with a delayed result. Check the selection

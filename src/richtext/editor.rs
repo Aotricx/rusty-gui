@@ -572,6 +572,29 @@ impl Editor {
         }
         let typing = !text.contains('\n') && self.sel.is_collapsed();
         self.record(typing);
+        self.insert_recorded(text, typing);
+    }
+
+    /// The document behind marked text, without touching history or the committed selection.
+    pub(crate) fn preview(&self, target: Selection) -> Self {
+        let mut view = Self::new(self.doc.clone());
+        view.revision = self.revision;
+        view.sel = target;
+        view.remove_selection();
+        view
+    }
+
+    /// Keep the selection before the input method supplied a replacement range for Undo.
+    pub(crate) fn commit_preedit(&mut self, target: Selection, text: &str) {
+        if text.is_empty() && target.is_collapsed() {
+            return;
+        }
+        self.record(false);
+        self.sel = target;
+        self.insert_recorded(text, false);
+    }
+
+    fn insert_recorded(&mut self, text: &str, typing: bool) {
         self.remove_selection();
         let mut first = true;
         for line in text.split('\n') {
@@ -844,11 +867,15 @@ impl Editor {
     }
     /// Replaces a range of [`Doc::plain_text`] (the input method's coordinates) with `text`.
     pub fn replace_flat(&mut self, range: Range<usize>, text: &str) {
-        // An offset inside a character moves back to its start.
-        let a = self.clamp(self.doc.pos_at(range.start));
-        let b = self.clamp(self.doc.pos_at(range.end));
-        self.sel = Selection { anchor: a, head: b };
+        self.sel = self.flat_selection(range);
         self.insert_text(text);
+    }
+
+    pub(crate) fn flat_selection(&self, range: Range<usize>) -> Selection {
+        Selection {
+            anchor: self.clamp(self.doc.pos_at(range.start)),
+            head: self.clamp(self.doc.pos_at(range.end)),
+        }
     }
 
     /// Toggles a mark on the selection, or for the text typed next at a caret.
