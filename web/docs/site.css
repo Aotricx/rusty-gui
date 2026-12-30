@@ -1290,6 +1290,29 @@ td code { overflow-wrap: break-word; }
 .app__stage { flex: 1; min-height: 0; position: relative; }
 .app__stage > p { padding: var(--s8) var(--gutter); color: var(--muted); }
 
+/* Keep the live region mounted and give Retry its own space outside the canvas. */
+.gallery-host { display: flex; flex-direction: column-reverse; }
+.gallery-host > .demo__app { position: relative; flex: 1; min-height: 0; }
+.gallery-notice {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: var(--s3);
+  background: var(--surface);
+  color: var(--text);
+  font-size: var(--t-copy);
+}
+.gallery-notice:has(span:not(:empty)) {
+  padding: var(--s2) var(--s3);
+  border-top: var(--stroke) solid var(--border);
+}
+.gallery-notice button { min-height: var(--h-touch); }
+.gallery-notice button:active { background: var(--press); }
+@media (max-width: 40rem) {
+  .app__bar p { display: none; }
+  .app__bar h1 { margin-right: auto; }
+}
+
 /* Not found */
 
 .lost { display: grid; place-items: center; padding: calc(var(--s8) * 3) var(--gutter); text-align: center; }

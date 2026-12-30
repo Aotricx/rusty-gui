@@ -153,6 +153,9 @@ pub type Shelf = (&'static str, &'static str, Samples);
 /// while they were compiled.
 #[allow(dead_code)]
 pub const fn holds(part: &str) -> bool {
+    if !cfg!(target_arch = "wasm32") {
+        return true;
+    }
     let Some(own) = option_env!("GALLERY_PART") else {
         return true;
     };
@@ -207,11 +210,11 @@ pub fn samples() -> Vec<(&'static str, Make)> {
     SHELVES.map(|(_, _, samples)| samples).concat()
 }
 
-/// Chooses between the shelves this program has.
+/// Only the tabbed gallery can ask the browser for more shelves.
 #[allow(dead_code)]
-pub fn choice(shelf: usize) -> Tabs {
+pub fn choice(shelf: usize, inline: bool) -> Tabs {
     let names = (0..SHELVES.len())
-        .filter(|at| has(*at))
+        .filter(|at| !inline || has(*at))
         .map(|at| TabItem::new(SHELVES[at].0, SHELVES[at].1));
     Tabs::new(names.collect())
         // Keep the strip at its measured height as the page scrolls above the viewport.

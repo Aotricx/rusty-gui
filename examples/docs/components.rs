@@ -237,11 +237,16 @@ impl Cx<'_> {
         let title = fields.get("title").unwrap_or(section);
         let size = fields.get("size").unwrap_or("m");
         let eager = fields.get("load") == Some("eager");
+        let routes = if size == "xl" {
+            format!(" data-routes=\"{}\"", crate::gallery_routes())
+        } else {
+            String::new()
+        };
         let poster = self.shots(&format!("gallery-{route}"), "", eager, true);
         let caption = self.caption(&fields);
         let open = self.href(&format!("/gallery/?section={route}"));
         format!(
-            "<figure class=\"demo demo--{size}\" data-demo data-route=\"{route}\" data-part=\"{part}\"{}>\
+            "<figure class=\"demo demo--{size}\" data-demo data-route=\"{route}\" data-part=\"{part}\"{routes}{}>\
              <div class=\"demo__bar\"><span class=\"demo__lights\" aria-hidden=\"true\"><i></i><i></i>\
              <i></i></span><span class=\"demo__title\">{title}</span>\
              <span class=\"demo__status\" data-demo-status role=\"status\">Preview</span>\
@@ -254,7 +259,7 @@ impl Cx<'_> {
              <a class=\"demo__more\" href=\"{open}\">See everything in the full gallery</a>\
              {caption}</figure>\n",
             if eager { " data-eager" } else { "" },
-            part = gallery::part(route),
+            part = gallery::sections::part(route),
             title = escaped(title),
         )
     }

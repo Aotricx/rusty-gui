@@ -182,13 +182,13 @@ export async function mount(root,url,{route='',dark=false,compact,onActivity,onE
     on(document,'fullscreenchange',()=>{
         if(film&&!document.fullscreenElement){film=0;dispatch(35,0,0,3);}
     });
-    let away=false, scheduled=0, resting=0, pause=0, last=0, flags=0, scale=1, disposed=false, wheelEnd, revision=-1, nodes=[];
+    let parked=false, away=false, scheduled=0, resting=0, pause=0, last=0, flags=0, scale=1, disposed=false, wheelEnd, revision=-1, nodes=[];
     let byKey=false, click, escapeTab=false, escapes=0, chord=0, given='';
     let composition=false, session=0, editing=false, swap=false, drag, inertia=0;
     const cursors=['default','pointer','text','grab','grabbing','ew-resize','ns-resize','not-allowed','crosshair'];
     function request() {
         if(resting&&(flags&38)!==36)rest();
-        if(!(flags&6)||scheduled||resting||disposed||document.hidden)return;
+        if(!(flags&6)||scheduled||resting||disposed||parked||document.hidden)return;
         // Nobody sees it move. What is new is still painted once.
         if(away&&!(flags&2))return;
         // While something only waits, such as a caret between two blinks, the page sleeps.
@@ -322,7 +322,13 @@ export async function mount(root,url,{route='',dark=false,compact,onActivity,onE
                 const at=here(), place=at&&sync.element(at.id);
                 giveBack(lent&&lent===place?place:null);
                 sync.focused=at?.id;
-                sync(nodes);revision=current;
+                // Revealing the next Tab stop can detach the previous one.
+                // Its temporary blur belongs to this redraw. Sending FocusLost
+                // here would clear the keyboard focus Rust just advanced.
+                const swapping=swap;
+                swap=true;
+                try{sync(nodes);}finally{swap=swapping;}
+                revision=current;
             }
             editing=!!(flags&8);
             const id=api.rg_editor_id?.()??0;
@@ -444,7 +450,7 @@ export async function mount(root,url,{route='',dark=false,compact,onActivity,onE
     }
     // Everything is painted once more, since what stands on the canvas may be gone.
     function again() {
-        if(disposed||!previousSize)return;
+        if(disposed||parked||!previousSize)return;
         if(!api.rg_patches)return request();
         api.rg_patches(+!systemPalette);
         draw();
@@ -839,7 +845,21 @@ export async function mount(root,url,{route='',dark=false,compact,onActivity,onE
     }
     try {resize();observer.observe(surface);observer.observe(unit);eye?.observe(surface);}
     catch(error){try{destroy();}catch{}throw error;}
-    return {destroy};
+    // A page can park a mounted application off the DOM, then show it with
+    // its edits intact. Lay it out before exposing the first frame again.
+    function park() {
+        parked=true;
+        cancelAnimationFrame(scheduled);scheduled=0;rest();
+        stopInertia();
+    }
+    function resume(route, choices) {
+        parked=false;
+        if(choices)send(36,0,0,0,0,0,choices);
+        if(route)send(37,0,0,0,0,0,route);
+        previousSize=undefined;
+        resize();
+    }
+    return {destroy,park,resume};
 }
 
 // The menu a mouse gets for text. What the application draws is a picture to the browser, whose own

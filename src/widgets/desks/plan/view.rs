@@ -101,12 +101,21 @@ impl Widget for GanttPlanner {
                     let task = &self.tasks[i];
                     let date = self.date.add_days(task.start as i32);
                     info.states.selected = Some(i == self.selected);
+                    let schedule = format!(
+                        "{}-{:02}-{:02}, {} days",
+                        date.year, date.month, date.day, task.days
+                    );
+                    // A change of description alone is silent. Speak the task being
+                    // moved, without reading every successor rescheduled with it.
+                    if i == self.selected && c.is_focused(self.id()) && self.gesture.is_none() {
+                        info.live = crate::LivePoliteness::Polite;
+                        info.value = Some(crate::AccessValue::Text(format!(
+                            "{}, {schedule}",
+                            task.name
+                        )));
+                    }
                     info.description = Some(format!(
-                        "{}-{:02}-{:02}, {} days, {}% complete{}",
-                        date.year,
-                        date.month,
-                        date.day,
-                        task.days,
+                        "{schedule}, {}% complete{}",
                         task.progress,
                         if self.critical(i) { ", critical" } else { "" }
                     ));

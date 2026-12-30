@@ -19,9 +19,18 @@ fn create(dark: bool, _reduced: bool, route: &str) -> PortableHost<gallery::Gall
     // `controls@ember`.
     let mut app = gallery::GalleryApp::open(route, mode);
     app.samples.media.plays = true;
+    #[cfg(target_arch = "wasm32")]
+    app.start_navigation();
     let theme = app.active_theme.clone();
-    PortableHost::new(app, theme)
-        .edge_to_edge()
+    let host = PortableHost::new(app, theme);
+    #[cfg(target_arch = "wasm32")]
+    let host = host
+        .on_save(
+            gallery::GalleryApp::changes,
+            gallery::GalleryApp::apply_choices,
+        )
+        .on_route(gallery::GalleryApp::visit);
+    host.edge_to_edge()
         .on_motion(|app, reduced| app.active_theme.motion.reduced = reduced)
         .on_appearance(|app, now: Appearance| {
             app.follow(
