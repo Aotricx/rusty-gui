@@ -1844,31 +1844,40 @@ mod x11 {
     }
 
     impl Conn {
+        /// The desktop without its panels, in X11 pixels.
+        fn desktop(&self) -> (i32, i32, u32, u32) {
+            // SAFETY: plain calls on a live connection.
+            let (width, height) = unsafe {
+                (
+                    (self.x.XDisplayWidth)(self.display, self.screen).max(1),
+                    (self.x.XDisplayHeight)(self.display, self.screen).max(1),
+                )
+            };
+            // KWin may still count in an earlier, larger scale.
+            match self.longs(self.root, self.work_area).as_slice() {
+                &[x, y, w, h, ..]
+                    if x < width as c_ulong && y < height as c_ulong && w > 0 && h > 0 =>
+                {
+                    (
+                        x as i32,
+                        y as i32,
+                        w.min(width as c_ulong - x) as u32,
+                        h.min(height as c_ulong - y) as u32,
+                    )
+                }
+                _ => (0, 0, width as u32, height as u32),
+            }
+        }
+
         /// Pixels of a window of `size` points. A normal one fits on the screen beside its panels.
         fn fit(&self, size: (f32, f32), panel: bool) -> (u32, u32) {
-            let pixels = |points| x11_scale::pixels(points).max(1);
-            let (mut width, mut height) = (pixels(size.0), pixels(size.1));
-            if !panel {
-                // Left, top, width and height without the panels, for each desktop.
-                // SAFETY: plain calls on a live connection.
-                let area = unsafe {
-                    let name = (self.x.XInternAtom)(self.display, c"_NET_WORKAREA".as_ptr(), 0);
-                    let screen = (
-                        (self.x.XDisplayWidth)(self.display, self.screen),
-                        (self.x.XDisplayHeight)(self.display, self.screen),
-                    );
-                    match self.longs(self.root, name).get(2..4) {
-                        // KWin may still count in an earlier, larger scale.
-                        Some(&[w, h]) if w > 0 && h > 0 => {
-                            (screen.0.min(w as i32), screen.1.min(h as i32))
-                        }
-                        _ => screen,
-                    }
-                };
-                width = width.min(area.0.max(1));
-                height = height.min(area.1.max(1));
+            let pixels = |points| x11_scale::pixels(points).max(1) as u32;
+            let (width, height) = (pixels(size.0), pixels(size.1));
+            if panel {
+                return (width, height);
             }
-            (width as u32, height as u32)
+            let (_, _, w, h) = self.desktop();
+            (width.min(w), height.min(h))
         }
 
         /// Whether the window manager is KWin (Plasma).
@@ -3262,16 +3271,22 @@ mod x11 {
             }
             self.host.resize(w, h)?;
             self.host.set_scale(scale)?;
-            let size = self.host.size();
             let c = &self.window.c;
-            // SAFETY: as above.
-            unsafe {
-                (c.x.XResizeWindow)(
-                    c.display,
-                    self.window.id,
-                    x11_scale::pixels(size.width) as u32,
-                    x11_scale::pixels(size.height) as u32,
-                );
+            let id = self.window.id;
+            let (width, height) = self.host.size_in_pixels();
+            if self.host.is_panel() {
+                // SAFETY: plain call on a live connection and window.
+                unsafe { (c.x.XResizeWindow)(c.display, id, width, height) };
+            } else {
+                // Unlike at startup, the old origin may put the enlarged window off screen.
+                let (left, top, w, h) = c.desktop();
+                let (width, height) = (width.min(w), height.min(h));
+                let at = self.window.origin();
+                let x = (at.x as i32).clamp(left, left + (w - width) as i32);
+                let y = (at.y as i32).clamp(top, top + (h - height) as i32);
+                self.host.resize(width, height)?;
+                // SAFETY: plain call on a live connection and window.
+                unsafe { (c.x.XMoveResizeWindow)(c.display, id, x, y, width, height) };
             }
             Ok(())
         }
