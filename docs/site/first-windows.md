@@ -4,8 +4,10 @@ After [Getting started](getting-started.md), try building a window with a decisi
 
 ```sh
 cargo run --example preferences
-cargo run --example greenhouse -- --light --compact
+cargo run --example greenhouse
 ```
+
+Append `-- --light --compact` to either command to open a light window at phone width.
 
 ## Confirm a change
 
@@ -29,9 +31,13 @@ Give each reading a stable ID. `Table::set_rows` keeps the selection by ID. `Spa
 
 ## Take a picture and test it
 
+These shell commands save two PNGs without opening a window. In PowerShell put each command on one line and omit the backslash.
+
 ```sh
-cargo run --example preferences -- --snapshot profile.png --compact
-cargo run --example greenhouse -- --snapshot readings.png --light
+cargo run --example preferences -- \
+  --snapshot profile.png --compact
+cargo run --example greenhouse -- \
+  --snapshot readings.png --light
 cargo test --test first_windows
 ```
 
