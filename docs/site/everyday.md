@@ -9,6 +9,7 @@ What nearly every application does after its first window: a page that scrolls, 
 | Let a text or a button say how things stand | [Words that follow a value](#words-that-follow-a-value) |
 | Keep data until the next start | [Keep a list](#keep-a-list) |
 | React to Ctrl+F or Delete | [Shortcuts](#shortcuts) |
+| Give a text editor Undo and Redo buttons | [Undo on a phone](#undo-on-a-phone) |
 | Offer light and dark, or your own colors | [Light, dark and your colors](#light-dark-and-your-colors) |
 | Filter thousands of rows | [A table with a filter](#a-table-with-a-filter) |
 | Ask before something is deleted | [Ask first](#ask-first) |
@@ -147,6 +148,32 @@ let screen = WindowRoot::new(page).on_event(move |screen, event| {
 - **`secondary`** is Command on a Mac and Ctrl elsewhere. Put `shift` and `alt` before the key: `"secondary-shift-z"`.
 - **`was_taken()`** says whether a control has used the key already. Ask it for keys without Ctrl or Command, or Delete in a text field also deletes the row.
 - When people should choose the keys themselves, take `Keymap` and [`ShortcutRecorder`](studio.md).
+
+## Undo on a phone
+
+A button can share the undo history of a `TextEditor` or `TextBox` with the
+keyboard. Give focus back so the person can carry on typing at the restored
+selection. For a Redo button use `can_redo()` and `redo()`.
+
+```rust
+use rusty_gui::prelude::*;
+
+let note = shared(TextEditor::new().with_label("Note"));
+let undo = shared(Button::new("Undo").with_disabled(true));
+let page = Column::new()
+    .push_sized(note.clone(), Sizing::fill())
+    .push(undo.clone());
+let screen = WindowRoot::new(page).on_event(move |screen, _| {
+    if undo.borrow_mut().was_clicked() && note.borrow_mut().undo() {
+        screen.focus(note.borrow().id());
+    }
+    undo.borrow_mut().set_disabled(!note.borrow().can_undo());
+});
+# drop(screen);
+```
+
+Use `set_value` when opening a different note. It clears the previous
+history. To make a change that Undo can reverse, use `replace_bytes` instead.
 
 ## Light, dark and your colors
 

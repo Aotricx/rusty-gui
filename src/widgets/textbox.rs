@@ -490,6 +490,44 @@ impl<const M: bool, C: Clipboard> TextField<M, C> {
         Ok(())
     }
 
+    /// Whether an Undo button can restore the last edit right now.
+    #[must_use]
+    pub fn can_undo(&self) -> bool {
+        self.check_edit().is_ok() && self.editor.history.can_undo()
+    }
+
+    /// Whether a Redo button can restore the last undone edit right now.
+    #[must_use]
+    pub fn can_redo(&self) -> bool {
+        self.check_edit().is_ok() && self.editor.history.can_redo()
+    }
+
+    /// Undoes an edit from the same history as the keyboard shortcut. Returns
+    /// false for an empty history, a disabled field or an active composition.
+    pub fn undo(&mut self) -> bool {
+        self.history_edit(Edit::Undo)
+    }
+
+    /// Redoes an edit undone by the keyboard or [Self::undo]. Returns false
+    /// if unavailable, as for [Self::undo].
+    pub fn redo(&mut self) -> bool {
+        self.history_edit(Edit::Redo)
+    }
+
+    fn history_edit(&mut self, edit: Edit) -> bool {
+        if self.check_edit().is_err() || !self.editor.apply(edit, None) {
+            return false;
+        }
+        self.stop_drag();
+        if let Some(layout) = &self.layout {
+            self.reflow(layout.font_size);
+        }
+        self.follows = true;
+        self.blink.restart();
+        self.reveal();
+        true
+    }
+
     /// Returns the selected slice, in document order.
     #[must_use]
     pub fn selected_text(&self) -> &str {

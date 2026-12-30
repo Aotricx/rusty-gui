@@ -1397,3 +1397,35 @@ fn a_search_field_hands_up_down_and_enter_to_its_results() {
     h.dispatch(&key_down(Key::Enter));
     assert_eq!(h.widget.take_key(), None, "Enter ends the word");
 }
+
+#[test]
+fn undo_buttons_share_the_keyboard_history() {
+    use rusty_gui::prelude::{Button, Column, WindowRoot, shared};
+    let note = shared(TextEditor::new().with_label("Note").with_value("Tea"));
+    let undo = shared(Button::new("Undo"));
+    let page = Column::new().push(note.clone()).push(undo.clone());
+    let field = note.clone();
+    let root = WindowRoot::new(page).on_event(move |root, _| {
+        if undo.borrow_mut().was_clicked() {
+            assert!(field.borrow_mut().undo());
+            root.focus(field.borrow().id());
+        }
+    });
+    let mut host = HeadlessHost::new(root, Theme::default_dark(), 390, 600, 2., true);
+    host.click_on("Note").unwrap();
+    host.press_keys("secondary-a").unwrap();
+    host.type_text("é");
+    assert!(note.borrow().can_undo());
+    host.click_on("Undo").unwrap();
+    assert_eq!(note.borrow().value(), "Tea");
+    assert_eq!(note.borrow().selected_text(), "Tea");
+    host.press_keys("secondary-shift-z").unwrap();
+    assert_eq!(note.borrow().value(), "é");
+    host.press_keys("secondary-z").unwrap();
+    assert!(note.borrow().can_redo());
+    note.borrow_mut().set_disabled(true);
+    assert!(!note.borrow_mut().redo());
+    note.borrow_mut().set_disabled(false);
+    assert!(note.borrow_mut().redo());
+    assert_eq!(note.borrow().value(), "é");
+}
