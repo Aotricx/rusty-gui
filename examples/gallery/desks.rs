@@ -2,6 +2,7 @@
 use rusty_gui::prelude::*;
 type Sample = (&'static str, fn() -> Box<dyn Widget>);
 pub(crate) const SAMPLES: &[Sample] = &[
+    ("sheetcalc", || Box::new(sheetcalc(""))),
     ("inspect", || Box::new(inspect(""))),
     ("plan", || Box::new(plan(""))),
     ("records", || Box::new(orders("", 32))),
@@ -101,4 +102,43 @@ pub fn inspect(state: &str) -> JsonInspector {
     }
     tree.set_loading(state == "loading");
     tree
+}
+
+pub fn sheetcalc(state: &str) -> FormulaSheet {
+    let mut rows = vec![
+        [
+            "Item",
+            "Quantity",
+            "Unit cost",
+            "Amount",
+            "Budget",
+            "Variance",
+        ],
+        ["Lighting", "8", "42", "=B2*C2", "380", "=E2-D2"],
+        ["Curtains", "12", "30", "=B3*C3", "400", "=E3-D3"],
+        ["Cabinets", "4", "380", "=B4*C4", "1500", "=E4-D4"],
+        ["Benches", "6", "120", "=B5*C5", "810", "=E5-D5"],
+        ["Glass", "2", "98", "=B6*C6", "220", "=E6-D6"],
+        ["Stools", "9", "75", "=B7*C7", "700", "=E7-D7"],
+        ["Hardware", "15", "15", "=B8*C8", "235", "=E8-D8"],
+        ["Delivery", "1", "95", "=B9*C9", "110", "=E9-D9"],
+        [
+            "Total",
+            "=SUM(B2:B9)",
+            "",
+            "=SUM(D2:D9)",
+            "=SUM(E2:E9)",
+            "=E10-D10",
+        ],
+        ["Mean", "", "=AVERAGE(C2:C9)", "=AVERAGE(D2:D9)", "", ""],
+    ];
+    if state == "long" {
+        rows[2][0] = "Ceiling-to-floor thermal curtains for the entrance hall"
+    }
+    if state == "empty" {
+        rows.clear()
+    }
+    let mut v = FormulaSheet::new(rows);
+    v.set_loading(state == "loading");
+    v
 }

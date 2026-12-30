@@ -29,6 +29,7 @@ fn stage(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let phone = width < 600;
     let w: Box<dyn Widget> = match key {
+        "sheetcalc" => Box::new(samples::sheetcalc(state)),
         "inspect" => Box::new(samples::inspect(state)),
         "plan" => Box::new(samples::plan(state)),
         "records" => Box::new(samples::orders(state, 32)),
@@ -55,6 +56,17 @@ fn stage(
     .with_padding(Insets::all(pad));
     h.layout();
     match (key, state) {
+        ("sheetcalc", "drag") => start(&mut h, "B2 · 8", "C5 · 120"),
+        ("sheetcalc", "menu") => {
+            h.click_on("C2 · 42")?;
+            h.click_on("Number format")?;
+        }
+        ("sheetcalc", "edit") => {
+            h.click_on("C3 · 30")?;
+            h.press_key(Key::Enter);
+            h.type_text("=C2+B3");
+        }
+
         ("inspect", "drag") => start(&mut h, "live · true", "city · \"York\""),
         ("inspect", "menu") => {
             h.click_on("Tree actions")?;

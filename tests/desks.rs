@@ -274,3 +274,57 @@ fn live_updates_keep_the_cursor_and_mark_only_new_values() {
     assert!(h.widget.update("[").is_err());
     assert_eq!(h.widget.selected_json().as_deref(), Some("false"));
 }
+fn budget() -> FormulaSheet {
+    FormulaSheet::new([
+        ["Qty", "Rate", "Total"],
+        ["3", "5", "=A2*B2"],
+        ["4", "7", ""],
+        ["", "", ""],
+    ])
+}
+#[test]
+fn filling_a_formula_shifts_relative_references_and_undo_restores_the_range() {
+    audit(budget);
+    let mut h = host(budget());
+    h.click_on("C2 · 15").unwrap();
+    let from = point(&mut h, "Fill selection");
+    let to = point(&mut h, "C3 · Blank");
+    drag(&mut h, from, to);
+    assert_eq!(h.widget.result(2, 2), "28");
+    h.press_keys("ctrl-z").unwrap();
+    assert_eq!(h.widget.rows()[2][2], "");
+}
+#[test]
+fn pasted_ranges_recalculate_and_undo_together() {
+    let mut h = host(budget());
+    h.click_on("A2 · 3").unwrap();
+    h.widget.paste("8\t7\r\n12\t6");
+    assert_eq!(h.widget.result(1, 2), "56");
+    assert_eq!(h.widget.tsv(), "8\t7\n12\t6");
+    h.press_keys("ctrl-z").unwrap();
+    assert_eq!(h.widget.result(1, 2), "15");
+}
+#[test]
+fn formula_completion_ranges_and_cycles() {
+    let mut h = host(budget());
+    h.click_on("A4 · Blank").unwrap();
+    h.press_key(Key::Enter);
+    h.type_text("=su");
+    h.press_key(Key::Tab);
+    h.type_text("A1:A3)");
+    h.press_key(Key::Enter);
+    assert_eq!(h.widget.result(3, 0), "7");
+    h.widget.paste("=A4");
+    assert_eq!(h.widget.result(3, 0), "#CYCLE")
+}
+#[test]
+fn currency_and_absolute_references_survive_a_fill() {
+    let mut h = host(FormulaSheet::new([["3", "2", "=$A$1*B1"], ["8", "4", ""]]));
+    h.click_on("C1 · 6").unwrap();
+    h.click_on("Number format").unwrap();
+    h.click_on("Currency").unwrap();
+    let a = point(&mut h, "Fill selection");
+    let b = point(&mut h, "C2 · Blank");
+    drag(&mut h, a, b);
+    assert_eq!(h.widget.result(1, 2), "$12.00");
+}

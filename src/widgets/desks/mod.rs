@@ -574,3 +574,6 @@ pub use plan::*;
 
 mod inspect;
 pub use inspect::*;
+
+mod sheetcalc;
+pub use sheetcalc::*;

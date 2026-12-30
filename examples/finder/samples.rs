@@ -2140,6 +2140,11 @@ pub fn samples() -> Vec<Sample> {
         JsonInspector::parse(r#"{"order":42,"items":["Pen","Ink"]}"#)
             .unwrap_or_else(|_| unreachable!())
     );
+    sample!(
+        FormulaSheet,
+        "Calculate cells and ranges",
+        FormulaSheet::new([["8", "4", "=A1*B1"]])
+    );
     sample!(RepeatEditor, "", RepeatEditor::new());
     sample!(
         Availability,
