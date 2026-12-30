@@ -458,3 +458,29 @@ fn new_pixel_apis_ignore_empty_input() {
     drop(c);
     assert!(p.data.iter().all(|&b| b == 0));
 }
+
+#[test]
+fn recorded_fade_keeps_only_the_pixels_around_the_tile() {
+    use rusty_gui::scene::{Primitive, SceneBuilder};
+    let mut scene = SceneBuilder::new();
+    let mut c = Canvas::record_scaled(&mut scene, 800., 600., 2.);
+    let tile = Rect::new(200., 100., 120., 80.);
+    c.draw_with_opacity(tile, 0.5, |layer| layer.fill_rect(tile, RED));
+    let scene = scene.finish();
+    let bytes: usize = scene
+        .commands
+        .iter()
+        .map(|cmd| match &cmd.primitive {
+            Primitive::Image(image) => image.data.size_bytes(),
+            _ => 0,
+        })
+        .sum();
+    assert!(bytes <= 244 * 164 * 4, "fade retained {bytes} bytes");
+    let mut replay = Pixmap::new(800, 600, 2.);
+    rusty_gui::renderer::CpuRenderer::replay_to_canvas(&scene, &mut replay.canvas());
+    let mut direct = Pixmap::new(800, 600, 2.);
+    direct
+        .canvas()
+        .draw_with_opacity(tile, 0.5, |layer| layer.fill_rect(tile, RED));
+    assert!(replay.data == direct.data);
+}

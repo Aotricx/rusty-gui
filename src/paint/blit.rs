@@ -223,7 +223,11 @@ impl Canvas<'_> {
         if let super::Target::Pixmap(r) = &mut self.target {
             return r.draw_pixmap_transformed(src, dest, transform, opacity);
         }
-        self.record_pixels(self.current_clip(), |c| {
+        let scale = super::fine::scale(self.scale_factor()).clamp(1., 4.);
+        let Some(bounds) = blit_bounds(dest, transform, scale) else {
+            return;
+        };
+        self.record_pixels(bounds, |c| {
             c.draw_pixmap_transformed(src, dest, transform, opacity)
         });
     }
@@ -375,6 +379,37 @@ pub(crate) fn render_layer(
     Some((layer, area))
 }
 
+/// The transformed footprint, including the sampling fringe. Both scene
+/// recording and raster drawing need precisely this region of the canvas.
+fn blit_bounds(dest: Rect, transform: Transform2D, scale: f32) -> Option<Rect> {
+    let corners = [
+        Point::new(dest.x, dest.y),
+        Point::new(dest.right(), dest.y),
+        Point::new(dest.right(), dest.bottom()),
+        Point::new(dest.x, dest.bottom()),
+    ]
+    .map(|p| transform.transform_point(p));
+    let (mut min_x, mut min_y) = (f32::MAX, f32::MAX);
+    let (mut max_x, mut max_y) = (f32::MIN, f32::MIN);
+    for p in corners {
+        if !p.x.is_finite() || !p.y.is_finite() {
+            return None;
+        }
+        min_x = min_x.min(p.x);
+        min_y = min_y.min(p.y);
+        max_x = max_x.max(p.x);
+        max_y = max_y.max(p.y);
+    }
+    // Include the half-pixel anti-aliasing fringe.
+    let fringe = 1.0 / scale;
+    Some(Rect::new(
+        min_x - fringe,
+        min_y - fringe,
+        max_x - min_x + 2.0 * fringe,
+        max_y - min_y + 2.0 * fringe,
+    ))
+}
+
 impl super::Raster<'_> {
     /// Composites `src` texel `(px + offset)` over destination pixel `(px, py)` for the pixel
     /// rectangle `(x0, y0, x1, y1)`, skipping transparent texels.
@@ -425,32 +460,9 @@ impl super::Raster<'_> {
         let Some(inverse) = transform.inverted() else {
             return;
         };
-        let corners = [
-            Point::new(dest.x, dest.y),
-            Point::new(dest.right(), dest.y),
-            Point::new(dest.right(), dest.bottom()),
-            Point::new(dest.x, dest.bottom()),
-        ]
-        .map(|p| transform.transform_point(p));
-        let (mut min_x, mut min_y) = (f32::MAX, f32::MAX);
-        let (mut max_x, mut max_y) = (f32::MIN, f32::MIN);
-        for p in corners {
-            if !p.x.is_finite() || !p.y.is_finite() {
-                return;
-            }
-            min_x = min_x.min(p.x);
-            min_y = min_y.min(p.y);
-            max_x = max_x.max(p.x);
-            max_y = max_y.max(p.y);
-        }
-        // Include the half-pixel anti-aliasing fringe.
-        let fringe = 1.0 / self.pixmap.scale_factor;
-        let bounds = Rect::new(
-            min_x - fringe,
-            min_y - fringe,
-            max_x - min_x + 2.0 * fringe,
-            max_y - min_y + 2.0 * fringe,
-        );
+        let Some(bounds) = blit_bounds(dest, transform, self.pixmap.scale_factor) else {
+            return;
+        };
         let Some(PixelBounds { x0, y0, x1, y1 }) = self.pixel_bounds(self.rel(bounds)) else {
             return;
         };
