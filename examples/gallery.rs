@@ -43,6 +43,8 @@ pub(crate) mod charts;
 pub(crate) mod craft;
 #[path = "gallery/day.rs"]
 pub(crate) mod day;
+#[path = "gallery/desks.rs"]
+pub(crate) mod desks;
 #[path = "gallery/document.rs"]
 mod document;
 #[path = "gallery/fields.rs"]
@@ -1406,7 +1408,20 @@ impl GalleryApp {
         let route = route.split_once('/').map_or(route, |(_, route)| route);
         let (section, preset) = route.split_once('@').unwrap_or((route, ""));
         let shelf = if GLANCE { glance::shelf(section) } else { None };
-        let section = if shelf.is_some() { "glance" } else { section };
+        let desk = if holds("desks") {
+            section
+                .strip_prefix("desks-")
+                .and_then(|key| desks::SAMPLES.iter().find(|(name, _)| *name == key))
+        } else {
+            None
+        };
+        let section = if desk.is_some() {
+            "desks"
+        } else if shelf.is_some() {
+            "glance"
+        } else {
+            section
+        };
         let section = SECTIONS
             .iter()
             .find(|(id, _, _)| *id == section)
@@ -1422,6 +1437,11 @@ impl GalleryApp {
             ..Default::default()
         };
         let mut app = Self::themed(section, selection);
+        if let Some((_, make)) = desk {
+            let page = app.page();
+            let sample = Item::Ambient(make(), Rect::ZERO);
+            app.pages[page][0].push(panel("", vec![full(sample)]));
+        }
         app.inline = inline;
         app.fit = fit;
         if let Some(shelf) = shelf.filter(|_| GLANCE) {
@@ -1516,6 +1536,7 @@ impl GalleryApp {
                 } else {
                     [vec![], vec![]]
                 },
+                [vec![], vec![]],
                 [vec![], vec![]],
                 [vec![], vec![]],
                 [vec![], vec![]],
@@ -2005,7 +2026,7 @@ impl Widget for GalleryApp {
             || window.width < 900.
             || matches!(
                 SECTIONS[self.page()].0,
-                "scenes" | "booking" | "craft" | "film" | "day"
+                "scenes" | "booking" | "craft" | "film" | "day" | "desks"
             );
         let navigation = Navigation::fit(window.width, ctx);
         let tight = navigation == Navigation::Sideways || navigation.columns() < SECTIONS.len();
@@ -2108,6 +2129,7 @@ impl Widget for GalleryApp {
             "figures" if SHOWS => Some((&figures::SAMPLES[..], 3)),
             "fields" if SHOWS => Some((&fields::SAMPLES[..], 4)),
             "guides" if WORK => Some((&guides::SAMPLES[..], 3)),
+            "desks" if holds("desks") => half(desks::SAMPLES),
             "studio" if SHOWS => half(studio::SAMPLES),
             "agents" if WORK => half(&agents::SAMPLES),
             "charts" if SHOWS => half(charts::SAMPLES),

@@ -2117,6 +2117,44 @@ pub fn samples() -> Vec<Sample> {
         "",
         QueryBuilder::new([QueryField::new("city", "City", QueryKind::Text)])
     );
+    sample!(
+        DataGrid,
+        "Edit large grouped tables with frozen columns",
+        DataGrid::new(
+            ["Order", "Stage"],
+            [["PO-120", "Ready"], ["PO-121", "Sent"]]
+        )
+    );
+    sample!(
+        GanttPlanner,
+        "Move dependent project tasks",
+        GanttPlanner::new([
+            PlanTask::new("Draft", 0, 2),
+            PlanTask::new("Review", 2, 1).after(0)
+        ])
+        .unwrap_or_else(|_| unreachable!())
+    );
+    sample!(
+        JsonInspector,
+        "Inspect nested JSON and search folded values",
+        JsonInspector::parse(r#"{"order":42,"items":["Pen","Ink"]}"#)
+            .unwrap_or_else(|_| unreachable!())
+    );
+    sample!(
+        FormulaSheet,
+        "Calculate cells and ranges",
+        FormulaSheet::new([["8", "4", "=A1*B1"]])
+    );
+    sample!(
+        ShiftBoard,
+        "Reassign shifts across people and days",
+        ShiftBoard::new(["Ada", "Jo"], ["Mon", "Tue"], [["Desk", ""], ["", "Shop"]])
+    );
+    sample!(
+        PivotTable,
+        "Compare totals across two dimensions",
+        PivotTable::new([("Art", "East", 8.), ("Ops", "West", 3.)])
+    );
     sample!(RepeatEditor, "", RepeatEditor::new());
     sample!(
         Availability,
