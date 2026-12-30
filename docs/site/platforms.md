@@ -34,6 +34,8 @@ Windows ends clipboard text at the first null character. Copying text that conta
 
 On X11 and XWayland, Paste and middle-click accept Unicode text, plain text from a desktop bridge and Latin-1 text from older X11 applications. A clipboard manager must keep a copy if you want to paste after the source program exits.
 
+On Linux, a dropped or pasted file link can name a local path, localhost or the computer’s own hostname. A link naming another computer never selects the same path on this one.
+
 ### Links to your app
 
 A web page or a message can hold a link such as `acme://note/7` that opens your application. On macOS name the scheme under `CFBundleURLTypes` in the `Info.plist` of the app bundle, and listen before the window opens:

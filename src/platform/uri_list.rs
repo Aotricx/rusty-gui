@@ -10,6 +10,9 @@ const MAX_FILES: usize = 4096;
 /// The local files a list names, and its other addresses.
 pub(crate) fn parse(list: &[u8]) -> (Vec<PathBuf>, Vec<String>) {
     let (mut files, mut others) = (Vec::new(), Vec::new());
+    let hostname = std::cell::LazyCell::new(|| {
+        std::fs::read_to_string("/proc/sys/kernel/hostname").unwrap_or_default()
+    });
     for line in list.split(|b| matches!(b, b'\n' | b'\r' | 0)) {
         let line = line.trim_ascii();
         // Lines with a hash are remarks. GNOME puts the word of the action first.
@@ -19,7 +22,7 @@ pub(crate) fn parse(list: &[u8]) -> (Vec<PathBuf>, Vec<String>) {
         if files.len() + others.len() >= MAX_FILES {
             break;
         }
-        match file(line) {
+        match file(line, || hostname.trim().as_bytes()) {
             Some(path) => files.push(path),
             None => others.push(String::from_utf8_lossy(line).into_owned()),
         }
@@ -28,11 +31,21 @@ pub(crate) fn parse(list: &[u8]) -> (Vec<PathBuf>, Vec<String>) {
 }
 
 /// The path of a `file:` address of this computer.
-fn file(address: &[u8]) -> Option<PathBuf> {
+fn file<'a>(address: &[u8], hostname: impl FnOnce() -> &'a [u8]) -> Option<PathBuf> {
     let rest = address.strip_prefix(b"file:")?;
     // `file:/path`, `file:///path` or `file://computer/path`.
     let path = match rest.strip_prefix(b"//") {
-        Some(rest) => &rest[rest.iter().position(|b| *b == b'/')?..],
+        Some(rest) => {
+            let (host, path) = rest.split_at(rest.iter().position(|b| *b == b'/')?);
+            // A path on another machine may name an unrelated file here.
+            if !host.is_empty()
+                && !host.eq_ignore_ascii_case(b"localhost")
+                && !host.eq_ignore_ascii_case(hostname())
+            {
+                return None;
+            }
+            path
+        }
         None => rest,
     };
     if path.first() != Some(&b'/') {

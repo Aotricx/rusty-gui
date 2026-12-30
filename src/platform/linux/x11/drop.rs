@@ -476,6 +476,15 @@ mod tests {
     }
 
     #[test]
+    fn a_drop_from_another_computer_cannot_select_a_local_file_of_the_same_name() {
+        let address = "file://server.example.com/tmp/report.pdf";
+        assert_eq!(
+            read(Kind::Files, address.as_bytes().to_vec()),
+            Err(Some(address.to_owned()))
+        );
+    }
+
+    #[test]
     fn the_best_kind_offered_is_asked_for_first() {
         let next = std::cell::Cell::new(0);
         let names = Names::new(|_| {
