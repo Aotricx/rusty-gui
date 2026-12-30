@@ -13,7 +13,10 @@ try {
     const downloads = [];
     const errors = [];
     page.on('pageerror', error => errors.push(error.message));
-    await page.addInitScript(() => Object.defineProperty(navigator, 'connection', { value: { saveData: true } }));
+    await page.addInitScript(() => {
+        Object.defineProperty(navigator, 'connection', { value: { saveData: true } });
+        window.requestIdleCallback = callback => { window.idle = callback; };
+    });
     let fail;
     await page.route('**/*', async route => {
         const path = new URL(route.request().url()).pathname;
@@ -35,6 +38,7 @@ try {
     await stage.locator('canvas').waitFor();
     assert.deepEqual(downloads, ['gallery-base.wasm']);
     await selected(/^(Controls|Input)$/);
+    await page.evaluate(() => window.idle());
     const alerts = stage.getByRole('checkbox', { name: 'Alerts' });
     await press(alerts);
     await click(/^(Themes|Style)$/);
@@ -46,6 +50,9 @@ try {
     const retry = stage.getByRole('button', { name: 'Retry' });
     await retry.waitFor();
     await selected(/^(Themes|Style)$/);
+    const bounds = await retry.boundingBox();
+    const canvas = await stage.locator('canvas').boundingBox();
+    assert.ok(bounds.y >= canvas.y + canvas.height && bounds.height >= 44, 'Retry leaves controls usable');
     assert.equal(await stage.locator('.rg-tree').count(), 1);
     fail = null;
     await retry.click();
@@ -64,6 +71,36 @@ try {
     await page.goForward();
     await selected(/^(Charts|Plots)$/);
     assert.deepEqual(downloads, ['gallery-base.wasm', 'gallery-shows.wasm', 'gallery-shows.wasm']);
+    // At a boundary, the keyboard and the screen reader stay on the new tab.
+    await page.goto('https://example.test/gallery/?section=browser');
+    await stage.locator('canvas').focus();
+    await page.keyboard.press('Tab');
+    await tabs.locator('[aria-selected=true]:focus').waitFor({ state: 'attached' });
+    await page.keyboard.press('ArrowRight');
+    await selected(/^(Pals|Characters)$/);
+    await tabs.locator('[aria-selected=true]:focus').waitFor({ state: 'attached' });
+    await page.keyboard.press('ArrowLeft');
+    await selected(/^(Tree|Browser)$/);
+
+    // A shelf link should skip both the default tab and the other Glance part.
+    downloads.length = 0;
+    await page.goto('https://example.test/gallery/?section=glance-music');
+    const shelves = stage.getByRole('tablist', { name: 'Glance cards' });
+    await shelves.getByRole('tab', { name: 'Music', selected: true }).waitFor({ state: 'attached' });
+    assert.deepEqual(downloads, ['gallery-feeds.wasm']);
+    await press(shelves.getByRole('tab', { name: 'Travel' }));
+    await shelves.getByRole('tab', { name: 'Travel', selected: true }).waitFor({ state: 'attached' });
+    await page.goBack();
+    await shelves.getByRole('tab', { name: 'Music', selected: true }).waitFor({ state: 'attached' });
+    assert.deepEqual(downloads, ['gallery-feeds.wasm', 'gallery-cards.wasm']);
+    await page.goto('https://example.test/gallery/?section=controls');
+    await selected(/^(Controls|Input)$/);
+    const prepared = page.waitForRequest('**/gallery-shows.wasm');
+    await page.evaluate(() => {
+        navigator.connection.saveData = false;
+        window.idle();
+    });
+    await prepared;
     assert.deepEqual(errors, []);
 } finally {
     await browser.close();

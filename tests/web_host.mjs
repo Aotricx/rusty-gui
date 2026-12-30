@@ -835,7 +835,7 @@ test('a failed module load is not cached, so the docs gallery can retry', async 
     await new Promise(resolve=>setImmediate(resolve));
     const [notice]=stage.firstChild.childNodes;
     const retry=notice.childNodes[1];
-    assert.equal(notice.hidden,false);
+    assert.equal(retry.hidden,false);
     assert.equal(retry.textContent,'Retry');
     retry.onclick();
     await new Promise(resolve=>setImmediate(resolve));

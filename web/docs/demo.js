@@ -50,7 +50,7 @@ async function launch(box, section, part, label, onActivity) {
         if (box) surface.addEventListener('wheel', event => {
             if (!surface.contains(document.activeElement)) event.stopPropagation();
         }, { capture: true, passive: true });
-        return { surface, fit, resume: app.resume, stop() { app.destroy(); surface.remove(); } };
+        return { surface, fit, park: app.park, resume: app.resume, stop() { app.destroy(); surface.remove(); } };
     } catch (error) {
         surface.remove();
         throw error;
@@ -155,7 +155,10 @@ function gallery(box, manifest, label, embedded) {
         return routes.has(id) ? id : sections[0];
     };
     const surface = document.createElement('div');
-    surface.className = 'demo__app';
+    surface.className = 'demo__app gallery-host';
+    if (embedded) surface.addEventListener('wheel', event => {
+        if (!surface.contains(document.activeElement)) event.stopPropagation();
+    }, { capture: true, passive: true });
     const notice = document.createElement('div');
     notice.className = 'gallery-notice';
     const status = document.createElement('span');
@@ -198,11 +201,11 @@ function gallery(box, manifest, label, embedded) {
         clearTimeout(timer);
         status.textContent = current ? '' : 'Starting the gallery…';
         retry.hidden = true;
-        notice.hidden = Boolean(current);
         function report(message) {
-            notice.hidden = retry.hidden = false;
+            retry.hidden = false;
             status.textContent = message;
             retry.onclick = () => {
+                current?.surface.querySelector('canvas').focus({ preventScroll: true });
                 binaries.get(part)?.controller.abort();
                 binaries.delete(part);
                 visit(id, push);
@@ -211,7 +214,6 @@ function gallery(box, manifest, label, embedded) {
         if (!apps.has(part)) {
             const loading = current ? 'Loading section…' : 'Starting the gallery…';
             if (current) timer = setTimeout(() => {
-                notice.hidden = false;
                 status.textContent = loading;
             }, 300);
             const slow = setTimeout(() => {
@@ -232,18 +234,23 @@ function gallery(box, manifest, label, embedded) {
         }
         clearTimeout(timer);
         const focused = surface.contains(document.activeElement);
+        const keyboard = focused && document.activeElement.closest('.rg-tree');
         const next = apps.get(part);
         if (current !== next) {
+            current?.park();
             current?.surface.remove();
             surface.append(next.surface);
         }
-        next.resume(current ? id : '', choices);
+        status.textContent = '';
+        retry.hidden = true;
+        next.resume(current ? id : '', current === next ? undefined : choices);
         current = next;
         box.dataset.ready = 'true';
-        notice.hidden = true;
-        status.textContent = '';
-        if (focused && !next.surface.contains(document.activeElement))
-            next.surface.querySelector('canvas').focus({ preventScroll: true });
+        if (focused && !next.surface.contains(document.activeElement)) {
+            const selected = next.surface.querySelectorAll('[role=tab][aria-selected=true]');
+            const tab = id.startsWith('glance-') ? selected[1] : selected[0];
+            (keyboard && tab || next.surface.querySelector('canvas')).focus({ preventScroll: true });
+        }
         if (!embedded && push) {
             const url = new URL(location.href);
             url.searchParams.set('section', id);
