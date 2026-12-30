@@ -101,6 +101,29 @@ try {
         window.idle();
     });
     await prepared;
+    await page.evaluate(() => { navigator.connection.saveData = true; });
+
+    // A request that never finishes must not trap the visitor on a loading screen.
+    await page.clock.install();
+    let stalled;
+    await page.route('**/gallery-tools.wasm', route => { stalled = route; }, { times: 1 });
+    const pending = page.waitForRequest('**/gallery-tools.wasm');
+    await click(/^(Film studio|Film)$/);
+    await pending;
+    await page.clock.fastForward(8001);
+    await retry.waitFor();
+    await selected(/^(Controls|Input)$/);
+    await retry.click();
+    await selected(/^(Film studio|Film)$/);
+    await stalled.abort();
+    await page.goBack();
+    await selected(/^(Controls|Input)$/);
+    await page.locator('[data-search-open]').click();
+    await page.locator('.search input').fill('calendar');
+    await page.locator('.search [role=option]').first().waitFor();
+    await page.keyboard.press('Escape');
+    await selected(/^(Controls|Input)$/);
+
     assert.deepEqual(errors, []);
 } finally {
     await browser.close();
