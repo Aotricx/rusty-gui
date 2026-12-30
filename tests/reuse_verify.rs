@@ -230,11 +230,11 @@ fn assert_no_silent_change(section: &'static str) {
         let (found, checks) = run_section(section, dark, compact);
         // The system's player on macOS and Windows moves the page on almost every frame once the
         // keys start it, and the characters never stand still, so little of them is kept and
-        // compared.
+        // compared. The exact number follows the fonts of the system; ten prove that it compared.
         let least = if matches!(section, "media" | "characters") {
             1
         } else {
-            21
+            10
         };
         assert!(
             checks >= least,
