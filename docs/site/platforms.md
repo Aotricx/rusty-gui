@@ -30,7 +30,7 @@ Because Linux loads X11 at run time, the crate compiles on machines with no X11 
 
 On Linux, `platform::more_contrast()` also recognizes a desktop portal that reports the GNOME high-contrast switch as a boolean.
 
-On X11, hiding a background window leaves a pending accent or composition in the active window.
+On X11, hiding a background window leaves a pending accent or composition in the active window. Clicking or tapping another window commits a pending syllable in the field where you typed it.
 
 ### Clipboard
 
