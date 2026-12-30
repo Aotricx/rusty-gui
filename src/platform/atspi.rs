@@ -1545,13 +1545,14 @@ impl AtspiAdapter {
     }
 
     fn dispatch_call(&mut self, msg: &Message) -> Message {
+        // The registry pings the connection at / and drops applications that fail to reply.
+        if let Some(r) = handle_peer(msg) {
+            return r;
+        }
         let path = msg.path.clone().unwrap_or_default();
         let Some(obj) = Obj::from_path(&path) else {
             return Message::error(msg, errors::UNKNOWN_OBJECT, &path);
         };
-        if let Some(r) = handle_peer(msg) {
-            return r;
-        }
         if msg.interface.as_deref() == Some("org.freedesktop.DBus.Introspectable") {
             let children: Vec<String> = self
                 .model

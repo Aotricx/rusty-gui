@@ -258,7 +258,11 @@ impl Harness {
     }
 
     fn call(&mut self, id: Obj, iface: &str, member: &str, body: Vec<Value>) -> Message {
-        let m = Message::method_call(Some(":1.0"), &id.path(), Some(iface), member).with_body(body);
+        self.call_path(&id.path(), iface, member, body)
+    }
+
+    fn call_path(&mut self, path: &str, iface: &str, member: &str, body: Vec<Value>) -> Message {
+        let m = Message::method_call(Some(":1.0"), path, Some(iface), member).with_body(body);
         let serial = self.peer.send(m).expect("send");
         self.settle();
         loop {
@@ -718,7 +722,8 @@ fn introspection_peer_and_getall() {
     );
     let xml = x.body[0].as_str().expect("xml").to_owned();
     assert!(xml.contains("org.a11y.atspi.Accessible") && xml.contains("<node name=\"2\"/>"));
-    let ping = h.call(Harness::n(1), "org.freedesktop.DBus.Peer", "Ping", vec![]);
+    // The registry checks the application connection at /, outside the accessible tree.
+    let ping = h.call_path("/", "org.freedesktop.DBus.Peer", "Ping", vec![]);
     assert_eq!(ping.kind, MessageType::MethodReturn);
     let all = h.call(
         Obj::Root,
