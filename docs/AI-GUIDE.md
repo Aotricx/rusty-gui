@@ -987,7 +987,7 @@ A string always holds the text in the order it is read and written. That is what
 
 - **Draw a line whole.** `Canvas::draw_text` and `draw_text_wrapped` do the rest. Do not cut a text and draw the parts next to each other. For parts in several colors, take `layout.pieces(line, range)`: each piece has its own `text` to draw, its `x` and its `width`.
 - **A range can be seen in several places.** `selection_rects`, `selection_on_lines` and `pieces` return all of them. Do not calculate one box from the `x` of two bytes.
-- **Two places for one caret.** Between two directions the caret stands at the end of one word or at the beginning of the other. Keep the whole `TextPosition` with its `affinity`, as `EditorState` does. Its `Movement::Left` and `Right` follow the eyes.
+- **Two places for one caret.** Between two directions the caret stands at the end of one word or at the beginning of the other. Keep the whole `TextPosition` with its `affinity`, as `EditorState` does. Its `Movement::Left` and `Right` follow the eyes. Undo, Redo and cancelling composition restore the caret on the same side of the word.
 
 `TextLayout::aligned()` puts the lines of a wrapped text on the side of their paragraph, and `align_to(width)` does it for another width. Draw such a line with `Canvas::draw_text_line`. `rusty_gui::text::bidi` has the algorithm itself.
 

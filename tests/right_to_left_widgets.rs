@@ -281,3 +281,39 @@ fn the_pages_are_sound_in_both_themes_and_densities() {
         }
     }
 }
+
+#[test]
+fn undo_redo_and_cancel_keep_the_caret_beside_the_last_hebrew_letter() {
+    let mut h = host(TextBox::new().with_label("Greeting"), 320, 44);
+    h.focused = Some(h.widget.id());
+    write(&mut h, "Say שלום");
+    let caret = |h: &HeadlessHost<TextBox>| h.widget.ime_cursor_rect(&h.context()).unwrap().x;
+    let end = caret(&h);
+    let undo = Modifiers {
+        ctrl: true,
+        ..Default::default()
+    };
+    key(&mut h, Key::Character('z'), undo);
+    assert_eq!(h.widget.value(), "");
+    key(
+        &mut h,
+        Key::Character('z'),
+        Modifiers {
+            shift: true,
+            ..undo
+        },
+    );
+    assert_eq!(h.widget.value(), "Say שלום");
+    assert_eq!(caret(&h), end);
+    key(&mut h, Key::Backspace, Modifiers::default());
+    key(&mut h, Key::Character('z'), undo);
+    assert_eq!(caret(&h), end);
+    h.dispatch(&Event::Ime(rusty_gui::ImeEvent::Preedit {
+        text: "x".into(),
+        selection: None,
+        replacement: None,
+    }));
+    h.dispatch(&Event::Ime(rusty_gui::ImeEvent::Cancel));
+    h.layout();
+    assert_eq!(caret(&h), end);
+}

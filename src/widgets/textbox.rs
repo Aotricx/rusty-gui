@@ -470,14 +470,18 @@ impl<const M: bool, C: Clipboard> TextField<M, C> {
         let offset = range.start;
         let removed = self.editor.buffer.replace_range(range, text);
         if removed != text {
-            self.editor.history.push(crate::text::Transaction {
-                offset,
-                removed,
-                inserted: text.into(),
-                selection_before: self.editor.selection,
-                selection_after: after,
-                kind: crate::text::EditKind::Replace,
-            });
+            self.editor.history.push_at(
+                crate::text::Transaction {
+                    offset,
+                    removed,
+                    inserted: text.into(),
+                    selection_before: self.editor.selection,
+                    selection_after: after,
+                    kind: crate::text::EditKind::Replace,
+                },
+                self.editor.affinity,
+                Affinity::Downstream,
+            );
             if let Some(layout) = &self.layout {
                 self.reflow(layout.font_size);
             }

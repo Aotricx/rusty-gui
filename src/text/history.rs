@@ -4,6 +4,7 @@ use std::collections::VecDeque;
 
 use crate::text::buffer::TextBuffer;
 use crate::text::editor::Selection;
+use crate::text::layout::Affinity;
 use crate::text::segmentation::next_grapheme;
 
 /// Default maximum number of undo transactions retained by [`History`].
@@ -47,8 +48,8 @@ pub struct Transaction {
 /// cursor movement remain distinct undo steps.
 #[derive(Debug, Clone)]
 pub struct History {
-    undo_stack: VecDeque<Transaction>,
-    redo_stack: VecDeque<Transaction>,
+    undo_stack: VecDeque<(Transaction, Affinity, Affinity)>,
+    redo_stack: VecDeque<(Transaction, Affinity, Affinity)>,
     max_entries: usize,
     coalescing_open: bool,
 }
@@ -78,7 +79,12 @@ impl History {
     }
 
     /// Records a new edit transaction, clearing any redo history.
-    pub fn push(&mut self, mut tx: Transaction) {
+    pub fn push(&mut self, tx: Transaction) {
+        self.push_at(tx, Affinity::Downstream, Affinity::Downstream);
+    }
+
+    /// The same byte can stand on either side of a word or a soft wrap.
+    pub(crate) fn push_at(&mut self, mut tx: Transaction, before: Affinity, after: Affinity) {
         // A Hebrew or Arabic letter that only loses its last mark was written anew without it.
         // Only the mark is gone, and it joins what a held key removed before and after it.
         if tx.kind == EditKind::Delete && tx.removed.starts_with(&tx.inserted) {
@@ -93,9 +99,10 @@ impl History {
         }
 
         if self.coalescing_open {
-            if let Some(last) = self.undo_stack.back_mut() {
+            if let Some((last, _, end)) = self.undo_stack.back_mut() {
                 if can_coalesce(last, &tx) {
                     last.inserted.push_str(&tx.inserted);
+                    *end = after;
                     last.selection_after = tx.selection_after;
                     return;
                 }
@@ -103,11 +110,13 @@ impl History {
                     if tx.offset + tx.removed.len() == last.offset {
                         last.offset = tx.offset;
                         last.removed.insert_str(0, &tx.removed);
+                        *end = after;
                         last.selection_after = tx.selection_after;
                         return;
                     }
                     if tx.offset == last.offset {
                         last.removed.push_str(&tx.removed);
+                        *end = after;
                         return;
                     }
                 }
@@ -123,13 +132,17 @@ impl History {
         if self.undo_stack.len() >= self.max_entries {
             self.undo_stack.pop_front();
         }
-        self.undo_stack.push_back(tx);
+        self.undo_stack.push_back((tx, before, after));
         self.coalescing_open = open_after;
     }
 
     /// Reverts the most recent transaction on `buffer` and returns the restored pre-edit selection.
     pub fn undo(&mut self, buffer: &mut TextBuffer) -> Option<Selection> {
-        let tx = self.undo_stack.pop_back()?;
+        self.undo_at(buffer).map(|(selection, _)| selection)
+    }
+
+    pub(super) fn undo_at(&mut self, buffer: &mut TextBuffer) -> Option<(Selection, Affinity)> {
+        let (tx, before, after) = self.undo_stack.pop_back()?;
         self.coalescing_open = false;
 
         let end = tx.offset.saturating_add(tx.inserted.len());
@@ -140,14 +153,18 @@ impl History {
             self.redo_stack.pop_front();
         }
         if self.max_entries > 0 {
-            self.redo_stack.push_back(tx);
+            self.redo_stack.push_back((tx, before, after));
         }
-        Some(restored)
+        Some((restored, before))
     }
 
     /// Re-applies the most recently undone transaction on `buffer` and returns the post-edit selection.
     pub fn redo(&mut self, buffer: &mut TextBuffer) -> Option<Selection> {
-        let tx = self.redo_stack.pop_back()?;
+        self.redo_at(buffer).map(|(selection, _)| selection)
+    }
+
+    pub(super) fn redo_at(&mut self, buffer: &mut TextBuffer) -> Option<(Selection, Affinity)> {
+        let (tx, before, after) = self.redo_stack.pop_back()?;
         self.coalescing_open = false;
 
         let end = tx.offset.saturating_add(tx.removed.len());
@@ -158,9 +175,9 @@ impl History {
             self.undo_stack.pop_front();
         }
         if self.max_entries > 0 {
-            self.undo_stack.push_back(tx);
+            self.undo_stack.push_back((tx, before, after));
         }
-        Some(restored)
+        Some((restored, after))
     }
 
     /// Prevents the next edit from coalescing into the top undo entry.

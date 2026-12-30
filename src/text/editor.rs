@@ -204,6 +204,7 @@ enum DragMode {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct CompositionOrigin {
+    affinity: Affinity,
     selection_before: Selection,
     replaced_text: String,
     offset: usize,
@@ -396,10 +397,10 @@ impl EditorState {
                 changed
             }
             Edit::Undo => {
-                if let Some(restored) = self.history.undo(&mut self.buffer) {
+                if let Some((restored, affinity)) = self.history.undo_at(&mut self.buffer) {
                     self.selection = restored;
                     self.clamp_selection();
-                    self.affinity = Affinity::Downstream;
+                    self.affinity = affinity;
                     self.preferred_x = None;
                     true
                 } else {
@@ -407,10 +408,10 @@ impl EditorState {
                 }
             }
             Edit::Redo => {
-                if let Some(restored) = self.history.redo(&mut self.buffer) {
+                if let Some((restored, affinity)) = self.history.redo_at(&mut self.buffer) {
                     self.selection = restored;
                     self.clamp_selection();
-                    self.affinity = Affinity::Downstream;
+                    self.affinity = affinity;
                     self.preferred_x = None;
                     true
                 } else {
@@ -623,6 +624,7 @@ impl EditorState {
             .local_point(r.end, clamp_to_grapheme_boundary)
             .max(start);
         self.composition_origin = Some(CompositionOrigin {
+            affinity: self.affinity,
             selection_before: self.selection,
             replaced_text: self.buffer.slice(start..end).into_owned(),
             offset: start,
@@ -666,6 +668,7 @@ impl EditorState {
         let replaced = self.buffer.replace_range(range, &sanitized);
         if previous.is_none() {
             self.composition_origin = Some(CompositionOrigin {
+                affinity: self.affinity,
                 selection_before: self.selection,
                 replaced_text: replaced,
                 offset: start,
@@ -700,19 +703,23 @@ impl EditorState {
             } else {
                 EditKind::Replace
             };
-            if !origin.replaced_text.is_empty() || !sanitized.is_empty() {
-                self.history.push(Transaction {
-                    offset: origin.offset,
-                    removed: origin.replaced_text,
-                    inserted: sanitized,
-                    selection_before: origin.selection_before,
-                    selection_after: sel_after,
-                    kind,
-                });
-            }
             self.selection = sel_after;
             self.affinity = Affinity::Downstream;
             self.stay_with_letter_before();
+            if !origin.replaced_text.is_empty() || !sanitized.is_empty() {
+                self.history.push_at(
+                    Transaction {
+                        offset: origin.offset,
+                        removed: origin.replaced_text,
+                        inserted: sanitized,
+                        selection_before: origin.selection_before,
+                        selection_after: sel_after,
+                        kind,
+                    },
+                    origin.affinity,
+                    self.affinity,
+                );
+            }
             self.preferred_x = None;
         } else {
             let _ = self.paste_text(&sanitized);
@@ -727,7 +734,7 @@ impl EditorState {
             let _ = self.buffer.replace_range(comp.range, &origin.replaced_text);
             self.selection = origin.selection_before;
             self.clamp_selection();
-            self.affinity = Affinity::Downstream;
+            self.affinity = origin.affinity;
             self.preferred_x = None;
         } else {
             self.composition = None;
@@ -773,19 +780,24 @@ impl EditorState {
         }
 
         let sel_after = Selection::caret(start + sanitized.len());
-        self.history.push(Transaction {
-            offset: start,
-            removed,
-            inserted: sanitized,
-            selection_before: sel_before,
-            selection_after: sel_after,
-            kind,
-        });
+        let before = self.affinity;
         self.selection = sel_after;
         self.affinity = Affinity::Downstream;
         if sel_after.head > start || sel_before.head > start {
             self.stay_with_letter_before();
         }
+        self.history.push_at(
+            Transaction {
+                offset: start,
+                removed,
+                inserted: sanitized,
+                selection_before: sel_before,
+                selection_after: sel_after,
+                kind,
+            },
+            before,
+            self.affinity,
+        );
         self.preferred_x = None;
         true
     }
