@@ -322,7 +322,13 @@ export async function mount(root,url,{route='',dark=false,compact,onActivity,onE
                 const at=here(), place=at&&sync.element(at.id);
                 giveBack(lent&&lent===place?place:null);
                 sync.focused=at?.id;
-                sync(nodes);revision=current;
+                // Revealing the next Tab stop can detach the previous one.
+                // Its temporary blur belongs to this redraw. Sending FocusLost
+                // here would clear the keyboard focus Rust just advanced.
+                const swapping=swap;
+                swap=true;
+                try{sync(nodes);}finally{swap=swapping;}
+                revision=current;
             }
             editing=!!(flags&8);
             const id=api.rg_editor_id?.()??0;

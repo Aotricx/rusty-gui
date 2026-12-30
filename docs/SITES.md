@@ -64,6 +64,9 @@ Choosing a tab adds its address to browser history. Back and Forward keep sample
 edits and the current appearance. During a download the old tab stays usable.
 Choose Retry if the download stalls or fails. Once idle the gallery prepares
 the next part unless the browser reports Data Saver.
+Tab brings the next sample into view. In Data tools, Tab from the grid to the
+planner, press Down to select Survey and press Right to move it one day.
+A screen reader announces the new date and duration.
 
 The documentation site serves `gallery-*.wasm`. For tests and a standalone
 gallery with a single `portable.wasm`, use [the web build](PORTABLE.md#build-a-site).

@@ -82,6 +82,30 @@ try {
     await page.keyboard.press('ArrowLeft');
     await selected(/^(Tree|Browser)$/);
 
+    // A direct link to the data tools needs only their part. A schedule
+    // change reaches the browser's live region, even if it moves other tasks.
+    downloads.length = 0;
+    await page.goto('https://example.test/gallery/?section=desks');
+    await selected(/^(Data tools|Tools)$/);
+    assert.deepEqual(downloads, ['gallery-desks.wasm']);
+    await stage.locator('canvas').focus();
+    // Tab past the gallery tabs, theme switch and grid. Revealing the
+    // planner moves the previous control out of the visible tree.
+    for (let i = 0; i < 3; i++) await page.keyboard.press('Tab');
+    await stage.locator('[aria-label*="Walnut shelving"]:focus').waitFor({ state: 'attached' });
+    await page.keyboard.press('Tab');
+    const news = stage.locator('[aria-live=polite]');
+    await news.getByText(/Studio build.*2027-04-01/).waitFor({ state: 'attached' });
+    await page.keyboard.press('ArrowDown');
+    await stage.getByRole('button', { name: 'Move Survey', pressed: true }).waitFor({ state: 'attached' });
+    await page.keyboard.press('ArrowRight');
+    await news.getByText(/Survey.*2027-04-02/).waitFor({ state: 'attached' });
+    await click(/^(Controls|Input)$/);
+    await selected(/^(Controls|Input)$/);
+    await page.goBack();
+    await selected(/^(Data tools|Tools)$/);
+    assert.deepEqual(downloads, ['gallery-desks.wasm', 'gallery-base.wasm']);
+
     // A shelf link should skip both the default tab and the other Glance part.
     downloads.length = 0;
     await page.goto('https://example.test/gallery/?section=glance-music');
