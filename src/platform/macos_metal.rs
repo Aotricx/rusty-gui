@@ -181,7 +181,7 @@ macro_rules! send {
 
 mod flights;
 mod legacy;
-use crate::renderer::textures::{COUNT, DamageHistory, TextureBytes, Uploads};
+use crate::renderer::textures::{Backing, COUNT, DamageHistory, TextureBytes};
 use flights::Flights;
 
 // Own exactly one +1 reference. Autoreleased descriptors, encoders and drawables
@@ -1435,35 +1435,6 @@ struct Pass<'a> {
     clear: Color,
 }
 
-// Drawables rotate and have undefined initial contents. Keep a GPU-owned
-// target on the same command queue, then copy it to the next drawable.
-struct Backing {
-    target: Owned,
-    size: [u32; 2],
-    // Present only when CPU-rendered pixels are the source.
-    rgba: Option<Uploads<Owned>>,
-    drawables: DamageHistory,
-}
-
-impl Backing {
-    fn new(device: Id, width: u32, height: u32, software: bool) -> Option<Self> {
-        unsafe {
-            let desc = send!(
-                cls("MTLTextureDescriptor"), "texture2DDescriptorWithPixelFormat:width:height:mipmapped:", Id,
-                usize => BGRA8, usize => width as usize, usize => height as usize, Bool => NO);
-            send!(desc, "setStorageMode:", (), usize => 2); // Private
-            send!(desc, "setUsage:", (), usize => 5); // ShaderRead | RenderTarget
-            let target = Owned::new(send!(device,"newTextureWithDescriptor:", Id, Id => desc))?;
-            Some(Self {
-                drawables: DamageHistory::default(),
-                rgba: software.then(Uploads::default),
-                target,
-                size: [width, height],
-            })
-        }
-    }
-}
-
 /// How long a window has to show the same picture before it gives back what only the next frame
 /// needs. That frame then paints the whole window once.
 const REST: Duration = Duration::from_secs(10);
@@ -1617,7 +1588,7 @@ fn cpu_requested() -> bool {
 
 pub(super) struct MetalRenderer {
     pub(super) times: PresentTimes,
-    backing: Option<Backing>,
+    backing: Option<Backing<Owned>>,
     device: Owned,
     queue: Owned,
     pipelines: Pipelines,
@@ -1915,7 +1886,7 @@ impl MetalRenderer {
             ..Default::default()
         };
         if let Some(backing) = &self.backing {
-            counts.backing = bytes(&backing.target);
+            counts.backing = backing.target.as_ref().map_or(0, bytes);
             counts.uploads = backing.rgba.as_ref().map_or(0, |u| u.bytes(backing.size));
         }
         for layer in &self.images.layers {
@@ -2024,7 +1995,9 @@ impl MetalRenderer {
             .as_ref()
             .is_none_or(|b| b.size != [w, h] || b.rgba.is_some() != scene.is_none());
         if reset {
-            self.backing = Some(Backing::new(self.device.0, w, h, scene.is_none())?);
+            self.backing = Some(Backing::new([w, h], scene.is_none(), || {
+                scene_texture(self.device.0, w, h)
+            })?);
         }
         let backing = self.backing.as_mut()?;
         let full = PixelRect {
@@ -2203,17 +2176,19 @@ impl MetalRenderer {
                     &self.scene_inputs,
                 )?;
             }
-            self.pipelines.encode(
-                Pass {
-                    command,
-                    texture: backing.target.0,
-                    dirty,
-                    size,
-                    clear,
-                },
-                &self.glyphs,
-                &list,
-            )?;
+            if let Some(target) = &backing.target {
+                self.pipelines.encode(
+                    Pass {
+                        command,
+                        texture: target.0,
+                        dirty,
+                        size,
+                        clear,
+                    },
+                    &self.glyphs,
+                    &list,
+                )?;
+            }
             let acquire = start.map(|_| Instant::now());
             let drawable = match &self.acquired {
                 Some(drawable) => drawable.0.0,
@@ -2250,8 +2225,25 @@ impl MetalRenderer {
                     changed,
                 )
             };
-            self.pipelines
-                .copy(command, backing.target.0, dest, size, &repairs)?;
+            if let Some(target) = &backing.target {
+                self.pipelines
+                    .copy(command, target.0, dest, size, &repairs)?;
+            } else {
+                // Composite the full list directly into the drawable. Its missed
+                // edits can be larger than the changes to the latest upload.
+                let dirty = if repairs == [full] { &[][..] } else { &repairs };
+                self.pipelines.encode(
+                    Pass {
+                        command,
+                        texture: dest,
+                        dirty,
+                        size,
+                        clear,
+                    },
+                    &self.glyphs,
+                    &list,
+                )?;
+            }
 
             self.flights.track(command, slot);
             if let Some(start) = start {

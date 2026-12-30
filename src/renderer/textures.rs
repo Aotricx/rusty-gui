@@ -134,9 +134,61 @@ mod rotating {
         }
     }
 
+    pub(crate) struct Backing<T> {
+        pub(crate) target: Option<T>,
+        pub(crate) size: [u32; 2],
+        pub(crate) rgba: Option<Uploads<T>>,
+        pub(crate) drawables: DamageHistory,
+    }
+
+    impl<T> Backing<T> {
+        pub(crate) fn new(
+            size: [u32; 2],
+            software: bool,
+            make: impl FnOnce() -> Option<T>,
+        ) -> Option<Self> {
+            Some(Self {
+                // A software list always has the complete uploaded image and
+                // backdrop. Only native scenes have already culled unchanged
+                // commands and need a separate target for missed damage.
+                target: if software { None } else { Some(make()?) },
+                size,
+                rgba: software.then(Uploads::default),
+                drawables: DamageHistory::default(),
+            })
+        }
+    }
+
     #[cfg(test)]
     mod tests {
         use super::*;
+        #[test]
+        fn layered_drawing_needs_no_second_window_between_upload_and_display()
+        -> Result<(), &'static str> {
+            let mut b = Backing::new([3024, 1800], true, || Some(())).ok_or("layered")?;
+            let full = PixelRect {
+                x: 0,
+                y: 0,
+                width: b.size[0],
+                height: b.size[1],
+            };
+            let edit = PixelRect {
+                width: 40,
+                height: 32,
+                ..full
+            };
+            let mut uploads = b.rgba.take().ok_or("no foreground")?;
+            uploads
+                .prepare(0, Instant::now(), full, &[full], || Some(()))
+                .ok_or("upload")?;
+            let bytes = uploads.bytes(b.size) + u64::from(b.target.is_some()) * full.area() * 4;
+            assert_eq!(bytes, 21_772_800);
+            assert_eq!(b.drawables.repair(0, Some(1), full, &[full]), [full]);
+            assert_eq!(b.drawables.repair(1, Some(1), full, &[edit]), [full]);
+            assert_eq!(b.drawables.repair(0, Some(2), full, &[edit]), [edit]);
+            Ok(())
+        }
+
         #[test]
         fn settled_animation_keeps_one_upload_and_rebuilds_a_returning_slot()
         -> Result<(), &'static str> {
@@ -231,4 +283,4 @@ mod rotating {
     }
 }
 #[cfg(target_os = "macos")]
-pub(crate) use rotating::{COUNT, DamageHistory, Uploads};
+pub(crate) use rotating::{Backing, COUNT, DamageHistory};
