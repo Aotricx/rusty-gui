@@ -571,3 +571,6 @@ pub use grid::*;
 
 mod plan;
 pub use plan::*;
+
+mod inspect;
+pub use inspect::*;

@@ -218,3 +218,59 @@ fn linking_independent_tasks_and_rejecting_a_cycle() {
         .is_err()
     )
 }
+#[test]
+fn readers_know_which_branches_are_expanded() {
+    let mut h = host(tree());
+    let tree = h.accessibility_tree();
+    let branch = tree
+        .iter()
+        .find(|n| n.label.starts_with("Collapse a/b"))
+        .unwrap();
+    assert_eq!(branch.states.expanded, Some(true));
+    assert_eq!(branch.access_role, AccessRole::TreeItem)
+}
+fn tree() -> JsonInspector {
+    JsonInspector::parse(r#"{"a/b":[{"~name":"café"}],"live":true}"#).unwrap()
+}
+#[test]
+fn tree_search_opens_folded_ancestors_and_copies_a_pointer() {
+    audit(tree);
+    let mut h = host(tree());
+    h.click_on("Search JSON").unwrap();
+    h.type_text("CAFÉ");
+    h.press_key(Key::Enter);
+    assert_eq!(h.widget.pointer().as_deref(), Some("/a~1b/0/~0name"));
+    assert_eq!(h.widget.selected_json().as_deref(), Some("\"café\""));
+    h.click_on("Root").unwrap();
+    assert_eq!(h.widget.pointer().as_deref(), Some(""));
+}
+#[test]
+fn array_pieces_expand_without_losing_search_matches() {
+    let mut h = host(
+        JsonInspector::parse(&format!(
+            "[{}]",
+            (0..10000)
+                .map(|v| v.to_string())
+                .collect::<Vec<_>>()
+                .join(",")
+        ))
+        .unwrap(),
+    );
+    assert!(h.widget.visible_count() < 200);
+    h.click_on("Search JSON").unwrap();
+    h.type_text("9271");
+    h.press_key(Key::Enter);
+    assert_eq!(h.widget.pointer().as_deref(), Some("/9271"));
+}
+#[test]
+fn live_updates_keep_the_cursor_and_mark_only_new_values() {
+    let mut h = host(tree());
+    h.click_on("Search JSON").unwrap();
+    h.type_text("live");
+    h.press_key(Key::Enter);
+    h.widget.update(r#"{"live":false}"#).unwrap();
+    assert!(h.widget.selected_changed());
+    assert_eq!(h.widget.selected_json().as_deref(), Some("false"));
+    assert!(h.widget.update("[").is_err());
+    assert_eq!(h.widget.selected_json().as_deref(), Some("false"));
+}

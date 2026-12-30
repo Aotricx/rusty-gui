@@ -2134,6 +2134,12 @@ pub fn samples() -> Vec<Sample> {
         ])
         .unwrap_or_else(|_| unreachable!())
     );
+    sample!(
+        JsonInspector,
+        "Inspect nested JSON and search folded values",
+        JsonInspector::parse(r#"{"order":42,"items":["Pen","Ink"]}"#)
+            .unwrap_or_else(|_| unreachable!())
+    );
     sample!(RepeatEditor, "", RepeatEditor::new());
     sample!(
         Availability,

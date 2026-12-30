@@ -2,6 +2,7 @@
 use rusty_gui::prelude::*;
 type Sample = (&'static str, fn() -> Box<dyn Widget>);
 pub(crate) const SAMPLES: &[Sample] = &[
+    ("inspect", || Box::new(inspect(""))),
     ("plan", || Box::new(plan(""))),
     ("records", || Box::new(orders("", 32))),
 ];
@@ -80,4 +81,24 @@ pub fn plan(state: &str) -> GanttPlanner {
         );
     p.set_loading(state == "loading");
     p
+}
+
+pub fn inspect(state: &str) -> JsonInspector {
+    let source = r#"{"order":"SO-417","live":true,"quantity":48,"delivery":{"city":"York","method":"Express","estimated":null},"labels":["studio","dispatch","spring"],"items":[{"name":"Chair","count":24},{"name":"Lamp","count":24}],"paid":false,"currency":"GBP","total":2840}"#;
+    let mut tree = JsonInspector::parse(if state == "empty" { "{}" } else { source })
+        .unwrap_or_else(|_| unreachable!());
+    if state != "empty" {
+        let mut updated = source.replace("48", "49");
+        if state == "long" {
+            updated = updated
+                .replace("order", "Customer purchase order identifier for delivery")
+                .replace(
+                    "SO-417",
+                    "Annual furniture programme for the northern design studio",
+                )
+        }
+        let _ = tree.update(&updated);
+    }
+    tree.set_loading(state == "loading");
+    tree
 }

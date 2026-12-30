@@ -29,6 +29,7 @@ fn stage(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let phone = width < 600;
     let w: Box<dyn Widget> = match key {
+        "inspect" => Box::new(samples::inspect(state)),
         "plan" => Box::new(samples::plan(state)),
         "records" => Box::new(samples::orders(state, 32)),
         _ => return Err("Unknown widget".into()),
@@ -54,6 +55,21 @@ fn stage(
     .with_padding(Insets::all(pad));
     h.layout();
     match (key, state) {
+        ("inspect", "drag") => start(&mut h, "live · true", "city · \"York\""),
+        ("inspect", "menu") => {
+            h.click_on("Tree actions")?;
+        }
+        ("inspect", "edit") => {
+            h.click_on("Search JSON")?;
+            h.type_text("studio");
+        }
+        ("inspect", "") => {}
+        ("inspect", "default") => {
+            h.click_on("Search JSON")?;
+            h.type_text("city");
+            h.press_key(Key::Enter);
+        }
+
         ("plan", "drag") => {
             let mut pos = h
                 .accessibility_tree()
