@@ -34,7 +34,7 @@ Windows ends clipboard text at the first null character. Copying text that conta
 
 On X11 and XWayland, Paste and middle-click accept Unicode text, plain text from a desktop bridge and Latin-1 text from older X11 applications. Both `charset=utf-8` and `charset=UTF-8` work. A clipboard manager must keep a copy if you want to paste after the source program exits.
 
-On Linux, a dropped or pasted file link can name a local path, localhost or the computer’s own hostname. A link naming another computer never selects the same path on this one.
+On X11, copying a relative file path uses the application’s working directory so the file manager receives its full path.\n\nOn Linux, a dropped or pasted file link can name a local path, localhost or the computer’s own hostname. A link naming another computer never selects the same path on this one.
 
 ### Links to your app
 

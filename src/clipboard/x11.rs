@@ -716,7 +716,8 @@ impl Clipboard for X11Clipboard {
     }
 
     fn write_files(&mut self, files: &[PathBuf]) -> Result<(), ClipboardError> {
-        let list = crate::platform::uri_list::write(files);
+        let list = crate::platform::uri_list::write(files)
+            .map_err(|e| ClipboardError::Failed(e.to_string()))?;
         // File managers of the GNOME family paste only their own form, which names the action.
         let gnome = format!("copy\n{}", list.trim_end().replace("\r\n", "\n"));
         let names: Vec<_> = files.iter().map(|f| f.to_string_lossy()).collect();
@@ -765,6 +766,18 @@ mod tests {
             assert_eq!(reader.read_text()?.as_deref(), Some(expected));
             assert_eq!(reader.read_selection().as_deref(), Some(expected));
         }
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "takes the clipboard on a disposable X server"]
+    fn copying_a_relative_file_keeps_its_directory() -> Result<(), ClipboardError> {
+        let _turn = TURN.lock();
+        let mut clipboard = X11Clipboard::new();
+        let path = PathBuf::from("reports/April.pdf");
+        clipboard.write_files(std::slice::from_ref(&path))?;
+        let here = std::env::current_dir().map_err(|e| ClipboardError::Failed(e.to_string()))?;
+        assert_eq!(clipboard.read_files()?, [here.join(path)]);
         Ok(())
     }
 

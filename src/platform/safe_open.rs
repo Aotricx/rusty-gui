@@ -540,7 +540,9 @@ mod system {
 
     /// Asks the file manager to show `path` selected. `false` when there is none to ask.
     pub(super) fn select(bus: &Connection, path: &Path) -> bool {
-        let list = crate::platform::uri_list::write(&[path.to_path_buf()]);
+        let Ok(list) = crate::platform::uri_list::write(&[path.to_path_buf()]) else {
+            return false;
+        };
         let Some(uri) = list.lines().next() else {
             return false;
         };

@@ -67,9 +67,11 @@ fn file<'a>(address: &[u8], hostname: impl FnOnce() -> &'a [u8]) -> Option<PathB
 }
 
 /// The list that names `paths`.
-pub(crate) fn write(paths: &[PathBuf]) -> String {
+pub(crate) fn write(paths: &[PathBuf]) -> std::io::Result<String> {
     let mut out = String::new();
     for path in paths {
+        // Otherwise the first directory becomes the host of the URI.
+        let path = std::path::absolute(path)?;
         out.push_str("file://");
         for &byte in path.as_os_str().as_bytes() {
             if byte.is_ascii_alphanumeric() || b"/-._~".contains(&byte) {
@@ -80,7 +82,7 @@ pub(crate) fn write(paths: &[PathBuf]) -> String {
         }
         out.push_str("\r\n");
     }
-    out
+    Ok(out)
 }
 
 #[cfg(test)]
@@ -88,15 +90,16 @@ mod tests {
     use super::*;
 
     #[test]
-    fn files_come_back_whatever_their_names_hold() {
+    fn files_come_back_whatever_their_names_hold() -> std::io::Result<()> {
         let paths: Vec<PathBuf> = vec![
             "/tmp/plain.txt".into(),
             "/tmp/Grüße, 世界 100%.png".into(),
             OsString::from_vec(b"/tmp/\xff old.txt".to_vec()).into(),
         ];
-        let list = write(&paths);
+        let list = write(&paths)?;
         assert!(list.starts_with("file:///tmp/plain.txt\r\nfile:///tmp/Gr%C3%BC"));
         assert_eq!(parse(list.as_bytes()), (paths, vec![]));
+        Ok(())
     }
 
     #[test]
