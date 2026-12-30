@@ -393,6 +393,18 @@ impl Host {
                 return None;
             }
         }
+        if super::frame_stats::level() > 0 {
+            use crate::renderer::textures::TextureBytes;
+            let [a, b, overlay, scene, rows, sheet, backing] = self.sizes.map(TextureBytes::rgba);
+            TextureBytes {
+                backing,
+                scene,
+                art: a + b + overlay,
+                frost: rows + sheet,
+                ..Default::default()
+            }
+            .report("gl");
+        }
         // Include the readback in the budget. Ignore isolated stalls on
         // shader compilation or a resize and keep the full-size final pass.
         if start.elapsed().as_millis() >= 8 {

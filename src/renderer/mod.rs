@@ -13,3 +13,6 @@ pub use present::{
     DamagePresenter, PixelRect, PresentFrame, crop_rect, damage_pixel_rects, rgba_to_bgra_rects,
 };
 pub use stats::FrameStats;
+
+#[cfg(any(test, target_os = "macos", target_os = "linux", windows))]
+pub(crate) mod textures;

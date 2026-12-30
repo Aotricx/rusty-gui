@@ -5,8 +5,6 @@
 use super::*;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-pub(super) const COUNT: usize = 3;
-
 #[derive(Default)]
 pub(super) struct Flights {
     busy: [AtomicBool; COUNT],

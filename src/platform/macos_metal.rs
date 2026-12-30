@@ -181,7 +181,8 @@ macro_rules! send {
 
 mod flights;
 mod legacy;
-use flights::{COUNT, Flights};
+use crate::renderer::textures::{COUNT, DamageHistory, TextureBytes, Uploads};
+use flights::Flights;
 
 // Own exactly one +1 reference. Autoreleased descriptors, encoders and drawables
 // stay borrowed inside the AppKit draw callback's autorelease pool.
@@ -1434,66 +1435,13 @@ struct Pass<'a> {
     clear: Color,
 }
 
-// The layer may return a texture in any order. Accumulate missed changes
-// per resource, never retaining a drawable. Unknown or evicted keys start
-// with a full copy. A full update also invalidates all other keys.
-#[derive(Default)]
-struct DamageHistory(Vec<(u32, Option<u32>, Vec<PixelRect>)>);
-
-impl DamageHistory {
-    fn repair(
-        &mut self,
-        key: u32,
-        seed: Option<u32>,
-        full: PixelRect,
-        changed: &[PixelRect],
-    ) -> Vec<PixelRect> {
-        if changed == [full] {
-            self.0.clear();
-        }
-        let mut repair = self
-            .0
-            .iter()
-            .position(|(id, _, _)| *id == key)
-            .map(|i| self.0.remove(i))
-            .filter(|(_, expected, _)| *expected == seed)
-            .map_or_else(|| vec![full], |(_, _, missed)| missed);
-        for (_, _, missed) in &mut self.0 {
-            for &r in changed {
-                r.merge_into(missed);
-            }
-            // Bound history even for a drawable absent for a long time.
-            if missed.len() > 64 {
-                *missed = vec![full];
-            }
-        }
-        // The compositor can hold an additional surface beyond the
-        // in-flight limit. Keep a bounded LRU independent of slot count.
-        if self.0.len() == COUNT + 1 {
-            self.0.remove(0);
-        }
-        self.0
-            .push((key, seed.map(|n| n.wrapping_add(1)), Vec::new()));
-        for &r in changed {
-            r.merge_into(&mut repair);
-        }
-        repair
-    }
-}
-
-#[derive(Default)]
-struct Uploads {
-    slots: [Option<Owned>; COUNT],
-    history: DamageHistory,
-}
-
 // Drawables rotate and have undefined initial contents. Keep a GPU-owned
 // target on the same command queue, then copy it to the next drawable.
 struct Backing {
     target: Owned,
     size: [u32; 2],
     // Present only when CPU-rendered pixels are the source.
-    rgba: Option<Uploads>,
+    rgba: Option<Uploads<Owned>>,
     drawables: DamageHistory,
 }
 
@@ -1947,6 +1895,38 @@ impl MetalRenderer {
         None
     }
 
+    fn texture_bytes(&self) -> TextureBytes {
+        let bytes = |texture: &Owned| unsafe {
+            TextureBytes::rgba((
+                send!(texture.0, "width", usize) as u32,
+                send!(texture.0, "height", usize) as u32,
+            ))
+        };
+        let mut counts = TextureBytes {
+            glyphs: u64::from(PAGE).pow(2) * self.glyphs.masks.len() as u64,
+            images: self.images.bytes as u64,
+            scene: self.scene_frame.as_ref().map_or(0, |s| bytes(&s.texture)),
+            art: self
+                .scene_inputs
+                .iter()
+                .chain(&self.pictures)
+                .map(|(_, tex)| bytes(tex))
+                .sum(),
+            ..Default::default()
+        };
+        if let Some(backing) = &self.backing {
+            counts.backing = bytes(&backing.target);
+            counts.uploads = backing.rgba.as_ref().map_or(0, |u| u.bytes(backing.size));
+        }
+        for layer in &self.images.layers {
+            counts.layers += bytes(&layer.texture);
+            if let Some(blur) = &layer.blurred {
+                counts.frost += bytes(&blur.between) + bytes(&blur.texture);
+            }
+        }
+        counts
+    }
+
     pub(super) fn failed(&self) -> bool {
         self.flights.take_error()
     }
@@ -2009,6 +1989,9 @@ impl MetalRenderer {
             let ok = self
                 .submit(scene, pixmap, update, rects, backdrop_changed)
                 .is_some();
+            if ok && super::frame_stats::level() > 0 {
+                self.texture_bytes().report("metal");
+            }
             if !ok {
                 self.backing = None;
                 self.scene_frame = None;
@@ -2175,11 +2158,11 @@ impl MetalRenderer {
                     }
                 }
                 let uploads = backing.rgba.as_mut()?;
-                if uploads.slots[slot].is_none() {
-                    uploads.slots[slot] = Some(texture(self.device.0, RGBA8, w, h)?);
-                }
-                let tex = uploads.slots[slot].as_ref()?.0;
-                for r in uploads.history.repair(slot as u32, None, full, rects) {
+                let (tex, repairs) = uploads.prepare(slot, Instant::now(), full, rects, || {
+                    texture(self.device.0, RGBA8, w, h)
+                })?;
+                let tex = tex.0;
+                for r in repairs {
                     upload(
                         tex,
                         DirtyRect {
@@ -2300,66 +2283,6 @@ impl Drop for MetalRenderer {
 mod tests {
     use super::*;
     use std::mem::{align_of, offset_of, size_of};
-
-    #[test]
-    fn rotated_damage_catches_up_after_skips_resize_and_eviction() {
-        let mut history = DamageHistory::default();
-        for width in [96, 48, 96] {
-            let full = PixelRect {
-                x: 0,
-                y: 0,
-                width,
-                height: 4,
-            };
-            let mut current = vec![0u8; width as usize * 4];
-            let mut slots = vec![current.clone(); 5];
-            for (n, index) in [0, 1, 2, 0, 2, 1, 3, 4, 2, 1, 0].into_iter().enumerate() {
-                let r = PixelRect {
-                    x: n as u32 * 2,
-                    y: 1,
-                    width: 2,
-                    height: 1,
-                };
-                current[width as usize + n * 2..width as usize + n * 2 + 2].fill(n as u8 + 1);
-                let changed = if n == 0 { full } else { r };
-                let repairs = history.repair(index as u32, None, full, &[changed]);
-                if n < 3 {
-                    assert_eq!(repairs, [full]);
-                }
-                if (3..6).contains(&n) {
-                    assert!(repairs.iter().map(PixelRect::area).sum::<u64>() < full.area());
-                }
-                for r in repairs {
-                    for y in r.y..r.y + r.height {
-                        let start = (y * width + r.x) as usize;
-                        let range = start..start + r.width as usize;
-                        slots[index][range.clone()].copy_from_slice(&current[range]);
-                    }
-                }
-                assert_eq!(slots[index], current);
-            }
-        }
-    }
-
-    #[test]
-    fn recycled_or_purged_surface_needs_a_full_copy() {
-        let mut history = DamageHistory::default();
-        let full = PixelRect {
-            x: 0,
-            y: 0,
-            width: 50,
-            height: 50,
-        };
-        let edit = PixelRect {
-            x: 0,
-            y: 0,
-            width: 2,
-            height: 3,
-        };
-        for (seed, expected) in [(0, full), (1, edit), (3, full), (0, full), (1, edit)] {
-            assert_eq!(history.repair(5, Some(seed), full, &[edit]), [expected]);
-        }
-    }
 
     #[test]
     fn only_a_virtual_mac_gives_up_the_metal_display_link() {
