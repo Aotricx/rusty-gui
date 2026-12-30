@@ -899,3 +899,15 @@ fn mouse_utf8_1005_and_urxvt_1015_encodings() {
     t.feed_bytes(b"\x1b[?1005l\x1b[?1005$p");
     assert_eq!(reply(&mut t), "\x1b[?1005;2$y");
 }
+
+#[test]
+fn output_after_a_resize_keeps_the_last_character_of_a_full_row() {
+    for text in ["abcd", "ab界"] {
+        for cols in [8, 4, 2] {
+            let mut t = term(4, 3, text);
+            t.resize(cols, 4);
+            t.feed_bytes(b"!");
+            assert_eq!(t.all_text(), format!("{text}!"), "{cols} columns");
+        }
+    }
+}
