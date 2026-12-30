@@ -29,7 +29,13 @@ fn stage(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let phone = width < 600;
     let w: Box<dyn Widget> = match key {
-        "pivot" => Box::new(samples::pivot(state)),
+        "pivot" => {
+            let mut table = samples::pivot(state);
+            if state == "single" {
+                table.assign(1, 3);
+            }
+            Box::new(table)
+        }
         "shifts" => Box::new(samples::shifts(state)),
         "sheetcalc" => Box::new(samples::sheetcalc(state)),
         "inspect" => Box::new(samples::inspect(state)),
@@ -140,6 +146,16 @@ fn stage(
             }
             h.click_on("Group rows")?;
             h.click_on("Fold Ava Chen")?;
+        }
+        ("records", "filtered") => {
+            h.click_on(if phone {
+                "Column actions"
+            } else {
+                "Item options"
+            })?;
+            h.click_on("Filter")?;
+            h.type_text("Mailbox");
+            h.press_key(Key::Enter);
         }
         ("records", "menu") => {
             h.click_on(if phone {

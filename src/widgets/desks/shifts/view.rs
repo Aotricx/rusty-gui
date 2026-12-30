@@ -9,14 +9,20 @@ impl Widget for ShiftBoard {
         ))
     }
     fn layout(&mut self, r: R, c: &UiContext) -> LayoutNode {
+        let r = self.hits.begin(r, c);
         let t = c.theme;
         let s = t.spacing;
         let h = c.control_height();
         let gap = s.touch_gap;
         let step = h + gap;
-        self.hits.begin(r);
         let y = r.y + step * 2.;
         let label = (r.width * if c.compact { 0.40 } else { 0.21 }).min(s.s8 * 7.);
+        let min = width("00:00–00:00", t.type_scale.label).ceil() + s.s1 + s.s4;
+        let label = if c.compact || self.one {
+            label
+        } else {
+            label.min((r.width - self.days.len().clamp(1, 7) as f32 * min).max(s.s8 * 4.))
+        };
         self.area = R::new(r.x + label, y, r.width - label, (r.bottom() - y).max(0.));
         let rows = ((self.area.height / self.height(c)).floor() as usize)
             .saturating_sub(1)
@@ -24,23 +30,24 @@ impl Widget for ShiftBoard {
         let cols = if c.compact || self.one {
             1
         } else {
-            ((self.area.width / (width("00:00–00:00", t.type_scale.label) + s.s5)).floor() as usize)
+            ((self.area.width / min).floor() as usize)
                 .clamp(1, 7)
                 .min(self.days.len().max(1))
         };
         self.room = (rows, cols);
         self.first.0 = self.first.0.min(self.people.len().saturating_sub(rows));
         self.first.1 = self.first.1.min(self.days.len().saturating_sub(cols));
+        let edit_week = self.hits.editor.is_some() && cols > 1;
         let mut x = r.right();
         for (key, name, show) in [
-            (More, "Shift actions", true),
-            (Next, "Next dates", true),
-            (Prev, "Previous dates", true),
-            (View, "Week or day", !c.compact),
+            (More, "Shift actions", !self.days.is_empty()),
+            (Next, "Next dates", !self.days.is_empty()),
+            (Prev, "Previous dates", !self.days.is_empty()),
+            (View, "Week or day", !c.compact && !self.days.is_empty()),
             (Later, "More people", self.people.len() > rows),
             (Earlier, "Previous people", self.people.len() > rows),
         ] {
-            if show {
+            if show && !edit_week {
                 self.hits.add(key, R::new(x - h, r.y, h, h), name);
                 x -= step
             }
@@ -80,9 +87,13 @@ impl Widget for ShiftBoard {
                 self.hits.add(Slot(at), hit, title)
             }
         }
-        let b = self.hits.rect(Slot(self.cursor)).unwrap_or(self.area);
-        let w = (s.s8 * 7.).min(self.area.width);
-        self.edit = R::new(b.x.min(r.right() - w), b.center().y - h / 2., w, h);
+        // In week view an inline editor could cover the next day's hours.
+        self.edit = if edit_week {
+            R::new(self.area.x, r.y, self.area.width.min(s.s8 * 12.), h)
+        } else {
+            let b = self.hits.rect(Slot(self.cursor)).unwrap_or(self.area);
+            R::new(self.area.x, b.center().y - h / 2., self.area.width, h)
+        };
         let mut root = self.hits.finish("Shift schedule", c, Some(self.edit));
         if self.hits.menu.is_none() && self.hits.editor.is_none() && !self.hits.loading {
             for (hit, node) in self.hits.items.iter().zip(&mut root.children) {
@@ -117,8 +128,7 @@ impl Widget for ShiftBoard {
         let p = &t.palette;
         let h = c.control_height();
         let r = self.hits.bounds;
-        a.push_clip(r);
-        a.fill_rect(r, p.surface);
+        self.hits.start_frame(a, t);
         let mut end = r.right();
         for hit in &self.hits.items {
             let b = hit.rect;
@@ -146,10 +156,24 @@ impl Widget for ShiftBoard {
             glyph(a, b, icon, t, p.text);
             end = end.min(b.x)
         }
+        let edit_week = self.hits.editor.is_some() && self.room.1 > 1;
+        if edit_week {
+            end = self.edit.x - s.touch_gap
+        }
+        let subject;
         let title = if !self.notice.is_empty() {
             &self.notice
+        } else if edit_week {
+            subject = format!(
+                "{} · {}",
+                self.person(self.cursor.0),
+                self.days[self.cursor.1]
+            );
+            &subject
         } else if self.grab.is_some() {
             "Place shift"
+        } else if self.days.is_empty() {
+            "Schedule"
         } else if self.room.1 == 1 {
             "Day schedule"
         } else {
@@ -159,7 +183,11 @@ impl Widget for ShiftBoard {
             a,
             R::new(r.x, r.y, end - r.x, h),
             title,
-            if c.compact { f.copy } else { f.heading },
+            if c.compact || edit_week {
+                f.copy
+            } else {
+                f.heading
+            },
             SemiBold,
             if self.notice.is_empty() {
                 p.text
@@ -169,7 +197,9 @@ impl Widget for ShiftBoard {
             false,
         );
         let heading = R::new(r.x, r.y + h + s.touch_gap, self.area.x - r.x, h);
-        line_label(a, heading, "Team", f.label, Medium, p.muted, false);
+        if !self.days.is_empty() {
+            line_label(a, heading, "Team", f.label, Medium, p.muted, false);
+        }
         if self.hits.loading
             || self.days.is_empty()
             || self.people.is_empty() && self.open.iter().all(String::is_empty)
@@ -181,7 +211,7 @@ impl Widget for ShiftBoard {
                 self.hits.loading,
                 "No shifts scheduled",
             );
-            a.pop_clip();
+            self.hits.end_frame(a, t);
             return;
         }
         for hit in &self.hits.items {
@@ -253,6 +283,9 @@ impl Widget for ShiftBoard {
                 .and_then(|d| d.proposed.as_deref());
             let text = resizing.unwrap_or_else(|| self.get(at));
             let hovered = self.hits.hover == Some(Slot(at)) || self.hits.hover == Some(Extend(at));
+            if self.hits.editor.is_some() && self.cursor == at && !edit_week {
+                continue;
+            }
             if over {
                 let free = text.is_empty();
                 round(
@@ -282,11 +315,11 @@ impl Widget for ShiftBoard {
                     if i > 0 { self.warning(i - 1, k) } else { None },
                     t,
                 );
-            } else if hovered || self.grab.is_some() || self.drag.is_some() {
+            } else if hovered && !edit_week || self.grab.is_some() || self.drag.is_some() {
                 round(a, b, t.radii.md, p.hover);
                 glyph(a, b, I::Plus, t, p.muted)
             }
-            if self.cursor == at && c.is_focus_visible(self.id())
+            if self.cursor == at && (edit_week || c.is_focus_visible(self.id()))
                 || self.grab == Some(at)
                 || self.drag.as_ref().is_some_and(|d| d.from == at)
                 || over
@@ -298,12 +331,16 @@ impl Widget for ShiftBoard {
             let pos = self.hits.pointer;
             if !d.resizing && ((pos.x - d.origin.x).abs() + (pos.y - d.origin.y).abs() > s.s2) {
                 let src = self.slot(d.from, c);
+                // Leave the drop label legible even near the lower edge of a slot.
+                let y = d
+                    .over
+                    .map_or(pos.y, |at| pos.y.min(self.slot(at, c).center().y));
                 let b = R::new(
                     (pos.x - src.width / 2.).clamp(r.x, (r.right() - src.width).max(r.x)),
-                    if pos.y - src.height - s.s2 < r.y {
-                        pos.y + s.s2
+                    if y - src.height - s.s4 < r.y {
+                        pos.y + s.s4
                     } else {
-                        pos.y - src.height - s.s2
+                        y - src.height - s.s4
                     },
                     src.width,
                     src.height,
@@ -317,7 +354,7 @@ impl Widget for ShiftBoard {
             round(a, self.edit, t.radii.md, p.surface)
         }
         self.hits.overlay(a, c);
-        a.pop_clip()
+        self.hits.end_frame(a, t)
     }
     fn handle_event(&mut self, e: &Event, c: &UiContext) -> EventResponse {
         self.event(e, c)
@@ -329,7 +366,11 @@ impl ShiftBoard {
         s.s8 * 2. + s.touch_gap + s.s1
     }
     fn slot(&self, (i, k): Pos, c: &UiContext) -> R {
-        let gap = c.theme.spacing.touch_gap;
+        let gap = if c.compact {
+            c.theme.spacing.touch_gap
+        } else {
+            c.theme.spacing.s1
+        };
         let row = i.saturating_sub(self.first.0);
         let w = self.area.width / self.room.1 as f32;
         let h = self.height(c);
@@ -337,7 +378,7 @@ impl ShiftBoard {
             self.area.x + (k - self.first.1) as f32 * w + gap / 2.,
             self.area.y + row as f32 * h,
             w - gap,
-            h - gap,
+            h - c.theme.spacing.touch_gap,
         )
     }
     fn block(&self, a: &mut Canvas, b: R, text: &str, warning: Option<&str>, t: &Theme) {
@@ -348,11 +389,7 @@ impl ShiftBoard {
             line_label(a, b, "Check time", f.label, Medium, ink(t, 7), true);
             return;
         };
-        let id = job
-            .role
-            .bytes()
-            .fold(0usize, |v, b| v.wrapping_mul(31).wrapping_add(b as usize))
-            % 7;
+        let id = self.roles.slot(job.role);
         let color = data_color(t, id);
         round(a, b, t.radii.md, p.surface.mix(color, 0.16));
         round(
@@ -361,9 +398,10 @@ impl ShiftBoard {
             t.radii.sm,
             color,
         );
-        let name = R::new(b.x + s.s2, b.y + s.s1, b.width - s.s5, s.s5);
+        let y = b.center().y - if warning.is_some() { 1.5 * s.s5 } else { s.s5 };
+        let name = R::new(b.x + s.s2, y, b.width - s.s4, s.s5);
         line_label(a, name, job.role, f.copy, SemiBold, p.text, false);
-        let time = R::new(name.x, name.bottom(), b.width - s.s2, s.s5);
+        let time = R::new(name.x, name.bottom(), name.width, s.s5);
         line_label(a, time, &job.time(), f.label, Medium, p.text, false);
         if let Some(reason) = warning {
             line_label(
@@ -376,11 +414,11 @@ impl ShiftBoard {
                 false,
             )
         }
-        for d in [s.s1, s.s2] {
-            a.fill_rect(
-                R::new(b.right() - d, b.y + s.s2, t.input_border_width(), s.s3),
-                ink(t, id),
-            )
-        }
+        round(
+            a,
+            R::new(b.right() - s.s1 - s.s0_5, b.center().y - s.s2, s.s0_5, s.s4),
+            t.radii.pill,
+            ink(t, id),
+        )
     }
 }

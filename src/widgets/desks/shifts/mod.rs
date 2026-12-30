@@ -81,6 +81,7 @@ struct Drag {
 /// Staffing calendar with an open pool, handoff checks, day and week views.
 pub struct ShiftBoard {
     hits: Hits<Action>,
+    roles: Categories,
     people: Vec<String>,
     days: Vec<String>,
     jobs: Rows,
@@ -121,7 +122,17 @@ impl ShiftBoard {
                     .sum()
             })
             .collect();
+        let mut roles = Categories::default();
+        for job in jobs
+            .iter()
+            .take(people.len())
+            .flat_map(|row| row.iter().take(days.len()))
+            .filter_map(|v| Job::parse(v))
+        {
+            roles.add(job.role)
+        }
         Self {
+            roles,
             hits: Hits::new(),
             target: vec![40.; people.len()],
             open: vec![String::new(); days.len()],
@@ -145,8 +156,16 @@ impl ShiftBoard {
     /// Supply unassigned shifts in day order.
     pub fn with_open(mut self, values: impl IntoIterator<Item = impl Into<String>>) -> Self {
         for (dst, src) in self.open.iter_mut().zip(values) {
-            *dst = src.into()
+            *dst = src.into();
+            if let Some(job) = Job::parse(dst) {
+                self.roles.add(job.role)
+            }
         }
+        self
+    }
+    /// Choose a theme data palette index for a role, overriding first-appearance order.
+    pub fn with_role_color(mut self, role: &str, index: usize) -> Self {
+        self.roles.assign(role, index);
         self
     }
     /// Set each person's hours target for the supplied period (default 40).
@@ -213,6 +232,9 @@ impl ShiftBoard {
         row.get(k).map_or("", String::as_str)
     }
     fn set(&mut self, (i, k): Pos, text: String) -> String {
+        if let Some(job) = Job::parse(&text) {
+            self.roles.add(job.role)
+        }
         let row = if i == 0 {
             &mut self.open
         } else {

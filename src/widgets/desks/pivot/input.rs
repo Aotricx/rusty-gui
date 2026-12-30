@@ -7,17 +7,19 @@ impl PivotTable {
         self.first = (0, 0)
     }
     fn menu(&mut self, p: P) {
-        self.hits.popup(
-            p,
-            vec![
-                "Sum",
-                "Average",
-                "Count",
-                "Filter records",
-                "Clear filter",
-                "Bars or heat",
-            ],
-        )
+        let mut tools = vec!["Sum", "Average", "Count", "", "Filter records"];
+        if !self.filter.is_empty() {
+            tools.push("Clear filter")
+        }
+        tools.extend(["", "Bars or heat"]);
+        if !self.axes[1].is_empty() {
+            tools.push(if self.totals {
+                "Hide row totals"
+            } else {
+                "Show row totals"
+            })
+        }
+        self.hits.popup(p, tools)
     }
     fn lane(&self, k: Action) -> Option<usize> {
         match k {
@@ -129,6 +131,7 @@ impl PivotTable {
                 "Bars or heat" => self.bars = !self.bars,
                 _ => {
                     match cmd {
+                        "Hide row totals" | "Show row totals" => self.totals = !self.totals,
                         "Clear filter" => self.filter.clear(),
                         "Average" => self.stat = 1,
                         "Count" => self.stat = 2,
@@ -175,7 +178,7 @@ impl PivotTable {
                         (_, true) => Right,
                         _ => Below,
                     },
-                    self.title.center(),
+                    self.hits.rect(More).unwrap_or(self.hits.bounds).center(),
                 ),
                 Key::Character('f') if m.ctrl || m.meta => {
                     self.hits.edit("Filter records", &self.filter)

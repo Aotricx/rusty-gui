@@ -141,6 +141,9 @@ pub fn sheetcalc(state: &str) -> FormulaSheet {
         rows.clear()
     }
     let mut v = FormulaSheet::new(rows);
+    if state != "empty" {
+        v = v.with_heading_row(0).with_total_row(9);
+    }
     v.set_loading(state == "loading");
     v
 }
@@ -167,12 +170,12 @@ pub fn shifts(state: &str) -> ShiftBoard {
         [
             [desk, desk, "", early, desk, "", early],
             [early, late, early, "", "", desk, late],
-            ["", cafe, cafe, desk, "", early, cafe],
+            ["", cafe, cafe, "", "", "", cafe],
             [late, "", desk, desk, late, late, ""],
             [cafe, early, "", cafe, cafe, "", desk],
         ],
     )
-    .with_targets([40., 40., 32., 36., 32.])
+    .with_targets([40., 40., 40., 36., 40.])
     .with_open([
         "16:00-20:00 Events",
         "",

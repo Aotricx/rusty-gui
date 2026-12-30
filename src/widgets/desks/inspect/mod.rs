@@ -26,6 +26,14 @@ struct Node {
     chunk: bool,
     kind: usize,
     changed: bool,
+    previous: Option<String>,
+}
+impl Node {
+    fn change_label(&self) -> String {
+        self.previous
+            .as_ref()
+            .map_or_else(|| "New".into(), |old| format!("was {old}"))
+    }
 }
 /// Virtual tree with searchable folded branches, RFC 6901 breadcrumbs and live updates.
 pub struct JsonInspector {
@@ -85,6 +93,7 @@ impl JsonInspector {
             chunk: false,
             kind,
             changed: false,
+            previous: None,
         });
         match v {
             J::Object(o) => {
@@ -110,6 +119,7 @@ impl JsonInspector {
                             chunk: true,
                             kind: 1,
                             changed: false,
+                            previous: None,
                         })
                     }
                     for (j, v) in values.iter().enumerate() {
@@ -194,6 +204,9 @@ impl JsonInspector {
             if let Some(&(j, before)) = old.get(&path) {
                 node.expanded = before.expanded;
                 node.changed = node.value != before.value;
+                if node.changed {
+                    node.previous = Some(before.value.clone())
+                }
                 if j == self.selected {
                     next.selected = i
                 }

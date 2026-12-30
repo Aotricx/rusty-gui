@@ -19,10 +19,21 @@ impl ShiftBoard {
     }
     fn tools(&mut self, at: P) {
         self.drag = None;
-        self.hits.popup(
-            at,
-            vec!["Edit shift", "Move shift", "Clear shift", "Undo change"],
-        )
+        if self.days.is_empty() {
+            return;
+        }
+        let occupied = !self.get(self.cursor).is_empty();
+        let mut tools = vec!["Edit shift"];
+        if occupied {
+            tools.push("Move shift")
+        }
+        if !self.history.is_empty() {
+            tools.extend(["", "Undo change"])
+        }
+        if occupied {
+            tools.extend(["", "Clear shift"])
+        }
+        self.hits.popup(at, tools)
     }
     fn take(&mut self, at: Pos) {
         if let Some(p) = self.grab.take() {
@@ -168,7 +179,9 @@ impl ShiftBoard {
                     self.notice.clear()
                 }
                 Key::Character('z') if m.ctrl || m.meta => self.undo(),
-                Key::Character('m') => self.tools(self.area.center()),
+                Key::Character('m') => {
+                    self.tools(self.hits.rect(More).unwrap_or(self.hits.bounds).center())
+                }
                 Key::Character('d') => {
                     self.one = !self.one;
                     self.first.1 = at.1

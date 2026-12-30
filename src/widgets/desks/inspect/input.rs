@@ -2,16 +2,20 @@ use super::*;
 use Action::*;
 impl JsonInspector {
     fn menu(&mut self, pos: P) {
-        self.hits.popup(
-            pos,
-            vec![
-                "Copy value",
-                "Copy pointer",
-                "Find",
-                "Expand subtree",
-                "Fold all",
-            ],
-        )
+        let mut tools = vec!["Copy value", "Copy pointer", "", "Find"];
+        let i = self.selected;
+        if self.nodes[i].end > i + 1 {
+            tools.push("Expand subtree")
+        }
+        if self
+            .nodes
+            .iter()
+            .enumerate()
+            .any(|(j, n)| n.expanded && n.end > j + 1)
+        {
+            tools.push("Fold all")
+        }
+        self.hits.popup(pos, tools)
     }
     fn page(&mut self, next: bool) {
         self.first = if next {
@@ -67,7 +71,9 @@ impl JsonInspector {
                 Key::Character('f') if m.ctrl || m.meta => {
                     self.hits.edit("Search JSON", &self.query)
                 }
-                Key::Character('m') => self.menu(self.search.center()),
+                Key::Character('m') => {
+                    self.menu(self.hits.rect(More).unwrap_or(self.hits.bounds).center())
+                }
                 Key::Character('g') => self.cycle(!m.shift),
                 Key::ArrowUp | Key::ArrowDown | Key::Home | Key::End => {
                     let next = match key {

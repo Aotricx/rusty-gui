@@ -28,13 +28,16 @@ fn width(text: &str, size: f32) -> f32 {
     font::measure_text(text, size, Medium).width
 }
 fn right(a: &mut Canvas, r: R, text: &str, size: f32, color: Color) {
+    weighted_right(a, r, text, size, Medium, color)
+}
+fn weighted_right(a: &mut Canvas, r: R, text: &str, size: f32, weight: FontWeight, color: Color) {
     let w = (width(text, size) + 1.).min(r.width);
     line_label(
         a,
         R::new(r.right() - w, r.y, w, r.height),
         text,
         size,
-        Medium,
+        weight,
         color,
         false,
     )
@@ -167,6 +170,71 @@ fn empty(a: &mut Canvas, r: R, t: &Theme, loading: bool, title: &str) {
         )
     }
 }
+
+// Keep category identities across sorts, moves, filters and changes of theme.
+#[derive(Default)]
+struct Categories {
+    slots: std::collections::HashMap<String, usize>,
+}
+impl Categories {
+    fn add(&mut self, name: &str) {
+        if !name.is_empty() && !self.slots.contains_key(name) {
+            let n = crate::theme_presets::DATA_PALETTE_LEN;
+            let slot = if self.slots.len() >= n {
+                self.slots.len() % n
+            } else {
+                (0..n)
+                    .find(|i| !self.slots.values().any(|j| j == i))
+                    .unwrap_or_default()
+            };
+            self.slots.insert(name.into(), slot);
+        }
+    }
+    fn slot(&self, name: &str) -> usize {
+        self.slots.get(name).copied().unwrap_or_default()
+    }
+    fn assign(&mut self, name: &str, slot: usize) {
+        self.add(name);
+        let slot = slot % crate::theme_presets::DATA_PALETTE_LEN;
+        let old = self.slot(name);
+        for n in self.slots.values_mut() {
+            if *n == slot {
+                *n = old
+            }
+        }
+        self.slots.insert(name.into(), slot);
+    }
+}
+
+const MONTHS: [&str; 12] = [
+    "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+];
+type NumberFormatter = Box<dyn Fn(f64) -> String + Send + Sync>;
+fn grouped(text: &str) -> String {
+    let digits = text.trim_start_matches(['-', '+']);
+    let whole = digits.split('.').next().unwrap_or_default();
+    if whole.len() <= 3
+        || !whole.bytes().all(|b| b.is_ascii_digit())
+        || text.parse::<f64>().is_err()
+    {
+        return text.into();
+    }
+    let mut result = String::from(&text[..text.len() - digits.len()]);
+    for (i, c) in whole.char_indices() {
+        if i > 0 && (whole.len() - i) % 3 == 0 {
+            result.push(',')
+        }
+        result.push(c)
+    }
+    result.push_str(&digits[whole.len()..]);
+    result
+}
+fn decimal(value: f64) -> String {
+    let n = format!("{value:.2}");
+    let n = n.trim_end_matches('0').trim_end_matches('.');
+    if n == "-0" { "0".into() } else { n.into() }
+}
+
 // A hit map is rebuilt with the visible geometry. Only the marked overlay is active.
 struct Hit<K> {
     key: K,
@@ -178,6 +246,7 @@ struct Hit<K> {
 struct Hits<K> {
     id: WidgetId,
     bounds: R,
+    frame: R,
     items: Vec<Hit<K>>,
     previous: Vec<Hit<K>>,
     hover: Option<K>,
@@ -189,7 +258,8 @@ struct Hits<K> {
     loading: bool,
 }
 struct Popup {
-    at: P,
+    anchor: R,
+    breaks: Vec<usize>,
     labels: Vec<&'static str>,
     cursor: usize,
     rect: R,
@@ -200,6 +270,7 @@ impl<K: Copy + Eq> Hits<K> {
         Self {
             id: WidgetId::next(),
             bounds: R::ZERO,
+            frame: R::ZERO,
             items: vec![],
             previous: vec![],
             hover: None,
@@ -211,10 +282,29 @@ impl<K: Copy + Eq> Hits<K> {
             loading: false,
         }
     }
-    fn begin(&mut self, r: R) {
-        self.bounds = r;
+    fn begin(&mut self, r: R, c: &UiContext) -> R {
+        self.frame = r;
+        let s = c.theme.spacing;
+        self.bounds = r.inset(Insets::all(if c.compact { s.s2 } else { s.s4 }));
         std::mem::swap(&mut self.items, &mut self.previous);
-        self.items.clear()
+        self.items.clear();
+        self.bounds
+    }
+    fn start_frame(&self, a: &mut Canvas, t: &Theme) {
+        let rad = CornerRadii::all(t.radii.xl);
+        a.fill_rounded_rect(self.frame, rad, t.palette.surface);
+        a.stroke_rounded_rect(
+            self.frame,
+            rad,
+            t.border_width(),
+            t.palette.control_border(false),
+        );
+        a.push_clip(self.bounds)
+    }
+    fn end_frame(&self, a: &mut Canvas, t: &Theme) {
+        let radius = CornerRadii::all(t.radii.xl).inner(self.bounds.x - self.frame.x);
+        super::scenes::round_off(a, self.bounds, radius.top_left, t.palette.surface);
+        a.pop_clip()
     }
     fn add(&mut self, key: K, r: R, name: impl Into<String>) {
         self.clipped(key, r, name, self.bounds)
@@ -262,9 +352,31 @@ impl<K: Copy + Eq> Hits<K> {
     }
     fn popup(&mut self, at: P, labels: Vec<&'static str>) {
         self.down = None;
+        let anchor = self
+            .at(at)
+            .and_then(|k| self.rect(k))
+            .unwrap_or_else(|| R::new(at.x, at.y, 0., 0.));
+        let mut labels = labels;
+        let mut breaks = vec![];
+        let mut count = 0;
+        labels.retain(|s| {
+            if s.is_empty() {
+                if count > 0 && breaks.last() != Some(&count) {
+                    breaks.push(count)
+                }
+                false
+            } else {
+                count += 1;
+                true
+            }
+        });
+        if labels.is_empty() {
+            return;
+        }
         let ids = labels.iter().map(|_| WidgetId::next()).collect();
         self.menu = Some(Popup {
-            at,
+            anchor,
+            breaks,
             labels,
             ids,
             cursor: 0,
@@ -277,7 +389,7 @@ impl<K: Copy + Eq> Hits<K> {
     }
     fn finish(&mut self, name: &str, c: &UiContext, edit: Option<R>) -> LayoutNode {
         let r = self.bounds;
-        let mut root = LayoutNode::new(self.id, name, WidgetRole::Control, r)
+        let mut root = LayoutNode::new(self.id, name, WidgetRole::Control, self.frame)
             .with_interactive(true)
             .with_clip_policy(ClipPolicy::ScrollViewport)
             .with_semantics(Semantics::new(AccessRole::Table).named(name));
@@ -290,12 +402,27 @@ impl<K: Copy + Eq> Hits<K> {
             let step = c.control_height() + s.touch_gap;
             let w = (s.s8 * 7.).min(r.width);
             let h = step * m.labels.len() as f32 + s.s2;
-            m.rect = R::new(
-                m.at.x.clamp(r.x, (r.right() - w).max(r.x)),
-                m.at.y.clamp(r.y, (r.bottom() - h).max(r.y)),
-                w,
-                h,
-            );
+            let gap = s.touch_gap;
+            let below = m.anchor.bottom() + gap;
+            let above = m.anchor.y - gap - h;
+            let y = if below + h <= r.bottom() {
+                below
+            } else if above >= r.y {
+                above
+            } else {
+                // Right clicks in the middle of a short view can leave neither side free.
+                if m.anchor.center().y < r.center().y {
+                    (r.bottom() - h).max(r.y)
+                } else {
+                    r.y
+                }
+            };
+            let x = if m.anchor.center().x > r.center().x {
+                m.anchor.right() - w
+            } else {
+                m.anchor.x
+            };
+            m.rect = R::new(x.clamp(r.x, (r.right() - w).max(r.x)), y, w, h);
             self.layers.push(LayerEntry {
                 id: self.id,
                 inside_rects: vec![m.rect],
@@ -336,7 +463,9 @@ impl<K: Copy + Eq> Hits<K> {
         root
     }
     fn tint(&self, a: &mut Canvas, h: &Hit<K>, t: &Theme) {
-        if self.down.is_some_and(|(k, _)| k == h.key) {
+        if self.down.is_some_and(|(k, _)| k == h.key)
+            || self.menu.as_ref().is_some_and(|m| m.anchor == h.rect)
+        {
             round(a, h.rect, t.radii.sm, t.palette.press)
         } else if self.hover == Some(h.key) {
             round(a, h.rect, t.radii.sm, t.palette.hover)
@@ -346,7 +475,10 @@ impl<K: Copy + Eq> Hits<K> {
         let t = c.theme;
         let p = &t.palette;
         if let Some(e) = &self.editor {
-            e.paint(a, &self.ctx(c))
+            // The keyboard focus ring can extend into the panel padding.
+            a.pop_clip();
+            e.paint(a, &self.ctx(c));
+            a.push_clip(self.bounds)
         }
         if let Some(m) = &self.menu {
             let rad = CornerRadii::all(t.radii.lg);
@@ -354,8 +486,19 @@ impl<K: Copy + Eq> Hits<K> {
             a.stroke_rounded_rect(m.rect, rad, t.border_width(), p.border);
             for (i, label) in m.labels.iter().enumerate() {
                 let r = m.item(i, c);
+                if m.breaks.contains(&i) {
+                    a.fill_rect(
+                        R::new(
+                            r.x,
+                            r.y - t.spacing.touch_gap / 2.,
+                            r.width,
+                            t.border_width(),
+                        ),
+                        p.border_subtle,
+                    )
+                }
                 if i == m.cursor {
-                    round(a, r, t.radii.sm, p.selected);
+                    a.fill_rounded_rect(r, rad.inner(t.spacing.touch_gap), p.selected);
                     if c.is_focus_visible(self.id) {
                         a.mark_focus(r)
                     }
@@ -366,7 +509,11 @@ impl<K: Copy + Eq> Hits<K> {
                     label,
                     t.type_scale.copy,
                     Medium,
-                    p.text,
+                    if matches!(*label, "Clear shift" | "Clear") {
+                        p.danger
+                    } else {
+                        p.text
+                    },
                     false,
                 )
             }

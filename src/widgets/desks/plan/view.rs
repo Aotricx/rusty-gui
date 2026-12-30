@@ -1,8 +1,5 @@
 use super::*;
 use Target::*;
-const MONTHS: [&str; 12] = [
-    "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
-];
 impl Widget for GanttPlanner {
     input_methods!();
     fn measure(&self, l: Constraints, c: &UiContext) -> Size {
@@ -12,12 +9,12 @@ impl Widget for GanttPlanner {
         ))
     }
     fn layout(&mut self, r: R, c: &UiContext) -> LayoutNode {
+        let r = self.hits.begin(r, c);
         let t = c.theme;
         let s = t.spacing;
         let h = c.control_height();
         let gap = s.touch_gap;
         let step = h + gap;
-        self.hits.begin(r);
         let label = if c.compact {
             0.
         } else {
@@ -129,8 +126,7 @@ impl Widget for GanttPlanner {
         let f = t.type_scale;
         let h = c.control_height();
         let chart = self.chart;
-        a.push_clip(r);
-        a.fill_rect(r, p.surface);
+        self.hits.start_frame(a, t);
         let msg = if !self.warning.is_empty() {
             self.warning.as_str()
         } else if self.link.is_some() {
@@ -162,33 +158,25 @@ impl Widget for GanttPlanner {
             self.hits.tint(a, hit, t);
             glyph(a, hit.rect, icon, t, p.text)
         }
+        if self.hits.loading {
+            empty(
+                a,
+                R::new(r.x, r.y + h, r.width, (r.height - h).max(0.)),
+                t,
+                true,
+                "",
+            );
+            self.hits.end_frame(a, t);
+            return;
+        }
         self.axis(a, c);
-        if self.hits.loading || self.tasks.is_empty() {
-            empty(a, chart, t, self.hits.loading, "No tasks scheduled");
-            a.pop_clip();
+        if self.tasks.is_empty() {
+            empty(a, chart, t, false, "No tasks scheduled");
+            self.hits.end_frame(a, t);
             return;
         }
         let rows = self.first..(self.first + self.capacity).min(self.tasks.len());
-        a.push_clip(chart);
-        for i in rows.clone() {
-            let b = self.bar(i, c);
-            for &j in &self.tasks[i].predecessors {
-                let parent = self.bar(j, c);
-                let color = if self.show_path && self.critical(i) && self.critical(j) {
-                    data_color(t, 7)
-                } else {
-                    p.muted
-                };
-                elbow(
-                    a,
-                    P::new(parent.right(), parent.center().y),
-                    P::new(b.x, b.center().y),
-                    t,
-                    color,
-                )
-            }
-        }
-        a.pop_clip();
+        let path_color = ink(t, 0).mix(p.text, 0.18);
         for i in rows.clone() {
             let lane = self.lane(i);
             let full = R::new(r.x, lane.y, r.width, lane.height);
@@ -196,6 +184,31 @@ impl Widget for GanttPlanner {
                 a.fill_rect(full, p.selected.with_alpha(0.42))
             }
             rule(a, full, t);
+        }
+        a.push_clip(chart);
+        for i in rows.clone() {
+            let b = self.bar(i, c);
+            // Draw critical edges last so a shared arrow stays on the highlighted path.
+            for critical in [false, true] {
+                for &j in &self.tasks[i].predecessors {
+                    if (self.show_path && self.critical(i) && self.critical(j)) != critical {
+                        continue;
+                    }
+                    let parent = self.bar(j, c);
+                    let color = if critical { path_color } else { p.muted };
+                    elbow(
+                        a,
+                        P::new(parent.right(), parent.center().y),
+                        P::new(b.x, b.center().y),
+                        t,
+                        color,
+                    )
+                }
+            }
+        }
+        a.pop_clip();
+        for i in rows.clone() {
+            let lane = self.lane(i);
             let title = if c.compact {
                 R::new(r.x, lane.y, r.width, h)
             } else {
@@ -203,23 +216,22 @@ impl Widget for GanttPlanner {
             };
             let task = &self.tasks[i];
             if c.compact {
-                // Interrupt the date grid behind labels without obscuring the bar underneath.
-                let w = (width(&task.name, f.copy) + s.s8 + s.s2).min(title.width);
-                let bg = if self.selected == i {
+                // Fade the calendar and connectors gradually through the whole label band.
+                let bg = if i == self.selected {
                     p.surface.mix(p.selected, 0.42)
                 } else {
                     p.surface
                 };
-                a.fill_rect(R::new(title.x, title.y + s.s2, w, title.height - s.s4), bg);
-                a.fill_rect(
-                    R::new(
-                        title.right() - s.s8 * 1.6,
-                        title.y + s.s2,
-                        s.s8 * 1.6,
-                        title.height - s.s4,
-                    ),
-                    bg,
-                );
+                let strips = (title.height / s.s0_5).ceil() as usize;
+                for j in 0..strips {
+                    let y = title.y + s.s0_5 * j as f32;
+                    let distance = (y + s.s0_5 / 2. - title.center().y).abs();
+                    let fade = ((title.height / 2. - distance) / s.s4).clamp(0., 1.);
+                    a.fill_rect(
+                        R::new(title.x, y, title.width, s.s0_5),
+                        bg.with_alpha(fade * 0.74),
+                    )
+                }
             }
             let mark = if task.kind == TaskKind::Phase {
                 I::Folder
@@ -235,11 +247,7 @@ impl Widget for GanttPlanner {
                 R::new(title.x, title.y, s.s8, title.height),
                 mark,
                 t,
-                if self.critical(i) && self.show_path {
-                    ink(t, 7)
-                } else {
-                    p.muted
-                },
+                p.muted,
             );
             line_label(
                 a,
@@ -274,12 +282,9 @@ impl Widget for GanttPlanner {
             let x = b.x;
             let right = b.right();
             let y = b.center().y;
-            let index = if self.show_path && self.critical(i) {
-                7
-            } else {
-                [0, 2, 6][i % 3]
-            };
-            let col = data_color(t, index);
+            let hot = self.show_path && self.critical(i);
+            let col = data_color(t, [0, 2, 6][i % 3]);
+            let edge = if hot { path_color } else { col };
             match task.kind {
                 TaskKind::Phase => a.fill_polygon(
                     &[
@@ -292,15 +297,29 @@ impl Widget for GanttPlanner {
                     ],
                     p.text,
                 ),
-                TaskKind::Milestone => a.fill_polygon(
-                    &[
-                        P::new(x, y),
-                        P::new(b.center().x, b.y),
-                        P::new(right, y),
-                        P::new(b.center().x, b.bottom()),
-                    ],
-                    col,
-                ),
+                TaskKind::Milestone => {
+                    a.fill_polygon(
+                        &[
+                            P::new(x, y),
+                            P::new(b.center().x, b.y),
+                            P::new(right, y),
+                            P::new(b.center().x, b.bottom()),
+                        ],
+                        edge,
+                    );
+                    if hot {
+                        let inner = b.inflate(-s.s1);
+                        a.fill_polygon(
+                            &[
+                                P::new(inner.x, y),
+                                P::new(inner.center().x, inner.y),
+                                P::new(inner.right(), y),
+                                P::new(inner.center().x, inner.bottom()),
+                            ],
+                            col,
+                        )
+                    }
+                }
                 TaskKind::Work => {
                     round(a, b, t.radii.sm, p.surface.mix(col, 0.22));
                     let w = b.width * task.progress as f32 / 100.;
@@ -312,7 +331,12 @@ impl Widget for GanttPlanner {
                             p.surface.mix(col, 0.42),
                         )
                     }
-                    a.stroke_rounded_rect(b, CornerRadii::all(t.radii.sm), t.border_width(), col);
+                    a.stroke_rounded_rect(
+                        b,
+                        CornerRadii::all(t.radii.sm),
+                        if hot { t.focus_width } else { t.border_width() },
+                        edge,
+                    );
                     if b.width > width(&task.name, f.label) + s.s6 {
                         line_label(
                             a,
@@ -336,19 +360,32 @@ impl Widget for GanttPlanner {
                     }
                 }
             }
-            if i == self.selected {
+            let hovered =
+                matches!(self.hits.hover,Some(Bar(j)|Start(j)|Finish(j)|Link(j)|Name(j)) if i==j);
+            if hovered || i == self.selected {
                 if let Some(link) = self.hits.rect(Link(i)) {
-                    glyph(a, link, I::Link, t, p.text)
-                }
-                if c.is_focus_visible(self.id()) {
-                    a.draw_focus_ring(
-                        b,
-                        CornerRadii::all(t.radii.sm),
-                        t.focus_width,
-                        t.focus_offset,
-                        p.focus,
+                    let center = P::new(link.x + s.s1, link.center().y);
+                    a.draw_line(P::new(right, y), center, t.input_border_width(), p.text);
+                    a.fill_circle(center, s.s1_5, p.text);
+                    a.fill_circle(
+                        center,
+                        s.s1,
+                        if self.hits.hover == Some(Link(i)) {
+                            p.accent
+                        } else {
+                            p.surface
+                        },
                     )
                 }
+            }
+            if i == self.selected && c.is_focus_visible(self.id()) {
+                a.draw_focus_ring(
+                    b,
+                    CornerRadii::all(t.radii.sm),
+                    t.focus_width,
+                    t.focus_offset,
+                    p.focus,
+                )
             }
         }
         if let Some(Gesture {
@@ -368,7 +405,7 @@ impl Widget for GanttPlanner {
         }
         a.pop_clip();
         self.hits.overlay(a, c);
-        a.pop_clip()
+        self.hits.end_frame(a, t)
     }
     fn handle_event(&mut self, e: &Event, c: &UiContext) -> EventResponse {
         self.event(e, c)
@@ -410,7 +447,7 @@ impl GanttPlanner {
                     p.border_subtle,
                 )
             }
-            if (date.day == 1 || step == 0) && x - last > s.s8 * 3. {
+            if (date.day == 1 || step == 0) && x - last > s.s8 * 3. && x + s.s8 * 2. <= r.right() {
                 line_label(
                     a,
                     R::new(x + s.s1, y, s.s8 * 3., s.s6),
@@ -422,7 +459,7 @@ impl GanttPlanner {
                 );
                 last = x
             }
-            if day {
+            if day && x + self.unit / 2. + s.s2 <= r.right() && x + self.unit / 2. - s.s2 >= r.x {
                 line_label(
                     a,
                     R::new(x, y + s.s6, self.unit, s.s6),
@@ -432,7 +469,7 @@ impl GanttPlanner {
                     p.muted,
                     true,
                 )
-            } else if week && monday {
+            } else if !day && week && monday && x >= r.x && x + s.s8 + s.s4 <= r.right() {
                 line_label(
                     a,
                     R::new(x + s.s1, y + s.s6, self.unit * 7., s.s6),

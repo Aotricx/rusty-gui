@@ -9,6 +9,7 @@ impl Widget for DataGrid {
         ))
     }
     fn layout(&mut self, r: R, c: &UiContext) -> LayoutNode {
+        let r = self.hits.begin(r, c);
         let t = c.theme;
         let s = t.spacing;
         let ctrl = c.control_height();
@@ -16,39 +17,51 @@ impl Widget for DataGrid {
         if !c.compact {
             h = r.height / (r.height / h).floor().max(1.)
         }
-        self.hits.begin(r);
         let y = r.y + h;
         let bottom = r.bottom() - h;
         let body = R::new(r.x, y, r.width, (bottom - y).max(0.));
         self.layout.body = body;
+        self.layout.cards = c.compact;
         self.layout.row = h;
         let editing = self.hits.editor.is_some();
         let mut edit = None;
         if c.compact {
+            let dy = (h - ctrl) / 2.;
             let step = ctrl + s.touch_gap;
             let per = ((body.height / step).floor() as usize).max(1);
             if self.detail {
-                self.hits
-                    .add(Back, R::new(r.x, r.y, ctrl, ctrl), "Back to records");
+                if !editing && !self.lines.is_empty() {
+                    self.hits
+                        .add(Back, R::new(r.x, r.y + dy, ctrl, ctrl), "Back to records");
+                }
                 let start = self.cursor.1 / per * per;
                 for (i, k) in (start..self.order.len()).take(per).enumerate() {
-                    let rect = R::new(r.x, y + step * i as f32, r.width - step, ctrl);
-                    self.hits.add(
-                        Menu(k),
-                        R::new(r.right() - ctrl, rect.y, ctrl, ctrl),
-                        format!("{} options", self.headers[self.order[k]]),
+                    let rect = R::new(
+                        r.x,
+                        y + s.touch_gap + step * i as f32,
+                        if editing { r.width } else { r.width - step },
+                        ctrl,
                     );
+                    if !editing {
+                        self.hits.add(
+                            Menu(k),
+                            R::new(r.right() - ctrl, rect.y, ctrl, ctrl),
+                            format!("{} options", self.headers[self.order[k]]),
+                        );
+                    }
                     self.hits.add(Field(k), rect, &self.headers[self.order[k]]);
                     if k == self.cursor.1 {
                         edit = Some(rect)
                     }
                 }
             } else {
-                self.hits.add(
-                    Options,
-                    R::new(r.right() - ctrl, r.y, ctrl, ctrl),
-                    "Column actions",
-                );
+                if !editing && !self.order.is_empty() {
+                    self.hits.add(
+                        Options,
+                        R::new(r.right() - ctrl, r.y + dy, ctrl, ctrl),
+                        "Column actions",
+                    );
+                }
                 let stride = step + s.s6;
                 self.layout.row = stride;
                 let cap = (body.height / stride).floor().max(1.) as usize;
@@ -59,11 +72,15 @@ impl Widget for DataGrid {
                     .take(cap)
                     .enumerate()
                 {
-                    let rect = R::new(r.x, y + stride * i as f32, r.width, stride - s.touch_gap);
+                    let rect = R::new(
+                        r.x,
+                        y + s.touch_gap + stride * i as f32,
+                        r.width,
+                        stride - s.touch_gap,
+                    );
                     match &self.lines[index] {
                         Line::Row(row) if !self.order.is_empty() => {
-                            self.hits
-                                .add(Card(*row), rect, self.value(*row, 0).to_owned())
+                            self.hits.add(Card(*row), rect, self.display(*row, 0))
                         }
                         Line::Group(name, ..) => {
                             self.hits.add(Band(index), rect, format!("Fold {name}"))
@@ -72,12 +89,15 @@ impl Widget for DataGrid {
                     }
                 }
             }
-            if !editing {
-                self.hits
-                    .add(Previous, R::new(r.x, bottom, ctrl, ctrl), "Previous page");
+            if !editing && !self.lines.is_empty() {
+                self.hits.add(
+                    Previous,
+                    R::new(r.x, bottom + dy, ctrl, ctrl),
+                    "Previous page",
+                );
                 self.hits.add(
                     Next,
-                    R::new(r.right() - ctrl, bottom, ctrl, ctrl),
+                    R::new(r.right() - ctrl, bottom + dy, ctrl, ctrl),
                     "Next page",
                 );
             }
@@ -124,7 +144,11 @@ impl Widget for DataGrid {
             let v = &mut self.layout;
             v.pin = pin;
             v.limit = P::new(
-                (x - r.width).max(0.),
+                if self.lines.is_empty() {
+                    0.
+                } else {
+                    (x - r.width).max(0.)
+                },
                 (h * self.lines.len() as f32 - body.height).max(0.),
             );
             if self.reveal {
@@ -145,26 +169,28 @@ impl Widget for DataGrid {
             }
             v.offset.x = v.offset.x.clamp(0., v.limit.x);
             v.offset.y = v.offset.y.clamp(0., v.limit.y);
-            let start = (v.offset.y / h) as usize;
+            let offset = v.offset;
+            let start = (offset.y / h) as usize;
             let rows = start..(start + (body.height / h).ceil() as usize + 1).min(self.lines.len());
             for (k, (x, w)) in spans.into_iter().enumerate() {
                 let left = if x < pin { r.x } else { r.x + pin };
-                let x = r.x + x - if x < pin { 0. } else { v.offset.x };
+                let x = r.x + x - if x < pin { 0. } else { offset.x };
                 if x + w <= left || x >= r.right() {
                     continue;
                 }
                 let clip = R::new(left, r.y, r.right() - left, h);
                 let g = t.control_heights.xs;
                 let name = &self.headers[self.order[k]];
+                let number = self.kinds[self.order[k]] == CellKind::Number;
                 self.hits.clipped(
                     Title(k),
-                    R::new(x, r.y, w - g - ctrl, h),
+                    R::new(if number { x + ctrl } else { x }, r.y, w - g - ctrl, h),
                     format!("Sort {name}"),
                     clip,
                 );
                 self.hits.clipped(
                     Menu(k),
-                    R::new(x + w - g - ctrl, r.y, ctrl, h),
+                    R::new(if number { x } else { x + w - g - ctrl }, r.y, ctrl, h),
                     format!("{name} options"),
                     clip,
                 );
@@ -177,13 +203,11 @@ impl Widget for DataGrid {
                 let clip = R::new(left, body.y, r.right() - left, body.height);
                 for i in rows.clone() {
                     if let Line::Row(row) = self.lines[i] {
-                        let rect = R::new(x, y + i as f32 * h - v.offset.y, w, h);
+                        let rect = R::new(x, y + i as f32 * h - offset.y, w, h);
                         if self.cursor == (row, k) {
                             edit = rect.intersection(&clip)
                         }
-                        let text = self.rows[self.visible[row]]
-                            .get(self.order[k])
-                            .map_or("", String::as_str);
+                        let text = self.display(row, k);
                         self.hits
                             .clipped(Cell((row, k)), rect, format!("{name} · {text}"), clip)
                     }
@@ -193,14 +217,36 @@ impl Widget for DataGrid {
                 if let Line::Group(name, ..) = &self.lines[i] {
                     self.hits.clipped(
                         Band(i),
-                        R::new(r.x, y + h * i as f32 - v.offset.y, r.width, h),
+                        R::new(r.x, y + h * i as f32 - offset.y, r.width, h),
                         format!("Fold {name}"),
                         body,
                     )
                 }
             }
         }
-        if editing {
+        if self.lines.is_empty() && self.filter.is_some() && !editing {
+            self.hits.add(
+                ClearFilter,
+                R::new(
+                    body.center().x - 2. * s.s8,
+                    body.center().y + s.s6,
+                    4. * s.s8,
+                    ctrl,
+                ),
+                "Clear filter",
+            )
+        }
+        if editing && c.compact {
+            let w = s.s8 * 2. + s.s4;
+            let top = r.y + (h - ctrl) / 2.;
+            self.hits
+                .add(Cancel, R::new(r.x, top, w, ctrl), "Cancel edit");
+            self.hits
+                .add(Apply, R::new(r.right() - w, top, w, ctrl), "Apply edit");
+            if self.filtering || edit.is_none() {
+                edit = Some(R::new(r.x, y + s.touch_gap, r.width, ctrl))
+            }
+        } else if editing {
             let row = R::new(r.x, bottom, r.width, ctrl);
             if self.filtering || edit.is_none_or(|e| e.width < ctrl || e.height < ctrl) {
                 edit = Some(R::new(r.x, bottom, r.width - 2. * (ctrl + s.s2), ctrl))
@@ -261,7 +307,7 @@ impl Widget for DataGrid {
                             info.states.expanded = Some(!self.fold.contains(name))
                         }
                     }
-                    Field(j) => info.description = Some(self.value(self.cursor.0, j).into()),
+                    Field(j) => info.description = Some(self.display(self.cursor.0, j)),
                     _ => {}
                 }
             }
@@ -277,15 +323,20 @@ impl Widget for DataGrid {
         let body = self.layout.body;
         let head = R::new(r.x, r.y, r.width, body.y - r.y);
         let footer = R::new(r.x, body.bottom(), r.width, head.height);
-        a.push_clip(r);
-        a.fill_rect(r, p.surface);
+        self.hits.start_frame(a, t);
         a.fill_rect(head, p.surface_sunken);
         rule(a, head, t);
         if c.compact {
             line_label(
                 a,
-                pad(head, s.s8 * 2.),
-                if self.detail {
+                pad(head, s.s8 * 2. + s.s4),
+                if self.hits.editor.is_some() {
+                    if self.filtering {
+                        "Filter"
+                    } else {
+                        &self.headers[self.order[self.cursor.1]]
+                    }
+                } else if self.detail {
                     "Record details"
                 } else {
                     "Records"
@@ -297,7 +348,17 @@ impl Widget for DataGrid {
             )
         }
         if self.hits.loading || self.lines.is_empty() {
-            empty(a, body, t, self.hits.loading, "No matching records")
+            if self.filter.is_some() {
+                empty(
+                    a,
+                    R::new(body.x, body.y, body.width, (body.height - s.s8).max(0.)),
+                    t,
+                    self.hits.loading,
+                    "No matching records",
+                )
+            } else {
+                empty(a, body, t, self.hits.loading, "No records yet")
+            }
         }
         if !self.hits.loading {
             for hit in &self.hits.items {
@@ -308,25 +369,54 @@ impl Widget for DataGrid {
                 match hit.key {
                     Title(k) => {
                         let col = self.order[k];
-                        line_label(
-                            a,
-                            inner,
-                            &self.headers[col],
-                            f.label,
-                            SemiBold,
-                            p.text,
-                            false,
-                        );
-                        if let Some((_, desc)) = self.sort.filter(|(i, _)| *i == col) {
+                        let numeric = self.kinds[col] == CellKind::Number;
+                        let sort = self.sort.filter(|(i, _)| *i == col);
+                        let mut label = inner;
+                        if let Some((_, desc)) = sort {
+                            let x = if numeric { b.x } else { b.right() - s.s4 };
                             glyph(
                                 a,
-                                R::new(b.right() - s.s4, b.y, s.s4, b.height),
+                                R::new(x, b.y, s.s4, b.height),
                                 if desc { I::ArrowDown } else { I::ArrowUp },
                                 t,
                                 p.text,
+                            );
+                            if numeric {
+                                label.x += s.s2
+                            }
+                            label.width -= s.s2;
+                        }
+                        if numeric {
+                            weighted_right(a, label, &self.headers[col], f.label, SemiBold, p.text)
+                        } else {
+                            line_label(
+                                a,
+                                label,
+                                &self.headers[col],
+                                f.label,
+                                SemiBold,
+                                p.text,
+                                false,
                             )
                         }
                     }
+                    ClearFilter => {
+                        outline(a, b, t);
+                        line_label(a, b, "Clear filter", f.copy, SemiBold, p.text, true)
+                    }
+                    Apply | Cancel if c.compact => line_label(
+                        a,
+                        b,
+                        if hit.key == Apply { "Done" } else { "Cancel" },
+                        f.copy_lg,
+                        SemiBold,
+                        if hit.key == Apply {
+                            p.accent_ink
+                        } else {
+                            p.text
+                        },
+                        true,
+                    ),
                     Menu(_) | Options => glyph(a, b, I::MoreHorizontal, t, p.muted),
                     Grip(_) => a.fill_rect(
                         R::new(b.center().x, b.center().y - s.s2, t.border_width(), s.s4),
@@ -351,13 +441,18 @@ impl Widget for DataGrid {
                                 .iter()
                                 .enumerate()
                                 .filter(|(k, _)| self.kinds[*k] == CellKind::Number)
-                                .map(|(k, v)| format!("{}  {v}", self.headers[k]))
+                                .map(|(k, v)| format!("{}  {}", self.headers[k], self.number(*v)))
                                 .collect::<Vec<_>>()
                                 .join("     ");
                             line_label(
                                 a,
-                                pad(b, s.s8),
-                                &format!("{name}    ·    {n}"),
+                                R::new(
+                                    b.x + s.s8,
+                                    b.y,
+                                    (b.width - s.s8 * 2. - width(&total, f.label)).max(0.),
+                                    b.height,
+                                ),
+                                &format!("{name}    ·    {}", grouped(&n.to_string())),
                                 f.copy,
                                 SemiBold,
                                 p.text,
@@ -371,7 +466,11 @@ impl Widget for DataGrid {
                         if self.range().contains(&row) && self.col_range().contains(&k) {
                             a.fill_rect(b, p.selected)
                         }
-                        self.paint_value(a, inner, row, k, t);
+                        let mut value = inner;
+                        if self.kinds[self.order[k]] == CellKind::Number {
+                            value.width -= t.control_heights.xs
+                        }
+                        self.paint_value(a, value, row, k, t);
                         rule(a, b, t);
                         if self.cursor == (row, k) {
                             if c.is_focus_visible(self.id()) {
@@ -409,7 +508,7 @@ impl Widget for DataGrid {
                         line_label(
                             a,
                             top,
-                            self.value(row, 0),
+                            &self.display(row, 0),
                             f.copy_lg,
                             SemiBold,
                             p.text,
@@ -417,7 +516,7 @@ impl Widget for DataGrid {
                         );
                         let summary = (1..self.order.len())
                             .take(3)
-                            .map(|k| self.value(row, k))
+                            .map(|k| self.display(row, k))
                             .collect::<Vec<_>>()
                             .join("   ·   ");
                         line_label(
@@ -501,12 +600,12 @@ impl Widget for DataGrid {
                     p.field_edge,
                 )
             }
-            if self.hits.editor.is_none() {
+            if self.hits.editor.is_none() && !self.lines.is_empty() {
                 if c.compact {
                     line_label(
                         a,
                         pad(footer, s.s8 * 2.),
-                        &format!("{} records", self.visible.len()),
+                        &format!("{} records", grouped(&self.visible.len().to_string())),
                         f.label,
                         Medium,
                         p.muted,
@@ -516,7 +615,7 @@ impl Widget for DataGrid {
                     line_label(
                         a,
                         pad(footer, s.s3),
-                        &format!("{} records", self.visible.len()),
+                        &format!("{} records", grouped(&self.visible.len().to_string())),
                         f.label,
                         Medium,
                         p.muted,
@@ -527,7 +626,11 @@ impl Widget for DataGrid {
                         right(
                             a,
                             pad(footer, s.s4),
-                            &format!("Sum   {sum}      Average   {:.2}", sum / n as f64),
+                            &format!(
+                                "Sum   {}      Average   {}",
+                                self.number(sum),
+                                self.number(sum / n as f64)
+                            ),
                             f.copy,
                             p.text,
                         )
@@ -553,7 +656,7 @@ impl Widget for DataGrid {
             }
             self.hits.overlay(a, c)
         }
-        a.pop_clip()
+        self.hits.end_frame(a, t)
     }
     fn handle_event(&mut self, e: &Event, c: &UiContext) -> EventResponse {
         self.event(e, c)
@@ -566,7 +669,7 @@ impl DataGrid {
         let p = &t.palette;
         let s = t.spacing;
         match self.kinds[self.order[k]] {
-            CellKind::Number => right(a, r, value, f.copy, p.text),
+            CellKind::Number => right(a, r, &self.display(row, k), f.copy, p.text),
             CellKind::Person => avatar(a, r, value, t),
             CellKind::Check => {
                 let b = R::new(r.x, r.center().y - s.s2, s.s4, s.s4);
@@ -581,7 +684,7 @@ impl DataGrid {
                 }
             }
             CellKind::Status => {
-                let index = value.bytes().map(usize::from).sum::<usize>();
+                let index = self.statuses.slot(value);
                 let w = (width(value, f.label) + s.s5).min(r.width);
                 let b = R::new(r.x, r.center().y - s.s3, w, s.s6);
                 round(
@@ -614,7 +717,7 @@ impl DataGrid {
                 line_label(
                     a,
                     R::new(r.x + s.s6, r.y, r.width - s.s6, r.height),
-                    value,
+                    &self.display(row, k),
                     f.copy,
                     Regular,
                     p.text,

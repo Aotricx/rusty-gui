@@ -60,6 +60,8 @@ pub struct PivotTable {
     focus: Action,
     chip: Option<usize>,
     bars: bool,
+    totals: bool,
+    formatter: Option<NumberFormatter>,
     first: Pos,
     room: Pos,
     body: R,
@@ -117,6 +119,8 @@ impl PivotTable {
             focus: Action::More,
             chip: None,
             bars: true,
+            totals: true,
+            formatter: None,
             first: (0, 0),
             room: (1, 1),
             body: R::ZERO,
@@ -128,6 +132,30 @@ impl PivotTable {
         };
         v.rebuild();
         v
+    }
+    /// Include a final total for each measure across all column categories (on by default).
+    pub fn with_row_totals(mut self, show: bool) -> Self {
+        if self.totals != show {
+            self.totals = show;
+            self.rebuild()
+        }
+        self
+    }
+    /// Choose how to display aggregated values, including totals.
+    pub fn with_number_formatter(
+        mut self,
+        format: impl Fn(f64) -> String + Send + Sync + 'static,
+    ) -> Self {
+        self.formatter = Some(Box::new(format));
+        self
+    }
+    fn number(&self, v: f64) -> String {
+        self.formatter
+            .as_ref()
+            .map_or_else(|| grouped(&decimal(v)), |format| format(v))
+    }
+    fn is_total(&self, k: usize) -> bool {
+        self.totals && !self.axes[1].is_empty() && k / self.measures() + 1 == self.columns.len()
     }
     /// Move a field by index to Rows, Columns, Values or Available (0 through 3).
     pub fn assign(&mut self, field: usize, lane: usize) {
@@ -233,6 +261,10 @@ impl PivotTable {
                 }
             })
             .collect();
+        let total = self.totals && !self.axes[1].is_empty() && !labels.is_empty();
+        if total {
+            self.columns.push("Total".into())
+        }
         let count = self.measures();
         for (i, leaf, key) in found {
             let col = labels.partition_point(|v| v < &key);
@@ -250,6 +282,15 @@ impl PivotTable {
                     let cell = self.cells.entry((node, col * count + j)).or_default();
                     cell.sum += val.unwrap_or_default();
                     cell.n += 1;
+                    if total {
+                        // Accumulate records, not subgroup means, to weight averages correctly.
+                        let cell = self
+                            .cells
+                            .entry((node, labels.len() * count + j))
+                            .or_default();
+                        cell.sum += val.unwrap_or_default();
+                        cell.n += 1;
+                    }
                     if node == 0 {
                         break;
                     }
@@ -258,7 +299,11 @@ impl PivotTable {
             }
         }
         self.scale = vec![0.; count];
-        for (&(_, k), v) in &self.cells {
+        // Grand totals aren't comparable to individual categories and would flatten the bars.
+        for (&(i, k), v) in &self.cells {
+            if i == 0 || self.is_total(k) {
+                continue;
+            }
             self.scale[k % count] = self.scale[k % count].max(v.get(self.stat).abs())
         }
         self.arrange()
@@ -305,7 +350,7 @@ impl PivotTable {
         let count = self.measures();
         self.drill.clear();
         for &(id, mut leaf, col) in &self.index {
-            if col != k / count {
+            if col != k / count && !self.is_total(k) {
                 continue;
             }
             while leaf != 0 && leaf != i {

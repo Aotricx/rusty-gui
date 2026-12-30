@@ -9,20 +9,22 @@ impl Widget for FormulaSheet {
         ))
     }
     fn layout(&mut self, r: R, c: &UiContext) -> LayoutNode {
+        let r = self.hits.begin(r, c);
         let t = c.theme;
         let s = t.spacing;
         let gap = s.touch_gap;
         let h = c.control_height();
         let step = h + gap;
-        self.hits.begin(r);
-        let gutter = s.s8 + s.s2;
+        let gutter = if c.compact { s.s8 } else { s.s8 + s.s2 };
         let bar_x = r.x + gutter + s.s8;
         self.bar = R::new(bar_x, r.y, (r.right() - bar_x - step * 2.).max(h), h);
         self.hits.add(Formula, self.bar, "Formula bar");
         self.hits
             .add(More, R::new(r.right() - h, r.y, h, h), "Number format");
-        self.hits
-            .add(Undo, R::new(r.right() - h - step, r.y, h, h), "Undo");
+        if !self.history.is_empty() {
+            self.hits
+                .add(Undo, R::new(r.right() - h - step, r.y, h, h), "Undo");
+        }
         self.completion = R::new(bar_x, r.y + step, self.bar.width.min(s.s8 * 7.), h);
         let height = if c.compact { step } else { h };
         let y = r.y + step + t.control_heights.sm;
@@ -112,11 +114,10 @@ impl Widget for FormulaSheet {
         let f = t.type_scale;
         let p = &t.palette;
         let h = c.control_height();
-        a.push_clip(r);
-        a.fill_rect(r, p.surface);
+        self.hits.start_frame(a, t);
         if self.hits.loading {
             empty(a, r, t, true, "");
-            a.pop_clip();
+            self.hits.end_frame(a, t);
             return;
         }
         let name = R::new(r.x, r.y, self.body.x - r.x, h);
@@ -139,6 +140,15 @@ impl Widget for FormulaSheet {
             true,
         );
         round(a, self.bar, t.radii.sm, p.hover);
+        if self.history.is_empty() {
+            glyph(
+                a,
+                R::new(r.right() - 2. * h - s.touch_gap, r.y, h, h),
+                I::Undo,
+                t,
+                p.field_edge,
+            )
+        }
         let raw = self.data.raw(self.cursor);
         line_label(a, pad(self.bar, s.s2), raw, f.copy, Regular, p.text, false);
         let header = R::new(
@@ -223,6 +233,13 @@ impl Widget for FormulaSheet {
             );
             let text = self.result(i, k);
             let error = text.starts_with('#') && self.data.raw(at).starts_with('=');
+            let bold = self.styled.contains_key(&i);
+            if self.styled.get(&i) == Some(&true) {
+                a.fill_rect(
+                    R::new(b.x, b.y, b.width, t.input_border_width()),
+                    p.field_edge,
+                )
+            }
             let box_text = pad(b, s.s2);
             if error {
                 a.fill_polygon(
@@ -237,14 +254,21 @@ impl Widget for FormulaSheet {
             if self.data.raw(at).parse::<f64>().is_ok()
                 || self.data.raw(at).starts_with('=') && !error
             {
-                right(a, box_text, &text, f.copy, p.text)
+                weighted_right(
+                    a,
+                    box_text,
+                    &text,
+                    f.copy,
+                    if bold { SemiBold } else { Medium },
+                    p.text,
+                )
             } else {
                 line_label(
                     a,
                     box_text,
                     &text,
                     f.copy,
-                    Regular,
+                    if bold { SemiBold } else { Regular },
                     if error { ink(t, 7) } else { p.text },
                     false,
                 )
@@ -350,7 +374,7 @@ impl Widget for FormulaSheet {
                 )
             }
         }
-        a.pop_clip()
+        self.hits.end_frame(a, t)
     }
     fn handle_event(&mut self, e: &Event, c: &UiContext) -> EventResponse {
         self.event(e, c)

@@ -20,17 +20,31 @@ impl GanttPlanner {
         }
     }
     fn tools(&mut self, p: P) {
-        self.hits.popup(
-            p,
-            vec![
-                "Rename task",
-                "Link successor",
-                "Critical path",
-                "Undo change",
-                "Earlier tasks",
-                "Later tasks",
-            ],
-        )
+        if self.tasks.is_empty() {
+            return;
+        }
+        let mut tools = vec!["Rename task"];
+        if self.tasks.len() > 1 {
+            tools.push("Link successor")
+        }
+        if !self.history.is_empty() {
+            tools.push("Undo change")
+        }
+        tools.extend([
+            "",
+            if self.show_path {
+                "Hide critical path"
+            } else {
+                "Show critical path"
+            },
+        ]);
+        if self.first > 0 {
+            tools.extend(["", "Earlier tasks"])
+        }
+        if self.first + self.capacity < self.tasks.len() {
+            tools.push("Later tasks")
+        }
+        self.hits.popup(p, tools)
     }
     fn rename(&mut self) {
         if let Some(t) = self.tasks.get(self.selected) {
@@ -158,7 +172,7 @@ impl GanttPlanner {
             Command(cmd) => match cmd {
                 "Rename task" => self.rename(),
                 "Link successor" if !self.tasks.is_empty() => self.link = Some(i),
-                "Critical path" => self.show_path = !self.show_path,
+                "Hide critical path" | "Show critical path" => self.show_path = !self.show_path,
                 "Undo change" => self.undo(),
                 "Earlier tasks" => self.move_page(-1),
                 "Later tasks" => self.move_page(1),
@@ -183,7 +197,9 @@ impl GanttPlanner {
                     self.chart.width / 2.,
                     c,
                 ),
-                Key::Character('m') => self.tools(self.chart.center()),
+                Key::Character('m') => {
+                    self.tools(self.hits.rect(More).unwrap_or(self.hits.bounds).center())
+                }
                 Key::Character('l') if !self.tasks.is_empty() => self.link = Some(i),
                 Key::Enter => {
                     if let Some(from) = self.link.take() {

@@ -34,6 +34,7 @@ enum Part {
     Previous,
     Next,
     Options,
+    ClearFilter,
     Apply,
     Cancel,
 }
@@ -47,6 +48,7 @@ struct Position {
     body: R,
     row: f32,
     pin: f32,
+    cards: bool,
     limit: P,
 }
 /// Virtualized records with source-stable editing, column operations and rectangular selection.
@@ -55,6 +57,8 @@ pub struct DataGrid {
     headers: Vec<String>,
     rows: Rows,
     kinds: Vec<CellKind>,
+    statuses: Categories,
+    formatter: Option<NumberFormatter>,
     order: Vec<usize>,
     widths: Vec<f32>,
     pin: usize,
@@ -89,6 +93,8 @@ impl DataGrid {
             hits: Hits::new(),
             headers,
             rows: records(rows),
+            statuses: Categories::default(),
+            formatter: None,
             kinds: vec![CellKind::Text; n],
             order: (0..n).collect(),
             widths: vec![0.; n],
@@ -120,8 +126,62 @@ impl DataGrid {
         for (dst, v) in self.kinds.iter_mut().zip(kinds) {
             *dst = v
         }
+        let badges: Vec<_> = self
+            .kinds
+            .iter()
+            .enumerate()
+            .filter_map(|(k, kind)| (*kind == CellKind::Status).then_some(k))
+            .collect();
+        if !badges.is_empty() {
+            for row in &self.rows {
+                for &k in &badges {
+                    if let Some(value) = row.get(k) {
+                        self.statuses.add(value)
+                    }
+                }
+            }
+        }
         self.rebuild();
         self
+    }
+    /// Choose a theme data palette index for a badge, overriding first-appearance order.
+    pub fn with_status_color(mut self, value: &str, index: usize) -> Self {
+        self.statuses.assign(value, index);
+        self
+    }
+    /// Set the number display for cells and aggregates. Editors and TSV keep the source strings.
+    pub fn with_number_formatter(
+        mut self,
+        format: impl Fn(f64) -> String + Send + Sync + 'static,
+    ) -> Self {
+        self.formatter = Some(Box::new(format));
+        self
+    }
+    fn number(&self, v: f64) -> String {
+        self.formatter
+            .as_ref()
+            .map_or_else(|| grouped(&decimal(v)), |format| format(v))
+    }
+    fn display(&self, r: usize, k: usize) -> String {
+        let v = self.value(r, k);
+        match self.kinds[self.order[k]] {
+            CellKind::Number => match (&self.formatter, v.parse::<f64>()) {
+                (Some(format), Ok(n)) => format(n),
+                _ => grouped(v),
+            },
+            CellKind::Date => crate::SimpleDate::parse_iso(v).map_or_else(
+                || v.to_owned(),
+                |date| {
+                    format!(
+                        "{} {} {}",
+                        date.day,
+                        MONTHS[date.month as usize - 1],
+                        date.year
+                    )
+                },
+            ),
+            _ => v.into(),
+        }
     }
     /// Freeze the first n visible columns.
     pub fn frozen(mut self, n: usize) -> Self {

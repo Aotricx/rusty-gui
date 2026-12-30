@@ -3,18 +3,46 @@ use Action::*;
 impl Widget for PivotTable {
     input_methods!();
     fn measure(&self, l: Constraints, c: &UiContext) -> Size {
+        let s = c.theme.spacing;
+        let h = c.control_height();
+        let step = h + s.touch_gap;
+        let inset = if c.compact { s.s2 } else { s.s4 };
+        let stack = c.compact || l.max_width - 2. * inset < s.s8 * 23.;
+        let fields = if self.fields && self.drill.is_empty() {
+            if stack {
+                step * 4. + s.s2
+            } else {
+                (step * 2. + s.s2) * 4.
+            }
+        } else {
+            0.
+        };
+        let rows = if self.drill.is_empty() {
+            self.shown.len()
+        } else {
+            self.drill.len()
+        };
+        let row_h = if c.compact { step } else { step + s.s1 };
+        let table = step * 2. + row_h * rows.max(3) as f32;
+        let height = step
+            + 2. * inset
+            + if stack {
+                fields + table
+            } else {
+                fields.max(table)
+            };
         l.constrain(Size::new(
-            c.theme.spacing.s8 * 38.,
-            c.control_height() * 16.,
+            s.s8 * 38.,
+            height.min(h * if c.compact { 16. } else { 19. }),
         ))
     }
     fn layout(&mut self, r: R, c: &UiContext) -> LayoutNode {
+        let r = self.hits.begin(r, c);
         let t = c.theme;
         let s = t.spacing;
         let h = c.control_height();
         let gap = s.touch_gap;
         let step = h + gap;
-        self.hits.begin(r);
         let drill = !self.drill.is_empty();
         let left = if drill { Back } else { Fields };
         self.hits.add(
@@ -28,10 +56,14 @@ impl Widget for PivotTable {
         );
         self.hits
             .add(More, R::new(r.right() - h, r.y, h, h), "Pivot settings");
-        self.title = R::new(r.x + step, r.y, r.width - 2. * step, h);
+        self.title = if self.hits.loading {
+            R::new(r.x, r.y, r.width, h)
+        } else {
+            R::new(r.x + step, r.y, r.width - 2. * step, h)
+        };
         self.editor = self.title;
         let mut x = r.x;
-        let mut y = r.y + step + s.s2;
+        let mut y = r.y + step;
         self.shelf = R::ZERO;
         if self.fields && !drill {
             let stack = c.compact || r.width < s.s8 * 23.;
@@ -43,12 +75,16 @@ impl Widget for PivotTable {
                 } else {
                     (r.width * 0.3).min(s.s8 * 11.)
                 },
-                if stack { step * 4. } else { r.bottom() - y },
+                if stack {
+                    step * 4.
+                } else {
+                    (r.bottom() - y).min((step * 2. + s.s2) * 4.)
+                },
             );
             if stack {
                 y += self.shelf.height + s.s2
             } else {
-                x += self.shelf.width + s.s5
+                x += self.shelf.width + s.s4
             }
             let lane_h = if stack {
                 step
@@ -112,9 +148,14 @@ impl Widget for PivotTable {
         } else {
             self.shown.len()
         };
+        let min = if c.compact || drill || self.measures() > 1 {
+            s.s8 * 3.
+        } else {
+            s.s8 * 2. + s.s3
+        };
         self.room = (
             ((body.height - step) / height).floor().max(1.) as usize,
-            ((body.width - gutter) / (s.s8 * 3.)).floor().max(1.) as usize,
+            ((body.width - gutter) / min).floor().max(1.) as usize,
         );
         self.room.1 = self.room.1.min(cols.max(1));
         self.first.0 = self.first.0.min(rows.saturating_sub(self.room.0));
@@ -158,7 +199,9 @@ impl Widget for PivotTable {
                     format!("{prefix}{name}"),
                 );
                 for k in self.first.1..(self.first.1 + self.room.1).min(cols) {
-                    let text = self.read((i, k)).map_or_else(|| "—".into(), number);
+                    let text = self
+                        .read((i, k))
+                        .map_or_else(|| "—".into(), |n| self.number(n));
                     self.hits.add(
                         Cell((i, k)),
                         R::new(x + gutter + (k - self.first.1) as f32 * w, y, w - gap, h),
@@ -228,8 +271,7 @@ impl Widget for PivotTable {
         let f = t.type_scale;
         let s = t.spacing;
         let r = self.hits.bounds;
-        a.push_clip(r);
-        a.fill_rect(r, p.surface);
+        self.hits.start_frame(a, t);
         let drill = !self.drill.is_empty();
         let stat = ["Sum", "Average", "Count"][self.stat];
         let title = if drill {
@@ -260,14 +302,31 @@ impl Widget for PivotTable {
             false,
         );
         if self.hits.loading {
-            empty(a, self.body, t, true, "");
-            a.pop_clip();
+            let y = self.title.bottom() + s.touch_gap;
+            empty(
+                a,
+                R::new(r.x, y, r.width, (r.bottom() - y).max(0.)),
+                t,
+                true,
+                "",
+            );
+            self.hits.end_frame(a, t);
             return;
         }
         if drill {
             self.source_rows(a, c)
         } else if self.shown.is_empty() {
-            empty(a, self.body, t, false, "No matching records")
+            empty(
+                a,
+                self.body,
+                t,
+                false,
+                if self.filter.is_empty() {
+                    "No records yet"
+                } else {
+                    "No matching records"
+                },
+            )
         } else if self.axes[2].is_empty() {
             empty(a, self.body, t, false, "Move a field to Values")
         } else {
@@ -324,26 +383,13 @@ impl Widget for PivotTable {
                         .unwrap_or_default();
                     let bg = if self.chip == Some(field) {
                         p.selected
+                    } else if self.hits.hover == Some(hit.key) {
+                        p.press
                     } else {
-                        p.surface.mix(
-                            data_color(t, lane),
-                            if self.hits.hover == Some(hit.key) {
-                                0.26
-                            } else {
-                                0.13
-                            },
-                        )
+                        p.hover
                     };
                     round(a, b, t.radii.md, bg);
-                    for u in [s.s2, s.s3] {
-                        for v in [-s.s1, 0., s.s1] {
-                            a.fill_circle(
-                                P::new(b.x + u, b.center().y + v),
-                                t.border_width(),
-                                ink(t, lane),
-                            )
-                        }
-                    }
+                    a.fill_circle(P::new(b.x + s.s3, b.center().y), s.s1, data_color(t, lane));
                     line_label(
                         a,
                         R::new(b.x + s.s5, b.y, b.width - s.s6, b.height),
@@ -367,11 +413,11 @@ impl Widget for PivotTable {
                 }
                 Header(k) => {
                     let sorting = self.sort.filter(|&(j, _)| j == k);
-                    let label = R::new(b.x, b.y, b.width - s.s5, b.height);
+                    let label = R::new(b.x, b.y, b.width - s.s4, b.height);
                     right(a, label, &self.heading(k), f.label, p.text);
                     glyph(
                         a,
-                        R::new(label.right(), b.y, s.s5, b.height),
+                        R::new(label.right(), b.y, s.s4, b.height),
                         match sorting {
                             Some((_, true)) => I::ArrowDown,
                             Some(_) => I::ArrowUp,
@@ -398,7 +444,7 @@ impl Widget for PivotTable {
                             p.text,
                         )
                     }
-                    let offset = if i == 0 { 0. } else { s.s5 };
+                    let offset = if i == 0 { s.s2 } else { s.s5 };
                     line_label(
                         a,
                         R::new(title.x + offset, b.y, title.width - offset, b.height),
@@ -418,29 +464,39 @@ impl Widget for PivotTable {
                 }
                 Cell((i, k)) => {
                     if let Some(n) = self.read((i, k)) {
-                        let col = data_color(t, k % self.measures());
-                        let value = (n.abs()
-                            / self.scale[k % self.measures()].max(f64::MIN_POSITIVE))
-                            as f32;
-                        if self.bars {
-                            let track = R::new(b.x, b.bottom() - s.s1, b.width, s.s1);
-                            round(a, track, t.radii.sm, p.border_subtle);
-                            let w = value * b.width;
-                            round(
-                                a,
-                                R::new(
-                                    if n < 0. { track.right() - w } else { track.x },
-                                    track.y,
-                                    w,
-                                    track.height,
-                                ),
-                                t.radii.sm,
-                                col,
-                            )
-                        } else {
-                            round(a, b, t.radii.sm, p.surface.mix(col, value * 0.26))
+                        let total = i == 0 || self.is_total(k);
+                        if !total {
+                            let col = data_color(t, k % self.measures());
+                            let value = (n.abs()
+                                / self.scale[k % self.measures()].max(f64::MIN_POSITIVE))
+                                as f32;
+                            if self.bars {
+                                let track = R::new(b.x, b.bottom() - s.s1, b.width, s.s1);
+                                round(a, track, t.radii.sm, p.border_subtle);
+                                let w = value * b.width;
+                                round(
+                                    a,
+                                    R::new(
+                                        if n < 0. { track.right() - w } else { track.x },
+                                        track.y,
+                                        w,
+                                        track.height,
+                                    ),
+                                    t.radii.sm,
+                                    col,
+                                )
+                            } else {
+                                round(a, b, t.radii.sm, p.surface.mix(col, value * 0.26))
+                            }
                         }
-                        right(a, pad(b, s.s1), &number(n), f.copy, p.text)
+                        weighted_right(
+                            a,
+                            pad(b, s.s1),
+                            &self.number(n),
+                            f.copy,
+                            if total { SemiBold } else { Medium },
+                            p.text,
+                        )
                     } else {
                         right(a, pad(b, s.s1), "—", f.copy, p.muted)
                     }
@@ -486,14 +542,7 @@ impl Widget for PivotTable {
             )
         }
         self.hits.overlay(a, c);
-        a.pop_clip()
-    }
-}
-fn number(n: f64) -> String {
-    if n.fract() == 0. {
-        n.to_string()
-    } else {
-        format!("{n:.2}")
+        self.hits.end_frame(a, t)
     }
 }
 impl PivotTable {

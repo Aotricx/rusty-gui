@@ -6,22 +6,33 @@ impl DataGrid {
         let mut labels = vec![
             "Ascending",
             "Descending",
-            "Group rows",
-            "Filter",
-            "Freeze through",
-            "Hide column",
+            "",
+            if self.group.is_some() {
+                "Ungroup"
+            } else {
+                "Group rows"
+            },
         ];
         if !self.fold.is_empty() {
             labels.push("Expand all")
         }
-        if self.group.is_some() {
-            labels[2] = "Ungroup"
-        }
+        labels.push("Filter");
         if self.filter.is_some() {
             labels.push("Clear filter")
         }
-        if self.pin > 0 {
+        labels.push("");
+        if !self.layout.cards
+            && self.order.len() > 1
+            && k + 1 != self.pin
+            && k + 1 < self.order.len()
+        {
+            labels.push("Freeze through")
+        }
+        if !self.layout.cards && self.layout.pin > 0. {
             labels.push("Unfreeze")
+        }
+        if self.order.len() > 1 {
+            labels.push("Hide column")
         }
         if self.order.len() < self.headers.len() {
             labels.push("Show all")
@@ -69,6 +80,9 @@ impl DataGrid {
         }
     }
     fn write(&mut self, (id, k): Pos, v: String, save: bool) {
+        if self.kinds[k] == CellKind::Status {
+            self.statuses.add(&v)
+        }
         let row = &mut self.rows[id];
         if row.len() <= k {
             row.resize(k + 1, String::new())
@@ -210,6 +224,7 @@ impl DataGrid {
                         self.select((r, j), false);
                         self.edit()
                     }
+                    ClearFilter => self.column("Clear filter"),
                     Back => self.detail = false,
                     Options if !self.order.is_empty() => self.menu(k, pos),
                     Next | Previous => {
@@ -280,7 +295,11 @@ impl DataGrid {
                     Key::ArrowDown if m.alt => {
                         self.menu(
                             k,
-                            self.hits.rect(Menu(k)).unwrap_or(self.hits.bounds).center(),
+                            self.hits
+                                .rect(Menu(k))
+                                .or_else(|| self.hits.rect(Options))
+                                .unwrap_or(self.hits.bounds)
+                                .center(),
                         );
                         return feedback();
                     }
@@ -311,7 +330,9 @@ impl DataGrid {
                     Key::PageDown => (r + cap, k),
                     Key::PageUp => (r.saturating_sub(cap), k),
                     Key::Enter => {
-                        if c.compact && !self.detail {
+                        if self.lines.is_empty() && self.filter.is_some() {
+                            self.column("Clear filter")
+                        } else if c.compact && !self.detail {
                             self.detail = !self.visible.is_empty()
                         } else {
                             self.edit()
@@ -359,7 +380,7 @@ impl DataGrid {
     }
     fn submit(&mut self, v: String) {
         if self.filtering {
-            self.filter = Some((self.order[self.active], v.to_lowercase()));
+            self.filter = (!v.is_empty()).then(|| (self.order[self.active], v.to_lowercase()));
             self.filtering = false;
             self.rebuild()
         } else {

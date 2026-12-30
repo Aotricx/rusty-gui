@@ -471,3 +471,246 @@ fn values_have_independent_subtotals_and_drill_records() {
     h.click_on("A · East · Sales · 16").unwrap();
     assert_eq!(h.widget.drill_indices(), [0]);
 }
+
+#[test]
+fn column_menu_leaves_the_header_exposed_and_offers_only_available_actions() {
+    let mut h = host(grid().frozen(0));
+    let anchor = h
+        .accessibility_tree()
+        .find_by_name("Team options")
+        .unwrap()
+        .bounds;
+    h.click_on("Team options").unwrap();
+    let tree = h.accessibility_tree();
+    assert!(tree.find_by_name("Ascending").unwrap().bounds.y > anchor.bottom());
+    assert!(tree.find_by_name("Unfreeze").is_none());
+    assert!(h.audit().is_empty());
+}
+#[test]
+fn an_empty_slot_cannot_be_cleared_or_moved() {
+    let mut h = host(rota());
+    h.click_on("Shift actions").unwrap();
+    let tree = h.accessibility_tree();
+    for name in ["Undo change", "Clear shift", "Move shift"] {
+        assert!(tree.find_by_name(name).is_none(), "{name}")
+    }
+}
+#[test]
+fn filtering_to_an_empty_grid_offers_a_direct_way_back() {
+    let mut h = host(grid());
+    h.click_on("Team options").unwrap();
+    h.click_on("Filter").unwrap();
+    h.type_text("West");
+    h.press_key(Key::Enter);
+    h.click_on("Clear filter").unwrap();
+    assert_eq!(h.widget.visible_rows(), 3)
+}
+#[test]
+fn records_display_grouped_numbers_and_calendar_dates_but_copy_raw_values() {
+    let mut h = host(
+        DataGrid::new(["Paid", "Due"], [["-12345.67", "2027-04-01"]])
+            .with_kinds([CellKind::Number, CellKind::Date]),
+    );
+    let a = point(&mut h, "Paid · -12,345.67");
+    let b = point(&mut h, "Due · 1 Apr 2027");
+    drag(&mut h, a, b);
+    assert_eq!(h.widget.tsv(), "-12345.67\t2027-04-01");
+}
+#[test]
+fn sheet_rounds_only_the_display_and_respects_a_chosen_format() {
+    let mut h = host(FormulaSheet::new([["106.875", "=A1*8", "0.5"]]));
+    assert_eq!(h.widget.result(0, 0), "106.88");
+    assert_eq!(h.widget.result(0, 1), "855");
+    h.click_on("C1 · 0.5").unwrap();
+    h.click_on("Number format").unwrap();
+    h.click_on("Percent").unwrap();
+    assert_eq!(h.widget.result(0, 2), "50.0%")
+}
+#[test]
+fn row_totals_drill_across_columns_and_can_be_hidden() {
+    let mut h = host(PivotTable::new([
+        ("Art", "East", 1160.),
+        ("Art", "West", 90.),
+        ("Ops", "West", 3.),
+    ]));
+    h.click_on("Art · Total · 1,250").unwrap();
+    assert_eq!(h.widget.drill_indices(), [0, 1]);
+    h.press_key(Key::Escape);
+    h.click_on("Pivot settings").unwrap();
+    h.click_on("Hide row totals").unwrap();
+    assert!(
+        h.accessibility_tree()
+            .find_by_name("Art · Total · 1,250")
+            .is_none()
+    );
+}
+#[test]
+fn an_updated_json_field_also_announces_the_previous_value() {
+    let mut h = host(JsonInspector::parse(r#"{"qty":48}"#).unwrap());
+    h.widget.update(r#"{"qty":49}"#).unwrap();
+    h.layout();
+    let tree = h.accessibility_tree();
+    let row = tree.find_by_name("qty · 49").unwrap();
+    assert!(
+        row.description
+            .as_deref()
+            .is_some_and(|s| s.contains("was 48"))
+    )
+}
+
+#[test]
+fn category_colors_remain_distinct_after_sorting() {
+    let mut h = host(
+        DataGrid::new(["Status"], [["Ready"], ["Packing"], ["Review"]])
+            .with_kinds([CellKind::Status])
+            .with_status_color("Ready", 2),
+    );
+    let colors = |h: &mut HeadlessHost<DataGrid>| {
+        let scene = h.record_scene();
+        ["Ready", "Packing", "Review"].map(|name| {
+            scene
+                .commands
+                .iter()
+                .find_map(|cmd| match &cmd.primitive {
+                    scene::Primitive::TextRun(run) if run.text == name => Some(run.color),
+                    _ => None,
+                })
+                .unwrap()
+        })
+    };
+    let before = colors(&mut h);
+    assert_ne!(before[0], before[1]);
+    assert_ne!(before[0], before[2]);
+    assert_ne!(before[1], before[2]);
+    h.click_on("Sort Status").unwrap();
+    assert_eq!(colors(&mut h), before);
+}
+#[test]
+fn role_colors_follow_source_order_unless_the_caller_assigns_a_slot() {
+    let mut h = host(
+        rota()
+            .with_open(["Gallery", "Cafe"])
+            .with_role_color("Cafe", 5),
+    );
+    let scene = h.record_scene();
+    let t = Theme::default_dark();
+    for (name, index) in [
+        ("Ada · Mon · Desk", 0),
+        ("Jo · Tue · Shop", 1),
+        ("Open · Mon · Gallery", 2),
+        ("Open · Tue · Cafe", 5),
+    ] {
+        let pos = point(&mut h, name);
+        assert!(scene.commands.iter().any(|cmd|matches!(&cmd.primitive,scene::Primitive::Quad(q)
+            if q.bounds.contains_half_open(pos)&&q.fill==t.palette.surface.mix(data_color(&t,index),0.16))),"{name}")
+    }
+}
+#[test]
+fn caller_number_formats_win_without_rewriting_source_values() {
+    let fmt = |n: f64| format!("€{n:.3}");
+    let mut h = host(
+        DataGrid::new(["Price"], [["1234.125"]])
+            .with_kinds([CellKind::Number])
+            .with_number_formatter(fmt),
+    );
+    point(&mut h, "Price · €1234.125");
+    assert_eq!(h.widget.tsv(), "1234.125");
+    let sheet = FormulaSheet::new([["1234.125"]]).with_number_formatter(fmt);
+    assert_eq!(sheet.result(0, 0), "€1234.125");
+    let mut p = host(PivotTable::new([("A", "B", 1234.125)]).with_number_formatter(fmt));
+    point(&mut p, "A · Total · €1234.125");
+}
+#[test]
+fn totals_weight_average_by_record_and_avoid_duplicate_total_columns() {
+    let mut h = host(
+        PivotTable::new([("A", "East", 3.), ("A", "East", 6.), ("A", "West", 12.)])
+            .with_row_totals(false),
+    );
+    assert_eq!(h.widget.aggregate("A", "Total"), None);
+    for tool in ["Show row totals", "Average"] {
+        h.click_on("Pivot settings").unwrap();
+        h.click_on(tool).unwrap();
+    }
+    assert_eq!(h.widget.aggregate("A", "Total"), Some(7.));
+    h.widget.assign(1, 3);
+    h.layout();
+    assert_eq!(
+        h.accessibility_tree()
+            .iter()
+            .filter(|n| n.label == "Sort Total")
+            .count(),
+        1
+    );
+}
+#[test]
+fn a_bottom_field_opens_the_menu_above_it() {
+    let mut h = HeadlessHost::new(
+        DataGrid::new((1..=12).map(|i| i.to_string()), [["Order"; 12]]),
+        Theme::default_light(),
+        390,
+        740,
+        2.,
+        true,
+    );
+    h.layout();
+    h.click_on("Order").unwrap();
+    let trigger = h
+        .accessibility_tree()
+        .find_by_name("9 options")
+        .unwrap()
+        .bounds;
+    h.click_on("9 options").unwrap();
+    assert!(
+        h.accessibility_tree()
+            .find_by_name("Hide column")
+            .unwrap()
+            .bounds
+            .bottom()
+            < trigger.y
+    );
+    assert!(h.audit().is_empty());
+}
+
+#[test]
+fn removing_the_column_field_keeps_comparison_bars_for_the_remaining_measure() {
+    let mut h = host(PivotTable::new([
+        ("Art", "East", 12.),
+        ("Books", "West", 18.),
+    ]));
+    h.widget.assign(1, 3);
+    h.layout();
+    let cell = h
+        .accessibility_tree()
+        .find_by_name("Art · Total · 12")
+        .unwrap()
+        .bounds;
+    let blue = data_color(&Theme::default_dark(), 0);
+    assert!(h.record_scene().commands.iter().any(|cmd| {
+        matches!(&cmd.primitive, scene::Primitive::Quad(q)
+            if cell.contains_half_open(q.bounds.center()) && q.fill == blue)
+    }));
+}
+
+#[test]
+fn entering_a_shift_leaves_the_next_days_hours_visible() {
+    let mut h = host(ShiftBoard::new(
+        ["Jo"],
+        ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"],
+        [["", "08:00-16:00 Desk", "", "", "", "", ""]],
+    ));
+    let neighbor = h
+        .accessibility_tree()
+        .find_by_name("Jo · Tue · Desk")
+        .unwrap()
+        .bounds;
+    h.click_on("Jo · Mon · Free").unwrap();
+    let edit = h
+        .accessibility_tree()
+        .find_by_name("Hours and role")
+        .unwrap()
+        .bounds;
+    assert!(edit.intersection(&neighbor).is_none());
+    h.type_text("09:00-14:00 Gallery");
+    h.press_key(Key::Enter);
+    assert_eq!(h.widget.hours(0), 13.);
+}

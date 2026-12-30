@@ -18,6 +18,9 @@ impl FormulaSheet {
             < (c.control_height() + c.theme.spacing.touch_gap) * tools.len() as f32
         {
             tools.truncate(4)
+        } else {
+            tools.insert(6, "");
+            tools.insert(4, "")
         }
         self.hits.popup(p, tools)
     }
@@ -138,7 +141,10 @@ impl FormulaSheet {
                             Key::Character('c') if m.meta || m.ctrl => self.copy(),
                             Key::Character('v') if m.meta || m.ctrl => self.clipboard(),
                             Key::Character('z') if m.meta || m.ctrl => self.undo(),
-                            Key::Character('m') => self.tools(self.bar.center(), c),
+                            Key::Character('m') => self.tools(
+                                self.hits.rect(More).unwrap_or(self.hits.bounds).center(),
+                                c,
+                            ),
                             Key::Enter => self.edit(),
                             Key::Delete | Key::Backspace => self.apply("Clear"),
                             Key::Escape => {

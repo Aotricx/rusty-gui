@@ -51,6 +51,8 @@ pub struct FormulaSheet {
     room: Pos,
     fill: Option<Pos>,
     formats: HashMap<Pos, Format>,
+    styled: HashMap<usize, bool>,
+    formatter: Option<NumberFormatter>,
     history: Vec<Transaction>,
     bar: R,
     completion: R,
@@ -85,11 +87,31 @@ impl FormulaSheet {
             room: (1, 1),
             fill: None,
             formats: HashMap::new(),
+            styled: HashMap::new(),
+            formatter: None,
             history: vec![],
             bar: R::ZERO,
             completion: R::ZERO,
             body: R::ZERO,
         }
+    }
+    /// Emphasize a zero-based row of column headings.
+    pub fn with_heading_row(mut self, row: usize) -> Self {
+        self.styled.insert(row, false);
+        self
+    }
+    /// Emphasize a zero-based totals row with a rule above it.
+    pub fn with_total_row(mut self, row: usize) -> Self {
+        self.styled.insert(row, true);
+        self
+    }
+    /// Override the general display format without changing the precision used in formulas.
+    pub fn with_number_formatter(
+        mut self,
+        format: impl Fn(f64) -> String + Send + Sync + 'static,
+    ) -> Self {
+        self.formatter = Some(Box::new(format));
+        self
     }
     /// Raw cells, including formulas.
     pub fn rows(&self) -> &[Vec<String>] {
@@ -106,7 +128,11 @@ impl FormulaSheet {
             Some(Format::Currency) => format!("${n:.2}"),
             Some(Format::Percent) => format!("{:.1}%", n * 100.),
             Some(Format::Decimal) => format!("{n:.2}"),
-            _ => val,
+            _ => match &self.formatter {
+                Some(format) => format(n),
+                None if val.contains('.') => decimal(n),
+                None => val,
+            },
         }
     }
     /// Display a skeleton until loading completes.

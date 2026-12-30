@@ -9,7 +9,7 @@ impl Widget for JsonInspector {
         ))
     }
     fn layout(&mut self, r: R, c: &UiContext) -> LayoutNode {
-        self.hits.begin(r);
+        let r = self.hits.begin(r, c);
         let t = c.theme;
         let s = t.spacing;
         let h = c.control_height();
@@ -106,7 +106,7 @@ impl Widget for JsonInspector {
                     info.states.expanded = (item.end > i + 1).then_some(item.expanded);
                     info.states.selected = Some(self.range().contains(&i));
                     if item.changed {
-                        info.description = Some("Changed".into())
+                        info.description = Some(item.change_label())
                     }
                 }
             }
@@ -119,11 +119,10 @@ impl Widget for JsonInspector {
         let s = t.spacing;
         let f = t.type_scale;
         let r = self.hits.bounds;
-        a.push_clip(r);
-        a.fill_rect(r, p.surface);
+        self.hits.start_frame(a, t);
         if self.hits.loading {
             empty(a, r, t, true, "");
-            a.pop_clip();
+            self.hits.end_frame(a, t);
             return;
         }
         for hit in &self.hits.items {
@@ -207,7 +206,7 @@ impl Widget for JsonInspector {
             }
         }
         self.hits.overlay(a, c);
-        a.pop_clip()
+        self.hits.end_frame(a, t)
     }
     fn handle_event(&mut self, e: &Event, c: &UiContext) -> EventResponse {
         self.event(e, c)
@@ -281,7 +280,12 @@ impl JsonInspector {
         let size = f.copy;
         let suffix = if n.kind <= 1 { "" } else { ":" };
         let name = format!("{key}{suffix}");
-        let available = (b.right() - x - s.s6).max(0.);
+        let available = (b.right() - x - s.s2).max(0.);
+        let note = n.changed.then(|| n.change_label());
+        let available = available
+            - note.as_ref().map_or(0., |text| {
+                (width(text, f.label) + s.s4).min(available * 0.35)
+            });
         let w = (width(&name, size) + s.s1).min(if n.chunk { available } else { available * 0.55 });
         let mark = self.matches.binary_search(&i).is_ok();
         let highlight = p.surface.mix(data_color(t, 4), 0.27);
@@ -290,7 +294,9 @@ impl JsonInspector {
             (
                 &n.value,
                 if n.kind < 2 { p.muted } else { ink(t, n.kind) },
-                (available - w - s.s1).max(0.),
+                (available - w - s.s1)
+                    .max(0.)
+                    .min(width(&n.value, size) + s.s1),
             ),
         ] {
             let part = R::new(x, b.y, space, b.height);
@@ -310,13 +316,16 @@ impl JsonInspector {
             line_label(a, part, text, size, Medium, col, false);
             x += space + s.s1
         }
-        if n.changed {
-            glyph(
+        if let Some(note) = note {
+            x += s.s2;
+            line_label(
                 a,
-                R::new(b.right() - s.s6, b.y, s.s6, b.height),
-                I::Circle,
-                t,
-                ink(t, 4),
+                R::new(x, b.y, (b.right() - x - s.s1).max(0.), b.height),
+                &note,
+                f.label,
+                Regular,
+                p.muted,
+                false,
             )
         }
     }
