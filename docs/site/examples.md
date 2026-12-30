@@ -25,6 +25,8 @@ caption: The sound studio cut.
 
 ## Start here
 
+[Two complete windows](first-windows.md) walks through a profile form with a confirmation dialog and a live dashboard with 10,000 readings.
+
 ```video
 name: hello
 alt: The hello example: typing a name, pressing Say hello and switching appearance

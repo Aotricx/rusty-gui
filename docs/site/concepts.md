@@ -202,7 +202,7 @@ Menus, popovers, tooltips, sheets and dialogs register with a `LayerStack`. Esca
 
 ## Async work
 
-Work that takes time runs on a thread of its own, so the window never waits. It sends its result through a `WindowHandle`, and the result arrives as an event:
+On desktop, work that takes time runs on a thread of its own, so the window never waits. It sends its result through a `WindowHandle`, and the result arrives as an event:
 
 ```rust,no_run
 use rusty_gui::{platform::WindowHandle, prelude::*};
@@ -228,3 +228,5 @@ fn main() -> Result<(), String> {
 ```
 
 When there is more of this than one line can take, let messages carry it. `ReactiveApp::update` is then the only place that changes the state, returns a `Task` for work that finishes later, and `subscription` describes streams of events such as timers. Tests replace the clock with a fake one and step it by hand, so timing is deterministic. [Messages, tasks and ready controls](../AI-GUIDE.md#recipe-3-messages-tasks-and-ready-controls) shows how a `WindowRoot` drives it. The [builder's guide](../AI-GUIDE.md#deterministic-async-tests-testscheduler) shows the pattern.
+
+In a browser, `std::thread::spawn` is unavailable. The [browser runtime](../PORTABLE-RUNTIME.md) runs `Task::blocking` on the browser thread. Keep that work short. Use asynchronous services or a Web Worker for slow operations.
