@@ -177,6 +177,24 @@ fn project() -> GanttPlanner {
     .unwrap()
 }
 #[test]
+fn moving_a_task_announces_its_new_date_without_reading_each_follower() {
+    let mut h = host(project().with_calendar(SimpleDate::new(2027, 4, 1).unwrap(), 0));
+    h.press_key(Key::Tab);
+    let before = h.accessibility_tree();
+    h.press_key(Key::ArrowRight);
+    let after = h.accessibility_tree();
+    assert_eq!(h.widget.tasks()[1].start, 5);
+    let mut spoken = diff_trees(&before, &after)
+        .into_iter()
+        .filter_map(|change| match change {
+            AccessibilityChange::Announcement { text, .. } => Some(text),
+            _ => None,
+        });
+    let message = spoken.next().expect("the new start date");
+    assert!(message.contains("Build") && message.contains("2027-04-02"));
+    assert!(spoken.next().is_none());
+}
+#[test]
 fn snapped_drag_moves_followers_before_release_and_escape_reverts() {
     audit(project);
     let mut h = host(project());
