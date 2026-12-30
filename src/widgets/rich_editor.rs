@@ -156,8 +156,8 @@ pub struct RichTextEditor {
     /// Which letter the caret belongs to at a place where two directions meet.
     side: (Pos, Affinity),
     preedit: Option<(String, Option<Range<usize>>)>,
-    /// The composition took the place of selected text, which comes back when it is given up.
-    composed_over: Option<Selection>,
+    /// Replacement target and layout copy, only when composing over existing text or elsewhere.
+    composed_over: Option<(Selection, Box<Editor>)>,
     suggest: Option<Suggest>,
     popup: Rect,
     suggest_dismissed: Option<(usize, usize)>,
@@ -455,8 +455,11 @@ impl RichTextEditor {
     fn geo_stamp(&self, ctx: &UiContext<'_>) -> (u64, u32, u32, bool, u64, u64) {
         let mut composed = DefaultHasher::new();
         if let Some((text, _)) = &self.preedit {
-            let at = self.editor.selection().head;
+            let at = self.display_editor().selection().head;
             (text, at.block, at.offset).hash(&mut composed);
+            if let Some((target, _)) = self.preview() {
+                (target.end().block, target.end().offset).hash(&mut composed);
+            }
         }
         (
             self.editor.revision(),
@@ -527,11 +530,11 @@ impl RichTextEditor {
         let t = ctx.theme;
         let s = &t.spacing;
         let width = self.content.width.max(1.);
-        let caret = self.editor.selection().head;
+        let caret = self.display_editor().selection().head;
         let preedit = self.preedit.as_ref().map(|p| p.0.clone());
         let step = s.s5;
         let gutter = s.s6;
-        let doc = self.editor.doc();
+        let doc = self.display_editor().doc();
         let mut y = 0.;
         let mut counters = [0usize; 6];
         let mut prev: Option<&Block> = None;
@@ -751,13 +754,13 @@ impl RichTextEditor {
         Point::new(self.content.x, self.content.y - self.scroll_y)
     }
     fn disp(&self, block: usize, offset: usize) -> usize {
-        match (&self.preedit, self.editor.selection().head) {
+        match (&self.preedit, self.display_editor().selection().head) {
             (Some(p), c) if c.block == block && offset > c.offset => offset + p.0.len(),
             _ => offset,
         }
     }
     fn undisp(&self, block: usize, offset: usize) -> usize {
-        match (&self.preedit, self.editor.selection().head) {
+        match (&self.preedit, self.display_editor().selection().head) {
             (Some(p), c) if c.block == block && offset > c.offset => {
                 if offset <= c.offset + p.0.len() {
                     c.offset
@@ -775,10 +778,7 @@ impl RichTextEditor {
             return Some(Rect::new(g.text_x, g.y, width, g.height));
         };
         let mut off = self.disp(pos.block, pos.offset);
-        if let (Some(p), true) = (
-            &self.preedit,
-            pos.block == self.editor.selection().head.block && pos == self.editor.selection().head,
-        ) {
+        if let (Some(p), true) = (&self.preedit, pos == self.display_editor().selection().head) {
             off = pos.offset + p.1.as_ref().map_or(p.0.len(), |r| r.end.min(p.0.len()));
         }
         let affinity = if self.side.0 == pos {
@@ -828,7 +828,12 @@ impl RichTextEditor {
     }
     /// The place of a byte of the text shown for `block`.
     fn pos_in(&self, block: usize, byte: usize) -> Pos {
-        let len = self.editor.doc().blocks.get(block).map_or(0, Block::len);
+        let len = self
+            .display_editor()
+            .doc()
+            .blocks
+            .get(block)
+            .map_or(0, Block::len);
         Pos::new(block, self.undisp(block, byte).min(len))
     }
     fn runs_left(&self, block: usize) -> bool {
@@ -887,7 +892,7 @@ impl RichTextEditor {
     }
     fn reveal(&mut self, ctx: &UiContext<'_>) {
         let width = ctx.theme.focus_width * 0.75;
-        if let Some(c) = self.caret_rect(self.editor.selection().head, width) {
+        if let Some(c) = self.caret_rect(self.display_editor().selection().head, width) {
             let h = uncovered(self.content).height;
             if c.y < self.scroll_y {
                 self.scroll_y = c.y;
@@ -1341,7 +1346,7 @@ impl Widget for RichTextEditor {
         c.push_clip(self.content);
         let seen = c.current_clip();
         let o = self.origin();
-        let sel = self.editor.selection();
+        let sel = self.display_editor().selection();
         let (sa, sb) = (sel.start(), sel.end());
         if ctx.is_focused(self.id) && crate::input::marks::wanted() {
             let at = |pos| {
@@ -1357,7 +1362,7 @@ impl Widget for RichTextEditor {
                 });
             }
         }
-        if self.editor.doc().is_blank()
+        if self.display_editor().doc().is_blank()
             && !self.placeholder.is_empty()
             && self.preedit.is_none()
             && !self.reader
@@ -1372,7 +1377,7 @@ impl Widget for RichTextEditor {
         }
         let view_top = self.scroll_y;
         let view_bottom = self.scroll_y + self.view_h();
-        let doc = self.editor.doc();
+        let doc = self.display_editor().doc();
         for (i, g) in self.geo.iter().enumerate() {
             if g.y + g.height < view_top || g.y > view_bottom {
                 continue;
@@ -1702,7 +1707,7 @@ impl Widget for RichTextEditor {
         let focused = ctx.is_focused(self.id);
         let before = (
             self.editor.revision(),
-            self.editor.selection(),
+            self.composition_target(None),
             self.preedit.clone(),
         );
         let mut response = EventResponse::HANDLED_REPAINT;
@@ -1867,42 +1872,37 @@ impl Widget for RichTextEditor {
                 if clean.is_empty() {
                     return EventResponse::IGNORED;
                 }
-                self.preedit = None;
-                self.composed_over = None;
-                self.editor.insert_text(&clean);
+                if self.is_composing() {
+                    self.commit_preedit(&clean, None);
+                } else {
+                    self.editor.insert_text(&clean);
+                }
                 self.goal_x = None;
             }
             Event::Ime(ime) if focused => match ime {
                 ImeEvent::Start => {
                     self.preedit.get_or_insert_with(|| (String::new(), None));
-                    if !self.editor.selection().is_collapsed() {
-                        self.composed_over = Some(self.editor.selection());
-                        self.editor.backspace();
-                    }
                 }
                 ImeEvent::Preedit {
                     text,
                     selection,
                     replacement,
                 } => {
-                    // The words it takes the place of are gone until the composition is given up.
-                    if let (Some(r), false) = (replacement, self.composed_over.is_some()) {
-                        let before = self.editor.selection();
-                        self.editor.replace_flat(r.clone(), "");
-                        if !self.editor.selection().is_collapsed() {
-                            self.composed_over = Some(before);
-                            self.editor.backspace();
+                    if text.is_empty() {
+                        self.cancel_preedit();
+                    } else {
+                        let target = self.composition_target(replacement.clone());
+                        if target.is_collapsed() && target == self.editor.selection() {
+                            self.composed_over = None;
+                        } else if self.preview().map(|(s, _)| s) != Some(target) {
+                            let view = self.editor.preview(target);
+                            self.composed_over = Some((target, Box::new(view)));
                         }
+                        self.preedit = Some((text.clone(), selection.clone()));
                     }
-                    self.preedit = (!text.is_empty()).then(|| (text.clone(), selection.clone()));
                 }
                 ImeEvent::Commit { text, replacement } => {
-                    self.preedit = None;
-                    self.composed_over = None;
-                    match replacement {
-                        Some(r) => self.editor.replace_flat(r.clone(), text),
-                        None => self.editor.insert_text(text),
-                    }
+                    self.commit_preedit(text, replacement.clone());
                 }
                 ImeEvent::End => self.settle_preedit(),
                 ImeEvent::Cancel => self.cancel_preedit(),
@@ -1940,7 +1940,7 @@ impl Widget for RichTextEditor {
         }
         let after = (
             self.editor.revision(),
-            self.editor.selection(),
+            self.composition_target(None),
             self.preedit.clone(),
         );
         if after != before {
@@ -1963,7 +1963,8 @@ impl Widget for RichTextEditor {
             doc.flat_offset(s.start())..doc.flat_offset(s.end()),
         );
         crate::input::set_ime_kind(crate::input::TextKind::Prose);
-        let r = self.caret_rect(s.head, ctx.theme.focus_width * 0.75)?;
+        let head = self.display_editor().selection().head;
+        let r = self.caret_rect(head, ctx.theme.focus_width * 0.75)?;
         let o = self.origin();
         Some(Rect::new(o.x + r.x, o.y + r.y, r.width, r.height))
     }
@@ -2218,12 +2219,34 @@ impl RichTextEditor {
             .filter_map(|r| r.intersection(&self.content))
             .collect()
     }
+    /// Direct model edits can invalidate a pending replacement.
+    fn preview(&self) -> Option<(Selection, &Editor)> {
+        let (target, view) = self.composed_over.as_ref()?;
+        (view.revision() == self.editor.revision()).then_some((*target, view))
+    }
+
+    fn display_editor(&self) -> &Editor {
+        self.preview().map_or(&self.editor, |(_, e)| e)
+    }
+
+    fn composition_target(&self, replacement: Option<Range<usize>>) -> Selection {
+        match replacement {
+            Some(r) => self.editor.flat_selection(r),
+            None => self.preview().map_or(self.editor.selection(), |(s, _)| s),
+        }
+    }
+
+    fn commit_preedit(&mut self, text: &str, replacement: Option<Range<usize>>) {
+        let target = self.composition_target(replacement);
+        self.cancel_preedit();
+        self.editor.commit_preedit(target, text);
+    }
+
     /// Who goes elsewhere in the middle of a word keeps it.
     fn settle_preedit(&mut self) {
         if let Some((text, _)) = self.preedit.take() {
             if !text.is_empty() {
-                self.composed_over = None;
-                self.editor.insert_text(&text);
+                self.commit_preedit(&text, None);
                 return;
             }
         }
@@ -2231,10 +2254,7 @@ impl RichTextEditor {
     }
     fn cancel_preedit(&mut self) {
         self.preedit = None;
-        if let Some(before) = self.composed_over.take() {
-            self.editor.undo();
-            self.editor.set_selection(before);
-        }
+        self.composed_over = None;
     }
     fn link_at(&self, pos: Pos) -> Option<String> {
         let b = self.editor.doc().blocks.get(pos.block)?;
@@ -2305,7 +2325,7 @@ impl RichTextEditor {
         if self.geo_key != Some(self.geo_stamp(ctx)) || self.geo.is_empty() {
             self.build(ctx);
         }
-        let head = self.editor.selection().head;
+        let head = self.display_editor().selection().head;
         let layout = self.geo.get(head.block).and_then(|g| g.layout.as_ref());
         if edited && layout.is_some_and(TextLayout::has_rtl) {
             // The caret stays with the letter that was typed.

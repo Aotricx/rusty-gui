@@ -892,3 +892,36 @@ fn confirming_composition_never_accepts_a_mention_or_submits() {
     h.widget.set_people(vec![]);
     assert!(h.widget.overlay_bounds().is_none());
 }
+
+#[test]
+fn composing_over_a_selection_is_one_undo_and_cancel_preserves_redo() {
+    let mut h = focused(host(
+        RichTextEditor::new().with_markdown("**old**"),
+        Theme::default_dark(),
+        false,
+    ));
+    h.dispatch(&key(Key::Character('a'), primary()));
+    let mark = Event::Ime(ImeEvent::Preedit {
+        text: "ka".into(),
+        selection: None,
+        replacement: None,
+    });
+    h.dispatch(&Event::Ime(ImeEvent::Start));
+    h.dispatch(&mark);
+    h.dispatch(&Event::Ime(ImeEvent::Commit {
+        text: "か".into(),
+        replacement: None,
+    }));
+    assert_eq!(h.widget.doc().plain_text(), "か");
+    h.dispatch(&key(Key::Character('z'), primary()));
+    assert_eq!(md(&h), "**old**");
+    assert!(!h.widget.editor().selection().is_collapsed());
+    h.widget.take_changed();
+    h.dispatch(&Event::Ime(ImeEvent::Start));
+    h.dispatch(&mark);
+    assert!(!h.widget.take_changed());
+    assert_eq!(md(&h), "**old**");
+    h.dispatch(&Event::Ime(ImeEvent::Cancel));
+    assert!(h.widget.editor_mut().redo());
+    assert_eq!(h.widget.doc().plain_text(), "か");
+}

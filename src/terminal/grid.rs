@@ -547,7 +547,9 @@ impl TerminalState {
                     n = n.saturating_sub(1);
                 }
                 if i == cursor_row {
-                    cursor_idx = Some(cells.len() + screen.x);
+                    // At the right margin the cursor still sits on the last character,
+                    // but the next output belongs just after it.
+                    cursor_idx = Some(cells.len() + screen.x + usize::from(screen.pending));
                 }
                 if i == hist_len {
                     first_live = out.len() + cells.len() / cols;
@@ -567,9 +569,8 @@ impl TerminalState {
             let mut col = 0;
             let mut placed_cursor = cursor_idx.is_none();
             let mut idx = 0;
-            let first_row = out.len();
-            let _ = first_row;
-            while idx <= cells.len() {
+            // A cursor past the last cell is placed below, after wrapping the text.
+            while idx < cells.len() {
                 if cursor_idx == Some(idx) && !placed_cursor {
                     // A wide unit under the cursor may still wrap; handled below.
                     placed_cursor = true;
@@ -593,9 +594,7 @@ impl TerminalState {
                         pending = true;
                     }
                 }
-                let Some(&(mut cell)) = cells.get(idx) else {
-                    break;
-                };
+                let mut cell = cells[idx];
                 idx += 1;
                 if cell.width == 0 {
                     continue;

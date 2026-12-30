@@ -250,3 +250,30 @@ fn two_faces_name_one_image_and_leave_the_row_in_charge() {
         }
     }
 }
+
+#[test]
+fn refreshed_rows_keep_keyboard_focus_on_the_same_command_by_key() {
+    let mut h = HeadlessHost::new(list(), Theme::default_dark(), 640, 320, 2., false);
+    h.click_on("Ada Lovelace").unwrap();
+    h.widget.was_activated();
+    h.press_key(Key::ArrowDown);
+    h.press_key(Key::Tab);
+    h.widget.set_items(vec![
+        ListRowItem::new("b", "Updated draft"),
+        ListRowItem::new("a", "Other draft"),
+    ]);
+    h.widget.set_row_actions(
+        "b",
+        [
+            ListAction::new("archive", "Archive", IconName::Archive),
+            ListAction::new("keep", "Keep", IconName::Star),
+        ],
+    );
+    h.layout();
+    h.press_key(Key::Enter);
+    assert_eq!(
+        h.widget.take_row_action(),
+        Some(("b".into(), "keep".into()))
+    );
+    assert!(!h.widget.was_activated());
+}

@@ -502,7 +502,9 @@ fn visual_deletion_honors_wrap_affinity_and_selection() {
     expected.replace_range(line.range.clone(), "");
     assert_eq!(e.text(), expected);
     e.apply(Edit::Undo, None);
+    assert_eq!(e.affinity, Affinity::Upstream);
     e.selection = Selection::caret(line.range.start);
+    e.affinity = Affinity::Downstream;
     assert!(e.apply(Edit::DeleteToLineEnd, Some(&layout)));
     assert_eq!(e.text(), expected);
     e.apply(Edit::Undo, None);

@@ -116,8 +116,15 @@ impl Accessories {
         self.hover = None;
         self.down = None;
     }
-    pub fn refresh(&mut self, items: &[ListRowItem]) {
-        self.reset();
+    pub fn refresh(&mut self, previous: &[ListRowItem], items: &[ListRowItem]) {
+        // A press belongs to the old geometry. Keyboard focus follows the row's key.
+        self.hover = None;
+        self.down = None;
+        self.focus = self.focus.and_then(|Target(i, command)| {
+            let id = &previous.get(i)?.id;
+            let row = items.iter().position(|r| !r.disabled && r.id == *id)?;
+            Some(Target(row, command))
+        });
         if !self.items.is_empty() {
             let mut old = std::mem::take(&mut self.items);
             self.avatars = 0;
@@ -219,6 +226,18 @@ impl List {
             }),
         )
     }
+    pub(super) fn reveal_command(&mut self, ctx: &UiContext<'_>) {
+        if let Some(target) = self.accessories.focus {
+            // A narrower row may now show only the overflow button.
+            let first = self.buttons(target.0, ctx).1.next().map(|(t, _)| t);
+            if target.1.is_none() || first.is_some_and(|t| t.1.is_none()) {
+                self.accessories.focus = first.filter(|t| t.1.is_none());
+            }
+            if self.accessories.focused() && ctx.is_focus_visible(self.id) {
+                self.rows.reveal(target.0);
+            }
+        }
+    }
     pub(super) fn body(&self, i: usize, ctx: &UiContext<'_>) -> Rect {
         self.buttons(i, ctx).0
     }
@@ -243,13 +262,26 @@ impl ActionList {
             self.menu = None;
         }
         let a = &mut self.list.accessories;
-        for target in [&mut a.focus, &mut a.hover, &mut a.down] {
+        for target in [&mut a.hover, &mut a.down] {
             if target.is_some_and(|t| owns(t.0)) {
                 *target = None;
             }
         }
         let info = a.items.entry(id.into()).or_default();
-        info.actions = actions.into_iter().collect();
+        let actions: Vec<_> = actions.into_iter().collect();
+        if let Some(Target(i, command)) = a.focus.filter(|t| owns(t.0)) {
+            a.focus = match command {
+                Some(j) => {
+                    let key = &info.actions[j].key;
+                    actions
+                        .iter()
+                        .position(|c| !c.disabled && c.key == *key)
+                        .map(|k| Target(i, Some(k)))
+                }
+                None => (actions.len() > 1).then_some(Target(i, None)),
+            };
+        }
+        info.actions = actions;
         info.action_ids = Some(WidgetId::next());
     }
     /// Consumes the last (row key, action key) pair. The row selection is unchanged.
