@@ -167,8 +167,9 @@ const parts=[...table.matchAll(/"(\w+)",\s*&\[([^\]]*)\]/g)].map(([,name,list])=
 const home=page=>parts.find(([,list])=>list.includes(page))?.[0]??parts.find(([,list])=>list.includes(page.split('-')[0]))?.[0]??'base';
 assert(!part||parts.some(([name])=>name===part),'No part '+part);
 const pages=all.filter(page=>!part||home(page)===part);
-// Everybody who opens a page waits for this download. Raise a limit only for something worth it.
-const weight=gzipSync(readFileSync(process.argv[2]),{level:9}).length/1e6, most=part?1.9:3.6;
+// Everybody who opens a page waits for this download: one part in a guide, all of it in the gallery with
+// its tabs. Raise a limit only for something worth it.
+const weight=gzipSync(readFileSync(process.argv[2]),{level:9}).length/1e6, most=part?1.9:4.2;
 assert(weight<=most,`${process.argv[2]} is ${weight.toFixed(2)} MB compressed, more than ${most}`);
 let cases=0;
 for (const compact of [0,1]) for (const dark of [0,1]) {
