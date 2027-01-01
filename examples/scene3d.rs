@@ -74,14 +74,14 @@ fn native_plate() {
     let theme = Theme::default_light();
     let mut host = HeadlessHost::new(scene, theme.clone(), 800, 560, 2., false);
     host.layout();
-    let draw = |s: &Scene3d| {
+    let draw = |s: &Scene3d, theme: &Theme| {
         let (backend, picture) = s
-            .render_offscreen(&theme, 2.)
+            .render_offscreen(theme, 2.)
             .unwrap_or_else(|| panic!("no image"));
         assert_ne!(backend, Backend3d::Software);
         picture
     };
-    let _first = draw(&host.widget);
+    let _first = draw(&host.widget, &theme);
     println!("First picture {:?}", start.elapsed());
     let mut turns = vec![];
     let mut picks = vec![];
@@ -90,7 +90,7 @@ fn native_plate() {
         c.orbit(c.target, 0.025, 0.);
         let start = Instant::now();
         host.widget.set_camera(c);
-        std::hint::black_box(draw(&host.widget));
+        std::hint::black_box(draw(&host.widget, &theme));
         turns.push(start.elapsed());
         for j in 0..10 {
             let start = Instant::now();
@@ -124,19 +124,21 @@ fn native_plate() {
                 .set_material(0, Material3d::Removed)
                 .unwrap_or_else(|e| panic!("{e}"));
         }
-        let gpu = draw(&host.widget);
-        let cpu = host
-            .widget
-            .render_software(&theme, 2.)
-            .unwrap_or_else(|| panic!("software"));
-        let error = gpu
-            .rgba()
-            .iter()
-            .zip(cpu.rgba())
-            .map(|(a, b)| a.abs_diff(*b) as f64)
-            .sum::<f64>()
-            / cpu.rgba().len() as f64;
-        println!("mode {mode}: mean absolute error {error}");
-        assert!(error < 4.);
+        for palette in [&theme, &Theme::default_dark()] {
+            let gpu = draw(&host.widget, palette);
+            let cpu = host
+                .widget
+                .render_software(palette, 2.)
+                .unwrap_or_else(|| panic!("software"));
+            let error = gpu
+                .rgba()
+                .iter()
+                .zip(cpu.rgba())
+                .map(|(a, b)| a.abs_diff(*b) as f64)
+                .sum::<f64>()
+                / cpu.rgba().len() as f64;
+            println!("mode {mode} {:?} mean absolute error {error}", palette.mode);
+            assert!(error < 4.);
+        }
     }
 }

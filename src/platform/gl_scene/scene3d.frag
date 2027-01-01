@@ -24,6 +24,15 @@ void main(){
     bool preview=pass==0 && material!=0;
     vec2 d=abs(mod(p/dash,5.)-2.5);
     bool mark=preview && ((d.x<0.82 && d.y<0.16)||(material==1 && d.y<0.82 && d.x<0.16));
-    bool hatch=(cap==1 && fract((p.x-p.y)/dash)<0.24)||(pass==0 && material==2 && fract((p.x+p.y)/dash)<0.21);
-    color=vec4(mark||hatch?ink(4):rgb*f,preview&&!mark?0.55:1.);
+    bool removal=pass==0 && material==2 && fract((p.x+p.y)/dash)<0.21;
+    vec3 fill=rgb*f;
+    if(cap==1){
+        float pitch=1.25*dash;
+        float phase=fract((p.x-p.y)*0.70710678/pitch+0.5);
+        float coverage=clamp(0.5+0.04*pitch-abs(phase-0.5)*pitch,0.,1.);
+        vec3 dark=min(ink(0),ink(4));
+        if(!preview && chosen==0)fill=mix(max(ink(0),ink(4)),dark,0.09);
+        fill=mix(fill,dark,0.72*coverage);
+    }
+    color=vec4(mark||removal?ink(4):fill,preview&&!mark?0.55:1.);
 }

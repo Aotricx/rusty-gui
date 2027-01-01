@@ -60,6 +60,12 @@ Use `transition` for a short turn or `face_view` to center a surface hit. Both h
 
 Alt-drag left to right to contain entire objects, or right to left to cross them. Both select through the scene. Use `region` for the same queries from your own tools. The example pairs `objects` with a keyboard-accessible list and calls `select` with the same IDs used for pointer hits.
 
+Give each face a stable ID and use it for every triangle of that face.
+Keep a map in the app from each face ID to its group, such as a hole.
+Keep the list of face IDs for each group too.
+When `pick` returns a `Kind3d::Face` hit, look up the group using `hit.target.id`.
+Pass all its face targets to `select`, keeping `hit.target.instance` so other copies stay unselected.
+
 After layout, `project` gives window coordinates and visibility. Pass a shared widget to `anchor` with a world position, a logical offset and a screen size. The view moves its leader and child together, clips to the viewport and hides the child behind opaque surfaces. Use `move_anchor` when a model changes. See the number field in the example.
 
 ## Drawing and recovery

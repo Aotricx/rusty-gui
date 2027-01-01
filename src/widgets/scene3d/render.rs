@@ -287,6 +287,34 @@ struct Raster<'a> {
     limit: u64,
 }
 impl Raster<'_> {
+    // x - y projected onto the unit diagonal gives true perpendicular distance.
+    // A 6 px theme dash gives a 7.5 px pitch and 0.6 px strokes. Fade the
+    // outer device pixel so the lines keep the same weight at fractional scale.
+    fn hatch(&mut self, i: usize, diagonal: f64, plain: bool) {
+        let s = self.s;
+        let pitch = s.dash * 1.25;
+        let phase = (diagonal * std::f64::consts::FRAC_1_SQRT_2 / pitch + 0.5).rem_euclid(1.);
+        let distance = (phase - 0.5).abs() * pitch;
+        let coverage = (0.5 + 0.04 * pitch - distance).clamp(0., 1.);
+        let bg = s.colors[0];
+        let text = s.colors[4];
+        let pixel = &mut self.pixels[i * 4..i * 4 + 3];
+        for ((v, a), b) in pixel
+            .iter_mut()
+            .zip([bg.r, bg.g, bg.b])
+            .zip([text.r, text.g, text.b])
+        {
+            let light = f64::from(a.max(b));
+            let dark = f64::from(a.min(b));
+            let fill = if plain {
+                light + 0.09 * (dark - light)
+            } else {
+                f64::from(*v)
+            };
+            *v = (fill + 0.72 * coverage * (dark - fill) + 0.5) as u8;
+        }
+    }
+
     fn put(&mut self, i: usize, c: Color, f: f64) {
         let out = &mut self.pixels[i * 4..i * 4 + 3];
         for (v, x) in out.iter_mut().zip([c.r, c.g, c.b]) {
@@ -344,10 +372,7 @@ impl Raster<'_> {
                     let mark = preview
                         && ((sign(x) < 0.82 && sign(y) < 0.16)
                             || (!removed && sign(y) < 0.82 && sign(x) < 0.16));
-                    if mark
-                        || (removed && ((x + y + 1) as f64 / s.dash).fract() < 0.21)
-                        || cap && ((x as f64 - y as f64) / s.dash).rem_euclid(1.) < 0.24
-                    {
+                    if mark || (removed && ((x + y + 1) as f64 / s.dash).fract() < 0.21) {
                         self.put(i, s.colors[4], 1.);
                     } else {
                         let index = if preview && state == 0 {
@@ -355,7 +380,13 @@ impl Raster<'_> {
                         } else {
                             1 + state
                         };
-                        self.put(i, s.colors[index], f)
+                        let plain_cap = cap && !preview && state == 0;
+                        if !plain_cap {
+                            self.put(i, s.colors[index], f);
+                        }
+                        if cap {
+                            self.hatch(i, x as f64 - y as f64, plain_cap);
+                        }
                     }
                     if preview {
                         let alpha = if mark { 1. } else { 0.55 };

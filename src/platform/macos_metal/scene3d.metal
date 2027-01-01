@@ -62,7 +62,16 @@ fragment float4 scene3_fragment(Vertex3 v [[stage_in]],constant float4 *u [[buff
     bool preview=pass==0 && material!=0;
     float2 d=abs(fmod(p/dash,float2(5.))-2.5);
     bool mark=preview && ((d.x<0.82 && d.y<0.16)||(material==1 && d.y<0.82 && d.x<0.16));
-    bool hatch=(v.cap==1 && fract((p.x-p.y)/dash)<0.24)||(pass==0 && material==2 && fract((p.x+p.y)/dash)<0.21);
+    bool removal=pass==0 && material==2 && fract((p.x+p.y)/dash)<0.21;
+    float3 fill=v.rgb*f;
+    if(v.cap==1){
+        float pitch=1.25*dash;
+        float phase=fract((p.x-p.y)*0.70710678/pitch+0.5);
+        float coverage=clamp(0.5+0.04*pitch-abs(phase-0.5)*pitch,0.f,1.f);
+        float3 dark=min(u[2].rgb,u[6].rgb);
+        if(!preview && v.chosen==0)fill=mix(max(u[2].rgb,u[6].rgb),dark,0.09);
+        fill=mix(fill,dark,0.72*coverage);
+    }
     float opacity=preview&&!mark?0.55:1.;
-    return float4(saturate(mark||hatch?u[6].rgb:v.rgb*f)*opacity,opacity);
+    return float4(saturate(mark||removal?u[6].rgb:fill)*opacity,opacity);
 }
