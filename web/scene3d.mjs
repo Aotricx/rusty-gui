@@ -13,7 +13,8 @@ uniform int pass;
 out vec3 rgb;
 flat out vec2 origin, axis;
 flat out float span, radius;
-flat out int chosen;
+flat out int chosen, cap;
+uniform vec2 section;
 vec3 project(vec3 p) {
     if(pass==1) return vec3(p.xy,0.);
     vec4 q=vec4(p,1.);
@@ -21,7 +22,8 @@ vec3 project(vec3 p) {
 }
 void main(){
     vec3 p=project(a);
-    chosen=int(state);
+    cap=pass==0 && float(gl_VertexID)>=section.x?1:0;
+    chosen=cap==1?int(section.y):int(state);
     if(pass==0){
         vec3 n=normalize(vec3(dot(normals[0],b),dot(normals[1],b),dot(normals[2],b)));
         rgb=ink[1+chosen]*(0.65+0.52*max(0.,dot(n,light)));
@@ -47,7 +49,8 @@ precision highp int;
 in vec3 rgb;
 flat in vec2 origin, axis;
 flat in float span, radius;
-flat in int chosen;
+flat in int chosen, cap;
+uniform vec3 ink[9];
 uniform vec2 size;
 uniform int pass;
 uniform float dash;
@@ -60,7 +63,7 @@ void main(){
         if(distance(p,origin+d*axis)>radius)discard;
         if(pass==3 && mod(d/dash,2.)>=1.)discard;
     }else if(chosen==2 && fract((p.x+p.y)/dash)<0.18) f=0.77;
-    color=vec4(rgb*f,1.);
+    color=vec4(cap==1 && fract((p.x-p.y)/dash)<0.24?ink[4]:rgb*f,1.);
 }`;
 
 function device(gl){
@@ -76,7 +79,7 @@ function device(gl){
     if(!gl.getProgramParameter(program,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(program));
     gl.useProgram(program);
     const at=name=>gl.getUniformLocation(program,name);
-    const u=Object.fromEntries(['rows','normals','light','ink','size','width','bias','pass','dash'].map(n=>[n,at(n)]));
+    const u=Object.fromEntries(['rows','normals','light','ink','size','width','bias','pass','dash','section'].map(n=>[n,at(n)]));
     const meshes=new Map(), queue=[];
     const buffer=()=>{const b=gl.createBuffer();if(!b)throw Error('3D allocation');return b;};
     function upload(data,lines=false){
@@ -130,7 +133,7 @@ function device(gl){
         active.length=0;
         if(args){
             const ids=new Uint32Array(args.buffer,args.byteOffset,args.length);
-            for(let j=22;j<args.length;j+=3){
+            for(let j=24;j<args.length;j+=3){
                 if((args[j]===2)!==(pass===0))continue;
                 const id=ids[j+1];update(id,args[j+2]);active.push(id);dirty=true;
             }
@@ -146,6 +149,7 @@ function device(gl){
         else gl.drawArrays(gl.TRIANGLES,0,count);
     }
     function place(args){
+        gl.uniform2f(u.section,args[22],args[23]);
         gl.uniform4fv(u.rows,args.subarray(0,12));
         gl.uniform3fv(u.normals,args.subarray(12,21));
     }

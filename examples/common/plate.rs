@@ -92,6 +92,9 @@ pub fn plate(cols: usize, rows: usize, radius: f64, large: bool) -> Mesh3d {
         .unwrap_or_else(|error| panic!("Generated plate: {error}"))
 }
 pub fn sample(large: bool) -> impl Widget {
+    demo(large, false)
+}
+pub fn demo(large: bool, section: bool) -> impl Widget {
     let mut scene = Scene3d::new("Perforated plate");
     let make = move |r| {
         if large {
@@ -101,6 +104,10 @@ pub fn sample(large: bool) -> impl Widget {
         }
     };
     scene.set_mesh(1, make(0.56));
+    if section {
+        let plane = Plane3d::new([0.; 3], [0., 0., 1.]).unwrap_or_else(|e| panic!("{e}"));
+        scene.set_cut(Some(plane)).unwrap_or_else(|e| panic!("{e}"));
+    }
     scene.set_grid(!large);
     let field = shared(
         NumberField::new(0.3, 0.9, 0.56)
@@ -114,7 +121,7 @@ pub fn sample(large: bool) -> impl Widget {
         if large {
             [1., 1., 0.32]
         } else {
-            [0., 1., 0.32]
+            [0., 1., if section { 0. } else { 0.32 }]
         },
         Point::new(0., -2. * u),
         Size::new(5. * u, theme.control_heights.touch),

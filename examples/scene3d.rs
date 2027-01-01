@@ -6,7 +6,12 @@ mod responsive;
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let large = std::env::args().any(|s| s == "--large");
     responsive::show("3D view", (800, 560), |_, _| {
-        rusty_gui::WindowRoot::new(plate::sample(large))
+        let sample: Box<dyn rusty_gui::Widget> = if std::env::args().any(|s| s == "--section") {
+            Box::new(plate::demo(large, true))
+        } else {
+            Box::new(plate::sample(large))
+        };
+        rusty_gui::WindowRoot::new(sample)
     })
 }
 

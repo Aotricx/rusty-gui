@@ -4,7 +4,7 @@ import {createRequire} from 'node:module';
 import {readFileSync} from 'node:fs';
 import assert from 'node:assert/strict';
 const driver=createRequire(import.meta.url)(process.env.PLAYWRIGHT_CORE||'playwright-core');
-const [, , modulePath, engine='chromium']=process.argv;
+const [, , modulePath, engine='chromium', route='']=process.argv;
 const browser=await driver[engine].launch({headless:true,executablePath:process.env.BROWSER_EXECUTABLE});
 try{
     const page=await browser.newPage({viewport:{width:800,height:560},deviceScaleFactor:2,reducedMotion:'reduce'});
@@ -18,7 +18,7 @@ try{
         return request.fulfill({contentType:name.endsWith('css')?'text/css':'text/javascript',body:readFileSync('web/'+name)});
     });
     await page.goto('https://example.test/');
-    await page.evaluate(async()=>{
+    await page.evaluate(async route=>{
         const {mount}=await import('./host.mjs');
         const module=await WebAssembly.compileStreaming(fetch('view.wasm'));
         const instantiate=WebAssembly.instantiate;
@@ -33,11 +33,11 @@ try{
             };
             return instantiate(m,imports);
         };
-        window.app=await mount(document.querySelector('#gallery'),module);
+        window.app=await mount(document.querySelector('#gallery'),module,{route});
         window.gpu=document.querySelectorAll('canvas')[1];
         window.gl=gpu.getContext('webgl2');
         window.field=()=>document.querySelector('[aria-label="Radius"]').getBoundingClientRect().x;
-    });
+    },route);
     const click=async label=>{
         const b=await page.locator('[aria-label="'+label+'"]').first().boundingBox();
         assert(b,label);

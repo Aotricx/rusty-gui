@@ -220,3 +220,82 @@ fn face_depth_controls_color_and_group_tint_changes_only_the_selected_instance()
     h.widget.remove_mesh(2);
     assert!(h.widget.selection().next().is_none());
 }
+
+fn hollow() -> Mesh3d {
+    let mut positions = Vec::new();
+    let mut triangles = Vec::new();
+    let mut ids = Vec::new();
+    for radius in [1., 0.35] {
+        let base = positions.len() as u32;
+        for z in [-1., 1.] {
+            positions.extend([
+                [-radius, -radius, z],
+                [radius, -radius, z],
+                [radius, radius, z],
+                [-radius, radius, z],
+            ]);
+        }
+        for j in 0..4 {
+            let a = base + j;
+            let b = base + (j + 1) % 4;
+            triangles.extend([[a, b, b + 4], [a, b + 4, a + 4]]);
+            ids.extend([j; 2]);
+        }
+    }
+    for j in 0..4 {
+        let b = (j + 1) % 4;
+        for a in [0, 4] {
+            triangles.extend([[a + j, a + b, a + b + 8], [a + j, a + b + 8, a + j + 8]]);
+            ids.extend([10 + a; 2]);
+        }
+    }
+    Mesh3d::new(
+        positions.clone(),
+        vec![[0., 0., 1.]; positions.len()],
+        triangles,
+        ids,
+        vec![
+            Line3d::new(30, [0., 0., 1.], [0.1, 0., 1.]),
+            Line3d::new(31, [-1., -1., -1.], [1., -1., 1.]),
+        ],
+    )
+    .unwrap()
+}
+
+#[test]
+fn section_closes_the_shell_leaves_the_bore_and_removes_cut_targets() {
+    for theme in [Theme::default_dark(), Theme::default_light()] {
+        for touch in [true, false] {
+            let mut scene = Scene3d::new("Section");
+            scene.set_mesh(1, hollow());
+            scene.set_view(View3d::Top);
+            let mut h = HeadlessHost::new(scene, theme.clone(), 320, 320, 2., touch);
+            h.layout();
+            h.widget
+                .set_cut(Some(Plane3d::new([0.; 3], [0., 0., 2.]).unwrap()))
+                .unwrap();
+            assert!(h.audit().is_empty());
+            let mid = h.viewport().center();
+            assert!(h.widget.pick(mid, touch).is_empty());
+            let p = h.widget.project([0.6, 0., 0.]).screen;
+            let hits = h.widget.pick(p, touch);
+            assert_eq!(hits[0].target.kind, Kind3d::Cap);
+            assert_eq!(hits[0].normal, [0., 0., 1.]);
+            assert!(hits.iter().all(|p| p.point[2] <= 0.));
+            assert!(!h.widget.project([0., 0., 1.]).visible);
+            assert!(
+                !h.widget
+                    .region(h.viewport(), true)
+                    .iter()
+                    .any(|t| matches!(t.id, 14 | 30))
+            );
+            h.render();
+            assert_ne!(h.read_pixel(mid), h.read_pixel(p));
+            assert!(
+                (1..18).any(|i| h.read_pixel(Point::new(p.x + i as f32, p.y)) != h.read_pixel(p))
+            );
+            h.widget.set_cut(None).unwrap();
+            assert_eq!(h.widget.pick(p, touch)[0].target.id, 14);
+        }
+    }
+}

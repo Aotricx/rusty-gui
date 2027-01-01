@@ -35,7 +35,7 @@ impl Scene3d {
             return None;
         }
         for (&instance, i) in &self.instances {
-            let mesh = &self.meshes[&i.mesh];
+            let mesh = self.geometry(instance);
             let Some(b) = mesh.tree.bounds() else {
                 continue;
             };
@@ -97,11 +97,17 @@ impl Scene3d {
             } else {
                 1.
             });
+            args.push((mesh.cap_start * 3) as f32);
+            args.push(self.state(Target3d {
+                instance,
+                kind: Kind3d::Cap,
+                id: 0,
+            }) as f32);
             for target in self
                 .hover
                 .iter()
                 .chain(&self.selected)
-                .filter(|t| t.instance == instance)
+                .filter(|t| t.instance == instance && t.kind != Kind3d::Cap)
             {
                 args.extend([
                     target.kind as u8 as f32,

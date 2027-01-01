@@ -140,6 +140,7 @@ pub struct Mesh3d {
     pub(super) positions: Vec<V>,
     pub(super) normals: Vec<V>,
     pub(super) triangles: Vec<[u32; 3]>,
+    pub(super) cap_start: usize,
     pub(super) ids: Vec<u32>,
     pub(super) lines: Vec<Line3d>,
     pub(super) tree: Tree,
@@ -216,6 +217,7 @@ impl Mesh3d {
             positions,
             normals,
             triangles,
+            cap_start: ids.len(),
             ids,
             lines,
             objects,
@@ -276,11 +278,22 @@ impl Scene3d {
         self.rebuild()
     }
     fn rebuild(&mut self) {
+        if let Err(e) = self.set_cut(self.plane) {
+            self.section_error = Some(e);
+            self.sections.clear();
+            self.tree = Tree::default();
+            self.selected.clear();
+            self.hover = None;
+            self.last_pick = None;
+            self.invalidate();
+        }
+    }
+    pub(super) fn reindex(&mut self) {
         self.tree = Tree::build(
             self.instances
                 .iter()
                 .filter_map(|(&k, i)| {
-                    Some((i.placement.bounds(self.meshes[&i.mesh].tree.bounds()?), k))
+                    Some((i.placement.bounds(self.geometry(k).tree.bounds()?), k))
                 })
                 .collect(),
         );
@@ -293,17 +306,20 @@ impl Scene3d {
         self.invalidate();
     }
     pub(super) fn exists(&self, t: Target3d) -> bool {
-        self.instances
-            .get(&t.instance)
-            .is_some_and(|i| self.meshes[&i.mesh].objects.contains(&(t.kind, t.id)))
+        self.section_error.is_none()
+            && self.instances.contains_key(&t.instance)
+            && self.geometry(t.instance).objects.contains(&(t.kind, t.id))
     }
     /// Selectable objects in stable instance, kind and ID order.
     pub fn objects(&self) -> impl DoubleEndedIterator<Item = Target3d> + '_ {
-        self.instances.iter().flat_map(|(&instance, i)| {
-            self.meshes[&i.mesh]
-                .objects
-                .iter()
-                .map(move |&(kind, id)| Target3d { instance, kind, id })
-        })
+        self.instances
+            .keys()
+            .filter(|_| self.section_error.is_none())
+            .flat_map(|&instance| {
+                self.geometry(instance)
+                    .objects
+                    .iter()
+                    .map(move |&(kind, id)| Target3d { instance, kind, id })
+            })
     }
 }

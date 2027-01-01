@@ -1,4 +1,6 @@
 //! Retained orthographic 3D scenes with CPU queries and anchored controls.
+mod cut;
+pub use cut::Plane3d;
 mod data;
 mod input;
 mod math;
@@ -47,6 +49,10 @@ pub struct Scene3d {
     fit_pending: bool,
     meshes: BTreeMap<u32, Mesh3d>,
     instances: BTreeMap<u32, Instance>,
+    plane: Option<Plane3d>,
+    sections: BTreeMap<u32, Mesh3d>,
+    section_limit: usize,
+    section_error: Option<SceneError>,
     tree: Tree,
     selected: BTreeSet<Target3d>,
     hover: Option<Target3d>,
@@ -74,6 +80,10 @@ impl Scene3d {
             fit_pending: true,
             meshes: BTreeMap::new(),
             instances: BTreeMap::new(),
+            plane: None,
+            sections: BTreeMap::new(),
+            section_limit: 2_000_000,
+            section_error: None,
             tree: Tree::default(),
             selected: BTreeSet::new(),
             hover: None,

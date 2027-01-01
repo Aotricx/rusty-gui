@@ -8,6 +8,8 @@ pub enum Kind3d {
     Edge,
     /// Triangle group.
     Face,
+    /// Section surface. One per clipped solid placement, ID zero.
+    Cap,
 }
 /// Stable object identity. IDs may repeat across instances and kinds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -93,7 +95,7 @@ impl Scene3d {
         let map = self.camera.map(self.rect);
         self.tree.visit(map, area, u64::MAX, |instance| {
             let i = self.instances[&instance];
-            let mesh = &self.meshes[&i.mesh];
+            let mesh = self.geometry(instance);
             let m = map.after(i.placement);
             mesh.tree.visit(
                 m,
@@ -129,7 +131,9 @@ impl Scene3d {
         Projection3d {
             screen,
             depth: p[2],
-            visible: self.rect.contains_half_open(screen) && self.exposed(p),
+            visible: self.plane.is_none_or(|p| p.distance(point) <= 0.)
+                && self.rect.contains_half_open(screen)
+                && self.exposed(p),
         }
     }
     /// Visible points and edges within 6 logical pixels (12 for touch), then
@@ -159,10 +163,10 @@ impl Scene3d {
                         hits.push(Pick3d {
                             target: Target3d {
                                 instance,
-                                kind: Kind3d::Face,
+                                kind: mesh.face_kind(k),
                                 id: mesh.ids[k],
                             },
-                            kind: Kind3d::Face,
+                            kind: mesh.face_kind(k),
                             point: t.point(blend(a, w)),
                             normal,
                             depth: dot(projected.map(|v| v[2]), w),
@@ -213,11 +217,11 @@ impl Scene3d {
         );
         let nearest = hits
             .iter()
-            .filter(|h| h.kind == Kind3d::Face)
+            .filter(|h| h.kind >= Kind3d::Face)
             .map(|h| h.depth)
             .fold(f64::INFINITY, f64::min);
         for h in &mut hits {
-            h.visible = if h.kind == Kind3d::Face {
+            h.visible = if h.kind >= Kind3d::Face {
                 h.depth <= nearest + self.camera.height * 1e-7
             } else {
                 self.project(h.point).visible
@@ -263,7 +267,7 @@ impl Scene3d {
         self.query(query, !self.edges, |instance, mesh, _, m, k| {
             let (kind, id, tri) = if let Some(t) = mesh.triangles.get(k) {
                 (
-                    Kind3d::Face,
+                    mesh.face_kind(k),
                     mesh.ids[k],
                     t.map(|i| m.point(mesh.positions[i as usize])),
                 )

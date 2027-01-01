@@ -72,6 +72,18 @@ impl Scene3d {
     }
     pub(super) fn draw(&self, c: &mut Canvas<'_>, theme: &Theme) {
         let r = self.rect;
+        if self.section_error.is_some() {
+            c.fill_rect(r, theme.palette.surface);
+            super::super::label(
+                c,
+                r,
+                "Could not prepare section",
+                theme.type_scale.copy,
+                theme.palette.text,
+                true,
+            );
+            return;
+        }
         let scale = c
             .scale_factor()
             .min((self.pixel_limit as f32 / (r.width * r.height)).sqrt());
@@ -142,7 +154,7 @@ impl Scene3d {
             raster.line(line, 0, true, false)?
         }
         for (&instance, i) in &self.instances {
-            let mesh = &self.meshes[&i.mesh];
+            let mesh = self.geometry(instance);
             let m = s.map.after(i.placement);
             let Some(bounds) = mesh.tree.bounds() else {
                 continue;
@@ -163,23 +175,20 @@ impl Scene3d {
                     .map(|(&v, &n)| (m.point(v), dot(unit(normal.linear(n)), s.light).max(0.))),
             );
             let mut last = None;
-            for (t, &id) in mesh.triangles.iter().zip(&mesh.ids) {
+            for (k, (t, &id)) in mesh.triangles.iter().zip(&mesh.ids).enumerate() {
+                let kind = mesh.face_kind(k);
                 let state = match last {
-                    Some((prev, state)) if prev == id => state,
-                    _ => self.state(Target3d {
-                        instance,
-                        kind: Kind3d::Face,
-                        id,
-                    }),
+                    Some((prev, state)) if prev == (kind, id) => state,
+                    _ => self.state(Target3d { instance, kind, id }),
                 };
-                last = Some((id, state));
+                last = Some(((kind, id), state));
                 let a = t.map(|k| vertices[k as usize]);
-                raster.face(a.map(|v| v.0), a.map(|v| v.1), state)?;
+                raster.face(a.map(|v| v.0), a.map(|v| v.1), state, kind == Kind3d::Cap)?;
             }
         }
         if self.edges {
             for (&instance, i) in &self.instances {
-                let mesh = &self.meshes[&i.mesh];
+                let mesh = self.geometry(instance);
                 let m = s.map.after(i.placement);
                 for &l in &mesh.lines {
                     let state = self.state(Target3d {
@@ -208,7 +217,7 @@ impl Raster<'_> {
             *v = (f64::from(x) * f + 0.5) as u8
         }
     }
-    fn face(&mut self, tri: [V; 3], light: V, state: usize) -> Option<()> {
+    fn face(&mut self, tri: [V; 3], light: V, state: usize, cap: bool) -> Option<()> {
         let [a, b, c] = tri;
         let area = edge(sub(b, a), sub(c, a));
         if area == 0. {
@@ -253,7 +262,11 @@ impl Raster<'_> {
                     if state == 2 && ((x as f64 + y as f64 + 1.) / s.dash).fract() < 0.18 {
                         f *= 0.77
                     }
-                    self.put(i, s.colors[1 + state], f)
+                    if cap && ((x as f64 - y as f64) / s.dash).rem_euclid(1.) < 0.24 {
+                        self.put(i, s.colors[4], 1.);
+                    } else {
+                        self.put(i, s.colors[1 + state], f)
+                    }
                 }
             }
         }

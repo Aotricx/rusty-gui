@@ -67,3 +67,11 @@ After layout, `project` gives window coordinates and visibility. Pass a shared w
 Browser builds use WebGL 2 through the portable host. Ship the matching host scripts, including `scene3d.mjs`. A custom Wasm host can provide `env.rg_scene3d` returning zero to choose software drawing. The scene retains its geometry across context loss. The depth-buffered software path also supplies headless pictures. `set_draw_budget` controls attachment area and the software work guard for unusually dense geometry. The view redraws after a change and stops requesting ticks when motion finishes.
 
 Run `cargo run --example scene3d` for the standalone example. Add `-- --large` to inspect the generated plate with 12,806 faces and 211,212 triangles.
+
+## Cutting a solid
+
+Pass `Some(Plane3d::new(point, normal)?)` to `set_cut`. The normal points toward the discarded half. Call `set_cut(None)` to restore the complete model. A section retains the camera and clips the actual geometry, including explicit edges. Window and crossing queries, keyboard traversal and anchors use the section too. The cap is a separate `Kind3d::Cap` target with ID zero per placement. Match this additional variant when handling hits.
+
+Supply closed shells for solid sections. The fill alternates across contours, so a bore stays empty and an island in a bore stays solid. Open triangle soups have no defined interior. Section preparation happens when the plane or placements change. The default limit is two million output primitives per placement and four times that many active sweep crossings. Choose a budget with `set_section_budget`. A rejected plane keeps the old section. If a replacement mesh exceeds the budget, check `section_error()` and rebuild or clear the cut.
+
+Use `--section` on the standalone example or the `section` route of the browser example to inspect a section through the openings.

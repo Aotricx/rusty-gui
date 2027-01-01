@@ -16,9 +16,13 @@ fn create(
     } else {
         Theme::default_light()
     };
+    let sample: Box<dyn rusty_gui::Widget> = if route == "section" {
+        Box::new(plate::demo(false, true))
+    } else {
+        Box::new(plate::sample(route == "large"))
+    };
     PortableHost::new(
-        Box::new(rusty_gui::WindowRoot::new(plate::sample(route == "large")))
-            as Box<dyn rusty_gui::Widget>,
+        Box::new(rusty_gui::WindowRoot::new(sample)) as Box<dyn rusty_gui::Widget>,
         theme,
     )
     .edge_to_edge()
