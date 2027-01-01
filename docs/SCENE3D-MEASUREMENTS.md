@@ -23,3 +23,23 @@ The optimized test profile on a Linux build machine drew an 800 × 560 logical w
 ## Recovery
 
 Build `scene3d_web` as a release example for `wasm32-unknown-unknown`. Run `node tests/browser-scene3d.mjs <module> chromium` and repeat with `webkit` using the optional browser test driver. The journey checks camera motion, an anchored field, grouped selection, the object list over the model, synthetic two-finger input, context loss and restoration, and editing after recovery. Across the complete 2× picture, the mean absolute difference between WebGL and the fallback after loss was 0.161 levels per 8-bit channel in Chromium and 0.160 in WebKit. This compares one pose with its overlays. It cannot establish accuracy at every zoom or replace a physical touch test.
+
+## Startup follow-up
+
+On a second visit to the same machine the original first-picture median was 456 ms (379–645), compared with 1,022 ms in the earlier session. The machine load and shader startup vary considerably. The measurements below are a fresh before/after comparison of the same plate in headless Chromium. Each value is a median of three runs. Temporary timing imports marked generation, validation, object indexing, tree construction, placing the model and building the controls. The browser timed the host calls, including packing from the first upload request through the final chunk. CPU times exclude asynchronous GPU execution.
+
+| Stage | Original | Revised |
+| --- | ---: | ---: |
+| Plate generation | 11.9 ms | See below |
+| Validation and normals | 6.9 ms | See below |
+| Object IDs and preparation for indexing | 31.3 ms | 6.7 ms |
+| Spatial index | 137.7 ms | 25.4 ms |
+| Install and build controls | 7.0 ms | See below |
+| WebGL setup and grid | 47.5 ms | 18.1 ms |
+| Pack and upload | 56.9 ms | 16.3 ms |
+| First picture, including three animation callbacks | 456 ms | 148 ms |
+| Wasm linear memory after first draw | 92 MiB | 44 MiB |
+
+The revised trace grouped startup, generation and validation (11 ms), and placement, controls and initial layout (13.6 ms). The first picture ranged from 125 to 199 ms. Median turn time was 33.4 ms, p95 133.5 ms and median picking 0.2 ms. The stage medians need not add up to total latency. These desktop timings are insufficient to predict phone performance.
+
+The hierarchy now sorts compact Morton keys, with full precision bounds and intersections. Example arrays reserve their final sizes. Uploads reuse a 336 KiB block. Instanced edge quads replace four copies of every segment and six indices. Geometry and masks now take about 19.5 MiB of WebGL buffers for this plate, separate from Wasm and framebuffer memory.

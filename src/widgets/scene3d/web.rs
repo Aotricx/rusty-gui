@@ -49,11 +49,27 @@ impl Scene3d {
             let origin = b.center();
             let key = mesh.generation.raw() as u32;
             if self.call(2, key, &[]) == 0 {
-                let mut v = vec![];
-                v.try_reserve_exact(1 + mesh.triangles.len() * 21 + mesh.lines.len() * 7)
-                    .ok()?;
-                v.push(f32::from_bits(mesh.triangles.len() as u32));
+                // A bounded staging block is reusable even after a large scene
+                // is closed. Wasm linear memory cannot shrink after a full copy.
+                let mut v = Vec::with_capacity(21 * 4096);
+                if self.call(
+                    7,
+                    key,
+                    &[
+                        f32::from_bits(mesh.triangles.len() as u32),
+                        f32::from_bits(mesh.lines.len() as u32),
+                    ],
+                ) == 0
+                {
+                    return None;
+                }
                 for (tri, &id) in mesh.triangles.iter().zip(&mesh.ids) {
+                    if v.len() >= 4096 * 21 {
+                        if self.call(8, key, &v) == 0 {
+                            return None;
+                        }
+                        v.clear();
+                    }
                     for &idx in tri {
                         let k = idx as usize;
                         v.extend(sub(mesh.positions[k], origin).map(|x| x as f32));
@@ -61,7 +77,17 @@ impl Scene3d {
                         v.push(f32::from_bits(id));
                     }
                 }
+                if self.call(8, key, &v) == 0 {
+                    return None;
+                }
+                v.clear();
                 for line in &mesh.lines {
+                    if v.len() >= 4096 * 21 {
+                        if self.call(9, key, &v) == 0 {
+                            return None;
+                        }
+                        v.clear();
+                    }
                     for p in line.ends {
                         v.extend(sub(p, origin).map(|x| x as f32))
                     }

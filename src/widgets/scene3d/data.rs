@@ -76,43 +76,75 @@ pub(super) struct Tree {
     order: Vec<u32>,
 }
 impl Tree {
-    pub fn build(mut items: Vec<(Bounds, u32)>) -> Self {
-        fn split(tree: &mut Tree, items: &mut [(Bounds, u32)]) {
-            let Some(b) = items.iter().map(|p| p.0).reduce(Bounds::join) else {
-                return;
-            };
+    // Sort small keys once, then join exact child bounds bottom up. The key
+    // quantizes only the order, never the coordinates used for rejection.
+    fn build(ids: impl Iterator<Item = u32> + Clone, bounds: impl Fn(u32) -> Bounds) -> Self {
+        let Some(b) = ids.clone().map(&bounds).reduce(Bounds::join) else {
+            return Self::default();
+        };
+        fn spread(mut x: u32) -> u32 {
+            x = (x | x << 16) & 0x030000ff;
+            x = (x | x << 8) & 0x0300f00f;
+            x = (x | x << 4) & 0x030c30c3;
+            (x | x << 2) & 0x09249249
+        }
+        let scale = sub(b.hi, b.lo).map(|d| if d > 0. { 1023. / d } else { 0. });
+        let mut keys: Vec<_> = ids
+            .map(|id| {
+                let p = sub(bounds(id).center(), b.lo);
+                let [x, y, z] =
+                    std::array::from_fn(|i| spread(((p[i] * scale[i]) as u32).min(1023)));
+                (u64::from(x | y << 1 | z << 2) << 32) | u64::from(id)
+            })
+            .collect();
+        keys.sort_unstable();
+        let order = keys.iter().map(|&k| k as u32).collect::<Vec<_>>();
+        let mut tree = Self {
+            nodes: Vec::with_capacity(order.len().div_ceil(8) * 2),
+            order,
+        };
+        fn split(
+            tree: &mut Tree,
+            keys: &[u64],
+            start: usize,
+            bounds: &impl Fn(u32) -> Bounds,
+        ) -> usize {
             let i = tree.nodes.len();
+            let first = keys[0] as u32;
             tree.nodes.push(Node {
-                bounds: b,
-                start: tree.order.len(),
-                end: tree.order.len(),
+                bounds: Bounds::point([0.; 3]),
+                start,
+                end: start,
                 skip: i + 1,
-                first_primitive: items.iter().map(|x| x.1).min().unwrap_or(u32::MAX),
+                first_primitive: first,
             });
-            if items.len() <= 8 {
-                tree.order.extend(items.iter().map(|v| v.1));
-                tree.nodes[i].end = tree.order.len();
+            if keys.len() <= 8 {
+                let n = &mut tree.nodes[i];
+                n.bounds = bounds(first);
+                for &k in &keys[1..] {
+                    n.bounds = n.bounds.join(bounds(k as u32));
+                    n.first_primitive = n.first_primitive.min(k as u32);
+                }
+                n.end = start + keys.len();
             } else {
-                let d = sub(b.hi, b.lo);
-                let axis = if d[0] >= d[1].max(d[2]) {
-                    0
-                } else if d[1] > d[2] {
-                    1
+                let diff = (keys[0] ^ keys[keys.len() - 1]) >> 32;
+                let mid = if diff == 0 {
+                    keys.len() / 2
                 } else {
-                    2
+                    let bit = 1u64 << (95 - diff.leading_zeros());
+                    keys.partition_point(|k| k & bit == 0)
                 };
-                let mid = items.len() / 2;
-                items.select_nth_unstable_by(mid, |a, b| {
-                    a.0.center()[axis].total_cmp(&b.0.center()[axis])
-                });
-                let (l, r) = items.split_at_mut(mid);
-                split(tree, l);
-                split(tree, r);
+                let l = split(tree, &keys[..mid], start, bounds);
+                let r = split(tree, &keys[mid..], start + mid, bounds);
+                tree.nodes[i].bounds = tree.nodes[l].bounds.join(tree.nodes[r].bounds);
+                tree.nodes[i].first_primitive = tree.nodes[l]
+                    .first_primitive
+                    .min(tree.nodes[r].first_primitive);
                 tree.nodes[i].skip = tree.nodes.len();
             }
+            i
         }
-        let mut tree = Self::default();
-        split(&mut tree, &mut items);
+        split(&mut tree, &keys, 0, &bounds);
         tree
     }
     pub fn bounds(&self) -> Option<Bounds> {
@@ -196,23 +228,27 @@ impl Mesh3d {
         {
             return Err(SceneError::Index);
         }
-        let mut items = Vec::new();
-        items
-            .try_reserve_exact(count)
-            .map_err(|_| SceneError::Budget)?;
         let mut objects = BTreeSet::new();
-        for (i, t) in triangles.iter().enumerate() {
-            let [a, b, c] = t.map(|k| Bounds::point(positions[k as usize]));
-            items.push((a.join(b).join(c), i as u32));
-            objects.insert((Kind3d::Face, ids[i]));
+        let mut prev = None;
+        for o in ids
+            .iter()
+            .map(|&id| (Kind3d::Face, id))
+            .chain(lines.iter().map(|l| (l.kind(), l.id)))
+        {
+            if prev != Some(o) {
+                objects.insert(o);
+                prev = Some(o);
+            }
         }
-        for (i, l) in lines.iter().enumerate() {
-            items.push((
-                Bounds::point(l.ends[0]).join(Bounds::point(l.ends[1])),
-                (triangles.len() + i) as u32,
-            ));
-            objects.insert((l.kind(), l.id));
-        }
+        let tree = Tree::build(0..count as u32, |k| {
+            if let Some(t) = triangles.get(k as usize) {
+                let [a, b, c] = t.map(|i| Bounds::point(positions[i as usize]));
+                a.join(b).join(c)
+            } else {
+                let l = lines[k as usize - triangles.len()];
+                Bounds::point(l.ends[0]).join(Bounds::point(l.ends[1]))
+            }
+        });
         Ok(Self {
             positions,
             normals,
@@ -221,7 +257,7 @@ impl Mesh3d {
             ids,
             lines,
             objects,
-            tree: Tree::build(items),
+            tree,
             #[cfg(target_arch = "wasm32")]
             generation: WidgetId::next(),
         })
@@ -291,11 +327,17 @@ impl Scene3d {
     pub(super) fn reindex(&mut self) {
         self.tree = Tree::build(
             self.instances
-                .iter()
-                .filter_map(|(&k, i)| {
-                    Some((i.placement.bounds(self.geometry(k).tree.bounds()?), k))
-                })
-                .collect(),
+                .keys()
+                .copied()
+                .filter(|&k| self.geometry(k).tree.bounds().is_some()),
+            |k| {
+                self.instances[&k].placement.bounds(
+                    self.geometry(k)
+                        .tree
+                        .bounds()
+                        .unwrap_or(Bounds::point([0.; 3])),
+                )
+            },
         );
         let mut selection = std::mem::take(&mut self.selected);
         selection.retain(|t| self.exists(*t));

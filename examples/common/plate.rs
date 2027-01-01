@@ -28,7 +28,15 @@ impl Plate {
     }
 }
 pub fn plate(cols: usize, rows: usize, radius: f64, large: bool) -> Mesh3d {
-    let mut p = Plate::default();
+    let segments = cols * rows * if large { 22 } else { 80 };
+    let quads = 6 + 3 * segments;
+    let mut p = Plate {
+        positions: Vec::with_capacity(4 * quads),
+        normals: Vec::with_capacity(4 * quads),
+        triangles: Vec::with_capacity(2 * quads),
+        ids: Vec::with_capacity(2 * quads),
+        lines: Vec::with_capacity(12 + 2 * segments),
+    };
     let z = 0.32;
     let bottom = |[x, y, _]: V| [x, y, -z];
     let (w, h) = (cols as f64, rows as f64);

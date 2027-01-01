@@ -82,38 +82,28 @@ function device(gl){
     const u=Object.fromEntries(['rows','normals','light','ink','size','width','bias','pass','dash','section'].map(n=>[n,at(n)]));
     const meshes=new Map(), queue=[];
     const buffer=()=>{const b=gl.createBuffer();if(!b)throw Error('3D allocation');return b;};
-    function upload(data,lines=false){
-        // One indexed draw for the entire line set. Expanding a short segment
-        // into its four corners here avoids a driver draw per instance.
-        let indices;
-        if(lines){
-            const segments=data.length/7, quads=new Float32Array(data.length*4);
-            const order=new Uint32Array(segments*6);
-            for(let i=0;i<segments;i++){
-                const pair=data.subarray(i*7,i*7+7);
-                const j=i*4;
-                for(let k=0;k<4;k++)quads.set(pair,(j+k)*7);
-                order.set([j,j+1,j+2,j+2,j+1,j+3],i*6);
-            }
-            indices=buffer();gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,indices);
-            gl.bufferData(gl.ELEMENT_ARRAY_BUFFER,order,gl.STATIC_DRAW);
-            data=quads;
-        }
-        const geometry=buffer(),mask=buffer(), count=data.length/7;
+    function allocate(count){
+        const geometry=buffer(),mask=buffer();
         gl.bindBuffer(gl.ARRAY_BUFFER,geometry);
-        gl.bufferData(gl.ARRAY_BUFFER,data,gl.STATIC_DRAW);
-        // Compact reverse index. A hover update only visits the affected IDs.
+        gl.bufferData(gl.ARRAY_BUFFER,count*28,gl.STATIC_DRAW);
+        return {geometry,mask,count,head:new Map(),next:new Int32Array(count),
+            flags:new Uint8Array(count),active:[],fresh:true,at:0};
+    }
+    function append(part,data){
+        if(!data.length)return;
+        const {geometry,head,next}=part;
+        gl.bindBuffer(gl.ARRAY_BUFFER,geometry);
+        gl.bufferSubData(gl.ARRAY_BUFFER,part.at*28,data);
         const ids=new Uint32Array(data.buffer,data.byteOffset,data.length);
-        const head=new Map(), next=new Int32Array(count), flags=new Uint8Array(count);
-        for(let i=0;i<count;i++){
-            const id=ids[i*7+6];next[i]=head.get(id)??-1;head.set(id,i);
+        for(let j=6;j<ids.length;j+=7){
+            const id=ids[j],i=part.at++;
+            next[i]=head.get(id)??-1;head.set(id,i);
         }
-        return {geometry,indices,mask,count,head,next,flags,active:[],fresh:true};
     }
     function release(part){
-        if(part.indices)gl.deleteBuffer(part.indices);
         gl.deleteBuffer(part.geometry);gl.deleteBuffer(part.mask);
     }
+    let pending;
     function draw(part,pass,args){
         if(!part.count)return;
         const {geometry,mask,count,head,next,flags,active}=part;
@@ -143,8 +133,9 @@ function device(gl){
         gl.vertexAttribPointer(2,1,gl.UNSIGNED_BYTE,false,0,0);
 
         if(pass){
-            gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,part.indices);
-            gl.drawElements(gl.TRIANGLES,count/4*6,gl.UNSIGNED_INT,0);
+            for(let i=0;i<3;i++)gl.vertexAttribDivisor(i,1);
+            gl.drawArraysInstanced(gl.TRIANGLE_STRIP,0,4,count);
+            for(let i=0;i<3;i++)gl.vertexAttribDivisor(i,0);
         }
         else gl.drawArrays(gl.TRIANGLES,0,count);
     }
@@ -171,14 +162,19 @@ function device(gl){
             if(data.length>35){
                 const lines=new Float32Array((data.length-35)/6*7);
                 for(let i=35,j=0;i<data.length;i+=6,j+=7)lines.set(data.subarray(i,i+6),j);
-                const grid=upload(lines,true);
+                const grid=allocate(lines.length/7);append(grid,lines);
                 gl.disable(gl.DEPTH_TEST);draw(grid,1);release(grid);
             }
             gl.enable(gl.DEPTH_TEST);gl.depthFunc(gl.LESS);
         }else if(op===2)return meshes.has(key);
+        else if(op===7){
+            const [triangles,lines]=new Uint32Array(data.buffer,data.byteOffset,2);
+            pending={faces:allocate(3*triangles),edges:allocate(lines)};
+        }else if(op===8)append(pending.faces,data);
+        else if(op===9)append(pending.edges,data);
         else if(op===3){
-            const cut=1+new Uint32Array(data.buffer,data.byteOffset,1)[0]*21;
-            meshes.set(key,{faces:upload(data.subarray(1,cut)),edges:upload(data.subarray(cut),true)});
+            append(pending.edges,data);
+            meshes.set(key,pending);pending=null;
         }else if(op===4){
             const m=meshes.get(key);m.used=true;
             place(data);draw(m.faces,0,data);
