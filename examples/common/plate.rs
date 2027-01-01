@@ -202,7 +202,7 @@ pub fn demo(large: bool, mode: &str) -> impl Widget + use<> {
     let mut open = false;
     follow(content, move |_| {
         let mut scene = scene.borrow_mut();
-        if let Some(e) = scene.take_handle_event() {
+        while let Some(e) = scene.take_handle_event() {
             let x = shift + e.delta[0];
             let a = angle + e.angle;
             let (s, c) = a.sin_cos();

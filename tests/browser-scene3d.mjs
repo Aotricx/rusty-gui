@@ -46,6 +46,24 @@ try{
     const until=async(fn,arg)=>page.waitForFunction(fn,arg,{timeout:5000});
     const count=()=>page.evaluate(()=>paints);
     const before=await page.evaluate(()=>field());
+    if(route==='handles'){
+        const grip=await page.locator('[aria-label="Move along X"]').first().boundingBox();
+        assert(grip);
+        const x=grip.x+grip.width/2, y=grip.y+grip.height/2;
+        await page.mouse.move(x,y);
+        await page.mouse.down();
+        await page.mouse.move(x+35,y+12,{steps:3});
+        await until(start=>Math.abs(field()-start)>12,before);
+        await page.keyboard.press('Escape');
+        await page.mouse.up();
+        await until(start=>Math.abs(field()-start)<0.01,before);
+        await page.keyboard.press('ArrowRight');
+        await until(start=>Math.abs(field()-start)>1,before);
+        await page.keyboard.press('Enter');
+        await page.keyboard.press('ArrowLeft');
+        await page.keyboard.press('Enter');
+        await until(start=>Math.abs(field()-start)<0.01,before);
+    }
     await page.mouse.move(350,310);
     await page.mouse.down();
     await page.mouse.move(420,330,{steps:4});

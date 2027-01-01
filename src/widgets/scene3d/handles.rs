@@ -109,10 +109,11 @@ impl Scene3d {
     pub fn handle_bounds(&self, id: WidgetId) -> Option<Rect> {
         self.handles.iter().find(|h| h.id == id)?.bounds
     }
-    /// Consume the latest edit after dispatching input. Apply each event to
+    /// Drain in order after input. Consecutive previews of the same edit
+    /// coalesce. Each completion or cancellation is retained. Apply events to
     /// the starting value. Escape and lost focus return a zero change.
     pub fn take_handle_event(&mut self) -> Option<HandleEvent3d> {
-        self.handle_event.take()
+        self.handle_events.pop_front()
     }
     pub(super) fn layout_handles(&mut self, ctx: &UiContext<'_>, node: &mut LayoutNode) {
         let size = ctx.control_height().max(if ctx.compact {
@@ -303,7 +304,14 @@ impl Scene3d {
         } else {
             e.amount
         };
-        self.handle_event = Some(HandleEvent3d {
+        if self
+            .handle_events
+            .back()
+            .is_some_and(|last| last.id == e.id && last.phase == HandlePhase3d::Changing)
+        {
+            self.handle_events.pop_back();
+        }
+        self.handle_events.push_back(HandleEvent3d {
             id: e.id,
             phase,
             delta: if h.kind == Handle3d::Move {

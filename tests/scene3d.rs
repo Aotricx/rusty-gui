@@ -425,3 +425,30 @@ fn axis_drag_and_keyboard_turn_emit_total_changes_and_cancel_restores_origin() {
         }
     }
 }
+
+#[test]
+fn two_commits_between_layouts_both_reach_the_model() {
+    let mut h = host(Theme::default_light(), false);
+    let id = h
+        .widget
+        .handle("Move", [0., 0., 1.], [1., 0., 0.], Handle3d::Move, 1.)
+        .unwrap();
+    h.layout();
+    let p = h.widget.handle_bounds(id).unwrap().center();
+    h.dispatch(&Event::PointerDown {
+        pos: p,
+        button: MouseButton::Left,
+        modifiers: Modifiers::default(),
+    });
+    h.press_key(Key::Escape);
+    h.widget.take_handle_event();
+    for key in [Key::ArrowRight, Key::Enter, Key::ArrowLeft, Key::Enter] {
+        h.press_key(key);
+    }
+    for delta in [1., -1.] {
+        let e = h.widget.take_handle_event().unwrap();
+        assert_eq!(e.phase, HandlePhase3d::Finished);
+        assert_eq!(e.delta[0], delta);
+    }
+    assert!(h.widget.take_handle_event().is_none());
+}
