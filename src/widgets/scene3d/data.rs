@@ -179,6 +179,8 @@ pub struct Mesh3d {
     pub(super) objects: BTreeSet<(Kind3d, u32)>,
     #[cfg(target_arch = "wasm32")]
     pub(super) generation: WidgetId,
+    #[cfg(target_os = "macos")]
+    pub(super) life: Arc<()>,
 }
 impl Mesh3d {
     /// Validate up to one million triangles and segments combined.
@@ -260,6 +262,8 @@ impl Mesh3d {
             tree,
             #[cfg(target_arch = "wasm32")]
             generation: WidgetId::next(),
+            #[cfg(target_os = "macos")]
+            life: Arc::new(()),
         })
     }
 }

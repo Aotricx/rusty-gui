@@ -1627,6 +1627,8 @@ fn render_frame(this: Id, exposure: Option<NSRect>, update: Id) {
     let shown = widget.as_ref().map(|w| input.with_menu(w.as_ref()));
     if let Some(widget) = &shown {
         let capturing = handle.as_ref().is_some_and(|h| h.frame_capture());
+        let _device =
+            crate::widgets::scene3d::native::window(metal.is_some() && !capturing && !panel);
         if !capturing && !panel && window.scene.is_none() {
             recorded = crate::paint::record_native(widget, &ctx, size, bg);
         }

@@ -6,6 +6,8 @@ mod handles;
 pub use handles::{Handle3d, HandleEvent3d, HandlePhase3d};
 mod input;
 mod math;
+#[cfg(target_os = "macos")]
+pub(crate) mod native;
 mod pick;
 mod render;
 #[cfg(target_arch = "wasm32")]
@@ -21,6 +23,14 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     sync::Arc,
 };
+/// Renderer that supplied an offscreen picture.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Backend3d {
+    /// Depth-buffered CPU drawing.
+    Software,
+    /// Apple Metal.
+    Metal,
+}
 /// Per-placement appearance. Preview signs and hatching remain visible without hue.
 #[derive(Default, Debug, Copy, Clone, Eq, PartialEq)]
 pub enum Material3d {

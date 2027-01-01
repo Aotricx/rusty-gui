@@ -61,3 +61,82 @@ fn turn_plate() {
         }
     }
 }
+
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+#[test]
+#[ignore = "requires a graphics device or the explicit test driver"]
+fn native_plate() {
+    use rusty_gui::{platform::headless::HeadlessHost, prelude::*};
+    use std::time::Instant;
+    let start = Instant::now();
+    let mut scene = Scene3d::new("Plate");
+    scene.set_mesh(0, plate::plate(40, 40, 0.56, true));
+    let theme = Theme::default_light();
+    let mut host = HeadlessHost::new(scene, theme.clone(), 800, 560, 2., false);
+    host.layout();
+    let draw = |s: &Scene3d| {
+        let (backend, picture) = s
+            .render_offscreen(&theme, 2.)
+            .unwrap_or_else(|| panic!("no image"));
+        assert_ne!(backend, Backend3d::Software);
+        picture
+    };
+    let _first = draw(&host.widget);
+    println!("First picture {:?}", start.elapsed());
+    let mut turns = vec![];
+    let mut picks = vec![];
+    for _ in 0..30 {
+        let mut c = host.widget.camera();
+        c.orbit(c.target, 0.025, 0.);
+        let start = Instant::now();
+        host.widget.set_camera(c);
+        std::hint::black_box(draw(&host.widget));
+        turns.push(start.elapsed());
+        for j in 0..10 {
+            let start = Instant::now();
+            std::hint::black_box(
+                host.widget
+                    .pick(Point::new(350. + j as f32 * 8., 270.), false),
+            );
+            picks.push(start.elapsed());
+        }
+    }
+    turns.sort();
+    picks.sort();
+    println!(
+        "Turn median {:?} p95 {:?}, pick median {:?} p95 {:?}",
+        turns[15], turns[28], picks[150], picks[284]
+    );
+    host.widget.set_mesh(0, plate::plate(3, 2, 0.56, false));
+    host.widget.fit();
+    host.widget.set_grid(true);
+    host.widget.set_edges(true, true);
+    for mode in 0..3 {
+        if mode == 1 {
+            host.widget
+                .set_cut(Some(
+                    Plane3d::new([0.; 3], [0., 0., 1.]).unwrap_or_else(|e| panic!("{e}")),
+                ))
+                .unwrap_or_else(|e| panic!("{e}"));
+        }
+        if mode == 2 {
+            host.widget
+                .set_material(0, Material3d::Removed)
+                .unwrap_or_else(|e| panic!("{e}"));
+        }
+        let gpu = draw(&host.widget);
+        let cpu = host
+            .widget
+            .render_software(&theme, 2.)
+            .unwrap_or_else(|| panic!("software"));
+        let error = gpu
+            .rgba()
+            .iter()
+            .zip(cpu.rgba())
+            .map(|(a, b)| a.abs_diff(*b) as f64)
+            .sum::<f64>()
+            / cpu.rgba().len() as f64;
+        println!("mode {mode}: mean absolute error {error}");
+        assert!(error < 4.);
+    }
+}

@@ -181,6 +181,7 @@ macro_rules! send {
 
 mod flights;
 mod legacy;
+pub(crate) mod metal3d;
 use crate::renderer::textures::{Backing, COUNT, DamageHistory, TextureBytes, keep_backdrop};
 use flights::Flights;
 
@@ -476,6 +477,11 @@ pub(crate) fn render_scene_rgba(
 /// Uploads `data` as an associated-alpha texture: interpolation must never blend the hidden
 /// RGB of transparent pixels.
 fn image_texture(device: Id, data: &crate::scene::ImageData) -> Option<Owned> {
+    if let Some(image) = data.metal_texture() {
+        if let Some(texture) = image.retain(device) {
+            return Some(texture);
+        }
+    }
     let mut pixels = std::borrow::Cow::Borrowed(data.rgba());
     if pixels.chunks_exact(4).any(|p| p[3] != 255) {
         for pixel in pixels.to_mut().chunks_exact_mut(4) {

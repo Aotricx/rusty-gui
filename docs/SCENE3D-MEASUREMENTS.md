@@ -43,3 +43,16 @@ On a second visit to the same machine the original first-picture median was 456 
 The revised trace grouped startup, generation and validation (11 ms), and placement, controls and initial layout (13.6 ms). The first picture ranged from 125 to 199 ms. Median turn time was 33.4 ms, p95 133.5 ms and median picking 0.2 ms. The stage medians need not add up to total latency. These desktop timings are insufficient to predict phone performance.
 
 The hierarchy now sorts compact Morton keys, with full precision bounds and intersections. Example arrays reserve their final sizes. Uploads reuse a 336 KiB block. Instanced edge quads replace four copies of every segment and six indices. Geometry and masks now take about 19.5 MiB of WebGL buffers for this plate, separate from Wasm and framebuffer memory.
+
+## Native Mac follow-up
+
+Same Apple silicon computer and 800 × 560 logical viewport at 2×. The test draws the generated plate, including geometry creation, indexing and the first completed command buffer. Each turn waits for the device. The numbers exclude presentation to a window. Run `./scripts/dev.sh test --example scene3d native_plate -- --ignored --nocapture` on a Mac with a Metal device. The test fails if the viewport fell back to software.
+
+| Path | First picture | Turn median / p95 | Pick median / p95 | Peak resident memory |
+| --- | ---: | ---: | ---: | ---: |
+| Metal | 186 ms | 2.99 / 30.28 ms | 0.240 / 0.378 ms | 90.1 MiB |
+| CPU headless | 473 ms | 241.59 / 422.29 ms | 0.237 / 0.349 ms | 97.8 MiB |
+
+The Metal row reports medians of three timed processes. First pictures varied from 80 to 314 ms. The CPU row is a single run under load and includes the headless host and its frame copy. Resident memory comes from the test process, including subsequent comparisons. The system also reported a median peak memory footprint of 345 MiB for Metal. The two memory measures have different accounting and neither isolates GPU allocations. Browser timings above include animation callbacks and were collected in separate sessions.
+
+On a smaller plate the mean absolute differences from software per 8-bit channel were 0.048 for opaque drawing with hidden edges, 0.007 for a hatched section and 0.018 for a translucent removal with a section.

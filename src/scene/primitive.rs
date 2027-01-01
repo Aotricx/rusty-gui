@@ -15,6 +15,8 @@ use crate::platform::portable::drawing::Drawing;
 #[derive(Debug, Clone)]
 enum Hosted {
     Painting(u32),
+    #[cfg(target_os = "macos")]
+    Metal(Arc<crate::platform::metal3d::Picture>),
     Drawing(Arc<Drawing>),
 }
 
@@ -147,6 +149,25 @@ impl ImageData {
             }
         }
     }
+    #[cfg(target_os = "macos")]
+    pub(crate) fn metal(
+        width: u32,
+        height: u32,
+        picture: crate::platform::metal3d::Picture,
+    ) -> Self {
+        let mut image = Self::hosted(width, height, 0);
+        image.hosted = Some(Hosted::Metal(Arc::new(picture)));
+        image.passing = true;
+        image
+    }
+    #[cfg(target_os = "macos")]
+    pub(crate) fn metal_texture(&self) -> Option<&crate::platform::metal3d::Picture> {
+        if let Some(Hosted::Metal(p)) = &self.hosted {
+            Some(p)
+        } else {
+            None
+        }
+    }
     /// A picture whose pixels only the host has.
     pub(crate) fn hosted(width: u32, height: u32, painting: u32) -> Self {
         Self {
@@ -202,12 +223,16 @@ impl ImageData {
     /// Its pixels, to paint on.
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn into_rgba(self) -> Vec<u8> {
+        #[cfg(target_os = "macos")]
+        if self.metal_texture().is_some() {
+            return self.rgba().to_vec();
+        }
         Arc::unwrap_or_clone(self.rgba)
     }
     /// Its pixels with half the width and height, `halvings` times.
     pub(super) fn reduced(&self, halvings: u32) -> Self {
         let size = (self.width, self.height);
-        let (width, height, rgba) = reduce(&self.rgba, size, self.opaque, halvings);
+        let (width, height, rgba) = reduce(self.rgba(), size, self.opaque, halvings);
         self.with_pixels((width, height), rgba)
     }
     /// Some of its pixels, at most `w` by `h` and few enough to take at once.
@@ -221,7 +246,7 @@ impl ImageData {
             for x in 0..w {
                 let at =
                     ((y * 2 + 1) * height / (h * 2) * width + (x * 2 + 1) * width / (w * 2)) * 4;
-                rgba.extend_from_slice(&self.rgba[at..at + 4]);
+                rgba.extend_from_slice(&self.rgba()[at..at + 4]);
             }
         }
         self.with_pixels((w as u32, h as u32), rgba)
@@ -260,6 +285,10 @@ impl ImageData {
     }
     /// Immutable, tightly packed straight-alpha RGBA8 pixels.
     pub fn rgba(&self) -> &[u8] {
+        #[cfg(target_os = "macos")]
+        if let Some(p) = self.metal_texture() {
+            return p.pixels();
+        }
         &self.rgba
     }
     /// Whether either dimension is zero. Empty images never draw.
@@ -272,6 +301,10 @@ impl ImageData {
     }
     /// Number of bytes of pixel storage in use.
     pub fn size_bytes(&self) -> usize {
+        #[cfg(target_os = "macos")]
+        if self.metal_texture().is_some() {
+            return self.width as usize * self.height as usize * 4;
+        }
         self.rgba.len()
     }
 

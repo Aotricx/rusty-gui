@@ -5,6 +5,7 @@ pub(super) struct Frame {
     height: u32,
     palette: Palette,
     dash: f32,
+    device: bool,
     image: Arc<ImageData>,
 }
 pub(super) struct Style {
@@ -91,6 +92,43 @@ impl Scene3d {
             ],
         }
     }
+    fn dimensions(&self, scale: f32) -> (u32, u32) {
+        let r = self.rect;
+        let scale = scale.min((self.pixel_limit as f32 / (r.width * r.height)).sqrt());
+        let w = ((r.width * scale).floor().max(1.) as u32)
+            .min(self.pixel_limit.min(u32::MAX as usize) as u32);
+        let h = ((r.height * scale).floor().max(1.) as u32)
+            .min((self.pixel_limit / w as usize).min(u32::MAX as usize) as u32);
+
+        (w, h)
+    }
+    /// Draw the current laid-out viewport on the CPU at a pixel scale.
+    pub fn render_software(&self, theme: &Theme, scale: f32) -> Option<ImageData> {
+        self.offscreen(theme, scale, false).map(|(_, img)| img)
+    }
+    /// Try the native device and report the actual backend, including a
+    /// software fallback. Read pixels with ImageData::rgba when needed.
+    pub fn render_offscreen(&self, theme: &Theme, scale: f32) -> Option<(Backend3d, ImageData)> {
+        self.offscreen(theme, scale, true)
+    }
+    fn offscreen(&self, theme: &Theme, scale: f32, device: bool) -> Option<(Backend3d, ImageData)> {
+        if !scale.is_finite() || scale <= 0. || self.rect.is_empty() || self.section_error.is_some()
+        {
+            return None;
+        }
+        let (w, h) = self.dimensions(scale);
+        let s = self.style(theme, w, h);
+        self.device_frame(&s, device)
+            .or_else(|| self.software(&s).map(|i| (Backend3d::Software, i)))
+    }
+    fn device_frame(&self, s: &Style, device: bool) -> Option<(Backend3d, ImageData)> {
+        #[cfg(target_os = "macos")]
+        if device {
+            return self.native(s);
+        }
+        let _ = (s, device);
+        None
+    }
     pub(super) fn draw(&self, c: &mut Canvas<'_>, theme: &Theme) {
         let r = self.rect;
         if self.section_error.is_some() {
@@ -105,20 +143,19 @@ impl Scene3d {
             );
             return;
         }
-        let scale = c
-            .scale_factor()
-            .min((self.pixel_limit as f32 / (r.width * r.height)).sqrt());
-        let w = ((r.width * scale).floor().max(1.) as u32)
-            .min(self.pixel_limit.min(u32::MAX as usize) as u32);
-        let h = ((r.height * scale).floor().max(1.) as u32)
-            .min((self.pixel_limit / w as usize).min(u32::MAX as usize) as u32);
+        let (w, h) = self.dimensions(c.scale_factor());
+        #[cfg(target_os = "macos")]
+        let device = native::active();
+        #[cfg(not(target_os = "macos"))]
+        let device = c.is_recording();
         let mut cache = self.cache.borrow_mut();
         #[cfg(target_arch = "wasm32")]
         if !self.device_current() {
             cache.take();
         }
         if !cache.as_ref().is_some_and(|f| {
-            f.width == w
+            f.device == device
+                && f.width == w
                 && f.height == h
                 && f.palette == theme.palette
                 && f.dash == theme.spacing.s1_5
@@ -127,7 +164,7 @@ impl Scene3d {
             #[cfg(target_arch = "wasm32")]
             let gpu = if c.is_recording() { self.web(&s) } else { None };
             #[cfg(not(target_arch = "wasm32"))]
-            let gpu: Option<ImageData> = None;
+            let gpu = self.device_frame(&s, device).map(|(_, image)| image);
             let Some(image) = gpu.or_else(|| self.software(&s)) else {
                 c.fill_rect(r, theme.palette.surface);
                 super::super::label(
@@ -145,6 +182,7 @@ impl Scene3d {
                 height: h,
                 palette: theme.palette,
                 dash: theme.spacing.s1_5,
+                device,
                 image: Arc::new(image),
             });
         }
