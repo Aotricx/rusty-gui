@@ -12,6 +12,7 @@ use std::{
 #[cfg_attr(windows, path = "wgl.rs")]
 #[cfg_attr(target_os = "linux", path = "egl.rs")]
 mod device;
+pub(crate) mod scene3d;
 use device::Context;
 
 fn valid_proc(p: *mut c_void) -> bool {
@@ -53,6 +54,29 @@ macro_rules! api {
 api! {
     GetString(u32)->*const c_char;
     GetError()->u32;
+    GenBuffers(i32,*mut u32);
+    BindBuffer(u32,u32);
+    BufferData(u32,isize,*const c_void,u32);
+    DeleteBuffers(i32,*const u32);
+    GenRenderbuffers(i32,*mut u32);
+    BindRenderbuffer(u32,u32);
+    RenderbufferStorage(u32,u32,i32,i32);
+    FramebufferRenderbuffer(u32,u32,u32,u32);
+    VertexAttribPointer(u32,i32,u32,u8,i32,*const c_void);
+    VertexAttribDivisor(u32,u32);
+    EnableVertexAttribArray(u32);
+    DisableVertexAttribArray(u32);
+    VertexAttrib1f(u32,f32);
+    Uniform4fv(i32,i32,*const f32);
+    Enable(u32);
+    Disable(u32);
+    ColorMask(u8,u8,u8,u8);
+    DepthMask(u8);
+    DepthFunc(u32);
+    ClearColor(f32,f32,f32,f32);
+    Clear(u32);
+    BlendFuncSeparate(u32,u32,u32,u32);
+    DrawArraysInstanced(u32,i32,i32,i32);
     GenVertexArrays(i32,*mut u32);
     BindVertexArray(u32);
     GenFramebuffers(i32,*mut u32);
@@ -96,8 +120,11 @@ const HEADER: &str = "#version 330 core
 const COMPOSE: &str = include_str!("compose.glsl");
 impl Gl {
     fn program(&self, body: &str) -> Option<u32> {
-        let frag = CString::new(format!("{HEADER}{body}")).ok()?;
-        let vert = CString::new(VERTEX).ok()?;
+        self.link(VERTEX, &format!("{HEADER}{body}"))
+    }
+    fn link(&self, vertex: &str, fragment: &str) -> Option<u32> {
+        let frag = CString::new(fragment).ok()?;
+        let vert = CString::new(vertex).ok()?;
         unsafe {
             let program = (self.CreateProgram)();
             for (kind, text) in [(0x8b31, vert), (0x8b30, frag)] {

@@ -122,7 +122,7 @@ impl Scene3d {
             .or_else(|| self.software(&s).map(|i| (Backend3d::Software, i)))
     }
     fn device_frame(&self, s: &Style, device: bool) -> Option<(Backend3d, ImageData)> {
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_os = "linux", windows))]
         if device {
             return self.native(s);
         }
@@ -144,9 +144,9 @@ impl Scene3d {
             return;
         }
         let (w, h) = self.dimensions(c.scale_factor());
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_os = "linux", windows))]
         let device = native::active();
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
         let device = c.is_recording();
         let mut cache = self.cache.borrow_mut();
         #[cfg(target_arch = "wasm32")]

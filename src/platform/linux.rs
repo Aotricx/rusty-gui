@@ -439,6 +439,7 @@ pub(in crate::platform) mod desktop {
         /// Paints the frame and returns its size, the physical rectangles that changed since
         /// the last paint (the whole window after an exposure) and the BGRA pixels.
         pub(in crate::platform) fn paint_damage(&mut self) -> Painted<'_> {
+            let _device = crate::widgets::scene3d::native::window(true);
             let (w, h) = (self.surface.pixmap.width, self.surface.pixmap.height);
             let ctx = context(
                 &self.config,

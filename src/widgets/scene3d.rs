@@ -6,7 +6,7 @@ mod handles;
 pub use handles::{Handle3d, HandleEvent3d, HandlePhase3d};
 mod input;
 mod math;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 pub(crate) mod native;
 mod pick;
 mod render;
@@ -30,6 +30,8 @@ pub enum Backend3d {
     Software,
     /// Apple Metal.
     Metal,
+    /// Desktop OpenGL on Linux or Windows.
+    OpenGl,
 }
 /// Per-placement appearance. Preview signs and hatching remain visible without hue.
 #[derive(Default, Debug, Copy, Clone, Eq, PartialEq)]

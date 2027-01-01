@@ -93,3 +93,5 @@ Call `take_handle_event()` after input and apply the total delta or angle to the
 On macOS a Metal window uses a depth attachment and retains the vertex buffers for each mesh. The window compositor samples the finished color texture directly. A screenshot or an explicit call to `ImageData::rgba()` obtains CPU pixels on demand.
 
 After layout, `render_offscreen(theme, scale)` returns the actual `Backend3d` and an image, with automatic software fallback. Use `render_software(theme, scale)` for a CPU reference. Both return `None` for an empty viewport, invalid scale or failed preparation. Headless widget snapshots continue to use the CPU.
+
+Linux and Windows use desktop OpenGL 3.3 with a private EGL or WGL context. An updated view transfers its color image once for X11 or GDI composition. Moving a menu over an unchanged view reuses that image. Missing hardware and device failures use software. `Backend3d::OpenGl` identifies the desktop GL result.

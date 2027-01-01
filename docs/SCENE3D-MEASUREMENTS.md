@@ -56,3 +56,7 @@ Same Apple silicon computer and 800 × 560 logical viewport at 2×. The test dra
 The Metal row reports medians of three timed processes. First pictures varied from 80 to 314 ms. The CPU row is a single run under load and includes the headless host and its frame copy. Resident memory comes from the test process, including subsequent comparisons. The system also reported a median peak memory footprint of 345 MiB for Metal. The two memory measures have different accounting and neither isolates GPU allocations. Browser timings above include animation callbacks and were collected in separate sessions.
 
 On a smaller plate the mean absolute differences from software per 8-bit channel were 0.048 for opaque drawing with hidden edges, 0.007 for a hatched section and 0.018 for a translucent removal with a section.
+
+## Desktop OpenGL
+
+On a Linux hardware driver with a surfaceless EGL context, one run of the same large plate at 2× took 208 ms through the initial transfer. Median and p95 turns took 44.46 and 45.04 ms, including the RGBA transfer to the CPU compositor. Median and p95 queries took 0.186 and 0.281 ms. The smaller plate differed from software by 0.050, 0.008 and 0.141 levels per 8-bit channel in the opaque, cut and removal cases. A separate four-mode regression also checks selection on an added volume. Windows uses WGL and still needs a run on actual Windows hardware.

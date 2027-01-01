@@ -179,7 +179,7 @@ pub struct Mesh3d {
     pub(super) objects: BTreeSet<(Kind3d, u32)>,
     #[cfg(target_arch = "wasm32")]
     pub(super) generation: WidgetId,
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "linux", windows))]
     pub(super) life: Arc<()>,
 }
 impl Mesh3d {
@@ -262,7 +262,7 @@ impl Mesh3d {
             tree,
             #[cfg(target_arch = "wasm32")]
             generation: WidgetId::next(),
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", target_os = "linux", windows))]
             life: Arc::new(()),
         })
     }

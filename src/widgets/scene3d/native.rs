@@ -213,6 +213,76 @@ impl Scene3d {
             hidden: self.hidden,
             edges: self.edges,
         };
-        crate::platform::metal3d::render(&frame).map(|image| (Backend3d::Metal, image))
+        #[cfg(target_os = "macos")]
+        let picture =
+            crate::platform::metal3d::render(&frame).map(|image| (Backend3d::Metal, image));
+        #[cfg(any(target_os = "linux", windows))]
+        let picture = crate::platform::gl_scene::scene3d::render(&frame)
+            .map(|image| (Backend3d::OpenGl, image));
+        picture
+    }
+}
+
+#[cfg(any(target_os = "linux", windows))]
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::platform::headless::HeadlessHost;
+    #[test]
+    fn offscreen_scene3d_depth_and_change_patterns_match_software() -> Result<(), SceneError> {
+        crate::platform::gl_scene::allow_test_renderer();
+        let mut s = Scene3d::new("Section");
+        let p = vec![[-1., -1., -1.], [1., -1., -1.], [0., 1., -1.], [0., 0., 1.]];
+        let mesh = Mesh3d::new(
+            p,
+            vec![[0., 0., 1.]; 4],
+            vec![[0, 1, 2], [0, 1, 3], [1, 2, 3], [2, 0, 3]],
+            vec![0, 1, 2, 3],
+            vec![Line3d::new(4, [-1., 0., -0.5], [1., 0., -0.5])],
+        )?;
+        s.set_mesh(1, mesh);
+        s.set_grid(true);
+        s.set_edges(true, true);
+        let t = Theme::default_light();
+        let mut h = HeadlessHost::new(s, t.clone(), 320, 240, 2., false);
+        h.layout();
+        for mode in 0..4 {
+            let s = &mut h.widget;
+            match mode {
+                1 => s.set_cut(Some(Plane3d::new([0.; 3], Z)?))?,
+                2 => s.set_material(1, Material3d::Removed)?,
+                3 => {
+                    s.set_material(1, Material3d::Added)?;
+                    s.select([Target3d {
+                        instance: 1,
+                        kind: Kind3d::Cap,
+                        id: 0,
+                    }]);
+                }
+                _ => {}
+            }
+            let Some((backend, picture)) = s.render_offscreen(&t, 2.) else {
+                return Err(SceneError::Missing);
+            };
+            if backend == Backend3d::Software
+                && mode == 0
+                && !crate::platform::gl_scene::scene3d::available()
+            {
+                eprintln!("OpenGL 3.3 unavailable");
+                return Ok(());
+            }
+            assert_eq!(backend, Backend3d::OpenGl);
+            let cpu = s.render_software(&t, 2.).ok_or(SceneError::Budget)?;
+            let error = cpu
+                .rgba()
+                .iter()
+                .zip(picture.rgba())
+                .map(|(a, b)| f64::from(a.abs_diff(*b)))
+                .sum::<f64>()
+                / cpu.rgba().len() as f64;
+            eprintln!("Mode {mode} difference {error}");
+            assert!(error < 3.);
+        }
+        Ok(())
     }
 }
