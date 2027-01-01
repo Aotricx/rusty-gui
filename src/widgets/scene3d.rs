@@ -373,6 +373,7 @@ impl Widget for Scene3d {
             .described(description);
         let mut node = LayoutNode::new(self.id, &self.label, WidgetRole::Control, r)
             .with_interactive(true)
+            .with_view_gestures()
             .with_clip_policy(ClipPolicy::ScrollViewport)
             .with_overlap_policy(OverlapPolicy::AllowIntentional)
             .with_semantics(semantics);

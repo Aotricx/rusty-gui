@@ -1252,3 +1252,31 @@ test('forced colors preserve the original inks in a companion picture', () => {
     renderer(ctx,()=>'')(buffer,0,buffer.byteLength,1,{}, {paper:'white',ink:'black'});
     assert.deepEqual(fills,['#112233ff']);
 });
+
+test('a pinch on a touchpad zooms the view under it, and elsewhere the page', async t => {
+    const sent=[];
+    const f=await fixture(t,()=>1,{},undefined,{
+        rg_view_at:x=>+(x>100),rg_event(kind,x,y,a){sent.push([kind,x,y,a]);return 1;}
+    });
+    const pinch=(clientX,deltaY)=>{
+        let kept=true;
+        f.canvas.handlers.wheel({isTrusted:true,ctrlKey:true,clientX,clientY:40,deltaX:0,deltaY,deltaMode:0,preventDefault(){kept=false;}});
+        return kept;
+    };
+    sent.length=0;
+    assert.equal(pinch(50,-10),true,'the browser zooms its page');
+    assert.deepEqual(sent,[]);
+    assert.equal(pinch(150,-10),false);
+    assert.equal(pinch(150,10),false);
+    // A wheel with Ctrl held jumps by a whole notch, which would throw the view away.
+    assert.equal(pinch(150,-1200),false);
+    assert.deepEqual(sent.map(([kind,x,y])=>[kind,x,y]),Array(3).fill([22,150,40]));
+    const [near,far,notch]=sent.map(s=>s[3]);
+    assert.ok(Math.abs((1+near)*(1+far)-1)<1e-9,'there and back');
+    assert.ok(near>0&&notch<0.7);
+    // Safari tells the size since the start.
+    sent.length=0;
+    const gesture=(kind,scale)=>f.canvas.handlers[kind]({isTrusted:true,clientX:150,clientY:40,scale,preventDefault(){}});
+    gesture('gesturestart',1);gesture('gesturechange',1.5);gesture('gesturechange',3);
+    assert.ok(Math.abs(sent.reduce((all,s)=>all*(1+s[3]),1)-3)<1e-9);
+});

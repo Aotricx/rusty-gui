@@ -248,7 +248,8 @@ impl Scene3d {
                 };
                 if d.moved && d.region {
                     self.select(self.region(region(d.start, pos), pos.x < d.start.x))
-                } else if !d.moved {
+                } else if !d.moved && r.contains_half_open(pos) {
+                    // A press that was called off ends outside, and chooses nothing.
                     self.last_pick = self.hit(pos);
                     let target = self.last_pick.map(|h| h.target);
                     if modifiers.shift || modifiers.primary() {

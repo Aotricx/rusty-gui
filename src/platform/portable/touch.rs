@@ -132,6 +132,12 @@ impl<W: Widget> PortableHost<W> {
         self.flags() | self.given
     }
 
+    /// Whether a pinch at this place is for a view of the program and not for the page around, see
+    /// [`LayoutNode::with_view_gestures`].
+    pub fn view_at(&mut self, x: f32, y: f32) -> bool {
+        self.hand(|hand| hand.under(Point::new(x, y)).view)
+    }
+
     /// Numbers for the parts the system draws. 0: a menu for the selection is wanted 1, the
     /// magnifier 2, the text can be typed in 4, something is selected 8, the last touch was a tap on
     /// a field and asks for the keyboard 16, going back leaves something in the app 32, a control has the

@@ -75,9 +75,11 @@ A tap and a held finger belong to the control under the finger when it came down
 
 | Number | Value |
 | --- | --- |
-| 0 | A menu for the selection is wanted 1, the magnifier 2, the text can be changed 4, something is selected 8, the last touch was a tap on text and asks for the keyboard 16, going back leaves something in the app 32, a control has the finger 64: a page around the picture must not scroll with it |
+| 0 | A menu for the selection is wanted 1, the magnifier 2, the text can be changed 4, something is selected 8, the last touch was a tap on text and asks for the keyboard 16, going back leaves something in the app 32, a control or a view such as a drawing has the fingers 64: a page around the picture must neither scroll nor zoom with them |
 | 1–4 | The box around the selection: x, y, width, height |
 | 5, 6 | What the magnifier shows |
+
+`rg_view_at(x, y)` says with 1 that a drawing at this place zooms itself. A browser sends the pinch of a touchpad (the wheel with Ctrl, or the gesture events of Safari) there as event 22 and keeps its page as it is. Anywhere else the page zooms.
 
 Open the keyboard only for 16, or scrolling would bring it back after a person closed it. A mouse or a trackpad goes through events 1 to 6 as on a computer.
 

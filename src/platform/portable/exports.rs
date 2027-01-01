@@ -122,6 +122,10 @@ macro_rules! export_portable {
                 with(|app| app.touch_info(what))
             }
             #[unsafe(no_mangle)]
+            extern "C" fn rg_view_at(x: f32, y: f32) -> i32 {
+                with(|app| app.view_at(x, y).into())
+            }
+            #[unsafe(no_mangle)]
             extern "C" fn rg_touch_feel(android: i32) {
                 use $crate::platform::portable::TouchFeel;
                 with(|app| {

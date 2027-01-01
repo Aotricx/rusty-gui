@@ -680,14 +680,30 @@ export async function mount(root,url,{route='',dark=false,compact,onActivity,onE
         if(drag?.direct || (touchDrag&&e.pointerType==='touch') || (send(18,...point(e))&1)||clicks.open(e,...point(e)))e.preventDefault();
     });
     for(const under of [canvas,tree])on(under,'wheel',e=>{
-        if(e.ctrlKey)return; // preserve browser zoom
-        const [x,y]=point(e), unit=e.deltaMode===1?16:e.deltaMode===2?surface.clientHeight/zoomY:1/zoomY;
+        const [x,y]=point(e);
+        if(e.ctrlKey){
+            // A pinch on a touchpad comes as this. It belongs to a view that zooms, and else to the browser.
+            if(!api.rg_view_at?.(x,y))return;
+            e.preventDefault();
+            const way=Math.max(-50,Math.min(50,e.deltaMode?e.deltaY*16:e.deltaY));
+            return void send(22,x,y,Math.exp(-way/100)-1);
+        }
+        const unit=e.deltaMode===1?16:e.deltaMode===2?surface.clientHeight/zoomY:1/zoomY;
         if(!wheelEnd)send(5,x,y);
         const horizontal=e.shiftKey&&!e.deltaX;
         const result=send(4,x,y,(horizontal?e.deltaY:e.deltaX)*unit,horizontal?0:e.deltaY*unit,mods(e));
         if(result&1)e.preventDefault();
         clearTimeout(wheelEnd);
         wheelEnd=setTimeout(()=>{wheelEnd=0;send(6,x,y);},110);
+    },{passive:false});
+    // Safari on a Mac has events of its own for it, with the size since the pinch began.
+    let size=1;
+    for(const under of [canvas,tree])for(const kind of ['gesturestart','gesturechange'])on(under,kind,e=>{
+        const [x,y]=point(e);
+        if(fingers?.down()||!api.rg_view_at?.(x,y))return;
+        e.preventDefault();
+        if(kind==='gesturechange')send(22,x,y,e.scale/size-1);
+        size=kind==='gesturechange'?e.scale:1;
     },{passive:false});
     on(surface,'pointerdown',()=>{byKey=false;},{capture:true});
     on(surface,'keydown',e=>{

@@ -72,7 +72,10 @@ spacing and contrast rules.
 The host measures a root font unit and scales the logical viewport while
 preserving room for a compact layout. The canvas, semantic tree, native
 editor and pointer coordinates must follow that same transform. Preserve
-browser page zoom and pinch gestures when embedding the surface. Test text
+browser page zoom and pinch gestures when embedding the surface. A drawing that
+zooms itself, such as `Scene3d`, is the exception: on it a pinch is for the
+drawing, with fingers and on a touchpad, and beside it for the page. A widget
+of your own asks for this with `LayoutNode::with_view_gestures`. Test text
 spacing on the [semantic page](SITES.md#check-reading-and-reflow) separately.
 CSS text overrides do not reflow glyphs drawn into canvas.
 

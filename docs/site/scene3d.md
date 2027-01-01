@@ -39,7 +39,7 @@ The first installation also places an identity instance under the same key if fr
 
 ## Navigation
 
-The camera is orthographic. Z points up. A drag orbits around the hit, or around the camera target on empty space. Shift-drag pans. The wheel zooms around the pointer. Two fingers can slide, pinch and turn together.
+The camera is orthographic. Z points up. A drag orbits around the hit, or around the camera target on empty space. Shift-drag pans. The wheel zooms around the pointer. Two fingers can slide, pinch and turn together. One finger orbits, and a second one that comes later takes over without choosing anything. A pinch on a touchpad zooms the view too. In a browser the page around keeps its size while the fingers are on the view.
 
 | Key | Result |
 | --- | --- |

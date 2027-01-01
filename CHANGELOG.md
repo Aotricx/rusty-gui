@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Fingers on a [`Scene3d`](docs/site/scene3d.md) move the part and not the page.** In a browser a pinch zoomed the whole page, and with some pointers one finger slid the view where it should turn it. A pinch on a touchpad zooms the view too. `LayoutNode::with_view_gestures` does the same for a drawing of your own. A page takes the new `web/host.mjs` with the module.
 - **[`MuscleMap`](docs/site/glance-daily.md#musclemap) shows a real body**: one outline with hands and feet, and each muscle in its parts, such as the heads of the thigh and the rows of the belly. The large card says what the colors mean, the muscle below the pointer lights up, and one line goes around the chosen one.
 - **Captions stay whole in large text.** With `Theme::with_text_scale` above 1, the caption of a button, switch, select, menu, model picker, tab or segment and the words on a glance card get smaller, down to their usual size, before they are cut. Tabs and segments of one row keep one size. At the usual text size nothing changes, and no caller has to do anything.
 - **The title of an `EmptyState` and of a `Notice` is whole in a narrow place.** It takes more lines there instead of ending in an ellipsis.

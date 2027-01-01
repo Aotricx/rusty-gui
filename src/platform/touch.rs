@@ -135,6 +135,8 @@ pub(crate) struct Under {
     slider: Option<Rect>,
     /// A part that is held, see [`LayoutNode::with_grip`].
     grip: bool,
+    /// A view that one finger turns and two move, see [`LayoutNode::with_view_gestures`].
+    pub view: bool,
     /// A tap here asks for the keyboard.
     types: bool,
     /// The words of a link.
@@ -508,7 +510,9 @@ impl Touch {
         !self.fingers.is_empty()
             && match self.mode {
                 Mode::Claimed | Mode::Held | Mode::Caret | Mode::Word | Mode::Handle => true,
-                Mode::Direct => self.under.grip,
+                Mode::Direct => self.under.grip || self.under.view,
+                // The browser asks before it is clear what the fingers want.
+                Mode::Pending | Mode::Multi => self.under.view,
                 _ => false,
             }
     }
@@ -740,6 +744,7 @@ fn look(node: &LayoutNode, pos: Point, cut: bool, up: &mut Vec<LayoutBrief>) -> 
             role: role.unwrap_or_else(|| AccessRole::from_widget_role(node.role)),
             interactive: node.interactive && inside,
             grip: node.grip.is_some_and(|g| g.contains_half_open(pos)),
+            view: node.view_gestures,
             longer: held.filter(|_| scrolls).map(|h| {
                 let b = node.bounds;
                 (
@@ -762,6 +767,7 @@ struct LayoutBrief {
     role: AccessRole,
     interactive: bool,
     grip: bool,
+    view: bool,
     longer: Option<(bool, bool)>,
     name: String,
 }
@@ -878,6 +884,7 @@ impl<S: Surface> Hand<'_, S> {
                 out.named = Some((b, n.name.clone()));
             }
         }
+        out.view = !out.editor && found.iter().any(|n| n.view);
         out.free = found.iter().any(|n| matches!(n.role, Document | Image))
             || out.scrolls.first().is_some_and(|s| s.1 && s.2);
         out
@@ -906,10 +913,17 @@ impl<S: Surface> Hand<'_, S> {
             at: p,
         });
         if self.touch.fingers.len() > 1 {
-            if matches!(
-                self.touch.mode,
-                Mode::Pending | Mode::Pan | Mode::Done | Mode::Claimed
-            ) && self.touch.fingers.len() == 2
+            // Two fingers seldom come down at once. The first may turn the view already.
+            let turns = self.touch.mode == Mode::Direct
+                && self.touch.under.view
+                && !self.touch.under.grip
+                && self.touch.under.slider.is_none();
+            if (turns
+                || matches!(
+                    self.touch.mode,
+                    Mode::Pending | Mode::Pan | Mode::Done | Mode::Claimed
+                ))
+                && self.touch.fingers.len() == 2
             {
                 // Who took the first finger has no press to call off, and hears of fingers only.
                 if self.touch.mode == Mode::Claimed {
@@ -1232,6 +1246,8 @@ impl<S: Surface> Hand<'_, S> {
             let wide = b.width > b.height * 1.25;
             let tall = b.height > b.width * 1.25;
             (wide && !upright) || (tall && upright) || wide == tall
+        } else if self.touch.under.view {
+            true
         } else {
             self.put(1, start, 0., 0.);
             match self.on.cursor() {

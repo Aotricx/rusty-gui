@@ -104,6 +104,9 @@ pub struct LayoutNode {
     /// Where a finger takes hold at once, such as the grip of a lever. From
     /// here the page does not scroll, and a rest is no long press. See [`Self::with_grip`].
     pub grip: Option<Rect>,
+    /// What is shown here moves under the fingers by itself, such as a model or a map. See
+    /// [`Self::with_view_gestures`].
+    pub view_gestures: bool,
     /// Child layout nodes.
     pub children: Vec<LayoutNode>,
 }
@@ -127,6 +130,7 @@ impl LayoutNode {
             focus: FocusPolicy::default(),
             passive: false,
             grip: None,
+            view_gestures: false,
             children: Vec::new(),
         }
     }
@@ -274,6 +278,15 @@ impl LayoutNode {
     #[must_use]
     pub fn with_grip(mut self, grip: Rect) -> Self {
         self.grip = Some(grip);
+        self
+    }
+
+    /// For a view with its own way of looking at what it shows, such as a 3D model. One finger drags
+    /// in it as a mouse with its button held, two fingers send `Scroll` and `Magnify`, and a rest
+    /// is a long press. In a browser a pinch is for this view and not for the page.
+    #[must_use]
+    pub fn with_view_gestures(mut self) -> Self {
+        self.view_gestures = true;
         self
     }
 
