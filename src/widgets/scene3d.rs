@@ -351,6 +351,19 @@ impl Widget for Scene3d {
                 )
             },
         );
+        let [right, _, eye] = self.camera.axes;
+        let azimuth = if eye[0].hypot(eye[1]) < 1e-8 {
+            right[1].atan2(right[0])
+        } else {
+            eye[0].atan2(-eye[1])
+        };
+        let elevation = eye[2].atan2(eye[0].hypot(eye[1]));
+        let value = format!(
+            "{value}. Azimuth {:.0}°, elevation {:.0}°, view height {:.3}",
+            azimuth.to_degrees().rem_euclid(360.),
+            elevation.to_degrees(),
+            self.camera.height
+        );
         let description = "Arrows turn, Shift and arrows pan, plus and minus zoom, Home fits, Page Up and Down select objects.";
         let semantics = Semantics::new(AccessRole::Image)
             .named(&self.label)

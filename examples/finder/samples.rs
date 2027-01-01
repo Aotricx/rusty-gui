@@ -1980,6 +1980,31 @@ pub fn samples() -> Vec<Sample> {
     );
     sample!(Gauge, "", Gauge::new(0., 100., 62.));
     sample!(GlowFrame, "", GlowFrame::new(Button::new("Go")));
+    sample!(Scene3d, "3D viewport mesh orbit section", {
+        let mut view = Scene3d::new("Pyramid");
+        let a = [-1., -1., 0.];
+        let b = [1., -1., 0.];
+        let c = [0., 1., 0.];
+        let tip = [0., 0., 1.5];
+        let mesh = Mesh3d::new(
+            vec![a, b, c, tip],
+            vec![[-1., -1., 0.], [1., -1., 0.], [0., 1., 0.], [0., 0., 1.]],
+            vec![[0, 2, 1], [0, 1, 3], [1, 2, 3], [2, 0, 3]],
+            vec![0, 1, 2, 3],
+            vec![
+                Line3d::new(0, a, b),
+                Line3d::new(1, b, c),
+                Line3d::new(2, c, a),
+                Line3d::new(3, a, tip),
+                Line3d::new(4, b, tip),
+                Line3d::new(5, c, tip),
+            ],
+        );
+        if let Ok(mesh) = mesh {
+            view.set_mesh(1, mesh);
+        }
+        view
+    });
     sample!(
         MapView,
         "geography location gps",

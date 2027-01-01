@@ -438,6 +438,7 @@ Guide: [parts.md](site/parts.md). See `examples/parts.rs` and the booking app in
 
 | Need | Widget | Key Constructors & Methods |
 |---|---|---|
+| [Turn, section and pick a 3D model](site/scene3d.md) | `Scene3d` | `Scene3d::new("Model")`, `set_mesh`, `set_cut`, `pick`, `anchor`, `handle` |
 | A map to move, with pins, a route and where the person is | `MapView` | `MapView::new(MapPlace::new(lat, lon), zoom).with_pins([MapPin::new(id, place, name).with_text("$61")])`, `with_tiles(19)` and `take_tiles()`, `set_tile`, `fail_tile`, or `with_streets` without a connection, `with_page_scrolling(true)` inside a page, `take_event()` |
 | A bottom sheet: a list pulled up over a map or a picture, beside it on a wide window | `PullUpSheet` | `PullUpSheet::new(behind, pane).with_stops([SheetStop::Height(108.), SheetStop::Part(0.55), SheetStop::Full])`, `set_stop`, `take_change()` |
 | A carousel: a row of things that goes on sideways | `Shelf` | `Shelf::new("Stay by the water").with_item_width(210.).push(card)`, `with_action("Show all")`, `take_action()` |
