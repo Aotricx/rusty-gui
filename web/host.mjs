@@ -616,6 +616,8 @@ export async function mount(root,url,{route='',dark=false,compact,onActivity,onE
         }else send(1,x,y);
     }
     function release(e){
+        // The browser says a click when the finger leaves, however long it stayed.
+        if(e.pointerType!=='mouse')touched=e.timeStamp;
         ink(e);
         if(finger(e)){
             fingers.pass(e,e.type==='pointerup'?2:3);

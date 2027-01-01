@@ -1113,6 +1113,28 @@ test('a finger that explores finds the elements, and an ordinary one the picture
     assert.deepEqual(kinds(f.events),[16]);
 });
 
+test('letting go after a long hold is no second press', async t => {
+    const snapshot=new TextEncoder().encode(JSON.stringify([item(1)]));
+    const f=await phone(t,{},{snapshot,rg_access_revision:()=>0,rg_access:()=>1<<20,rg_access_size:()=>snapshot.length});
+    f.canvas.setPointerCapture=()=>{};
+    f.media.matches=true;f.media.handlers.change();
+    const el=f.tree.childNodes[0];
+    el.getBoundingClientRect=()=>({left:0,top:0,right:80,bottom:40});
+    const touch=(type,on,timeStamp)=>on.handlers[type]({type,isTrusted:true,target:el,
+        pointerType:'touch',pointerId:4,clientX:12,clientY:9,timeStamp,preventDefault(){}});
+    touch('pointerdown',f.tree,1000);
+    // The finger rested for more than a second. Then the browser says that it clicked.
+    for(const [on,at] of [[f.tree,2400],[f.canvas,5400]]){
+        if(on===f.canvas)touch('pointerdown',f.canvas,4000);
+        touch('pointerup',on,at);
+        f.events.length=0;
+        el.handlers.click({type:'click',isTrusted:true,target:el,timeStamp:at+2});
+        assert.deepEqual(kinds(f.events),[]);
+    }
+    el.handlers.click({type:'click',isTrusted:true,target:el,timeStamp:9000});
+    assert.deepEqual(kinds(f.events),[16],'a screen reader still presses');
+});
+
 test('the elements are out of the way from the first ordinary touch on', async t => {
     const f=await phone(t);
     f.canvas.setPointerCapture=()=>{};
