@@ -929,6 +929,59 @@ fn a_host_may_wait_as_long_as_the_slowest_pace_a_widget_asks_for() {
     }
 }
 
+/// A message that should go after five seconds stood for most of a minute: of every second the page
+/// had slept, the widget was told a tenth.
+#[test]
+fn a_widget_hears_of_all_the_time_it_asked_the_host_to_wait() {
+    struct Clock(WidgetId, f32, std::rc::Rc<std::cell::Cell<f32>>);
+    impl Widget for Clock {
+        fn id(&self) -> WidgetId {
+            self.0
+        }
+        fn layout(&mut self, r: Rect, _: &UiContext<'_>) -> LayoutNode {
+            LayoutNode::new(self.0, "Clock", WidgetRole::Surface, r)
+        }
+        fn measure(&self, c: Constraints, _: &UiContext<'_>) -> Size {
+            Size::new(c.max_width, c.max_height)
+        }
+        fn paint(&self, _: &mut Canvas<'_>, _: &UiContext<'_>) {}
+        fn wants_tick(&self) -> bool {
+            true
+        }
+        fn tick_interval_ms(&self) -> Option<f32> {
+            Some(self.1)
+        }
+        fn handle_event(&mut self, e: &Event, _: &UiContext<'_>) -> EventResponse {
+            if let Event::Tick { dt_ms } = e {
+                self.2.set(*dt_ms);
+            }
+            EventResponse {
+                request_tick: true,
+                ..EventResponse::IGNORED
+            }
+        }
+    }
+    // (pace, time since the last tick, what the widget hears). After a real pause of the computer
+    // a movement still goes on from where it was.
+    for (pace, passed, told) in [
+        (1000., 1016., 1016.),
+        (250., 266., 266.),
+        (1000., 60_000., 1100.),
+        (16., 60_000., 100.),
+    ] {
+        let heard = std::rc::Rc::new(std::cell::Cell::new(0.));
+        let mut app = PortableHost::new(
+            Clock(WidgetId::next(), pace, heard.clone()),
+            Theme::default_dark(),
+        );
+        app.resize(100., 100., 1., false);
+        app.frame();
+        app.event(0, 0., 0., 0., 0., 0);
+        app.event(0, 0., 0., passed, 0., 0);
+        assert_eq!(heard.get(), told, "{pace}");
+    }
+}
+
 #[test]
 fn a_night_of_sleep_sends_one_gradient_per_change_of_stage() {
     let (_, make) = gallery::glance::samples()

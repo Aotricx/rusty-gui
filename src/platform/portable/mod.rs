@@ -670,6 +670,14 @@ impl<W: Widget> PortableHost<W> {
     fn receive(&mut self, kind: i32, x: f32, y: f32, a: f32, b: f32, mods: i32) -> i32 {
         self.surround();
         self.touch_interrupted(kind);
+        // After a stall a movement goes on from where it was. What the host was told to wait did
+        // pass, though, and a widget that counts it has to hear of it.
+        let most = 100.
+            + if self.waits() {
+                self.rest_ms() as f32
+            } else {
+                0.
+            };
         if kind == 0 {
             self.touch_tick(a.clamp(0., 100.));
         }
@@ -741,7 +749,7 @@ impl<W: Widget> PortableHost<W> {
             }
             0 => self
                 .host
-                .step_tick(a.clamp(0., 100.))
+                .step_tick(a.clamp(0., most))
                 .unwrap_or(EventResponse::IGNORED),
             16 | 17 | 21 | 26 | 27 => {
                 let Some((&id, _)) = self.ids.iter().find(|(_, n)| **n == a as u32) else {
