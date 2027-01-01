@@ -967,11 +967,14 @@ function textMenu({surface,canvas,labels,mac,copy,cut,paste,read,writable,shell,
 function touches({api,surface,canvas,apple,labels,point,zoom,accept,copy,cut,paste,read,writable,shell,empty,all}){
     const down=new Set();
     let started=false, menu, glass;
+    // A computer without a touch screen keeps its scroll bars. On a phone they never show before the
+    // first finger scrolls.
+    const start=()=>{if(!started){started=true;api.rg_touch_feel(+!apple);}};
+    if(matchMedia('(pointer: coarse)').matches)start();
     // Or Safari selects the whole picture when a finger rests on it.
     Object.assign(canvas.style,{webkitUserSelect:'none',userSelect:'none',webkitTouchCallout:'none'});
     function pass(e,phase){
-        // A computer without a touch screen keeps its scroll bars.
-        if(!started){started=true;api.rg_touch_feel(+!apple);}
+        start();
         if(phase===0)down.add(e.pointerId);
         else if(!down.has(e.pointerId))return;
         if(phase>1)down.delete(e.pointerId);

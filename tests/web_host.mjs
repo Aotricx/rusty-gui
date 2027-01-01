@@ -1280,3 +1280,13 @@ test('a pinch on a touchpad zooms the view under it, and elsewhere the page', as
     gesture('gesturestart',1);gesture('gesturechange',1.5);gesture('gesturechange',3);
     assert.ok(Math.abs(sent.reduce((all,s)=>all*(1+s[3]),1)-3)<1e-9);
 });
+test('a phone hides the scroll bars before the first finger, and a computer keeps them', async t => {
+    for(const phone of [true,false]){
+        const told=[];
+        await fixture(t,()=>1,{},phone?'Linux armv8l':undefined,{rg_touch:()=>0,rg_touch_feel(android){told.push(android);}},undefined,()=>{
+            const all=globalThis.matchMedia;
+            globalThis.matchMedia=query=>({...all(query),matches:phone&&query==='(pointer: coarse)',addEventListener(){}});
+        });
+        assert.deepEqual(told,phone?[1]:[]);
+    }
+});
