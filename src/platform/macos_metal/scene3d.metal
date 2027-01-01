@@ -29,6 +29,10 @@ vertex Vertex3 scene3_vertex(uint vid [[vertex_id]], uint instance [[instance_id
     int state=u[19].w>0.?int(flags[k+as_type<uint>(u[16].w)]):0;
     v.chosen=state;
     if(pass==0){
+        // A surface gives way by as much as it drops under half a line, or the line would sink into it.
+        float pixel=u[1].w;
+        float2 lean=float2(dot(u[13].xyz,b),dot(u[14].xyz,b));
+        p.z+=pixel*(0.5*u[0].z+0.25)*min(8.f,pixel*length(lean)/max(abs(dot(u[15].xyz,b)),1e-12f));
         v.cap=float(k)>=u[19].z;
         float3 n=normalize(float3(dot(u[16].xyz,b),dot(u[17].xyz,b),dot(u[18].xyz,b)));
         v.rgb=u[2+(material!=0 && state==0?8+material:1+state)].rgb*(0.65+0.52*max(0.f,dot(n,u[1].xyz)));
@@ -43,7 +47,7 @@ vertex Vertex3 scene3_vertex(uint vid [[vertex_id]], uint instance [[instance_id
         float end=(vid&2u)==0?-1.:1.;
         p=end<0.?p:q;
         p.xy+=v.radius*(v.axis*end+float2(-v.axis.y,v.axis.x)*side);
-        p.z=clamp(p.z-u[1].w,-1.f,1.f);
+        p.z=clamp(p.z-0.1*u[1].w,-1.f,1.f);
         v.rgb=u[2+(pass==1?7:pass==3?8:4+state)].rgb;
     }
     v.position=float4((2.*p.xy/u[0].xy-1.)*float2(1.,-1.),0.5*p.z+0.5,1.);

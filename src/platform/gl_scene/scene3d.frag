@@ -3,7 +3,6 @@ uniform vec4 u[20];
 #define size u[0].xy
 #define width u[0].z
 #define dash u[0].w
-#define bias u[1].w
 #define light u[1].xyz
 #define pass int(u[19].x)
 #define material int(u[19].y)

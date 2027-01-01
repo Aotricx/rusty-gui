@@ -16,13 +16,13 @@ impl Scene3d {
     pub(super) fn web(&self, s: &Style) -> Option<ImageData> {
         let bounds = s.map.bounds(self.tree.bounds()?);
         let center = bounds.center()[2];
-        let depth = ((bounds.hi[2] - bounds.lo[2]) * 0.51).max(s.bias * 4.);
+        let depth = s.depth_range(bounds);
         let mut args = vec![
             s.w as f32,
             s.h as f32,
             s.width as f32,
             s.dash as f32,
-            (s.bias / depth) as f32,
+            (s.pixel / depth) as f32,
         ];
         for c in s.colors {
             args.extend([c.r, c.g, c.b].map(|v| f32::from(v) / 255.))

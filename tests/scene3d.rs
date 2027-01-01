@@ -490,3 +490,92 @@ fn two_commits_between_layouts_both_reach_the_model() {
     }
     assert!(h.widget.take_handle_event().is_none());
 }
+
+/// Where two surfaces of one plane meet, the line between them lies inside the plane.
+#[test]
+fn a_line_inside_a_tilted_surface_has_no_gaps_and_one_behind_it_stays_hidden() {
+    let theme = Theme::default_dark();
+    let end = [[-0.83, -0.31, 0.], [0.77, 0.43, 0.]];
+    let plate = |line: Option<f64>| {
+        Mesh3d::new(
+            vec![[-1., -1., 0.], [1., -1., 0.], [1., 1., 0.], [-1., 1., 0.]],
+            vec![[0., 0., 1.]; 4],
+            vec![[0, 1, 2], [0, 2, 3]],
+            vec![1; 2],
+            line.map(|z| {
+                let [a, b] = end.map(|p| [p[0], p[1], z]);
+                Line3d::new(2, a, b)
+            })
+            .into_iter()
+            .collect(),
+        )
+        .unwrap()
+    };
+    for (yaw, pitch) in [(0.7, 0.3), (0.2, 0.9), (-1.1, 1.3), (2.4, 0.5)] {
+        for scale in [1., 2., 3.] {
+            for device in [false, true] {
+                let draw = |line| {
+                    let mut scene = Scene3d::new("Plate");
+                    scene.set_mesh(1, plate(line));
+                    scene.set_view(View3d::Top);
+                    scene.set_grid(false);
+                    scene.set_edges(true, false);
+                    let mut h = HeadlessHost::new(scene, theme.clone(), 320, 320, 1., false);
+                    h.layout();
+                    let mut c = h.widget.camera();
+                    c.orbit([0.; 3], yaw, pitch);
+                    h.widget.set_camera(c);
+                    h.layout();
+                    let image = if device {
+                        h.widget.render_offscreen(&theme, scale).map(|(_, i)| i)
+                    } else {
+                        h.widget.render_software(&theme, scale)
+                    };
+                    (image.unwrap(), c, h.widget.viewport())
+                };
+                let (plain, ..) = draw(None);
+                let (seen, camera, view) = draw(Some(0.));
+                let (behind, ..) = draw(Some(-0.1));
+                let (w, high) = (seen.width() as i32, seen.height() as i32);
+                let differs = |a: &image::ImageData, x: i32, y: i32| {
+                    let i = ((y * w + x) * 4) as usize;
+                    x >= 0
+                        && y >= 0
+                        && x < w
+                        && y < high
+                        && a.rgba()[i..i + 3]
+                            .iter()
+                            .zip(&plain.rgba()[i..i + 3])
+                            .any(|(a, b)| a.abs_diff(*b) > 20)
+                };
+                let [right, up, _] = camera.axes();
+                let size = f64::from(view.height) / camera.height;
+                let place = |p: [f64; 3]| {
+                    let d: Vec<f64> = (0..3).map(|i| p[i] - camera.target[i]).collect();
+                    let along = |v: [f64; 3]| (0..3).map(|i| d[i] * v[i]).sum::<f64>();
+                    [
+                        (f64::from(view.width) / 2. + along(right) * size) * f64::from(scale),
+                        (f64::from(view.height) / 2. - along(up) * size) * f64::from(scale),
+                    ]
+                };
+                let [a, b] = end.map(place);
+                let steps = (b[0] - a[0]).hypot(b[1] - a[1]) as i32;
+                let (mut gaps, mut through) = (0, 0);
+                for k in 3..steps - 3 {
+                    let t = f64::from(k) / f64::from(steps);
+                    let x = (a[0] + t * (b[0] - a[0])) as i32;
+                    let y = (a[1] + t * (b[1] - a[1])) as i32;
+                    let near =
+                        |image| (-1..2).any(|i| (-1..2).any(|j| differs(image, x + i, y + j)));
+                    gaps += i32::from(!near(&seen));
+                    through += i32::from(near(&behind));
+                }
+                let what = format!("turned {yaw} {pitch}, {scale}x, device {device}");
+                assert!(steps > 30, "{what}: only {steps} pixels");
+                assert_eq!(gaps, 0, "{what}: gaps in {steps} pixels");
+                // A line elsewhere on the screen may cross this one once.
+                assert!(through <= 6, "{what}: {through} pixels shine through");
+            }
+        }
+    }
+}

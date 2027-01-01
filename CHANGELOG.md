@@ -3,6 +3,7 @@
 ## Unreleased
 
 - **Fingers on a [`Scene3d`](docs/site/scene3d.md) move the part and not the page.** In a browser a pinch zoomed the whole page, and with some pointers one finger slid the view where it should turn it. A pinch on a touchpad zooms the view too. `LayoutNode::with_view_gestures` does the same for a drawing of your own. A page takes the new `web/host.mjs` with the module.
+- **Lines of a [`Scene3d`](docs/site/scene3d.md) are whole on tilted surfaces.** A line between two surfaces that lie in one plane or meet in a corner sank into them and looked dashed. Surfaces now give way to their lines, on every backend.
 - **Time passes at its real pace in a browser for what waits long.** Of every second a page had slept, a widget with a `tick_interval_ms` above 100 was told a tenth, so a message that should go after five seconds stood for most of a minute.
 - On a phone or a tablet, a page in a browser hides its scroll bars from the start. They stood there until the first finger.
 - **[`MuscleMap`](docs/site/glance-daily.md#musclemap) shows a real body**: one outline with hands and feet, and each muscle in its parts, such as the heads of the thigh and the rows of the belly. The large card says what the colors mean, the muscle below the pointer lights up, and one line goes around the chosen one.

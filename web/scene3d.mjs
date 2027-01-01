@@ -8,7 +8,7 @@ layout(location=2) in float state;
 uniform vec4 rows[3];
 uniform vec3 normals[3], light, ink[11];
 uniform vec2 size;
-uniform float width, bias;
+uniform float width, pixel;
 uniform int pass, material;
 out vec3 rgb;
 flat out vec2 origin, axis;
@@ -25,6 +25,9 @@ void main(){
     cap=pass==0 && float(gl_VertexID)>=section.x?1:0;
     chosen=cap==1?int(section.y):int(state);
     if(pass==0){
+        // A surface gives way by as much as it drops under half a line, or the line would sink into it.
+        vec2 lean=vec2(dot(rows[0].xyz,b),dot(rows[1].xyz,b));
+        p.z+=pixel*(0.5*width+0.25)*min(8.,pixel*length(lean)/max(abs(dot(rows[2].xyz,b)),1e-12));
         vec3 n=normalize(vec3(dot(normals[0],b),dot(normals[1],b),dot(normals[2],b)));
         rgb=ink[material!=0 && chosen==0?8+material:1+chosen]*(0.65+0.52*max(0.,dot(n,light)));
     }else{
@@ -38,7 +41,7 @@ void main(){
         float end=(gl_VertexID&2)==0?-1.:1.;
         p=end<0.?p:q;
         p.xy+=radius*(axis*end+vec2(-axis.y,axis.x)*side);
-        p.z=clamp(p.z-bias,-1.,1.);
+        p.z=clamp(p.z-0.1*pixel,-1.,1.);
         rgb=ink[pass==1?7:pass==3?8:4+chosen];
     }
     gl_Position=vec4((2.*p.xy/size-1.)*vec2(1.,-1.),p.z,1.);
@@ -92,7 +95,7 @@ function device(gl){
     if(!gl.getProgramParameter(program,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(program));
     gl.useProgram(program);
     const at=name=>gl.getUniformLocation(program,name);
-    const u=Object.fromEntries(['material','rows','normals','light','ink','size','width','bias','pass','dash','section'].map(n=>[n,at(n)]));
+    const u=Object.fromEntries(['material','rows','normals','light','ink','size','width','pixel','pass','dash','section'].map(n=>[n,at(n)]));
     const meshes=new Map(), queue=[];
     const buffer=()=>{const b=gl.createBuffer();if(!b)throw Error('3D allocation');return b;};
     function allocate(count,firstId=0){
@@ -162,13 +165,13 @@ function device(gl){
     }
     return (op,key,data)=>{
         if(op===1){
-            const [w,h,width,dash,bias]=data, canvas=gl.canvas;
+            const [w,h,width,dash,pixel]=data, canvas=gl.canvas;
             if(w!==canvas.width)canvas.width=w;
             if(h!==canvas.height)canvas.height=h;
             if(gl.drawingBufferWidth!==w||gl.drawingBufferHeight!==h)return false;
             gl.viewport(0,0,w,h);
             gl.uniform2f(u.size,w,h);
-            gl.uniform1f(u.width,width);gl.uniform1f(u.dash,dash);gl.uniform1f(u.bias,bias);
+            gl.uniform1f(u.width,width);gl.uniform1f(u.dash,dash);gl.uniform1f(u.pixel,pixel);
             gl.uniform3fv(u.ink,data.subarray(5,38));
             gl.uniform3fv(u.light,data.subarray(38,41));
             gl.clearColor(data[5],data[6],data[7],1);

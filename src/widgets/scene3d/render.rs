@@ -14,10 +14,28 @@ pub(super) struct Style {
     pub map: Transform3d,
     pub colors: [Color; 11],
     pub light: V,
-    pub bias: f64,
+    /// Length in the scene under one pixel of the image.
+    pub pixel: f64,
     pub width: f64,
     pub dash: f64,
     pub grid: Vec<[V; 2]>,
+}
+impl Style {
+    /// How far a surface gives way to the lines on it: as much as it drops under half the width of
+    /// a line. Without this a line inside a tilted surface sinks into it. With more, lines behind
+    /// the surface shine through. `lean` is the normal in the axes of the image. The shaders hold
+    /// the same formula.
+    fn give(&self, lean: V) -> f64 {
+        let slope = self.pixel * lean[0].hypot(lean[1]) / lean[2].abs().max(1e-12);
+        self.pixel * self.reach() * slope.min(8.)
+    }
+    fn reach(&self) -> f64 {
+        0.5 * self.width + 0.25
+    }
+    /// Half of the depth that a device needs for the scene and for what its surfaces give way.
+    pub fn depth_range(&self, scene: Bounds) -> f64 {
+        (scene.hi[2] - scene.lo[2]) * 0.51 + self.pixel * (8. * self.reach() + 1.)
+    }
 }
 impl Scene3d {
     // Draw opaque instances first. A preview contributes its nearest surface
@@ -73,7 +91,7 @@ impl Scene3d {
             h,
             map,
             light,
-            bias: self.camera.height * 1e-5,
+            pixel: self.camera.height / f64::from(h),
             width: f64::from(t.border_width()) * scale,
             dash: f64::from(t.spacing.s1_5) * scale,
             grid,
@@ -236,12 +254,11 @@ impl Scene3d {
             let normal = i.placement.normals();
             let mut vertices = Vec::new();
             vertices.try_reserve_exact(mesh.positions.len()).ok()?;
-            vertices.extend(
-                mesh.positions
-                    .iter()
-                    .zip(&mesh.normals)
-                    .map(|(&v, &n)| (m.point(v), dot(unit(normal.linear(n)), s.light).max(0.))),
-            );
+            vertices.extend(mesh.positions.iter().zip(&mesh.normals).map(|(&v, &n)| {
+                let mut p = m.point(v);
+                p[2] += s.give(m.linear(n));
+                (p, dot(unit(normal.linear(n)), s.light).max(0.))
+            }));
             let mut last = None;
             for (k, (t, &id)) in mesh.triangles.iter().zip(&mesh.ids).enumerate() {
                 let kind = mesh.face_kind(k);
@@ -450,7 +467,7 @@ impl Raster<'_> {
                 } else {
                     j * s.w as usize + k
                 };
-                let behind = a[2] + t * d[2] > self.depths[i] + s.bias;
+                let behind = a[2] + t * d[2] > self.depths[i] + 0.1 * s.pixel;
                 if behind != hidden || (behind && (len * t / s.dash).floor() as usize % 2 == 1) {
                     continue;
                 }

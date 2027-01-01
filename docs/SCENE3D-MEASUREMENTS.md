@@ -22,7 +22,7 @@ The optimized test profile on a Linux build machine drew an 800 × 560 logical w
 
 ## Recovery
 
-Build `scene3d_web` as a release example for `wasm32-unknown-unknown`. Run `node tests/browser-scene3d.mjs <module> chromium` and repeat with `webkit` using the optional browser test driver. The journey checks camera motion, an anchored field, grouped selection, the object list over the model, synthetic two-finger input, context loss and restoration, and editing after recovery. Across the complete 2× picture, the mean absolute difference between WebGL and the fallback after loss was 0.161 levels per 8-bit channel in Chromium and 0.160 in WebKit. This compares one pose with its overlays. It cannot establish accuracy at every zoom or replace a physical touch test.
+Build `scene3d_web` as a release example for `wasm32-unknown-unknown`. Run `node tests/browser-scene3d.mjs <module> chromium` and repeat with `webkit` using the optional browser test driver. The journey checks camera motion, an anchored field, grouped selection, the object list over the model, synthetic two-finger input, context loss and restoration, and editing after recovery. Across the complete 2× picture, the mean absolute difference between WebGL and the fallback after loss was 0.110 levels per 8-bit channel in Chromium and 0.118 in WebKit. This compares one pose with its overlays. It cannot establish accuracy at every zoom or replace a physical touch test.
 
 ## Startup follow-up
 

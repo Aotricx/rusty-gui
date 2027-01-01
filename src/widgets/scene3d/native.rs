@@ -115,11 +115,11 @@ impl Scene3d {
     pub(super) fn native(&self, s: &Style) -> Option<(Backend3d, ImageData)> {
         let bounds = s.map.bounds(self.tree.bounds()?);
         let center = bounds.center()[2];
-        let depth = ((bounds.hi[2] - bounds.lo[2]) * 0.51).max(s.bias * 4.);
+        let depth = s.depth_range(bounds);
         let mut u = [[0.; 4]; 20];
         u[0] = [s.w as f32, s.h as f32, s.width as f32, s.dash as f32];
         let [x, y, z] = s.light;
-        u[1] = [x, y, z, s.bias / depth].map(|x| x as f32);
+        u[1] = [x, y, z, s.pixel / depth].map(|x| x as f32);
         for (slot, c) in u[2..].iter_mut().zip(s.colors) {
             *slot = [c.r, c.g, c.b, 255].map(|x| f32::from(x) / 255.);
         }
