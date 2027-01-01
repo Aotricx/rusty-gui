@@ -41,8 +41,8 @@ impl Batch<'_> {
                 let k = k as usize;
                 data.push(pair(sub(m.positions[k], self.origin), m.normals[k]));
             }
-            for l in &m.lines {
-                let [a, b] = l.ends.map(|v| sub(v, self.origin));
+            for (ends, _) in m.strokes() {
+                let [a, b] = ends.map(|v| sub(v, self.origin));
                 data.push(pair(a, b));
             }
         } else {
@@ -160,7 +160,7 @@ impl Scene3d {
             }
             let material = self.material(id);
             let faces = mesh.ids.len().checked_mul(3)?;
-            let lines = mesh.lines.len();
+            let lines = mesh.stroke_count();
             let mut flags = vec![];
             if self
                 .hover
@@ -178,6 +178,7 @@ impl Scene3d {
                         }) as u8; 3],
                     );
                 }
+                flags.resize(faces + mesh.contour.len(), 0);
                 for l in &mesh.lines {
                     flags.push(self.state(Target3d {
                         instance: id,

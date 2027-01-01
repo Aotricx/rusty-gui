@@ -175,6 +175,8 @@ pub struct Mesh3d {
     pub(super) cap_start: usize,
     pub(super) ids: Vec<u32>,
     pub(super) lines: Vec<Line3d>,
+    // Draw-only section boundary. Never part of the pick tree or object list.
+    pub(super) contour: Vec<[V; 2]>,
     pub(super) tree: Tree,
     pub(super) objects: BTreeSet<(Kind3d, u32)>,
     #[cfg(target_arch = "wasm32")]
@@ -183,6 +185,17 @@ pub struct Mesh3d {
     pub(super) life: Arc<()>,
 }
 impl Mesh3d {
+    // Draw the contour first so coincident explicit edges keep their selection tint.
+    pub(super) fn strokes(&self) -> impl Iterator<Item = ([V; 2], Option<&Line3d>)> {
+        self.contour
+            .iter()
+            .map(|&ends| (ends, None))
+            .chain(self.lines.iter().map(|line| (line.ends, Some(line))))
+    }
+    pub(super) fn stroke_count(&self) -> usize {
+        self.contour.len() + self.lines.len()
+    }
+
     /// Validate up to one million triangles and segments combined.
     pub fn new(
         positions: Vec<V>,
@@ -258,6 +271,7 @@ impl Mesh3d {
             cap_start: ids.len(),
             ids,
             lines,
+            contour: Vec::new(),
             objects,
             tree,
             #[cfg(target_arch = "wasm32")]

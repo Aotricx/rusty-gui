@@ -262,14 +262,19 @@ impl Scene3d {
             } {
                 for (&instance, i) in &self.instances {
                     let mesh = self.geometry(instance);
+                    if mesh.stroke_count() == 0 {
+                        continue;
+                    }
                     let m = s.map.after(i.placement);
-                    for &l in &mesh.lines {
-                        let state = self.state(Target3d {
-                            instance,
-                            kind: l.kind(),
-                            id: l.id,
+                    for (ends, line) in mesh.strokes() {
+                        let state = line.map_or(0, |l| {
+                            self.state(Target3d {
+                                instance,
+                                kind: l.kind(),
+                                id: l.id,
+                            })
                         });
-                        raster.line(l.ends.map(|v| m.point(v)), state, false, dashes)?;
+                        raster.line(ends.map(|v| m.point(v)), state, false, dashes)?;
                     }
                 }
             }

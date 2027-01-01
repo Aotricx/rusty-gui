@@ -66,6 +66,10 @@ impl Scene3d {
     }
 }
 
+fn key(p: V) -> [u64; 3] {
+    p.map(|x| if x == 0. { 0 } else { x.to_bits() })
+}
+
 type Vertex = (V, V);
 fn intersection(a: Vertex, b: Vertex, da: f64, db: f64) -> Vertex {
     // Use the same direction on both sides of a shared edge.
@@ -111,12 +115,11 @@ impl Output {
     // Sweep contour endpoints in the plane. Consecutive crossings bound a
     // filled trapezoid. Nested loops (including through holes) alternate
     // automatically, without having to bridge them into one polygon.
-    fn cap(&mut self, normal: V, segments: Vec<[V; 2]>) -> Result<(), SceneError> {
+    fn cap(&mut self, normal: V, mut segments: Vec<[V; 2]>) -> Result<Vec<[V; 2]>, SceneError> {
         let u = unit(cross(normal, if normal[2].abs() < 0.9 { Z } else { Y }));
         let v = cross(normal, u);
         // Peel dangling chains before pairing crossings. Two unrelated open
         // sheets must never create a pickable surface between them.
-        let key = |p: V| p.map(|x| if x == 0. { 0 } else { x.to_bits() });
         let mut ends = BTreeMap::<_, (usize, usize)>::new();
         for (i, pair) in segments.iter().enumerate() {
             for p in pair {
@@ -142,10 +145,14 @@ impl Output {
             }
         }
         drop(ends);
+        let mut dangling = open.into_iter();
+        segments.retain(|_| dangling.next() == Some(false));
+        // Keep the original intersections, including edges parallel to the
+        // sweep. Trapezoid seams are triangulation details, never strokes.
         let mut events = Vec::new();
         for (i, [a, b]) in segments.iter().enumerate() {
             let (x, y) = (dot(*a, v), dot(*b, v));
-            if !open[i] && x != y {
+            if x != y {
                 events.push((x.min(y), true, i));
                 events.push((x.max(y), false, i));
             }
@@ -195,7 +202,7 @@ impl Output {
                 }
             }
         }
-        Ok(())
+        Ok(segments)
     }
 }
 
@@ -227,6 +234,7 @@ impl Mesh3d {
             ..Default::default()
         };
         let mut segments = Vec::new();
+        let mut on_plane = BTreeMap::new();
         for &line in &self.lines {
             let mut l = line;
             let [a, b] = l.ends.map(dist);
@@ -277,24 +285,37 @@ impl Mesh3d {
                 }
             }
             if cut[0] != cut[1] {
-                segments.push(cut);
+                if count == 2 {
+                    // The plane contains a whole mesh edge. Two discarded
+                    // neighbours only touch the plane, so their strokes cancel.
+                    let mut edge = cut.map(key);
+                    edge.sort_unstable();
+                    if on_plane.remove(&edge).is_none() {
+                        on_plane.insert(edge, cut);
+                    }
+                } else {
+                    segments.push(cut);
+                }
             }
             for j in 2..count {
                 out.face([poly[0], poly[j - 1], poly[j]], id)?;
             }
         }
         let cap_start = out.ids.len();
-        out.cap(unit(n), segments)?;
+        segments.extend(on_plane.into_values());
+        let contour = out.cap(unit(n), segments)?;
+        let remaining = limit.checked_sub(contour.len()).ok_or(SceneError::Budget)?;
         let mut mesh = Self::with_budget(
             out.positions,
             out.normals,
             out.triangles,
             out.ids,
             out.lines,
-            limit,
+            remaining,
         )?;
         mesh.cap_start = cap_start;
         if cap_start < mesh.ids.len() {
+            mesh.contour = contour;
             if !mesh.ids[..cap_start].contains(&0) {
                 mesh.objects.remove(&(Kind3d::Face, 0));
             }

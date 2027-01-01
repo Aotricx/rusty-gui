@@ -58,7 +58,8 @@ impl Scene3d {
                     key,
                     &[
                         f32::from_bits(mesh.triangles.len() as u32),
-                        f32::from_bits(mesh.lines.len() as u32),
+                        f32::from_bits(mesh.stroke_count() as u32),
+                        f32::from_bits(mesh.contour.len() as u32),
                     ],
                 ) == 0
                 {
@@ -82,17 +83,18 @@ impl Scene3d {
                     return None;
                 }
                 v.clear();
-                for line in &mesh.lines {
+                for (ends, line) in mesh.strokes() {
                     if v.len() >= 4096 * 21 {
                         if self.call(9, key, &v) == 0 {
                             return None;
                         }
                         v.clear();
                     }
-                    for p in line.ends {
+                    for p in ends {
                         v.extend(sub(p, origin).map(|x| x as f32))
                     }
-                    v.push(f32::from_bits(line.id));
+                    // The host skips the ID slot of each leading contour segment.
+                    v.push(line.map_or(0., |l| f32::from_bits(l.id)));
                 }
                 if self.call(3, key, &v) == 0 {
                     return None;

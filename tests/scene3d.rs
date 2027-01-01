@@ -301,6 +301,44 @@ fn section_closes_the_shell_leaves_the_bore_and_removes_cut_targets() {
 }
 
 #[test]
+fn section_rims_follow_edges_without_becoming_pick_targets() {
+    for theme in [Theme::default_light(), Theme::default_dark()] {
+        let mut scene = Scene3d::new("Section");
+        scene.set_mesh(1, hollow());
+        scene.set_view(View3d::Top);
+        scene
+            .set_cut(Some(Plane3d::new([0.; 3], [0., 0., 1.]).unwrap()))
+            .unwrap();
+        let mut h = HeadlessHost::new(scene, theme.clone(), 320, 320, 2., false);
+        h.render();
+        let rims = [0.35, 1.].map(|x| h.widget.project([x, 0.14, 0.]).screen);
+        let stroke = |h: &HeadlessHost<Scene3d>, p: Point| {
+            (-3..=3)
+                .filter(|&i| {
+                    h.read_pixel(Point::new(p.x + i as f32 * 0.5, p.y)) == Some(theme.palette.text)
+                })
+                .count()
+        };
+        for p in rims {
+            assert!(
+                (1..=3).contains(&stroke(&h, p)),
+                "missing or thick rim at {p:?}"
+            );
+            let hits = h.widget.pick(p, false);
+            assert!(
+                hits.iter()
+                    .all(|hit| !matches!(hit.kind, Kind3d::Edge | Kind3d::Point))
+            );
+        }
+        h.widget.set_edges(false, true);
+        h.render();
+        for p in rims {
+            assert_eq!(stroke(&h, p), 0);
+        }
+    }
+}
+
+#[test]
 fn change_previews_keep_the_base_visible_and_distinguish_the_sign_in_both_themes() {
     for theme in [Theme::default_dark(), Theme::default_light()] {
         let mut h = host(theme, false);

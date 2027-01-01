@@ -95,11 +95,11 @@ function device(gl){
     const u=Object.fromEntries(['material','rows','normals','light','ink','size','width','bias','pass','dash','section'].map(n=>[n,at(n)]));
     const meshes=new Map(), queue=[];
     const buffer=()=>{const b=gl.createBuffer();if(!b)throw Error('3D allocation');return b;};
-    function allocate(count){
+    function allocate(count,firstId=0){
         const geometry=buffer(),mask=buffer();
         gl.bindBuffer(gl.ARRAY_BUFFER,geometry);
         gl.bufferData(gl.ARRAY_BUFFER,count*28,gl.STATIC_DRAW);
-        return {geometry,mask,count,head:new Map(),next:new Int32Array(count),
+        return {geometry,mask,count,firstId,head:new Map(),next:new Int32Array(count),
             flags:new Uint8Array(count),active:[],fresh:true,at:0};
     }
     function append(part,data){
@@ -109,7 +109,9 @@ function device(gl){
         gl.bufferSubData(gl.ARRAY_BUFFER,part.at*28,data);
         const ids=new Uint32Array(data.buffer,data.byteOffset,data.length);
         for(let j=6;j<ids.length;j+=7){
-            const id=ids[j],i=part.at++;
+            const i=part.at++;
+            if(i<part.firstId)continue; // Section contours never share a selection mask with an edge.
+            const id=ids[j];
             next[i]=head.get(id)??-1;head.set(id,i);
         }
     }
@@ -182,8 +184,8 @@ function device(gl){
             gl.enable(gl.DEPTH_TEST);gl.depthFunc(gl.LESS);
         }else if(op===2)return meshes.has(key);
         else if(op===7){
-            const [triangles,lines]=new Uint32Array(data.buffer,data.byteOffset,2);
-            pending={faces:allocate(3*triangles),edges:allocate(lines)};
+            const [triangles,lines,contours]=new Uint32Array(data.buffer,data.byteOffset,data.length);
+            pending={faces:allocate(3*triangles),edges:allocate(lines,contours)};
         }else if(op===8)append(pending.faces,data);
         else if(op===9)append(pending.edges,data);
         else if(op===3){

@@ -238,7 +238,8 @@ impl Scene3d {
     pub fn material(&self, id: u32) -> Material3d {
         self.materials.get(&id).copied().unwrap_or_default()
     }
-    /// Show explicit edges and optionally dash occluded spans.
+    /// Show explicit edges and section contours, optionally dashing occluded spans.
+    /// Contours have no edge ID and never become pick or snap targets.
     pub fn set_edges(&mut self, show: bool, hidden: bool) {
         self.edges = show;
         self.hidden = hidden;
