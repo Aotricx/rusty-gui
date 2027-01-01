@@ -350,3 +350,78 @@ fn dashed_edges_show_only_selected_intervals_behind_a_face() {
         .count();
     assert!((10..26).contains(&n), "{n} marked pixels");
 }
+
+#[test]
+fn axis_drag_and_keyboard_turn_emit_total_changes_and_cancel_restores_origin() {
+    for theme in [Theme::default_dark(), Theme::default_light()] {
+        for compact in [true, false] {
+            let mut h = host(theme.clone(), compact);
+            let p = [0., 0., 1.];
+            let axis = h
+                .widget
+                .handle("Move", p, [2., 0., 0.], Handle3d::Move, 0.2)
+                .unwrap();
+            let turn = h
+                .widget
+                .handle("Turn", p, [0., 0., 1.], Handle3d::Turn, 0.1)
+                .unwrap();
+            assert!(h.audit().is_empty(), "{:?}", h.audit());
+            let r = h.widget.handle_bounds(axis).unwrap();
+            let b = h.widget.handle_bounds(turn).unwrap();
+            let center = h.widget.project(p).screen;
+            let press = |pos| Event::PointerDown {
+                pos,
+                button: MouseButton::Left,
+                modifiers: Modifiers::default(),
+            };
+            let release = |pos| Event::PointerUp {
+                pos,
+                button: MouseButton::Left,
+                modifiers: Modifiers::default(),
+            };
+            h.dispatch(&press(r.center()));
+            let dest = Point::new(r.center().x + 25., r.center().y + 5.);
+            h.dispatch(&Event::PointerMove(dest));
+            let e = h.widget.take_handle_event().unwrap();
+            assert_eq!(e.phase, HandlePhase3d::Changing);
+            assert_eq!(e.id, axis);
+            assert!(
+                (e.delta[0]
+                    - 25. * h.widget.camera().height / f64::from(h.widget.viewport().height))
+                .abs()
+                    < 1e-7
+            );
+            assert_eq!(&e.delta[1..], &[0., 0.]);
+            h.press_key(Key::Escape);
+            assert_eq!(
+                h.widget.take_handle_event().unwrap().phase,
+                HandlePhase3d::Cancelled
+            );
+            h.dispatch(&release(dest));
+            assert_eq!(h.widget.handle_bounds(axis), Some(r));
+            h.press_key(Key::Tab);
+            h.press_key(Key::ArrowUp);
+            assert_eq!(h.widget.take_handle_event().unwrap().angle, 0.1);
+            h.press_key(Key::Enter);
+            assert_eq!(
+                h.widget.take_handle_event().unwrap().phase,
+                HandlePhase3d::Finished
+            );
+            h.dispatch(&press(b.center()));
+            let end = Point::new(center.x - (center.y - b.center().y), center.y);
+            h.dispatch(&Event::PointerMove(end));
+            h.dispatch(&release(end));
+            let e = h.widget.take_handle_event().unwrap();
+            assert_eq!(e.id, turn);
+            assert!((e.angle - std::f64::consts::FRAC_PI_2).abs() < 1e-6);
+            assert_eq!(e.phase, HandlePhase3d::Finished);
+            h.dispatch(&Event::Magnify {
+                pos: center,
+                delta: 1.,
+            });
+            h.layout();
+            assert_eq!(h.widget.handle_bounds(axis), Some(r));
+            assert!(h.widget.remove_handle(axis));
+        }
+    }
+}

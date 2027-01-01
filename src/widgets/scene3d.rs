@@ -2,6 +2,8 @@
 mod cut;
 pub use cut::Plane3d;
 mod data;
+mod handles;
+pub use handles::{Handle3d, HandleEvent3d, HandlePhase3d};
 mod input;
 mod math;
 mod pick;
@@ -69,6 +71,9 @@ pub struct Scene3d {
     selected: BTreeSet<Target3d>,
     hover: Option<Target3d>,
     last_pick: Option<Pick3d>,
+    handles: Vec<handles::Control>,
+    edit: Option<handles::Edit>,
+    handle_event: Option<HandleEvent3d>,
     anchors: Vec<Anchor>,
     focused_anchor: Option<WidgetId>,
     capture: Option<WidgetId>,
@@ -101,6 +106,9 @@ impl Scene3d {
             selected: BTreeSet::new(),
             hover: None,
             last_pick: None,
+            handles: vec![],
+            edit: None,
+            handle_event: None,
             anchors: vec![],
             focused_anchor: None,
             capture: None,
@@ -370,6 +378,7 @@ impl Widget for Scene3d {
             a.rect = Some(child);
             node.children.push(a.child.layout(child, &child_ctx))
         }
+        self.layout_handles(ctx, &mut node);
         node
     }
     fn paint(&self, c: &mut Canvas<'_>, ctx: &UiContext<'_>) {
@@ -393,6 +402,7 @@ impl Widget for Scene3d {
                 a.child.paint(c, &self.child_context(ctx))
             }
         }
+        self.paint_handles(c, ctx);
         c.pop_clip();
         if ctx.is_focus_visible(self.id) && self.focused_anchor.is_none() {
             c.draw_focus_ring(
@@ -426,6 +436,9 @@ impl Widget for Scene3d {
         action: &AccessAction,
         c: &UiContext<'_>,
     ) -> EventResponse {
+        if let Some(response) = self.grip_access(id, action) {
+            return response;
+        }
         let child_ctx = self.child_context(c);
         for a in &mut self.anchors {
             if a.rect.is_some() {

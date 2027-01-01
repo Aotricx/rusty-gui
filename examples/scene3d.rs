@@ -7,7 +7,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let large = std::env::args().any(|s| s == "--large");
     responsive::show("3D view", (800, 560), |_, _| {
         let sample: Box<dyn rusty_gui::Widget> = if let Some(mode) =
-            std::env::args().find(|s| matches!(s.as_str(), "--section" | "--changes"))
+            std::env::args().find(|s| matches!(s.as_str(), "--section" | "--changes" | "--handles"))
         {
             Box::new(plate::demo(large, &mode[2..]))
         } else {

@@ -81,3 +81,9 @@ Use `--section` on the standalone example or the `section` route of the browser 
 Use `set_material(instance, Material3d::Added)` for a translucent addition with plus signs. `Material3d::Removed` adds minus signs and diagonal hatching. Restore `Material3d::Solid` to return to opaque drawing. The material belongs to the placement, so the same geometry can show the original and a preview. Transparent faces remain candidates and allow picks and anchors on surfaces behind them. An opaque face still occludes them.
 
 Previews draw from far to near by placement center. Each contributes its front surface once. Split interpenetrating changes into separate, nonintersecting volumes if their exact blend order matters. Call `set_edges(true, true)` to include hidden edges as dashes. The example accepts `--changes` or the browser route `changes`.
+
+## Move and turn handles
+
+`handle(label, point, axis, kind, step)` installs a grip with a fixed logical size. Choose `Handle3d::Move` for a world-axis displacement or `Handle3d::Turn` for a right-handed angle in radians. A move projects onto the visible axis. When looking along that axis, drag up to move in the positive direction. Turn by dragging the grip around its center.
+
+Call `take_handle_event()` after input and apply the total delta or angle to the model at the start of the gesture. `Changing` previews it, `Finished` accepts it, and `Cancelled` restores the starting model. Use `move_handle` to set the new origin on acceptance. Tab visits the grips. Arrows preview one step, Enter accepts, and Escape or lost focus rolls back. Accessibility increment and decrement actions apply one step directly. The example demonstrates these transactions with `--handles` or the browser route `handles`.

@@ -73,7 +73,11 @@ impl Scene3d {
     }
     pub(super) fn input(&mut self, e: &Event, c: &UiContext<'_>) -> EventResponse {
         let before = self.focused_anchor;
-        let mut result = self.route(e, c);
+        let mut result = if self.capture.is_none() && self.drag.is_none() {
+            self.grip_input(e, c).unwrap_or_else(|| self.route(e, c))
+        } else {
+            self.route(e, c)
+        };
         if before != self.focused_anchor && !matches!(e, Event::FocusLost) {
             let ctx = self.child_context(c);
             if let Some(old) = self
@@ -135,6 +139,12 @@ impl Scene3d {
                             .iter()
                             .filter(|a| a.rect.is_some())
                             .map(|a| a.child.id()),
+                    )
+                    .chain(
+                        self.handles
+                            .iter()
+                            .filter(|h| h.bounds.is_some())
+                            .map(|h| h.id),
                     )
                     .collect();
                 let i = ids

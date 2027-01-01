@@ -142,16 +142,37 @@ pub fn demo(large: bool, mode: &str) -> impl Widget + use<> {
     );
     let theme = Theme::default_light();
     let u = theme.spacing.s8;
-    scene.anchor(
-        if large {
-            [1., 1., 0.32]
-        } else {
-            [0., 1., if section { 0. } else { 0.32 }]
-        },
-        Point::new(0., -2. * u),
+    let field_point = if large {
+        [1., 1., if section { 0. } else { 0.32 }]
+    } else {
+        [0., 1., if section { 0. } else { 0.32 }]
+    };
+    let anchor = scene.anchor(
+        field_point,
+        Point::new(0., if mode == "handles" { -3.5 * u } else { -2. * u }),
         Size::new(5. * u, theme.control_heights.touch),
         field.clone(),
     );
+    let mut grips = vec![];
+    let pivot = [0., 0., 0.32];
+    if mode == "handles" {
+        for (label, axis, kind, step) in [
+            ("Move along X", [1., 0., 0.], Handle3d::Move, 0.1),
+            (
+                "Turn about Z",
+                [0., 0., 1.],
+                Handle3d::Turn,
+                std::f64::consts::PI / 36.,
+            ),
+        ] {
+            grips.push(
+                scene
+                    .handle(label, pivot, axis, kind, step)
+                    .unwrap_or_else(|e| panic!("{e}")),
+            );
+        }
+    }
+    let (mut shift, mut angle) = (0., 0.);
     let objects: Vec<_> = scene.objects().collect();
     let rows = objects
         .iter()
@@ -181,6 +202,24 @@ pub fn demo(large: bool, mode: &str) -> impl Widget + use<> {
     let mut open = false;
     follow(content, move |_| {
         let mut scene = scene.borrow_mut();
+        if let Some(e) = scene.take_handle_event() {
+            let x = shift + e.delta[0];
+            let a = angle + e.angle;
+            let (s, c) = a.sin_cos();
+            if let Ok(t) = Transform3d::new([[c, -s, 0.], [s, c, 0.], [0., 0., 1.]], [x, 0., 0.]) {
+                let _ = scene.set_instance(1, 1, t);
+                scene.move_anchor(anchor, t.point(field_point));
+                for &id in &grips {
+                    if e.id != id || e.phase != HandlePhase3d::Changing {
+                        scene.move_handle(id, t.point(pivot));
+                    }
+                }
+                if e.phase == HandlePhase3d::Finished {
+                    shift = x;
+                    angle = a;
+                }
+            }
+        }
         if let Some(r) = field.borrow_mut().take_changed() {
             scene.set_mesh(1, make(r));
         }
