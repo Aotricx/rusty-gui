@@ -16,8 +16,8 @@ fn create(
     } else {
         Theme::default_light()
     };
-    let sample: Box<dyn rusty_gui::Widget> = if route == "section" {
-        Box::new(plate::demo(false, true))
+    let sample: Box<dyn rusty_gui::Widget> = if matches!(route, "section" | "changes") {
+        Box::new(plate::demo(false, route))
     } else {
         Box::new(plate::sample(route == "large"))
     };

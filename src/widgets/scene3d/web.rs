@@ -34,7 +34,8 @@ impl Scene3d {
         if self.call(1, 0, &args) == 0 {
             return None;
         }
-        for (&instance, i) in &self.instances {
+        for instance in self.draw_order(s) {
+            let i = &self.instances[&instance];
             let mesh = self.geometry(instance);
             let Some(b) = mesh.tree.bounds() else {
                 continue;
@@ -129,6 +130,7 @@ impl Scene3d {
                 kind: Kind3d::Cap,
                 id: 0,
             }) as f32);
+            args.push(self.material(instance) as u8 as f32);
             for target in self
                 .hover
                 .iter()

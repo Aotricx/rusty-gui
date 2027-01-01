@@ -100,9 +100,9 @@ pub fn plate(cols: usize, rows: usize, radius: f64, large: bool) -> Mesh3d {
         .unwrap_or_else(|error| panic!("Generated plate: {error}"))
 }
 pub fn sample(large: bool) -> impl Widget {
-    demo(large, false)
+    demo(large, "")
 }
-pub fn demo(large: bool, section: bool) -> impl Widget {
+pub fn demo(large: bool, mode: &str) -> impl Widget + use<> {
     let mut scene = Scene3d::new("Perforated plate");
     let make = move |r| {
         if large {
@@ -112,6 +112,23 @@ pub fn demo(large: bool, section: bool) -> impl Widget {
         }
     };
     scene.set_mesh(1, make(0.56));
+    let section = mode == "section";
+    if mode == "changes" {
+        for (id, x, material) in [(2, -1.5, Material3d::Added), (3, 1.5, Material3d::Removed)] {
+            let t = Transform3d::new(
+                [[0.45, 0., 0.], [0., 0.65, 0.], [0., 0., 0.6]],
+                [x, 0., 0.65],
+            )
+            .unwrap_or_else(|e| panic!("{e}"));
+            scene
+                .set_instance(id, 1, t)
+                .unwrap_or_else(|e| panic!("{e}"));
+            scene
+                .set_material(id, material)
+                .unwrap_or_else(|e| panic!("{e}"));
+        }
+        scene.set_edges(true, true);
+    }
     if section {
         let plane = Plane3d::new([0.; 3], [0., 0., 1.]).unwrap_or_else(|e| panic!("{e}"));
         scene.set_cut(Some(plane)).unwrap_or_else(|e| panic!("{e}"));

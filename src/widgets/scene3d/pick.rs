@@ -111,7 +111,10 @@ impl Scene3d {
     }
     fn front(&self, p: V) -> f64 {
         let mut closest = f64::INFINITY;
-        self.query(Bounds::point(p), true, |_, mesh, _, m, k| {
+        self.query(Bounds::point(p), true, |instance, mesh, _, m, k| {
+            if self.material(instance) != Material3d::Solid {
+                return;
+            }
             if let Some(t) = mesh.triangles.get(k) {
                 let tri = t.map(|i| m.point(mesh.positions[i as usize]));
                 if let Some(w) = weights(tri, p) {
@@ -217,7 +220,9 @@ impl Scene3d {
         );
         let nearest = hits
             .iter()
-            .filter(|h| h.kind >= Kind3d::Face)
+            .filter(|h| {
+                h.kind >= Kind3d::Face && self.material(h.target.instance) == Material3d::Solid
+            })
             .map(|h| h.depth)
             .fold(f64::INFINITY, f64::min);
         for h in &mut hits {

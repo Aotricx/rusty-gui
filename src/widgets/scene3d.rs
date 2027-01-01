@@ -19,6 +19,17 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     sync::Arc,
 };
+/// Per-placement appearance. Preview signs and hatching remain visible without hue.
+#[derive(Default, Debug, Copy, Clone, Eq, PartialEq)]
+pub enum Material3d {
+    /// Opaque shaded surface.
+    #[default]
+    Solid,
+    /// Transparent addition marked with plus signs.
+    Added,
+    /// Transparent removal marked with minus signs and hatching.
+    Removed,
+}
 struct Anchor {
     point: V,
     offset: Point,
@@ -48,6 +59,7 @@ pub struct Scene3d {
     camera: Camera3d,
     fit_pending: bool,
     meshes: BTreeMap<u32, Mesh3d>,
+    materials: BTreeMap<u32, Material3d>,
     instances: BTreeMap<u32, Instance>,
     plane: Option<Plane3d>,
     sections: BTreeMap<u32, Mesh3d>,
@@ -79,6 +91,7 @@ impl Scene3d {
             camera: Camera3d::default(),
             fit_pending: true,
             meshes: BTreeMap::new(),
+            materials: BTreeMap::new(),
             instances: BTreeMap::new(),
             plane: None,
             sections: BTreeMap::new(),
@@ -187,6 +200,23 @@ impl Scene3d {
             self.fit_pending = false;
             self.invalidate()
         }
+    }
+    /// Change one placement without uploading its geometry again.
+    pub fn set_material(&mut self, id: u32, material: Material3d) -> Result<(), SceneError> {
+        if !self.instances.contains_key(&id) {
+            return Err(SceneError::Missing);
+        }
+        if material == Material3d::Solid {
+            self.materials.remove(&id);
+        } else {
+            self.materials.insert(id, material);
+        }
+        self.invalidate();
+        Ok(())
+    }
+    /// Current appearance of an instance. Defaults to opaque.
+    pub fn material(&self, id: u32) -> Material3d {
+        self.materials.get(&id).copied().unwrap_or_default()
     }
     /// Show explicit edges and optionally dash occluded spans.
     pub fn set_edges(&mut self, show: bool, hidden: bool) {

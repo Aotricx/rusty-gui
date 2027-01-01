@@ -299,3 +299,54 @@ fn section_closes_the_shell_leaves_the_bore_and_removes_cut_targets() {
         }
     }
 }
+
+#[test]
+fn change_previews_keep_the_base_visible_and_distinguish_the_sign_in_both_themes() {
+    for theme in [Theme::default_dark(), Theme::default_light()] {
+        let mut h = host(theme, false);
+        let p = h.viewport().center();
+        h.render();
+        let solid = h.read_pixel(p);
+        h.widget.set_material(2, Material3d::Added).unwrap();
+        h.render();
+        let added = h.read_pixel(p);
+        assert_ne!(added, solid);
+        assert!(h.widget.project([0.; 3]).visible);
+        assert!(h.widget.pick(p, false).iter().all(|v| v.visible));
+        h.widget.set_material(2, Material3d::Removed).unwrap();
+        h.render();
+        let removed = h.read_pixel(p);
+        assert_ne!(added, removed);
+        assert!((0..24).any(|x| h.read_pixel(Point::new(p.x + x as f32, p.y)) != removed));
+        h.widget.remove_mesh(1);
+        h.render();
+        assert_ne!(removed, h.read_pixel(p));
+        h.widget.set_material(2, Material3d::Solid).unwrap();
+        h.render();
+        assert_eq!(h.read_pixel(p), solid);
+    }
+}
+#[test]
+fn dashed_edges_show_only_selected_intervals_behind_a_face() {
+    let mut h = host(Theme::default_light(), false);
+    h.widget.set_mesh(
+        3,
+        Mesh3d::new(
+            vec![],
+            vec![],
+            vec![],
+            vec![],
+            vec![Line3d::new(1, [-0.6, 0., 0.], [0.6, 0., 0.])],
+        )
+        .unwrap(),
+    );
+    let p = h.viewport().center();
+    h.render();
+    let solid = h.read_pixel(p);
+    h.widget.set_edges(true, true);
+    h.render();
+    let n = (0..36)
+        .filter(|&i| h.read_pixel(Point::new(p.x + i as f32, p.y)) != solid)
+        .count();
+    assert!((10..26).contains(&n), "{n} marked pixels");
+}

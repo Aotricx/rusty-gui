@@ -314,6 +314,8 @@ impl Scene3d {
         self.rebuild()
     }
     fn rebuild(&mut self) {
+        self.materials
+            .retain(|id, _| self.instances.contains_key(id));
         if let Err(e) = self.set_cut(self.plane) {
             self.section_error = Some(e);
             self.sections.clear();

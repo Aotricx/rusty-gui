@@ -75,3 +75,9 @@ Pass `Some(Plane3d::new(point, normal)?)` to `set_cut`. The normal points toward
 Supply closed shells for solid sections. The fill alternates across contours, so a bore stays empty and an island in a bore stays solid. Open triangle soups have no defined interior. Section preparation happens when the plane or placements change. The default limit is two million output primitives per placement and four times that many active sweep crossings. Choose a budget with `set_section_budget`. A rejected plane keeps the old section. If a replacement mesh exceeds the budget, check `section_error()` and rebuild or clear the cut.
 
 Use `--section` on the standalone example or the `section` route of the browser example to inspect a section through the openings.
+
+## Previewing changes
+
+Use `set_material(instance, Material3d::Added)` for a translucent addition with plus signs. `Material3d::Removed` adds minus signs and diagonal hatching. Restore `Material3d::Solid` to return to opaque drawing. The material belongs to the placement, so the same geometry can show the original and a preview. Transparent faces remain candidates and allow picks and anchors on surfaces behind them. An opaque face still occludes them.
+
+Previews draw from far to near by placement center. Each contributes its front surface once. Split interpenetrating changes into separate, nonintersecting volumes if their exact blend order matters. Call `set_edges(true, true)` to include hidden edges as dashes. The example accepts `--changes` or the browser route `changes`.

@@ -6,10 +6,10 @@ layout(location=0) in vec3 a;
 layout(location=1) in vec3 b;
 layout(location=2) in float state;
 uniform vec4 rows[3];
-uniform vec3 normals[3], light, ink[9];
+uniform vec3 normals[3], light, ink[11];
 uniform vec2 size;
 uniform float width, bias;
-uniform int pass;
+uniform int pass, material;
 out vec3 rgb;
 flat out vec2 origin, axis;
 flat out float span, radius;
@@ -26,7 +26,7 @@ void main(){
     chosen=cap==1?int(section.y):int(state);
     if(pass==0){
         vec3 n=normalize(vec3(dot(normals[0],b),dot(normals[1],b),dot(normals[2],b)));
-        rgb=ink[1+chosen]*(0.65+0.52*max(0.,dot(n,light)));
+        rgb=ink[material!=0 && chosen==0?8+material:1+chosen]*(0.65+0.52*max(0.,dot(n,light)));
     }else{
         vec3 q=project(b);
         vec2 diff=q.xy-p.xy;
@@ -50,9 +50,9 @@ in vec3 rgb;
 flat in vec2 origin, axis;
 flat in float span, radius;
 flat in int chosen, cap;
-uniform vec3 ink[9];
+uniform vec3 ink[11];
 uniform vec2 size;
-uniform int pass;
+uniform int pass, material;
 uniform float dash;
 out vec4 color;
 void main(){
@@ -63,7 +63,11 @@ void main(){
         if(distance(p,origin+d*axis)>radius)discard;
         if(pass==3 && mod(d/dash,2.)>=1.)discard;
     }else if(chosen==2 && fract((p.x+p.y)/dash)<0.18) f=0.77;
-    color=vec4(cap==1 && fract((p.x-p.y)/dash)<0.24?ink[4]:rgb*f,1.);
+    bool preview=pass==0 && material!=0;
+    vec2 d=abs(mod(p/dash,5.)-2.5);
+    bool mark=preview && ((d.x<0.82 && d.y<0.16)||(material==1 && d.y<0.82 && d.x<0.16));
+    bool hatch=(cap==1 && fract((p.x-p.y)/dash)<0.24)||(pass==0 && material==2 && fract((p.x+p.y)/dash)<0.21);
+    color=vec4(mark||hatch?ink[4]:rgb*f,preview&&!mark?0.55:1.);
 }`;
 
 function device(gl){
@@ -79,7 +83,7 @@ function device(gl){
     if(!gl.getProgramParameter(program,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(program));
     gl.useProgram(program);
     const at=name=>gl.getUniformLocation(program,name);
-    const u=Object.fromEntries(['rows','normals','light','ink','size','width','bias','pass','dash','section'].map(n=>[n,at(n)]));
+    const u=Object.fromEntries(['material','rows','normals','light','ink','size','width','bias','pass','dash','section'].map(n=>[n,at(n)]));
     const meshes=new Map(), queue=[];
     const buffer=()=>{const b=gl.createBuffer();if(!b)throw Error('3D allocation');return b;};
     function allocate(count){
@@ -123,7 +127,7 @@ function device(gl){
         active.length=0;
         if(args){
             const ids=new Uint32Array(args.buffer,args.byteOffset,args.length);
-            for(let j=24;j<args.length;j+=3){
+            for(let j=25;j<args.length;j+=3){
                 if((args[j]===2)!==(pass===0))continue;
                 const id=ids[j+1];update(id,args[j+2]);active.push(id);dirty=true;
             }
@@ -140,6 +144,7 @@ function device(gl){
         else gl.drawArrays(gl.TRIANGLES,0,count);
     }
     function place(args){
+        gl.uniform1i(u.material,args[24]);
         gl.uniform2f(u.section,args[22],args[23]);
         gl.uniform4fv(u.rows,args.subarray(0,12));
         gl.uniform3fv(u.normals,args.subarray(12,21));
@@ -153,15 +158,15 @@ function device(gl){
             gl.viewport(0,0,w,h);
             gl.uniform2f(u.size,w,h);
             gl.uniform1f(u.width,width);gl.uniform1f(u.dash,dash);gl.uniform1f(u.bias,bias);
-            gl.uniform3fv(u.ink,data.subarray(5,32));
-            gl.uniform3fv(u.light,data.subarray(32,35));
+            gl.uniform3fv(u.ink,data.subarray(5,38));
+            gl.uniform3fv(u.light,data.subarray(38,41));
             gl.clearColor(data[5],data[6],data[7],1);
             gl.depthMask(true);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
             queue.length=0;
             for(const m of meshes.values())m.used=false;
-            if(data.length>35){
-                const lines=new Float32Array((data.length-35)/6*7);
-                for(let i=35,j=0;i<data.length;i+=6,j+=7)lines.set(data.subarray(i,i+6),j);
+            if(data.length>41){
+                const lines=new Float32Array((data.length-41)/6*7);
+                for(let i=41,j=0;i<data.length;i+=6,j+=7)lines.set(data.subarray(i,i+6),j);
                 const grid=allocate(lines.length/7);append(grid,lines);
                 gl.disable(gl.DEPTH_TEST);draw(grid,1);release(grid);
             }
@@ -177,7 +182,16 @@ function device(gl){
             meshes.set(key,pending);pending=null;
         }else if(op===4){
             const m=meshes.get(key);m.used=true;
-            place(data);draw(m.faces,0,data);
+            place(data);
+            if(data[24]){
+                gl.colorMask(false,false,false,false);
+                draw(m.faces,0,data);
+                gl.colorMask(true,true,true,true);
+                gl.depthFunc(gl.EQUAL);gl.enable(gl.BLEND);
+                gl.blendFuncSeparate(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA,gl.ZERO,gl.ONE);
+                draw(m.faces,0,data);
+                gl.disable(gl.BLEND);gl.depthFunc(gl.LESS);
+            }else draw(m.faces,0,data);
             if(data[21])queue.push([m.edges,data.slice()]);
         }else if(op===5){
             gl.depthMask(false);

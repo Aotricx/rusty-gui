@@ -11,7 +11,7 @@ pub(super) struct Style {
     pub w: u32,
     pub h: u32,
     pub map: Transform3d,
-    pub colors: [Color; 9],
+    pub colors: [Color; 11],
     pub light: V,
     pub bias: f64,
     pub width: f64,
@@ -19,6 +19,25 @@ pub(super) struct Style {
     pub grid: Vec<[V; 2]>,
 }
 impl Scene3d {
+    // Draw opaque instances first. A preview contributes its nearest surface
+    // once, so back walls and internal tessellation never darken the preview.
+    pub(super) fn draw_order(&self, s: &Style) -> Vec<u32> {
+        let mut order: Vec<_> = self.instances.keys().copied().collect();
+        if !self.materials.is_empty() {
+            let depth = |k: u32| {
+                if self.material(k) == Material3d::Solid {
+                    return f64::INFINITY;
+                }
+                let m = s.map.after(self.instances[&k].placement);
+                self.geometry(k)
+                    .tree
+                    .bounds()
+                    .map_or(0., |b| m.point(b.center())[2])
+            };
+            order.sort_by(|a, b| depth(*b).total_cmp(&depth(*a)));
+        }
+        order
+    }
     pub(super) fn state(&self, t: Target3d) -> usize {
         if self.selected.contains(&t) {
             2
@@ -67,6 +86,8 @@ impl Scene3d {
                 p.accent,
                 p.border_subtle,
                 p.muted,
+                p.success,
+                p.danger,
             ],
         }
     }
@@ -146,6 +167,8 @@ impl Scene3d {
         let mut raster = Raster {
             s,
             pixels,
+            base: Vec::new(),
+            material: Material3d::Solid,
             depths,
             work: 0,
             limit: self.work_limit,
@@ -153,7 +176,8 @@ impl Scene3d {
         for &line in &s.grid {
             raster.line(line, 0, true, false)?
         }
-        for (&instance, i) in &self.instances {
+        for instance in self.draw_order(s) {
+            let i = &self.instances[&instance];
             let mesh = self.geometry(instance);
             let m = s.map.after(i.placement);
             let Some(bounds) = mesh.tree.bounds() else {
@@ -164,6 +188,12 @@ impl Scene3d {
                 hi: [s.w as f64, s.h as f64, 0.],
             }) {
                 continue;
+            }
+            raster.material = self.material(instance);
+            if raster.material != Material3d::Solid {
+                raster.base.clear();
+                raster.base.try_reserve_exact(raster.pixels.len()).ok()?;
+                raster.base.extend_from_slice(&raster.pixels);
             }
             let normal = i.placement.normals();
             let mut vertices = Vec::new();
@@ -187,16 +217,22 @@ impl Scene3d {
             }
         }
         if self.edges {
-            for (&instance, i) in &self.instances {
-                let mesh = self.geometry(instance);
-                let m = s.map.after(i.placement);
-                for &l in &mesh.lines {
-                    let state = self.state(Target3d {
-                        instance,
-                        kind: l.kind(),
-                        id: l.id,
-                    });
-                    raster.line(l.ends.map(|v| m.point(v)), state, false, self.hidden)?;
+            for &dashes in if self.hidden {
+                &[true, false][..]
+            } else {
+                &[false][..]
+            } {
+                for (&instance, i) in &self.instances {
+                    let mesh = self.geometry(instance);
+                    let m = s.map.after(i.placement);
+                    for &l in &mesh.lines {
+                        let state = self.state(Target3d {
+                            instance,
+                            kind: l.kind(),
+                            id: l.id,
+                        });
+                        raster.line(l.ends.map(|v| m.point(v)), state, false, dashes)?;
+                    }
                 }
             }
         }
@@ -206,6 +242,8 @@ impl Scene3d {
 struct Raster<'a> {
     s: &'a Style,
     pixels: Vec<u8>,
+    base: Vec<u8>,
+    material: Material3d,
     depths: Vec<f64>,
     work: u64,
     limit: u64,
@@ -262,10 +300,32 @@ impl Raster<'_> {
                     if state == 2 && ((x as f64 + y as f64 + 1.) / s.dash).fract() < 0.18 {
                         f *= 0.77
                     }
-                    if cap && ((x as f64 - y as f64) / s.dash).rem_euclid(1.) < 0.24 {
+                    let preview = self.material != Material3d::Solid;
+                    let removed = self.material == Material3d::Removed;
+                    let sign = |a: usize| (((a as f64 + 0.5) / s.dash).rem_euclid(5.) - 2.5).abs();
+                    let mark = preview
+                        && ((sign(x) < 0.82 && sign(y) < 0.16)
+                            || (!removed && sign(y) < 0.82 && sign(x) < 0.16));
+                    if mark
+                        || (removed && ((x + y + 1) as f64 / s.dash).fract() < 0.21)
+                        || cap && ((x as f64 - y as f64) / s.dash).rem_euclid(1.) < 0.24
+                    {
                         self.put(i, s.colors[4], 1.);
                     } else {
-                        self.put(i, s.colors[1 + state], f)
+                        let index = if preview && state == 0 {
+                            9 + usize::from(removed)
+                        } else {
+                            1 + state
+                        };
+                        self.put(i, s.colors[index], f)
+                    }
+                    if preview {
+                        let alpha = if mark { 1. } else { 0.55 };
+                        for j in i * 4..i * 4 + 3 {
+                            self.pixels[j] = (alpha * f64::from(self.pixels[j])
+                                + (1. - alpha) * f64::from(self.base[j])
+                                + 0.5) as u8;
+                        }
                     }
                 }
             }
@@ -317,7 +377,7 @@ impl Raster<'_> {
                     j * s.w as usize + k
                 };
                 let behind = a[2] + t * d[2] > self.depths[i] + s.bias;
-                if behind && (!hidden || (len * t / s.dash).floor() as usize % 2 == 1) {
+                if behind != hidden || (behind && (len * t / s.dash).floor() as usize % 2 == 1) {
                     continue;
                 }
                 let color = if grid {
