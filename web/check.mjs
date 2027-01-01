@@ -15,7 +15,7 @@ const api = new WebAssembly.Instance(module, {env:{
     rg_now_ms:()=>performance.now(),rg_wake_after:()=>{},
     rg_epoch_days:()=>Math.floor(Date.now()/86400000),rg_epoch_ms:()=>Date.now(),
     // No files, films or fonts here: a film goes on opening, and a letter is a black box.
-    rg_request:()=>{},rg_media:()=>0,
+    rg_request:()=>{},rg_scene3d:()=>0,rg_media:()=>0,
     rg_letter(letter,face,em,left,above,width,height,out){
         if(out)letters.add(String.fromCodePoint(letter));
         if(out)new Uint8Array(api.memory.buffer,out,width*height).fill(255);
@@ -159,7 +159,7 @@ function checkFit(page){
     assert.equal(api.rg_fit(356),height,page+' is not at rest');
     assert.equal(api.rg_event(4,100,100,0,200,0)&1,0,page+' scrolls inside the page');
 }
-const all=['themes','controls','surfaces','data','overlays','composers','files','calendar','email','runs','desktop','code','browser','characters','workbench','media','voice','figures','fields','guides','studio','agents','charts','scenes','parts','booking','craft','film','day','desks-records','desks-plan','desks-inspect','desks-sheetcalc','desks-shifts','desks-pivot','desks','glance','glance-body','glance-home','glance-time','glance-free','glance-work','glance-daily','glance-watch','glance-science','glance-music','glance-play','glance-field','glance-worlds','glance-updates','glance-board'];
+const all=['themes','controls','surfaces','data','overlays','composers','files','calendar','email','runs','desktop','code','browser','characters','workbench','media','voice','figures','fields','guides','studio','agents','charts','scenes','scene3d','parts','booking','craft','film','day','desks-records','desks-plan','desks-inspect','desks-sheetcalc','desks-shifts','desks-pivot','desks','glance','glance-body','glance-home','glance-time','glance-free','glance-work','glance-daily','glance-watch','glance-science','glance-music','glance-play','glance-field','glance-worlds','glance-updates','glance-board'];
 // The program may hold one part of the gallery, see examples/gallery/sections.rs.
 const part=process.argv[3];
 const table=readFileSync(new URL('../examples/gallery/sections.rs',import.meta.url),'utf8').split('PARTS:')[1].split('];')[0];

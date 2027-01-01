@@ -21,7 +21,7 @@ if [ "${2:-}" = --parts ]; then
     node web/check.mjs "$out/gallery-$part.wasm" "$part"
   done
 fi
-cp web/index.html web/_headers web/gallery.css web/{host,gallery,scene,access,files,media}.mjs "$out/"
+cp web/index.html web/_headers web/gallery.css web/{host,gallery,scene,scene3d,access,files,media}.mjs "$out/"
 ./scripts/dev.sh cargo run --example site -- "$out/site.html"
 node web/check.mjs "$out/portable.wasm"
 printf 'Site, interactive gallery and runtime ready in %s\n' "$out"

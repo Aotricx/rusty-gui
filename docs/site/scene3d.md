@@ -1,0 +1,69 @@
+# Interactive 3D views
+
+Drag the plate to turn it. Change the number to resize all the openings. Choose **Ring** to select the eight faces around one opening, or select a single face or edge from **Objects**.
+
+```demo
+route: scene3d
+title: Perforated plate
+size: l
+caption: Turn the plate or edit its radius. Fit brings the entire plate back into view.
+```
+
+## Scene3d
+
+Give each mesh a stable key. Supply one normal for each vertex and one object ID for each triangle. Repeat an ID to treat several triangles as one face. Supply actual edges separately so the view can leave the triangulation invisible.
+
+```rust
+use rusty_gui::prelude::*;
+
+let mut view = Scene3d::new("Ramp");
+let a = [0., 0., 0.];
+let b = [3., 0., 0.];
+let c = [0., 2., 1.];
+let mesh = Mesh3d::new(
+    vec![a, b, c],
+    vec![[0., -1., 2.]; 3],
+    vec![[0, 1, 2]],
+    vec![42],
+    vec![Line3d::new(1, a, b), Line3d::new(2, b, c), Line3d::new(3, c, a)],
+)?;
+view.set_mesh(7, mesh);
+view.set_grid(true);
+view.set_view(View3d::Isometric);
+# Ok::<(), SceneError>(())
+```
+
+Prepare large meshes on a worker. Check input sizes before allocating the source arrays. Construction checks lengths, index ranges, coordinates, normal directions and a preparation budget. The default allows one million triangles and segments combined and three million vertices. Use `Mesh3d::with_budget` to choose the count for the device.
+
+The first installation also places an identity instance under the same key if free. Use `set_instance` with a new instance key, a mesh key and a `Transform3d` for another copy. Replacing the definition updates every copy and preserves the camera. Remove just one placement with `remove_instance`. Removing the mesh also removes all its placements.
+
+## Navigation
+
+The camera is orthographic. Z points up. A drag orbits around the hit, or around the camera target on empty space. Shift-drag pans. The wheel zooms around the pointer. Two fingers can slide, pinch and turn together.
+
+| Key | Result |
+| --- | --- |
+| Arrows | Orbit |
+| Shift and arrows | Pan |
+| Plus or minus | Zoom |
+| Home or F | Fit all |
+| 1 through 7 | Front, back, left, right, top, bottom, isometric |
+| Page Up or Page Down | Select the previous or next object |
+| Escape | Clear selection or cancel a drag |
+| Tab | Visit anchored controls and leave the view |
+
+Use `transition` for a short turn or `face_view` to center a surface hit. Both honor reduced motion. Save `camera()` and restore with `set_camera`. After changing a view from outside its own event handler, request layout and repaint as for other controls.
+
+## Picking and anchors
+
+`pick(pixel, touch)` returns one candidate per object. Visible endpoints and segments have priority within six logical pixels for a mouse or pen and twelve for touch. Obscured candidates follow in depth order. Depth is signed distance behind the camera target plane. Smaller values are nearer. The normal is zero on lines and points. A snapped endpoint keeps the owning edge ID. Use a zero-length segment for an independent point. Turn off `Line3d::snap` at interior samples of curves.
+
+Alt-drag left to right to contain entire objects, or right to left to cross them. Both select through the scene. Use `region` for the same queries from your own tools. The example pairs `objects` with a keyboard-accessible list and calls `select` with the same IDs used for pointer hits.
+
+After layout, `project` gives window coordinates and visibility. Pass a shared widget to `anchor` with a world position, a logical offset and a screen size. The view moves its leader and child together, clips to the viewport and hides the child behind opaque surfaces. Use `move_anchor` when a model changes. See the number field in the example.
+
+## Drawing and recovery
+
+Browser builds use WebGL 2 through the portable host. Ship the matching host scripts, including `scene3d.mjs`. A custom Wasm host can provide `env.rg_scene3d` returning zero to choose software drawing. The scene retains its geometry across context loss. The depth-buffered software path also supplies headless pictures. `set_draw_budget` controls attachment area and the software work guard for unusually dense geometry. The view redraws after a change and stops requesting ticks when motion finishes.
+
+Run `cargo run --example scene3d` for the standalone example. Add `-- --large` to inspect the generated plate with 12,806 faces and 211,212 triangles.

@@ -450,6 +450,10 @@ Guide: [parts.md](site/parts.md). See `examples/parts.rs` and the booking app in
 | A house to turn, with lamps in its rooms | `HouseModel` | `HouseModel::new([HouseFloor::new(name, [HouseRoom::new(id, name, (x, y, wide, deep))])])`, `set_light(id, level)`, `take_event()` |
 | A ticket whose stub is torn off at the door | `TearTicket` | `TearTicket::new(title).with_fact("Date", "Fri").with_stub("Admit one").with_code(address)`, `take_torn()`, `set_state(TicketState::Used(when))` |
 
+### Interactive 3D views
+
+Use [Scene3d](site/scene3d.md) for an orthographic viewport with shared meshes, stable object IDs, CPU picking and anchored controls. See `examples/scene3d.rs` for the desktop sample and `examples/scene3d_web.rs` for its browser entry point.
+
 ### Creative Tools
 Guide: [creative.md](site/creative.md). See `examples/craft.rs` and the film studio in `examples/gallery/craft/film.rs`. Each has `undo`, `redo`, `can_undo` and `can_redo`.
 

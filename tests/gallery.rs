@@ -1346,3 +1346,15 @@ fn the_last_glance_shelves_open_on_a_phone_and_a_desktop() {
         }
     }
 }
+
+#[test]
+fn returning_from_another_app_keeps_the_3d_view_inside_the_gallery() {
+    let mut host = mount("scene3d", ThemeMode::Dark, false);
+    let before = bounds(&mut host, "Perforated plate");
+    press_tab(&mut host, "booking");
+    host.layout();
+    press_tab(&mut host, "scene3d");
+    let after = bounds(&mut host, "Perforated plate");
+    assert!(before.height.is_finite() && before.height > 0.);
+    assert_eq!(after, before);
+}

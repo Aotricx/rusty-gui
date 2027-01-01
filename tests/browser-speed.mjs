@@ -80,7 +80,7 @@ async function setup([program, count]) {
             rg_painting_paint: (id, w, h, scale, start, p, n) => pictures.paint(id, w, h, scale, start, api.memory.buffer, p, n, api, null),
             rg_painting_light: (id, part, wide, high, out) => +pictures.light(id, part, wide, high, new Uint8Array(api.memory.buffer, out, wide * high * 4)),
             rg_painting_drop: id => pictures.drop(id),
-            rg_request() {}, rg_media: () => 0,
+            rg_request() {}, rg_scene3d: () => 0, rg_media: () => 0,
             rg_epoch_days: () => 20000, rg_epoch_ms: () => 20000 * 864e5 + now,
             rg_saved_read: () => -1, rg_saved_write: () => 0, 
             // The time in a frame is real, so that the host notices what it cannot keep up with.

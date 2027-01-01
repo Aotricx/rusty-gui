@@ -18,8 +18,14 @@ mod form_modal;
 mod log_view;
 #[path = "gallery/matrix_view.rs"]
 mod matrix_view;
+#[path = "common/plate.rs"]
+mod plate;
 #[path = "common/responsive.rs"]
 mod responsive;
+fn scene_sample() -> Box<dyn Widget> {
+    Box::new(plate::sample(false))
+}
+const SCENE_SAMPLE: &[Sample] = &[("scene3d", scene_sample)];
 #[path = "gallery/theme_tile.rs"]
 mod theme_tile;
 #[path = "thread_sidebar.rs"]
@@ -1555,6 +1561,7 @@ impl GalleryApp {
                 [vec![], vec![]],
                 [vec![], vec![]],
                 [vec![], vec![]],
+                [vec![], vec![]],
             ],
             shelves: Default::default(),
             shelf: None,
@@ -2039,7 +2046,7 @@ impl Widget for GalleryApp {
             || window.width < 900.
             || matches!(
                 SECTIONS[self.page()].0,
-                "scenes" | "booking" | "craft" | "film" | "day" | "desks"
+                "scenes" | "scene3d" | "booking" | "craft" | "film" | "day" | "desks"
             );
         let navigation = Navigation::fit(window.width, ctx);
         let tight = navigation == Navigation::Sideways || navigation.columns() < SECTIONS.len();
@@ -2147,6 +2154,7 @@ impl Widget for GalleryApp {
             "agents" if WORK => half(&agents::SAMPLES),
             "charts" if SHOWS => half(charts::SAMPLES),
             "scenes" if SHOWS => half(scenes::SAMPLES),
+            "scene3d" if SHOWS => half(SCENE_SAMPLE),
             "parts" if SHOWS => Some((&parts::SAMPLES[..parts::MAIN], 5)),
             "booking" if SHOWS => half(&parts::APP),
             "craft" if TOOLS => half(&craft::SAMPLES[..craft::MAIN]),
@@ -2162,7 +2170,7 @@ impl Widget for GalleryApp {
             };
             for (i, (_, make)) in samples.iter().chain(extra).enumerate() {
                 let sample = make();
-                if matches!(SECTIONS[page].0, "booking" | "film" | "day") {
+                if matches!(SECTIONS[page].0, "booking" | "film" | "day" | "scene3d") {
                     self.samples.whole = Some(sample.id());
                 }
                 let sample = Item::Ambient(sample, Rect::ZERO);
@@ -2458,6 +2466,15 @@ impl Widget for GalleryApp {
             };
         }
         let popup = self.popup().map(Widget::id);
+        // In an embedded guide, leave a vertical wheel to the surrounding
+        // page. The standalone view and regular gallery keep cursor zoom.
+        if self.fit
+            && SECTIONS[page].0 == "scene3d"
+            && popup.is_none()
+            && matches!(e, Event::Scroll { delta_x: 0., .. })
+        {
+            return EventResponse::IGNORED;
+        }
         let tab = matches!(e, Event::KeyDown { key: Key::Tab, .. });
         // A sample that Tab leaves lets go of the keyboard. The next stop is counted from it.
         let left = self.focus;

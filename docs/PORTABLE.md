@@ -352,9 +352,15 @@ per moving picture, counting each new texture once, including its pixels. A text
 the gesture costs no more bytes during the gesture. Timing alone never fails this check.
 
 The browser host calls the optional Wasm export `rg_canvas_drawings` before `rg_init` to accept
-curves, turned textures, dots and shaded charts ([commands 9–12](../mobile/ABI.md#browser-canvas-drawings)). Keep `host.mjs` and
-`scene.mjs` together when updating. Earlier hosts and the native mobile platforms continue to get
+curves, turned textures, dots and shaded charts ([commands 9–12](../mobile/ABI.md#browser-canvas-drawings)). Keep `host.mjs`,
+`scene.mjs` and `scene3d.mjs` together when updating. Earlier hosts and the native mobile platforms continue to get
 the original stream without opting in.
+
+A module using [Scene3d](site/scene3d.md) imports `env.rg_scene3d`. The host uses an
+alpha-enabled UI canvas for these modules and composites the WebGL 2 canvas through a
+clipped opening. The graphics canvas ignores pointer events. Custom hosts without WebGL
+can supply a function returning zero for all calls. Delivery of the geometry, picking
+and recovery after a device loss require no readback of the graphics canvas.
 
 The ordinary run checks the static page at multiple widths and font sizes,
 plus canvas input, composition, keyboard navigation, scrolling and unmount.

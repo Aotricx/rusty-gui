@@ -13,6 +13,7 @@ const dir=resolve(process.argv[2]||'.private/www');
 const load=name=>readFileSync(join(dir,name));
 const moduleURL=source=>'data:text/javascript;base64,'+Buffer.from(source).toString('base64');
 const host=load('host.mjs').toString()
+    .replace('./scene3d.mjs',moduleURL(load('scene3d.mjs')))
     .replace('./scene.mjs',moduleURL(load('scene.mjs')))
     .replace('./access.mjs',moduleURL(load('access.mjs')))
     .replace('./files.mjs',moduleURL(load('files.mjs')))

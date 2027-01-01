@@ -367,6 +367,23 @@ export function renderer(ctx,decode,paintings) {
                     break;
                 }
                 case 8: {
+                    const scene=paintings?.scene?.(u(22));
+                    if(scene){
+                        ctx.save();path();ctx.clip();
+                        const ratio=100*scale;
+                        if(f(20)===1 && ctx.canvas.parentElement){
+                            // Open the UI at precisely this paint slot. Later commands, such as
+                            // the field and its popup, paint over the opening as usual.
+                            const x=v=>v*ratio/ctx.canvas.width+'%', y=v=>v*ratio/ctx.canvas.height+'%';
+                            Object.assign(scene.style,{position:'absolute',pointerEvents:'none',zIndex:'-1',
+                                left:x(f(16)),top:y(f(17)),width:x(f(18)),height:y(f(19))});
+                            if(!scene.parentElement)ctx.canvas.after(scene);
+                            ctx.clearRect(f(16),f(17),f(18),f(19));
+                        }else{
+                            ctx.globalAlpha=f(20);ctx.drawImage(scene,f(16),f(17),f(18),f(19));
+                        }
+                        ctx.restore();break;
+                    }
                     const film=paintings?.film?.(u(22));
                     if(film){
                         ctx.save();path();ctx.clip();ctx.globalAlpha=f(20);

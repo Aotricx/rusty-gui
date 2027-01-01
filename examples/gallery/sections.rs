@@ -1,5 +1,5 @@
 // Stable route, full caption and narrow caption.
-pub(crate) const SECTIONS: [(&str, &str, &str); 31] = [
+pub(crate) const SECTIONS: [(&str, &str, &str); 32] = [
     ("themes", "Themes", "Style"),
     ("controls", "Controls", "Input"),
     ("surfaces", "Surfaces", "Cards"),
@@ -31,6 +31,7 @@ pub(crate) const SECTIONS: [(&str, &str, &str); 31] = [
     ("film", "Film studio", "Film"),
     ("day", "Daily app", "Day"),
     ("desks", "Data tools", "Tools"),
+    ("scene3d", "3D view", "3D"),
 ];
 
 /// The gallery in parts, for a page that shows one section and should not load all others with it.
@@ -64,6 +65,7 @@ pub(crate) const PARTS: [(&str, &[&str]); 7] = [
             "studio",
             "charts",
             "scenes",
+            "scene3d",
             "parts",
             "booking",
         ],

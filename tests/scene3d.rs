@@ -1,0 +1,222 @@
+//! Scene geometry, input and rendering.
+#![allow(clippy::unwrap_used)]
+use rusty_gui::{platform::headless::HeadlessHost, widgets::scene3d::*, *};
+
+fn sheet(z: f64, id: u32) -> Mesh3d {
+    Mesh3d::new(
+        vec![[-1., -1., z], [1., -1., z], [1., 1., z], [-1., 1., z]],
+        vec![[0., 0., 1.]; 4],
+        vec![[0, 1, 2], [0, 2, 3]],
+        vec![id; 2],
+        vec![Line3d::new(id + 1, [-1., 1., z], [1., 1., z])],
+    )
+    .unwrap()
+}
+fn host(theme: Theme, touch: bool) -> HeadlessHost<Scene3d> {
+    let mut scene = Scene3d::new("Sheets");
+    scene.set_mesh(1, sheet(0., 10));
+    scene.set_mesh(2, sheet(1., 20));
+    scene.set_view(View3d::Top);
+    let mut h = HeadlessHost::new(scene, theme, 320, 320, 2., touch);
+    h.layout();
+    h
+}
+#[test]
+fn rejects_inconsistent_or_unusable_geometry() {
+    let p = vec![[0.; 3]; 3];
+    let n = vec![[0., 0., 1.]; 3];
+    for (points, normals, tri, ids) in [
+        (p.clone(), n.clone(), [0, 1, 3], vec![1]),
+        (p.clone(), n.clone(), [0, 1, 2], vec![]),
+        (p.clone(), vec![], [0, 1, 2], vec![1]),
+        (vec![[f64::NAN; 3]; 3], n.clone(), [0, 1, 2], vec![1]),
+        (p, vec![[f64::INFINITY; 3]; 3], [0, 1, 2], vec![1]),
+    ] {
+        assert!(Mesh3d::new(points, normals, vec![tri], ids, vec![]).is_err());
+    }
+    assert!(
+        Mesh3d::new(
+            vec![],
+            vec![],
+            vec![],
+            vec![],
+            vec![Line3d::new(5, [0.; 3], [f64::NAN; 3])]
+        )
+        .is_err()
+    );
+}
+#[test]
+fn front_surface_hides_anchor_but_back_face_remains_available() {
+    let mut h = host(Theme::default_dark(), false);
+    let v = &mut h.widget;
+    let at = v.project([0.; 3]);
+    assert!(!at.visible);
+    assert!(v.project([0., 0., 1.]).visible);
+    let picks = v.pick(at.screen, false);
+    assert_eq!(
+        picks.iter().map(|p| p.target.id).collect::<Vec<_>>(),
+        [20, 10]
+    );
+    assert_eq!(picks[0].normal, [0., 0., 1.]);
+    assert!(picks[0].depth < picks[1].depth);
+    let mut near = v.project([0., 1., 1.]).screen;
+    near.y += 9.;
+    assert_eq!(v.pick(near, false)[0].target.kind, Kind3d::Face);
+    assert_eq!(v.pick(near, true)[0].target.kind, Kind3d::Edge);
+    v.set_mesh(2, sheet(-1., 30));
+    assert!(v.project([0.; 3]).visible);
+    assert_eq!(v.pick(at.screen, false)[0].target.id, 10);
+}
+#[test]
+fn click_selects_keyboard_turns_zoom_preserves_pointer_and_rest_is_idle() {
+    for t in [Theme::default_dark(), Theme::default_light()] {
+        for compact in [false, true] {
+            let mut h = host(t.clone(), compact);
+            assert!(h.audit().is_empty(), "{:?}", h.audit());
+            let p = [0.25, 0., 1.];
+            let pos = h.widget.project(p).screen;
+            for e in [
+                Event::PointerDown {
+                    pos,
+                    button: MouseButton::Left,
+                    modifiers: Modifiers::default(),
+                },
+                Event::PointerUp {
+                    pos,
+                    button: MouseButton::Left,
+                    modifiers: Modifiers::default(),
+                },
+            ] {
+                h.dispatch(&e);
+            }
+            assert_eq!(h.widget.selection().next().unwrap().id, 20);
+            h.dispatch(&Event::Magnify { pos, delta: 0.5 });
+            assert_eq!(h.widget.project(p).screen, pos);
+            h.press_key(Key::ArrowRight);
+            assert_ne!(h.widget.project(p).screen, pos);
+            h.press_key(Key::Character('1'));
+            for _ in 0..20 {
+                h.step_tick(20.);
+            }
+            assert!(!h.is_tick_armed());
+            h.render();
+        }
+    }
+}
+
+#[test]
+fn transformed_instances_snap_and_window_select_by_whole_id() {
+    let mut h = host(Theme::default_light(), false);
+    h.widget.remove_instance(2);
+    let m = Transform3d::new([[0.5, 0., 0.], [0., 1., 0.], [0., 0., 1.]], [3., 0., 0.]).unwrap();
+    h.widget.set_instance(3, 1, m).unwrap();
+    h.widget.fit();
+    let p = h.widget.project([3., 0., 0.]).screen;
+    let area = Rect::new(p.x - 2., p.y - 2., 4., 4.);
+    assert!(h.widget.region(area, false).is_empty());
+    let cross = h.widget.region(area, true);
+    assert_eq!(cross.len(), 1);
+    assert_eq!(cross.first().unwrap().instance, 3);
+    let p = h.widget.project([3.5, 1., 0.]).screen;
+    let pick = h.widget.pick(p, false)[0];
+    assert_eq!(pick.kind, Kind3d::Point);
+    assert_eq!(pick.point, [3.5, 1., 0.]);
+    assert_eq!(h.widget.region(h.viewport(), false).len(), 4);
+}
+#[test]
+fn clicked_anchor_receives_input_and_follows_the_camera() {
+    for theme in [Theme::default_dark(), Theme::default_light()] {
+        for compact in [false, true] {
+            let mut h = host(theme.clone(), compact);
+            let b = shared(Button::new("Edit"));
+            let p = [0.4, 0.4, 1.];
+            h.widget
+                .anchor(p, Point::ZERO, Size::new(80., 44.), b.clone());
+            assert!(h.audit().is_empty(), "{:?}", h.audit());
+            h.click_on("Edit").unwrap();
+            assert!(b.borrow_mut().was_clicked());
+            assert!(h.widget.selection().next().is_none());
+            let before = h.widget.project(p).screen;
+            let mut camera = h.widget.camera();
+            camera.orbit([0., 0., 1.], 0.25, 0.);
+            h.widget.set_camera(camera);
+            let after = h.layout().children[0].bounds.center();
+            assert_ne!(before, after);
+            assert_eq!(after, h.widget.project(p).screen);
+            h.widget.move_anchor(b.borrow().id(), [0.; 3]);
+            assert!(h.layout().children.is_empty());
+        }
+    }
+}
+#[test]
+fn pivot_and_zoom_survive_view_changes_without_a_reduced_motion_tick() {
+    let mut h = host(Theme::default_dark(), false);
+    let pivot = [0.25, 0.1, 1.];
+    let p = h.widget.project(pivot).screen;
+    let mut camera = h.widget.camera();
+    camera.orbit(pivot, 0.4, 0.3);
+    h.widget.set_camera(camera);
+    let q = h.widget.project(pivot).screen;
+    assert!((p.x - q.x).abs() + (p.y - q.y).abs() < 0.001);
+    let mut t = Theme::default_light();
+    t.motion.reduced = true;
+    h.widget.transition(View3d::Bottom, &t);
+    assert!(!h.widget.wants_tick());
+    assert_eq!(h.widget.camera().axes()[2], [0., 0., -1.]);
+}
+
+#[test]
+fn keyboard_moves_from_view_to_anchored_field_and_back() {
+    let mut h = host(Theme::default_dark(), false);
+    let field = shared(NumberField::new(0., 10., 1.));
+    h.widget.anchor(
+        [0., 0., 1.],
+        Point::ZERO,
+        Size::new(180., 44.),
+        field.clone(),
+    );
+    h.layout();
+    h.dispatch(&Event::PointerDown {
+        pos: Point::new(45., 110.),
+        button: MouseButton::Left,
+        modifiers: Modifiers::default(),
+    });
+    h.dispatch(&Event::PointerUp {
+        pos: Point::new(45., 110.),
+        button: MouseButton::Left,
+        modifiers: Modifiers::default(),
+    });
+    h.press_key(Key::Tab);
+    let old = h.widget.camera();
+    h.press_key(Key::ArrowUp);
+    assert_eq!(old, h.widget.camera());
+    assert_eq!(field.borrow().value(), 2.);
+    h.dispatch(&Event::KeyDown {
+        key: Key::Tab,
+        keypad: false,
+        modifiers: Modifiers {
+            shift: true,
+            ..Modifiers::default()
+        },
+    });
+    h.press_key(Key::ArrowUp);
+    assert_ne!(old, h.widget.camera());
+}
+
+#[test]
+fn face_depth_controls_color_and_group_tint_changes_only_the_selected_instance() {
+    let mut h = host(Theme::default_light(), false);
+    let center = h.viewport().center();
+    h.render();
+    let before = h.read_pixel(center);
+    assert_ne!(before, h.read_pixel(Point::new(1., 1.)));
+    let picks = h.widget.pick(center, false);
+    h.widget.select([picks[1].target]);
+    h.render();
+    assert_eq!(before, h.read_pixel(center));
+    h.widget.select([picks[0].target]);
+    h.render();
+    assert_ne!(before, h.read_pixel(center));
+    h.widget.remove_mesh(2);
+    assert!(h.widget.selection().next().is_none());
+}

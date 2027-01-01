@@ -2,6 +2,7 @@
 import { renderer, paintings, font, news } from './scene.mjs';
 import { accessibility, field } from './access.mjs';
 import { fileStore, fileRequests } from './files.mjs';
+import { scenes3d } from './scene3d.mjs';
 import { mediaStore } from './media.mjs';
 
 // Option turns a letter of a shortcut into a sign on a Mac: Command+Option+T arrives as a dagger.
@@ -54,8 +55,6 @@ export async function mount(root,url,{route='',dark=false,compact,onActivity,onE
     const mac=/Mac|iP(hone|ad|od)/.test(globalThis.navigator?.platform||'');
     const apple=mac&&globalThis.navigator.maxTouchPoints>0;
     const trusted=e=>!(trustedInput&&e?.isTrusted===false);
-    const ctx=canvas.getContext('2d',{alpha:false});
-    if (!ctx) throw Error('Canvas 2D unavailable');
     const measure=document.createElement('canvas').getContext('2d');
     let letters;
     const encoder=new TextEncoder(), decoder=new TextDecoder();
@@ -65,7 +64,8 @@ export async function mount(root,url,{route='',dark=false,compact,onActivity,onE
     files??=fileStore();
     const answer=(number,ok,data)=>send(30,+ok,0,number,0,0,data);
     const requested=fileRequests(files,answer), media=mediaStore(files,()=>send(28));
-    const paint=renderer(ctx,decode,{get:pictures.get,film:media.picture});
+    const scenes=scenes3d(again);
+    let module=url;
     let api;
     const string=(ptr,n)=>decode(new Uint8Array(api.memory.buffer,ptr,n));
     let wake, due=Infinity;
@@ -108,6 +108,7 @@ export async function mount(root,url,{route='',dark=false,compact,onActivity,onE
             media.open(id,a,decode(data)).then(()=>answer(number,true,data),
                 error=>answer(number,false,encoder.encode(error.message)));
         },
+        rg_scene3d:(...args)=>scenes.call(api.memory.buffer,...args),
         rg_media:(id,what,value)=>media.act(id,what,value),
         // The day on the clock of the person.
         rg_epoch_days:()=>Math.floor((Date.now()-new Date().getTimezoneOffset()*60000)/86400000),
@@ -134,8 +135,15 @@ export async function mount(root,url,{route='',dark=false,compact,onActivity,onE
         const streaming=WebAssembly.instantiateStreaming && response.headers.get('Content-Type')?.split(';')[0]==='application/wasm';
         const result=await (streaming?WebAssembly.instantiateStreaming(response,imports):
             WebAssembly.instantiate(await response.arrayBuffer(),imports));
+        module=result.module;
         api=result.instance.exports;
     }
+    // Ordinary applications keep their opaque backing store.
+    const alpha=module instanceof WebAssembly.Module &&
+        WebAssembly.Module.imports(module).some(i=>i.module==='env'&&i.name==='rg_scene3d');
+    const ctx=canvas.getContext('2d',{alpha});
+    if (!ctx) throw Error('Canvas 2D unavailable');
+    const paint=renderer(ctx,decode,{get:pictures.get,film:media.picture,scene:scenes.picture});
     function write(text,allocate=api.rg_buffer) {
         return put(encoder.encode(text),allocate);
     }
@@ -841,7 +849,7 @@ export async function mount(root,url,{route='',dark=false,compact,onActivity,onE
         disposed=true;clearTimeout(wake);fingers?.clear();clicks.close();events.abort();observer.disconnect();eye?.disconnect();clearTimeout(wheelEnd);
         cancelAnimationFrame(scheduled);rest();cancelAnimationFrame(inertia);
         try{api.rg_destroy();}
-        finally{pictures.clear();media.clear();if(ownFiles)files.clear();if(surface.parentNode===root)root.replaceChildren(...previous);}
+        finally{scenes.clear();pictures.clear();media.clear();if(ownFiles)files.clear();if(surface.parentNode===root)root.replaceChildren(...previous);}
     }
     try {resize();observer.observe(surface);observer.observe(unit);eye?.observe(surface);}
     catch(error){try{destroy();}catch{}throw error;}

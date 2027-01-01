@@ -21,8 +21,9 @@ use std::{
 
 /// The part of the page that runs in the browser. It belongs to this version of the library, so it
 /// always fits the module.
-const HOST: [(&str, &str); 7] = [
+const HOST: [(&str, &str); 8] = [
     ("host.mjs", include_str!("../../web/host.mjs")),
+    ("scene3d.mjs", include_str!("../../web/scene3d.mjs")),
     ("scene.mjs", include_str!("../../web/scene.mjs")),
     ("access.mjs", include_str!("../../web/access.mjs")),
     ("files.mjs", include_str!("../../web/files.mjs")),
@@ -305,6 +306,7 @@ mod tests {
             "app.mjs",
             "host.mjs",
             "scene.mjs",
+            "scene3d.mjs",
             "access.mjs",
         ] {
             for part in read(file).split("./").skip(1) {

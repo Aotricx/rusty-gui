@@ -14,6 +14,7 @@ const { instance } = await WebAssembly.instantiate(await readFile(
   rg_epoch_days: () => 20000,
   rg_epoch_ms: () => 20000 * 86400000,
   rg_request: unused("rg_request"),
+  rg_scene3d:()=>0,
   rg_media: unused("rg_media"),
   rg_letter: unused("rg_letter"),
   rg_wake_after(ms) {

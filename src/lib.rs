@@ -169,6 +169,7 @@ pub use widgets::navigation_tree::{NavigationEvent, NavigationNode, NavigationTr
 pub use widgets::parts::*;
 pub use widgets::picture_block::{ImageState, PictureAction, PictureBlock, PictureToken};
 pub use widgets::reveal_actions::{ActionPlacement, RevealActions};
+pub use widgets::scene3d::*;
 pub use widgets::scenes::*;
 pub use widgets::studio::*;
 pub use widgets::textbox::EditError;
@@ -328,4 +329,6 @@ mod guide_pages {
     struct Creative;
     #[doc = include_str!("../docs/site/studio.md")]
     struct Studio;
+    #[doc = include_str!("../docs/site/scene3d.md")]
+    struct Scene3d;
 }

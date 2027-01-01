@@ -1,0 +1,322 @@
+use super::*;
+use pick::edge;
+pub(super) struct Frame {
+    width: u32,
+    height: u32,
+    palette: Palette,
+    dash: f32,
+    image: Arc<ImageData>,
+}
+pub(super) struct Style {
+    pub w: u32,
+    pub h: u32,
+    pub map: Transform3d,
+    pub colors: [Color; 9],
+    pub light: V,
+    pub bias: f64,
+    pub width: f64,
+    pub dash: f64,
+    pub grid: Vec<[V; 2]>,
+}
+impl Scene3d {
+    pub(super) fn state(&self, t: Target3d) -> usize {
+        if self.selected.contains(&t) {
+            2
+        } else if self.hover == Some(t) {
+            1
+        } else {
+            0
+        }
+    }
+    fn style(&self, t: &Theme, w: u32, h: u32) -> Style {
+        let p = t.palette;
+        let map = self.camera.map(Rect::new(0., 0., w as f32, h as f32));
+        let [right, up, n] = self.camera.axes;
+        let light = unit(add(add(mul(right, -0.35), mul(up, 0.6)), n));
+        let scale = f64::from(h) / f64::from(self.rect.height);
+        let mut grid = vec![];
+        if self.grid {
+            let step = 10f64.powf((self.camera.height / 15.).log10().ceil());
+            let [x, y, _] = self.camera.target;
+            let span = self.camera.height * f64::from(w.max(h)) / f64::from(h);
+            let step = step.max(10f64.powf((span / 80.).log10().ceil()));
+            let count = (span / step).ceil() as i32;
+            for i in -count..=count {
+                let a = ((x / step).round() + f64::from(i)) * step;
+                let b = ((y / step).round() + f64::from(i)) * step;
+                grid.push([[a, y - span, 0.], [a, y + span, 0.]].map(|v| map.point(v)));
+                grid.push([[x - span, b, 0.], [x + span, b, 0.]].map(|v| map.point(v)));
+            }
+        }
+        Style {
+            w,
+            h,
+            map,
+            light,
+            bias: self.camera.height * 1e-5,
+            width: f64::from(t.border_width()) * scale,
+            dash: f64::from(t.spacing.s1_5) * scale,
+            grid,
+            colors: [
+                p.surface_sunken,
+                p.muted.mix(p.surface, 0.08),
+                p.muted.mix(p.accent_ink, 0.45),
+                p.accent,
+                p.text,
+                p.accent_ink,
+                p.accent,
+                p.border_subtle,
+                p.muted,
+            ],
+        }
+    }
+    pub(super) fn draw(&self, c: &mut Canvas<'_>, theme: &Theme) {
+        let r = self.rect;
+        let scale = c
+            .scale_factor()
+            .min((self.pixel_limit as f32 / (r.width * r.height)).sqrt());
+        let w = ((r.width * scale).floor().max(1.) as u32)
+            .min(self.pixel_limit.min(u32::MAX as usize) as u32);
+        let h = ((r.height * scale).floor().max(1.) as u32)
+            .min((self.pixel_limit / w as usize).min(u32::MAX as usize) as u32);
+        let mut cache = self.cache.borrow_mut();
+        #[cfg(target_arch = "wasm32")]
+        if !self.device_current() {
+            cache.take();
+        }
+        if !cache.as_ref().is_some_and(|f| {
+            f.width == w
+                && f.height == h
+                && f.palette == theme.palette
+                && f.dash == theme.spacing.s1_5
+        }) {
+            let s = self.style(theme, w, h);
+            #[cfg(target_arch = "wasm32")]
+            let gpu = if c.is_recording() { self.web(&s) } else { None };
+            #[cfg(not(target_arch = "wasm32"))]
+            let gpu: Option<ImageData> = None;
+            let Some(image) = gpu.or_else(|| self.software(&s)) else {
+                c.fill_rect(r, theme.palette.surface);
+                super::super::label(
+                    c,
+                    r,
+                    "Scene exceeds drawing budget",
+                    theme.type_scale.copy,
+                    theme.palette.text,
+                    true,
+                );
+                return;
+            };
+            *cache = Some(Frame {
+                width: w,
+                height: h,
+                palette: theme.palette,
+                dash: theme.spacing.s1_5,
+                image: Arc::new(image),
+            });
+        }
+        if let Some(f) = cache.as_ref() {
+            c.draw_shared_image(&f.image, r, r, CornerRadii::ZERO, 1.)
+        }
+    }
+    fn software(&self, s: &Style) -> Option<ImageData> {
+        let len = (s.w as usize).checked_mul(s.h as usize)?;
+        if len > self.pixel_limit || len > isize::MAX as usize / 8 {
+            return None;
+        }
+        let mut pixels = Vec::new();
+        pixels.try_reserve_exact(len * 4).ok()?;
+        let mut depths = Vec::new();
+        depths.try_reserve_exact(len).ok()?;
+        depths.resize(len, f64::INFINITY);
+        let bg = s.colors[0];
+        pixels.extend([bg.r, bg.g, bg.b, 255].into_iter().cycle().take(len * 4));
+        let mut raster = Raster {
+            s,
+            pixels,
+            depths,
+            work: 0,
+            limit: self.work_limit,
+        };
+        for &line in &s.grid {
+            raster.line(line, 0, true, false)?
+        }
+        for (&instance, i) in &self.instances {
+            let mesh = &self.meshes[&i.mesh];
+            let m = s.map.after(i.placement);
+            let Some(bounds) = mesh.tree.bounds() else {
+                continue;
+            };
+            if !m.bounds(bounds).overlaps(Bounds {
+                lo: [0.; 3],
+                hi: [s.w as f64, s.h as f64, 0.],
+            }) {
+                continue;
+            }
+            let normal = i.placement.normals();
+            let mut vertices = Vec::new();
+            vertices.try_reserve_exact(mesh.positions.len()).ok()?;
+            vertices.extend(
+                mesh.positions
+                    .iter()
+                    .zip(&mesh.normals)
+                    .map(|(&v, &n)| (m.point(v), dot(unit(normal.linear(n)), s.light).max(0.))),
+            );
+            let mut last = None;
+            for (t, &id) in mesh.triangles.iter().zip(&mesh.ids) {
+                let state = match last {
+                    Some((prev, state)) if prev == id => state,
+                    _ => self.state(Target3d {
+                        instance,
+                        kind: Kind3d::Face,
+                        id,
+                    }),
+                };
+                last = Some((id, state));
+                let a = t.map(|k| vertices[k as usize]);
+                raster.face(a.map(|v| v.0), a.map(|v| v.1), state)?;
+            }
+        }
+        if self.edges {
+            for (&instance, i) in &self.instances {
+                let mesh = &self.meshes[&i.mesh];
+                let m = s.map.after(i.placement);
+                for &l in &mesh.lines {
+                    let state = self.state(Target3d {
+                        instance,
+                        kind: l.kind(),
+                        id: l.id,
+                    });
+                    raster.line(l.ends.map(|v| m.point(v)), state, false, self.hidden)?;
+                }
+            }
+        }
+        ImageData::new(s.w, s.h, raster.pixels)
+    }
+}
+struct Raster<'a> {
+    s: &'a Style,
+    pixels: Vec<u8>,
+    depths: Vec<f64>,
+    work: u64,
+    limit: u64,
+}
+impl Raster<'_> {
+    fn put(&mut self, i: usize, c: Color, f: f64) {
+        let out = &mut self.pixels[i * 4..i * 4 + 3];
+        for (v, x) in out.iter_mut().zip([c.r, c.g, c.b]) {
+            *v = (f64::from(x) * f + 0.5) as u8
+        }
+    }
+    fn face(&mut self, tri: [V; 3], light: V, state: usize) -> Option<()> {
+        let [a, b, c] = tri;
+        let area = edge(sub(b, a), sub(c, a));
+        if area == 0. {
+            return Some(());
+        }
+        let s = self.s;
+        let x0 = a[0].min(b[0]).min(c[0]).max(0.) as usize;
+        let y0 = a[1].min(b[1]).min(c[1]).max(0.) as usize;
+        let x1 = a[0].max(b[0]).max(c[0]).ceil().min(s.w as f64) as usize;
+        let y1 = a[1].max(b[1]).max(c[1]).ceil().min(s.h as f64) as usize;
+        if x0 >= x1 || y0 >= y1 {
+            return Some(());
+        }
+        self.work += ((x1 - x0) * (y1 - y0)) as u64;
+        if self.work > self.limit {
+            return None;
+        }
+        // Affine barycentrics. Recompute the row origin to avoid accumulating
+        // error across rows, and advance by a constant per column.
+        let dx = [
+            (b[1] - c[1]) / area,
+            (c[1] - a[1]) / area,
+            (a[1] - b[1]) / area,
+        ];
+        let depths = tri.map(|v| v[2]);
+        for y in y0..y1 {
+            let origin = [x0 as f64 + 0.5, y as f64 + 0.5, 0.];
+            let u = edge(sub(b, origin), sub(c, origin)) / area;
+            let v = edge(sub(c, origin), sub(a, origin)) / area;
+            let mut next = [u, v, 1. - u - v];
+            for x in x0..x1 {
+                let w = next;
+                next = add(w, dx);
+                if w[0] < -1e-10 || w[1] < -1e-10 || w[2] < -1e-10 {
+                    continue;
+                }
+                let i = y * s.w as usize + x;
+                let z = dot(w, depths);
+                if z < self.depths[i] {
+                    self.depths[i] = z;
+                    let mut f = 0.65 + 0.52 * dot(light, w);
+                    if state == 2 && ((x as f64 + y as f64 + 1.) / s.dash).fract() < 0.18 {
+                        f *= 0.77
+                    }
+                    self.put(i, s.colors[1 + state], f)
+                }
+            }
+        }
+        Some(())
+    }
+    // Walk the major axis so diagonal edges cost length, not bounding-box area.
+    fn line(&mut self, [a, b]: [V; 2], state: usize, grid: bool, hidden: bool) -> Option<()> {
+        let s = self.s;
+        let d = sub(b, a);
+        let len = d[0].hypot(d[1]);
+        let r = if len == 0. && !grid {
+            s.width * (3. + state as f64)
+        } else {
+            s.width * (0.5 + 0.4 * state as f64)
+        };
+        let u = usize::from(d[1].abs() > d[0].abs());
+        let v = 1 - u;
+        let size = [s.w as f64, s.h as f64];
+        let start = (a[u].min(b[u]) - r) as usize;
+        let end = (a[u].max(b[u]) + r).ceil().min(size[u]) as usize;
+        self.work += end.saturating_sub(start) as u64;
+        if self.work > self.limit {
+            return None;
+        }
+        for j in start..end {
+            let x = j as f64 + 0.5;
+            let center = a[v]
+                + if len > 0. {
+                    (x - a[u]) / d[u] * d[v]
+                } else {
+                    0.
+                };
+            for k in (center - r * 1.5) as usize..(center + r * 1.5).ceil().min(size[v]) as usize {
+                let y = k as f64 + 0.5;
+                let t = if len == 0. {
+                    if a[2] < b[2] { 0. } else { 1. }
+                } else {
+                    (((x - a[u]) * d[u] + (y - a[v]) * d[v]) / (len * len)).clamp(0., 1.)
+                };
+                let dx = x - a[u] - t * d[u];
+                let dy = y - a[v] - t * d[v];
+                if dx * dx + dy * dy > r * r {
+                    continue;
+                }
+                let i = if u == 0 {
+                    k * s.w as usize + j
+                } else {
+                    j * s.w as usize + k
+                };
+                let behind = a[2] + t * d[2] > self.depths[i] + s.bias;
+                if behind && (!hidden || (len * t / s.dash).floor() as usize % 2 == 1) {
+                    continue;
+                }
+                let color = if grid {
+                    7
+                } else if behind {
+                    8
+                } else {
+                    4 + state
+                };
+                self.put(i, s.colors[color], 1.)
+            }
+        }
+        Some(())
+    }
+}

@@ -717,3 +717,6 @@ pub use voice::{
     CaptionWord, LiveCaptions, RecordButton, RecordEvent, RecordMode, SoundTrack, SoundTrackEvent,
     Waveform, WaveformStyle,
 };
+
+pub mod scene3d;
+pub use scene3d::*;

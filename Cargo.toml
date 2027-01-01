@@ -71,3 +71,7 @@ crate-type = ["cdylib"]
 [[example]]
 name = "finder"
 crate-type = ["cdylib"]
+
+[[example]]
+name = "scene3d_web"
+crate-type = ["cdylib"]
