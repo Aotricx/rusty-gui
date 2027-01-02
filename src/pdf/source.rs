@@ -1,5 +1,5 @@
 //! Where the pages of a [`PdfView`](crate::widgets::PdfView) come from.
-use super::{PageWork, PdfDocument, PdfError, PdfHeading, PdfLink, PdfPart, PdfText};
+use super::{PageWork, PdfDocument, PdfError, PdfHeading, PdfLimits, PdfLink, PdfPart, PdfText};
 use crate::files::{PickedFile, Reply};
 use crate::geometry::{Rect, Size};
 use crate::scene::ImageData;
@@ -121,6 +121,7 @@ pub trait PdfSource {
 /// Reads a document that is here. It works on a thread of its own, and in a browser, which has
 /// none for it, in short turns between the frames.
 pub struct PdfReader {
+    limits: PdfLimits,
     file: Option<Reply<Vec<u8>>>,
     failed: Option<String>,
     hands: Hands,
@@ -133,17 +134,28 @@ impl std::fmt::Debug for PdfReader {
 impl PdfReader {
     /// Reads a file a person chose or dropped.
     pub fn open(file: &PickedFile) -> Self {
+        Self::open_with_limits(file, PdfLimits::default())
+    }
+    /// Reads a chosen file with the given limits, checking its size before loading.
+    pub fn open_with_limits(file: &PickedFile, limits: PdfLimits) -> Self {
+        let fits = file.size() <= limits.input_bytes as u64;
         Self {
-            file: Some(file.read_all()),
-            failed: None,
+            limits,
+            file: fits.then(|| file.read(0, limits.input_bytes.saturating_add(1))),
+            failed: (!fits).then(|| PdfError::TooLarge.to_string()),
             hands: Hands::new(),
         }
     }
     /// Reads a document from memory.
     pub fn from_bytes(bytes: impl Into<Arc<Vec<u8>>>) -> Self {
+        Self::from_bytes_with_limits(bytes, PdfLimits::default())
+    }
+    /// Reads a document in memory with the given limits.
+    pub fn from_bytes_with_limits(bytes: impl Into<Arc<Vec<u8>>>, limits: PdfLimits) -> Self {
         let mut hands = Hands::new();
-        hands.give(Order::Open(bytes.into()));
+        hands.give(Order::Open(bytes.into(), limits));
         Self {
+            limits,
             file: None,
             failed: None,
             hands,
@@ -158,7 +170,7 @@ impl PdfSource for PdfReader {
         match self.file.as_mut().and_then(Reply::take) {
             Some(Ok(bytes)) => {
                 self.file = None;
-                self.hands.give(Order::Open(Arc::new(bytes)));
+                self.hands.give(Order::Open(Arc::new(bytes), self.limits));
             }
             Some(Err(why)) => {
                 self.file = None;
@@ -177,13 +189,14 @@ impl PdfSource for PdfReader {
 }
 
 enum Order {
-    Open(Arc<Vec<u8>>),
+    Open(Arc<Vec<u8>>, PdfLimits),
     Ask(PdfAsk),
 }
 
 /// Does what was asked, a little at a time.
 #[derive(Default)]
 struct Engine {
+    limits: PdfLimits,
     bytes: Option<Arc<Vec<u8>>>,
     document: Option<PdfDocument>,
     password: Option<String>,
@@ -198,8 +211,9 @@ struct Engine {
 impl Engine {
     fn take(&mut self, order: Order) {
         match order {
-            Order::Open(bytes) => {
+            Order::Open(bytes, limits) => {
                 *self = Self {
+                    limits,
                     bytes: Some(bytes),
                     password: Some(String::new()),
                     ..Self::default()
@@ -234,6 +248,18 @@ impl Engine {
     }
     /// The next small piece. Pictures come before letters, and the search comes last.
     fn go_on(&mut self) {
+        self.advance();
+        if self
+            .document
+            .as_ref()
+            .is_some_and(|d| d.0.shared.file.budget.exhausted())
+        {
+            *self = Self::default();
+            self.news
+                .push_back(PdfNews::Failed(PdfError::TooLarge.to_string()));
+        }
+    }
+    fn advance(&mut self) {
         let Some(document) = &self.document else {
             self.unlock();
             return;
@@ -300,7 +326,7 @@ impl Engine {
         let (Some(bytes), Some(password)) = (&self.bytes, self.password.take()) else {
             return;
         };
-        let news = match PdfDocument::open_with_password(Arc::clone(bytes), &password) {
+        let news = match PdfDocument::open_with_limits(Arc::clone(bytes), &password, self.limits) {
             Ok(document) => {
                 let sizes = (0..document.page_count()).filter_map(|n| document.page_size(n));
                 let summary = PdfSummary {
@@ -431,5 +457,30 @@ mod turns {
             }
             self.engine.news.pop_front()
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_page_over_budget_stops_the_reader_and_reports_one_failure() {
+        let mut reader = Engine::default();
+        let bytes = include_bytes!("../../examples/pdf_view/lagoon.pdf").to_vec();
+        reader.take(Order::Open(
+            Arc::new(bytes),
+            PdfLimits {
+                page_bytes: 1,
+                ..Default::default()
+            },
+        ));
+        reader.go_on();
+        assert!(matches!(reader.news.pop_front(), Some(PdfNews::Opened(_))));
+        reader.take(Order::Ask(PdfAsk::Read(0)));
+        reader.take(Order::Ask(PdfAsk::Find("lagoon".into())));
+        reader.go_on();
+        assert!(matches!(reader.news.pop_front(), Some(PdfNews::Failed(_))));
+        assert!(reader.news.is_empty() && reader.issues.is_empty() && reader.is_idle());
     }
 }

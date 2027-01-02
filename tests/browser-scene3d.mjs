@@ -22,14 +22,25 @@ try{
         const {mount}=await import('./host.mjs');
         const module=await WebAssembly.compileStreaming(fetch('view.wasm'));
         const instantiate=WebAssembly.instantiate;
+        window.checks=[];
+        const prototype=WebGL2RenderingContext.prototype;
+        const getError=prototype.getError;
+        let frame=null;
+        prototype.getError=function(){
+            if(frame)frame.checks++;
+            return getError.call(this);
+        };
         window.uploads=0;
         window.paints=0;
         WebAssembly.instantiate=async(m,imports)=>{
             const render=imports.env.rg_scene3d;
             imports.env.rg_scene3d=(...args)=>{
-                if(args[1]===3)uploads++;
+                if(args[1]===1)frame={checks:0,upload:false};
+                if(args[1]===3){uploads++;frame.upload=true;}
                 if(args[1]===5)paints++;
-                return render(...args);
+                const result=render(...args);
+                if(args[1]===5){checks.push(frame);frame=null;}
+                return result;
             };
             return instantiate(m,imports);
         };
@@ -69,6 +80,9 @@ try{
     await page.mouse.move(420,330,{steps:4});
     await page.mouse.up();
     await until(x=>Math.abs(field()-x)>5,before);
+    const checks=await page.evaluate(()=>window.checks);
+    assert(checks.some(f=>f.upload && f.checks===1),'new geometry needs a single error check');
+    assert(checks.every(f=>f.checks<=1) && checks.some(f=>!f.checks),'GPU check on every turn');
     await click('Ring');
     await until(()=>document.querySelector('.rg-tree').textContent.includes('8 selected'));
     assert.equal(await page.evaluate(()=>uploads),1);

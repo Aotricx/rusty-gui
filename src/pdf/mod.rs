@@ -16,6 +16,8 @@
 //! forms that send something and files inside a document are never run or opened.
 //! [`PdfView`](crate::widgets::PdfView) shows one with scrolling, search and selection.
 
+mod budget;
+pub use budget::PdfLimits;
 mod cmap;
 mod color;
 mod crypt;
@@ -66,6 +68,8 @@ const MAX_PIXELS: u64 = 1 << 27;
 /// Why a document does not open.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PdfError {
+    /// Reading exceeded a resource limit.
+    TooLarge,
     /// It has a password, and the one that was given is not it.
     Password,
     /// It is encrypted in a way that needs more than a password, such as a certificate.
@@ -78,6 +82,7 @@ impl std::fmt::Display for PdfError {
         f.write_str(match self {
             Self::Password => "This document needs its password.",
             Self::Encryption => "This document is encrypted in a way that is not supported.",
+            Self::TooLarge => "This PDF is too large to show here",
             Self::Broken => "This is not a PDF document, or it is damaged.",
         })
     }
@@ -263,11 +268,33 @@ impl PdfDocument {
         bytes: impl Into<Arc<Vec<u8>>>,
         password: &str,
     ) -> Result<Self, PdfError> {
-        let file = File::open(bytes.into(), password).map_err(|e| match e {
+        Self::open_with_limits(bytes, password, PdfLimits::default())
+    }
+    /// Open a document with explicit resource limits. Use an empty password for ordinary files.
+    pub fn open_with_limits(
+        bytes: impl Into<Arc<Vec<u8>>>,
+        password: &str,
+        limits: PdfLimits,
+    ) -> Result<Self, PdfError> {
+        let bytes = bytes.into();
+        if bytes.len() > limits.input_bytes || limits.time.is_zero() {
+            return Err(PdfError::TooLarge);
+        }
+        let budget = budget::Budget::new(limits);
+        let mut left = limits.time.as_secs_f64();
+        let scope = budget.scope(None, &mut left);
+        let opened = File::open(bytes, password, budget.clone());
+        if budget.exhausted() {
+            return Err(PdfError::TooLarge);
+        }
+        let file = opened.map_err(|e| match e {
             Refused::Password => PdfError::Password,
             Refused::Unknown => PdfError::Encryption,
         })?;
         let root = file.get(file.trailer().raw("Root"));
+        if file.budget.exhausted() {
+            return Err(PdfError::TooLarge);
+        }
         let root = root.dict().ok_or(PdfError::Broken)?;
         let hidden = hidden(&file, root);
         let mut pages = Vec::new();
@@ -277,9 +304,12 @@ impl PdfDocument {
         let mut seen = HashSet::new();
         let mut looked = 0;
         while let Some((object, given, depth)) = open.pop() {
+            if !budget.spend(128) {
+                return Err(PdfError::TooLarge);
+            }
             looked += 1;
             if looked > MAX_LIST || pages.len() >= MAX_PAGES {
-                break;
+                return Err(PdfError::TooLarge);
             }
             let number = match &object {
                 Object::Ref((number, _)) => Some(*number),
@@ -292,7 +322,12 @@ impl PdfDocument {
             let kids = file.entry(&dict, "Kids");
             if let (Some(kids), true) = (kids.list(), file.entry(&dict, "Contents").is_null()) {
                 // A branch that hangs on itself would never end.
-                if depth < MAX_DEPTH && number.is_none_or(|n| seen.insert(n)) {
+                if depth >= MAX_DEPTH.min(limits.nesting)
+                    || !budget.spend(kids.len().saturating_mul(192))
+                {
+                    return Err(PdfError::TooLarge);
+                }
+                if number.is_none_or(|n| seen.insert(n)) {
                     let kids = kids.iter().rev();
                     open.extend(kids.map(|k| (k.clone(), given.clone(), depth + 1)));
                 }
@@ -302,6 +337,10 @@ impl PdfDocument {
                 known.entry(number).or_insert(pages.len());
             }
             pages.push(page(&file, dict, &given));
+        }
+        drop(scope);
+        if budget.exhausted() {
+            return Err(PdfError::TooLarge);
         }
         if pages.is_empty() {
             return Err(PdfError::Broken);
@@ -319,6 +358,16 @@ impl PdfDocument {
         })))
     }
 
+    /// A limit reached after opening the file. Further page requests then return
+    /// `None` on this document and all its clones.
+    pub fn error(&self) -> Option<PdfError> {
+        self.0
+            .shared
+            .file
+            .budget
+            .exhausted()
+            .then_some(PdfError::TooLarge)
+    }
     /// How many pages it has. At least one.
     pub fn page_count(&self) -> usize {
         self.0.pages.len()
@@ -331,6 +380,8 @@ impl PdfDocument {
     /// What the document calls itself.
     pub fn title(&self) -> Option<String> {
         let file = &self.0.shared.file;
+        let mut left = file.budget.limits.time.as_secs_f64();
+        let _scope = file.budget.scope(None, &mut left);
         let info = file.get(file.trailer().raw("Info"));
         let title = words(file.entry(info.dict()?, "Title").text()?);
         let title = title.trim();
@@ -338,17 +389,18 @@ impl PdfDocument {
     }
 
     /// Draws a part of a page on white. `None` when there is no such page, or nothing of it in
-    /// the part.
+    /// the part, or when [a limit](Self::error) was reached.
     pub fn draw(&self, part: PdfPart) -> Option<ImageData> {
         let mut work = self.drawing(part)?;
         while work.go_on(usize::MAX) {}
         work.picture()
     }
-    /// The letters of a page and where they are.
+    /// The letters of a page and where they are. Returns `None` for a missing
+    /// page or when [a limit](Self::error) was reached.
     pub fn text(&self, page: usize) -> Option<PdfText> {
         let mut work = self.reading(page)?;
         while work.go_on(usize::MAX) {}
-        Some(work.text())
+        (!self.0.shared.file.budget.exhausted()).then(|| work.text())
     }
     pub(crate) fn drawing(&self, part: PdfPart) -> Option<PageWork> {
         let page = self.0.pages.get(part.page)?;
@@ -370,7 +422,12 @@ impl PdfDocument {
         };
         let inside = Area::around([0., 0., w * scale, h * scale]);
         let pixels = u64::from(part.width) * u64::from(part.height);
-        if area.cut(inside).is_empty() || pixels > MAX_PIXELS {
+        let budget = &self.0.shared.file.budget;
+        if pixels > MAX_PIXELS.min(budget.limits.pixels) {
+            budget.fail();
+            return None;
+        }
+        if budget.exhausted() || area.cut(inside).is_empty() {
             return None;
         }
         // The page is a group of its own that lies on the paper at the end.
@@ -388,16 +445,26 @@ impl PdfDocument {
     }
     fn work(&self, number: usize, mut job: Job, paints: bool) -> PageWork {
         let file = &self.0.shared.file;
+        let mut left = file.budget.limits.time.as_secs_f64();
+        let scope = file.budget.scope(Some(number), &mut left);
         let page = &self.0.pages[number];
         let contents = file.entry(&page.dict, "Contents");
         let mut data = Vec::new();
         match &contents {
             Object::List(list) => {
                 for part in list.iter().take(MAX_LIST) {
-                    if let (Some(s), true) =
-                        (file.get(part).stream(), data.len() < filter::MAX_OUTPUT)
-                    {
-                        data.extend(file.data_of(s));
+                    if file.budget.exhausted() {
+                        break;
+                    }
+                    if let Some(s) = file.get(part).stream() {
+                        let next = file.data_of(s);
+                        if !file.budget.spend(next.len() + 1)
+                            || data.len().saturating_add(next.len()) >= filter::MAX_OUTPUT
+                        {
+                            file.budget.fail();
+                            break;
+                        }
+                        data.extend(next);
                         data.push(b'\n');
                     }
                 }
@@ -414,7 +481,9 @@ impl PdfDocument {
             let list = file.entry(&page.dict, "Annots");
             marks.extend(list.list().unwrap_or_default().iter().rev().cloned());
         }
+        drop(scope);
         PageWork {
+            left,
             document: self.clone(),
             page: number,
             job,
@@ -428,9 +497,15 @@ impl PdfDocument {
             return Vec::new();
         };
         let file = &self.0.shared.file;
+        let mut left = file.budget.limits.time.as_secs_f64();
+        let _scope = file.budget.scope(Some(page), &mut left);
         let map = own.map(1., 0);
         let marks = file.entry(&own.dict, "Annots");
-        let marks = marks.list().unwrap_or_default().iter();
+        let marks = marks
+            .list()
+            .unwrap_or_default()
+            .iter()
+            .take_while(|_| !file.budget.exhausted());
         marks
             .filter_map(|mark| {
                 let mark = dict_of(file, mark)?;
@@ -447,6 +522,8 @@ impl PdfDocument {
     /// The table of contents. Empty when the document has none.
     pub fn headings(&self) -> Vec<PdfHeading> {
         let file = &self.0.shared.file;
+        let mut left = file.budget.limits.time.as_secs_f64();
+        let _scope = file.budget.scope(None, &mut left);
         let root = file.get(file.trailer().raw("Root"));
         let top = root.dict().map(|r| file.entry(r, "Outlines"));
         let mut out = Vec::new();
@@ -464,10 +541,17 @@ impl PdfDocument {
             let Some(item) = dict_of(file, &object) else {
                 continue;
             };
-            if out.len() >= MAX_LIST {
-                break;
+            if out.len() >= MAX_LIST || !file.budget.spend(128) {
+                file.budget.fail();
+                return Vec::new();
             }
             let title = file.entry(&item, "Title");
+            if !file
+                .budget
+                .spend(title.text().unwrap_or_default().len().saturating_mul(4))
+            {
+                return Vec::new();
+            }
             out.push(PdfHeading {
                 title: words(title.text().unwrap_or_default()).trim().to_owned(),
                 depth,
@@ -492,7 +576,12 @@ impl PdfDocument {
         match file.entry(action, "S").name()? {
             "GoTo" => self.place(&file.entry(action, "D")),
             "URI" => {
-                let address = words(file.entry(action, "URI").text()?);
+                let target = file.entry(action, "URI");
+                let bytes = target.text()?;
+                if !file.budget.spend(bytes.len().saturating_mul(4)) {
+                    return None;
+                }
+                let address = words(bytes);
                 Some(PdfTarget::Address(address.trim().to_owned()))
             }
             "Named" => {
@@ -715,6 +804,7 @@ fn annotation(file: &File, job: &mut Job, page: &Page, mark: &Dict) -> Option<()
 
 /// A page in the middle of being drawn or read.
 pub(crate) struct PageWork {
+    left: f64,
     document: PdfDocument,
     page: usize,
     job: Job,
@@ -724,7 +814,17 @@ pub(crate) struct PageWork {
 impl PageWork {
     /// Does so many operators more. `false` when nothing is left.
     pub fn go_on(&mut self, operators: usize) -> bool {
+        let _scope = self
+            .document
+            .0
+            .shared
+            .file
+            .budget
+            .scope(Some(self.page), &mut self.left);
         for _ in 0..operators {
+            if self.document.0.shared.file.budget.exhausted() {
+                return false;
+            }
             if self.job.step() {
                 continue;
             }
@@ -741,6 +841,9 @@ impl PageWork {
         true
     }
     pub fn picture(self) -> Option<ImageData> {
+        if self.document.0.shared.file.budget.exhausted() {
+            return None;
+        }
         let mut layer = self.job.finish().0?;
         for pixel in &mut layer.data {
             // The colors are multiplied with how much they cover already.

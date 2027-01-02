@@ -96,6 +96,13 @@ pub(super) struct Options {
 /// The lines as the columns where the color changes, beginning with white. Also how many bytes
 /// were read.
 pub(super) fn lines(data: &[u8], options: &Options) -> (Vec<Vec<u32>>, usize) {
+    limited_lines(data, options, |_| true)
+}
+pub(super) fn limited_lines(
+    data: &[u8],
+    options: &Options,
+    spend: impl Fn(usize) -> bool,
+) -> (Vec<Vec<u32>>, usize) {
     let width = options.columns;
     let mut bits = Bits { data, at: 0 };
     let mut out: Vec<Vec<u32>> = Vec::new();
@@ -106,6 +113,9 @@ pub(super) fn lines(data: &[u8], options: &Options) -> (Vec<Vec<u32>>, usize) {
         1 << 17
     };
     while out.len() < most && !bits.is_done() {
+        if !spend(24 + before.len() * 4) {
+            break;
+        }
         if options.aligned {
             bits.at = bits.at.next_multiple_of(8);
         }
@@ -145,6 +155,9 @@ pub(super) fn lines(data: &[u8], options: &Options) -> (Vec<Vec<u32>>, usize) {
             out.push(before.clone());
             continue;
         };
+        if !spend(line.len() * 4) {
+            break;
+        }
         out.push(line.clone());
         before = line;
     }

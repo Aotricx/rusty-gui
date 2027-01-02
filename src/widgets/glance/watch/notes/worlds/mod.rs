@@ -2,8 +2,8 @@
 use super::*;
 mod indoors;
 mod outdoors;
-pub use indoors::*;
-pub use outdoors::*;
+pub use self::indoors::*;
+pub use self::outdoors::*;
 
 trait Subject: Sized {
     const NAME: &'static str;

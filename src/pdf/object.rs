@@ -119,6 +119,19 @@ fn hex(b: u8) -> Option<u8> {
     (b as char).to_digit(16).map(|v| v as u8)
 }
 
+// Charge growth and the final shared copy before appending. A byte in a
+// name can need two in UTF-8. Check the clock even for one long string.
+fn room(len: usize, paid: &mut usize) -> bool {
+    if len + 2 > *paid {
+        let extra = (*paid).clamp(16, 4096);
+        if !super::budget::token(0, extra * 2) {
+            return false;
+        }
+        *paid += extra;
+    }
+    true
+}
+
 /// Reads values one after the other.
 #[derive(Clone)]
 pub(super) struct Lexer<'a> {
@@ -171,6 +184,13 @@ impl<'a> Lexer<'a> {
         self.skip();
         let start = self.at;
         let first = self.peek()?;
+        let container = first == b'[' || (first == b'<' && self.data.get(start + 1) == Some(&b'<'));
+        if !super::budget::token(
+            depth + usize::from(container),
+            if refs || depth > 0 { 64 } else { 0 },
+        ) {
+            return None;
+        }
         self.at += 1;
         let value = match first {
             b'/' => Object::Name(self.name()),
@@ -274,12 +294,19 @@ impl<'a> Lexer<'a> {
         let mut parts = text.splitn(3, '.');
         let whole = parts.next().unwrap_or("");
         let rest = parts.next().unwrap_or("");
+        if !super::budget::token(0, text.len()) {
+            return Object::Null;
+        }
         let v = format!("0{whole}.{rest}0").parse::<f64>().unwrap_or(0.);
         Object::Real(if minus { -v } else { v })
     }
     fn name(&mut self) -> Arc<str> {
         let mut out = String::new();
+        let mut paid = 0;
         while let Some(b) = self.peek() {
+            if !room(out.len(), &mut paid) {
+                break;
+            }
             if is_space(b) || is_mark(b) {
                 break;
             }
@@ -298,7 +325,11 @@ impl<'a> Lexer<'a> {
     fn text(&mut self) -> Arc<[u8]> {
         let mut out = Vec::new();
         let mut open = 1;
+        let mut paid = 0;
         while let Some(b) = self.peek() {
+            if !room(out.len(), &mut paid) {
+                break;
+            }
             self.at += 1;
             match b {
                 b'(' => open += 1,
@@ -358,7 +389,11 @@ impl<'a> Lexer<'a> {
     fn digits(&mut self) -> Arc<[u8]> {
         let mut out = Vec::new();
         let mut half = None;
+        let mut paid = 0;
         while let Some(b) = self.peek() {
+            if !room(out.len(), &mut paid) {
+                break;
+            }
             self.at += 1;
             if b == b'>' {
                 break;

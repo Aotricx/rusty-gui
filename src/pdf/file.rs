@@ -1,4 +1,5 @@
 //! Where the objects of a file are. A file with a broken list of them is searched instead.
+use super::budget::Budget;
 use super::crypt::{Crypt, Refused};
 use super::filter;
 use super::object::{Bytes, Dict, Id, Lexer, Object, Stream, Token, is_space};
@@ -26,6 +27,7 @@ struct Packed {
 }
 
 pub(super) struct File {
+    pub budget: Arc<Budget>,
     data: Arc<Vec<u8>>,
     places: HashMap<u32, Place>,
     trailer: Dict,
@@ -69,7 +71,7 @@ fn header(data: &[u8], at: usize) -> Option<(Id, usize)> {
 }
 
 impl File {
-    pub fn open(data: Arc<Vec<u8>>, password: &str) -> Result<Self, Refused> {
+    pub fn open(data: Arc<Vec<u8>>, password: &str, budget: Arc<Budget>) -> Result<Self, Refused> {
         // Some files have something else in front, and count from behind it.
         let head = &data[..data.len().min(1024)];
         let base = find(head, b"%PDF-", 0).unwrap_or(0);
@@ -82,6 +84,7 @@ impl File {
             packed: Mutex::default(),
             crypt: None,
             steps: Mutex::new(0),
+            budget,
         };
         let tail = file.data.len().saturating_sub(2048);
         let start = find_last(&file.data[tail..], b"startxref").and_then(|at| {
@@ -91,7 +94,7 @@ impl File {
         if let Some(start) = start.and_then(|v| usize::try_from(v).ok()) {
             file.follow(start, base);
         }
-        if !file.is_whole() {
+        if !file.budget.exhausted() && !file.is_whole() {
             file.repair();
         }
         let lock = file.get(file.trailer.raw("Encrypt"));
@@ -133,11 +136,14 @@ impl File {
         let mut next = vec![start];
         let mut seen = HashSet::new();
         while let Some(at) = next.pop() {
+            if self.budget.exhausted() {
+                break;
+            }
             if !seen.insert(at) || seen.len() > 4096 {
                 continue;
             }
             let dict = self
-                .table(at + base, base)
+                .table(at.saturating_add(base), base)
                 .or_else(|| (base > 0).then(|| self.table(at, 0)).flatten());
             let Some(dict) = dict else { continue };
             let place = |key: &str| usize::try_from(dict.raw(key).int()?).ok();
@@ -161,6 +167,9 @@ impl File {
                     let count = lexer.value()?.int()?;
                     let mut first = u32::try_from(first).ok()?;
                     for n in 0..count.max(0) {
+                        if !self.budget.spend(64) {
+                            return None;
+                        }
                         let line = (lexer.next(false)?, lexer.next(false)?, lexer.next(false)?);
                         let (Token::Value(at), Token::Value(edition), Token::Word(kind)) = line
                         else {
@@ -176,7 +185,7 @@ impl File {
                             let at = usize::try_from(at.int()?).ok()?;
                             self.places
                                 .entry(number)
-                                .or_insert(Place::At(at + base, edition as u16));
+                                .or_insert(Place::At(at.checked_add(base)?, edition as u16));
                         }
                     }
                 }
@@ -211,20 +220,26 @@ impl File {
         for part in index.chunks_exact(2) {
             for n in 0..part[1] {
                 let Some(row) = rows.next() else { break };
+                if !self.budget.spend(64) {
+                    return None;
+                }
                 let whole = |from: usize, len: usize| {
                     row[from..from + len]
                         .iter()
                         .fold(0u64, |v, b| v << 8 | u64::from(*b))
                 };
                 let kind = if a == 0 { 1 } else { whole(0, a) };
-                let Ok(number) = u32::try_from(part[0] + n) else {
+                let Ok(number) = u32::try_from(part[0].checked_add(n)?) else {
                     break;
                 };
                 if number > MAX_OBJECTS {
                     break;
                 }
                 let place = match kind {
-                    1 => Place::At(whole(a, b) as usize + base, whole(a + b, c) as u16),
+                    1 => Place::At(
+                        (whole(a, b) as usize).checked_add(base)?,
+                        whole(a + b, c) as u16,
+                    ),
                     2 => Place::In(whole(a, b) as u32),
                     _ => continue,
                 };
@@ -241,6 +256,9 @@ impl File {
             let data = &self.data;
             let mut at = 0;
             while let Some(word) = find(data, b"obj", at) {
+                if !self.budget.spend(0) {
+                    break;
+                }
                 at = word + 3;
                 // Backwards over the edition and the number.
                 let over = |from: usize, yes: fn(u8) -> bool| {
@@ -256,6 +274,9 @@ impl File {
                 }
                 if let Some(((n, edition), _)) = header(data, number) {
                     if n <= MAX_OBJECTS {
+                        if !self.budget.spend(128) {
+                            break;
+                        }
                         out.insert(n, Place::At(number, edition));
                     }
                 }
@@ -272,6 +293,9 @@ impl File {
         let data = Arc::clone(&self.data);
         let mut at = 0;
         while let Some(word) = find(&data, b"trailer", at) {
+            if self.budget.exhausted() {
+                return;
+            }
             at = word + 7;
             if let Some(Object::Dict(dict)) = Lexer::new(&data, at).value() {
                 for (key, value) in Arc::unwrap_or_clone(dict).0 {
@@ -283,6 +307,9 @@ impl File {
         numbers.sort_unstable();
         let mut catalog = None;
         for number in numbers {
+            if self.budget.exhausted() {
+                return;
+            }
             let object = self.load(number);
             let Some(dict) = object.dict() else { continue };
             match dict.raw("Type").name() {
@@ -328,6 +355,9 @@ impl File {
 
     /// The object itself, whatever refers to it.
     pub fn get(&self, object: &Object) -> Object {
+        if !self.budget.spend(0) {
+            return Object::Null;
+        }
         let mut object = object.clone();
         for _ in 0..MAX_STEPS {
             let Object::Ref((number, _)) = object else {
@@ -347,6 +377,7 @@ impl File {
         {
             let mut steps = hold(&self.steps);
             if *steps >= MAX_STEPS {
+                self.budget.fail();
                 return Object::Null;
             }
             *steps += 1;
@@ -401,6 +432,9 @@ impl File {
                 break;
             };
             let (number, at) = (number.int()?, at.int()?);
+            if !self.budget.spend(16) {
+                return None;
+            }
             items.push((
                 u32::try_from(number).ok()?,
                 first.checked_add(usize::try_from(at).ok()?)?,
@@ -482,6 +516,13 @@ impl File {
     }
     /// The bytes of a stream as the file has them, decrypted.
     pub fn raw(&self, stream: &Stream) -> Vec<u8> {
+        let length = match &stream.data {
+            Bytes::Own(data) => data.len(),
+            Bytes::File(from, to) => to.saturating_sub(*from),
+        };
+        if !self.budget.spend(length) {
+            return Vec::new();
+        }
         match &stream.data {
             Bytes::Own(data) => data.to_vec(),
             Bytes::File(from, to) => {

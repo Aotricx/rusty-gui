@@ -159,6 +159,8 @@ impl Scene3d {
                 u[16 + j] = [a, b, c, 0.].map(|x| x as f32);
             }
             let material = self.material(id);
+            let c = self.colors.get(&id).copied().unwrap_or(s.colors[1]);
+            u[3] = [c.r, c.g, c.b, 255].map(|v| f32::from(v) / 255.);
             let faces = mesh.ids.len().checked_mul(3)?;
             let lines = mesh.stroke_count();
             let mut flags = vec![];
@@ -242,6 +244,7 @@ mod tests {
             vec![Line3d::new(4, [-1., 0., -0.5], [1., 0., -0.5])],
         )?;
         s.set_mesh(1, mesh);
+        s.set_color(1, Some(Color::rgb(235, 82, 37)));
         s.set_grid(true);
         s.set_edges(true, true);
         let t = Theme::default_light();

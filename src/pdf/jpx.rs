@@ -22,7 +22,7 @@ fn word(data: &[u8], at: usize, bytes: usize) -> Option<u32> {
     Some(part.iter().fold(0, |v, b| v << 8 | u32::from(*b)))
 }
 
-pub(super) fn decode(data: &[u8]) -> Option<Picture> {
+pub(super) fn decode(data: &[u8], file: &super::file::File) -> Option<Picture> {
     let (mut space, mut alpha) = (None, None);
     let mut palette: Option<Vec<Vec<u8>>> = None;
     let mut map: Vec<(usize, Option<usize>)> = Vec::new();
@@ -32,13 +32,20 @@ pub(super) fn decode(data: &[u8]) -> Option<Picture> {
         code = &[];
         while let Some((mut at, end)) = boxes.pop() {
             while at + 8 <= end {
+                if !file.budget.spend(16) {
+                    return None;
+                }
                 let mut len = word(data, at, 4)? as usize;
                 let mut head = 8;
                 if len == 1 {
                     len = word(data, at + 12, 4)? as usize;
                     head = 16;
                 }
-                let stop = if len == 0 { end } else { (at + len).min(end) };
+                let stop = if len == 0 {
+                    end
+                } else {
+                    at.checked_add(len)?.min(end)
+                };
                 let from = (at + head).min(stop);
                 let body = &data[from..stop];
                 match &data[at + 4..at + 8] {
@@ -57,12 +64,18 @@ pub(super) fn decode(data: &[u8]) -> Option<Picture> {
                     b"pclr" => {
                         let (rows, columns) = (word(body, 0, 2)? as usize, word(body, 2, 1)?);
                         let columns = columns as usize;
+                        if !file.budget.spend(rows * (columns + 24)) {
+                            return None;
+                        }
                         // Wider colors than 8 bits do not occur in a palette of a page.
                         let table = body.get(3 + columns..)?;
                         let row = |n: usize| table.get(n * columns..(n + 1) * columns);
                         palette = (0..rows).map(|n| row(n).map(<[u8]>::to_vec)).collect();
                     }
                     b"cmap" => {
+                        if !file.budget.spend(body.len().saturating_mul(6)) {
+                            return None;
+                        }
                         for c in body.chunks_exact(4) {
                             let from = usize::from(c[0]) << 8 | usize::from(c[1]);
                             map.push((from, (c[2] == 1).then_some(c[3].into())));
@@ -77,14 +90,18 @@ pub(super) fn decode(data: &[u8]) -> Option<Picture> {
             }
         }
     }
-    let stream = Stream::read(code)?;
+    let stream = Stream::read(code, file)?;
     let bits = stream.components.first()?.bits.min(8);
     let mut out = stream.picture()?;
     if let Some(palette) = palette {
         if map.is_empty() {
             map = (0..palette.first()?.len()).map(|n| (0, Some(n))).collect();
         }
-        let mut data = Vec::with_capacity(out.width * out.height * map.len());
+        let length = out.width.checked_mul(out.height)?.saturating_mul(map.len());
+        if !file.budget.spend(length) {
+            return None;
+        }
+        let mut data = Vec::with_capacity(length);
         for pixel in out.data.chunks_exact(out.count) {
             for (from, column) in &map {
                 let v = *pixel.get(*from)?;
@@ -208,7 +225,7 @@ struct Level {
 }
 
 impl Stream {
-    fn read(data: &[u8]) -> Option<Self> {
+    fn read(data: &[u8], file: &super::file::File) -> Option<Self> {
         (word(data, 0, 2)? == 0xff4f).then_some(())?;
         let mut out = Self::default();
         let mut at = 2;
@@ -254,6 +271,12 @@ impl Stream {
                     let count = word(body, 34, 2)? as usize;
                     let pixels =
                         (x1.checked_sub(x0)? as usize).checked_mul(y1.checked_sub(y0)? as usize)?;
+                    if !file
+                        .budget
+                        .spend(pixels.saturating_mul(count).saturating_mul(8))
+                    {
+                        return None;
+                    }
                     let fine = pixels > 0
                         && pixels.checked_mul(count)? <= MAX_PIXELS
                         && (1..=64).contains(&count)

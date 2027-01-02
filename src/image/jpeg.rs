@@ -467,7 +467,7 @@ fn held(bytes: &[u8]) -> u16 {
 /// Decodes a baseline or progressive JPEG into opaque RGBA pixels, turned the way the camera was
 /// held.
 pub fn decode_jpeg(bytes: &[u8]) -> Result<ImageData> {
-    let samples = decode_samples(bytes, None)?;
+    let samples = decode_samples(bytes, None, |_| true)?;
     let (w, h) = (samples.width, samples.height);
     let size = length(w as u32, h as u32)?;
     let mut rgba = buffer(size)?;
@@ -526,7 +526,11 @@ pub(crate) struct Samples {
 }
 
 /// `transform` says whether the values are light and color, for files that do not say so.
-pub(crate) fn decode_samples(bytes: &[u8], transform: Option<bool>) -> Result<Samples> {
+pub(crate) fn decode_samples(
+    bytes: &[u8],
+    transform: Option<bool>,
+    spend: impl Fn(usize) -> bool,
+) -> Result<Samples> {
     check_size(bytes)?;
     if !bytes.starts_with(&[0xff, 0xd8]) {
         return Err(Invalid);
@@ -583,7 +587,9 @@ pub(crate) fn decode_samples(bytes: &[u8], transform: Option<bool>) -> Result<Sa
                         ..Default::default()
                     });
                 }
-                if width.saturating_mul(height) > MAX_PIXELS {
+                if !spend(width.saturating_mul(height).saturating_mul(n))
+                    || width.saturating_mul(height) > MAX_PIXELS
+                {
                     return Err(TooLarge);
                 }
                 allocate(&mut comps, width, height, bytes.len() - pos)?;

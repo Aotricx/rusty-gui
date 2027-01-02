@@ -255,7 +255,7 @@ fn blocks(bits: &mut Bits<'_>, out: &mut Vec<u8>, limit: usize, window: usize) -
 
 /// As much as can be read of a stream that may be cut off, have a wrong checksum or have no
 /// header, and whose size nobody knows.
-pub(crate) fn inflate_open(input: &[u8], limit: usize) -> Vec<u8> {
+pub(crate) fn inflate_open(input: &[u8], limit: usize) -> Option<Vec<u8>> {
     let header = input.len() >= 2
         && input[0] & 15 == 8
         && u16::from_be_bytes([input[0], input[1]]) % 31 == 0;
@@ -265,8 +265,10 @@ pub(crate) fn inflate_open(input: &[u8], limit: usize) -> Vec<u8> {
     };
     let mut out = Vec::new();
     // What was read before a fault is worth having.
-    let _ = blocks(&mut bits, &mut out, limit, 1 << 15);
-    out
+    match blocks(&mut bits, &mut out, limit, 1 << 15) {
+        Err(TooLarge) => None,
+        _ => Some(out),
+    }
 }
 
 pub(super) fn inflate(input: &[u8], limit: usize) -> Result<Vec<u8>> {

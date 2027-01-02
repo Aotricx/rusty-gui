@@ -97,6 +97,16 @@ fn first_page(bytes: Vec<u8>) -> Option<(rusty_gui::image::ImageData, String)> {
 }
 ```
 
+### Reading limits
+
+The default reader accepts an input of up to 64 MiB, with 192 MiB of estimated decoding work across the file, 64 MiB per page and 24 MiB per expanded stream. A drawing can contain up to 16,777,216 pixels. Lists, dictionaries and page branches have at most 64 levels. A page job can interpret up to a million operators. Opening and each page job have a two-second cooperative deadline. Time between drawing turns does not count.
+
+The byte allowances count repeated reads and are shared by clones. They cover parsing, stream expansion and image work. They estimate costs and do not measure the whole heap. The reader checks time as it works and can finish an individual decoding operation after the deadline. For a strict response deadline, run the reader in a separate worker that the host can stop.
+
+To change the defaults use `PdfDocument::open_with_limits(bytes, password, limits)`, `PdfReader::open_with_limits(&file, limits)` or `PdfReader::from_bytes_with_limits(bytes, limits)`. For instance, use `pdf::PdfLimits { input_bytes: 8 << 20, ..Default::default() }` for small attachments. Keep the format and stack safety limits in mind when raising allowances.
+
+Opening can return `PdfError::TooLarge`. If reading reaches a limit later, `draw` and `text` return `None` and `document.error()` reports `Some(PdfError::TooLarge)`. The reader sends `PdfNews::Failed` and stops pending work. Open a new document to start with fresh allowances.
+
 When the document lies on another computer, implement `PdfSource`: it gets questions such as "draw this part" or "find this" and answers when it can.
 
 Documents encrypted for a certificate instead of a password do not open. Chinese, Japanese and Korean text whose font is not in the file is only found when the document uses Unicode names for it. Form fields without a picture of their own stay empty.

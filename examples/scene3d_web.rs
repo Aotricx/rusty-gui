@@ -16,11 +16,12 @@ fn create(
     } else {
         Theme::default_light()
     };
-    let sample: Box<dyn rusty_gui::Widget> = if matches!(route, "section" | "changes" | "handles") {
-        Box::new(plate::demo(false, route))
-    } else {
-        Box::new(plate::sample(route == "large"))
-    };
+    let sample: Box<dyn rusty_gui::Widget> =
+        if matches!(route, "section" | "changes" | "handles" | "color") {
+            Box::new(plate::demo(false, route))
+        } else {
+            Box::new(plate::sample(route == "large"))
+        };
     PortableHost::new(
         Box::new(rusty_gui::WindowRoot::new(sample)) as Box<dyn rusty_gui::Widget>,
         theme,

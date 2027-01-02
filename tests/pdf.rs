@@ -399,3 +399,78 @@ fn search_maps_case_spaces_ligatures_and_line_breaks_back_to_paper() {
     let upper = PdfText::new("İ ÉCOLE".into(), vec![]);
     assert_eq!(upper.find("école")[0], 3..9);
 }
+
+#[test]
+fn the_reader_reports_limits_and_a_new_document_still_works() {
+    let data = page("q Q q Q", "", "");
+    for limits in [
+        PdfLimits {
+            input_bytes: 8,
+            ..Default::default()
+        },
+        PdfLimits {
+            nesting: 1,
+            ..Default::default()
+        },
+        PdfLimits {
+            time: std::time::Duration::ZERO,
+            ..Default::default()
+        },
+    ] {
+        assert!(matches!(
+            PdfDocument::open_with_limits(data.clone(), "", limits),
+            Err(PdfError::TooLarge)
+        ));
+    }
+    let doc = PdfDocument::open_with_limits(
+        data,
+        "",
+        PdfLimits {
+            operators: 2,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert!(doc.text(0).is_none());
+    assert_eq!(doc.error(), Some(PdfError::TooLarge));
+    assert!(open(SAMPLE).text(0).is_some());
+}
+
+#[test]
+fn repeated_content_spends_one_allowance_even_across_clones() {
+    let bytes = page(&" ".repeat(256), "", "");
+    let doc = PdfDocument::open_with_limits(
+        bytes,
+        "",
+        PdfLimits {
+            page_bytes: 400,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert!(doc.clone().text(0).is_some());
+    assert!(doc.text(0).is_none());
+    assert_eq!(doc.error(), Some(PdfError::TooLarge));
+}
+
+#[test]
+fn compressed_content_stops_at_the_stream_limit() {
+    // One run of 128 spaces and an end marker, in a run-length encoded stream.
+    let mut bytes = page("xxx", "", "");
+    let at = bytes.windows(3).position(|w| w == b"xxx").unwrap();
+    bytes[at..at + 3].copy_from_slice(&[129, 32, 128]);
+    let pos = bytes.windows(7).position(|w| w == b"/Length").unwrap();
+    bytes.splice(pos..pos, b"/Filter/RunLengthDecode".iter().copied());
+    for stream_bytes in [127, 128] {
+        let doc = PdfDocument::open_with_limits(
+            bytes.clone(),
+            "",
+            PdfLimits {
+                stream_bytes,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(doc.text(0).is_some(), stream_bytes == 128);
+    }
+}

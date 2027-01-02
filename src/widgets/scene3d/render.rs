@@ -224,6 +224,7 @@ impl Scene3d {
             s,
             pixels,
             base: Vec::new(),
+            fill: None,
             material: Material3d::Solid,
             depths,
             work: 0,
@@ -245,6 +246,7 @@ impl Scene3d {
             }) {
                 continue;
             }
+            raster.fill = self.colors.get(&instance).copied();
             raster.material = self.material(instance);
             if raster.material != Material3d::Solid {
                 raster.base.clear();
@@ -303,6 +305,7 @@ struct Raster<'a> {
     s: &'a Style,
     pixels: Vec<u8>,
     base: Vec<u8>,
+    fill: Option<Color>,
     material: Material3d,
     depths: Vec<f64>,
     work: u64,
@@ -404,7 +407,15 @@ impl Raster<'_> {
                         };
                         let plain_cap = cap && !preview && state == 0;
                         if !plain_cap {
-                            self.put(i, s.colors[index], f);
+                            self.put(
+                                i,
+                                if index == 1 {
+                                    self.fill.unwrap_or(s.colors[1])
+                                } else {
+                                    s.colors[index]
+                                },
+                                f,
+                            );
                         }
                         if cap {
                             self.hatch(i, x as f64 - y as f64, plain_cap);

@@ -73,6 +73,7 @@ pub struct Scene3d {
     camera: Camera3d,
     fit_pending: bool,
     meshes: BTreeMap<u32, Mesh3d>,
+    colors: BTreeMap<u32, Color>,
     materials: BTreeMap<u32, Material3d>,
     instances: BTreeMap<u32, Instance>,
     plane: Option<Plane3d>,
@@ -108,6 +109,7 @@ impl Scene3d {
             camera: Camera3d::default(),
             fit_pending: true,
             meshes: BTreeMap::new(),
+            colors: BTreeMap::new(),
             materials: BTreeMap::new(),
             instances: BTreeMap::new(),
             plane: None,
@@ -220,6 +222,21 @@ impl Scene3d {
             self.fit_pending = false;
             self.invalidate()
         }
+    }
+    /// Sets the opaque surface color of an existing placement. Alpha is ignored.
+    /// Pass `None` to restore the theme. Selection, hover, section hatching and
+    /// change previews keep their theme colors. Removing the placement forgets its color.
+    pub fn set_color(&mut self, id: u32, color: Option<Color>) {
+        let color = color.map(|c| Color::rgb(c.r, c.g, c.b));
+        if !self.instances.contains_key(&id) || self.colors.get(&id).copied() == color {
+            return;
+        }
+        if let Some(c) = color {
+            self.colors.insert(id, c);
+        } else {
+            self.colors.remove(&id);
+        }
+        self.invalidate();
     }
     /// Change one placement without uploading its geometry again.
     pub fn set_material(&mut self, id: u32, material: Material3d) -> Result<(), SceneError> {

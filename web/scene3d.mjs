@@ -97,8 +97,11 @@ function device(gl){
     const at=name=>gl.getUniformLocation(program,name);
     const u=Object.fromEntries(['material','rows','normals','light','ink','size','width','pixel','pass','dash','section'].map(n=>[n,at(n)]));
     const meshes=new Map(), queue=[];
+    // getError can wait for the GPU. Check new storage together at frame end.
+    let verify=true, grid;
     const buffer=()=>{const b=gl.createBuffer();if(!b)throw Error('3D allocation');return b;};
     function allocate(count,firstId=0){
+        verify=true;
         const geometry=buffer(),mask=buffer();
         gl.bindBuffer(gl.ARRAY_BUFFER,geometry);
         gl.bufferData(gl.ARRAY_BUFFER,count*28,gl.STATIC_DRAW);
@@ -141,12 +144,16 @@ function device(gl){
         active.length=0;
         if(args){
             const ids=new Uint32Array(args.buffer,args.byteOffset,args.length);
-            for(let j=25;j<args.length;j+=3){
+            for(let j=28;j<args.length;j+=3){
                 if((args[j]===2)!==(pass===0))continue;
                 const id=ids[j+1];update(id,args[j+2]);active.push(id);dirty=true;
             }
         }
-        if(dirty){gl.bufferData(gl.ARRAY_BUFFER,flags,gl.DYNAMIC_DRAW);part.fresh=false;}
+        if(part.fresh){
+            verify=true;
+            gl.bufferData(gl.ARRAY_BUFFER,flags,gl.DYNAMIC_DRAW);
+            part.fresh=false;
+        }else if(dirty)gl.bufferSubData(gl.ARRAY_BUFFER,0,flags);
         gl.enableVertexAttribArray(2);
         gl.vertexAttribPointer(2,1,gl.UNSIGNED_BYTE,false,0,0);
 
@@ -157,7 +164,9 @@ function device(gl){
         }
         else gl.drawArrays(gl.TRIANGLES,0,count);
     }
+    const fill=at('ink[1]');
     function place(args){
+        gl.uniform3fv(fill,args.subarray(25,28));
         gl.uniform1i(u.material,args[24]);
         gl.uniform2f(u.section,args[22],args[23]);
         gl.uniform4fv(u.rows,args.subarray(0,12));
@@ -166,6 +175,7 @@ function device(gl){
     return (op,key,data)=>{
         if(op===1){
             const [w,h,width,dash,pixel]=data, canvas=gl.canvas;
+            if(w!==canvas.width||h!==canvas.height)verify=true;
             if(w!==canvas.width)canvas.width=w;
             if(h!==canvas.height)canvas.height=h;
             if(gl.drawingBufferWidth!==w||gl.drawingBufferHeight!==h)return false;
@@ -181,8 +191,14 @@ function device(gl){
             if(data.length>41){
                 const lines=new Float32Array((data.length-41)/6*7);
                 for(let i=41,j=0;i<data.length;i+=6,j+=7)lines.set(data.subarray(i,i+6),j);
-                const grid=allocate(lines.length/7);append(grid,lines);
-                gl.disable(gl.DEPTH_TEST);draw(grid,1);release(grid);
+                const count=lines.length/7;
+                if(!grid||count>grid.flags.length){
+                    if(grid)release(grid);
+                    grid=allocate(count,count);
+                }
+                grid.at=0;grid.count=count;
+                append(grid,lines);
+                gl.disable(gl.DEPTH_TEST);draw(grid,1);
             }
             gl.enable(gl.DEPTH_TEST);gl.depthFunc(gl.LESS);
         }else if(op===2)return meshes.has(key);
@@ -217,7 +233,10 @@ function device(gl){
                 }
             }
             for(const [k,m] of meshes)if(!m.used){release(m.faces);release(m.edges);meshes.delete(k);}
-            if(gl.getError()!==gl.NO_ERROR)throw Error('3D drawing failed');
+            if(verify){
+                if(gl.getError()!==gl.NO_ERROR)throw Error('3D drawing failed');
+                verify=false;
+            }
         }
         return true;
     };

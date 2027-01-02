@@ -18,6 +18,9 @@ pub(super) enum Coded {
 }
 
 pub(super) fn undo(file: &File, stream: &Stream) -> (Vec<u8>, Coded) {
+    if file.budget.exhausted() {
+        return (Vec::new(), Coded::Plain);
+    }
     let mut data = file.raw(stream);
     let get = |long: &str, short: &str| {
         let v = file.entry(&stream.dict, long);
@@ -35,6 +38,9 @@ pub(super) fn undo(file: &File, stream: &Stream) -> (Vec<u8>, Coded) {
     let filters = many(get("Filter", "F"));
     let options = many(get("DecodeParms", "DP"));
     for (n, filter) in filters.iter().enumerate() {
+        if file.budget.exhausted() {
+            return (Vec::new(), Coded::Plain);
+        }
         let options = options.get(n).and_then(Object::dict);
         let whole = |key: &str, otherwise: i64| {
             options
@@ -42,11 +48,30 @@ pub(super) fn undo(file: &File, stream: &Stream) -> (Vec<u8>, Coded) {
                 .unwrap_or(otherwise)
         };
         data = match filter.name().unwrap_or_default() {
-            "FlateDecode" | "Fl" => predicted(inflate_open(&data, MAX_OUTPUT), whole),
-            "LZWDecode" | "LZW" => predicted(lzw(&data, whole("EarlyChange", 1) != 0), whole),
-            "ASCIIHexDecode" | "AHx" => ascii_hex(&data),
-            "ASCII85Decode" | "A85" => ascii85(&data),
-            "RunLengthDecode" | "RL" => run_length(&data),
+            "FlateDecode" | "Fl" | "LZWDecode" | "LZW" => {
+                let early = whole("EarlyChange", 1) != 0;
+                let expanded = file.budget.expand(|limit| match filter.name() {
+                    Some("FlateDecode" | "Fl") => inflate_open(&data, limit),
+                    _ => lzw(&data, early, limit),
+                });
+                if file.budget.exhausted() {
+                    return (Vec::new(), Coded::Plain);
+                }
+                predicted(expanded, whole, |n| file.budget.spend(n))
+            }
+            "ASCIIHexDecode" | "AHx" => {
+                if !file.budget.spend(data.len() + data.len().div_ceil(2)) {
+                    return (Vec::new(), Coded::Plain);
+                }
+                ascii_hex(&data)
+            }
+            "ASCII85Decode" | "A85" => {
+                if !file.budget.spend(data.len().saturating_mul(4)) {
+                    return (Vec::new(), Coded::Plain);
+                }
+                ascii85(&data)
+            }
+            "RunLengthDecode" | "RL" => file.budget.expand(|limit| run_length(&data, limit)),
             "DCTDecode" | "DCT" => return (data, Coded::Jpeg),
             "JPXDecode" => return (data, Coded::Jpeg2000),
             "CCITTFaxDecode" | "CCF" => {
@@ -55,6 +80,10 @@ pub(super) fn undo(file: &File, stream: &Stream) -> (Vec<u8>, Coded) {
             "JBIG2Decode" => return (data, Coded::Jbig2(options.cloned().unwrap_or_default())),
             _ => data,
         };
+        if data.len() > file.budget.limits.stream_bytes {
+            file.budget.fail();
+            return (Vec::new(), Coded::Plain);
+        }
     }
     (data, Coded::Plain)
 }
@@ -106,7 +135,7 @@ fn ascii85(data: &[u8]) -> Vec<u8> {
     out
 }
 
-fn run_length(data: &[u8]) -> Vec<u8> {
+fn run_length(data: &[u8], limit: usize) -> Option<Vec<u8>> {
     let mut out = Vec::new();
     let mut at = 0;
     while let Some(&n) = data.get(at) {
@@ -115,23 +144,27 @@ fn run_length(data: &[u8]) -> Vec<u8> {
             128 => break,
             0..=127 => {
                 let end = (at + usize::from(n) + 1).min(data.len());
+                if end - at > limit - out.len() {
+                    return None;
+                }
                 out.extend_from_slice(&data[at..end]);
                 at = end;
             }
             _ => {
                 let Some(&b) = data.get(at) else { break };
                 at += 1;
-                out.resize(out.len() + 257 - usize::from(n), b);
+                let count = 257 - usize::from(n);
+                if count > limit - out.len() {
+                    return None;
+                }
+                out.resize(out.len() + count, b);
             }
         }
-        if out.len() > MAX_OUTPUT {
-            break;
-        }
     }
-    out
+    Some(out)
 }
 
-fn lzw(data: &[u8], early: bool) -> Vec<u8> {
+fn lzw(data: &[u8], early: bool, limit: usize) -> Option<Vec<u8>> {
     let mut out: Vec<u8> = Vec::new();
     // Where each longer entry stands in what was written, and its length.
     let mut table: Vec<(usize, usize)> = Vec::new();
@@ -140,7 +173,9 @@ fn lzw(data: &[u8], early: bool) -> Vec<u8> {
     let mut last: Option<(usize, usize)> = None;
     loop {
         while held < width {
-            let Some(&b) = data.get(at) else { return out };
+            let Some(&b) = data.get(at) else {
+                return Some(out);
+            };
             at += 1;
             bits = bits << 8 | u32::from(b);
             held += 8;
@@ -154,7 +189,7 @@ fn lzw(data: &[u8], early: bool) -> Vec<u8> {
                 last = None;
                 continue;
             }
-            257 => return out,
+            257 => return Some(out),
             _ => {}
         }
         let start = out.len();
@@ -165,13 +200,21 @@ fn lzw(data: &[u8], early: bool) -> Vec<u8> {
             }
         }
         if code < 256 {
+            if out.len() == limit {
+                return None;
+            }
             out.push(code as u8);
         } else {
             let Some(&(from, len)) = table.get(code - 258) else {
-                return out;
+                return Some(out);
             };
+            if len > limit - out.len() {
+                return None;
+            }
             for i in from..from + len {
-                let Some(&b) = out.get(i) else { return out };
+                let Some(&b) = out.get(i) else {
+                    return Some(out);
+                };
                 out.push(b);
             }
         }
@@ -183,14 +226,15 @@ fn lzw(data: &[u8], early: bool) -> Vec<u8> {
             1025..=2048 => 11,
             _ => 12,
         };
-        if out.len() > MAX_OUTPUT {
-            return out;
-        }
     }
 }
 
 /// Undoes rows that were written as differences to their neighbours.
-fn predicted(data: Vec<u8>, whole: impl Fn(&str, i64) -> i64) -> Vec<u8> {
+fn predicted(
+    data: Vec<u8>,
+    whole: impl Fn(&str, i64) -> i64,
+    spend: impl Fn(usize) -> bool,
+) -> Vec<u8> {
     let kind = whole("Predictor", 1);
     if kind < 2 {
         return data;
@@ -204,6 +248,9 @@ fn predicted(data: Vec<u8>, whole: impl Fn(&str, i64) -> i64) -> Vec<u8> {
     let pixel = (colors * bits).div_ceil(8);
     if kind == 2 {
         return differences(data, row, colors, bits);
+    }
+    if !spend(data.len() + row * 2) {
+        return Vec::new();
     }
     let mut out: Vec<u8> = Vec::with_capacity(data.len());
     let mut above = vec![0; row];
@@ -278,17 +325,24 @@ mod tests {
         assert_eq!(ascii_hex(b"48 65 6C6c 6F>rest"), b"Hello");
         assert_eq!(ascii85(b"<~87cURD]i,\"Ebo80~>"), b"Hello World!");
         assert_eq!(
-            run_length(&[2, 1, 2, 3, 254, 9, 128, 7]),
-            [1, 2, 3, 9, 9, 9]
+            run_length(&[2, 1, 2, 3, 254, 9, 128, 7], 6),
+            Some(vec![1, 2, 3, 9, 9, 9])
         );
         // The example of the format's own description.
         let packed = [0x80, 0x0b, 0x60, 0x50, 0x22, 0x0c, 0x0c, 0x85, 0x01];
-        assert_eq!(lzw(&packed, true), [45, 45, 45, 45, 45, 65, 45, 45, 45, 66]);
-        let up = predicted(vec![2, 1, 2, 3, 2, 1, 1, 1], |key, or| match key {
-            "Predictor" => 12,
-            "Columns" => 3,
-            _ => or,
-        });
+        assert_eq!(
+            lzw(&packed, true, 10),
+            Some(vec![45, 45, 45, 45, 45, 65, 45, 45, 45, 66])
+        );
+        let up = predicted(
+            vec![2, 1, 2, 3, 2, 1, 1, 1],
+            |key, or| match key {
+                "Predictor" => 12,
+                "Columns" => 3,
+                _ => or,
+            },
+            |_| true,
+        );
         assert_eq!(up, [1, 2, 3, 2, 3, 4]);
     }
 }

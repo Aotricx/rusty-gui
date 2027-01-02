@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## 0.2.0 — Placement colors and PDF reading limits
+
+- **Copies of a mesh can have different colors.** Call [`Scene3d::set_color`](docs/site/scene3d.md) with a placement key and `Some(color)`. Pass `None` for the theme. Selection, hover and section hatching keep their usual colors. Update `web/scene3d.mjs` with the Wasm module.
+- **Turning a 3D view asks less of the graphics driver.** WebGL reuses the grid and selection buffers. WebGL and desktop GL check allocations together once per frame that needs new storage.
+- **[PDF reading](docs/site/files-and-media.md) stops when a document costs too much to process.** The defaults apply to existing callers. Use `pdf::PdfLimits` to adjust them. Exhaustive matches on `PdfError` need a `TooLarge` arm. A reader reports failure even if it has already opened the document.
 - **Fingers on a [`Scene3d`](docs/site/scene3d.md) move the part and not the page.** In a browser a pinch zoomed the whole page, and with some pointers one finger slid the view where it should turn it. A pinch on a touchpad zooms the view too. `LayoutNode::with_view_gestures` does the same for a drawing of your own. A page takes the new `web/host.mjs` with the module.
 - **Lines of a [`Scene3d`](docs/site/scene3d.md) are whole on tilted surfaces.** A line between two surfaces that lie in one plane or meet in a corner sank into them and looked dashed. Surfaces now give way to their lines, on every backend.
 - **Time passes at its real pace in a browser for what waits long.** Of every second a page had slept, a widget with a `tick_interval_ms` above 100 was told a tenth, so a message that should go after five seconds stood for most of a minute.

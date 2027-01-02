@@ -93,13 +93,15 @@ impl Device {
         let gl = &self.host.gl;
         let mut transient = Vec::new();
         let mut buffers = Vec::new();
+        let allocated = std::cell::Cell::new(changed);
         let upload = |data: &[u8]| -> Option<u32> {
             let mut id = 0;
             unsafe {
                 (gl.GenBuffers)(1, &mut id);
                 (gl.BindBuffer)(BUFFER, id);
                 (gl.BufferData)(BUFFER, data.len() as isize, data.as_ptr().cast(), 0x88e4);
-                (id != 0 && (gl.GetError)() == 0).then_some(id)
+                allocated.set(true);
+                (id != 0).then_some(id)
             }
         };
         self.buffers.retain(|_, (key, id)| {
@@ -151,6 +153,10 @@ impl Device {
                 if (gl.CheckFramebufferStatus)(FRAMEBUFFER) != 0x8cd5 {
                     return None;
                 }
+            }
+            // Validate the whole batch before using any newly allocated buffer.
+            if allocated.get() && (gl.GetError)() != 0 {
+                return None;
             }
             (gl.UseProgram)(self.shader);
             (gl.DepthMask)(1);
@@ -221,9 +227,6 @@ impl Device {
                 UBYTE,
                 pixels.as_mut_ptr().cast(),
             );
-            if (gl.GetError)() != 0 {
-                return None;
-            }
         }
         ImageData::new(w, h, pixels)
     }

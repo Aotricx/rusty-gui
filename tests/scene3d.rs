@@ -294,6 +294,15 @@ fn section_closes_the_shell_leaves_the_bore_and_removes_cut_targets() {
             assert!(
                 (1..18).any(|i| h.read_pixel(Point::new(p.x + i as f32, p.y)) != h.read_pixel(p))
             );
+            let hatch = |host: &HeadlessHost<Scene3d>| {
+                (0..18)
+                    .map(|i| host.read_pixel(Point::new(p.x + i as f32, p.y)))
+                    .collect::<Vec<_>>()
+            };
+            let before = hatch(&h);
+            h.widget.set_color(1, Some(theme.palette.success));
+            h.render();
+            assert_eq!(hatch(&h), before);
             h.widget.set_cut(None).unwrap();
             assert_eq!(h.widget.pick(p, touch)[0].target.id, 14);
         }
@@ -576,6 +585,48 @@ fn a_line_inside_a_tilted_surface_has_no_gaps_and_one_behind_it_stays_hidden() {
                 // A line elsewhere on the screen may cross this one once.
                 assert!(through <= 6, "{what}: {through} pixels shine through");
             }
+        }
+    }
+}
+
+#[test]
+fn a_placement_keeps_its_fill_under_hover_and_selection() {
+    for theme in [Theme::default_dark(), Theme::default_light()] {
+        for touch in [true, false] {
+            let mut h = host(theme.clone(), touch);
+            let p = h.viewport().center();
+            let face = h.widget.pick(p, false)[0].target;
+            h.render();
+            let base = h.read_pixel(p);
+            let red = Color::rgb(220, 20, 30);
+            h.widget.set_color(2, Some(red));
+            h.render();
+            let painted = h.read_pixel(p);
+            assert_ne!(painted, base);
+            assert!(painted.unwrap().r > painted.unwrap().b);
+            for hover in [true, false] {
+                if hover {
+                    h.widget.set_hover(Some(face));
+                } else {
+                    h.widget.select([face]);
+                }
+                h.render();
+                let marked = h.read_pixel(p);
+                assert_ne!(marked, painted);
+                h.widget.set_color(2, None);
+                h.render();
+                assert_eq!(h.read_pixel(p), marked);
+                h.widget.set_color(2, Some(red));
+                h.widget.set_hover(None);
+                h.widget.select([]);
+                h.render();
+                assert_eq!(h.read_pixel(p), painted);
+            }
+            h.widget.remove_mesh(2);
+            h.widget.set_mesh(2, sheet(1., 20));
+            h.render();
+            assert_eq!(h.read_pixel(p), base);
+            assert!(h.audit().is_empty());
         }
     }
 }

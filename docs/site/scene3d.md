@@ -28,6 +28,7 @@ let mesh = Mesh3d::new(
     vec![Line3d::new(1, a, b), Line3d::new(2, b, c), Line3d::new(3, c, a)],
 )?;
 view.set_mesh(7, mesh);
+view.set_color(7, Some(Theme::default_light().palette.success));
 view.set_grid(true);
 view.set_view(View3d::Isometric);
 # Ok::<(), SceneError>(())
@@ -36,6 +37,12 @@ view.set_view(View3d::Isometric);
 Prepare large meshes on a worker. Check input sizes before allocating the source arrays. Construction checks lengths, index ranges, coordinates, normal directions and a preparation budget. The default allows one million triangles and segments combined and three million vertices. Use `Mesh3d::with_budget` to choose the count for the device.
 
 The first installation also places an identity instance under the same key if free. Use `set_instance` with a new instance key, a mesh key and a `Transform3d` for another copy. Replacing the definition updates every copy and preserves the camera. Remove just one placement with `remove_instance`. Removing the mesh also removes all its placements.
+
+## Placement colors
+
+Call `set_color(placement, Some(color))` after placing the mesh. The color follows that placement when it moves or the mesh changes. It affects the shaded surface only. The renderer ignores alpha and keeps the theme for selection, hover, edges, section hatching and change previews. Pass `None` to restore the theme. Removing a placement forgets its color. An unknown key does nothing.
+
+Try `cargo run --example scene3d -- --color`. Software, desktop GL and WebGL use the same colors. Ship `web/scene3d.mjs` with the matching Wasm module. Each placement now carries three more values for red, green and blue before its selection list. The web renderer reuses buffers when turning the view. It checks for graphics errors once on frames that allocate storage or resize the drawing buffer, so ordinary turns need no such wait.
 
 ## Navigation
 

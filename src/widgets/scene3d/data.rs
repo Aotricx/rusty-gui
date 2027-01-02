@@ -332,6 +332,7 @@ impl Scene3d {
         self.rebuild()
     }
     fn rebuild(&mut self) {
+        self.colors.retain(|id, _| self.instances.contains_key(id));
         self.materials
             .retain(|id, _| self.instances.contains_key(id));
         if let Err(e) = self.set_cut(self.plane) {

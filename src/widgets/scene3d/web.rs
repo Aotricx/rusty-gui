@@ -133,6 +133,8 @@ impl Scene3d {
                 id: 0,
             }) as f32);
             args.push(self.material(instance) as u8 as f32);
+            let c = self.colors.get(&instance).copied().unwrap_or(s.colors[1]);
+            args.extend([c.r, c.g, c.b].map(|v| f32::from(v) / 255.));
             for target in self
                 .hover
                 .iter()

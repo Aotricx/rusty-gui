@@ -112,6 +112,9 @@ pub fn demo(large: bool, mode: &str) -> impl Widget + use<> {
         }
     };
     scene.set_mesh(1, make(0.56));
+    if mode == "color" {
+        scene.set_color(1, Some(Theme::default_light().palette.success));
+    }
     let section = mode == "section";
     if mode == "changes" {
         for (id, x, material) in [(2, -1.5, Material3d::Added), (3, 1.5, Material3d::Removed)] {

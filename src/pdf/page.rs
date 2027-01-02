@@ -178,6 +178,7 @@ pub(super) struct Job {
     marked: Vec<(bool, Option<String>)>,
     cells: HashMap<(u32, Rgb), Option<Arc<Cell>>>,
     depth: usize,
+    operators: usize,
     work: usize,
     /// Letters that are drawings and are being drawn inside each other.
     drawn: usize,
@@ -232,6 +233,7 @@ impl Job {
             marked: Vec::new(),
             cells: HashMap::new(),
             depth: 0,
+            operators: 0,
             work: 0,
             drawn: 0,
             area,
@@ -279,8 +281,9 @@ impl Job {
         let Some(frame) = self.frames.last_mut() else {
             return false;
         };
-        self.work += 1;
-        if self.work > MAX_WORK {
+        self.work = self.work.saturating_add(1);
+        if self.work > MAX_WORK || self.shared.file.budget.exhausted() {
+            self.shared.file.budget.fail();
             self.frames.clear();
             return false;
         }
@@ -294,6 +297,11 @@ impl Job {
                     }
                 }
                 Some(Token::Word(word)) => {
+                    if self.operators >= self.shared.file.budget.limits.operators {
+                        self.shared.file.budget.fail();
+                        return false;
+                    }
+                    self.operators += 1;
                     if word == b"BI" {
                         self.inline(&mut lexer);
                     } else {
@@ -730,13 +738,24 @@ impl Job {
     }
     /// A job for something that is painted on its own and used by this one.
     fn nested(&self, map: Matrix, area: Area, paper: [u8; 4]) -> Option<Self> {
-        if self.depth >= MAX_NESTED || area.is_empty() {
+        if self.depth >= MAX_NESTED {
+            self.shared.file.budget.fail();
+            return None;
+        }
+        if area.is_empty()
+            || !self
+                .shared
+                .file
+                .budget
+                .spend(area.width().saturating_mul(area.height()).saturating_mul(4))
+        {
             return None;
         }
         let surface = Surface::new(area, paper);
         let mut job = Self::new(Arc::clone(&self.shared), map, area, Some(surface));
         job.depth = self.depth + 1;
         job.work = self.work;
+        job.operators = self.operators;
         job.drawn = self.drawn;
         job.spend(area.width() * area.height(), MIXED);
         Some(job)
@@ -761,6 +780,7 @@ impl Job {
         job.form(form, &resources, true);
         job.run(0);
         self.work = job.work;
+        self.operators = job.operators;
         let (layer, _) = job.finish();
         let table: Vec<u8> = (0..=255u8)
             .map(|v| match &curve {
@@ -918,6 +938,7 @@ impl Job {
             job.frames.last_mut()?.colorless = file.entry(dict, "PaintType").int() == Some(2);
             job.run(0);
             self.work = job.work;
+            self.operators = job.operators;
             let (layer, _) = job.finish();
             let layer = layer?;
             // Pieces that are larger than their distance lie over each other.
@@ -927,6 +948,9 @@ impl Job {
                 x1: w as i32,
                 y1: h as i32,
             };
+            if !file.budget.spend(whole.width() * whole.height() * 4) {
+                return None;
+            }
             let mut surface = Surface::new(whole, [0; 4]);
             let clip = Clip::new(whole);
             let reach = |from: i32, to: i32, size: f64| {
@@ -1001,6 +1025,7 @@ impl Job {
     /// Goes on with a drawing. `alone` when it has its own surface already.
     pub fn form(&mut self, stream: &Arc<Stream>, outer: &Arc<Dict>, alone: bool) {
         if self.frames.len() >= MAX_FRAMES {
+            self.shared.file.budget.fail();
             return;
         }
         let shared = Arc::clone(&self.shared);
@@ -1034,6 +1059,9 @@ impl Job {
             let plain = s.fill_alpha == 1. && s.blend == Blend::Normal && s.soft.is_none();
             if let (true, Some(surface)) = (!alone && (apart || !plain), &mut self.surface) {
                 let area = self.state.clip.area;
+                if !file.budget.spend(area.width() * area.height() * 4) {
+                    return;
+                }
                 surface.begin(area, !apart);
                 self.spend(area.width() * area.height(), MIXED);
                 layer = true;
@@ -1170,9 +1198,20 @@ impl Job {
             return;
         }
         let Some(text) = item.text() else { return };
+        if !self
+            .shared
+            .file
+            .budget
+            .spend(text.len().saturating_mul(192))
+        {
+            return;
+        }
         let mut chars = Vec::new();
         font.chars(text, |c| chars.push(c));
-        for c in chars {
+        for (i, c) in chars.into_iter().enumerate() {
+            if i % 256 == 0 && !self.shared.file.budget.spend(0) {
+                return;
+            }
             let s = &self.state;
             let (size, wide) = (s.size, s.wide);
             let own = Matrix([size * wide, 0., 0., size, 0., s.rise]).then(self.text);

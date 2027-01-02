@@ -206,7 +206,16 @@ impl Raw {
         };
         let size = whole("Width", "W").zip(whole("Height", "H"));
         let fits = |(w, h): (usize, usize)| w.checked_mul(h).is_some_and(|n| n <= MAX_PIXELS);
+        if let Some((w, h)) = size {
+            // A malformed size cannot describe a picture. Skip it as before.
+            if !fits((w, h)) || !file.budget.spend(w.saturating_mul(h).saturating_mul(4)) {
+                return None;
+            }
+        }
         let (mut data, coded) = undo(file, stream);
+        if file.budget.exhausted() {
+            return None;
+        }
         let bits = match whole("BitsPerComponent", "BPC") {
             _ if stencil => 1,
             Some(bits @ (1 | 2 | 4 | 8 | 16)) => bits as u32,
@@ -233,7 +242,9 @@ impl Raw {
                 let options = entry(file, dict, "DecodeParms", "DP");
                 let mixed = options.dict().map(|d| file.entry(d, "ColorTransform"));
                 let mixed = mixed.and_then(|v| v.int()).map(|v| v != 0);
-                let samples = decode_samples(&data, mixed).ok()?;
+                let samples =
+                    decode_samples(&data, mixed, |n| file.budget.spend(n.saturating_mul(4)))
+                        .ok()?;
                 let size = (samples.width, samples.height);
                 let space = match samples.count {
                     1 => Space::Gray,
@@ -251,7 +262,7 @@ impl Raw {
                 Some(raw(size, 8, samples.data, Some(space)))
             }
             Coded::Jpeg2000 => {
-                let picture = jpx::decode(&data)?;
+                let picture = jpx::decode(&data, file)?;
                 let size = (picture.width, picture.height);
                 let count = picture.count;
                 let mut alpha = None;
@@ -305,10 +316,19 @@ impl Raw {
                     rows: rows.min(1 << 17),
                     aligned: matches!(get("EncodedByteAlign"), Object::Bool(true)),
                 };
-                let (lines, _) = fax::lines(&data, &own);
+                if !file
+                    .budget
+                    .spend(columns.saturating_mul(rows.max(1)).saturating_mul(4))
+                {
+                    return None;
+                }
+                let (lines, _) = fax::limited_lines(&data, &own, |n| file.budget.spend(n));
                 let size = size.unwrap_or((columns, lines.len().max(1)));
                 // The lines have a width of their own, which the picture need not repeat.
                 (fits(size) && fits((columns, size.1))).then_some(())?;
+                if !file.budget.spend(columns.saturating_mul(size.1)) {
+                    return None;
+                }
                 let pixels = fax::pixels(&lines, columns, size.1);
                 let black = matches!(get("BlackIs1"), Object::Bool(true));
                 Some(raw(size, 1, packed(&pixels, columns, black), None))
@@ -317,6 +337,10 @@ impl Raw {
                 let shared = file.entry(&options, "JBIG2Globals");
                 let shared = shared.stream().map(|s| file.data_of(s));
                 let size = size.filter(|s| fits(*s))?;
+                let work = (size.0 * size.1).saturating_mul(8).clamp(1 << 24, 1 << 30);
+                if !file.budget.spend(work) {
+                    return None;
+                }
                 let pixels = jbig2::decode(&shared.unwrap_or_default(), &data, size.0, size.1)?;
                 Some(raw(size, 1, packed(&pixels, size.0, false), None))
             }
